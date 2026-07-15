@@ -1,0 +1,206 @@
+
+import React, { useState } from 'react';
+import { Lang, CartItem, Order, User, Product } from '../types';
+import { CONTACT_INFO, PRODUCTS_DB } from '../constants';
+
+interface CartDrawerProps {
+  isOpen: boolean;
+  onClose: () => void;
+  cart: CartItem[];
+  lang: Lang;
+  removeFromCart: (id: string) => void;
+  clearCart: () => void;
+  setPage?: (p: string) => void;
+  addToCart?: (item: CartItem) => void;
+  onOpenModal?: (p: Product) => void;
+}
+
+const CartDrawer: React.FC<CartDrawerProps> = ({ isOpen, onClose, cart, lang, removeFromCart, clearCart, setPage, onOpenModal }) => {
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const isAr = lang === 'ar';
+  const totalAmount = cart.reduce((sum, item) => sum + item.price, 0);
+
+  const formatDatePlain = (d: Date, isArabic: boolean) => {
+    const year = d.getFullYear();
+    const month = d.getMonth() + 1;
+    const day = d.getDate();
+    const hours = d.getHours();
+    const minutes = d.getMinutes().toString().padStart(2, '0');
+    const period = hours >= 12 ? (isArabic ? 'م' : 'PM') : (isArabic ? 'ص' : 'AM');
+    const formattedHours = hours % 12 || 12;
+    
+    return `${year}/${month}/${day} - ${formattedHours}:${minutes} ${period}`;
+  };
+
+  const handleCheckout = () => {
+    onClose();
+    if (setPage) {
+      setPage('cart-page');
+    }
+  };
+
+  const handleImageError = (e: React.SyntheticEvent<HTMLImageElement, Event>) => {
+    e.currentTarget.src = "https://placehold.co/600x400/f1f5f9/1e3a8a?text=Foto+Alaa";
+    e.currentTarget.onerror = null;
+  };
+
+  if (!isOpen) return null;
+
+  return (
+    <div className="fixed inset-0 z-[2000] flex justify-end">
+      {/* Backdrop */}
+      <div className="absolute inset-0 bg-black/50 backdrop-blur-sm transition-opacity" onClick={onClose}></div>
+      
+      {/* Drawer */}
+      <div className="relative w-full max-w-md bg-white h-full shadow-2xl flex flex-col animate-slide-in-right">
+        <div className="p-4 bg-blue-900 text-white flex justify-between items-center shadow-md">
+            <h2 className="font-bold text-lg flex items-center gap-2">
+                <i className="fas fa-shopping-cart"></i>
+                {lang === 'ar' ? 'سلة المشتريات' : 'Sepetim'} 
+                <span className="bg-white/20 text-sm px-2 py-0.5 rounded-full">{cart.length}</span>
+            </h2>
+            <button onClick={onClose} className="hover:bg-white/10 p-2 rounded-full transition"><i className="fas fa-times text-xl"></i></button>
+        </div>
+
+        <div className="flex-1 overflow-y-auto p-4 custom-scrollbar">
+            {cart.length === 0 ? (
+                <div className="py-12 flex flex-col items-center justify-center text-gray-400 space-y-4 text-center">
+                    <i className="fas fa-shopping-basket text-6xl opacity-30"></i>
+                    <p>{lang === 'ar' ? 'السلة فارغة' : 'Sepetiniz boş'}</p>
+                    <button onClick={onClose} className="text-blue-600 font-bold hover:underline text-sm">
+                        {lang === 'ar' ? 'تصفح المنتجات 🔍' : 'Ürünlere Göz At 🔍'}
+                    </button>
+                </div>
+            ) : (
+                <div className="space-y-4">
+                    {cart?.map((item) => {
+                        const matchingProduct = PRODUCTS_DB.find(p => p.id === item.productId);
+                        return (
+                            <div 
+                                key={item.id} 
+                                onClick={() => {
+                                    if (matchingProduct && onOpenModal) {
+                                        onOpenModal(matchingProduct);
+                                        onClose();
+                                    }
+                                }}
+                                className={`flex gap-3 bg-gray-50 p-3 rounded-xl border border-gray-100 shadow-sm relative group transition-all duration-300 hover:shadow-md ${matchingProduct ? 'cursor-pointer hover:border-blue-200 hover:bg-blue-50/20' : ''}`}
+                            >
+                                <div className="w-16 h-16 rounded-lg bg-white overflow-hidden shrink-0 border relative">
+                                    <img 
+                                        src={item.image} 
+                                        alt="" 
+                                        onError={handleImageError}
+                                        referrerPolicy="no-referrer"
+                                        className="w-full h-full object-cover group-hover:scale-105 transition duration-500" 
+                                    />
+                                    {matchingProduct && (
+                                        <div className="absolute inset-0 bg-black/0 group-hover:bg-black/5 flex items-center justify-center transition duration-300">
+                                            <i className="fas fa-search-plus text-white text-xs opacity-0 group-hover:opacity-100 transition duration-300"></i>
+                                        </div>
+                                    )}
+                                </div>
+                                <div className="flex-1 min-w-0">
+                                    <h4 className="font-bold text-gray-800 text-sm line-clamp-1 group-hover:text-blue-600 transition">{item.productName}</h4>
+                                    <div className="text-xs text-gray-500 mt-1 space-y-0.5">
+                                        {item.variantName && <span className="text-blue-600 font-medium block truncate">{item.variantName}</span>}
+                                        {item.width && item.height && (
+                                            <span className="block font-mono text-[10px] text-gray-600">
+                                                {item.width}x{item.height} cm
+                                            </span>
+                                        )}
+                                        {item.fileName && <span className="block text-blue-600 truncate"><i className="fas fa-paperclip"></i> {item.fileName}</span>}
+                                    </div>
+                                    <div className="flex justify-between items-end mt-2">
+                                        <span className="text-xs font-bold bg-white border px-2 py-0.5 rounded">x{item.quantity}</span>
+                                        <span className="font-bold text-green-700">{item.price} TL</span>
+                                    </div>
+                                </div>
+                                <button 
+                                    onClick={(e) => {
+                                        e.stopPropagation();
+                                        setConfirmDeleteId(item.id);
+                                    }}
+                                    className="absolute top-2 right-2 text-gray-300 hover:text-red-500 transition p-1"
+                                >
+                                    <i className="fas fa-trash-alt"></i>
+                                </button>
+                            </div>
+                        );
+                    })}
+                </div>
+            )}
+        </div>
+
+        {cart.length > 0 && (
+            <div className="p-4 border-t bg-gray-50 space-y-4">
+                <div className="space-y-1 bg-white p-3.5 rounded-xl border border-gray-100 shadow-xs">
+                    <div className="flex justify-between text-xs text-gray-500 font-medium">
+                        <span>{lang === 'ar' ? 'المجموع بدون ضريبة:' : 'KDV Hariç Tutar:'}</span>
+                        <span className="font-mono">{Math.round(totalAmount / 1.20)} TL</span>
+                    </div>
+                    <div className="flex justify-between text-xs text-gray-500 font-medium">
+                        <span>{lang === 'ar' ? 'ضريبة القيمة المضافة (20% KDV):' : 'Katma Değer Vergisi (%20 KDV):'}</span>
+                        <span className="font-mono">{totalAmount - Math.round(totalAmount / 1.20)} TL</span>
+                    </div>
+                    <div className="flex justify-between items-center text-base font-bold text-gray-800 border-t pt-1.5 mt-1">
+                        <span>{lang === 'ar' ? 'الإجمالي شامل الضريبة:' : 'KDV Dahil Toplam:'}</span>
+                        <span className="text-green-700">{totalAmount} TL</span>
+                    </div>
+                </div>
+                <button 
+                    onClick={handleCheckout}
+                    className="w-full bg-orange-500 hover:bg-orange-600 text-white py-3.5 rounded-xl font-bold flex items-center justify-center gap-2 shadow-lg hover:shadow-orange-200 transition animate-pulse-once"
+                >
+                    <i className="fas fa-shopping-cart text-base animate-bounce"></i>
+                    {lang === 'ar' ? 'تأكيد عربة التسوق 🛒' : 'Sepeti Onayla 🛒'}
+                </button>
+                <button 
+                    onClick={clearCart}
+                    className="w-full text-gray-400 hover:text-red-500 text-xs font-medium"
+                >
+                    {lang === 'ar' ? 'إفراغ السلة' : 'Sepeti Temizle'}
+                </button>
+            </div>
+        )}
+      </div>
+
+      {confirmDeleteId && (
+        <div className="fixed inset-0 bg-slate-950/60 backdrop-blur-xs z-[5000] flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl border border-slate-200 p-6 max-w-xs w-full text-center shadow-2xl animate-scale-in text-slate-800">
+            <div className="w-14 h-14 bg-red-50 text-red-500 rounded-full flex items-center justify-center text-xl mx-auto mb-4">
+              <i className="fas fa-exclamation-triangle"></i>
+            </div>
+            <h3 className="text-sm font-black text-slate-800 mb-1.5">
+              {isAr ? 'تأكيد الحذف من السلة' : 'Sepetten Çıkarma Onayı'}
+            </h3>
+            <p className="text-xs text-slate-500 mb-6 leading-relaxed">
+              {isAr 
+                ? 'هل أنت متأكد من رغبتك في حذف هذا المنتج من سلة المشتريات؟ لا يمكن التراجع عن هذا الإجراء.' 
+                : 'Bu ürünü sepetinizden kaldırmak istediğinize emin misiniz?'}
+            </p>
+            <div className="flex gap-2">
+              <button
+                onClick={() => {
+                  removeFromCart(confirmDeleteId);
+                  setConfirmDeleteId(null);
+                }}
+                className="flex-1 bg-red-600 hover:bg-red-700 text-white font-black text-xs py-3 rounded-xl transition cursor-pointer"
+              >
+                {isAr ? 'نعم، حذف' : 'Evet, Kaldır'}
+              </button>
+              <button
+                onClick={() => setConfirmDeleteId(null)}
+                className="flex-1 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs py-3 rounded-xl transition cursor-pointer"
+              >
+                {isAr ? 'تراجع' : 'Vazgeç'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
+export default React.memo(CartDrawer);

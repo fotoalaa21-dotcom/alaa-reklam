@@ -1,0 +1,127 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "User profile with contact info and preferences",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Unique user ID" },
+        "name": { "type": "string", "description": "Full name" },
+        "email": { "type": "string", "description": "Email address" },
+        "phone": { "type": "string", "description": "Phone number" },
+        "password": { "type": "string", "description": "Hashed or plain password for login" },
+        "address": { "type": "string", "description": "Street address" },
+        "city": { "type": "string", "description": "City" },
+        "district": { "type": "string", "description": "District" },
+        "industry": { "type": "string", "description": "Business industry" },
+        "deliveryType": { "type": "string", "description": "Preferred delivery method" },
+        "notificationsEnabled": { "type": "boolean", "description": "Whether SMS/Email notification is enabled" }
+      },
+      "required": ["id", "name", "email", "phone"]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Product purchase order with itemized list, tracking and invoice info",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Order ID (e.g. #ALAA-1234)" },
+        "customerName": { "type": "string", "description": "Customer display name" },
+        "customerPhone": { "type": "string", "description": "Customer contact phone" },
+        "customerEmail": { "type": "string", "description": "Customer contact email" },
+        "date": { "type": "string", "format": "date", "description": "Order date string" },
+        "status": {
+          "type": "string",
+          "enum": ["received", "review", "production", "packaging", "delivery", "delivered"],
+          "description": "Current order fulfillment status"
+        },
+        "paymentStatus": {
+          "type": "string",
+          "enum": ["paid", "pending"],
+          "description": "Payment status"
+        },
+        "items": {
+          "type": "array",
+          "description": "List of cart items included in the order"
+        },
+        "totalAmount": { "type": "number", "description": "Total checkout price in TRY" },
+        "note": { "type": "string", "description": "Optional notes or status notes" },
+        "invoiceId": { "type": "string", "description": "Associated invoice ID" },
+        "confirmed": { "type": "boolean", "description": "Whether the order was confirmed" }
+      },
+      "required": ["id", "customerName", "customerPhone", "date", "status", "paymentStatus", "items", "totalAmount"]
+    },
+    "SavedCard": {
+      "title": "SavedCard",
+      "description": "Saved customer billing/payment card",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Unique saved card ID" },
+        "userId": { "type": "string", "description": "ID of the user who owns the card" },
+        "cardHolder": { "type": "string", "description": "Name printed on card" },
+        "cardNumber": { "type": "string", "description": "Masked or full card number" },
+        "expiry": { "type": "string", "description": "Expiry MM/YY" },
+        "cvv": { "type": "string", "description": "Security code" },
+        "bankNameAr": { "type": "string", "description": "Arabic bank name" },
+        "bankNameTr": { "type": "string", "description": "Turkish bank name" },
+        "cardType": { "type": "string", "enum": ["visa", "mastercard"], "description": "Card network type" },
+        "isTrendyolPlus": { "type": "boolean", "description": "Has trendyol plus badge" },
+        "nicknameAr": { "type": "string", "description": "Arabic card nickname" },
+        "nicknameTr": { "type": "string", "description": "Turkish card nickname" }
+      },
+      "required": ["id", "userId", "cardHolder", "cardNumber", "expiry", "cvv", "bankNameAr", "bankNameTr", "cardType"]
+    },
+    "DesignRequest": {
+      "title": "DesignRequest",
+      "description": "User custom design request for a product",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Unique design request ID" },
+        "userId": { "type": "string", "description": "User ID of request creator" },
+        "productId": { "type": "string", "description": "Associated product ID" },
+        "productName": { "type": "string", "description": "Product name" },
+        "note": { "type": "string", "description": "Custom notes/details" },
+        "fileName": { "type": "string", "description": "Reference file name" },
+        "fileUrl": { "type": "string", "description": "Reference file download URL" },
+        "date": { "type": "string", "description": "Request creation date" }
+      },
+      "required": ["id", "userId", "productId", "productName", "note", "date"]
+    },
+    "ProductReview": {
+      "title": "ProductReview",
+      "description": "User reviews and rating for specific products",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Unique review ID" },
+        "productId": { "type": "string", "description": "ID of the product being rated" },
+        "userId": { "type": "string", "description": "ID of the user who left the review" },
+        "name": { "type": "string", "description": "Display name of the reviewer" },
+        "rating": { "type": "number", "description": "Star rating out of 5" },
+        "comment": { "type": "string", "description": "Optional text comment" },
+        "date": { "type": "string", "description": "Creation date of the review" }
+      },
+      "required": ["id", "productId", "userId", "name", "rating", "comment", "date"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": "User",
+      "description": "User profile documents keyed by userId"
+    },
+    "/orders/{orderId}": {
+      "schema": "Order",
+      "description": "Customer purchase orders"
+    },
+    "/savedCards/{cardId}": {
+      "schema": "SavedCard",
+      "description": "Saved payment cards"
+    },
+    "/designRequests/{requestId}": {
+      "schema": "DesignRequest",
+      "description": "User design requests"
+    },
+    "/productReviews/{reviewId}": {
+      "schema": "ProductReview",
+      "description": "Store authentic product reviews"
+    }
+  }
+}
