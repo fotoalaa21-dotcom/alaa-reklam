@@ -301,7 +301,7 @@ export const LogoVisualizer: React.FC<LogoVisualizerProps> = ({
                   max="180"
                   step="1"
                   value={rotation}
-                  onChange={(e) => setRotation(parseInt(e.target.value))}
+                  onChange={(e) => setRotation(parseInt(e.target.value, 10) || 0)}
                   className="w-full accent-orange-500 cursor-pointer bg-slate-200 dark:bg-slate-700 rounded-lg h-1"
                 />
               </div>

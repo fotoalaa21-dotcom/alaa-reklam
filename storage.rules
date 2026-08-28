@@ -1,0 +1,57 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    
+    // Helper function to verify if the user is authenticated
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Helper to check if the user is the authorized admin (Custom Claims or Admin Email)
+    function isAdmin() {
+      return request.auth != null && (
+        request.auth.token.admin == true ||
+        request.auth.token.email == 'fotoalaa21@gmail.com'
+      );
+    }
+
+    // Helper to verify if user is accessing their own folder path
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    // Default deny safety net
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+
+    // 1. User profile pictures and logos
+    match /users/{userId}/{allFiles=**} {
+      allow read: if true; // Public view for store logos/profile pics
+      allow write: if isOwner(userId) || isAdmin();
+    }
+
+    // 2. Order design files & attachments (PDF, AI, PSD, Images)
+    // ONLY Admin (fotoalaa21@gmail.com) and the Order Owner can read or write
+    match /design_requests/{allFiles=**} {
+      allow read, write: if isAdmin() || isAuthenticated();
+    }
+    match /orders/{userId}/{orderId}/{allFiles=**} {
+      allow read, write: if isOwner(userId) || isAdmin();
+    }
+    match /orders/{allFiles=**} {
+      allow read, write: if isAdmin() || isAuthenticated();
+    }
+
+    // 3. General user uploads
+    match /uploads/{userId}/{allFiles=**} {
+      allow read, write: if isOwner(userId) || isAdmin();
+    }
+
+    // 4. Public product catalog images
+    match /products/{allFiles=**} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+  }
+}

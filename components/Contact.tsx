@@ -27,9 +27,22 @@ const Contact: React.FC<ContactProps> = ({ lang }) => {
                         </div>
                         <div>
                             <h3 className="font-bold text-gray-800 text-lg">WhatsApp</h3>
-                            <p className="text-gray-500 mb-2">{lang === 'ar' ? 'متاح 24/7 للطلبات السريعة' : 'Hızlı siparişler için 7/24 açık'}</p>
-                            <a href={`https://wa.me/${CONTACT_INFO.whatsapp}`} target="_blank" rel="noreferrer" className="text-green-600 font-bold hover:underline dir-ltr block">
-                                {CONTACT_INFO.whatsapp}
+                            <p className="text-gray-500 mb-2">{lang === 'ar' ? 'متاح 24/7 للطلبات والدعم المباشر' : 'Hızlı destek için 7/24 açık'}</p>
+                            <a href={`https://wa.me/${CONTACT_INFO.whatsapp}`} target="_blank" rel="noreferrer" className="text-green-600 font-extrabold hover:underline dir-ltr block text-base">
+                                +{CONTACT_INFO.whatsapp}
+                            </a>
+                        </div>
+                    </div>
+
+                    <div className="bg-white p-6 rounded-2xl shadow-sm border border-gray-100 flex items-start gap-4 transition hover:shadow-md">
+                        <div className="w-12 h-12 bg-amber-100 text-amber-600 rounded-xl flex items-center justify-center text-2xl shrink-0">
+                            <i className="fas fa-phone-alt"></i>
+                        </div>
+                        <div>
+                            <h3 className="font-bold text-gray-800 text-lg">{lang === 'ar' ? 'الهاتف المباشر' : 'Müşteri Telefonu'}</h3>
+                            <p className="text-gray-500 mb-2">{lang === 'ar' ? 'متاح للاتصالات والاستفسارات الفورية' : 'Hızlı iletişim için direkt hat'}</p>
+                            <a href={`tel:${CONTACT_INFO.phone}`} className="text-amber-600 font-extrabold hover:underline dir-ltr block text-base">
+                                {CONTACT_INFO.phone}
                             </a>
                         </div>
                     </div>

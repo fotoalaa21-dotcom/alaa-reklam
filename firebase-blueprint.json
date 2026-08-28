@@ -12,6 +12,7 @@
         "password": { "type": "string", "description": "Hashed or plain password for login" },
         "address": { "type": "string", "description": "Street address" },
         "city": { "type": "string", "description": "City" },
+        "region": { "type": "string", "description": "Region" },
         "district": { "type": "string", "description": "District" },
         "industry": { "type": "string", "description": "Business industry" },
         "deliveryType": { "type": "string", "description": "Preferred delivery method" },
@@ -64,7 +65,7 @@
         "bankNameAr": { "type": "string", "description": "Arabic bank name" },
         "bankNameTr": { "type": "string", "description": "Turkish bank name" },
         "cardType": { "type": "string", "enum": ["visa", "mastercard"], "description": "Card network type" },
-        "isTrendyolPlus": { "type": "boolean", "description": "Has trendyol plus badge" },
+        "isProMember": { "type": "boolean", "description": "Has pro member badge" },
         "nicknameAr": { "type": "string", "description": "Arabic card nickname" },
         "nicknameTr": { "type": "string", "description": "Turkish card nickname" }
       },
@@ -122,6 +123,15 @@
     "/productReviews/{reviewId}": {
       "schema": "ProductReview",
       "description": "Store authentic product reviews"
+    },
+    "/carts/{userId}": {
+      "description": "Store persistent user shopping carts"
+    },
+    "/favorites/{userId}": {
+      "description": "Store persistent user favorite products"
+    },
+    "/products/{productId}": {
+      "description": "Live store products and pricing details"
     }
   }
 }

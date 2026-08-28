@@ -2,9 +2,14 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
     
-    // Helper function to check if the current user is the authorized Admin (Alaa)
+    // PILLAR 1: The Global Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Helper function to check if the current user is the authorized Admin (Custom Claims)
     function isAdmin() {
-      return request.auth != null && request.auth.token.email == 'fotoalaa21@gmail.com';
+      return request.auth != null && request.auth.token.admin == true;
     }
 
     // Helper to verify if the user is accessing their own personal document
@@ -19,33 +24,75 @@ service cloud.firestore {
 
     // 2. Orders Collection Rules
     match /orders/{orderId} {
-      // Users can read and write their own orders based on email comparison, or if Admin
-      allow create: if request.auth != null || isAdmin();
-      allow read, update, delete: if isAdmin() || (request.auth != null && (resource.data.customerEmail == request.auth.token.email));
+      allow create: if (request.auth != null && request.resource.data.customerEmail == request.auth.token.email) || isAdmin();
+      allow read, update, delete: if isAdmin() || (request.auth != null && (resource == null || resource.data.userId == request.auth.uid || resource.data.customerEmail == request.auth.token.email));
+    }
+
+    // 2b. Coupons Collection Rules
+    match /coupons/{couponId} {
+      allow read: if true;
+      allow write: if isAdmin();
     }
 
     // 3. Saved Cards Collection Rules
     match /savedCards/{cardId} {
       // Sensitive payment card data must only be accessed by the respective owner or the admin
-      allow read, write: if isAdmin() || (request.auth != null && (resource.data.userId == request.auth.uid));
+      allow create: if request.auth != null && request.resource.data.userId == request.auth.uid;
+      allow read, update, delete: if isAdmin() || (request.auth != null && (resource != null && resource.data.userId == request.auth.uid));
     }
 
     // 4. Design Requests Rules
     match /designRequests/{requestId} {
       allow create: if request.auth != null;
-      allow read, write: if isAdmin() || (request.auth != null && resource.data.userId == request.auth.uid);
+      allow read, write: if isAdmin() || (request.auth != null && (resource != null && resource.data.userId == request.auth.uid));
     }
 
     // 5. Product Reviews Rules
     match /productReviews/{reviewId} {
       allow read: if true;
       allow create: if request.auth != null && request.resource.data.userId == request.auth.uid;
-      allow update, delete: if isAdmin() || (request.auth != null && resource.data.userId == request.auth.uid);
+      allow update, delete: if isAdmin() || (request.auth != null && (resource != null && resource.data.userId == request.auth.uid));
     }
 
-    // Fallback rule for security: block everything else by default
-    match /{document=**} {
+    // 6. Carts Collection Rules
+    match /carts/{userId} {
+      allow read, write: if isOwner(userId) || isAdmin();
+    }
+
+    // 7. Favorites Collection Rules
+    match /favorites/{userId} {
+      allow read, write: if isOwner(userId) || isAdmin();
+    }
+
+    // 8. Products Collection Rules (Everyone can read products, only admin can write)
+    match /products/{productId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    // 9. Activity Logs Collection Rules (Only admin can read/write)
+    match /activity_logs/{logId} {
       allow read, write: if isAdmin();
+    }
+
+    // 10. Complaints Collection Rules
+    match /complaints/{complaintId} {
+      allow create: if (request.auth != null && request.resource.data.customerEmail == request.auth.token.email) || isAdmin();
+      allow read: if isAdmin() || (request.auth != null && (resource == null || resource.data.customerEmail == request.auth.token.email));
+      allow update, delete: if isAdmin();
+    }
+
+    // 11. Spin Wheel Configuration Rules
+    match /spin_wheel_config/{configId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    // 12. Spin Wheel History Rules (Client write disabled to prevent tampering)
+    match /spin_wheel_history/{recordId} {
+      allow read: if isAdmin() || (request.auth != null && resource != null && resource.data.userId == request.auth.uid);
+      allow write: if false;
     }
   }
 }
+

@@ -15,7 +15,7 @@ interface FavoritesDrawerProps {
 const FavoritesDrawer: React.FC<FavoritesDrawerProps> = ({ isOpen, onClose, favorites, lang, toggleFavorite, onOpenModal }) => {
   
   // Filter products based on favorites IDs
-  const favoriteProducts = PRODUCTS_DB.filter(p => favorites.includes(p.id));
+  const favoriteProducts = PRODUCTS_DB.filter(p => favorites.some(f => String(f) === String(p.id)));
 
   const handleImageError = (e: React.SyntheticEvent<HTMLImageElement, Event>) => {
     e.currentTarget.src = "https://placehold.co/600x400/f1f5f9/1e3a8a?text=Foto+Alaa";
@@ -25,7 +25,7 @@ const FavoritesDrawer: React.FC<FavoritesDrawerProps> = ({ isOpen, onClose, favo
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-[2000] flex justify-end">
+    <div className="fixed inset-0 z-[999999] flex justify-end">
       {/* Backdrop */}
       <div className="absolute inset-0 bg-black/50 backdrop-blur-sm transition-opacity" onClick={onClose}></div>
       
@@ -42,13 +42,14 @@ const FavoritesDrawer: React.FC<FavoritesDrawerProps> = ({ isOpen, onClose, favo
 
         <div className="flex-1 overflow-y-auto p-4 custom-scrollbar">
             {favoriteProducts.length === 0 ? (
-                <div className="h-full flex flex-col items-center justify-center text-gray-400 space-y-4">
-                    <div className="w-20 h-20 bg-red-50 rounded-full flex items-center justify-center text-red-200 text-4xl mb-2">
-                        <i className="fas fa-heart-broken"></i>
+                <div className="h-full flex flex-col items-center justify-center text-slate-400 space-y-3 p-6 text-center">
+                    <div className="w-16 h-16 bg-rose-50 rounded-full flex items-center justify-center text-rose-500 text-3xl mb-1 shadow-inner">
+                        <i className="fas fa-heart animate-pulse"></i>
                     </div>
-                    <p>{lang === 'ar' ? 'لم تعجبك أي منتجات بعد' : 'Henüz favori ürününüz yok'}</p>
-                    <button onClick={onClose} className="text-red-500 font-bold hover:underline">
-                        {lang === 'ar' ? 'تصفح المنتجات' : 'Ürünlere Göz At'}
+                    <p className="font-black text-slate-800 text-base">{lang === 'ar' ? 'المس القلب' : 'Kalbe Dokunun'}</p>
+                    <p className="text-xs text-slate-500 leading-relaxed px-2">{lang === 'ar' ? 'احتفظ بكل ما يعجبك في مكان واحد؛ وتلقَّ إشعارات عن أيّ خصومات على مفضلاتك.' : 'Beğendiğiniz tüm ürünleri tek bir yerde saklayın; favorilerinizdeki indirimlerden anında haberdar olun.'}</p>
+                    <button onClick={onClose} className="mt-2 bg-[#f27a1a] hover:bg-orange-600 text-white font-black text-xs px-6 py-3 rounded-xl shadow-md transition cursor-pointer">
+                        {lang === 'ar' ? 'متابعة التسوّق' : 'Alışverişe Devam Et'}
                     </button>
                 </div>
             ) : (

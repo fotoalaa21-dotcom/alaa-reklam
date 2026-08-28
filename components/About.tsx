@@ -1,88 +1,175 @@
-
 import React from 'react';
 import { Lang } from '../types';
 
 interface AboutProps {
   lang: Lang;
+  setPage?: (page: string) => void;
 }
 
-const About: React.FC<AboutProps> = ({ lang }) => {
+const About: React.FC<AboutProps> = ({ lang, setPage }) => {
+  const isAr = lang === 'ar';
+
+  const handleContactClick = () => {
+    if (setPage) {
+      setPage('contact');
+    } else {
+      window.location.hash = '#/contact';
+    }
+  };
+
   return (
-    <div className="container mx-auto px-4 py-12 animate-fade-in">
-        <div className="max-w-4xl mx-auto bg-white rounded-3xl shadow-xl overflow-hidden">
-            <div className="h-64 bg-blue-900 relative flex items-center justify-center">
-                <div className="absolute inset-0 bg-gradient-to-r from-blue-900 to-indigo-800 opacity-90"></div>
-                <div className="absolute inset-0 bg-[url('https://images.unsplash.com/photo-1562654501-a0ccc0fc3fb1?auto=format&fit=crop&w=1200&q=80')] bg-cover bg-center mix-blend-overlay opacity-30"></div>
-                <div className="relative text-center text-white p-6">
-                    <h1 className="text-4xl md:text-5xl font-bold mb-4">{lang === 'ar' ? 'نصنع الجودة منذ 1997' : '1997\'den Beri Kalite Üretiyoruz'}</h1>
-                    <p className="text-blue-200 text-lg max-w-2xl mx-auto font-medium">
-                        {lang === 'ar' ? 'شغفنا الطباعة، وهدفنا تميزك.' : 'Tutkumuz baskı, amacımız sizin fark edilmeniz.'}
-                    </p>
-                </div>
-            </div>
-
-            <div className="p-8 md:p-12 space-y-12">
-                <div className="grid md:grid-cols-2 gap-12 items-center">
-                    <div className="space-y-6">
-                        <h2 className="text-3xl font-bold text-gray-800 relative inline-block">
-                            {lang === 'ar' ? 'شركة علاء الإعلانية' : 'Alaa Reklam Şirketi'}
-                            <span className="absolute bottom-0 left-0 w-full h-2 bg-blue-100 -z-10 transform -rotate-1"></span>
-                        </h2>
-                        <div className="text-gray-600 leading-relaxed text-lg space-y-4">
-                            <p>
-                                {lang === 'ar' 
-                                ? 'تأسست "شركة علاء الاعلانية" لتقديم حلول طباعة ودعاية مبتكرة. اليوم، نفخر بتقديم واحدة من أضخم المنصات الرقمية في هذا المجال.' 
-                                : 'Alaa Reklam Şirketi, yenilikçi baskı ve reklam çözümleri sunmak için kuruldu. Bugün, bu alandaki en büyük dijital platformlardan birini sunmaktan gurur duyuyoruz.'}
-                            </p>
-                            <p>
-                                {lang === 'ar' 
-                                ? 'منذ انطلاقتنا عام 1997، حرصنا على دمج التكنولوجيا الحديثة مع اللمسة الفنية لنقدم لعملائنا منتجات تفوق توقعاتهم.'
-                                : '1997\'deki kuruluşumuzdan bu yana, müşterilerimize beklentilerinin ötesinde ürünler sunmak için modern teknolojiyi sanatsal dokunuşla birleştirmeye özen gösterdik.'}
-                            </p>
-                        </div>
-                        
-                        <div className="bg-blue-50 border-r-4 border-blue-600 p-4 rounded-lg">
-                            <p className="font-bold text-blue-900 italic">
-                                {lang === 'ar' 
-                                ? '"نؤمن بأن الطباعة ليست مجرد حبر على ورق، بل هي فن يعكس هوية مشروعك."' 
-                                : '"Baskının sadece kağıt üzerinde mürekkep olmadığına, işinizin kimliğini yansıtan bir sanat olduğuna inanıyoruz."'}
-                            </p>
-                        </div>
-                    </div>
-                    <div className="grid grid-cols-2 gap-4">
-                         <img src="https://images.unsplash.com/photo-1542744173-8e7e53415bb0?auto=format&fit=crop&w=400&q=80" className="rounded-2xl shadow-lg transform translate-y-8" alt="Team" />
-                         <img src="https://images.unsplash.com/photo-1581091226825-a6a2a5aee158?auto=format&fit=crop&w=400&q=80" className="rounded-2xl shadow-lg" alt="Factory" />
-                    </div>
-                </div>
-
-                <div className="bg-gray-50 rounded-2xl p-8 text-center border border-gray-100">
-                    <h3 className="text-2xl font-bold text-gray-800 mb-6">{lang === 'ar' ? 'لماذا تختارنا؟' : 'Neden Biz?'}</h3>
-                    <div className="grid md:grid-cols-3 gap-8">
-                        <div>
-                            <div className="w-16 h-16 bg-blue-100 text-blue-600 rounded-full flex items-center justify-center text-3xl mx-auto mb-4">
-                                <i className="fas fa-print"></i>
-                            </div>
-                            <h4 className="font-bold text-xl mb-2">{lang === 'ar' ? 'أحدث المعدات' : 'Son Teknoloji'}</h4>
-                            <p className="text-gray-500">{lang === 'ar' ? 'نستخدم أحدث ماكينات الطباعة لضمان أفضل النتائج.' : 'En iyi sonuçlar için son teknoloji baskı makineleri kullanıyoruz.'}</p>
-                        </div>
-                        <div>
-                            <div className="w-16 h-16 bg-green-100 text-green-600 rounded-full flex items-center justify-center text-3xl mx-auto mb-4">
-                                <i className="fas fa-palette"></i>
-                            </div>
-                            <h4 className="font-bold text-xl mb-2">{lang === 'ar' ? 'تصاميم إبداعية' : 'Yaratıcı Tasarım'}</h4>
-                            <p className="text-gray-500">{lang === 'ar' ? 'فريق تصميم محترف يحول أفكارك إلى واقع.' : 'Fikirlerinizi gerçeğe dönüştüren profesyonel tasarım ekibi.'}</p>
-                        </div>
-                        <div>
-                            <div className="w-16 h-16 bg-purple-100 text-purple-600 rounded-full flex items-center justify-center text-3xl mx-auto mb-4">
-                                <i className="fas fa-headset"></i>
-                            </div>
-                            <h4 className="font-bold text-xl mb-2">{lang === 'ar' ? 'دعم مستمر' : 'Sürekli Destek'}</h4>
-                            <p className="text-gray-500">{lang === 'ar' ? 'خدمة عملاء مميزة ومتابعة ما بعد البيع.' : 'Mükemmel müşteri hizmetleri ve satış sonrası destek.'}</p>
-                        </div>
-                    </div>
-                </div>
-            </div>
+    <div className="bg-white min-h-screen text-slate-900 py-10 md:py-16 animate-fade-in">
+      <div className="w-full max-w-7xl mx-auto px-4 md:px-8 space-y-16 md:space-y-24">
+        
+        {/* Hero & Intro Section - Wide & Airy */}
+        <div className="text-center max-w-4xl mx-auto space-y-6">
+          <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-orange-50 text-orange-600 text-xs font-bold tracking-wide">
+            <i className="fas fa-certificate text-orange-500"></i>
+            <span>{isAr ? 'منذ عام 1997' : '1997\'den Beri'}</span>
+          </div>
+          
+          <h1 className="text-3xl md:text-5xl font-black text-slate-900 tracking-tight leading-tight">
+            {isAr ? 'شركة علاء للإعلانات والطباعة الرقمية' : 'Alaa Reklam ve Dijital Baskı Şirketi'}
+          </h1>
+          
+          <p className="text-base md:text-xl text-slate-600 leading-relaxed font-medium max-w-3xl mx-auto">
+            {isAr
+              ? 'نبتكر حلول الطباعة والحلول الإعلانية المتكاملة بأسلوب عصري يدمج بين الدقة الهندسية والفن الرفيع لتعزيز حضور مشروعك وتميز هويتك.'
+              : 'İşinizin kimliğini öne çıkarmak için mühendislik hassasiyetini ve sanatsal dokunuşları birleştiren modern baskı ve reklam çözümleri sunuyoruz.'}
+          </p>
         </div>
+
+        {/* Corporate Story & High-Res Image Balance */}
+        <div className="grid md:grid-cols-2 gap-10 md:gap-16 items-center">
+          <div className="space-y-6 text-slate-700 leading-loose text-base md:text-lg">
+            <h2 className="text-2xl md:text-3xl font-bold text-slate-900 border-b border-slate-100 pb-3">
+              {isAr ? 'قصة نجاحنا ورؤيتنا' : 'Hikayemiz ve Vizyonumuz'}
+            </h2>
+            <p>
+              {isAr
+                ? 'تأسست "شركة علاء الإعلانية" كصرح متكامل في عالم الطباعة والحلول التسويقية. على مدار أكثر من أربعة وعشرين عاماً، عملنا بشغف متواصل لتطوير تقنيات الطباعة الحرارية والمجسمات واللوحات الإعلانية والتغليف.'
+                : 'Alaa Reklam Şirketi, baskı ve pazarlama çözümleri dünyasında entegre bir merkez olarak kuruldu. 24 yılı aşkın süredir dijital baskı, açık hava reklamcılığı, ambalaj ve kurumsal kimlik alanlarında aralıksız çalışıyoruz.'}
+            </p>
+            <p>
+              {isAr
+                ? 'واليوم، تمثل منصتنا الرقمية أحدث محطة في مسيرتنا، حيث نتيح لعملائنا في جميع أرجاء تركيا رفع تصاميمهم ومتابعة طلباتهم بدقة متناهية وسرعة قياسية.'
+                : 'Bugün dijital platformumuz, Türkiye genelindeki müşterilerimizin tasarımlarını yüklemelerini, anlık fiyatlandırma almalarını ve siparişlerini canlı takip etmelerini sağlayan en gelişmiş altyapıyı sunmaktadır.'}
+            </p>
+            
+            <div className="pt-2 flex items-center gap-4 text-sm font-semibold text-orange-600">
+              <span className="w-8 h-0.5 bg-orange-500"></span>
+              <span>{isAr ? 'جودة معتمدة وشحن آمن لجميع الولايات' : 'Tüm illere garantili ve hızlı teslimat'}</span>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-4">
+            <div className="space-y-4">
+              <img
+                src="https://images.unsplash.com/photo-1562654501-a0ccc0fc3fb1?auto=format&fit=crop&w=600&q=80"
+                alt="Digital Printing Technology"
+                className="w-full h-56 md:h-72 object-cover rounded-2xl shadow-sm hover:opacity-95 transition duration-300"
+              />
+              <div className="p-5 bg-slate-50 rounded-2xl border border-slate-100">
+                <p className="text-2xl font-black text-slate-900">+10,000</p>
+                <p className="text-xs text-slate-500 font-medium mt-1">
+                  {isAr ? 'مشروع إعلاني وطباعي منجز' : 'Tamamlanan Proje'}
+                </p>
+              </div>
+            </div>
+
+            <div className="space-y-4 pt-6">
+              <div className="p-5 bg-slate-900 text-white rounded-2xl">
+                <p className="text-2xl font-black text-orange-400">100%</p>
+                <p className="text-xs text-slate-300 font-medium mt-1">
+                  {isAr ? 'ضمان الجودة والدقة' : 'Kalite Garantisi'}
+                </p>
+              </div>
+              <img
+                src="https://images.unsplash.com/photo-1581091226825-a6a2a5aee158?auto=format&fit=crop&w=600&q=80"
+                alt="Factory & Production"
+                className="w-full h-56 md:h-72 object-cover rounded-2xl shadow-sm hover:opacity-95 transition duration-300"
+              />
+            </div>
+          </div>
+        </div>
+
+        {/* Pillars / Features Grid - No Tight Boxing */}
+        <div className="py-8 border-t border-b border-slate-100">
+          <div className="text-center max-w-2xl mx-auto mb-12">
+            <h3 className="text-2xl md:text-3xl font-bold text-slate-900">
+              {isAr ? 'لماذا يفضل العملاء شركة علاء؟' : 'Neden Alaa Reklam?'}
+            </h3>
+            <p className="text-slate-500 text-sm mt-2">
+              {isAr ? 'ركائز متينة تجعلنا الخيار الأول للمؤسسات والأفراد' : 'Bizi tercih etmeniz için temel nedenler'}
+            </p>
+          </div>
+
+          <div className="grid md:grid-cols-3 gap-8 md:gap-12">
+            <div className="space-y-3">
+              <div className="w-12 h-12 rounded-xl bg-orange-50 text-orange-600 flex items-center justify-center text-xl font-bold">
+                <i className="fas fa-print"></i>
+              </div>
+              <h4 className="text-lg font-bold text-slate-900">
+                {isAr ? 'أحدث المعدات اليابانية' : 'Son Teknoloji Ekipmanlar'}
+              </h4>
+              <p className="text-slate-600 text-sm leading-relaxed">
+                {isAr
+                  ? 'نعتمد على آلات طباعة رقمية وقص ليزري عالية الدقة تضمن ثبات الألوان ووضوح التفاصيل الصغرى.'
+                  : 'En yüksek renk doğruluğu ve keskin detaylar için gelişmiş dijital baskı makineleri kullanıyoruz.'}
+              </p>
+            </div>
+
+            <div className="space-y-3">
+              <div className="w-12 h-12 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center text-xl font-bold">
+                <i className="fas fa-pen-nib"></i>
+              </div>
+              <h4 className="text-lg font-bold text-slate-900">
+                {isAr ? 'فريق تصميم واستشارات هندسية' : 'Uzman Tasarım & Danışmanlık'}
+              </h4>
+              <p className="text-slate-600 text-sm leading-relaxed">
+                {isAr
+                  ? 'نساعدك في إعداد وتدقيق ملفات الطباعة واختيار الخامات المناسبة لتحقيق أفضل نتيجة بصرية لمشروعك.'
+                  : 'Baskı dosyalarınızı kontrol ediyor, doğru malzeme seçiminde profesyonel rehberlik sunuyoruz.'}
+              </p>
+            </div>
+
+            <div className="space-y-3">
+              <div className="w-12 h-12 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center text-xl font-bold">
+                <i className="fas fa-truck-fast"></i>
+              </div>
+              <h4 className="text-lg font-bold text-slate-900">
+                {isAr ? 'سرعة التنفيذ والتسليم' : 'Hızlı Üretim ve Teslimat'}
+              </h4>
+              <p className="text-slate-600 text-sm leading-relaxed">
+                {isAr
+                  ? 'منظومة عمل متكاملة تضمن تجهيز الشحنات خلال 24-48 ساعة مع إمكانية التتبع الحي المباشر.'
+                  : '24-48 saat içerisinde hazırlanan siparişleriniz canlı kargo takibi ile adresinize ulaştırılır.'}
+              </p>
+            </div>
+          </div>
+        </div>
+
+        {/* Minimalist Corporate Contact Banner */}
+        <div className="flex flex-col md:flex-row items-center justify-between gap-6 py-8">
+          <div className="space-y-1 text-center md:text-start">
+            <h3 className="text-xl md:text-2xl font-bold text-slate-900">
+              {isAr ? 'هل لديك مشروع أو استفسار خاص؟' : 'Projeniz için özel bir teklif mi istiyorsunuz?'}
+            </h3>
+            <p className="text-slate-500 text-sm">
+              {isAr ? 'فريقنا الإستشاري جاهز لمساعدتك في اختيار أفضل المواصفات.' : 'Ekibimiz size yardımcı olmaktan mutluluk duyar.'}
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={handleContactClick}
+            className="bg-slate-900 hover:bg-slate-800 text-white font-bold text-sm px-6 py-3.5 rounded-xl transition duration-300 shadow-sm cursor-pointer shrink-0"
+          >
+            {isAr ? 'التواصل مع قسم المبيعات' : 'İletişime Geçin'}
+          </button>
+        </div>
+
+      </div>
     </div>
   );
 };

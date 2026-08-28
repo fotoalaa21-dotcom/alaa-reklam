@@ -224,7 +224,8 @@ export const findCategoryForSearch = (term: string, lang: 'ar' | 'tr'): number |
     const matchedProd = PRODUCTS_DB.find(prod => {
       const normNameAr = normalizeText(prod.nameAr);
       const normNameTr = normalizeText(prod.nameTr);
-      const normKws = normalizeText(prod.keywords || '');
+      const kwString = Array.isArray(prod.keywords) ? prod.keywords.join(" ") : (prod.keywords || '');
+      const normKws = normalizeText(kwString);
       // @ts-ignore
       const normTags = normalizeText(Array.isArray(prod.tags) ? prod.tags.join(" ") : (prod.tags || ''));
       return queryTokens.every(token => normNameAr.includes(token) || normNameTr.includes(token) || normKws.includes(token) || normTags.includes(token));
@@ -274,7 +275,7 @@ export const semanticSearchProducts = (
     // Multi-field aggregation
     const nameStr = `${p.nameAr} ${p.nameTr}`;
     const descStr = `${p.descAr} ${p.descTr || ""}`;
-    const kwStr = p.keywords || "";
+    const kwStr = Array.isArray(p.keywords) ? p.keywords.join(" ") : (p.keywords || "");
     // @ts-ignore
     const tagStr = Array.isArray(p.tags) ? p.tags.join(" ") : (p.tags || "");
     const catStr = cat ? `${cat.nameAr} ${cat.nameTr}` : "";

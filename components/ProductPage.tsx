@@ -1,11 +1,14 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Lang, Product, CartItem, User } from '../types';
 import { PRODUCTS_DB, CATEGORIES } from '../constants';
 import { LogoVisualizer } from './LogoVisualizer';
 import { getProductRatingData, addProductReview } from '../ratings';
 import { saveUserToFirestore, saveDesignRequestToFirestore } from '../firebaseService';
 import { ref, uploadBytes, getDownloadURL } from "firebase/storage";
-import { storage } from "../firebase";
+import { collection, addDoc } from "firebase/firestore";
+import { db, storage } from "../firebase";
+import { useCurrency } from '../CurrencyContext';
+import DpiCheckerBadge from './DpiCheckerBadge';
 
 const getProductSpecs = (productId: string, catId: number, isAr: boolean): string[] => {
   const specsMap: Record<string, { ar: string[]; tr: string[] }> = {
@@ -218,6 +221,13 @@ interface ProductPageProps {
   prefilledHeight?: string;
   currentUser: User | null;
   setCurrentUser: (user: User | null) => void;
+  favorites?: string[];
+  toggleFavorite?: (productId: string) => void;
+  previousPage?: string;
+  cartCount?: number;
+  cart?: CartItem[];
+  removeFromCart?: (id: string) => void;
+  updateCartQuantity?: (id: string, qty: number) => void;
 }
 
 export const ProductPage: React.FC<ProductPageProps> = React.memo(({
@@ -229,9 +239,30 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
   prefilledWidth = "",
   prefilledHeight = "",
   currentUser,
-  setCurrentUser
+  setCurrentUser,
+  favorites,
+  toggleFavorite,
+  previousPage = 'home',
+  cartCount = 0,
+  cart,
+  removeFromCart,
+  updateCartQuantity,
 }) => {
+  const { formatPrice } = useCurrency();
   const isAr = lang === 'ar';
+
+  // Area Dimensions Popup Modal State
+  const [isDimensionsModalOpen, setIsDimensionsModalOpen] = useState(false);
+  const widthInputRef = useRef<HTMLInputElement>(null);
+  const heightInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (isDimensionsModalOpen) {
+      setTimeout(() => {
+        widthInputRef.current?.focus();
+      }, 120);
+    }
+  }, [isDimensionsModalOpen]);
   
   // Rating states
   const [ratingData, setRatingData] = useState(() => getProductRatingData(product.id, lang));
@@ -242,8 +273,32 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
   const [shareCopied, setShareCopied] = useState(false);
   const [actionError, setActionError] = useState("");
 
+  // Ask Question to Manager / Admin Modal state
+  const [isAskManagerOpen, setIsAskManagerOpen] = useState(false);
+  const [managerQuestionText, setManagerQuestionText] = useState("");
+  const [managerQuestionSent, setManagerQuestionSent] = useState(false);
+
   // Layout tabs: specifications vs instructions vs reviews
   const [activeTab, setActiveTab] = useState<'specs' | 'instructions' | 'reviews'>('specs');
+
+  // Sticky bottom bar always visible on product page
+  const [showStickyHeader, setShowStickyHeader] = useState(true);
+  const [isSideCartCollapsed, setIsSideCartCollapsed] = useState(false);
+
+  useEffect(() => {
+    setShowStickyHeader(true);
+  }, []);
+
+  // Retrieve current cart items safely
+  const cartItems = cart || (() => {
+    try {
+      const saved = localStorage.getItem('alaa_cart');
+      return saved ? JSON.parse(saved) : [];
+    } catch (e) {
+      return [];
+    }
+  })();
+  const totalCartAmount = cartItems.reduce((sum: number, item: any) => sum + (Number(item.price) || 0), 0);
 
   // Quantity and Customization states
   const [quantity, setQuantity] = useState(1);
@@ -258,9 +313,12 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
   const [calcNote, setCalcNote] = useState("");
 
   // 🎨 Custom Design states
+  const [designOption, setDesignOption] = useState<'upload' | 'request_service'>('upload');
+  const [designRequestNotes, setDesignRequestNotes] = useState("");
   const [isCustomDesignOpen, setIsCustomDesignOpen] = useState(false);
   const [customFileName, setCustomFileName] = useState("");
   const [customFileData, setCustomFileData] = useState("");
+  const [uploadedFileObj, setUploadedFileObj] = useState<File | null>(null);
   const [customNote, setCustomNote] = useState("");
   const [isDragging, setIsDragging] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
@@ -272,9 +330,19 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
       return;
     }
     setCustomFileName(file.name);
+    setUploadedFileObj(file);
     setIsUploading(true);
     try {
-      const storageRef = ref(storage, `design_requests/${product.id}/${Date.now()}_${file.name}`);
+      const fileExtension = file.name.split('.').pop() || '';
+      // Generate unique UUID for filename
+      const uuid = 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function(c) {
+        const r = Math.random() * 16 | 0;
+        const v = c === 'x' ? r : (r & 0x3 | 0x8);
+        return v.toString(16);
+      });
+      const uniqueFileName = `${uuid}.${fileExtension}`;
+
+      const storageRef = ref(storage, `design_requests/${product.id}/${uniqueFileName}`);
       const snapshot = await uploadBytes(storageRef, file);
       const downloadUrl = await getDownloadURL(snapshot.ref);
       setCustomFileData(downloadUrl);
@@ -337,8 +405,25 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
     if (prefilledHeight) setHeight(prefilledHeight);
   }, [prefilledWidth, prefilledHeight]);
 
-  // Calculate price
-  const basePrice = selectedVariant ? (selectedVariant.price || 0) : (product.price || 0);
+  // Auto select first variant if available
+  useEffect(() => {
+    if (product?.variants && product.variants.length > 0 && !selectedVariant) {
+      setSelectedVariant(product.variants[0]);
+    }
+  }, [product]);
+
+  // Calculate price with reliable fallback
+  const getBasePrice = () => {
+    if (selectedVariant && selectedVariant.price && selectedVariant.price > 0) return selectedVariant.price;
+    if (product?.variants && product.variants.length > 0) {
+      const vWithPrice = product.variants.find(v => v.price && v.price > 0);
+      if (vWithPrice) return vWithPrice.price;
+    }
+    if (product?.price && product.price > 0) return product.price;
+    return 150; // Fallback to avoid 0 TL bug
+  };
+
+  const basePrice = getBasePrice();
   let finalItemPrice = basePrice;
   let computedArea = 0;
 
@@ -353,13 +438,32 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
 
   const totalCost = finalItemPrice * quantity;
 
-  // Handle Add to Cart
+  // Handle Add to Cart (Triggers measurement modal if area product)
   const handleAddToCartClick = () => {
     if (!currentUser) {
       setActionError(isAr ? "⚠️ يرجى تسجيل الدخول أولاً للتمكن من إضافة المنتجات للسلة وإجراء الطلب." : "⚠️ Sepete eklemek ve sipariş vermek için lütfen önce giriş yapın.");
       return;
     }
     setActionError("");
+
+    // If product is measurement/area based, trigger dimensions popup modal first
+    if (product.pricingMode === 'area') {
+      setIsDimensionsModalOpen(true);
+      return;
+    }
+
+    executeAddToCart();
+  };
+
+  const executeAddToCart = () => {
+    let combinedNote = calcNote.trim();
+    if (designOption === 'request_service') {
+      const designMsg = isAr
+        ? `🎨 [طلب خدمة تصميم مخصص من المنصة]: ${designRequestNotes.trim() || 'يرجى التواصل عبر المنصة للتصميم'}`
+        : `🎨 [Alâ Reklam Özel Tasarım Talebi]: ${designRequestNotes.trim() || 'Platform üzerinden tasarım detayı alınacak'}`;
+      combinedNote = combinedNote ? `${designMsg} | ${combinedNote}` : designMsg;
+    }
+
     const item: CartItem = {
       id: `CART-${Date.now()}`,
       productId: product.id,
@@ -371,16 +475,18 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
       height: product.pricingMode === 'area' ? parseFloat(height) : undefined,
       area: product.pricingMode === 'area' ? computedArea : undefined,
       hasBleed: product.pricingMode === 'area' ? hasBleed : undefined,
-      note: calcNote.trim() || undefined,
+      note: combinedNote || undefined,
       image: customFileData || product.image,
-      fileName: customFileName || undefined,
+      fileName: customFileName || (designOption === 'request_service' ? (isAr ? '✨ طلب تصميم خاص من فريق علاء ريكلام' : '✨ Alâ Reklam Özel Tasarım') : undefined),
       fileUrl: customFileData || undefined
     };
     addToCart(item);
     
-    // Reset file upload state
+    // Reset file upload state & close dimensions modal
     setCustomFileName("");
     setCustomFileData("");
+    setDesignRequestNotes("");
+    setIsDimensionsModalOpen(false);
   };
 
   // Handle direct share link
@@ -489,15 +595,138 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
   })();
 
   return (
-    <div className="container mx-auto px-4 py-8 max-w-7xl font-sans">
+    <div className="w-full max-w-[1400px] mx-auto px-3 sm:px-6 lg:px-8 pt-5 md:pt-8 pb-28 md:pb-12 font-sans relative">
+      
+      {/* STICKY TOP HEADER ON SCROLL (Desktop only) */}
+      {showStickyHeader && (
+        <div className="hidden md:block fixed top-[60px] sm:top-[68px] md:top-[76px] left-0 right-0 z-[90] bg-white/95 backdrop-blur-md border-b border-slate-200 shadow-md py-2 px-3 md:px-6 transition-all duration-300 animate-fade-in">
+          <div className="max-w-7xl mx-auto flex items-center justify-between gap-2.5">
+            
+            {/* Right: Product Image + Title + Price */}
+            <div className="flex items-center gap-2.5 min-w-0">
+              <img 
+                src={product.image} 
+                alt={isAr ? product.nameAr : product.nameTr} 
+                className="w-9 h-9 md:w-10 md:h-10 object-cover rounded-lg border border-slate-200 shrink-0" 
+              />
+              <div className="min-w-0">
+                <h4 className="text-xs md:text-sm font-black text-slate-800 truncate max-w-[110px] sm:max-w-[200px] md:max-w-xs">
+                  {isAr ? product.nameAr : product.nameTr}
+                </h4>
+                <span className="text-xs font-black font-mono text-orange-600">
+                  {formatPrice(totalCost)}
+                </span>
+              </div>
+            </div>
+
+            {/* Center: Anchor Tabs on Desktop */}
+            <div className="hidden lg:flex items-center gap-3 text-xs font-bold text-slate-600">
+              <button 
+                type="button"
+                onClick={() => {
+                  const el = document.getElementById('section-similar') || document.getElementById('product-tabs-section');
+                  el?.scrollIntoView({ behavior: 'smooth' });
+                }} 
+                className="hover:text-orange-600 transition cursor-pointer whitespace-nowrap"
+              >
+                {isAr ? 'منتجات مشابهة' : 'Benzer Ürünler'}
+              </button>
+              <span className="text-slate-300">|</span>
+              <button 
+                type="button"
+                onClick={() => {
+                  const el = document.getElementById('section-shoppers-viewed') || document.getElementById('product-tabs-section');
+                  el?.scrollIntoView({ behavior: 'smooth' });
+                }} 
+                className="hover:text-orange-600 transition cursor-pointer whitespace-nowrap"
+              >
+                {isAr ? 'ما شاهده المتسوقون' : 'İncelediğiniz Ürünler'}
+              </button>
+              <span className="text-slate-300">|</span>
+              <button 
+                type="button"
+                onClick={() => {
+                  setActiveTab('reviews');
+                  document.getElementById('product-tabs-section')?.scrollIntoView({ behavior: 'smooth' });
+                }} 
+                className="hover:text-orange-600 transition cursor-pointer whitespace-nowrap"
+              >
+                {isAr ? 'التعليقات على المنتج' : 'Değerlendirmeler'}
+              </button>
+              <span className="text-slate-300">|</span>
+              <button 
+                type="button"
+                onClick={() => {
+                  setActiveTab('specs');
+                  document.getElementById('product-tabs-section')?.scrollIntoView({ behavior: 'smooth' });
+                }} 
+                className="hover:text-orange-600 transition cursor-pointer whitespace-nowrap"
+              >
+                {isAr ? 'تفاصيل المنتج' : 'Ürün Detayları'}
+              </button>
+            </div>
+
+            {/* Left: Design Checkbox Option & Add to Cart & Heart & Chat */}
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+              <label className={`hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 md:px-3 md:py-2 rounded-xl border border-amber-300 cursor-pointer select-none text-xs font-black transition ${
+                designOption === 'request_service' 
+                  ? 'bg-amber-500 text-slate-950 shadow-xs' 
+                  : 'bg-amber-50 hover:bg-amber-100 text-amber-900'
+              }`}>
+                <input
+                  type="checkbox"
+                  checked={designOption === 'request_service'}
+                  onChange={(e) => setDesignOption(e.target.checked ? 'request_service' : 'upload')}
+                  className="w-3.5 h-3.5 accent-amber-900 text-amber-900 rounded cursor-pointer"
+                />
+                <span className="flex items-center gap-1">
+                  <span>🎨</span>
+                  <span className="hidden md:inline">{isAr ? 'طلب خيار تصميم' : 'Tasarım Seçeneği'}</span>
+                </span>
+              </label>
+
+              <button
+                type="button"
+                onClick={handleAddToCartClick}
+                className="px-3 md:px-4 py-2 bg-orange-500 hover:bg-orange-600 text-white text-xs font-black rounded-xl transition shadow-xs flex items-center gap-1.5 cursor-pointer active:scale-95"
+              >
+                <i className="fas fa-shopping-cart text-xs"></i>
+                <span className="whitespace-nowrap">{isAr ? 'إضافة إلى السلة' : 'Sepete Ekle'}</span>
+              </button>
+
+              {toggleFavorite && (
+                <button
+                  type="button"
+                  onClick={() => toggleFavorite(product.id)}
+                  className="w-8 h-8 md:w-9 md:h-9 bg-slate-100 hover:bg-slate-200 text-rose-500 rounded-xl flex items-center justify-center transition cursor-pointer shrink-0"
+                  title={isAr ? 'إضافة للمفضلة' : 'Favorilere Ekle'}
+                >
+                  <i className={`${favorites?.some(f => String(f) === String(product.id)) ? 'fas text-rose-500' : 'far text-slate-400'} fa-heart text-xs md:text-sm`}></i>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setIsAskManagerOpen(true)}
+                className="w-8 h-8 md:w-9 md:h-9 bg-amber-100 hover:bg-amber-200 text-amber-800 rounded-xl flex items-center justify-center transition cursor-pointer shrink-0"
+                title={isAr ? 'استفسار أو دردشة مع المسؤول' : 'Yöneticiye Soru Sor'}
+              >
+                <i className="fas fa-comments text-xs md:text-sm text-amber-700"></i>
+              </button>
+            </div>
+
+          </div>
+        </div>
+      )}
+      
       {/* 1. Breadcrumbs */}
-      <nav className="flex items-center gap-2 text-xs md:text-sm text-slate-500 mb-6 bg-white p-3.5 rounded-2xl border border-slate-100 shadow-sm">
-        <button onClick={() => setPage('home')} className="hover:text-blue-600 transition">
+      <nav className="hidden md:flex items-center gap-2 text-xs text-slate-500 mb-4 bg-white p-3 rounded-xl border border-slate-200 shadow-2xs flex-wrap">
+        <button onClick={() => setPage('home')} className="hover:text-orange-600 transition">
           <i className="fas fa-home mr-1"></i>
           {isAr ? 'الرئيسية' : 'Ana Sayfa'}
         </button>
         <i className={`fas fa-chevron-${isAr ? 'left' : 'right'} text-[10px] text-slate-300`}></i>
-        <button onClick={() => { setPage('shop'); }} className="hover:text-blue-600 transition">
+        <button onClick={() => { setPage('shop'); }} className="hover:text-orange-600 transition">
           {isAr ? 'المتجر' : 'Mağaza'}
         </button>
         {categoryName && (
@@ -508,104 +737,202 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
                 window.dispatchEvent(new CustomEvent('alaa-select-category', { detail: product.catId }));
                 setPage('shop');
               }} 
-              className="hover:text-blue-600 transition text-slate-500 font-medium truncate"
+              className="hover:text-orange-600 transition text-slate-500 font-medium truncate"
             >
               {categoryName}
             </button>
           </>
         )}
         <i className={`fas fa-chevron-${isAr ? 'left' : 'right'} text-[10px] text-slate-300`}></i>
-        <span className="text-blue-600 font-extrabold truncate">{isAr ? product.nameAr : product.nameTr}</span>
+        <span className="text-orange-600 font-bold truncate">{isAr ? product.nameAr : product.nameTr}</span>
       </nav>
 
-      {/* 2. Main Product Hero */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 bg-white rounded-3xl border border-slate-200/80 p-5 md:p-8 shadow-md">
+      {/* 2. Main Product Hero - Added pt-2 mt-1 for breathing room below fixed header */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 bg-white rounded-2xl border border-slate-200 p-4 md:p-6 shadow-2xs mt-2 md:mt-0">
         
         {/* Left Column: Product Image */}
-        <div className="lg:col-span-5 space-y-4">
-          <div className="aspect-square bg-slate-50 border border-slate-100 rounded-2xl overflow-hidden relative group shadow-sm">
+        <div className="lg:col-span-5 space-y-3">
+          <div className="aspect-square bg-slate-50 border border-slate-100 rounded-xl overflow-hidden relative group">
             <img 
               src={product.image} 
               alt={isAr ? product.nameAr : product.nameTr} 
-              className="w-full h-full object-cover group-hover:scale-105 transition duration-500"
+              className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
             />
+
+            {/* Wishlist Heart Top Left */}
+            {toggleFavorite && (
+              <button
+                type="button"
+                onClick={() => toggleFavorite(product.id)}
+                className="absolute top-2.5 left-2.5 w-9 h-9 bg-white/90 rounded-full shadow-xs text-rose-500 flex items-center justify-center transition active:scale-90 z-10 cursor-pointer"
+                title={isAr ? 'إضافة للمفضلة' : 'Favorilere Ekle'}
+              >
+                <i className={`${favorites?.some(f => String(f) === String(product.id)) ? 'fas text-rose-500 scale-110' : 'far text-slate-400'} fa-heart text-sm transition-transform`}></i>
+              </button>
+            )}
+
+            {/* Top Right Badges (Matching Image 3) */}
+            <div className="absolute top-2.5 right-2.5 flex flex-col gap-1 items-end z-10">
+              {product.catId === 23 || product.id === 'WEB-DEV' || product.id === 'WEB-DESIGN' ? (
+                <div className="bg-emerald-700/90 text-white text-[10px] font-black px-2.5 py-1 rounded-full shadow-md flex items-center gap-1 backdrop-blur-xs border border-emerald-300/30">
+                  <i className="fas fa-laptop-code text-emerald-200 text-[10px]"></i>
+                  <span>{isAr ? 'تصميم وتطوير مواقع 💻' : 'Web Tasarım & Yazılım 💻'}</span>
+                </div>
+              ) : null}
+              <div className="bg-slate-700/90 text-white text-[10px] font-bold px-2 py-0.5 rounded flex items-center gap-1 shadow-2xs backdrop-blur-xs">
+                <i className="fas fa-truck text-[9px]"></i>
+                <span>{isAr ? 'شحن مجاني' : 'Kargo Bedava'}</span>
+              </div>
+              <div className="bg-amber-400 text-slate-900 text-[10px] font-black px-2 py-0.5 rounded flex items-center gap-1 shadow-2xs">
+                <i className="fas fa-bolt text-[9px]"></i>
+                <span>{isAr ? 'فرص التسوق' : 'Fırsat Ürünü'}</span>
+              </div>
+            </div>
+
             {/* Direct Share Overlay Button */}
             <button
+              type="button"
               onClick={handleShareClick}
-              className={`absolute bottom-4 right-4 bg-white/95 backdrop-blur-md border border-slate-200/80 w-11 h-11 rounded-full shadow-lg flex items-center justify-center transition-all ${
-                shareCopied ? 'text-emerald-600 border-emerald-300 scale-110' : 'text-slate-700 hover:bg-slate-100 hover:text-blue-600'
+              className={`absolute bottom-2.5 right-2.5 bg-white/90 border border-slate-200 w-9 h-9 rounded-full shadow-xs flex items-center justify-center transition-all z-10 ${
+                shareCopied ? 'text-emerald-600 border-emerald-300 scale-110' : 'text-slate-700 hover:text-orange-600'
               }`}
               title={isAr ? 'مشاركة الرابط المباشر' : 'Ürün Linkini Paylaş'}
             >
-              <i className={`fas ${shareCopied ? 'fa-check' : 'fa-share-alt'}`}></i>
+              <i className={`fas ${shareCopied ? 'fa-check' : 'fa-share-alt'} text-xs`}></i>
             </button>
           </div>
-
-          {/* Badge Indicators */}
-          <div className="flex flex-wrap gap-2.5">
-            <span className="text-[10px] md:text-xs font-extrabold bg-blue-50 text-blue-800 border border-blue-100 px-3 py-1.5 rounded-xl flex items-center gap-1.5 shadow-sm">
-              <i className="fas fa-shield-alt text-blue-500"></i>
-              {isAr ? 'ضمان الجودة والوضوح 100%' : '100% Baskı Kalitesi Garantisi'}
-            </span>
-            <span className="text-[10px] md:text-xs font-extrabold bg-emerald-50 text-emerald-800 border border-emerald-100 px-3 py-1.5 rounded-xl flex items-center gap-1.5 shadow-sm">
-              <i className="fas fa-truck text-emerald-500"></i>
-              {isAr ? 'شحن سريع لكافة الولايات التركية' : 'Tüm Türkiye\'ye Hızlı Kargo'}
-            </span>
-          </div>
-
-          {/* Interactive Logo Visualizer Tool */}
-          <LogoVisualizer 
-            productImage={product.image} 
-            productName={isAr ? product.nameAr : product.nameTr} 
-            lang={lang} 
-          />
         </div>
 
-        {/* Right Column: Details & Customizer */}
-        <div className="lg:col-span-7 flex flex-col justify-between space-y-6">
-          <div className="space-y-4">
+        {/* Right Column: Details & Customizer (Clean Hierarchy: Title -> Description -> Rating) */}
+        <div className="lg:col-span-7 flex flex-col justify-between space-y-4 text-start">
+          <div className="space-y-3">
             
-            {/* Category and Title */}
-            <div className="space-y-1.5 text-start">
-              <span className="text-xs font-extrabold text-orange-500 uppercase tracking-widest block bg-orange-50 px-2.5 py-1 rounded-full w-max">
-                {categoryName}
-              </span>
-              <h1 className="text-xl md:text-2xl font-black text-slate-900 leading-snug">
-                {isAr ? product.nameAr : product.nameTr}
-              </h1>
-            </div>
+            {/* Title */}
+            <h1 className="text-base md:text-xl font-bold text-slate-900 leading-snug">
+              {isAr ? product.nameAr : product.nameTr}
+            </h1>
 
-            {/* Ratings Summary */}
-            <div className="flex items-center gap-2 border-b pb-4 border-slate-100 justify-start">
-              <span className="text-sm font-black text-amber-500 font-mono">{ratingData.average.toFixed(1)}</span>
-              <div className="flex text-yellow-400 text-xs gap-0.5">
+            {/* Product Description (Directly under product name as requested) */}
+            {(product.descAr || product.descTr) && (
+              <div className="text-slate-600 text-xs md:text-sm leading-relaxed text-start space-y-2 bg-slate-50/70 p-3.5 rounded-2xl border border-slate-200/60">
+                <p>{isAr ? product.descAr : product.descTr}</p>
+                {product.note && (
+                  <p className="text-xs text-orange-600 font-bold bg-orange-50/50 p-2.5 rounded-xl border border-orange-100">
+                    ⚠️ {product.note}
+                  </p>
+                )}
+              </div>
+            )}
+
+            {/* Ratings Line */}
+            <button 
+              type="button"
+              onClick={() => {
+                setActiveTab('reviews');
+                setTimeout(() => {
+                  const element = document.getElementById('product-tabs-section');
+                  if (element) {
+                    element.scrollIntoView({ behavior: 'smooth' });
+                  }
+                }, 100);
+              }}
+              className="flex items-center gap-1.5 justify-start hover:opacity-80 transition cursor-pointer"
+            >
+              <span className="text-xs font-bold text-amber-500 font-mono">{ratingData.average.toFixed(1)}</span>
+              <div className="flex text-yellow-400 text-[10px] gap-0.5">
                 {[1, 2, 3, 4, 5].map((star) => (
                   <i 
                     key={star} 
-                    className={`${ratingData.average >= star ? 'fas' : ratingData.average >= star - 0.5 ? 'fas fa-star-half-alt' : 'far'} fa-star`}
+                    className={ratingData.average >= star ? 'fas fa-star' : ratingData.average >= star - 0.5 ? 'fas fa-star-half-alt' : 'far fa-star'}
                   ></i>
                 ))}
               </div>
-              <span className="text-xs text-slate-400">({ratingData.count} {isAr ? 'تقييمات العملاء' : 'Müşteri Yorumu'})</span>
-            </div>
+              <span className="text-xs text-slate-400 font-medium hover:text-orange-600">
+                ({ratingData.count} {isAr ? 'تقييم' : 'Değerlendirme'})
+              </span>
+            </button>
 
-            {/* Description Details */}
-            <div className="text-slate-600 text-xs md:text-sm leading-relaxed text-start space-y-2">
-              <p>{isAr ? product.descAr : product.descTr}</p>
-              {product.note && (
-                <p className="text-xs text-orange-600 font-bold bg-orange-50/50 p-2.5 rounded-xl border border-orange-100">
-                  ⚠️ {product.note}
-                </p>
-              )}
+            {/* Ask Manager Quick Link */}
+            <div>
+              <button
+                type="button"
+                onClick={() => setIsAskManagerOpen(true)}
+                className="inline-flex items-center gap-1.5 text-xs text-slate-500 hover:text-orange-600 underline decoration-dotted transition cursor-pointer"
+              >
+                <i className="fas fa-comments text-orange-500"></i>
+                <span>{isAr ? 'طرح سؤال للمسؤول 💬' : 'Yöneticiye Soru Sor 💬'}</span>
+              </button>
             </div>
 
             {/* Interactive Options Panel */}
             <div className="bg-slate-50/80 border border-slate-200/60 p-4 md:p-5 rounded-3xl space-y-5 shadow-xs text-start">
-              {/* 3. Variant Selector */}
+              
+              {/* 4. Area Customizer Calculator (If pricingMode is area) - ORDERED FIRST AS REQUESTED FOR ALL MEASUREMENT PRODUCTS */}
+              {product.pricingMode === 'area' && (
+                <div className="space-y-4 text-start">
+                  <div className="bg-blue-50/50 border border-blue-100 p-4 rounded-2xl space-y-3">
+                    <div className="flex justify-between items-center border-b pb-1.5 border-blue-200/50">
+                      <span className="text-xs font-extrabold text-blue-900 flex items-center gap-1.5">
+                        <i className="fas fa-ruler-combined text-blue-600"></i>
+                        {isAr ? 'الأبعاد والقياسات (سم):' : 'Ölçüler (cm):'}
+                      </span>
+                      <span className="text-[10px] bg-blue-100 text-blue-800 font-bold px-2 py-0.5 rounded-md uppercase">
+                        m² Pricing
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-[11px] font-extrabold text-slate-600 mb-1">
+                          {isAr ? 'العرض (سم):' : 'Genişlik (cm):'}
+                        </label>
+                        <input
+                          type="number"
+                          min="10"
+                          max="1000"
+                          value={width}
+                          onChange={(e) => setWidth(e.target.value)}
+                          placeholder="100"
+                          className="w-full bg-white text-xs rounded-xl border border-slate-200 p-2.5 outline-none focus:border-blue-600 font-mono"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-extrabold text-slate-600 mb-1">
+                          {isAr ? 'الارتفاع (سم):' : 'Yükseklik (cm):'}
+                        </label>
+                        <input
+                          type="number"
+                          min="10"
+                          max="1000"
+                          value={height}
+                          onChange={(e) => setHeight(e.target.value)}
+                          placeholder="100"
+                          className="w-full bg-white text-xs rounded-xl border border-slate-200 p-2.5 outline-none focus:border-blue-600 font-mono"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-end gap-4 pt-1.5">
+                      <div className="text-right text-[11px] text-slate-500 font-bold">
+                        {isAr ? 'المساحة المحسوبة:' : 'Hesaplanan Alan:'} <span className="font-mono text-blue-700">{computedArea.toFixed(2)} m²</span>
+                      </div>
+                    </div>
+
+                    {/* Pricing alert rule description */}
+                    <p className="text-[10px] text-slate-400">
+                      💡 {isAr 
+                        ? 'ملاحظة: أقل كمية للحساب هي 1 متر مربع وفقاً لمعايير المطابع التركية.' 
+                        : 'Not: Matbaa standartları gereği faturalandırılan minimum alan 1 m²\'dir.'}
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              {/* 3. Variant Selector - ORDERED SECOND AS REQUESTED */}
               {product.variants && product.variants.length > 0 && (
                 <div className="space-y-2.5 text-start">
                   <span className="text-xs font-extrabold text-slate-700 block">
-                    {isAr ? '🎨 اختر المقاس أو نوع التصميم المطابق:' : '🎨 Ölçü veya Seçenek Seçiniz:'}
+                    {isAr ? 'الخيارات المتاحة:' : 'Seçenekler:'}
                   </span>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     {product.variants.map((v) => (
@@ -623,7 +950,7 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
                         )}
                         {v.price && (
                           <span className="text-xs font-bold text-blue-600 font-mono mt-1">
-                            {v.price} TL
+                            {formatPrice(v.price)}
                           </span>
                         )}
                       </button>
@@ -632,71 +959,168 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
                 </div>
               )}
 
-            {/* 4. Area Customizer Calculator (If pricingMode is area) */}
-            {product.pricingMode === 'area' && (
-              <div className="space-y-4 text-start">
-                <div className="bg-blue-50/50 border border-blue-100 p-4 rounded-2xl space-y-3">
-                  <div className="flex justify-between items-center border-b pb-1.5 border-blue-200/50">
-                    <span className="text-xs font-extrabold text-blue-900 flex items-center gap-1.5">
-                      <i className="fas fa-calculator text-blue-600"></i>
-                      {isAr ? '📐 حاسبة المساحة والتكلفة المخصصة:' : '📐 Özel Alan ve Fiyat Hesaplama:'}
-                    </span>
-                    <span className="text-[10px] bg-blue-100 text-blue-800 font-bold px-2 py-0.5 rounded-md uppercase">
-                      m² Pricing
-                    </span>
-                  </div>
+            {/* 🎨 Design Option Selector (Ready File vs Request Custom Design) */}
+            <div className="space-y-3 text-start bg-slate-50/80 p-4 rounded-2xl border border-slate-200">
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setDesignOption('upload')}
+                  className={`p-3 rounded-xl border text-xs font-black transition flex flex-col items-center justify-center gap-1.5 text-center cursor-pointer ${
+                    designOption === 'upload'
+                      ? 'bg-blue-600 text-white border-blue-600 shadow-md ring-2 ring-blue-300'
+                      : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                  }`}
+                >
+                  <i className="fas fa-file-upload text-base"></i>
+                  <span>{isAr ? 'لدي تصميم جاهز' : 'Hazır Tasarımım Var'}</span>
+                  <span className="text-[9px] opacity-80 font-normal">{isAr ? 'رفع ملف PDF, AI, PSD, CDR' : 'Dosya Yükle (PDF, AI, PSD, CDR)'}</span>
+                </button>
 
-                  <div className="grid grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-[11px] font-extrabold text-slate-600 mb-1">
-                        {isAr ? 'العرض (سم):' : 'Genişlik (cm):'}
-                      </label>
-                      <input
-                        type="number"
-                        min="10"
-                        max="1000"
-                        value={width}
-                        onChange={(e) => setWidth(e.target.value)}
-                        placeholder="100"
-                        className="w-full bg-white text-xs rounded-xl border border-slate-200 p-2.5 outline-none focus:border-blue-600 font-mono"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[11px] font-extrabold text-slate-600 mb-1">
-                        {isAr ? 'الارتفاع (سم):' : 'Yükseklik (cm):'}
-                      </label>
-                      <input
-                        type="number"
-                        min="10"
-                        max="1000"
-                        value={height}
-                        onChange={(e) => setHeight(e.target.value)}
-                        placeholder="100"
-                        className="w-full bg-white text-xs rounded-xl border border-slate-200 p-2.5 outline-none focus:border-blue-600 font-mono"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="flex items-center justify-end gap-4 pt-1.5">
-                    <div className="text-right text-[11px] text-slate-500 font-bold">
-                      {isAr ? 'المساحة المحسوبة:' : 'Hesaplanan Alan:'} <span className="font-mono text-blue-700">{computedArea.toFixed(2)} m²</span>
-                    </div>
-                  </div>
-
-                  {/* Pricing alert rule description */}
-                  <p className="text-[10px] text-slate-400">
-                    💡 {isAr 
-                      ? 'ملاحظة: أقل كمية للحساب هي 1 متر مربع وفقاً لمعايير المطابع التركية.' 
-                      : 'Not: Matbaa standartları gereği faturalandırılan minimum alan 1 m²\'dir.'}
-                  </p>
-                </div>
+                <button
+                  type="button"
+                  onClick={() => setDesignOption('request_service')}
+                  className={`p-3 rounded-xl border text-xs font-black transition flex flex-col items-center justify-center gap-1.5 text-center cursor-pointer ${
+                    designOption === 'request_service'
+                      ? 'bg-amber-500 text-slate-950 border-amber-500 shadow-md ring-2 ring-amber-300'
+                      : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                  }`}
+                >
+                  <i className="fas fa-magic text-base text-amber-950"></i>
+                  <span>{isAr ? 'أريد تصميم خاص (نحن نصممه لك) ✨' : 'Özel Tasarım İstiyorum ✨'}</span>
+                  <span className="text-[9px] opacity-90 font-bold">{isAr ? 'فريقنا يصممه لك + بروفا للواتساب' : 'Tasarım Ekibimiz Hazırlasın'}</span>
+                </button>
               </div>
-            )}
+
+              {/* Tab 1 Content: Upload Ready File */}
+              {designOption === 'upload' ? (
+                <div className="space-y-2 pt-1 animate-fade-in">
+                  <div 
+                    onDragOver={handleDragOver}
+                    onDragLeave={handleDragLeave}
+                    onDrop={handleDrop}
+                    onClick={() => fileInputRef.current?.click()}
+                    className={`border-2 border-dashed rounded-xl p-3.5 text-center cursor-pointer transition duration-300 flex flex-col items-center justify-center gap-1.5 group bg-white ${
+                      isDragging ? 'border-blue-500 bg-blue-50/50' : 'border-slate-300 hover:border-blue-500 hover:bg-slate-50'
+                    }`}
+                  >
+                    <input 
+                      type="file"
+                      ref={fileInputRef}
+                      className="hidden"
+                      onChange={handleCustomFileChange}
+                      accept="image/*,.pdf,.ai,.psd,.cdr,.eps"
+                    />
+                    
+                    {isUploading ? (
+                      <div className="flex flex-col items-center gap-1">
+                        <i className="fas fa-spinner fa-spin text-blue-600 text-lg"></i>
+                        <span className="text-[10px] font-bold text-slate-600">
+                          {isAr ? 'جاري الرفع إلى Firebase Storage...' : 'Firebase Storage\'a yükleniyor...'}
+                        </span>
+                      </div>
+                    ) : customFileName ? (
+                      <div className="flex items-center justify-between w-full px-2" onClick={(e) => e.stopPropagation()}>
+                        <div className="flex items-center gap-2 truncate text-start">
+                          <i className="fas fa-check-circle text-emerald-500 text-base shrink-0"></i>
+                          <span className="text-[11px] font-bold text-slate-700 truncate max-w-[200px] sm:max-w-[300px]">
+                            {customFileName}
+                          </span>
+                        </div>
+                        <button 
+                          type="button" 
+                          onClick={() => {
+                            setCustomFileName("");
+                            setCustomFileData("");
+                            setUploadedFileObj(null);
+                          }}
+                          className="text-[10px] text-red-500 hover:text-red-700 font-bold bg-red-50 hover:bg-red-100 px-2 py-1 rounded-md transition"
+                        >
+                          {isAr ? 'إزالة' : 'Kaldır'}
+                        </button>
+                      </div>
+                    ) : (
+                      <>
+                        <i className="fas fa-cloud-upload-alt text-slate-400 group-hover:text-blue-500 text-xl transition duration-300"></i>
+                        <div>
+                          <span className="block text-xs font-bold text-slate-700">
+                            {isAr ? 'اضغط لاختيار ملف التصميم أو اسحبه هنا' : 'Dosyayı buraya sürükleyin veya seçin'}
+                          </span>
+                          <span className="block text-[9px] text-slate-400 mt-0.5">
+                            {isAr ? 'يدعم رفع ملفات PDF, AI, PSD, CDR والصور (JPG/PNG)' : 'PDF, AI, PSD, CDR ve Görsel dosyaları desteklenir'}
+                          </span>
+                        </div>
+                      </>
+                    )}
+                  </div>
+
+                  {/* Direct DPI & Vector Print File Quality Check Badge */}
+                  {customFileName && (
+                    <DpiCheckerBadge file={uploadedFileObj} fileName={customFileName} lang={lang} />
+                  )}
+                </div>
+              ) : (
+                /* Tab 2 Content: Request Custom Design from Alâ Reklam */
+                <div className="bg-amber-50/80 border border-amber-200 rounded-2xl p-4 space-y-3 animate-fade-in text-start">
+                  <div className="flex items-start gap-2.5 border-b border-amber-200/60 pb-2.5">
+                    <div className="w-8 h-8 rounded-full bg-amber-400 text-slate-950 font-black flex items-center justify-center shrink-0 shadow-xs">
+                      <i className="fas fa-user-tie text-xs"></i>
+                    </div>
+                    <div>
+                      <strong className="text-xs font-black text-slate-900 block">
+                        {isAr ? 'خدمة التصميم المخصص من فريق علاء ريكلام ✨' : 'Alâ Reklam Özel Tasarım Hizmeti ✨'}
+                      </strong>
+                      <p className="text-[11px] text-slate-700 mt-0.5 leading-relaxed font-bold">
+                        {isAr
+                          ? 'فريق المصممين المحترفين لدينا سيقوم بإعداد تصميمك الخاص بالكامل وإرسال المسودة المبدئية مباشرة داخل المنصة لمراجعتها وتعديلها حتى اعتمادك النهائي قبل الطباعة!'
+                          : 'Tasarım ekibimiz istediğiniz tasarımı hazırlayıp platform üzerinden onayınıza sunacaktır.'}
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Input for design instruction details */}
+                  <div className="space-y-1">
+                    <label className="block text-[11px] font-black text-slate-800">
+                      {isAr ? 'اكتب تفاصيل الفكرة، الألوان والنصوص المطلوبة للتصميم:' : 'Tasarımda Yazılacak Metinler & Detaylar:'}
+                    </label>
+                    <textarea
+                      rows={3}
+                      value={designRequestNotes}
+                      onChange={(e) => setDesignRequestNotes(e.target.value)}
+                      placeholder={isAr ? 'مثال: اكتب اسم المحل "مطعم العلاء"، ألوان فضية وذهبية، أرقام الهاتف والشعار...' : 'Tasarım metinleri, renkler, telefon numarası vb...'}
+                      className="w-full text-xs p-3 bg-white border border-amber-300 rounded-xl outline-none focus:ring-2 focus:ring-amber-500 font-bold text-slate-800 resize-none"
+                    />
+                  </div>
+
+                  {/* Optional Reference Upload for Logo or Sample image */}
+                  <div className="space-y-1">
+                    <label className="block text-[10px] font-bold text-slate-600">
+                      {isAr ? 'ارفق شعارك أو نموذج للتصميم إن وجد (اختياري):' : 'Logo veya Örnek Görsel Yükleyin (İsteğe Bağlı):'}
+                    </label>
+                    <div 
+                      onClick={() => fileInputRef.current?.click()}
+                      className="bg-white border border-amber-300/80 hover:border-amber-400 rounded-xl p-2.5 text-center cursor-pointer transition flex items-center justify-center gap-2"
+                    >
+                      <input 
+                        type="file" 
+                        ref={fileInputRef} 
+                        className="hidden" 
+                        onChange={handleCustomFileChange} 
+                        accept="image/*,.pdf,.ai,.psd" 
+                      />
+                      <i className={`fas ${customFileName ? 'fa-check-circle text-emerald-500' : 'fa-image text-amber-600'} text-sm`}></i>
+                      <span className="text-[11px] font-bold text-slate-700 truncate max-w-[250px]">
+                        {customFileName || (isAr ? '📷 اضغط لإرفاق شعار أو نموذج إرشادي' : '📷 Logo veya Örnek Dosya Ekle')}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
 
             {/* Custom Notes / Instructions for Print */}
             <div className="space-y-1.5 text-start">
               <label className="block text-slate-700 font-extrabold text-xs">
-                {isAr ? '📝 ملاحظات خاصة بالتنفيذ أو روابط التصاميم:' : '📝 Sipariş Notu veya Tasarım Linki:'}
+                {isAr ? '📝 ملاحظات خاصة بالتنفيذ أو روابط إضافية:' : '📝 Sipariş Notu veya Tasarım Linki:'}
               </label>
               <textarea
                 rows={2}
@@ -705,71 +1129,6 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
                 placeholder={isAr ? 'مثال: تفاصيل الألوان، رابط ملف Google Drive أو WeTransfer...' : 'Örn: Dosya indirme linki, özel renk tercihleri...'}
                 className="w-full bg-slate-50 hover:bg-slate-100/50 focus:bg-white text-xs rounded-xl border border-slate-200 p-3 outline-none focus:border-blue-600 transition resize-none"
               />
-            </div>
-
-            {/* 🎨 Upload Design File (In-Product Uploader) */}
-            <div className="space-y-1.5 text-start">
-              <label className="block text-slate-700 font-extrabold text-xs">
-                {isAr ? '🎨 ارفع شعارك أو التصميم المطلوب (اختياري):' : '🎨 Tasarım Dosyası veya Logo Yükleyin (Opsiyonel):'}
-              </label>
-              
-              <div 
-                onDragOver={handleDragOver}
-                onDragLeave={handleDragLeave}
-                onDrop={handleDrop}
-                onClick={() => fileInputRef.current?.click()}
-                className={`border-2 border-dashed rounded-xl p-3.5 text-center cursor-pointer transition duration-300 flex flex-col items-center justify-center gap-1.5 group ${
-                  isDragging ? 'border-blue-500 bg-blue-50/50' : 'border-slate-200 bg-slate-50 hover:border-blue-500 hover:bg-slate-100/50'
-                }`}
-              >
-                <input 
-                  type="file"
-                  ref={fileInputRef}
-                  className="hidden"
-                  onChange={handleCustomFileChange}
-                  accept="image/*,.pdf,.ai,.psd,.eps"
-                />
-                
-                {isUploading ? (
-                  <div className="flex flex-col items-center gap-1">
-                    <i className="fas fa-spinner fa-spin text-blue-600 text-lg"></i>
-                    <span className="text-[10px] font-bold text-slate-600">
-                      {isAr ? 'جاري الرفع إلى Firebase Storage...' : 'Firebase Storage\'a yükleniyor...'}
-                    </span>
-                  </div>
-                ) : customFileName ? (
-                  <div className="flex items-center justify-between w-full px-2" onClick={(e) => e.stopPropagation()}>
-                    <div className="flex items-center gap-2 truncate text-start">
-                      <i className="fas fa-check-circle text-emerald-500 text-base shrink-0"></i>
-                      <span className="text-[11px] font-bold text-slate-700 truncate max-w-[200px] sm:max-w-[300px]">
-                        {customFileName}
-                      </span>
-                    </div>
-                    <button 
-                      type="button" 
-                      onClick={() => {
-                        setCustomFileName("");
-                        setCustomFileData("");
-                      }}
-                      className="text-[10px] text-red-500 hover:text-red-700 font-bold bg-red-50 hover:bg-red-100 px-2 py-1 rounded-md transition"
-                    >
-                      {isAr ? 'إزالة' : 'Kaldır'}
-                    </button>
-                  </div>
-                ) : (
-                  <>
-                    <i className="fas fa-cloud-upload-alt text-slate-400 group-hover:text-blue-500 text-xl transition duration-300"></i>
-                    <div>
-                      <span className="block text-xs font-bold text-slate-700">
-                        {isAr ? 'اسحب ملف التصميم هنا أو اضغط للاختيار' : 'Dosyayı buraya sürükleyin veya seçin'}
-                      </span>
-                      <span className="block text-[9px] text-slate-400 mt-0.5">
-                        {isAr ? 'يدعم الصور، ملفات PDF، وAI' : 'Görsel, PDF ve AI dosyaları desteklenir'}
-                      </span>
-                    </div>
-                  </>
-                )}
-              </div>
             </div>
             </div>
           </div>
@@ -782,45 +1141,104 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
           )}
 
           {/* 5. Cost & Add to Cart Action Bottom Strip */}
-          <div className="bg-slate-50 rounded-2xl p-4 md:p-5 border border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div className="text-start">
-              <p className="text-[11px] text-slate-400 font-bold uppercase tracking-wider">{isAr ? 'التكلفة الإجمالية المقدرة' : 'Tahmini Toplam Tutar'}</p>
-              <div className="flex items-baseline gap-1.5 mt-0.5">
-                <span className="text-2xl md:text-3xl font-black text-blue-700 font-mono">{totalCost}</span>
-                <span className="text-sm font-bold text-blue-600">TL</span>
-                <span className="text-[10px] text-slate-400 font-medium ml-1">({isAr ? 'شامل الضرائب والـ KDV' : 'KDV Dahil'})</span>
+          <div className="bg-slate-50/80 rounded-xl p-3.5 md:p-4 border border-slate-200/80 shadow-2xs space-y-3">
+            {/* Top row: Price and Quantity */}
+            <div className="flex items-center justify-between gap-3 flex-wrap">
+              <div className="text-start">
+                <p className="text-[10px] text-slate-400 font-medium uppercase">{isAr ? 'التكلفة الإجمالية' : 'Toplam Tutar'}</p>
+                <div className="flex items-baseline gap-1 mt-0.5">
+                  <span className="text-xl md:text-2xl font-black text-orange-600 font-mono">{formatPrice(totalCost)}</span>
+                  <span className="text-[9px] text-slate-400 ml-1">({isAr ? 'شامل الضريبة' : 'KDV Dahil'})</span>
+                </div>
+              </div>
+
+              {/* Quantity Select Buttons */}
+              <div className="flex items-center gap-2">
+                <span className="text-xs text-slate-500 font-medium">{isAr ? 'الكمية:' : 'Adet:'}</span>
+                <div dir="ltr" className="flex items-center bg-white border border-slate-200 rounded-lg overflow-hidden h-9 shadow-2xs">
+                  <button
+                    type="button"
+                    onClick={() => setQuantity(Math.max(1, quantity - 1))}
+                    className="px-2.5 hover:bg-slate-50 text-slate-500 font-bold text-sm border-r h-full transition"
+                  >
+                    -
+                  </button>
+                  <input
+                    type="number"
+                    min="1"
+                    max="99999"
+                    value={quantity || ''}
+                    onFocus={(e) => e.target.select()}
+                    onChange={(e) => {
+                      const raw = e.target.value;
+                      if (raw === '') {
+                        setQuantity(0);
+                        return;
+                      }
+                      const val = parseInt(raw, 10);
+                      if (!isNaN(val)) {
+                        setQuantity(Math.max(0, val));
+                      }
+                    }}
+                    onBlur={(e) => {
+                      if (!quantity || quantity < 1) {
+                        setQuantity(1);
+                      }
+                    }}
+                    className="w-16 sm:w-20 text-center font-bold font-mono text-xs text-slate-800 bg-transparent focus:outline-none focus:ring-1 focus:ring-orange-500 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none cursor-text select-all"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setQuantity(quantity + 1)}
+                    className="px-2.5 hover:bg-slate-50 text-slate-500 font-bold text-sm border-l h-full transition"
+                  >
+                    +
+                  </button>
+                </div>
               </div>
             </div>
 
-            <div className="flex items-center gap-3">
-              {/* Quantity Select Buttons */}
-              <div className="flex items-center bg-white border border-slate-200 rounded-xl overflow-hidden h-11 shadow-sm">
+            {/* Desktop Action Buttons (Hidden on mobile since mobile uses fixed bottom bar) */}
+            <div className="hidden md:flex items-center gap-2.5 w-full pt-2.5 border-t border-slate-200/60">
+              {/* Favorite Heart Button */}
+              {toggleFavorite && (
                 <button
                   type="button"
-                  onClick={() => setQuantity(Math.max(1, quantity - 1))}
-                  className="px-3 hover:bg-slate-50 text-slate-500 font-bold text-sm border-r h-full transition"
+                  onClick={() => toggleFavorite(product.id)}
+                  className="h-10 w-10 rounded-lg border border-slate-200 bg-white hover:bg-rose-50 hover:border-rose-200 text-slate-400 hover:text-rose-500 flex items-center justify-center transition shrink-0 cursor-pointer"
+                  title={isAr ? 'إضافة للمفضلة' : 'Favorilere Ekle'}
                 >
-                  -
+                  <i className={`${favorites?.some(f => String(f) === String(product.id)) ? 'fas text-rose-500 scale-110' : 'far text-slate-400'} fa-heart text-base transition-transform`}></i>
                 </button>
-                <span className="px-4 font-bold font-mono text-xs text-slate-800">{quantity}</span>
-                <button
-                  type="button"
-                  onClick={() => setQuantity(quantity + 1)}
-                  className="px-3 hover:bg-slate-50 text-slate-500 font-bold text-sm border-l h-full transition"
-                >
-                  +
-                </button>
-              </div>
+              )}
 
-              {/* Add to Cart button */}
+              {/* Add to Cart (Primary Orange) */}
               <button
                 type="button"
                 onClick={handleAddToCartClick}
-                className="flex-grow sm:flex-grow-0 h-11 bg-gradient-to-r from-orange-500 to-red-600 hover:from-orange-600 hover:to-red-700 text-white font-extrabold text-xs md:text-sm px-6 rounded-xl flex items-center justify-center gap-2 shadow-md hover:shadow-lg transition active:scale-95"
+                className="flex-1 h-10 bg-orange-500 hover:bg-orange-600 text-white font-bold text-xs rounded-lg flex items-center justify-center gap-1.5 transition cursor-pointer"
               >
                 <i className="fas fa-shopping-cart text-xs"></i>
-                {isAr ? 'إضافة للسلة والطلب' : 'Sepete Ekle'}
+                <span>{isAr ? 'إضافة إلى السلة' : 'Sepete Ekle'}</span>
               </button>
+
+              {/* Design Option Checkbox Toggle */}
+              <label className={`flex-1 h-10 px-3 rounded-lg border-2 flex items-center justify-center gap-2 cursor-pointer select-none text-xs font-black transition ${
+                designOption === 'request_service' 
+                  ? 'bg-amber-500 border-amber-500 text-slate-950 shadow-xs' 
+                  : 'bg-amber-50/80 border-amber-300 text-amber-900 hover:bg-amber-100'
+              }`}>
+                <input
+                  type="checkbox"
+                  checked={designOption === 'request_service'}
+                  onChange={(e) => setDesignOption(e.target.checked ? 'request_service' : 'upload')}
+                  className="w-4 h-4 accent-amber-900 text-amber-900 rounded cursor-pointer"
+                />
+                <span className="flex items-center gap-1.5">
+                  <span>🎨</span>
+                  <span>{isAr ? 'طلب خيار تصميم' : 'Tasarım Seçeneği'}</span>
+                </span>
+              </label>
             </div>
           </div>
 
@@ -828,25 +1246,28 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
       </div>
 
       {/* 3. Detailed Tabs Area: Technical Specs, Guidelines, and Reviews */}
-      <div className="bg-white rounded-3xl border border-slate-200/80 p-5 md:p-6 shadow-md mt-8">
+      <div id="product-tabs-section" className="bg-white rounded-3xl border border-slate-200/80 p-4 md:p-6 shadow-xs mt-8">
         
         {/* Tab Headers */}
-        <div className="flex border-b border-slate-100 pb-3 gap-6 text-xs md:text-sm font-bold">
+        <div className="flex border-b border-slate-100 pb-3 gap-4 md:gap-8 text-xs md:text-sm font-bold overflow-x-auto scrollbar-none whitespace-nowrap">
           <button
+            type="button"
             onClick={() => setActiveTab('specs')}
-            className={`pb-3 transition relative ${activeTab === 'specs' ? 'text-blue-600 after:absolute after:bottom-[-13px] after:left-0 after:w-full after:h-0.5 after:bg-blue-600' : 'text-slate-400 hover:text-slate-600'}`}
+            className={`pb-3 transition relative shrink-0 ${activeTab === 'specs' ? 'text-blue-600 font-extrabold after:absolute after:bottom-[-12px] after:left-0 after:w-full after:h-0.5 after:bg-blue-600' : 'text-slate-500 hover:text-slate-800'}`}
           >
             {isAr ? '📋 المواصفات الفنية' : '📋 Teknik Özellikler'}
           </button>
           <button
+            type="button"
             onClick={() => setActiveTab('instructions')}
-            className={`pb-3 transition relative ${activeTab === 'instructions' ? 'text-blue-600 after:absolute after:bottom-[-13px] after:left-0 after:w-full after:h-0.5 after:bg-blue-600' : 'text-slate-400 hover:text-slate-600'}`}
+            className={`pb-3 transition relative shrink-0 ${activeTab === 'instructions' ? 'text-blue-600 font-extrabold after:absolute after:bottom-[-12px] after:left-0 after:w-full after:h-0.5 after:bg-blue-600' : 'text-slate-500 hover:text-slate-800'}`}
           >
             {isAr ? '💡 تعليمات تجهيز الملفات' : '💡 Dosya Hazırlama Rehberi'}
           </button>
           <button
+            type="button"
             onClick={() => setActiveTab('reviews')}
-            className={`pb-3 transition relative ${activeTab === 'reviews' ? 'text-blue-600 after:absolute after:bottom-[-13px] after:left-0 after:w-full after:h-0.5 after:bg-blue-600' : 'text-slate-400 hover:text-slate-600'}`}
+            className={`pb-3 transition relative shrink-0 ${activeTab === 'reviews' ? 'text-blue-600 font-extrabold after:absolute after:bottom-[-12px] after:left-0 after:w-full after:h-0.5 after:bg-blue-600' : 'text-slate-500 hover:text-slate-800'}`}
           >
             {isAr ? `⭐ تقييمات العملاء (${ratingData.count})` : `⭐ Değerlendirmeler (${ratingData.count})`}
           </button>
@@ -1071,54 +1492,412 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
 
       </div>
 
-      {/* 4. Related Products Section */}
+      {/* 4. Cross-Selling Carousel ("منتجات قد تعجبك" - Clean Horizontal Slider) */}
       {relatedProducts.length > 0 && (
-        <div className="mt-12 space-y-6">
-          <div className="flex justify-between items-center text-start border-b pb-3 border-slate-200">
-            <div>
-              <h3 className="text-base md:text-lg font-black text-slate-800">
-                {isAr ? '🔥 قد يعجبك أيضاً منتجات مشابهة:' : '🔥 İlginizi Çekebilecek Diğer Ürünler:'}
-              </h3>
-              <p className="text-[11px] text-slate-400 mt-0.5">
-                {isAr ? 'اخترنا لك هذه الباقة من نفس تصنيف الطباعة والإعلان' : 'Sizin için özel seçtiğimiz benzer ürünler'}
-              </p>
-            </div>
-          </div>
+        <div className="mt-8 space-y-4 text-start">
+          <h3 className="text-sm md:text-base font-black text-slate-800 flex items-center gap-2">
+            <i className="fas fa-shopping-bag text-orange-500"></i>
+            <span>{isAr ? 'منتجات قد تعجبك' : 'Beğenebileceğiniz Ürünler'}</span>
+          </h3>
 
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+          <div className="flex gap-3.5 overflow-x-auto pb-4 pt-1 snap-x scrollbar-none no-scrollbar -mx-2 px-2">
             {relatedProducts.map((p) => {
-              const ratingInfo = getProductRatingData(p.id, lang);
+              const itemPrice = p.price || (p.variants && p.variants[0]?.price) || 275;
               return (
                 <div
                   key={p.id}
-                  onClick={() => onOpenProductModal(p)}
-                  className="bg-white border border-slate-200/60 hover:border-orange-500 rounded-2xl p-3.5 text-center cursor-pointer transition shadow-sm hover:shadow-md group flex flex-col justify-between"
+                  className="w-[160px] sm:w-[200px] shrink-0 bg-white border border-slate-200/80 rounded-2xl p-3 shadow-2xs hover:shadow-md transition duration-300 flex flex-col justify-between snap-start relative group"
                 >
-                  <div className="aspect-square rounded-xl bg-slate-100 overflow-hidden mb-3">
+                  {/* Heart button */}
+                  {toggleFavorite && (
+                    <button 
+                      type="button"
+                      onClick={(e) => { e.stopPropagation(); toggleFavorite(p.id); }}
+                      className="absolute top-4 left-4 w-7 h-7 bg-white/90 backdrop-blur-xs rounded-full shadow-xs flex items-center justify-center text-rose-500 z-10"
+                    >
+                      <i className={`${favorites?.some(f => String(f) === String(p.id)) ? 'fas text-rose-500 scale-110' : 'far text-slate-400'} fa-heart text-xs transition-transform`}></i>
+                    </button>
+                  )}
+
+                  {/* Thumbnail */}
+                  <div 
+                    onClick={() => onOpenProductModal(p)}
+                    className="aspect-square rounded-xl bg-slate-50 overflow-hidden mb-2.5 cursor-pointer"
+                  >
                     <img 
                       src={p.image} 
                       alt={isAr ? p.nameAr : p.nameTr} 
                       className="w-full h-full object-cover group-hover:scale-105 transition duration-500"
                     />
                   </div>
-                  <div className="space-y-1.5 flex-grow flex flex-col justify-between">
-                    <h4 className="font-bold text-slate-800 text-xs line-clamp-2 leading-tight min-h-8">
+
+                  <div className="space-y-1.5 flex-1 flex flex-col justify-between">
+                    <h4 
+                      onClick={() => onOpenProductModal(p)}
+                      className="font-bold text-slate-800 text-xs line-clamp-2 leading-snug cursor-pointer hover:text-orange-600 transition"
+                    >
                       {isAr ? p.nameAr : p.nameTr}
                     </h4>
-                    
-                    <div className="flex justify-between items-center pt-2 border-t border-slate-100 mt-2">
-                      <span className="font-bold text-blue-600 text-xs font-mono">
-                        {p.price || (p.variants && p.variants[0]?.price) || '---'} TL
-                      </span>
-                      <div className="flex items-center gap-1">
-                        <i className="fas fa-star text-yellow-400 text-[10px]"></i>
-                        <span className="text-[10px] font-bold text-slate-500 font-mono">{ratingInfo.average.toFixed(1)}</span>
+
+                    {/* Low price badge indicator */}
+                    <p className="text-[9px] font-black text-rose-600 bg-rose-50 px-1.5 py-0.5 rounded w-max">
+                      {isAr ? 'الأقل سعراً خلال 10 أيام' : 'Son 10 Günün En Düşük Fiyatı'}
+                    </p>
+
+                    <div className="pt-1">
+                      <div className="flex items-baseline gap-1">
+                        <span className="text-xs font-bold text-slate-400 line-through">
+                          TL {Math.ceil(itemPrice * 1.15)}
+                        </span>
+                        <span className="text-sm font-black text-orange-600 font-mono">
+                          TL {itemPrice}
+                        </span>
                       </div>
                     </div>
+
+                    {/* Quick Add to Cart Button */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        addToCart({
+                          id: Date.now().toString(),
+                          productId: p.id,
+                          productName: isAr ? p.nameAr : p.nameTr,
+                          price: itemPrice,
+                          quantity: 1,
+                          image: p.image
+                        });
+                        alert(isAr ? 'تمت إضافة المنتج إلى السلة! 🛒' : 'Ürün sepete eklendi! 🛒');
+                      }}
+                      className="w-full mt-2 bg-white hover:bg-orange-500 hover:text-white text-orange-600 border border-orange-500 font-black text-[11px] py-1.5 px-2 rounded-xl transition cursor-pointer active:scale-95 shadow-2xs"
+                    >
+                      {isAr ? 'إضافة إلى السلة' : 'İlave Et / Sepete Ekle'}
+                    </button>
                   </div>
                 </div>
               );
             })}
+          </div>
+        </div>
+      )}
+
+      {/* 5. Contracts & Legal Agreements Accordion */}
+      <div className="mt-8 bg-white border border-slate-200/80 rounded-2xl overflow-hidden shadow-2xs text-start">
+        <details className="group border-b border-slate-100">
+          <summary className="px-4 py-3.5 font-bold text-xs text-slate-800 flex justify-between items-center cursor-pointer select-none hover:bg-slate-50 transition">
+            <span className="flex items-center gap-2">
+              <i className="fas fa-file-contract text-slate-400"></i>
+              <span>{isAr ? 'العقود والشروط الفنية' : 'Sözleşmeler ve Şartlar'}</span>
+            </span>
+            <i className="fas fa-chevron-down text-xs text-slate-400 group-open:rotate-180 transition-transform"></i>
+          </summary>
+          <div className="px-4 py-3 bg-slate-50/50 text-[11px] text-slate-500 space-y-1.5 border-t border-slate-100">
+            <p>• {isAr ? 'تخضع كافة الطلبات لشروط مطابع علاء ريكلام المعتمدة في تركيا.' : 'Tüm siparişler Alâ Reklam onaylı matbaa şartlarına tabidir.'}</p>
+            <p>• {isAr ? 'يتم التدقيق الفني للأبعاد والقص قبل المباشرة بالطباعة.' : 'Ölçü ve kesim payları baskı öncesi kontrol edilir.'}</p>
+          </div>
+        </details>
+
+        <details className="group border-b border-slate-100">
+          <summary className="px-4 py-3.5 font-bold text-xs text-slate-800 flex justify-between items-center cursor-pointer select-none hover:bg-slate-50 transition">
+            <span>{isAr ? 'عقد البيع عن بعد' : 'Mesafeli Satış Sözleşmesi'}</span>
+            <i className="fas fa-chevron-down text-xs text-slate-400 group-open:rotate-180 transition-transform"></i>
+          </summary>
+          <div className="px-4 py-3 bg-slate-50/50 text-[11px] text-slate-500 border-t border-slate-100">
+            {isAr 
+              ? 'وفقاً لقانون حماية المستهلك التركي رقم 6502، يخضع هذا المنتج لعقد البيع والتوريد الإلكتروني.' 
+              : '6502 sayılı Tüketicinin Korunması Hakkında Kanun uyarınca mesafeli satış sözleşmesine tabidir.'}
+          </div>
+        </details>
+
+        <details className="group">
+          <summary className="px-4 py-3.5 font-bold text-xs text-slate-800 flex justify-between items-center cursor-pointer select-none hover:bg-slate-50 transition">
+            <span>{isAr ? 'نموذج المعلومات الأولية' : 'Ön Bilgilendirme Formu'}</span>
+            <i className="fas fa-chevron-down text-xs text-slate-400 group-open:rotate-180 transition-transform"></i>
+          </summary>
+          <div className="px-4 py-3 bg-slate-50/50 text-[11px] text-slate-500 border-t border-slate-100">
+            {isAr 
+              ? 'يتضمن تفاصيل البائع، مواصفات المنتج المختارة، شروط الشحن، وآلية المراجعة.' 
+              : 'Satıcı bilgileri, ürün özellikleri, teslimat koşulları ve iade şartlarını içerir.'}
+          </div>
+        </details>
+      </div>
+
+      {/* 6. Sticky Bottom Mobile Purchase Bar (Fixed at bottom-0, replaces global BottomNav on Product page) */}
+      <div className="md:hidden fixed bottom-0 left-0 right-0 bg-white border-t border-slate-200/90 p-3 shadow-[0_-4px_25px_rgba(0,0,0,0.12)] z-[100] flex items-center justify-between gap-2.5">
+        {/* Price */}
+        <div className="text-start shrink-0">
+          <p className="text-base font-black text-orange-600 font-mono leading-none">{formatPrice(totalCost)}</p>
+        </div>
+
+        {/* Action Buttons */}
+        <div className="flex-1 flex items-center gap-2">
+          {/* Design Option Checkbox Toggle */}
+          <label className={`flex-1 py-2.5 px-2 rounded-xl border flex items-center justify-center gap-1.5 cursor-pointer select-none text-xs font-black transition ${
+            designOption === 'request_service'
+              ? 'bg-amber-500 border-amber-500 text-slate-950 shadow-xs'
+              : 'bg-amber-50 border-amber-300 text-amber-900 hover:bg-amber-100'
+          }`}>
+            <input
+              type="checkbox"
+              checked={designOption === 'request_service'}
+              onChange={(e) => setDesignOption(e.target.checked ? 'request_service' : 'upload')}
+              className="w-3.5 h-3.5 accent-amber-900 text-amber-900 rounded cursor-pointer"
+            />
+            <span className="whitespace-nowrap flex items-center gap-1">
+              <span>🎨</span>
+              <span>{isAr ? 'خيار تصميم' : 'Tasarım Seçeneği'}</span>
+            </span>
+          </label>
+
+          {/* Add to Cart Button with Floating Green Free Shipping Badge */}
+          <div className="flex-1 relative">
+            <span className="absolute -top-3 left-1 bg-emerald-600 text-white font-extrabold text-[8px] px-1.5 py-0.5 rounded-full shadow-2xs z-10 animate-bounce whitespace-nowrap">
+              {isAr ? 'شحن مجاني' : 'Kargo Bedava'}
+            </span>
+            <button
+              type="button"
+              onClick={handleAddToCartClick}
+              className="w-full bg-orange-500 hover:bg-orange-600 text-white font-black text-xs py-2.5 px-1.5 rounded-xl flex items-center justify-center gap-1 shadow-md transition active:scale-95 cursor-pointer"
+            >
+              <span className="whitespace-nowrap">{isAr ? 'إضافة إلى السلة' : 'Sepete Ekle'}</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* 💬 Modal: Ask Question to Manager / Admin (طرح سؤال للمسؤول) */}
+      {isAskManagerOpen && (
+        <div className="fixed inset-0 z-[999999] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 animate-fade-in">
+          <div className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-slate-100 text-start relative overflow-hidden space-y-4">
+            {/* Header */}
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-10 h-10 rounded-full bg-gradient-to-tr from-orange-500 to-amber-500 text-white flex items-center justify-center text-lg font-black shadow-md">
+                  <i className="fas fa-user-shield"></i>
+                </div>
+                <div>
+                  <h3 className="font-black text-sm text-slate-900">
+                    {isAr ? 'طرح سؤال لمدير الشركة / المسؤول' : 'Yöneticiye / Yetkiliye Soru Sor'}
+                  </h3>
+                  <p className="text-[10px] text-slate-400 font-bold truncate max-w-[220px]">
+                    {isAr ? `استفسار مباشر عن: ${product.nameAr}` : `Ürün hakkında doğrudan destek: ${product.nameTr}`}
+                  </p>
+                </div>
+              </div>
+              <button 
+                type="button"
+                onClick={() => {
+                  setIsAskManagerOpen(false);
+                  setManagerQuestionSent(false);
+                  setManagerQuestionText("");
+                }}
+                className="w-8 h-8 rounded-full bg-slate-100 text-slate-400 hover:text-slate-700 flex items-center justify-center transition cursor-pointer"
+              >
+                <i className="fas fa-times"></i>
+              </button>
+            </div>
+
+            {/* Content Body */}
+            {managerQuestionSent ? (
+              <div className="py-6 text-center space-y-3">
+                <div className="w-14 h-14 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center text-2xl mx-auto shadow-inner animate-bounce">
+                  <i className="fas fa-check-circle"></i>
+                </div>
+                <h4 className="font-black text-base text-slate-800">
+                  {isAr ? 'تم إرسال سؤالك بنجاح إلى المدير!' : 'Sorunuz Yöneticiye İletildi!'}
+                </h4>
+                <p className="text-xs text-slate-500 max-w-xs mx-auto leading-relaxed">
+                  {isAr 
+                    ? 'شكرًا لتواصلك المباشر مع إدارة مطبعة علاء ريكلام. سيقوم المدير الفني بالرد على استفسارك في أقرب وقت عبر النظام والواتساب.' 
+                    : 'Alâ Reklam yönetimine ulaştığınız için teşekkür ederiz. En kısa sürede yanıtlanacaktır.'}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsAskManagerOpen(false);
+                    setManagerQuestionSent(false);
+                    setManagerQuestionText("");
+                  }}
+                  className="bg-orange-500 hover:bg-orange-600 text-white font-black text-xs px-6 py-2.5 rounded-xl transition cursor-pointer mt-2 shadow-sm"
+                >
+                  {isAr ? 'موافق' : 'Tamam'}
+                </button>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                <div className="bg-amber-50 border border-amber-200/80 p-3 rounded-2xl flex items-start gap-2.5">
+                  <i className="fas fa-info-circle text-amber-600 text-sm shrink-0 mt-0.5"></i>
+                  <p className="text-xs text-amber-900 font-medium leading-relaxed">
+                    {isAr 
+                      ? 'يمكنك كتابة سؤالك أو مواصفاتك الخاصة مباشرة لمدير الشركة والمطبعة:' 
+                      : 'Sorunuzu veya özel talebinizi doğrudan fabrika yöneticisine iletebilirsiniz:'}
+                  </p>
+                </div>
+
+                <textarea
+                  value={managerQuestionText}
+                  onChange={(e) => setManagerQuestionText(e.target.value)}
+                  placeholder={isAr ? 'اكتب سؤالك هنا (مثال: هل يمكن تجهيز طلبية كروت بقص مخصص خلال يومين؟)' : 'Sorunuzu buraya yazın...'}
+                  rows={4}
+                  className="w-full p-3 bg-slate-50 border border-slate-200 rounded-2xl text-xs text-slate-800 focus:outline-none focus:border-orange-500 transition resize-none"
+                />
+
+                <div className="flex items-center justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setIsAskManagerOpen(false)}
+                    className="px-4 py-2 bg-slate-100 text-slate-600 font-black text-xs rounded-xl hover:bg-slate-200 transition cursor-pointer"
+                  >
+                    {isAr ? 'إلغاء' : 'İptal'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!managerQuestionText.trim()}
+                    onClick={async () => {
+                      if (!managerQuestionText.trim()) return;
+                      try {
+                        await addDoc(collection(db, 'manager_questions'), {
+                          productId: product.id,
+                          productName: product.nameAr,
+                          question: managerQuestionText.trim(),
+                          userEmail: currentUser?.email || 'مستخدم زائر',
+                          userName: currentUser?.name || 'زائر',
+                          createdAt: new Date().toISOString()
+                        });
+                      } catch (err) {
+                        console.warn("Offline question store fallback", err);
+                      }
+                      setManagerQuestionSent(true);
+                    }}
+                    className="px-5 py-2 bg-orange-500 hover:bg-orange-600 disabled:opacity-50 text-white font-black text-xs rounded-xl transition cursor-pointer shadow-sm flex items-center gap-1.5"
+                  >
+                    <i className="fas fa-paper-plane text-xs"></i>
+                    <span>{isAr ? 'إرسال للمدير' : 'Yöneticiye Gönder'}</span>
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* 📏 Measurement / Dimensions Popup Modal (شاشة منبثة لكتابة القياس عند الإضافة للسلة) */}
+      {isDimensionsModalOpen && (
+        <div className="fixed inset-0 z-[999999] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-fade-in">
+          <div className="bg-white rounded-2xl max-w-md w-full p-5 shadow-2xl border border-slate-200 space-y-4 text-start">
+            
+            {/* Modal Header */}
+            <div className="flex items-center justify-between border-b pb-3 border-slate-100">
+              <div className="flex items-center gap-2">
+                <div className="w-8 h-8 rounded-full bg-orange-50 text-orange-600 flex items-center justify-center font-bold">
+                  <i className="fas fa-ruler-combined text-sm"></i>
+                </div>
+                <h3 className="text-sm font-bold text-slate-900">
+                  {isAr ? 'إدخال أبعاد وقياسات المنتج (سم)' : 'Ürün Ölçülerini Giriniz (cm)'}
+                </h3>
+              </div>
+              <button 
+                type="button"
+                onClick={() => setIsDimensionsModalOpen(false)}
+                className="w-7 h-7 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-500 flex items-center justify-center text-xs transition cursor-pointer"
+              >
+                <i className="fas fa-times"></i>
+              </button>
+            </div>
+
+            {/* Product summary card */}
+            <div className="flex items-center gap-3 bg-slate-50 p-2.5 rounded-xl border border-slate-200/80">
+              <img src={product.image} alt="" className="w-12 h-12 rounded-lg object-cover border border-slate-200 shrink-0" />
+              <div className="flex-1 min-w-0">
+                <p className="text-xs font-bold text-slate-800 truncate">{isAr ? product.nameAr : product.nameTr}</p>
+                <p className="text-[10px] text-slate-500 mt-0.5">{isAr ? 'يرجى كتابة العرض والارتفاع بالسنتمتر (سم)' : 'Lütfen genişlik ve yüksekliği santimetre (cm) giriniz'}</p>
+              </div>
+            </div>
+
+            {/* Inputs grid with mobile Enter key handler */}
+            <div className="grid grid-cols-2 gap-3">
+              {/* Width Input */}
+              <div className="space-y-1">
+                <label className="text-xs font-bold text-slate-700 block">
+                  {isAr ? 'العرض (سم):' : 'Genişlik (cm):'}
+                </label>
+                <div className="relative">
+                  <input 
+                    ref={widthInputRef}
+                    type="number"
+                    min="1"
+                    value={width}
+                    onChange={(e) => setWidth(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        heightInputRef.current?.focus();
+                      }
+                    }}
+                    placeholder="100"
+                    className="w-full bg-white border border-slate-300 rounded-lg pr-3 pl-8 py-2 text-sm font-bold text-slate-800 focus:ring-2 focus:ring-orange-500 focus:border-orange-500 outline-none"
+                  />
+                  <span className="absolute left-2.5 top-2.5 text-xs font-bold text-slate-400">cm</span>
+                </div>
+              </div>
+
+              {/* Height Input */}
+              <div className="space-y-1">
+                <label className="text-xs font-bold text-slate-700 block">
+                  {isAr ? 'الارتفاع (سم):' : 'Yükseklik (cm):'}
+                </label>
+                <div className="relative">
+                  <input 
+                    ref={heightInputRef}
+                    type="number"
+                    min="1"
+                    value={height}
+                    onChange={(e) => setHeight(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        executeAddToCart();
+                      }
+                    }}
+                    placeholder="200"
+                    className="w-full bg-white border border-slate-300 rounded-lg pr-3 pl-8 py-2 text-sm font-bold text-slate-800 focus:ring-2 focus:ring-orange-500 focus:border-orange-500 outline-none"
+                  />
+                  <span className="absolute left-2.5 top-2.5 text-xs font-bold text-slate-400">cm</span>
+                </div>
+              </div>
+            </div>
+
+            {/* Live calculation banner */}
+            <div className="bg-orange-50/80 border border-orange-200/80 rounded-xl p-3 flex items-center justify-between text-xs">
+              <div>
+                <span className="text-slate-500 font-medium block">{isAr ? 'المساحة المحسوبة:' : 'Hesaplanan Alan:'}</span>
+                <span className="font-bold text-slate-800 font-mono text-sm">{computedArea.toFixed(2)} m²</span>
+              </div>
+              <div className="text-end">
+                <span className="text-slate-500 font-medium block">{isAr ? 'المبلغ الإجمالي:' : 'Toplam Tutar:'}</span>
+                <span className="font-black text-orange-600 font-mono text-base">{totalCost} TL</span>
+              </div>
+            </div>
+
+            {/* Buttons */}
+            <div className="flex items-center gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setIsDimensionsModalOpen(false)}
+                className="w-1/3 py-2.5 rounded-lg border border-slate-300 text-slate-700 text-xs font-bold hover:bg-slate-50 transition cursor-pointer"
+              >
+                {isAr ? 'إلغاء' : 'İptal'}
+              </button>
+              <button
+                type="button"
+                onClick={() => executeAddToCart()}
+                className="w-2/3 py-2.5 rounded-lg bg-orange-500 hover:bg-orange-600 text-white text-xs font-bold shadow-xs transition cursor-pointer flex items-center justify-center gap-1.5"
+              >
+                <i className="fas fa-shopping-cart text-xs"></i>
+                <span>{isAr ? 'تأكيد وإضافة للسلة' : 'Onayla ve Sepete Ekle'}</span>
+              </button>
+            </div>
+
           </div>
         </div>
       )}

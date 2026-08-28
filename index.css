@@ -1,33 +1,117 @@
-/* Custom Styles for Alaa Company */
-
 @import url('https://fonts.googleapis.com/css2?family=Cairo:wght@300;400;600;700;800&family=Roboto:wght@300;400;500;700&display=swap');
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
 
-/* Deep contrasted layouts */
-.bg-section-contrasted {
-  background-color: #f1f5f9; /* bg-slate-100 */
-}
+/* Custom Styles for Alaa Company - Neumorphism (Soft UI) Light Theme */
 
-.bg-section-accent {
-  background-color: #eff6ff; /* bg-blue-50 */
-}
-
-/* Beautiful nested layout cards */
-.depth-card {
-  background-color: #ffffff;
-  border: 1px solid rgba(226, 232, 240, 0.8); /* border-slate-200 */
-  border-radius: 1rem;
-  box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05), 0 2px 4px -1px rgba(0, 0, 0, 0.03);
+:root, [data-theme="default"] {
+  --neu-bg: #ffffff;
+  --neu-surface: #ffffff;
+  --neu-shadow-dark: rgba(0, 0, 0, 0.04);
+  --neu-shadow-light: #ffffff;
+  --neu-border: #eeeeee;
+  --brand-orange: #f27a1a;
+  --brand-primary: #f27a1a;
+  --brand-primary-hover: #ea580c;
+  --bg-soft-grey: #f3f3f4;
 }
 
 body {
-  background-color: #f1f5f9; /* Force bg-slate-100 globally to reduce flat white spaces */
+  background-color: #ffffff !important;
+  color: #1e293b;
+  font-family: 'Cairo', 'Roboto', sans-serif;
+}
+
+/* Deep contrasted layouts with Neumorphism touch */
+.bg-section-contrasted {
+  background-color: #eef2f6;
+}
+
+.bg-section-accent {
+  background-color: #f0f4f8;
+}
+
+/* Beautiful Neumorphic floating cards */
+.depth-card,
+.neumorphic-card {
+  background: #f0f4f8;
+  border-radius: 1.25rem;
+  border: 1px solid rgba(255, 255, 255, 0.8);
+  box-shadow: 8px 8px 18px var(--neu-shadow-dark), -8px -8px 18px var(--neu-shadow-light);
+  transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.depth-card:hover,
+.neumorphic-card:hover,
+.product-card:hover {
+  transform: translateY(-4px);
+  box-shadow: 12px 12px 24px rgba(163, 177, 198, 0.55), -12px -12px 24px #ffffff;
+}
+
+/* Neumorphic Inset / Depressed Input Boxes */
+.neumorphic-input {
+  background-color: #edf1f5;
+  box-shadow: inset 3px 3px 6px rgba(163, 177, 198, 0.4), inset -3px -3px 6px #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.6);
+  transition: all 0.2s ease-in-out;
+}
+
+.neumorphic-input:focus {
+  box-shadow: inset 4px 4px 8px rgba(163, 177, 198, 0.5), inset -4px -4px 8px #ffffff, 0 0 0 2px rgba(249, 115, 22, 0.4);
+}
+
+/* Neumorphic Extruded Floating Button */
+.neumorphic-btn {
+  background: linear-gradient(145deg, #f5f9fc, #e2e8f0);
+  border-radius: 1rem;
+  box-shadow: 5px 5px 12px rgba(163, 177, 198, 0.45), -5px -5px 12px #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.9);
+  transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.neumorphic-btn:hover {
+  box-shadow: 7px 7px 16px rgba(163, 177, 198, 0.55), -7px -7px 16px #ffffff;
+  transform: translateY(-2px);
+}
+
+.neumorphic-btn:active {
+  box-shadow: inset 3px 3px 6px rgba(163, 177, 198, 0.5), inset -3px -3px 6px #ffffff;
+  transform: translateY(1px);
+}
+
+/* Neumorphic Primary Accent Button (Orange / Amber Glow) */
+.neumorphic-btn-primary {
+  background: linear-gradient(145deg, #fb923c, #ea580c);
+  color: #ffffff;
+  border-radius: 1rem;
+  box-shadow: 5px 5px 15px rgba(234, 88, 12, 0.35), -5px -5px 12px rgba(255, 255, 255, 0.9);
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  transition: all 0.2s ease;
+}
+
+.neumorphic-btn-primary:hover {
+  box-shadow: 7px 7px 18px rgba(234, 88, 12, 0.45), -7px -7px 15px #ffffff;
+  transform: translateY(-2px);
+}
+
+.neumorphic-btn-primary:active {
+  box-shadow: inset 3px 3px 6px rgba(180, 50, 0, 0.4), inset -3px -3px 6px rgba(255, 200, 150, 0.5);
+  transform: translateY(1px);
+}
+
+/* Neumorphic Floating Pill Badge */
+.neumorphic-pill {
+  background: #edf1f5;
+  box-shadow: 3px 3px 7px rgba(163, 177, 198, 0.35), -3px -3px 7px #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.8);
+  border-radius: 9999px;
 }
 
 html.dark body,
 .dark body {
-  background-color: #0f172a !important; /* Force dark background in dark mode */
+  background-color: #0f172a !important;
 }
-
 
 .font-cairo {
   font-family: 'Cairo', sans-serif;
@@ -37,23 +121,40 @@ html.dark body,
   font-family: 'Roboto', sans-serif;
 }
 
-/* Custom Scrollbar */
-.custom-scrollbar::-webkit-scrollbar {
-  width: 5px;
-  height: 5px;
+/* Scrollbar Hide Utility & Sleek Custom Scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(203, 213, 225, 0.4);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.7);
 }
 
-.custom-scrollbar::-webkit-scrollbar-track {
-  background: #f1f1f1;
+.no-scrollbar::-webkit-scrollbar,
+.scrollbar-none::-webkit-scrollbar {
+  display: none !important;
+}
+.no-scrollbar,
+.scrollbar-none {
+  -ms-overflow-style: none !important;
+  scrollbar-width: none !important;
 }
 
-.custom-scrollbar::-webkit-scrollbar-thumb {
-  background: #cbd5e1;
-  border-radius: 10px;
-}
-
-.custom-scrollbar::-webkit-scrollbar-thumb:hover {
-  background: #94a3b8;
+@media (max-width: 768px) {
+  .custom-scrollbar::-webkit-scrollbar {
+    display: none !important;
+  }
+  .custom-scrollbar {
+    -ms-overflow-style: none !important;
+    scrollbar-width: none !important;
+  }
 }
 
 /* Custom layout / animations */
@@ -74,11 +175,6 @@ html.dark body,
     opacity: 1;
     transform: translateY(0);
   }
-}
-
-.product-card:hover {
-  transform: translateY(-5px);
-  box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.1), 0 8px 10px -6px rgba(0, 0, 0, 0.1);
 }
 
 @keyframes blob {
@@ -111,7 +207,62 @@ html.dark body,
   }
 }
 
-/* Custom Select Wrapper Styles */
+
+/* Agentic UI Styles & Animated Input/Chat Enhancements */
+@keyframes agenticGlow {
+  0%, 100% {
+    box-shadow: 0 0 15px rgba(249, 115, 22, 0.25), 0 0 30px rgba(245, 158, 11, 0.15);
+  }
+  50% {
+    box-shadow: 0 0 25px rgba(249, 115, 22, 0.45), 0 0 45px rgba(245, 158, 11, 0.3);
+  }
+}
+
+@keyframes agenticPulse {
+  0% {
+    transform: scale(0.95);
+    box-shadow: 0 0 0 0 rgba(249, 115, 22, 0.7);
+  }
+  70% {
+    transform: scale(1);
+    box-shadow: 0 0 0 10px rgba(249, 115, 22, 0);
+  }
+  100% {
+    transform: scale(0.95);
+    box-shadow: 0 0 0 0 rgba(249, 115, 22, 0);
+  }
+}
+
+.agentic-glow {
+  animation: agenticGlow 3s infinite ease-in-out;
+}
+
+.agentic-pulse-ring {
+  animation: agenticPulse 2s infinite ease-in-out;
+}
+
+.agentic-input-container {
+  position: relative;
+  background: linear-gradient(135deg, rgba(249, 115, 22, 0.3), rgba(245, 158, 11, 0.3), rgba(249, 115, 22, 0.3));
+  border-radius: 1rem;
+  padding: 1px;
+  transition: all 0.3s ease;
+}
+
+.agentic-input-container:focus-within {
+  background: linear-gradient(135deg, #f97316, #f59e0b, #ea580c);
+  box-shadow: 0 0 20px rgba(249, 115, 22, 0.35);
+}
+
+.agentic-prompt-chip {
+  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.agentic-prompt-chip:hover {
+  transform: translateY(-2px) scale(1.02);
+  box-shadow: 0 6px 16px rgba(249, 115, 22, 0.18);
+}
+
 .custom-select-wrapper {
   position: relative;
 }
@@ -159,4 +310,5 @@ select {
     transform: scale(1);
   }
 }
+
 

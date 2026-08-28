@@ -82,7 +82,7 @@ const SmartCalculator: React.FC<SmartCalculatorProps> = ({ lang, onAddToCart, on
   const productInfo = CALC_PRODUCTS[category];
 
   // Helper Functions
-  const formatPrice = (p: number) => p.toLocaleString() + ' TL';
+  const formatPrice = (p: number) => (p || 0).toLocaleString() + ' TL';
 
   const getScaledAddonPrice = (size: any, qty: number, addonKeyBase: string) => {
     if (!size.hasOwnProperty(addonKeyBase)) return 0;

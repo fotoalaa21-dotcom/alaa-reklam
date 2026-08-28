@@ -1,0 +1,32 @@
+{
+  "name": "Alaa Reklam | علاء ريكلام - خدمات الطباعة والدعاية والإعلان",
+  "short_name": "Alaa Reklam",
+  "description": "متجر متكامل لخدمات الطباعة، الأرمات، الهدايا، والتصميم في تركيا.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#1e3a8a",
+  "theme_color": "#1e3a8a",
+  "orientation": "portrait-primary",
+  "scope": "/",
+  "categories": ["shopping", "business"],
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "type": "image/svg+xml",
+      "sizes": "any",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon.svg",
+      "type": "image/svg+xml",
+      "sizes": "192x192",
+      "purpose": "maskable"
+    },
+    {
+      "src": "/icon.svg",
+      "type": "image/svg+xml",
+      "sizes": "512x512",
+      "purpose": "any"
+    }
+  ]
+}

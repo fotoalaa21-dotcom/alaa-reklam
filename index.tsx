@@ -1,7 +1,10 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
+import { HashRouter } from 'react-router-dom';
 import App from './App';
 import GlobalErrorBoundary from './components/GlobalErrorBoundary';
+import { CurrencyProvider } from './CurrencyContext';
+import './index.css';
 
 const rootElement = document.getElementById('root');
 if (!rootElement) {
@@ -12,7 +15,13 @@ const root = ReactDOM.createRoot(rootElement);
 root.render(
   <React.StrictMode>
     <GlobalErrorBoundary>
-      <App />
+      <HashRouter>
+        <CurrencyProvider>
+          <App />
+        </CurrencyProvider>
+      </HashRouter>
     </GlobalErrorBoundary>
   </React.StrictMode>
 );
+
+

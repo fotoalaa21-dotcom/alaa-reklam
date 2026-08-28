@@ -1,7 +1,7 @@
-
-import React from 'react';
+import React, { useState, useEffect, useMemo, memo } from 'react';
 import { Lang, Product, CartItem, User } from '../types';
 import { getProductRatingData } from '../ratings';
+import { useCurrency } from '../CurrencyContext';
 
 interface ProductCardProps {
   product: Product;
@@ -14,242 +14,275 @@ interface ProductCardProps {
   currentUser?: User | null;
 }
 
-const ProductCard: React.FC<ProductCardProps> = ({ product, lang, onOpenModal, onOpenOptionModal, isFavorite = false, toggleFavorite, addToCart, currentUser }) => {
-  const [ratingData, setRatingData] = React.useState(() => getProductRatingData(product.id, lang));
+const ProductCard: React.FC<ProductCardProps> = ({
+  product,
+  lang,
+  onOpenModal,
+  onOpenOptionModal,
+  isFavorite = false,
+  toggleFavorite,
+  addToCart,
+  currentUser
+}) => {
+  // All hooks strictly declared at the top level
+  const [ratingData, setRatingData] = useState(() => getProductRatingData(product?.id || '', lang));
+  const [isImageLoaded, setIsImageLoaded] = useState(false);
+  const [justAdded, setJustAdded] = useState(false);
+  const { formatPrice } = useCurrency();
+
+  const [isSimplifiedMode, setIsSimplifiedMode] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem('alaa_simplified_mode');
+      return saved !== 'false';
+    } catch (_) {
+      return true;
+    }
+  });
+
+  const soldCount = useMemo(() => {
+    if (!product?.id) return 45;
+    return 45 + (product.id.charCodeAt(0) * 11) % 450;
+  }, [product?.id]);
+
+  useEffect(() => {
+    const handleModeChange = (e: any) => {
+      if (e.detail && typeof e.detail.active === 'boolean') {
+        setIsSimplifiedMode(e.detail.active);
+      }
+    };
+    window.addEventListener('simplified-mode-changed', handleModeChange);
+    return () => {
+      window.removeEventListener('simplified-mode-changed', handleModeChange);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (product?.id) {
+      setRatingData(getProductRatingData(product.id, lang));
+    }
+  }, [product?.id, lang]);
+
+  if (!product) return null;
+
   const requiresSpecs = (product.variants && product.variants.length > 0) || product.pricingMode === 'area';
 
-  React.useEffect(() => {
-    const handleUpdate = () => {
-      setRatingData(getProductRatingData(product.id, lang));
-    };
-    window.addEventListener('rating-updated', handleUpdate);
-    return () => {
-      window.removeEventListener('rating-updated', handleUpdate);
-    };
-  }, [product.id, lang]);
-
   // Calculate price display
-  let priceDisplay = '';
   let basePrice = 0;
-
   if (product.variants && product.variants.some(v => v.price)) {
     const prices = product.variants.map(v => v.price).filter((p): p is number => p !== undefined);
     if (prices.length > 0) {
       basePrice = Math.min(...prices);
-      priceDisplay = lang === 'ar' ? `${basePrice} TL يبدأ` : `${basePrice} TL Başlıyor`;
     }
   } else if (product.price) {
     basePrice = product.price;
-    priceDisplay = `${product.price} TL`;
   }
 
-  // --- Smart Badge Logic (Expanded Strategy) ---
+  const formattedBase = formatPrice(basePrice);
+  let priceDisplay = formattedBase;
+  if (product.variants && product.variants.some(v => v.price)) {
+    priceDisplay = lang === 'ar' ? `${formattedBase} يبدأ` : `${formattedBase} Başlıyor`;
+  }
 
-  // 1. 🔥 Best Sellers (High Volume / Daily Use)
+  // Original price for strikethrough (for psychological discount in simplified mode)
+  const originalPrice = Math.round(basePrice * 1.35); // 35% higher original price
+  const formattedOriginal = formatPrice(originalPrice);
+
+  // --- Smart Badge Logic ---
   const bestSellerIds = [
-    'CYP',          // Eco Card
-    'BRO-A5',       // Flyer A5
-    'ROLLUP',       // Rollup Banner
-    'LBL-PAPER',    // Paper Stickers
-    'PRO-PEN',      // Pens
-    'BAG-KRAFT',    // Kraft Bags
-    'PAPER-BAG',    // Paper Bags (Added)
-    'WIPES',        // Wet Wipes
-    'STICK-SUGAR',  // Sugar Sticks
-    'MUG',          // Mugs
-    'STAMP',        // Stamps
-    'RECEIPT',      // Invoices
-    'YELKEN-SERIES' // Flags
+    'CYP', 'BRO-A5', 'ROLLUP', 'LBL-PAPER', 'PRO-PEN', 'BAG-KRAFT', 'PAPER-BAG', 'WIPES', 'STICK-SUGAR', 'MUG', 'STAMP', 'RECEIPT', 'YELKEN-SERIES'
   ];
-  const isBestseller = bestSellerIds.includes(product.id) || product.note?.includes('الأكثر');
+  const isBestseller = bestSellerIds.includes(product.id) || (product.note && product.note.includes('الأكثر'));
 
-  // 2. ⭐ Advantage/Featured (High Value / Luxury / Special Offers)
   const advantageIds = [
-    'NFC-CARD',     // NFC Card
-    'VIP',          // VIP Card
-    'BOX-CUSTOM',   // Custom Boxes
-    'NEON-CUST',    // Neon Signs
-    'KHT-SERIES',   // 3D Letters (Added)
-    'LB-SERIES',    // Lightbox
-    'O-SEK',        // Thick Card
-    'EPX-NAME',     // Epoxy Name
-    'PLAQUE',       // Plaques
-    'DSG-ID',       // Full Identity
-    'LOGO',         // Logo Design (Added)
-    'WIPES-OFFER'   // Wipes Offer
+    'NFC-CARD', 'VIP', 'BOX-CUSTOM', 'NEON-CUST', 'KHT-SERIES', 'LB-SERIES', 'O-SEK', 'EPX-NAME', 'PLAQUE', 'DSG-ID', 'LOGO', 'WIPES-OFFER'
   ];
   const isAdvantage = advantageIds.includes(product.id);
 
-  // 3. ✨ New Arrivals (Tech / Trends / Modern Decor)
   const newIds = [
-    'DTF-UV',       // UV DTF Stickers (Trend)
-    'WALL-3D',      // 3D Wallpaper
-    'DIG-ADS',      // Digital Ads
-    'EPX-CAR',      // Epoxy Car
-    'NFC-CARD',     // NFC is also New/Tech
-    'SMART-CARD',
-    'DEC-MAR',      // Marble PVC
-    'MENU',         // Menu (New Designs)
-    'INVIT'         // Wedding Invitations
+    'DTF-UV', 'WALL-3D', 'DIG-ADS', 'EPX-CAR', 'NFC-CARD', 'SMART-CARD', 'DEC-MAR', 'MENU', 'INVIT'
   ];
   const isNew = newIds.includes(product.id);
 
-  // 4. 🚚 Free Shipping Logic (Bottom Strip)
-  // Rule: Price > 3000 TL AND NOT Heavy/Bulky Category
-  // Excluded Categories: Signs(2), Rigid(4), Stands(6), Billboard(7), Install(26)
+  // Free shipping rules
   const heavyCategories = [2, 4, 6, 7, 26];
-  const isFreeShipping = (basePrice >= 3000 && !heavyCategories.includes(product.catId)) || product.id === 'NFC-CARD';
+  const isFreeShipping = (basePrice >= 3000 && !heavyCategories.includes(product.catId)) || product.id === 'NFC-CARD' || isSimplifiedMode;
 
   const handleImageError = (e: React.SyntheticEvent<HTMLImageElement, Event>) => {
     e.currentTarget.src = "https://placehold.co/600x400/f1f5f9/1e3a8a?text=Foto+Alaa";
     e.currentTarget.onerror = null; 
   };
 
+  const handleCartClick = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (requiresSpecs) {
+      if (onOpenOptionModal) {
+        onOpenOptionModal(product);
+      } else {
+        onOpenModal(product);
+      }
+    } else if (addToCart && product?.id) {
+      addToCart({
+        id: (product.id || "") + "_" + Date.now(),
+        productId: product.id || "",
+        productName: lang === 'ar' ? (product.nameAr || "منتج") : (product.nameTr || "Ürün"),
+        price: typeof product.price === 'number' ? product.price : 0,
+        quantity: 1,
+        image: product.image || ""
+      });
+      setJustAdded(true);
+      setTimeout(() => setJustAdded(false), 1500);
+    }
+  };
+
   return (
     <div 
       onClick={() => onOpenModal(product)}
-      className="bg-white rounded-lg md:rounded-xl shadow-sm hover:shadow-xl transition-all duration-300 border border-gray-100 cursor-pointer group overflow-hidden flex flex-col h-full product-card relative"
+      className="bg-white rounded-2xl shadow-2xs hover:shadow-lg transition-all duration-300 border border-slate-200/90 hover:border-[#f27a1a]/50 cursor-pointer group overflow-hidden flex flex-col h-full product-card relative"
     >
-      {/* Top Left Badges (Stacked with nice spacing) */}
-      <div className="absolute top-2 left-2 z-20 flex flex-col gap-1.5 items-start">
+      {/* Top Left Badges */}
+      <div className="absolute top-2 left-2 z-20 flex flex-col gap-1 items-start">
         {isNew && (
-            <div className="bg-gradient-to-r from-cyan-500 to-blue-500 text-white text-[10px] font-bold px-2 py-1 rounded-r-full rounded-tl-full shadow-md flex items-center gap-1 animate-fade-in ring-1 ring-white/50">
-                <i className="fas fa-sparkles text-yellow-200 text-xs"></i>
-                {lang === 'ar' ? 'وصل حديثاً' : 'Yeni'}
-            </div>
+          <div className="bg-[#f27a1a] text-white text-[9px] font-bold px-2 py-0.5 rounded-md shadow-xs flex items-center gap-1">
+            <i className="fas fa-sparkles text-[8px]"></i>
+            {lang === 'ar' ? 'وصل حديثاً' : 'Yeni'}
+          </div>
         )}
         {isAdvantage && (
-            <div className="bg-gradient-to-r from-purple-600 to-indigo-600 text-white text-[10px] font-bold px-2 py-1 rounded-r-full rounded-tl-full shadow-md flex items-center gap-1 animate-fade-in ring-1 ring-white/50">
-                <i className="fas fa-star text-yellow-300 text-xs"></i>
-                {lang === 'ar' ? 'منتج مميز' : 'Fırsat Ürünü'}
-            </div>
+          <div className="bg-amber-500 text-white text-[9px] font-bold px-2 py-0.5 rounded-md shadow-xs flex items-center gap-1">
+            <i className="fas fa-star text-[8px]"></i>
+            {lang === 'ar' ? 'مميز' : 'Fırsat'}
+          </div>
         )}
         {isBestseller && (
-            <div className="bg-gradient-to-r from-orange-500 to-red-500 text-white text-[10px] font-bold px-2 py-1 rounded-r-full rounded-tl-full shadow-md flex items-center gap-1 animate-fade-in ring-1 ring-white/50">
-                <i className="fas fa-fire-alt text-yellow-200 text-xs"></i>
-                {lang === 'ar' ? 'الأكثر مبيعاً' : 'Çok Satan'}
-            </div>
+          <div className="bg-red-500 text-white text-[9px] font-bold px-2 py-0.5 rounded-md shadow-xs flex items-center gap-1">
+            <i className="fas fa-fire-alt text-[8px]"></i>
+            {lang === 'ar' ? 'الأكثر مبيعاً' : 'Çok Satan'}
+          </div>
         )}
       </div>
 
       {/* Favorite Heart Button */}
       <button 
+        type="button"
         onClick={(e) => {
-            e.stopPropagation(); // Stop click from opening modal
-            toggleFavorite && toggleFavorite(product.id);
+          e.stopPropagation();
+          toggleFavorite && toggleFavorite(product.id);
         }}
-        className={`absolute top-2 right-2 w-9 h-9 rounded-full flex items-center justify-center shadow-md z-30 transition transform hover:scale-110 active:scale-95 border ${isFavorite ? 'bg-white text-rose-600 border-rose-200' : 'bg-white text-slate-600 hover:text-rose-500 border-slate-200/90 hover:bg-slate-50'}`}
+        className={`absolute top-2 right-2 w-7 h-7 sm:w-8 sm:h-8 rounded-full flex items-center justify-center shadow-2xs z-30 transition transform hover:scale-110 active:scale-95 border ${
+          isFavorite 
+            ? 'bg-white text-rose-600 border-rose-200' 
+            : 'bg-white/90 text-slate-500 hover:text-rose-500 border-slate-200 hover:bg-white'
+        }`}
       >
-        <i className={`${isFavorite ? 'fas' : 'far'} fa-heart text-lg ${isFavorite ? 'animate-bounce-slow text-rose-600' : 'text-slate-500'}`}></i>
+        <i className={`${isFavorite ? 'fas' : 'far'} fa-heart text-xs sm:text-sm ${isFavorite ? 'text-rose-600' : 'text-slate-400'}`}></i>
       </button>
 
-
-
-      {/* Image Container */}
-      <div className="relative h-48 md:h-60 overflow-hidden bg-slate-100 group-hover:opacity-95 transition">
-        {/* Real life stock photo (at full brightness and opacity) */}
+      {/* Image Container (1:1 Square Ratio + 15% Reduced Inner Image) */}
+      <div className="relative aspect-square w-full overflow-hidden bg-slate-50/70 p-4 sm:p-5 flex items-center justify-center border-b border-slate-100 group-hover:bg-slate-100/50 transition duration-300">
+        {!isImageLoaded && (
+          <div className="absolute inset-0 bg-slate-100 animate-pulse flex items-center justify-center z-10">
+            <i className="fas fa-image text-slate-300 text-2xl"></i>
+          </div>
+        )}
         <img 
           src={product.image} 
           alt={product.id} 
           onError={handleImageError}
+          onLoad={() => setIsImageLoaded(true)}
           referrerPolicy="no-referrer"
-          className="w-full h-full object-cover group-hover:scale-105 transition duration-700 select-none opacity-100" 
+          loading="lazy"
+          className={`max-h-[85%] max-w-[85%] object-contain group-hover:scale-105 transition-all duration-300 select-none ${isImageLoaded ? 'opacity-100' : 'opacity-0'}`} 
         />
 
-        {/* Floating Accent Shadow Mask */}
-        <div className="absolute inset-0 bg-gradient-to-t from-slate-950/20 via-transparent to-transparent z-20 pointer-events-none"></div>
-        
-        {/* Bottom Grey Strip */}
+        {/* Shipping badge overlay */}
         {isFreeShipping ? (
-            <div className="absolute bottom-0 left-0 w-full bg-slate-900/90 backdrop-blur-sm text-white text-[10px] md:text-xs font-bold text-center py-1.5 z-30 shadow-sm flex items-center justify-center gap-1 border-t border-white/5">
-                <i className="fas fa-truck text-cyan-400"></i>
-                {lang === 'ar' ? 'شحن مجاني' : 'Kargo Bedava'}
-            </div>
+          <div className="absolute bottom-0 inset-x-0 bg-slate-900/80 text-white backdrop-blur-xs text-[9px] sm:text-[10px] font-bold text-center py-0.5 z-20 flex items-center justify-center gap-1">
+            <i className="fas fa-truck text-[#f27a1a]"></i>
+            {lang === 'ar' ? 'شحن مجاني' : 'Kargo Bedava'}
+          </div>
         ) : (
-             <div className="absolute bottom-0 left-0 w-full bg-blue-600/95 backdrop-blur-sm text-white text-[10px] md:text-xs font-bold text-center py-1.5 z-30 opacity-0 group-hover:opacity-100 transition duration-300 translate-y-full group-hover:translate-y-0 flex items-center justify-center gap-1">
-                <i className="fas fa-eye text-white animate-pulse"></i>
-                {lang === 'ar' ? 'شاهد التفاصيل والقياسات' : 'Detayları ve Ölçüleri Gör'}
-             </div>
+          <div className="absolute bottom-0 inset-x-0 bg-[#f27a1a] text-white text-[9px] sm:text-[10px] font-bold text-center py-0.5 z-20 opacity-0 group-hover:opacity-100 transition duration-300 translate-y-full group-hover:translate-y-0 flex items-center justify-center gap-1">
+            <i className="fas fa-eye text-white"></i>
+            {lang === 'ar' ? 'شاهد التفاصيل' : 'Detayları Gör'}
+          </div>
         )}
       </div>
       
       {/* Content Container */}
-      <div className="p-3 md:p-4 flex flex-col flex-grow">
-        <h3 className="font-bold text-gray-800 text-sm md:text-base mb-1 leading-tight group-hover:text-blue-600 transition line-clamp-2 h-10 flex items-center">
-          {lang === 'ar' ? product.nameAr : product.nameTr}
-        </h3>
-        
-        <div className="mt-auto pt-3 flex flex-col gap-2.5 border-t border-gray-50">
-          <div className="flex justify-between items-center">
-            <span className="text-xs text-gray-400 font-bold">
-              {product.pricingMode === 'area' ? (lang === 'ar' ? 'حسب القياس' : 'Ölçüye Göre') : (lang === 'ar' ? 'سعر القطعة' : 'Birim Fiyatı')}
+      <div className="p-2.5 sm:p-3 flex flex-col flex-grow text-start justify-between bg-white gap-1.5">
+        <div>
+          {/* Title */}
+          <div className="mb-1">
+            <h3 className="font-bold text-slate-900 text-xs sm:text-sm leading-snug line-clamp-2 group-hover:text-[#f27a1a] transition-colors">
+              {lang === 'ar' ? product.nameAr : product.nameTr}
+            </h3>
+          </div>
+
+          {/* Rating Stars & Sold Count */}
+          <div className="flex items-center gap-1.5 my-1 text-[10px] sm:text-xs text-slate-500 flex-wrap">
+            <span className="font-extrabold text-slate-800">{ratingData?.count || 0}</span>
+            <div className="flex text-amber-400 text-[9px] sm:text-[10px] gap-0.5">
+              {[1, 2, 3, 4, 5].map((star) => {
+                const avg = ratingData?.average || 5;
+                const diff = avg - star + 1;
+                let starClass = 'far fa-star text-slate-300';
+                if (diff >= 0.8) {
+                  starClass = 'fas fa-star';
+                } else if (diff >= 0.3) {
+                  starClass = 'fas fa-star-half-alt';
+                }
+                return (
+                  <i 
+                    key={star} 
+                    className={starClass}
+                  ></i>
+                );
+              })}
+            </div>
+            <span className="text-slate-300 font-normal">•</span>
+            <span className="text-slate-500 font-semibold text-[10px]">
+              {lang === 'ar' ? `تم بيع ${soldCount}` : `${soldCount} تم بيع`}
             </span>
-            <span className="text-base md:text-lg font-black text-blue-700">{priceDisplay}</span>
+          </div>
+        </div>
+        
+        {/* Price & Compact Round Cart Button Row */}
+        <div className="mt-1 pt-2 border-t border-slate-100 flex items-center justify-between gap-2">
+          {/* Price Block */}
+          <div className="flex flex-col text-start min-w-0">
+            <span className="text-xs sm:text-sm md:text-base font-black text-slate-900 truncate leading-none">
+              {priceDisplay}
+            </span>
+            {isSimplifiedMode && originalPrice > basePrice && (
+              <span className="text-[10px] text-slate-400 line-through font-medium mt-1 truncate">
+                {formattedOriginal}
+              </span>
+            )}
           </div>
           
-          {requiresSpecs ? (
-            <button
-              onClick={(e) => {
-                e.stopPropagation();
-                if (onOpenOptionModal) {
-                  onOpenOptionModal(product);
-                } else {
-                  onOpenModal(product);
-                }
-              }}
-              className="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-2.5 px-3 rounded-lg text-xs transition-all duration-300 flex items-center justify-center gap-1.5 shadow-xs hover:shadow-md cursor-pointer animate-fade-in"
-            >
-              <i className="fas fa-shopping-basket text-xs"></i>
-              <span>{lang === 'ar' ? 'أضف منتج 🛒' : 'Ürün Ekle 🛒'}</span>
-            </button>
-          ) : (
-            <button
-              onClick={(e) => {
-                e.stopPropagation();
-                if (addToCart && product?.id) {
-                  addToCart({
-                    id: (product.id || "") + "_" + Date.now(),
-                    productId: product.id || "",
-                    productName: lang === 'ar' ? (product.nameAr || "منتج") : (product.nameTr || "Ürün"),
-                    price: typeof product.price === 'number' ? product.price : 0,
-                    quantity: 1,
-                    image: product.image || ""
-                  });
-                }
-              }}
-              className="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-2.5 px-3 rounded-lg text-xs transition-all duration-300 flex items-center justify-center gap-1.5 shadow-xs hover:shadow-md cursor-pointer"
-            >
-              <i className="fas fa-shopping-basket text-xs"></i>
-              <span>{lang === 'ar' ? 'أضف منتج 🛒' : 'Ürün Ekle 🛒'}</span>
-            </button>
-          )}
-        </div>
-
-        {/* Rating Stars (Dynamic & Interactive via Modal) */}
-        <div className="flex items-center gap-1.5 mt-2 justify-end">
-            <span className="text-xs font-bold text-amber-500 font-mono">{ratingData.average.toFixed(1)}</span>
-            <div className="flex text-yellow-400 text-[10px] gap-0.5">
-                {[1, 2, 3, 4, 5].map((star) => {
-                    const diff = ratingData.average - star + 1;
-                    let starClass = 'far fa-star text-slate-300';
-                    if (diff >= 0.8) {
-                        starClass = 'fas fa-star';
-                    } else if (diff >= 0.3) {
-                        starClass = 'fas fa-star-half-alt';
-                    }
-                    return (
-                        <i 
-                          key={star} 
-                          className={starClass}
-                        ></i>
-                    );
-                })}
-            </div>
-            <span className="text-[10px] text-gray-400">({ratingData.count})</span>
+          {/* Compact Circular Cart Icon Button */}
+          <button
+            type="button"
+            onClick={handleCartClick}
+            className={`w-8 h-8 sm:w-9 sm:h-9 rounded-full border flex items-center justify-center transition-all duration-200 cursor-pointer shrink-0 shadow-2xs active:scale-90 ${
+              justAdded
+                ? 'bg-emerald-500 text-white border-emerald-500 shadow-emerald-200'
+                : 'bg-white hover:bg-[#f27a1a] text-slate-800 hover:text-white border-slate-300 hover:border-[#f27a1a]'
+            }`}
+            title={requiresSpecs ? (lang === 'ar' ? 'اختر الخيارات' : 'Seçenekleri Seç') : (lang === 'ar' ? 'إضافة إلى السلة' : 'Sepete Ekle')}
+          >
+            {justAdded ? (
+              <i className="fas fa-check text-xs"></i>
+            ) : requiresSpecs ? (
+              <i className="fas fa-sliders-h text-xs"></i>
+            ) : (
+              <i className="fas fa-cart-plus text-xs sm:text-sm"></i>
+            )}
+          </button>
         </div>
       </div>
     </div>
   );
 };
 
-export default React.memo(ProductCard);
+export default memo(ProductCard);

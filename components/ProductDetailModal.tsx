@@ -5,8 +5,12 @@ import { storage } from '../firebase';
 import { Lang, Product, Variant, CartItem, SmartCalcResult, User } from '../types';
 import SmartCalculator from './SmartCalculator';
 import { LogoVisualizer } from './LogoVisualizer';
-import { getProductRatingData, saveUserRating, addProductReview } from '../ratings';
+import { getProductRatingData, addProductReview } from '../ratings';
 import { saveUserToFirestore } from '../firebaseService';
+import { PRODUCTS_DB } from '../constants';
+import { trackUserBehavior } from '../recommendationEngine';
+import ComplementaryProductsWidget from './ComplementaryProductsWidget';
+import DpiCheckerBadge from './DpiCheckerBadge';
 import { motion } from 'motion/react';
 
 interface ProductDetailModalProps {
@@ -18,6 +22,10 @@ interface ProductDetailModalProps {
   prefilledHeight?: string;
   currentUser: User | null;
   setCurrentUser: (user: User | null) => void;
+  favorites?: string[];
+  toggleFavorite?: (productId: string) => void;
+  setPage?: (page: string) => void;
+  quickOnly?: boolean;
 }
 
 const ProductDetailModal: React.FC<ProductDetailModalProps> = ({ 
@@ -28,11 +36,59 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
   prefilledWidth = "",
   prefilledHeight = "",
   currentUser,
-  setCurrentUser
+  setCurrentUser,
+  favorites,
+  toggleFavorite,
+  setPage,
+  quickOnly = false
 }) => {
   const [selectedVariant, setSelectedVariant] = useState<Variant | null>(product.variants ? product.variants[0] : null);
   const [activeImageIndex, setActiveImageIndex] = useState(0);
   const [isZoomed, setIsZoomed] = useState(false);
+  const [showShareFallback, setShowShareFallback] = useState(false);
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    if (product && product.id) {
+      trackUserBehavior({ action: 'view', productId: product.id, catId: product.catId });
+    }
+  }, [product?.id]);
+
+  const handleShareProduct = async () => {
+    const shareUrl = `${window.location.origin}/#/product/${product.id}`;
+    const shareTitle = lang === 'ar' ? product.nameAr : product.nameTr;
+    const shareText = lang === 'ar' 
+      ? `شاهد هذا المنتج الرائع من علاء ريكلام: *${product.nameAr}* 🌟`
+      : `Alaa Reklam'daki bu harika ürüne göz atın: *${product.nameTr}* 🌟`;
+
+    if (navigator.share) {
+      try {
+        await navigator.share({
+          title: shareTitle,
+          text: shareText,
+          url: shareUrl,
+        });
+        showModalAlert(
+          lang === 'ar' ? 'تمت المشاركة بنجاح! ✨' : 'Başarıyla paylaşıldı! ✨',
+          'success'
+        );
+      } catch (err: any) {
+        if (err && err.name !== 'AbortError') {
+          setShowShareFallback(true);
+        }
+      }
+    } else {
+      setShowShareFallback(true);
+    }
+  };
+
+  const handleCopyLink = () => {
+    const shareUrl = `${window.location.origin}/#/product/${product.id}`;
+    navigator.clipboard.writeText(shareUrl).then(() => {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    });
+  };
   
   // Dynamic images list for carousel
   const imagesList = React.useMemo(() => {
@@ -81,9 +137,20 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
   
   const [quantity, setQuantity] = useState(1);
   const [note, setNote] = useState(prefilledWidth ? (lang === 'ar' ? "تمت القياسات عبر الكاميرا (تقديرية) - ستتم المراجعة النهائية قبل التصنيع" : "Ölçümler kamera ile yapılmıştır (tahmini) - üretim öncesi kontrol edilecektir") : "");
+  
+  // Design options state
+  const [designOption, setDesignOption] = useState<'upload' | 'request_service'>('upload');
+  const [designRequestNotes, setDesignRequestNotes] = useState('');
   const [fileName, setFileName] = useState<string | null>(null);
+  const [uploadedFileObj, setUploadedFileObj] = useState<File | null>(null);
   const [isUploading, setIsUploading] = useState(false);
   const [fileUrl, setFileUrl] = useState<string | null>(null);
+
+  const [shopPhotoName, setShopPhotoName] = useState<string | null>(null);
+  const [shopPhotoUrl, setShopPhotoUrl] = useState<string | null>(null);
+  const [isUploadingShopPhoto, setIsUploadingShopPhoto] = useState(false);
+  const shopPhotoInputRef = useRef<HTMLInputElement>(null);
+
   const [totalPrice, setTotalPrice] = useState<number | null>(null);
   const [addedSuccessfully, setAddedSuccessfully] = useState(false);
   const [modalAlert, setModalAlert] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
@@ -146,8 +213,74 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
   const isCalculatorProduct = product.catId === 14 || product.id === 'PAPER-BAG' || product.id === 'BOX-CARTON' || product.id === 'BOX-CUSTOM';
   const calculatorCategory: 'bags' | 'boxes' = (product.id === 'PAPER-BAG' || product.id.toLowerCase().includes('bag')) ? 'bags' : 'boxes';
 
-  // Determine active price
-  const activePrice = selectedVariant?.price || product.price;
+  // Determine active price with robust local fallback mapping to prevent any "0 TL" product bugs
+  const DEFAULT_PRICES: Record<string, number> = {
+    // Tasarım Hizmetleri (1)
+    'LOGO': 450,
+    'DSG-ID': 1500,
+    'DSG-ADS': 600,
+    // Tabela (2)
+    'KHT-SERIES': 3800,
+    'VINIL-SERIES': 1200,
+    'MESH': 1500,
+    'NEON-CUST': 2800,
+    'SIGN-GEN': 950,
+    'GOLD-ACR': 1800,
+    'LB-SERIES': 2400,
+    // Sticker (3)
+    'FOLYO-SERIES': 350,
+    'ONEWAY': 450,
+    'KUMLAMA-SERIES': 400,
+    'LAM': 250,
+    'REFLECT': 650,
+    'BASKES-SERIES': 550,
+    'DURATRANS': 500,
+    'HONEY': 650,
+    'LUMEN': 750,
+    // Sert Zemin UV (4)
+    'DEKOTA-SERIES': 450,
+    'COMP-PRINT': 850,
+    'PLEXI-SERIES': 950,
+    'METAL-LBL': 350,
+    // Bayrak (5)
+    'OFFICE-FLAG-90': 350,
+    'OFFICE-FLAG-48': 250,
+    'OFFICE-FAB-79': 450,
+    'YELKEN-SERIES': 850,
+    'POLE-FLAG': 600,
+    // Kartvizit (9)
+    'NFC-CARD': 450,
+    'CYP': 650,
+    'CVM': 550,
+    'CYML4': 850,
+    'O-COK': 450,
+    'S-COK': 450,
+    // Ambalaj (14)
+    'PAPER-BAG': 650,
+    'BOX-CARTON': 950,
+    'BOX-CUSTOM': 1200,
+    'BAG-POUCH': 450,
+  };
+  const fallbackProductPrice = DEFAULT_PRICES[product.id] || 350;
+  const activePrice = selectedVariant?.price || product.price || fallbackProductPrice;
+
+  // Design service fee calculation (Category default or custom product design fee)
+  const getDesignFee = (catId?: number, customFee?: number) => {
+    if (customFee !== undefined && customFee > 0) return customFee;
+    switch (catId) {
+      case 9: return 150; // Kartvizit
+      case 10: return 150; // Etiket & Magnet
+      case 8: return 250; // Broşür & El İlanı
+      case 11: return 200; // Kurumsal Baskı / Antetli / Zarf / Makbuz
+      case 14: return 350; // Ambalaj / Kutu / Çanta / Dosya
+      case 2:
+      case 3: return 400; // Tabela & Dijital Baskı
+      default: return 150;
+    }
+  };
+
+  const calculatedDesignFee = getDesignFee(product.catId, product.designFee || selectedVariant?.designFee);
+  const activeDesignFee = designOption === 'request_service' ? calculatedDesignFee : 0;
 
   // Calculate Total Price (Non-calculator standard products)
   useEffect(() => {
@@ -159,17 +292,19 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
         if (!isNaN(w) && !isNaN(h) && w > 0 && h > 0) {
           // Area in m2: (cm * cm) / 10000
           const area = (w * h) / 10000;
-          setTotalPrice(Math.ceil(area * activePrice * quantity)); 
+          const base = Math.ceil(area * activePrice * quantity);
+          setTotalPrice(base + activeDesignFee); 
         } else {
           setTotalPrice(null);
         }
       } else {
-        setTotalPrice(activePrice * quantity);
+        const base = activePrice * quantity;
+        setTotalPrice(base + activeDesignFee);
       }
     } else {
       setTotalPrice(null);
     }
-  }, [activePrice, quantity, width, height, isAreaProduct]);
+  }, [activePrice, quantity, width, height, isAreaProduct, activeDesignFee]);
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     if (!currentUser) {
@@ -179,9 +314,18 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
     if (e.target.files && e.target.files.length > 0) {
       const file = e.target.files[0];
       setFileName(file.name);
+      setUploadedFileObj(file);
       setIsUploading(true);
       try {
-        const fileRef = ref(storage, `design_requests/TEMP_${Date.now()}_${file.name}`);
+        const fileExtension = file.name.split('.').pop() || '';
+        const uuid = 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function(c) {
+          const r = Math.random() * 16 | 0;
+          const v = c === 'x' ? r : (r & 0x3 | 0x8);
+          return v.toString(16);
+        });
+        const uniqueFileName = `${uuid}.${fileExtension}`;
+
+        const fileRef = ref(storage, `design_requests/${uniqueFileName}`);
         await uploadBytes(fileRef, file);
         const url = await getDownloadURL(fileRef);
         setFileUrl(url);
@@ -190,6 +334,37 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
         showModalAlert(lang === 'ar' ? "⚠️ فشل رفع الملف. يرجى إعادة المحاولة." : "⚠️ Dosya yüklenemedi. Lütfen tekrar deneyin.", "error");
       } finally {
         setIsUploading(false);
+      }
+    }
+  };
+
+  const handleShopPhotoChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (!currentUser) {
+      showModalAlert(lang === 'ar' ? "⚠️ يرجى تسجيل الدخول أولاً للتمكن من رفع الصور." : "⚠️ Fotoğraf yüklemek için lütfen önce giriş yapın.", "error");
+      return;
+    }
+    if (e.target.files && e.target.files.length > 0) {
+      const file = e.target.files[0];
+      setShopPhotoName(file.name);
+      setIsUploadingShopPhoto(true);
+      try {
+        const fileExtension = file.name.split('.').pop() || '';
+        const uuid = 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function(c) {
+          const r = Math.random() * 16 | 0;
+          const v = c === 'x' ? r : (r & 0x3 | 0x8);
+          return v.toString(16);
+        });
+        const uniqueFileName = `shop_photo_${uuid}.${fileExtension}`;
+
+        const fileRef = ref(storage, `shop_photos/${uniqueFileName}`);
+        await uploadBytes(fileRef, file);
+        const url = await getDownloadURL(fileRef);
+        setShopPhotoUrl(url);
+      } catch (err) {
+        console.error("Shop photo upload failed:", err);
+        showModalAlert(lang === 'ar' ? "⚠️ فشل رفع صورة المحل. يرجى المحاولة ثانية." : "⚠️ Mağaza fotoğrafı yüklenemedi.", "error");
+      } finally {
+        setIsUploadingShopPhoto(false);
       }
     }
   };
@@ -206,10 +381,14 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
         return;
     }
 
-    if (isUploading) {
-        showModalAlert(lang === 'ar' ? "يرجى الانتظار حتى اكتمال رفع الملف ⏳" : "Lütfen dosya yüklemesinin tamamlanmasını bekleyin ⏳", "error");
+    if (isUploading || isUploadingShopPhoto) {
+        showModalAlert(lang === 'ar' ? "يرجى الانتظار حتى اكتمال رفع الملفات ⏳" : "Lütfen dosyaların yüklenmesini bekleyin ⏳", "error");
         return;
     }
+
+    const baseCalculatedPrice = isAreaProduct 
+      ? Math.ceil((parseFloat(width || "0") * parseFloat(height || "0") / 10000) * activePrice * quantity)
+      : activePrice * quantity;
 
     const newItem: CartItem = {
         id: Date.now().toString(),
@@ -217,18 +396,23 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
         productName: lang === 'ar' ? (product?.nameAr || "منتج") : (product?.nameTr || "Ürün"),
         variantName: selectedVariant ? (lang === 'ar' ? selectedVariant.nameAr : selectedVariant.nameTr) : undefined,
         price: totalPrice || 0,
+        basePrice: baseCalculatedPrice,
+        designFee: designOption === 'request_service' ? calculatedDesignFee : 0,
         quantity: quantity,
         note: note,
         image: imagesList[activeImageIndex] || product?.image || "",
         width: (width) ? parseFloat(width) : undefined,
         height: (height) ? parseFloat(height) : undefined,
-        fileUrl: fileUrl || undefined,
-        fileName: fileName || undefined
+        fileUrl: designOption === 'upload' ? (fileUrl || undefined) : undefined,
+        fileName: designOption === 'upload' ? (fileName || undefined) : undefined,
+        designOption: designOption,
+        designRequestNotes: designOption === 'request_service' ? designRequestNotes : undefined,
+        shopPhotoName: designOption === 'request_service' ? (shopPhotoName || undefined) : undefined,
+        shopPhotoUrl: designOption === 'request_service' ? (shopPhotoUrl || undefined) : undefined
     };
 
     addToCart(newItem);
     setAddedSuccessfully(true);
-    // Auto-clear success state after 4.5 seconds
     setTimeout(() => {
         setAddedSuccessfully(false);
     }, 4500);
@@ -255,7 +439,7 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
       transition={{ duration: 0.2 }}
-      className="fixed inset-0 bg-black/60 backdrop-blur-sm z-[1000] flex items-center justify-center p-4"
+      className="fixed inset-0 bg-black/60 backdrop-blur-sm z-[999999] flex items-center justify-center p-4"
     >
       <motion.div 
         initial={{ scale: 0.95, opacity: 0, y: 15 }}
@@ -266,8 +450,11 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
       >
         {/* Header */}
         <div className="bg-blue-900 text-white p-4 flex justify-between items-center shrink-0">
-          <h3 className="font-bold text-lg">
-            {lang === 'ar' ? 'تفاصيل المنتج' : 'Ürün Detayları'}
+          <h3 className="font-bold text-lg flex items-center gap-2">
+            <i className={`fas ${quickOnly ? 'fa-sliders-h text-blue-300' : 'fa-info-circle'}`}></i>
+            {quickOnly 
+              ? (lang === 'ar' ? 'اختصارات التخصيص والطلب السريع' : 'Hızlı Özelleştirme Kısayolu')
+              : (lang === 'ar' ? 'تفاصيل المنتج' : 'Ürün Detayları')}
           </h3>
           <button onClick={onClose} className="hover:text-red-300 text-2xl w-8 h-8 flex items-center justify-center rounded-full hover:bg-white/10 transition">&times;</button>
         </div>
@@ -306,164 +493,382 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
             </div>
           )}
           
-          {/* Elegant Product Image Carousel */}
-          <div className="relative w-full aspect-[16/10] sm:aspect-[16/9] rounded-2xl overflow-hidden border border-slate-100 bg-slate-100 shadow-md mb-6 group select-none">
-            {/* Slide Image */}
-            <img 
-              src={imagesList[activeImageIndex]} 
-              alt={`${product.id}-${activeImageIndex}`} 
-              onError={handleImageError}
-              referrerPolicy="no-referrer"
-              className="w-full h-full object-cover cursor-zoom-in transition-transform duration-300 hover:scale-105" 
-              onClick={() => setIsZoomed(true)}
-            />
-            
-            {/* Navigation Arrows */}
-            {imagesList.length > 1 && (
-              <>
-                <button 
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setActiveImageIndex(prev => (prev === 0 ? imagesList.length - 1 : prev - 1));
-                  }}
-                  className="absolute left-3 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full bg-black/40 backdrop-blur-md text-white border border-white/10 hover:bg-black/60 flex items-center justify-center transition-all duration-200 z-10 shadow-sm"
-                >
-                  <i className={`fas ${lang === 'ar' ? 'fa-chevron-right' : 'fa-chevron-left'} text-xs`}></i>
-                </button>
-                <button 
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setActiveImageIndex(prev => (prev === imagesList.length - 1 ? 0 : prev + 1));
-                  }}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full bg-black/40 backdrop-blur-md text-white border border-white/10 hover:bg-black/60 flex items-center justify-center transition-all duration-200 z-10 shadow-sm"
-                >
-                  <i className={`fas ${lang === 'ar' ? 'fa-chevron-left' : 'fa-chevron-right'} text-xs`}></i>
-                </button>
-              </>
-            )}
-
-            {/* Quick Zoom Indicator Badge */}
-            <button 
-              type="button"
-              onClick={() => setIsZoomed(true)}
-              className="absolute top-3 right-3 w-8 h-8 rounded-full bg-black/50 backdrop-blur-md border border-white/10 text-white flex items-center justify-center hover:bg-black/70 transition-all duration-200 z-10 shadow-md"
-              title={lang === 'ar' ? 'تكبير الصورة' : 'Resmi Büyüt'}
-            >
-              <i className="fas fa-expand text-xs"></i>
-            </button>
-
-            {/* Pagination Indicators / Dots */}
-            {imagesList.length > 1 && (
-              <div className="absolute bottom-3 left-1/2 -translate-x-1/2 flex gap-1.5 px-3 py-1 bg-black/40 backdrop-blur-md rounded-full border border-white/15 z-10">
-                {imagesList.map((_, idx) => (
-                  <button
-                    key={idx}
+          {/* Product Image Carousel - Hidden in quick options mode for fast compact ordering */}
+          {!quickOnly && (
+            <div className="relative w-full aspect-[16/10] sm:aspect-[16/9] rounded-2xl overflow-hidden border border-slate-100 bg-slate-100 shadow-md mb-6 group select-none">
+              {/* Slide Image */}
+              <img 
+                src={imagesList[activeImageIndex]} 
+                alt={`${product.id}-${activeImageIndex}`} 
+                onError={handleImageError}
+                referrerPolicy="no-referrer"
+                className="w-full h-full object-cover cursor-zoom-in transition-transform duration-300 hover:scale-105" 
+                onClick={() => setIsZoomed(true)}
+              />
+              
+              {/* Navigation Arrows */}
+              {imagesList.length > 1 && (
+                <>
+                  <button 
                     type="button"
                     onClick={(e) => {
                       e.stopPropagation();
-                      setActiveImageIndex(idx);
+                      setActiveImageIndex(prev => (prev === 0 ? imagesList.length - 1 : prev - 1));
                     }}
-                    className={`w-1.5 h-1.5 rounded-full transition-all duration-300 ${
-                      idx === activeImageIndex 
-                        ? 'bg-white w-3.5' 
-                        : 'bg-white/45 hover:bg-white/70'
-                    }`}
-                  />
-                ))}
+                    className="absolute left-3 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full bg-black/40 backdrop-blur-md text-white border border-white/10 hover:bg-black/60 flex items-center justify-center transition-all duration-200 z-10 shadow-sm"
+                  >
+                    <i className={`fas ${lang === 'ar' ? 'fa-chevron-right' : 'fa-chevron-left'} text-xs`}></i>
+                  </button>
+                  <button 
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setActiveImageIndex(prev => (prev === imagesList.length - 1 ? 0 : prev + 1));
+                    }}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full bg-black/40 backdrop-blur-md text-white border border-white/10 hover:bg-black/60 flex items-center justify-center transition-all duration-200 z-10 shadow-sm"
+                  >
+                    <i className={`fas ${lang === 'ar' ? 'fa-chevron-left' : 'fa-chevron-right'} text-xs`}></i>
+                  </button>
+                </>
+              )}
+
+              {/* Overlaid Badges Top Right */}
+              <div className="absolute top-3 left-3 flex flex-col items-start gap-1.5 z-10">
+                {product.catId === 23 || product.id === 'WEB-DEV' || product.id === 'WEB-DESIGN' ? (
+                  <div className="bg-emerald-700/90 text-white font-black text-[10px] px-2.5 py-1 rounded-r-full shadow-md flex items-center gap-1.5 backdrop-blur-xs border border-emerald-300/30">
+                    <i className="fas fa-laptop-code text-emerald-200 text-[10px]"></i>
+                    <span>{lang === 'ar' ? 'تصميم وتطوير مواقع 💻' : 'Web Tasarım & Yazılım 💻'}</span>
+                  </div>
+                ) : null}
+                <div className="bg-slate-900/90 text-white font-black text-[10px] px-2.5 py-1 rounded-r-full shadow-md flex items-center gap-1.5 backdrop-blur-xs">
+                  <i className="fas fa-box text-orange-400 text-[10px]"></i>
+                  <span>{lang === 'ar' ? 'شحن مجاني' : 'Kargo Bedava'}</span>
+                </div>
+                <div className="bg-amber-400 text-slate-900 font-black text-[10px] px-2.5 py-1 rounded-r-full shadow-md flex items-center gap-1.5">
+                  <i className="fas fa-bolt text-slate-900 text-[10px]"></i>
+                  <span>{lang === 'ar' ? 'قرض التسوق' : 'Alışveriş Kredisi'}</span>
+                </div>
               </div>
-            )}
-            
-            {/* Badge showing current index/total */}
-            <div className="absolute bottom-3 right-3 bg-black/50 backdrop-blur-md px-2 py-0.5 rounded text-[10px] text-white/90 border border-white/10 font-mono z-10">
-              {activeImageIndex + 1}/{imagesList.length}
+
+              {/* Quick Zoom Indicator Badge */}
+              <button 
+                type="button"
+                onClick={() => setIsZoomed(true)}
+                className="absolute top-3 right-3 w-8 h-8 rounded-full bg-black/50 backdrop-blur-md border border-white/10 text-white flex items-center justify-center hover:bg-black/70 transition-all duration-200 z-10 shadow-md"
+                title={lang === 'ar' ? 'تكبير الصورة' : 'Resmi Büyüt'}
+              >
+                <i className="fas fa-expand text-xs"></i>
+              </button>
+
+              {/* Pagination Indicators / Dots */}
+              {imagesList.length > 1 && (
+                <div className="absolute bottom-3 left-1/2 -translate-x-1/2 flex gap-1.5 px-3 py-1 bg-black/40 backdrop-blur-md rounded-full border border-white/15 z-10">
+                  {imagesList.map((_, idx) => (
+                    <button
+                      key={idx}
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setActiveImageIndex(idx);
+                      }}
+                      className={`w-1.5 h-1.5 rounded-full transition-all duration-300 ${
+                        idx === activeImageIndex 
+                          ? 'bg-white w-3.5' 
+                          : 'bg-white/45 hover:bg-white/70'
+                      }`}
+                    />
+                  ))}
+                </div>
+              )}
+              
+              {/* Badge showing current index/total */}
+              <div className="absolute bottom-3 right-3 bg-black/50 backdrop-blur-md px-2 py-0.5 rounded text-[10px] text-white/90 border border-white/10 font-mono z-10">
+                {activeImageIndex + 1}/{imagesList.length}
+              </div>
             </div>
-          </div>
+          )}
 
           {/* Product Name & Description */}
           <div className="mb-6">
             <div className="flex justify-between items-start gap-4">
-              <h2 className="text-xl font-bold text-gray-800 leading-tight text-start">
-                {lang === 'ar' ? product.nameAr : product.nameTr}
-              </h2>
-              {/* WhatsApp Share Button */}
-              <button
-                onClick={() => {
-                  const shareUrl = `${window.location.origin}/#/product/${product.id}`;
-                  const text = lang === 'ar' 
-                    ? `السلام عليكم، أود مشاركة هذا المنتج الرائع معك: *${product.nameAr}* 🌟\nالرابط: ${shareUrl}`
-                    : `Merhaba, bu harika ürünü seninle paylaşmak istedim: *${product.nameTr}* 🌟\nLink: ${shareUrl}`;
-                  window.open(`https://api.whatsapp.com/send?text=${encodeURIComponent(text)}`, '_blank');
-                }}
-                className="shrink-0 flex items-center gap-1.5 bg-[#25D366] hover:bg-[#20ba5a] text-white text-xs font-bold py-1.5 px-3 rounded-lg shadow-xs hover:shadow transition-all duration-300 cursor-pointer"
-                title={lang === 'ar' ? 'مشاركة عبر واتساب' : 'WhatsApp ile Paylaş'}
-              >
-                <i className="fab fa-whatsapp text-sm"></i>
-                <span>{lang === 'ar' ? 'مشاركة' : 'Paylaş'}</span>
-              </button>
+              <div className="text-start">
+                <h2 className="text-xl font-bold text-gray-800 leading-tight">
+                  {lang === 'ar' ? product.nameAr : product.nameTr}
+                </h2>
+                
+                {/* Print On Demand & Open Quantity Badge */}
+                <div className="flex items-center gap-2 mt-2.5 flex-wrap">
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-black text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-lg shadow-2xs">
+                    <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+                    <span>{lang === 'ar' ? '🖨️ طباعة حسب الطلب (الطلبيات والكميات مفتوحة)' : '🖨️ Siparişe Özel Baskı (Siparişler Açık)'}</span>
+                  </span>
+                  {product.prepTime && (
+                    <span className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-600 bg-slate-100 border border-slate-200 px-2.5 py-1 rounded-lg font-sans">
+                      <i className="far fa-clock text-slate-500 text-[10px]"></i>
+                      <span>{lang === 'ar' ? `مدة التجهيز: ${product.prepTime}` : `Hazırlık: ${product.prepTime}`}</span>
+                    </span>
+                  )}
+                </div>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                {/* Favorite Heart Button (Accessible for all products) */}
+                {toggleFavorite && (
+                  <button
+                    type="button"
+                    onClick={() => toggleFavorite(product.id)}
+                    className="flex items-center justify-center bg-rose-50 hover:bg-rose-100 text-rose-600 w-8 h-8 rounded-full transition-all duration-300"
+                    title={lang === 'ar' ? 'إضافة للمفضلة' : 'Favorilere Ekle'}
+                  >
+                    <i className={`${favorites?.some(f => String(f) === String(product.id)) ? 'fas text-rose-600 scale-110' : 'far text-rose-400'} fa-heart text-sm transition-transform`}></i>
+                  </button>
+                )}
+
+                {/* Unified Share Product Button with Dropdown Fallback */}
+                {!quickOnly && (
+                  <div className="relative">
+                    <button
+                      onClick={handleShareProduct}
+                      className="flex items-center justify-center gap-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-bold py-1.5 px-3 rounded-lg shadow-xs hover:shadow transition-all duration-300 cursor-pointer"
+                      title={lang === 'ar' ? 'مشاركة المنتج' : 'Ürünü Paylaş'}
+                    >
+                      <i className="fas fa-share-alt text-xs"></i>
+                      <span>{lang === 'ar' ? 'مشاركة' : 'Paylaş'}</span>
+                    </button>
+
+                    {/* Fallback Dropdown menu when Web Share API is not supported or triggered */}
+                    {showShareFallback && (
+                      <>
+                        <div 
+                          className="fixed inset-0 z-40 bg-transparent" 
+                          onClick={() => setShowShareFallback(false)}
+                        />
+                        <div className="absolute right-0 mt-2 w-48 bg-white border border-slate-150 rounded-xl shadow-xl py-2 z-50 animate-fade-in text-start">
+                          <div className="px-3 py-1.5 border-b border-slate-100 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+                            {lang === 'ar' ? 'مشاركة عبر' : 'Paylaş'}
+                          </div>
+                          
+                          {/* WhatsApp Option */}
+                          <a
+                            href={`https://api.whatsapp.com/send?text=${encodeURIComponent(
+                              (lang === 'ar' 
+                                ? `السلام عليكم، أود مشاركة هذا المنتج الرائع معك: *${product.nameAr}* 🌟\nالرابط: ` 
+                                : `Merhaba, bu harika ürünü seninle paylaşmak istedim: *${product.nameTr}* 🌟\nLink: `) + 
+                              `${window.location.origin}/#/product/${product.id}`
+                            )}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            onClick={() => setShowShareFallback(false)}
+                            className="flex items-center gap-2.5 px-3 py-2 text-xs text-slate-700 hover:bg-slate-50 font-bold transition-colors"
+                          >
+                            <i className="fab fa-whatsapp text-[#25D366] text-sm"></i>
+                            <span>واتساب / WhatsApp</span>
+                          </a>
+
+                          {/* Facebook Option */}
+                          <a
+                            href={`https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(
+                              `${window.location.origin}/#/product/${product.id}`
+                            )}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            onClick={() => setShowShareFallback(false)}
+                            className="flex items-center gap-2.5 px-3 py-2 text-xs text-slate-700 hover:bg-slate-50 font-bold transition-colors"
+                          >
+                            <i className="fab fa-facebook-f text-[#1877F2] text-xs w-4 text-center"></i>
+                            <span>فيسبوك / Facebook</span>
+                          </a>
+
+                          {/* Copy Link Option */}
+                          <button
+                            onClick={() => {
+                              handleCopyLink();
+                              setTimeout(() => setShowShareFallback(false), 1000);
+                            }}
+                            className="w-full flex items-center gap-2.5 px-3 py-2 text-xs text-slate-700 hover:bg-slate-50 font-bold transition-colors text-start"
+                          >
+                            <i className={`fas ${copied ? 'fa-check text-emerald-500' : 'fa-link text-slate-500'} text-xs w-4 text-center`}></i>
+                            <span className={copied ? 'text-emerald-600' : ''}>
+                              {copied 
+                                ? (lang === 'ar' ? 'تم النسخ! ✓' : 'Kopyalandı! ✓') 
+                                : (lang === 'ar' ? 'نسخ رابط المنتج' : 'Linki Kopyala')}
+                            </span>
+                          </button>
+                        </div>
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
             </div>
-            <div className="flex items-center gap-2 mt-2">
+            <div className="flex items-center gap-2 mt-2 flex-wrap justify-start">
                <span className="text-[10px] bg-slate-100 text-slate-500 px-2 py-0.5 rounded border border-slate-200 font-mono">
                   #{product.id}
                </span>
-               {activePrice && (
-                 <span className="text-sm font-bold text-green-700 bg-green-50 px-2 py-0.5 rounded border border-green-100">
-                     {activePrice} TL {isAreaProduct ? '/ m²' : '/ Adet'}
-                 </span>
-               )}
+               <button 
+                 type="button"
+                 onClick={() => {
+                   const element = document.getElementById('modal-reviews-section');
+                   if (element) {
+                     element.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                   }
+                 }}
+                 className="flex items-center gap-1 bg-amber-50/50 hover:bg-amber-100/60 border border-amber-100 px-2.5 py-0.5 rounded text-amber-500 cursor-pointer transition active:scale-95"
+               >
+                 <div className="flex text-amber-400 text-[10px] gap-0.5">
+                   {[1, 2, 3, 4, 5].map((star) => (
+                     <i 
+                       key={star} 
+                       className={ratingData.average >= star ? 'fas fa-star' : ratingData.average >= star - 0.5 ? 'fas fa-star-half-alt' : 'far fa-star'}
+                     ></i>
+                   ))}
+                 </div>
+                 <span className="text-[10px] font-bold text-slate-600 font-mono">{ratingData.average.toFixed(1)}</span>
+                 <span className="text-[9px] text-slate-400">({ratingData.count})</span>
+               </button>
+               
+               <span className="text-[10px] bg-emerald-50 text-emerald-700 border border-emerald-200/80 px-2 py-0.5 rounded-md font-bold flex items-center gap-1">
+                 <i className="fas fa-fire text-amber-500 text-[10px]"></i>
+                 <span>{lang === 'ar' ? 'تم طلب 300+ قطعة هذا الشهر' : 'Bu ay 300+ adet sipariş verildi'}</span>
+               </span>
             </div>
-            
-            <p className="text-sm text-gray-600 mt-3 leading-relaxed whitespace-pre-line border-t border-slate-100 pt-3">
-               {currentDescription}
-            </p>
           </div>
 
           <div className="space-y-5">
+            {/* Interactive Design Choice Module */}
+            <div className="bg-slate-50 border border-slate-200/90 rounded-2xl p-4 space-y-3">
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setDesignOption('upload')}
+                  className={`p-3 rounded-xl border text-xs font-bold transition flex flex-col items-center justify-center gap-1.5 ${
+                    designOption === 'upload'
+                      ? 'bg-blue-600 text-white border-blue-600 shadow-md ring-2 ring-blue-300'
+                      : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                  }`}
+                >
+                  <i className="fas fa-file-upload text-base"></i>
+                  <span>{lang === 'ar' ? 'أنا عندي تصميم جاهز (طباعة فقط)' : 'Hazır Tasarımım Var (Sadece Baskı)'}</span>
+                  <span className="text-[9px] opacity-85 font-semibold bg-black/10 px-2 py-0.5 rounded-full">{lang === 'ar' ? 'بدون رسوم تصميم (+0 ₺)' : 'Tasarım Ücretsiz (+0 ₺)'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setDesignOption('request_service')}
+                  className={`p-3 rounded-xl border text-xs font-bold transition flex flex-col items-center justify-center gap-1.5 ${
+                    designOption === 'request_service'
+                      ? 'bg-amber-500 text-slate-900 border-amber-500 shadow-md ring-2 ring-amber-300'
+                      : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                  }`}
+                >
+                  <i className="fas fa-magic text-base text-amber-900"></i>
+                  <span>{lang === 'ar' ? 'أحتاج خدمة تصميم من علاء ريكلام' : 'Alaa Reklam Tasarım Hizmeti İstiyorum'}</span>
+                  <span className="text-[9px] font-bold text-amber-950 bg-amber-100/90 border border-amber-300 px-2 py-0.5 rounded-full">
+                    {lang === 'ar' ? `تصميم احترافي (+${calculatedDesignFee} ₺)` : `Özel Tasarım (+${calculatedDesignFee} ₺)`}
+                  </span>
+                </button>
+              </div>
+
+              {/* Active Tab Panel */}
+              {designOption === 'upload' ? (
+                <div className="space-y-3">
+                  <div className="border-2 border-dashed border-gray-300 rounded-xl p-4 text-center hover:bg-gray-100/60 transition cursor-pointer group bg-white" onClick={() => !isUploading && fileInputRef.current?.click()}>
+                      <input 
+                          type="file" 
+                          className="hidden" 
+                          ref={fileInputRef} 
+                          disabled={isUploading}
+                          onChange={handleFileChange}
+                          accept="image/*,.pdf,.ai,.psd,.cdr,.eps"
+                      />
+                      {isUploading ? (
+                        <div className="flex flex-col items-center justify-center py-2">
+                          <i className="fas fa-spinner fa-spin text-2xl text-blue-600 mb-2"></i>
+                          <span className="text-xs font-bold text-slate-500">
+                            {lang === 'ar' ? 'جاري رفع ملف التصميم للتخزين السحابي...' : 'Dosya yükleniyor...'}
+                          </span>
+                        </div>
+                      ) : (
+                        <>
+                          <i className={`fas ${fileName ? 'fa-check-circle text-green-500' : 'fa-cloud-upload-alt text-gray-400 group-hover:text-blue-500'} text-2xl mb-2`}></i>
+                          <div className="text-sm font-bold text-gray-600">
+                              {fileName ? fileName : (lang === 'ar' ? '🎨 ارفع ملف التصميم الخاص بك (PDF, AI, PSD, CDR)' : '🎨 Tasarım Dosyanızı Yükleyin')}
+                          </div>
+                          {!fileName && <div className="text-xs text-gray-400 mt-1">{lang === 'ar' ? 'اضغط لاختيار الملف من جهازك (PDF, AI, PSD, CDR)' : 'Cihazınızdan dosya seçin'}</div>}
+                        </>
+                      )}
+                  </div>
+                  {fileName && (
+                    <DpiCheckerBadge file={uploadedFileObj} fileName={fileName} lang={lang} />
+                  )}
+                </div>
+              ) : (
+                <div className="bg-amber-50/70 border border-amber-200/80 rounded-xl p-3.5 space-y-3 text-start">
+                  <div className="flex items-start gap-2.5">
+                    <div className="w-8 h-8 rounded-full bg-amber-400 text-slate-900 font-extrabold flex items-center justify-center shrink-0 shadow-xs">
+                      <i className="fas fa-user-tie text-xs"></i>
+                    </div>
+                    <div>
+                      <h5 className="font-extrabold text-xs text-slate-900 leading-tight">
+                        {lang === 'ar' ? 'خدمة التصميم الاحترافية ✨' : 'Profesyonel Tasarım Hizmeti ✨'}
+                      </h5>
+                      <p className="text-[11px] text-slate-800 mt-1 leading-relaxed font-bold">
+                        {lang === 'ar'
+                          ? 'مرحباً بك! فريقنا الإبداعي جاهز لتحويل فكرتك إلى واقع. سيقوم مستشارنا الفني بالتواصل معك عبر المحادثة الحية إذا لزم الأمر. يرجى تزويدنا بالتفاصيل التالية:'
+                          : 'Hoş geldiniz! Yaratıcı ekibimiz fikrinizi gerçeğe dönüştürmeye hazır. Gerekirse teknik danışmanımız canlı sohbet üzerinden sizinle iletişime geçecektir. Lütfen bize aşağıdaki detayları sağlayın:'}
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Description input for custom design */}
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-800 mb-1">
+                      {lang === 'ar' ? 'وصف التصميم المطلوب' : 'İstenen Tasarımın Açıklaması:'}
+                    </label>
+                    <textarea
+                      rows={2}
+                      value={designRequestNotes}
+                      onChange={(e) => setDesignRequestNotes(e.target.value)}
+                      placeholder={lang === 'ar' ? 'مثال: اكتب اسم المحل "مطعم العلاء"، ألوان فضية، شعار همبرغر...' : 'Tasarımda yazılacak metinler ve renkler...'}
+                      className="w-full text-xs p-2.5 bg-white border border-slate-300 rounded-lg outline-none focus:ring-2 focus:ring-amber-500"
+                    ></textarea>
+                  </div>
+
+                  {/* Shop photo uploader */}
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-800 mb-1">
+                      {lang === 'ar' ? 'ارفع صوراً لمحلك أو أمثلة تعجبك' : 'Mağazanızın Fotoğraflarını veya Beğendiğiniz Örnekleri Yükleyin:'}
+                    </label>
+                    <div 
+                      onClick={() => !isUploadingShopPhoto && shopPhotoInputRef.current?.click()}
+                      className="bg-white border-2 border-dashed border-amber-300 hover:border-amber-400 rounded-lg p-3 text-center cursor-pointer transition flex items-center justify-center gap-2"
+                    >
+                      <input 
+                        type="file"
+                        className="hidden"
+                        ref={shopPhotoInputRef}
+                        disabled={isUploadingShopPhoto}
+                        onChange={handleShopPhotoChange}
+                        accept="image/*"
+                      />
+                      {isUploadingShopPhoto ? (
+                        <span className="text-xs font-bold text-amber-700 flex items-center gap-2">
+                          <i className="fas fa-spinner fa-spin text-amber-600"></i>
+                          {lang === 'ar' ? 'جاري رفع صورة المحل...' : 'Fotoğraf yükleniyor...'}
+                        </span>
+                      ) : (
+                        <span className="text-xs font-bold text-slate-700 flex items-center gap-2">
+                          <i className={`fas ${shopPhotoName ? 'fa-check text-emerald-600' : 'fa-camera text-amber-600'}`}></i>
+                          {shopPhotoName ? shopPhotoName : (lang === 'ar' ? '📷 اضغط لإرفاق صورة الواجهة/المحل' : '📷 Mağaza Görseli Yükle')}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+
             {isCalculatorProduct ? (
               <>
-                {/* File Upload Section */}
-                <div className="border-2 border-dashed border-gray-300 rounded-xl p-4 text-center hover:bg-gray-50 transition cursor-pointer group" onClick={() => !isUploading && fileInputRef.current?.click()}>
-                    <input 
-                        type="file" 
-                        className="hidden" 
-                        ref={fileInputRef} 
-                        disabled={isUploading}
-                        onChange={handleFileChange}
-                        accept="image/*,.pdf,.ai,.psd,.eps"
-                    />
-                    {isUploading ? (
-                      <div className="flex flex-col items-center justify-center py-2">
-                        <i className="fas fa-spinner fa-spin text-2xl text-blue-600 mb-2"></i>
-                        <span className="text-xs font-bold text-slate-500">
-                          {lang === 'ar' ? 'جاري رفع الملف للتخزين السحابي...' : 'Dosya yükleniyor...'}
-                        </span>
-                      </div>
-                    ) : (
-                      <>
-                        <i className={`fas ${fileName ? 'fa-check-circle text-green-500' : 'fa-cloud-upload-alt text-gray-400 group-hover:text-blue-500'} text-2xl mb-2`}></i>
-                        <div className="text-sm font-bold text-gray-600">
-                            {fileName ? fileName : (lang === 'ar' ? 'اضغط لرفع ملف التصميم (اختياري)' : 'Tasarım Dosyası Yükle (Opsiyonel)')}
-                        </div>
-                        {!fileName && <div className="text-xs text-gray-400 mt-1">{lang === 'ar' ? 'PDF, AI, PSD, JPG' : 'PDF, AI, PSD, JPG'}</div>}
-                      </>
-                    )}
-                </div>
-
-                {/* Note Input */}
-                <div>
-                  <label className="block text-sm font-bold text-gray-700 mb-2">
-                    {lang === 'ar' ? 'ملاحظات إضافية (اختياري)' : 'Ek Notlar (Opsiyonel)'}
-                  </label>
-                  <textarea 
-                    rows={2} 
-                    value={note} 
-                    onChange={(e) => setNote(e.target.value)}
-                    className="w-full p-3 border rounded-lg focus:ring-2 focus:ring-blue-500 outline-none text-sm"
-                    placeholder={lang === 'ar' ? 'اكتب أي تفاصيل أخرى هنا...' : 'Detayları buraya yazın...'}
-                  ></textarea>
-                </div>
-
                 <div className="border-t border-gray-100 pt-4">
                   <h4 className="font-bold text-slate-800 text-sm mb-3 flex items-center gap-2">
                     <i className="fas fa-calculator text-blue-600"></i>
@@ -498,14 +903,64 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                     }}
                   />
                 </div>
+
+                {/* Note Input */}
+                <div>
+                  <label className="block text-sm font-bold text-gray-700 mb-2">
+                    {lang === 'ar' ? 'ملاحظات إضافية (اختياري)' : 'Ek Notlar (Opsiyonel)'}
+                  </label>
+                  <textarea 
+                    rows={2} 
+                    value={note} 
+                    onChange={(e) => setNote(e.target.value)}
+                    className="w-full p-3 border rounded-lg focus:ring-2 focus:ring-blue-500 outline-none text-sm"
+                    placeholder={lang === 'ar' ? 'اكتب أي تفاصيل أخرى هنا...' : 'Detayları buraya yazın...'}
+                  ></textarea>
+                </div>
               </>
             ) : (
               <>
+                {/* Custom / Area Inputs (Moved first to prioritize size/measurements) */}
+                {isAreaProduct && (
+                  <div className="bg-blue-50 border-blue-100 p-4 rounded-xl border">
+                    <div className="flex justify-between items-center mb-3">
+                        <h4 className="font-bold text-sm flex items-center gap-2 text-blue-900">
+                        <i className="fas fa-ruler-combined"></i>
+                        {lang === 'ar' ? 'الأبعاد والقياسات (سم)' : 'Ölçüler (cm)'}
+                        </h4>
+                    </div>
+
+                    <div className="flex gap-4">
+                      <div className="flex-1">
+                        <label className="block text-xs text-gray-500 mb-1">{lang === 'ar' ? 'العرض (W)' : 'En (W)'}</label>
+                        <input 
+                          type="number" 
+                          value={width} 
+                          onChange={(e) => setWidth(e.target.value)}
+                          className="w-full p-2 border rounded-lg focus:ring-2 focus:ring-blue-500 outline-none text-center font-bold"
+                          placeholder="0"
+                        />
+                      </div>
+                      <div className="flex-1">
+                        <label className="block text-xs text-gray-500 mb-1">{lang === 'ar' ? 'الارتفاع (H)' : 'Boy (H)'}</label>
+                        <input 
+                          type="number" 
+                          value={height} 
+                          onChange={(e) => setHeight(e.target.value)}
+                          className="w-full p-2 border rounded-lg focus:ring-2 focus:ring-blue-500 outline-none text-center font-bold"
+                          placeholder="0"
+                        />
+                      </div>
+                    </div>
+
+                  </div>
+                )}
+
                 {/* Variant Selector Grid */}
                 {product.variants && product.variants.length > 0 && (
                   <div>
                     <label className="block text-sm font-bold text-gray-700 mb-2">
-                      {lang === 'ar' ? 'اختر النوع / الموديل' : 'Model / Tip Seçiniz'}
+                      {lang === 'ar' ? 'الخيارات المتاحة:' : 'Seçenekler:'}
                     </label>
                     <div className="grid grid-cols-2 gap-2">
                       {product.variants.map((v) => (
@@ -539,91 +994,45 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                   </div>
                 )}
 
-                {/* Custom / Area Inputs */}
-                {isAreaProduct && (
-                  <div className="bg-blue-50 border-blue-100 p-4 rounded-xl border">
-                    <div className="flex justify-between items-center mb-3">
-                        <h4 className="font-bold text-sm flex items-center gap-2 text-blue-900">
-                        <i className="fas fa-ruler-combined"></i>
-                        {lang === 'ar' ? 'حدد القياسات (سم)' : 'Ölçüleri Belirleyin (cm)'}
-                        </h4>
-                    </div>
-
-                    <div className="flex gap-4">
-                      <div className="flex-1">
-                        <label className="block text-xs text-gray-500 mb-1">{lang === 'ar' ? 'العرض (W)' : 'En (W)'}</label>
-                        <input 
-                          type="number" 
-                          value={width} 
-                          onChange={(e) => setWidth(e.target.value)}
-                          className="w-full p-2 border rounded-lg focus:ring-2 focus:ring-blue-500 outline-none text-center font-bold"
-                          placeholder="0"
-                        />
-                      </div>
-                      <div className="flex-1">
-                        <label className="block text-xs text-gray-500 mb-1">{lang === 'ar' ? 'الارتفاع (H)' : 'Boy (H)'}</label>
-                        <input 
-                          type="number" 
-                          value={height} 
-                          onChange={(e) => setHeight(e.target.value)}
-                          className="w-full p-2 border rounded-lg focus:ring-2 focus:ring-blue-500 outline-none text-center font-bold"
-                          placeholder="0"
-                        />
-                      </div>
-                    </div>
-
-                  </div>
-                )}
-
-                {/* File Upload Section */}
-                <div className="border-2 border-dashed border-gray-300 rounded-xl p-4 text-center hover:bg-gray-50 transition cursor-pointer group" onClick={() => !isUploading && fileInputRef.current?.click()}>
-                    <input 
-                        type="file" 
-                        className="hidden" 
-                        ref={fileInputRef} 
-                        disabled={isUploading}
-                        onChange={handleFileChange}
-                        accept="image/*,.pdf,.ai,.psd,.eps"
-                    />
-                    {isUploading ? (
-                      <div className="flex flex-col items-center justify-center py-2">
-                        <i className="fas fa-spinner fa-spin text-2xl text-blue-600 mb-2"></i>
-                        <span className="text-xs font-bold text-slate-500">
-                          {lang === 'ar' ? 'جاري رفع الملف للتخزين السحابي...' : 'Dosya yükleniyor...'}
-                        </span>
-                      </div>
-                    ) : (
-                      <>
-                        <i className={`fas ${fileName ? 'fa-check-circle text-green-500' : 'fa-cloud-upload-alt text-gray-400 group-hover:text-blue-500'} text-2xl mb-2`}></i>
-                        <div className="text-sm font-bold text-gray-600">
-                            {fileName ? fileName : (lang === 'ar' ? 'اضغط لرفع ملف التصميم (اختياري)' : 'Tasarım Dosyası Yükle (Opsiyonel)')}
-                        </div>
-                        {!fileName && <div className="text-xs text-gray-400 mt-1">{lang === 'ar' ? 'PDF, AI, PSD, JPG' : 'PDF, AI, PSD, JPG'}</div>}
-                      </>
-                    )}
-                </div>
-
                 {/* Quantity Input */}
                 <div className="bg-gray-50 p-4 rounded-xl border border-gray-100 flex justify-between items-center">
                   <h4 className="font-bold text-gray-800 text-sm flex items-center gap-2">
                     <i className="fas fa-cubes"></i>
                     {lang === 'ar' ? 'الكمية المطلوبة' : 'Adet'}
                   </h4>
-                  <div className="flex items-center gap-3">
+                  <div dir="ltr" className="flex items-center gap-2">
                     <button 
                       onClick={() => setQuantity(Math.max(1, quantity - 1))}
-                      className="w-8 h-8 bg-white border rounded-full shadow-sm hover:bg-gray-100 font-bold text-gray-600"
+                      className="w-8 h-8 bg-white border border-gray-200 rounded-full shadow-2xs hover:bg-gray-100 font-bold text-gray-700 flex items-center justify-center cursor-pointer"
                       type="button"
                     >-</button>
                     <input 
                       type="number" 
-                      value={quantity} 
-                      onChange={(e) => setQuantity(Math.max(1, parseInt(e.target.value) || 1))}
-                      className="w-12 text-center font-bold bg-transparent border-b border-gray-300 focus:outline-none"
+                      min="1"
+                      max="99999"
+                      value={quantity || ''} 
+                      onFocus={(e) => e.target.select()}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        if (raw === '') {
+                          setQuantity(0);
+                          return;
+                        }
+                        const val = parseInt(raw, 10);
+                        if (!isNaN(val)) {
+                          setQuantity(Math.max(0, val));
+                        }
+                      }}
+                      onBlur={(e) => {
+                        if (!quantity || quantity < 1) {
+                          setQuantity(1);
+                        }
+                      }}
+                      className="w-16 sm:w-20 text-center font-bold font-mono text-xs bg-white border border-gray-300 rounded-lg py-1 text-gray-800 focus:outline-none focus:ring-2 focus:ring-orange-500 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none cursor-text select-all"
                     />
                     <button 
                       onClick={() => setQuantity(quantity + 1)}
-                      className="w-8 h-8 bg-white border rounded-full shadow-sm hover:bg-gray-100 font-bold text-gray-600"
+                      className="w-8 h-8 bg-white border border-gray-200 rounded-full shadow-2xs hover:bg-gray-100 font-bold text-gray-700 flex items-center justify-center cursor-pointer"
                       type="button"
                     >+</button>
                   </div>
@@ -631,13 +1040,30 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
 
                 {/* Total Price Display */}
                 {totalPrice !== null && (
-                  <div className="bg-green-50 border border-green-200 p-4 rounded-xl flex justify-between items-center animate-fade-in">
-                      <span className="text-green-800 font-bold text-sm">
-                          {lang === 'ar' ? 'السعر الإجمالي:' : 'Toplam Tutar:'}
+                  <div className="bg-emerald-50/80 border border-emerald-200 p-4 rounded-xl space-y-1.5 animate-fade-in shadow-2xs">
+                    <div className="flex justify-between items-center text-xs text-slate-600">
+                      <span>{lang === 'ar' ? 'سعر الطباعة الأساسي:' : 'Baskı Tutarı:'}</span>
+                      <span className="font-bold font-mono text-slate-800">
+                        {((totalPrice || 0) - activeDesignFee).toLocaleString()} TL
                       </span>
-                      <span className="text-xl font-bold text-green-700">
-                          {totalPrice.toLocaleString()} TL
+                    </div>
+                    {activeDesignFee > 0 && (
+                      <div className="flex justify-between items-center text-xs text-amber-800 font-semibold bg-amber-100/60 px-2 py-1 rounded-lg">
+                        <span className="flex items-center gap-1">
+                          <span>🎨</span>
+                          <span>{lang === 'ar' ? 'خدمة التصميم الاحترافي:' : 'Tasarım Hizmet Bedeli:'}</span>
+                        </span>
+                        <span className="font-bold font-mono">+{activeDesignFee.toLocaleString()} TL</span>
+                      </div>
+                    )}
+                    <div className="flex justify-between items-center pt-2 border-t border-emerald-200">
+                      <span className="text-emerald-950 font-extrabold text-sm">
+                        {lang === 'ar' ? 'السعر الإجمالي النهائي:' : 'Toplam Tutar:'}
                       </span>
+                      <span className="text-xl font-black text-emerald-700 font-mono">
+                        {(totalPrice || 0).toLocaleString()} TL
+                      </span>
+                    </div>
                   </div>
                 )}
 
@@ -658,21 +1084,21 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
             )}
           </div>
 
-          {/* Logo Visualizer Canvas Tool (Moved here so dimensions and quantity selection are shown first) */}
-          <div className="border-t border-slate-100 pt-5 mt-5">
-            <h4 className="font-black text-slate-800 text-xs mb-3 flex items-center gap-1.5 text-start">
-              <i className="fas fa-magic text-blue-600"></i>
-              <span>{lang === 'ar' ? 'تخيل شعارك على المنتج (ستوديو التصميم الثنائي) 🎨' : 'Logonuzu Üzerinde Görün (2D Stüdyo) 🎨'}</span>
-            </h4>
-            <LogoVisualizer 
-              productImage={product.image} 
-              productName={lang === 'ar' ? product.nameAr : product.nameTr} 
-              lang={lang} 
-            />
-          </div>
+          {/* Description Details (Moved here: Component Priority: Size/Dimensions first, then Description) */}
+          {!quickOnly && (
+            <div className="border-t border-slate-100 pt-5 mt-4 text-start">
+              <h4 className="font-bold text-slate-800 text-sm mb-2">
+                {lang === 'ar' ? 'تفاصيل المنتج ووصفه:' : 'Ürün Açıklaması & Detayları:'}
+              </h4>
+              <p className="text-xs md:text-sm text-gray-600 leading-relaxed whitespace-pre-line bg-slate-50 p-4 rounded-2xl border border-slate-100">
+                 {currentDescription}
+              </p>
+            </div>
+          )}
 
           {/* Interactive Rating System & Reviews (Moved to bottom of modal scrollable area as requested) */}
-          <div className="bg-gradient-to-br from-amber-50/70 to-amber-100/30 border border-amber-200/60 rounded-2xl p-4.5 mt-6 mb-2 animate-fade-in shadow-sm flex flex-col gap-4 text-start">
+          {!quickOnly && (
+            <div className="bg-gradient-to-br from-amber-50/70 to-amber-100/30 border border-amber-200/60 rounded-2xl p-4.5 mt-6 mb-2 animate-fade-in shadow-sm flex flex-col gap-4 text-start">
             {/* Top row: Overall Stats */}
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-amber-200/40 pb-3">
               <div className="flex flex-col">
@@ -796,7 +1222,7 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
             </div>
 
             {/* List of customer reviews */}
-            <div className="mt-1">
+            <div className="mt-1" id="modal-reviews-section">
               <h4 className="text-xs font-bold text-slate-700 mb-2 flex items-center gap-1.5">
                 <i className="fas fa-comments text-amber-500"></i>
                 <span>{lang === 'ar' ? 'تعليقات وآراء الزبائن' : 'Müşteri Yorumları'}</span>
@@ -849,18 +1275,54 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
               </div>
             </div>
           </div>
+          )}
         </div>
 
         {/* Footer Actions */}
         {!isCalculatorProduct && (
-          <div className="p-4 border-t bg-gray-50 flex flex-col gap-2 shrink-0 z-10">
-              <button 
-                onClick={handleAddToCart}
-                className="w-full py-3.5 rounded-xl font-bold flex items-center justify-center gap-2 shadow-lg transition transform hover:scale-[1.01] bg-blue-600 hover:bg-blue-700 text-white shadow-blue-200"
+          <div className="p-4 border-t bg-slate-50 flex items-center gap-3 shrink-0 z-10 w-full">
+            {/* Favorite Heart Button */}
+            {toggleFavorite && (
+              <button
+                type="button"
+                onClick={() => toggleFavorite(product.id)}
+                className="h-12 w-12 rounded-xl border border-slate-200 bg-white hover:bg-rose-50 hover:border-rose-200 text-slate-400 hover:text-rose-500 flex items-center justify-center transition active:scale-95 shrink-0 shadow-xs"
+                title={lang === 'ar' ? 'إضافة للمفضلة' : 'Favorilere Ekle'}
               >
-                <i className="fas fa-cart-plus text-xl"></i>
-                {lang === 'ar' ? 'إضافة للسلة' : 'Sepete Ekle'}
+                <i className={`${favorites?.some(f => String(f) === String(product.id)) ? 'fas text-rose-500 scale-110' : 'far text-slate-400'} fa-heart text-lg transition-transform`}></i>
               </button>
+            )}
+
+            {/* Add to Cart (Primary) */}
+            <button 
+              onClick={handleAddToCart}
+              className="flex-1 h-12 rounded-xl font-extrabold flex items-center justify-center gap-2 shadow-md hover:shadow-lg transition bg-orange-500 hover:bg-orange-600 text-white text-xs sm:text-sm active:scale-95"
+            >
+              <i className="fas fa-shopping-cart text-xs"></i>
+              {lang === 'ar' ? 'إضافة للسلة' : 'Sepete Ekle'}
+            </button>
+
+            {/* Design Option Checkbox Toggle */}
+            <label className={`flex-1 h-12 rounded-xl font-extrabold flex items-center justify-center gap-2 transition cursor-pointer border-2 text-xs sm:text-sm select-none ${
+              designOption === 'request_service'
+                ? 'bg-amber-500 border-amber-500 text-slate-950 shadow-xs ring-2 ring-amber-300'
+                : 'bg-amber-50 border-amber-300 text-amber-900 hover:bg-amber-100'
+            }`}>
+              <input
+                type="checkbox"
+                checked={designOption === 'request_service'}
+                onChange={(e) => setDesignOption(e.target.checked ? 'request_service' : 'upload')}
+                className="w-4 h-4 accent-amber-900 text-amber-900 rounded cursor-pointer"
+              />
+              <span className="flex items-center gap-1.5 font-bold">
+                <span>🎨</span>
+                <span>
+                  {lang === 'ar' 
+                    ? (designOption === 'request_service' ? `مع خدمة تصميم (+${calculatedDesignFee} ₺)` : `إضافة خدمة تصميم (+${calculatedDesignFee} ₺)`)
+                    : (designOption === 'request_service' ? `Tasarım Dahil (+${calculatedDesignFee} ₺)` : `Tasarım Ekle (+${calculatedDesignFee} ₺)`)}
+                </span>
+              </span>
+            </label>
           </div>
         )}
       </motion.div>

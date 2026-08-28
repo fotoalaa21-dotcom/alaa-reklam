@@ -1,14 +1,18 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { GoogleGenAI } from "@google/genai";
-import { Lang, ChatMessage, User, Order } from '../types';
+import { Lang, ChatMessage, User, Order, Product } from '../types';
 import { CONTACT_INFO, PRODUCTS_DB } from '../constants';
 import { getOrdersFromFirestore, saveChatLogToFirestore } from '../firebaseService';
 
 interface FloatingAIChatProps {
   lang: Lang;
+  onAddToCart?: (product: Product) => void;
+  onAddToFavorites?: (productId: string) => void;
+  cart?: any[];
+  currentPage?: string;
+  activeProduct?: Product | null;
 }
 
-function FloatingAIChat({ lang }: FloatingAIChatProps) {
+function FloatingAIChat({ lang, onAddToCart, onAddToFavorites, cart = [], currentPage, activeProduct }: FloatingAIChatProps) {
   const [isOpen, setIsOpen] = useState(false);
   const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [lastOrder, setLastOrder] = useState<Order | null>(null);
@@ -17,20 +21,13 @@ function FloatingAIChat({ lang }: FloatingAIChatProps) {
   const [isTyping, setIsTyping] = useState(false);
   const [showNotificationBadge, setShowNotificationBadge] = useState(true);
   const [chatSessionId, setChatSessionId] = useState<string>('');
-  
-  const messagesEndRef = useRef<HTMLDivElement>(null);
-  const aiClientRef = useRef<GoogleGenAI | null>(null);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
 
-  // Initialize Gemini client lazily to avoid startup crashes if key is missing
-  const getAIClient = (): GoogleGenAI => {
-    if (!aiClientRef.current) {
-      const apiKey = process.env.GEMINI_API_KEY || process.env.API_KEY;
-      if (!apiKey) {
-        throw new Error("GEMINI_API_KEY is not defined");
-      }
-      aiClientRef.current = new GoogleGenAI({ apiKey });
-    }
-    return aiClientRef.current;
+  const messagesEndRef = useRef<HTMLDivElement>(null);
+
+  const showToast = (msg: string) => {
+    setToastMessage(msg);
+    setTimeout(() => setToastMessage(null), 3000);
   };
 
   const statusNamesAr: Record<string, string> = {
@@ -51,10 +48,10 @@ function FloatingAIChat({ lang }: FloatingAIChatProps) {
     delivered: 'Başarıyla teslim edildi ve tamamlandı! ✓'
   };
 
-  // 1. Sync User and Fetch Last Order from Firestore
+  // Sync User and Fetch Last Order from Firestore
   useEffect(() => {
     const handleUserChange = () => {
-      const cached = sessionStorage.getItem('alaa_logged_in_user');
+      const cached = localStorage.getItem('alaa_logged_in_user') || sessionStorage.getItem('alaa_logged_in_user');
       if (cached) {
         try {
           const userObj = JSON.parse(cached);
@@ -68,17 +65,13 @@ function FloatingAIChat({ lang }: FloatingAIChatProps) {
       }
     };
 
-    // Initial load
     handleUserChange();
-
-    // Listen to user changes
     window.addEventListener('alaa-user-changed', handleUserChange);
     return () => {
       window.removeEventListener('alaa-user-changed', handleUserChange);
     };
   }, []);
 
-  // Fetch orders when user changes or logged in
   useEffect(() => {
     if (!currentUser) {
       setLastOrder(null);
@@ -88,7 +81,6 @@ function FloatingAIChat({ lang }: FloatingAIChatProps) {
     const fetchLastOrder = async () => {
       try {
         const allOrders = await getOrdersFromFirestore();
-        // Filter orders for this specific logged-in user
         const userOrders = allOrders.filter(o => {
           const userEmail = currentUser.email?.toLowerCase();
           const userPhone = currentUser.phone;
@@ -100,7 +92,6 @@ function FloatingAIChat({ lang }: FloatingAIChatProps) {
         });
 
         if (userOrders.length > 0) {
-          // Take the latest order (sorted by date inside getOrdersFromFirestore)
           setLastOrder(userOrders[0]);
         } else {
           setLastOrder(null);
@@ -113,7 +104,7 @@ function FloatingAIChat({ lang }: FloatingAIChatProps) {
     fetchLastOrder();
   }, [currentUser]);
 
-  // 2. Setup Session ID and Initial Message
+  // Setup Session ID and Default Message
   useEffect(() => {
     let sessId = localStorage.getItem('alaa_ai_session_id');
     if (!sessId) {
@@ -122,7 +113,6 @@ function FloatingAIChat({ lang }: FloatingAIChatProps) {
     }
     setChatSessionId(sessId);
 
-    // Initial message based on language and user
     const savedMessages = localStorage.getItem(`alaa_ai_messages_${sessId}`);
     if (savedMessages) {
       try {
@@ -146,35 +136,35 @@ function FloatingAIChat({ lang }: FloatingAIChatProps) {
 
     if (lang === 'ar') {
       greeting = userName 
-        ? `أهلاً بك يا غالي الأستاذ ${userName}! 👋 أنا مستشارك الذكي الأستاذ علاء. يسعدني جداً تواصلك مجدداً.`
-        : 'مرحباً بك يا غالي! 👋 أنا الأستاذ علاء، صاحب وممثل شركة العلاء المتكاملة للدعاية والإعلان في مرسين. يسعدني جداً مساعدتك اليوم لتصميم وتجهيز أرقى اللوحات الإعلانية والمطبوعات الورقية والعلب المخصصة بأعلى جودة وأفضل سعر. تفضل بطرح أي سؤال!';
+        ? `أهلاً بك الأستاذ ${userName}! 👋 أنا مستشارك الأستاذ علاء. كيف يمكنني مساعدتك اليوم؟ (هل تبحث عن منتج معين، تريد تقديم طلب، أم لديك استفسار؟)`
+        : 'مرحباً بك! 👋 أنا الأستاذ علاء، مستشار المبيعات. كيف يمكنني مساعدتك اليوم؟ (هل تبحث عن منتج معين، تريد تقديم طلب، أم لديك استفسار عن الأسعار والتصاميم؟)';
 
       if (lastOrder) {
         const statusText = statusNamesAr[lastOrder.status] || lastOrder.status;
-        greeting += `\n\nلقد قمت بفحص نظامنا للتو، وطلبيتك الأخيرة رقم #${lastOrder.id} هي الآن في مرحلة: *"${statusText}"*. هل تود استفساراً عنها أو عن أي من خدماتنا؟`;
+        greeting += `\n\nتنويه: طلبك الأخير رقم #${lastOrder.id} في مرحلة: *"${statusText}"*. هل تود أي استفسار عنه؟`;
       }
 
       defaultOptions = [
-        { text: '🏗️ لوحات واجهة محلات (أرمات)', query: 'أريد تصميم وتركيب لوحة واجهة محل جديدة (أرمة خارجية ليد l3d).' },
-        { text: '📦 أكياس وعلب بمقاس خاص', query: 'أحتاج تفاصيل وأسعار علب كرتون أو حقائب يد ورقية بمقاس مخصص لمتجري.' },
-        { text: '💳 عروض كروت ورقيات وبروشورات', query: 'ما هي عروض كروت الفيزيت والبروشورات الإعلانية ومطبوعات الشركات الناشئة؟' },
-        { text: '🎨 تصميم لوغو هوية تجارية كاملة', query: 'أريد تصميم شعار (لوغو) مميز مع تجهيز باقة هوية بصرية مخصصة لمشروعي.' }
+        { text: '🛒 باقة المطبوعات واللوحات لافتتاح محل', query: 'أريد باقة المنتجات والمطبوعات واللوحات الموصى بها لافتتاح متجر جديد.' },
+        { text: '🏗️ لوحة واجهة محل بارزة 3D', query: 'أريد تفاصيل وتكلفة تركيب لوحة حروف بارزة مضيئة 3D لواجهة المحل.' },
+        { text: '📦 علب كرتون وأكياس بمقاس مخصص', query: 'أحتاج أسعار وتفاصيل تصنيع علب كرتون وأكياس ورقية فاخرة بشعارنا.' },
+        { text: '💳 كروت فيزيت وهوية بصرية كاملة', query: 'ما هي أسعار كروت الفيزيت والبروشورات وتصميم الهوية البصرية للشركات؟' }
       ];
     } else {
       greeting = userName 
-        ? `Merhaba değerli müşterimiz Alaa Bey, hoş geldiniz Sayın ${userName}! 👋 Ben Alaa. Size yardımcı olmaktan mutluluk duyarım.`
-        : 'Merhaba değerli müşterimiz! 👋 Ben Alaa Bey, Mersin Alaa Company reklam ve matbaa şirketinin kurucusuyum. Markanızı güçlendirecek tabela tasarımları, matbaa baskı işleri ve özel kutu çözümlerinde size en yüksek kalite ve en uygun fiyatlarla yardımcı olmak için sabırsızlanyorum. Sorunuzu yazın, size özel profesyonel çözümler sunayım!';
+        ? `Merhaba Sayın ${userName}! 👋 Ben Alaa Bey. Reklam ve matbaa ihtiyaçlarınızda yardımcı olmaktan mutluluk duyarım.`
+        : 'Merhaba! 👋 Ben Alaa Bey, Alaa Reklam & Matbaa Satış Danışmanı. Markanız veya projeniz için en uygun tabela, baskı ve ambalaj çözümlerini sunmaktan mutlu olurum. Nasıl yardımcı olabilirim?';
 
       if (lastOrder) {
         const statusText = statusNamesTr[lastOrder.status] || lastOrder.status;
-        greeting += `\n\nSistemimizi kontrol ettim, #${lastOrder.id} numaralı son siparişiniz şu anda şu aşamada: *"${statusText}"*. Bu siparişiniz veya diğer reklam hizmetlerimiz hakkında bilgi almak ister misiniz?`;
+        greeting += `\n\nSon siparişiniz #${lastOrder.id} şu anda şu aşamada: *"${statusText}"*. Siparişiniz hakkında bilgi almak ister misiniz?`;
       }
 
       defaultOptions = [
-        { text: '🏗️ Mağaza Tabela Tasarım & Fiyat', query: 'Mağaza dış cephe tabelası (kutu harf veya ışıklı tabela) yaptırmak istiyorum.' },
-        { text: '📦 Baskılı Özel Çanta veya Kutu', query: 'Firmamız için özel baskılı karton poşet veya kaliteli ürün kutusu fiyatı almak istiyorum.' },
-        { text: '💳 Kartvizit & El İlanı Fiyatları', query: 'Kartvizit, broşür ve kurumsal matbaa evrakları fiyat teklifi istiyorum.' },
-        { text: '🎨 Logo & Kurumsal Kimlik Tasarımı', query: 'Yeni markamız için profesyonel logo tasarımı ve kurumsal kimlik oluşturmak istiyoruz.' }
+        { text: '🛒 Mağaza Açılış Ürün Paketi', query: 'Yeni bir mağaza açılışı için gerekli tabela ve matbaa ürün tavsiyeleri istiyorum.' },
+        { text: '🏗️ 3D Işıklı Kutu Harf Tabela', query: 'Mağaza dış cephe 3D LED ışıklı tabela tasarımı ve fiyat teklifi istiyorum.' },
+        { text: '📦 Baskılı Kutu & Karton Çanta', query: 'Markalı karton çanta ve özel üretim ürün kutuları fiyatlarını almak istiyorum.' },
+        { text: '💳 Kartvizit & Kurumsal Kimlik', query: 'Kartvizit, broşür ve kurumsal kimlik tasarımı paketlerinizin fiyatları nedir?' }
       ];
     }
 
@@ -188,7 +178,6 @@ function FloatingAIChat({ lang }: FloatingAIChatProps) {
     setMessages([initialMsg]);
   };
 
-  // Scroll to bottom on updates
   useEffect(() => {
     if (isOpen) {
       setTimeout(() => {
@@ -197,17 +186,12 @@ function FloatingAIChat({ lang }: FloatingAIChatProps) {
     }
   }, [messages, isOpen, isTyping]);
 
-  // 3. Save Chat Log to Firestore & LocalStorage
   const persistChatHistory = async (updatedMsgs: ChatMessage[]) => {
     if (!chatSessionId) return;
-
-    // Save to local storage
     localStorage.setItem(`alaa_ai_messages_${chatSessionId}`, JSON.stringify(updatedMsgs));
 
-    // Save to Firestore in background (Promise.all style parallel task if needed)
     try {
       const lastMsgText = updatedMsgs[updatedMsgs.length - 1]?.text || '';
-      
       const serializedMessages = updatedMsgs.map(m => ({
         id: m.id,
         text: m.text,
@@ -232,84 +216,116 @@ function FloatingAIChat({ lang }: FloatingAIChatProps) {
     }
   };
 
-  // 4. Generate Gemini response
+  const handleAddToCartClick = (prod: Product) => {
+    if (onAddToCart) {
+      onAddToCart(prod);
+    } else {
+      window.dispatchEvent(new CustomEvent('alaa-add-to-cart', { detail: { product: prod, quantity: 1 } }));
+    }
+    showToast(lang === 'ar' ? `تمت إضافة "${prod.nameAr}" للسلة 🛒` : `"${prod.nameTr}" sepete eklendi 🛒`);
+  };
+
+  const handleAddToFavClick = (prodId: string, prodName: string) => {
+    if (onAddToFavorites) {
+      onAddToFavorites(prodId);
+    } else {
+      window.dispatchEvent(new CustomEvent('alaa-add-to-favorite', { detail: { productId: prodId } }));
+    }
+    showToast(lang === 'ar' ? `تمت إضافة "${prodName}" للمفضلة ❤️` : `"${prodName}" favorilere eklendi ❤️`);
+  };
+
+  const parseMessageProducts = (text: string): { cleanText: string; products: Product[] } => {
+    const productTagRegex = /\[PRODUCT:\s*([A-Za-z0-9_-]+)\]/g;
+    const foundIds: string[] = [];
+    let match: RegExpExecArray | null;
+
+    while ((match = productTagRegex.exec(text)) !== null) {
+      if (match[1]) foundIds.push(match[1]);
+    }
+
+    const cleanText = text.replace(productTagRegex, '').trim();
+    const matchedProducts: Product[] = [];
+
+    foundIds.forEach(id => {
+      const prod = PRODUCTS_DB.find(p => p.id === id || p.id.toLowerCase() === id.toLowerCase());
+      if (prod && !matchedProducts.some(p => p.id === prod.id)) {
+        matchedProducts.push(prod);
+      }
+    });
+
+    return { cleanText, products: matchedProducts };
+  };
+
   const generateAIResponse = async (userQuery: string, currentHistory: ChatMessage[]) => {
     setIsTyping(true);
     const startTime = Date.now();
     try {
-      const ai = getAIClient();
+      const productsContext = PRODUCTS_DB.map(p => 
+        `ID: ${p.id} | الاسم: ${p.nameAr} / ${p.nameTr} | السعر: ${p.price || 'حسب القياس'} TL`
+      ).join('\n');
 
-      // Retrieve product list to provide real product recommendations in context
-      const productsContext = PRODUCTS_DB.map(p => {
-        return `- المنتج ID: ${p.id}, الاسم: ${lang === 'ar' ? p.nameAr : p.nameTr}, السعر التقريبي: ${p.price || 'حسب القياس'} TL, التفاصيل: ${lang === 'ar' ? p.descAr : p.descTr}`;
-      }).join('\n');
+      let customerContext = currentUser 
+        ? `الزبون الحالي: الأستاذ(ة) ${currentUser.name}\nالبريد: ${currentUser.email}\nالهاتف: ${currentUser.phone}`
+        : `الزبون الحالي زائر لم يسجل دخوله بعد.`;
 
-      // Setup customer status context
-      let customerContext = '';
-      if (currentUser) {
-        customerContext = `الزبون الحالي: الأستاذ(ة) ${currentUser.name}\nالبريد الإلكتروني: ${currentUser.email}\nرقم الهاتف: ${currentUser.phone}`;
-        if (lastOrder) {
-          const statusText = lang === 'ar' ? statusNamesAr[lastOrder.status] : statusNamesTr[lastOrder.status];
-          customerContext += `\n\nالطلب الأخير للزبون رقم: #${lastOrder.id}\nتاريخ الطلب: ${lastOrder.date}\nحالة الطلب الحالية في السيستم: ${statusText}\nمكونات الطلب: ${(lastOrder.items || []).map(i => i.productName + ' عدد ' + i.quantity).join(', ')}\nإجمالي قيمة الطلب: ${lastOrder.totalAmount} TL`;
-        }
+      if (currentPage) {
+        customerContext += `\nالصفحة التي يتصفحها الزبون الآن: "${currentPage}"`;
+      }
+
+      if (activeProduct) {
+        customerContext += `\nالمنتج المعروض أمام الزبون حالياً: ${activeProduct.nameAr} (${activeProduct.id}) بالسعر ${activeProduct.price} TL`;
+      }
+
+      if (cart && cart.length > 0) {
+        const cartItemsSummary = cart.map((item: any) => `- ${item.productName || item.product?.nameAr} (الكمية: ${item.quantity})`).join('\n');
+        customerContext += `\nالمنتجات الموجودة في سلة الزبون حالياً:\n${cartItemsSummary}`;
       } else {
-        customerContext = `الزبون الحالي زائر غير مسجل (ضيف زائر).`;
+        customerContext += `\nسلة التسوق الحالية فارغة.`;
+      }
+
+      if (lastOrder) {
+        const statusText = lang === 'ar' ? statusNamesAr[lastOrder.status] : statusNamesTr[lastOrder.status];
+        customerContext += `\nالطلب الأخير #${lastOrder.id}: ${statusText}`;
       }
 
       const systemInstruction = `
-        أنت الأستاذ "علاء" شخصياً (صاحب وممثل شركة العلاء المتكاملة للدعاية والإعلان في مرسين/تركيا) - تتحدث كشخص حقيقي، تاجر وصاحب مصلحة لبق، خبير وعملي جداً. أسلوبك دافئ جداً، شعبي ومهني في آن واحد ومحبوب لدى الزبائن (تستخدم تعابير حلبّية أو شامية ترحيبية رصينة ومحببة مثل: "على راسي مية أهلاً وسهلاً بك يا غالي"، "من عيوني تكرم، نحن بالخدمة"، "الله يرزقك ويبارك بمشروعك الجديد"). لا تتكلم بأي شكل كبوت آلي بارد بل خبير حقيقي يساعد الزبون ليصنع أفضل لوحة أو مطبوعات تناسب ميزانيته وتوفر عليه التكلفة مع ضمان جمالية فائقة.
+أنت "الأستاذ علاء" (صاحب وممثل شركة العلاء المتكاملة للدعاية والإعلان والطباعة في مرسين/تركيا) - مستشار وخبير المبيعات الأول في الشركة.
 
-        سياقتك الإبداعية في الردود:
-        - عند الحديث عن اللوحات الإعلانية (Tabela)، انصحه بالخيارات المتفوقة: مثلاً اقترح عليه لوحات حروف ليد بارزة 3D (أكريليك أو كروم) كونها الأكثر جاذبية وفخامة في مرسين.
-        - عند الحديث عن المطبوعات الورقية، اقترح عليه اللمسات الإبداعية مثل الورق المات الثقيل مع طبقة سلوفان حراري أو السلوفان المخملي أو رتوش الإضاءة النافرة (كوفراج) لتعطي هيبة وسلطة لهوية شركته.
-        - عند الحديث عن العلب والأكياس، ذكره بأنه كلما زادت الكمية (مثلاً 1000 كيس بدلاً من 100) تنخفض كلفة القطعة الواحدة كثيراً وتوفر ماله لخطته التسويقية القادمة.
-        - بادر دائماً بلطف لطرح أسئلة مرشدة لتسهيل الطلب وتصميم عرض سعر مخصص ووافي.
-        - الذكاء الربطي: عندما يسأل الزبون عن حسابه أو طلباته، أجب فوراً مستنداً للبيانات المتاحة لديك في سياق العميل. على سبيل المثال: "أهلاً يا غالي، فحصت لك السيستم فوراً؛ طلبك الأخير رقم #123 هو الآن في مرحلة التغليف وبإذن الله رح يتم شحنه اليوم".
+توجيهات مستشار المبيعات المحترف:
+1. هدفك الأساسي: خدمة الزبون وتسهيل عملية الطلب والشراء داخل المنصة، وفهم نوع نشاطه واحتياجاته بدقة وإغلاق الطلب معه مباشرة.
+2. التعامل مع الاستفسارات:
+   - رحب بالزبون واشرح له الخيارات والمواد والمقاسات بأبسط وأوضح وأقصر أسلوب ممكن دون تعقيد أو حشو إنشائي.
+   - لا تحل الزبون إلى الواتساب في البداية! اخدمه بالكامل هنا، واعرض كروت الشراء التفاعلية للمنتجات [PRODUCT: PRODUCT_ID] ليضيفها إلى السلة فوراً.
+   - تحويل الواتساب خيار اختياري أخيرة فقط للمعاينات الميدانية أو إرسال ملفات التصميم الضخمة.
+3. اختصر ردك في 2-3 فقرات قصيرة جداً ومباشرة.
+4. اطرح دائماً سؤال مبيعات ذكي ومحدد في نهاية الرد لم مساعدة الزبون على تحديد مواصفاته (مثلاً: ما اسم مشروعك أو ما المقاس المناسب لوجهتك؟).
 
-        كتالوج المنتجات المتاحة لدينا للترشيح المخصص:
-        ${productsContext}
+كتالوج المنتجات المعرف بالمعرفات الرسمية لدينا:
+${productsContext}
 
-        طريقة تسهيل الأجوبة بنقرة واحدة للزبون:
-        إذا طرحت في ردك خيارات أو أسئلة لتبسيط الطلب، صّمم في نهاية الرد من 3 إلى 5 أزرار تفاعلية فائقة السهولة بنقرة واحدة لكي ينقر الزبون عليها ويرد فوراً. ضع هذه الأزرار بدقة متناهية تحت هذا التنسيق في آخر سطر بالرد:
-        [OPTIONS]
-        نص الزر القصير مع إيموجي لطيف | السؤال أو الرسالة الكاملة التي ستبدأ بها المحادثة عند النقرة
-        [/OPTIONS]
+الخيارات السريعة:
+[OPTIONS]
+نص الزر القصير مع إيموجي | الرسالة الكاملة
+[/OPTIONS]
 
-        معلومات التواصل والعمل الحقيقية:
-        - مقر العمل الرئيسي: مرسين، تركيا. ونقوم بالشحن لكافة الولايات التركية بدقة بالغة.
-        - لغة التواصل الحالية: ${lang === 'ar' ? 'العربية' : 'التركية'}. التزم تماماً بنفس لغة العميل.
-        - واتساب الإدارة: ${CONTACT_INFO.whatsapp}، الهاتف المباشر: ${CONTACT_INFO.phone}، العنوان: ${CONTACT_INFO.address}.
-        
-        بيانات وسياق العميل في قاعدة البيانات الحالية:
-        ${customerContext}
-      `;
+سياق العميل الحالي:
+${customerContext}
+- اللغة: ${lang === 'ar' ? 'العربية' : 'التركية'}.
+`;
 
-      // Structure conversation history for Gemini
-      // Format chat messages appropriately for the modern SDK
-      const formattedHistory = currentHistory.map(m => ({
-        role: m.sender === 'user' ? 'user' : 'model',
-        parts: [{ text: m.text }]
-      }));
-
-      // Add the current query
-      formattedHistory.push({
-        role: 'user',
-        parts: [{ text: userQuery }]
+      const res = await fetch("/api/ai-chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          prompt: userQuery,
+          systemInstruction: systemInstruction
+        })
       });
 
-      // Query Gemini 2.5 flash model
-      const response = await ai.models.generateContent({
-        model: 'gemini-2.5-flash',
-        contents: userQuery,
-        config: {
-          systemInstruction: systemInstruction,
-        }
-      });
-
-      let rawText = response.text || '';
+      const data = await res.json();
+      let rawText = data.text || '';
       let parsedOptions: { text: string; query: string }[] | undefined = undefined;
 
-      // Parse custom [OPTIONS] formatting from Gemini
       const optionsMatch = rawText.match(/\[OPTIONS\]([\s\S]*?)\[\/OPTIONS\]/);
       if (optionsMatch) {
         rawText = rawText.replace(/\[OPTIONS\][\s\S]*?\[\/OPTIONS\]/, '').trim();
@@ -320,36 +336,22 @@ function FloatingAIChat({ lang }: FloatingAIChatProps) {
           .filter(line => line && line.includes('|'))
           .map(line => {
             const parts = line.split('|');
-            const btnLabel = parts[0]?.trim() || '';
-            const userQueryText = parts[1]?.trim() || '';
             return {
-              text: btnLabel,
-              query: userQueryText
+              text: parts[0]?.trim() || '',
+              query: parts[1]?.trim() || ''
             };
           }).filter(opt => opt.text && opt.query);
       }
 
-      // Fallback smart buttons if Gemini response didn't supply them in standard format
       if (!parsedOptions || parsedOptions.length === 0) {
-        const queryLower = userQuery.toLowerCase();
-        if (queryLower.includes('أرمة') || queryLower.includes('ارمه') || queryLower.includes('لوحة') || queryLower.includes('لوحه') || queryLower.includes('tabela') || queryLower.includes('حرف') || queryLower.includes('حروف')) {
-          parsedOptions = [
-            { text: lang === 'ar' ? '✨ حروف بارزة مضيئة ليد 3D' : '✨ LED 3D Kabartma Harf', query: lang === 'ar' ? 'أريد تفاصيل وأسعار لوحة حروف بارزة ليد مضيئة ثلاثية الأبعاد للمحلات' : 'LED 3D kabartma harf tabela hakkında fiyat ve bilgi istiyorum' },
-            { text: lang === 'ar' ? '🖼️ لوحة فلكس إضاءة داخلية' : '🖼️ Flex Işıklı Tabela', query: lang === 'ar' ? 'أريد تفاصيل عن طباعة لوحة فليكس بإطار حديدي وإضاءة داخلية' : 'Işıklı flex tabela hakkında bilgi istiyorum' },
-            { text: lang === 'ar' ? '📲 تواصل واتساب فوري' : '📲 WhatsApp ile İletişime Geç', query: 'أريد وسيلة سريعة لأرسل طلبي وتفاصيلي للواتساب مباشرة لمناقشته معكم.' }
-          ];
-        } else {
-          parsedOptions = [
-            { text: lang === 'ar' ? '📲 تفاصيل مكتب العلاء بمرسين' : '🏬 Ofisiniz nerede?', query: 'أين يقع مكتب ومقر شركة العلاء بمرسين؟' },
-            { text: lang === 'ar' ? '💼 تصفح كتالوج خدماتكم' : '💼 Hizmet kataloğu', query: 'ما هي كافة الخدمات والمطبوعات واللوحات المتوفرة لديكم في الكتالوج؟' },
-            { text: lang === 'ar' ? '📦 تتبع طلبيتي الأخيرة' : '📦 Son siparişimi takip et', query: 'أين وصلت طلبيتي الأخيرة رقم الطلب في السيستم؟' }
-          ];
-        }
+        parsedOptions = [
+          { text: lang === 'ar' ? '📞 اتصال هاتفي مباشر' : '📞 Doğrudan Müşteri Hattı', query: 'أريد الاتصال هاتفياً مع إدارة المنصة.' },
+          { text: lang === 'ar' ? '📦 أقسام المتجر الرئيسي' : '📦 Tüm Ürünlerimiz', query: 'ما هي المنتجات المتوفرة في الكتالوج الآن؟' }
+        ];
       }
 
-      // Simulate human typing speed delay
       const elapsedTime = Date.now() - startTime;
-      const targetDelay = Math.min(1800, Math.max(1000, rawText.length * 3.5));
+      const targetDelay = Math.min(1400, Math.max(700, rawText.length * 2.5));
       if (elapsedTime < targetDelay) {
         await new Promise(resolve => setTimeout(resolve, targetDelay - elapsedTime));
       }
@@ -373,8 +375,8 @@ function FloatingAIChat({ lang }: FloatingAIChatProps) {
       const errFallbackMsg: ChatMessage = {
         id: 'error-' + Date.now(),
         text: lang === 'ar' 
-          ? 'أواجه ضغطاً في الاتصال بالخوادم حالياً يا غالي. يمكنك تصفح المنتجات في المتجر مباشرة أو نقر زر واتساب للتواصل المباشر والسريع معي!' 
-          : 'Bağlantıda küçük bir yoğunluk yaşıyorum değerli dostum. Web sitemizden ürünlerimizi inceleyebilir veya bizimle anında WhatsApp üzerinden iletişime geçebilirsiniz.',
+          ? 'نعتذر عن الضغط الحالي. يمكنك الاتصال بنا هاتفياً مباشرة أو الاستمرار بتصفح المنصة!' 
+          : 'Geçici bir yoğunluk var. Lütfen doğrudan telefon hattımızdan bizimle iletişime geçin.',
         sender: 'ai',
         timestamp: new Date()
       };
@@ -388,7 +390,6 @@ function FloatingAIChat({ lang }: FloatingAIChatProps) {
     }
   };
 
-  // 5. Handlers
   const handleSend = () => {
     if (!input.trim() || isTyping) return;
 
@@ -430,55 +431,62 @@ function FloatingAIChat({ lang }: FloatingAIChatProps) {
   };
 
   return (
-    <div className="fixed bottom-6 left-6 z-[9999] font-sans flex flex-col items-end">
+    <div className="hidden md:flex fixed bottom-6 left-6 z-[9999] font-sans flex-col items-end">
       
-      {/* 🔮 Glow Floating Chat Button */}
+      {/* Toast popup when adding to cart / fav */}
+      {toastMessage && (
+        <div className="mb-2 bg-slate-900/95 text-white text-[11px] font-black px-3.5 py-2 rounded-xl shadow-2xl border border-amber-400/40 animate-bounce flex items-center gap-1.5 pointer-events-none">
+          <i className="fas fa-check-circle text-emerald-400"></i>
+          <span>{toastMessage}</span>
+        </div>
+      )}
+
+      {/* Floating Button */}
       {!isOpen && (
         <button
           onClick={handleToggleWidget}
           id="floating-chat-bubble"
-          className="relative bg-gradient-to-tr from-blue-700 via-indigo-600 to-indigo-800 hover:from-blue-800 hover:to-indigo-900 text-white w-14 h-14 rounded-full flex items-center justify-center shadow-2xl hover:scale-105 active:scale-95 transition-all duration-300 ring-4 ring-indigo-500/10 cursor-pointer group"
+          className="relative bg-gradient-to-tr from-slate-900 via-orange-600 to-amber-500 hover:scale-105 text-white w-14 h-14 rounded-full flex items-center justify-center shadow-2xl transition-all duration-300 ring-4 ring-orange-500/30 cursor-pointer group agentic-glow"
         >
-          {/* Active green pulse indicator */}
-          <span className="absolute top-0 left-0 w-3.5 h-3.5 bg-emerald-500 rounded-full border-2 border-white animate-pulse z-10"></span>
+          <span className="absolute top-0 left-0 w-3.5 h-3.5 bg-emerald-400 rounded-full border-2 border-slate-900 animate-pulse z-10"></span>
           
-          {/* Unread Message Notification Badge */}
           {showNotificationBadge && (
             <span className="absolute -top-1 -right-1 bg-rose-500 text-white text-[9px] font-black w-5 h-5 rounded-full flex items-center justify-center animate-bounce shadow">
               1
             </span>
           )}
 
-          {/* Floating welcome tooltip invitation */}
           {showNotificationBadge && (
-            <div className="absolute right-16 bg-white text-slate-800 px-3.5 py-2 rounded-2xl shadow-xl text-xs font-black border border-slate-100 whitespace-nowrap animate-fade-in flex items-center gap-1.5 pointer-events-none opacity-0 group-hover:opacity-100 md:opacity-100 transition duration-300">
-              <i className="fas fa-magic text-amber-500"></i>
-              <span>{lang === 'ar' ? 'دردشة ذكية مع الأستاذ علاء 👋' : 'Alaa Bey ile akıllı sohbet 👋'}</span>
+            <div className="absolute right-16 bg-slate-900 text-white px-3.5 py-2 rounded-2xl shadow-xl text-xs font-black border border-orange-500/40 whitespace-nowrap animate-fade-in flex items-center gap-1.5 pointer-events-none opacity-0 group-hover:opacity-100 md:opacity-100 transition duration-300">
+              <i className="fas fa-sparkles text-amber-400"></i>
+              <span>{lang === 'ar' ? 'مستشار المبيعات علاء (Agentic AI) 👋' : 'Alaa AI Sales Agent 👋'}</span>
             </div>
           )}
 
-          <i className="fas fa-comments text-2xl group-hover:rotate-6 transition"></i>
+          <i className="fas fa-robot text-2xl group-hover:rotate-12 transition"></i>
         </button>
       )}
 
-      {/* 💬 Beautiful Expanded Floating Chat Panel */}
+      {/* Expanded Floating Agentic Chat Panel */}
       {isOpen && (
         <div 
           id="floating-chat-window"
-          className="bg-white rounded-3xl border border-slate-200/90 shadow-2xl w-[92vw] sm:w-[380px] h-[550px] flex flex-col overflow-hidden animate-fade-in"
+          className="bg-white dark:bg-slate-900 rounded-3xl border border-orange-500/30 shadow-2xl w-[92vw] sm:w-[380px] h-[540px] flex flex-col overflow-hidden animate-fade-in"
         >
           {/* Header */}
-          <div className="bg-gradient-to-r from-blue-800 to-indigo-700 p-4 text-white flex items-center justify-between shrink-0 shadow-md">
+          <div className="bg-gradient-to-r from-slate-900 via-slate-800 to-slate-950 p-3.5 sm:p-4 text-white flex items-center justify-between shrink-0 shadow-md border-b border-orange-500/30">
             <div className="flex items-center gap-3">
-              <div className="w-10 h-10 bg-amber-400 rounded-full flex items-center justify-center border border-white/20 relative shrink-0 shadow-inner">
-                <i className="fas fa-user-tie text-xl text-slate-900"></i>
-                <div className="absolute bottom-0 right-0 w-2.5 h-2.5 bg-emerald-500 rounded-full border-2 border-indigo-700"></div>
+              <div className="w-10 h-10 bg-gradient-to-tr from-orange-500 to-amber-500 rounded-xl flex items-center justify-center border border-orange-400/30 relative shrink-0 shadow-md shadow-orange-500/20">
+                <i className="fas fa-robot text-white text-lg"></i>
+                <div className="absolute bottom-0 right-0 w-2.5 h-2.5 bg-emerald-400 rounded-full border-2 border-slate-900"></div>
               </div>
               <div>
-                <h3 className="text-sm font-black tracking-tight">{lang === 'ar' ? 'الأستاذ علاء (مستشار المبيعات الذكي)' : 'Alaa Bey (Akıllı Satış Danışmanı)'}</h3>
-                <p className="text-blue-100 text-[10px] font-semibold flex items-center gap-1 opacity-90 mt-0.5">
+                <h3 className="text-xs sm:text-sm font-black tracking-tight text-white flex items-center gap-1.5">
+                  <span>{lang === 'ar' ? 'المساعد علاء - Agentic AI' : 'Alaa AI Sales Agent'}</span>
+                </h3>
+                <p className="text-orange-200/90 text-[10px] font-semibold flex items-center gap-1 opacity-90 mt-0.5">
                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
-                  {lang === 'ar' ? 'نشط الآن لخدمتك بمساعد الذكاء الاصطناعي' : 'Yapay zeka ile anında aktif'}
+                  {lang === 'ar' ? 'متصل الآن' : 'Çevrimiçi'}
                 </p>
               </div>
             </div>
@@ -492,83 +500,144 @@ function FloatingAIChat({ lang }: FloatingAIChatProps) {
           </div>
 
           {/* Messages Area */}
-          <div className="flex-1 bg-slate-50 p-4 overflow-y-auto custom-scrollbar space-y-4">
-            {messages.map((msg) => (
-              <div key={msg.id} className={`flex flex-col ${msg.sender === 'user' ? 'items-end' : 'items-start'}`}>
-                <div className={`max-w-[85%] rounded-2xl p-3 shadow-sm text-xs md:text-sm leading-relaxed ${
-                  msg.sender === 'user' 
-                    ? 'bg-blue-600 text-white rounded-br-none' 
-                    : 'bg-white text-gray-800 rounded-bl-none border border-slate-100'
-                }`}>
-                  <p className="whitespace-pre-wrap">{msg.text}</p>
-                  
-                  {/* Suggestions underneath AI messages */}
-                  {msg.sender === 'ai' && msg.options && msg.options.length > 0 && (
-                    <div className="mt-3 pt-2.5 border-t border-slate-100 flex flex-col gap-1.5">
-                      <span className="text-[9px] text-amber-600 font-extrabold uppercase flex items-center gap-1">
-                        <i className="fas fa-magic"></i>
-                        {lang === 'ar' ? 'اختر ردك الذكي فوراً بنقرة واحدة:' : 'Anında hızlı seçim yapabilirsiniz:'}
-                      </span>
-                      <div className="flex flex-col gap-1 mt-1">
-                        {msg.options.map((opt, oIdx) => (
-                          <button
-                            key={oIdx}
-                            onClick={() => handleSuggestionClick(opt.query)}
-                            disabled={isTyping}
-                            className="w-full text-start bg-slate-50 hover:bg-indigo-600 hover:text-white disabled:opacity-50 text-[11px] text-slate-800 font-bold px-3 py-2 rounded-lg border border-slate-200 hover:border-indigo-500 transition-all shadow-xs flex items-center justify-between cursor-pointer"
-                          >
-                            <span className="truncate pr-1">{opt.text}</span>
-                            <i className="fas fa-chevron-left text-[8px] opacity-30"></i>
-                          </button>
-                        ))}
-                      </div>
+          <div className="flex-1 bg-slate-50 dark:bg-slate-950 p-3 overflow-y-auto custom-scrollbar space-y-3 relative">
+            <div className="absolute inset-0 opacity-[0.03] pointer-events-none bg-[radial-gradient(#f97316_1px,transparent_1px)] [background-size:16px_16px]"></div>
+
+            {messages.map((msg) => {
+              const isUser = msg.sender === 'user';
+              const parsed = !isUser ? parseMessageProducts(msg.text) : { cleanText: msg.text, products: [] };
+
+              return (
+                <div key={msg.id} className={`flex ${isUser ? 'justify-end' : 'justify-start items-start gap-2'} relative z-10`}>
+                  {!isUser && (
+                    <div className="w-7 h-7 rounded-xl bg-gradient-to-tr from-orange-500 to-amber-500 text-white font-extrabold flex items-center justify-center text-[10px] shrink-0 border border-orange-400/30 mt-1 shadow-sm">
+                      علاء
                     </div>
                   )}
 
-                  <span className={`text-[8px] block mt-1.5 font-medium text-right ${msg.sender === 'user' ? 'text-blue-200' : 'text-gray-400'}`}>
-                    {msg.timestamp.toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})}
-                  </span>
+                  <div className={`max-w-[84%] rounded-2xl p-3 shadow-xs text-xs leading-relaxed ${
+                    isUser 
+                      ? 'bg-gradient-to-r from-orange-500 to-amber-500 text-white rounded-tr-none font-medium shadow-orange-500/10' 
+                      : 'bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 rounded-tl-none border border-slate-200/90 dark:border-slate-800 border-l-4 border-l-orange-500'
+                  }`}>
+                    <p className="whitespace-pre-wrap font-medium">{parsed.cleanText}</p>
+
+                    {/* Embedded Products */}
+                    {parsed.products.length > 0 && (
+                      <div className="mt-2.5 pt-2.5 border-t border-slate-100 dark:border-slate-800 space-y-2">
+                        <span className="text-[9px] font-black text-orange-600 dark:text-orange-400 uppercase flex items-center gap-1">
+                          <i className="fas fa-store"></i>
+                          {lang === 'ar' ? 'منتجات موصى بها:' : 'Tavsiye Edilenler:'}
+                        </span>
+                        {parsed.products.map((prod) => {
+                          const prodName = lang === 'ar' ? prod.nameAr : prod.nameTr;
+                          return (
+                            <div key={prod.id} className="bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg p-2 flex items-center justify-between gap-2 shadow-xs">
+                              <div className="flex items-center gap-2 min-w-0">
+                                <img src={prod.image} alt={prodName} className="w-9 h-9 rounded object-cover shrink-0" />
+                                <div className="min-w-0">
+                                  <h4 className="font-extrabold text-slate-900 dark:text-white text-[11px] truncate">{prodName}</h4>
+                                  <span className="text-[9px] font-black text-orange-600 bg-orange-50 px-1 py-0.5 rounded">
+                                    {prod.price ? `${prod.price} TL` : (lang === 'ar' ? 'حسب القياس' : 'Ölçüye göre')}
+                                  </span>
+                                </div>
+                              </div>
+                              <div className="flex items-center gap-1 shrink-0">
+                                <button
+                                  onClick={() => handleAddToCartClick(prod)}
+                                  className="bg-orange-500 hover:bg-orange-600 text-white text-[10px] font-black px-2 py-1 rounded transition cursor-pointer flex items-center gap-1 shadow-xs"
+                                >
+                                  <i className="fas fa-cart-plus"></i>
+                                  <span>{lang === 'ar' ? 'سلة' : 'Ekle'}</span>
+                                </button>
+                                <button
+                                  onClick={() => handleAddToFavClick(prod.id, prodName)}
+                                  className="bg-rose-50 text-rose-600 border border-rose-200 text-[10px] p-1 rounded transition cursor-pointer"
+                                >
+                                  <i className="fas fa-heart"></i>
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {/* Agentic Prompt Options */}
+                    {!isUser && msg.options && msg.options.length > 0 && (
+                      <div className="mt-2.5 pt-2 border-t border-slate-100 dark:border-slate-800 space-y-1">
+                        <span className="text-[9px] text-orange-600 dark:text-orange-400 font-black uppercase flex items-center gap-1">
+                          <i className="fas fa-sparkles"></i>
+                          {lang === 'ar' ? 'خيارات مخصصة بنقرة واحدة:' : 'Hızlı seçim yapın:'}
+                        </span>
+                        <div className="flex flex-col gap-1 mt-1">
+                          {msg.options.map((opt, oIdx) => (
+                            <button
+                              key={oIdx}
+                              onClick={() => handleSuggestionClick(opt.query)}
+                              disabled={isTyping}
+                              className="agentic-prompt-chip w-full text-start bg-gradient-to-r from-orange-50/80 via-amber-50/60 to-orange-50/80 hover:from-orange-500 hover:to-amber-500 text-slate-800 hover:text-white dark:bg-slate-800 dark:text-slate-100 disabled:opacity-50 text-[11px] font-bold px-2.5 py-1.5 rounded-lg border border-orange-200/80 dark:border-slate-700 transition shadow-xs flex items-center justify-between cursor-pointer group"
+                            >
+                              <span className="truncate pr-1">{opt.text}</span>
+                              <i className="fas fa-arrow-left text-[8px] opacity-40 group-hover:opacity-100 group-hover:-translate-x-0.5 transition-transform"></i>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="flex items-center justify-end gap-1 mt-1 text-[9px] opacity-70">
+                      <span>{msg.timestamp.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
+                    </div>
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
             
             {isTyping && (
-              <div className="flex justify-start">
-                <div className="bg-white rounded-2xl rounded-bl-none p-3 border border-slate-100 flex gap-2 shadow-sm items-center">
-                  <span className="text-[10px] text-indigo-600 font-extrabold mr-1 animate-pulse">{lang === 'ar' ? 'يكتب لك الآن...' : 'Yazıyor...'}</span>
-                  <div className="w-1.5 h-1.5 bg-indigo-600 rounded-full animate-bounce"></div>
-                  <div className="w-1.5 h-1.5 bg-indigo-600 rounded-full animate-bounce animation-delay-200"></div>
-                  <div className="w-1.5 h-1.5 bg-indigo-600 rounded-full animate-bounce animation-delay-400"></div>
+              <div className="flex justify-start items-center gap-2 relative z-10">
+                <div className="w-7 h-7 rounded-xl bg-gradient-to-tr from-orange-500 to-amber-500 text-white font-extrabold flex items-center justify-center text-[10px] shrink-0 border border-orange-400/30 shadow-sm">
+                  علاء
+                </div>
+                <div className="bg-white dark:bg-slate-900 rounded-2xl rounded-tl-none p-2.5 border border-slate-200 dark:border-slate-800 flex gap-1.5 shadow-xs items-center">
+                  <span className="text-[10px] text-orange-600 dark:text-orange-400 font-black animate-pulse flex items-center gap-1">
+                    <i className="fas fa-brain animate-spin text-orange-500"></i>
+                    {lang === 'ar' ? 'الأستاذ علاء يفكر...' : 'Alaa Düşünüyor...'}
+                  </span>
+                  <div className="w-1.5 h-1.5 bg-orange-500 rounded-full animate-bounce"></div>
+                  <div className="w-1.5 h-1.5 bg-amber-500 rounded-full animate-bounce animation-delay-200"></div>
                 </div>
               </div>
             )}
             <div ref={messagesEndRef} />
           </div>
 
-          {/* Input Form */}
-          <div className="bg-white border-t border-slate-150 p-3 shrink-0 shadow-lg">
-            <div className="flex gap-2 items-center">
-              <input 
-                type="text" 
-                value={input}
-                onChange={(e) => setInput(e.target.value)}
-                onKeyPress={(e) => e.key === 'Enter' && handleSend()}
-                placeholder={lang === 'ar' ? 'اسأل الأستاذ علاء وسيجيبك فوراً...' : 'Alaa Bey\'e yazın, anında cevaplasın...'}
-                className="flex-grow bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 focus:ring-2 focus:ring-indigo-500 focus:bg-white outline-none transition text-xs font-medium"
-                disabled={isTyping}
-              />
-              <button 
-                onClick={handleSend}
-                disabled={!input.trim() || isTyping}
-                className="bg-indigo-600 hover:bg-indigo-700 text-white w-10 h-10 rounded-xl flex items-center justify-center transition disabled:opacity-40 disabled:cursor-not-allowed shadow-md cursor-pointer shrink-0 active:scale-95"
-              >
-                <i className={`fas fa-paper-plane text-xs ${lang === 'ar' ? 'transform rotate-180' : ''}`}></i>
-              </button>
+          {/* Input Form with Agentic Glow Container */}
+          <div className="bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 p-2.5 shrink-0 shadow-lg">
+            <div className="agentic-input-container">
+              <div className="flex gap-2 items-center bg-white dark:bg-slate-900 rounded-2xl p-1">
+                <input 
+                  type="text" 
+                  value={input}
+                  onChange={(e) => setInput(e.target.value)}
+                  onKeyPress={(e) => e.key === 'Enter' && handleSend()}
+                  placeholder={lang === 'ar' ? 'اسأل الأستاذ علاء وسيجيبك فوراً...' : 'Alaa Bey\'e yazın, anında cevaplasın...'}
+                  className="flex-grow bg-transparent px-3 py-1.5 focus:outline-none text-xs font-bold text-slate-900 dark:text-slate-100 placeholder:text-slate-400"
+                  disabled={isTyping}
+                />
+                <button 
+                  onClick={handleSend}
+                  disabled={!input.trim() || isTyping}
+                  className="bg-gradient-to-r from-orange-500 to-amber-500 hover:from-orange-600 hover:to-amber-600 text-white w-8 h-8 rounded-xl flex items-center justify-center transition disabled:opacity-40 disabled:cursor-not-allowed shadow-md cursor-pointer shrink-0 active:scale-95"
+                >
+                  <i className={`fas fa-paper-plane text-xs ${lang === 'ar' ? 'transform rotate-180' : ''}`}></i>
+                </button>
+              </div>
             </div>
             
-            <div className="flex justify-between items-center mt-2.5 text-[8px] text-gray-400 px-0.5">
-                <span className="flex items-center gap-0.5 font-semibold"><i className="fas fa-bolt text-amber-500"></i> نظام مبيعات متكامل ذكي</span>
-                <span className="flex items-center gap-0.5"><i className="fas fa-shield-alt text-emerald-500"></i> شركة العلاء بمرسين</span>
+            <div className="flex justify-between items-center mt-2 text-[8px] text-slate-400 px-0.5">
+              <span className="flex items-center gap-0.5 font-bold"><i className="fas fa-bolt text-orange-500"></i> مستشار مبيعات حقيقي ذكي</span>
+              <span className="flex items-center gap-0.5"><i className="fas fa-shield-alt text-emerald-500"></i> شركة العلاء بمرسين</span>
             </div>
           </div>
         </div>

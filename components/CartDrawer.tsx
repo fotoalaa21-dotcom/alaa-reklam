@@ -2,6 +2,7 @@
 import React, { useState } from 'react';
 import { Lang, CartItem, Order, User, Product } from '../types';
 import { CONTACT_INFO, PRODUCTS_DB } from '../constants';
+import { useCurrency } from '../CurrencyContext';
 
 interface CartDrawerProps {
   isOpen: boolean;
@@ -16,6 +17,7 @@ interface CartDrawerProps {
 }
 
 const CartDrawer: React.FC<CartDrawerProps> = ({ isOpen, onClose, cart, lang, removeFromCart, clearCart, setPage, onOpenModal }) => {
+  const { formatPrice } = useCurrency();
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const isAr = lang === 'ar';
   const totalAmount = cart.reduce((sum, item) => sum + item.price, 0);
@@ -47,7 +49,7 @@ const CartDrawer: React.FC<CartDrawerProps> = ({ isOpen, onClose, cart, lang, re
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-[2000] flex justify-end">
+    <div className="fixed inset-0 z-[999999] flex justify-end">
       {/* Backdrop */}
       <div className="absolute inset-0 bg-black/50 backdrop-blur-sm transition-opacity" onClick={onClose}></div>
       
@@ -113,7 +115,7 @@ const CartDrawer: React.FC<CartDrawerProps> = ({ isOpen, onClose, cart, lang, re
                                     </div>
                                     <div className="flex justify-between items-end mt-2">
                                         <span className="text-xs font-bold bg-white border px-2 py-0.5 rounded">x{item.quantity}</span>
-                                        <span className="font-bold text-green-700">{item.price} TL</span>
+                                        <span className="font-bold text-green-700">{formatPrice(item.price)}</span>
                                     </div>
                                 </div>
                                 <button 
@@ -137,15 +139,15 @@ const CartDrawer: React.FC<CartDrawerProps> = ({ isOpen, onClose, cart, lang, re
                 <div className="space-y-1 bg-white p-3.5 rounded-xl border border-gray-100 shadow-xs">
                     <div className="flex justify-between text-xs text-gray-500 font-medium">
                         <span>{lang === 'ar' ? 'المجموع بدون ضريبة:' : 'KDV Hariç Tutar:'}</span>
-                        <span className="font-mono">{Math.round(totalAmount / 1.20)} TL</span>
+                        <span className="font-mono">{formatPrice(Math.round(totalAmount / 1.20))}</span>
                     </div>
                     <div className="flex justify-between text-xs text-gray-500 font-medium">
                         <span>{lang === 'ar' ? 'ضريبة القيمة المضافة (20% KDV):' : 'Katma Değer Vergisi (%20 KDV):'}</span>
-                        <span className="font-mono">{totalAmount - Math.round(totalAmount / 1.20)} TL</span>
+                        <span className="font-mono">{formatPrice(totalAmount - Math.round(totalAmount / 1.20))}</span>
                     </div>
                     <div className="flex justify-between items-center text-base font-bold text-gray-800 border-t pt-1.5 mt-1">
                         <span>{lang === 'ar' ? 'الإجمالي شامل الضريبة:' : 'KDV Dahil Toplam:'}</span>
-                        <span className="text-green-700">{totalAmount} TL</span>
+                        <span className="text-green-700">{formatPrice(totalAmount)}</span>
                     </div>
                 </div>
                 <button 

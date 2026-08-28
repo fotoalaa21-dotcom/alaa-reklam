@@ -1,5 +1,4 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { GoogleGenAI, Type } from '@google/genai';
 import { Lang, Product } from '../types';
 import { PRODUCTS_DB } from '../constants';
 
@@ -219,16 +218,6 @@ export const CameraMeasurer: React.FC<CameraMeasurerProps> = ({ lang, onClose, o
     setAiResult(null);
 
     try {
-      const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
-      const rawBase64 = capturedImage.split(',')[1];
-
-      const imagePart = {
-        inlineData: {
-          mimeType: "image/jpeg",
-          data: rawBase64,
-        },
-      };
-
       const arContextPrompt = `
         You are Alaa Advertising's state of the art optical sizing auditor and precision scaler.
         Analyze the uploaded image. We have marked target points on it.
@@ -257,25 +246,18 @@ export const CameraMeasurer: React.FC<CameraMeasurerProps> = ({ lang, onClose, o
         }
       `;
 
-      const response = await ai.models.generateContent({
-        model: "gemini-3.5-flash",
-        contents: { parts: [imagePart, { text: arContextPrompt }] },
-        config: {
-          responseMimeType: "application/json",
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              estimatedWidth: { type: Type.NUMBER },
-              estimatedHeight: { type: Type.NUMBER },
-              confidence: { type: Type.STRING },
-              note: { type: Type.STRING }
-            },
-            required: ["estimatedWidth", "estimatedHeight", "confidence", "note"]
-          }
-        }
+      const res = await fetch("/api/ai-chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          prompt: arContextPrompt,
+          imageBase64: capturedImage
+        })
       });
 
-      const parsed = JSON.parse(response.text.trim());
+      const data = await res.json();
+      const rawText = (data.text || '').replace(/```json/g, '').replace(/```/g, '').trim();
+      const parsed = JSON.parse(rawText);
       setAiResult(parsed);
     } catch (err: any) {
       console.error("AI calibration refinement failed", err);

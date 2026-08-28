@@ -1,4 +1,5 @@
 import React from 'react';
+import { motion } from 'motion/react';
 import { Lang } from '../types';
 
 interface BottomNavigationProps {
@@ -7,6 +8,8 @@ interface BottomNavigationProps {
   setCurrentPage: (page: string) => void;
   cartCount: number;
   favoritesCount: number;
+  isSimplifiedMode?: boolean;
+  onPrefetchPage?: (page: string) => void;
 }
 
 const BottomNavigation: React.FC<BottomNavigationProps> = ({
@@ -15,6 +18,7 @@ const BottomNavigation: React.FC<BottomNavigationProps> = ({
   setCurrentPage,
   cartCount,
   favoritesCount,
+  onPrefetchPage,
 }) => {
   const isAr = lang === 'ar';
 
@@ -28,18 +32,10 @@ const BottomNavigation: React.FC<BottomNavigationProps> = ({
     },
     {
       id: 'categories',
-      labelAr: 'الأقسام',
-      labelTr: 'Kategoriler',
-      icon: 'fa-th-large',
+      labelAr: 'المتجر',
+      labelTr: 'Mağaza',
+      icon: 'fa-store',
       page: 'shop',
-    },
-    {
-      id: 'cart',
-      labelAr: 'السلة',
-      labelTr: 'Sepetim',
-      icon: 'fa-shopping-basket',
-      page: 'cart-page',
-      badge: cartCount,
     },
     {
       id: 'favorites',
@@ -48,6 +44,14 @@ const BottomNavigation: React.FC<BottomNavigationProps> = ({
       icon: 'fa-heart',
       page: 'favorites-page',
       badge: favoritesCount,
+    },
+    {
+      id: 'cart',
+      labelAr: 'السلة',
+      labelTr: 'Sepetim',
+      icon: 'fa-shopping-cart',
+      page: 'cart-page',
+      badge: cartCount,
     },
     {
       id: 'account',
@@ -59,8 +63,11 @@ const BottomNavigation: React.FC<BottomNavigationProps> = ({
   ];
 
   return (
-    <div id="bottom-nav-bar" className="fixed bottom-0 left-0 right-0 z-[40] bg-white/90 backdrop-blur-md border-t border-slate-100 shadow-[0_-4px_20px_rgba(0,0,0,0.05)] md:hidden safe-bottom pb-safe">
-      <div className="grid grid-cols-5 h-16 items-center justify-center">
+    <div 
+      id="bottom-nav-bar" 
+      className="fixed bottom-0 left-0 right-0 z-[1000] bg-white/95 backdrop-blur-md border-t border-slate-200/90 shadow-[0_-4px_20px_rgba(0,0,0,0.06)] md:hidden safe-bottom pb-safe"
+    >
+      <div className="grid grid-cols-5 h-16 items-center justify-center px-1">
         {navItems.map((item) => {
           const isActive = currentPage === item.page;
           const label = isAr ? item.labelAr : item.labelTr;
@@ -69,36 +76,59 @@ const BottomNavigation: React.FC<BottomNavigationProps> = ({
             <button
               key={item.id}
               onClick={() => setCurrentPage(item.page)}
-              className="flex flex-col items-center justify-center h-full w-full relative transition-all duration-250 active:scale-95"
+              onMouseEnter={() => onPrefetchPage?.(item.page)}
+              onTouchStart={() => onPrefetchPage?.(item.page)}
+              onFocus={() => onPrefetchPage?.(item.page)}
+              className="flex flex-col items-center justify-center h-full w-full relative group cursor-pointer select-none active:scale-95 transition-transform duration-100"
             >
-              <div className="relative flex flex-col items-center justify-center">
-                {/* Active Highlight Glow background */}
-                {isActive && (
-                  <span className="absolute -top-1 w-8 h-8 rounded-full bg-blue-50 -z-10 animate-scale-up" />
-                )}
-
-                {/* Icon */}
-                <i
-                  className={`fas ${item.icon} text-lg transition-colors duration-200 ${
-                    isActive ? 'text-blue-600 scale-110' : 'text-slate-400'
-                  }`}
+              {/* Animated Top Active Dot / Line */}
+              {isActive && (
+                <motion.div
+                  layoutId="activeTabGlow"
+                  className="absolute top-0 w-8 h-1 bg-[#f27a1a] rounded-b-full shadow-xs"
+                  transition={{ type: 'spring', stiffness: 400, damping: 30 }}
                 />
+              )}
 
-                {/* Badge if exists and is greater than 0 */}
-                {item.badge !== undefined && item.badge > 0 ? (
-                  <span className="absolute -top-2 -right-2 bg-rose-500 text-white text-[9px] font-black w-4.5 h-4.5 rounded-full flex items-center justify-center border border-white animate-pulse">
-                    {item.badge}
-                  </span>
-                ) : null}
+              <div className="relative flex flex-col items-center justify-center">
+                {/* Icon Wrapper with Animated Spring */}
+                <motion.div
+                  animate={{
+                    scale: isActive ? 1.15 : 1,
+                    y: isActive ? -2 : 0,
+                  }}
+                  transition={{ type: 'spring', stiffness: 350, damping: 25 }}
+                  className={`px-2.5 py-0.5 rounded-xl transition-colors duration-200 flex items-center justify-center relative ${
+                    isActive ? 'bg-orange-50 text-[#f27a1a]' : 'text-slate-400 group-hover:text-slate-600'
+                  }`}
+                >
+                  <i className={`fas ${item.icon} text-base sm:text-lg`} />
 
-                {/* Label */}
-                <span
-                  className={`text-[9px] font-bold mt-1 tracking-tight transition-colors duration-200 ${
-                    isActive ? 'text-blue-600' : 'text-slate-400'
+                  {/* Animated Badge */}
+                  {item.id !== 'account' && item.badge !== undefined && item.badge > 0 && (
+                    <motion.span
+                      key={item.badge}
+                      initial={{ scale: 0.5, opacity: 0 }}
+                      animate={{ scale: 1, opacity: 1 }}
+                      transition={{ type: 'spring', stiffness: 500, damping: 20 }}
+                      className="absolute -top-1.5 -right-2 bg-[#f27a1a] text-white text-[9px] font-black min-w-[1.125rem] h-4 px-1 rounded-full flex items-center justify-center border-2 border-white shadow-xs"
+                    >
+                      {item.badge}
+                    </motion.span>
+                  )}
+                </motion.div>
+
+                {/* Animated Label */}
+                <motion.span
+                  animate={{
+                    fontWeight: isActive ? 800 : 500,
+                  }}
+                  className={`text-[10px] mt-0.5 tracking-tight transition-colors duration-200 ${
+                    isActive ? 'text-[#f27a1a]' : 'text-slate-400'
                   }`}
                 >
                   {label}
-                </span>
+                </motion.span>
               </div>
             </button>
           );
@@ -109,3 +139,4 @@ const BottomNavigation: React.FC<BottomNavigationProps> = ({
 };
 
 export default React.memo(BottomNavigation);
+

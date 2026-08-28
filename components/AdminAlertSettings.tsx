@@ -1,0 +1,588 @@
+import React, { useState, useEffect } from 'react';
+import { Lang } from '../types';
+import {
+  AdminNotificationSettings,
+  getAdminNotifSettings,
+  saveAdminNotifSettings,
+  requestBrowserNotificationPermission,
+  sendTelegramAdminAlert,
+  sendResendEmailAlert
+} from '../utils/adminAlerts';
+import { playOrderAlertSound, unlockAudioContext } from '../utils/sound';
+
+interface AdminAlertSettingsProps {
+  lang: Lang;
+  showToast: (message: string, type?: 'success' | 'info' | 'error') => void;
+}
+
+export const AdminAlertSettings: React.FC<AdminAlertSettingsProps> = ({ lang, showToast }) => {
+  const isAr = lang === 'ar';
+  const [settings, setSettings] = useState<AdminNotificationSettings>(getAdminNotifSettings);
+  const [isSaving, setIsSaving] = useState(false);
+  const [testingTelegram, setTestingTelegram] = useState(false);
+  const [testingEmail, setTestingEmail] = useState(false);
+  const [browserPermission, setBrowserPermission] = useState<string>('default');
+  
+  // Custom Startup / Preloader Logo URL state
+  const [startupLogoUrl, setStartupLogoUrl] = useState<string>(() => {
+    try {
+      return localStorage.getItem('alaa_custom_loader_logo') || '';
+    } catch (_) {
+      return '';
+    }
+  });
+
+  useEffect(() => {
+    if (typeof window !== 'undefined' && 'Notification' in window) {
+      setBrowserPermission(Notification.permission);
+    } else {
+      setBrowserPermission('unsupported');
+    }
+  }, []);
+
+  const handleToggle = (key: keyof AdminNotificationSettings) => {
+    setSettings((prev) => ({
+      ...prev,
+      [key]: !prev[key]
+    }));
+  };
+
+  const handleInputChange = (field: 'telegramBotToken' | 'telegramChatId', value: string) => {
+    setSettings((prev) => ({
+      ...prev,
+      [field]: value
+    }));
+  };
+
+  const handleSave = () => {
+    setIsSaving(true);
+    saveAdminNotifSettings(settings);
+    try {
+      if (startupLogoUrl && startupLogoUrl.trim()) {
+        localStorage.setItem('alaa_custom_loader_logo', startupLogoUrl.trim());
+      } else {
+        localStorage.removeItem('alaa_custom_loader_logo');
+      }
+    } catch (_) {}
+    setTimeout(() => {
+      setIsSaving(false);
+      showToast(
+        isAr ? '🎉 تم حفظ إعدادات التنبيهات وشعار الإقلاع بنجاح!' : '🎉 Bildirim ve başlangıç logosu ayarları kaydedildi!',
+        'success'
+      );
+    }, 300);
+  };
+
+  const handleRequestBrowserPermission = async () => {
+    const res = await requestBrowserNotificationPermission();
+    if (typeof window !== 'undefined' && 'Notification' in window) {
+      setBrowserPermission(Notification.permission);
+    }
+    if (res === 'granted') {
+      showToast(
+        isAr ? '✅ تم تفعيل إشعارات المتصفح بنجاح! ستصلك تنبيهات فورية على الشاشة.' : '✅ Bildirim izni verildi!',
+        'success'
+      );
+      try {
+        new Notification('🔔 علاء ريكلام', {
+          body: 'تم تفعيل التنبيهات الفورية بنجاح!',
+          icon: '/favicon.ico'
+        });
+      } catch (e) {
+        console.error(e);
+      }
+    } else if (res === 'denied') {
+      showToast(
+        isAr ? '⚠️ تم رفض الصلاحية من المتصفح. يرجى تفعيلها من إعدادات الموقع بالمتصفح.' : '⚠️ Bildirim izni reddedildi.',
+        'error'
+      );
+    }
+  };
+
+  const handleTestSound = () => {
+    unlockAudioContext();
+    playOrderAlertSound();
+    showToast(
+      isAr ? '🔊 جاري تشغيل نغمة وصول الطلب التجريبية...' : '🔊 Test sesi çalınıyor...',
+      'info'
+    );
+  };
+
+  const handleTestTelegram = async () => {
+    if (!settings.telegramBotToken.trim() || !settings.telegramChatId.trim()) {
+      showToast(
+        isAr ? '⚠️ يرجى إدخال توكن البوت ومعرف الشات (Chat ID) أولاً لغرض الاختبار' : '⚠️ Lütfen Telegram Bot Token ve Chat ID girin',
+        'error'
+      );
+      return;
+    }
+
+    setTestingTelegram(true);
+    const testMessage = 
+      `<b>🧪 رسالة تجريبية من لوحة تحكم علاء ريكلام!</b>\n` +
+      `<b>━━━━━━━━━━━━━━━</b>\n` +
+      `<b>الحالة:</b> الاتصال ببوت تليجرام يعمل بنجاح 100% ✅\n` +
+      `<b>الوقت:</b> ${new Date().toLocaleTimeString('ar-EG-u-nu-latn')}\n` +
+      `<b>النظام:</b> Real-time Admin Alert System Ready 🚀`;
+
+    const res = await sendTelegramAdminAlert(testMessage, settings.telegramBotToken, settings.telegramChatId);
+    setTestingTelegram(false);
+
+    if (res.success) {
+      showToast(
+        isAr ? '📱 تم إرسال رسالة الاختبار إلى تليجرام بنجاح! تفقد تطبيق تليجرام الآن.' : '📱 Telegram mesajı başarıyla gönderildi!',
+        'success'
+      );
+    } else {
+      showToast(
+        isAr ? `❌ فشل إرسال تليجرام: ${res.error}` : `❌ Telegram Hatası: ${res.error}`,
+        'error'
+      );
+    }
+  };
+
+  const handleTestEmail = async () => {
+    setTestingEmail(true);
+    const mockOrder: any = {
+      id: 'TEST-' + Math.floor(1000 + Math.random() * 9000),
+      customerName: 'تجربة التنبيهات (Admin Test)',
+      customerPhone: '05360000000',
+      customerEmail: 'fotoalaa21@gmail.com',
+      totalAmount: 1450,
+      items: [{ name: 'اختبار تنبيهات الطلبات الفورية', quantity: 1, unitPrice: 1450 }],
+      createdAt: new Date().toISOString()
+    };
+
+    const res = await sendResendEmailAlert(mockOrder);
+    setTestingEmail(false);
+
+    if (res.success) {
+      showToast(
+        isAr ? '✉️ تم إرسال إيميل الاختبار التجريبي إلى fotoalaa21@gmail.com عبر Resend!' : '✉️ Test e-postası başarıyla gönderildi!',
+        'success'
+      );
+    } else {
+      showToast(
+        isAr ? `❌ فشل إرسال الإيميل: ${res.error}` : `❌ E-posta Hatası: ${res.error}`,
+        'error'
+      );
+    }
+  };
+
+  const handleTestBrowserPopup = () => {
+    if (typeof window === 'undefined' || !('Notification' in window)) {
+      showToast(isAr ? '⚠️ المتصفح لا يدعم التنبيهات المنبثقة' : '⚠️ Bildirimler desteklenmiyor', 'error');
+      return;
+    }
+
+    if (Notification.permission !== 'granted') {
+      showToast(isAr ? '⚠️ يرجى الضغط على زر "تفعيل صلاحية المتصفح" أولاً' : '⚠️ Lütfen önce bildirim izni verin', 'error');
+      return;
+    }
+
+    try {
+      new Notification('📦 طلب تجريبي جديد! #8274', {
+        body: 'الزبون: علاء | القيمة: 1,450 TL | النظام يعمل بفخامة ⚡',
+        icon: '/favicon.ico'
+      });
+      showToast(isAr ? '🔔 تم إرسال إشعار المتصفح المنبثق بنجاح!' : '🔔 Masaüstü bildirimi gönderildi!', 'success');
+    } catch (e: any) {
+      showToast(isAr ? `❌ خطأ: ${e.message}` : `❌ Hata: ${e.message}`, 'error');
+    }
+  };
+
+  return (
+    <div className="space-y-6 text-start animate-fade-in font-sans">
+      {/* Top Banner Card */}
+      <div className="bg-gradient-to-r from-slate-900 via-slate-800 to-indigo-950 text-white rounded-3xl p-6 md:p-8 shadow-xl relative overflow-hidden">
+        <div className="absolute top-0 right-0 w-64 h-64 bg-amber-500/10 rounded-full blur-3xl pointer-events-none"></div>
+        <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-6">
+          <div className="space-y-2">
+            <div className="inline-flex items-center gap-2 bg-amber-500/20 text-amber-300 border border-amber-500/30 px-3 py-1 rounded-full text-xs font-black">
+              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping"></span>
+              <span>{isAr ? 'نظام التنبيهات الفورية ⚡ Real-Time Admin Alerts' : 'Canlı Bildirim Sistemi'}</span>
+            </div>
+            <h2 className="text-xl md:text-2xl font-black text-white flex items-center gap-2">
+              <i className="fas fa-bell text-amber-400 animate-bounce-slow"></i>
+              {isAr ? 'إعدادات التنبيهات الفورية وبوت تليجرام' : 'Bildirim ve Telegram Bot Ayarları'}
+            </h2>
+            <p className="text-slate-300 text-xs md:text-sm max-w-2xl leading-relaxed">
+              {isAr
+                ? 'تحكم بجميع وسائل التنبيه والإنذار عند وصول طلب جديد أو رسالة استفسار بالمنصة لضمان إشعارك خلال أقل من 5 ثوانٍ سواءً كنت على الكمبيوتر أو الموبايل.'
+                : 'Yeni sipariş ve mesajlarda 5 saniye içinde anında haberdar olabilmeniz için sesli, Telegram, e-posta ve tarayıcı bildirimlerini yönetin.'}
+            </p>
+          </div>
+
+          <button
+            onClick={handleSave}
+            disabled={isSaving}
+            className="bg-amber-500 hover:bg-amber-400 active:scale-95 text-slate-950 font-black text-sm px-6 py-3.5 rounded-2xl shadow-lg transition flex items-center justify-center gap-2 shrink-0 cursor-pointer"
+          >
+            {isSaving ? (
+              <>
+                <i className="fas fa-spinner fa-spin"></i>
+                <span>{isAr ? 'جاري الحفظ...' : 'Kaydediliyor...'}</span>
+              </>
+            ) : (
+              <>
+                <i className="fas fa-save text-base"></i>
+                <span>{isAr ? 'حفظ التغييرات 💾' : 'Kaydet 💾'}</span>
+              </>
+            )}
+          </button>
+        </div>
+      </div>
+
+      {/* Main Grid: Toggles & Telegram Setup */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        
+        {/* Left Column: Toggles & Channels (col-span-7) */}
+        <div className="lg:col-span-7 space-y-4">
+          <div className="bg-white border border-slate-200/90 rounded-3xl p-6 shadow-xs space-y-5">
+            <h3 className="font-extrabold text-slate-900 text-base border-b border-slate-100 pb-3 flex items-center gap-2">
+              <i className="fas fa-sliders-h text-blue-600"></i>
+              <span>{isAr ? 'تفعيل قنوات التنبيه الفوري' : 'Bildirim Kanalları'}</span>
+            </h3>
+
+            {/* 1. Sound Alert Toggle */}
+            <div className="flex items-center justify-between p-4 bg-slate-50 border border-slate-200/60 rounded-2xl transition hover:border-slate-300">
+              <div className="flex items-start gap-3.5">
+                <div className="w-10 h-10 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center text-lg shrink-0 mt-0.5">
+                  <i className="fas fa-volume-up"></i>
+                </div>
+                <div>
+                  <h4 className="font-extrabold text-slate-800 text-sm">
+                    {isAr ? '1. التنبيهات الصوتية (Sound Alerts)' : '1. Sesli Bildirimler'}
+                  </h4>
+                  <p className="text-slate-500 text-xs mt-0.5">
+                    {isAr ? 'تشغيل نغمة تنبيه مميزة فور وصول طلب جديد أو استفسار.' : 'Yeni siparişte özel ses efekti çalınır.'}
+                  </p>
+                  <button
+                    onClick={handleTestSound}
+                    className="mt-2 text-[11px] font-black text-amber-700 hover:text-amber-800 bg-amber-100/80 hover:bg-amber-200 px-2.5 py-1 rounded-lg transition inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <i className="fas fa-play text-[10px]"></i>
+                    <span>{isAr ? 'اختبار الصوت 🔊' : 'Sesi Test Et 🔊'}</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Custom Toggle Switch */}
+              <button
+                onClick={() => handleToggle('soundAlertsEnabled')}
+                className={`w-14 h-8 rounded-full p-1 transition-colors duration-200 ease-in-out cursor-pointer shrink-0 ${
+                  settings.soundAlertsEnabled ? 'bg-emerald-500' : 'bg-slate-300'
+                }`}
+              >
+                <div
+                  className={`w-6 h-6 rounded-full bg-white shadow-md transform transition-transform duration-200 ease-in-out ${
+                    settings.soundAlertsEnabled ? 'translate-x-6 rtl:-translate-x-6' : 'translate-x-0'
+                  }`}
+                />
+              </button>
+            </div>
+
+            {/* 2. Telegram Alert Toggle */}
+            <div className="flex items-center justify-between p-4 bg-slate-50 border border-slate-200/60 rounded-2xl transition hover:border-slate-300">
+              <div className="flex items-start gap-3.5">
+                <div className="w-10 h-10 rounded-xl bg-blue-100 text-blue-600 flex items-center justify-center text-lg shrink-0 mt-0.5">
+                  <i className="fab fa-telegram-plane"></i>
+                </div>
+                <div>
+                  <h4 className="font-extrabold text-slate-800 text-sm">
+                    {isAr ? '2. تنبيهات بوت تليجرام (Telegram Alerts)' : '2. Telegram Bot Bildirimleri'}
+                  </h4>
+                  <p className="text-slate-500 text-xs mt-0.5">
+                    {isAr ? 'إرسال رسالة فورية إلى هاتفك برقم الطلب، اسم الزبون، والقيمة.' : 'Sipariş detayları anında Telegram hesabınıza gönderilir.'}
+                  </p>
+                </div>
+              </div>
+
+              <button
+                onClick={() => handleToggle('telegramAlertsEnabled')}
+                className={`w-14 h-8 rounded-full p-1 transition-colors duration-200 ease-in-out cursor-pointer shrink-0 ${
+                  settings.telegramAlertsEnabled ? 'bg-emerald-500' : 'bg-slate-300'
+                }`}
+              >
+                <div
+                  className={`w-6 h-6 rounded-full bg-white shadow-md transform transition-transform duration-200 ease-in-out ${
+                    settings.telegramAlertsEnabled ? 'translate-x-6 rtl:-translate-x-6' : 'translate-x-0'
+                  }`}
+                />
+              </button>
+            </div>
+
+            {/* 3. Email Alert Toggle */}
+            <div className="flex items-center justify-between p-4 bg-slate-50 border border-slate-200/60 rounded-2xl transition hover:border-slate-300">
+              <div className="flex items-start gap-3.5">
+                <div className="w-10 h-10 rounded-xl bg-purple-100 text-purple-600 flex items-center justify-center text-lg shrink-0 mt-0.5">
+                  <i className="fas fa-envelope"></i>
+                </div>
+                <div>
+                  <h4 className="font-extrabold text-slate-800 text-sm">
+                    {isAr ? '3. تنبيهات البريد الإلكتروني (Resend Email)' : '3. Resend E-posta Bildirimleri'}
+                  </h4>
+                  <p className="text-slate-500 text-xs mt-0.5">
+                    {isAr ? 'إرسال إيميل رسمي تلقائياً إلى fotoalaa21@gmail.com يحتوي على الفاتورة.' : 'fotoalaa21@gmail.com adresine otomatik e-posta faturası gönderilir.'}
+                  </p>
+                  <button
+                    onClick={handleTestEmail}
+                    disabled={testingEmail}
+                    className="mt-2 text-[11px] font-black text-purple-700 hover:text-purple-800 bg-purple-100/80 hover:bg-purple-200 px-2.5 py-1 rounded-lg transition inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    {testingEmail ? (
+                      <i className="fas fa-spinner fa-spin text-[10px]"></i>
+                    ) : (
+                      <i className="fas fa-paper-plane text-[10px]"></i>
+                    )}
+                    <span>{isAr ? 'اختبار الإيميل ✉️' : 'E-posta Test Et ✉️'}</span>
+                  </button>
+                </div>
+              </div>
+
+              <button
+                onClick={() => handleToggle('emailAlertsEnabled')}
+                className={`w-14 h-8 rounded-full p-1 transition-colors duration-200 ease-in-out cursor-pointer shrink-0 ${
+                  settings.emailAlertsEnabled ? 'bg-emerald-500' : 'bg-slate-300'
+                }`}
+              >
+                <div
+                  className={`w-6 h-6 rounded-full bg-white shadow-md transform transition-transform duration-200 ease-in-out ${
+                    settings.emailAlertsEnabled ? 'translate-x-6 rtl:-translate-x-6' : 'translate-x-0'
+                  }`}
+                />
+              </button>
+            </div>
+
+            {/* 4. Browser System Popups Toggle */}
+            <div className="flex items-center justify-between p-4 bg-slate-50 border border-slate-200/60 rounded-2xl transition hover:border-slate-300">
+              <div className="flex items-start gap-3.5">
+                <div className="w-10 h-10 rounded-xl bg-cyan-100 text-cyan-600 flex items-center justify-center text-lg shrink-0 mt-0.5">
+                  <i className="fas fa-desktop"></i>
+                </div>
+                <div>
+                  <div className="flex items-center gap-2">
+                    <h4 className="font-extrabold text-slate-800 text-sm">
+                      {isAr ? '4. تنبيهات متصفح النظام (Desktop Popups)' : '4. Masaüstü Tarayıcı Bildirimleri'}
+                    </h4>
+                    <span
+                      className={`text-[10px] font-black px-2 py-0.5 rounded-full ${
+                        browserPermission === 'granted'
+                          ? 'bg-emerald-100 text-emerald-800'
+                          : 'bg-amber-100 text-amber-800'
+                      }`}
+                    >
+                      {browserPermission === 'granted'
+                        ? isAr
+                          ? 'مفّعل ✅'
+                          : 'İzin Var ✅'
+                        : isAr
+                        ? 'بحاجة صلاحية ⚠️'
+                        : 'İzin Gerekli ⚠️'}
+                    </span>
+                  </div>
+                  <p className="text-slate-500 text-xs mt-0.5">
+                    {isAr ? 'إظهار نافذة منبثقة بالنظام حتى لو كانت النافذة يصغّر Tab.' : 'Sekme kapalı/arkada olsa bile masaüstü bildirimi çıkar.'}
+                  </p>
+                  <div className="flex items-center gap-2 mt-2">
+                    {browserPermission !== 'granted' && (
+                      <button
+                        onClick={handleRequestBrowserPermission}
+                        className="text-[11px] font-black text-cyan-800 bg-cyan-100 hover:bg-cyan-200 px-2.5 py-1 rounded-lg transition inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <i className="fas fa-key text-[10px]"></i>
+                        <span>{isAr ? 'تفعيل صلاحية المتصفح 🔔' : 'Tarayıcı İzni Ver 🔔'}</span>
+                      </button>
+                    )}
+                    <button
+                      onClick={handleTestBrowserPopup}
+                      className="text-[11px] font-black text-slate-700 bg-slate-200/80 hover:bg-slate-300 px-2.5 py-1 rounded-lg transition inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <i className="fas fa-flask text-[10px]"></i>
+                      <span>{isAr ? 'اختبار النافذة 🔔' : 'Bildirimi Test Et 🔔'}</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <button
+                onClick={() => handleToggle('browserPopupsEnabled')}
+                className={`w-14 h-8 rounded-full p-1 transition-colors duration-200 ease-in-out cursor-pointer shrink-0 ${
+                  settings.browserPopupsEnabled ? 'bg-emerald-500' : 'bg-slate-300'
+                }`}
+              >
+                <div
+                  className={`w-6 h-6 rounded-full bg-white shadow-md transform transition-transform duration-200 ease-in-out ${
+                    settings.browserPopupsEnabled ? 'translate-x-6 rtl:-translate-x-6' : 'translate-x-0'
+                  }`}
+                />
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* Right Column: Telegram Bot Configuration (col-span-5) */}
+        <div className="lg:col-span-5 space-y-4">
+          <div className="bg-white border border-slate-200/90 rounded-3xl p-6 shadow-xs space-y-5">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h3 className="font-extrabold text-slate-900 text-base flex items-center gap-2">
+                <i className="fab fa-telegram text-blue-500 text-xl"></i>
+                <span>{isAr ? 'إعدادات بوت تليجرام 📱' : 'Telegram Bot İçi Ayarları'}</span>
+              </h3>
+              <span className="text-[10px] font-extrabold bg-blue-50 text-blue-700 px-2.5 py-1 rounded-full border border-blue-100">
+                Telegram API
+              </span>
+            </div>
+
+            <p className="text-slate-500 text-xs leading-relaxed">
+              {isAr
+                ? 'أدخل توكن البوت ومعرف الشات (Chat ID) لإرسال تفاصيل كل طلب جديد فوراً إلى حسابك على تليجرام.'
+                : 'Telegram Bot Token ve Chat ID bilgilerinizi girerek anında bildirim alın.'}
+            </p>
+
+            {/* Input 1: Telegram Bot Token */}
+            <div className="space-y-1.5">
+              <label className="block text-xs font-black text-slate-700">
+                {isAr ? '🔑 توكن البوت (Telegram Bot Token):' : '🔑 Bot Token:'}
+              </label>
+              <input
+                type="text"
+                value={settings.telegramBotToken}
+                onChange={(e) => handleInputChange('telegramBotToken', e.target.value)}
+                placeholder="مثال: 123456789:ABCdefGhIJKlmNoPQRsTUVwxyZ"
+                className="w-full bg-slate-50 border border-slate-200 focus:bg-white focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 rounded-xl p-3 text-xs font-mono text-slate-800 dir-ltr outline-none transition"
+              />
+              <p className="text-[10px] text-slate-400">
+                {isAr ? '💡 احصل على التوكن مجاناً عبر مراسلة @BotFather في تليجرام.' : '💡 Token almak için Telegram’da @BotFather yazın.'}
+              </p>
+            </div>
+
+            {/* Input 2: Telegram Chat ID */}
+            <div className="space-y-1.5">
+              <label className="block text-xs font-black text-slate-700">
+                {isAr ? '💬 معرف الشات / القناة (Chat ID):' : '💬 Chat ID:'}
+              </label>
+              <input
+                type="text"
+                value={settings.telegramChatId}
+                onChange={(e) => handleInputChange('telegramChatId', e.target.value)}
+                placeholder="مثال: 987654321 أو -100xxxxxxx"
+                className="w-full bg-slate-50 border border-slate-200 focus:bg-white focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 rounded-xl p-3 text-xs font-mono text-slate-800 dir-ltr outline-none transition"
+              />
+              <p className="text-[10px] text-slate-400">
+                {isAr ? '💡 لمعرفة Chat ID الخاص بك أرسل أي رسالة للبوت @userinfobot.' : '💡 Chat ID öğrenmek için @userinfobot botuna yazabilirsiniz.'}
+              </p>
+            </div>
+
+            {/* Tester Button */}
+            <div className="pt-2">
+              <button
+                onClick={handleTestTelegram}
+                disabled={testingTelegram}
+                className="w-full bg-blue-600 hover:bg-blue-700 active:scale-95 text-white font-black text-xs py-3 rounded-xl transition shadow-xs flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+              >
+                {testingTelegram ? (
+                  <>
+                    <i className="fas fa-spinner fa-spin"></i>
+                    <span>{isAr ? 'جاري الاختبار...' : 'Test Ediliyor...'}</span>
+                  </>
+                ) : (
+                  <>
+                    <i className="fab fa-telegram-plane text-sm"></i>
+                    <span>{isAr ? 'تجربة إرسال رسالة تليجرام الآن 📱' : 'Telegram Mesajını Test Et 📱'}</span>
+                  </>
+                )}
+              </button>
+            </div>
+
+            {/* Preview Telegram Box */}
+            <div className="bg-slate-900 text-white rounded-2xl p-4 space-y-2 text-xs font-sans dir-rtl border border-slate-800">
+              <div className="flex items-center justify-between text-[11px] text-slate-400 border-b border-slate-800 pb-2">
+                <span className="flex items-center gap-1">
+                  <i className="fab fa-telegram text-blue-400"></i>
+                  <span>معاينة شكل التنبيه في تليجرام</span>
+                </span>
+                <span className="text-[10px] bg-slate-800 px-2 py-0.5 rounded-md">Bot Preview</span>
+              </div>
+              <div className="space-y-1 text-[11px] font-medium leading-relaxed">
+                <p className="font-bold text-amber-400">📦 طلب جديد!</p>
+                <p><b>الرقم:</b> #8274</p>
+                <p><b>الزبون:</b> علاء عراج</p>
+                <p><b>الهاتف:</b> 05360618314</p>
+                <p><b>القيمة:</b> <span className="text-emerald-400 font-bold">1,450 TL</span></p>
+                <p><b>المنتجات:</b> 2 عنصر</p>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* 👑 Section 4: Startup Screen / Animated Logo Customizer */}
+        <div className="bg-white border border-slate-200/80 rounded-2xl p-6 shadow-xs space-y-5">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-amber-500/10 text-amber-600 flex items-center justify-center text-lg">
+                👑
+              </div>
+              <div>
+                <h3 className="text-sm font-black text-slate-900">
+                  {isAr ? 'شعار شاشة الإقلاع والتحميل (Startup Animated Logo)' : 'Açılış Ekranı ve Animasyonlu Logo'}
+                </h3>
+                <p className="text-xs text-slate-500 font-medium">
+                  {isAr ? 'تعديل أو استبدال الصورة المتحركة التي تظهر عند فتح المتجر والتطبيق' : 'Uygulama açılırken görünen animasyonlu logoyu güncelleyin'}
+                </p>
+              </div>
+            </div>
+            <span className="text-[10px] font-bold bg-amber-100 text-amber-900 px-2.5 py-1 rounded-full">
+              {isAr ? 'تخصيص الهوية' : 'Özelleştirme'}
+            </span>
+          </div>
+
+          <div className="space-y-4 pt-2">
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                {isAr ? 'رابط الصورة أو الشعار المتحرك (Image / GIF / SVG URL)' : 'Görsel / GIF / SVG Bağlantısı (URL)'}
+              </label>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={startupLogoUrl}
+                  onChange={(e) => setStartupLogoUrl(e.target.value)}
+                  placeholder={isAr ? 'اتركه فارغاً لاستخدام الشعار الرسمي الملكي ثلاثي الأبعاد (/loading-logo.svg)' : 'Varsayılan logo için boş bırakın'}
+                  className="flex-1 bg-slate-50 border border-slate-200 focus:bg-white focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20 rounded-xl p-3 text-xs font-mono text-slate-800 dir-ltr outline-none transition"
+                />
+                {startupLogoUrl && (
+                  <button
+                    type="button"
+                    onClick={() => setStartupLogoUrl('')}
+                    className="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-xl text-xs font-bold transition"
+                    title={isAr ? 'استعادة الافتراضي' : 'Varsayılana Sıfırla'}
+                  >
+                    {isAr ? 'استعادة الافتراضي ↺' : 'Sıfırla ↺'}
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Live Preview Box */}
+            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 flex flex-col items-center justify-center space-y-3">
+              <span className="text-[11px] text-amber-400/80 font-bold uppercase tracking-wider">
+                {isAr ? 'معاينة شاشة الإقلاع الحالية' : 'Açılış Ekranı Canlı Önizleme'}
+              </span>
+              <div className="w-36 h-36 relative flex items-center justify-center">
+                <img
+                  src={startupLogoUrl || '/loading-logo.svg'}
+                  alt="Startup Preview"
+                  className="max-w-full max-h-full object-contain drop-shadow-[0_0_20px_rgba(245,158,11,0.6)]"
+                />
+              </div>
+              <p className="text-[10px] text-slate-400">
+                {isAr ? 'متجاوبة تلقائياً: 200px للموبايل | 400px للكمبيوتر مع تأثير تلاشي ناعم' : 'Mobil 200px / Masaüstü 400px otomatik uyumlu'}
+              </p>
+            </div>
+          </div>
+        </div>
+
+      </div>
+    </div>
+  );
+};

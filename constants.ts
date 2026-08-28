@@ -4,9 +4,9 @@ import { Category, ContactInfo, Product } from './types';
 export const CONTACT_INFO: ContactInfo = {
   phone: "+905360618314",
   whatsapp: "905360618314",
-  email: "info@fotoalaa.com",
-  address: "Mersin, Turkey",
-  instagram: "@fotoalaa"
+  email: "info@alaareklam.com",
+  address: "Demirtaş, 203. Cad. NO: 133, 33090 Toroslar/Mersin",
+  instagram: "@alaareklam"
 };
 
 export const CATEGORIES: Category[] = [
@@ -67,15 +67,15 @@ export const TESTIMONIALS = [
 ];
 
 export const CLIENTS_LOGOS = [
-  "https://upload.wikimedia.org/wikipedia/commons/thumb/a/a9/Amazon_logo.svg/2560px-Amazon_logo.svg.png",
+  "https://upload.wikimedia.org/wikipedia/commons/thumb/9/96/Microsoft_logo_%282012%29.svg/1280px-Microsoft_logo_%282012%29.svg.png",
   "https://upload.wikimedia.org/wikipedia/commons/thumb/2/2f/Google_2015_logo.svg/2560px-Google_2015_logo.svg.png", 
   "https://upload.wikimedia.org/wikipedia/commons/thumb/5/51/Facebook_f_logo_%282019%29.svg/1200px-Facebook_f_logo_%282019%29.svg.png",
   "https://upload.wikimedia.org/wikipedia/commons/thumb/e/e7/Instagram_logo_2016.svg/2048px-Instagram_logo_2016.svg.png",
   "https://upload.wikimedia.org/wikipedia/commons/thumb/4/41/Visa_2021.svg/1200px-Visa_2021.svg.png"
 ];
 
-// Keep PRODUCTS_DB exactly as it was
-export const PRODUCTS_DB: Product[] = [
+// Keep PRODUCTS_DB exactly as it was, but let it be mutable for Firestore syncing
+export let PRODUCTS_DB: Product[] = [
   // --- 1. Tasarım Hizmetleri ---
   { 
     id: "LOGO", catId: 1, 
@@ -694,7 +694,21 @@ export const PRODUCTS_DB: Product[] = [
   { id: "DIG-ADS", catId: 23, nameAr: "إدارة إعلانات", nameTr: "Reklam Yönetimi", descAr: "وصل صوتك! إدارة حملات إعلانية ممولة على فيسبوك وانستغرام وجوجل.", descTr: "Facebook, Instagram ve Google reklam yönetimi.", image: "https://images.unsplash.com/photo-1557838923-2985c318be48?auto=format&fit=crop&w=600&q=80", pricingMode: 'unit' },
   { id: "DIG-SMM", catId: 23, nameAr: "زيادة متابعين", nameTr: "Takipçi Hizmeti", descAr: "كبر جمهورك! خدمات زيادة المتابعين الحقيقيين والتفاعل.", descTr: "Sosyal medya takipçi ve etkileşim hizmetleri.", image: "https://images.unsplash.com/photo-1611162617213-7d7a39e9b1d7?auto=format&fit=crop&w=600&q=80", pricingMode: 'unit' },
   { id: "DIG-DSGN", catId: 23, nameAr: "تصميم محتوى", nameTr: "Sosyal Medya Tasarım", descAr: "محتوى احترافي! تصميم بوستات وستوريز تجذب العملاء.", descTr: "Profesyonel post ve hikaye tasarımı.", image: "https://images.unsplash.com/photo-1562577309-4932fdd64cd1?auto=format&fit=crop&w=600&q=80", pricingMode: 'unit' },
-  { id: "WEB-DEV", catId: 23, nameAr: "تصميم مواقع", nameTr: "Web Tasarımı", descAr: "موقعك هو واجهتك! تصميم مواقع تعريفية ومتاجر إلكترونية.", descTr: "Kurumsal web sitesi tasarımı.", image: "https://images.unsplash.com/photo-1547658719-da2b51169166?auto=format&fit=crop&w=600&q=80", pricingMode: 'unit' },
+  { id: "WEB-DEV", catId: 23, nameAr: "تصميم البرمجيات والمواقع", nameTr: "Web Tasarımı ve Yazılım", descAr: "موقعك هو واجهتك! تصميم وتطوير مواقع تعريفية ومتاجر إلكترونية احترافية.", descTr: "Kurumsal web sitesi ve e-ticaret yazılımı.", image: "https://images.unsplash.com/photo-1547658719-da2b51169166?auto=format&fit=crop&w=600&q=80", pricingMode: 'unit' },
+  { 
+    id: "WEB-MGMT", catId: 23, 
+    nameAr: "إدارة المواقع الإلكترونية", nameTr: "Web Sitesi Yönetimi", 
+    descAr: "إدارة متكاملة واحترافية لموقعك الإلكتروني تشمل الأقسام الإدارية، الفنية والتقنية، والتسويقية لضمان نجاح واستمرار مشروعك.", 
+    descTr: "İdari, teknik ve pazarlama departmanları ile web siteniz için profesyonel yönetim hizmetleri.", 
+    image: "https://images.unsplash.com/photo-1460925895917-afdab827c52f?auto=format&fit=crop&w=600&q=80", 
+    pricingMode: 'unit',
+    variants: [
+      { id: "ADMIN-DEPT", nameAr: "القسم الإداري (محتوى وطلبات)", nameTr: "İdari Departman (İçerik ve Sipariş)", pricingMode: 'unit', descAr: "متابعة وتحديث المحتوى، إدارة المنتجات، تنظيم الطلبيات، وإصدار التقارير الإدارية.", descTr: "İçerik güncelleme, ürün yönetimi ve sipariş takibi." },
+      { id: "TECH-DEPT", nameAr: "القسم الفني والتقني (صيانة وحماية)", nameTr: "Teknik Departman (Bakım ve Güvenlik)", pricingMode: 'unit', descAr: "الصيانة الدورية، النسخ الاحتياطي، تسريع الموقع، الحماية من الهجمات، وإصلاح الأعطال.", descTr: "Periyodik bakım, yedekleme, hız optimizasyonu ve güvenlik." },
+      { id: "MKTG-DEPT", nameAr: "القسم التسويقي (SEO وإعلانات)", nameTr: "Pazarlama Departmanı (SEO ve Reklam)", pricingMode: 'unit', descAr: "تحسين محركات البحث SEO، ربط البكسل والتحليلات، الحملات التسويقية والتحديثات.", descTr: "SEO optimizasyonu, pixel entegrasyonu ve dijital pazarlama." },
+      { id: "FULL-DEPT", nameAr: "إدارة شاملة (جميع الأقسام)", nameTr: "Tam Kapsamlı Yönetim (Tüm Departmanlar)", pricingMode: 'unit', descAr: "باقة إدارية وتقنية وتسويقية شاملة لإدارة موقعك بشكل كامل وبأعلى كفاءة.", descTr: "Tüm departmanları kapsayan eksiksiz web yönetimi paketi." }
+    ]
+  },
   { id: "SEO", catId: 23, nameAr: "خدمات SEO", nameTr: "SEO Hizmeti", descAr: "كن الأول! تحسين محركات البحث لتظهر في النتائج الأولى.", descTr: "Google'da üst sıralara çıkın (SEO).", image: "https://images.unsplash.com/photo-1571786256017-aee7a0c009b6?auto=format&fit=crop&w=600&q=80", pricingMode: 'unit' },
 
   // --- 24. Photo ---

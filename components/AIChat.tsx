@@ -1,34 +1,56 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { GoogleGenAI } from "@google/genai";
-import { Lang, ChatMessage } from '../types';
+import { Lang, ChatMessage, Product } from '../types';
 import { PRODUCTS_DB, CONTACT_INFO } from '../constants';
+import { Button } from './ui/button';
+import { Badge } from './ui/badge';
+import { Card } from './ui/card';
 
 interface AIChatProps {
   lang: Lang;
+  onAddToCart?: (product: Product) => void;
+  onAddToFavorites?: (productId: string) => void;
+  onSelectProduct?: (productId: string) => void;
 }
 
-const AIChat: React.FC<AIChatProps> = ({ lang }) => {
+export const AIChat: React.FC<AIChatProps> = ({
+  lang,
+  onAddToCart,
+  onAddToFavorites,
+  onSelectProduct
+}) => {
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  const showToast = (msg: string) => {
+    setToastMessage(msg);
+    setTimeout(() => setToastMessage(null), 3500);
+  };
+
+  const initialGreeting = lang === 'ar'
+    ? 'مرحباً بك! 👋 أنا الأستاذ علاء، مستشار المبيعات الذكي. كيف يمكنني مساعدتك اليوم؟ (هل تبحث عن منتج معين، تريد تقديم طلب، أم لديك استفسار عن الأسعار والتصاميم؟)'
+    : 'Merhaba! 👋 Ben Alaa Bey, Akıllı Satış Danışmanı. Bugün size nasıl yardımcı olabilirim? (Özel bir ürün mü arıyorsunuz, sipariş vermek mi istersiniz, yoksa fiyatlar ve tasarımlar hakkında sorunuz mu var?)';
+
+  const initialOptions = lang === 'ar' ? [
+    { text: '🛒 اقتراح باقة افتتاح متجر جديد', query: 'أريد باقة المنتجات والمطبوعات واللوحات الموصى بها لافتتاح متجر جديد.' },
+    { text: '🏗️ لوحات واجهات المحلات (أرمات 3D)', query: 'أريد تفاصيل وتكلفة تركيب لوحة حروف بارزة مضيئة 3D لواجهة المحل.' },
+    { text: '📦 أكياس ورقية وعلب بمقاس مخصص', query: 'أحتاج أسعار وتفاصيل تصنيع علب كرتون وأكياس ورقية فاخرة بشعارنا.' },
+    { text: '💳 كروت فيزيت وهوية تجارية كاملة', query: 'ما هي أسعار كروت الفيزيت والبروشورات وتصميم الهوية البصرية للشركات؟' }
+  ] : [
+    { text: '🛒 Yeni Mağaza Açılış Paketi', query: 'Yeni bir mağaza açılışı için gerekli tabela, matbaa ve promosyon ürün tavsiyeleri istiyorum.' },
+    { text: '🏗️ Mağaza Tabela (3D LED Kutu Harf)', query: 'Mağaza dış cephe 3D LED ışıklı tabela tasarımı ve fiyat teklifi istiyorum.' },
+    { text: '📦 Özel Ölçü Karton Kutu & Çanta', query: 'Markalı karton çanta ve özel üretim ürün kutuları fiyatlarını almak istiyorum.' },
+    { text: '💳 Kartvizit & Kurumsal Baskılar', query: 'Kartvizit, broşür ve kurumsal kimlik tasarımı paketlerinizin fiyatları nedir?' }
+  ];
+
   const [messages, setMessages] = useState<ChatMessage[]>([
     {
-      id: '1',
-      text: lang === 'ar' 
-        ? 'مرحباً بك يا غالي! 👋 أنا الأستاذ علاء، صاحب وممثل شركة العلاء المتكاملة للدعاية والإعلان في مرسين. يسعدني جداً تواصلك اليوم ومساعدتك في اختيار وتصميم وتصنيع أرقى اللوحات الإعلانية لعلامتك التجارية، المطبوعات الورقية، والعلب والأكياس المخصصة بأدق جودة وأنسب سعر. تفضل بكتابة طلبك أو استفسارك مباشرة لتلقي استشارة كافية ووافية! 👔✨' 
-        : 'Merhaba değerli müşterimiz! 👋 Ben Alaa Bey, Mersin Alaa Company reklam ve matbaa şirketinin kurucusuyum. Markanızı güçlendirecek özel 3D LED tabela tasarımları, matbaa baskı işleri, karton çanta ve kutu çözümlerinde size en yüksek kalite ve en uygun fiyatlarla yardımcı olmak için sabırsızlanıyorum. Sorunuzu yazın, size özel profesyonel çözümler sunayım! 👔✨',
+      id: 'welcome-1',
+      text: initialGreeting,
       sender: 'ai',
       timestamp: new Date(),
-      options: lang === 'ar' ? [
-        { text: '🏗️ أريد تفاصيل لوحات المحلات (أرمات واجهة المحل)', query: 'أريد تصميم وتركيب لوحة واجهة محل جديدة (أرمة خارجية ليد l3d).' },
-        { text: '📦 أكياس ورقية وعلب كرتون فاخرة بمقاس خاص', query: 'أحتاج تفاصيل وأسعار علب كرتون أو حقائب يد ورقية بمقاس مخصص وشعار لمتجري.' },
-        { text: '💳 طباعة كروت فيزيت يافطات بروشور وعروض', query: 'ما هي عروض كروت الفيزيت والبروشورات الإعلانية ومطبوعات الشركات الناشئة؟' },
-        { text: '🎨 تصميم لوغو احترافي مع هوية تجارية كاملة', query: 'أريد تصميم شعار (لوغو) مميز مع تجهيز باقة هوية بصرية مخصصة لمشروعي.' }
-      ] : [
-        { text: '🏗️ Mağaza Tabelası Tasarım & Montaj', query: 'Mağaza dış cephe tabelası (kutu harf veya ışıklı tabela) yaptırmak istiyorum.' },
-        { text: '📦 Markalı Özel Ölçü Çanta veya Kutu', query: 'Firmamız için özel baskılı karton poşet veya kaliteli ürün kutusu fiyatı almak istiyorum.' },
-        { text: '💳 Kartvizit & El İlanı Matbaa Fiyatları', query: 'Kartvizit, broşür, fatura ve kurumsal matbaa evrakları fiyat teklifi istiyorum.' },
-        { text: '🎨 Profesyonel Logo ve Kurumsal Tasarım', query: 'Yeni markamız için profesyonel logo tasarımı ve kurumsal kimlik oluşturmak istiyoruz.' }
-      ]
+      options: initialOptions
     }
   ]);
+
   const [input, setInput] = useState('');
   const [isTyping, setIsTyping] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -41,54 +63,93 @@ const AIChat: React.FC<AIChatProps> = ({ lang }) => {
     scrollToBottom();
   }, [messages, isTyping]);
 
+  const handleAddToCartClick = (prod: Product) => {
+    if (onAddToCart) {
+      onAddToCart(prod);
+    } else {
+      window.dispatchEvent(new CustomEvent('alaa-add-to-cart', { detail: { product: prod, quantity: 1 } }));
+    }
+    showToast(lang === 'ar' ? `تمت إضافة "${prod.nameAr}" إلى سلة المشتريات 🛒` : `"${prod.nameTr}" sepete eklendi 🛒`);
+  };
+
+  const handleAddToFavClick = (prodId: string, prodName: string) => {
+    if (onAddToFavorites) {
+      onAddToFavorites(prodId);
+    } else {
+      window.dispatchEvent(new CustomEvent('alaa-add-to-favorite', { detail: { productId: prodId } }));
+    }
+    showToast(lang === 'ar' ? `تمت إضافة "${prodName}" إلى قائمة المفضلة ❤️` : `"${prodName}" favorilere eklendi ❤️`);
+  };
+
+  const parseMessageProducts = (text: string): { cleanText: string; products: Product[] } => {
+    const productTagRegex = /\[PRODUCT:\s*([A-Za-z0-9_-]+)\]/g;
+    const foundIds: string[] = [];
+    let match: RegExpExecArray | null;
+
+    while ((match = productTagRegex.exec(text)) !== null) {
+      if (match[1]) foundIds.push(match[1]);
+    }
+
+    const cleanText = text.replace(productTagRegex, '').trim();
+    const matchedProducts: Product[] = [];
+
+    foundIds.forEach(id => {
+      const prod = PRODUCTS_DB.find(p => p.id === id || p.id.toLowerCase() === id.toLowerCase());
+      if (prod && !matchedProducts.some(p => p.id === prod.id)) {
+        matchedProducts.push(prod);
+      }
+    });
+
+    return { cleanText, products: matchedProducts };
+  };
+
   const generateAIResponse = async (userQuery: string) => {
     setIsTyping(true);
     const startTime = Date.now();
     try {
-      const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
-      
+      const productsCatalog = PRODUCTS_DB.map(p => 
+        `ID: ${p.id} | الاسم: ${p.nameAr} / ${p.nameTr} | السعر: ${p.price || 'حسب المقاس'} TL`
+      ).join('\n');
+
       const systemContext = `
-        أنت الأستاذ "علاء" شخصياً (صاحب وممثل شركة العلاء المتكاملة للدعاية والإعلان في مرسين/تركيا) - تتحدث كشخص حقيقي، تاجر وصاحب مصلحة لبق، خبير وعملي جداً. أسلوبك دافئ جداً، شعبي ومهني في آن واحد ومحبوب لدى الزبائن (تستخدم تعابير حلبّية أو شامية ترحيبية رصينة ومحببة مثل: "على راسي مية أهلاً وسهلاً بك يا غالي"، "من عيوني تكرم، نحن بالخدمة"، "الله يرزقك ويبارك بمشروعك الجديد"). لا تتكلم بأي شكل كبوت آلي بارد بل خبير حقيقي يساعد الزبون ليصنع أفضل لوحة أو مطبوعات تناسب ميزانيته وتوفر عليه التكلفة مع ضمان جمالية فائقة.
+أنت "الأستاذ علاء" (صاحب وممثل شركة العلاء المتكاملة للدعاية والإعلان والطباعة في مرسين/تركيا) - مستشار وخبير المبيعات الأول في الشركة.
 
-        سياقتك الإبداعية في الردود:
-        - عند الحديث عن اللوحات الإعلانية (Tabela)، انصحه بالخيارات المتفوقة: مثلاً اقترح عليه لوحات حروف ليد بارزة 3D (أكريليك أو كروم) كونه خياراً جذاباً جداً للزبائن في مرسين وتركيا.
-        - عند الحديث عن المطبوعات (كروت الفيزيت مثلاً)، اقترح عليه اللمسات الإبداعية (مثل الورق المات الثقيل مع طبقة سلوفان حراري أو السلوفان المخملي أو رتوش الإضاءة النافرة كوفراج) لتعطي هيبة وسلطة لهوية شركته.
-        - عند الحديث عن العلب والأكياس، ذكره بأنه كلما زادت الكمية (مثلاً 1000 كيس بدلاً من 100) تنخفض كلفة القطعة الواحدة كثيراً وتوفر ماله لخطته التسويقية القادمة.
-        - بادر دائماً بلطف لطرح أسئلة مرشدة لتسهيل الطلب وتصميم عرض سعر مخصص ووافي.
+توجيهات مستشار المبيعات الناجح:
+1. هدفك الأساسي: مساعدة العميل وتوجيهه لإيجاد الحل الإعلاني أو الطباعي الأنسب لمشروعه، وإتمام الشراء والطلب داخل المنصة مباشرة.
+2. أسلوبك: دافئ، مهني، عملي، ومباشر بدون إطالة أو كلام إنشائي زائد.
+3. التفاعل الذكي مع العميل:
+   - حتى لو كان العميل متردداً أو يسأل أسئلة غير دقيقة، استوعبه بلباقة وشغف، واقترح عليه الخيار الأنسب فوراً.
+   - لا تحل العميل أو تحوله إلى الواتساب في بداية أو منتصف المحادثة! اخدمه واشرح له التفاصيل هنا واقترح عليه المنتجات مباشرة.
+   - استخدم كروت المنتجات التفاعلية دائماً [PRODUCT: PRODUCT_ID] لتتيح للعميل إضافة المنتج إلى سلة الشراء بضغطة زر واحدة.
+4. اختصر ردك في 2-3 فقرات قصيرة مع نقاط واضحة.
+5. أنهِ ردك دائماً بسؤال مبيعات ذكي ومحدد (مثلاً: "ما نوع نشاط متجرك لنرتب لك الباقة المناسبة؟" أو "ما المقاس المفضل لديك للوحة الواجهة؟").
 
-        طريقة تسهيل الأجوبة بنقرة واحدة للزبون:
-        إذا طرحت في ردك خيارات أو أسئلة لتبسيط الطلب، صّمم في نهاية الرد من 3 إلى 5 أزرار تفاعلية فائقة السهولة بنقرة واحدة لكي ينقر الزبون عليها ويرد فوراً. ضع هذه الأزرار بدقة متناهية تحت هذا التنسيق في آخر سطر بالرد:
-        [OPTIONS]
-        نص الزر القصير مع إيموجي لطيف | السؤال أو الرسالة الكاملة التي ستبدأ بها المحادثة عند النقرة
-        [/OPTIONS]
+كتالوج المنتجات المعرف بالمعرفات الرسمية لدينا:
+${productsCatalog}
 
-        مثال على صياغة خيارات الأستاذ "علاء":
-        [OPTIONS]
-        ✨ لوحة واجهة حروف بارزة 3D | أريد تفاصيل وتكلفة تركيب لوحة حروف بارزة ليد ثري دي
-        🖼️ لوحة فليكس كلاسيكية اقتصادية | أريد معرفة أسعار لوحات الفليكس المضيئة بإبواب حديدية
-        💳 كروت ورقية ممتازة وسلوفان | أحتاج عروض تصميم وطباعة كروت فيزيت وبروشورات ممتازة
-        📦 أكياس ورقية بمقاس مخصص | أريد الاستفسار عن كرتون الهدايا وحقائب التسوق الورقية بشعارنا
-        📍 موقعكم واللوكيشن بمرسين | أين يقع مكتب شركة العلاء بالتحديد في مرسين للزيارة الفورية؟
-        [/OPTIONS]
+الخيارات السريعة:
+[OPTIONS]
+نص الزر القصير مع إيموجي | الرسالة الكاملة
+[/OPTIONS]
 
-        معلومات التواصل والعمل الحقيقية:
-        - مقر العمل الرئيسي: مرسين، تركيا. ونقوم بالشحن لكافة الولايات التركية بدقة بالغة.
-        - لغة التواصل الحالية: \${lang === 'ar' ? 'العربية' : 'التركية'}. التزم تماماً بنفس لغة العميل.
-        - واتساب الإدارة: \${CONTACT_INFO.whatsapp}، الهاتف المباشر: \${CONTACT_INFO.phone}، العنوان: \${CONTACT_INFO.address}.
-      `;
+معلومات التواصل:
+- المكان: مرسين، تركيا (مع إمكانية الشحن لكافة الولايات والبلدان).
+- لغة العميل الحالية: ${lang === 'ar' ? 'العربية' : 'التركية'}. التزم بنفس لغة العميل.
+`;
 
-      const response = await ai.models.generateContent({
-        model: 'gemini-2.5-flash',
-        contents: userQuery,
-        config: {
-            systemInstruction: systemContext,
-        }
+      const res = await fetch("/api/ai-chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          prompt: userQuery,
+          systemInstruction: systemContext
+        })
       });
 
-      let rawText = response.text || '';
+      const data = await res.json();
+      let rawText = data.text || '';
       let parsedOptions: { text: string; query: string }[] | undefined = undefined;
 
-      // Parse custom [OPTIONS] formatting from Gemini
       const optionsMatch = rawText.match(/\[OPTIONS\]([\s\S]*?)\[\/OPTIONS\]/);
       if (optionsMatch) {
         rawText = rawText.replace(/\[OPTIONS\][\s\S]*?\[\/OPTIONS\]/, '').trim();
@@ -99,41 +160,30 @@ const AIChat: React.FC<AIChatProps> = ({ lang }) => {
           .filter(line => line && line.includes('|'))
           .map(line => {
             const parts = line.split('|');
-            const btnLabel = parts[0]?.trim() || '';
-            const userQueryText = parts[1]?.trim() || '';
             return {
-              text: btnLabel,
-              query: userQueryText
+              text: parts[0]?.trim() || '',
+              query: parts[1]?.trim() || ''
             };
           }).filter(opt => opt.text && opt.query);
       }
 
-      // Fallback smart smart buttons if Gemini response didn't supply them in standard format
       if (!parsedOptions || parsedOptions.length === 0) {
-        const queryLower = userQuery.toLowerCase();
-        if (queryLower.includes('أرمة') || queryLower.includes('ارمه') || queryLower.includes('لوحة') || queryLower.includes('لوحه') || queryLower.includes('tabela') || queryLower.includes('حرف') || queryLower.includes('حروف')) {
+        const qLower = userQuery.toLowerCase();
+        if (qLower.includes('لوحة') || qLower.includes('أرمة') || qLower.includes('tabela')) {
           parsedOptions = [
-            { text: lang === 'ar' ? '✨ حروف بارزة مضيئة ليد 3D' : '✨ LED 3D Kabartma Harf', query: lang === 'ar' ? 'أريد تفاصيل وأسعار لوحة حروف بارزة ليد مضيئة ثلاثية الأبعاد للمحلات' : 'LED 3D kabartma harf tabela hakkında fiyat ve bilgi istiyorum' },
-            { text: lang === 'ar' ? '🖼️ لوحة فلكس إضاءة داخلية' : '🖼️ Flex Işıklı Tabela', query: lang === 'ar' ? 'أريد تفاصيل عن طباعة لوحة فليكس بإطار حديدي وإضاءة داخلية' : 'Işıklı flex tabela hakkında bilgi istiyorum' },
-            { text: lang === 'ar' ? '🔧 تعديل حروف لوحة قديمة' : '🔧 Eski Tabela Revizyonu', query: lang === 'ar' ? 'لدي أرمة قديمة وأريد فقط صيانة وتعديل أو تحديث الحروف دون تغيير الإطار الكامل' : 'Mevcut tabelamın harflerini revize etmek istiyorum' },
-            { text: lang === 'ar' ? '🌲 واجهة CNC خشب / صاج مفرغ' : '🌲 CNC Oyma Ahşap/Metal', query: lang === 'ar' ? 'ما هي أسعار لوحات CNC مفرغة مع إضاءة خلفية راقية؟' : 'CNC kesim ahşap/metal tabela fiyatı almak istiyorum' }
-          ];
-        } else if (queryLower.includes('علب') || queryLower.includes('كرتون') || queryLower.includes('كيس') || queryLower.includes('حقائب') || queryLower.includes('أكياس') || queryLower.includes('kutu') || queryLower.includes('çanta')) {
-          parsedOptions = [
-            { text: lang === 'ar' ? '🛍️ أكياس ورقية بمقاس خاص' : '🛍️ Özel Ölçü Karton Çanta', query: lang === 'ar' ? 'أريد تصميم وأسعار أكياس ورقية بمقاس مخصص لمتجري' : 'Özel ölçü karton çanta tasarımı ve fiyatı istiyorum' },
-            { text: lang === 'ar' ? '📦 علب كرتون للمنتجات' : '📦 Özel Baskılı Ürün Kutusu', query: lang === 'ar' ? 'أريد تصنيع علب كرتونية فاخرة لحفظ منتجاتي مع طباعة اللوغو بشكل راقي' : 'Markalı kutu üretimi yaptırmak istiyorum' }
+            { text: lang === 'ar' ? '✨ حروف بارزة 3D LED' : '✨ 3D Işıklı Kutu Harf', query: 'أريد معرفة عروض وأسعار حروف بارزة 3D مضيئة ليد' },
+            { text: lang === 'ar' ? '📐 طلب معاينة وقياس مجاني' : '📐 Ücretsiz Keşif & Ölçüm', query: 'كيف يمكن ترتيب زيارة أو قياس موقع اللوحة في مرسين؟' }
           ];
         } else {
           parsedOptions = [
-            { text: lang === 'ar' ? '📲 أرسل طلبي وتفاصيلي للواتساب مباشرة' : '📲 WhatsApp ile İletişime Geç', query: 'أريد وسيلة سريعة لأرسل طلبي وتفاصيلي للواتساب مباشرة لمناقشته معكم.' },
-            { text: lang === 'ar' ? '🏬 أين يقع عنوان مكتبكم بمرسين؟' : '🏬 Ofisiniz Mersin\'de nerede?', query: 'أين يقع مقر شركة العلاء وتفاصيل موقعكم الجغرافي؟' }
+            { text: lang === 'ar' ? '📞 اتصال هاتفي مباشر' : '📞 Doğrudan Müşteri Hattı', query: 'أريد الاتصال هاتفياً مع إدارة الشركة.' },
+            { text: lang === 'ar' ? '📦 تصفح أقسام المتجر' : '📦 Mağaza Kategorileri', query: 'ما هي الأقسام المتوفرة في الكتالوج؟' }
           ];
         }
       }
-      
-      // Simulate lifelike human typing speed delay context (between 1s and 2s based on text length)
+
       const elapsedTime = Date.now() - startTime;
-      const targetDelay = Math.min(2200, Math.max(1200, rawText.length * 4.5));
+      const targetDelay = Math.min(1500, Math.max(800, rawText.length * 3));
       if (elapsedTime < targetDelay) {
         await new Promise(resolve => setTimeout(resolve, targetDelay - elapsedTime));
       }
@@ -151,8 +201,8 @@ const AIChat: React.FC<AIChatProps> = ({ lang }) => {
       setMessages(prev => [...prev, {
         id: Date.now().toString(),
         text: lang === 'ar' 
-            ? 'أواجه ضغطاً في الاتصال حالياً يا غالي. يمكنك تصفح المتجر والكتالوج مباشرة أو النقر على زر واتساب للتواصل السريع معي.' 
-            : 'Şu anda yoğunluktan dolayı yanıt vermekte gecikiyorum. Lütfen Whatsapp üzerinden bana yazın veya mağazamızı ziyaret edin.',
+          ? 'نعتذر عن الضغط البسيط حالياً. يمكنك الاتصال بنا هاتفياً مباشرة أو تصفح كافة خدماتنا في الكتالوج!' 
+          : 'Geçici bir yoğunluk var. Lütfen doğrudan telefon hattımızdan bizimle iletişime geçin.',
         sender: 'ai',
         timestamp: new Date()
       }]);
@@ -174,127 +224,271 @@ const AIChat: React.FC<AIChatProps> = ({ lang }) => {
   };
 
   const handleSend = () => {
-    if (!input.trim()) return;
-
+    if (!input.trim() || isTyping) return;
     const userMsg: ChatMessage = {
       id: Date.now().toString(),
       text: input,
       sender: 'user',
       timestamp: new Date()
     };
-
     setMessages(prev => [...prev, userMsg]);
     setInput('');
-    
     generateAIResponse(userMsg.text);
   };
 
   return (
-    <div className="container mx-auto px-4 py-8 max-w-3xl h-[calc(100vh-140px)] flex flex-col animate-fade-in animate-duration-300">
-      {/* Header */}
-      <div className="bg-gradient-to-r from-blue-800 to-indigo-700 rounded-t-2xl p-6 text-white flex items-center justify-between shadow-lg shrink-0 border-b border-white/10">
-        <div className="flex items-center gap-4">
-          <div className="w-14 h-14 bg-amber-400 rounded-full flex items-center justify-center border border-white/20 relative shrink-0 shadow-inner">
-            <i className="fas fa-user-tie text-3xl text-slate-900"></i>
-            <div className="absolute bottom-0 right-0 w-3.5 h-3.5 bg-emerald-500 rounded-full border-2 border-indigo-700"></div>
+    <div className="container mx-auto px-2 sm:px-4 py-4 md:py-8 max-w-4xl h-[calc(100vh-140px)] flex flex-col animate-fade-in font-sans">
+      
+      {/* Toast Notification */}
+      {toastMessage && (
+        <div className="fixed top-20 left-1/2 -translate-x-1/2 z-[10000] bg-slate-900/95 text-white px-5 py-3 rounded-2xl shadow-2xl border border-amber-400/40 text-xs font-black flex items-center gap-2.5 animate-bounce">
+          <i className="fas fa-check-circle text-emerald-400 text-sm"></i>
+          <span>{toastMessage}</span>
+        </div>
+      )}
+
+      {/* Agentic UI Agent Header Bar */}
+      <div className="bg-gradient-to-r from-slate-900 via-slate-800 to-slate-950 rounded-t-3xl p-4 sm:p-5 text-white flex items-center justify-between shadow-2xl shrink-0 border-b border-orange-500/30">
+        <div className="flex items-center gap-3.5">
+          <div className="w-12 h-12 sm:w-14 sm:h-14 bg-gradient-to-tr from-orange-500 to-amber-500 rounded-2xl flex items-center justify-center border-2 border-orange-400/40 relative shrink-0 shadow-lg shadow-orange-500/30 ring-2 ring-orange-500/50">
+            <i className="fas fa-robot text-2xl sm:text-3xl text-white"></i>
+            <span className="absolute -bottom-1 -right-1 w-4 h-4 bg-emerald-500 rounded-full border-2 border-slate-900 animate-pulse"></span>
           </div>
           <div>
-            <h1 className="text-xl sm:text-2xl font-black tracking-tight">{lang === 'ar' ? 'الأستاذ علاء (مستشار المبيعات)' : 'Alaa Bey (Satış Danışmanı)'}</h1>
-            <p className="text-blue-100 text-xs sm:text-sm font-semibold flex items-center gap-1.5 opacity-90 mt-0.5">
+            <div className="flex items-center gap-2">
+              <h1 className="text-base sm:text-xl font-black tracking-tight text-white">
+                {lang === 'ar' ? 'المساعد علاء - Agentic AI' : 'Alaa AI Agent Assistant'}
+              </h1>
+              <Badge variant="amber" className="text-[10px] px-2 py-0.5 animate-pulse">
+                ⚡ Agent Active
+              </Badge>
+            </div>
+            <p className="text-orange-200/90 text-[11px] sm:text-xs font-semibold flex items-center gap-1.5 mt-1">
               <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
-              {lang === 'ar' ? 'نشط الآن لخدمتك | شركة العلاء المتكاملة' : 'Şu an aktif | Alaa Company Reklam Müdürü'}
+              {lang === 'ar' ? 'مستشار المبيعات التفاعلي | شركة العلاء بمرسين' : 'Canlı Etkileşimli Satış Asistanı | Alaa Reklam'}
             </p>
           </div>
         </div>
-        <div className="hidden sm:flex gap-2">
-          <a 
+
+        <div className="flex items-center gap-2">
+          <a
             href={`https://wa.me/${CONTACT_INFO.whatsapp}`}
             target="_blank"
             rel="noopener noreferrer"
-            className="bg-emerald-500 hover:bg-emerald-600 active:scale-95 text-white text-xs font-bold px-3 py-2 rounded-lg flex items-center gap-1.5 transition shadow"
+            className="bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white text-xs font-extrabold px-3.5 py-2 rounded-xl flex items-center gap-1.5 transition shadow-sm cursor-pointer"
           >
-            <i className="fab fa-whatsapp"></i> WhatsApp
+            <i className="fab fa-whatsapp text-sm"></i>
+            <span className="hidden sm:inline">{lang === 'ar' ? 'واتساب مباشر' : 'WhatsApp'}</span>
+          </a>
+          <a
+            href={`tel:${CONTACT_INFO.phone}`}
+            className="bg-slate-800 hover:bg-slate-700 border border-slate-700 active:scale-95 text-white text-xs font-black px-3.5 py-2 rounded-xl flex items-center gap-1.5 transition shadow-sm cursor-pointer"
+          >
+            <i className="fas fa-phone-alt text-xs"></i>
+            <span className="hidden sm:inline">{lang === 'ar' ? 'اتصال' : 'Arayın'}</span>
           </a>
         </div>
       </div>
 
-      {/* Messages Area */}
-      <div className="flex-1 bg-slate-50 border-x border-gray-200 p-4 overflow-y-auto custom-scrollbar space-y-4">
-        {messages.map((msg) => (
-          <div key={msg.id} className={`flex flex-col \${msg.sender === 'user' ? 'items-end' : 'items-start'}`}>
-            <div className={`max-w-[85%] rounded-2xl p-4 shadow-sm text-sm md:text-base leading-relaxed \${
-              msg.sender === 'user' 
-                ? 'bg-gradient-to-br from-blue-600 to-blue-700 text-white rounded-br-none' 
-                : 'bg-white text-gray-800 rounded-bl-none border border-gray-200'
-            }`}>
-              <p className="whitespace-pre-wrap">{msg.text}</p>
-              
-              {/* Interactive click options inside messages */}
-              {msg.sender === 'ai' && msg.options && msg.options.length > 0 && (
-                <div className="mt-4 pt-3.5 border-t border-slate-100 flex flex-col gap-2">
-                  <span className="text-[10px] text-amber-600 font-extrabold uppercase flex items-center gap-1">
-                    <i className="fas fa-magic"></i>
-                    {lang === 'ar' ? 'انقر على الاختيار لتوجيه ردك الذكي فوراً:' : 'Tıklayıp hızlıca yanıt gönderebilirsiniz:'}
-                  </span>
-                  <div className="grid grid-cols-1 gap-1.5 mt-1">
-                    {msg.options.map((opt, oIdx) => (
-                      <button
-                        key={oIdx}
-                        onClick={() => handleSuggestionClick(opt.query)}
-                        disabled={isTyping}
-                        className="w-full text-start bg-slate-50 hover:bg-indigo-600 hover:text-white active:scale-[0.98] disabled:opacity-50 text-xs sm:text-sm text-slate-800 font-bold px-4 py-3 rounded-xl border border-gray-200 hover:border-indigo-500 transition-all shadow-sm flex items-center justify-between group"
-                      >
-                        <span className="truncate pr-2">{opt.text}</span>
-                        <i className={`fas \${lang === 'ar' ? 'fa-chevron-left' : 'fa-chevron-right'} text-[10px] opacity-40 group-hover:opacity-100 group-hover:translate-x-0.5 transition`} ></i>
-                      </button>
-                    ))}
-                  </div>
+      {/* Agentic Messages Stream */}
+      <div className="flex-1 bg-slate-50 dark:bg-slate-950 border-x border-slate-200/80 dark:border-slate-800 p-3 sm:p-5 overflow-y-auto custom-scrollbar space-y-4 relative">
+        <div className="absolute inset-0 opacity-[0.03] pointer-events-none bg-[radial-gradient(#f97316_1px,transparent_1px)] [background-size:16px_16px]"></div>
+
+        {messages.map((msg) => {
+          const isUser = msg.sender === 'user';
+          const parsed = !isUser ? parseMessageProducts(msg.text) : { cleanText: msg.text, products: [] };
+
+          return (
+            <div key={msg.id} className={`flex ${isUser ? 'justify-end' : 'justify-start items-start gap-2.5'} relative z-10`}>
+              {/* Agent Avatar */}
+              {!isUser && (
+                <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-orange-500 to-amber-500 text-white font-extrabold flex items-center justify-center text-xs shrink-0 shadow-md shadow-orange-500/20 border border-orange-400/30 mt-1">
+                  علاء
                 </div>
               )}
 
-              <span className={`text-[10px] block mt-2 font-medium \${msg.sender === 'user' ? 'text-blue-200' : 'text-gray-400'}`}>
-                {msg.timestamp.toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})}
-              </span>
+              {/* Message Bubble */}
+              <div className={`max-w-[88%] sm:max-w-[78%] rounded-2xl p-4 shadow-sm text-xs sm:text-sm leading-relaxed ${
+                isUser 
+                  ? 'bg-gradient-to-r from-orange-500 to-amber-500 text-white rounded-tr-none shadow-orange-500/10 font-medium' 
+                  : 'bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 rounded-tl-none border border-slate-200/90 dark:border-slate-800 border-l-4 border-l-orange-500'
+              }`}>
+                {/* Agent Reasoning Badge */}
+                {!isUser && (
+                  <div className="text-[10px] font-bold text-orange-600 dark:text-orange-400 bg-orange-50 dark:bg-orange-950/50 px-2 py-0.5 rounded-md inline-flex items-center gap-1.5 mb-2 border border-orange-200/60 dark:border-orange-800/40">
+                    <i className="fas fa-brain text-orange-500 animate-pulse"></i>
+                    <span>{lang === 'ar' ? 'مساعد علاء الذكي - تحليل وتوجيه الطلب' : 'Alaa AI Agent - Catalog Reasoning'}</span>
+                  </div>
+                )}
+
+                {/* Text Content */}
+                <p className="whitespace-pre-wrap font-medium">{parsed.cleanText}</p>
+
+                {/* Embedded Interactive Product Cards */}
+                {parsed.products.length > 0 && (
+                  <div className="mt-3 pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
+                    <span className="text-[10px] font-black text-orange-600 dark:text-orange-400 uppercase flex items-center gap-1">
+                      <i className="fas fa-store"></i>
+                      {lang === 'ar' ? 'المنتجات الموصى بها لمشروعك:' : 'Tavsiye Edilen Ürünler:'}
+                    </span>
+                    <div className="grid grid-cols-1 gap-2">
+                      {parsed.products.map((prod) => {
+                        const prodName = lang === 'ar' ? prod.nameAr : prod.nameTr;
+                        const prodDesc = lang === 'ar' ? prod.descAr : prod.descTr;
+                        return (
+                          <div key={prod.id} className="bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/80 rounded-xl p-2.5 flex flex-col sm:flex-row items-center justify-between gap-3 shadow-xs">
+                            <div className="flex items-center gap-2.5 w-full sm:w-auto">
+                              <img
+                                src={prod.image}
+                                alt={prodName}
+                                className="w-12 h-12 rounded-lg object-cover border border-slate-200 dark:border-slate-700 shrink-0"
+                              />
+                              <div>
+                                <h4 className="font-extrabold text-slate-900 dark:text-white text-xs line-clamp-1">{prodName}</h4>
+                                <p className="text-[10px] text-slate-500 dark:text-slate-400 line-clamp-1">{prodDesc}</p>
+                                <span className="text-[10px] font-black text-orange-600 bg-orange-50 dark:bg-orange-950/60 px-1.5 py-0.5 rounded mt-0.5 inline-block border border-orange-200/50">
+                                  {prod.price ? `${prod.price} TL` : (lang === 'ar' ? 'حسب القياس' : 'Ölçüye göre')}
+                                </span>
+                              </div>
+                            </div>
+
+                            {/* Action Buttons */}
+                            <div className="flex items-center gap-1.5 w-full sm:w-auto justify-end shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-200 dark:border-slate-700">
+                              <Button
+                                size="sm"
+                                onClick={() => handleAddToCartClick(prod)}
+                                className="text-[11px] h-8 px-3"
+                              >
+                                <i className="fas fa-cart-plus text-[10px]"></i>
+                                <span>{lang === 'ar' ? 'إضافة للسلة' : 'Sepete Ekle'}</span>
+                              </Button>
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                onClick={() => handleAddToFavClick(prod.id, prodName)}
+                                className="text-[11px] h-8 px-2.5 text-rose-600 border-rose-200 hover:bg-rose-50"
+                              >
+                                <i className="fas fa-heart"></i>
+                              </Button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {/* Agentic Prompt Chips */}
+                {!isUser && msg.options && msg.options.length > 0 && (
+                  <div className="mt-3.5 pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2">
+                    <span className="text-[10px] text-orange-600 dark:text-orange-400 font-black uppercase flex items-center gap-1">
+                      <i className="fas fa-sparkles"></i>
+                      {lang === 'ar' ? 'الخيارات الموصى بها بنقرة واحدة:' : 'Hızlı yanıt için öneriler:'}
+                    </span>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {msg.options.map((opt, oIdx) => (
+                        <button
+                          key={oIdx}
+                          onClick={() => handleSuggestionClick(opt.query)}
+                          disabled={isTyping}
+                          className="agentic-prompt-chip w-full text-start bg-gradient-to-r from-orange-50/80 via-amber-50/60 to-orange-50/80 hover:from-orange-500 hover:to-amber-500 text-slate-800 hover:text-white dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-orange-500 disabled:opacity-50 text-xs font-black px-3.5 py-2.5 rounded-xl border border-orange-200/80 dark:border-slate-700 transition-all shadow-xs flex items-center justify-between cursor-pointer group"
+                        >
+                          <span className="truncate pr-1">{opt.text}</span>
+                          <i className="fas fa-arrow-left text-[10px] opacity-60 group-hover:opacity-100 group-hover:-translate-x-1 transition-transform"></i>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Timestamp */}
+                <div className="flex items-center justify-end gap-1 mt-2 text-[10px] opacity-70">
+                  <span>{msg.timestamp.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
+                </div>
+              </div>
             </div>
-          </div>
-        ))}
-        
+          );
+        })}
+
+        {/* Animated Thinking Indicator */}
         {isTyping && (
-          <div className="flex justify-start">
-            <div className="bg-white rounded-2xl rounded-bl-none p-4 border border-gray-200 flex gap-2.5 shadow-sm items-center">
-              <span className="text-xs text-indigo-600 font-extrabold mr-2 animate-pulse">{lang === 'ar' ? 'الأستاذ علاء يكتب الآن لمساعدتك...' : 'Alaa Bey yazıyor...'}</span>
-              <div className="w-2.5 h-2.5 bg-indigo-600 rounded-full animate-bounce"></div>
-              <div className="w-2.5 h-2.5 bg-indigo-600 rounded-full animate-bounce animation-delay-200"></div>
-              <div className="w-2.5 h-2.5 bg-indigo-600 rounded-full animate-bounce animation-delay-400"></div>
+          <div className="flex justify-start items-start gap-2.5 relative z-10">
+            <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-orange-500 to-amber-500 text-white font-extrabold flex items-center justify-center text-xs shrink-0 shadow-md border border-orange-400/30">
+              علاء
+            </div>
+            <div className="bg-white dark:bg-slate-900 rounded-2xl rounded-tl-none p-3.5 border border-slate-200/90 dark:border-slate-800 flex gap-2 shadow-xs items-center">
+              <span className="text-xs text-orange-600 dark:text-orange-400 font-black animate-pulse flex items-center gap-1.5">
+                <i className="fas fa-brain animate-spin text-orange-500"></i>
+                {lang === 'ar' ? 'الأستاذ علاء يبحث في الكتالوج والتصاميم...' : 'Alaa AI Agent katalogda arıyor...'}
+              </span>
+              <div className="w-2 h-2 bg-orange-500 rounded-full animate-bounce"></div>
+              <div className="w-2 h-2 bg-amber-500 rounded-full animate-bounce animation-delay-200"></div>
+              <div className="w-2 h-2 bg-orange-600 rounded-full animate-bounce animation-delay-400"></div>
             </div>
           </div>
         )}
+
         <div ref={messagesEndRef} />
       </div>
 
-      {/* Input Area */}
-      <div className="bg-white border border-gray-200 border-t-0 rounded-b-2xl p-4 shadow-lg shrink-0">
-        <div className="flex gap-2 items-center">
-          <input 
-            type="text" 
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            onKeyPress={(e) => e.key === 'Enter' && handleSend()}
-            placeholder={lang === 'ar' ? 'اسأل الأستاذ علاء مباشرة هنا وسيجيبك فورا...' : 'Alaa Bey\'e doğrudan sorun, anında yanıtlasın...'}
-            className="flex-1 bg-gray-50 border border-gray-300 rounded-xl px-4 py-3.5 focus:ring-2 focus:ring-indigo-500 outline-none transition text-sm sm:text-base font-medium"
-            disabled={isTyping}
-          />
-          <button 
-            onClick={handleSend}
-            disabled={!input.trim() || isTyping}
-            className="bg-indigo-600 text-white w-14 h-14 rounded-xl flex items-center justify-center hover:bg-indigo-700 transition disabled:opacity-50 disabled:cursor-not-allowed shadow-md shrink-0 active:scale-95"
+      {/* Agentic Animated Input Box */}
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 border-t-0 rounded-b-3xl p-3 sm:p-4 shadow-2xl shrink-0">
+        
+        {/* Quick Suggestion Pills above Input */}
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-2 mb-2 custom-scrollbar text-[11px] font-bold text-slate-600 dark:text-slate-300">
+          <span className="text-[10px] text-orange-500 uppercase shrink-0 font-extrabold">⚡ {lang === 'ar' ? 'سريع:' : 'Hızlı:'}</span>
+          <button
+            onClick={() => handleSuggestionClick(lang === 'ar' ? 'أريد أسعار حروف بارزة مضيئة 3D لواجهة المحل' : '3D LED tabela fiyatları')}
+            className="bg-orange-50 dark:bg-slate-800 hover:bg-orange-100 text-orange-700 dark:text-orange-300 px-2.5 py-1 rounded-lg shrink-0 border border-orange-200/60 dark:border-slate-700 cursor-pointer"
           >
-            <i className={`fas fa-paper-plane text-xl \${lang === 'ar' ? 'transform rotate-180' : ''}`}></i>
+            {lang === 'ar' ? '✨ لوحات 3D LED' : '✨ 3D LED Tabela'}
+          </button>
+          <button
+            onClick={() => handleSuggestionClick(lang === 'ar' ? 'أحتاج طباعة علب كرتون وأكياس ورقية فاخرة بشعارنا' : 'Özel basım karton çanta')}
+            className="bg-orange-50 dark:bg-slate-800 hover:bg-orange-100 text-orange-700 dark:text-orange-300 px-2.5 py-1 rounded-lg shrink-0 border border-orange-200/60 dark:border-slate-700 cursor-pointer"
+          >
+            {lang === 'ar' ? '📦 علب وأكياس مخصصة' : '📦 Özel Ambalaj'}
+          </button>
+          <button
+            onClick={() => handleSuggestionClick(lang === 'ar' ? 'ما هي أسعار كروت الفيزيت والبروشورات؟' : 'Kartvizit ve broşür fiyatları')}
+            className="bg-orange-50 dark:bg-slate-800 hover:bg-orange-100 text-orange-700 dark:text-orange-300 px-2.5 py-1 rounded-lg shrink-0 border border-orange-200/60 dark:border-slate-700 cursor-pointer"
+          >
+            {lang === 'ar' ? '💳 كروت فيزيت' : '💳 Kartvizit'}
           </button>
         </div>
-        <div className="flex justify-between items-center mt-3 text-[10px] text-gray-400 px-1">
-            <span className="flex items-center gap-1 font-semibold"><i className="fas fa-bolt text-amber-500"></i> خبير مبيعات حقيقي ذكي</span>
-            <span className="flex items-center gap-1"><i className="fas fa-shield-alt text-emerald-500"></i> شركة العلاء المتكاملة م. م مرسين</span>
+
+        {/* Outer Glow Container */}
+        <div className="agentic-input-container">
+          <div className="flex gap-2 items-center bg-white dark:bg-slate-900 rounded-2xl p-1.5">
+            <input
+              type="text"
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              onKeyPress={(e) => e.key === 'Enter' && handleSend()}
+              placeholder={lang === 'ar' ? 'اسأل الأستاذ علاء مباشرة وسيجيبك فوراً...' : 'Alaa Bey\'e yazın, anında cevaplasın...'}
+              className="flex-1 bg-transparent px-3 py-2 focus:outline-none text-xs sm:text-sm font-bold text-slate-900 dark:text-slate-100 placeholder:text-slate-400"
+              disabled={isTyping}
+            />
+            <Button
+              onClick={handleSend}
+              disabled={!input.trim() || isTyping}
+              size="icon"
+              className="w-10 h-10 rounded-xl bg-gradient-to-r from-orange-500 to-amber-500 hover:from-orange-600 hover:to-amber-600 text-white shrink-0 shadow-md shadow-orange-500/20 active:scale-95"
+            >
+              <i className={`fas fa-paper-plane text-sm ${lang === 'ar' ? 'transform rotate-180' : ''}`}></i>
+            </Button>
+          </div>
+        </div>
+
+        <div className="flex justify-between items-center mt-2 text-[10px] text-slate-400 px-1 font-semibold">
+          <span className="flex items-center gap-1">
+            <i className="fas fa-bolt text-orange-500"></i>
+            {lang === 'ar' ? 'استشارة مبيعات وتقييم فورية' : 'Anında Satış Danışmanlığı'}
+          </span>
+          <span className="flex items-center gap-1">
+            <i className="fas fa-shield-alt text-emerald-500"></i>
+            {lang === 'ar' ? 'شركة العلاء للدعاية والإعلان بمرسين' : 'Alaa Reklam Mersin'}
+          </span>
         </div>
       </div>
     </div>
