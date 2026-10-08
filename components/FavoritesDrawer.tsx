@@ -37,7 +37,13 @@ const FavoritesDrawer: React.FC<FavoritesDrawerProps> = ({ isOpen, onClose, favo
                 {lang === 'ar' ? 'قائمة المفضلة' : 'Favorilerim'} 
                 <span className="bg-white/20 text-sm px-2 py-0.5 rounded-full">{favorites.length}</span>
             </h2>
-            <button onClick={onClose} className="hover:bg-white/10 p-2 rounded-full transition"><i className="fas fa-times text-xl"></i></button>
+            <button 
+              onClick={onClose} 
+              className="hover:bg-white/10 p-2 rounded-full transition cursor-pointer"
+              aria-label={lang === 'ar' ? 'إغلاق القائمة المفضلة' : 'Favorileri Kapat'}
+            >
+              <i className="fas fa-times text-xl"></i>
+            </button>
         </div>
 
         <div className="flex-1 overflow-y-auto p-4 custom-scrollbar">
@@ -62,8 +68,7 @@ const FavoritesDrawer: React.FC<FavoritesDrawerProps> = ({ isOpen, onClose, favo
                                     alt="" 
                                     onError={handleImageError}
                                     referrerPolicy="no-referrer"
-                                    className="w-full h-full object-cover group-hover:scale-110 transition duration-500" 
-                                />
+                                    className="w-full h-full object-cover group-hover:scale-110 transition duration-500" loading="lazy" decoding="async" />
                             </div>
                             <div className="flex-1 flex flex-col justify-center">
                                 <h4 className="font-bold text-gray-800 text-sm line-clamp-2 mb-1">
@@ -78,7 +83,8 @@ const FavoritesDrawer: React.FC<FavoritesDrawerProps> = ({ isOpen, onClose, favo
                             </div>
                             <button 
                                 onClick={(e) => { e.stopPropagation(); toggleFavorite(product.id); }}
-                                className="absolute top-2 right-2 text-red-500 hover:text-red-700 transition bg-white rounded-full w-8 h-8 flex items-center justify-center shadow-sm"
+                                className="absolute top-2 right-2 text-red-500 hover:text-red-700 transition bg-white rounded-full w-8 h-8 flex items-center justify-center shadow-sm cursor-pointer"
+                                aria-label={lang === 'ar' ? 'إزالة المنتج من المفضلة' : 'Favorilerden Çıkar'}
                             >
                                 <i className="fas fa-trash-alt"></i>
                             </button>

@@ -198,8 +198,7 @@ export const ShippingLabelModal: React.FC<ShippingLabelModalProps> = ({
               <img
                 src={`https://api.qrserver.com/v1/create-qr-code/?size=100x100&data=https://alaareklam.com/?tracking=${order.id}`}
                 alt="Tracking QR"
-                className="w-14 h-14"
-              />
+                className="w-14 h-14" loading="lazy" decoding="async" />
               <span className="text-[8px] font-mono text-slate-600 font-bold mt-1">
                 SCAN TO TRACK
               </span>

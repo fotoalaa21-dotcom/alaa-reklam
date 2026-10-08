@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Product, Order, CartItem, Lang, User } from '../types';
 import { PRODUCTS_DB } from '../constants';
+import { auth } from '../firebase';
 import { saveOrderToFirestore } from '../firebaseService';
 import { formatOrderId } from '../utils/orderUtils';
 
@@ -116,7 +117,11 @@ export const PersonalInvoicePOS: React.FC<PersonalInvoicePOSProps> = ({
           setDetailedAddress(ipAddr || (isAr ? 'إسطنبول - الفاتح (تسليم مباشر)' : 'İstanbul - Fatih'));
           setIsDetectingLoc(false);
         },
-        { enableHighAccuracy: true, timeout: 8000, maximumAge: 0 }
+        {
+          enableHighAccuracy: true, // هذا الخيار يجبر المتصفح على استخدام الـ GPS أو أبراج التغطية بدقة عالية
+          timeout: 10000,           // وقت الانتظار بالأجزاء من الثانية
+          maximumAge: 0             // عدم استخدام موقع قديم مخزن في الكاش
+        }
       );
     } else {
       const ipAddr = await tryIPLocation();
@@ -269,13 +274,46 @@ export const PersonalInvoicePOS: React.FC<PersonalInvoicePOSProps> = ({
         confirmed: true
       };
 
-      await saveOrderToFirestore(newOrder);
+      let savedPosOrder = newOrder;
+      try {
+        const idToken = await auth.currentUser?.getIdToken();
+        const posIdempotencyKey = (typeof crypto !== 'undefined' && crypto.randomUUID)
+          ? crypto.randomUUID()
+          : `pos_idem_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
 
-      setCreatedOrder(newOrder);
+        const createRes = await fetch("/api/create-order", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "Idempotency-Key": posIdempotencyKey,
+            ...(idToken ? { "Authorization": `Bearer ${idToken}` } : {})
+          },
+          body: JSON.stringify({
+            order: { ...newOrder, idempotencyKey: posIdempotencyKey },
+            isPosOrder: true
+          })
+        });
+        if (createRes.ok) {
+          const createData = await createRes.json();
+          if (createData.order) {
+            savedPosOrder = createData.order;
+          }
+        } else {
+          const errData = await createRes.json().catch(() => ({}));
+          throw new Error(errData.error || (isAr ? 'فشل حفظ طلب POS على السيرفر' : 'POS siparişi kaydedilemedi'));
+        }
+      } catch (saveErr: any) {
+        console.error("Error creating POS order:", saveErr);
+        alert(saveErr.message || (isAr ? 'حدث خطأ أثناء حفظ الفاتورة، يرجى التأكد من صلاحيات الأدمن' : 'Fatura kaydedilirken hata oluştu'));
+        setIsSaving(false);
+        return;
+      }
+
+      setCreatedOrder(savedPosOrder);
       setIsSaving(false);
 
       // Trigger Tax Invoice Modal opening in parent
-      onOrderCreated(newOrder);
+      onOrderCreated(savedPosOrder);
     } catch (err) {
       console.error('Error saving POS order:', err);
       alert(isAr ? 'حدث خطأ أثناء حفظ الفاتورة، يرجى المحاولة مجدداً' : 'Fatura kaydedilirken hata oluştu');
@@ -447,7 +485,7 @@ export const PersonalInvoicePOS: React.FC<PersonalInvoicePOSProps> = ({
                   type="text"
                   value={customerName}
                   onChange={(e) => setCustomerName(e.target.value)}
-                  placeholder={isAr ? 'مثال: مطعم العلاء / السيد أحمد' : 'Örn: Alaa Restoran / Ahmet Bey'}
+                  placeholder=""
                   className="w-full bg-slate-50 border border-slate-200 rounded-2xl px-4 py-2.5 text-xs font-bold text-slate-800 focus:bg-white focus:border-amber-500 outline-none transition"
                 />
               </div>
@@ -599,7 +637,7 @@ export const PersonalInvoicePOS: React.FC<PersonalInvoicePOSProps> = ({
                                 className="p-2.5 rounded-xl hover:bg-amber-50 cursor-pointer flex items-center justify-between transition gap-2 border border-transparent hover:border-amber-200"
                               >
                                 <div className="flex items-center gap-2.5 min-w-0">
-                                  <img src={p.image} alt={p.nameAr} className="w-8 h-8 rounded-lg object-cover border border-slate-200 shrink-0" />
+                                  <img src={p.image} alt={p.nameAr} className="w-8 h-8 rounded-lg object-cover border border-slate-200 shrink-0" loading="lazy" decoding="async" />
                                   <div className="min-w-0">
                                     <div className="text-xs font-black text-slate-800 truncate">{isAr ? p.nameAr : p.nameTr}</div>
                                     <div className="text-[10px] text-slate-400 font-mono">#{p.id}</div>
@@ -645,8 +683,7 @@ export const PersonalInvoicePOS: React.FC<PersonalInvoicePOSProps> = ({
                         <img
                           src={selectedProd.image}
                           alt={isAr ? selectedProd.nameAr : selectedProd.nameTr}
-                          className="w-12 h-12 rounded-xl object-cover border border-slate-200 shrink-0"
-                        />
+                          className="w-12 h-12 rounded-xl object-cover border border-slate-200 shrink-0" loading="lazy" decoding="async" />
                         <div className="flex-1 min-w-0">
                           <span className="text-[10px] font-black text-amber-600 bg-amber-50 px-2 py-0.5 rounded border border-amber-200">
                             {isAr ? 'المنتج المحدد' : 'Seçilen Ürün'}

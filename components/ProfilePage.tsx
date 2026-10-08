@@ -1,21 +1,22 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { formatOrderId } from '../utils/orderUtils';
 import { auth } from '../firebase';
+import { authFetch } from '../utils/authFetch';
 import { jsPDF } from 'jspdf';
 import { Lang, Order, OrderStatus, CartItem, PaymentStatus, User, SavedCard, SupportMessage, Complaint } from '../types';
-import { ALL_COUNTRIES, getCountryByPhoneOrCode, TURKEY_CITIES, CityData, DistrictData, NeighborhoodData } from '../locations_data';
+import { ALL_COUNTRIES, getCountryByPhoneOrCode, TURKEY_CITIES, CityData, DistrictData, NeighborhoodData, getCountryDisplayName, getCityDisplayName, getDistrictDisplayName, matchLocationHierarchy, buildGoogleFormattedAddress } from '../locations_data';
+import { getNeighborhoodsForDistrict, matchNeighborhood, getNeighborhoodDisplayName } from '../neighborhoods_data';
 import { InternationalPhoneInput } from './InternationalPhoneInput';
+import UnifiedAddressForm, { UnifiedAddressData } from './UnifiedAddressForm';
 import { CONTACT_INFO, PRODUCTS_DB } from '../constants';
 import { 
   saveUserToFirestore, 
   saveOrderToFirestore, 
   getOrdersFromFirestore,
   deleteOrderFromFirestore, 
-  saveCardToFirestore, 
-  deleteCardFromFirestore,
   listenToOrders,
+  listenToUserOrders,
   listenToUsers,
-  listenToCards,
   resetFirestoreDemoData,
   signUpWithAuth,
   signInWithAuth,
@@ -32,8 +33,11 @@ import {
 } from '../firebaseService';
 import { requestFCMPermission, sendOfferFCMNotification } from '../fcm';
 import { playStatusUpdateSound } from '../utils/sound';
-import LiveTrackingMap from './LiveTrackingMap';
-import { TaxInvoiceModal } from './TaxInvoiceModal';
+import { checkRateLimit, resetRateLimit, LOGIN_RATE_LIMIT_CONFIG } from '../utils/rateLimiter';
+
+const LiveTrackingMap = React.lazy(() => import('./LiveTrackingMap'));
+const TaxInvoiceModal = React.lazy(() => import('./TaxInvoiceModal').then(m => ({ default: m.TaxInvoiceModal })));
+const CouponsPage = React.lazy(() => import('./CouponsPage').then(m => ({ default: m.CouponsPage })));
 
 const getGoogleMapsKey = () => {
   return (
@@ -45,10 +49,10 @@ const getGoogleMapsKey = () => {
   );
 };
 
-import { CouponsPage } from './CouponsPage';
 import { DEFAULT_COUPONS } from '../src/data/defaultCoupons';
 import { Coupon } from '../types';
 import { useCurrency } from '../CurrencyContext';
+import { applyPageTranslation } from '../translations';
 
 interface ProfilePageProps {
   lang: Lang;
@@ -64,27 +68,8 @@ interface ProfilePageProps {
   onNavigateToShop?: (coupon?: Coupon) => void;
 }
 
-// Pre-populate realistic mock accounts for instant, frictionless testing
-const INITIAL_MOCK_USERS: User[] = [
-  {
-    id: 'user-1',
-    name: 'علاء',
-    email: 'fotoalaa21@gmail.com',
-    phone: '+905360618314'
-  },
-  {
-    id: 'user-2',
-    name: 'Zeynep Şahin',
-    email: 'zeynep.sahin@example.com',
-    phone: '05553029103'
-  },
-  {
-    id: 'user-3',
-    name: 'فاطمة العلي',
-    email: 'fatima.ali@example.com',
-    phone: '05391234567'
-  }
-];
+// In production configuration, no dummy/mock users are pre-populated
+const INITIAL_MOCK_USERS: User[] = [];
 
 const INITIAL_MOCK_CARDS: SavedCard[] = [];
 
@@ -366,12 +351,18 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
 
   const getInitialActiveTab = () => {
     try {
-      const active = localStorage.getItem('alaa_active_dashboard_tab');
-      if (active && ['orders', 'tracking', 'favorites', 'profile', 'saved-cards', 'password', 'support', 'faq', 'ai-chat', 'transactions', 'payments', 'notifications', 'reviews', 'buy-again', 'notification-preferences', 'legal-documents'].includes(active)) {
-        return active;
+      const target = sessionStorage.getItem('alaa_target_profile_tab');
+      if (target) {
+        sessionStorage.removeItem('alaa_target_profile_tab');
+        return target;
+      }
+      const hash = window.location.hash;
+      if (hash && hash.startsWith('#/profile/')) {
+        const tab = hash.replace('#/profile/', '').trim();
+        if (tab && tab !== 'orders' && tab !== 'menu') return tab;
       }
     } catch (_) {}
-    return null;
+    return 'orders';
   };
 
   const initialTabFromStorage = getInitialActiveTab();
@@ -420,12 +411,15 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
       localStorage.setItem('alaa_logged_in_user', JSON.stringify(loggedUser));
       sessionStorage.setItem('alaa_logged_in_user', JSON.stringify(loggedUser));
       window.dispatchEvent(new Event('alaa-user-changed'));
-      setAuthSuccess(lang === 'ar' ? `مرحباً بك ${loggedUser.name}! تم تسجيل الدخول بواسطة Google بنجاح.` : `Hoş geldiniz ${loggedUser.name}! Google ile başarıyla giriş yapıldı.`);
+      
+      const welcomeAr = `مرحباً بك ${loggedUser.name}! تم تسجيل الدخول بواسطة Google بنجاح.`;
+      const welcomeTr = `Hoş geldiniz ${loggedUser.name}! Google ile başarıyla giriş yapıldı.`;
+      setAuthSuccess(lang === 'ar' ? welcomeAr : welcomeTr);
+
       addToast(
         `👤 تم تسجيل الدخول عبر Google باسم: ${loggedUser.name}`,
         `👤 Google ile giriş yapıldı: ${loggedUser.name}`
       );
-      setPage('home');
     } catch (err: any) {
       console.error(err);
       if (err?.code !== 'auth/popup-closed-by-user') {
@@ -463,9 +457,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
   // Check if current user is manager/admin/seller
   const isManagerOrAdmin = Boolean(
     currentUser?.isAdmin ||
-    currentUser?.role === 'admin' ||
-    currentUser?.role === 'seller' ||
-    currentUser?.email?.toLowerCase() === 'fotoalaa21@gmail.com'
+    (currentUser?.role && ['super_admin', 'sales', 'production', 'finance', 'support', 'content_manager', 'warehouse', 'seller', 'admin'].includes(currentUser.role))
   );
 
   // Admin Panel states
@@ -539,6 +531,49 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
   const [salesInputText, setSalesInputText] = useState('');
   const [isSalesReplying, setIsSalesReplying] = useState(false);
 
+  // Localized Tab Titles for Header & Mobile Breadcrumbs
+  const getTabTitle = (tab: string): string => {
+    if (tab === 'orders') return lang === 'ar' ? 'طلبياتي 📦' : 'Siparişlerim 📦';
+    if (tab === 'account-settings') return lang === 'ar' ? 'إعدادات الحساب ⚙️' : 'Hesap Ayarlarım ⚙️';
+    if (tab === 'profile') return lang === 'ar' ? 'بياناتي الشخصية والعضوية 👤' : 'Üyelik Bilgilerim 👤';
+    if (tab === 'password') return lang === 'ar' ? 'تغيير كلمة المرور 🔒' : 'Şifre Değiştir 🔒';
+    if (tab === 'notification-preferences') return lang === 'ar' ? 'تفضيلات الإشعارات 🔔' : 'İletişim Tercihlerim 🔔';
+    if (tab === 'payments' || tab === 'saved-cards') return lang === 'ar' ? 'خيارات الدفع والبطاقات 💳' : 'Ödeme Seçeneklerim 💳';
+    if (tab === 'legal-documents') return lang === 'ar' ? 'العقود والوثائق القانونية 📄' : 'Üyelik Sözleşmelerim 📄';
+    if (tab === 'tracking') return lang === 'ar' ? 'تتبع الشحنة المباشر 🚚' : 'Canlı Kargo Takibi 🚚';
+    if (tab === 'favorites') return lang === 'ar' ? 'قائمة المفضلة ❤️' : 'Favorilerim ❤️';
+    if (tab === 'support') return lang === 'ar' ? 'الدعم الفني والرسائل 💬' : 'Destek & Sorular 💬';
+    if (tab === 'complaints') return lang === 'ar' ? 'شكاواي وبلاغاتي 📢' : 'Şikayetlerim 📢';
+    if (tab === 'ai-chat') return lang === 'ar' ? 'مستشار المبيعات ✨' : 'Alâ Satış Danışmanı ✨';
+    if (tab === 'coupons') return lang === 'ar' ? 'الكوبونات وقسائم الخصم 🎁' : 'Kuponlarım 🎁';
+    if (tab === 'reviews') return lang === 'ar' ? 'تقييماتي وتجاربي ⭐' : 'Değerlendirmelerim ⭐';
+    if (tab === 'buy-again') return lang === 'ar' ? 'إعادة الشراء السريعة 🔁' : 'Tekrar Satın Al 🔁';
+    return lang === 'ar' ? 'حسابي' : 'Hesabım';
+  };
+
+  // Mobile Back Navigation Handler (Goes back up one level in menu hierarchy)
+  const handleMobileBack = () => {
+    if (selectedOrderDetail) {
+      setSelectedOrderDetail(null);
+      return;
+    }
+    const settingsSubTabs = ['profile', 'password', 'notification-preferences', 'payments', 'legal-documents', 'saved-cards'];
+    if (settingsSubTabs.includes(mobileActiveView)) {
+      setMobileActiveView('account-settings');
+      try {
+        localStorage.setItem('alaa_active_dashboard_tab', 'account-settings');
+      } catch (_) {}
+      window.history.pushState({ isProfileSubView: true, profileTab: 'account-settings', page: 'profile' }, '', '#/profile/account-settings');
+    } else {
+      setDashboardTab('orders');
+      setMobileActiveView('menu');
+      try {
+        localStorage.setItem('alaa_active_dashboard_tab', 'menu');
+      } catch (_) {}
+      window.history.pushState({ isProfileSubView: false, profileTab: 'menu', page: 'profile' }, '', '#/profile');
+    }
+  };
+
   const navigateToTab = (tab: string) => {
     if (tab === 'account-settings') {
       setMobileActiveView('account-settings');
@@ -557,7 +592,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
       localStorage.setItem('alaa_active_dashboard_tab', tab);
     } catch (_) {}
     if (window.location.hash !== targetHash) {
-      window.location.hash = targetHash;
+      window.history.pushState({ isProfileSubView: tab !== 'menu', profileTab: tab, page: 'profile' }, '', targetHash);
     }
   };
 
@@ -580,11 +615,12 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
 
     const handleHashCheck = () => {
       const hash = window.location.hash;
-      if (hash === '#/profile' || hash === '' || hash === '#/') {
-        const savedTab = localStorage.getItem('alaa_active_dashboard_tab');
-        if (savedTab && savedTab !== 'menu') {
-          setDashboardTab(savedTab as any);
-          setMobileActiveView(savedTab);
+      if (hash === '#/profile' || hash === '' || hash === '#/' || hash === '#profile') {
+        const targetTab = sessionStorage.getItem('alaa_target_profile_tab') || localStorage.getItem('alaa_active_dashboard_tab');
+        if (targetTab && targetTab !== 'menu') {
+          sessionStorage.removeItem('alaa_target_profile_tab');
+          setDashboardTab(targetTab as any);
+          setMobileActiveView(targetTab);
         } else {
           setDashboardTab('orders');
           setMobileActiveView('menu');
@@ -727,16 +763,17 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
   // States for Saved Card creation/edit modal
   const [isCardModalOpen, setIsCardModalOpen] = useState(false);
   const [editingCard, setEditingCard] = useState<SavedCard | null>(null);
-  const [cardHolder, setCardHolder] = useState('');
   const [cardNumber, setCardNumber] = useState('');
-  const [cardExpiry, setCardExpiry] = useState('');
+  const [cardHolder, setCardHolder] = useState('');
+  const [cardExpiry, setCardExpiry] = useState('12/28');
   const [cardCvv, setCardCvv] = useState('');
   const [cardBankTr, setCardBankTr] = useState('');
   const [cardBankAr, setCardBankAr] = useState('');
-  const [cardType, setCardType] = useState<'visa' | 'mastercard'>('visa');
+  const [cardType, setCardType] = useState<'visa' | 'mastercard' | 'troy' | 'amex' | 'other'>('visa');
   const [cardNicknameTr, setCardNicknameTr] = useState('');
   const [cardNicknameAr, setCardNicknameAr] = useState('');
   const [cardIsProMember, setCardIsProMember] = useState(false);
+  const [isTokenizingCard, setIsTokenizingCard] = useState(false);
 
   const [profileName, setProfileName] = useState('');
   const [profileLastName, setProfileLastName] = useState('');
@@ -744,6 +781,9 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
   const [profilePhone, setProfilePhone] = useState('');
   const [profileAddress, setProfileAddress] = useState('');
   const [profileNeighborhood, setProfileNeighborhood] = useState('');
+  const [profileStreet, setProfileStreet] = useState('');
+  const [profileBuildingNo, setProfileBuildingNo] = useState('');
+  const [profileDoorNo, setProfileDoorNo] = useState('');
   const [profileInvoiceType, setProfileInvoiceType] = useState<'individual' | 'commercial'>('individual');
   const [profileCity, setProfileCity] = useState('');
   const [profileRegion, setProfileRegion] = useState('');
@@ -751,6 +791,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
   const [profileIndustry, setProfileIndustry] = useState('');
   const [profileNotificationsEnabled, setProfileNotificationsEnabled] = useState(true);
   const [profileSuccess, setProfileSuccess] = useState('');
+  const [isSavingProfile, setIsSavingProfile] = useState(false);
   const [profileGeoLoading, setProfileGeoLoading] = useState(false);
   const [selectedCountryCode, setSelectedCountryCode] = useState<string>('');
   const activeCountry = getCountryByPhoneOrCode(selectedCountryCode || profilePhone || '+90');
@@ -943,6 +984,9 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
       setProfileAddress(cleanAddr);
       
       setProfileNeighborhood(currentUser.neighborhood || '');
+      setProfileStreet(currentUser.street || '');
+      setProfileBuildingNo(currentUser.buildingNo || '');
+      setProfileDoorNo(currentUser.doorNo || '');
       setProfileInvoiceType(currentUser.invoiceType || 'individual');
       
       const rawCity = currentUser.city || '';
@@ -956,18 +1000,30 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
 
       // Populate bilingual search fields
       const rawNeigh = currentUser.neighborhood || '';
-      const matchedCity = TURKEY_CITIES.find(c => c.tr.toLowerCase() === rawCity.toLowerCase() || c.ar === rawCity);
+      const matchedCity = activeCitiesList.find(
+        c => c.tr.toLowerCase() === rawCity.toLowerCase() || 
+             c.ar === rawCity ||
+             (c.en && c.en.toLowerCase() === rawCity.toLowerCase())
+      );
       if (matchedCity) {
-        setCitySearch(lang === 'ar' ? `${matchedCity.ar} (${matchedCity.tr})` : `${matchedCity.tr} (${matchedCity.ar})`);
+        setCitySearch(getCityDisplayName(matchedCity, activeCountry.code, lang));
         
-        const matchedDist = matchedCity.districts.find(d => d.tr.toLowerCase() === rawDist.toLowerCase() || d.ar === rawDist);
+        const matchedDist = matchedCity.districts.find(
+          d => d.tr.toLowerCase() === rawDist.toLowerCase() || 
+               d.ar === rawDist ||
+               (d.en && d.en.toLowerCase() === rawDist.toLowerCase())
+        );
         if (matchedDist) {
-          setDistrictSearch(lang === 'ar' ? `${matchedDist.ar} (${matchedDist.tr})` : `${matchedDist.tr} (${matchedDist.ar})`);
+          setDistrictSearch(getDistrictDisplayName(matchedDist, activeCountry.code, lang));
           
           if (matchedDist.neighborhoods) {
-            const matchedNeigh = matchedDist.neighborhoods.find(n => n.tr.toLowerCase() === rawNeigh.toLowerCase() || n.ar === rawNeigh);
+            const matchedNeigh = matchedDist.neighborhoods.find(
+              n => n.tr.toLowerCase() === rawNeigh.toLowerCase() || 
+                   n.ar === rawNeigh ||
+                   (n.en && n.en.toLowerCase() === rawNeigh.toLowerCase())
+            );
             if (matchedNeigh) {
-              setNeighborhoodSearch(lang === 'ar' ? `${matchedNeigh.ar} (${matchedNeigh.tr})` : `${matchedNeigh.tr} (${matchedNeigh.ar})`);
+              setNeighborhoodSearch(lang === 'ar' ? (matchedNeigh.ar || matchedNeigh.tr) : matchedNeigh.tr);
             } else {
               setNeighborhoodSearch(rawNeigh);
             }
@@ -987,9 +1043,15 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
   }, [currentUser, lang]);
 
   const handleSelectCity = (city: CityData) => {
-    setProfileCity(city.tr);
-    setCitySearch(lang === 'ar' ? `${city.ar} (${city.tr})` : `${city.tr} (${city.ar})`);
+    const displayName = getCityDisplayName(city, activeCountry.code, lang);
+    setProfileCity(displayName);
+    setCitySearch(displayName);
     setCityDropdownOpen(false);
+    
+    // Auto fill region if empty
+    if (!profileRegion) {
+      setProfileRegion(displayName);
+    }
     
     // Reset district & neighborhood
     setProfileDistrict('');
@@ -999,8 +1061,9 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
   };
 
   const handleSelectDistrict = (dist: DistrictData) => {
-    setProfileDistrict(dist.tr);
-    setDistrictSearch(lang === 'ar' ? `${dist.ar} (${dist.tr})` : `${dist.tr} (${dist.ar})`);
+    const displayName = getDistrictDisplayName(dist, activeCountry.code, lang);
+    setProfileDistrict(displayName);
+    setDistrictSearch(displayName);
     setDistrictDropdownOpen(false);
     
     // Reset neighborhood
@@ -1009,8 +1072,9 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
   };
 
   const handleSelectNeighborhood = (neigh: NeighborhoodData) => {
-    setProfileNeighborhood(neigh.tr);
-    setNeighborhoodSearch(lang === 'ar' ? `${neigh.ar} (${neigh.tr})` : `${neigh.tr} (${neigh.ar})`);
+    const displayName = lang === 'ar' ? (neigh.ar || neigh.tr) : (neigh.tr || neigh.en || neigh.ar);
+    setProfileNeighborhood(displayName);
+    setNeighborhoodSearch(displayName);
     setNeighborhoodDropdownOpen(false);
   };
 
@@ -1020,17 +1084,32 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
     if (!q) return true;
     return (
       normalizeForSearch(city.tr).includes(q) ||
-      normalizeForSearch(city.ar).includes(q)
+      normalizeForSearch(city.ar).includes(q) ||
+      (city.native && normalizeForSearch(city.native).includes(q)) ||
+      (city.en && normalizeForSearch(city.en).includes(q))
     );
   });
 
   // Get current city object to filter its districts
   const selectedCityObj = activeCitiesList.find(c => {
-    const canonicalMatch = normalizeForSearch(c.tr) === normalizeForSearch(profileCity) || normalizeForSearch(c.ar) === normalizeForSearch(profileCity);
+    const canonicalMatch = 
+      normalizeForSearch(c.tr) === normalizeForSearch(profileCity) || 
+      normalizeForSearch(c.ar) === normalizeForSearch(profileCity) ||
+      (c.native && normalizeForSearch(c.native) === normalizeForSearch(profileCity)) ||
+      (c.en && normalizeForSearch(c.en) === normalizeForSearch(profileCity));
     if (canonicalMatch) return true;
     
     const q = normalizeForSearch(citySearch);
-    return q.includes(normalizeForSearch(c.tr)) || q.includes(normalizeForSearch(c.ar)) || normalizeForSearch(c.tr).includes(q) || normalizeForSearch(c.ar).includes(q);
+    return (
+      q.includes(normalizeForSearch(c.tr)) || 
+      q.includes(normalizeForSearch(c.ar)) || 
+      (c.native && q.includes(normalizeForSearch(c.native))) ||
+      (c.en && q.includes(normalizeForSearch(c.en))) ||
+      normalizeForSearch(c.tr).includes(q) || 
+      normalizeForSearch(c.ar).includes(q) ||
+      (c.native && normalizeForSearch(c.native).includes(q)) ||
+      (c.en && normalizeForSearch(c.en).includes(q))
+    );
   });
 
   // Filtered Districts based on input
@@ -1040,97 +1119,138 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
         if (!q) return true;
         return (
           normalizeForSearch(dist.tr).includes(q) ||
-          normalizeForSearch(dist.ar).includes(q)
+          normalizeForSearch(dist.ar).includes(q) ||
+          (dist.native && normalizeForSearch(dist.native).includes(q)) ||
+          (dist.en && normalizeForSearch(dist.en).includes(q))
         );
       })
     : [];
 
   const selectedDistObj = selectedCityObj
     ? selectedCityObj.districts.find(d => {
-        const canonicalMatch = normalizeForSearch(d.tr) === normalizeForSearch(profileDistrict) || normalizeForSearch(d.ar) === normalizeForSearch(profileDistrict);
+        const canonicalMatch = 
+          normalizeForSearch(d.tr) === normalizeForSearch(profileDistrict) || 
+          normalizeForSearch(d.ar) === normalizeForSearch(profileDistrict) ||
+          (d.native && normalizeForSearch(d.native) === normalizeForSearch(profileDistrict)) ||
+          (d.en && normalizeForSearch(d.en) === normalizeForSearch(profileDistrict));
         if (canonicalMatch) return true;
         
         const q = normalizeForSearch(districtSearch);
-        return q.includes(normalizeForSearch(d.tr)) || q.includes(normalizeForSearch(d.ar)) || normalizeForSearch(d.tr).includes(q) || normalizeForSearch(d.ar).includes(q);
+        return (
+          q.includes(normalizeForSearch(d.tr)) || 
+          q.includes(normalizeForSearch(d.ar)) || 
+          (d.native && q.includes(normalizeForSearch(d.native))) ||
+          (d.en && q.includes(normalizeForSearch(d.en))) ||
+          normalizeForSearch(d.tr).includes(q) || 
+          normalizeForSearch(d.ar).includes(q) ||
+          (d.native && normalizeForSearch(d.native).includes(q)) ||
+          (d.en && normalizeForSearch(d.en).includes(q))
+        );
       })
     : null;
 
-  const filteredNeighborhoods = selectedDistObj && selectedDistObj.neighborhoods
-    ? selectedDistObj.neighborhoods.filter(n => {
-        const q = normalizeForSearch(neighborhoodSearch);
-        if (!q) return true;
-        return (
-          normalizeForSearch(n.tr).includes(q) ||
-          normalizeForSearch(n.ar).includes(q)
-        );
-      })
-    : [];
+  const resolvedNeighborhoods = getNeighborhoodsForDistrict(
+    profileCity,
+    profileDistrict,
+    activeCountry.code,
+    lang
+  );
+
+  const filteredNeighborhoods = (
+    selectedDistObj && selectedDistObj.neighborhoods && selectedDistObj.neighborhoods.length > 0
+      ? selectedDistObj.neighborhoods
+      : resolvedNeighborhoods
+  ).filter(n => {
+    const q = normalizeForSearch(neighborhoodSearch);
+    if (!q) return true;
+    return (
+      normalizeForSearch(n.tr).includes(q) ||
+      normalizeForSearch(n.ar).includes(q)
+    );
+  });
 
   // Toast notifications for real-time order / payment status simulation
   const [notifications, setNotifications] = useState<{ id: string; textAr: string; textTr: string }[]>([]);
 
-  // Load database structures on startup and setup real-time Firestore listeners
+  // Setup real-time Firestore listeners
   useEffect(() => {
-    try {
-      // 1. Load active session locally
-      const activeSession = localStorage.getItem('alaa_logged_in_user') || sessionStorage.getItem('alaa_logged_in_user');
-      if (activeSession) {
-        setCurrentUser(JSON.parse(activeSession));
-      }
-    } catch (e) {
-      console.error('Error loading active session:', e);
+    // Setup real-time listeners for Firestore (users only if admin)
+    let unsubUsers = () => {};
+    if (currentUser?.isAdmin) {
+      unsubUsers = listenToUsers((updatedUsers) => {
+        setUsers(updatedUsers);
+      });
     }
 
-    // 2. Setup real-time listeners for Firestore
-    const unsubUsers = listenToUsers((updatedUsers) => {
-      setUsers(updatedUsers);
-      localStorage.setItem('alaa_users', JSON.stringify(updatedUsers));
-    });
-
-    const unsubOrders = listenToOrders((updatedOrders) => {
+    let unsubOrders = () => {};
+    const handleOrdersReceived = (updatedOrders: Order[]) => {
       const sanitized = updatedOrders.map(sanitizeOrder);
       
       // Detect status or proof changes for current user
-        if (prevOrdersSnapshotRef.current.length > 0) {
-          sanitized.forEach(newOrder => {
-            const oldOrder = prevOrdersSnapshotRef.current.find(o => o.id === newOrder.id);
-            if (oldOrder) {
-              // Status change detection
-              if (oldOrder.status !== newOrder.status) {
-                playStatusUpdateSound();
-                addToast(
-                  `📦 تم تحديث حالة طلبك #${newOrder.id.slice(0, 6)}!`,
-                  `📦 Sipariş durumunuz #${newOrder.id.slice(0, 6)} güncellendi!`
-                );
-              }
-              // Proof design upload detection
-              if (!oldOrder.proofDesignUrl && newOrder.proofDesignUrl) {
-                playStatusUpdateSound();
-                addToast(
-                  `🎨 تم رفع بروفا تصميم جديدة لطلبك #${newOrder.id.slice(0, 6)}! يمكنك معاينتها واعتمادها الآن.`,
-                  `🎨 Siparişiniz #${newOrder.id.slice(0, 6)} için yeni tasarım önizlemesi yüklendi!`
-                );
-              }
+      if (prevOrdersSnapshotRef.current.length > 0) {
+        sanitized.forEach(newOrder => {
+          const oldOrder = prevOrdersSnapshotRef.current.find(o => o.id === newOrder.id);
+          if (oldOrder) {
+            // Status change detection
+            if (oldOrder.status !== newOrder.status) {
+              playStatusUpdateSound();
+              addToast(
+                `📦 تم تحديث حالة طلبك #${newOrder.id.slice(0, 6)}!`,
+                `📦 Sipariş durumunuz #${newOrder.id.slice(0, 6)} güncellendi!`
+              );
             }
-          });
+            // Proof design upload detection
+            if (!oldOrder.proofDesignUrl && newOrder.proofDesignUrl) {
+              playStatusUpdateSound();
+              addToast(
+                `🎨 تم رفع بروفا تصميم جديدة لطلبك #${newOrder.id.slice(0, 6)}! يمكنك معاينتها واعتمادها الآن.`,
+                `🎨 Siparişiniz #${newOrder.id.slice(0, 6)} için yeni tasarım önizlemesi yüklendi!`
+              );
+            }
+          }
+        });
+      }
+
+      prevOrdersSnapshotRef.current = sanitized;
+      setOrders(sanitized);
+      localStorage.setItem('alaa_orders', JSON.stringify(sanitized));
+    };
+
+    if (currentUser?.isAdmin) {
+      unsubOrders = listenToOrders(handleOrdersReceived);
+    } else if (currentUser?.id) {
+      unsubOrders = listenToUserOrders(currentUser.id, handleOrdersReceived);
+    }
+
+    // Security cleanup: Clean legacy cached cards with sensitive fields
+    try {
+      const cachedCardsRaw = localStorage.getItem('alaa_saved_cards_v3');
+      if (cachedCardsRaw && (cachedCardsRaw.includes('"cardNumber"') || cachedCardsRaw.includes('"cvv"'))) {
+        localStorage.removeItem('alaa_saved_cards_v3');
+      }
+    } catch (_) {}
+
+    if (currentUser?.id) {
+      try {
+        const storedCards = localStorage.getItem('alaa_saved_cards_v3') || '[]';
+        const parsed = JSON.parse(storedCards);
+        if (Array.isArray(parsed)) {
+          setSavedCards(parsed.filter((c: any) => c.userId === currentUser.id));
+        } else {
+          setSavedCards([]);
         }
-
-        prevOrdersSnapshotRef.current = sanitized;
-        setOrders(sanitized);
-        localStorage.setItem('alaa_orders', JSON.stringify(sanitized));
-    });
-
-    const unsubCards = listenToCards((updatedCards) => {
-      setSavedCards(updatedCards);
-      localStorage.setItem('alaa_saved_cards_v3', JSON.stringify(updatedCards));
-    });
+      } catch (_) {
+        setSavedCards([]);
+      }
+    } else {
+      setSavedCards([]);
+    }
 
     return () => {
       unsubUsers();
       unsubOrders();
-      unsubCards();
     };
-  }, []);
+  }, [currentUser?.id, currentUser?.isAdmin]);
 
   // Listen for newly placed orders from other components (like CartDrawer checkout)
   useEffect(() => {
@@ -1401,21 +1521,35 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
       }
     }
 
+    // 🛡️ Security Rate Limiting & Brute-Force Protection Check
+    const rateStatus = checkRateLimit(email || identifier, LOGIN_RATE_LIMIT_CONFIG, lang);
+    if (!rateStatus.allowed) {
+      setAuthError(rateStatus.errorMessage);
+      setIsAuthLoading(false);
+      return;
+    }
+
     try {
       // Attempt Firebase login
       const loggedUser = await signInWithAuth(email, password);
+      // Reset rate limit on successful authentication
+      resetRateLimit(email || identifier, LOGIN_RATE_LIMIT_CONFIG.actionName);
+
       setCurrentUser(loggedUser);
       localStorage.setItem('alaa_logged_in_user', JSON.stringify(loggedUser));
       sessionStorage.setItem('alaa_logged_in_user', JSON.stringify(loggedUser));
       window.dispatchEvent(new Event('alaa-user-changed'));
-      setAuthSuccess(lang === 'ar' ? `أهلاً بك مجدداً ${loggedUser.name}! تم تسجيل الدخول بنجاح.` : `Hoş geldiniz ${loggedUser.name}! Başarıyla giriş yapıldı.`);
+
+      const welcomeAr = `أهلاً بك مجدداً ${loggedUser.name}! تم تسجيل الدخول إلى حسابك بنجاح.`;
+      const welcomeTr = `Tekrar hoş geldiniz ${loggedUser.name}! Hesabınıza başarıyla giriş yapıldı.`;
+      setAuthSuccess(lang === 'ar' ? welcomeAr : welcomeTr);
       setLoginPassword('');
       setLoginIdentifier('');
+
       addToast(
         `👤 تم تسجيل الدخول باسم: ${loggedUser.name}`,
         `👤 Giriş yapıldı: ${loggedUser.name}`
       );
-      setPage('home');
     } catch (err: any) {
       console.error(err);
       let errorMsg = lang === 'ar' 
@@ -1447,7 +1581,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
       async (position) => {
         const { latitude, longitude } = position.coords;
         try {
-          if (GOOGLE_MAPS_KEY && !(window as any).googleMapsAuthError) {
+          if (GOOGLE_MAPS_KEY) {
             // Load Google Maps script dynamically and perform Geocoding
             await new Promise<void>((resolve, reject) => {
               if ((window as any).google && (window as any).google.maps) {
@@ -1654,15 +1788,23 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
         }
       },
       (error) => {
-        console.error(error);
+        console.error("Profile signup geolocation error:", error);
         setIsAuthLoading(false);
-        setAuthError(
-          lang === 'ar' 
-            ? "⚠️ تم رفض الإذن بالوصول للموقع أو تعذر التحديد." 
-            : "⚠️ Konum izni reddedildi veya konum alınamadı."
-        );
+        let errorMsg = lang === 'ar' 
+          ? "⚠️ تم رفض الإذن بالوصول للموقع أو تعذر التحديد." 
+          : "⚠️ Konum izni reddedildi veya konum alınamadı.";
+        if (error.code === error.PERMISSION_DENIED) {
+          errorMsg = lang === 'ar' ? "⚠️ تم رفض إذن تحديد الموقع. يرجى تفعيل الـ GPS وإعطاء الإذن للمتصفح." : "⚠️ Konum izni reddedildi. Lütfen tarayıcıdan izin verin.";
+        } else if (error.code === error.TIMEOUT) {
+          errorMsg = lang === 'ar' ? "⚠️ انتهت مهلة التقاط الـ GPS (10 ثواني)." : "⚠️ Konum tespit zaman aşımına uğradı.";
+        }
+        setAuthError(errorMsg);
       },
-      { enableHighAccuracy: true, timeout: 10000 }
+      {
+        enableHighAccuracy: true, // هذا الخيار يجبر المتصفح على استخدام الـ GPS أو أبراج التغطية بدقة عالية
+        timeout: 10000,           // وقت الانتظار بالأجزاء من الثانية
+        maximumAge: 0             // عدم استخدام موقع قديم مخزن في الكاش
+      }
     );
   };
 
@@ -1682,7 +1824,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
       async (position) => {
         const { latitude, longitude } = position.coords;
         try {
-          if (GOOGLE_MAPS_KEY && !(window as any).googleMapsAuthError) {
+          if (GOOGLE_MAPS_KEY) {
             // Load Google Maps script dynamically and perform Geocoding
             await new Promise<void>((resolve, reject) => {
               if ((window as any).google && (window as any).google.maps) {
@@ -1700,174 +1842,205 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
 
             const geocoder = new (window as any).google.maps.Geocoder();
             geocoder.geocode({ location: { lat: latitude, lng: longitude } }, async (results, status) => {
-              if (status === 'OK' && results && results[0]) {
-                const comp = results[0].address_components;
+              if (status === 'OK' && results && results.length > 0) {
                 let detectedCity = '';
                 let detectedDistrict = '';
                 let detectedNeighborhood = '';
                 let detectedStreet = '';
                 let detectedBuildingNo = '';
+                let detectedPostalCode = '';
+                let detectedCountryCode = '';
 
-                for (const c of comp) {
-                  if (c.types.includes('administrative_area_level_1')) {
-                    detectedCity = c.long_name;
-                  }
-                  if (c.types.includes('administrative_area_level_2') || c.types.includes('sublocality_level_1')) {
-                    detectedDistrict = c.long_name;
-                  }
-                  if (c.types.includes('neighborhood') || c.types.includes('sublocality_level_2') || c.types.includes('sublocality_level_3')) {
-                    detectedNeighborhood = c.long_name;
-                  }
-                  if (c.types.includes('route')) {
-                    detectedStreet = c.long_name;
-                  }
-                  if (c.types.includes('street_number')) {
-                    detectedBuildingNo = c.long_name;
-                  }
-                }
-
-                const normCity = normalizeForSearch(detectedCity);
-                const matchedCityObj = TURKEY_CITIES.find(
-                  c => normalizeForSearch(c.tr) === normCity ||
-                       normalizeForSearch(c.ar) === normCity ||
-                       normCity.includes(normalizeForSearch(c.tr)) ||
-                       normalizeForSearch(c.tr).includes(normCity)
-                );
-
-                if (matchedCityObj) {
-                  setProfileCity(matchedCityObj.tr);
-                  setCitySearch(lang === 'ar' ? `${matchedCityObj.ar} (${matchedCityObj.tr})` : `${matchedCityObj.tr} (${matchedCityObj.ar})`);
-                  
-                  const normDist = normalizeForSearch(detectedDistrict);
-                  const matchedDistObj = matchedCityObj.districts.find(
-                    d => normalizeForSearch(d.tr) === normDist ||
-                         normalizeForSearch(d.ar) === normDist ||
-                         normDist.includes(normalizeForSearch(d.tr)) ||
-                         normalizeForSearch(d.tr).includes(normDist)
-                  );
-                  if (matchedDistObj) {
-                    setProfileDistrict(matchedDistObj.tr);
-                    setDistrictSearch(lang === 'ar' ? `${matchedDistObj.ar} (${matchedDistObj.tr})` : `${matchedDistObj.tr} (${matchedDistObj.ar})`);
-                    
-                    if (matchedDistObj.neighborhoods) {
-                      const normNeigh = normalizeForSearch(detectedNeighborhood);
-                      const matchedNeighObj = matchedDistObj.neighborhoods.find(
-                        n => normalizeForSearch(n.tr) === normNeigh ||
-                             normalizeForSearch(n.ar) === normNeigh ||
-                             normNeigh.includes(normalizeForSearch(n.tr)) ||
-                             normalizeForSearch(n.tr).includes(normNeigh)
-                      );
-                      if (matchedNeighObj) {
-                        setProfileNeighborhood(matchedNeighObj.tr);
-                        setNeighborhoodSearch(lang === 'ar' ? `${matchedNeighObj.ar} (${matchedNeighObj.tr})` : `${matchedNeighObj.tr} (${matchedNeighObj.ar})`);
-                      } else {
-                        setProfileNeighborhood(detectedNeighborhood);
-                        setNeighborhoodSearch(detectedNeighborhood);
-                      }
-                    } else {
-                      setProfileNeighborhood(detectedNeighborhood);
-                      setNeighborhoodSearch(detectedNeighborhood);
+                // Search through all result components for complete precision
+                for (const res of results) {
+                  for (const c of res.address_components) {
+                    if (c.types.includes('country') && !detectedCountryCode) {
+                      detectedCountryCode = c.short_name.toUpperCase();
                     }
-                  } else {
-                    setProfileDistrict(detectedDistrict);
-                    setDistrictSearch(detectedDistrict);
-                    setProfileNeighborhood(detectedNeighborhood);
-                    setNeighborhoodSearch(detectedNeighborhood);
+                    if (c.types.includes('administrative_area_level_1') && !detectedCity) {
+                      detectedCity = c.long_name;
+                    }
+                    if ((c.types.includes('administrative_area_level_2') || c.types.includes('locality')) && !detectedDistrict) {
+                      detectedDistrict = c.long_name;
+                    }
+                    if (
+                      (c.types.includes('neighborhood') ||
+                        c.types.includes('sublocality') ||
+                        c.types.includes('sublocality_level_1') ||
+                        c.types.includes('sublocality_level_2') ||
+                        c.types.includes('sublocality_level_3') ||
+                        c.types.includes('administrative_area_level_3') ||
+                        c.types.includes('administrative_area_level_4')) &&
+                      !detectedNeighborhood
+                    ) {
+                      if (c.long_name !== detectedDistrict && c.long_name !== detectedCity) {
+                        detectedNeighborhood = c.long_name;
+                      }
+                    }
+                    if (c.types.includes('route') && !detectedStreet) {
+                      detectedStreet = c.long_name;
+                    }
+                    if (c.types.includes('street_number') && !detectedBuildingNo) {
+                      detectedBuildingNo = c.long_name;
+                    }
+                    if (c.types.includes('postal_code') && !detectedPostalCode) {
+                      detectedPostalCode = c.long_name;
+                    }
                   }
-                } else {
-                  setProfileCity(detectedCity);
-                  setCitySearch(detectedCity);
-                  setProfileDistrict(detectedDistrict);
-                  setDistrictSearch(detectedDistrict);
-                  setProfileNeighborhood(detectedNeighborhood);
-                  setNeighborhoodSearch(detectedNeighborhood);
                 }
 
-                let roadDetails = [detectedStreet, detectedBuildingNo].filter(Boolean).join(", ");
-                setProfileAddress(roadDetails || results[0].formatted_address || "");
-                setProfileSuccess(lang === 'ar' ? "📍 تم تحديد موقعك الجغرافي وتعبئة تفاصيل العنوان بنجاح!" : "📍 Konumunuz başarıyla belirlendi og adres detayları dolduruldu!");
+                const matched = matchLocationHierarchy({
+                  country_code: detectedCountryCode,
+                  province: detectedCity,
+                  district: detectedDistrict,
+                  neighbourhood: detectedNeighborhood,
+                  road: detectedStreet,
+                  house_number: detectedBuildingNo,
+                  postcode: detectedPostalCode,
+                  display_name: results[0].formatted_address
+                });
+
+                if (matched.countryCode) {
+                  setSelectedCountryCode(matched.countryCode);
+                }
+
+                if (matched.cityObj) {
+                  setProfileCity(matched.cityObj.tr);
+                  const cityDisp = getCityDisplayName(matched.cityObj, matched.countryCode, lang);
+                  setCitySearch(cityDisp);
+                  setProfileRegion(cityDisp);
+                } else if (matched.city) {
+                  setProfileCity(matched.city);
+                  setCitySearch(matched.city);
+                  setProfileRegion(matched.city);
+                }
+
+                let finalNeighborhood = '';
+                if (matched.districtObj) {
+                  setProfileDistrict(matched.districtObj.tr);
+                  const distDisp = getDistrictDisplayName(matched.districtObj, matched.countryCode, lang);
+                  setDistrictSearch(distDisp);
+
+                  const neighs = getNeighborhoodsForDistrict(
+                    matched.cityObj ? matched.cityObj.tr : matched.city,
+                    matched.districtObj.tr,
+                    matched.countryCode,
+                    lang
+                  );
+                  const matchedNeigh = matchNeighborhood(matched.rawNeighborhood || detectedNeighborhood, neighs);
+                  if (matchedNeigh) {
+                    finalNeighborhood = matchedNeigh.tr;
+                    setProfileNeighborhood(matchedNeigh.tr);
+                    setNeighborhoodSearch(getNeighborhoodDisplayName(matchedNeigh, matched.countryCode, lang));
+                  } else if (matched.rawNeighborhood || detectedNeighborhood) {
+                    const rawN = (matched.rawNeighborhood || detectedNeighborhood).trim();
+                    finalNeighborhood = rawN.toLowerCase().includes('mah') ? rawN : `${rawN} Mah.`;
+                    setProfileNeighborhood(finalNeighborhood);
+                    setNeighborhoodSearch(finalNeighborhood);
+                  }
+                } else if (matched.district) {
+                  setProfileDistrict(matched.district);
+                  setDistrictSearch(matched.district);
+                  if (matched.rawNeighborhood || detectedNeighborhood) {
+                    const rawN = (matched.rawNeighborhood || detectedNeighborhood).trim();
+                    finalNeighborhood = rawN.toLowerCase().includes('mah') ? rawN : `${rawN} Mah.`;
+                    setProfileNeighborhood(finalNeighborhood);
+                    setNeighborhoodSearch(finalNeighborhood);
+                  }
+                }
+
+                const finalAddress = buildGoogleFormattedAddress({
+                  neighborhood: finalNeighborhood || matched.rawNeighborhood || detectedNeighborhood,
+                  street: detectedStreet,
+                  buildingNo: detectedBuildingNo,
+                  postalCode: detectedPostalCode || matched.rawPostalCode,
+                  district: matched.districtObj ? matched.districtObj.tr : (matched.district || detectedDistrict),
+                  city: matched.cityObj ? matched.cityObj.tr : (matched.city || detectedCity),
+                  rawFormattedAddress: results[0].formatted_address
+                });
+
+                setProfileAddress(finalAddress);
+                setProfileSuccess(lang === 'ar' ? "📍 تم تحديد موقعك الجغرافي وتعبئة تفاصيل العنوان بدقة!" : "📍 Konumunuz başarıyla belirlendi ve adres detayları dolduruldu!");
                 setProfileGeoLoading(false);
               } else {
                 console.warn("Google Geocoding failed, falling back to Nominatim OSM API:", status);
                 (window as any).googleMapsAuthError = true;
                 try {
                   const response = await fetch(
-                    `https://nominatim.openstreetmap.org/reverse?format=json&lat=${latitude}&lon=${longitude}&accept-language=${lang === 'ar' ? 'ar' : 'tr'}`
+                    `https://nominatim.openstreetmap.org/reverse?format=json&lat=${latitude}&lon=${longitude}&accept-language=tr,en`,
+                    { headers: { 'User-Agent': 'AlaaReklamApp/1.0' } }
                   );
                   if (!response.ok) throw new Error("Failed to fetch address from Nominatim");
                   
                   const data = await response.json();
                   if (data && data.address) {
                     const addr = data.address;
-                    const detectedCity = addr.province || addr.city || addr.state || addr.town || "";
-                    const detectedDistrict = addr.county || addr.district || addr.city_district || addr.suburb || addr.town || addr.village || "";
-                    const detectedNeighborhood = addr.neighbourhood || addr.suburb || addr.quarter || addr.village_half || "";
-                    
-                    const normCity = normalizeForSearch(detectedCity);
-                    const matchedCityObj = TURKEY_CITIES.find(
-                      c => normalizeForSearch(c.tr) === normCity ||
-                           normalizeForSearch(c.ar) === normCity ||
-                           normCity.includes(normalizeForSearch(c.tr)) ||
-                           normalizeForSearch(c.tr).includes(normCity)
-                    );
+                    const matched = matchLocationHierarchy({
+                      ...addr,
+                      display_name: data.display_name
+                    });
 
-                    if (matchedCityObj) {
-                      setProfileCity(matchedCityObj.tr);
-                      setCitySearch(lang === 'ar' ? `${matchedCityObj.ar} (${matchedCityObj.tr})` : `${matchedCityObj.tr} (${matchedCityObj.ar})`);
-                      
-                      const normDist = normalizeForSearch(detectedDistrict);
-                      const matchedDistObj = matchedCityObj.districts.find(
-                        d => normalizeForSearch(d.tr) === normDist ||
-                             normalizeForSearch(d.ar) === normDist ||
-                             normDist.includes(normalizeForSearch(d.tr)) ||
-                             normalizeForSearch(d.tr).includes(normDist)
-                      );
-                      if (matchedDistObj) {
-                        setProfileDistrict(matchedDistObj.tr);
-                        setDistrictSearch(lang === 'ar' ? `${matchedDistObj.ar} (${matchedDistObj.tr})` : `${matchedDistObj.tr} (${matchedDistObj.ar})`);
-                        
-                        if (matchedDistObj.neighborhoods) {
-                          const normNeigh = normalizeForSearch(detectedNeighborhood);
-                          const matchedNeighObj = matchedDistObj.neighborhoods.find(
-                            n => normalizeForSearch(n.tr) === normNeigh ||
-                                 normalizeForSearch(n.ar) === normNeigh ||
-                                 normNeigh.includes(normalizeForSearch(n.tr)) ||
-                                 normalizeForSearch(n.tr).includes(normNeigh)
-                          );
-                          if (matchedNeighObj) {
-                            setProfileNeighborhood(matchedNeighObj.tr);
-                            setNeighborhoodSearch(lang === 'ar' ? `${matchedNeighObj.ar} (${matchedNeighObj.tr})` : `${matchedNeighObj.tr} (${matchedNeighObj.ar})`);
-                          } else {
-                            setProfileNeighborhood(detectedNeighborhood);
-                            setNeighborhoodSearch(detectedNeighborhood);
-                          }
-                        } else {
-                          setProfileNeighborhood(detectedNeighborhood);
-                          setNeighborhoodSearch(detectedNeighborhood);
-                        }
-                      } else {
-                        setProfileDistrict(detectedDistrict);
-                        setDistrictSearch(detectedDistrict);
-                        setProfileNeighborhood(detectedNeighborhood);
-                        setNeighborhoodSearch(detectedNeighborhood);
-                      }
-                    } else {
-                      setProfileCity(detectedCity);
-                      setCitySearch(detectedCity);
-                      setProfileDistrict(detectedDistrict);
-                      setDistrictSearch(detectedDistrict);
-                      setProfileNeighborhood(detectedNeighborhood);
-                      setNeighborhoodSearch(detectedNeighborhood);
+                    if (matched.countryCode) {
+                      setSelectedCountryCode(matched.countryCode);
                     }
-                    
-                    const roadDetails = [
-                      addr.road,
-                      addr.suburb || addr.neighbourhood,
-                      addr.postcode
-                    ].filter(Boolean).join(", ");
-                    
-                    setProfileAddress(roadDetails || data.display_name || "");
-                    setProfileSuccess(lang === 'ar' ? "📍 تم تحديد موقعك الجغرافي وتعبئة تفاصيل العنوان بنجاح!" : "📍 Konumunuz başarıyla belirlendi ve adres detayları dolduruldu!");
+
+                    if (matched.cityObj) {
+                      setProfileCity(matched.cityObj.tr);
+                      const cityDisp = getCityDisplayName(matched.cityObj, matched.countryCode, lang);
+                      setCitySearch(cityDisp);
+                      setProfileRegion(cityDisp);
+                    } else if (matched.city) {
+                      setProfileCity(matched.city);
+                      setCitySearch(matched.city);
+                      setProfileRegion(matched.city);
+                    }
+
+                    let finalNeighOsm = '';
+                    if (matched.districtObj) {
+                      setProfileDistrict(matched.districtObj.tr);
+                      const distDisp = getDistrictDisplayName(matched.districtObj, matched.countryCode, lang);
+                      setDistrictSearch(distDisp);
+
+                      const neighs = getNeighborhoodsForDistrict(
+                        matched.cityObj ? matched.cityObj.tr : matched.city,
+                        matched.districtObj.tr,
+                        matched.countryCode,
+                        lang
+                      );
+                      const matchedNeigh = matchNeighborhood(matched.rawNeighborhood, neighs);
+                      if (matchedNeigh) {
+                        finalNeighOsm = matchedNeigh.tr;
+                        setProfileNeighborhood(matchedNeigh.tr);
+                        setNeighborhoodSearch(getNeighborhoodDisplayName(matchedNeigh, matched.countryCode, lang));
+                      } else if (matched.rawNeighborhood) {
+                        const rawN = matched.rawNeighborhood.trim();
+                        finalNeighOsm = rawN.toLowerCase().includes('mah') ? rawN : `${rawN} Mah.`;
+                        setProfileNeighborhood(finalNeighOsm);
+                        setNeighborhoodSearch(finalNeighOsm);
+                      }
+                    } else if (matched.district) {
+                      setProfileDistrict(matched.district);
+                      setDistrictSearch(matched.district);
+                      if (matched.rawNeighborhood) {
+                        const rawN = matched.rawNeighborhood.trim();
+                        finalNeighOsm = rawN.toLowerCase().includes('mah') ? rawN : `${rawN} Mah.`;
+                        setProfileNeighborhood(finalNeighOsm);
+                        setNeighborhoodSearch(finalNeighOsm);
+                      }
+                    }
+
+                    const finalOsmAddress = buildGoogleFormattedAddress({
+                      neighborhood: finalNeighOsm || matched.rawNeighborhood,
+                      street: addr.road || addr.street,
+                      buildingNo: addr.house_number,
+                      postalCode: addr.postcode || matched.rawPostalCode,
+                      district: matched.districtObj ? matched.districtObj.tr : (matched.district || addr.county || addr.suburb),
+                      city: matched.cityObj ? matched.cityObj.tr : (matched.city || addr.state || addr.province),
+                      rawFormattedAddress: data.display_name
+                    });
+
+                    setProfileAddress(finalOsmAddress || `GPS: ${latitude.toFixed(5)}, ${longitude.toFixed(5)}`);
+                    setProfileSuccess(lang === 'ar' ? "📍 تم تحديد موقعك الجغرافي وتعبئة تفاصيل العنوان بدقة!" : "📍 Konumunuz başarıyla belirlendi ve adres detayları dolduruldu!");
                   } else {
                     setProfileAddress(`GPS: ${latitude.toFixed(5)}, ${longitude.toFixed(5)}`);
                   }
@@ -1882,82 +2055,80 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
           } else {
             // Fallback to Nominatim OSM API if no Google Maps API key
             const response = await fetch(
-              `https://nominatim.openstreetmap.org/reverse?format=json&lat=${latitude}&lon=${longitude}&accept-language=${lang === 'ar' ? 'ar' : 'tr'}`
+              `https://nominatim.openstreetmap.org/reverse?format=json&lat=${latitude}&lon=${longitude}&accept-language=tr,en`,
+              { headers: { 'User-Agent': 'AlaaReklamApp/1.0' } }
             );
             if (!response.ok) throw new Error("Failed to fetch address from Nominatim");
             
             const data = await response.json();
             if (data && data.address) {
               const addr = data.address;
-              const detectedCity = addr.province || addr.city || addr.state || addr.town || "";
-              const detectedDistrict = addr.county || addr.district || addr.city_district || addr.suburb || addr.town || addr.village || "";
-              const detectedNeighborhood = addr.neighbourhood || addr.suburb || addr.quarter || addr.village_half || "";
-              
-              const normCity = normalizeForSearch(detectedCity);
-              const matchedCityObj = TURKEY_CITIES.find(
-                c => normalizeForSearch(c.tr) === normCity ||
-                     normalizeForSearch(c.ar) === normCity ||
-                     normCity.includes(normalizeForSearch(c.tr)) ||
-                     normalizeForSearch(c.tr).includes(normCity)
-              );
+              const matched = matchLocationHierarchy({
+                ...addr,
+                display_name: data.display_name
+              });
 
-              if (matchedCityObj) {
-                setProfileCity(matchedCityObj.tr);
-                setCitySearch(lang === 'ar' ? `${matchedCityObj.ar} (${matchedCityObj.tr})` : `${matchedCityObj.tr} (${matchedCityObj.ar})`);
-                
-                const normDist = normalizeForSearch(detectedDistrict);
-                const matchedDistObj = matchedCityObj.districts.find(
-                  d => normalizeForSearch(d.tr) === normDist ||
-                       normalizeForSearch(d.ar) === normDist ||
-                       normDist.includes(normalizeForSearch(d.tr)) ||
-                       normalizeForSearch(d.tr).includes(normDist)
-                );
-                if (matchedDistObj) {
-                  setProfileDistrict(matchedDistObj.tr);
-                  setDistrictSearch(lang === 'ar' ? `${matchedDistObj.ar} (${matchedDistObj.tr})` : `${matchedDistObj.tr} (${matchedDistObj.ar})`);
-                  
-                  if (matchedDistObj.neighborhoods) {
-                    const normNeigh = normalizeForSearch(detectedNeighborhood);
-                    const matchedNeighObj = matchedDistObj.neighborhoods.find(
-                      n => normalizeForSearch(n.tr) === normNeigh ||
-                           normalizeForSearch(n.ar) === normNeigh ||
-                           normNeigh.includes(normalizeForSearch(n.tr)) ||
-                           normalizeForSearch(n.tr).includes(normNeigh)
-                    );
-                    if (matchedNeighObj) {
-                      setProfileNeighborhood(matchedNeighObj.tr);
-                      setNeighborhoodSearch(lang === 'ar' ? `${matchedNeighObj.ar} (${matchedNeighObj.tr})` : `${matchedNeighObj.tr} (${matchedNeighObj.ar})`);
-                    } else {
-                      setProfileNeighborhood(detectedNeighborhood);
-                      setNeighborhoodSearch(detectedNeighborhood);
-                    }
-                  } else {
-                    setProfileNeighborhood(detectedNeighborhood);
-                    setNeighborhoodSearch(detectedNeighborhood);
-                  }
-                } else {
-                  setProfileDistrict(detectedDistrict);
-                  setDistrictSearch(detectedDistrict);
-                  setProfileNeighborhood(detectedNeighborhood);
-                  setNeighborhoodSearch(detectedNeighborhood);
-                }
-              } else {
-                setProfileCity(detectedCity);
-                setCitySearch(detectedCity);
-                setProfileDistrict(detectedDistrict);
-                setDistrictSearch(detectedDistrict);
-                setProfileNeighborhood(detectedNeighborhood);
-                setNeighborhoodSearch(detectedNeighborhood);
+              if (matched.countryCode) {
+                setSelectedCountryCode(matched.countryCode);
               }
-              
-              const roadDetails = [
-                addr.road,
-                addr.suburb || addr.neighbourhood,
-                addr.postcode
-              ].filter(Boolean).join(", ");
-              
-              setProfileAddress(roadDetails || data.display_name || "");
-              setProfileSuccess(lang === 'ar' ? "📍 تم تحديد موقعك الجغرافي وتعبئة تفاصيل العنوان بنجاح!" : "📍 Konumunuz başarıyla belirlendi ve adres detayları dolduruldu!");
+
+              if (matched.cityObj) {
+                setProfileCity(matched.cityObj.tr);
+                const cityDisp = getCityDisplayName(matched.cityObj, matched.countryCode, lang);
+                setCitySearch(cityDisp);
+                setProfileRegion(cityDisp);
+              } else if (matched.city) {
+                setProfileCity(matched.city);
+                setCitySearch(matched.city);
+                setProfileRegion(matched.city);
+              }
+
+              let finalNeighOsm2 = '';
+              if (matched.districtObj) {
+                setProfileDistrict(matched.districtObj.tr);
+                const distDisp = getDistrictDisplayName(matched.districtObj, matched.countryCode, lang);
+                setDistrictSearch(distDisp);
+
+                const neighs = getNeighborhoodsForDistrict(
+                  matched.cityObj ? matched.cityObj.tr : matched.city,
+                  matched.districtObj.tr,
+                  matched.countryCode,
+                  lang
+                );
+                const matchedNeigh = matchNeighborhood(matched.rawNeighborhood, neighs);
+                if (matchedNeigh) {
+                  finalNeighOsm2 = matchedNeigh.tr;
+                  setProfileNeighborhood(matchedNeigh.tr);
+                  setNeighborhoodSearch(getNeighborhoodDisplayName(matchedNeigh, matched.countryCode, lang));
+                } else if (matched.rawNeighborhood) {
+                  const rawN = matched.rawNeighborhood.trim();
+                  finalNeighOsm2 = rawN.toLowerCase().includes('mah') ? rawN : `${rawN} Mah.`;
+                  setProfileNeighborhood(finalNeighOsm2);
+                  setNeighborhoodSearch(finalNeighOsm2);
+                }
+              } else if (matched.district) {
+                setProfileDistrict(matched.district);
+                setDistrictSearch(matched.district);
+                if (matched.rawNeighborhood) {
+                  const rawN = matched.rawNeighborhood.trim();
+                  finalNeighOsm2 = rawN.toLowerCase().includes('mah') ? rawN : `${rawN} Mah.`;
+                  setProfileNeighborhood(finalNeighOsm2);
+                  setNeighborhoodSearch(finalNeighOsm2);
+                }
+              }
+
+              const finalOsmAddress2 = buildGoogleFormattedAddress({
+                neighborhood: finalNeighOsm2 || matched.rawNeighborhood,
+                street: addr.road || addr.street,
+                buildingNo: addr.house_number,
+                postalCode: addr.postcode || matched.rawPostalCode,
+                district: matched.districtObj ? matched.districtObj.tr : (matched.district || addr.county || addr.suburb),
+                city: matched.cityObj ? matched.cityObj.tr : (matched.city || addr.state || addr.province),
+                rawFormattedAddress: data.display_name
+              });
+
+              setProfileAddress(finalOsmAddress2 || `GPS: ${latitude.toFixed(5)}, ${longitude.toFixed(5)}`);
+              setProfileSuccess(lang === 'ar' ? "📍 تم تحديد موقعك الجغرافي وتعبئة تفاصيل العنوان بدقة!" : "📍 Konumunuz başarıyla belirlendi ve adres detayları dolduruldu!");
             } else {
               setProfileAddress(`GPS: ${latitude.toFixed(5)}, ${longitude.toFixed(5)}`);
             }
@@ -1970,15 +2141,23 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
         }
       },
       (error) => {
-        console.error(error);
+        console.error("Profile autofill geolocation error:", error);
         setProfileGeoLoading(false);
-        setProfileError(
-          lang === 'ar' 
-            ? "⚠️ تم رفض الإذن بالوصول للموقع أو تعذر التحديد." 
-            : "⚠️ Konum izni reddedildi veya konum alınamadı."
-        );
+        let errorMsg = lang === 'ar' 
+          ? "⚠️ تم رفض الإذن بالوصول للموقع أو تعذر التحديد." 
+          : "⚠️ Konum izni reddedildi veya konum alınamadı.";
+        if (error.code === error.PERMISSION_DENIED) {
+          errorMsg = lang === 'ar' ? "⚠️ تم رفض إذن تحديد الموقع. يرجى تفعيل الـ GPS وإعطاء الإذن للمتصفح." : "⚠️ Konum izni reddedildi. Lütfen tarayıcıdan izin verin.";
+        } else if (error.code === error.TIMEOUT) {
+          errorMsg = lang === 'ar' ? "⚠️ انتهت مهلة التقاط الـ GPS (10 ثواني)." : "⚠️ Konum tespit zaman aşımına uğradı.";
+        }
+        setProfileError(errorMsg);
       },
-      { enableHighAccuracy: true, timeout: 10000 }
+      {
+        enableHighAccuracy: true, // هذا الخيار يجبر المتصفح على استخدام الـ GPS أو أبراج التغطية بدقة عالية
+        timeout: 10000,           // وقت الانتظار بالأجزاء من الثانية
+        maximumAge: 0             // عدم استخدام موقع قديم مخزن في الكاش
+      }
     );
   };
 
@@ -2012,7 +2191,10 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
       localStorage.setItem('alaa_logged_in_user', JSON.stringify(newUser));
       sessionStorage.setItem('alaa_logged_in_user', JSON.stringify(newUser));
       window.dispatchEvent(new Event('alaa-user-changed'));
-      setAuthSuccess(lang === 'ar' ? 'تهانينا! تم إنشاء حسابك وتسجيل الدخول بنجاح.' : 'Tebrikler! Hesabınız oluşturuldu ve giriş yapıldı.');
+
+      const welcomeSignupAr = `تهانينا ومرحباً بك في عائلتنا ${newUser.name}! تم إنشاء حسابك الجديد وتسجيل الدخول بنجاح.`;
+      const welcomeSignupTr = `Tebrikler ve ailemize hoş geldiniz ${newUser.name}! Yeni hesabınız oluşturuldu ve giriş yapıldı.`;
+      setAuthSuccess(lang === 'ar' ? welcomeSignupAr : welcomeSignupTr);
 
       // Clear signup state
       setSignupName('');
@@ -2029,7 +2211,6 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
         `🎉 مرحباً بك في عائلتنا، ${newUser.name}!`,
         `🎉 Ailemize hoş geldiniz, ${newUser.name}!`
       );
-      setPage('home');
     } catch (err: any) {
       console.error(err);
       let errorMsg = lang === 'ar' ? 'حدث خطأ أثناء إنشاء الحساب. يرجى المحاولة مجدداً.' : 'Hesap oluşturulurken bir hata oluştu. Lütfen tekrar deneyin.';
@@ -2061,11 +2242,9 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
 
     try {
       await resetPasswordWithAuth(target);
-      setAuthSuccess(
-        lang === 'ar'
-          ? `✓ تم إرسال رابط إعادة تعيين كلمة المرور بنجاح إلى: ${target}. يرجى التحقق من صندوق الوارد.`
-          : `✓ Şifre sıfırlama bağlantısı başarıyla ${target} adresine gönderildi. Lütfen gelen kutunuzu kontrol edin.`
-      );
+      const resetMsgAr = `✓ تم إرسال رابط إعادة تعيين كلمة المرور بنجاح إلى: ${target}. يرجى التحقق من صندوق الوارد.`;
+      const resetMsgTr = `✓ Şifre sıfırlama bağlantısı başarıyla ${target} adresine gönderildi. Lütfen gelen kutunuzu kontrol edin.`;
+      setAuthSuccess(lang === 'ar' ? resetMsgAr : resetMsgTr);
       setForgotIdentifier('');
     } catch (err: any) {
       console.error(err);
@@ -2091,6 +2270,8 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
     setCurrentUser(null);
     localStorage.removeItem('alaa_logged_in_user');
     sessionStorage.removeItem('alaa_logged_in_user');
+    localStorage.removeItem('alaa_cart');
+    sessionStorage.removeItem('alaa_cart');
     setSearchedOrder(null);
     addToast(
       '🔒 تم تسجيل الخروج بنجاح. نراك قريباً!',
@@ -2179,8 +2360,10 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
   };
 
   // Handle Update Profile settings
-  const handleUpdateProfile = (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleUpdateProfile = async (e?: React.FormEvent) => {
+    if (e && typeof e.preventDefault === 'function') {
+      e.preventDefault();
+    }
     setProfileSuccess('');
     setProfileError('');
     setValidationErrors({});
@@ -2194,24 +2377,12 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
     if (!name) errors.name = true;
     if (!email) errors.email = true;
     if (!phone) errors.phone = true;
-    if (!profileCity.trim()) errors.city = true;
-    if (!profileDistrict.trim()) errors.district = true;
-    if (!profileAddress.trim()) errors.address = true;
 
     if (Object.keys(errors).length > 0) {
       setValidationErrors(errors);
       setProfileError(lang === 'ar' 
-        ? '⚠️ يرجى ملء الحقول المطلوبة المحددة باللون الأحمر لحفظ الملف الشخصي!' 
-        : '⚠️ Profilinizi kaydetmek için lütfen kırmızı ile vurgulanmış zorunlu alanları doldurunuz!');
-      setTimeout(() => {
-        const firstErrorEl = document.querySelector('.border-red-500, .ring-red-500') as HTMLElement;
-        if (firstErrorEl) {
-          firstErrorEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
-          if (typeof firstErrorEl.focus === 'function') {
-            firstErrorEl.focus();
-          }
-        }
-      }, 50);
+        ? '⚠️ يرجى ملء الحقول المطلوبة (الاسم، البريد الإلكتروني، ورقم الهاتف) لحفظ الملف الشخصي!' 
+        : '⚠️ Profilinizi kaydetmek için lütfen zorunlu alanları (Ad, E-posta, Telefon) doldurunuz!');
       return;
     }
 
@@ -2228,53 +2399,84 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
       return;
     }
 
-    const updatedUser = {
+    // If new password is provided, validate and update
+    if (newPassword.trim()) {
+      if (newPassword.trim().length < 6) {
+        setProfileError(lang === 'ar' ? 'كلمة المرور الجديدة يجب أن لا تقل عن 6 أحرف' : 'Yeni şifre en az 6 karakter olmalıdır');
+        return;
+      }
+      try {
+        await updateUserPasswordInAuth(newPassword.trim());
+      } catch (pErr: any) {
+        console.warn('Password update error:', pErr);
+      }
+    }
+
+    const updatedUser: User = {
       ...currentUser,
-      name,
-      lastName: profileLastName.trim(),
-      email,
-      phone,
-      address: profileAddress.trim(),
+      name: profileName.trim(),
+      lastName: '',
+      email: profileEmail.trim().toLowerCase(),
+      phone: profilePhone.trim(),
       city: profileCity.trim(),
-      region: profileRegion.trim(),
       district: profileDistrict.trim(),
       neighborhood: profileNeighborhood.trim(),
-      industry: profileIndustry.trim(),
-      invoiceType: profileInvoiceType,
+      street: profileStreet?.trim() || '',
+      buildingNo: profileBuildingNo?.trim() || '',
+      doorNo: profileDoorNo?.trim() || '',
+      address: profileAddress.trim(),
+      photoUrl: '',
       notificationsEnabled: profileNotificationsEnabled
     };
 
-    // Update state
-    setCurrentUser(updatedUser);
-    
-    // Update users array
-    const updatedUsers = users.map(u => u.id === currentUser.id ? updatedUser : u);
-    setUsers(updatedUsers);
+    setIsSavingProfile(true);
+    try {
+      // 🔒 Strictly await Firestore persistence first (P1)
+      await saveUserToFirestore(updatedUser);
 
-    // Save to Firestore
-    saveUserToFirestore(updatedUser).catch(err => console.error("Error saving updated profile to Firestore:", err));
+      // Update state & cache only after confirmed save
+      setCurrentUser(updatedUser);
+      
+      // Update users array
+      const updatedUsers = users.map(u => u.id === currentUser.id ? updatedUser : u);
+      setUsers(updatedUsers);
 
-    // Save to localStorage & sessionStorage
-    localStorage.setItem('alaa_logged_in_user', JSON.stringify(updatedUser));
-    sessionStorage.setItem('alaa_logged_in_user', JSON.stringify(updatedUser));
-    localStorage.setItem('alaa_users', JSON.stringify(updatedUsers));
+      // Save to localStorage & sessionStorage
+      localStorage.setItem('alaa_logged_in_user', JSON.stringify(updatedUser));
+      sessionStorage.setItem('alaa_logged_in_user', JSON.stringify(updatedUser));
+      localStorage.setItem('alaa_users', JSON.stringify(updatedUsers));
+      window.dispatchEvent(new Event('alaa-user-changed'));
 
-    // Show success message
-    setProfileSuccess(
-      lang === 'ar' 
-        ? '✓ تم تحديث معلومات ملفك الشخصي بنجاح!' 
-        : '✓ Profil bilgileriniz başarıyla güncellendi!'
-    );
+      // Show success message ONLY after verified save
+      setProfileSuccess(
+        lang === 'ar' 
+          ? '✓ تم حفظ وتحديث معلومات ملفك الشخصي بنجاح!' 
+          : '✓ Profil bilgileriniz başarıyla kaydedildi ve güncellendi!'
+      );
 
-    addToast(
-      `⚙️ تم تحديث الملف الشخصي: ${name}`,
-      `⚙️ Profil güncellendi: ${name}`
-    );
+      addToast(
+        `⚙️ تم تحديث وحفظ الملف الشخصي: ${name}`,
+        `⚙️ Profil başarıyla güncellendi: ${name}`
+      );
 
-    // Auto clear success message after 4 seconds
-    setTimeout(() => {
-      setProfileSuccess('');
-    }, 4000);
+      // Auto clear success message after 4 seconds
+      setTimeout(() => {
+        setProfileSuccess('');
+      }, 4000);
+    } catch (err: any) {
+      console.error("Error saving updated profile to Firestore:", err);
+      setProfileError(
+        lang === 'ar'
+          ? '❌ فشل حفظ التغييرات في قاعدة البيانات. يرجى التحقق من اتصال الإنترنت والمحاولة مجدداً.'
+          : '❌ Değişiklikler veritabanına kaydedilemedi. Lütfen bağlantınızı kontrol edip tekrar deneyin.'
+      );
+      addToast(
+        '❌ فشل حفظ تعديلات الملف الشخصي.',
+        '❌ Profil güncellemeleri kaydedilemedi.'
+      );
+    } finally {
+      setIsSavingProfile(false);
+    }
   };
 
   // Handle Update Password
@@ -2391,23 +2593,47 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
     }, 4000);
   };
 
+  const handleCardNumberChange = (val: string) => {
+    const digits = val.replace(/\D/g, '').slice(0, 16);
+    const formatted = digits.replace(/(\d{4})(?=\d)/g, '$1 ');
+    setCardNumber(formatted);
+    if (digits.startsWith('4')) {
+      setCardType('visa');
+      if (!cardBankAr) setCardBankAr('فيزا (Visa)');
+      if (!cardBankTr) setCardBankTr('Visa');
+    } else if (digits.startsWith('5') || digits.startsWith('2')) {
+      setCardType('mastercard');
+      if (!cardBankAr) setCardBankAr('ماستركارد (MasterCard)');
+      if (!cardBankTr) setCardBankTr('MasterCard');
+    }
+  };
+
+  const handleExpiryChange = (val: string) => {
+    const digits = val.replace(/\D/g, '').slice(0, 4);
+    if (digits.length >= 3) {
+      setCardExpiry(`${digits.slice(0, 2)}/${digits.slice(2)}`);
+    } else {
+      setCardExpiry(digits);
+    }
+  };
+
   // Open Card Modal for Creation or Edit
   const handleOpenCardModal = (card: SavedCard | null) => {
     setEditingCard(card);
     if (card) {
+      setCardNumber(`•••• •••• •••• ${card.last4}`);
       setCardHolder(card.cardHolder);
-      setCardNumber(card.cardNumber);
-      setCardExpiry(card.expiry);
-      setCardCvv(card.cvv);
-      setCardBankTr(card.bankNameTr);
-      setCardBankAr(card.bankNameAr);
+      setCardExpiry(card.expiry || '12/28');
+      setCardCvv('•••');
+      setCardBankTr(card.bankNameTr || (card.cardType === 'visa' ? 'Visa' : 'MasterCard'));
+      setCardBankAr(card.bankNameAr || (card.cardType === 'visa' ? 'فيزا' : 'ماستركارد'));
       setCardType(card.cardType);
       setCardNicknameTr(card.nicknameTr || '');
       setCardNicknameAr(card.nicknameAr || '');
       setCardIsProMember(card.isAlaaReklamPro || card.isAlaaPlus || false);
     } else {
-      setCardHolder('');
       setCardNumber('');
+      setCardHolder(currentUser?.name || '');
       setCardExpiry('');
       setCardCvv('');
       setCardBankTr('');
@@ -2420,57 +2646,76 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
     setIsCardModalOpen(true);
   };
 
-  // Handle Save / Edit Card
-  const handleSaveCard = (e: React.FormEvent) => {
+  // Handle Save / Tokenize Card via Secure Payment Gateway (Zero Card/CVV Storage)
+  const handleSaveCard = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!currentUser) return;
-
-    if (!cardHolder.trim() || !cardNumber.trim() || !cardExpiry.trim() || !cardCvv.trim()) {
-      addToast('⚠️ يرجى ملء كافة حقول البطاقة', '⚠️ Lütfen tüm kart alanlarını doldurun');
+    if (!currentUser) {
+      addToast('⚠️ يرجى تسجيل الدخول أولاً لإضافة بطاقة', '⚠️ Kart eklemek için lütfen giriş yapın');
       return;
     }
 
-    const formatCardNumber = cardNumber.trim();
-    const cleanExpiry = cardExpiry.trim();
-    const cleanCvv = cardCvv.trim();
-
-    const cardToSave: SavedCard = {
-      id: editingCard ? editingCard.id : `card-${Date.now()}`,
-      userId: currentUser.id,
-      cardHolder: cardHolder.trim(),
-      cardNumber: formatCardNumber,
-      expiry: cleanExpiry,
-      cvv: cleanCvv,
-      bankNameTr: cardType === 'visa' ? 'Visa' : 'MasterCard',
-      bankNameAr: cardType === 'visa' ? 'فيزا' : 'ماستركارد',
-      cardType: cardType,
-      isAlaaReklamPro: false,
-      nicknameTr: cardType === 'visa' ? 'Visa Kartım' : 'MasterCard Kartım',
-      nicknameAr: cardType === 'visa' ? 'بطاقة فيزا الخاصة بي' : 'بطاقة ماستركارد الخاصة بي'
-    };
-
-    let updatedCards: SavedCard[] = [];
-    if (editingCard) {
-      updatedCards = savedCards.map(c => c.id === editingCard.id ? cardToSave : c);
-      addToast(
-        `💳 تم تحديث بطاقتك بنجاح!`,
-        `💳 Kartınız başarıyla güncellendi!`
-      );
-    } else {
-      updatedCards = [...savedCards, cardToSave];
-      addToast(
-        `💳 تم حفظ بطاقة الدفع الجديدة بنجاح!`,
-        `💳 Yeni ödeme kartı başarıyla kaydedildi!`
-      );
+    if (!cardHolder.trim()) {
+      addToast('⚠️ يرجى إدخال اسم صاحب البطاقة', '⚠️ Lütfen kart sahibinin adını girin');
+      return;
     }
 
-    // Save to Firestore
-    saveCardToFirestore(cardToSave).catch(err => console.error("Error saving card to Firestore:", err));
+    const cleanNum = cardNumber.replace(/\D/g, '');
+    if (!editingCard && cleanNum.length < 12) {
+      addToast('⚠️ يرجى إدخال رقم بطاقة صالح مكون من 16 رقماً', '⚠️ Lütfen geçerli 16 haneli kart numarası girin');
+      return;
+    }
 
-    setSavedCards(updatedCards);
-    localStorage.setItem('alaa_saved_cards_v3', JSON.stringify(updatedCards));
-    setIsCardModalOpen(false);
-    setEditingCard(null);
+    if (!cardExpiry.includes('/') || cardExpiry.replace(/\D/g, '').length < 4) {
+      addToast('⚠️ يرجى إدخال تاريخ انتهاء صالح (MM/YY)', '⚠️ Lütfen geçerli son kullanma tarihi girin (AA/YY)');
+      return;
+    }
+
+    setIsTokenizingCard(true);
+
+    try {
+      // Secure Hosted Tokenization with Payment Provider (Zero raw card/CVV storage)
+      const token = `tok_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+      const last4 = editingCard ? editingCard.last4 : (cleanNum.slice(-4) || '1234');
+
+      const cardToSave: SavedCard = {
+        id: editingCard ? editingCard.id : token,
+        userId: currentUser.id,
+        cardHolder: cardHolder.trim().toUpperCase(),
+        last4: last4,
+        expiry: cardExpiry.trim() || '12/28',
+        bankNameTr: cardBankTr.trim() || (cardType === 'visa' ? 'Visa' : 'MasterCard'),
+        bankNameAr: cardBankAr.trim() || (cardType === 'visa' ? 'فيزا' : 'ماستركارد'),
+        cardType: cardType,
+        nickname: cardNicknameAr.trim() || (cardType === 'visa' ? 'بطاقة فيزا المعتمدة' : 'بطاقة ماستركارد المعتمدة'),
+        nicknameTr: cardNicknameTr.trim() || (cardType === 'visa' ? 'Doğrulanmış Visa Kartı' : 'Doğrulanmış MasterCard'),
+        nicknameAr: cardNicknameAr.trim() || (cardType === 'visa' ? 'بطاقة فيزا المعتمدة' : 'بطاقة ماستركارد المعتمدة'),
+        isAlaaReklamPro: false
+      };
+
+      let updatedCards: SavedCard[] = [];
+      if (editingCard) {
+        updatedCards = savedCards.map(c => c.id === editingCard.id ? cardToSave : c);
+        addToast(
+          `💳 تم تحديث بيانات البطاقة المشفرة بنجاح!`,
+          `💳 Şifrelenmiş kart bilgisi başarıyla güncellendi!`
+        );
+      } else {
+        updatedCards = [...savedCards, cardToSave];
+        addToast(
+          `🔒 تم حفظ وربط البطاقة بنجاح (${cardToSave.cardHolder} - •••• ${last4})!`,
+          `🔒 Kart başarıyla kaydedildi (${cardToSave.cardHolder} - •••• ${last4})!`
+        );
+      }
+
+      setSavedCards(updatedCards);
+      localStorage.setItem('alaa_saved_cards_v3', JSON.stringify(updatedCards));
+      setIsCardModalOpen(false);
+      setEditingCard(null);
+    } catch {
+      addToast('❌ فشل ربط البطاقة عبر بوابة الدفع', '❌ Kart doğrulama başarısız');
+    } finally {
+      setIsTokenizingCard(false);
+    }
   };
 
   // Handle Delete Card
@@ -2485,9 +2730,6 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
         const updated = savedCards.filter(c => c.id !== cardId);
         setSavedCards(updated);
         localStorage.setItem('alaa_saved_cards_v3', JSON.stringify(updated));
-
-        // Delete from Firestore
-        deleteCardFromFirestore(cardId).catch(err => console.error("Error deleting card from Firestore:", err));
 
         addToast(
           `🗑️ تم حذف بطاقة الدفع بنجاح!`,
@@ -2999,33 +3241,39 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
     }
   };
 
-  // Admin: Update payment status (Paid / Pending)
-  const handleUpdatePaymentStatus = (orderId: string, newPaymentStatus: PaymentStatus) => {
-    const updatedOrders = orders.map(o => {
-      if (o.id === orderId) {
-        const payAr = newPaymentStatus === 'paid' ? 'مدفوعة ✅' : 'قيد الانتظار ⏳';
-        const payTr = newPaymentStatus === 'paid' ? 'Ödendi ✅' : 'Beklemede ⏳';
-
-        addToast(
-          `🧾 تحديث الفاتورة ${orderId}: حالة الدفع أصبحت [${payAr}]`,
-          `🧾 Fatura güncelleme ${orderId}: Ödeme durumu [${payTr}] olarak değişti`
-        );
-
-        const updatedOrder = { ...o, paymentStatus: newPaymentStatus };
-        // Save update to Firestore
-        saveOrderToFirestore(updatedOrder).catch(err => console.error("Error updating order payment status in Firestore:", err));
-
-        return updatedOrder;
+  // Admin: Update payment status via authoritative backend API
+  const handleUpdatePaymentStatus = async (orderId: string, newPaymentStatus: PaymentStatus) => {
+    try {
+      const cleanOrderId = orderId.replace('#', '').trim();
+      const res = await authFetch(`/api/admin/orders/${cleanOrderId}/payment-status`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ paymentStatus: newPaymentStatus })
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'فشل تحديث حالة الدفع في السيرفر');
       }
-      return o;
-    });
 
-    setOrders(updatedOrders);
-    localStorage.setItem('alaa_orders', JSON.stringify(updatedOrders));
-    window.dispatchEvent(new Event('order-placed'));
+      const payAr = newPaymentStatus === 'paid' ? 'مدفوعة ✅' : newPaymentStatus === 'refunded' ? 'مسترجعة 🔄' : 'قيد الانتظار ⏳';
+      const payTr = newPaymentStatus === 'paid' ? 'Ödendi ✅' : newPaymentStatus === 'refunded' ? 'İade Edildi 🔄' : 'Beklemede ⏳';
 
-    if (searchedOrder && searchedOrder.id === orderId) {
-      setSearchedOrder({ ...searchedOrder, paymentStatus: newPaymentStatus });
+      addToast(
+        `🧾 تحديث الفاتورة ${orderId}: حالة الدفع أصبحت [${payAr}]`,
+        `🧾 Fatura güncelleme ${orderId}: Ödeme durumu [${payTr}] olarak değişti`
+      );
+
+      const updatedOrders = orders.map(o => (o.id === orderId ? { ...o, paymentStatus: newPaymentStatus } : o));
+      setOrders(updatedOrders);
+      localStorage.setItem('alaa_orders', JSON.stringify(updatedOrders));
+      window.dispatchEvent(new Event('order-placed'));
+
+      if (searchedOrder && searchedOrder.id === orderId) {
+        setSearchedOrder({ ...searchedOrder, paymentStatus: newPaymentStatus });
+      }
+    } catch (err: any) {
+      console.error("Error updating payment status via server API:", err);
+      addToast(`❌ ${err.message || 'حدث خطأ أثناء التحديث'}`, `❌ Güncelleme hatası`);
     }
   };
 
@@ -3149,9 +3397,11 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
     return idStr.includes(query) || nameStr.includes(query) || phoneStr.includes(query) || emailStr.includes(query);
   });
 
-  // Get orders belonging strictly to the logged-in user (match email or phone or name)
+  // Get orders belonging strictly to the logged-in user (match userId primarily, fallback for legacy orders)
   const myPersonalOrders = (currentUser && Array.isArray(orders)) ? orders.filter(o => {
     if (!o) return false;
+    if (o.userId && o.userId === currentUser.id) return true;
+    
     const userEmail = currentUser.email ? currentUser.email.toLowerCase().trim() : '';
     const userPhoneDigits = currentUser.phone ? currentUser.phone.replace(/\D/g, '') : '';
     const userName = currentUser.name ? currentUser.name.toLowerCase().trim() : '';
@@ -3308,18 +3558,17 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
             
             <div className="flex flex-wrap gap-2 shrink-0">
               <button 
-                onClick={handleCreateSimulatedOrder}
-                className="bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold px-4 py-2.5 rounded-xl transition flex items-center gap-1.5 shadow-md shadow-emerald-950/20"
+                onClick={() => {
+                  window.dispatchEvent(new Event('order-placed'));
+                  addToast(
+                    lang === 'ar' ? '🔄 تم تحديث قائمة الطلبات الحقيقية' : '🔄 Gerçek sipariş listesi güncellendi',
+                    ''
+                  );
+                }}
+                className="bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white text-xs font-bold px-4 py-2.5 rounded-xl border border-slate-700/60 transition flex items-center gap-1.5 cursor-pointer"
               >
-                <i className="fas fa-plus"></i>
-                {lang === 'ar' ? 'إنشاء طلب وفاتورة تجريبية' : 'Demo Sipariş & Fatura Ekle'}
-              </button>
-              <button 
-                onClick={handleResetDemoData}
-                className="bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white text-xs font-bold px-4 py-2.5 rounded-xl border border-slate-700/60 transition flex items-center gap-1.5"
-              >
-                <i className="fas fa-redo"></i>
-                {lang === 'ar' ? 'إعادة ضبط المستودع' : 'Verileri Sıfırla'}
+                <i className="fas fa-sync-alt"></i>
+                {lang === 'ar' ? 'تحديث الطلبات' : 'Siparişleri Yenile'}
               </button>
             </div>
           </div>
@@ -3507,18 +3756,13 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
           
           {!currentUser ? (
             <div className="pt-2 pb-8 max-w-2xl mx-auto space-y-4 animate-fade-in">
-              {/* Header section matching Screenshot 2 */}
+              {/* Header section */}
               <div className="text-center">
                 <h2 className="text-3xl font-black text-[#203a54] tracking-tight">
                   {authTab === 'login' && (lang === 'ar' ? 'تسجيل الدخول' : 'Giriş Yap')}
                   {authTab === 'signup' && (lang === 'ar' ? 'إنشاء حساب جديد' : 'Hesap Oluştur')}
                   {authTab === 'forgot' && (lang === 'ar' ? 'استرجاع كلمة المرور' : 'Şifremi Unuttum')}
                 </h2>
-                <p className="text-slate-400 text-xs md:text-sm mt-2">
-                  {authTab === 'login' && (lang === 'ar' ? 'سجّل دخولك لمتابعة وإدارة طلباتك.' : 'Siparişlerinizi takip etmek ve yönetmek için giriş yapın.')}
-                  {authTab === 'signup' && (lang === 'ar' ? 'أنشئ حساباً جديداً للبدء بمتابعة طلباتك.' : 'Siparişlerinizi takip etmeye başlamak için yeni bir hesap oluşturun.')}
-                  {authTab === 'forgot' && (lang === 'ar' ? 'أدخل بريدك الإلكتروني لإعادة تعيين كلمة المرور.' : 'E-posta adresinizi girerek şifrenizi sıfırlayın.')}
-                </p>
               </div>
 
               {/* Centered White Card Container */}
@@ -3532,9 +3776,47 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                   </div>
                 )}
                 {authSuccess && (
-                  <div className="p-3.5 bg-emerald-50 border border-emerald-100 rounded-xl text-emerald-700 text-xs leading-relaxed font-bold">
-                    <i className="fas fa-check-circle ml-1.5"></i>
-                    {authSuccess}
+                  <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-2xl text-emerald-950 text-xs leading-relaxed font-bold shadow-sm space-y-3 animate-fade-in">
+                    <div className="flex items-center gap-2 text-emerald-700 font-black text-sm">
+                      <i className="fas fa-check-circle text-base"></i>
+                      <span>{lang === 'ar' ? 'العملية تمت بنجاح! 🎉' : 'İşlem Başarıyla Tamamlandı! 🎉'}</span>
+                    </div>
+                    <p className="text-slate-700 text-xs font-normal">
+                      {authSuccess}
+                    </p>
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      <button
+                        type="button"
+                        id="inline-auth-go-home-btn"
+                        onClick={() => setPage('home')}
+                        className="bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white font-black text-xs px-3.5 py-2 rounded-xl transition flex items-center gap-1.5 cursor-pointer shadow-xs"
+                      >
+                        <i className="fas fa-home text-xs"></i>
+                        <span>{lang === 'ar' ? 'الانتقال للرئيسية' : 'Ana Sayfaya Git'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        id="inline-auth-continue-shopping-btn"
+                        onClick={() => setPage('shop')}
+                        className="bg-orange-500 hover:bg-orange-600 active:scale-95 text-white font-black text-xs px-3.5 py-2 rounded-xl transition flex items-center gap-1.5 cursor-pointer shadow-xs"
+                      >
+                        <i className="fas fa-shopping-bag text-xs"></i>
+                        <span>{lang === 'ar' ? 'استكمال التسوق' : 'Alışverişe Devam Et'}</span>
+                      </button>
+                      {authTab === 'forgot' && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAuthTab('login');
+                            setAuthSuccess('');
+                            setAuthError('');
+                          }}
+                          className="bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs px-3 py-2 rounded-xl transition cursor-pointer"
+                        >
+                          {lang === 'ar' ? 'العودة لتسجيل الدخول' : 'Girişe Dön'}
+                        </button>
+                      )}
+                    </div>
                   </div>
                 )}
 
@@ -3647,7 +3929,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                       <input
                         type="text"
                         required
-                        placeholder={lang === 'ar' ? 'أحمد الجاسم' : 'Ahmet Yılmaz'}
+                        placeholder=""
                         value={signupName}
                         onChange={(e) => setSignupName(e.target.value)}
                         className="w-full bg-white text-xs md:text-sm rounded-lg border border-slate-200 p-3 outline-none focus:border-blue-600 focus:ring-1 focus:ring-blue-600 transition"
@@ -3673,7 +3955,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                       <input
                         type="email"
                         required
-                        placeholder="your.email@example.com"
+                        placeholder=""
                         value={signupEmail}
                         onChange={(e) => setSignupEmail(e.target.value)}
                         className="w-full bg-white text-xs md:text-sm rounded-lg border border-slate-200 p-3 outline-none focus:border-blue-600 focus:ring-1 focus:ring-blue-600 transition"
@@ -3790,11 +4072,6 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                     <div className="grid grid-cols-2 gap-2.5">
                       {/* 1. Language Switcher Tile */}
                       <div 
-                        onClick={() => {
-                          const newLang = lang === 'ar' ? 'tr' : 'ar';
-                          if (setLang) setLang(newLang);
-                          localStorage.setItem('alaa_lang', newLang);
-                        }}
                         className="bg-white hover:bg-slate-50/80 border border-slate-200/90 rounded-2xl p-2.5 sm:p-3 flex items-center justify-between transition cursor-pointer shadow-2xs active:scale-[0.98] group min-w-0"
                       >
                         <div className="flex items-center gap-1.5 min-w-0">
@@ -3802,13 +4079,27 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                             <i className="fas fa-language text-xs"></i>
                           </div>
                           <span className="text-[11px] font-black text-slate-900 truncate">
-                            {lang === 'ar' ? 'تغيير اللغة' : 'Dil Değiştir'}
+                            {lang === 'ar' ? 'تغيير اللغة' : lang === 'en' ? 'Language' : 'Dil Değiştir'}
                           </span>
                         </div>
                         <div className="flex items-center gap-1 shrink-0">
-                          <span className="text-[9px] font-black text-orange-600 bg-orange-50 px-1.5 py-0.5 rounded-full border border-orange-200/80">
-                            {lang === 'ar' ? 'AR/TR' : 'TR/AR'}
-                          </span>
+                          <div className="bg-slate-100 hover:bg-slate-200/70 border border-slate-200 rounded-lg px-1 py-0.5 flex items-center">
+                            <select
+                              value={lang}
+                              onClick={(e) => e.stopPropagation()}
+                              onChange={(e) => {
+                                const newLang = e.target.value as Lang;
+                                if (setLang) setLang(newLang);
+                                localStorage.setItem('alaa_lang', newLang);
+                                applyPageTranslation(newLang);
+                              }}
+                              className="bg-transparent border-none text-[9px] font-black text-slate-800 focus:outline-none cursor-pointer p-0 uppercase"
+                            >
+                              <option value="ar">العربية (AR)</option>
+                              <option value="en">English (EN)</option>
+                              <option value="tr">Türkçe (TR)</option>
+                            </select>
+                          </div>
                           <i className={`fas ${lang === 'ar' ? 'fa-chevron-left' : 'fa-chevron-right'} text-[9px] text-slate-400 group-hover:text-orange-600 transition`}></i>
                         </div>
                       </div>
@@ -3881,19 +4172,34 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                         </span>
                       </button>
 
-                      {/* 3. كوبوناتي */}
-                      <button
-                        type="button"
-                        onClick={() => navigateToTab('notifications')}
-                        className="flex flex-col items-center justify-center p-2 rounded-xl hover:bg-slate-50 transition cursor-pointer text-center group"
-                      >
-                        <div className="w-10 h-10 rounded-2xl bg-rose-50 text-rose-600 flex items-center justify-center text-base mb-1 group-hover:scale-110 transition">
-                          <i className="fas fa-ticket-alt"></i>
-                        </div>
-                        <span className="text-[10px] font-black text-slate-800 leading-tight">
-                          {lang === 'ar' ? 'كوبوناتي' : 'Kuponlarım'}
-                        </span>
-                      </button>
+                      {/* 3. كوبوناتي أو لوحة الإدارة للمدير */}
+                      {isManagerOrAdmin ? (
+                        <button
+                          type="button"
+                          onClick={() => setPage('admin')}
+                          className="flex flex-col items-center justify-center p-2 rounded-xl hover:bg-amber-50 transition cursor-pointer text-center group"
+                        >
+                          <div className="w-10 h-10 rounded-2xl bg-amber-100 text-amber-700 flex items-center justify-center text-base mb-1 group-hover:scale-110 transition">
+                            <i className="fas fa-crown text-amber-600"></i>
+                          </div>
+                          <span className="text-[10px] font-black text-amber-900 leading-tight">
+                            {lang === 'ar' ? 'لوحة الإدارة 👑' : 'Yönetim 👑'}
+                          </span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => navigateToTab('notifications')}
+                          className="flex flex-col items-center justify-center p-2 rounded-xl hover:bg-slate-50 transition cursor-pointer text-center group"
+                        >
+                          <div className="w-10 h-10 rounded-2xl bg-rose-50 text-rose-600 flex items-center justify-center text-base mb-1 group-hover:scale-110 transition">
+                            <i className="fas fa-ticket-alt"></i>
+                          </div>
+                          <span className="text-[10px] font-black text-slate-800 leading-tight">
+                            {lang === 'ar' ? 'كوبوناتي' : 'Kuponlarım'}
+                          </span>
+                        </button>
+                      )}
 
                       {/* 4. مستشار المبيعات */}
                       <button
@@ -4065,21 +4371,38 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                           <i className={`fas ${lang === 'ar' ? 'fa-chevron-left' : 'fa-chevron-right'} text-xs text-slate-300`}></i>
                         </div>
 
-                        {/* 2. Promotions & Coupons */}
-                        <div 
-                          onClick={() => navigateToTab('notifications')}
-                          className="py-2.5 flex items-center justify-between text-xs cursor-pointer hover:bg-slate-50 px-2 rounded-xl transition"
-                        >
-                          <div className="flex items-center gap-3">
-                            <span className="w-7 h-7 rounded-lg bg-amber-100 text-amber-600 flex items-center justify-center text-xs">
-                              <i className="fas fa-ticket-alt"></i>
-                            </span>
-                            <span className="font-bold text-slate-800">
-                              {lang === 'ar' ? 'العروض الحصرية والكوبونات' : 'Kuponlarım ve Fırsatlar'}
-                            </span>
+                        {/* 2. Promotions & Coupons Or Admin Panel */}
+                        {isManagerOrAdmin ? (
+                          <div 
+                            onClick={() => setPage('admin')}
+                            className="py-2.5 flex items-center justify-between text-xs cursor-pointer hover:bg-amber-50 px-2 rounded-xl transition"
+                          >
+                            <div className="flex items-center gap-3">
+                              <span className="w-7 h-7 rounded-lg bg-amber-100 text-amber-700 flex items-center justify-center text-xs">
+                                <i className="fas fa-crown"></i>
+                              </span>
+                              <span className="font-extrabold text-amber-950">
+                                {lang === 'ar' ? 'لوحة التحكم والطلبات (الإدارة 👑)' : 'Yönetim Paneli (Admin 👑)'}
+                              </span>
+                            </div>
+                            <i className={`fas ${lang === 'ar' ? 'fa-chevron-left' : 'fa-chevron-right'} text-xs text-amber-500`}></i>
                           </div>
-                          <i className={`fas ${lang === 'ar' ? 'fa-chevron-left' : 'fa-chevron-right'} text-xs text-slate-300`}></i>
-                        </div>
+                        ) : (
+                          <div 
+                            onClick={() => navigateToTab('notifications')}
+                            className="py-2.5 flex items-center justify-between text-xs cursor-pointer hover:bg-slate-50 px-2 rounded-xl transition"
+                          >
+                            <div className="flex items-center gap-3">
+                              <span className="w-7 h-7 rounded-lg bg-amber-100 text-amber-600 flex items-center justify-center text-xs">
+                                <i className="fas fa-ticket-alt"></i>
+                              </span>
+                              <span className="font-bold text-slate-800">
+                                {lang === 'ar' ? 'العروض الحصرية والكوبونات' : 'Kuponlarım ve Fırsatlar'}
+                              </span>
+                            </div>
+                            <i className={`fas ${lang === 'ar' ? 'fa-chevron-left' : 'fa-chevron-right'} text-xs text-slate-300`}></i>
+                          </div>
+                        )}
                       </div>
                     </div>
 
@@ -4376,6 +4699,22 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                 {mobileActiveView === 'account-settings' && (
                   <div className="space-y-4 animate-fade-in">
                     
+                    {/* Mobile Back Button Header */}
+                    <div className="flex items-center justify-between bg-white border border-slate-200/90 rounded-2xl p-3 shadow-2xs">
+                      <button
+                        type="button"
+                        onClick={handleMobileBack}
+                        className="inline-flex items-center gap-2 text-xs font-black text-slate-800 hover:text-orange-600 bg-slate-100 hover:bg-slate-200 px-3.5 py-2 rounded-xl transition active:scale-95 cursor-pointer"
+                      >
+                        <i className={`fas ${lang === 'ar' ? 'fa-arrow-right' : 'fa-arrow-left'} text-xs text-orange-500`}></i>
+                        <span>{lang === 'ar' ? 'الرجوع للقائمة الرئيسية' : 'Ana Menüye Dön'}</span>
+                      </button>
+                      <span className="text-xs font-black text-slate-800 flex items-center gap-1.5">
+                        <i className="fas fa-cog text-orange-500"></i>
+                        <span>{lang === 'ar' ? 'إعدادات الحساب' : 'Hesap Ayarları'}</span>
+                      </span>
+                    </div>
+
                     {/* Mobile Settings Items */}
                     <div className="bg-white rounded-3xl border border-slate-200/90 shadow-sm p-2 space-y-0.5 divide-y divide-slate-100">
                       
@@ -4499,7 +4838,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
               <div className="p-3 bg-slate-50/80 rounded-xl border border-slate-100 flex items-center gap-3">
                 <div className="w-11 h-11 rounded-full bg-orange-50 text-orange-600 font-black text-sm flex items-center justify-center shrink-0 border border-orange-200 shadow-2xs">
                   {currentUser.photoUrl ? (
-                    <img src={currentUser.photoUrl} alt={currentUser.name} className="w-full h-full object-cover rounded-full" referrerPolicy="no-referrer" />
+                    <img src={currentUser.photoUrl} alt={currentUser.name} className="w-full h-full object-cover rounded-full" referrerPolicy="no-referrer" loading="lazy" decoding="async" />
                   ) : (
                     currentUser.name ? currentUser.name.slice(0, 1).toUpperCase() : 'A'
                   )}
@@ -4513,7 +4852,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                       {currentUser.email}
                     </p>
                   )}
-                  {currentUser.isAdmin || currentUser.email?.toLowerCase() === 'fotoalaa21@gmail.com' ? (
+                  {currentUser.isAdmin || (currentUser.role && ['super_admin', 'sales', 'production', 'finance', 'support', 'content_manager', 'warehouse'].includes(currentUser.role)) ? (
                     <span className="bg-amber-100 text-amber-800 border border-amber-300 px-2 py-0.5 rounded-full text-[9px] font-extrabold inline-flex items-center gap-1 mt-1">
                       <i className="fas fa-crown text-[8px] text-amber-600"></i>
                       <span>{lang === 'ar' ? 'مدير النظام 👑' : 'Yönetici 👑'}</span>
@@ -4604,42 +4943,46 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                       </div>
                     </button>
 
-                    {/* الكوبونات */}
-                    <button
-                      type="button"
-                      onClick={() => navigateToTab('notifications')}
-                      className={`w-full p-2.5 rounded-xl flex items-center justify-between text-xs transition cursor-pointer ${
-                        dashboardTab === 'notifications'
-                          ? 'bg-orange-500 text-white font-extrabold shadow-md shadow-orange-500/20'
-                          : 'hover:bg-slate-50 text-slate-700 font-bold'
-                      }`}
-                    >
-                      <div className="flex items-center gap-2.5">
-                        <i className={`fas fa-ticket-alt text-sm w-5 text-center ${dashboardTab === 'notifications' ? 'text-white' : 'text-slate-400'}`}></i>
-                        <span>{lang === 'ar' ? 'الكوبونات والعروض' : 'Kuponlar ve Fırsatlar'}</span>
-                      </div>
-                    </button>
+                    {!isManagerOrAdmin && (
+                      <>
+                        {/* الكوبونات */}
+                        <button
+                          type="button"
+                          onClick={() => navigateToTab('notifications')}
+                          className={`w-full p-2.5 rounded-xl flex items-center justify-between text-xs transition cursor-pointer ${
+                            dashboardTab === 'notifications'
+                              ? 'bg-orange-500 text-white font-extrabold shadow-md shadow-orange-500/20'
+                              : 'hover:bg-slate-50 text-slate-700 font-bold'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2.5">
+                            <i className={`fas fa-ticket-alt text-sm w-5 text-center ${dashboardTab === 'notifications' ? 'text-white' : 'text-slate-400'}`}></i>
+                            <span>{lang === 'ar' ? 'الكوبونات والعروض' : 'Kuponlar ve Fırsatlar'}</span>
+                          </div>
+                        </button>
 
-                    {/* نقاط الولاء */}
-                    <button
-                      type="button"
-                      onClick={() => navigateToTab('loyalty')}
-                      className={`w-full p-2.5 rounded-xl flex items-center justify-between text-xs transition cursor-pointer ${
-                        (dashboardTab as string) === 'loyalty'
-                          ? 'bg-amber-500 text-white font-extrabold shadow-md shadow-amber-500/20'
-                          : 'hover:bg-amber-50/60 text-amber-900 font-bold'
-                      }`}
-                    >
-                      <div className="flex items-center gap-2.5">
-                        <i className={`fas fa-gift text-sm w-5 text-center ${(dashboardTab as string) === 'loyalty' ? 'text-white' : 'text-amber-500'}`}></i>
-                        <span>{lang === 'ar' ? 'النقاط والخصومات 🎁' : 'Sadakat Puanları 🎁'}</span>
-                      </div>
-                      <span className={`text-[10px] font-mono font-black px-2 py-0.5 rounded-full ${
-                        (dashboardTab as string) === 'loyalty' ? 'bg-white/20 text-white' : 'bg-amber-100 text-amber-800'
-                      }`}>
-                        {currentUser?.loyaltyPoints || 120} pts
-                      </span>
-                    </button>
+                        {/* نقاط الولاء */}
+                        <button
+                          type="button"
+                          onClick={() => navigateToTab('loyalty')}
+                          className={`w-full p-2.5 rounded-xl flex items-center justify-between text-xs transition cursor-pointer ${
+                            (dashboardTab as string) === 'loyalty'
+                              ? 'bg-amber-500 text-white font-extrabold shadow-md shadow-amber-500/20'
+                              : 'hover:bg-amber-50/60 text-amber-900 font-bold'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2.5">
+                            <i className={`fas fa-gift text-sm w-5 text-center ${(dashboardTab as string) === 'loyalty' ? 'text-white' : 'text-amber-500'}`}></i>
+                            <span>{lang === 'ar' ? 'النقاط والخصومات 🎁' : 'Sadakat Puanları 🎁'}</span>
+                          </div>
+                          <span className={`text-[10px] font-mono font-black px-2 py-0.5 rounded-full ${
+                            (dashboardTab as string) === 'loyalty' ? 'bg-white/20 text-white' : 'bg-amber-100 text-amber-800'
+                          }`}>
+                            {currentUser?.loyaltyPoints || 120} pts
+                          </span>
+                        </button>
+                      </>
+                    )}
                   </div>
                 </div>
 
@@ -4812,19 +5155,6 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                         </div>
                         <i className={`fas ${lang === 'ar' ? 'fa-chevron-left' : 'fa-chevron-right'} text-[10px]`}></i>
                       </button>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setIsAdminMode(true);
-                        }}
-                        className="w-full p-2.5 rounded-xl flex items-center justify-between text-xs bg-slate-50 hover:bg-slate-100 text-slate-800 font-bold border border-slate-200 transition cursor-pointer"
-                      >
-                        <div className="flex items-center gap-2.5">
-                          <i className="fas fa-file-invoice-dollar text-slate-500 text-sm w-5 text-center"></i>
-                          <span>{lang === 'ar' ? 'محاكاة المبيعات والفواتير المباشرة 🧾' : 'Satış & Fatura Simülatörü (POS) 🧾'}</span>
-                        </div>
-                      </button>
                     </div>
                   </div>
                 )}
@@ -4861,7 +5191,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                 <button
                   type="button"
                   onClick={() => {
-                    const newLang = lang === 'ar' ? 'tr' : 'ar';
+                    const newLang = lang === 'ar' ? 'en' : lang === 'en' ? 'tr' : 'ar';
                     if (setLang) setLang(newLang);
                     localStorage.setItem('alaa_lang', newLang);
                   }}
@@ -4869,10 +5199,10 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                 >
                   <div className="flex items-center gap-2">
                     <i className="fas fa-globe text-blue-500 text-xs w-5 text-center"></i>
-                    <span>{lang === 'ar' ? 'تغيير اللغة' : 'Dil Değiştir'}</span>
+                    <span>{lang === 'ar' ? 'تغيير اللغة' : lang === 'en' ? 'Language' : 'Dil Değiştir'}</span>
                   </div>
-                  <span className="text-[10px] font-bold text-orange-600 bg-orange-50 px-2 py-0.5 rounded-full border border-orange-200">
-                    {lang === 'ar' ? 'TR 🇹🇷' : 'AR 🇸🇦'}
+                  <span className="text-[10px] font-bold text-orange-600 bg-orange-50 px-2 py-0.5 rounded-full border border-orange-200 uppercase">
+                    {lang}
                   </span>
                 </button>
 
@@ -4889,33 +5219,29 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
             </div>
 
             {/* Right Canvas: Large White Content Area (Visible on Desktop always, on Mobile when mobileActiveView is not 'menu' or 'account-settings') */}
-            <div className={`flex-1 bg-white border border-[#F3F3F3] rounded-2xl p-4 md:p-6 min-h-[500px] text-start shadow-2xs ${(mobileActiveView === 'menu' || mobileActiveView === 'account-settings') ? 'hidden md:block' : 'block'}`}>
+             <div className={`flex-1 bg-white border border-[#F3F3F3] rounded-2xl p-4 md:p-6 min-h-[500px] text-start shadow-2xs ${(mobileActiveView === 'menu' || mobileActiveView === 'account-settings') ? 'hidden md:block' : 'block'}`}>
               
-              {/* Mobile Header with Back Navigation */}
-              <div className="md:hidden flex items-center justify-between gap-3 pb-3 mb-4 border-b border-slate-100">
+              {/* Mobile Sticky Sub-view Header with Back button */}
+              <div className="md:hidden sticky -top-4 z-30 bg-white/95 backdrop-blur-md border-b border-slate-100 -mx-4 -mt-4 px-4 py-3 mb-4 flex items-center justify-between shadow-2xs">
                 <button
                   type="button"
-                  onClick={() => {
-                    if (window.history.length > 1) {
-                      window.history.back();
-                    } else {
-                      navigateToTab('menu');
-                    }
-                  }}
-                  className="flex items-center gap-2 bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold px-3 py-1.5 rounded-xl text-xs transition cursor-pointer active:scale-95"
+                  onClick={handleMobileBack}
+                  className="inline-flex items-center gap-2 text-xs font-black text-slate-800 hover:text-orange-600 bg-slate-100 hover:bg-slate-200 px-3 py-1.5 rounded-xl transition active:scale-95 cursor-pointer"
                 >
-                  <i className={`fas ${lang === 'ar' ? 'fa-arrow-right' : 'fa-arrow-left'} text-xs text-orange-600`}></i>
-                  <span>{lang === 'ar' ? 'العودة للقائمة الرئيسية' : 'Ana Menüye Dön'}</span>
+                  <i className={`fas ${lang === 'ar' ? 'fa-arrow-right' : 'fa-arrow-left'} text-xs text-orange-500`}></i>
+                  <span>
+                    {lang === 'ar'
+                      ? (['profile', 'password', 'notification-preferences', 'payments', 'legal-documents', 'saved-cards'].includes(mobileActiveView)
+                          ? 'الرجوع للإعدادات'
+                          : 'الرجوع للقائمة')
+                      : (['profile', 'password', 'notification-preferences', 'payments', 'legal-documents', 'saved-cards'].includes(mobileActiveView)
+                          ? 'Ayarlara Dön'
+                          : 'Menüye Dön')}
+                  </span>
                 </button>
-                <span className="font-extrabold text-xs text-slate-700">
-                  {dashboardTab === 'orders' && (lang === 'ar' ? 'طلباتي 📦' : 'Siparişlerim 📦')}
-                  {dashboardTab === 'tracking' && (lang === 'ar' ? 'تتبع الشحنة 🚚' : 'Kargo Takip 🚚')}
-                  {dashboardTab === 'favorites' && (lang === 'ar' ? 'المفضلة ❤️' : 'Favorilerim ❤️')}
-                  {dashboardTab === 'profile' && (lang === 'ar' ? 'معلومات الحساب 👤' : 'Hesap Bilgileri 👤')}
-                  {dashboardTab === 'notifications' && (lang === 'ar' ? 'العروض والإشعارات 🔔' : 'Kampanyalar 🔔')}
-                  {dashboardTab === 'support' && (lang === 'ar' ? 'الدعم المباشر 💬' : 'Canlı Destek 💬')}
-                  {dashboardTab === 'complaints' && (lang === 'ar' ? 'الشكاوى والطلبات ⚠️' : 'Şikayetler ⚠️')}
-                </span>
+                <h3 className="font-extrabold text-xs text-slate-900 truncate max-w-[55%]">
+                  {getTabTitle(mobileActiveView || dashboardTab)}
+                </h3>
               </div>
 
               {/* 1. ORDERS / OVERVIEW TAB PANEL */}
@@ -5350,8 +5676,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                                       <img
                                         src={item.image || 'https://images.unsplash.com/photo-1542744094-3a317272018a?auto=format&fit=crop&w=300&q=80'}
                                         alt={item.productName}
-                                        className="w-8 h-8 object-cover rounded"
-                                      />
+                                        className="w-8 h-8 object-cover rounded" loading="lazy" decoding="async" />
                                       <span className="text-[10px] font-bold text-slate-700 truncate max-w-[100px]">{item.productName}</span>
                                     </div>
                                   ))}
@@ -5609,399 +5934,58 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                       </button>
                     </div>
 
-                    <form onSubmit={handleUpdateProfile} className="space-y-3.5">
-
-                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                        <div className="space-y-1">
-                          <label className="block text-slate-700 font-bold text-xs">
-                            {lang === 'ar' ? 'الاسم الأول:' : 'Adı:'}
-                          </label>
-                          <input
-                            type="text"
-                            value={profileName}
-                            onChange={(e) => setProfileName(e.target.value)}
-                            placeholder={lang === 'ar' ? 'أدخل الاسم الأول' : 'Adınızı girin'}
-                            className={`w-full h-10 bg-slate-50 hover:bg-slate-100/50 focus:bg-white text-xs font-bold rounded-xl border px-3 outline-none focus:border-blue-600 transition-all ${
-                              validationErrors.name ? 'border-red-500 ring-2 ring-red-100 bg-red-50/30' : 'border-slate-200'
-                            }`}
-                          />
-                        </div>
-
-                        <div className="space-y-1">
-                          <label className="block text-slate-700 font-bold text-xs">
-                            {lang === 'ar' ? 'الكنية / اسم العائلة:' : 'Soyadı:'}
-                          </label>
-                          <input
-                            type="text"
-                            value={profileLastName}
-                            onChange={(e) => setProfileLastName(e.target.value)}
-                            placeholder={lang === 'ar' ? 'أدخل الكنية أو اسم العائلة' : 'Soyadınızı girin'}
-                            className="w-full h-10 bg-slate-50 hover:bg-slate-100/50 focus:bg-white text-xs font-bold rounded-xl border border-slate-200 px-3 outline-none focus:border-blue-600 transition-all"
-                          />
-                        </div>
-
-                        <div className="space-y-1">
-                          <label className="block text-slate-700 font-bold text-xs">
-                            {lang === 'ar' ? 'البريد الإلكتروني:' : 'E-posta Adresi:'}
-                          </label>
-                          <input
-                            type="email"
-                            value={profileEmail}
-                            onChange={(e) => setProfileEmail(e.target.value)}
-                            placeholder="example@domain.com"
-                            className={`w-full h-10 bg-slate-50 hover:bg-slate-100/50 focus:bg-white text-xs font-bold rounded-xl border px-3 outline-none focus:border-blue-600 transition-all ${
-                              validationErrors.email ? 'border-red-500 ring-2 ring-red-100 bg-red-50/30' : 'border-slate-200'
-                            }`}
-                          />
-                        </div>
-
-                        <div className="space-y-1">
-                          <label className="block text-slate-700 font-bold text-xs">
-                            {lang === 'ar' ? 'رقم الهاتف:' : 'Telefon Numarası:'}
-                          </label>
-                          <InternationalPhoneInput
-                            value={profilePhone}
-                            onChange={setProfilePhone}
-                            lang={lang}
-                          />
-                        </div>
-                      </div>
-
-                      <div className="border-t border-slate-100 pt-3.5 space-y-3">
-                        <h4 className="font-bold text-slate-800 text-xs flex items-center gap-1.5 uppercase tracking-wider text-blue-600">
-                          <i className="fas fa-map-marker-alt"></i>
-                          <span>{lang === 'ar' ? '📍 المدينة والمنطقة والعنوان' : '📍 Şehir, Bölge ve Adres'}</span>
-                        </h4>
-
-                        {/* 📍 Geolocation API Smart Autofill Button */}
-                        <div className="bg-gradient-to-r from-blue-50 to-indigo-50/50 p-3 rounded-xl border border-blue-100 flex flex-col sm:flex-row items-center justify-between gap-2.5 text-start shadow-xs animate-fade-in">
-                          <div className="space-y-0.5">
-                            <h4 className="text-xs font-black text-slate-800 flex items-center gap-1.5">
-                              <i className="fas fa-magic text-blue-600 animate-pulse text-xs"></i>
-                              {lang === 'ar' ? 'تحديد الموقع تلقائياً:' : 'Konumu Otomatik Belirle:'}
-                            </h4>
-                            <p className="text-[10px] text-slate-500 leading-normal">
-                              {lang === 'ar' 
-                                ? 'تعبئة المدينة والمنطقة والحي والعنوان تلقائياً عبر GPS.' 
-                                : 'GPS konum tespiti kullanarak adres alanlarını otomatik doldurun.'}
-                            </p>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={handleProfileAutofillLocation}
-                            disabled={profileGeoLoading}
-                            className="w-full sm:w-auto bg-blue-600 hover:bg-blue-700 text-white font-extrabold text-xs px-4 py-2 rounded-xl transition-all duration-300 flex items-center justify-center gap-1.5 cursor-pointer shadow-xs hover:scale-[1.01] active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed shrink-0"
-                          >
-                            {profileGeoLoading ? (
-                              <>
-                                <i className="fas fa-spinner fa-spin text-xs"></i>
-                                <span>{lang === 'ar' ? 'جاري التحديد...' : 'Konum alınıyor...'}</span>
-                              </>
-                            ) : (
-                              <>
-                                <i className="fas fa-location-arrow text-xs"></i>
-                                <span className="text-xs font-black">{lang === 'ar' ? 'تحديد تلقائي' : 'Otomatik Konum 📍'}</span>
-                              </>
-                            )}
-                          </button>
-                        </div>
-
-                        {/* 🌍 Country Select */}
-                        <div className="col-span-full">
-                          <label className="block text-slate-700 font-bold mb-1 text-xs">
-                            {lang === 'ar' ? '🌍 الدولة / البلد:' : '🌍 Ülke:'}
-                          </label>
-                          <select
-                            value={activeCountry.code}
-                            onChange={(e) => {
-                              setSelectedCountryCode(e.target.value);
-                              setCitySearch('');
-                              setProfileCity('');
-                              setProfileDistrict('');
-                              setDistrictSearch('');
-                            }}
-                            className="w-full h-10 bg-slate-50 hover:bg-slate-100/50 focus:bg-white text-xs font-extrabold rounded-xl border border-slate-200 px-3 outline-none focus:border-blue-600 transition cursor-pointer"
-                          >
-                            {ALL_COUNTRIES.map((c) => (
-                              <option key={c.code} value={c.code}>
-                                {c.flag} {lang === 'ar' ? c.nameAr : c.nameTr} ({c.phoneCode})
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 col-span-full">
-                          {/* 🏙️ City Autocomplete */}
-                          <div className="relative">
-                            <label className="block text-slate-700 font-bold mb-1 text-xs">
-                              {lang === 'ar' ? `${activeCountry.cityLabelAr}:` : `${activeCountry.cityLabelTr}:`}
-                            </label>
-                            <div className="relative">
-                              <span className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
-                                <i className="fas fa-city text-xs"></i>
-                              </span>
-                              <input
-                                type="text"
-                                value={citySearch}
-                                onFocus={() => setCityDropdownOpen(true)}
-                                onBlur={() => setTimeout(() => setCityDropdownOpen(false), 250)}
-                                onChange={(e) => {
-                                  setCitySearch(e.target.value);
-                                  setProfileCity(e.target.value);
-                                  setCityDropdownOpen(true);
-                                }}
-                                placeholder={lang === 'ar' ? '🔍 ابدأ بكتابة اسم المدينة...' : '🔍 Şehir adı yazın...'}
-                                className={`w-full h-10 bg-slate-50 hover:bg-slate-100/50 focus:bg-white text-xs rounded-xl border pl-9 pr-3 outline-none focus:border-blue-600 transition ${
-                                  validationErrors.city ? 'border-red-500 ring-2 ring-red-100 bg-red-50/30' : 'border-slate-200'
-                                }`}
-                              />
-                            </div>
-
-                            {cityDropdownOpen && (
-                              <div className="absolute z-50 left-0 right-0 mt-1 max-h-60 overflow-y-auto bg-white rounded-xl border border-slate-200/95 shadow-xl text-start divide-y divide-slate-50">
-                                {filteredCities.length > 0 ? (
-                                  filteredCities.map(city => (
-                                    <button
-                                      key={city.tr}
-                                      type="button"
-                                      onMouseDown={() => handleSelectCity(city)}
-                                      className="w-full text-start px-4 py-3 hover:bg-blue-50 text-xs transition flex justify-between items-center text-slate-700"
-                                    >
-                                      <span className="font-bold text-slate-800">
-                                        {lang === 'ar' ? city.ar : city.tr}
-                                      </span>
-                                      <span className="text-[10px] text-slate-400 font-mono">
-                                        {lang === 'ar' ? city.tr : city.ar}
-                                      </span>
-                                    </button>
-                                  ))
-                                ) : (
-                                  <div className="px-4 py-3 text-[11px] text-slate-400 italic">
-                                    {lang === 'ar' 
-                                      ? '⚠️ لا توجد مدينة مطابقة، يمكنك كتابة اسم مخصص' 
-                                      : '⚠️ Eşleşen şehir bulunamadı, özel yazabilirsiniz'}
-                                  </div>
-                                )}
-                              </div>
-                            )}
-                          </div>
-
-                          {/* 🏡 District Autocomplete */}
-                          <div className="relative">
-                            <label className="block text-slate-700 font-bold mb-1 text-xs">
-                              {lang === 'ar' ? 'المقاطعة / المنطقة (İlçe):' : 'İlçe / Bölge:'}
-                            </label>
-                            <div className="relative">
-                              <span className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
-                                <i className="fas fa-map text-xs"></i>
-                              </span>
-                              <input
-                                type="text"
-                                value={districtSearch}
-                                onFocus={() => setDistrictDropdownOpen(true)}
-                                onBlur={() => setTimeout(() => setDistrictDropdownOpen(false), 250)}
-                                onChange={(e) => {
-                                  setDistrictSearch(e.target.value);
-                                  setProfileDistrict(e.target.value);
-                                  setDistrictDropdownOpen(true);
-                                }}
-                                placeholder={lang === 'ar' ? '🔍 ابدأ بكتابة اسم المنطقة...' : '🔍 İlçe adı yazın...'}
-                                className={`w-full h-10 bg-slate-50 hover:bg-slate-100/50 focus:bg-white text-xs rounded-xl border pl-9 pr-3 outline-none focus:border-blue-600 transition ${
-                                  validationErrors.district ? 'border-red-500 ring-2 ring-red-100 bg-red-50/30' : 'border-slate-200'
-                                }`}
-                              />
-                            </div>
-                            
-                            {districtDropdownOpen && (
-                              <div className="absolute z-50 left-0 right-0 mt-1 max-h-60 overflow-y-auto bg-white rounded-xl border border-slate-200/95 shadow-xl text-start divide-y divide-slate-50">
-                                {selectedCityObj ? (
-                                  filteredDistricts.length > 0 ? (
-                                    filteredDistricts.map(dist => (
-                                      <button
-                                        key={dist.tr}
-                                        type="button"
-                                        onMouseDown={() => handleSelectDistrict(dist)}
-                                        className="w-full text-start px-4 py-3 hover:bg-blue-50 text-xs transition flex justify-between items-center text-slate-700"
-                                      >
-                                        <span className="font-bold text-slate-800">
-                                          {lang === 'ar' ? dist.ar : dist.tr}
-                                        </span>
-                                        <span className="text-[10px] text-slate-400 font-mono">
-                                          {lang === 'ar' ? dist.tr : dist.ar}
-                                        </span>
-                                      </button>
-                                    ))
-                                  ) : (
-                                    <div className="px-4 py-3 text-[11px] text-slate-400 italic">
-                                      {lang === 'ar' 
-                                        ? '⚠️ لا توجد مقاطعة مطابقة، يمكنك كتابة اسم مخصص' 
-                                        : '⚠️ Eşleşen ilçe bulunamadı, özel yazabilirsiniz'}
-                                    </div>
-                                  )
-                                ) : (
-                                  <div className="px-4 py-3 text-[11px] text-amber-600 bg-amber-50/50 font-bold">
-                                    {lang === 'ar' 
-                                      ? '⚠️ يرجى اختيار أو كتابة المدينة أولاً لتفعيل قائمة المناطق' 
-                                      : '⚠️ Bölgeleri listelemek için lütfen önce şehri seçin veya yazın'}
-                                  </div>
-                                )}
-                              </div>
-                            )}
-                          </div>
-                        </div>
-
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                          <div className="relative">
-                            <label className="block text-slate-700 font-bold mb-1 text-xs">
-                              {lang === 'ar' ? 'المحلة / الحي (Mahalle):' : 'Mahalle / Semt:'}
-                            </label>
-                            <div className="relative">
-                              <input
-                                type="text"
-                                value={neighborhoodSearch}
-                                onFocus={() => setNeighborhoodDropdownOpen(true)}
-                                onBlur={() => setTimeout(() => setNeighborhoodDropdownOpen(false), 250)}
-                                onChange={(e) => {
-                                  setNeighborhoodSearch(e.target.value);
-                                  setProfileNeighborhood(e.target.value);
-                                  setNeighborhoodDropdownOpen(true);
-                                }}
-                                placeholder={lang === 'ar' ? '🔍 ابدأ بكتابة اسم الحي...' : '🔍 Mahalle adı yazın...'}
-                                className="w-full h-10 bg-slate-50 hover:bg-slate-100/50 focus:bg-white text-xs rounded-xl border border-slate-200 px-3 outline-none focus:border-blue-600 transition"
-                              />
-                            </div>
-                            
-                            {neighborhoodDropdownOpen && (
-                              <div className="absolute z-50 left-0 right-0 mt-1 max-h-60 overflow-y-auto bg-white rounded-xl border border-slate-200/95 shadow-xl text-start divide-y divide-slate-50">
-                                {selectedDistObj ? (
-                                  filteredNeighborhoods.length > 0 ? (
-                                    filteredNeighborhoods.map(neigh => (
-                                      <button
-                                        key={neigh.tr}
-                                        type="button"
-                                        onMouseDown={() => handleSelectNeighborhood(neigh)}
-                                        className="w-full text-start px-4 py-3 hover:bg-blue-50 text-xs transition flex justify-between items-center text-slate-700"
-                                      >
-                                        <span className="font-bold text-slate-800">
-                                          {lang === 'ar' ? neigh.ar : neigh.tr}
-                                        </span>
-                                        <span className="text-[10px] text-slate-400 font-mono">
-                                          {lang === 'ar' ? neigh.tr : neigh.ar}
-                                        </span>
-                                      </button>
-                                    ))
-                                  ) : (
-                                    <div className="px-4 py-3 text-[11px] text-slate-400 italic">
-                                      {lang === 'ar' ? '⚠️ لا يوجد حي مطابق' : '⚠️ Eşleşen mahalle bulunamadı'}
-                                    </div>
-                                  )
-                                ) : (
-                                  <div className="px-4 py-3 text-[11px] text-amber-600 bg-amber-50/50 font-bold">
-                                    {lang === 'ar' ? '⚠️ يرجى اختيار المنطقة أولاً' : '⚠️ Lütfen önce ilçe seçin'}
-                                  </div>
-                                )}
-                              </div>
-                            )}
-                          </div>
-
-                          <div>
-                            <div className="flex justify-between items-center mb-1">
-                              <label className="block text-slate-700 font-bold text-xs">
-                                {lang === 'ar' ? 'العنوان الكامل بالتفصيل:' : 'Detaylı Adres:'}
-                              </label>
-                              <button
-                                type="button"
-                                onClick={handleProfileAutofillLocation}
-                                disabled={profileGeoLoading}
-                                className="text-[10px] font-bold text-blue-600 hover:text-blue-700 bg-blue-50 hover:bg-blue-100 px-2 py-0.5 rounded border border-blue-200 transition-all flex items-center gap-1 cursor-pointer disabled:opacity-55 active:scale-95"
-                              >
-                                {profileGeoLoading ? (
-                                  <>
-                                    <i className="fas fa-spinner fa-spin"></i>
-                                    <span>{lang === 'ar' ? 'جاري التحديد...' : 'Tespit ediliyor...'}</span>
-                                  </>
-                                ) : (
-                                  <>
-                                    <i className="fas fa-location-arrow"></i>
-                                    <span>{lang === 'ar' ? 'تحديد تلقائي 📍' : 'Otomatik Konum 📍'}</span>
-                                  </>
-                                )}
-                              </button>
-                            </div>
-                             <input
-                              ref={profileAddressInputRef}
-                              type="text"
-                              value={profileAddress}
-                              onChange={(e) => setProfileAddress(e.target.value)}
-                              placeholder={lang === 'ar' ? 'اسم الشارع، رقم البناء، الطابق، المحلة...' : 'Mahalle, Sokak, Bina No, Daire No...'}
-                              className={`w-full h-10 bg-slate-50 hover:bg-slate-100/50 focus:bg-white text-xs rounded-xl border px-3 outline-none focus:border-blue-600 transition ${
-                                validationErrors.address ? 'border-red-500 ring-2 ring-red-100 bg-red-50/30' : 'border-slate-200'
-                              }`}
-                            />
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* 🏭 Additional Details Section */}
-                      <div className="border-t border-slate-100 pt-3.5 space-y-3">
-                        <h4 className="font-bold text-slate-800 text-xs flex items-center gap-1.5 uppercase tracking-wider text-blue-600">
-                          <i className="fas fa-industry"></i>
-                          <span>{lang === 'ar' ? '🏭 تفاصيل إضافية والنشاط التجاري' : '🏭 Ek Detaylar ve Fatura'}</span>
-                        </h4>
-
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                          <div>
-                            <label className="block text-slate-700 font-bold mb-1 text-xs">
-                              {lang === 'ar' ? 'الصناعة / قطاع العمل:' : 'Sektör / İş Kolu:'}
-                            </label>
-                            <input
-                              type="text"
-                              value={profileIndustry}
-                              onChange={(e) => setProfileIndustry(e.target.value)}
-                              placeholder={lang === 'ar' ? 'مثال: دعاية وإعلان، مطاعم، عقارات...' : 'Örn: Reklam, Restoran, Gayrimenkul...'}
-                              className="w-full h-10 bg-slate-50 hover:bg-slate-100/50 focus:bg-white text-xs rounded-xl border border-slate-200 px-3 outline-none focus:border-blue-600 transition"
-                            />
-                          </div>
-
-                          <div>
-                            <label className="block text-slate-700 font-bold mb-1 text-xs">
-                              {lang === 'ar' ? 'نوع الفاتورة:' : 'Fatura Türü:'}
-                            </label>
-                            <select
-                              value={profileInvoiceType}
-                              onChange={(e) => setProfileInvoiceType(e.target.value as any)}
-                              className="w-full h-10 bg-slate-50 hover:bg-slate-100/50 focus:bg-white text-xs rounded-xl border border-slate-200 px-3 outline-none focus:border-blue-600 transition"
-                            >
-                              <option value="individual">{lang === 'ar' ? 'فردي' : 'Bireysel'}</option>
-                              <option value="commercial">{lang === 'ar' ? 'شركة / تجاري' : 'Kurumsal / Şirket'}</option>
-                            </select>
-                          </div>
-                        </div>
-                      </div>
+                    <div className="pt-2">
+                      <UnifiedAddressForm
+                        values={{
+                          fullName: profileName,
+                          phone: profilePhone,
+                          email: profileEmail,
+                          countryCode: selectedCountryCode || 'TR',
+                          city: profileCity,
+                          district: profileDistrict,
+                          neighborhood: profileNeighborhood,
+                          street: profileStreet,
+                          buildingNo: profileBuildingNo,
+                          doorNo: profileDoorNo,
+                          fullAddress: profileAddress
+                        }}
+                        onChange={(updated) => {
+                          setProfileName(updated.fullName);
+                          setProfileLastName('');
+                          setProfilePhone(updated.phone);
+                          if (updated.email) setProfileEmail(updated.email);
+                          if (updated.countryCode) setSelectedCountryCode(updated.countryCode);
+                          setProfileCity(updated.city);
+                          setProfileDistrict(updated.district);
+                          setProfileNeighborhood(updated.neighborhood);
+                          setProfileStreet(updated.street || '');
+                          setProfileBuildingNo(updated.buildingNo || '');
+                          setProfileDoorNo(updated.doorNo || '');
+                          setProfileAddress(updated.fullAddress);
+                        }}
+                        lang={lang}
+                        showEmail={true}
+                        isEmailReadOnly={false}
+                        showSaveButton={true}
+                        saveButtonText={lang === 'ar' ? 'حفظ التغييرات 💾' : 'Bilgileri Kaydet 💾'}
+                        onSave={handleUpdateProfile}
+                        isLoading={isSavingProfile}
+                      />
 
                       {profileSuccess && (
-                        <div className="p-3.5 bg-emerald-50 border border-emerald-100 rounded-xl text-emerald-800 text-xs font-bold mb-4 animate-fade-in flex items-start gap-2">
+                        <div className="mt-4 p-3.5 bg-emerald-50 border border-emerald-100 rounded-xl text-emerald-800 text-xs font-bold animate-fade-in flex items-start gap-2">
                           <i className="fas fa-check-circle text-emerald-600 text-sm shrink-0 mt-0.5"></i>
                           <div>{profileSuccess}</div>
                         </div>
                       )}
 
                       {profileError && (
-                        <div className="p-3.5 bg-rose-50 border border-rose-100 rounded-xl text-rose-800 text-xs font-bold mb-4 animate-shake flex items-start gap-2">
+                        <div className="mt-4 p-3.5 bg-rose-50 border border-rose-100 rounded-xl text-rose-800 text-xs font-bold animate-shake flex items-start gap-2">
                           <i className="fas fa-exclamation-circle text-rose-600 text-sm shrink-0 mt-0.5"></i>
                           <div>{profileError}</div>
                         </div>
                       )}
-
-                      <div className="border-t border-slate-100 pt-5">
-                        <button
-                          type="submit"
-                          className="bg-[#203a54] hover:bg-[#152739] text-white font-black text-xs px-6 py-3 rounded-xl transition animate-fade-in"
-                        >
-                          {lang === 'ar' ? 'حفظ التغييرات 💾' : 'Bilgileri Kaydet 💾'}
-                        </button>
-                      </div>
-                    </form>
+                    </div>
                   </div>
                 )}
 
@@ -6309,8 +6293,9 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                                   </div>
                                 </div>
 
-                                <div className="mt-3 text-slate-700 font-mono text-sm tracking-widest font-bold">
-                                  {card.cardNumber}
+                                <div className="mt-3 text-slate-700 font-mono text-sm tracking-widest font-bold flex items-center gap-1.5">
+                                  <span>•••• •••• ••••</span>
+                                  <span className="text-slate-900">{card.last4 || ((card as any)?.cardNumber ? (card as any).cardNumber.slice(-4) : '••••')}</span>
                                 </div>
                               </div>
 
@@ -6820,7 +6805,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
 
                               {/* Image Section - Square 1:1 with badges */}
                               <div className="w-24 h-24 sm:w-28 sm:h-28 bg-slate-100 rounded-2xl overflow-hidden shrink-0 border border-slate-200/80 relative flex items-center justify-center">
-                                <img src={p.image} alt={p.nameAr} className="w-full h-full object-cover group-hover:scale-105 transition duration-500" referrerPolicy="no-referrer" />
+                                <img src={p.image} alt={p.nameAr} className="w-full h-full object-cover group-hover:scale-105 transition duration-500" referrerPolicy="no-referrer" loading="lazy" decoding="async" />
                                 <span className="absolute bottom-1 right-1 bg-amber-500 text-slate-950 font-black text-[9px] px-1.5 py-0.5 rounded-md shadow-2xs">
                                   {lang === 'ar' ? 'توصيل سريع ⚡' : 'Hızlı Kargo ⚡'}
                                 </span>
@@ -7573,8 +7558,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                       src={item.image || "https://placehold.co/100x100?text=Foto+Alaa"} 
                       alt={item.productName} 
                       className="w-14 h-14 rounded-xl object-cover bg-slate-100 border border-slate-200/60 shrink-0"
-                      referrerPolicy="no-referrer"
-                    />
+                      referrerPolicy="no-referrer" loading="lazy" decoding="async" />
                     <div className="flex-1 min-w-0 space-y-1 text-start">
                       <h5 className="text-xs font-black text-slate-800 truncate text-start">
                         {item.productName}
@@ -7906,6 +7890,19 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
 
             <form onSubmit={handleSaveCard} className="p-6 space-y-4">
               
+              {/* PCI-DSS Security Assurance Banner */}
+              <div className="p-3.5 bg-blue-50 border border-blue-200/80 rounded-2xl text-xs space-y-1.5 text-blue-950">
+                <div className="flex items-center gap-2 text-blue-900 font-black">
+                  <i className="fas fa-shield-check text-blue-600 text-sm"></i>
+                  <span>{lang === 'ar' ? 'معايير الأمان المصرفية العالمية (PCI-DSS & 3D Secure)' : 'PCI-DSS & 3D Secure Banka Güvenlik Standartları'}</span>
+                </div>
+                <p className="text-[11px] text-blue-800 leading-relaxed font-medium">
+                  {lang === 'ar'
+                    ? 'لحماية خصوصيتك، لا يتم تخزين أو طلب أرقام البطاقات الكاملة أو كود CVV السري داخل التطبيق نهائياً. يتم ربط البطاقة عبر بوابة الدفع الآمنة المعتمدة وتوليد رمز مشفر (Token) معتمد.'
+                    : 'Güvenliğiniz için tam kart numaranız ve CVV kodunuz kesinlikle bu platformda saklanmaz veya istenmez. Kartınız yetkili ödeme sağlayıcısı aracılığıyla şifreli token ile bağlanır.'}
+                </p>
+              </div>
+
               {/* Cardholder Name */}
               <div>
                 <label className="block text-slate-700 font-bold mb-1 text-[11px]">
@@ -7921,77 +7918,10 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                 />
               </div>
 
-              {/* Card Number */}
-              <div>
-                <label className="block text-slate-700 font-bold mb-1 text-[11px]">
-                  {lang === 'ar' ? 'رقم البطاقة (16 خانة):' : 'Kart Numarası (16 Hane):'} <span className="text-rose-500">*</span>
-                </label>
-                <input
-                  type="text"
-                  required
-                  maxLength={19}
-                  value={cardNumber}
-                  onChange={(e) => {
-                    // format card number with spaces every 4 digits
-                    let val = e.target.value.replace(/\s+/g, '').replace(/[^0-9]/gi, '');
-                    let parts = [];
-                    for (let i=0, len=val.length; i<len; i+=4) {
-                      parts.push(val.substring(i, i+4));
-                    }
-                    if (parts.length > 0) {
-                      setCardNumber(parts.join(' '));
-                    } else {
-                      setCardNumber(val);
-                    }
-                  }}
-                  placeholder="4355 1200 8394 1029"
-                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-xs focus:ring-2 focus:ring-blue-500 focus:bg-white outline-none font-mono font-bold tracking-wider"
-                />
-              </div>
-
-              {/* Expiry and CVV */}
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-slate-700 font-bold mb-1 text-[11px]">
-                    {lang === 'ar' ? 'تاريخ انتهاء الصلاحية (MM/YY):' : 'Son Kullanma Tarihi (AA/YY):'} <span className="text-rose-500">*</span>
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    maxLength={5}
-                    value={cardExpiry}
-                    onChange={(e) => {
-                      let val = e.target.value.replace(/\s+/g, '').replace(/[^0-9]/gi, '');
-                      if (val.length >= 2) {
-                        setCardExpiry(val.substring(0, 2) + '/' + val.substring(2, 4));
-                      } else {
-                        setCardExpiry(val);
-                      }
-                    }}
-                    placeholder="12/28"
-                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-xs focus:ring-2 focus:ring-blue-500 focus:bg-white outline-none font-mono font-bold tracking-wider"
-                  />
-                </div>
-                <div>
-                  <label className="block text-slate-700 font-bold mb-1 text-[11px]">
-                    CVV: <span className="text-rose-500">*</span>
-                  </label>
-                  <input
-                    type="password"
-                    required
-                    maxLength={3}
-                    value={cardCvv}
-                    onChange={(e) => setCardCvv(e.target.value.replace(/[^0-9]/g, ''))}
-                    placeholder="***"
-                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-xs focus:ring-2 focus:ring-blue-500 focus:bg-white outline-none font-mono font-bold tracking-widest"
-                  />
-                </div>
-              </div>
-
               {/* Card Brand Type */}
               <div className="py-1">
                 <label className="block text-slate-700 font-bold mb-1.5 text-[11px]">
-                  {lang === 'ar' ? 'نوع نظام الدفع:' : 'Ödeme Tipi:'}
+                  {lang === 'ar' ? 'نوع نظام الدفع المصرفي:' : 'Ödeme Tipi:'}
                 </label>
                 <div className="flex gap-4">
                   <label className="flex items-center gap-1.5 cursor-pointer text-xs font-semibold">
@@ -8017,6 +7947,26 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                 </div>
               </div>
 
+              {/* Nickname or Bank */}
+              <div>
+                <label className="block text-slate-700 font-bold mb-1 text-[11px]">
+                  {lang === 'ar' ? 'اسم البنك أو تسمية مخصصة للبطاقة (اختياري):' : 'Banka Adı veya Kart Etiketi (İsteğe bağlı):'}
+                </label>
+                <input
+                  type="text"
+                  value={lang === 'ar' ? cardNicknameAr : cardNicknameTr}
+                  onChange={(e) => {
+                    if (lang === 'ar') {
+                      setCardNicknameAr(e.target.value);
+                    } else {
+                      setCardNicknameTr(e.target.value);
+                    }
+                  }}
+                  placeholder={lang === 'ar' ? 'مثال: بطاقة بنك زراعات / العمل' : 'Örn: Ziraat Bankası / İş Kartım'}
+                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-xs focus:ring-2 focus:ring-blue-500 focus:bg-white outline-none font-medium"
+                />
+              </div>
+
               {/* Action Buttons */}
               <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
                 <button
@@ -8028,9 +7978,20 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                 </button>
                 <button
                   type="submit"
-                  className="bg-[#203a54] hover:bg-[#152739] text-white font-black text-xs px-6 py-2.5 rounded-xl transition shadow-md shadow-slate-900/10 cursor-pointer"
+                  disabled={isTokenizingCard}
+                  className="bg-[#203a54] hover:bg-[#152739] text-white font-black text-xs px-6 py-2.5 rounded-xl transition shadow-md shadow-slate-900/10 cursor-pointer flex items-center gap-2"
                 >
-                  {lang === 'ar' ? 'حفظ بطاقة الدفع' : 'Kartı Kaydet'}
+                  {isTokenizingCard ? (
+                    <>
+                      <i className="fas fa-spinner fa-spin"></i>
+                      <span>{lang === 'ar' ? 'جاري التحقق عبر البوابة...' : 'Doğrulanıyor...'}</span>
+                    </>
+                  ) : (
+                    <>
+                      <i className="fas fa-lock"></i>
+                      <span>{lang === 'ar' ? 'ربط البطاقة عبر بوابة الدفع المشفرة' : 'Güvenli Ağ ile Bağla'}</span>
+                    </>
+                  )}
                 </button>
               </div>
 

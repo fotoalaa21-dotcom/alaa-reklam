@@ -1,3 +1,5 @@
+import { authFetch } from './authFetch';
+
 export interface ProductDataInputs {
   productName: string;
   productDescription?: string;
@@ -62,7 +64,7 @@ export async function generateProductAIImage(inputs: ProductDataInputs): Promise
   const assembledPrompt = assembleProductPrompt(inputs);
   console.log('🎨 [AI Image Prompt Assembled]:', assembledPrompt);
 
-  const res = await fetch('/api/generate-product-image', {
+  const res = await authFetch('/api/generate-product-image', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({

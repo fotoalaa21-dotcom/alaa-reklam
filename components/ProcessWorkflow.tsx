@@ -1,8 +1,31 @@
 import React from 'react';
-import { Lang } from '../types';
+import { Lang, SiteConfig } from '../types';
 import { CONTACT_INFO } from '../constants';
+import { DEFAULT_SITE_CONFIG } from '../firebaseService';
 
-export const ProcessWorkflow: React.FC<{ lang: Lang }> = React.memo(({ lang }) => {
+export const ProcessWorkflow: React.FC<{ lang: Lang; siteConfig?: SiteConfig }> = React.memo(({ lang, siteConfig }) => {
+  const isAr = lang === 'ar';
+  const cj = siteConfig?.customerJourney || DEFAULT_SITE_CONFIG.customerJourney;
+  const contactPhone = siteConfig?.contactInfo?.phone || CONTACT_INFO.phone;
+
+  const sectionBadge = isAr ? (cj?.badgeAr || 'رحلة منتجك معنا') : (cj?.badgeTr || 'Sipariş Süreciniz');
+  const sectionHeading = isAr ? (cj?.headingAr || 'كيف نعمل؟ من الفكرة إلى باب بيتك') : (cj?.headingTr || 'Nasıl Çalışıyoruz? Fikirden Kapınıza');
+
+  const step1Title = isAr ? (cj?.step1TitleAr || '1. تصميم احترافي') : (cj?.step1TitleTr || '1. Profesyonel Tasarım');
+  const step1Desc = isAr 
+    ? (cj?.step1DescAr || 'نقدم خدمة تصميم الهوية البصرية للعلامة التجارية بالإضافة لتصميم المطبوعات الورقية والإعلانية بكافة أنواعها بما يتوافق مع تطلعاتك وأهدافك التسويقية.')
+    : (cj?.step1DescTr || 'Kurumsal kimlik tasarımının yanı sıra her türlü basılı ve reklam materyalinizin tasarımını, pazarlama hedeflerinize ve beklentilerinize en uygun şekilde hazırlıyoruz.');
+
+  const step2Title = isAr ? (cj?.step2TitleAr || '2. تنفيذ بدقة عالية') : (cj?.step2TitleTr || '2. Kusursuz Üretim');
+  const step2Desc = isAr
+    ? (cj?.step2DescAr || 'نحوّل أفكارك وتصاميمك إلى واقع ملموس باستخدام أحدث تقنيات الطباعة والإنتاج لضمان تعزيز الهوية البصرية لمنتجاتك والوصول لأكبر عدد من العملاء.')
+    : (cj?.step2DescTr || 'Fikirlerinizi ve tasarımlarınızı, ürünlerinizin görsel kimliğini güçlemek ve en geniş kitleye ulaşmak için en son baskı ve üretim teknolojilerini kullanarak hayata geçiriyoruz.');
+
+  const step3Title = isAr ? (cj?.step3TitleAr || '3. شحن سريع وآمن') : (cj?.step3TitleTr || '3. Güvenli ve Hızlı Sevkiyat');
+  const step3Desc = isAr
+    ? (cj?.step3DescAr || 'نوفر خدمات شحن آمنة وموثوقة من تركيا مباشرة إلى باب منزلك أو مقر شركتك في كافة أنحاء العالم مع تغليف متين يحمي طلبك بالكامل.')
+    : (cj?.step3DescTr || 'Türkiye\'den siparişlerinizi tüm dünyaya, ürünlerinizi tam olarak koruyan dayanıklı ambalajlarla, doğrudan kapınıza veya ofisinize güvenle gönderiyoruz.');
+
   return (
     <div className="py-20 bg-gradient-to-b from-white to-slate-50/50 overflow-hidden border-t border-slate-100">
       <div className="container mx-auto px-4 max-w-6xl">
@@ -10,10 +33,10 @@ export const ProcessWorkflow: React.FC<{ lang: Lang }> = React.memo(({ lang }) =
         {/* Section Header */}
         <div className="text-center mb-16">
           <span className="text-orange-500 font-extrabold text-xs uppercase tracking-widest mb-3 block">
-            {lang === 'ar' ? 'رحلة منتجك معنا' : 'Sipariş Süreciniz'}
+            {sectionBadge}
           </span>
           <h2 className="text-3xl md:text-4xl font-black text-slate-800 tracking-tight">
-            {lang === 'ar' ? 'كيف نعمل؟ من الفكرة إلى باب بيتك' : 'Nasıl Çalışıyoruz? Fikirden Kapınıza'}
+            {sectionHeading}
           </h2>
           <div className="w-16 h-1 bg-gradient-to-r from-orange-500 to-amber-500 mx-auto rounded-full mt-4"></div>
         </div>
@@ -37,19 +60,17 @@ export const ProcessWorkflow: React.FC<{ lang: Lang }> = React.memo(({ lang }) =
               </div>
 
               <h3 className="text-lg font-black text-slate-800 mb-3 tracking-wide">
-                {lang === 'ar' ? '1. تصميم احترافي' : '1. Profesyonel Tasarım'}
+                {step1Title}
               </h3>
               
               <p className="text-slate-500 text-sm leading-relaxed mb-6 font-medium">
-                {lang === 'ar' 
-                  ? 'نقدم خدمة تصميم الهوية البصرية للعلامة التجارية بالإضافة لتصميم المطبوعات الورقية والإعلانية بكافة أنواعها بما يتوافق مع تطلعاتك وأهدافك التسويقية.' 
-                  : 'Kurumsal kimlik tasarımının yanı sıra her türlü basılı ve reklam materyalinizin tasarımını, pazarlama hedeflerinize ve beklentilerinize en uygun şekilde hazırlıyoruz.'}
+                {step1Desc}
               </p>
             </div>
 
             <div className="pt-2 border-t border-slate-50 text-xs font-bold text-orange-500 flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity duration-300">
-              {lang === 'ar' ? 'إبداع بلا حدود' : 'Sınırsız Yaratıcılık'}
-              <i className={`fas ${lang === 'ar' ? 'fa-chevron-left' : 'fa-chevron-right'} text-[10px]`}></i>
+              {isAr ? 'إبداع بلا حدود' : 'Sınırsız Yaratıcılık'}
+              <i className={`fas ${isAr ? 'fa-chevron-left' : 'fa-chevron-right'} text-[10px]`}></i>
             </div>
           </div>
 
@@ -69,19 +90,17 @@ export const ProcessWorkflow: React.FC<{ lang: Lang }> = React.memo(({ lang }) =
               </div>
 
               <h3 className="text-lg font-black text-slate-800 mb-3 tracking-wide">
-                {lang === 'ar' ? '2. تنفيذ بدقة عالية' : '2. Kusursuz Üretim'}
+                {step2Title}
               </h3>
               
               <p className="text-slate-500 text-sm leading-relaxed mb-6 font-medium">
-                {lang === 'ar' 
-                  ? 'نحوّل أفكارك وتصاميمك إلى واقع ملموس باستخدام أحدث تقنيات الطباعة والإنتاج لضمان تعزيز الهوية البصرية لمنتجاتك والوصول لأكبر عدد من العملاء.' 
-                  : 'Fikirlerinizi ve tasarımlarınızı, ürünlerinizin görsel kimliğini güçlemek ve en geniş kitleye ulaşmak için en son baskı ve üretim teknolojilerini kullanarak hayata geçiriyoruz.'}
+                {step2Desc}
               </p>
             </div>
 
             <div className="pt-2 border-t border-slate-50 text-xs font-bold text-blue-500 flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity duration-300">
-              {lang === 'ar' ? 'أعلى معايير الجودة' : 'En Yüksek Kalite'}
-              <i className={`fas ${lang === 'ar' ? 'fa-chevron-left' : 'fa-chevron-right'} text-[10px]`}></i>
+              {isAr ? 'أعلى معايير الجودة' : 'En Yüksek Kalite'}
+              <i className={`fas ${isAr ? 'fa-chevron-left' : 'fa-chevron-right'} text-[10px]`}></i>
             </div>
           </div>
 
@@ -102,19 +121,17 @@ export const ProcessWorkflow: React.FC<{ lang: Lang }> = React.memo(({ lang }) =
               </div>
 
               <h3 className="text-lg font-black text-slate-800 mb-3 tracking-wide">
-                {lang === 'ar' ? '3. شحن سريع وآمن' : '3. Güvenli ve Hızlı Sevkiyat'}
+                {step3Title}
               </h3>
               
               <p className="text-slate-500 text-sm leading-relaxed mb-6 font-medium">
-                {lang === 'ar' 
-                  ? 'نوفر خدمات شحن آمنة وموثوقة من تركيا مباشرة إلى باب منزلك أو مقر شركتك في كافة أنحاء العالم مع تغليف متين يحمي طلبك بالكامل.' 
-                  : 'Türkiye\'den siparişlerinizi tüm dünyaya, ürünlerinizi tam olarak koruyan dayanıklı ambalajlarla, doğrudan kapınıza veya ofisinize güvenle gönderiyoruz.'}
+                {step3Desc}
               </p>
             </div>
 
             <div className="pt-2 border-t border-slate-50 text-xs font-bold text-emerald-500 flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity duration-300">
-              {lang === 'ar' ? 'شحن لجميع أنحاء العالم' : 'Tüm Dünyaya Teslimat'}
-              <i className={`fas ${lang === 'ar' ? 'fa-chevron-left' : 'fa-chevron-right'} text-[10px]`}></i>
+              {isAr ? 'شحن لجميع أنحاء العالم' : 'Tüm Dünyaya Teslimat'}
+              <i className={`fas ${isAr ? 'fa-chevron-left' : 'fa-chevron-right'} text-[10px]`}></i>
             </div>
           </div>
 
@@ -130,17 +147,17 @@ export const ProcessWorkflow: React.FC<{ lang: Lang }> = React.memo(({ lang }) =
             <div className="lg:col-span-8 text-center lg:text-start">
               <span className="inline-flex items-center gap-1.5 bg-amber-500/10 border border-amber-500/20 text-amber-400 font-extrabold text-[11px] uppercase tracking-wider px-3.5 py-1.5 rounded-full mb-5 select-none">
                 <i className="fas fa-award"></i>
-                {lang === 'ar' ? 'الخبرة والإتقان' : 'Deneyim ve Kusursuzluk'}
+                {isAr ? 'الخبرة والإتقان' : 'Deneyim ve Kusursuzluk'}
               </span>
               
               <h3 className="text-2xl md:text-3.5xl font-black tracking-tight leading-tight mb-4">
-                {lang === 'ar' 
+                {isAr 
                   ? 'الخبرة والإتقان هما أساس كل خدمة نقدمها' 
                   : 'Deneyim ve Kusursuzluk, Sunduğumuz Her Hizmetin Temelidir'}
               </h3>
               
               <p className="text-slate-300 text-sm md:text-base leading-relaxed max-w-2xl font-medium">
-                {lang === 'ar'
+                {isAr
                   ? 'ننصحك بالاستثمار في الهوية البصرية الاحترافية لمنتجاتك لبناء حضور قوي وقاعدة عملاء حقيقية تدوم طويلاً، مع خدمات تسويق إلكتروني متميزة لضمان ريادتك.'
                   : 'Güçlü bir marka varlığı oluşturmak, pazarlama faaliyetlerinizi ileriye taşımak ve kalıcı bir müşteri kitlesi edinmek için ürünlerinizin kurumsal kimliğine yatırım yapmanızı öneriyoruz.'}
               </p>
@@ -148,16 +165,16 @@ export const ProcessWorkflow: React.FC<{ lang: Lang }> = React.memo(({ lang }) =
             
             <div className="lg:col-span-4 flex flex-col sm:flex-row lg:flex-col gap-4 items-center justify-center lg:items-end w-full">
               <a 
-                href={`tel:${CONTACT_INFO.phone}`}
+                href={`tel:${contactPhone}`}
                 className="w-full sm:w-auto lg:w-full bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-slate-950 font-black text-center px-8 py-4 rounded-2xl shadow-xl shadow-orange-950/20 hover:shadow-orange-500/20 hover:-translate-y-0.5 transition-all duration-300 flex items-center justify-center gap-2"
               >
                 <i className="fas fa-phone-alt text-lg"></i>
-                {lang === 'ar' ? 'تواصل معنا هاتفياً الآن' : 'Hemen Bizi Arayın'}
+                {isAr ? 'تواصل معنا هاتفياً الآن' : 'Hemen Bizi Arayın'}
               </a>
               
               <span className="text-slate-400 text-xs font-bold flex items-center gap-1 select-none">
                 <i className="fas fa-check-circle text-emerald-500"></i>
-                {lang === 'ar' ? 'رد سريع خلال دقائق' : 'Dakikalar içinde hızlı dönüş'}
+                {isAr ? 'رد سريع خلال دقائق' : 'Dakikalar içinde hızlı dönüş'}
               </span>
             </div>
           </div>
@@ -169,3 +186,4 @@ export const ProcessWorkflow: React.FC<{ lang: Lang }> = React.memo(({ lang }) =
 });
 
 export default ProcessWorkflow;
+

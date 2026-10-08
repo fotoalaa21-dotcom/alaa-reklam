@@ -2,56 +2,99 @@ rules_version = '2';
 service firebase.storage {
   match /b/{bucket}/o {
     
-    // Helper function to verify if the user is authenticated
+    // Helper: Verify if user is authenticated
     function isAuthenticated() {
       return request.auth != null;
     }
 
-    // Helper to check if the user is the authorized admin (Custom Claims or Admin Email)
+    // Helper: Check if the user is authorized Admin or Staff via verified custom claims
     function isAdmin() {
       return request.auth != null && (
         request.auth.token.admin == true ||
-        request.auth.token.email == 'fotoalaa21@gmail.com'
+        request.auth.token.role in [
+          'super_admin', 'sales', 'production', 'finance', 
+          'support', 'content_manager', 'warehouse', 'viewer'
+        ]
       );
     }
 
-    // Helper to verify if user is accessing their own folder path
+    // Helper: Verify if user is accessing their own user-scoped directory
     function isOwner(userId) {
       return isAuthenticated() && request.auth.uid == userId;
     }
 
-    // Default deny safety net
+    // Helper: Validate file size (max 50MB) and content type for uploads
+    function isValidUpload() {
+      return request.resource == null || (
+        request.resource.size <= 50 * 1024 * 1024 &&
+        (
+          request.resource.contentType.matches('image/.*') ||
+          request.resource.contentType.matches('application/pdf') ||
+          request.resource.contentType.matches('application/zip') ||
+          request.resource.contentType.matches('application/x-zip-compressed') ||
+          request.resource.contentType.matches('application/x-rar-compressed') ||
+          request.resource.contentType.matches('application/illustrator') ||
+          request.resource.contentType.matches('application/postscript') ||
+          request.resource.contentType.matches('application/octet-stream')
+        )
+      );
+    }
+
+    // 1. Default Deny Catch-All Safety Net
     match /{allPaths=**} {
       allow read, write: if false;
     }
 
-    // 1. User profile pictures and logos
+    // 2. User personal folder: Strictly private to the owner or authorized staff/admin
+    // (Zero public exposure of customer designs, logos, or personal files)
     match /users/{userId}/{allFiles=**} {
-      allow read: if true; // Public view for store logos/profile pics
-      allow write: if isOwner(userId) || isAdmin();
+      allow read: if isOwner(userId) || isAdmin();
+      allow write: if (isOwner(userId) || isAdmin()) && isValidUpload();
     }
 
-    // 2. Order design files & attachments (PDF, AI, PSD, Images)
-    // ONLY Admin (fotoalaa21@gmail.com) and the Order Owner can read or write
-    match /design_requests/{allFiles=**} {
-      allow read, write: if isAdmin() || isAuthenticated();
-    }
-    match /orders/{userId}/{orderId}/{allFiles=**} {
-      allow read, write: if isOwner(userId) || isAdmin();
-    }
-    match /orders/{allFiles=**} {
-      allow read, write: if isAdmin() || isAuthenticated();
+    // 3. Order attachments & print files (Owner or Admin only)
+    match /orders/{userId}/{allFiles=**} {
+      allow read: if isOwner(userId) || isAdmin();
+      allow write: if (isOwner(userId) || isAdmin()) && isValidUpload();
     }
 
-    // 3. General user uploads
+    // 4. Custom design request files (Owner or Admin only)
+    match /design_requests/{userId}/{allFiles=**} {
+      allow read: if isOwner(userId) || isAdmin();
+      allow write: if (isOwner(userId) || isAdmin()) && isValidUpload();
+    }
+
+    // 5. General user uploads (Owner or Admin only)
     match /uploads/{userId}/{allFiles=**} {
-      allow read, write: if isOwner(userId) || isAdmin();
+      allow read: if isOwner(userId) || isAdmin();
+      allow write: if (isOwner(userId) || isAdmin()) && isValidUpload();
     }
 
-    // 4. Public product catalog images
+    // 6. Admin Design Proofs (Admin only)
+    match /design_proofs/{allFiles=**} {
+      allow read, write: if isAdmin() && isValidUpload();
+    }
+
+    // -----------------------------------------------------------------
+    // PUBLIC ASSETS (Readable by all visitors, writable only by Admin)
+    // -----------------------------------------------------------------
+
+    // 7. Public product catalog images
     match /products/{allFiles=**} {
       allow read: if true;
-      allow write: if isAdmin();
+      allow write: if isAdmin() && isValidUpload();
+    }
+
+    // 8. Public portfolio showcase images
+    match /portfolio/{allFiles=**} {
+      allow read: if true;
+      allow write: if isAdmin() && isValidUpload();
+    }
+
+    // 9. Public store branding and UI assets
+    match /site_assets/{allFiles=**} {
+      allow read: if true;
+      allow write: if isAdmin() && isValidUpload();
     }
   }
 }

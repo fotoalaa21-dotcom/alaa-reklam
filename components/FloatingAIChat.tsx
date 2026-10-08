@@ -5,6 +5,7 @@ import { getOrdersFromFirestore, saveChatLogToFirestore } from '../firebaseServi
 
 interface FloatingAIChatProps {
   lang: Lang;
+  products?: Product[];
   onAddToCart?: (product: Product) => void;
   onAddToFavorites?: (productId: string) => void;
   cart?: any[];
@@ -12,7 +13,7 @@ interface FloatingAIChatProps {
   activeProduct?: Product | null;
 }
 
-function FloatingAIChat({ lang, onAddToCart, onAddToFavorites, cart = [], currentPage, activeProduct }: FloatingAIChatProps) {
+function FloatingAIChat({ lang, products = [], onAddToCart, onAddToFavorites, cart = [], currentPage, activeProduct }: FloatingAIChatProps) {
   const [isOpen, setIsOpen] = useState(false);
   const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [lastOrder, setLastOrder] = useState<Order | null>(null);
@@ -22,6 +23,8 @@ function FloatingAIChat({ lang, onAddToCart, onAddToFavorites, cart = [], curren
   const [showNotificationBadge, setShowNotificationBadge] = useState(true);
   const [chatSessionId, setChatSessionId] = useState<string>('');
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  const allProducts = products && products.length > 0 ? products : PRODUCTS_DB;
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
@@ -247,7 +250,7 @@ function FloatingAIChat({ lang, onAddToCart, onAddToFavorites, cart = [], curren
     const matchedProducts: Product[] = [];
 
     foundIds.forEach(id => {
-      const prod = PRODUCTS_DB.find(p => p.id === id || p.id.toLowerCase() === id.toLowerCase());
+      const prod = allProducts.find(p => String(p.id).toLowerCase() === id.toLowerCase() || (p.sku && p.sku.toLowerCase() === id.toLowerCase()));
       if (prod && !matchedProducts.some(p => p.id === prod.id)) {
         matchedProducts.push(prod);
       }
@@ -260,8 +263,8 @@ function FloatingAIChat({ lang, onAddToCart, onAddToFavorites, cart = [], curren
     setIsTyping(true);
     const startTime = Date.now();
     try {
-      const productsContext = PRODUCTS_DB.map(p => 
-        `ID: ${p.id} | الاسم: ${p.nameAr} / ${p.nameTr} | السعر: ${p.price || 'حسب القياس'} TL`
+      const productsContext = allProducts.slice(0, 120).map(p => 
+        `ID: ${p.id} | SKU: ${p.sku || p.id} | الاسم: ${p.nameAr} / ${p.nameTr} | القسم: ${p.subCatName || p.catId} | السعر: ${p.price || 'حسب القياس/الطلب'} TL | الوصف: ${p.descAr ? p.descAr.substring(0, 60) : ''}`
       ).join('\n');
 
       let customerContext = currentUser 
@@ -318,7 +321,10 @@ ${customerContext}
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           prompt: userQuery,
-          systemInstruction: systemInstruction
+          mode: 'floating-chat',
+          lang,
+          productsCatalog: productsContext,
+          customerContext
         })
       });
 
@@ -431,7 +437,7 @@ ${customerContext}
   };
 
   return (
-    <div className="hidden md:flex fixed bottom-6 left-6 z-[9999] font-sans flex-col items-end">
+    <div className="fixed bottom-20 md:bottom-6 left-4 md:left-6 z-[9999] font-sans flex flex-col items-start">
       
       {/* Toast popup when adding to cart / fav */}
       {toastMessage && (
@@ -446,7 +452,8 @@ ${customerContext}
         <button
           onClick={handleToggleWidget}
           id="floating-chat-bubble"
-          className="relative bg-gradient-to-tr from-slate-900 via-orange-600 to-amber-500 hover:scale-105 text-white w-14 h-14 rounded-full flex items-center justify-center shadow-2xl transition-all duration-300 ring-4 ring-orange-500/30 cursor-pointer group agentic-glow"
+          aria-label={lang === 'ar' ? 'مستشار المبيعات الذكي' : 'Akıllı Satış Danışmanı'}
+          className="relative bg-gradient-to-tr from-slate-900 via-orange-600 to-amber-500 hover:scale-105 active:scale-95 text-white w-14 h-14 rounded-full flex items-center justify-center shadow-2xl transition-all duration-300 ring-4 ring-orange-500/30 cursor-pointer group agentic-glow"
         >
           <span className="absolute top-0 left-0 w-3.5 h-3.5 bg-emerald-400 rounded-full border-2 border-slate-900 animate-pulse z-10"></span>
           
@@ -454,13 +461,6 @@ ${customerContext}
             <span className="absolute -top-1 -right-1 bg-rose-500 text-white text-[9px] font-black w-5 h-5 rounded-full flex items-center justify-center animate-bounce shadow">
               1
             </span>
-          )}
-
-          {showNotificationBadge && (
-            <div className="absolute right-16 bg-slate-900 text-white px-3.5 py-2 rounded-2xl shadow-xl text-xs font-black border border-orange-500/40 whitespace-nowrap animate-fade-in flex items-center gap-1.5 pointer-events-none opacity-0 group-hover:opacity-100 md:opacity-100 transition duration-300">
-              <i className="fas fa-sparkles text-amber-400"></i>
-              <span>{lang === 'ar' ? 'مستشار المبيعات علاء (Agentic AI) 👋' : 'Alaa AI Sales Agent 👋'}</span>
-            </div>
           )}
 
           <i className="fas fa-robot text-2xl group-hover:rotate-12 transition"></i>
@@ -471,7 +471,7 @@ ${customerContext}
       {isOpen && (
         <div 
           id="floating-chat-window"
-          className="bg-white dark:bg-slate-900 rounded-3xl border border-orange-500/30 shadow-2xl w-[92vw] sm:w-[380px] h-[540px] flex flex-col overflow-hidden animate-fade-in"
+          className="bg-white dark:bg-slate-900 rounded-3xl border border-orange-500/30 shadow-2xl w-[calc(100vw-2rem)] sm:w-[380px] h-[520px] max-h-[80vh] flex flex-col overflow-hidden animate-fade-in"
         >
           {/* Header */}
           <div className="bg-gradient-to-r from-slate-900 via-slate-800 to-slate-950 p-3.5 sm:p-4 text-white flex items-center justify-between shrink-0 shadow-md border-b border-orange-500/30">
@@ -534,7 +534,7 @@ ${customerContext}
                           return (
                             <div key={prod.id} className="bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg p-2 flex items-center justify-between gap-2 shadow-xs">
                               <div className="flex items-center gap-2 min-w-0">
-                                <img src={prod.image} alt={prodName} className="w-9 h-9 rounded object-cover shrink-0" />
+                                <img src={prod.image} alt={prodName} className="w-9 h-9 rounded object-cover shrink-0" loading="lazy" decoding="async" />
                                 <div className="min-w-0">
                                   <h4 className="font-extrabold text-slate-900 dark:text-white text-[11px] truncate">{prodName}</h4>
                                   <span className="text-[9px] font-black text-orange-600 bg-orange-50 px-1 py-0.5 rounded">

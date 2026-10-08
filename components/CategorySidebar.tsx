@@ -10,6 +10,8 @@ interface CategorySidebarProps {
 }
 
 const CategorySidebar: React.FC<CategorySidebarProps> = ({ activeCat, setActiveCat, lang }) => {
+  const isAr = lang === 'ar';
+
   return (
     <div className="w-full lg:w-1/4 space-y-2 h-fit lg:sticky lg:top-24 z-20">
       {/* Mobile View: Horizontal Scrollable Category Chips */}
@@ -19,68 +21,93 @@ const CategorySidebar: React.FC<CategorySidebarProps> = ({ activeCat, setActiveC
             <button 
               key={cat.id}
               onClick={() => setActiveCat(cat.id === activeCat ? null : cat.id)}
-              className={`shrink-0 px-3.5 py-2 rounded-xl border flex items-center gap-2 text-xs font-bold whitespace-nowrap snap-start transition ${
+              className={`shrink-0 px-3.5 py-2 rounded-2xl border flex items-center gap-2 text-xs font-bold whitespace-nowrap snap-start transition cursor-pointer ${
                 activeCat === cat.id 
-                  ? 'bg-[#f27a1a] text-white border-[#f27a1a] shadow-xs' 
-                  : 'bg-[#f3f3f4] text-slate-700 border-[#eeeeee] hover:bg-slate-200/80'
+                  ? 'bg-orange-500 text-white border-orange-500 shadow-xs' 
+                  : 'bg-white text-slate-700 border-slate-200/80 hover:bg-slate-50'
               }`}
             >
               <div className={`w-6 h-6 rounded-lg flex items-center justify-center text-[11px] ${
-                activeCat === cat.id ? 'bg-white/20 text-white' : 'bg-white text-slate-500 shadow-2xs'
+                activeCat === cat.id ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-600 shadow-2xs'
               }`}>
-                <i className={`fas ${cat.icon}`}></i>
+                <i className={`fas ${cat.icon || 'fa-folder'}`}></i>
               </div>
-              <span>{lang === 'ar' ? cat.nameAr : cat.nameTr}</span>
+              <span>{isAr ? cat.nameAr : cat.nameTr}</span>
             </button>
           ))}
         </div>
       </div>
 
-      {/* Desktop View: Vertical Sidebar List with Split-View Layout */}
-      <div className="hidden lg:block bg-[#f8fafc] border border-[#eeeeee] rounded-2xl p-3 space-y-1.5 overflow-y-auto max-h-[calc(100vh-120px)] custom-scrollbar">
-        <div className="px-2 py-1.5 mb-1 border-b border-[#eeeeee] flex items-center justify-between">
-          <span className="text-[11px] font-black uppercase tracking-wider text-slate-500">
-            {lang === 'ar' ? 'تصنيفات المطبوعات والخدمات' : 'Kategoriler'}
+      {/* Desktop View: Modern Mac-style Sidebar List */}
+      <div className="hidden lg:block bg-white/95 backdrop-blur-sm border border-slate-200/90 rounded-3xl p-3.5 shadow-sm space-y-2 overflow-y-auto max-h-[calc(100vh-120px)] custom-scrollbar">
+        
+        {/* Mac-style Window Controls Header */}
+        <div className="flex items-center justify-between pb-3 mb-1 border-b border-slate-100 px-1 pt-0.5">
+          <div className="flex items-center gap-1.5">
+            <span className="w-2.5 h-2.5 rounded-full bg-rose-500 inline-block shadow-2xs"></span>
+            <span className="w-2.5 h-2.5 rounded-full bg-amber-400 inline-block shadow-2xs"></span>
+            <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 inline-block shadow-2xs"></span>
+          </div>
+
+          <span className="text-xs font-black text-slate-800">
+            {isAr ? 'الأقسام والخدمات' : 'Kategoriler'}
           </span>
-          {activeCat !== null && (
+
+          {activeCat !== null ? (
             <button
               onClick={() => setActiveCat(null)}
-              className="text-[10px] font-bold text-[#f27a1a] hover:underline"
+              className="text-[10px] font-extrabold text-orange-600 hover:text-orange-700 hover:underline cursor-pointer"
             >
-              {lang === 'ar' ? 'عرض الكل' : 'Tümünü Göster'}
+              {isAr ? 'عرض الكل' : 'Tümü'}
             </button>
+          ) : (
+            <div className="w-4"></div>
           )}
         </div>
 
-        {CATEGORIES.map(cat => (
-          <button 
-            key={cat.id}
-            onClick={() => setActiveCat(cat.id === activeCat ? null : cat.id)}
-            className={`w-full p-2.5 rounded-xl border transition-all flex items-center justify-between group ${
-              activeCat === cat.id 
-                ? 'bg-white border-l-4 rtl:border-r-4 rtl:border-l-0 border-[#f27a1a] text-[#f27a1a] font-black shadow-xs' 
-                : 'bg-white/70 hover:bg-white border-[#eeeeee] text-slate-700 hover:text-slate-900'
-            }`}
-          >
-            <div className="flex items-center gap-3">
-              <div className={`w-8 h-8 rounded-full flex items-center justify-center text-xs transition ${
-                activeCat === cat.id 
-                  ? 'bg-[#f27a1a] text-white shadow-xs' 
-                  : 'bg-[#f3f3f4] text-slate-500 group-hover:bg-slate-200 group-hover:text-slate-800'
-              }`}>
-                <i className={`fas ${cat.icon}`}></i>
-              </div>
-              <span className="font-bold text-xs text-start">
-                {lang === 'ar' ? cat.nameAr : cat.nameTr}
-              </span>
-            </div>
-            {activeCat === cat.id ? (
-              <i className="fas fa-check text-[#f27a1a] text-xs"></i>
-            ) : (
-              <i className="fas fa-chevron-left text-slate-300 text-[10px] group-hover:text-slate-500 rtl:rotate-0 ltr:rotate-180"></i>
-            )}
-          </button>
-        ))}
+        {/* Category Items */}
+        <div className="space-y-1 pt-1">
+          {CATEGORIES.map(cat => {
+            const isActive = activeCat === cat.id;
+            return (
+              <button 
+                key={cat.id}
+                onClick={() => setActiveCat(isActive ? null : cat.id)}
+                className={`group w-full p-2.5 rounded-2xl transition-all duration-200 flex items-center justify-between relative cursor-pointer ${
+                  isActive 
+                    ? 'bg-orange-50/90 text-orange-950 font-black shadow-2xs' 
+                    : 'hover:bg-slate-100/80 text-slate-700 hover:text-slate-900'
+                }`}
+              >
+                {/* Active Accent Bar */}
+                {isActive && (
+                  <span className={`absolute top-2 bottom-2 w-1.5 bg-orange-500 rounded-full ${
+                    isAr ? 'end-0.5' : 'start-0.5'
+                  }`}></span>
+                )}
+
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className={`w-8 h-8 rounded-xl flex items-center justify-center text-xs transition-all duration-200 shrink-0 ${
+                    isActive 
+                      ? 'bg-orange-500 text-white shadow-xs scale-105' 
+                      : 'bg-slate-100 text-slate-600 group-hover:bg-slate-200 group-hover:text-slate-900 group-hover:scale-105'
+                  }`}>
+                    <i className={`fas ${cat.icon || 'fa-folder'}`}></i>
+                  </div>
+                  <span className="font-bold text-xs text-start truncate">
+                    {isAr ? cat.nameAr : cat.nameTr}
+                  </span>
+                </div>
+
+                {isActive ? (
+                  <i className="fas fa-check text-orange-600 text-xs shrink-0 pe-2"></i>
+                ) : (
+                  <i className={`fas ${isAr ? 'fa-chevron-left' : 'fa-chevron-right'} text-slate-300 text-[10px] group-hover:text-slate-500 transition-transform shrink-0`}></i>
+                )}
+              </button>
+            );
+          })}
+        </div>
       </div>
     </div>
   );

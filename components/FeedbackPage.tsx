@@ -4,6 +4,7 @@ import { db } from '../firebase';
 import { Order, Lang } from '../types';
 import { addProductReview } from '../ratings';
 import { getSheetsAccessToken, syncOrdersToGoogleSheets } from '../firebaseService';
+import { authFetch } from '../utils/authFetch';
 
 interface FeedbackPageProps {
   lang: Lang;
@@ -70,13 +71,16 @@ export const FeedbackPage: React.FC<FeedbackPageProps> = ({ lang, orderId, setPa
   const handleReportIssue = async () => {
     setIsSubmitting(true);
     try {
-      const orderRef = doc(db, 'orders', orderId);
-      await setDoc(orderRef, {
-        customerReportedIssue: true,
-        customerConfirmedReceipt: false,
-        status: 'issue_reported',
-        issueReportedAt: new Date().toISOString()
-      }, { merge: true });
+      await authFetch(`/api/orders/${orderId}/update-status`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          customerReportedIssue: true,
+          customerConfirmedReceipt: false,
+          status: 'issue_reported',
+          issueReportedAt: new Date().toISOString()
+        })
+      });
 
       setReportedIssue(true);
       setConfirmed(false);
@@ -121,14 +125,17 @@ export const FeedbackPage: React.FC<FeedbackPageProps> = ({ lang, orderId, setPa
 
     setIsSubmitting(true);
     try {
-      const orderRef = doc(db, 'orders', orderId);
-      await setDoc(orderRef, {
-        customerConfirmedReceipt: true,
-        rating,
-        feedbackComment: comment,
-        ratingSubmittedAt: new Date().toISOString(),
-        customerReportedIssue: false
-      }, { merge: true });
+      await authFetch(`/api/orders/${orderId}/update-status`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          customerConfirmedReceipt: true,
+          rating,
+          feedbackComment: comment,
+          ratingSubmittedAt: new Date().toISOString(),
+          customerReportedIssue: false
+        })
+      });
 
       // If rating is 4 or 5, automatically push reviews to products to build social proof!
       if (rating >= 4 && order) {

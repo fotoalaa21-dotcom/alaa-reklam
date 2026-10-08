@@ -511,8 +511,7 @@ export const CameraMeasurer: React.FC<CameraMeasurerProps> = ({ lang, onClose, o
                   referrerPolicy="no-referrer"
                   src={capturedImage} 
                   alt="Capture Calibration" 
-                  className="w-full h-full object-cover select-none pointer-events-none"
-                />
+                  className="w-full h-full object-cover select-none pointer-events-none" loading="lazy" decoding="async" />
 
                 {/* Draggable Reference Box (Yellow) */}
                 <div 
@@ -725,7 +724,7 @@ export const CameraMeasurer: React.FC<CameraMeasurerProps> = ({ lang, onClose, o
                     className="p-3.5 bg-white rounded-xl border border-slate-200 hover:border-orange-400 hover:shadow-md transition text-start flex items-center justify-between group"
                   >
                     <div className="flex items-center gap-3">
-                      <img referrerPolicy="no-referrer" src={p.image} alt={p.nameAr} className="w-12 h-12 rounded-lg object-cover shrink-0" />
+                      <img referrerPolicy="no-referrer" src={p.image} alt={p.nameAr} className="w-12 h-12 rounded-lg object-cover shrink-0" loading="lazy" decoding="async" />
                       <div>
                         <h6 className="font-bold text-slate-800 text-xs md:text-sm group-hover:text-orange-600 transition leading-tight">
                           {lang === 'ar' ? p.nameAr : p.nameTr}

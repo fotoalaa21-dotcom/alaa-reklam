@@ -98,10 +98,25 @@ self.addEventListener('fetch', (event) => {
     url.pathname.includes('/@fs/') ||
     url.pathname.includes('__vite_ping') ||
     url.pathname.includes('hot-update') ||
-    url.pathname.includes('__aistudio_internal') ||
-    url.pathname.startsWith('/api/') // Dynamic server API routes
+    url.pathname.includes('__aistudio_internal')
   ) {
     return; // Let browser fetch directly from server without SW interference
+  }
+
+  // 🔒 NETWORK ONLY (Strictly No SW Caching for Private & Financial Routes/Endpoints)
+  const isPrivateNetworkOnly = 
+    url.pathname.startsWith('/api/') ||
+    url.pathname.includes('checkout') ||
+    url.pathname.includes('/profile') ||
+    url.pathname.includes('/orders') ||
+    url.pathname.includes('/payment') ||
+    url.pathname.includes('/admin') ||
+    url.hostname.includes('firestore.googleapis.com') ||
+    url.hostname.includes('identitytoolkit.googleapis.com') ||
+    url.hostname.includes('securetoken.googleapis.com');
+
+  if (isPrivateNetworkOnly) {
+    return; // Let browser fetch directly from network with fresh auth headers & no SW caching
   }
 
   // Strategy A: Critical Images (Unsplash, Placehold.co, Product CDN, Local SVG/PNG/JPG)

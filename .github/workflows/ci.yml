@@ -1,0 +1,41 @@
+name: Build & Pre-Deploy CI Pipeline
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-and-verify:
+    name: Pre-Deploy Verification (Install, Lint, Typecheck, Build)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: 📥 Checkout Codebase
+        uses: actions/checkout@v4
+
+      - name: 🟢 Setup Node.js Environment
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'npm'
+
+      - name: 📦 1. Install Dependencies
+        run: npm ci || npm install
+
+      - name: 🔍 2. Run Linting Checks
+        run: npm run lint
+
+      - name: 🏷️ 3. Run Strict Typechecking
+        run: npm run typecheck
+
+      - name: 🏗️ 4. Build Application Production Assets
+        run: npm run build
+
+      - name: ✅ Verify Build Output Exists
+        run: |
+          test -d dist || (echo "❌ Build output 'dist' directory missing!" && exit 1)
+          test -f dist/server.cjs || (echo "❌ Server output 'dist/server.cjs' missing!" && exit 1)
+          echo "🎉 Pre-Deploy CI Pipeline Passed Successfully!"

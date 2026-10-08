@@ -67,8 +67,7 @@ const About: React.FC<AboutProps> = ({ lang, setPage }) => {
               <img
                 src="https://images.unsplash.com/photo-1562654501-a0ccc0fc3fb1?auto=format&fit=crop&w=600&q=80"
                 alt="Digital Printing Technology"
-                className="w-full h-56 md:h-72 object-cover rounded-2xl shadow-sm hover:opacity-95 transition duration-300"
-              />
+                className="w-full h-56 md:h-72 object-cover rounded-2xl shadow-sm hover:opacity-95 transition duration-300" loading="lazy" decoding="async" />
               <div className="p-5 bg-slate-50 rounded-2xl border border-slate-100">
                 <p className="text-2xl font-black text-slate-900">+10,000</p>
                 <p className="text-xs text-slate-500 font-medium mt-1">
@@ -87,8 +86,7 @@ const About: React.FC<AboutProps> = ({ lang, setPage }) => {
               <img
                 src="https://images.unsplash.com/photo-1581091226825-a6a2a5aee158?auto=format&fit=crop&w=600&q=80"
                 alt="Factory & Production"
-                className="w-full h-56 md:h-72 object-cover rounded-2xl shadow-sm hover:opacity-95 transition duration-300"
-              />
+                className="w-full h-56 md:h-72 object-cover rounded-2xl shadow-sm hover:opacity-95 transition duration-300" loading="lazy" decoding="async" />
             </div>
           </div>
         </div>

@@ -204,8 +204,7 @@ export const SharedCartPage: React.FC<SharedCartPageProps> = ({
               <img 
                 src={item.image} 
                 alt={item.productName} 
-                className="w-16 h-16 sm:w-20 sm:h-20 rounded-xl object-cover border border-slate-200/90 shrink-0 bg-white"
-              />
+                className="w-16 h-16 sm:w-20 sm:h-20 rounded-xl object-cover border border-slate-200/90 shrink-0 bg-white" loading="lazy" decoding="async" />
 
               <div className="flex-1 min-w-0 space-y-1">
                 <h3 className="text-xs sm:text-sm font-black text-slate-800 truncate">

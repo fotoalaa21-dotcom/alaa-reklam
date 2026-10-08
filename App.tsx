@@ -1,7 +1,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { onAuthStateChanged, getIdTokenResult } from 'firebase/auth';
-import { doc, getDoc } from 'firebase/firestore';
+import { doc, getDoc, getDocFromCache } from 'firebase/firestore';
 import { auth, db } from './firebase';
 import Navbar from './components/Navbar';
 import { LayoutProfileSwitcher, LayoutProfile } from './components/LayoutProfileSwitcher';
@@ -13,18 +13,13 @@ import FAQSection from './components/FAQSection';
 import Contact from './components/Contact';
 import CartDrawer from './components/CartDrawer';
 import FavoritesDrawer from './components/FavoritesDrawer';
-import AIChat from './components/AIChat';
-import FloatingAIChat from './components/FloatingAIChat';
-import { ProductPage } from './components/ProductPage';
-import ProductDetailModal from './components/ProductDetailModal';
-import { PRODUCTS_DB } from './constants';
-import { FeaturedCategories, Testimonials, ClientLogos, PromoBanner, LatestProducts, SummerOfferWidget } from './components/HomeWidgets';
+import { PRODUCTS_DB, CATEGORIES } from './constants';
+import { FeaturedCategories, Testimonials, PromoBanner, LatestProducts, HomeStatisticsWidget, HomeDynamicBanners } from './components/HomeWidgets';
 import ShopSection from './components/ShopSection';
 import ProcessWorkflow from './components/ProcessWorkflow';
-import { Lang, CartItem, Product, SmartCalcResult, User } from './types';
-import { PersonalizedFeed } from './components/PersonalizedFeed';
-import { saveUserToFirestore, saveCartToFirestore, listenToUserCart, signOutUser, saveFavoritesToFirestore, listenToUserFavorites, syncProductsFromFirestore, listenToProducts, getOrdersFromFirestore, listenToOrders } from './firebaseService';
-import { syncAndApplyGoogleSheet, DEFAULT_GOOGLE_SHEET_URL } from './utils/excelProductSync';
+import { Lang, CartItem, Product, SmartCalcResult, User, SiteConfig } from './types';
+import { saveUserToFirestore, saveCartToFirestore, listenToUserCart, signOutUser, saveFavoritesToFirestore, listenToUserFavorites, listenToProducts, getOrdersFromFirestore, listenToOrders } from './firebaseService';
+import { useSiteConfig } from './SiteConfigContext';
 import { playStatusUpdateSound } from './utils/sound';
 import { CompleteProfileModal } from './components/CompleteProfileModal';
 import { motion } from 'motion/react';
@@ -34,29 +29,77 @@ import { useAbandonedCart } from './hooks/useAbandonedCart';
 
 const GA_MEASUREMENT_ID = (import.meta as any).env?.VITE_GA_MEASUREMENT_ID || (import.meta as any).env?.VITE_FIREBASE_MEASUREMENT_ID || '';
 
-import { HomePortfolioShowcase } from './components/HomePortfolioShowcase';
-import SmartRecommendationsWidget from './components/SmartRecommendationsWidget';
 import { trackUserBehavior } from './recommendationEngine';
 import { CookieBanner } from './components/CookieBanner';
 import { PushNotificationModal } from './components/PushNotificationModal';
-import AdminDashboard from './components/AdminDashboard';
-import ProfilePage from './components/ProfilePage';
-import { Checkout } from './components/Checkout';
-import CartPage from './components/CartPage';
-import { FavoritesPage } from './components/FavoritesPage';
-import { DriverTrackPage } from './components/DriverTrackPage';
-import { FeedbackPage } from './components/FeedbackPage';
-import { SharedCartPage } from './components/SharedCartPage';
-import { LegalPages } from './components/LegalPages';
-import { TrackingHub } from './components/TrackingHub';
-import { SmartAISearchModal } from './components/SmartAISearchModal';
-import { AIImageStudioModal } from './components/AIImageStudioModal';
-import { CameraMeasurer } from './components/CameraMeasurer';
-import PortfolioGallery from './components/PortfolioGallery';
-import { InvoicePage } from './components/InvoicePage';
-import { QuoteRequestBuilderModal } from './components/QuoteRequestBuilderModal';
-import { SpinWheelModal } from './components/SpinWheelModal';
-import { StartupSplashOverlay } from './components/StartupSplashOverlay';
+import { Error500Page } from './components/Error500Page';
+import { OfflineBanner } from './components/PWAInstallButton';
+import { applyPageTranslation } from './src/utils/translations';
+
+// 🚀 Helper for safe dynamic lazy loading with automatic retry & fallback on chunk load failure
+const safeLazy = <T extends Record<string, any>>(
+  importFn: () => Promise<T>,
+  exportName?: string
+) =>
+  React.lazy(async () => {
+    try {
+      const module = await importFn();
+      if (exportName && module[exportName]) {
+        return { default: module[exportName] };
+      }
+      if (module.default) {
+        return { default: module.default };
+      }
+      const keys = Object.keys(module);
+      for (const key of keys) {
+        if (typeof module[key] === 'function' || typeof module[key] === 'object') {
+          return { default: module[key] };
+        }
+      }
+      return module as any;
+    } catch (error: any) {
+      console.warn("Dynamic import failed, retrying page reload...", error);
+      const reloadKey = 'alaa_chunk_reload_' + (exportName || 'default');
+      const lastReload = sessionStorage.getItem(reloadKey);
+      const now = Date.now();
+      if (!lastReload || now - parseInt(lastReload, 10) > 10000) {
+        sessionStorage.setItem(reloadKey, now.toString());
+        window.location.reload();
+        return new Promise(() => {});
+      }
+      throw error;
+    }
+  });
+
+// 🚀 Dynamic Lazy-Loaded Heavy Components & Pages (Code Splitting)
+const ProductPage = safeLazy(() => import('./components/ProductPage'), 'ProductPage');
+const ProductDetailModal = safeLazy(() => import('./components/ProductDetailModal'));
+const AdminDashboard = safeLazy(() => import('./components/AdminDashboard'));
+const ProfilePage = safeLazy(() => import('./components/ProfilePage'));
+const Checkout = safeLazy(() => import('./components/Checkout'), 'Checkout');
+const CartPage = safeLazy(() => import('./components/CartPage'));
+const FavoritesPage = safeLazy(() => import('./components/FavoritesPage'), 'FavoritesPage');
+const DriverTrackPage = safeLazy(() => import('./components/DriverTrackPage'), 'DriverTrackPage');
+const FeedbackPage = safeLazy(() => import('./components/FeedbackPage'), 'FeedbackPage');
+const SharedCartPage = safeLazy(() => import('./components/SharedCartPage'), 'SharedCartPage');
+const LegalPages = safeLazy(() => import('./components/LegalPages'), 'LegalPages');
+const TrackingHub = safeLazy(() => import('./components/TrackingHub'), 'TrackingHub');
+const SmartAISearchModal = safeLazy(() => import('./components/SmartAISearchModal'));
+const AIImageStudioModal = safeLazy(() => import('./components/AIImageStudioModal'), 'AIImageStudioModal');
+const CameraMeasurer = safeLazy(() => import('./components/CameraMeasurer'), 'CameraMeasurer');
+const PortfolioGallery = safeLazy(() => import('./components/PortfolioGallery'));
+const InvoicePage = safeLazy(() => import('./components/InvoicePage'), 'InvoicePage');
+const QuoteRequestBuilderModal = safeLazy(() => import('./components/QuoteRequestBuilderModal'), 'QuoteRequestBuilderModal');
+const SpinWheelModal = safeLazy(() => import('./components/SpinWheelModal'), 'SpinWheelModal');
+const SubscriptionRenewPage = safeLazy(() => import('./components/SubscriptionRenewPage'));
+const NotFoundPage = safeLazy(() => import('./components/NotFoundPage'), 'NotFoundPage');
+const AIChat = safeLazy(() => import('./components/AIChat'));
+const HomePortfolioShowcase = safeLazy(() => import('./components/HomePortfolioShowcase'), 'HomePortfolioShowcase');
+const SmartRecommendationsWidget = safeLazy(() => import('./components/SmartRecommendationsWidget'));
+const VapiVoiceAssistant = safeLazy(() => import('./components/VapiVoiceAssistant'));
+
+import SecurityHelmet from './components/SecurityHelmet';
+import SEOHelmet from './components/SEOHelmet';
 
 const PageLoader = () => (
   <div className="min-h-[350px] flex flex-col items-center justify-center p-8 gap-3">
@@ -64,6 +107,16 @@ const PageLoader = () => (
     <span className="text-xs font-bold text-slate-500">جاري التحميل...</span>
   </div>
 );
+
+// 🛡️ Helper: Check if user has administrative or staff access via verified Claims/Roles (No hardcoded email)
+export const checkIsStaffOrAdmin = (user: User | null | undefined): boolean => {
+  if (!user) return false;
+  if (user.isAdmin) return true;
+  if (user.role && ['super_admin', 'sales', 'production', 'finance', 'support', 'content_manager', 'warehouse'].includes(user.role)) {
+    return true;
+  }
+  return false;
+};
 
 export const sanitizeCartItems = (items: any[]): CartItem[] => {
   if (!Array.isArray(items)) return [];
@@ -84,11 +137,10 @@ export const sanitizeCartItems = (items: any[]): CartItem[] => {
       qty = 1;
     }
 
-    const unitPrice = match?.price || 150;
-    let p = Number(item.price);
-    if (!p || !isFinite(p) || isNaN(p) || p <= 0 || (p / qty) > 100000) {
-      p = unitPrice * qty;
-    }
+    const defaultUnitPrice = match?.price || 150;
+    const rawUnitPrice = typeof item.unitPrice === 'number' && item.unitPrice > 0 ? item.unitPrice : 0;
+    const rawPrice = typeof item.price === 'number' && item.price > 0 ? item.price : 0;
+    const unitPrice = rawUnitPrice > 0 ? rawUnitPrice : (rawPrice > 0 && rawPrice <= 100000 ? rawPrice : defaultUnitPrice);
 
     const safeImage = item.image && typeof item.image === 'string' && item.image.startsWith('http')
       ? item.image
@@ -97,30 +149,290 @@ export const sanitizeCartItems = (items: any[]): CartItem[] => {
     return {
       ...item,
       quantity: qty,
-      price: Math.round(p),
+      unitPrice: unitPrice,
+      price: unitPrice,
+      totalPrice: unitPrice * qty,
       image: safeImage
     };
   }).filter(Boolean) as CartItem[];
 };
 
+const slugify = (text: string): string => {
+  if (!text) return '';
+  return text
+    .toString()
+    .toLowerCase()
+    .trim()
+    .replace(/\s+/g, '-')
+    .replace(/[^\w\u0621-\u064A\u00C0-\u017F-]+/g, '')
+    .replace(/--+/g, '-')
+    .replace(/^-+/, '')
+    .replace(/-+$/, '');
+};
+
+const pageToPath: Record<string, string> = {
+  'home': '',
+  'shop': 'shop',
+  'ai-chat': 'ai-chat',
+  'about': 'about',
+  'faq': 'faq',
+  'contact': 'contact',
+  'orders': 'orders',
+  'checkout': 'checkout',
+  'cart-page': 'cart',
+  'favorites-page': 'favorites',
+  'portfolio': 'portfolio',
+  'tracking': 'tracking',
+  'admin': 'admin',
+  'rate': 'rate',
+  'invoice': 'invoice',
+  'driver-track': 'driver-track',
+  'shared-cart': 'shared-cart',
+  'legal-page': 'legal'
+};
+
+const getPathForState = (
+  lang: Lang,
+  page: string,
+  categoryId?: number | null,
+  product?: Product | null,
+  orderId?: string | null,
+  legalTab?: string | null
+): string => {
+  const langPrefix = `/${lang}`;
+  if (page === 'home' || !page) return `${langPrefix}/`;
+  if (page === 'shop') {
+    if (categoryId) {
+      const cat = CATEGORIES.find(c => c.id === categoryId);
+      if (cat) {
+        return `${langPrefix}/category/${slugify(lang === 'ar' ? cat.nameAr : cat.nameTr)}`;
+      }
+    }
+    return `${langPrefix}/shop`;
+  }
+  if (page === 'product-detail' && product) {
+    return `${langPrefix}/product/${slugify(lang === 'ar' ? product.nameAr : product.nameTr || product.id)}-${product.id}`;
+  }
+  if (page === 'portfolio') return `${langPrefix}/portfolio`;
+  if (page === 'about') return `${langPrefix}/about`;
+  if (page === 'faq') return `${langPrefix}/faq`;
+  if (page === 'contact') return `${langPrefix}/contact`;
+  if (page === 'cart-page') return `${langPrefix}/cart`;
+  if (page === 'favorites-page') return `${langPrefix}/favorites`;
+  if (page === 'checkout') return `${langPrefix}/checkout`;
+  if (page === 'profile') return `${langPrefix}/profile`;
+  if (page === 'admin') return `${langPrefix}/admin`;
+  if (page === 'tracking') return `${langPrefix}/tracking`;
+  if (page === 'rate' && orderId) return `${langPrefix}/rate/${orderId}`;
+  if (page === 'invoice' && orderId) return `${langPrefix}/invoice/${orderId}`;
+  if (page === 'driver-track' && orderId) return `${langPrefix}/driver-track/${orderId}`;
+  if (page === 'shared-cart') return `${langPrefix}/shared-cart`;
+  if (page === 'legal-page') return `${langPrefix}/legal/${legalTab || 'privacy'}`;
+  
+  const mapped = pageToPath[page];
+  return mapped ? `${langPrefix}/${mapped}` : `${langPrefix}/`;
+};
+
+const parseUrlToState = () => {
+  if (typeof window === 'undefined') {
+    return { lang: 'ar' as Lang, page: 'home', targetCatId: null as number | null, activeProd: null as Product | null, orderId: null as string | null, legalTab: null as string | null };
+  }
+  const pathname = window.location.pathname;
+  const hash = window.location.hash;
+
+  let lang: Lang = 'ar';
+  let page = 'home';
+  let targetCatId: number | null = null;
+  let activeProd: Product | null = null;
+  let orderId: string | null = null;
+  let legalTab: string | null = null;
+
+  // Handle older hash-based URLs first
+  if (hash && hash.startsWith('#/')) {
+    const cleanHash = hash.substring(2);
+    const hashParts = cleanHash.split('/');
+    const p = hashParts[0];
+    const param = hashParts[1];
+
+    if (p === 'shop') page = 'shop';
+    else if (p === 'portfolio') page = 'portfolio';
+    else if (p === 'about') page = 'about';
+    else if (p === 'faq') page = 'faq';
+    else if (p === 'contact') page = 'contact';
+    else if (p === 'cart') page = 'cart-page';
+    else if (p === 'favorites') page = 'favorites-page';
+    else if (p === 'checkout') page = 'checkout';
+    else if (p === 'admin') page = 'admin';
+    else if (p === 'tracking') page = 'tracking';
+    else if (p === 'profile') page = 'profile';
+    else if (p === 'product' && param) {
+      const foundId = param.split('-').pop() || '';
+      const prod = PRODUCTS_DB.find(prodItem => prodItem.id === param || prodItem.id === foundId || slugify(prodItem.nameAr) === param || slugify(prodItem.nameTr) === param);
+      if (prod) {
+        page = 'product-detail';
+        activeProd = prod;
+      } else {
+        page = 'shop';
+      }
+    } else if (p === 'category' && param) {
+      const cat = CATEGORIES.find(c => c.id.toString() === param || slugify(c.nameAr) === param || slugify(c.nameTr) === param);
+      if (cat) {
+        page = 'shop';
+        targetCatId = cat.id;
+      }
+    } else if (p === 'rate' && param) {
+      page = 'rate';
+      orderId = param;
+    } else if (p === 'delivery' && param) {
+      page = 'driver-track';
+      orderId = param;
+    } else if (p === 'driver' && hashParts[1] === 'track' && hashParts[2]) {
+      page = 'driver-track';
+      orderId = hashParts[2];
+    } else if (p === 'legal') {
+      page = 'legal-page';
+      legalTab = param || 'privacy';
+    }
+
+    const savedLang = localStorage.getItem('alaa_lang') as Lang;
+    lang = (savedLang === 'ar' || savedLang === 'tr' || savedLang === 'en') ? savedLang : 'ar';
+
+    const cleanPath = getPathForState(lang, page, targetCatId, activeProd, orderId, legalTab);
+    window.history.replaceState(null, '', cleanPath + window.location.search);
+    return { lang, page, targetCatId, activeProd, orderId, legalTab };
+  }
+
+  // Parse clean segments
+  const segments = pathname.split('/').filter(Boolean);
+  let firstSegment = segments[0] || '';
+  
+  if (['ar', 'tr', 'en'].includes(firstSegment)) {
+    lang = firstSegment as Lang;
+    segments.shift();
+  } else {
+    const savedLang = localStorage.getItem('alaa_lang') as Lang;
+    lang = (savedLang === 'ar' || savedLang === 'tr' || savedLang === 'en') ? savedLang : 'ar';
+  }
+
+  const p = segments[0] || '';
+  const param = segments[1] || '';
+
+  if (p === 'shop') {
+    page = 'shop';
+  } else if (p === 'portfolio') {
+    page = 'portfolio';
+  } else if (p === 'about') {
+    page = 'about';
+  } else if (p === 'faq') {
+    page = 'faq';
+  } else if (p === 'contact') {
+    page = 'contact';
+  } else if (p === 'cart') {
+    page = 'cart-page';
+  } else if (p === 'favorites') {
+    page = 'favorites-page';
+  } else if (p === 'checkout') {
+    page = 'checkout';
+  } else if (p === 'admin') {
+    page = 'admin';
+  } else if (p === 'tracking') {
+    page = 'tracking';
+  } else if (p === 'profile') {
+    page = 'profile';
+    if (param) {
+      try { localStorage.setItem('alaa_active_dashboard_tab', param); } catch (_) {}
+    }
+  } else if (p === 'product' && param) {
+    const foundId = param.split('-').pop() || '';
+    const prod = PRODUCTS_DB.find(prodItem => prodItem.id === param || prodItem.id === foundId || slugify(prodItem.nameAr) === param || slugify(prodItem.nameTr) === param);
+    if (prod) {
+      page = 'product-detail';
+      activeProd = prod;
+    } else {
+      page = 'shop';
+    }
+  } else if (p === 'category' && param) {
+    const cat = CATEGORIES.find(c => c.id.toString() === param || slugify(c.nameAr) === param || slugify(c.nameTr) === param);
+    if (cat) {
+      page = 'shop';
+      targetCatId = cat.id;
+    } else {
+      page = 'shop';
+    }
+  } else if (p === 'rate' && param) {
+    page = 'rate';
+    orderId = param;
+  } else if (p === 'invoice' && param) {
+    page = 'invoice';
+    orderId = param;
+  } else if (p === 'driver-track' && param) {
+    page = 'driver-track';
+    orderId = param;
+  } else if (p === 'shared-cart') {
+    page = 'shared-cart';
+  } else if (p === 'legal') {
+    page = 'legal-page';
+    legalTab = param || 'privacy';
+  } else if (!p) {
+    page = 'home';
+  }
+
+  return { lang, page, targetCatId, activeProd, orderId, legalTab };
+};
+
 const App: React.FC = () => {
-  const [lang, setLangState] = useState<Lang>(() => {
-    try {
-      const saved = localStorage.getItem('alaa_lang');
-      if (saved === 'ar' || saved === 'tr') return saved;
-    } catch (_) {}
-    return 'ar';
-  });
+  const urlInit = parseUrlToState();
+
+  const [lang, setLangState] = useState<Lang>(urlInit.lang);
+  const [currentPage, setCurrentPage] = useState<string>(urlInit.page);
+  const [targetCategory, setTargetCategory] = useState<number | null>(urlInit.targetCatId);
+  const [activeProduct, setActiveProduct] = useState<Product | null>(urlInit.activeProd);
+  const [rateOrderId, setRateOrderId] = useState<string | null>(urlInit.orderId);
+  const [driverOrderId, setDriverOrderId] = useState<string | null>(urlInit.orderId);
+  const [invoiceOrderId, setInvoiceOrderId] = useState<string | null>(urlInit.orderId);
+  const [activeLegalTab, setActiveLegalTab] = useState<'privacy' | 'terms' | 'sales' | 'pre' | 'return' | 'kvkk' | 'delivery'>(
+    (urlInit.legalTab as any) || 'privacy'
+  );
 
   const setLang = (newLang: Lang) => {
     setLangState(newLang);
     try {
       localStorage.setItem('alaa_lang', newLang);
+      applyPageTranslation(newLang);
+      window.dispatchEvent(new CustomEvent('alaa-lang-changed', { detail: newLang }));
     } catch (_) {}
   };
-  const [currentPage, setCurrentPage] = useState<string>('home');
+
+  const [viewMode, setViewMode] = useState<'simple' | 'advanced'>(() => {
+    try {
+      const saved = localStorage.getItem('alaa_view_mode');
+      if (saved === 'simple' || saved === 'advanced') return saved;
+    } catch (_) {}
+    return 'advanced';
+  });
+
+  const handleSetViewMode = (mode: 'simple' | 'advanced') => {
+    setViewMode(mode);
+    try {
+      localStorage.setItem('alaa_view_mode', mode);
+    } catch (_) {}
+  };
+
+  // Sync HTML direction, lang attribute and Google Translate engine
+  useEffect(() => {
+    applyPageTranslation(lang);
+
+    const handleLangChange = (e: any) => {
+      const newL = e.detail;
+      if (newL === 'ar' || newL === 'tr' || newL === 'en') {
+        setLangState(newL);
+      }
+    };
+    window.addEventListener('alaa-lang-changed', handleLangChange);
+    return () => window.removeEventListener('alaa-lang-changed', handleLangChange);
+  }, [lang]);
+
   const [previousPage, setPreviousPage] = useState<string>('home');
-  const [activeLegalTab, setActiveLegalTab] = useState<'privacy' | 'terms' | 'sales' | 'pre' | 'return' | 'kvkk' | 'delivery'>('privacy');
   const [isAISearchOpen, setIsAISearchOpen] = useState<boolean>(false);
   const [aiSearchInitialQuery, setAiSearchInitialQuery] = useState<string>('');
   const [sharedCollectionId, setSharedCollectionId] = useState<string | null>(null);
@@ -136,14 +448,24 @@ const App: React.FC = () => {
   const [favorites, setFavorites] = useState<string[]>([]);
   const [isCartOpen, setIsCartOpen] = useState(false);
   const [isFavOpen, setIsFavOpen] = useState(false);
-  const [targetCategory, setTargetCategory] = useState<number | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [currentUser, setCurrentUser] = useState<User | null>(null);
-  const [driverOrderId, setDriverOrderId] = useState<string | null>(null);
-  const [rateOrderId, setRateOrderId] = useState<string | null>(null);
-  const [invoiceOrderId, setInvoiceOrderId] = useState<string | null>(null);
+  const [isAuthLoading, setIsAuthLoading] = useState<boolean>(true);
   const [isQuoteModalOpen, setIsQuoteModalOpen] = useState<boolean>(false);
 
+  // Toast Notification State
+  const [toastShow, setToastShow] = useState(false);
+  const [toastMsg, setToastMsg] = useState("");
+  const [toastKey, setToastKey] = useState(0);
+
+  const showToast = (msg: string, _type?: string) => {
+    setToastMsg(msg);
+    setToastKey(prev => prev + 1);
+    setToastShow(true);
+  };
+
+  // 🌐 Live CMS Site Configuration & Simplified Mode (Centrally managed in Context)
+  const { siteConfig, isSimplifiedMode, setIsSimplifiedMode } = useSiteConfig();
 
   // Spin Wheel Modal Trigger State
   const [spinWheelModal, setSpinWheelModal] = useState<{
@@ -154,40 +476,23 @@ const App: React.FC = () => {
     triggerType: 'afterLogin'
   });
 
-  // Spin wheel is opened on demand via wheel widget or after purchase if configured
   useEffect(() => {
-    const handlePurchaseEvent = () => {
-      // Keep wheel trigger after purchase clean and opt-in
+    const handleOpenQuote = () => {
+      if (!currentUser) {
+        showToast(
+          lang === 'ar'
+            ? 'يرجى تسجيل الدخول أولاً للتمكن من طلب عروض الأسعار ومتابعتها 🔒'
+            : 'Fiyat teklifi talebi için lütfen önce giriş yapın 🔒',
+          'info'
+        );
+        setCurrentPage('profile');
+        return;
+      }
+      setIsQuoteModalOpen(true);
     };
-
-    window.addEventListener('alaa-purchase', handlePurchaseEvent);
-    return () => window.removeEventListener('alaa-purchase', handlePurchaseEvent);
-  }, []);
-
-
-  useEffect(() => {
-    const handleOpenQuote = () => setIsQuoteModalOpen(true);
     window.addEventListener('open-quote-builder', handleOpenQuote);
     return () => window.removeEventListener('open-quote-builder', handleOpenQuote);
-  }, []);
-
-  // 🧡 Alaa Simplified Mode State (defaults to true)
-  const [isSimplifiedMode, setIsSimplifiedMode] = useState<boolean>(() => {
-    try {
-      const saved = localStorage.getItem('alaa_simplified_mode');
-      return saved !== 'false';
-    } catch (_) {
-      return true;
-    }
-  });
-
-  useEffect(() => {
-    try {
-      localStorage.setItem('alaa_simplified_mode', isSimplifiedMode ? 'true' : 'false');
-      // Dispatch custom event so other components react instantly
-      window.dispatchEvent(new CustomEvent('simplified-mode-changed', { detail: { active: isSimplifiedMode } }));
-    } catch (_) {}
-  }, [isSimplifiedMode]);
+  }, [currentUser, lang]);
 
   // 🎨 Structural Layout Profile State (Classic / Minimal / Bento / Luxury)
   const [layoutProfile, setLayoutProfile] = useState<LayoutProfile>(() => {
@@ -256,59 +561,45 @@ const App: React.FC = () => {
     if (!pageName || prefetchedPagesRef.current.has(pageName)) return;
     prefetchedPagesRef.current.add(pageName);
 
-    // 1. Prefetch ShopSection products & images
-    if (pageName === 'shop' || pageName === 'categories') {
-      syncProductsFromFirestore()
-        .then((liveProducts) => {
-          const prodsToPrefetch = (liveProducts && liveProducts.length > 0 ? liveProducts : PRODUCTS_DB).slice(0, 16);
-          prodsToPrefetch.forEach((prod) => {
-            if (prod.image && !prefetchedImagesRef.current.has(prod.image)) {
-              prefetchedImagesRef.current.add(prod.image);
-              const img = new Image();
-              img.src = prod.image;
-            }
-          });
-        })
-        .catch(() => {
-          PRODUCTS_DB.slice(0, 16).forEach((prod) => {
-            if (prod.image && !prefetchedImagesRef.current.has(prod.image)) {
-              prefetchedImagesRef.current.add(prod.image);
-              const img = new Image();
-              img.src = prod.image;
-            }
-          });
+    const runIdlePrefetch = () => {
+      // 1. Prefetch ShopSection products & images
+      if (pageName === 'shop' || pageName === 'categories') {
+        const prodsToPrefetch = PRODUCTS_DB.slice(0, 8);
+        prodsToPrefetch.forEach((prod) => {
+          if (prod.image && !prefetchedImagesRef.current.has(prod.image)) {
+            prefetchedImagesRef.current.add(prod.image);
+            const img = new Image();
+            img.src = prod.image;
+          }
         });
-    }
-
-    // 2. Prefetch User Profile & Order History
-    else if (pageName === 'profile' || pageName === 'account') {
-      if (currentUser?.id) {
-        getOrdersFromFirestore().catch(() => {});
       }
-    }
 
-    // 3. Prefetch Cart Page
-    else if (pageName === 'cart' || pageName === 'cart-page') {
-      try {
-        const sanitized = sanitizeCartItems(cart);
-        if (sanitized.length !== cart.length) {
-          setCart(sanitized);
+      // 2. Prefetch User Profile & Order History
+      else if (pageName === 'profile' || pageName === 'account') {
+        if (currentUser?.id) {
+          getOrdersFromFirestore().catch(() => {});
         }
-      } catch (_) {}
-    }
+      }
 
-    // 4. Prefetch Favorites Page
-    else if (pageName === 'favorites' || pageName === 'favorites-page') {
-      const favProducts = PRODUCTS_DB.filter(p => favorites.includes(p.id));
-      favProducts.forEach(prod => {
-        if (prod.image && !prefetchedImagesRef.current.has(prod.image)) {
-          prefetchedImagesRef.current.add(prod.image);
-          const img = new Image();
-          img.src = prod.image;
-        }
-      });
+      // 3. Prefetch Favorites Page
+      else if (pageName === 'favorites' || pageName === 'favorites-page') {
+        const favProducts = PRODUCTS_DB.filter(p => favorites.includes(p.id)).slice(0, 8);
+        favProducts.forEach(prod => {
+          if (prod.image && !prefetchedImagesRef.current.has(prod.image)) {
+            prefetchedImagesRef.current.add(prod.image);
+            const img = new Image();
+            img.src = prod.image;
+          }
+        });
+      }
+    };
+
+    if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
+      (window as any).requestIdleCallback(runIdlePrefetch, { timeout: 2000 });
+    } else {
+      setTimeout(runIdlePrefetch, 500);
     }
-  }, [currentUser?.id, cart, favorites]);
+  }, [currentUser?.id, favorites]);
 
   useEffect(() => {
     const handleOnline = () => setIsOnline(true);
@@ -402,6 +693,14 @@ const App: React.FC = () => {
   useEffect(() => {
     document.documentElement.classList.remove('dark');
     localStorage.removeItem('alaa_dark_mode');
+    // CRITICAL SECURITY: Purge legacy saved payment cards and secret keys from localStorage on first load
+    localStorage.removeItem('alaa_saved_cards_v3');
+    localStorage.removeItem('alaa_gemini_api_key');
+    localStorage.removeItem('alaa_resend_api_key');
+    localStorage.removeItem('alaa_cloudinary_api_secret');
+    localStorage.removeItem('alaa_saas_secret_key');
+    localStorage.removeItem('SAAS_SECRET_KEY');
+    localStorage.removeItem('alaa_settings_api_keys');
   }, []);
 
   // Persist search queries to search history for AI Mind Reader recommendations
@@ -425,245 +724,288 @@ const App: React.FC = () => {
     }
   }, [searchQuery]);
 
-  // Dynamically load Google Analytics 4 script if VITE_GA_MEASUREMENT_ID is configured
-  useEffect(() => {
-    if (GA_MEASUREMENT_ID && typeof window !== 'undefined') {
-      if (!document.getElementById('ga-gtag-script')) {
-        const script = document.createElement('script');
-        script.id = 'ga-gtag-script';
-        script.async = true;
-        script.src = `https://www.googletagmanager.com/gtag/js?id=${GA_MEASUREMENT_ID}`;
-        document.head.appendChild(script);
+// Check if the user has accepted analytics cookies
+const isAnalyticsConsentGranted = (): boolean => {
+  if (typeof window === 'undefined') return false;
+  try {
+    const consentRaw = localStorage.getItem('alaa_cookie_consent');
+    if (!consentRaw) return false;
+    const consentObj = JSON.parse(consentRaw);
+    return consentObj.consentGiven && consentObj.analytics === true;
+  } catch (_) {
+    return false;
+  }
+};
 
-        (window as any).dataLayer = (window as any).dataLayer || [];
-        function gtag(...args: any[]) { (window as any).dataLayer.push(args); }
-        (window as any).gtag = gtag;
-        gtag('js', new Date());
-        gtag('config', GA_MEASUREMENT_ID);
-      }
+// Check if the user has accepted marketing cookies (e.g. Meta Pixel)
+const isMarketingConsentGranted = (): boolean => {
+  if (typeof window === 'undefined') return false;
+  try {
+    const consentRaw = localStorage.getItem('alaa_cookie_consent');
+    if (!consentRaw) return false;
+    const consentObj = JSON.parse(consentRaw);
+    return consentObj.consentGiven && consentObj.marketing === true;
+  } catch (_) {
+    return false;
+  }
+};
+
+// Dynamically initialize Analytics (GA4 and Meta Pixel) only after explicit cookie consent
+const initAnalyticsIfAllowed = () => {
+  if (typeof window === 'undefined') return;
+
+  // 1. Google Analytics 4 (Only if analytics consent is granted)
+  if (isAnalyticsConsentGranted() && GA_MEASUREMENT_ID && !document.getElementById('ga-gtag-script')) {
+    const script = document.createElement('script');
+    script.id = 'ga-gtag-script';
+    script.async = true;
+    script.src = `https://www.googletagmanager.com/gtag/js?id=${GA_MEASUREMENT_ID}`;
+    document.head.appendChild(script);
+
+    (window as any).dataLayer = (window as any).dataLayer || [];
+    function gtag(...args: any[]) { (window as any).dataLayer.push(args); }
+    (window as any).gtag = gtag;
+    gtag('js', new Date());
+    gtag('config', GA_MEASUREMENT_ID, {
+      send_page_view: false,
+      anonymize_ip: true,
+    });
+    console.log("⚡ [Cookie Consent] Google Analytics 4 enabled and initialized.");
+  }
+
+  // 2. Meta (Facebook) Pixel (Only if marketing consent is granted)
+  const FB_PIXEL_ID = (import.meta as any).env?.VITE_FB_PIXEL_ID || '';
+  if (isMarketingConsentGranted() && FB_PIXEL_ID && !(window as any)._fbq_initialized) {
+    (window as any)._fbq_initialized = true;
+    (function (f: any, b: any, e: any, v: any, n?: any, t?: any, s?: any) {
+      if (f.fbq) return;
+      n = f.fbq = function () {
+        n.callMethod ? n.callMethod.apply(n, arguments) : n.queue.push(arguments);
+      };
+      if (!f._fbq) f._fbq = n;
+      n.push = n;
+      n.loaded = !0;
+      n.version = '2.0';
+      n.queue = [];
+      t = b.createElement(e);
+      t.async = !0;
+      t.src = v;
+      s = b.getElementsByTagName(e)[0];
+      s.parentNode.insertBefore(t, s);
+    })(window, document, 'script', 'https://connect.facebook.net/en_US/fbevents.js');
+
+    if ((window as any).fbq) {
+      (window as any).fbq('init', FB_PIXEL_ID);
     }
-  }, []);
+    console.log("⚡ [Cookie Consent] Meta Pixel enabled and initialized.");
+  }
+};
 
-  // Track page change / screen view in Google Analytics 4 and Meta (Facebook) Pixel
+  // Initialize Analytics conditionally and listen for consent event
   useEffect(() => {
-    if (typeof window !== 'undefined') {
-      // Facebook Pixel PageView on route change (Mobile & Desktop)
-      if ((window as any).fbq) {
-        (window as any).fbq('track', 'PageView');
-      }
+    initAnalyticsIfAllowed();
 
-      if ((window as any).gtag && GA_MEASUREMENT_ID) {
-        // Config update is standard for routing changes
-        (window as any).gtag('config', GA_MEASUREMENT_ID, {
-          page_title: currentPage,
-          page_path: `/${currentPage}`,
-        });
-        
-        // Send explicit page_view custom event
+    const handleConsentAccepted = () => {
+      initAnalyticsIfAllowed();
+      // Record initial single page view on first consent accept (if analytics allowed)
+      if (isAnalyticsConsentGranted() && (window as any).gtag && GA_MEASUREMENT_ID) {
         (window as any).gtag('event', 'page_view', {
           page_title: currentPage,
           page_location: window.location.href,
           page_path: `/${currentPage}`,
         });
       }
+      // Record Meta Pixel PageView (if marketing allowed)
+      if (isMarketingConsentGranted() && (window as any).fbq) {
+        (window as any).fbq('track', 'PageView');
+      }
+    };
 
-      // Special handling for e-commerce milestones
-      if (currentPage === 'checkout') {
-        const totalValue = cart.reduce((sum, item) => sum + (item.price * item.quantity), 0);
-        if ((window as any).gtag && GA_MEASUREMENT_ID) {
-          (window as any).gtag('event', 'begin_checkout', {
-            currency: 'TRY',
-            value: totalValue,
-            items: cart.map(item => ({
-              item_id: item.productId,
-              item_name: item.productName,
-              price: item.price,
-              quantity: item.quantity,
-              item_variant: item.variantName || ''
-            }))
-          });
-        }
-        if ((window as any).fbq) {
-          (window as any).fbq('track', 'InitiateCheckout', {
-            content_ids: cart.map(item => item.productId),
-            num_items: cart.reduce((sum, item) => sum + item.quantity, 0),
-            value: totalValue,
-            currency: 'TRY'
-          });
-        }
-      } else if (currentPage === 'cart-page') {
-        const totalValue = cart.reduce((sum, item) => sum + (item.price * item.quantity), 0);
-        if ((window as any).gtag && GA_MEASUREMENT_ID) {
-          (window as any).gtag('event', 'view_cart', {
-            currency: 'TRY',
-            value: totalValue,
-            items: cart.map(item => ({
-              item_id: item.productId,
-              item_name: item.productName,
-              price: item.price,
-              quantity: item.quantity,
-              item_variant: item.variantName || ''
-            }))
-          });
-        }
+    window.addEventListener('alaa-cookie-consent-accepted', handleConsentAccepted);
+    return () => {
+      window.removeEventListener('alaa-cookie-consent-accepted', handleConsentAccepted);
+    };
+  }, [currentPage]);
+
+  // Track page change / screen view in Google Analytics 4 and Meta Pixel (Strictly 1 event per navigation, Zero PII)
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+
+    // Single Meta Pixel PageView (Only if marketing allowed)
+    if (isMarketingConsentGranted() && (window as any).fbq) {
+      (window as any).fbq('track', 'PageView');
+    }
+
+    // Single GA4 page_view (Only if analytics allowed)
+    if (isAnalyticsConsentGranted() && (window as any).gtag && GA_MEASUREMENT_ID) {
+      (window as any).gtag('event', 'page_view', {
+        page_title: currentPage,
+        page_location: window.location.href,
+        page_path: `/${currentPage}`,
+      });
+    }
+
+    // Special handling for e-commerce milestones (Clean Non-PII telemetry)
+    if (currentPage === 'checkout') {
+      const totalValue = cart.reduce((sum, item) => sum + (item.price * item.quantity), 0);
+      if ((window as any).gtag && GA_MEASUREMENT_ID) {
+        (window as any).gtag('event', 'begin_checkout', {
+          currency: 'TRY',
+          value: totalValue,
+          items: cart.map(item => ({
+            item_id: item.productId,
+            item_name: item.productName,
+            price: item.price,
+            quantity: item.quantity,
+            item_variant: item.variantName || ''
+          }))
+        });
+      }
+      if ((window as any).fbq) {
+        (window as any).fbq('track', 'InitiateCheckout', {
+          content_ids: cart.map(item => item.productId),
+          num_items: cart.reduce((sum, item) => sum + item.quantity, 0),
+          value: totalValue,
+          currency: 'TRY'
+        });
+      }
+    } else if (currentPage === 'cart-page') {
+      const totalValue = cart.reduce((sum, item) => sum + (item.price * item.quantity), 0);
+      if ((window as any).gtag && GA_MEASUREMENT_ID) {
+        (window as any).gtag('event', 'view_cart', {
+          currency: 'TRY',
+          value: totalValue,
+          items: cart.map(item => ({
+            item_id: item.productId,
+            item_name: item.productName,
+            price: item.price,
+            quantity: item.quantity,
+            item_variant: item.variantName || ''
+          }))
+        });
       }
     }
   }, [currentPage, cart]);
 
-  // Sync active user session on mount and listen to updates
+  // Sync active user session on mount via real Firebase Auth (Single Source of Truth)
   useEffect(() => {
-    // Listen to real Firebase Auth changes
     const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
       try {
         if (firebaseUser) {
-          let isUserAdmin = false;
+          const userRef = doc(db, 'users', firebaseUser.uid);
+
+          // Try reading from cache first for instant auth restoration
+          let cachedDocSnap: any = null;
           try {
-            const tokenResult = await getIdTokenResult(firebaseUser);
-            isUserAdmin = Boolean(tokenResult?.claims?.admin || firebaseUser.email?.toLowerCase() === 'fotoalaa21@gmail.com');
-          } catch (_) {
-            isUserAdmin = firebaseUser.email?.toLowerCase() === 'fotoalaa21@gmail.com';
+            cachedDocSnap = await getDocFromCache(userRef);
+          } catch {
+            // cache miss
           }
 
-          // Direct fetch from Firestore, no complex caching
-          const userRef = doc(db, 'users', firebaseUser.uid);
-          let docSnap;
-          try {
-            docSnap = await getDoc(userRef);
-            if (docSnap.exists()) {
-              const userData = docSnap.data() as User;
-              // Safeguard all potential undefined fields in userData to prevent UI crashes downstream
-              const enrichedUser: User = {
-                ...userData,
-                id: firebaseUser.uid,
-                name: userData?.name || firebaseUser.displayName || firebaseUser.email?.split('@')[0] || 'مستخدم جديد',
-                email: userData?.email || firebaseUser.email || '',
-                phone: userData?.phone || firebaseUser.phoneNumber || '',
-                address: userData?.address || '',
-                city: userData?.city || '',
-                district: userData?.district || '',
-                industry: userData?.industry || '',
-                notificationsEnabled: userData?.notificationsEnabled !== false,
-                isNewUser: userData?.isNewUser || false,
-                isAdmin: isUserAdmin || Boolean(userData?.isAdmin) || (userData?.email || firebaseUser.email)?.toLowerCase() === 'fotoalaa21@gmail.com'
-              };
-              setCurrentUser(enrichedUser);
-              localStorage.setItem('alaa_logged_in_user', JSON.stringify(enrichedUser));
-              sessionStorage.setItem('alaa_logged_in_user', JSON.stringify(enrichedUser));
-            } else {
-              // New user created via Google Auth or email signup whose Firestore profile isn't saved yet
-              const defaultUser: User = {
-                id: firebaseUser.uid,
-                name: firebaseUser.displayName || firebaseUser.email?.split('@')[0] || 'مستخدم جديد',
-                email: firebaseUser.email || '',
-                phone: firebaseUser.phoneNumber || '',
-                address: '',
-                city: '',
-                district: '',
-                industry: '',
-                notificationsEnabled: true,
-                isNewUser: true,
-                isAdmin: isUserAdmin || firebaseUser.email?.toLowerCase() === 'fotoalaa21@gmail.com'
-              };
-              setCurrentUser(defaultUser);
-              localStorage.setItem('alaa_logged_in_user', JSON.stringify(defaultUser));
-              sessionStorage.setItem('alaa_logged_in_user', JSON.stringify(defaultUser));
+          const getIdTokenPromise = getIdTokenResult(firebaseUser, false).catch(() => null);
+          const getDocPromise = (async () => {
+            try {
+              const timeout = new Promise<null>((res) => setTimeout(() => res(null), 1000));
+              const res = await Promise.race([getDoc(userRef), timeout]);
+              return res;
+            } catch {
+              return null;
             }
-          } catch (getDocErr) {
-            console.warn("Firestore getDoc failed during active session synchronization (offline?). Attempting local fallback.", getDocErr);
-            const activeSession = localStorage.getItem('alaa_logged_in_user') || sessionStorage.getItem('alaa_logged_in_user');
-            if (activeSession) {
-              try {
-                const parsed = JSON.parse(activeSession);
-                if (parsed && parsed.id === firebaseUser.uid) {
-                  const secureUser: User = {
-                    id: firebaseUser.uid,
-                    name: parsed.name || firebaseUser.displayName || firebaseUser.email?.split('@')[0] || 'مستخدم جديد',
-                    email: parsed.email || firebaseUser.email || '',
-                    phone: parsed.phone || firebaseUser.phoneNumber || '',
-                    address: parsed.address || '',
-                    city: parsed.city || '',
-                    district: parsed.district || '',
-                    industry: parsed.industry || '',
-                    notificationsEnabled: parsed.notificationsEnabled !== false,
-                    isNewUser: parsed.isNewUser || false,
-                    isAdmin: isUserAdmin || firebaseUser.email?.toLowerCase() === 'fotoalaa21@gmail.com',
-                    ...parsed
-                  };
-                  setCurrentUser(secureUser);
-                  return;
-                }
-              } catch (jsonErr) {
-                console.error("Failed to parse active user session JSON:", jsonErr);
+          })();
+
+          const [tokenResultSettled, docSnapSettled] = await Promise.allSettled([
+            getIdTokenPromise,
+            getDocPromise
+          ]);
+
+          let isUserAdmin = false;
+          let verifiedRole: string = 'customer';
+
+          if (tokenResultSettled.status === 'fulfilled' && tokenResultSettled.value) {
+            const claims = tokenResultSettled.value.claims || {};
+            verifiedRole = (claims.role as string) || (claims.admin ? 'super_admin' : 'customer');
+            isUserAdmin = Boolean(claims.admin || (claims.role && ['super_admin', 'sales', 'production', 'finance', 'support', 'content_manager', 'warehouse'].includes(claims.role as string)));
+          }
+
+          // Authoritative server claims verification
+          try {
+            const token = await firebaseUser.getIdToken();
+            const serverClaimsRes = await fetch("/api/auth/me-claims", {
+              headers: { Authorization: `Bearer ${token}` }
+            });
+            if (serverClaimsRes.ok) {
+              const sClaims = await serverClaimsRes.json();
+              if (sClaims.authenticated) {
+                isUserAdmin = Boolean(sClaims.isAdmin);
+                verifiedRole = sClaims.role || verifiedRole;
               }
             }
-            // Fallback user from firebaseUser data
-            const fallbackUser: User = {
+          } catch (_) {}
+
+          let docSnap: any = (docSnapSettled.status === 'fulfilled' && docSnapSettled.value)
+            ? docSnapSettled.value
+            : cachedDocSnap;
+
+          if (docSnap && docSnap.exists()) {
+            const userData = docSnap.data() as User;
+            const enrichedUser: User = {
+              ...userData,
+              id: firebaseUser.uid,
+              name: userData?.name || firebaseUser.displayName || firebaseUser.email?.split('@')[0] || 'مستخدم',
+              email: (userData?.email || firebaseUser.email || '').toLowerCase(),
+              phone: userData?.phone || firebaseUser.phoneNumber || '',
+              address: userData?.address || '',
+              city: userData?.city || '',
+              district: userData?.district || '',
+              industry: userData?.industry || '',
+              notificationsEnabled: userData?.notificationsEnabled !== false,
+              isNewUser: userData?.isNewUser || false,
+              isAdmin: isUserAdmin,
+              role: verifiedRole
+            };
+            setCurrentUser(enrichedUser);
+          } else {
+            const defaultUser: User = {
               id: firebaseUser.uid,
               name: firebaseUser.displayName || firebaseUser.email?.split('@')[0] || 'مستخدم جديد',
-              email: firebaseUser.email || '',
+              email: (firebaseUser.email || '').toLowerCase(),
               phone: firebaseUser.phoneNumber || '',
               address: '',
               city: '',
               district: '',
               industry: '',
               notificationsEnabled: true,
-              isNewUser: false,
-              isAdmin: isUserAdmin || firebaseUser.email?.toLowerCase() === 'fotoalaa21@gmail.com'
+              isNewUser: true,
+              isAdmin: isUserAdmin,
+              role: verifiedRole
             };
-            setCurrentUser(fallbackUser);
-            localStorage.setItem('alaa_logged_in_user', JSON.stringify(fallbackUser));
-            sessionStorage.setItem('alaa_logged_in_user', JSON.stringify(fallbackUser));
+            saveUserToFirestore(defaultUser).catch((saveErr) => {
+              console.warn("Could not save initial profile to Firestore:", saveErr);
+            });
+            setCurrentUser(defaultUser);
           }
         } else {
-          // No active Firebase Auth session. Check if there's an active local session (e.g. admin or persistent user)
-          const activeSession = localStorage.getItem('alaa_logged_in_user') || sessionStorage.getItem('alaa_logged_in_user');
-          if (activeSession) {
-            try {
-              const parsed = JSON.parse(activeSession);
-              if (parsed && parsed.id) {
-                setCurrentUser(parsed);
-              } else {
-                setCurrentUser(null);
-              }
-            } catch (jsonErr) {
-              console.error("Failed to parse active session JSON during mock check:", jsonErr);
-              setCurrentUser(null);
-            }
-          } else {
-            setCurrentUser(null);
-          }
+          // No active Firebase Auth session. Clear user immediately.
+          setCurrentUser(null);
+          try {
+            localStorage.removeItem('alaa_cart');
+            sessionStorage.removeItem('alaa_cart');
+          } catch (_) {}
         }
       } catch (err) {
-        console.error("Error synchronizing active user session:", err);
+        console.error("Error in onAuthStateChanged listener:", err);
+        setCurrentUser(null);
+        try {
+          localStorage.removeItem('alaa_cart');
+          sessionStorage.removeItem('alaa_cart');
+        } catch (_) {}
+      } finally {
+        setIsAuthLoading(false);
       }
     });
 
-    const handleLocalUserChanged = () => {
-      try {
-        const activeSession = localStorage.getItem('alaa_logged_in_user') || sessionStorage.getItem('alaa_logged_in_user');
-        if (activeSession) {
-          try {
-            setCurrentUser(JSON.parse(activeSession));
-          } catch (jsonErr) {
-            console.error("Failed to parse alaa_logged_in_user:", jsonErr);
-            setCurrentUser(null);
-          }
-        } else {
-          setCurrentUser(null);
-        }
-      } catch (err) {
-        console.error("Error handling local user change event:", err);
-        setCurrentUser(null);
-      }
-    };
-
-    window.addEventListener('alaa-user-changed', handleLocalUserChanged);
-    window.addEventListener('order-placed', handleLocalUserChanged);
-
     return () => {
       unsubscribe();
-      window.removeEventListener('alaa-user-changed', handleLocalUserChanged);
-      window.removeEventListener('order-placed', handleLocalUserChanged);
     };
   }, []);
 
@@ -899,9 +1241,8 @@ const App: React.FC = () => {
           import.meta.env.VITE_GOOGLE_MAPS_PLATFORM_API_KEY ||
           import.meta.env.VITE_GOOGLE_MAPS_PLATFORM_KEY ||
           '';
-        const hasAuthError = (window as any).googleMapsAuthError === true;
         try {
-          if (GOOGLE_MAPS_KEY && !hasAuthError) {
+          if (GOOGLE_MAPS_KEY) {
             await new Promise<void>((resolve, reject) => {
               if ((window as any).google && (window as any).google.maps) {
                 resolve();
@@ -1023,11 +1364,17 @@ const App: React.FC = () => {
         setIsLocatingSub(false);
         if (error.code === error.PERMISSION_DENIED) {
           setSubErrorMsg(lang === 'ar' ? '❌ يرجى السماح للمتصفح بالوصول لموقعك لتتمكن من استخدام هذه الميزة.' : '❌ Lütfen bu özelliği kullanmak için konum erişimine izin verin.');
+        } else if (error.code === error.TIMEOUT) {
+          setSubErrorMsg(lang === 'ar' ? '❌ انتهت مهلة التقاط الـ GPS (10 ثواني)، يرجى ملء العنوان يدوياً.' : '❌ Konum tespit zaman aşımına uğradı, lütfen manuel doldurun.');
         } else {
           setSubErrorMsg(lang === 'ar' ? '❌ تعذر تحديد موقعك الحالي، يرجى ملء العنوان يدوياً.' : '❌ Konumunuz belirlenemedi, lütfen manuel doldurun.');
         }
       },
-      { enableHighAccuracy: true, timeout: 8000 }
+      {
+        enableHighAccuracy: true, // هذا الخيار يجبر المتصفح على استخدام الـ GPS أو أبراج التغطية بدقة عالية
+        timeout: 10000,           // وقت الانتظار بالأجزاء من الثانية
+        maximumAge: 0             // عدم استخدام موقع قديم مخزن في الكاش
+      }
     );
   };
 
@@ -1069,27 +1416,28 @@ const App: React.FC = () => {
       isNewUser: false // Complete registration
     };
 
-    // Human-centric instant feedback: save to Firestore in the background for hyper-speed
+    // 🔒 Strictly await Firestore persistence first (P1)
     try {
       setIsSubmittingSubForm(true);
-      
-      // Instantly update local state & cache so user transitions without delay
+
+      // Save to Firestore and await confirmation
+      await saveUserToFirestore(updatedUser);
+
+      // Update state & cache only after confirmed save
       setCurrentUser(updatedUser);
       localStorage.setItem('alaa_logged_in_user', JSON.stringify(updatedUser));
       sessionStorage.setItem('alaa_logged_in_user', JSON.stringify(updatedUser));
       window.dispatchEvent(new Event('alaa-user-changed'));
 
-      // Save in the background without making the user wait
-      saveUserToFirestore(updatedUser).catch(err => {
-        console.error("Background save to Firestore failed:", err);
-      });
-
-      // Warm, social message instead of robotic status message
+      // Friendly success message
       setToastMsg(lang === 'ar' ? 'أهلاً بك معنا، جهزنا لك كل شيء! 🎉' : 'Aramıza hoş geldiniz, her şeyi sizin için hazırladık! 🎉');
       setToastShow(true);
       setToastKey(prev => prev + 1);
     } catch (err) {
-      console.error("Error updating local active user:", err);
+      console.error("Error saving user to Firestore:", err);
+      setToastMsg(lang === 'ar' ? '❌ فشل حفظ بيانات الحساب. يرجى التحقق من اتصالك والمحاولة ثانية.' : '❌ Profil bilgileri kaydedilemedi. Lütfen bağlantınızı kontrol edip tekrar deneyin.');
+      setToastShow(true);
+      setToastKey(prev => prev + 1);
     } finally {
       setIsSubmittingSubForm(false);
     }
@@ -1105,65 +1453,74 @@ const App: React.FC = () => {
     setCurrentUser(null);
     localStorage.removeItem('alaa_logged_in_user');
     sessionStorage.removeItem('alaa_logged_in_user');
+    localStorage.removeItem('alaa_cart');
+    sessionStorage.removeItem('alaa_cart');
     window.dispatchEvent(new Event('alaa-user-changed'));
   };
   
   // Modal State (Lifted Up) & Page Detail Controllers
-  const [activeProduct, setActiveProduct] = useState<Product | null>(null);
   const [quickAddProduct, setQuickAddProduct] = useState<Product | null>(null);
   const [isCameraMeasurerOpen, setIsCameraMeasurerOpen] = useState(false);
   const [prefilledWidth, setPrefilledWidth] = useState("");
   const [prefilledHeight, setPrefilledHeight] = useState("");
 
-  // 🌐 Visual Google Account Selector states
-  const [isGoogleAuthModalOpen, setIsGoogleAuthModalOpen] = useState(false);
-  const [googleCustomEmail, setGoogleCustomEmail] = useState('');
-  const [googleCustomName, setGoogleCustomName] = useState('');
-  const [showGoogleCustomForm, setShowGoogleCustomForm] = useState(false);
-
   // 🎨 AI Image Generation Studio Modal state
   const [isAIImageStudioOpen, setIsAIImageStudioOpen] = useState(false);
 
   useEffect(() => {
-    const handleShowGoogleAuth = () => {
-      setIsGoogleAuthModalOpen(true);
-      setShowGoogleCustomForm(false);
-      setGoogleCustomEmail('');
-      setGoogleCustomName('');
-    };
     const handleOpenAIImageStudio = () => {
       setIsAIImageStudioOpen(true);
     };
-    window.addEventListener('show-google-auth-modal', handleShowGoogleAuth);
     window.addEventListener('alaa-open-ai-image-studio', handleOpenAIImageStudio);
     return () => {
-      window.removeEventListener('show-google-auth-modal', handleShowGoogleAuth);
       window.removeEventListener('alaa-open-ai-image-studio', handleOpenAIImageStudio);
     };
   }, []);
 
-  const handleSelectGoogleAccount = (email: string, name: string) => {
-    setIsGoogleAuthModalOpen(false);
-    if ((window as any).__resolveGoogleLogin) {
-      (window as any).__resolveGoogleLogin(email, name);
-    }
-  };
+  // ⌨️ Global Escape key handler to close open modals smoothly
+  useEffect(() => {
+    const handleGlobalKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' || e.key === 'Esc') {
+        if (quickAddProduct) {
+          setQuickAddProduct(null);
+        } else if (isCameraMeasurerOpen) {
+          setIsCameraMeasurerOpen(false);
+        } else if (isAIImageStudioOpen) {
+          setIsAIImageStudioOpen(false);
+        } else if (isAISearchOpen) {
+          setIsAISearchOpen(false);
+        } else if (isCartOpen) {
+          setIsCartOpen(false);
+        } else if (isFavOpen) {
+          setIsFavOpen(false);
+        } else if (isQuoteModalOpen) {
+          setIsQuoteModalOpen(false);
+        } else if (isLayoutSwitcherOpen) {
+          setIsLayoutSwitcherOpen(false);
+        } else if (spinWheelModal.isOpen) {
+          setSpinWheelModal(prev => ({ ...prev, isOpen: false }));
+        }
+      }
+    };
 
-  const handleCancelGoogleLogin = () => {
-    setIsGoogleAuthModalOpen(false);
-    if ((window as any).__rejectGoogleLogin) {
-      (window as any).__rejectGoogleLogin();
-    }
-  };
+    window.addEventListener('keydown', handleGlobalKeyDown);
+    return () => window.removeEventListener('keydown', handleGlobalKeyDown);
+  }, [
+    quickAddProduct,
+    isCameraMeasurerOpen,
+    isAIImageStudioOpen,
+    isAISearchOpen,
+    isCartOpen,
+    isFavOpen,
+    isQuoteModalOpen,
+    isLayoutSwitcherOpen,
+    spinWheelModal.isOpen
+  ]);
 
   const handleOpenProductDetail = (prod: Product | null) => {
-    if (prod && !currentUser) {
-      setToastMsg(lang === 'ar' ? 'يرجى تسجيل الدخول أولاً للتمكن من رؤية تفاصيل المنتجات والطلب! 🔒' : 'Ürün detaylarını görmek ve sipariş vermek için lütfen önce giriş yapın! 🔒');
-      setToastShow(true);
-      setToastKey(prev => prev + 1);
-      setCurrentPage('profile');
-      return;
-    }
+    // Always clear camera prefilled dimensions when opening a product detail to prevent measurement bleeding between products
+    setPrefilledWidth("");
+    setPrefilledHeight("");
     setActiveProduct(prod);
     if (prod) {
       if (currentPage !== 'product-detail') {
@@ -1210,205 +1567,74 @@ const App: React.FC = () => {
     }
   };
 
-  // Hash Routing Listener for Direct Sharing / SEO Link Support
+  // 🌐 Clean HTML5 URL Routing Listener & PopState handler (No Hash!)
   useEffect(() => {
-    const handleHashChange = () => {
-      const hash = window.location.hash;
-      let targetPage = 'home';
-
-      const isAdminUser = Boolean(
-        currentUser?.isAdmin || 
-        currentUser?.email?.toLowerCase() === 'fotoalaa21@gmail.com'
-      );
-
-      if (hash === '#/admin' || hash.startsWith('#/admin')) {
-        if (isAdminUser) {
-          targetPage = 'admin';
-        } else {
-          targetPage = 'home';
-          if (window.location.hash === '#/admin' || window.location.hash.startsWith('#/admin')) {
-            window.location.hash = '#/';
-          }
-        }
-      } else if (hash.startsWith('#/product/')) {
-        const prodId = hash.replace('#/product/', '').trim();
-        const found = PRODUCTS_DB.find(p => p.id === prodId);
-        if (found) {
-          setActiveProduct(found);
-          targetPage = 'product-detail';
-        } else {
-          targetPage = 'shop';
-        }
-      } else if (hash.startsWith('#/rate/')) {
-        const oId = hash.replace('#/rate/', '').trim();
-        setRateOrderId(oId);
-        targetPage = 'rate';
-      } else if (hash.startsWith('#/invoice/')) {
-        const oId = hash.replace('#/invoice/', '').trim();
-        setInvoiceOrderId(oId);
-        targetPage = 'invoice';
-      } else if (hash.startsWith('#/driver/track/')) {
-        const oId = hash.replace('#/driver/track/', '').trim();
-        setDriverOrderId(oId);
-        targetPage = 'driver-track';
-      } else if (hash.startsWith('#/delivery/')) {
-        const oId = hash.replace('#/delivery/', '').trim();
-        setDriverOrderId(oId);
-        targetPage = 'driver-track';
-      } else if (hash === '#/cart' || hash === '#/cart-page') {
-        targetPage = currentUser ? 'cart-page' : 'profile';
-      } else if (hash === '#/favorites' || hash === '#/favorites-page') {
-        targetPage = currentUser ? 'favorites-page' : 'profile';
-      } else if (hash === '#/orders') {
-        try { localStorage.setItem('alaa_active_dashboard_tab', 'orders'); } catch (_) {}
-        window.dispatchEvent(new CustomEvent('alaa-switch-profile-tab', { detail: 'orders' }));
-        targetPage = currentUser ? 'profile' : 'profile';
-      } else if (hash === '#/reviews') {
-        try { localStorage.setItem('alaa_active_dashboard_tab', 'reviews'); } catch (_) {}
-        window.dispatchEvent(new CustomEvent('alaa-switch-profile-tab', { detail: 'reviews' }));
-        targetPage = currentUser ? 'profile' : 'profile';
-      } else if (hash === '#/buy-again') {
-        try { localStorage.setItem('alaa_active_dashboard_tab', 'buy-again'); } catch (_) {}
-        window.dispatchEvent(new CustomEvent('alaa-switch-profile-tab', { detail: 'buy-again' }));
-        targetPage = currentUser ? 'profile' : 'profile';
-      } else if (hash.startsWith('#/profile/')) {
-        const tab = hash.replace('#/profile/', '').trim();
-        if (tab) {
-          try { localStorage.setItem('alaa_active_dashboard_tab', tab); } catch (_) {}
-          window.dispatchEvent(new CustomEvent('alaa-switch-profile-tab', { detail: tab }));
-        }
-        targetPage = 'profile';
-      } else if (hash === '#/profile') {
-        let savedTab = 'menu';
-        try {
-          const stored = localStorage.getItem('alaa_active_dashboard_tab');
-          if (stored && stored !== 'menu') savedTab = stored;
-        } catch (_) {}
-        window.dispatchEvent(new CustomEvent('alaa-switch-profile-tab', { detail: savedTab }));
-        targetPage = 'profile';
-      } else if (hash === '#/checkout') {
-        targetPage = currentUser ? 'checkout' : 'profile';
-      } else if (hash === '#/shop') {
-        targetPage = 'shop';
-      } else if (hash === '#/ai-chat') {
-        targetPage = 'ai-chat';
-      } else if (hash === '#/about') {
-        targetPage = 'about';
-      } else if (hash === '#/faq') {
-        targetPage = 'faq';
-      } else if (hash === '#/contact') {
-        targetPage = 'contact';
-      } else if (hash === '#/portfolio') {
-        targetPage = 'portfolio';
-      } else if (hash === '#/tracking') {
-        targetPage = 'tracking';
-      } else if (hash === '#/admin') {
-        const isAdminUser = Boolean(
-          currentUser?.isAdmin || 
-          currentUser?.email?.toLowerCase() === 'fotoalaa21@gmail.com'
-        );
-        if (isAdminUser) {
-          targetPage = 'admin';
-        } else {
-          targetPage = 'home';
-          if (window.location.hash === '#/admin') {
-            window.location.hash = '#/';
-          }
-        }
-      } else if (hash.startsWith('#/legal')) {
-        let sub = hash.replace('#/legal/', '').replace('#/legal-', '').replace('#/legal', '').replace('/', '').trim();
-        if (['privacy', 'terms', 'sales', 'pre', 'return', 'kvkk', 'delivery'].includes(sub)) {
-          setActiveLegalTab(sub as any);
-        } else {
-          setActiveLegalTab('privacy');
-        }
-        targetPage = 'legal-page';
-      } else if (hash === '#/settings') {
-        try { localStorage.setItem('alaa_active_dashboard_tab', 'profile'); } catch (_) {}
-        window.dispatchEvent(new CustomEvent('alaa-switch-profile-tab', { detail: 'profile' }));
-        targetPage = 'profile';
-      } else if (hash.startsWith('#share/') || hash.startsWith('#/share/')) {
-        const id = hash.replace('#/share/', '').replace('#share/', '').trim();
-        setSharedCollectionId(id);
-        targetPage = 'shared-cart';
-      } else if (hash === '' || hash === '#/' || hash === '#/home') {
-        targetPage = 'home';
-      } else {
+    const handleUrlStateChange = (e?: PopStateEvent) => {
+      // If the popstate was for a profile sub-view or admin sub-tab, do not switch main page to home
+      if (window.history.state?.isProfileSubView || window.history.state?.isAdminSubTab || (e?.state && (e.state.isProfileSubView || e.state.isAdminSubTab))) {
+        return;
+      }
+      const state = parseUrlToState();
+      
+      const isAdminUser = checkIsStaffOrAdmin(currentUser);
+      let targetPage = state.page;
+      
+      if (targetPage === 'admin' && !isAdminUser) {
         targetPage = 'home';
       }
 
+      setLangState(state.lang);
       setCurrentPage(targetPage);
-      window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
-      setTimeout(() => window.scrollTo(0, 0), 30);
+      setTargetCategory(state.targetCatId);
+      setActiveProduct(state.activeProd);
+      setRateOrderId(state.orderId);
+      setDriverOrderId(state.orderId);
+      setInvoiceOrderId(state.orderId);
+      if (state.legalTab) {
+        setActiveLegalTab(state.legalTab as any);
+      }
     };
 
-    handleHashChange(); // Run on initial load
-    window.addEventListener('hashchange', handleHashChange);
-    window.addEventListener('popstate', handleHashChange);
+    window.addEventListener('popstate', handleUrlStateChange);
     return () => {
-      window.removeEventListener('hashchange', handleHashChange);
-      window.removeEventListener('popstate', handleHashChange);
+      window.removeEventListener('popstate', handleUrlStateChange);
     };
   }, [currentUser]);
 
-  // Sync current active page & activeProduct back to browser address bar hash
+  // 🔄 MOBILE BACK BUTTON INTEGRATION: Push history states for active drawers/modals to close on back click
   useEffect(() => {
-    if (currentPage === 'product-detail' && activeProduct) {
-      if (window.location.hash !== `#/product/${activeProduct.id}`) {
-        window.location.hash = `#/product/${activeProduct.id}`;
-      }
-    } else if (currentPage === 'rate' && rateOrderId) {
-      if (window.location.hash !== `#/rate/${rateOrderId}`) {
-        window.location.hash = `#/rate/${rateOrderId}`;
-      }
-    } else if (currentPage === 'driver-track' && driverOrderId) {
-      if (window.location.hash !== `#/delivery/${driverOrderId}` && window.location.hash !== `#/driver/track/${driverOrderId}`) {
-        window.location.hash = `#/delivery/${driverOrderId}`;
-      }
-    } else if (currentPage === 'cart-page') {
-      if (window.location.hash !== '#/cart') window.location.hash = '#/cart';
-    } else if (currentPage === 'favorites-page') {
-      if (window.location.hash !== '#/favorites') window.location.hash = '#/favorites';
-    } else if (currentPage === 'profile') {
-      if (
-        window.location.hash !== '#/profile' &&
-        !window.location.hash.startsWith('#/profile/') &&
-        window.location.hash !== '#/orders' &&
-        window.location.hash !== '#/settings' &&
-        window.location.hash !== '#/reviews' &&
-        window.location.hash !== '#/buy-again'
-      ) {
-        window.location.hash = '#/profile';
-      }
-    } else if (currentPage === 'checkout') {
-      if (window.location.hash !== '#/checkout') window.location.hash = '#/checkout';
-    } else if (currentPage === 'shop') {
-      if (window.location.hash !== '#/shop') window.location.hash = '#/shop';
-    } else if (currentPage === 'ai-chat') {
-      if (window.location.hash !== '#/ai-chat') window.location.hash = '#/ai-chat';
-    } else if (currentPage === 'about') {
-      if (window.location.hash !== '#/about') window.location.hash = '#/about';
-    } else if (currentPage === 'faq') {
-      if (window.location.hash !== '#/faq') window.location.hash = '#/faq';
-    } else if (currentPage === 'contact') {
-      if (window.location.hash !== '#/contact') window.location.hash = '#/contact';
-    } else if (currentPage === 'portfolio') {
-      if (window.location.hash !== '#/portfolio') window.location.hash = '#/portfolio';
-    } else if (currentPage === 'tracking') {
-      if (window.location.hash !== '#/tracking') window.location.hash = '#/tracking';
-    } else if (currentPage === 'admin') {
-      if (window.location.hash !== '#/admin') window.location.hash = '#/admin';
-    } else if (currentPage === 'legal-page') {
-      const targetHash = `#/legal/${activeLegalTab || 'sales'}`;
-      if (window.location.hash !== targetHash) {
-        window.location.hash = targetHash;
-      }
-    } else if (currentPage === 'home') {
-      if (window.location.hash && window.location.hash !== '#/' && window.location.hash !== '#/home' && !window.location.hash.startsWith('#/product/')) {
-        window.location.hash = '';
-      }
+    const isAnyOverlayActive = isCartOpen || isFavOpen || isAISearchOpen || isQuoteModalOpen;
+    if (isAnyOverlayActive) {
+      window.history.pushState({ overlayActive: true }, '');
     }
-  }, [currentPage, activeProduct, activeLegalTab]);
+  }, [isCartOpen, isFavOpen, isAISearchOpen, isQuoteModalOpen]);
+
+  useEffect(() => {
+    const handleOverlayPopState = (e: PopStateEvent) => {
+      if (isCartOpen) {
+        setIsCartOpen(false);
+      }
+      if (isFavOpen) {
+        setIsFavOpen(false);
+      }
+      if (isAISearchOpen) {
+        setIsAISearchOpen(false);
+      }
+      if (isQuoteModalOpen) {
+        setIsQuoteModalOpen(false);
+      }
+    };
+    window.addEventListener('popstate', handleOverlayPopState);
+    return () => window.removeEventListener('popstate', handleOverlayPopState);
+  }, [isCartOpen, isFavOpen, isAISearchOpen, isQuoteModalOpen]);
+
+  // Sync current active page & activeProduct back to browser address bar pathname (Clean SEO URLs)
+  useEffect(() => {
+    const cleanPath = getPathForState(lang, currentPage, targetCategory, activeProduct, rateOrderId || driverOrderId || invoiceOrderId, activeLegalTab);
+    if (window.location.pathname !== cleanPath) {
+      window.history.pushState(null, '', cleanPath + window.location.search + window.location.hash);
+    }
+  }, [currentPage, activeProduct, activeLegalTab, lang, targetCategory, rateOrderId, driverOrderId, invoiceOrderId]);
 
   // Guard effect for admin page access
   useEffect(() => {
@@ -1419,12 +1645,13 @@ const App: React.FC = () => {
       );
       if (!isAdminUser) {
         setCurrentPage('home');
-        if (window.location.hash === '#/admin') {
-          window.location.hash = '#/';
+        const cleanPath = getPathForState(lang, 'home');
+        if (window.location.pathname !== cleanPath) {
+          window.history.pushState(null, '', cleanPath);
         }
       }
     }
-  }, [currentPage, currentUser]);
+  }, [currentPage, currentUser, lang]);
 
   // Reset active product state when navigating away from the product detail page to prevent automatic popups
   useEffect(() => {
@@ -1434,11 +1661,6 @@ const App: React.FC = () => {
       setPrefilledHeight("");
     }
   }, [currentPage]);
-
-  // Toast Notification State
-  const [toastShow, setToastShow] = useState(false);
-  const [toastMsg, setToastMsg] = useState("");
-  const [toastKey, setToastKey] = useState(0);
 
   useEffect(() => { 
     window.scrollTo(0, 0); 
@@ -1453,48 +1675,16 @@ const App: React.FC = () => {
     }
   }, [toastShow, toastKey]);
 
-  // Load products from Firestore on boot & listen for real-time updates and Google Sheets auto-sync
+  // Load products from Firestore & listen for real-time updates without double fetching
   useEffect(() => {
-    // 1. Initial Firestore products load
-    syncProductsFromFirestore()
-      .then((prods) => {
-        if (prods && prods.length > 0) {
-          window.dispatchEvent(new CustomEvent('alaa-products-synced', { detail: { count: prods.length, timestamp: Date.now() } }));
-        }
-      })
-      .catch((err) => {
-        console.error("Failed to sync products on boot:", err);
-      });
-
-    // 2. Real-time Firestore products listener
     const unsubscribeProds = listenToProducts((liveProducts) => {
       window.dispatchEvent(new CustomEvent('alaa-products-synced', { detail: { count: liveProducts.length, timestamp: Date.now() } }));
     });
 
-    // 3. Google Sheets Auto-Sync on Boot & Periodic Interval
-    const runSheetAutoSync = async () => {
-      const isAuto = localStorage.getItem('alaa_auto_sync_sheets') !== 'false';
-      const sheetUrl = localStorage.getItem('alaa_last_google_sheet_url') || DEFAULT_GOOGLE_SHEET_URL;
-      if (isAuto && sheetUrl && sheetUrl.trim()) {
-        try {
-          const res = await syncAndApplyGoogleSheet(sheetUrl.trim());
-          if (res.success && res.count > 0) {
-            console.log(`[Google Sheets Auto-Sync] Updated ${res.count} products from Master Sheet.`);
-          }
-        } catch (e) {
-          console.warn("Background auto-sync note:", e);
-        }
-      }
-    };
-
-    runSheetAutoSync();
-    const interval = setInterval(runSheetAutoSync, 3 * 60 * 1000); // Auto-sync check every 3 mins
-
     return () => {
       unsubscribeProds();
-      clearInterval(interval);
     };
-  }, [lang]);
+  }, []);
 
   // Set up Firestore listener for the logged-in user's favorites
   useEffect(() => {
@@ -1520,60 +1710,63 @@ const App: React.FC = () => {
 
   // Synchronize cart with Firestore in real-time when user is logged in
   useEffect(() => {
+    if (isAuthLoading) return;
+
     if (!currentUser) {
       setCart([]);
       try {
         localStorage.removeItem('alaa_cart');
+        sessionStorage.removeItem('alaa_cart');
       } catch (_) {}
       return;
     }
 
-    // Retrieve current local/guest items to merge with Firestore on login
-    const localCartStr = localStorage.getItem('alaa_cart');
-    let localCartItems: CartItem[] = [];
-    if (localCartStr) {
-      try {
-        localCartItems = JSON.parse(localCartStr);
-      } catch (e) {
-        console.error("Error parsing local cart for merge", e);
-      }
-    }
-
-    // Set up Firestore listener for the logged-in user's cart
+    // Set up Firestore listener for the logged-in user's cart (Single Source of Truth)
     const unsubscribe = listenToUserCart(currentUser.id, async (firestoreItems) => {
-      if (localCartItems.length > 0) {
+      // Check for any guest items to migrate once on login (without duplicating existing Firestore items)
+      const guestCartStr = localStorage.getItem('alaa_guest_cart');
+      let guestCartItems: CartItem[] = [];
+      if (guestCartStr) {
+        try {
+          guestCartItems = JSON.parse(guestCartStr);
+          localStorage.removeItem('alaa_guest_cart');
+        } catch (_) {}
+      }
+
+      if (guestCartItems.length > 0) {
         const mergedCart = [...firestoreItems];
-        localCartItems.forEach(localItem => {
-          const existingIdx = mergedCart.findIndex(item => 
+        guestCartItems.forEach(guestItem => {
+          const exists = mergedCart.some(item => 
             item &&
-            item.productId === localItem.productId && 
-            item.variantName === localItem.variantName &&
-            item.width === localItem.width &&
-            item.height === localItem.height
+            item.productId === guestItem.productId && 
+            item.variantName === guestItem.variantName &&
+            item.width === guestItem.width &&
+            item.height === guestItem.height
           );
-          if (existingIdx > -1) {
-            mergedCart[existingIdx].quantity = (mergedCart[existingIdx].quantity || 1) + (localItem.quantity || 1);
-          } else {
-            mergedCart.push(localItem);
+          if (!exists) {
+            mergedCart.push(guestItem);
           }
         });
-        localCartItems = []; // only merge once
         try {
           await saveCartToFirestore(currentUser.id, mergedCart);
         } catch (err) {
-          console.error("Error saving merged cart:", err);
+          console.error("Error saving migrated guest cart to Firestore:", err);
         }
-      } else {
-        const cleanCart = sanitizeCartItems(firestoreItems);
-        setCart(cleanCart);
-        localStorage.setItem('alaa_cart', JSON.stringify(cleanCart));
+        return;
       }
+
+      // Authoritative Firestore cart items: sanitize and update local state and cache
+      const cleanCart = sanitizeCartItems(firestoreItems);
+      setCart(cleanCart);
+      try {
+        localStorage.setItem('alaa_cart', JSON.stringify(cleanCart));
+      } catch (_) {}
     });
 
     return () => {
       unsubscribe();
     };
-  }, [currentUser]);
+  }, [currentUser, isAuthLoading]);
 
   const safeAddToCart = (item: Partial<CartItem> & { productId: string; productName: string; price: number; quantity: number }) => {
     try {
@@ -1599,13 +1792,20 @@ const App: React.FC = () => {
       // Generate an ID if not provided, or ensure it is uniquely suffix-appended with a timestamp to prevent collisions
       const itemId = item.id || `${item.productId}_${Date.now()}`;
       
-      // Format full item with reliable fallbacks
+      // Format full item with reliable fallbacks and explicit unit price
+      const unitPrice = typeof item.unitPrice === 'number' && !isNaN(item.unitPrice) && item.unitPrice > 0 
+        ? item.unitPrice 
+        : (typeof item.price === 'number' && !isNaN(item.price) && item.price > 0 ? item.price : 150);
+      const itemQty = typeof item.quantity === 'number' && item.quantity > 0 && !isNaN(item.quantity) ? item.quantity : 1;
+
       const formattedItem: CartItem = {
         id: itemId,
         productId: item.productId,
         productName: item.productName || (lang === 'ar' ? 'منتج غير معروف' : 'Bilinmeyen Ürün'),
-        price: typeof item.price === 'number' && !isNaN(item.price) ? item.price : 0,
-        quantity: typeof item.quantity === 'number' && item.quantity > 0 && !isNaN(item.quantity) ? item.quantity : 1,
+        price: unitPrice, // ALWAYS unit price
+        unitPrice: unitPrice,
+        totalPrice: unitPrice * itemQty,
+        quantity: itemQty,
         image: item.image || "https://placehold.co/600x400/f1f5f9/1e3a8a?text=Foto+Alaa",
         variantName: item.variantName || undefined,
         width: item.width || undefined,
@@ -1629,10 +1829,14 @@ const App: React.FC = () => {
       if (existingIndex > -1) {
         updatedCart = currentCart.map((cartItem, idx) => {
           if (idx === existingIndex) {
+            const mergedQty = (cartItem.quantity || 0) + (formattedItem.quantity || 1);
+            const preservedUnitPrice = cartItem.unitPrice || formattedItem.unitPrice || cartItem.price;
             return {
               ...cartItem,
-              quantity: (cartItem.quantity || 0) + (formattedItem.quantity || 1),
-              price: formattedItem.price || cartItem.price // keep unit price, do not add prices together
+              quantity: mergedQty,
+              unitPrice: preservedUnitPrice,
+              price: preservedUnitPrice, // keep unit price
+              totalPrice: preservedUnitPrice * mergedQty
             };
           }
           return cartItem;
@@ -1712,11 +1916,15 @@ const App: React.FC = () => {
     const removedItem = cart.find(item => item.id === itemId);
     const updatedCart = cart.filter(item => item.id !== itemId);
     
-    if (currentUser) {
-      saveCartToFirestore(currentUser.id, updatedCart).catch(err => console.error(err));
-    } else {
-      setCart(updatedCart);
-      localStorage.setItem('alaa_cart', JSON.stringify(updatedCart));
+    // Always apply optimistic local update immediately
+    setCart(updatedCart);
+    localStorage.setItem('alaa_cart', JSON.stringify(updatedCart));
+
+    // Save to Firestore in background if logged in
+    if (currentUser && currentUser.id) {
+      saveCartToFirestore(currentUser.id, updatedCart).catch(err => {
+        console.error("Error syncing cart removal to Firestore:", err);
+      });
     }
 
     if (removedItem) {
@@ -1749,17 +1957,31 @@ const App: React.FC = () => {
       removeFromCart(itemId);
       return;
     }
+    const safeQty = Math.max(1, Math.floor(newQty));
     const updatedCart = cart.map(item => {
       if (item.id === itemId) {
-        const singleUnitPrice = (item.quantity && item.quantity > 0) ? (item.price / item.quantity) : item.price;
-        return { ...item, quantity: newQty, price: singleUnitPrice * newQty };
+        // ALWAYS keep price as the single unit price
+        const unitPrice = item.unitPrice || (item.price > 0 ? item.price : 150);
+        return { 
+          ...item, 
+          quantity: safeQty, 
+          unitPrice: unitPrice,
+          price: unitPrice, 
+          totalPrice: unitPrice * safeQty 
+        };
       }
       return item;
     });
+
+    // Optimistic UI update
     setCart(updatedCart);
     localStorage.setItem('alaa_cart', JSON.stringify(updatedCart));
-    if (currentUser) {
-      saveCartToFirestore(currentUser.id, updatedCart).catch(err => console.error(err));
+
+    // Background sync to Firestore
+    if (currentUser && currentUser.id) {
+      saveCartToFirestore(currentUser.id, updatedCart).catch(err => {
+        console.error("Error syncing cart quantity to Firestore:", err);
+      });
     }
   };
 
@@ -1770,11 +1992,14 @@ const App: React.FC = () => {
     const alreadyExists = currentCart.some(item => item.id === lastRemovedItem.id);
     const restoredCart = alreadyExists ? currentCart : [...currentCart, lastRemovedItem];
     
-    if (currentUser) {
-      saveCartToFirestore(currentUser.id, restoredCart).catch(err => console.error(err));
-    } else {
-      setCart(restoredCart);
-      localStorage.setItem('alaa_cart', JSON.stringify(restoredCart));
+    // Always apply optimistic local update immediately
+    setCart(restoredCart);
+    localStorage.setItem('alaa_cart', JSON.stringify(restoredCart));
+
+    if (currentUser && currentUser.id) {
+      saveCartToFirestore(currentUser.id, restoredCart).catch(err => {
+        console.error("Error syncing restored cart to Firestore:", err);
+      });
     }
     
     setLastRemovedItem(null);
@@ -1910,7 +2135,8 @@ const App: React.FC = () => {
         window.history.back();
       } else {
         setCurrentPage('home');
-        window.location.hash = '#/';
+        const cleanPath = getPathForState(lang, 'home');
+        window.history.pushState(null, '', cleanPath + window.location.search);
       }
       return;
     }
@@ -1921,14 +2147,23 @@ const App: React.FC = () => {
     setIsCartOpen(false);
     setIsFavOpen(false);
 
+    if (page === 'profile' && currentPage !== 'profile') {
+      const activeTab = localStorage.getItem('alaa_active_dashboard_tab');
+      if (!activeTab) {
+        try { localStorage.setItem('alaa_active_dashboard_tab', 'orders'); } catch (_) {}
+        window.dispatchEvent(new CustomEvent('alaa-switch-profile-tab', { detail: 'orders' }));
+      }
+    }
+
     // Guest Restriction: redirect interactive views to profile login
     if (!currentUser && ['cart-page', 'favorites-page', 'checkout', 'orders', 'tracking', 'rate'].includes(page)) {
       setToastMsg(lang === 'ar' ? 'يرجى تسجيل الدخول أولاً للوصول إلى هذا القسم! 🔒' : 'Lütfen bu bölüme erişmek için önce giriş yapın! 🔒');
       setToastShow(true);
       setToastKey(prev => prev + 1);
       setCurrentPage('profile');
-      if (window.location.hash !== '#/profile') {
-        window.location.hash = '#/profile';
+      const cleanPath = getPathForState(lang, 'profile');
+      if (window.location.pathname !== cleanPath) {
+        window.history.pushState(null, '', cleanPath + window.location.search);
       }
       return;
     }
@@ -1940,32 +2175,36 @@ const App: React.FC = () => {
       );
       if (!isAdminUser) {
         setCurrentPage('home');
-        if (window.location.hash === '#/admin' || window.location.hash.startsWith('#/admin')) {
-          window.location.hash = '#/';
+        const cleanPath = getPathForState(lang, 'home');
+        if (window.location.pathname !== cleanPath) {
+          window.history.pushState(null, '', cleanPath + window.location.search);
         }
         return;
       }
     }
 
+    let localLegalTab = activeLegalTab;
     if (page.startsWith('legal-')) {
       const sub = page.replace('legal-', '');
       if (['privacy', 'terms', 'sales', 'pre', 'return', 'kvkk', 'delivery'].includes(sub)) {
         setActiveLegalTab(sub as any);
+        localLegalTab = sub as any;
       } else {
         setActiveLegalTab('privacy');
+        localLegalTab = 'privacy';
       }
       setCurrentPage('legal-page');
-      const targetHash = pageToHash[page] || `#/legal/${sub}`;
-      if (window.location.hash !== targetHash) {
-        window.location.hash = targetHash;
+      const cleanPath = getPathForState(lang, 'legal-page', null, null, null, localLegalTab);
+      if (window.location.pathname !== cleanPath) {
+        window.history.pushState(null, '', cleanPath + window.location.search);
       }
       return;
     }
 
     setCurrentPage(page);
-    const targetHash = pageToHash[page] || '#/';
-    if (window.location.hash !== targetHash) {
-      window.location.hash = targetHash;
+    const cleanPath = getPathForState(lang, page, targetCategory, activeProduct, rateOrderId || driverOrderId || invoiceOrderId, localLegalTab);
+    if (window.location.pathname !== cleanPath) {
+      window.history.pushState(null, '', cleanPath + window.location.search);
     }
   };
 
@@ -1982,10 +2221,46 @@ const App: React.FC = () => {
 
   return (
     <div dir={lang === 'ar' ? 'rtl' : 'ltr'} className={`min-h-screen flex flex-col ${lang === 'tr' ? 'font-sans' : 'font-cairo'} text-slate-800 dark:text-slate-100 bg-slate-100 dark:bg-slate-950 transition-colors duration-300`}>
+      {/* 🚀 Dynamic SEO Helmet with automatic Page & Category Metadata */}
+      <SEOHelmet 
+        lang={lang} 
+        title={(() => {
+          if (currentPage === 'product-detail' && activeProduct) {
+            return lang === 'ar' ? activeProduct.nameAr : activeProduct.nameTr;
+          }
+          if (currentPage === 'shop') {
+            if (targetCategory) {
+              const cat = CATEGORIES.find(c => c.id === targetCategory);
+              if (cat) return lang === 'ar' ? `قسم ${cat.nameAr} - طباعة وإعلان` : `${cat.nameTr} - Dijital Baskı`;
+            }
+            return lang === 'ar' ? 'متجر المنتجات والمطبوعات الإعلانية' : 'Ürünler ve Baskı Hizmetleri';
+          }
+          if (currentPage === 'calculator') return lang === 'ar' ? 'حاسبة الأسعار الذكية الفورية' : 'Akıllı Fiyat Hesaplayıcı';
+          if (currentPage === 'portfolio') return lang === 'ar' ? 'معرض أعمالنا ومشاريعنا' : 'Portfolyo ve Referanslarımız';
+          if (currentPage === 'contact') return lang === 'ar' ? 'اتصل بنا - تواصل مع فريق العلاء' : 'İletişim - Alaa Reklam';
+          if (currentPage === 'tracking-hub' || currentPage === 'track') return lang === 'ar' ? 'تتبع طلبك وشحنتك مباشرة' : 'Sipariş ve Kargo Takibi';
+          if (currentPage === 'cart-page') return lang === 'ar' ? 'سلة المشتريات' : 'Alışveriş Sepeti';
+          if (currentPage === 'favorites-page') return lang === 'ar' ? 'قائمة المفضلة' : 'Favori Ürünler';
+          return lang === 'ar' ? 'شركة العلاء للدعاية والإعلان | حلول الطباعة الاحترافية' : 'Alaa Reklam | Profesyonel Baskı ve Tabela Çözümleri';
+        })()}
+        description={(() => {
+          if (currentPage === 'product-detail' && activeProduct) {
+            return lang === 'ar' ? activeProduct.descAr : activeProduct.descTr;
+          }
+          if (currentPage === 'shop' && targetCategory) {
+            const cat = CATEGORIES.find(c => c.id === targetCategory);
+            if (cat) return lang === 'ar' 
+              ? `تصفح أرقى منتجات ${cat.nameAr} بأفضل الأسعار وأحدث تقنيات الطباعة في مرسين وتركيا.` 
+              : `${cat.nameTr} kategorisindeki en kaliteli ürünler ve uygun fiyatlı baskı çözümleri.`;
+          }
+          return undefined;
+        })()}
+        type={currentPage === 'product-detail' ? 'product' : 'website'}
+        productObj={activeProduct}
+        price={activeProduct?.price}
+        image={activeProduct?.image}
+      />
       
-      {/* Smooth Animated Startup Splash Overlay with Fade-out */}
-      <StartupSplashOverlay />
-
       {/* Offline Status Full-Screen Overlay Modal */}
       {!isOnline && (
         <div className="fixed inset-0 z-[999999] bg-slate-900/95 backdrop-blur-md flex items-center justify-center p-6 text-center animate-fade-in font-sans">
@@ -2050,10 +2325,10 @@ const App: React.FC = () => {
       )}
       
       <div 
-        className={`flex-grow ${['invoice', 'admin'].includes(currentPage) ? 'pb-0' : 'pb-24 md:pb-0'} bg-slate-100 flex flex-col transition-colors duration-300`}
+        className={`flex-grow ${['invoice', 'admin', 'home'].includes(currentPage) ? 'pb-0' : 'pb-24 md:pb-0'} bg-slate-100 flex flex-col transition-colors duration-300`}
         style={{ paddingTop: ['invoice', 'admin'].includes(currentPage) ? '0px' : 'var(--header-height, 56px)' }}
       >
-        <GlobalErrorBoundary key={currentPage}>
+        <GlobalErrorBoundary key={currentPage} lang={lang}>
           <motion.div
             key={currentPage}
             initial={{ opacity: 0, y: 12, scale: 0.995 }}
@@ -2061,6 +2336,14 @@ const App: React.FC = () => {
             transition={{ duration: 0.28, ease: "easeOut" }}
             className="flex-grow flex flex-col w-full"
           >
+          {currentPage === '500' && (
+            <Error500Page 
+              lang={lang} 
+              onRetry={() => window.location.reload()} 
+              onGoHome={() => handlePageChange('home')}
+              isAdmin={checkIsStaffOrAdmin(currentUser)}
+            />
+          )}
           {currentPage === 'home' && (
           <>
             <Hero 
@@ -2068,28 +2351,39 @@ const App: React.FC = () => {
               setPage={handlePageChange} 
               searchQuery={searchQuery}
               setSearchQuery={setSearchQuery}
-              onOpenQuoteModal={() => setIsQuoteModalOpen(true)}
+              onOpenQuoteModal={() => {
+                if (!currentUser) {
+                  showToast(
+                    lang === 'ar'
+                      ? 'يرجى تسجيل الدخول أولاً للتمكن من طلب عروض الأسعار ومتابعتها 🔒'
+                      : 'Fiyat teklifi talebi için lütfen önce giriş yapın 🔒',
+                    'info'
+                  );
+                  setCurrentPage('profile');
+                  return;
+                }
+                setIsQuoteModalOpen(true);
+              }}
+              siteConfig={siteConfig}
             />
 
-            {/* AI Mind Reader & Smart Personalized Feed */}
-            <PersonalizedFeed 
-              lang={lang}
-              onOpenProductModal={handleOpenProductDetail}
-              addToCart={addToCart}
-              favorites={favorites}
-              toggleFavorite={toggleFavorite}
-              cart={cart}
-              setPage={handlePageChange}
+            {/* CMS Dynamic Promotional Banners */}
+            <HomeDynamicBanners 
+              siteConfig={siteConfig} 
+              lang={lang} 
+              setPage={handlePageChange} 
             />
 
-            {/* Client Logos Carousel */}
-            <ClientLogos lang={lang} />
-            
-            {/* Promo Banner */}
-            <PromoBanner lang={lang} />
+            {/* Real-time Business Statistics (Controlled by CMS) */}
+            <HomeStatisticsWidget siteConfig={siteConfig} lang={lang} />
+
+            {/* Promo Banner (Controlled by CMS) */}
+            <PromoBanner siteConfig={siteConfig} lang={lang} />
 
             {/* New Curated Products Section for Homepage */}
             <LatestProducts 
+              products={PRODUCTS_DB}
+              currentUser={currentUser}
               lang={lang} 
               onOpenModal={handleOpenProductDetail} 
               onOpenOptionModal={setQuickAddProduct}
@@ -2100,13 +2394,17 @@ const App: React.FC = () => {
             />
 
             {/* Real Projects & Portfolio Showcase */}
-            <HomePortfolioShowcase lang={lang} setPage={handlePageChange} />
+            <HomePortfolioShowcase 
+              lang={lang} 
+              setPage={handlePageChange} 
+              siteConfig={siteConfig}
+            />
 
             {/* New Interactive Design, Execution, & Shipping Workflow Section */}
-            <ProcessWorkflow lang={lang} />
+            <ProcessWorkflow lang={lang} siteConfig={siteConfig} />
 
             {/* Customer Testimonials Section */}
-            <Testimonials lang={lang} />
+            <Testimonials lang={lang} siteConfig={siteConfig} />
           </>
         )}
 
@@ -2121,6 +2419,7 @@ const App: React.FC = () => {
             toggleFavorite={toggleFavorite}
             searchQuery={searchQuery}
             setSearchQuery={setSearchQuery}
+            currentUser={currentUser}
             onOpenAISearch={(q?: string) => {
               setAiSearchInitialQuery(q || searchQuery || '');
               setIsAISearchOpen(true);
@@ -2182,18 +2481,20 @@ const App: React.FC = () => {
           </React.Suspense>
         )}
         {currentPage === 'invoice' && (
-          <InvoicePage
-            orderId={invoiceOrderId}
-            lang={lang}
-            currentUser={currentUser}
-            onBack={() => {
-              if (window.history.length > 1) {
-                window.history.back();
-              } else {
-                handlePageChange('profile');
-              }
-            }}
-          />
+          <React.Suspense fallback={<PageLoader />}>
+            <InvoicePage
+              orderId={invoiceOrderId}
+              lang={lang}
+              currentUser={currentUser}
+              onBack={() => {
+                if (window.history.length > 1) {
+                  window.history.back();
+                } else {
+                  handlePageChange('profile');
+                }
+              }}
+            />
+          </React.Suspense>
         )}
         {currentPage === 'profile' && (
           <React.Suspense fallback={<PageLoader />}>
@@ -2240,6 +2541,14 @@ const App: React.FC = () => {
             />
           </React.Suspense>
         )}
+        {currentPage === 'renew' && (
+          <React.Suspense fallback={<PageLoader />}>
+            <SubscriptionRenewPage
+              lang={lang}
+              setPage={handlePageChange}
+            />
+          </React.Suspense>
+        )}
         {currentPage === 'shared-cart' && sharedCollectionId && (
           <React.Suspense fallback={<PageLoader />}>
             <SharedCartPage 
@@ -2252,7 +2561,14 @@ const App: React.FC = () => {
           </React.Suspense>
         )}
         {currentPage === 'admin' && (
-          (currentUser?.isAdmin || currentUser?.email?.toLowerCase() === 'fotoalaa21@gmail.com' || currentUser?.email?.toLowerCase() === 'alaa.company@gmail.com') ? (
+          isAuthLoading ? (
+            <div className="min-h-[70vh] flex flex-col items-center justify-center p-8 text-center space-y-4">
+              <div className="w-12 h-12 border-4 border-slate-200 border-t-emerald-600 rounded-full animate-spin"></div>
+              <p className="text-sm font-bold text-slate-600">
+                {lang === 'ar' ? 'جاري التحقق من الصلاحيات بأمان...' : 'Güvenlik yetkileri doğrulanıyor...'}
+              </p>
+            </div>
+          ) : checkIsStaffOrAdmin(currentUser) ? (
             <React.Suspense fallback={<PageLoader />}>
               <AdminDashboard 
                 lang={lang} 
@@ -2262,27 +2578,27 @@ const App: React.FC = () => {
             </React.Suspense>
           ) : (
             <div className="min-h-[70vh] flex flex-col items-center justify-center p-8 text-center space-y-5">
-              <div className="w-16 h-16 bg-amber-100 border border-amber-200 text-amber-700 rounded-3xl flex items-center justify-center text-3xl font-black shadow-sm">
+              <div className="w-16 h-16 bg-red-100 border border-red-200 text-red-700 rounded-3xl flex items-center justify-center text-3xl font-black shadow-sm">
                 🛡️
               </div>
               <div className="space-y-1 max-w-md">
                 <h2 className="text-xl font-black text-slate-800">
-                  {lang === 'ar' ? 'منطقة الإدارة والتحكم' : 'Yönetim Paneli'}
+                  {lang === 'ar' ? 'منطقة الإدارة والتحكم المحمية' : 'Korumalı Yönetim Paneli'}
                 </h2>
                 <p className="text-xs text-slate-500 font-bold">
                   {lang === 'ar'
-                    ? 'يرجى تسجيل الدخول بحساب المدير (fotoalaa21@gmail.com) للوصول إلى لوحة التحكم الإدارية.'
-                    : 'Yönetim paneline erişmek için lütfen yönetici hesabınızla giriş yapın.'}
+                    ? 'يرجى تسجيل الدخول بحساب المدير المعتمد (fotoalaa21@gmail.com) للوصول إلى لوحة التحكم الإدارية.'
+                    : 'Yönetim paneline erişmek için lütfen yetkili yönetici hesabınızla giriş yapın.'}
                 </p>
               </div>
               <div className="flex flex-wrap items-center justify-center gap-3">
                 <button
                   type="button"
-                  onClick={() => setIsGoogleAuthModalOpen(true)}
-                  className="bg-blue-600 hover:bg-blue-700 text-white font-black text-xs py-3 px-6 rounded-xl transition shadow-md cursor-pointer flex items-center gap-2"
+                  onClick={() => handlePageChange('profile-page')}
+                  className="bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs py-3 px-6 rounded-xl transition shadow-md cursor-pointer flex items-center gap-2"
                 >
-                  <i className="fab fa-google"></i>
-                  <span>{lang === 'ar' ? 'تسجيل الدخول كمدير' : 'Yönetici Girişi'}</span>
+                  <i className="fas fa-sign-in-alt"></i>
+                  <span>{lang === 'ar' ? 'تسجيل الدخول كمسؤول' : 'Yönetici Girişi Yap'}</span>
                 </button>
                 <button
                   type="button"
@@ -2333,16 +2649,49 @@ const App: React.FC = () => {
             updateCartQuantity={updateCartQuantity}
           />
         )}
+
+        {/* 500 Server Error Page */}
+        {currentPage === '500' && (
+          <React.Suspense fallback={<PageLoader />}>
+            <Error500Page 
+              lang={lang} 
+              onRetry={() => {
+                sessionStorage.removeItem('alaa_chunk_reload_attempted');
+                window.location.href = '/';
+              }} 
+              onGoHome={() => handlePageChange('home')}
+            />
+          </React.Suspense>
+        )}
+
+        {/* 404 Page Not Found Fallback */}
+        {![
+          'home', 'shop', 'ai-chat', 'portfolio', 'about', 'faq', 'contact',
+          'tracking', 'driver-track', 'rate', 'invoice', 'profile', 'checkout',
+          'cart-page', 'shared-cart', 'admin', 'legal-page', 'favorites-page', '500'
+        ].includes(currentPage) && (currentPage !== 'product-detail' || !activeProduct) && (
+          <React.Suspense fallback={<PageLoader />}>
+            <NotFoundPage 
+              lang={lang} 
+              setPage={handlePageChange} 
+              onSearchClick={(q) => {
+                if (q) setSearchQuery(q);
+                setIsAISearchOpen(true);
+              }} 
+            />
+          </React.Suspense>
+        )}
           </motion.div>
         </GlobalErrorBoundary>
       </div>
 
-      {/* Footer: Visible ONLY on Home page */}
+      {/* Footer: Visible on Home page */}
       {currentPage === 'home' && (
         <Footer 
           lang={lang} 
           setPage={handlePageChange} 
           currentPage={currentPage}
+          siteConfig={siteConfig}
         />
       )}
 
@@ -2361,15 +2710,19 @@ const App: React.FC = () => {
       </React.Suspense>
 
       {/* Global AI Image Studio Modal */}
-      <AIImageStudioModal
-        isOpen={isAIImageStudioOpen}
-        onClose={() => setIsAIImageStudioOpen(false)}
-        lang={lang}
-        onSelectImageForVisualizer={(imgUrl) => {
-          setIsAIImageStudioOpen(false);
-          // Set active visualizer preview if needed
-        }}
-      />
+      {isAIImageStudioOpen && (
+        <React.Suspense fallback={null}>
+          <AIImageStudioModal
+            isOpen={isAIImageStudioOpen}
+            onClose={() => setIsAIImageStudioOpen(false)}
+            lang={lang}
+            onSelectImageForVisualizer={(imgUrl) => {
+              setIsAIImageStudioOpen(false);
+              // Set active visualizer preview if needed
+            }}
+          />
+        </React.Suspense>
+      )}
 
       {/* Global Smart Camera Measuring Tool Overlay */}
       {isCameraMeasurerOpen && (
@@ -2392,21 +2745,23 @@ const App: React.FC = () => {
 
       {/* ⚙️ OptionSelectorModal Overlay Popup for Custom Products */}
       {quickAddProduct && (
-        <ProductDetailModal 
-          product={quickAddProduct}
-          lang={lang}
-          onClose={() => setQuickAddProduct(null)}
-          addToCart={(item) => {
-            addToCart(item);
-            setQuickAddProduct(null); // Dismiss instantly on success!
-          }}
-          currentUser={currentUser}
-          setCurrentUser={setCurrentUser}
-          favorites={favorites}
-          toggleFavorite={toggleFavorite}
-          setPage={handlePageChange}
-          quickOnly={true}
-        />
+        <React.Suspense fallback={null}>
+          <ProductDetailModal 
+            product={quickAddProduct}
+            lang={lang}
+            onClose={() => setQuickAddProduct(null)}
+            addToCart={(item) => {
+              addToCart(item);
+              setQuickAddProduct(null); // Dismiss instantly on success!
+            }}
+            currentUser={currentUser}
+            setCurrentUser={setCurrentUser}
+            favorites={favorites}
+            toggleFavorite={toggleFavorite}
+            setPage={handlePageChange}
+            quickOnly={true}
+          />
+        </React.Suspense>
       )}
 
       {/* Cart Drawer */}
@@ -2418,6 +2773,7 @@ const App: React.FC = () => {
         removeFromCart={removeFromCart}
         clearCart={clearCart}
         addToCart={addToCart}
+        updateCartQuantity={updateCartQuantity}
         setPage={handlePageChange}
       />
 
@@ -2747,168 +3103,13 @@ const App: React.FC = () => {
         </div>
       )}
 
-      {/* 🌐 Interactive, High-Fidelity Google Account Chooser Modal Overlay */}
-      {isGoogleAuthModalOpen && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-[10000] flex items-center justify-center p-4 animate-fade-in font-sans">
-          <div className="bg-white rounded-3xl border border-slate-200 shadow-2xl max-w-sm w-full p-6 md:p-7 space-y-6 animate-scale-up text-center">
-            
-            {/* Google Colorful Logo */}
-            <div className="flex items-center justify-center gap-1 text-2xl font-black tracking-tight select-none">
-              <span className="text-blue-500">G</span>
-              <span className="text-red-500">o</span>
-              <span className="text-yellow-500">o</span>
-              <span className="text-blue-500">g</span>
-              <span className="text-green-500">l</span>
-              <span className="text-red-500">e</span>
-            </div>
 
-            <div className="space-y-1">
-              <h3 className="text-lg font-bold text-slate-800">
-                {lang === 'ar' ? 'تسجيل الدخول باستخدام Google' : 'Google ile Giriş Yap'}
-              </h3>
-              <p className="text-xs text-slate-400">
-                {lang === 'ar' ? 'للمتابعة إلى علاء ريكلام الفاخرة' : 'Alaa Reklam web sitesine devam etmek için'}
-              </p>
-            </div>
-
-            {!showGoogleCustomForm ? (
-              <div className="space-y-2.5 max-h-[260px] overflow-y-auto pr-1">
-                
-                {/* Account 1: User's Actual Email from Meta */}
-                <button
-                  type="button"
-                  onClick={() => handleSelectGoogleAccount("fotoalaa21@gmail.com", "Alaa Reklam")}
-                  className="w-full flex items-center gap-3 p-3 rounded-2xl border border-slate-100 hover:border-slate-300 hover:bg-slate-50 transition text-start"
-                >
-                  <div className="w-10 h-10 rounded-full bg-blue-100 border border-blue-200 text-blue-700 flex items-center justify-center text-sm font-black shadow-xs uppercase">
-                    AR
-                  </div>
-                  <div className="flex-grow min-w-0">
-                    <p className="text-xs font-bold text-slate-800 truncate">Alaa Reklam</p>
-                    <p className="text-[10px] text-slate-400 truncate">fotoalaa21@gmail.com</p>
-                  </div>
-                  <span className="text-[10px] bg-emerald-50 text-emerald-700 border border-emerald-200/50 rounded-md px-1.5 py-0.5 font-bold uppercase shrink-0">
-                    {lang === 'ar' ? 'حسابك' : 'Senin'}
-                  </span>
-                </button>
-
-                {/* Account 2: Representative Demo Account */}
-                <button
-                  type="button"
-                  onClick={() => handleSelectGoogleAccount("alaa.company@gmail.com", "علاء للطباعة")}
-                  className="w-full flex items-center gap-3 p-3 rounded-2xl border border-slate-100 hover:border-slate-300 hover:bg-slate-50 transition text-start"
-                >
-                  <div className="w-10 h-10 rounded-full bg-indigo-100 border border-indigo-200 text-indigo-700 flex items-center justify-center text-sm font-black shadow-xs uppercase">
-                    AC
-                  </div>
-                  <div className="flex-grow min-w-0">
-                    <p className="text-xs font-bold text-slate-800 truncate">علاء للطباعة والإعلان</p>
-                    <p className="text-[10px] text-slate-400 truncate">alaa.company@gmail.com</p>
-                  </div>
-                </button>
-
-                {/* Add New Account Custom trigger */}
-                <button
-                  type="button"
-                  onClick={() => setShowGoogleCustomForm(true)}
-                  className="w-full flex items-center gap-3 p-3 rounded-2xl border border-dashed border-slate-200 hover:border-blue-300 hover:bg-blue-50/20 transition text-start text-blue-600 font-bold"
-                >
-                  <div className="w-10 h-10 rounded-full bg-blue-50 border border-dashed border-blue-200 text-blue-600 flex items-center justify-center text-sm">
-                    <i className="fas fa-user-plus text-xs"></i>
-                  </div>
-                  <span className="text-xs">
-                    {lang === 'ar' ? 'استخدام حساب جوجل آخر...' : 'Başka bir Google hesabı kullan...'}
-                  </span>
-                </button>
-
-              </div>
-            ) : (
-              <form 
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  if (googleCustomEmail.trim() && googleCustomName.trim()) {
-                    handleSelectGoogleAccount(googleCustomEmail.trim(), googleCustomName.trim());
-                  }
-                }}
-                className="space-y-3.5 text-start"
-              >
-                {/* Custom Name */}
-                <div>
-                  <label className="block text-slate-600 font-bold mb-1 text-[11px]">
-                    {lang === 'ar' ? 'اسم المستخدم المقترح:' : 'Kullanıcı Adı:'}
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="John Doe"
-                    value={googleCustomName}
-                    onChange={(e) => setGoogleCustomName(e.target.value)}
-                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs outline-none focus:border-blue-500 focus:bg-white transition"
-                  />
-                </div>
-
-                {/* Custom Email */}
-                <div>
-                  <label className="block text-slate-600 font-bold mb-1 text-[11px]">
-                    {lang === 'ar' ? 'البريد الإلكتروني للـ Google:' : 'Google E-Posta Adresi:'}
-                  </label>
-                  <input
-                    type="email"
-                    required
-                    placeholder="user@gmail.com"
-                    value={googleCustomEmail}
-                    onChange={(e) => setGoogleCustomEmail(e.target.value)}
-                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs outline-none focus:border-blue-500 focus:bg-white transition"
-                  />
-                </div>
-
-                {/* Custom Action buttons */}
-                <div className="flex gap-2 pt-1.5">
-                  <button
-                    type="button"
-                    onClick={() => setShowGoogleCustomForm(false)}
-                    className="flex-1 bg-slate-100 hover:bg-slate-200 text-slate-600 text-xs font-bold py-2 px-3 rounded-lg transition"
-                  >
-                    {lang === 'ar' ? 'رجوع' : 'Geri'}
-                  </button>
-                  <button
-                    type="submit"
-                    className="flex-1 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold py-2 px-3 rounded-lg transition"
-                  >
-                    {lang === 'ar' ? 'تسجيل دخول' : 'Giriş Yap'}
-                  </button>
-                </div>
-
-              </form>
-            )}
-
-            {/* Google Notice Disclaimer */}
-            <p className="text-[10px] text-slate-400 leading-normal border-t pt-3 border-slate-100 text-start">
-              {lang === 'ar'
-                ? 'للمتابعة، ستشارك Google اسمك وعنوان بريدك الإلكتروني وصورتك الشخصية مع علاء ريكلام. يرجى مراجعة سياسة الخصوصية وبنود الخدمة.'
-                : 'Devam etmek için Google, adınızı, e-posta adresinizi ve profil resminizi Alaa Reklam ile paylaşacaktır. Lütfen gizlilik politikasını inceleyin.'}
-            </p>
-
-            {/* Cancel Button */}
-            <div className="flex justify-end pt-1">
-              <button
-                type="button"
-                onClick={handleCancelGoogleLogin}
-                className="text-xs text-slate-500 hover:text-slate-800 font-bold px-4 py-1.5 hover:bg-slate-100 rounded-xl transition"
-              >
-                {lang === 'ar' ? 'إلغاء' : 'İptal'}
-              </button>
-            </div>
-
-          </div>
-        </div>
-      )}
 
       {/* Toast Notification */}
       {toastShow && (
         <div 
           key={toastKey}
-          className="fixed bottom-24 left-1/2 -translate-x-1/2 z-[10000] p-4 pointer-events-none font-sans w-full max-w-xs flex justify-center"
+          className="fixed bottom-24 left-1/2 -translate-x-1/2 z-[10000] p-4 pointer-events-none font-sans w-full max-w-sm flex justify-center"
         >
           <div className="bg-slate-900/95 backdrop-blur-md border border-emerald-500/30 shadow-2xl rounded-2xl p-4 flex items-center gap-3 text-start pointer-events-auto ring-4 ring-emerald-500/10 w-full animate-slide-up text-white">
             <div className="w-8 h-8 bg-emerald-500/10 border border-emerald-500/30 rounded-full flex items-center justify-center text-base shrink-0">
@@ -2916,7 +3117,7 @@ const App: React.FC = () => {
             </div>
             <div className="flex-1 min-w-0">
               <p className="text-xs font-black leading-tight">
-                {lang === 'ar' ? 'تم العملية بنجاح! 🎉' : 'İşlem Başarılı! 🎉'}
+                {lang === 'ar' ? 'العملية تمت بنجاح! 🎉' : 'İşlem Başarıyla Tamamlandı! 🎉'}
               </p>
               <p className="text-[10px] text-slate-300 leading-normal mt-0.5 break-words max-w-full">
                 {toastMsg.replace('✅ ', '')}
@@ -2945,6 +3146,12 @@ const App: React.FC = () => {
           currentUser={currentUser}
           setCurrentUser={setCurrentUser}
           lang={lang}
+          onClose={() => {
+            const dismissedUser = { ...currentUser, isNewUser: false };
+            setCurrentUser(dismissedUser);
+            localStorage.setItem('alaa_logged_in_user', JSON.stringify(dismissedUser));
+            sessionStorage.setItem('alaa_logged_in_user', JSON.stringify(dismissedUser));
+          }}
         />
       )}
 
@@ -3100,26 +3307,11 @@ const App: React.FC = () => {
         </div>
       )}
 
-      {/* Floating Sales Consultant Widget */}
-      {currentPage !== 'invoice' && (
-        <FloatingAIChat 
-          lang={lang}
-          onAddToCart={(prod) => addToCart({
-            productId: prod.id,
-            productName: lang === 'ar' ? prod.nameAr : prod.nameTr,
-            price: prod.price || 0,
-            quantity: 1,
-            image: prod.image
-          })}
-          onAddToFavorites={toggleFavorite}
-          cart={cart}
-          currentPage={currentPage}
-          activeProduct={activeProduct}
-        />
-      )}
-
       {/* Cookie Consent Banner */}
       <CookieBanner lang={lang} />
+
+      {/* PWA Offline Persistent Banner */}
+      <OfflineBanner lang={lang} />
 
       {/* Push Notification Request Modal */}
       <PushNotificationModal 
@@ -3132,19 +3324,27 @@ const App: React.FC = () => {
       
       {/* 🎡 Spin Wheel Modal (After Login or After Purchase) */}
       {spinWheelModal.isOpen && (
-        <SpinWheelModal
-          userId={currentUser?.id || 'guest_user'}
-          lang={lang}
-          triggerType={spinWheelModal.triggerType}
-          onClose={() => setSpinWheelModal(prev => ({ ...prev, isOpen: false }))}
-        />
+        <React.Suspense fallback={null}>
+          <SpinWheelModal
+            userId={currentUser?.id || 'guest_user'}
+            lang={lang}
+            triggerType={spinWheelModal.triggerType}
+            onClose={() => setSpinWheelModal(prev => ({ ...prev, isOpen: false }))}
+          />
+        </React.Suspense>
       )}
 
-      <QuoteRequestBuilderModal
-        isOpen={isQuoteModalOpen}
-        onClose={() => setIsQuoteModalOpen(false)}
-        lang={lang}
-      />
+      {isQuoteModalOpen && (
+        <React.Suspense fallback={null}>
+          <QuoteRequestBuilderModal
+            isOpen={isQuoteModalOpen}
+            onClose={() => setIsQuoteModalOpen(false)}
+            lang={lang}
+            currentUser={currentUser}
+            onOpenAuth={() => setCurrentPage('profile')}
+          />
+        </React.Suspense>
+      )}
 
       {/* 4-Layout Profile Switcher Modal */}
       <LayoutProfileSwitcher
@@ -3154,6 +3354,11 @@ const App: React.FC = () => {
         currentLayout={layoutProfile}
         onChangeLayout={(l) => setLayoutProfile(l)}
       />
+
+      {/* 🎙️ Vapi.ai Voice AI Assistant Floating Widget (Bottom Left) */}
+      <React.Suspense fallback={null}>
+        <VapiVoiceAssistant lang={lang} />
+      </React.Suspense>
 
     </div>
   );

@@ -27,6 +27,7 @@ const BottomNavigation: React.FC<BottomNavigationProps> = ({
       id: 'home',
       labelAr: 'الرئيسية',
       labelTr: 'Ana Sayfa',
+      labelEn: 'Home',
       icon: 'fa-home',
       page: 'home',
     },
@@ -34,6 +35,7 @@ const BottomNavigation: React.FC<BottomNavigationProps> = ({
       id: 'categories',
       labelAr: 'المتجر',
       labelTr: 'Mağaza',
+      labelEn: 'Shop',
       icon: 'fa-store',
       page: 'shop',
     },
@@ -41,6 +43,7 @@ const BottomNavigation: React.FC<BottomNavigationProps> = ({
       id: 'favorites',
       labelAr: 'المفضلة',
       labelTr: 'Favorilerim',
+      labelEn: 'Favorites',
       icon: 'fa-heart',
       page: 'favorites-page',
       badge: favoritesCount,
@@ -49,6 +52,7 @@ const BottomNavigation: React.FC<BottomNavigationProps> = ({
       id: 'cart',
       labelAr: 'السلة',
       labelTr: 'Sepetim',
+      labelEn: 'Cart',
       icon: 'fa-shopping-cart',
       page: 'cart-page',
       badge: cartCount,
@@ -57,6 +61,7 @@ const BottomNavigation: React.FC<BottomNavigationProps> = ({
       id: 'account',
       labelAr: 'حسابي',
       labelTr: 'Hesabım',
+      labelEn: 'Account',
       icon: 'fa-user',
       page: 'profile',
     },
@@ -70,7 +75,7 @@ const BottomNavigation: React.FC<BottomNavigationProps> = ({
       <div className="grid grid-cols-5 h-16 items-center justify-center px-1">
         {navItems.map((item) => {
           const isActive = currentPage === item.page;
-          const label = isAr ? item.labelAr : item.labelTr;
+          const label = lang === 'ar' ? item.labelAr : lang === 'en' ? item.labelEn : item.labelTr;
 
           return (
             <button

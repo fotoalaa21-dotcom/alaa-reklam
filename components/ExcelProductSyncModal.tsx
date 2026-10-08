@@ -12,11 +12,21 @@ import {
   parseExcelFile,
   parseRawCsvText, 
   fetchGoogleSheetCsv,
+  validateProductExcelRows,
   ProductExcelRow,
+  ProductValidationError,
+  ProductImportDiff,
+  ImportValidationSummary,
   DEFAULT_GOOGLE_SHEET_URL,
   DEFAULT_GOOGLE_SHEET_ID
 } from '../utils/excelProductSync';
-import { saveProductsBatchToFirestore } from '../firebaseService';
+import { saveProductsBatchToFirestore, saveActivityLogToFirestore } from '../firebaseService';
+import { auth } from '../firebase';
+
+const sanitizeFirestoreId = (raw: string): string => {
+  const cleaned = (raw || '').trim().replace(/[\/\s]+/g, '-').replace(/[^a-zA-Z0-9\-_.ء-ي]/g, '');
+  return cleaned.length > 0 ? cleaned : `prod-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+};
 
 interface ExcelProductSyncModalProps {
   lang: Lang;
@@ -51,6 +61,10 @@ export const ExcelProductSyncModal: React.FC<ExcelProductSyncModalProps> = ({
   const [isFetchingSheet, setIsFetchingSheet] = useState(false);
   const [pasteText, setPasteText] = useState('');
   const [parsedRows, setParsedRows] = useState<ProductExcelRow[]>([]);
+  const [validationSummary, setValidationSummary] = useState<ImportValidationSummary | null>(null);
+  const [adminApproved, setAdminApproved] = useState(false);
+  const [activeDiffFilter, setActiveDiffFilter] = useState<'all' | 'new' | 'prices' | 'images' | 'errors'>('all');
+  const [auditLogInfo, setAuditLogInfo] = useState<string | null>(null);
   const [uploadedFileName, setUploadedFileName] = useState<string | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
   const [previewSearch, setPreviewSearch] = useState('');
@@ -69,46 +83,31 @@ export const ExcelProductSyncModal: React.FC<ExcelProductSyncModalProps> = ({
     }
   };
 
-  // Statistics calculation hook (unconditional)
-  const previewStats = useMemo(() => {
-    let newCount = 0;
-    let updateCount = 0;
-    let totalCostTRY = 0;
-    let totalSellingTRY = 0;
+  // Filtered diffs hook for Changes Preview
+  const filteredDiffs = useMemo(() => {
+    if (!validationSummary) return [];
+    let list = validationSummary.diffs;
 
-    parsedRows.forEach((r) => {
-      const exists = products.find(
-        (p) =>
-          p.id === r.sku ||
-          p.sku === r.sku ||
-          p.nameAr.toLowerCase() === r.nameAr.toLowerCase() ||
-          p.nameTr.toLowerCase() === r.nameTr.toLowerCase()
+    if (activeDiffFilter === 'new') {
+      list = list.filter(d => d.type === 'new');
+    } else if (activeDiffFilter === 'prices') {
+      list = list.filter(d => d.priceChanged);
+    } else if (activeDiffFilter === 'images') {
+      list = list.filter(d => d.imageChanged);
+    } else if (activeDiffFilter === 'errors') {
+      list = list.filter(d => d.type === 'error' || d.type === 'duplicate_sku');
+    }
+
+    if (previewSearch.trim()) {
+      const q = previewSearch.toLowerCase();
+      list = list.filter(d =>
+        (d.nameAr && d.nameAr.toLowerCase().includes(q)) ||
+        (d.nameTr && d.nameTr.toLowerCase().includes(q)) ||
+        (d.sku && d.sku.toLowerCase().includes(q))
       );
-      if (exists) {
-        updateCount++;
-      } else {
-        newCount++;
-      }
-      totalSellingTRY += r.price || 0;
-      if (r.costPriceTRY) totalCostTRY += r.costPriceTRY;
-    });
-
-    return { newCount, updateCount, totalCostTRY, totalSellingTRY };
-  }, [parsedRows, products]);
-
-  // Filtered rows hook (unconditional)
-  const filteredPreviewRows = useMemo(() => {
-    if (!previewSearch.trim()) return parsedRows;
-    const q = previewSearch.toLowerCase();
-    return parsedRows.filter(
-      r =>
-        r.nameAr.toLowerCase().includes(q) ||
-        r.nameTr.toLowerCase().includes(q) ||
-        r.sku.toLowerCase().includes(q) ||
-        (r.supplier && r.supplier.toLowerCase().includes(q)) ||
-        (r.subCatName && r.subCatName.toLowerCase().includes(q))
-    );
-  }, [parsedRows, previewSearch]);
+    }
+    return list;
+  }, [validationSummary, activeDiffFilter, previewSearch]);
 
   // Save last used Sheet URL to LocalStorage
   useEffect(() => {
@@ -280,6 +279,7 @@ export const ExcelProductSyncModal: React.FC<ExcelProductSyncModalProps> = ({
 
     setUploadedFileName(file.name);
     setIsProcessing(true);
+    setAuditLogInfo(null);
 
     try {
       const { rows, errors } = await parseExcelFile(file);
@@ -288,10 +288,14 @@ export const ExcelProductSyncModal: React.FC<ExcelProductSyncModalProps> = ({
         return;
       }
       setParsedRows(rows);
+      const summary = validateProductExcelRows(rows, products);
+      setValidationSummary(summary);
+      setAdminApproved(false);
+
       if (rows.length > 0) {
         safeToast(
           lang === 'ar'
-            ? `🔍 تم استخراج ${rows.length} منتج بنجاح من ملف (${file.name})! راجع المعاينة أدناه ثم احفظ.`
+            ? `🔍 تم استخراج ${rows.length} صف من (${file.name})! راجع بطاقات الإحصاء وقائمة الأخطاء أدناه.`
             : `🔍 ${rows.length} ürün satırı okundu (${file.name})!`,
           'success'
         );
@@ -305,7 +309,7 @@ export const ExcelProductSyncModal: React.FC<ExcelProductSyncModalProps> = ({
     }
   };
 
-  // 8. Google Sheets Direct URL Sync (Preview only)
+  // 8. Google Sheets Direct URL Sync
   const handleSyncGoogleSheet = async () => {
     if (!googleSheetUrl.trim()) {
       safeToast(
@@ -322,6 +326,7 @@ export const ExcelProductSyncModal: React.FC<ExcelProductSyncModalProps> = ({
     } catch (e) {}
 
     setIsFetchingSheet(true);
+    setAuditLogInfo(null);
     try {
       const { rows, errors } = await fetchGoogleSheetCsv(googleSheetUrl);
       if (errors.length > 0 && rows.length === 0) {
@@ -330,10 +335,14 @@ export const ExcelProductSyncModal: React.FC<ExcelProductSyncModalProps> = ({
       }
       setParsedRows(rows);
       setUploadedFileName('Google Sheets Live Data');
+      const summary = validateProductExcelRows(rows, products);
+      setValidationSummary(summary);
+      setAdminApproved(false);
+
       safeToast(
         lang === 'ar'
-          ? `🔄 تمت قراءة ${rows.length} منتج بنجاح من جدول جوجل! راجع المعاينة أدناه ثم اضغط "تثبيت وتحديث المتجر الآن".`
-          : `🔄 Google Sheets'ten ${rows.length} ürün başarıyla çekildi!`,
+          ? `🔄 تمت قراءة وتحليل ${rows.length} منتج بنجاح من جدول جوجل! راجع ملخص التغييرات والأخطاء أدناه ثم وافق على الاعتماد.`
+          : `🔄 Google Sheets'ten ${rows.length} ürün başarıyla çekildi ve doğrulandı!`,
         'success'
       );
     } catch (err: any) {
@@ -344,137 +353,9 @@ export const ExcelProductSyncModal: React.FC<ExcelProductSyncModalProps> = ({
     }
   };
 
-  // 8.1 Google Sheets Direct Instant Sync & Save (One-click)
+  // 8.1 Google Sheets Action -> strictly routes to validate & preview flow
   const handleSyncAndApplyGoogleSheet = async () => {
-    if (!googleSheetUrl.trim()) {
-      safeToast(
-        lang === 'ar'
-          ? '⚠️ يرجى إدخال رابط جدول بيانات Google Sheets أولاً'
-          : 'Lütfen Google Sheets bağlantısını girin',
-        'error'
-      );
-      return;
-    }
-
-    try {
-      localStorage.setItem('alaa_last_google_sheet_url', googleSheetUrl.trim());
-    } catch (e) {}
-
-    setIsFetchingSheet(true);
-    try {
-      const { rows, errors } = await fetchGoogleSheetCsv(googleSheetUrl);
-      if (errors.length > 0 && rows.length === 0) {
-        safeToast(errors[0], 'error');
-        setIsFetchingSheet(false);
-        return;
-      }
-
-      setParsedRows(rows);
-      setUploadedFileName('Google Sheets Live Data');
-
-      if (rows.length === 0) {
-        safeToast(lang === 'ar' ? '⚠️ لم يتم العثور على أي منتجات في هذا الجدول' : 'Tabloda ürün bulunamadı', 'error');
-        setIsFetchingSheet(false);
-        return;
-      }
-
-      // Automatically execute save
-      setIsProcessing(true);
-      setSaveProgress({ current: 0, total: rows.length });
-
-      const defaultImg = 'https://images.unsplash.com/photo-1572021335469-31706a17aaef?w=600&q=80';
-      const prodsToSave: Product[] = [];
-
-      for (let i = 0; i < rows.length; i++) {
-        const row = rows[i];
-        const existing = products.find(
-          (p) =>
-            p.id === row.sku ||
-            p.sku === row.sku ||
-            p.nameAr.toLowerCase() === row.nameAr.toLowerCase() ||
-            p.nameTr.toLowerCase() === row.nameTr.toLowerCase()
-        );
-
-        const prodId = existing?.id || row.sku || `prod-${Date.now()}-${i}`;
-        const keywordsList = row.keywords
-          ? row.keywords.split(',').map((k) => k.trim()).filter(Boolean)
-          : existing?.keywords || [];
-
-        const prodToSave: Product = {
-          id: prodId,
-          sku: row.sku,
-          parentSku: row.parentSku,
-          productType: row.productType,
-          subCatName: row.subCatName || existing?.subCatName,
-          catId: row.catId || existing?.catId || 1,
-          nameAr: row.nameAr,
-          nameTr: row.nameTr,
-          descAr: row.descAr || existing?.descAr || '',
-          descTr: existing?.descTr || '',
-          price: row.price,
-          costPriceTRY: row.costPriceTRY,
-          costPriceUSD: row.costPriceUSD,
-          ebat: row.ebat || existing?.ebat,
-          unitNote: row.unitNote || existing?.unitNote,
-          material: row.material || existing?.material,
-          prepTime: row.prepTime || existing?.prepTime,
-          weightKg: row.weightKg || existing?.weightKg,
-          seoTitle: row.seoTitle || existing?.seoTitle,
-          supplier: row.supplier || existing?.supplier,
-          internalNotes: row.internalNotes || existing?.internalNotes,
-          image: row.image || existing?.image || defaultImg,
-          pricingMode: row.unitNote?.includes('m²') ? 'area' : (existing?.pricingMode || 'unit'),
-          keywords: keywordsList as any,
-          stock: existing?.stock !== undefined ? existing.stock : 100,
-          variants: existing?.variants || []
-        };
-
-        prodsToSave.push(prodToSave);
-      }
-
-      // Save to Firestore
-      await saveProductsBatchToFirestore(prodsToSave);
-
-      // Mutate in-memory DB
-      const map = new Map<string, Product>();
-      products.forEach(p => map.set(p.id, p));
-      prodsToSave.forEach(p => map.set(p.id, p));
-      const merged = Array.from(map.values()).sort((a, b) => (a.catId || 0) - (b.catId || 0));
-      PRODUCTS_DB.length = 0;
-      PRODUCTS_DB.push(...merged);
-
-      try {
-        localStorage.setItem('alaa_cached_products', JSON.stringify(PRODUCTS_DB));
-        localStorage.setItem('alaa_last_sync_timestamp', String(Date.now()));
-      } catch (e) {}
-
-      window.dispatchEvent(
-        new CustomEvent('alaa-products-synced', {
-          detail: { count: prodsToSave.length, timestamp: Date.now() }
-        })
-      );
-
-      safeToast(
-        lang === 'ar'
-          ? `🎉 تم سحب وتثبيت ${prodsToSave.length} منتج وسعر بنجاح فوراً في المتجر وقاعدة البيانات!`
-          : `🎉 ${prodsToSave.length} ürün Google Sheets'ten çekilip başarıyla kaydedildi!`,
-        'success'
-      );
-
-      if (onProductsUpdated) {
-        onProductsUpdated();
-      }
-
-      setParsedRows([]);
-      onClose();
-    } catch (err: any) {
-      console.error('Sync & apply error:', err);
-      safeToast(lang === 'ar' ? '⚠️ فشل سحب وحفظ المنتجات من جدول جوجل' : 'Google Sheets kaydetme hatası', 'error');
-    } finally {
-      setIsFetchingSheet(false);
-      setIsProcessing(false);
-      setSaveProgress(null);
-    }
+    await handleSyncGoogleSheet();
   };
 
   // 9. Process Text from Paste
@@ -484,6 +365,7 @@ export const ExcelProductSyncModal: React.FC<ExcelProductSyncModalProps> = ({
       return;
     }
 
+    setAuditLogInfo(null);
     const { rows, errors } = parseRawCsvText(pasteText);
     if (errors.length > 0 && rows.length === 0) {
       safeToast(errors[0], 'error');
@@ -491,42 +373,62 @@ export const ExcelProductSyncModal: React.FC<ExcelProductSyncModalProps> = ({
     }
     setParsedRows(rows);
     setUploadedFileName('Pasted Table Content');
+    const summary = validateProductExcelRows(rows, products);
+    setValidationSummary(summary);
+    setAdminApproved(false);
+
     if (rows.length > 0) {
       safeToast(
         lang === 'ar'
-          ? `📋 تم التعرف على ${rows.length} صف من النص الملتصق!`
-          : `📋 ${rows.length} satır ayrıştırıldı!`,
+          ? `📋 تم التعرف على ${rows.length} صف والتحقق من صحتها! راجع المعاينة أدناه.`
+          : `📋 ${rows.length} satır ayrıştırıldı ve doğrulandı!`,
         'info'
       );
     }
   };
 
-  // Execute bulk save to Firestore, In-Memory PRODUCTS_DB & Local Storage
+  // Execute bulk save to Firestore, In-Memory PRODUCTS_DB & Local Storage with Audit Log
   const handleApplyImport = async () => {
-    if (parsedRows.length === 0) {
-      safeToast(lang === 'ar' ? '⚠️ لا توجد بيانات للاستيراد' : 'Veri yok', 'error');
+    if (!validationSummary || validationSummary.validRowsToCommit.length === 0) {
+      safeToast(
+        lang === 'ar'
+          ? '⚠️ لا توجد منتجات صالحة للاستيراد (تم إيقاف كافة الصفوف المعيبة)'
+          : 'İçe aktarılacak geçerli ürün bulunamadı',
+        'error'
+      );
+      return;
+    }
+
+    if (!adminApproved) {
+      safeToast(
+        lang === 'ar'
+          ? '⚠️ يرجى تفعيل مربع الموافقة والإقرار قبل اعتماد الحفظ النهائي في قاعدة البيانات'
+          : 'Lütfen onay kutusunu işaretleyin',
+        'error'
+      );
       return;
     }
 
     setIsProcessing(true);
-    setSaveProgress({ current: 0, total: parsedRows.length });
+    const rowsToCommit = validationSummary.validRowsToCommit;
+    setSaveProgress({ current: 0, total: rowsToCommit.length });
 
     try {
       const defaultImg = 'https://images.unsplash.com/photo-1572021335469-31706a17aaef?w=600&q=80';
       const prodsToSave: Product[] = [];
 
-      for (let i = 0; i < parsedRows.length; i++) {
-        const row = parsedRows[i];
+      for (let i = 0; i < rowsToCommit.length; i++) {
+        const row = rowsToCommit[i];
 
         const existing = products.find(
           (p) =>
             p.id === row.sku ||
             p.sku === row.sku ||
-            p.nameAr.toLowerCase() === row.nameAr.toLowerCase() ||
-            p.nameTr.toLowerCase() === row.nameTr.toLowerCase()
+            (row.nameAr && p.nameAr.toLowerCase() === row.nameAr.toLowerCase()) ||
+            (row.nameTr && p.nameTr.toLowerCase() === row.nameTr.toLowerCase())
         );
 
-        const prodId = existing?.id || row.sku || `prod-${Date.now()}-${i}`;
+        const prodId = sanitizeFirestoreId(existing?.id || row.sku || `prod-${Date.now()}-${i}`);
 
         const keywordsList = row.keywords
           ? row.keywords.split(',').map((k) => k.trim()).filter(Boolean)
@@ -544,6 +446,12 @@ export const ExcelProductSyncModal: React.FC<ExcelProductSyncModalProps> = ({
           descAr: row.descAr || existing?.descAr || '',
           descTr: existing?.descTr || '',
           price: row.price,
+          supplier1Name: row.supplier1Name || existing?.supplier1Name,
+          supplier1CostTRY: row.supplier1CostTRY !== undefined ? row.supplier1CostTRY : existing?.supplier1CostTRY,
+          supplier2Name: row.supplier2Name || existing?.supplier2Name,
+          supplier2CostTRY: row.supplier2CostTRY !== undefined ? row.supplier2CostTRY : existing?.supplier2CostTRY,
+          supplier3Name: row.supplier3Name || existing?.supplier3Name,
+          supplier3CostTRY: row.supplier3CostTRY !== undefined ? row.supplier3CostTRY : existing?.supplier3CostTRY,
           costPriceTRY: row.costPriceTRY,
           costPriceUSD: row.costPriceUSD,
           ebat: row.ebat || existing?.ebat,
@@ -557,14 +465,14 @@ export const ExcelProductSyncModal: React.FC<ExcelProductSyncModalProps> = ({
           image: row.image || existing?.image || defaultImg,
           pricingMode: row.unitNote?.includes('m²') ? 'area' : (existing?.pricingMode || 'unit'),
           keywords: keywordsList as any,
-          stock: existing?.stock !== undefined ? existing.stock : 100,
+          stock: row.stock !== undefined ? row.stock : (existing?.stock !== undefined ? existing.stock : 100),
           variants: existing?.variants || []
         };
 
         prodsToSave.push(prodToSave);
       }
 
-      // Save to Firestore in batches
+      // Save valid products to Firestore in batches
       await saveProductsBatchToFirestore(prodsToSave);
 
       // Mutate PRODUCTS_DB in memory so all components reflect immediately
@@ -581,6 +489,22 @@ export const ExcelProductSyncModal: React.FC<ExcelProductSyncModalProps> = ({
         localStorage.setItem('alaa_last_sync_timestamp', String(Date.now()));
       } catch (e) {}
 
+      // Commit Audit Log to Firestore
+      const currentUser = auth.currentUser;
+      const logDetailsAr = `استيراد كتالوج منتجات من ملف إكسل (${uploadedFileName || 'ملف إكسل'}): تم اعتماد وحفظ ${validationSummary.validRowsCount} منتج بنجاح (جديد: ${validationSummary.newProductsCount}، تحديث أسعار: ${validationSummary.updatedPricesCount}، تحديث صور: ${validationSummary.updatedImagesCount}). تم إيقاف واستبعاد ${validationSummary.errorsCount} خطأ و ${validationSummary.duplicateSkusCount} كود مكرر.`;
+      const logDetailsTr = `Excel ürün kataloğu içe aktarımı (${uploadedFileName || 'Excel Dosyası'}): ${validationSummary.validRowsCount} ürün onaylandı ve kaydedildi (Yeni: ${validationSummary.newProductsCount}, Fiyat Güncellemesi: ${validationSummary.updatedPricesCount}, Resim Güncellemesi: ${validationSummary.updatedImagesCount}). ${validationSummary.errorsCount} hata ve ${validationSummary.duplicateSkusCount} mükerrer kod hariç tutuldu.`;
+
+      await saveActivityLogToFirestore({
+        id: `audit_import_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+        adminEmail: currentUser?.email || 'admin@alaareklam.com',
+        userName: currentUser?.displayName || 'مدير النظام (Admin)',
+        actionType: 'excel_product_import',
+        targetId: 'catalog_products',
+        detailsAr: logDetailsAr,
+        detailsTr: logDetailsTr,
+        timestamp: new Date().toISOString()
+      }).catch(err => console.warn('Audit log write error:', err));
+
       // Fire global dispatch event
       window.dispatchEvent(
         new CustomEvent('alaa-products-synced', {
@@ -593,22 +517,27 @@ export const ExcelProductSyncModal: React.FC<ExcelProductSyncModalProps> = ({
 
       safeToast(
         lang === 'ar'
-          ? `✅ تم تحديث وتثبيت ${prodsToSave.length} منتج وسعر بنجاح فوراً في المتجر وقاعدة البيانات!`
-          : `✅ ${prodsToSave.length} ürün başarıyla güncellendi ve kaydedildi!`,
+          ? `✅ تم بنجاح اعتماد واستيراد ${prodsToSave.length} منتج وتسجيل العملية في سجل التدقيق والمراقبة (Audit Log)!`
+          : `✅ ${prodsToSave.length} ürün başarıyla kaydedildi ve denetim kaydına (Audit Log) işlendi!`,
         'success'
       );
+
+      setAuditLogInfo(lang === 'ar' ? logDetailsAr : logDetailsTr);
 
       if (onProductsUpdated) {
         onProductsUpdated();
       }
 
       setParsedRows([]);
+      setValidationSummary(null);
       setPasteText('');
       setUploadedFileName(null);
+      setAdminApproved(false);
       onClose();
     } catch (err: any) {
       console.error('Apply import error:', err);
-      safeToast(lang === 'ar' ? '⚠️ حدث خطأ أثناء حفظ المنتجات' : 'Kaydetme hatası', 'error');
+      const errMsg = err?.message || (lang === 'ar' ? 'خطأ غير معروف' : 'Bilinmeyen hata');
+      safeToast(lang === 'ar' ? `⚠️ حدث خطأ أثناء حفظ المنتجات: ${errMsg}` : `Kaydetme hatası: ${errMsg}`, 'error');
     } finally {
       setIsProcessing(false);
       setSaveProgress(null);
@@ -758,35 +687,23 @@ export const ExcelProductSyncModal: React.FC<ExcelProductSyncModalProps> = ({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2.5 pt-1">
-                  {/* Primary One-Click Instant Action */}
-                  <button
-                    type="button"
-                    onClick={handleSyncAndApplyGoogleSheet}
-                    disabled={isFetchingSheet || isProcessing}
-                    className="bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-black px-6 py-3 rounded-xl transition flex items-center justify-center gap-2 cursor-pointer shadow-md active:scale-98"
-                  >
-                    {isFetchingSheet || isProcessing ? (
-                      <>
-                        <i className="fas fa-spinner fa-spin"></i>
-                        <span>{lang === 'ar' ? 'جاري السحب والتحديث...' : 'İşleniyor...'}</span>
-                      </>
-                    ) : (
-                      <>
-                        <i className="fas fa-bolt text-yellow-300"></i>
-                        <span>{lang === 'ar' ? 'سحب وتثبيت فوري في المتجر بضغطة واحدة ⚡' : 'Tek Tıkla Doğrudan Çek ve Güncelle ⚡'}</span>
-                      </>
-                    )}
-                  </button>
-
-                  {/* Secondary Preview-First Action */}
                   <button
                     type="button"
                     onClick={handleSyncGoogleSheet}
                     disabled={isFetchingSheet || isProcessing}
-                    className="bg-white hover:bg-slate-100 border border-emerald-300 text-emerald-800 text-xs font-bold px-4 py-3 rounded-xl transition flex items-center justify-center gap-2 cursor-pointer"
+                    className="bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-black px-6 py-3 rounded-xl transition flex items-center justify-center gap-2 cursor-pointer shadow-md active:scale-98"
                   >
-                    <i className="fas fa-search"></i>
-                    <span>{lang === 'ar' ? 'سحب ومعاينة البيانات أولاً 🔍' : 'Önce Çek ve Önizle 🔍'}</span>
+                    {isFetchingSheet ? (
+                      <>
+                        <i className="fas fa-spinner fa-spin"></i>
+                        <span>{lang === 'ar' ? 'جاري السحب والتحقق...' : 'İşleniyor...'}</span>
+                      </>
+                    ) : (
+                      <>
+                        <i className="fas fa-sync-alt"></i>
+                        <span>{lang === 'ar' ? 'سحب وتحليل البيانات من Google Sheets والتحقق من الأخطاء 🔍' : 'Google Sheets\'ten Verileri Çek ve Doğrula 🔍'}</span>
+                      </>
+                    )}
                   </button>
                 </div>
 
@@ -904,12 +821,12 @@ export const ExcelProductSyncModal: React.FC<ExcelProductSyncModalProps> = ({
                       ⭐ {lang === 'ar' ? 'النسخة الاحتياطية الشاملة' : 'Master Backup'}
                     </span>
                     <h4 className="text-base font-black text-emerald-300">
-                      {lang === 'ar' ? 'ملف إكسل الأعمال الشامل 4 في 1 (Master Business XLSX)' : '4-in-1 Kapsamlı İşletme Excel Dosyası'}
+                      {lang === 'ar' ? 'ملف إكسل الأعمال الشامل 5 في 1 (Master Business XLSX)' : '5-in-1 Kapsamlı İşletme ve Tedarikçi Excel Dosyası'}
                     </h4>
                   </div>
                   <p className="text-xs text-slate-300 leading-relaxed max-w-2xl">
                     {lang === 'ar'
-                      ? 'تحميل مصنف إكسل متكامل يحتوي على 4 أوراق عمل منفصلة: (1- المنتجات والأسعار والتكاليف، 2- الطلبات والمبيعات، 3- العملاء والمستخدمين، 4- المشتريات والمصروفات).'
+                      ? 'تحميل مصنف إكسل متكامل وفائق الدقة يحتوي على 5 أوراق عمل شاملة: (1- المنتجات والأسعار والتكاليف التفصيلية، 2- دليل الموردين ومقارنة أسعار التكلفة وهوامش الربح، 3- الطلبات والمبيعات، 4- العملاء والمشترين، 5- المشتريات والمصروفات).'
                       : 'Tüm verileri (ürünler, siparişler, müşteriler, harcamalar) tek bir 4 sayfalı Excel (.xlsx) dosyasında indirin.'}
                   </p>
                 </div>
@@ -918,7 +835,7 @@ export const ExcelProductSyncModal: React.FC<ExcelProductSyncModalProps> = ({
                   className="bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-xs px-6 py-3.5 rounded-2xl transition shadow-lg flex items-center gap-2 shrink-0 cursor-pointer"
                 >
                   <i className="fas fa-file-excel text-lg text-emerald-900"></i>
-                  <span>{lang === 'ar' ? 'تحميل ملف الأعمال الشامل (4 في 1) 🌟' : '4-in-1 Master Excel İndir 🌟'}</span>
+                  <span>{lang === 'ar' ? 'تحميل ملف الأعمال الشامل والموردين (5 في 1) 🌟' : '5-in-1 Master Excel İndir 🌟'}</span>
                 </button>
               </div>
 
@@ -1045,111 +962,412 @@ export const ExcelProductSyncModal: React.FC<ExcelProductSyncModalProps> = ({
           )}
 
           {/* PARSED DATA PREVIEW & CONFIRMATION SECTION */}
-          {parsedRows.length > 0 && (
-            <div className="border border-slate-200 rounded-3xl p-5 bg-white space-y-4 shadow-sm text-start">
-              <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-100 pb-4">
-                <div>
-                  <h4 className="text-sm font-black text-slate-900 flex items-center gap-2">
-                    <i className="fas fa-check-circle text-emerald-600"></i>
-                    {lang === 'ar' ? `معاينة البيانات المستخرجة (${parsedRows.length} صنف)` : `Kaydetme Öncesi Önizleme (${parsedRows.length} ürün)`}
-                  </h4>
-                  <div className="flex items-center gap-3 mt-1.5 flex-wrap">
-                    <span className="text-[11px] font-bold bg-emerald-100 text-emerald-800 px-2.5 py-0.5 rounded-full">
-                      {lang === 'ar' ? `+ ${previewStats.newCount} منتجات جديدة` : `+ ${previewStats.newCount} yeni ürün`}
-                    </span>
-                    <span className="text-[11px] font-bold bg-blue-100 text-blue-800 px-2.5 py-0.5 rounded-full">
-                      {lang === 'ar' ? `🔄 ${previewStats.updateCount} منتجات سيتم تحديثها` : `🔄 ${previewStats.updateCount} güncellenecek`}
-                    </span>
+          {validationSummary && (
+            <div className="border border-slate-200 rounded-3xl p-5 bg-white space-y-5 shadow-sm text-start">
+              
+              {/* Flow Progress Stepper Banner */}
+              <div className="bg-slate-900 text-white p-4 rounded-2xl shadow-inner">
+                <div className="flex items-center justify-between gap-2 overflow-x-auto text-[11px] font-bold">
+                  <div className="flex items-center gap-1.5 text-emerald-400 shrink-0">
+                    <span className="w-5 h-5 rounded-full bg-emerald-500/20 border border-emerald-500/40 flex items-center justify-center text-[10px]">1</span>
+                    <span>{lang === 'ar' ? 'رفع / جلب' : 'Yükle'}</span>
+                    <i className="fas fa-check text-[10px]"></i>
+                  </div>
+                  <i className="fas fa-arrow-left rtl:rotate-0 rotate-180 text-slate-600 text-xs shrink-0"></i>
+                  <div className="flex items-center gap-1.5 text-emerald-400 shrink-0">
+                    <span className="w-5 h-5 rounded-full bg-emerald-500/20 border border-emerald-500/40 flex items-center justify-center text-[10px]">2</span>
+                    <span>{lang === 'ar' ? 'معالجة' : 'Ayrıştır'}</span>
+                    <i className="fas fa-check text-[10px]"></i>
+                  </div>
+                  <i className="fas fa-arrow-left rtl:rotate-0 rotate-180 text-slate-600 text-xs shrink-0"></i>
+                  <div className="flex items-center gap-1.5 text-emerald-400 shrink-0">
+                    <span className="w-5 h-5 rounded-full bg-emerald-500/20 border border-emerald-500/40 flex items-center justify-center text-[10px]">3</span>
+                    <span>{lang === 'ar' ? 'تحقق (10 شروط)' : 'Doğrula'}</span>
+                    <i className="fas fa-check text-[10px]"></i>
+                  </div>
+                  <i className="fas fa-arrow-left rtl:rotate-0 rotate-180 text-slate-600 text-xs shrink-0"></i>
+                  <div className="flex items-center gap-1.5 text-amber-300 shrink-0">
+                    <span className="w-5 h-5 rounded-full bg-amber-500/20 border border-amber-500/40 flex items-center justify-center text-[10px]">4</span>
+                    <span>{lang === 'ar' ? 'معاينة التغييرات' : 'Önizleme'}</span>
+                    <i className="fas fa-eye text-[10px]"></i>
+                  </div>
+                  <i className="fas fa-arrow-left rtl:rotate-0 rotate-180 text-slate-600 text-xs shrink-0"></i>
+                  <div className="flex items-center gap-1.5 text-blue-300 shrink-0">
+                    <span className="w-5 h-5 rounded-full bg-blue-500/20 border border-blue-500/40 flex items-center justify-center text-[10px]">5</span>
+                    <span>{lang === 'ar' ? 'موافقة المشرف' : 'Onay'}</span>
+                    <i className="fas fa-user-shield text-[10px]"></i>
+                  </div>
+                  <i className="fas fa-arrow-left rtl:rotate-0 rotate-180 text-slate-600 text-xs shrink-0"></i>
+                  <div className="flex items-center gap-1.5 text-purple-300 shrink-0">
+                    <span className="w-5 h-5 rounded-full bg-purple-500/20 border border-purple-500/40 flex items-center justify-center text-[10px]">6</span>
+                    <span>{lang === 'ar' ? 'حفظ وسجل تدقيق' : 'Kayıt & Audit'}</span>
+                    <i className="fas fa-database text-[10px]"></i>
+                  </div>
+                </div>
+              </div>
+
+              {/* 🔴 8. The 5 CRITICAL KPI METRIC CARDS */}
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+                {/* 1. New Products */}
+                <div className="bg-emerald-50 border border-emerald-200/90 rounded-2xl p-3.5 flex flex-col justify-between shadow-xs">
+                  <div className="flex items-center justify-between text-emerald-800">
+                    <span className="text-[11px] font-black">{lang === 'ar' ? 'منتجات جديدة' : 'Yeni Ürünler'}</span>
+                    <i className="fas fa-plus-circle text-emerald-600 text-sm"></i>
+                  </div>
+                  <div className="mt-2 flex items-baseline gap-1.5">
+                    <span className="text-2xl font-black font-mono text-emerald-700">{validationSummary.newProductsCount}</span>
+                    <span className="text-[10px] text-emerald-600 font-bold">New Products</span>
                   </div>
                 </div>
 
-                <div className="flex items-center gap-3 flex-wrap">
+                {/* 2. Updated Prices */}
+                <div className="bg-blue-50 border border-blue-200/90 rounded-2xl p-3.5 flex flex-col justify-between shadow-xs">
+                  <div className="flex items-center justify-between text-blue-800">
+                    <span className="text-[11px] font-black">{lang === 'ar' ? 'تحديث الأسعار' : 'Fiyat Güncellemesi'}</span>
+                    <i className="fas fa-tag text-blue-600 text-sm"></i>
+                  </div>
+                  <div className="mt-2 flex items-baseline gap-1.5">
+                    <span className="text-2xl font-black font-mono text-blue-700">{validationSummary.updatedPricesCount}</span>
+                    <span className="text-[10px] text-blue-600 font-bold">Updated Prices</span>
+                  </div>
+                </div>
+
+                {/* 3. Updated Images */}
+                <div className="bg-purple-50 border border-purple-200/90 rounded-2xl p-3.5 flex flex-col justify-between shadow-xs">
+                  <div className="flex items-center justify-between text-purple-800">
+                    <span className="text-[11px] font-black">{lang === 'ar' ? 'تحديث الصور' : 'Resim Güncellemesi'}</span>
+                    <i className="fas fa-images text-purple-600 text-sm"></i>
+                  </div>
+                  <div className="mt-2 flex items-baseline gap-1.5">
+                    <span className="text-2xl font-black font-mono text-purple-700">{validationSummary.updatedImagesCount}</span>
+                    <span className="text-[10px] text-purple-600 font-bold">Updated Images</span>
+                  </div>
+                </div>
+
+                {/* 4. Errors */}
+                <div className="bg-rose-50 border border-rose-200/90 rounded-2xl p-3.5 flex flex-col justify-between shadow-xs">
+                  <div className="flex items-center justify-between text-rose-800">
+                    <span className="text-[11px] font-black">{lang === 'ar' ? 'أخطاء تم إيقافها' : 'Hatalı Satırlar'}</span>
+                    <i className="fas fa-exclamation-triangle text-rose-600 text-sm"></i>
+                  </div>
+                  <div className="mt-2 flex items-baseline gap-1.5">
+                    <span className="text-2xl font-black font-mono text-rose-700">{validationSummary.errorsCount}</span>
+                    <span className="text-[10px] text-rose-600 font-bold">Errors</span>
+                  </div>
+                </div>
+
+                {/* 5. Duplicate SKUs */}
+                <div className="bg-amber-50 border border-amber-200/90 rounded-2xl p-3.5 flex flex-col justify-between shadow-xs">
+                  <div className="flex items-center justify-between text-amber-800">
+                    <span className="text-[11px] font-black">{lang === 'ar' ? 'أكواد مكررة' : 'Mükerrer SKU'}</span>
+                    <i className="fas fa-clone text-amber-600 text-sm"></i>
+                  </div>
+                  <div className="mt-2 flex items-baseline gap-1.5">
+                    <span className="text-2xl font-black font-mono text-amber-700">{validationSummary.duplicateSkusCount}</span>
+                    <span className="text-[10px] text-amber-600 font-bold">Duplicate SKUs</span>
+                  </div>
+                </div>
+              </div>
+
+              {/* 🔴 7. PROMINENT ERRORS SECTION */}
+              {validationSummary.errorsCount > 0 && (
+                <div className="bg-rose-50/90 border-2 border-rose-300 rounded-2xl p-4 space-y-3">
+                  <div className="flex items-center justify-between flex-wrap gap-2">
+                    <div className="flex items-center gap-2 text-rose-900 font-black text-xs">
+                      <i className="fas fa-ban text-rose-600 text-base"></i>
+                      <span>
+                        {lang === 'ar'
+                          ? `⚠️ تنبيه هام: تم اكتشاف ${validationSummary.errorsCount} خطأ في البيانات — تم إيقاف استيراد هذه الصفوف تلقائياً!`
+                          : `⚠️ Dikkat: ${validationSummary.errorsCount} veri hatası tespit edildi — Bu satırların içe aktarımı durduruldu!`}
+                      </span>
+                    </div>
+                    <span className="text-[11px] font-bold bg-rose-200 text-rose-900 px-3 py-1 rounded-full">
+                      {lang === 'ar' ? '🛑 لن يتم حفظها في قاعدة البيانات' : '🛑 Veritabanına aktarılmayacak'}
+                    </span>
+                  </div>
+
+                  <p className="text-[11px] text-rose-700 leading-relaxed">
+                    {lang === 'ar'
+                      ? 'تم فحص جميع شروط التحقق الصارمة (SKU فريد، السعر أكبر من صفر، العملة صحيحة، التصنيف موجود، الصورة صحيحة، والمخزون صحيح). تم استبعاد الصفوف المعيبة التالية تلقائياً حفاظاً على سلامة المتجر:'
+                      : 'Tüm doğrulama kuralları kontrol edildi. Aşağıdaki hatalı satırlar içe aktarmadan çıkarıldı:'}
+                  </p>
+
+                  <div className="max-h-48 overflow-y-auto custom-scrollbar space-y-2 pr-1">
+                    {validationSummary.errors.map((err, idx) => (
+                      <div
+                        key={idx}
+                        className="bg-white border border-rose-200 rounded-xl p-2.5 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2 shadow-xs"
+                      >
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono font-bold bg-rose-100 text-rose-800 px-2 py-0.5 rounded-md text-[11px]">
+                            {err.sku}
+                          </span>
+                          <span className="font-bold text-slate-800">
+                            {lang === 'ar' ? err.messageAr : err.messageTr}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0 text-[10px]">
+                          <span className="bg-slate-100 text-slate-600 px-2 py-0.5 rounded-md font-mono">
+                            {lang === 'ar' ? `الصف ${err.rowNumber}` : `Satır ${err.rowNumber}`}
+                          </span>
+                          <span className="bg-rose-100 text-rose-700 font-bold px-2 py-0.5 rounded-md">
+                            {lang === 'ar' ? 'موقوف من الاستيراد 🚫' : 'Durduruldu 🚫'}
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* SHOW CHANGES PREVIEW: FILTER TABS & SEARCH */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1 border-t border-slate-100">
+                <div className="flex items-center gap-1.5 overflow-x-auto custom-scrollbar">
+                  <button
+                    type="button"
+                    onClick={() => setActiveDiffFilter('all')}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-black transition cursor-pointer shrink-0 ${
+                      activeDiffFilter === 'all'
+                        ? 'bg-slate-900 text-white shadow-xs'
+                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                    }`}
+                  >
+                    {lang === 'ar' ? `كافة الصفوف (${validationSummary.diffs.length})` : `Tüm Satırlar (${validationSummary.diffs.length})`}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setActiveDiffFilter('new')}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-black transition cursor-pointer shrink-0 ${
+                      activeDiffFilter === 'new'
+                        ? 'bg-emerald-600 text-white shadow-xs'
+                        : 'bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                    }`}
+                  >
+                    {lang === 'ar' ? `منتجات جديدة (${validationSummary.newProductsCount})` : `Yeni (${validationSummary.newProductsCount})`}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setActiveDiffFilter('prices')}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-black transition cursor-pointer shrink-0 ${
+                      activeDiffFilter === 'prices'
+                        ? 'bg-blue-600 text-white shadow-xs'
+                        : 'bg-blue-50 text-blue-800 hover:bg-blue-100'
+                    }`}
+                  >
+                    {lang === 'ar' ? `تحديثات الأسعار (${validationSummary.updatedPricesCount})` : `Fiyat (${validationSummary.updatedPricesCount})`}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setActiveDiffFilter('images')}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-black transition cursor-pointer shrink-0 ${
+                      activeDiffFilter === 'images'
+                        ? 'bg-purple-600 text-white shadow-xs'
+                        : 'bg-purple-50 text-purple-800 hover:bg-purple-100'
+                    }`}
+                  >
+                    {lang === 'ar' ? `تحديثات الصور (${validationSummary.updatedImagesCount})` : `Resim (${validationSummary.updatedImagesCount})`}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setActiveDiffFilter('errors')}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-black transition cursor-pointer shrink-0 ${
+                      activeDiffFilter === 'errors'
+                        ? 'bg-rose-600 text-white shadow-xs'
+                        : 'bg-rose-50 text-rose-800 hover:bg-rose-100'
+                    }`}
+                  >
+                    {lang === 'ar' ? `صفوف موقوفة (${validationSummary.errorsCount})` : `Hatalı/Durdurulan (${validationSummary.errorsCount})`}
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-2">
                   <input
                     type="text"
                     value={previewSearch}
                     onChange={(e) => setPreviewSearch(e.target.value)}
-                    placeholder={lang === 'ar' ? 'بحث في الجدول...' : 'Tabloda ara...'}
-                    className="text-xs bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 focus:outline-hidden focus:ring-2 focus:ring-emerald-500"
+                    placeholder={lang === 'ar' ? 'بحث بالاسم أو SKU...' : 'Ara...'}
+                    className="text-xs bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 focus:outline-hidden focus:ring-2 focus:ring-emerald-500 w-full sm:w-48 font-mono"
                   />
                   <button
+                    type="button"
                     onClick={() => {
                       setParsedRows([]);
+                      setValidationSummary(null);
                       setUploadedFileName(null);
                       setPasteText('');
+                      setAdminApproved(false);
                     }}
-                    className="text-xs text-rose-600 hover:text-rose-700 font-bold px-3 py-2 rounded-xl border border-rose-200 hover:bg-rose-50 transition cursor-pointer"
+                    className="text-xs text-rose-600 hover:text-rose-700 font-bold px-3 py-1.5 rounded-xl border border-rose-200 hover:bg-rose-50 transition cursor-pointer shrink-0"
                   >
                     {lang === 'ar' ? 'إلغاء وتفريغ' : 'Temizle'}
                   </button>
                 </div>
               </div>
 
-              {/* Table Preview */}
+              {/* CHANGES PREVIEW TABLE */}
               <div className="overflow-x-auto max-h-72 custom-scrollbar border border-slate-200 rounded-2xl">
                 <table className="w-full text-xs text-start">
                   <thead className="bg-slate-100 text-slate-700 sticky top-0 font-bold border-b border-slate-200">
                     <tr>
                       <th className="py-2.5 px-3">#</th>
-                      <th className="py-2.5 px-3">{lang === 'ar' ? 'القسم' : 'Kategori'}</th>
+                      <th className="py-2.5 px-3">{lang === 'ar' ? 'الحالة والمطابقة' : 'Durum'}</th>
+                      <th className="py-2.5 px-3">SKU</th>
                       <th className="py-2.5 px-3">{lang === 'ar' ? 'الاسم (عربي)' : 'Ürün Adı (AR)'}</th>
                       <th className="py-2.5 px-3">{lang === 'ar' ? 'الاسم (تركي)' : 'Ürün Adı (TR)'}</th>
-                      <th className="py-2.5 px-3">SKU</th>
-                      <th className="py-2.5 px-3">{lang === 'ar' ? 'المقاس' : 'Ebat'}</th>
-                      <th className="py-2.5 px-3">{lang === 'ar' ? 'سعر المبيع (₺)' : 'Satış (₺)'}</th>
-                      <th className="py-2.5 px-3">{lang === 'ar' ? 'التكلفة (₺)' : 'Maliyet (₺)'}</th>
-                      <th className="py-2.5 px-3">{lang === 'ar' ? 'المورد' : 'Tedarikçi'}</th>
+                      <th className="py-2.5 px-3">{lang === 'ar' ? 'السعر والمقارنة' : 'Fiyat / Değişim'}</th>
+                      <th className="py-2.5 px-3">{lang === 'ar' ? 'الصورة' : 'Resim'}</th>
+                      <th className="py-2.5 px-3">{lang === 'ar' ? 'الملاحظات والأخطاء' : 'Not / Hata'}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {filteredPreviewRows.slice(0, 50).map((row, idx) => (
-                      <tr key={idx} className="hover:bg-slate-50">
-                        <td className="py-2 px-3 text-slate-400 font-mono">{idx + 1}</td>
-                        <td className="py-2 px-3 text-slate-600">{row.subCatName || '-'}</td>
-                        <td className="py-2 px-3 font-bold text-slate-800">{row.nameAr}</td>
-                        <td className="py-2 px-3 text-slate-600">{row.nameTr}</td>
-                        <td className="py-2 px-3 font-mono text-emerald-700 font-bold">{row.sku}</td>
-                        <td className="py-2 px-3 text-slate-600">{row.ebat || '-'}</td>
-                        <td className="py-2 px-3 font-bold text-emerald-700 font-mono">{row.price} ₺</td>
-                        <td className="py-2 px-3 font-mono text-slate-500">{row.costPriceTRY ? `${row.costPriceTRY} ₺` : '-'}</td>
-                        <td className="py-2 px-3 text-slate-600">{row.supplier || '-'}</td>
-                      </tr>
-                    ))}
+                    {filteredDiffs.slice(0, 100).map((diff, idx) => {
+                      const isError = diff.type === 'error' || diff.type === 'duplicate_sku';
+                      return (
+                        <tr key={idx} className={isError ? 'bg-rose-50/40 hover:bg-rose-50/70' : 'hover:bg-slate-50'}>
+                          <td className="py-2 px-3 text-slate-400 font-mono">{diff.rowNumber}</td>
+                          <td className="py-2 px-3 whitespace-nowrap">
+                            {diff.type === 'new' && (
+                              <span className="px-2 py-0.5 rounded-md text-[10px] font-black bg-emerald-100 text-emerald-800">
+                                {lang === 'ar' ? '+ جديد' : '+ Yeni'}
+                              </span>
+                            )}
+                            {diff.type === 'update' && diff.priceChanged && (
+                              <span className="px-2 py-0.5 rounded-md text-[10px] font-black bg-blue-100 text-blue-800">
+                                {lang === 'ar' ? '🔄 تحديث سعر' : '🔄 Fiyat Güncelle'}
+                              </span>
+                            )}
+                            {diff.type === 'update' && !diff.priceChanged && diff.imageChanged && (
+                              <span className="px-2 py-0.5 rounded-md text-[10px] font-black bg-purple-100 text-purple-800">
+                                {lang === 'ar' ? '🖼️ تحديث صورة' : '🖼️ Resim Güncelle'}
+                              </span>
+                            )}
+                            {diff.type === 'update' && !diff.priceChanged && !diff.imageChanged && (
+                              <span className="px-2 py-0.5 rounded-md text-[10px] font-black bg-slate-100 text-slate-700">
+                                {lang === 'ar' ? 'تطابق' : 'Eşleşti'}
+                              </span>
+                            )}
+                            {isError && (
+                              <span className="px-2 py-0.5 rounded-md text-[10px] font-black bg-rose-200 text-rose-900">
+                                {lang === 'ar' ? '🛑 موقوف (خطأ)' : '🛑 Durduruldu'}
+                              </span>
+                            )}
+                          </td>
+                          <td className="py-2 px-3 font-mono font-bold text-slate-800">{diff.sku}</td>
+                          <td className="py-2 px-3 font-bold text-slate-800">{diff.nameAr}</td>
+                          <td className="py-2 px-3 text-slate-600">{diff.nameTr}</td>
+                          <td className="py-2 px-3 whitespace-nowrap">
+                            {diff.priceChanged ? (
+                              <div className="flex items-center gap-1.5 font-mono text-xs">
+                                <span className="line-through text-rose-500 text-[11px]">{diff.oldPrice} ₺</span>
+                                <i className="fas fa-arrow-left rtl:rotate-0 rotate-180 text-blue-500 text-[10px]"></i>
+                                <span className="font-black text-emerald-700">{diff.newPrice} ₺</span>
+                              </div>
+                            ) : (
+                              <span className="font-mono font-bold text-emerald-700">{diff.row.price} ₺</span>
+                            )}
+                          </td>
+                          <td className="py-2 px-3">
+                            {diff.row.image ? (
+                              <img
+                                src={diff.row.image}
+                                alt="thumb"
+                                className="w-8 h-8 rounded-lg object-cover border border-slate-200"
+                                onError={(e) => {
+                                  (e.target as any).src = 'https://images.unsplash.com/photo-1572021335469-31706a17aaef?w=100&q=80';
+                                }}
+                              />
+                            ) : (
+                              <span className="text-slate-400 text-[10px]">-</span>
+                            )}
+                          </td>
+                          <td className="py-2 px-3 text-xs">
+                            {isError && diff.errors && diff.errors.length > 0 ? (
+                              <span className="text-rose-600 font-bold block text-[11px]">
+                                {lang === 'ar' ? diff.errors[0].messageAr : diff.errors[0].messageTr}
+                              </span>
+                            ) : (
+                              <span className="text-slate-500 text-[11px]">{diff.row.subCatName || '-'}</span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
 
-              {/* Action Bar */}
+              {/* 🔴 8. ADMIN APPROVES & CONFIRMATION BOX */}
+              <div className="bg-slate-50 border-2 border-slate-300 rounded-2xl p-4 space-y-3">
+                <div className="flex items-start gap-3">
+                  <input
+                    type="checkbox"
+                    id="admin-import-approval-checkbox"
+                    checked={adminApproved}
+                    onChange={(e) => setAdminApproved(e.target.checked)}
+                    className="w-5 h-5 rounded text-emerald-600 focus:ring-emerald-500 cursor-pointer accent-emerald-600 shrink-0 mt-0.5"
+                  />
+                  <label
+                    htmlFor="admin-import-approval-checkbox"
+                    className="text-xs font-black text-slate-800 cursor-pointer select-none leading-relaxed"
+                  >
+                    {lang === 'ar'
+                      ? `أؤكد أنا المشرف مراجعة كافة التغييرات أعلاه (${validationSummary.validRowsCount} منتج صالح) والموافقة على اعتمادها واستبعاد ${validationSummary.errorsCount} صف به أخطاء نهائياً قبل الكتابة في قاعدة البيانات.`
+                      : `Tüm değişiklikleri (${validationSummary.validRowsCount} geçerli ürün) incelediğimi ve ${validationSummary.errorsCount} hatalı satırın hariç tutulmasını onaylıyorum.`}
+                  </label>
+                </div>
+
+                <div className="text-[11px] text-slate-500 flex items-center gap-1.5 border-t border-slate-200 pt-2">
+                  <i className="fas fa-shield-alt text-emerald-600"></i>
+                  <span>
+                    {lang === 'ar'
+                      ? 'الحماية الإدارية الصارمة: لن يتم حفظ أي منتج قبل الضغط على زر Confirm أدناه. سيتم توثيق كل خطوة في سجل تدقيق العمليات (Audit Log).'
+                      : 'Veriler Confirm butonuna basılmadan kaydedilmez. Tüm işlem denetim kaydına (Audit Log) işlenir.'}
+                  </span>
+                </div>
+              </div>
+
+              {/* ACTION BAR: CONFIRM & COMMIT */}
               <div className="pt-2 flex flex-col sm:flex-row items-center justify-between gap-4 border-t border-slate-100">
-                <div className="text-xs text-slate-600">
+                <div className="text-xs text-slate-700 font-bold">
                   {lang === 'ar'
-                    ? `إجمالي الأصناف الجاهزة للحفظ: ${parsedRows.length} صنف`
-                    : `Kaydedilmeye hazır toplam ürün: ${parsedRows.length}`}
+                    ? `إجمالي الأصناف المعتمدة للحفظ: ${validationSummary.validRowsCount} صنف (تم استبعاد ${validationSummary.errorsCount} خطأ)`
+                    : `Kaydedilecek geçerli ürün: ${validationSummary.validRowsCount} (${validationSummary.errorsCount} hata hariç)`}
                 </div>
 
                 <div className="flex items-center gap-2 w-full sm:w-auto">
                   <button
+                    type="button"
                     onClick={handleApplyImport}
-                    disabled={isProcessing}
-                    className="w-full sm:w-auto bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-black px-8 py-3.5 rounded-2xl transition duration-200 flex items-center justify-center gap-2 shadow-lg shadow-emerald-600/20 cursor-pointer"
+                    disabled={!adminApproved || isProcessing || validationSummary.validRowsCount === 0}
+                    className="w-full sm:w-auto bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-black px-8 py-3.5 rounded-2xl transition duration-200 flex items-center justify-center gap-2 shadow-lg shadow-emerald-600/20 cursor-pointer"
                   >
                     {isProcessing ? (
                       <>
                         <i className="fas fa-spinner fa-spin"></i>
                         <span>
                           {saveProgress
-                            ? (lang === 'ar' ? `جاري الحفظ (${saveProgress.current}/${saveProgress.total})...` : `Kaydediliyor (${saveProgress.current}/${saveProgress.total})...`)
+                            ? (lang === 'ar' ? `جاري الحفظ والتدقيق (${saveProgress.current}/${saveProgress.total})...` : `Kaydediliyor (${saveProgress.current}/${saveProgress.total})...`)
                             : (lang === 'ar' ? 'جاري المعالجة...' : 'İşleniyor...')}
                         </span>
                       </>
                     ) : (
                       <>
                         <i className="fas fa-check-circle text-base"></i>
-                        <span>{lang === 'ar' ? `تثبيت وتحديث المتجر الآن (${parsedRows.length} منتج) 🚀` : `Veritabanını Güncelle (${parsedRows.length} ürün) 🚀`}</span>
+                        <span>
+                          {lang === 'ar'
+                            ? `تأكيد واعتماد الاستيراد إلى قاعدة البيانات (Confirm & Commit) (${validationSummary.validRowsCount} منتج) 🚀`
+                            : `Onayla ve Veritabanına Yaz (${validationSummary.validRowsCount} ürün) 🚀`}
+                        </span>
                       </>
                     )}
                   </button>
                 </div>
               </div>
+
             </div>
           )}
 

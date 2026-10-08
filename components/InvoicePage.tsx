@@ -301,13 +301,23 @@ export const InvoicePage: React.FC<InvoicePageProps> = ({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 bg-slate-50 p-4 rounded-2xl border border-slate-200">
             <div className="space-y-1">
               <span className="text-[10px] text-slate-500 font-black uppercase tracking-wider block">
-                {isAr ? 'تفاصيل المشتري / العميل:' : 'Müşteri / Fatura Bilgileri:'}
+                {isAr ? 'الاسم الكامل وتفاصيل العنوان:' : 'Alıcı Ad Soyad & Teslimat Adresi:'}
               </span>
-              <strong className="text-sm font-black text-slate-900 block">{order.customerName}</strong>
+              <strong className="text-sm font-black text-slate-900 block">{order.customerName || (order as any).name || ''}</strong>
               <p className="text-[11px] text-slate-600 leading-relaxed">
-                📞 {order.customerPhone}<br />
-                ✉️ {order.customerEmail || 'مستخدم مسجل'}<br />
-                📍 {order.shippingAddress || order.detailedAddress || 'تركيا'}
+                📞 {order.customerPhone || (order as any).phone || '-'}<br />
+                ✉️ {order.customerEmail || (order as any).email || (isAr ? 'عميل مسجل' : 'Kayıtlı Müşteri')}<br />
+                📍 {(() => {
+                  const parts: string[] = [];
+                  if (order.neighborhood) parts.push(order.neighborhood.includes('Mah') ? order.neighborhood : `${order.neighborhood} Mah.`);
+                  if (order.street) parts.push(order.street.includes('Cad') || order.street.includes('Sok') ? order.street : `${order.street} Cad.`);
+                  if (order.buildingNo) parts.push(`No: ${order.buildingNo}`);
+                  if (order.doorNo) parts.push(`Daire: ${order.doorNo}`);
+                  if (order.district) parts.push(order.district);
+                  if (order.city) parts.push(order.city);
+                  if (parts.length > 0) return parts.join(', ');
+                  return order.shippingAddress || order.detailedAddress || order.address || (isAr ? 'تركيا' : 'Türkiye');
+                })()}
               </p>
             </div>
 

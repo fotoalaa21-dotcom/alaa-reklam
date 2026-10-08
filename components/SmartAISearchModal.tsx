@@ -307,7 +307,7 @@ ${JSON.stringify(categoriesSummary)}
             {/* Selected Image Preview */}
             {selectedImage && (
               <div className="flex items-center gap-3 bg-slate-50 border border-slate-200 rounded-2xl p-2.5">
-                <img src={selectedImage} alt="Uploaded" className="w-12 h-12 rounded-xl object-cover border border-slate-300" />
+                <img src={selectedImage} alt="Uploaded" className="w-12 h-12 rounded-xl object-cover border border-slate-300" loading="lazy" decoding="async" />
                 <div className="flex-1 min-w-0">
                   <p className="text-xs font-bold text-slate-800 truncate">{isAr ? 'صورة مرفقة للبحث الذكي 📷' : 'Yüklenen Arama Görseli 📷'}</p>
                   <p className="text-[10px] text-slate-500">{isAr ? 'سيقوم الذكاء الاصطناعي بمطابقة أشكال وألوان الصورة بالمنتجات' : 'Yapay zeka görseli ürünlerle eşleştirecektir'}</p>
@@ -425,8 +425,7 @@ ${JSON.stringify(categoriesSummary)}
                         <img 
                           src={product.image} 
                           alt={prodName} 
-                          className="w-16 h-16 rounded-xl object-cover border border-slate-100 group-hover:scale-105 transition-transform" 
-                        />
+                          className="w-16 h-16 rounded-xl object-cover border border-slate-100 group-hover:scale-105 transition-transform" loading="lazy" decoding="async" />
                         <div className="flex-1 min-w-0">
                           <h6 className="text-xs font-extrabold text-slate-900 truncate group-hover:text-orange-600 transition">
                             {prodName}
@@ -471,3 +470,5 @@ ${JSON.stringify(categoriesSummary)}
     </div>
   );
 };
+
+export default SmartAISearchModal;

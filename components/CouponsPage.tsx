@@ -316,8 +316,7 @@ export const CouponsPage: React.FC<CouponsPageProps> = ({
                             src={p.image} 
                             alt={p.nameAr} 
                             className="w-8 h-8 rounded-lg border border-slate-200 object-cover shrink-0" 
-                            title={p.nameAr}
-                          />
+                            title={p.nameAr} loading="lazy" decoding="async" />
                         ))}
                       </div>
                     </div>

@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { CartItem, Product, Lang, User } from '../types';
 import { PRODUCTS_DB } from '../constants';
-import { saveSharedCollectionToFirestore, signInWithGoogleAuth } from '../firebaseService';
+import { saveSharedCollectionToFirestore, signInWithGoogleAuth, saveCartToFirestore } from '../firebaseService';
 import { useCurrency } from '../CurrencyContext';
 import { DEFAULT_COUPONS } from '../src/data/defaultCoupons';
 
@@ -68,12 +68,14 @@ export const CartPage: React.FC<CartPageProps> = React.memo(({
           </div>
           <div className="space-y-2">
             <h2 className="text-lg sm:text-xl font-black text-slate-800">
-              {isAr ? 'تسجيل الدخول مطلوب لعرض السلة 🔒' : 'Giriş Yapmanız Gerekiyor 🔒'}
+              {lang === 'ar' ? 'تسجيل الدخول مطلوب لعرض السلة 🔒' : lang === 'en' ? 'Log In Required to View Cart 🔒' : 'Giriş Yapmanız Gerekiyor 🔒'}
             </h2>
             <p className="text-xs text-slate-500 leading-relaxed max-w-md mx-auto">
-              {isAr 
+              {lang === 'ar' 
                 ? 'سلة المشتريات مخصصة لحسابك المسجل لتتمكن من إضافة المنتجات وتخصيصها وإتمام الطلب بنجاح.' 
-                : 'Sepet bilgilerinize erişmek ve sipariş vermek için lütfen giriş yapın.'}
+                : lang === 'en'
+                  ? 'Your shopping cart is linked to your account. Please log in to customize products and proceed to checkout.'
+                  : 'Sepet bilgilerinize erişmek ve sipariş vermek için lütfen giriş yapın.'}
             </p>
           </div>
           <button
@@ -93,7 +95,7 @@ export const CartPage: React.FC<CartPageProps> = React.memo(({
               <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"/>
               <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"/>
             </svg>
-            <span>{isAr ? 'تسجيل الدخول بواسطة Google' : 'Google ile Giriş Yap'}</span>
+            <span>{lang === 'ar' ? 'تسجيل الدخول بواسطة Google' : lang === 'en' ? 'Sign In with Google' : 'Google ile Giriş Yap'}</span>
           </button>
         </div>
       </div>
@@ -175,12 +177,11 @@ export const CartPage: React.FC<CartPageProps> = React.memo(({
   const subtotal = selectedCartItems.reduce((sum, item) => {
     const qty = Math.max(1, Math.min(99999, Math.floor(Number(item.quantity) || 1)));
     const match = PRODUCTS_DB.find(p => p.id === item.productId);
-    const unitPrice = match?.price || 150;
-    const rawP = Number(item.price);
-    const safePrice = (rawP && isFinite(rawP) && rawP > 0 && (rawP / qty) < 100000)
-      ? rawP
-      : (unitPrice * qty);
-    return sum + safePrice;
+    const fallbackUnitPrice = match?.price || 150;
+    const unitPrice = (typeof item.unitPrice === 'number' && item.unitPrice > 0)
+      ? item.unitPrice
+      : (typeof item.price === 'number' && item.price > 0 ? item.price : fallbackUnitPrice);
+    return sum + (unitPrice * qty);
   }, 0);
   
   // Free shipping threshold
@@ -239,26 +240,32 @@ export const CartPage: React.FC<CartPageProps> = React.memo(({
       removeFromCart(itemId);
       return;
     }
-    setCart(prev => (prev || []).map(item => {
-      if (item && item.id === itemId) {
-        const currentQty = Math.max(1, Math.floor(Number(item.quantity) || 1));
-        const rawPrice = Number(item.price) || 0;
-        
-        let unitPrice = rawPrice / currentQty;
-        if (!unitPrice || !isFinite(unitPrice) || isNaN(unitPrice)) {
-          const matchingProduct = PRODUCTS_DB.find(p => p.id === item.productId);
-          unitPrice = matchingProduct?.price || 150;
+    setCart(prev => {
+      const updatedCart = (prev || []).map(item => {
+        if (item && item.id === itemId) {
+          const matched = PRODUCTS_DB.find(p => p.id === item.productId);
+          const fallbackUnitPrice = matched?.price || 150;
+          const unitPrice = (typeof item.unitPrice === 'number' && item.unitPrice > 0)
+            ? item.unitPrice
+            : (typeof item.price === 'number' && item.price > 0 ? item.price : fallbackUnitPrice);
+          
+          return {
+            ...item,
+            quantity: safeQty,
+            unitPrice: unitPrice,
+            price: unitPrice, // ALWAYS store unit price
+            totalPrice: unitPrice * safeQty
+          };
         }
-
-        const calculatedPrice = Math.round(unitPrice * safeQty);
-        return {
-          ...item,
-          quantity: safeQty,
-          price: calculatedPrice > 0 ? calculatedPrice : (150 * safeQty)
-        };
+        return item;
+      }).filter(Boolean) as CartItem[];
+      
+      localStorage.setItem('alaa_cart', JSON.stringify(updatedCart));
+      if (currentUser && currentUser.id) {
+        saveCartToFirestore(currentUser.id, updatedCart).catch(console.error);
       }
-      return item;
-    }).filter(Boolean) as CartItem[]);
+      return updatedCart;
+    });
   };
 
   // Share Collection Logic
@@ -428,8 +435,7 @@ export const CartPage: React.FC<CartPageProps> = React.memo(({
                     <img
                       src={p.image}
                       alt={isAr ? p.nameAr : p.nameTr}
-                      className="w-10 h-10 object-cover rounded-lg border border-slate-100 bg-slate-50 shrink-0"
-                    />
+                      className="w-10 h-10 object-cover rounded-lg border border-slate-100 bg-slate-50 shrink-0" loading="lazy" decoding="async" />
                     <div className="min-w-0">
                       <p className="text-xs font-bold text-slate-800 group-hover:text-orange-600 transition truncate">
                         {isAr ? p.nameAr : p.nameTr}
@@ -894,7 +900,7 @@ export const CartPage: React.FC<CartPageProps> = React.memo(({
                         onChange={() => {}} 
                         className="w-4 h-4 rounded text-emerald-600 focus:ring-emerald-500 cursor-pointer accent-emerald-600"
                       />
-                      <img src={item.image} alt={item.productName} className="w-10 h-10 rounded-lg object-cover border border-slate-200 shrink-0" />
+                      <img src={item.image} alt={item.productName} className="w-10 h-10 rounded-lg object-cover border border-slate-200 shrink-0" loading="lazy" decoding="async" />
                       <div className="flex-1 min-w-0 text-start">
                         <p className="text-xs font-black text-slate-800 truncate">{item.productName}</p>
                         <p className="text-[10px] text-slate-500 font-mono">TL {item.price} • {item.quantity}x</p>

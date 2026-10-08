@@ -538,23 +538,70 @@ export const AdminAlertSettings: React.FC<AdminAlertSettingsProps> = ({ lang, sh
           </div>
 
           <div className="space-y-4 pt-2">
+            {/* File Upload Zone */}
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                {isAr ? 'رابط الصورة أو الشعار المتحرك (Image / GIF / SVG URL)' : 'Görsel / GIF / SVG Bağlantısı (URL)'}
+                {isAr ? '📂 رفع صورة أو GIF أو فيديو متحرك من جهازك مباشرة:' : '📂 Cihazınızdan Görsel / GIF Yükleyin:'}
+              </label>
+              <div className="flex flex-col sm:flex-row items-center gap-3">
+                <label className="w-full sm:w-auto px-4 py-2.5 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-600 hover:to-amber-700 text-slate-950 rounded-xl font-bold text-xs cursor-pointer shadow-md transition flex items-center justify-center gap-2 select-none active:scale-95">
+                  <i className="fas fa-upload"></i>
+                  <span>{isAr ? 'اختيار صورة أو GIF من جهازك' : 'Görsel / GIF Seç'}</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (file) {
+                        const reader = new FileReader();
+                        reader.onload = (event) => {
+                          const result = event.target?.result as string;
+                          if (result) {
+                            setStartupLogoUrl(result);
+                            try {
+                              localStorage.setItem('alaa_custom_loader_logo', result);
+                              showToast(
+                                isAr ? '🎉 تم تحميل الصورة وحفظها كشعار للإقلاع بنجاح!' : '🎉 Görsel açılış logosu olarak kaydedildi!',
+                                'success'
+                              );
+                            } catch (_) {}
+                          }
+                        };
+                        reader.readAsDataURL(file);
+                      }
+                    }}
+                  />
+                </label>
+                <span className="text-[11px] text-slate-400 font-medium text-center">
+                  {isAr ? 'يدعم صور PNG, JPG, WebP, SVG أو GIF المتحركة' : 'PNG, JPG, WebP, SVG veya Animasyonlu GIF destekler'}
+                </span>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                {isAr ? 'أو أدخل رابط صورة / GIF مباشر (URL):' : 'Veya Doğrudan Görsel Bağlantısı (URL):'}
               </label>
               <div className="flex gap-2">
                 <input
                   type="text"
                   value={startupLogoUrl}
                   onChange={(e) => setStartupLogoUrl(e.target.value)}
-                  placeholder={isAr ? 'اتركه فارغاً لاستخدام الشعار الرسمي الملكي ثلاثي الأبعاد (/loading-logo.svg)' : 'Varsayılan logo için boş bırakın'}
+                  placeholder={isAr ? 'اتركه فارغاً لاستخدام الشعار الرسمي ثلاثي الأبعاد (/loading-logo.svg)' : 'Varsayılan logo için boş bırakın'}
                   className="flex-1 bg-slate-50 border border-slate-200 focus:bg-white focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20 rounded-xl p-3 text-xs font-mono text-slate-800 dir-ltr outline-none transition"
                 />
                 {startupLogoUrl && (
                   <button
                     type="button"
-                    onClick={() => setStartupLogoUrl('')}
-                    className="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-xl text-xs font-bold transition"
+                    onClick={() => {
+                      setStartupLogoUrl('');
+                      try {
+                        localStorage.removeItem('alaa_custom_loader_logo');
+                        showToast(isAr ? 'تمت استعادة الشعار الرسمي الافتراضي' : 'Varsayılan logo geri yüklendi', 'info');
+                      } catch (_) {}
+                    }}
+                    className="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-xl text-xs font-bold transition whitespace-nowrap"
                     title={isAr ? 'استعادة الافتراضي' : 'Varsayılana Sıfırla'}
                   >
                     {isAr ? 'استعادة الافتراضي ↺' : 'Sıfırla ↺'}
@@ -564,20 +611,88 @@ export const AdminAlertSettings: React.FC<AdminAlertSettingsProps> = ({ lang, sh
             </div>
 
             {/* Live Preview Box */}
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 flex flex-col items-center justify-center space-y-3">
-              <span className="text-[11px] text-amber-400/80 font-bold uppercase tracking-wider">
+            <div className="bg-radial from-slate-800 via-slate-900 to-[#090d16] border border-slate-800 rounded-2xl p-6 flex flex-col items-center justify-center space-y-3 relative overflow-hidden shadow-inner">
+              <span className="text-[11px] text-amber-400 font-bold uppercase tracking-wider">
                 {isAr ? 'معاينة شاشة الإقلاع الحالية' : 'Açılış Ekranı Canlı Önizleme'}
               </span>
-              <div className="w-36 h-36 relative flex items-center justify-center">
+              <div className="w-44 h-44 relative flex items-center justify-center">
                 <img
                   src={startupLogoUrl || '/loading-logo.svg'}
                   alt="Startup Preview"
-                  className="max-w-full max-h-full object-contain drop-shadow-[0_0_20px_rgba(245,158,11,0.6)]"
-                />
+                  className="max-w-full max-h-full object-contain drop-shadow-[0_0_25px_rgba(245,158,11,0.6)]" loading="lazy" decoding="async" />
               </div>
-              <p className="text-[10px] text-slate-400">
-                {isAr ? 'متجاوبة تلقائياً: 200px للموبايل | 400px للكمبيوتر مع تأثير تلاشي ناعم' : 'Mobil 200px / Masaüstü 400px otomatik uyumlu'}
+              <p className="text-[10px] text-slate-400 text-center">
+                {isAr ? 'متجاوبة تلقائياً: 200px للموبايل | 400px للكمبيوتر مع تأثير تلاشي ناعم وسرعة إقلاع فائقة' : 'Mobil 200px / Masaüstü 400px otomatik uyumlu'}
               </p>
+            </div>
+          </div>
+        </div>
+
+        {/* Card 5: الجدولة والنسخ الاحتياطي التلقائي (Automated Backups & Scheduling) */}
+        <div className="bg-white border border-slate-200/90 rounded-2xl p-5 md:p-6 shadow-xs space-y-4">
+          <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center text-lg font-black shrink-0">
+                <i className="fas fa-shield-alt"></i>
+              </div>
+              <div>
+                <h3 className="text-sm font-black text-slate-900">
+                  {isAr ? '5. النسخ الاحتياطي الدوري والآلي لقاعدة البيانات' : '5. Periyodik & Otomatik Veritabanı Yedeği'}
+                </h3>
+                <p className="text-xs text-slate-500">
+                  {isAr
+                    ? 'جدولة تذكيرات دورية وتصدير تلقائي لبيانات المنتجات، الطلبات، والعملاء لحماية عملك من الحذف المفاجئ.'
+                    : 'Ürünler, siparişler ve müşterilerin düzenli yedekleme hatırlatıcısı ve dışa aktarımı.'}
+                </p>
+              </div>
+            </div>
+
+            <label className="relative inline-flex items-center cursor-pointer">
+              <input
+                type="checkbox"
+                checked={settings.autoBackupReminderEnabled !== false}
+                onChange={() =>
+                  setSettings(prev => ({
+                    ...prev,
+                    autoBackupReminderEnabled: !prev.autoBackupReminderEnabled
+                  }))
+                }
+                className="sr-only peer"
+              />
+              <div className="w-11 h-6 bg-slate-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full rtl:peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:start-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-emerald-600"></div>
+            </label>
+          </div>
+
+          <div className="space-y-4 pt-2">
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                {isAr ? 'تكرار التذكير الدوري بالنسخ الاحتياطي (أسبوعي/شهري):' : 'Yedekleme Hatırlatma Aralığı:'}
+              </label>
+              <select
+                value={settings.autoBackupIntervalDays || 7}
+                onChange={(e) =>
+                  setSettings(prev => ({
+                    ...prev,
+                    autoBackupIntervalDays: Number(e.target.value)
+                  }))
+                }
+                className="w-full bg-slate-50 border border-slate-200 focus:bg-white focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 rounded-xl p-3 text-xs font-bold text-slate-800 outline-none transition"
+              >
+                <option value={3}>{isAr ? 'كل 3 أيام (موصى به للمبيعات المكثفة)' : 'Her 3 Günde Bir (Yoğun Satışlar)'}</option>
+                <option value={7}>{isAr ? 'كل أسبوع (أسبوعي - الأنسب والأكثر أماناً)' : 'Her Hafta (Haftalık - Önerilen)'}</option>
+                <option value={14}>{isAr ? 'كل أسبوعين' : 'Her 2 Haftada Bir'}</option>
+                <option value={30}>{isAr ? 'كل شهر' : 'Her Ay'}</option>
+              </select>
+            </div>
+
+            <div className="p-3.5 bg-emerald-50 border border-emerald-200/80 rounded-xl flex items-start gap-2.5 text-xs text-emerald-900 leading-relaxed">
+              <i className="fas fa-check-circle text-emerald-600 mt-0.5 text-sm shrink-0"></i>
+              <div>
+                <strong>{isAr ? 'حماية فائقة واستعادة بنقرة واحدة:' : 'Tam Güvenlik ve Kolay Geri Yükleme:'}</strong>{' '}
+                {isAr
+                  ? 'يتم تخزين النسخ الاحتياطية بصيغة إكسل الأعمال الشاملة (5 في 1) و JSON متكامل، مما يتيح استرجاع أي صنف أو طلب محذوف بسهولة تامة.'
+                  : 'Yedekler 5-in-1 Excel ve JSON formatında saklanır, silinen veriler anında geri yüklenebilir.'}
+              </div>
             </div>
           </div>
         </div>

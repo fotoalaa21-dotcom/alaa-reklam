@@ -1,6 +1,7 @@
 import { Order, SupportMessage } from '../types';
 import { formatOrderId } from './orderUtils';
 import { playOrderAlertSound } from './sound';
+import { authFetch } from './authFetch';
 
 export interface AdminNotificationSettings {
   soundAlertsEnabled: boolean;
@@ -9,6 +10,9 @@ export interface AdminNotificationSettings {
   browserPopupsEnabled: boolean;
   telegramBotToken: string;
   telegramChatId: string;
+  autoBackupReminderEnabled?: boolean;
+  autoBackupIntervalDays?: number;
+  lastBackupDate?: string;
 }
 
 export const STORAGE_KEY = 'alaa_admin_notif_settings';
@@ -20,6 +24,9 @@ export const DEFAULT_ADMIN_NOTIF_SETTINGS: AdminNotificationSettings = {
   browserPopupsEnabled: true,
   telegramBotToken: process.env.VITE_TELEGRAM_BOT_TOKEN || '',
   telegramChatId: process.env.VITE_TELEGRAM_CHAT_ID || '',
+  autoBackupReminderEnabled: true,
+  autoBackupIntervalDays: 7,
+  lastBackupDate: '',
 };
 
 export function getAdminNotifSettings(): AdminNotificationSettings {
@@ -98,7 +105,7 @@ export async function sendTelegramAdminAlert(message: string, customToken?: stri
  */
 export async function sendResendEmailAlert(order: Order): Promise<{ success: boolean; error?: string }> {
   try {
-    const response = await fetch('/api/send-email', {
+    const response = await authFetch('/api/admin/send-alert', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -188,6 +195,69 @@ export async function triggerNewOrderAlerts(order: Order, options?: { skipSound?
 }
 
 /**
+ * Combined Alert Trigger Pipeline for New Contact Form Submissions
+ */
+export async function triggerNewContactAlert(contactData: {
+  name: string;
+  email?: string;
+  phone?: string;
+  subject?: string;
+  message: string;
+}): Promise<void> {
+  const settings = getAdminNotifSettings();
+
+  // 1. Sound Alert
+  if (settings.soundAlertsEnabled) {
+    try {
+      playOrderAlertSound();
+    } catch (e) {
+      console.error("Sound alert error:", e);
+    }
+  }
+
+  // 2. Browser Visual Notification
+  if (settings.browserPopupsEnabled && typeof window !== 'undefined' && 'Notification' in window) {
+    if (Notification.permission === 'granted') {
+      try {
+        new Notification(`📬 رسالة تواصل جديدة: ${contactData.name}`, {
+          body: `الموضوع: ${contactData.subject || 'استفسار عام'} | ${contactData.message.slice(0, 80)}`,
+          icon: '/favicon.ico',
+          tag: `contact-${Date.now()}`
+        });
+      } catch (e) {
+        console.error("Contact popup error:", e);
+      }
+    }
+  }
+
+  // 3. Telegram Alert
+  if (settings.telegramAlertsEnabled) {
+    const telegramMsg = 
+      `<b>📬 رسالة تواصل جديدة عبر نموذج الموقع!</b>\n` +
+      `<b>━━━━━━━━━━━━━━━</b>\n` +
+      `<b>الاسم:</b> ${contactData.name}\n` +
+      `<b>البريد:</b> ${contactData.email || 'غير محدد'}\n` +
+      `<b>الهاتف:</b> <code>${contactData.phone || 'غير محدد'}</code>\n` +
+      `<b>الموضوع:</b> ${contactData.subject || 'استفسار عام'}\n` +
+      `<b>الرسالة:</b>\n${contactData.message}\n` +
+      `<b>الوقت:</b> ${new Date().toLocaleTimeString('ar-EG-u-nu-latn')}\n` +
+      `<b>━━━━━━━━━━━━━━━</b>`;
+
+    sendTelegramAdminAlert(telegramMsg);
+  }
+
+  // 4. Custom Browser Event for Live Notification Center / Toast
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('alaa-new-contact-toast', {
+      detail: {
+        contact: contactData,
+        message: `رسالة تواصل جديدة من ${contactData.name}: ${contactData.subject || contactData.message.slice(0, 50)}`
+      }
+    }));
+  }
+}
+
+/**
  * Combined Alert Trigger Pipeline for New Support Tickets / Messages
  */
 export async function triggerNewSupportAlert(supportMsg: SupportMessage): Promise<void> {
@@ -206,8 +276,8 @@ export async function triggerNewSupportAlert(supportMsg: SupportMessage): Promis
   if (settings.browserPopupsEnabled && typeof window !== 'undefined' && 'Notification' in window) {
     if (Notification.permission === 'granted') {
       try {
-        new Notification(`💬 رسالة دعم جديدة من ${supportMsg.senderName || 'عميل'}`, {
-          body: supportMsg.text || 'لديك رسالة استفسار جديدة في المنصة',
+        new Notification(`💬 رسالة دعم جديدة من ${supportMsg.userName || 'عميل'}`, {
+          body: supportMsg.message || 'لديك رسالة استفسار جديدة في المنصة',
           icon: '/favicon.ico',
           tag: `support-${supportMsg.id}`
         });
@@ -222,11 +292,13 @@ export async function triggerNewSupportAlert(supportMsg: SupportMessage): Promis
     const telegramMsg = 
       `<b>💬 رسالة استفسار جديدة بالمنصة!</b>\n` +
       `<b>━━━━━━━━━━━━━━━</b>\n` +
-      `<b>العميل:</b> ${supportMsg.senderName || 'زائر'}\n` +
-      `<b>نص الرسالة:</b> ${supportMsg.text || ''}\n` +
-      `<b>الوقت:</b> ${new Date(supportMsg.timestamp || Date.now()).toLocaleTimeString('ar-EG-u-nu-latn')}\n` +
+      `<b>العميل:</b> ${supportMsg.userName || 'زائر'}\n` +
+      `<b>نص الرسالة:</b> ${supportMsg.message || ''}\n` +
+      `<b>الوقت:</b> ${new Date(supportMsg.createdAt || Date.now()).toLocaleTimeString('ar-EG-u-nu-latn')}\n` +
       `<b>━━━━━━━━━━━━━━━</b>`;
 
     sendTelegramAdminAlert(telegramMsg);
   }
 }
+
+

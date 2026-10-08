@@ -2,6 +2,7 @@ import React, { useEffect, useState, useRef } from 'react';
 import { doc, onSnapshot, setDoc } from 'firebase/firestore';
 import { db } from '../firebase';
 import { Order, Lang } from '../types';
+import { authFetch } from '../utils/authFetch';
 
 interface DriverTrackPageProps {
   lang: Lang;
@@ -161,15 +162,18 @@ export const DriverTrackPage: React.FC<DriverTrackPageProps> = ({ lang, orderId 
         lastUpdateRef.current = now;
         try {
           const timestamp = new Date().toISOString();
-          const orderRef = doc(db, 'orders', orderId);
-          await setDoc(orderRef, {
-            liveLocation: {
-              lat: latitude,
-              lng: longitude,
-              lastUpdated: timestamp
-            },
-            status: 'delivery' // transition order status automatically to 'delivery'
-          }, { merge: true });
+          await authFetch(`/api/orders/${orderId}/update-status`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              liveLocation: {
+                lat: latitude,
+                lng: longitude,
+                lastUpdated: timestamp
+              },
+              status: 'delivery'
+            })
+          });
 
           setLastUpdateTime(timestamp ? new Date(timestamp).toLocaleTimeString() : new Date().toLocaleTimeString());
         } catch (dbErr) {
@@ -212,10 +216,13 @@ export const DriverTrackPage: React.FC<DriverTrackPageProps> = ({ lang, orderId 
 
   const handleArrived = async () => {
     try {
-      const orderRef = doc(db, 'orders', orderId);
-      await setDoc(orderRef, {
-        driverArrived: true
-      }, { merge: true });
+      await authFetch(`/api/orders/${orderId}/update-status`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          driverArrived: true
+        })
+      });
 
       setSuccessMsg(lang === 'ar' ? '📍 تم إرسال إشعار "السائق خارج المنزل" للعميل بنجاح!' : '📍 "Kurye Kapıda" bildirimi müşteriye başarıyla gönderildi!');
       setTimeout(() => setSuccessMsg(null), 6000);
@@ -238,14 +245,17 @@ export const DriverTrackPage: React.FC<DriverTrackPageProps> = ({ lang, orderId 
 
     stopTracking();
     try {
-      const orderRef = doc(db, 'orders', orderId);
-      await setDoc(orderRef, {
-        status: 'delivered',
-        liveLocation: null,
-        driverArrived: null,
-        paymentStatus: 'paid', // assuming full cash / card completion
-        signatureImage: signatureBase64 || null
-      }, { merge: true });
+      await authFetch(`/api/orders/${orderId}/update-status`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          status: 'delivered',
+          liveLocation: null,
+          driverArrived: null,
+          paymentStatus: 'paid',
+          signatureImage: signatureBase64 || null
+        })
+      });
 
       setShowSignatureModal(false);
       setShowSuccessDialog(true);

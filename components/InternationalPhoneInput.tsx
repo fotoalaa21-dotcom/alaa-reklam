@@ -1,32 +1,34 @@
 import React, { useState, useEffect } from 'react';
+import { Lang } from '../types';
 
 interface InternationalPhoneInputProps {
   value: string;
   onChange: (val: string) => void;
-  lang?: 'ar' | 'tr';
+  lang?: Lang;
   placeholder?: string;
   className?: string;
   required?: boolean;
+  disabled?: boolean;
 }
 
 const COUNTRY_CODES = [
-  { code: '+90', labelAr: 'تركيا 🇹🇷 (+90)', labelTr: 'Türkiye 🇹🇷 (+90)' },
-  { code: '+963', labelAr: 'سوريا 🇸🇾 (+963)', labelTr: 'Suriye 🇸🇾 (+963)' },
-  { code: '+966', labelAr: 'السعودية 🇸🇦 (+966)', labelTr: 'Suudi Arabistan 🇸🇦 (+966)' },
-  { code: '+971', labelAr: 'الإمارات 🇦🇪 (+971)', labelTr: 'BAE 🇦🇪 (+971)' },
-  { code: '+965', labelAr: 'الكويت 🇰🇼 (+965)', labelTr: 'Kuveyt 🇰🇼 (+965)' },
-  { code: '+974', labelAr: 'قطر 🇶🇦 (+974)', labelTr: 'Katar 🇶🇦 (+974)' },
-  { code: '+968', labelAr: 'عُمان 🇴🇲 (+968)', labelTr: 'Umman 🇴🇲 (+968)' },
-  { code: '+973', labelAr: 'البحرين 🇧🇭 (+973)', labelTr: 'Bahreyn 🇧🇭 (+973)' },
-  { code: '+962', labelAr: 'الأردن 🇯🇴 (+962)', labelTr: 'Ürdün 🇯🇴 (+962)' },
-  { code: '+961', labelAr: 'لبنان 🇱🇧 (+961)', labelTr: 'Lübnan 🇱🇧 (+961)' },
-  { code: '+20', labelAr: 'مصر 🇪🇬 (+20)', labelTr: 'Mısır 🇪🇬 (+20)' },
-  { code: '+964', labelAr: 'العراق 🇮🇶 (+964)', labelTr: 'Irak 🇮🇶 (+964)' },
-  { code: '+49', labelAr: 'ألمانيا 🇩🇪 (+49)', labelTr: 'Almanya 🇩🇪 (+49)' },
-  { code: '+33', labelAr: 'فرنسا 🇫🇷 (+33)', labelTr: 'Fransa 🇫🇷 (+33)' },
-  { code: '+44', labelAr: 'المملكة المتحدة 🇬🇧 (+44)', labelTr: 'İngiltere 🇬🇧 (+44)' },
-  { code: '+1', labelAr: 'أمريكا / كندا 🇺🇸 (+1)', labelTr: 'ABD / Kanada 🇺🇸 (+1)' },
-  { code: 'custom', labelAr: 'رمز دولي مخصص 🌍', labelTr: 'Özel Uluslararası Kod 🌍' },
+  { code: '+90', flag: '🇹🇷', label: '🇹🇷 +90' },
+  { code: '+963', flag: '🇸🇾', label: '🇸🇾 +963' },
+  { code: '+966', flag: '🇸🇦', label: '🇸🇦 +966' },
+  { code: '+971', flag: '🇦🇪', label: '🇦🇪 +971' },
+  { code: '+965', flag: '🇰🇼', label: '🇰🇼 +965' },
+  { code: '+974', flag: '🇶🇦', label: '🇶🇦 +974' },
+  { code: '+968', flag: '🇴🇲', label: '🇴🇲 +968' },
+  { code: '+973', flag: '🇧🇭', label: '🇧🇭 +973' },
+  { code: '+962', flag: '🇯🇴', label: '🇯🇴 +962' },
+  { code: '+961', flag: '🇱🇧', label: '🇱🇧 +961' },
+  { code: '+20', flag: '🇪🇬', label: '🇪🇬 +20' },
+  { code: '+964', flag: '🇮🇶', label: '🇮🇶 +964' },
+  { code: '+49', flag: '🇩🇪', label: '🇩🇪 +49' },
+  { code: '+33', flag: '🇫🇷', label: '🇫🇷 +33' },
+  { code: '+44', flag: '🇬🇧', label: '🇬🇧 +44' },
+  { code: '+1', flag: '🇺🇸', label: '🇺🇸 +1' },
+  { code: 'custom', flag: '🌍', label: '🌍 +' },
 ];
 
 export const InternationalPhoneInput: React.FC<InternationalPhoneInputProps> = ({
@@ -35,7 +37,8 @@ export const InternationalPhoneInput: React.FC<InternationalPhoneInputProps> = (
   lang = 'ar',
   placeholder = '5xx xxx xx xx',
   className = '',
-  required = false
+  required = false,
+  disabled = false
 }) => {
   const isAr = lang === 'ar';
 
@@ -98,17 +101,18 @@ export const InternationalPhoneInput: React.FC<InternationalPhoneInputProps> = (
   };
 
   return (
-    <div className={`flex items-center rounded-xl border border-slate-200 bg-white focus-within:border-blue-600 focus-within:ring-2 focus-within:ring-blue-100 transition-all overflow-hidden h-10 ${className}`} dir="ltr">
+    <div className={`flex items-center rounded-xl border border-slate-200 bg-white focus-within:border-blue-600 focus-within:ring-2 focus-within:ring-blue-100/50 transition-all overflow-hidden h-10 ${className}`} dir="ltr">
       {/* Country Code Select as integrated left prefix */}
       <select
         value={selectedCode}
+        disabled={disabled}
         onChange={(e) => handleCodeChange(e.target.value)}
-        className="px-2 bg-slate-50 text-slate-800 font-extrabold text-xs border-r border-slate-200 h-full outline-none cursor-pointer shrink-0 font-mono focus:bg-slate-100 transition-colors"
-        title={isAr ? 'اختر مفتاح الدولة' : 'Ülke Kodu Seçin'}
+        className="px-2.5 bg-slate-50 hover:bg-slate-100 text-slate-800 font-bold text-xs border-r border-slate-200 h-full outline-none cursor-pointer shrink-0 font-sans focus:bg-white transition-colors disabled:opacity-50"
+        title={isAr ? 'اختر رمز الدولة' : 'Ülke Kodu Seçin'}
       >
         {COUNTRY_CODES.map((c) => (
-          <option key={c.code} value={c.code}>
-            {isAr ? c.labelAr : c.labelTr}
+          <option key={c.code} value={c.code} className="text-slate-800 font-medium">
+            {c.label}
           </option>
         ))}
       </select>
@@ -117,10 +121,11 @@ export const InternationalPhoneInput: React.FC<InternationalPhoneInputProps> = (
       {selectedCode === 'custom' && (
         <input
           type="text"
+          disabled={disabled}
           value={customPrefix}
           onChange={(e) => handleCustomPrefixChange(e.target.value)}
           placeholder="+xxx"
-          className="w-16 h-full bg-amber-50 text-xs font-black text-slate-900 border-r border-slate-200 px-2 text-center outline-none font-mono"
+          className="w-14 h-full bg-amber-50/70 text-xs font-bold text-slate-900 border-r border-slate-200 px-1.5 text-center outline-none font-mono disabled:opacity-50"
           dir="ltr"
         />
       )}
@@ -128,11 +133,12 @@ export const InternationalPhoneInput: React.FC<InternationalPhoneInputProps> = (
       {/* Main phone number input */}
       <input
         type="tel"
+        disabled={disabled}
         required={required}
         value={numberBody}
         onChange={(e) => handleNumberChange(e.target.value)}
         placeholder={placeholder}
-        className="w-full h-full bg-transparent text-xs md:text-sm font-bold text-slate-800 px-3 outline-none font-mono tracking-wide"
+        className="w-full h-full bg-transparent text-xs font-semibold text-slate-800 px-3 outline-none font-mono tracking-wide placeholder:font-sans placeholder:text-slate-400 placeholder:text-xs disabled:opacity-50"
         dir="ltr"
       />
     </div>

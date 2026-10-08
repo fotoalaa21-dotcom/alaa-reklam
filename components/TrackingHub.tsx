@@ -923,8 +923,7 @@ export const TrackingHub: React.FC<TrackingHubProps> = ({ lang, setPage }) => {
                         src="https://images.unsplash.com/photo-1566576912321-d58def7a6088?auto=format&fit=crop&w=600&q=80" 
                         alt="Alaa Logistics" 
                         referrerPolicy="no-referrer"
-                        className="w-full h-full object-cover"
-                      />
+                        className="w-full h-full object-cover" loading="lazy" decoding="async" />
                       <div className="absolute inset-0 bg-gradient-to-t from-slate-950/70 via-transparent to-transparent flex items-end p-5">
                         <p className="text-xs text-white font-bold">
                           {isAr ? '🚚 الشريك اللوجستي الموثوق لنمو علامتك التجارية في تركيا.' : '🚚 Türkiye genelinde kurumsal büyümeniz için güvenilir lojistik ortağınız.'}

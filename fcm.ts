@@ -54,14 +54,20 @@ export async function requestFCMPermission(userId?: string): Promise<{ success: 
       }
     }
 
-    // Default VAPID Key or Firebase default
-    const token = await getToken(messaging, {
-      serviceWorkerRegistration: swRegistration,
-      vapidKey: "BEl5c1mX4m6y1_VAPID_KEY_MOCK_OR_PROVIDED"
-    }).catch(async () => {
-      // Fallback try without vapidKey if custom key is missing
-      return await getToken(messaging, { serviceWorkerRegistration: swRegistration });
-    });
+    // Use custom VAPID key only if a real key is configured in env
+    const customVapid = (import.meta as any).env?.VITE_FIREBASE_VAPID_KEY;
+    const tokenOptions: any = { serviceWorkerRegistration: swRegistration };
+    if (customVapid && typeof customVapid === 'string' && !customVapid.includes('MOCK')) {
+      tokenOptions.vapidKey = customVapid;
+    }
+
+    let token: string | null = null;
+    try {
+      token = await getToken(messaging, tokenOptions);
+    } catch (tokenErr: any) {
+      console.warn("[FCM] Push token registration skipped or not configured:", tokenErr?.message || tokenErr);
+      return { success: false, error: tokenErr?.message || "تعذر الحصول على رمز الإشعارات." };
+    }
 
     if (token) {
       const uid = userId || auth.currentUser?.uid;

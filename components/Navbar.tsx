@@ -13,6 +13,8 @@ import {
 } from '../searchUtils';
 import { useCurrency } from '../CurrencyContext';
 import { trackUserBehavior } from '../recommendationEngine';
+import { PWAInstallButton } from './PWAInstallButton';
+import { t, getCategoryName, getProductName, applyPageTranslation } from '../src/utils/translations';
 
 interface NavbarProps {
   lang: Lang;
@@ -63,6 +65,10 @@ const Navbar: React.FC<NavbarProps> = ({
   toggleDarkMode,
   onPrefetchPage
 }) => {
+  const isAr = lang === 'ar';
+  const isEn = lang === 'en';
+  const tr3 = (ar: string, tr: string, en: string) => isAr ? ar : isEn ? en : tr;
+
   const { currency, setCurrency, usdToTry, eurToTry, isLive } = useCurrency();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
@@ -221,7 +227,7 @@ const Navbar: React.FC<NavbarProps> = ({
     } catch (err: any) {
       console.error(err);
       if (err?.code !== 'auth/popup-closed-by-user') {
-        showToast(lang === 'ar' ? 'فشل تسجيل الدخول بواسطة Google. يرجى المحاولة لاحقاً.' : 'Google ile giriş başarısız. Lütfen tekrar deneyin.', 'error');
+        showToast(tr3('فشل تسجيل الدخول بواسطة Google. يرجى المحاولة لاحقاً.', 'Google ile giriş başarısız. Lütfen tekrar deneyin.', 'Google sign-in failed. Please try again later.'), 'error');
       }
     }
   };
@@ -279,13 +285,15 @@ const Navbar: React.FC<NavbarProps> = ({
       return {
         categories: CATEGORIES.slice(0, 5).map(cat => ({
           id: cat.id,
-          text: lang === 'ar' ? cat.nameAr : cat.nameTr,
+          text: getCategoryName(cat, lang),
           icon: cat.icon
         })),
         products: [],
         popular: lang === 'ar' 
           ? ["كروت شخصية", "لوحات مضيئة", "ملصقات وستيكرات", "أعلام مكاتب", "علب كرتون"]
-          : ["Kartvizit", "Işıklı Tabela", "Cam Sticker", "Masa Bayrağı", "Karton Kutu"]
+          : lang === 'en'
+            ? ["Business Cards", "Lightboxes", "Stickers", "Desk Flags", "Cardboard Boxes"]
+            : ["Kartvizit", "Işıklı Tabela", "Cam Sticker", "Masa Bayrağı", "Karton Kutu"]
       };
     }
 
@@ -327,7 +335,7 @@ const Navbar: React.FC<NavbarProps> = ({
             matchedCatIds.add(cat.id);
             matchedCats.push({
               id: cat.id,
-              text: lang === 'ar' ? cat.nameAr : cat.nameTr,
+              text: getCategoryName(cat, lang),
               icon: cat.icon
             });
           }
@@ -338,7 +346,7 @@ const Navbar: React.FC<NavbarProps> = ({
     // 2. Categories Direct Search Matching (if query directly matches category name)
     CATEGORIES.forEach(cat => {
       if (matchedCatIds.has(cat.id)) return;
-      const name = lang === 'ar' ? cat.nameAr : cat.nameTr;
+      const name = getCategoryName(cat, lang);
       const normName = normalizeText(name);
       
       const matchesAllTokens = queryTokens.every(token => normName.includes(token));
@@ -355,12 +363,12 @@ const Navbar: React.FC<NavbarProps> = ({
     // 3. Products Search Matching (using high-performance semantic search)
     const semMatches = semanticSearchProducts(trimmed, lang);
     semMatches.forEach(prod => {
-      const name = lang === 'ar' ? prod.nameAr : prod.nameTr;
+      const name = getProductName(prod, lang);
       const cat = CATEGORIES.find(c => c.id === prod.catId);
       matchedProds.push({
         id: prod.id,
         text: name,
-        category: cat ? (lang === 'ar' ? cat.nameAr : cat.nameTr) : '',
+        category: cat ? getCategoryName(cat, lang) : '',
         catId: prod.catId
       });
     });
@@ -369,7 +377,9 @@ const Navbar: React.FC<NavbarProps> = ({
     if (matchedPopular.length < 3) {
       const fallbackSuggestions = lang === 'ar'
         ? ["كروت شخصية", "لوحات مضيئة", "ملصقات وستيكرات", "أعلام مكاتب", "علب كرتون"]
-        : ["Kartvizit", "Işıklı Tabela", "Cam Sticker", "Masa Bayrağı", "Karton Kutu"];
+        : lang === 'en'
+          ? ["Business Cards", "Lightboxes", "Stickers", "Desk Flags", "Cardboard Boxes"]
+          : ["Kartvizit", "Işıklı Tabela", "Cam Sticker", "Masa Bayrağı", "Karton Kutu"];
         
       fallbackSuggestions.forEach(fav => {
         if (!matchedPopular.includes(fav) && matchedPopular.length < 5) {
@@ -418,7 +428,7 @@ const Navbar: React.FC<NavbarProps> = ({
               </div>
               <div className="min-w-0">
                 <h5 className="text-[11px] font-black text-slate-900 flex items-center gap-1">
-                  <span>{lang === 'ar' ? 'تشغيل مستشار المبيعات لمطابقة المطبوعات ✨' : 'Satış Danışmanı İle Arama ✨'}</span>
+                  <span>{tr3('تشغيل مستشار المبيعات لمطابقة المطبوعات ✨', 'Satış Danışmanı İle Arama ✨', 'Smart Sales Consultant ✨')}</span>
                 </h5>
                 <p className="text-[10px] text-slate-600 font-semibold truncate">
                   "{localQuery}"
@@ -426,7 +436,7 @@ const Navbar: React.FC<NavbarProps> = ({
               </div>
             </div>
             <span className="text-[10px] font-black text-orange-600 shrink-0">
-              {lang === 'ar' ? 'تشغيل ➔' : 'Başlat ➔'}
+              {tr3('تشغيل ➔', 'Başlat ➔', 'Start ➔')}
             </span>
           </div>
         )}
@@ -436,7 +446,7 @@ const Navbar: React.FC<NavbarProps> = ({
           <div>
             <div className="text-[9px] font-black text-slate-400 uppercase tracking-wider mb-1 px-1 flex items-center gap-1">
               <i className="fas fa-th-large text-slate-400"></i>
-              <span>{lang === 'ar' ? 'الأقسام المقترحة' : 'Önerilen Kategoriler'}</span>
+              <span>{tr3('الأقسام المقترحة', 'Önerilen Kategoriler', 'Suggested Categories')}</span>
             </div>
             <div className="flex flex-wrap gap-1">
               {smartSuggestions.categories.map((cat) => (
@@ -466,7 +476,7 @@ const Navbar: React.FC<NavbarProps> = ({
           <div>
             <div className="text-[9px] font-black text-slate-400 uppercase tracking-wider mb-1 px-1 flex items-center gap-1">
               <i className="fas fa-box text-slate-400"></i>
-              <span>{lang === 'ar' ? 'المنتجات المطابقة' : 'Eşleşen Ürünler'}</span>
+              <span>{tr3('المنتجات المطابقة', 'Eşleşen Ürünler', 'Matching Products')}</span>
             </div>
             <div className="grid grid-cols-1 gap-1">
               {smartSuggestions.products.map((prod) => {
@@ -492,8 +502,7 @@ const Navbar: React.FC<NavbarProps> = ({
                         <img 
                           src={actualProduct.image} 
                           alt={prod.text} 
-                          className="w-8 h-8 rounded-lg object-cover shrink-0 border border-slate-100 shadow-2xs" 
-                        />
+                          className="w-8 h-8 rounded-lg object-cover shrink-0 border border-slate-100 shadow-2xs" loading="lazy" decoding="async" />
                       ) : (
                         <div className="w-8 h-8 rounded-lg bg-slate-100 flex items-center justify-center text-slate-400 shrink-0">
                           <i className="fas fa-search text-[10px]"></i>
@@ -524,7 +533,7 @@ const Navbar: React.FC<NavbarProps> = ({
                               addToCart({
                                 id: actualProduct.id + "_" + Date.now(),
                                 productId: actualProduct.id,
-                                productName: lang === 'ar' ? actualProduct.nameAr : actualProduct.nameTr,
+                                productName: getProductName(actualProduct, lang),
                                 price: actualProduct.price || 0,
                                 quantity: 1,
                                 image: actualProduct.image
@@ -538,8 +547,8 @@ const Navbar: React.FC<NavbarProps> = ({
                         <i className="fas fa-plus text-[8px]"></i>
                         <span>
                           {((actualProduct.variants && actualProduct.variants.length > 0) || actualProduct.pricingMode === 'area') 
-                            ? (lang === 'ar' ? 'تحديد' : 'Seç')
-                            : (lang === 'ar' ? 'إضافة' : 'Ekle')}
+                            ? tr3('تحديد', 'Seç', 'Select')
+                            : tr3('إضافة', 'Ekle', 'Add')}
                         </span>
                       </button>
                     )}
@@ -555,7 +564,7 @@ const Navbar: React.FC<NavbarProps> = ({
           <div>
             <div className="text-[9px] font-black text-slate-400 uppercase tracking-wider mb-1 px-1 flex items-center gap-1">
               <i className="fas fa-lightbulb text-amber-500"></i>
-              <span>{lang === 'ar' ? 'اقتراحات بحث سريعة' : 'Önerilen Aramalar'}</span>
+              <span>{t('quick_search_suggestions', lang)}</span>
             </div>
             <div className="flex flex-wrap gap-1">
               {smartSuggestions.popular.map((sug, idx) => (
@@ -598,6 +607,12 @@ const Navbar: React.FC<NavbarProps> = ({
 
   const SECTORS = [
     {
+      titleAr: "الخدمات البرمجية والحلول الرقمية",
+      titleTr: "Yazılım ve Dijital Hizmetler",
+      icon: "fa-laptop-code text-indigo-600 bg-indigo-50/50",
+      categoryIds: [27, 23]
+    },
+    {
       titleAr: "المطبوعات الورقية والتجارية",
       titleTr: "Kurumsal Matbaa & Baskı",
       icon: "fa-print text-blue-600 bg-blue-50/50",
@@ -625,7 +640,7 @@ const Navbar: React.FC<NavbarProps> = ({
       titleAr: "الخدمات وتجهيز المعارض والتركيب",
       titleTr: "Tasarım, Montaj & Kurulum",
       icon: "fa-tools text-rose-600 bg-rose-50/50",
-      categoryIds: [1, 23, 24, 26]
+      categoryIds: [1, 24, 26]
     }
   ];
 
@@ -663,12 +678,12 @@ const Navbar: React.FC<NavbarProps> = ({
                     <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
                     <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
                   </span>
-                  <span>{lang === 'ar' ? 'مباشر 🟢' : 'Canlı 🟢'}</span>
+                  <span>{tr3('مباشر 🟢', 'Canlı 🟢', 'Live 🟢')}</span>
                 </span>
               ) : (
                 <span className="inline-flex items-center gap-1 bg-amber-500/20 text-amber-300 border border-amber-500/30 text-[9px] px-1.5 py-0.5 rounded-full font-bold">
                   <span className="w-1.5 h-1.5 rounded-full bg-amber-400"></span>
-                  <span>{lang === 'ar' ? 'افتراضي (أوفلاين) ⚠️' : 'Çevrimdışı ⚠️'}</span>
+                  <span>{tr3('افتراضي (أوفلاين) ⚠️', 'Çevrimdışı ⚠️', 'Offline ⚠️')}</span>
                 </span>
               )}
             </div>
@@ -677,24 +692,24 @@ const Navbar: React.FC<NavbarProps> = ({
         </div>
       )}
 
-
       {/* 1. Pre-Header Utility Bar */}
       <div className="bg-slate-50 border-b border-slate-200/60 py-1.5 px-4 text-[11px] text-slate-500 font-medium hidden md:block transition-all duration-300">
           <div className="container mx-auto max-w-7xl flex justify-between items-center">
             <div className="flex items-center gap-5">
               <a href={`https://wa.me/${CONTACT_INFO.whatsapp}`} target="_blank" rel="noreferrer" className="hover:text-green-600 transition flex items-center gap-1 font-extrabold text-green-600">
                 <i className="fab fa-whatsapp text-green-500 text-sm"></i>
-                <span>{lang === 'ar' ? 'الدعم الفني والواتساب المباشر' : 'WhatsApp Canlı Destek'}</span>
+                <span>{t('common.whatsappLiveSupport', lang, 'WhatsApp Live Support')}</span>
               </a>
+
               <button onClick={() => { setPage('about'); setSelectedCategory(null); }} className="hover:text-slate-900 transition font-bold">
-                {lang === 'ar' ? 'من نحن' : 'Hakkımızda'}
+                {t('common.aboutUs', lang, 'About Us')}
               </button>
 
 
 
               <button onClick={() => { setPage('ai-chat'); setSelectedCategory(null); }} className="hover:text-emerald-700 transition flex items-center gap-1 text-emerald-700 font-bold">
                 <i className="fas fa-user-tie text-[#128c7e]"></i>
-                <span>{lang === 'ar' ? 'مستشار المبيعات' : 'Satış Danışmanı'}</span>
+                <span>{t('common.salesAdvisor', lang, 'Sales Consultant')}</span>
               </button>
 
               <button 
@@ -707,13 +722,13 @@ const Navbar: React.FC<NavbarProps> = ({
                 className="hover:text-slate-900 transition flex items-center gap-1 text-slate-700 font-bold"
               >
                 <i className="fas fa-headset text-orange-500"></i>
-                <span>{lang === 'ar' ? 'المساعدة والدعم' : 'Yardım & Destek'}</span>
+                <span>{t('common.helpSupport', lang, 'Help & Support')}</span>
               </button>
             </div>
             <div className="flex items-center gap-4">
               <button onClick={openCameraMeasurer} className="hover:text-orange-600 transition flex items-center gap-1 text-orange-600 font-bold">
                 <i className="fas fa-camera-retro"></i>
-                <span>{lang === 'ar' ? 'القياس بالكاميرا' : 'Kamerayla Ölç'}</span>
+                <span>{t('common.cameraMeasure', lang, 'Measure with Camera')}</span>
               </button>
               <span className="text-slate-200">|</span>
 
@@ -737,16 +752,56 @@ const Navbar: React.FC<NavbarProps> = ({
               </div>
 
               <span className="text-slate-200">|</span>
-              {/* Language Toggle Link */}
-              <button 
-                type="button"
-                onClick={() => setLang(lang === 'ar' ? 'tr' : 'ar')} 
-                className="hover:text-blue-600 font-extrabold transition flex items-center gap-1.5 bg-white hover:bg-slate-100 border border-slate-200 px-2.5 py-1 rounded-lg text-[11px] shadow-2xs cursor-pointer"
-              >
-                <i className="fas fa-globe text-blue-500 text-xs"></i>
-                <span>{lang === 'ar' ? 'العربية (AR)' : 'Türkçe (TR)'}</span>
-                <span className="text-[9px] text-slate-400 font-normal">→ {lang === 'ar' ? 'Türkçe' : 'العربية'}</span>
-              </button>
+              {/* Segmented Language Selector Group */}
+              <div className="flex items-center bg-slate-100 border border-slate-200 p-0.5 rounded-lg text-[11px] select-none shadow-3xs shrink-0 font-extrabold">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLang('ar');
+                    applyPageTranslation('ar');
+                  }}
+                  className={`px-2 py-0.5 rounded transition duration-150 cursor-pointer ${
+                    lang === 'ar'
+                      ? 'bg-blue-600 text-white shadow-xs font-black'
+                      : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/50'
+                  }`}
+                  title="العربية"
+                >
+                  AR
+                </button>
+                <span className="text-[9px] text-slate-300 select-none">|</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLang('en');
+                    applyPageTranslation('en');
+                  }}
+                  className={`px-2 py-0.5 rounded transition duration-150 cursor-pointer ${
+                    lang === 'en'
+                      ? 'bg-blue-600 text-white shadow-xs font-black'
+                      : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/50'
+                  }`}
+                  title="English"
+                >
+                  EN
+                </button>
+                <span className="text-[9px] text-slate-300 select-none">|</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLang('tr');
+                    applyPageTranslation('tr');
+                  }}
+                  className={`px-2 py-0.5 rounded transition duration-150 cursor-pointer ${
+                    lang === 'tr'
+                      ? 'bg-blue-600 text-white shadow-xs font-black'
+                      : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/50'
+                  }`}
+                  title="Türkçe"
+                >
+                  TR
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -754,7 +809,7 @@ const Navbar: React.FC<NavbarProps> = ({
       {/* Sticky Header Container (Contains Main Header & Category Row) */}
       <div className="bg-white nav-main-wrapper relative z-30">
         {/* 2. Main Header Bar */}
-        <div className={`bg-white border-b border-slate-100 transition-all duration-300 px-4 ${scrolled ? 'py-1.5 shadow-md shadow-slate-100/30' : 'py-3.5'}`}>
+        <div className={`bg-white border-b border-slate-100 transition-all duration-300 px-3 sm:px-4 ${(currentPage === 'product' || currentPage === 'product-detail') ? 'py-1.5 shadow-2xs' : scrolled ? 'py-1.5 shadow-md shadow-slate-100/30' : 'py-2 md:py-3.5'}`}>
         <div className="container mx-auto max-w-7xl">
           {/* Mobile Top Header */}
           {currentPage === 'cart-page' ? (
@@ -765,14 +820,14 @@ const Navbar: React.FC<NavbarProps> = ({
                 type="button"
                 onClick={() => setPage('shop')} 
                 className="w-9 h-9 flex items-center justify-center rounded-full text-slate-800 text-base shrink-0 transition cursor-pointer hover:bg-slate-100"
-                title={lang === 'ar' ? 'رجوع' : 'Geri'}
+                title={tr3('رجوع', 'Geri', 'Back')}
               >
                 <i className={`fas ${lang === 'ar' ? 'fa-arrow-right' : 'fa-arrow-left'}`}></i>
               </button>
 
               {/* Center: Title */}
               <div className="flex-1 text-center font-black text-slate-800 text-sm sm:text-base tracking-tight truncate">
-                {lang === 'ar' ? `سلة مشترياتي (${cartCount})` : `Sepetim (${cartCount})`}
+                {tr3(`سلة مشترياتي (${cartCount})`, `Sepetim (${cartCount})`, `My Cart (${cartCount})`)}
               </div>
 
               {/* Top Right: Share Cart Icon */}
@@ -782,32 +837,32 @@ const Navbar: React.FC<NavbarProps> = ({
                   window.dispatchEvent(new CustomEvent('alaa-open-share-cart'));
                 }}
                 className="w-9 h-9 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center transition cursor-pointer shadow-2xs shrink-0"
-                title={lang === 'ar' ? 'مشاركة السلة' : 'Sepeti Paylaş'}
+                title={tr3('مشاركة السلة', 'Sepeti Paylaş', 'Share Cart')}
               >
                 <i className="fas fa-share-alt text-sm text-slate-700"></i>
               </button>
             </div>
           ) : (currentPage === 'product' || currentPage === 'product-detail') ? (
-            /* 📱 Mobile Product Page Header */
-            <div className="md:hidden flex items-center justify-between gap-2 py-1">
-              {/* Back Arrow Button (Renders on Right in RTL) */}
+            /* 📱 Mobile Product Page Header (iOS / Trendyol Style) */
+            <div className="md:hidden flex items-center justify-between gap-2 py-0.5">
+              {/* Back Chevron / Arrow Button */}
               <button 
                 type="button"
                 onClick={() => setPage(previousPage || 'shop')} 
-                className="w-9 h-9 flex items-center justify-center rounded-full text-slate-800 text-base shrink-0 transition cursor-pointer hover:bg-slate-100"
-                title={lang === 'ar' ? 'رجوع' : 'Geri'}
+                className="w-8 h-8 flex items-center justify-center rounded-full text-slate-700 text-sm shrink-0 transition active:scale-95 cursor-pointer hover:bg-slate-100"
+                title={tr3('رجوع', 'Geri', 'Back')}
               >
-                <i className={`fas ${lang === 'ar' ? 'fa-arrow-right' : 'fa-arrow-left'}`}></i>
+                <i className={`fas ${lang === 'ar' ? 'fa-chevron-right' : 'fa-chevron-left'} text-sm`}></i>
               </button>
 
               {/* Center Search Pill Bar */}
               <div className="flex-1 relative min-w-0">
-                <div className="w-full flex items-center bg-slate-100 hover:bg-slate-200/60 focus-within:bg-white border border-slate-200 rounded-full py-1.5 px-3 transition-all duration-200 shadow-2xs">
-                  <i className="fas fa-camera text-slate-400 text-xs shrink-0 cursor-pointer hover:text-orange-500 transition mr-1" title={lang === 'ar' ? 'البحث بالصورة' : 'Görsel ile ara'}></i>
+                <div className="w-full flex items-center bg-slate-100/90 hover:bg-slate-200/60 focus-within:bg-white focus-within:ring-2 focus-within:ring-orange-500/20 border border-slate-200/80 rounded-full py-1.5 px-2.5 transition-all duration-200">
+                  <i className="fas fa-search text-orange-500 text-xs shrink-0 mr-1.5 rtl:mr-0 rtl:ml-1.5"></i>
                   <input 
-                    type="text"
-                    placeholder={lang === 'ar' ? "البحث عن ماركة، أو منتج..." : "Marka veya ürün ara..."}
-                    className="w-full bg-transparent outline-none text-[11px] font-medium px-2 text-slate-800 placeholder-slate-400 text-start"
+                    type="text" 
+                    placeholder={tr3("البحث عن منتج، قسم، أو ماركة...", "Ürün, kategori veya marka ara...", "Search products, categories or brands...")}
+                    className="w-full bg-transparent outline-none text-xs font-medium text-slate-800 placeholder-slate-400 text-start"
                     value={localQuery}
                     onFocus={() => setShowSuggestions(true)}
                     onBlur={() => {
@@ -829,40 +884,52 @@ const Navbar: React.FC<NavbarProps> = ({
                       }
                     }}
                   />
-                  <i className="fas fa-search text-orange-500 text-xs shrink-0"></i>
+                  <i 
+                    onClick={openCameraMeasurer}
+                    className="fas fa-camera text-slate-400 hover:text-orange-500 text-xs shrink-0 cursor-pointer transition" 
+                    title={tr3('البحث بالصورة', 'Görsel ile ara', 'Search with Image')}
+                  ></i>
                 </div>
                 {renderUnifiedSuggestionsDropdown()}
               </div>
 
-              {/* Share & Cart Icons (Renders on Left in RTL) */}
-              <div className="flex items-center gap-2 shrink-0">
-                {/* Share Button */}
+              {/* Right Action Icons: Profile, Wishlist, Cart (Matching Trendyol / iOS layout) */}
+              <div className="flex items-center gap-0.5 shrink-0">
+                {/* Profile Icon */}
                 <button 
                   type="button"
-                  onClick={() => {
-                    if (navigator.share) {
-                      navigator.share({ title: document.title, url: window.location.href }).catch(() => {});
-                    } else {
-                      navigator.clipboard.writeText(window.location.href);
-                      alert(lang === 'ar' ? 'تم نسخ رابط المنتج!' : 'Ürün bağlantısı kopyalandı!');
-                    }
-                  }}
-                  className="w-9 h-9 flex items-center justify-center rounded-full text-slate-700 hover:bg-slate-100 transition cursor-pointer"
-                  title={lang === 'ar' ? 'مشاركة' : 'Paylaş'}
+                  onClick={() => setPage('profile')}
+                  className="w-8 h-8 flex items-center justify-center rounded-full text-slate-700 hover:text-orange-600 hover:bg-slate-100 transition active:scale-95 cursor-pointer"
+                  title={tr3('حسابي', 'Hesabım', 'Account')}
                 >
-                  <i className="fas fa-upload text-sm"></i>
+                  <i className="far fa-user text-sm"></i>
+                </button>
+
+                {/* Wishlist / Favorites Icon with Badge */}
+                <button 
+                  type="button"
+                  onClick={openFav}
+                  className="relative w-8 h-8 flex items-center justify-center rounded-full text-slate-700 hover:text-rose-500 hover:bg-slate-100 transition active:scale-95 cursor-pointer"
+                  title={tr3('المفضلة', 'Favorilerim', 'Favorites')}
+                >
+                  <i className="far fa-heart text-sm"></i>
+                  {favCount > 0 && (
+                    <span className="absolute -top-0.5 -right-0.5 bg-rose-500 text-white font-black font-mono text-[8px] w-3.5 h-3.5 rounded-full flex items-center justify-center border-2 border-white">
+                      {favCount}
+                    </span>
+                  )}
                 </button>
 
                 {/* Cart Icon with Badge */}
                 <button 
                   type="button"
                   onClick={openCart}
-                  className="relative w-9 h-9 flex items-center justify-center rounded-full text-slate-700 hover:bg-slate-100 transition cursor-pointer"
-                  title={lang === 'ar' ? 'سلة التسوق' : 'Sepetim'}
+                  className="relative w-8 h-8 flex items-center justify-center rounded-full text-slate-700 hover:text-orange-600 hover:bg-slate-100 transition active:scale-95 cursor-pointer"
+                  title={tr3('سلة التسوق', 'Sepetim', 'My Cart')}
                 >
                   <i className="fas fa-shopping-cart text-sm"></i>
                   {cartCount > 0 && (
-                    <span className="absolute -top-1 -right-1 bg-orange-500 text-white font-black font-mono text-[9px] w-4 h-4 rounded-full flex items-center justify-center border-2 border-white">
+                    <span className="absolute -top-0.5 -right-0.5 bg-orange-500 text-white font-black font-mono text-[8px] w-3.5 h-3.5 rounded-full flex items-center justify-center border-2 border-white">
                       {cartCount}
                     </span>
                   )}
@@ -877,7 +944,7 @@ const Navbar: React.FC<NavbarProps> = ({
                 type="button"
                 onClick={() => setPage('home')} 
                 className="w-9 h-9 flex items-center justify-center rounded-full bg-slate-100 hover:bg-slate-200 text-slate-800 text-sm shrink-0 transition cursor-pointer"
-                title={lang === 'ar' ? 'الرئيسية' : 'Ana Sayfa'}
+                title={tr3('الرئيسية', 'Ana Sayfa', 'Home')}
               >
                 <i className={`fas ${lang === 'ar' ? 'fa-arrow-right' : 'fa-arrow-left'}`}></i>
               </button>
@@ -891,13 +958,13 @@ const Navbar: React.FC<NavbarProps> = ({
                       if (onOpenAISearch) onOpenAISearch(localQuery);
                     }}
                     className="p-1 hover:text-orange-500 text-slate-400 text-xs shrink-0 transition cursor-pointer flex items-center gap-1"
-                    title={lang === 'ar' ? 'البحث بالصورة' : 'Görsel Arama'}
+                    title={tr3('البحث بالصورة', 'Görsel Arama', 'Image Search')}
                   >
                     <i className="fas fa-camera"></i>
                   </button>
                   <input 
                     type="text"
-                    placeholder={lang === 'ar' ? "البحث عن منتج، أو فئة..." : "Ürün veya kategori ara..."}
+                    placeholder={tr3("البحث عن منتج، أو فئة...", "Ürün veya kategori ara...", "Search products or categories...")}
                     className="w-full bg-transparent outline-none text-[11px] font-medium px-2 text-slate-800 placeholder-slate-400"
                     value={localQuery}
                     onFocus={() => setShowSuggestions(true)}
@@ -943,14 +1010,14 @@ const Navbar: React.FC<NavbarProps> = ({
                 type="button"
                 onClick={() => setPage('home')} 
                 className="w-9 h-9 flex items-center justify-center rounded-full text-slate-800 text-base shrink-0 transition cursor-pointer hover:bg-slate-100"
-                title={lang === 'ar' ? 'الرئيسية' : 'Ana Sayfa'}
+                title={tr3('الرئيسية', 'Ana Sayfa', 'Home')}
               >
                 <i className={`fas ${lang === 'ar' ? 'fa-arrow-right' : 'fa-arrow-left'}`}></i>
               </button>
 
               {/* Center: Title */}
               <div className="flex-1 text-center font-black text-slate-800 text-sm sm:text-base tracking-tight truncate">
-                {currentUser ? (lang === 'ar' ? `حسابي (${currentUser.name})` : `Hesabım (${currentUser.name})`) : (lang === 'ar' ? 'تسجيل الدخول / حسابي' : 'Giriş / Hesabım')}
+                {currentUser ? tr3(`حسابي (${currentUser.name})`, `Hesabım (${currentUser.name})`, `My Account (${currentUser.name})`) : tr3('تسجيل الدخول / حسابي', 'Giriş / Hesabım', 'Log In / My Account')}
               </div>
 
               {/* Right: Quick Action Icons (Notifications Bell, Support Envelope & Settings Gear) */}
@@ -963,7 +1030,7 @@ const Navbar: React.FC<NavbarProps> = ({
                     setPage('profile');
                   }}
                   className="relative w-8 h-8 flex items-center justify-center rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 transition cursor-pointer"
-                  title={lang === 'ar' ? 'الإشعارات' : 'Bildirimler'}
+                  title={tr3('الإشعارات', 'Bildirimler', 'Notifications')}
                 >
                   <i className="far fa-bell text-xs"></i>
                 </button>
@@ -976,7 +1043,7 @@ const Navbar: React.FC<NavbarProps> = ({
                     setPage('profile');
                   }}
                   className="w-8 h-8 flex items-center justify-center rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 transition cursor-pointer"
-                  title={lang === 'ar' ? 'الدعم' : 'Destek'}
+                  title={tr3('الدعم', 'Destek', 'Support')}
                 >
                   <i className="far fa-envelope text-xs"></i>
                 </button>
@@ -989,7 +1056,7 @@ const Navbar: React.FC<NavbarProps> = ({
                     setPage('profile');
                   }}
                   className="w-8 h-8 flex items-center justify-center rounded-full bg-orange-50 hover:bg-orange-100 text-orange-600 border border-orange-200 transition cursor-pointer"
-                  title={lang === 'ar' ? 'إعدادات الحساب' : 'Hesap Ayarları'}
+                  title={tr3('إعدادات الحساب', 'Hesap Ayarları', 'Account Settings')}
                 >
                   <i className="fas fa-cog text-xs"></i>
                 </button>
@@ -1009,14 +1076,14 @@ const Navbar: React.FC<NavbarProps> = ({
                   }
                 }} 
                 className="w-9 h-9 flex items-center justify-center rounded-full text-slate-800 text-base shrink-0 transition cursor-pointer hover:bg-slate-100"
-                title={lang === 'ar' ? 'رجوع' : 'Geri'}
+                title={tr3('رجوع', 'Geri', 'Back')}
               >
                 <i className={`fas ${lang === 'ar' ? 'fa-arrow-right' : 'fa-arrow-left'}`}></i>
               </button>
 
               {/* Center: Title */}
               <div className="flex-1 text-center font-black text-slate-800 text-sm tracking-tight truncate">
-                {lang === 'ar' ? 'الشروط والوثائق القانونية' : 'Yasal Bilgilendirme ve Koşullar'}
+                {tr3('الشروط والوثائق القانونية', 'Yasal Bilgilendirme ve Koşullar', 'Legal Terms & Conditions')}
               </div>
 
               {/* Right: Home Button */}
@@ -1024,7 +1091,7 @@ const Navbar: React.FC<NavbarProps> = ({
                 type="button"
                 onClick={() => setPage('home')} 
                 className="w-9 h-9 flex items-center justify-center rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 transition cursor-pointer shrink-0"
-                title={lang === 'ar' ? 'الرئيسية' : 'Ana Sayfa'}
+                title={tr3('الرئيسية', 'Ana Sayfa', 'Home')}
               >
                 <i className="fas fa-home text-xs"></i>
               </button>
@@ -1037,14 +1104,14 @@ const Navbar: React.FC<NavbarProps> = ({
                 type="button"
                 onClick={() => setPage('shop')} 
                 className="w-9 h-9 flex items-center justify-center rounded-full text-slate-800 text-base shrink-0 transition cursor-pointer hover:bg-slate-100"
-                title={lang === 'ar' ? 'رجوع' : 'Geri'}
+                title={tr3('رجوع', 'Geri', 'Back')}
               >
                 <i className={`fas ${lang === 'ar' ? 'fa-arrow-right' : 'fa-arrow-left'}`}></i>
               </button>
 
               {/* Center: Title */}
               <div className="flex-1 text-center font-black text-slate-800 text-sm sm:text-base tracking-tight truncate">
-                {lang === 'ar' ? 'قائمة المفضلة' : 'Favorilerim'}
+                {tr3('قائمة المفضلة', 'Favorilerim', 'Favorites')}
               </div>
 
               {/* Right: Cart Icon */}
@@ -1052,7 +1119,7 @@ const Navbar: React.FC<NavbarProps> = ({
                 type="button"
                 onClick={openCart} 
                 className="relative w-9 h-9 flex items-center justify-center rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 transition cursor-pointer shrink-0"
-                title={lang === 'ar' ? 'السلة' : 'Sepet'}
+                title={tr3('السلة', 'Sepet', 'Cart')}
               >
                 <i className="fas fa-shopping-cart text-xs"></i>
                 {cartCount > 0 && (
@@ -1075,7 +1142,7 @@ const Navbar: React.FC<NavbarProps> = ({
                     setPage('profile');
                   }}
                   className="relative w-9 h-9 flex items-center justify-center rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 transition cursor-pointer"
-                  title={lang === 'ar' ? 'الإشعارات' : 'Bildirimler'}
+                  title={tr3('الإشعارات', 'Bildirimler', 'Notifications')}
                 >
                   <i className="far fa-bell text-sm"></i>
                   {unreadPromoCount > 0 && (
@@ -1093,7 +1160,7 @@ const Navbar: React.FC<NavbarProps> = ({
                     setPage('profile');
                   }}
                   className="relative w-9 h-9 flex items-center justify-center rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 transition cursor-pointer"
-                  title={lang === 'ar' ? 'مركز الرسائل والدعم' : 'Mesajlar'}
+                  title={tr3('مركز الرسائل والدعم', 'Mesajlar', 'Messages & Support')}
                 >
                   <i className="far fa-envelope text-sm"></i>
                   <span className="absolute -top-0.5 -right-0.5 w-2 h-2 bg-orange-500 rounded-full border-2 border-white"></span>
@@ -1109,14 +1176,14 @@ const Navbar: React.FC<NavbarProps> = ({
                       if (onOpenAISearch) onOpenAISearch(localQuery);
                     }}
                     className="p-1 hover:text-orange-500 text-slate-400 text-xs shrink-0 transition cursor-pointer flex items-center gap-1"
-                    title={lang === 'ar' ? 'البحث بالصورة' : 'Görsel Arama'}
+                    title={tr3('البحث بالصورة', 'Görsel Arama', 'Image Search')}
                   >
                     <i className="fas fa-camera"></i>
                     <i className="fas fa-sparkles text-[9px] text-amber-500"></i>
                   </button>
                   <input 
-                    type="text"
-                    placeholder={lang === 'ar' ? "ابحث عن منتج، قسم أو خدمة إعلانية..." : "Ürün veya kategori ara..."}
+                    type="text" 
+                    placeholder={tr3("ابحث عن منتج، قسم أو خدمة إعلانية...", "Ürün veya kategori ara...", "Search products, categories or signage...")}
                     className="w-full bg-transparent outline-none text-[11px] font-medium px-2 text-slate-800 placeholder-slate-400"
                     value={localQuery}
                     onFocus={() => setShowSuggestions(true)}
@@ -1183,7 +1250,7 @@ const Navbar: React.FC<NavbarProps> = ({
           {/* Logo */}
           <div className="flex items-center gap-2 cursor-pointer group shrink-0" onClick={() => { setPage('home'); setSelectedCategory(null); setLocalQuery(''); setSearchQuery(''); }}>
             <span className={`font-black tracking-tight text-slate-900 group-hover:text-orange-500 transition-all duration-300 uppercase ${scrolled ? 'text-lg md:text-xl' : 'text-xl md:text-2xl'}`}>
-              {lang === 'ar' ? 'علاء ريكلام' : 'Alaa Reklam'}
+              {t('common.appShortName', lang, 'Alaa Reklam')}
             </span>
             <span className="bg-orange-500 text-white text-[9px] font-black uppercase px-2 py-0.5 rounded-md shadow-sm transform -rotate-2 group-hover:rotate-0 transition">
               PRO
@@ -1200,16 +1267,16 @@ const Navbar: React.FC<NavbarProps> = ({
                   type="button"
                   onClick={() => onOpenAISearch(localQuery)}
                   className="ms-2 px-2.5 py-1 rounded-lg bg-gradient-to-r from-orange-500 to-amber-500 hover:from-orange-600 hover:to-amber-600 text-white font-black text-[11px] flex items-center gap-1.5 shadow-2xs transition active:scale-95 cursor-pointer shrink-0"
-                  title={lang === 'ar' ? 'تشغيل البحث السريع' : 'Hızlı Arama'}
+                  title={tr3('تشغيل البحث السريع', 'Hızlı Arama', 'Run Quick Search')}
                 >
                   <i className="fas fa-search text-[10px]"></i>
-                  <span>{lang === 'ar' ? 'البحث السريع' : 'Hızlı Ara'}</span>
+                  <span>{tr3('البحث السريع', 'Hızlı Ara', 'Quick Search')}</span>
                 </button>
               )}
 
               <input 
                 type="text" 
-                placeholder={lang === 'ar' ? 'ابحث عن منتج، قسم أو خدمة إعلانية...' : 'Ürün veya kategori ara...'}
+                placeholder={tr3('ابحث عن منتج، قسم أو خدمة إعلانية...', 'Ürün veya kategori ara...', 'Search products, categories or signs...')}
                 className="w-full bg-transparent outline-none border-none py-2.5 px-3 text-slate-800 text-xs md:text-sm placeholder-slate-400 font-medium"
                 value={localQuery}
                 aria-label="Search"
@@ -1294,7 +1361,7 @@ const Navbar: React.FC<NavbarProps> = ({
                     </span>
                   )}
                 </div>
-                <span className="hidden lg:inline">{lang === 'ar' ? 'الإشعارات' : 'Bildirimler'}</span>
+                <span className="hidden lg:inline">{tr3('الإشعارات', 'Bildirimler', 'Notifications')}</span>
               </button>
 
               {showNotificationsDropdown && (
@@ -1304,11 +1371,11 @@ const Navbar: React.FC<NavbarProps> = ({
                     <div className="flex justify-between items-center border-b border-slate-100 pb-2 mb-2">
                       <h4 className="text-xs font-black text-slate-800 flex items-center gap-1.5">
                         <i className="fas fa-bell text-orange-500"></i>
-                        <span>{lang === 'ar' ? 'آخر العروض والخصومات' : 'Teklifler ve Duyurular'}</span>
+                        <span>{tr3('آخر العروض والخصومات', 'Teklifler ve Duyurular', 'Offers & Announcements')}</span>
                       </h4>
                       {unreadPromoCount > 0 && (
                         <span className="bg-orange-100 text-orange-800 text-[9px] font-bold px-2 py-0.5 rounded-full">
-                          {unreadPromoCount} {lang === 'ar' ? 'جديد' : 'Yeni'}
+                          {unreadPromoCount} {tr3('جديد', 'Yeni', 'New')}
                         </span>
                       )}
                     </div>
@@ -1317,7 +1384,7 @@ const Navbar: React.FC<NavbarProps> = ({
                       {activePromos.length === 0 ? (
                         <div className="text-center py-6 text-slate-400 text-xs">
                           <i className="far fa-bell-slash text-lg mb-1 block opacity-60"></i>
-                          <span>{lang === 'ar' ? 'لا توجد إشعارات حالياً.' : 'Henüz bir bildirim yok.'}</span>
+                          <span>{tr3('لا توجد إشعارات حالياً.', 'Henüz bir bildirim yok.', 'No notifications at this time.')}</span>
                         </div>
                       ) : (
                         activePromos.map((promo) => {
@@ -1338,7 +1405,7 @@ const Navbar: React.FC<NavbarProps> = ({
                               <div className="flex justify-between items-start gap-2">
                                 <span className="text-xs font-black text-slate-800 leading-tight hover:text-orange-600 transition flex items-center gap-1.5">
                                   <i className="fas fa-gift text-orange-500 text-xs shrink-0"></i>
-                                  <span>{lang === 'ar' ? promo.titleAr : promo.titleTr}</span>
+                                  <span>{isAr ? promo.titleAr : isEn ? (promo.titleEn || promo.titleTr || promo.titleAr) : promo.titleTr}</span>
                                 </span>
                                 {!isDismissed && (
                                   <button
@@ -1349,23 +1416,23 @@ const Navbar: React.FC<NavbarProps> = ({
                                       localStorage.setItem('alaa_dismissed_notifications', JSON.stringify(updated));
                                     }}
                                     className="text-[10px] text-slate-400 hover:text-slate-600 transition shrink-0 p-1"
-                                    title={lang === 'ar' ? 'تجاهل' : 'Kapat'}
+                                    title={tr3('تجاهل', 'Kapat', 'Dismiss')}
                                   >
                                     <i className="fas fa-times"></i>
                                   </button>
                                 )}
                               </div>
                               <p className="text-[11px] text-slate-600 font-medium line-clamp-2 leading-relaxed">
-                                {lang === 'ar' ? promo.bodyAr : promo.bodyTr}
+                                {isAr ? promo.bodyAr : isEn ? (promo.bodyEn || promo.bodyTr || promo.bodyAr) : promo.bodyTr}
                               </p>
                               <div className="flex items-center justify-between text-[10px] text-orange-600 font-bold pt-1 border-t border-orange-100/60">
                                 <span className="flex items-center gap-1 hover:underline">
-                                  <span>{lang === 'ar' ? 'عرض التفاصيل والخصم' : 'Detayları Göster'}</span>
+                                  <span>{tr3('عرض التفاصيل والخصم', 'Detayları Göster', 'View Details & Discount')}</span>
                                   <i className="fas fa-arrow-left rtl:rotate-0 rotate-180 text-[8px]"></i>
                                 </span>
                                 {(promo.couponCode || promo.discountCode) && (
                                   <span className="bg-orange-500 text-white font-black px-1.5 py-0.5 rounded-full text-[9px]">
-                                    {promo.discountPercent ? `${promo.discountPercent}%` : ''} {lang === 'ar' ? 'كوبون' : 'Kupon'}
+                                    {promo.discountPercent ? `${promo.discountPercent}%` : ''} {tr3('كوبون', 'Kupon', 'Coupon')}
                                   </span>
                                 )}
                               </div>
@@ -1398,23 +1465,23 @@ const Navbar: React.FC<NavbarProps> = ({
                       </div>
                       <div className="pr-6 rtl:pr-0 rtl:pl-6 min-w-0">
                         <span className="inline-block bg-orange-100 text-orange-800 text-[10px] font-black px-2.5 py-0.5 rounded-full mb-1">
-                          {lang === 'ar' ? 'تفاصيل الإشعار والعرض 📣' : 'Bildirim Detayı 📣'}
+                          {tr3('تفاصيل الإشعار والعرض 📣', 'Bildirim Detayı 📣', 'Notification Details 📣')}
                         </span>
                         <h3 className="text-base font-black text-slate-900 leading-tight truncate">
-                          {lang === 'ar' ? selectedNotificationModal.titleAr : selectedNotificationModal.titleTr}
+                          {isAr ? selectedNotificationModal.titleAr : isEn ? (selectedNotificationModal.titleEn || selectedNotificationModal.titleTr || selectedNotificationModal.titleAr) : selectedNotificationModal.titleTr}
                         </h3>
                       </div>
                     </div>
 
                     <div className="space-y-4 my-4">
                       <div className="bg-slate-50 border border-slate-200/80 rounded-2xl p-4 text-xs font-medium text-slate-700 leading-relaxed max-h-60 overflow-y-auto whitespace-pre-line">
-                        {lang === 'ar' ? selectedNotificationModal.bodyAr : selectedNotificationModal.bodyTr}
+                        {isAr ? selectedNotificationModal.bodyAr : isEn ? (selectedNotificationModal.bodyEn || selectedNotificationModal.bodyTr || selectedNotificationModal.bodyAr) : selectedNotificationModal.bodyTr}
                       </div>
 
                       {(selectedNotificationModal.couponCode || selectedNotificationModal.discountCode) && (
                         <div className="bg-gradient-to-r from-orange-500/10 via-amber-500/10 to-orange-500/10 border-2 border-dashed border-orange-300 rounded-2xl p-4 text-center space-y-2">
                           <p className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">
-                            {lang === 'ar' ? 'كوبون الخصم الحصري' : 'Özel İndirim Kuponu'}
+                            {tr3('كوبون الخصم الحصري', 'Özel İndirim Kuponu', 'Exclusive Discount Coupon')}
                           </p>
                           <div className="flex items-center justify-center gap-2">
                             <span className="text-lg font-mono font-black text-orange-600 bg-white px-4 py-1.5 rounded-xl border border-orange-200 shadow-2xs tracking-wider select-all">
@@ -1424,12 +1491,12 @@ const Navbar: React.FC<NavbarProps> = ({
                               onClick={() => {
                                 const code = selectedNotificationModal.couponCode || selectedNotificationModal.discountCode;
                                 navigator.clipboard.writeText(code);
-                                showToast(lang === 'ar' ? 'تم نسخ كود الخصم بنجاح! 🎉' : 'Kupon kopyalandı! 🎉', 'success');
+                                showToast(tr3('تم نسخ كود الخصم بنجاح! 🎉', 'Kupon kopyalandı! 🎉', 'Coupon code copied! 🎉'), 'success');
                               }}
                               className="bg-orange-500 hover:bg-orange-600 text-white font-extrabold text-xs px-3.5 py-2 rounded-xl transition cursor-pointer flex items-center gap-1.5 shadow-xs active:scale-95"
                             >
                               <i className="fas fa-copy"></i>
-                              <span>{lang === 'ar' ? 'نسخ' : 'Kopyala'}</span>
+                              <span>{tr3('نسخ', 'Kopyala', 'Copy')}</span>
                             </button>
                           </div>
                         </div>
@@ -1445,7 +1512,7 @@ const Navbar: React.FC<NavbarProps> = ({
                         className="flex-1 bg-orange-500 hover:bg-orange-600 text-white text-xs font-black py-3 rounded-2xl transition cursor-pointer text-center shadow-md shadow-orange-500/20 active:scale-95 flex items-center justify-center gap-2"
                       >
                         <i className="fas fa-shopping-bag"></i>
-                        <span>{lang === 'ar' ? 'تصفح واستخدم الخصم الآن 🛍️' : 'Alışverişe Başla 🛍️'}</span>
+                        <span>{tr3('تصفح واستخدم الخصم الآن 🛍️', 'Alışverişe Başla 🛍️', 'Shop & Use Discount 🛍️')}</span>
                       </button>
                     </div>
                   </div>
@@ -1455,9 +1522,11 @@ const Navbar: React.FC<NavbarProps> = ({
  
             {/* Favorites */}
             <button 
+              id="header-favorites-button"
+              aria-label={tr3('عرض المنتجات المفضلة', 'Favori ürünleri görüntüle', 'View Favorite Products')}
               onClick={() => {
                 if (!currentUser) {
-                  showToast(lang === 'ar' ? 'يرجى تسجيل الدخول أولاً لعرض المفضلة 🔒' : 'Favorilerinizi görmek için lütfen önce giriş yapın 🔒', 'info');
+                  showToast(tr3('يرجى تسجيل الدخول أولاً لعرض المفضلة 🔒', 'Favorilerinizi görmek için lütfen önce giriş yapın 🔒', 'Please log in first to view favorites 🔒'), 'info');
                   setPage('profile');
                   return;
                 }
@@ -1476,21 +1545,22 @@ const Navbar: React.FC<NavbarProps> = ({
                   </span>
                 )}
               </div>
-              <span className="hidden lg:inline">{lang === 'ar' ? 'المفضلة' : 'Favorilerim'}</span>
+              <span className="hidden lg:inline">{tr3('المفضلة', 'Favorilerim', 'Favorites')}</span>
             </button>
 
             {/* Cart / Basket */}
             <button 
+              id="header-cart-button"
+              aria-label={tr3('عرض سلة المشتريات', 'Alışveriş sepetini görüntüle', 'View Shopping Cart')}
               onClick={() => {
                 if (!currentUser) {
-                  showToast(lang === 'ar' ? 'يرجى تسجيل الدخول أولاً لعرض السلة 🔒' : 'Sepeti görmek için lütfen önce giriş yapın 🔒', 'info');
+                  showToast(tr3('يرجى تسجيل الدخول أولاً لعرض السلة 🔒', 'Sepeti görmek için lütfen önce giriş yapın 🔒', 'Please log in first to view your cart 🔒'), 'info');
                   setPage('profile');
                   return;
                 }
                 openCart();
               }} 
               className="flex items-center gap-1.5 text-xs font-semibold hover:text-orange-600 transition group relative animate-fade-in cursor-pointer"
-              id="header-cart-button"
             >
               <div className="w-8.5 h-8.5 rounded-full bg-orange-50 text-orange-600 flex items-center justify-center group-hover:bg-orange-500 group-hover:text-white transition relative">
                 <i className="fas fa-shopping-basket text-sm"></i>
@@ -1503,29 +1573,38 @@ const Navbar: React.FC<NavbarProps> = ({
                   </span>
                 )}
               </div>
-              <span className="hidden lg:inline">{lang === 'ar' ? 'السلة' : 'Sepetim'}</span>
+              <span className="hidden lg:inline">{tr3('السلة', 'Sepetim', 'My Cart')}</span>
             </button>
 
-            {/* Elegant Admin Pill Button - Strictly Restricted to Admin Role */}
-            {currentUser && currentUser.isAdmin && (
+            {/* PWA Install Button */}
+            <PWAInstallButton lang={lang} className="hidden md:flex" />
+
+            {/* Elegant Admin Pill Button - Strictly Restricted to Admin / Staff Role */}
+            {currentUser && (currentUser.isAdmin || (currentUser.role && ['super_admin', 'sales', 'production', 'finance', 'support', 'content_manager', 'warehouse'].includes(currentUser.role))) && (
               <button 
                 onClick={() => setPage('admin')}
                 className="flex items-center gap-1.5 text-xs font-black bg-gradient-to-r from-blue-600 via-indigo-600 to-purple-600 hover:from-blue-700 hover:to-purple-700 text-white rounded-full py-2 px-3.5 md:px-4 shadow-sm hover:shadow transition-all duration-200 scale-100 hover:scale-[1.03] cursor-pointer"
                 id="header-admin-pill"
-                title={lang === 'ar' ? 'الانتقال إلى لوحة التحكم والإدارة' : 'Yönetim Paneline Git'}
+                title={t('nav.adminPanel', lang, 'Yönetim Paneline Git')}
               >
                 <i className="fas fa-chart-line text-[11px] text-amber-300"></i>
-                <span className="text-[11px] font-black">{lang === 'ar' ? 'لوحة المدير' : 'Yönetim Paneli'}</span>
+                <span className="text-[11px] font-black">{t('nav.adminPanelShort', lang, 'Yönetim Paneli')}</span>
               </button>
             )}
 
 
             {currentUser ? (
               <button 
-                onClick={() => setPage('profile')}
+                onClick={() => {
+                  try {
+                    localStorage.setItem('alaa_active_dashboard_tab', 'orders');
+                    window.dispatchEvent(new CustomEvent('alaa-switch-profile-tab', { detail: 'orders' }));
+                  } catch (_) {}
+                  setPage('profile');
+                }}
                 className="flex items-center gap-2 text-xs font-black transition-all duration-300 bg-white border border-slate-200/90 hover:border-orange-500 hover:text-orange-600 rounded-full py-2 px-4 text-slate-700 shadow-xs shrink-0 hover:shadow-md hover:scale-[1.02] cursor-pointer"
                 id="header-login-pill"
-                title={lang === 'ar' ? 'حسابي الشخصي' : 'Hesabım'}
+                title={t('nav.myAccount', lang, 'Hesabım')}
               >
                 <div className="relative">
                   <i className="far fa-user text-sm text-slate-500 hover:text-orange-500"></i>
@@ -1546,19 +1625,59 @@ const Navbar: React.FC<NavbarProps> = ({
                 <div className="relative">
                   <i className="far fa-user text-sm text-slate-500 hover:text-orange-500"></i>
                 </div>
-                <span>{lang === 'ar' ? 'تسجيل الدخول' : 'Giriş Yap'}</span>
+                <span>{t('nav.login', lang, 'Giriş Yap')}</span>
               </button>
             )}
 
             {/* Language & Currency quick buttons on mobile */}
             <div className="flex items-center gap-1.5 md:hidden">
-              <button 
-                type="button"
-                onClick={() => setLang(lang === 'ar' ? 'tr' : 'ar')} 
-                className="bg-slate-100 hover:bg-slate-200 px-2 py-1.5 rounded-lg text-xs font-black uppercase text-slate-700 border border-slate-200 cursor-pointer active:scale-95"
-              >
-                {lang === 'ar' ? 'TR 🇹🇷' : 'AR 🇸🇦'}
-              </button>
+              {/* Segmented Language Selector Group on mobile */}
+              <div className="flex items-center bg-slate-100 border border-slate-200 p-0.5 rounded-lg text-[10px] select-none shrink-0 font-extrabold">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLang('ar');
+                    applyPageTranslation('ar');
+                  }}
+                  className={`px-1.5 py-0.5 rounded transition duration-150 cursor-pointer active:scale-95 ${
+                    lang === 'ar'
+                      ? 'bg-blue-600 text-white shadow-2xs font-black'
+                      : 'text-slate-600 hover:bg-slate-200/50'
+                  }`}
+                >
+                  AR
+                </button>
+                <span className="text-[8px] text-slate-300 select-none">|</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLang('en');
+                    applyPageTranslation('en');
+                  }}
+                  className={`px-1.5 py-0.5 rounded transition duration-150 cursor-pointer active:scale-95 ${
+                    lang === 'en'
+                      ? 'bg-blue-600 text-white shadow-2xs font-black'
+                      : 'text-slate-600 hover:bg-slate-200/50'
+                  }`}
+                >
+                  EN
+                </button>
+                <span className="text-[8px] text-slate-300 select-none">|</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLang('tr');
+                    applyPageTranslation('tr');
+                  }}
+                  className={`px-1.5 py-0.5 rounded transition duration-150 cursor-pointer active:scale-95 ${
+                    lang === 'tr'
+                      ? 'bg-blue-600 text-white shadow-2xs font-black'
+                      : 'text-slate-600 hover:bg-slate-200/50'
+                  }`}
+                >
+                  TR
+                </button>
+              </div>
 
               <button
                 type="button"
@@ -1567,7 +1686,7 @@ const Navbar: React.FC<NavbarProps> = ({
                   setCurrency(nextCurr);
                 }}
                 className="bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 px-2 py-1.5 rounded-lg text-xs font-black uppercase flex items-center gap-1 cursor-pointer active:scale-95"
-                title={lang === 'ar' ? 'تغيير العملة' : 'Para Birimi Değiştir'}
+                title={tr3('تغيير العملة', 'Para Birimi Değiştir', 'Change Currency')}
               >
                 <i className="fas fa-coins text-[10px] text-amber-600"></i>
                 <span>{currency}</span>
@@ -1584,7 +1703,7 @@ const Navbar: React.FC<NavbarProps> = ({
             </button>
           </div>
         </div>
-      </div>
+        </div>
       </div>
 
       {/* 3. Sub-Header Category Navigation Row */}
@@ -1606,12 +1725,12 @@ const Navbar: React.FC<NavbarProps> = ({
               setSelectedCategory(null);
               setShowMegaMenu(false);
             }}
-            className={`px-3.5 py-1.5 rounded-lg text-xs font-black transition-all duration-300 flex items-center gap-1.5 bg-orange-50 text-orange-600 border border-orange-200/50 shadow-sm hover:bg-orange-500 hover:text-white cursor-pointer ${
-              showMegaMenu ? 'bg-orange-500 text-white' : ''
+            className={`px-3.5 py-1.5 rounded-lg text-xs font-black transition-all duration-300 flex items-center gap-1.5 bg-slate-50 text-slate-700 border border-slate-200/80 shadow-xs hover:bg-orange-50 hover:text-orange-600 hover:border-orange-200 cursor-pointer ${
+              showMegaMenu ? 'bg-orange-500 text-white border-orange-500' : ''
             }`}
           >
             <i className="fas fa-th-large text-xs"></i>
-            <span>{lang === 'ar' ? 'جميع الفئات ⊞' : 'Tüm Kategoriler ⊞'}</span>
+            <span>{tr3('جميع الأقسام ⊞', 'Tüm Kategoriler ⊞', 'All Categories ⊞')}</span>
           </button>
 
           {/* Mapped Core Popular Categories directly on horizontal row */}
@@ -1634,7 +1753,7 @@ const Navbar: React.FC<NavbarProps> = ({
                 }`}
               >
                 <i className={`fas ${cat.icon} opacity-80 ${isActive ? 'text-white' : 'text-blue-500'}`}></i>
-                <span>{lang === 'ar' ? cat.nameAr : cat.nameTr}</span>
+                <span>{getCategoryName(cat, lang)}</span>
               </button>
             );
           })}
@@ -1655,13 +1774,10 @@ const Navbar: React.FC<NavbarProps> = ({
                 </div>
                 <div>
                   <h3 className="font-black text-sm sm:text-base text-slate-800 tracking-tight flex items-center gap-2">
-                    <span>{lang === 'ar' ? 'جميع الفئات والمنتجات الشاملة' : 'Tüm Kategoriler ve Ürün Kataloğu'}</span>
-                    <span className="text-[10px] bg-orange-100 text-orange-800 font-mono font-black px-2.5 py-0.5 rounded-full">
-                      {CATEGORIES.length} {lang === 'ar' ? 'تصنيف' : 'Kategori'} • {PRODUCTS_DB.length} {lang === 'ar' ? 'منتج' : 'Ürün'}
-                    </span>
+                    <span>{tr3('جميع الفئات والمنتجات الشاملة', 'Tüm Kategoriler ve Ürün Kataloğu', 'All Categories & Catalog')}</span>
                   </h3>
                   <p className="text-xs text-slate-500 font-medium mt-0.5">
-                    {lang === 'ar' ? 'اختر أي قسم أو منتج للانتقال المباشر وتخصيص طلبك' : 'Hızlı erişim için bir kategori veya ürün seçin.'}
+                    {tr3('اختر أي قسم أو منتج للانتقال المباشر وتخصيص طلبك', 'Hızlı erişim için bir kategori veya ürün seçin.', 'Select any category or product for direct customization.')}
                   </p>
                 </div>
               </div>
@@ -1673,7 +1789,7 @@ const Navbar: React.FC<NavbarProps> = ({
                   type="text"
                   value={megaMenuSearchQuery}
                   onChange={(e) => setMegaMenuSearchQuery(e.target.value)}
-                  placeholder={lang === 'ar' ? 'بحث سريع داخل الفئات والمنتجات...' : 'Kategorilerde hızlı ara...'}
+                  placeholder={tr3('بحث سريع داخل الفئات والمنتجات...', 'Kategorilerde hızlı ara...', 'Quick search in categories & products...')}
                   className="w-full bg-slate-50 border border-slate-200 rounded-xl rtl:pr-8 rtl:pl-8 ltr:pl-8 ltr:pr-8 py-2 text-xs text-slate-800 placeholder-slate-400 outline-none focus:border-orange-500 focus:bg-white transition"
                 />
                 {megaMenuSearchQuery && (
@@ -1695,17 +1811,17 @@ const Navbar: React.FC<NavbarProps> = ({
                 // Search Filter inside Mega Menu
                 if (megaMenuSearchQuery.trim()) {
                   const q = megaMenuSearchQuery.trim().toLowerCase();
-                  const catMatch = (lang === 'ar' ? cat.nameAr : cat.nameTr).toLowerCase().includes(q);
-                  const prodMatch = catProducts.some(p => (lang === 'ar' ? p.nameAr : p.nameTr).toLowerCase().includes(q));
+                  const catMatch = getCategoryName(cat, lang).toLowerCase().includes(q);
+                  const prodMatch = catProducts.some(p => getProductName(p, lang).toLowerCase().includes(q));
                   if (!catMatch && !prodMatch) return null;
                 }
 
                 const filteredProds = megaMenuSearchQuery.trim()
                   ? catProducts.filter(p => {
                       const q = megaMenuSearchQuery.trim().toLowerCase();
-                      const catMatch = (lang === 'ar' ? cat.nameAr : cat.nameTr).toLowerCase().includes(q);
+                      const catMatch = getCategoryName(cat, lang).toLowerCase().includes(q);
                       if (catMatch) return true;
-                      return (lang === 'ar' ? p.nameAr : p.nameTr).toLowerCase().includes(q);
+                      return getProductName(p, lang).toLowerCase().includes(q);
                     })
                   : catProducts;
 
@@ -1726,12 +1842,11 @@ const Navbar: React.FC<NavbarProps> = ({
                             <i className={`fas ${cat.icon} text-xs`}></i>
                           </div>
                           <span className="font-black text-xs text-slate-800 group-hover/catcard:text-orange-600 transition leading-tight">
-                            {lang === 'ar' ? cat.nameAr : cat.nameTr}
+                            {getCategoryName(cat, lang)}
                           </span>
                         </div>
-                        <span className="text-[10px] font-mono font-bold bg-white text-slate-500 group-hover/catcard:bg-orange-100 group-hover/catcard:text-orange-800 px-2 py-0.5 rounded-full border border-slate-200/60 transition">
-                          {catProducts.length}
-                        </span>
+                        <i className="fas fa-arrow-left rtl:block ltr:hidden text-[10px] text-slate-300 group-hover/catcard:text-orange-500 group-hover/catcard:-translate-x-1 transition"></i>
+                        <i className="fas fa-arrow-right ltr:block rtl:hidden text-[10px] text-slate-300 group-hover/catcard:text-orange-500 group-hover/catcard:translate-x-1 transition"></i>
                       </button>
 
                       {/* Products List under this Category */}
@@ -1741,7 +1856,7 @@ const Navbar: React.FC<NavbarProps> = ({
                             <button
                               key={prod.id}
                               onClick={() => {
-                                const pName = lang === 'ar' ? prod.nameAr : prod.nameTr;
+                                const pName = getProductName(prod, lang);
                                 setLocalQuery(pName);
                                 setSearchQuery(pName);
                                 setPage('shop');
@@ -1751,13 +1866,13 @@ const Navbar: React.FC<NavbarProps> = ({
                               className="w-full text-start py-1 px-2 rounded-lg text-[11px] text-slate-600 hover:text-orange-600 hover:bg-white transition flex items-center gap-1.5 group/pitem font-medium cursor-pointer"
                             >
                               <span className="w-1.5 h-1.5 rounded-full bg-slate-300 group-hover/pitem:bg-orange-500 transition shrink-0"></span>
-                              <span className="truncate">{lang === 'ar' ? prod.nameAr : prod.nameTr}</span>
+                              <span className="truncate">{getProductName(prod, lang)}</span>
                             </button>
                           ))}
                         </div>
                       ) : (
                         <p className="text-[10px] text-slate-400 italic py-1 px-2">
-                          {lang === 'ar' ? 'توفير وتصنيع حسب الطلب' : 'Özel üretim ve tasarım'}
+                          {t('no_stock_note', lang, 'On-demand custom production')}
                         </p>
                       )}
                     </div>
@@ -1771,7 +1886,7 @@ const Navbar: React.FC<NavbarProps> = ({
                       }}
                       className="mt-3 pt-2 border-t border-slate-200/60 w-full text-start text-[10px] font-extrabold text-orange-600 hover:text-orange-700 flex items-center gap-1 cursor-pointer"
                     >
-                      <span>{lang === 'ar' ? 'عرض هذا القسم بالكامل ➔' : 'Bu Kategoriyi Gör ➔'}</span>
+                      <span>{tr3('عرض هذا القسم بالكامل ➔', 'Bu Kategoriyi Gör ➔', 'View Entire Category ➔')}</span>
                     </button>
                   </div>
                 );
@@ -1782,17 +1897,17 @@ const Navbar: React.FC<NavbarProps> = ({
             <div className="mt-8 pt-5 border-t border-slate-100 flex flex-col sm:flex-row items-center justify-between gap-4 bg-slate-50 rounded-2xl p-4">
               <div className="flex items-center gap-3">
                 <span className="bg-orange-500 text-white text-[10px] font-black uppercase px-2.5 py-0.5 rounded-full shrink-0">
-                  {lang === 'ar' ? 'كتالوج المطبوعات الشامل' : 'Tüm Matbaa Kataloğu'}
+                  {tr3('كتالوج المطبوعات الشامل', 'Tüm Matbaa Kataloğu', 'Comprehensive Catalog')}
                 </span>
                 <p className="text-xs text-slate-600 font-bold">
-                  {lang === 'ar' ? 'يمكنك تصفح وطلب جميع أنواع اللوحات، المطبوعات، والهدايا مع حاسبة الأسعار الفورية' : 'Seçilen adet ve özelliklere göre tüm fiyatlar anlık hesaplanır.'}
+                  {tr3('يمكنك تصفح وطلب جميع أنواع اللوحات، المطبوعات، والهدايا مع حاسبة الأسعار الفورية', 'Seçilen adet ve özelliklere göre tüm fiyatlar anlık hesaplanır.', 'Browse and order all signage, prints, and gifts with instant price calculation.')}
                 </p>
               </div>
               <button 
                 onClick={() => { setPage('shop'); setSelectedCategory(null); setShowMegaMenu(false); }}
                 className="bg-orange-600 hover:bg-orange-700 text-white text-xs font-black px-5 py-2.5 rounded-xl transition shadow-xs cursor-pointer shrink-0"
               >
-                {lang === 'ar' ? 'عرض جميع المنتجات في المتجر ➔' : 'Tümünü Mağazada Gör ➔'}
+                {tr3('عرض جميع المنتجات في المتجر ➔', 'Tümünü Mağazada Gör ➔', 'View All Products in Shop ➔')}
               </button>
             </div>
           </div>
@@ -1807,7 +1922,7 @@ const Navbar: React.FC<NavbarProps> = ({
           <div className="relative mb-3 md:hidden">
             <input 
               type="text" 
-              placeholder={lang === 'ar' ? "ابحث عن منتج، قسم، أو طباعة..." : "Ürün veya Kategori Ara..."}
+              placeholder={tr3("ابحث عن منتج، قسم، أو طباعة...", "Ürün veya Kategori Ara...", "Search products, categories or prints...")}
               className="w-full bg-slate-100 focus:bg-white border border-slate-200 focus:border-orange-500 rounded-2xl py-3 px-4 outline-none text-xs font-bold transition duration-300 placeholder-slate-400 text-slate-800 shadow-2xs min-h-[44px]"
               value={localQuery}
               onFocus={() => setShowSuggestions(true)}
@@ -1851,33 +1966,46 @@ const Navbar: React.FC<NavbarProps> = ({
             {renderUnifiedSuggestionsDropdown()}
           </div>
 
-          {(currentUser?.isAdmin || currentUser?.email?.toLowerCase() === 'fotoalaa21@gmail.com') && (
+          {Boolean(currentUser?.isAdmin || (currentUser?.role && ['super_admin', 'sales', 'production', 'finance', 'support', 'content_manager', 'warehouse'].includes(currentUser.role))) && (
             <button 
               onClick={() => { setPage('admin'); setMobileMenuOpen(false); }} 
               className="w-full text-start py-3 px-4 rounded-2xl transition flex items-center justify-between font-black text-white bg-gradient-to-r from-blue-600 via-indigo-600 to-purple-600 shadow-md my-2 cursor-pointer active:scale-95 min-h-[48px]"
             >
               <div className="flex items-center gap-2.5">
                 <i className="fas fa-chart-line text-amber-300 text-base"></i>
-                <span className="text-xs font-black">{lang === 'ar' ? 'لوحة التحكم والإدارة (Admin) 👑' : 'Yönetim Paneli (Admin) 👑'}</span>
+                <span className="text-xs font-black">{tr3('لوحة التحكم والإدارة (Admin) 👑', 'Yönetim Paneli (Admin) 👑', 'Admin Control Panel 👑')}</span>
               </div>
               <i className="fas fa-chevron-left text-xs rtl:rotate-0 ltr:rotate-180 text-amber-200"></i>
             </button>
           )}
 
-          <div className="grid grid-cols-2 gap-2 pb-2 border-b border-slate-100">
+          <div className="grid grid-cols-3 gap-1.5 pb-2 border-b border-slate-100">
             <button 
               onClick={() => { setPage('home'); setSelectedCategory(null); setMobileMenuOpen(false); }} 
-              className="w-full text-center py-3 bg-slate-50 hover:bg-orange-50 hover:text-orange-600 text-slate-800 rounded-xl font-black text-xs transition border border-slate-200/80 active:scale-95 min-h-[44px] flex items-center justify-center gap-2"
+              className={`w-full text-center py-2.5 rounded-xl font-black text-[11px] transition border active:scale-95 min-h-[44px] flex flex-col items-center justify-center gap-1 ${
+                currentPage === 'home' ? 'bg-orange-500 text-white border-orange-500' : 'bg-slate-50 text-slate-800 border-slate-200/80 hover:bg-orange-50'
+              }`}
             >
-              <i className="fas fa-home text-orange-500"></i>
-              <span>{lang === 'ar' ? 'الرئيسية' : 'Anasayfa'}</span>
+              <i className="fas fa-home text-xs"></i>
+              <span>{tr3('الرئيسية', 'Anasayfa', 'Home')}</span>
+            </button>
+            <button 
+              onClick={() => { setPage('portfolio'); setSelectedCategory(null); setMobileMenuOpen(false); }} 
+              className={`w-full text-center py-2.5 rounded-xl font-black text-[11px] transition border active:scale-95 min-h-[44px] flex flex-col items-center justify-center gap-1 ${
+                currentPage === 'portfolio' ? 'bg-orange-500 text-white border-orange-500' : 'bg-slate-50 text-slate-800 border-slate-200/80 hover:bg-orange-50'
+              }`}
+            >
+              <i className={`fas fa-palette text-xs ${currentPage === 'portfolio' ? 'text-white' : 'text-orange-500'}`}></i>
+              <span>{tr3('معرض أعمالنا', 'Portfolyo', 'Portfolio')}</span>
             </button>
             <button 
               onClick={() => { setPage('shop'); setSelectedCategory(null); setMobileMenuOpen(false); }} 
-              className="w-full text-center py-3 bg-slate-50 hover:bg-orange-50 hover:text-orange-600 text-slate-800 rounded-xl font-black text-xs transition border border-slate-200/80 active:scale-95 min-h-[44px] flex items-center justify-center gap-2"
+              className={`w-full text-center py-2.5 rounded-xl font-black text-[11px] transition border active:scale-95 min-h-[44px] flex flex-col items-center justify-center gap-1 ${
+                currentPage === 'shop' ? 'bg-orange-500 text-white border-orange-500' : 'bg-slate-50 text-slate-800 border-slate-200/80 hover:bg-orange-50'
+              }`}
             >
-              <i className="fas fa-store text-blue-500"></i>
-              <span>{lang === 'ar' ? 'المتجر الشامل' : 'Tüm Mağaza'}</span>
+              <i className={`fas fa-store text-xs ${currentPage === 'shop' ? 'text-white' : 'text-blue-500'}`}></i>
+              <span>{tr3('المتجر', 'Mağaza', 'Shop')}</span>
             </button>
           </div>
           
@@ -1889,7 +2017,7 @@ const Navbar: React.FC<NavbarProps> = ({
             >
               <span className="flex items-center gap-2.5">
                 <i className="fas fa-boxes text-orange-500 text-sm"></i>
-                <span>{lang === 'ar' ? 'جميع تصنيفات المطبوعات واللوحات ⊞' : 'Tüm Ürün Sektörleri & Kategoriler ⊞'}</span>
+                <span>{tr3('جميع تصنيفات المطبوعات واللوحات ⊞', 'Tüm Ürün Sektörleri & Kategoriler ⊞', 'All Signage & Print Categories ⊞')}</span>
               </span>
               <i className={`fas fa-chevron-${mobileCatsOpen ? 'up' : 'down'} text-slate-400 text-xs`}></i>
             </button>
@@ -1911,7 +2039,7 @@ const Navbar: React.FC<NavbarProps> = ({
                     }`}
                   >
                      <i className={`fas ${cat.icon} text-xs w-4 text-center ${selectedCategory === cat.id ? 'text-white' : 'text-slate-400'}`}></i>
-                     <span className="truncate">{lang === 'ar' ? cat.nameAr : cat.nameTr}</span>
+                     <span className="truncate">{getCategoryName(cat, lang)}</span>
                   </button>
                 ))}
               </div>
@@ -1924,7 +2052,7 @@ const Navbar: React.FC<NavbarProps> = ({
           >
             <div className="flex items-center gap-2.5">
               <i className="fas fa-heart text-sm text-rose-500"></i>
-              <span>{lang === 'ar' ? 'المنتجات المفضلة' : 'Favori Ürünlerim'}</span>
+              <span>{tr3('المنتجات المفضلة', 'Favori Ürünlerim', 'Favorite Products')}</span>
             </div>
             {favCount > 0 && (
               <span className="bg-rose-500 text-white text-[10px] font-mono font-bold px-2 py-0.5 rounded-full">
@@ -1945,10 +2073,10 @@ const Navbar: React.FC<NavbarProps> = ({
           >
             <div className="flex items-center gap-2.5">
               <i className="fas fa-user-tie text-emerald-600 text-sm"></i>
-              <span>{lang === 'ar' ? 'الأستاذ علاء (مستشار المبيعات)' : 'Alâ Satış Danışmanı'}</span>
+              <span>{tr3('الأستاذ علاء (مستشار المبيعات)', 'Alâ Satış Danışmanı', 'Alaa Sales Advisor')}</span>
             </div>
             <span className="bg-emerald-500 text-white text-[9px] font-bold px-2 py-0.5 rounded-full">
-              {lang === 'ar' ? 'مباشر' : 'Canlı'}
+              {tr3('مباشر', 'Canlı', 'Live')}
             </span>
           </button>
 
@@ -1961,16 +2089,24 @@ const Navbar: React.FC<NavbarProps> = ({
             className="w-full text-start py-3 px-3 rounded-xl transition flex items-center gap-2.5 font-black text-slate-700 hover:bg-slate-50 min-h-[44px] active:scale-98 text-xs border-b border-slate-100"
           >
             <i className="fas fa-question-circle text-orange-500 text-sm"></i>
-            <span>{lang === 'ar' ? 'الأسئلة الشائعة والمساعدة' : 'Sıkça Sorulan Sorular'}</span>
+            <span>{tr3('الأسئلة الشائعة والمساعدة', 'Sıkça Sorulan Sorular', 'FAQ & Help')}</span>
           </button>
 
           <button 
-            onClick={() => { setPage('profile'); setSelectedCategory(null); setMobileMenuOpen(false); }} 
+            onClick={() => { 
+              try {
+                localStorage.setItem('alaa_active_dashboard_tab', 'orders');
+                window.dispatchEvent(new CustomEvent('alaa-switch-profile-tab', { detail: 'orders' }));
+              } catch (_) {}
+              setPage('profile'); 
+              setSelectedCategory(null); 
+              setMobileMenuOpen(false); 
+            }} 
             className="w-full text-start py-3 px-3 rounded-xl transition flex items-center justify-between font-black text-amber-700 hover:bg-amber-50/50 min-h-[44px] active:scale-98 text-xs border-b border-slate-100"
           >
             <div className="flex items-center gap-2.5">
               <i className="far fa-user text-sm text-amber-600"></i>
-              <span>{lang === 'ar' ? 'حسابي الشخصي' : 'Hesabım'}</span>
+              <span>{tr3('حسابي الشخصي', 'Hesabım', 'My Account')}</span>
             </div>
             {unreadSupportCount > 0 && (
               <span className="w-2.5 h-2.5 bg-red-500 rounded-full animate-pulse border border-white shrink-0"></span>
@@ -1982,14 +2118,19 @@ const Navbar: React.FC<NavbarProps> = ({
               onClick={() => { setPage('about'); setSelectedCategory(null); setMobileMenuOpen(false); }} 
               className="w-full text-center py-2.5 bg-slate-50 hover:bg-slate-100 text-slate-700 rounded-xl font-extrabold text-xs transition border border-slate-200/80 active:scale-95 min-h-[40px]"
             >
-              {lang === 'ar' ? 'من نحن' : 'Hakkımızda'}
+              {tr3('من نحن', 'Hakkımızda', 'About Us')}
             </button>
             <button 
               onClick={() => { setPage('contact'); setSelectedCategory(null); setMobileMenuOpen(false); }} 
               className="w-full text-center py-2.5 bg-slate-50 hover:bg-slate-100 text-slate-700 rounded-xl font-extrabold text-xs transition border border-slate-200/80 active:scale-95 min-h-[40px]"
             >
-              {lang === 'ar' ? 'اتصل بنا' : 'İletişim'}
+              {tr3('اتصل بنا', 'İletişim', 'Contact Us')}
             </button>
+          </div>
+
+          {/* PWA Install Button Mobile */}
+          <div className="pt-1">
+            <PWAInstallButton lang={lang} className="w-full" />
           </div>
 
           <button 
@@ -1997,7 +2138,7 @@ const Navbar: React.FC<NavbarProps> = ({
             className="w-full text-center py-3.5 bg-gradient-to-r from-orange-500 to-amber-500 text-white rounded-2xl transition font-black text-xs flex items-center justify-center gap-2 shadow-md active:scale-95 min-h-[46px] mt-2"
           >
             <i className="fas fa-camera-retro text-sm"></i>
-            <span>{lang === 'ar' ? 'القياس الذكي بالكاميرا 📏' : 'Kamerayla Akıllı Ölçüm 📏'}</span>
+            <span>{tr3('القياس الذكي بالكاميرا 📏', 'Kamerayla Akıllı Ölçüm 📏', 'Smart Camera Measure 📏')}</span>
           </button>
         </div>
       )}

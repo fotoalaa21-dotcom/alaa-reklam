@@ -1,22 +1,33 @@
 import React, { useState, useEffect } from 'react';
-import { Lang, User } from '../types';
+import { Lang, User, SiteConfig } from '../types';
 import { CONTACT_INFO } from '../constants';
-import { signInWithGoogleAuth } from '../firebaseService';
+import { signInWithGoogleAuth, getSiteConfigFromFirestore } from '../firebaseService';
 
 interface LegalPagesProps {
   lang: Lang;
   setPage: (p: string) => void;
   initialTab?: 'privacy' | 'terms' | 'sales' | 'pre' | 'return' | 'kvkk' | 'delivery';
   currentUser?: User | null;
+  siteConfig?: SiteConfig;
 }
 
 export const LegalPages: React.FC<LegalPagesProps> = ({
   lang,
   setPage,
   initialTab = 'privacy',
-  currentUser
+  currentUser,
+  siteConfig: propSiteConfig
 }) => {
   const [activeTab, setActiveTab] = useState<'privacy' | 'terms' | 'sales' | 'pre' | 'return' | 'kvkk' | 'delivery'>(initialTab);
+  const [siteConfig, setSiteConfig] = useState<SiteConfig | null>(propSiteConfig || null);
+
+  useEffect(() => {
+    if (!propSiteConfig) {
+      getSiteConfigFromFirestore().then(cfg => setSiteConfig(cfg)).catch(() => {});
+    } else {
+      setSiteConfig(propSiteConfig);
+    }
+  }, [propSiteConfig]);
 
   useEffect(() => {
     if (initialTab) {

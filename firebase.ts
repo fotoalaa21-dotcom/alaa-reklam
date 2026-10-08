@@ -6,8 +6,10 @@ import {
   persistentMultipleTabManager, 
   setLogLevel 
 } from "firebase/firestore";
-import { getAuth, setPersistence, browserSessionPersistence } from "firebase/auth";
+import { getAuth, setPersistence, browserLocalPersistence } from "firebase/auth";
 import { getStorage } from "firebase/storage";
+import { getAnalytics, isSupported } from "firebase/analytics";
+import config from './firebase-applet-config.json';
 
 // Silence Firestore verbose/offline warning logs in browser
 try {
@@ -16,28 +18,27 @@ try {
 
 const metaEnv = (import.meta as any).env || {};
 
-const firebaseApiKey = metaEnv.VITE_FIREBASE_API_KEY;
-if (!firebaseApiKey) {
-  console.warn("VITE_FIREBASE_API_KEY is missing from environment variables!");
-}
-
-// Firebase Configuration provided by user
 const firebaseConfig = {
-  apiKey: firebaseApiKey || "",
-  authDomain: metaEnv.VITE_FIREBASE_AUTH_DOMAIN || "alaa-reklam.firebaseapp.com",
-  projectId: metaEnv.VITE_FIREBASE_PROJECT_ID || "alaa-reklam",
-  storageBucket: metaEnv.VITE_FIREBASE_STORAGE_BUCKET || "alaa-reklam.firebasestorage.app",
-  messagingSenderId: metaEnv.VITE_FIREBASE_MESSAGING_SENDER_ID || "483590776479",
-  appId: metaEnv.VITE_FIREBASE_APP_ID || "1:483590776479:web:e9a5a6654669368265a4aa",
-  measurementId: metaEnv.VITE_GA_MEASUREMENT_ID || metaEnv.VITE_FIREBASE_MEASUREMENT_ID || ""
+  apiKey: metaEnv.VITE_FIREBASE_API_KEY || config.apiKey,
+  authDomain: metaEnv.VITE_FIREBASE_AUTH_DOMAIN || config.authDomain,
+  projectId: metaEnv.VITE_FIREBASE_PROJECT_ID || config.projectId,
+  storageBucket: metaEnv.VITE_FIREBASE_STORAGE_BUCKET || config.storageBucket,
+  messagingSenderId: metaEnv.VITE_FIREBASE_MESSAGING_SENDER_ID || config.messagingSenderId,
+  appId: metaEnv.VITE_FIREBASE_APP_ID || config.appId,
+  measurementId: metaEnv.VITE_GA_MEASUREMENT_ID || metaEnv.VITE_FIREBASE_MEASUREMENT_ID || config.measurementId
 };
 
 // Initialize Firebase App
 const app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApp();
 
+console.log("Firebase initialized with project:", firebaseConfig.projectId);
+
 // Helper to get or initialize Firestore safely
 function getOrCreateFirestore() {
-  const customDbId = metaEnv.VITE_FIREBASE_DATABASE_ID;
+  let customDbId = metaEnv.VITE_FIREBASE_DATABASE_ID || (config as any).firestoreDatabaseId;
+  if (customDbId === "alaa-reklam.firebasestorage.app") {
+    customDbId = (config as any).firestoreDatabaseId;
+  }
   try {
     if (customDbId) {
       return initializeFirestore(app, {
@@ -66,7 +67,24 @@ function getOrCreateFirestore() {
 export const db = getOrCreateFirestore();
 
 export const auth = getAuth(app);
-setPersistence(auth, browserSessionPersistence).catch(() => {});
+setPersistence(auth, browserLocalPersistence).catch(() => {});
 export const storage = getStorage(app);
+
+// Analytics is managed via Google Tag (gtag.js) in App.tsx to ensure reliable, zero-error telemetry.
+// Firebase SDK Analytics is only initialized if explicitly supported and requested without throwing.
+export let analytics: any = null;
+if (typeof window !== 'undefined') {
+  try {
+    isSupported().then((supported) => {
+      if (supported && metaEnv.VITE_ENABLE_FIREBASE_ANALYTICS === 'true') {
+        try {
+          analytics = getAnalytics(app);
+        } catch (err) {
+          console.warn("[Firebase Analytics] Skipped initialization:", err);
+        }
+      }
+    }).catch(() => {});
+  } catch (_) {}
+}
 
 export default app;

@@ -1,0 +1,1433 @@
+import { Category, Product, Lang } from './types';
+
+export type LanguageType = Lang;
+
+/**
+ * Central Translations Dictionary for Alaa Reklam Platform
+ * Complete Coverage for Arabic (ar), Turkish (tr), and English (en)
+ */
+export const TRANSLATIONS: any = {
+  common: {
+    appName: {
+      ar: "شركة العلاء للدعاية والإعلان",
+      tr: "Alaa Reklam & Dijital Baskı",
+      en: "Alaa Reklam & Printing"
+    },
+    appShortName: {
+      ar: "علاء ريكلام",
+      tr: "Alaa Reklam",
+      en: "Alaa Reklam"
+    },
+    appSubtitle: {
+      ar: "مصنعك الإبداعي المباشر للطباعة واللوحات في تركيا",
+      tr: "Türkiye'de Doğrudan Dijital Baskı ve Reklam Üretim Merkeziniz",
+      en: "Your Direct Creative Factory for Printing & Signage in Turkey"
+    },
+    loading: {
+      ar: "جاري التحميل...",
+      tr: "Yükleniyor...",
+      en: "Loading..."
+    },
+    save: {
+      ar: "حفظ",
+      tr: "Kaydet",
+      en: "Save"
+    },
+    cancel: {
+      ar: "إلغاء",
+      tr: "İptal",
+      en: "Cancel"
+    },
+    close: {
+      ar: "إغلاق",
+      tr: "Kapat",
+      en: "Close"
+    },
+    delete: {
+      ar: "حذف",
+      tr: "Sil",
+      en: "Delete"
+    },
+    back: {
+      ar: "رجوع",
+      tr: "Geri",
+      en: "Back"
+    },
+    all: {
+      ar: "الكل",
+      tr: "Tümü",
+      en: "All"
+    },
+    success: {
+      ar: "نجاح",
+      tr: "Başarılı",
+      en: "Success"
+    },
+    error: {
+      ar: "خطأ",
+      tr: "Hata",
+      en: "Error"
+    },
+    retry: {
+      ar: "إعادة المحاولة",
+      tr: "Tekrar Dene",
+      en: "Retry"
+    },
+    viewAll: {
+      ar: "عرض الكل",
+      tr: "Tümünü Gör",
+      en: "View All"
+    },
+    start: {
+      ar: "تشغيل ➔",
+      tr: "Başlat ➔",
+      en: "Start ➔"
+    },
+    copied: {
+      ar: "تم النسخ! ✓",
+      tr: "Kopyalandı! ✓",
+      en: "Copied! ✓"
+    },
+    copyLink: {
+      ar: "نسخ الرابط",
+      tr: "Linki Kopyala",
+      en: "Copy Link"
+    },
+    share: {
+      ar: "مشاركة",
+      tr: "Paylaş",
+      en: "Share"
+    },
+    shareVia: {
+      ar: "مشاركة عبر",
+      tr: "Şununla Paylaş",
+      en: "Share via"
+    },
+    add_to_cart: {
+      ar: "إضافة للسلة",
+      tr: "Sepete Ekle",
+      en: "Add to Cart"
+    },
+    welcome_msg: {
+      ar: "مرحباً بك في شركة العلاء للدعاية والإعلان",
+      tr: "Alaa Reklam & Dijital Baskı Merkezi'ne Hoş Geldiniz",
+      en: "Welcome to Alaa Reklam & Printing"
+    },
+    cart_empty: {
+      ar: "السلة فارغة",
+      tr: "Sepetiniz boş",
+      en: "Your cart is empty"
+    },
+    whatsappLiveSupport: {
+      ar: "دعم واتساب المباشر",
+      tr: "WhatsApp Canlı Destek",
+      en: "WhatsApp Live Support"
+    },
+    helpSupport: {
+      ar: "المساعدة والدعم الفني",
+      tr: "Yardım & Destek",
+      en: "Help & Support"
+    },
+    aboutUs: {
+      ar: "من نحن",
+      tr: "Hakkımızda",
+      en: "About Us"
+    },
+    salesAdvisor: {
+      ar: "مستشار المبيعات",
+      tr: "Satış Danışmanı",
+      en: "Sales Consultant"
+    },
+    cameraMeasure: {
+      ar: "القياس بالكاميرا",
+      tr: "Kamerayla Ölçüm",
+      en: "Measure with Camera"
+    }
+  },
+
+  nav: {
+    home: {
+      ar: "الرئيسية",
+      tr: "Ana Sayfa",
+      en: "Home"
+    },
+    shop: {
+      ar: "المتجر",
+      tr: "Mağaza",
+      en: "Shop"
+    },
+    catalog: {
+      ar: "المتجر والمطبوعات",
+      tr: "Ürün Kataloğu",
+      en: "Shop & Catalog"
+    },
+    portfolio: {
+      ar: "معرض أعمالنا",
+      tr: "Portfolyo",
+      en: "Portfolio"
+    },
+    aboutUs: {
+      ar: "من نحن",
+      tr: "Hakkımızda",
+      en: "About Us"
+    },
+    contactUs: {
+      ar: "اتصل بنا",
+      tr: "İletişim",
+      en: "Contact Us"
+    },
+    faq: {
+      ar: "الأسئلة الشائعة",
+      tr: "Sıkça Sorulan Sorular",
+      en: "FAQ"
+    },
+    faqAndHelp: {
+      ar: "الأسئلة الشائعة والمساعدة",
+      tr: "Sıkça Sorulan Sorular & Yardım",
+      en: "FAQ & Help"
+    },
+    trackShipment: {
+      ar: "تتبع الشحنات",
+      tr: "Kargo Takip",
+      en: "Track Shipments"
+    },
+    login: {
+      ar: "تسجيل الدخول",
+      tr: "Giriş Yap",
+      en: "Log In"
+    },
+    logout: {
+      ar: "تسجيل الخروج",
+      tr: "Çıkış Yap",
+      en: "Log Out"
+    },
+    myAccount: {
+      ar: "حسابي الشخصي",
+      tr: "Hesabım",
+      en: "My Account"
+    },
+    adminPanel: {
+      ar: "لوحة التحكم والإدارة",
+      tr: "Yönetim Paneli (Admin)",
+      en: "Admin Dashboard"
+    },
+    adminPanelShort: {
+      ar: "لوحة المدير",
+      tr: "Yönetim Paneli",
+      en: "Admin Panel"
+    },
+    cart: {
+      ar: "سلة مشترياتي",
+      tr: "Sepetim",
+      en: "My Cart"
+    },
+    favorites: {
+      ar: "المنتجات المفضلة",
+      tr: "Favorilerim",
+      en: "Favorite Products"
+    },
+    notifications: {
+      ar: "الإشعارات",
+      tr: "Bildirimler",
+      en: "Notifications"
+    },
+    searchPlaceholder: {
+      ar: "ابحث عن منتج، قسم أو خدمة إعلانية...",
+      tr: "Ürün, kategori veya reklam hizmeti ara...",
+      en: "Search products, categories or printing services..."
+    },
+    quickSearch: {
+      ar: "البحث السريع",
+      tr: "Hızlı Ara",
+      en: "Quick Search"
+    },
+    imageSearch: {
+      ar: "البحث بالصورة",
+      tr: "Görsel Arama",
+      en: "Image Search"
+    },
+    cameraMeasure: {
+      ar: "القياس الذكي بالكاميرا 📏",
+      tr: "Kamerayla Akıllı Ölçüm 📏",
+      en: "Smart Camera Measure 📏"
+    },
+    salesAdvisor: {
+      ar: "الأستاذ علاء (مستشار المبيعات)",
+      tr: "Alâ Satış Danışmanı",
+      en: "Alaa Sales Advisor"
+    },
+    liveBadge: {
+      ar: "مباشر",
+      tr: "Canlı",
+      en: "Live"
+    },
+    directFactoryBadge: {
+      ar: "أسعار المصنع المباشرة",
+      tr: "Doğrudan Fabrika Fiyatları",
+      en: "Direct Factory Prices"
+    },
+    freeShippingTurkey: {
+      ar: "شحن لكافة الولايات التركية",
+      tr: "Tüm Türkiye'ye Hızlı Kargo",
+      en: "Fast Shipping All Over Turkey"
+    },
+    allCategoriesDropdown: {
+      ar: "جميع تصنيفات المطبوعات واللوحات ⊞",
+      tr: "Tüm Ürün Sektörleri & Kategoriler ⊞",
+      en: "All Signage & Print Categories ⊞"
+    },
+    allCategoriesCatalog: {
+      ar: "جميع الأقسام والكتالوج الشامل",
+      tr: "Tüm Kategoriler & Kapsamlı Katalog",
+      en: "All Categories & Catalog"
+    },
+    exploreAllCategories: {
+      ar: "تصفح الـ 26 قسماً بالكامل ➔",
+      tr: "Tüm 26 Kategoriyi İncele ➔",
+      en: "Explore All 26 Categories ➔"
+    },
+    viewEntireCategory: {
+      ar: "عرض القسم بالكامل ➔",
+      tr: "Kategorinin Tamamını Gör ➔",
+      en: "View Entire Category ➔"
+    },
+    suggestedCategories: {
+      ar: "الأقسام المقترحة",
+      tr: "Önerilen Kategoriler",
+      en: "Suggested Categories"
+    },
+    matchingProducts: {
+      ar: "المنتجات المطابقة",
+      tr: "Eşleşen Ürünler",
+      en: "Matching Products"
+    },
+    runSalesAssistant: {
+      ar: "تشغيل مستشار المبيعات لمطابقة المطبوعات ✨",
+      tr: "Satış Danışmanı İle Arama ✨",
+      en: "Run Smart Sales Consultant ✨"
+    },
+    select: {
+      ar: "تحديد",
+      tr: "Seç",
+      en: "Select"
+    },
+    add: {
+      ar: "إضافة",
+      tr: "Ekle",
+      en: "Add"
+    },
+    usdLive: {
+      ar: "دولار حي",
+      tr: "Canlı Dolar",
+      en: "Live USD"
+    },
+    eurLive: {
+      ar: "يورو حي",
+      tr: "Canlı Euro",
+      en: "Live EUR"
+    },
+    ratesLive: {
+      ar: "أسعار صرف حية من البنك المركزي",
+      tr: "Merkez Bankası Canlı Kurları",
+      en: "Live Central Bank Exchange Rates"
+    },
+    ratesStatic: {
+      ar: "أسعار صرف مرجعية مستقرة",
+      tr: "Sabit Referans Kurlar",
+      en: "Stable Reference Rates"
+    }
+  },
+
+  hero: {
+    topBadge: {
+      ar: "عرض خاص 🔥",
+      tr: "ÖZEL FIRSAT 🔥",
+      en: "SPECIAL OFFER 🔥"
+    },
+    topAnnouncement: {
+      ar: "عروض الصيف الأكثر طلباً: أسعار خاصة وشحن مجاني عبر Alaa Logistics لكافة الولايات!",
+      tr: "Kurumsal Baskılarda Özel Fiyatlar ve Alaa Logistics Ücretsiz Kargo Fırsatı!",
+      en: "Most popular corporate offers: Special direct factory prices & free express shipping with Alaa Logistics!"
+    },
+    topLinkText: {
+      ar: "تصفح المنتجات ➔",
+      tr: "Keşfet & Satın Al ➔",
+      en: "Explore Products ➔"
+    },
+    countdownBadge: {
+      ar: "متبقي يومان! ⏳",
+      tr: "SON 2 GÜN! ⏳",
+      en: "2 DAYS LEFT! ⏳"
+    },
+    tagline: {
+      ar: "⭐ مصنعك الإبداعي المباشر للطباعة والدعاية",
+      tr: "⭐ Doğrudan Baskı ve Reklam Üretim Merkeziniz",
+      en: "⭐ Your Direct Creative Factory for Printing & Advertising"
+    },
+    titleMain: {
+      ar: "شريكك الموثوق في عالم",
+      tr: "Güvenilir Ortağınız",
+      en: "Your Trusted Partner in"
+    },
+    titleGradient: {
+      ar: "الطباعة الرقمية واللوحات",
+      tr: "Dijital Baskı ve Reklam",
+      en: "Digital Printing & Signage"
+    },
+    subtitle: {
+      ar: "نقدم حلولاً طباعية متكاملة بأسعار المصنع المباشرة. تصاميم احترافية، أرمات نيون وCNC، كروت فيزيت فاخرة، وشحن سريع لجميع المدن.",
+      tr: "Fabrika fiyatlarıyla eksiksiz baskı çözümleri. Profesyonel tasarım, neon ve CNC tabelalar, lüks kartvizitler ve hızlı kargo.",
+      en: "Complete printing and advertising solutions at direct factory prices. Professional custom design, neon & CNC signage, luxury business cards, and fast delivery."
+    },
+    primaryBtn: {
+      ar: "تصفح المتجر والمطبوعات",
+      tr: "Ürün Kataloğunu İncele",
+      en: "Explore Products & Catalog"
+    },
+    secondaryBtn: {
+      ar: "عروض الأسعار",
+      tr: "Fiyat Teklifleri",
+      en: "Request a Quote"
+    },
+    stat1Label: {
+      ar: "عاماً من الخبرة",
+      tr: "Yıllık Deneyim",
+      en: "Years Experience"
+    },
+    stat2Label: {
+      ar: "ضمان الجودة",
+      tr: "Kalite Garantisi",
+      en: "Quality Guarantee"
+    },
+    stat3Label: {
+      ar: "دعم مستشار علاء",
+      tr: "Canlı Destek",
+      en: "24/7 Live Support"
+    },
+    feature1Title: {
+      ar: "بروشورات وكتالوجات",
+      tr: "Broşür & Katalog",
+      en: "Brochures & Catalogs"
+    },
+    feature1Desc: {
+      ar: "طباعة كوشيه فاخرة، فلايرات ومجلات تعريفية.",
+      tr: "Kuşe kağıt, el ilanı ve kurumsal tanıtım katalogları.",
+      en: "Premium coated paper, marketing flyers & catalogs."
+    },
+    feature2Title: {
+      ar: "كروت فيزيت وبطاقات",
+      tr: "Kartvizit Çeşitleri",
+      en: "Business Cards"
+    },
+    feature2Desc: {
+      ar: "سلفان مطفي، بصمة ذهبية ونافر، وسماكات متعددة.",
+      tr: "Mat selefon, altın yaldız, lak kabartma ve lüks kağıtlar.",
+      en: "Matte lamination, gold foil, spot UV & luxury cards."
+    },
+    feature3Title: {
+      ar: "ستيكرات وملصقات",
+      tr: "Etiket & Sticker",
+      en: "Stickers & Labels"
+    },
+    feature3Desc: {
+      ar: "فينيل مقاوم للماء، قص ليزري وقوالب مختلفة.",
+      tr: "Suya dayanıklı vinil, özel lazer kesim etiketler.",
+      en: "Waterproof vinyl, custom laser die-cut stickers."
+    },
+    feature4Title: {
+      ar: "علب وتغليف منتجات",
+      tr: "Ambalaj & Kutu",
+      en: "Packaging & Boxes"
+    },
+    feature4Desc: {
+      ar: "علب كرتون فاخرة، أكياس ورقية، وتغليف مخصص.",
+      tr: "Lüks karton kutular, kraft çantalar ve özel ambalaj.",
+      en: "Luxury cardboard boxes, kraft bags & custom packaging."
+    }
+  },
+
+  footer: {
+    brandDesc: {
+      ar: "شركة العلاء الإعلانية وجهتك الأولى لخدمات الطباعة، الدعاية، والإعلان بأعلى معايير الجودة والاحترافية في تركيا.",
+      tr: "Alaa Reklam Şirketi. Yüksek kalite ve profesyonellik standartlarında baskı ve reklam hizmetleri için ilk adresiniz.",
+      en: "Alaa Reklam Advertising Co. Your premier destination for top-quality printing, signs, promotional gifts, and advertising solutions in Turkey."
+    },
+    quickLinks: {
+      ar: "روابط سريعة",
+      tr: "Hızlı Linkler",
+      en: "Quick Links"
+    },
+    legalAndPolicies: {
+      ar: "الشروط والسياسات القانونية",
+      tr: "Yasal Şartlar ve Politikalar",
+      en: "Legal & Policies"
+    },
+    contactUsTitle: {
+      ar: "تواصل معنا",
+      tr: "Bize Ulaşın",
+      en: "Contact Us"
+    },
+    privacyPolicy: {
+      ar: "سياسة الخصوصية",
+      tr: "Gizlilik Politikası",
+      en: "Privacy Policy"
+    },
+    termsOfUse: {
+      ar: "شروط الاستخدام",
+      tr: "Kullanım Koşulları",
+      en: "Terms of Use"
+    },
+    distanceSalesContract: {
+      ar: "عقد البيع عن بعد",
+      tr: "Mesafeli Satış Sözleşmesi",
+      en: "Distance Sales Contract"
+    },
+    preliminaryInfoForm: {
+      ar: "نموذج المعلومات الأولية",
+      tr: "Ön Bilgilendirme Formu",
+      en: "Preliminary Info Form"
+    },
+    returnsAndWarranty: {
+      ar: "سياسة الإرجاع والضمان",
+      tr: "İade ve İptal Şartları",
+      en: "Returns & Warranty"
+    },
+    dataProtection: {
+      ar: "حماية البيانات (KVKK)",
+      tr: "KVKK Aydınlatma Metni",
+      en: "Data Protection (KVKK)"
+    },
+    callDirectly: {
+      ar: "الاتصال المباشر",
+      tr: "Telefon",
+      en: "Call Directly"
+    },
+    copyright: {
+      ar: `© ${new Date().getFullYear()} شركة علاء ريكلام للدعاية والإعلان. جميع الحقوق محفوظة. | مرسين، تركيا`,
+      tr: `© ${new Date().getFullYear()} Alaa Reklam & Advertising Co. Tüm Hakları Saklıdır. | Mersin, Türkiye`,
+      en: `© ${new Date().getFullYear()} Alaa Reklam & Advertising Co. All Rights Reserved. | Mersin, Turkey`
+    }
+  },
+
+  cart: {
+    title: {
+      ar: "سلة المشتريات",
+      tr: "Sepetim",
+      en: "My Cart"
+    },
+    empty: {
+      ar: "السلة فارغة",
+      tr: "Sepetiniz boş",
+      en: "Your cart is empty"
+    },
+    browseProducts: {
+      ar: "تصفح المنتجات 🔍",
+      tr: "Ürünlere Göz At 🔍",
+      en: "Browse Products 🔍"
+    },
+    subtotal: {
+      ar: "المجموع بدون ضريبة:",
+      tr: "KDV Hariç Tutar:",
+      en: "Subtotal excl. VAT:"
+    },
+    vat: {
+      ar: "ضريبة القيمة المضافة (20% KDV):",
+      tr: "Katma Değer Vergisi (%20 KDV):",
+      en: "VAT (20% KDV):"
+    },
+    total: {
+      ar: "الإجمالي شامل الضريبة:",
+      tr: "KDV Dahil Toplam:",
+      en: "Total incl. VAT:"
+    },
+    proceedCheckout: {
+      ar: "تأكيد عربة التسوق 🛒",
+      tr: "Sepeti Onayla 🛒",
+      en: "Proceed to Checkout 🛒"
+    },
+    clearCart: {
+      ar: "إفراغ السلة",
+      tr: "Sepeti Temizle",
+      en: "Clear Cart"
+    },
+    confirmDeleteTitle: {
+      ar: "تأكيد الحذف من السلة",
+      tr: "Sepetten Çıkarma Onayı",
+      en: "Confirm Item Removal"
+    },
+    confirmDeleteMsg: {
+      ar: "هل أنت متأكد من رغبتك في حذف هذا المنتج من سلة المشتريات؟ لا يمكن التراجع عن هذا الإجراء.",
+      tr: "Bu ürünü sepetinizden kaldırmak istediğinize emin misiniz?",
+      en: "Are you sure you want to remove this item from your shopping cart?"
+    },
+    yesDelete: {
+      ar: "نعم، حذف",
+      tr: "Evet, Kaldır",
+      en: "Yes, Delete"
+    },
+    cancelDelete: {
+      ar: "تراجع",
+      tr: "Vazgeç",
+      en: "Cancel"
+    }
+  },
+
+  productDetail: {
+    freeShipping: {
+      ar: "شحن مجاني",
+      tr: "Kargo Bedava",
+      en: "Free Shipping"
+    },
+    shoppingCredit: {
+      ar: "قرض التسوق",
+      tr: "Alışveriş Kredisi",
+      en: "Shopping Credit"
+    },
+    zoomImage: {
+      ar: "تكبير الصورة",
+      tr: "Resmi Büyüt",
+      en: "Zoom Image"
+    },
+    printOnDemand: {
+      ar: "🖨️ طباعة حسب الطلب (الطلبيات والكميات مفتوحة)",
+      tr: "🖨️ Siparişe Özel Baskı (Siparişler Açık)",
+      en: "🖨️ Print on Demand (Open Quantities)"
+    },
+    leadTime: {
+      ar: "مدة التجهيز:",
+      tr: "Hazırlık:",
+      en: "Lead Time:"
+    },
+    addToFavorites: {
+      ar: "إضافة للمفضلة",
+      tr: "Favorilere Ekle",
+      en: "Add to Favorites"
+    },
+    shareProduct: {
+      ar: "مشاركة المنتج",
+      tr: "Ürünü Paylaş",
+      en: "Share Product"
+    },
+    orderedThisMonth: {
+      ar: "تم طلب 300+ قطعة هذا الشهر",
+      tr: "Bu ay 300+ adet sipariş verildi",
+      en: "300+ ordered this month"
+    },
+    designOptionsHeader: {
+      ar: "خيارات ملف التصميم والطباعة",
+      tr: "Tasarım Dosyası ve Baskı Seçeneği",
+      en: "Design File & Print Options"
+    },
+    directPrint: {
+      ar: "طباعة مباشرة (+0 ₺)",
+      tr: "Doğrudan Baskı (+0 ₺)",
+      en: "Direct Print (+0 ₺)"
+    },
+    designService: {
+      ar: "خدمة تصميم",
+      tr: "Tasarım Hizmeti",
+      en: "Design Service"
+    },
+    haveReadyDesign: {
+      ar: "عندي تصميم جاهز",
+      tr: "Hazır Tasarımım Var",
+      en: "I have ready design"
+    },
+    printOnly: {
+      ar: "طباعة فقط (+0 ₺)",
+      tr: "Sadece Baskı (+0 ₺)",
+      en: "Print Only (+0 ₺)"
+    },
+    needDesignService: {
+      ar: "أحتاج خدمة تصميم",
+      tr: "Tasarım Hizmeti İstiyorum",
+      en: "I need design service"
+    },
+    proDesign: {
+      ar: "تصميم احترافي",
+      tr: "Özel Tasarım",
+      en: "Custom Design"
+    },
+    uploadingFile: {
+      ar: "جاري رفع ملف التصميم للتخزين السحابي...",
+      tr: "Dosya yükleniyor...",
+      en: "Uploading design file..."
+    },
+    uploadDesignPrompt: {
+      ar: "🎨 ارفع ملف التصميم الخاص بك",
+      tr: "🎨 Tasarım Dosyanızı Yükleyin",
+      en: "🎨 Upload Your Design File"
+    },
+    fileSelected: {
+      ar: "تم اختيار الملف بنجاح ✓ اضغط للتغيير",
+      tr: "Dosya seçildi ✓ Değiştirmek için tıklayın",
+      en: "File selected ✓ Click to change"
+    },
+    supportedFormats: {
+      ar: "اضغط لاختيار ملف من جهازك (PDF, AI, PSD, CDR, JPG, PNG)",
+      tr: "Dosya seçmek için tıklayın (PDF, AI, PSD, CDR, JPG, PNG)",
+      en: "Click to choose file (PDF, AI, PSD, CDR, JPG, PNG)"
+    },
+    proDesignWelcome: {
+      ar: "مرحباً بك! فريقنا الإبداعي جاهز لتحويل فكرتك إلى واقع وتجهيز المقاسات والقوالب الاحترافية.",
+      tr: "Hoş geldiniz! Yaratıcı ekibimiz fikrinizi gerçeğe dönüştürmeye ve profesyonel baskı kalıplarını hazırlamaya hazır.",
+      en: "Welcome! Our creative team is ready to bring your vision to life and prepare professional printing templates."
+    },
+    designNotesLabel: {
+      ar: "وصف وتفاصيل التصميم المطلوب:",
+      tr: "İstenen Tasarımın Açıklaması:",
+      en: "Design description and details:"
+    },
+    designNotesPlaceholder: {
+      ar: "مثال: اكتب اسم المحل \"مطعم العلاء\"، ألوان فضية، شعار همبرغر...",
+      tr: "Tasarımda yazılacak metinler ve renkler...",
+      en: "e.g. business name, preferred colors, logo style..."
+    },
+    shopPhotoPrompt: {
+      ar: "ارفع صوراً للمحل أو نماذج سابقة تعجبك (اختياري):",
+      tr: "Mağaza Fotoğrafı veya Örnek Görseller (Opsiyonel):",
+      en: "Upload storefront photos or reference images (Optional):"
+    },
+    shopPhotoUploading: {
+      ar: "جاري رفع صورة المحل...",
+      tr: "Fotoğraf yükleniyor...",
+      en: "Uploading photo..."
+    },
+    shopPhotoUploadBtn: {
+      ar: "📷 اضغط لإرفاق صورة الواجهة/المحل",
+      tr: "📷 Mağaza Görseli Yükle",
+      en: "📷 Upload Storefront / Sample Photo"
+    },
+    smartCalcTitle: {
+      ar: "حاسبة المواصفات والمقاسات الذكية للتسعير المباشر",
+      tr: "Doğrudan Fiyatlandırma İçin Akıllı Ölçü Hesaplayıcı",
+      en: "Smart Dimensions & Pricing Calculator"
+    },
+    dimensionsTitle: {
+      ar: "الأبعاد والقياسات (بالسنتيمتر - cm)",
+      tr: "Ölçüler ve Boyutlar (cm)",
+      en: "Dimensions & Measurements (cm)"
+    },
+    widthLabel: {
+      ar: "العرض (W) - سم",
+      tr: "En (W) - cm",
+      en: "Width (W) - cm"
+    },
+    heightLabel: {
+      ar: "الارتفاع (H) - سم",
+      tr: "Boy (H) - cm",
+      en: "Height (H) - cm"
+    },
+    specsOptions: {
+      ar: "المواصفات والخيارات المتاحة:",
+      tr: "Seçenekler:",
+      en: "Available Options & Specs:"
+    },
+    quantityLabel: {
+      ar: "الكمية المطلوبة",
+      tr: "Adet",
+      en: "Quantity"
+    },
+    basePrintPrice: {
+      ar: "سعر الطباعة الأساسي:",
+      tr: "Baskı Tutarı:",
+      en: "Base Print Price:"
+    },
+    proDesignFeeLabel: {
+      ar: "خدمة التصميم الاحترافي:",
+      tr: "Tasarım Hizmet Bedeli:",
+      en: "Design Service Fee:"
+    },
+    totalFinalPrice: {
+      ar: "السعر الإجمالي النهائي:",
+      tr: "Toplam Tutar:",
+      en: "Total Final Price:"
+    },
+    orderNotesLabel: {
+      ar: "ملاحظات إضافية على الطلب (اختياري)",
+      tr: "Ek Notlar (Opsiyonel)",
+      en: "Additional Order Notes (Optional)"
+    },
+    orderNotesPlaceholder: {
+      ar: "اكتب أي تفاصيل أخرى أو تعليمات خاصة هنا...",
+      tr: "Detayları buraya yazın...",
+      en: "Write any additional instructions or special notes here..."
+    },
+    productDescHeader: {
+      ar: "تفاصيل المنتج ووصفه:",
+      tr: "Ürün Açıklaması & Detayları:",
+      en: "Product Description & Details:"
+    },
+    avgRatingLabel: {
+      ar: "متوسط تقييم المنتج",
+      tr: "Ürün Ortalama Puanı",
+      en: "Average Product Rating"
+    },
+    historicalReviews: {
+      ar: "تقييم تاريخي",
+      tr: "Geçmiş Değerlendirme",
+      en: "reviews"
+    },
+    reviewSuccessTitle: {
+      ar: "تمت إضافة تقييمك بنجاح!",
+      tr: "Değerlendirmeniz başarıyla eklendi!",
+      en: "Review added successfully!"
+    },
+    reviewSuccessDesc: {
+      ar: "شكراً لمشاركتك رأيك القيمة معنا.",
+      tr: "Değerli görüşlerinizi paylaştığınız için teşekkür ederiz.",
+      en: "Thank you for sharing your feedback with us."
+    },
+    writeAnotherReview: {
+      ar: "كتابة تقييم آخر",
+      tr: "Yeni bir değerlendirme yaz",
+      en: "Write another review"
+    },
+    addReviewTitle: {
+      ar: "أضف تقييمك الشخصي ورأيك",
+      tr: "Kişisel Değerlendirmenizi Yazın",
+      en: "Add your review & rating"
+    },
+    yourNamePlaceholder: {
+      ar: "اسمك الكريم",
+      tr: "Adınız",
+      en: "Your Name"
+    },
+    submitReview: {
+      ar: "نشر التقييم",
+      tr: "Değerlendirmeyi Yayınla",
+      en: "Submit Review"
+    },
+    reviewCommentPlaceholder: {
+      ar: "اكتب رأيك عن جودة المنتج والخدمة هنا...",
+      tr: "Ürün kalitesi ve hizmet hakkındaki görüşlerinizi buraya yazın...",
+      en: "Write your review about product quality and service..."
+    },
+    customerReviewsTitle: {
+      ar: "تعليقات وآراء الزبائن",
+      tr: "Müşteri Yorumları",
+      en: "Customer Reviews"
+    },
+    noReviewsYet: {
+      ar: "لا توجد تعليقات بعد لهذا المنتج.",
+      tr: "Bu ürün için henüz yorum yapılmamış.",
+      en: "No reviews yet for this product."
+    },
+    addToCartBtn: {
+      ar: "إضافة للسلة وإتمام الطلب",
+      tr: "Sepete Ekle",
+      en: "Add to Cart"
+    }
+  },
+
+  widgets: {
+    quickShortcuts: {
+      ar: "اختصارات سريعة لأهم منتجاتنا",
+      tr: "En Popüler Ürünlerimizin Hızlı Kısayolları",
+      en: "Quick Shortcuts to Our Top Products"
+    },
+    safeShopping: {
+      ar: "التسوق والدفع الآمن 100%",
+      tr: "Güvenli Alışveriş ve Ödeme",
+      en: "100% Safe Shopping & Payments"
+    },
+    trustCertificates: {
+      ar: "شهادات الجودة والحماية والاعتماد",
+      tr: "Güvenlik ve Kalite Sertifikaları",
+      en: "Quality, Security & Trust Certificates"
+    },
+    bestsellersTitle: {
+      ar: "الأكثر طلباً",
+      tr: "En Çok Satanlar",
+      en: "Bestsellers"
+    },
+    bestsellersDesc: {
+      ar: "خدماتنا الإعلانية ومطبوعاتنا الأكثر طلباً ورواجاً في تركيا",
+      tr: "Türkiye'de en çok tercih edilen reklam ve baskı çözümlerimiz",
+      en: "Our most demanded printing and advertising services in Turkey"
+    },
+    viewAllProducts: {
+      ar: "عرض كل المنتجات",
+      tr: "Tüm Ürünleri Gör",
+      en: "View All Products"
+    }
+  }
+} as const;
+
+/**
+ * 27 Official Print & Signage Categories Multilingual Dictionary
+ */
+export const CATEGORIES_DICTIONARY: Record<number, { ar: string; tr: string; en: string }> = {
+  1: { ar: "خدمات التصميم", tr: "Tasarım Hizmetleri", en: "Design Services" },
+  2: { ar: "اللوحات والآرمات", tr: "Tabela & Kutu Harf", en: "Signage & Box Letters" },
+  3: { ar: "ستيكر وفينيل الواجهات", tr: "Cam Giydirme & Folyo", en: "Glass Sticker & Vinyl" },
+  4: { ar: "طباعة UV مسطحة", tr: "UV Düz Baskı", en: "Rigid Surface UV Printing" },
+  5: { ar: "الأعلام والرايات", tr: "Bayrak & Flama", en: "Flag Products" },
+  6: { ar: "الرول اب والستاندات", tr: "Display & Stand", en: "Display & Exhibition" },
+  7: { ar: "ورق الجدران واللوحات الجدارية", tr: "Duvar Kağıdı & Tablo", en: "Wallpaper & Billboard" },
+  8: { ar: "الديكور الداخلي والتركيب", tr: "Dekorasyon & Montaj", en: "Decoration & Installation" },
+  9: { ar: "كروت الفيزيت وبطاقات الأعمال", tr: "Kartvizit Baskı", en: "Business Cards" },
+  10: { ar: "المغناطيس الإعلاني", tr: "Magnet Baskı", en: "Magnet Printing" },
+  11: { ar: "الملصقات والستيكرات", tr: "Sticker & Etiket", en: "Sticker & Label Printing" },
+  12: { ar: "البروشورات والفلايرات", tr: "Broşür & El İlanı", en: "Brochure & Flyer" },
+  13: { ar: "المطبوعات الورقية والأختام", tr: "Kurumsal Evrak & Kaşe", en: "Corporate Printing & Stamps" },
+  14: { ar: "العلب والتغليف والكرتون", tr: "Ambalaj & Kutu", en: "Packaging & Box" },
+  15: { ar: "مستلزمات المطاعم والكافيهات", tr: "Restoran & Kafe", en: "Restaurant & Cafe" },
+  16: { ar: "مستلزمات وتغليف السيارات", tr: "Araç Giydirme & Plaka", en: "Vehicle Products" },
+  17: { ar: "الملابس والمنسوجات واليونيفورم", tr: "Tekstil & Baskılı Tişört", en: "Textile & Clothing" },
+  18: { ar: "الهدايا الدعائية والترويجية", tr: "Promosyon Ürünleri", en: "Promotional Gifts" },
+  19: { ar: "الطباعة الشخصية والصور", tr: "Kişiye Özel Baskı", en: "Personalized Printing" },
+  20: { ar: "الخشب والقص الليزري", tr: "Ahşap & Lazer Kesim", en: "Wood & Laser" },
+  21: { ar: "مستلزمات الأعراس والمناسبات", tr: "Düğün & Davetiye", en: "Engagement & Weddings" },
+  22: { ar: "الريزن والإيبوكسي", tr: "Epoksi & Reçine", en: "Resin & Epoxy" },
+  23: { ar: "التسويق الرقمي وإدارة الحملات", tr: "Dijital Pazarlama & Sosyal Medya", en: "Digital Marketing" },
+  24: { ar: "التصوير الفوتوغرافي والإنتاج", tr: "Fotoğraf & Prodüksiyon", en: "Photography & Production" },
+  25: { ar: "معدات ومستلزمات التصوير", tr: "Fotoğraf Ekipmanları", en: "Photography Equipment" },
+  26: { ar: "خدمات التركيب والصيانة", tr: "Montaj & Bakım Servisi", en: "Installation Services" },
+  27: { ar: "البرمجيات والحلول الرقمية", tr: "Yazılım & Dijital Çözümler", en: "Software & Digital Services" }
+};
+
+/**
+ * 7 Primary Industry Sectors Multilingual Dictionary
+ */
+export const SECTORS_DICTIONARY = [
+  { id: 27, icon: 'fa-laptop-code', ar: 'البرمجيات والحلول الرقمية', tr: 'Yazılım & Dijital Çözümler', en: 'Software & Digital Services' },
+  { id: 1, icon: 'fa-pencil-ruler', ar: 'خدمات التصميم الاحترافي', tr: 'Tasarım Hizmetleri', en: 'Design Services' },
+  { id: 2, icon: 'fa-store', ar: 'اللوحات والآرمات والنيون', tr: 'Tabela & Kutu Harf', en: 'Signage & Box Letters' },
+  { id: 9, icon: 'fa-id-card', ar: 'كروت الفيزيت والمطبوعات الورقية', tr: 'Kartvizit & Matbaa', en: 'Business Cards & Printing' },
+  { id: 14, icon: 'fa-box', ar: 'العلب والتغليف والكرتون', tr: 'Ambalaj & Kutu', en: 'Packaging & Box' },
+  { id: 17, icon: 'fa-tshirt', ar: 'الملابس واليونيفورم والمنسوجات', tr: 'Tekstil & İş Kıyafeti', en: 'Textile & Clothing' },
+  { id: 18, icon: 'fa-gift', ar: 'الهدايا الدعائية والترويجية', tr: 'Promosyon & Hediyelik', en: 'Promotional Gifts' }
+];
+
+/**
+ * Common Product Overrides for English Catalog
+ */
+const PRODUCTS_EN_OVERRIDES: Record<string, { name: string; desc?: string }> = {
+  "LOGO": {
+    name: "Professional Logo & Corporate Identity Design",
+    desc: "Complete corporate identity design with professional vector files (AI, PDF, SVG, PNG) ready for all print and signage media."
+  },
+  "KARTVIZIT": {
+    name: "Luxury Matte Coated Business Cards",
+    desc: "Standard 8.5x5.5 cm size with 350g thick cardboard, matte lamination on both sides with vibrant color guarantee."
+  },
+  "BANNER": {
+    name: "Heavy-Duty Vinyl Banner (Flex)",
+    desc: "440g high-durability vinyl banner with brass grommets every 50 cm, weather-proof for outdoor building advertising."
+  },
+  "FOIL": {
+    name: "Glossy Waterproof Adhesive Vinyl",
+    desc: "High-resolution digital UV printing on self-adhesive vinyl for shop windows, storefronts and flat surfaces."
+  },
+  "FLYER": {
+    name: "A5 Full-Color Glossy Promotional Flyers",
+    desc: "135g glossy paper with double-sided offset printing, sharp text and vibrant images for marketing campaigns."
+  },
+  "T-SHIRT": {
+    name: "Custom Printed Cotton T-Shirt",
+    desc: "100% premium Turkish cotton with long-lasting DTF textile print that withstands washing without fading."
+  },
+  "BOX-CARTON": {
+    name: "Custom Printed Cardboard Product Packaging",
+    desc: "Custom-sized product packaging box made from durable cardboard with gloss or matte finish."
+  },
+  "FLAG-SAIL": {
+    name: "3-Meter Outdoor Sail Feather Flag",
+    desc: "High-visibility beach flag with water-filled weighted base and durable flexible pole for store promotions."
+  },
+  "SIGN-ILLUMINATED": {
+    name: "Illuminated 3D Acrylic Box Letter Sign",
+    desc: "Waterproof aluminum/acrylic 3D channel letters with internal Samsung LED modules for bright store facade."
+  },
+  "MUG": {
+    name: "Custom Sublimation Ceramic Mug",
+    desc: "Premium white ceramic mug with vibrant photo and logo print, microwave and dishwasher safe."
+  }
+};
+
+Object.assign(TRANSLATIONS, {
+  checkout: {
+    title: {
+      ar: "إتمام المعاملة والتحاسب",
+      tr: "Ödeme ve Sipariş Onayı",
+      en: "Checkout & Order Confirmation"
+    },
+    payment: {
+      success: {
+        ar: "تمت عملية الدفع وتأكيد طلبكم بنجاح! يسعدنا بدء تنفيذ مطبوعاتكم بأعلى معايير الدقة والاحترافية.",
+        tr: "Ödemeniz başarıyla alındı ve siparişiniz onaylandı! Baskı sürecine derhal başlanacaktır.",
+        en: "Payment successful and your order has been confirmed! Printing production will begin immediately."
+      },
+      failed: {
+        ar: "عذراً، تعذر إتمام عملية الدفع. يرجى مراجعة تفاصيل البطاقة المصرفية أو اختيار الدفع عبر التحويل البنكي المباشر.",
+        tr: "Ödeme işlemi başarısız oldu. Lütfen kart bilgilerinizi kontrol edin veya Havale/EFT yöntemini seçin.",
+        en: "Payment failed. Please check your card details or select Direct Bank Transfer."
+      },
+      processing: {
+        ar: "جاري معالجة المعاملة المالية عبر البوابة الآمنة...",
+        tr: "Ödeme güvenli ödeme altyapısı üzerinden işleniyor...",
+        en: "Processing payment securely via payment gateway..."
+      }
+    },
+    steps: {
+      review: {
+        ar: "1. مراجعة المنتجات والمواصفات",
+        tr: "1. Ürün ve Özellik İnceleme",
+        en: "1. Review Items & Specifications"
+      },
+      address: {
+        ar: "2. عنوان التسليم والشحن التجاري",
+        tr: "2. Teslimat ve Fatura Adresi",
+        en: "2. Delivery & Invoicing Address"
+      },
+      payment: {
+        ar: "3. طريقة الدفع وتأكيد الطلب",
+        tr: "3. Ödeme Yöntemi ve Onay",
+        en: "3. Payment Method & Confirmation"
+      }
+    },
+    shippingMethod: {
+      ar: "خيارات الشحن واللوجستيات",
+      tr: "Kargo ve Lojistik Seçenekleri",
+      en: "Shipping & Logistics Options"
+    },
+    expressShipping: {
+      ar: "شحن سريع لكافة الولايات التركية عبر شركة العلاء اللوجستية",
+      tr: "Alaa Logistics ile Tüm Türkiye'ye Hızlı Kargo",
+      en: "Express Delivery to all Turkish provinces via Alaa Logistics"
+    },
+    bankTransfer: {
+      title: {
+        ar: "التحويل البنكي المباشر (Iban / Havale / EFT)",
+        tr: "Banka Havalesi / EFT",
+        en: "Direct Bank Transfer (Iban / Havale / EFT)"
+      },
+      instructions: {
+        ar: "يرجى تحويل المبلغ الإجمالي إلى الحساب البنكي الرسمي أدناه وكتابة رقم الطلب في ملاحظات التحويل لسرعة الاعتماد والتنفيذ.",
+        tr: "Lütfen toplam tutarı aşağıdaki resmi banka hesabımıza transfer edin ve açıklama kısmına sipariş numaranızı yazın.",
+        en: "Please transfer the total amount to our official bank account below and include your order number in the transfer notes."
+      }
+    },
+    orderSummary: {
+      ar: "ملخص الطلب والفاتورة الضريبية",
+      tr: "Sipariş Özeti ve Fatura",
+      en: "Order Summary & Tax Invoice"
+    }
+  },
+
+  auth: {
+    login: {
+      ar: "تسجيل الدخول إلى حسابك التجاري",
+      tr: "Giriş Yap",
+      en: "Sign In to Your Account"
+    },
+    register: {
+      ar: "إنشاء حساب شركة أو عميل جديد",
+      tr: "Yeni Hesap Oluştur",
+      en: "Create New Account"
+    },
+    googleLogin: {
+      ar: "تسجيل الدخول السريع عبر Google",
+      tr: "Google ile Hızlı Giriş Yap",
+      en: "Fast Sign In with Google"
+    },
+    forgotPassword: {
+      ar: "نسيت كلمة المرور؟",
+      tr: "Şifremi Unuttum?",
+      en: "Forgot Password?"
+    },
+    emailLabel: {
+      ar: "البريد الإلكتروني التجاري",
+      tr: "E-posta Adresi",
+      en: "Business Email"
+    },
+    passwordLabel: {
+      ar: "كلمة المرور 🔒",
+      tr: "Şifre 🔒",
+      en: "Password 🔒"
+    },
+    fullNameLabel: {
+      ar: "الاسم الكامل / اسم الشركة",
+      tr: "Ad Soyad / Firma Adı",
+      en: "Full Name / Company Name"
+    },
+    phoneLabel: {
+      ar: "رقم الهاتف والتواصل",
+      tr: "Telefon Numarası",
+      en: "Phone Number"
+    },
+    loginSuccess: {
+      ar: "أهلاً بك مجدداً! تم تسجيل الدخول إلى حسابك بنجاح.",
+      tr: "Hoş geldiniz! Hesabınıza başarıyla giriş yapıldı.",
+      en: "Welcome back! Signed in to your account successfully."
+    },
+    registerSuccess: {
+      ar: "تهانينا! تم إنشاء حسابك التجاري وتسجيل الدخول بنجاح.",
+      tr: "Tebrikler! Kurumsal hesabınız oluşturuldu ve giriş yapıldı.",
+      en: "Congratulations! Account created and signed in successfully."
+    },
+    securityNotice: {
+      ar: "🛡️ بياناتك ومعاملاتك محمية بأعلى مشفرات الأمان SSL وبنوك البيانات المعتمدة.",
+      tr: "🛡️ Verileriniz ve işlemleriniz 256-bit SSL ve yüksek güvenlik standartları ile korunmaktadır.",
+      en: "🛡️ Your data and transactions are protected with SSL encryption and enterprise security."
+    }
+  },
+
+  admin: {
+    dashboardTitle: {
+      ar: "لوحة التحكم والإدارة التنفيذية - شركة العلاء",
+      tr: "Yönetim Paneli & Yönetici Konsolu",
+      en: "Executive Dashboard & Admin Panel"
+    },
+    ordersOverview: {
+      ar: "إدارة وسجل الطلبات الحية",
+      tr: "Sipariş Yönetimi ve Canlı Takip",
+      en: "Live Orders Management & History"
+    },
+    financialPL: {
+      ar: "التقارير المالية والأرباح والخسائر",
+      tr: "Finansal Raporlar ve Kar/Zarar Tablosu",
+      en: "Financial Reports & P&L Analysis"
+    },
+    inventoryManagement: {
+      ar: "إدارة المنتجات والمخزون المباشر",
+      tr: "Ürün ve Stok Yönetimi",
+      en: "Products & Live Inventory Management"
+    },
+    customersManager: {
+      ar: "قاعدة بيانات العملاء والشركات",
+      tr: "Müşteri ve Kurumsal Kimlik Veritabanı",
+      en: "Customers & Corporate Accounts Database"
+    },
+    systemLogs: {
+      ar: "سجلات النظام والتدقيق الأمني (Audit Logs)",
+      tr: "Sistem Logları ve Güvenlik Denetimi",
+      en: "System Logs & Security Audit Logs"
+    },
+    updateStatus: {
+      ar: "تحديث حالة الطلب والإنتاج",
+      tr: "Sipariş ve Üretim Durumunu Güncelle",
+      en: "Update Order & Production Status"
+    }
+  },
+
+  notifications: {
+    orderCreated: {
+      ar: "تم استلام طلبكم الجديد رقم #{id} بنجاح وجاري مراجعة ملفات التصميم.",
+      tr: "#{id} numaralı yeni siparişiniz alındı, tasarım dosyaları inceleniyor.",
+      en: "Your new order #{id} has been received and design files are being reviewed."
+    },
+    orderShipped: {
+      ar: "بشرى سارة! تم تجهيز طلبكم رقم #{id} وشحنه عبر شركة اللوجستيات. رمز التتبع: {tracking}",
+      tr: "Müjde! #{id} numaralı siparişiniz kargoya verildi. Takip Kodu: {tracking}",
+      en: "Great news! Your order #{id} has been shipped. Tracking Code: {tracking}"
+    },
+    orderDelivered: {
+      ar: "تم تسليم الطلب رقم #{id} بنجاح. شكراً لاختياركم شركة العلاء للدعاية والإعلان!",
+      tr: "#{id} numaralı siparişiniz teslim edildi. Alaa Reklam'ı tercih ettiğiniz için teşekkür ederiz!",
+      en: "Order #{id} delivered successfully. Thank you for choosing Alaa Reklam!"
+    },
+    cartReminder: {
+      ar: "تذكير: لديك منتجات مخصصة تنتظر إكمال الشراء في سلة التسوق!",
+      tr: "Hatırlatma: Sepetinizde tamamlanmayı bekleyen siparişiniz var!",
+      en: "Reminder: You have customized items waiting in your shopping cart!"
+    }
+  },
+
+  emails: {
+    orderConfirmSubject: {
+      ar: "تأكيد الطلب والفاتورة الرسمية - شركة العلاء للدعاية والإعلان (طلب رقم #{id})",
+      tr: "Sipariş Onayı ve Fatura - Alaa Reklam (Sipariş No: #{id})",
+      en: "Order Confirmation & Invoice - Alaa Reklam (Order #{id})"
+    },
+    invoiceNotice: {
+      ar: "مرفق مع هذا البريد الفاتورة الضريبية الرسمية لطلبك رقم #{id}.",
+      tr: "#{id} numaralı siparişinize ait resmi fatura ekte yer almaktadır.",
+      en: "Attached is the official tax invoice for your order #{id}."
+    }
+  },
+
+  errors: {
+    network: {
+      ar: "تعذر الاتصال بالخادم. يرجى التحقق من اتصال الإنترنت وإعادة المحاولة.",
+      tr: "Sunucuya bağlanılamadı. Lütfen internet bağlantınızı kontrol edip tekrar deneyin.",
+      en: "Network error. Please check your internet connection and try again."
+    },
+    unauthorized: {
+      ar: "عذراً، يتطلب الوصول إلى هذه الصفحة تسجيل دخول نَشِط بحساب مصرح له.",
+      tr: "Bu sayfaya erişmek için yetkili bir hesapla giriş yapmanız gerekmektedir.",
+      en: "Unauthorized access. Active authenticated account required."
+    },
+    paymentFailed: {
+      ar: "تعذر إتمام الدفع بالبطاقة المصرفية. يرجى التأكد من رصيد البطاقة أو استخدام بطاقة أخرى.",
+      tr: "Kredi kartı ödemesi tamamlanamadı. Lütfen kart limitinizi kontrol edin veya farklı bir kart deneyin.",
+      en: "Payment process failed. Please check your card balance or try another card."
+    },
+    notFound: {
+      ar: "الصفحة أو المنتج المطلوب غير موجود أو تم نقله إلى عنوان آخر.",
+      tr: "Aradığınız sayfa veya ürün bulunamadı.",
+      en: "The requested page or product was not found."
+    },
+    fieldRequired: {
+      ar: "يرجى تعبئة هذا الحقل الإجباري للمتابعة.",
+      tr: "Devam etmek için lütfen bu zorunlu alanı doldurun.",
+      en: "Please fill in this required field to proceed."
+    },
+    sessionExpired: {
+      ar: "انتهت جلسة الدخول لحمايتك الأمنية. يرجى تسجيل الدخول مرة أخرى.",
+      tr: "Güvenliğiniz için oturum süreniz doldu. Lütfen tekrar giriş yapın.",
+      en: "Session expired for your security. Please sign in again."
+    }
+  },
+
+  a11y: {
+    closeModal: {
+      ar: "إغلاق النافذة المنبثقة",
+      tr: "Pencereyi Kapat",
+      en: "Close Modal Window"
+    },
+    openCart: {
+      ar: "فتح سلة المشتريات",
+      tr: "Sepeti Aç",
+      en: "Open Shopping Cart"
+    },
+    openMenu: {
+      ar: "فتح القائمة الرئيسية",
+      tr: "Ana Menüyü Aç",
+      en: "Open Main Menu"
+    },
+    increaseQty: {
+      ar: "زيادة الكمية بمقدار 1",
+      tr: "Miktarı 1 Arttır",
+      en: "Increase Quantity by 1"
+    },
+    decreaseQty: {
+      ar: "إنقاص الكمية بمقدار 1",
+      tr: "Miktarı 1 Azalt",
+      en: "Decrease Quantity by 1"
+    },
+    deleteItem: {
+      ar: "حذف المنتج من السلة",
+      tr: "Ürünü Sepetten Sil",
+      en: "Remove Item from Cart"
+    },
+    toggleFavorite: {
+      ar: "إضافة أو إزالة من المفضلة",
+      tr: "Favorilere Ekle / Çıkar",
+      en: "Toggle Favorite Status"
+    },
+    search: {
+      ar: "ابحث في المتجر والمطبوعات",
+      tr: "Mağazada Ara",
+      en: "Search Shop & Products"
+    },
+    selectLanguage: {
+      ar: "تغيير لغة العرض والواجهة",
+      tr: "Dil Seçimi",
+      en: "Select Display Language"
+    }
+  }
+});
+
+/**
+ * Universal lookup function: supports dotted paths (e.g. 'checkout.payment.success') or flat keys
+ */
+export function t(
+  keyPath: string,
+  lang: Lang = 'ar',
+  paramsOrFallback?: Record<string, string | number> | string,
+  optionalFallback?: string
+): string {
+  const params = typeof paramsOrFallback === 'object' ? paramsOrFallback : undefined;
+  const fallback = typeof paramsOrFallback === 'string' ? paramsOrFallback : optionalFallback;
+
+  const parts = keyPath.split('.');
+  let current: any = TRANSLATIONS;
+  for (const part of parts) {
+    if (current && typeof current === 'object' && part in current) {
+      current = current[part];
+    } else {
+      current = undefined;
+      break;
+    }
+  }
+
+  let text: string | undefined = undefined;
+  if (current && typeof current === 'object' && current[lang]) {
+    text = current[lang];
+  } else {
+    // Check top-level common dictionary fallback
+    const commonItem = (TRANSLATIONS.common as any)[keyPath] || (TRANSLATIONS.nav as any)[keyPath];
+    if (commonItem && commonItem[lang]) {
+      text = commonItem[lang];
+    }
+  }
+
+  if (!text) {
+    text = fallback || keyPath;
+  }
+
+  if (params && text) {
+    for (const [k, v] of Object.entries(params)) {
+      text = text.replace(new RegExp(`\\{${k}\\}`, 'g'), String(v))
+                 .replace(new RegExp(`:${k}\\b`, 'g'), String(v));
+    }
+  }
+
+  return text;
+}
+
+/**
+ * Triple-language helper: returns ar, en or tr based on lang
+ */
+export function tr(ar: string, trVal: string, en: string, lang: Lang): string {
+  if (lang === 'ar') return ar;
+  if (lang === 'en') return en;
+  return trVal;
+}
+
+/**
+ * Get category name in user language
+ */
+export function getCategoryName(cat: Category | { id: number; nameAr?: string; nameTr?: string; name?: string }, lang: Lang): string {
+  const dict = CATEGORIES_DICTIONARY[cat.id];
+  if (dict) {
+    if (lang === 'ar') return dict.ar;
+    if (lang === 'en') return dict.en;
+    return dict.tr;
+  }
+  if (lang === 'ar') return (cat as any).nameAr || (cat as any).name || '';
+  if (lang === 'en') return (cat as any).nameTr || (cat as any).name || '';
+  return (cat as any).nameTr || (cat as any).name || '';
+}
+
+/**
+ * Get product name in user language
+ */
+export function getProductName(prod: Product | { id: string; nameAr: string; nameTr: string }, lang: Lang): string {
+  if (!prod) return '';
+  if (lang === 'ar') return prod.nameAr;
+  if (lang === 'tr') return prod.nameTr;
+
+  // Check overrides first
+  if (PRODUCTS_EN_OVERRIDES[prod.id]) {
+    return PRODUCTS_EN_OVERRIDES[prod.id].name;
+  }
+
+  // Intelligent translation from Turkish
+  let name = prod.nameTr;
+  name = name
+    .replace(/Işıklı Tabela/gi, "Illuminated Signboard")
+    .replace(/Kutu Harf Tabela/gi, "3D Box Letter Sign")
+    .replace(/Kutu Harf/gi, "3D Channel Letters")
+    .replace(/Tabela/gi, "Signage")
+    .replace(/Şeffaf Kartvizit/gi, "Transparent Business Cards")
+    .replace(/Kabartma Laklı Kartvizit/gi, "Embossed Spot UV Business Cards")
+    .replace(/Lüks Kartvizit/gi, "Luxury Business Cards")
+    .replace(/Kartvizit/gi, "Business Cards")
+    .replace(/Yelken Bayrak/gi, "Sail Teardrop Flag")
+    .replace(/Masa Bayrağı/gi, "Desk & Office Flag")
+    .replace(/Makam Bayrağı/gi, "Executive Flagpole")
+    .replace(/Bayrak/gi, "Flag")
+    .replace(/Kuşe El İlanı/gi, "Glossy Flyer")
+    .replace(/El İlanı/gi, "Flyer")
+    .replace(/Broşür/gi, "Brochure")
+    .replace(/Katalog/gi, "Catalog")
+    .replace(/Rulo Etiket/gi, "Roll Stickers")
+    .replace(/Sticker Baskı/gi, "Custom Stickers")
+    .replace(/Etiket Baskı/gi, "Label Printing")
+    .replace(/Etiket/gi, "Sticker & Label")
+    .replace(/Sticker/gi, "Sticker")
+    .replace(/Karton Kutu/gi, "Cardboard Box")
+    .replace(/Karton Çanta/gi, "Paper Shopping Bag")
+    .replace(/Bez Çanta/gi, "Tote Cloth Bag")
+    .replace(/Ambalaj/gi, "Packaging")
+    .replace(/Kutu/gi, "Box")
+    .replace(/Baskılı Tişört/gi, "Custom Printed T-Shirt")
+    .replace(/İş Kıyafeti/gi, "Corporate Uniform")
+    .replace(/Tişört/gi, "T-Shirt")
+    .replace(/Şapka/gi, "Custom Cap")
+    .replace(/Otomatik Kaşe/gi, "Self-Inking Stamp")
+    .replace(/Kaşe/gi, "Rubber Stamp")
+    .replace(/Kupa Bardak/gi, "Ceramic Mug")
+    .replace(/Promosyon Kalem/gi, "Promotional Pen")
+    .replace(/Baskı/gi, "Printing")
+    .replace(/Afiş/gi, "Poster Banner")
+    .replace(/Folyo/gi, "Vinyl Foil")
+    .replace(/Mat Selefon/gi, "Matte Lamination")
+    .replace(/Parlak Selefon/gi, "Glossy Lamination");
+
+  return name;
+}
+
+/**
+ * Get product description in user language
+ */
+export function getProductDesc(prod: Product | { id: string; descAr: string; descTr?: string }, lang: Lang): string {
+  if (!prod) return '';
+  if (lang === 'ar') return prod.descAr;
+  if (lang === 'tr') return prod.descTr || prod.descAr;
+
+  if (PRODUCTS_EN_OVERRIDES[prod.id]?.desc) {
+    return PRODUCTS_EN_OVERRIDES[prod.id].desc!;
+  }
+
+  if (prod.descTr) {
+    let desc = prod.descTr;
+    desc = desc
+      .replace(/kaliteli baskı/gi, "high-quality printing")
+      .replace(/hızlı teslimat/gi, "fast delivery")
+      .replace(/özel tasarım/gi, "custom design")
+      .replace(/en uygun fiyat/gi, "best factory price")
+      .replace(/siparişe özel/gi, "made-to-order");
+    return desc;
+  }
+
+  return prod.descAr;
+}
+
+/**
+ * Synchronizes HTML direction, lang attribute, and active typography
+ */
+export function applyPageTranslation(targetLang: Lang) {
+  if (typeof window === 'undefined') return;
+  try {
+    document.documentElement.dir = targetLang === 'ar' ? 'rtl' : 'ltr';
+    document.documentElement.lang = targetLang;
+    
+    if (targetLang === 'ar') {
+      document.body.classList.remove('font-sans');
+      document.body.classList.add('font-cairo');
+    } else {
+      document.body.classList.remove('font-cairo');
+      document.body.classList.add('font-sans');
+    }
+
+    // Clear legacy Google Translate cookies & remove artifacts
+    document.cookie = "googtrans=; expires=Thu, 01 Jan 1970 00:00:00 UTC; path=/;";
+    if (window.location.hostname) {
+      document.cookie = `googtrans=; expires=Thu, 01 Jan 1970 00:00:00 UTC; path=/; domain=${window.location.hostname};`;
+      document.cookie = `googtrans=; expires=Thu, 01 Jan 1970 00:00:00 UTC; path=/; domain=.${window.location.hostname};`;
+    }
+
+    const banner = document.querySelector('.goog-te-banner-frame');
+    if (banner) banner.remove();
+    const skiptranslate = document.querySelectorAll('.skiptranslate');
+    skiptranslate.forEach(el => el.remove());
+    if (document.body) {
+      document.body.style.top = '0px';
+    }
+  } catch (_) {}
+}
+
+/**
+ * React Translation Hook helper for components
+ */
+export function useTranslation(lang: Lang) {
+  return {
+    t: (keyPath: string, paramsOrFallback?: Record<string, string | number> | string, fallbackText?: string) =>
+      t(keyPath, lang, paramsOrFallback, fallbackText),
+    lang
+  };
+}

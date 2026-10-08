@@ -1,5 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Lang, SpinWheelConfig, SpinWheelPrize, Coupon } from '../types';
+import { checkRateLimit, SPIN_WHEEL_RATE_LIMIT_CONFIG } from '../utils/rateLimiter';
+import { authFetch } from '../utils/authFetch';
 
 interface SpinWheelModalProps {
   userId: string;
@@ -65,16 +67,23 @@ export const SpinWheelModal: React.FC<SpinWheelModalProps> = ({
   const handleSpin = async () => {
     if (isSpinning || loadingConfig) return;
 
+    // 🛡️ Client-Side Anti-Spam Rate Limit Check
+    const rateCheck = checkRateLimit(userId || 'anonymous_user', SPIN_WHEEL_RATE_LIMIT_CONFIG, lang);
+    if (!rateCheck.allowed) {
+      setErrorMessage(rateCheck.errorMessage);
+      return;
+    }
+
     setIsSpinning(true);
     setErrorMessage(null);
     setWonCoupon(null);
     setWonPrize(null);
 
     try {
-      const res = await fetch('/api/spin-wheel', {
+      const res = await authFetch('/api/spin-wheel', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ userId, triggerType })
+        body: JSON.stringify({ triggerType })
       });
       const data = await res.json();
 

@@ -142,7 +142,9 @@ ${productsCatalog}
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           prompt: userQuery,
-          systemInstruction: systemContext
+          mode: 'chat',
+          lang,
+          productsCatalog
         })
       });
 
@@ -201,10 +203,14 @@ ${productsCatalog}
       setMessages(prev => [...prev, {
         id: Date.now().toString(),
         text: lang === 'ar' 
-          ? 'نعتذر عن الضغط البسيط حالياً. يمكنك الاتصال بنا هاتفياً مباشرة أو تصفح كافة خدماتنا في الكتالوج!' 
-          : 'Geçici bir yoğunluk var. Lütfen doğrudan telefon hattımızdan bizimle iletişime geçin.',
+          ? 'حدث خطأ مؤقت أثناء معالجة الطلب. يمكنك إعادة المحاولة أو التواصل معنا مباشرة عبر الواتساب.' 
+          : 'Geçici bir hata oluştu. Lütfen tekrar deneyin veya WhatsApp üzerinden bizimle iletişime geçin.',
         sender: 'ai',
-        timestamp: new Date()
+        timestamp: new Date(),
+        options: [
+          { text: lang === 'ar' ? '🔄 إعادة المحاولة' : '🔄 Tekrar Dene', query: userQuery },
+          { text: lang === 'ar' ? '💬 تواصل واتساب' : '💬 WhatsApp İletişim', query: 'أريد التواصل مع خدمة العملاء عبر الواتساب.' }
+        ]
       }]);
     } finally {
       setIsTyping(false);
@@ -341,8 +347,7 @@ ${productsCatalog}
                               <img
                                 src={prod.image}
                                 alt={prodName}
-                                className="w-12 h-12 rounded-lg object-cover border border-slate-200 dark:border-slate-700 shrink-0"
-                              />
+                                className="w-12 h-12 rounded-lg object-cover border border-slate-200 dark:border-slate-700 shrink-0" loading="lazy" decoding="async" />
                               <div>
                                 <h4 className="font-extrabold text-slate-900 dark:text-white text-xs line-clamp-1">{prodName}</h4>
                                 <p className="text-[10px] text-slate-500 dark:text-slate-400 line-clamp-1">{prodDesc}</p>

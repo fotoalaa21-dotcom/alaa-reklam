@@ -2,6 +2,8 @@ import React, { useState, useEffect, useMemo, memo } from 'react';
 import { Lang, Product, CartItem, User } from '../types';
 import { getProductRatingData } from '../ratings';
 import { useCurrency } from '../CurrencyContext';
+import { getOptimizedImageUrl } from '../utils/cloudinary';
+import { t, getProductName } from '../src/utils/translations';
 
 interface ProductCardProps {
   product: Product;
@@ -38,6 +40,14 @@ const ProductCard: React.FC<ProductCardProps> = ({
       return true;
     }
   });
+
+  const isUserLoggedIn = Boolean(
+    currentUser || 
+    (typeof window !== 'undefined' && (
+      localStorage.getItem('alaa_logged_in_user') || 
+      localStorage.getItem('alaa_user_session')
+    ))
+  );
 
   const soldCount = useMemo(() => {
     if (!product?.id) return 45;
@@ -80,7 +90,7 @@ const ProductCard: React.FC<ProductCardProps> = ({
   const formattedBase = formatPrice(basePrice);
   let priceDisplay = formattedBase;
   if (product.variants && product.variants.some(v => v.price)) {
-    priceDisplay = lang === 'ar' ? `${formattedBase} يبدأ` : `${formattedBase} Başlıyor`;
+    priceDisplay = lang === 'ar' ? `${formattedBase} يبدأ` : lang === 'en' ? `From ${formattedBase}` : `${formattedBase} Başlıyor`;
   }
 
   // Original price for strikethrough (for psychological discount in simplified mode)
@@ -124,7 +134,7 @@ const ProductCard: React.FC<ProductCardProps> = ({
       addToCart({
         id: (product.id || "") + "_" + Date.now(),
         productId: product.id || "",
-        productName: lang === 'ar' ? (product.nameAr || "منتج") : (product.nameTr || "Ürün"),
+        productName: getProductName(product, lang) || "Product",
         price: typeof product.price === 'number' ? product.price : 0,
         quantity: 1,
         image: product.image || ""
@@ -144,19 +154,19 @@ const ProductCard: React.FC<ProductCardProps> = ({
         {isNew && (
           <div className="bg-[#f27a1a] text-white text-[9px] font-bold px-2 py-0.5 rounded-md shadow-xs flex items-center gap-1">
             <i className="fas fa-sparkles text-[8px]"></i>
-            {lang === 'ar' ? 'وصل حديثاً' : 'Yeni'}
+            {lang === 'ar' ? 'وصل حديثاً' : lang === 'en' ? 'New' : 'Yeni'}
           </div>
         )}
         {isAdvantage && (
           <div className="bg-amber-500 text-white text-[9px] font-bold px-2 py-0.5 rounded-md shadow-xs flex items-center gap-1">
             <i className="fas fa-star text-[8px]"></i>
-            {lang === 'ar' ? 'مميز' : 'Fırsat'}
+            {lang === 'ar' ? 'مميز' : lang === 'en' ? 'Featured' : 'Fırsat'}
           </div>
         )}
         {isBestseller && (
           <div className="bg-red-500 text-white text-[9px] font-bold px-2 py-0.5 rounded-md shadow-xs flex items-center gap-1">
             <i className="fas fa-fire-alt text-[8px]"></i>
-            {lang === 'ar' ? 'الأكثر مبيعاً' : 'Çok Satan'}
+            {lang === 'ar' ? 'الأكثر مبيعاً' : lang === 'en' ? 'Bestseller' : 'Çok Satan'}
           </div>
         )}
       </div>
@@ -177,20 +187,21 @@ const ProductCard: React.FC<ProductCardProps> = ({
         <i className={`${isFavorite ? 'fas' : 'far'} fa-heart text-xs sm:text-sm ${isFavorite ? 'text-rose-600' : 'text-slate-400'}`}></i>
       </button>
 
-      {/* Image Container (1:1 Square Ratio + 15% Reduced Inner Image) */}
+      {/* Image Container (1:1 Square Ratio + 15% Reduced Inner Image with Cloudinary Optimization) */}
       <div className="relative aspect-square w-full overflow-hidden bg-slate-50/70 p-4 sm:p-5 flex items-center justify-center border-b border-slate-100 group-hover:bg-slate-100/50 transition duration-300">
         {!isImageLoaded && (
-          <div className="absolute inset-0 bg-slate-100 animate-pulse flex items-center justify-center z-10">
-            <i className="fas fa-image text-slate-300 text-2xl"></i>
+          <div className="absolute inset-0 bg-slate-100 animate-shimmer flex items-center justify-center z-10">
+            <div className="w-8 h-8 rounded-full border-2 border-amber-500/20 border-t-amber-500 animate-spin opacity-40"></div>
           </div>
         )}
         <img 
-          src={product.image} 
-          alt={product.id} 
+          src={getOptimizedImageUrl(product.image, { width: 500, quality: 'auto', crop: 'limit' })} 
+          alt={getProductName(product, lang)} 
           onError={handleImageError}
           onLoad={() => setIsImageLoaded(true)}
           referrerPolicy="no-referrer"
           loading="lazy"
+          decoding="async"
           className={`max-h-[85%] max-w-[85%] object-contain group-hover:scale-105 transition-all duration-300 select-none ${isImageLoaded ? 'opacity-100' : 'opacity-0'}`} 
         />
 
@@ -198,12 +209,12 @@ const ProductCard: React.FC<ProductCardProps> = ({
         {isFreeShipping ? (
           <div className="absolute bottom-0 inset-x-0 bg-slate-900/80 text-white backdrop-blur-xs text-[9px] sm:text-[10px] font-bold text-center py-0.5 z-20 flex items-center justify-center gap-1">
             <i className="fas fa-truck text-[#f27a1a]"></i>
-            {lang === 'ar' ? 'شحن مجاني' : 'Kargo Bedava'}
+            {lang === 'ar' ? 'شحن مجاني' : lang === 'en' ? 'Free Shipping' : 'Kargo Bedava'}
           </div>
         ) : (
           <div className="absolute bottom-0 inset-x-0 bg-[#f27a1a] text-white text-[9px] sm:text-[10px] font-bold text-center py-0.5 z-20 opacity-0 group-hover:opacity-100 transition duration-300 translate-y-full group-hover:translate-y-0 flex items-center justify-center gap-1">
             <i className="fas fa-eye text-white"></i>
-            {lang === 'ar' ? 'شاهد التفاصيل' : 'Detayları Gör'}
+            {lang === 'ar' ? 'شاهد التفاصيل' : lang === 'en' ? 'View Details' : 'Detayları Gör'}
           </div>
         )}
       </div>
@@ -214,7 +225,7 @@ const ProductCard: React.FC<ProductCardProps> = ({
           {/* Title */}
           <div className="mb-1">
             <h3 className="font-bold text-slate-900 text-xs sm:text-sm leading-snug line-clamp-2 group-hover:text-[#f27a1a] transition-colors">
-              {lang === 'ar' ? product.nameAr : product.nameTr}
+              {getProductName(product, lang)}
             </h3>
           </div>
 
@@ -241,7 +252,7 @@ const ProductCard: React.FC<ProductCardProps> = ({
             </div>
             <span className="text-slate-300 font-normal">•</span>
             <span className="text-slate-500 font-semibold text-[10px]">
-              {lang === 'ar' ? `تم بيع ${soldCount}` : `${soldCount} تم بيع`}
+              {lang === 'ar' ? `تم بيع ${soldCount}` : lang === 'en' ? `${soldCount} sold` : `${soldCount} adet satıldı`}
             </span>
           </div>
         </div>
@@ -269,7 +280,7 @@ const ProductCard: React.FC<ProductCardProps> = ({
                 ? 'bg-emerald-500 text-white border-emerald-500 shadow-emerald-200'
                 : 'bg-white hover:bg-[#f27a1a] text-slate-800 hover:text-white border-slate-300 hover:border-[#f27a1a]'
             }`}
-            title={requiresSpecs ? (lang === 'ar' ? 'اختر الخيارات' : 'Seçenekleri Seç') : (lang === 'ar' ? 'إضافة إلى السلة' : 'Sepete Ekle')}
+            title={requiresSpecs ? (lang === 'ar' ? 'اختر الخيارات' : lang === 'en' ? 'Select Options' : 'Seçenekleri Seç') : (lang === 'ar' ? 'إضافة إلى السلة' : lang === 'en' ? 'Add to Cart' : 'Sepete Ekle')}
           >
             {justAdded ? (
               <i className="fas fa-check text-xs"></i>

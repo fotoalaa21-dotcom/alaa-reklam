@@ -149,8 +149,7 @@ export const BeforeAfterSlider: React.FC<BeforeAfterSliderProps> = ({ lang, onOr
             <img
               src={activeCase.afterImg}
               alt="After Print"
-              className="absolute inset-0 w-full h-full object-cover pointer-events-none"
-            />
+              className="absolute inset-0 w-full h-full object-cover pointer-events-none" loading="lazy" decoding="async" />
             {/* Badge AFTER */}
             <div className="absolute top-4 right-4 z-20 bg-emerald-600/90 backdrop-blur-md text-white px-3.5 py-1.5 rounded-xl font-black text-xs shadow-lg border border-emerald-400/30 flex items-center gap-1.5">
               <span>✨ {lang === 'ar' ? 'بعد التنفيذ (النتيجة النهائية)' : 'Sonra (Alaa Kalitesi)'}</span>
@@ -165,8 +164,7 @@ export const BeforeAfterSlider: React.FC<BeforeAfterSliderProps> = ({ lang, onOr
                 src={activeCase.beforeImg}
                 alt="Before Print"
                 className="absolute inset-0 h-full max-w-none object-cover"
-                style={{ width: containerRef.current ? `${containerRef.current.clientWidth}px` : '100%' }}
-              />
+                style={{ width: containerRef.current ? `${containerRef.current.clientWidth}px` : '100%' }} loading="lazy" decoding="async" />
               {/* Badge BEFORE */}
               <div className="absolute top-4 left-4 z-20 bg-slate-900/90 backdrop-blur-md text-slate-200 px-3.5 py-1.5 rounded-xl font-black text-xs shadow-lg border border-slate-700 flex items-center gap-1.5">
                 <span>📷 {lang === 'ar' ? 'قبل التنفيذ (الخام)' : 'Önce (Ham Hali)'}</span>

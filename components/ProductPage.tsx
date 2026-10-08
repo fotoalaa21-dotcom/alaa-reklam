@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Lang, Product, CartItem, User } from '../types';
-import { PRODUCTS_DB, CATEGORIES } from '../constants';
+import { PRODUCTS_DB, CATEGORIES, INITIAL_STATIC_PRODUCTS } from '../constants';
 import { LogoVisualizer } from './LogoVisualizer';
 import { getProductRatingData, addProductReview } from '../ratings';
 import { saveUserToFirestore, saveDesignRequestToFirestore } from '../firebaseService';
@@ -9,6 +9,7 @@ import { collection, addDoc } from "firebase/firestore";
 import { db, storage } from "../firebase";
 import { useCurrency } from '../CurrencyContext';
 import DpiCheckerBadge from './DpiCheckerBadge';
+import SEOHelmet from './SEOHelmet';
 
 const getProductSpecs = (productId: string, catId: number, isAr: boolean): string[] => {
   const specsMap: Record<string, { ar: string[]; tr: string[] }> = {
@@ -342,7 +343,7 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
       });
       const uniqueFileName = `${uuid}.${fileExtension}`;
 
-      const storageRef = ref(storage, `design_requests/${product.id}/${uniqueFileName}`);
+      const storageRef = ref(storage, `design_requests/${currentUser.id}/${uniqueFileName}`);
       const snapshot = await uploadBytes(storageRef, file);
       const downloadUrl = await getDownloadURL(snapshot.ref);
       setCustomFileData(downloadUrl);
@@ -383,13 +384,22 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
     }
   };
 
-  // Update selected variant when product changes
+  // Update selected variant & reset product-specific states when product changes
   useEffect(() => {
     if (product.variants && product.variants.length > 0) {
       setSelectedVariant(product.variants[0]);
     } else {
       setSelectedVariant(null);
     }
+    // Always reset measurements to initial defaults or prefilled values for this specific product
+    setWidth(prefilledWidth || "100");
+    setHeight(prefilledHeight || "100");
+    setCalcNote("");
+    setDesignOption('upload');
+    setCustomFileName("");
+    setCustomFileData("");
+    setUploadedFileObj(null);
+    setDesignRequestNotes("");
     setRatingData(getProductRatingData(product.id, lang));
     setQuantity(1);
     setRatingSuccess(false);
@@ -397,7 +407,7 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
     setUserName("");
     // Scroll to top of page on load
     window.scrollTo({ top: 0, behavior: 'smooth' });
-  }, [product, lang]);
+  }, [product?.id, lang]);
 
   // Sync state with prefilled values
   useEffect(() => {
@@ -440,10 +450,6 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
 
   // Handle Add to Cart (Triggers measurement modal if area product)
   const handleAddToCartClick = () => {
-    if (!currentUser) {
-      setActionError(isAr ? "⚠️ يرجى تسجيل الدخول أولاً للتمكن من إضافة المنتجات للسلة وإجراء الطلب." : "⚠️ Sepete eklemek ve sipariş vermek için lütfen önce giriş yapın.");
-      return;
-    }
     setActionError("");
 
     // If product is measurement/area based, trigger dimensions popup modal first
@@ -510,10 +516,15 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
   const handleReviewImageChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (file) {
+      if (!currentUser) {
+        setActionError(isAr ? "⚠️ يرجى تسجيل الدخول أولاً للتمكن من رفع صورة التقييم." : "⚠️ Değerlendirme fotoğrafı yüklemek için lütfen önce giriş yapın.");
+        return;
+      }
       setReviewImageName(file.name);
       setIsUploadingReviewImage(true);
       try {
-        const storageRef = ref(storage, `reviews/${product.id}/${Date.now()}_${file.name}`);
+        const fileExtension = file.name.split('.').pop() || '';
+        const storageRef = ref(storage, `users/${currentUser.id}/reviews/${Date.now()}_review.${fileExtension}`);
         const snapshot = await uploadBytes(storageRef, file);
         const downloadUrl = await getDownloadURL(snapshot.ref);
         setReviewImage(downloadUrl);
@@ -594,8 +605,42 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
     return recommendations.slice(0, 4);
   })();
 
+  // Robust bilingual description resolution: Never display Arabic text when Turkish is chosen
+  const resolvedDesc = (() => {
+    if (isAr) {
+      return product.descAr || product.descTr || '';
+    }
+    const arabicRegex = /[\u0600-\u06FF]/;
+    if (product.descTr && !arabicRegex.test(product.descTr)) {
+      return product.descTr;
+    }
+    const staticItem = INITIAL_STATIC_PRODUCTS.find(p => p.id === product.id);
+    if (staticItem?.descTr && !arabicRegex.test(staticItem.descTr)) {
+      return staticItem.descTr;
+    }
+    // Clean Turkish default if description contains Arabic
+    return 'Yüksek kaliteli malzeme ve profesyonel baskı standartları ile işletmenize özel üretilmektedir.';
+  })();
+
+  // Marketing Badges flags (with defaults if not explicitly set)
+  const isFreeShipping = product.freeShipping !== false; // Default true or as configured in admin
+  const hasCoupon = Boolean(product.hasCoupon);
+  const isAdvantageous = Boolean(product.isAdvantageous);
+
   return (
-    <div className="w-full max-w-[1400px] mx-auto px-3 sm:px-6 lg:px-8 pt-5 md:pt-8 pb-28 md:pb-12 font-sans relative">
+    <div className="w-full max-w-[1400px] mx-auto px-2.5 sm:px-6 lg:px-8 pt-1.5 md:pt-6 pb-20 md:pb-12 font-sans relative">
+      
+      {/* 🚀 Dynamic SEO Metadata for Product Page */}
+      <SEOHelmet
+        lang={lang}
+        title={isAr ? `${product.nameAr} - طباعة مخصصة عالية الجودة` : `${product.nameTr} - Özel Baskı ve Reklam`}
+        description={isAr ? (product.descAr || product.nameAr) : (product.descTr || product.nameTr)}
+        keywords={product.keywords || (isAr ? product.nameAr : product.nameTr)}
+        image={product.image}
+        type="product"
+        price={finalItemPrice || undefined}
+        currency="TRY"
+      />
       
       {/* STICKY TOP HEADER ON SCROLL (Desktop only) */}
       {showStickyHeader && (
@@ -607,8 +652,7 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
               <img 
                 src={product.image} 
                 alt={isAr ? product.nameAr : product.nameTr} 
-                className="w-9 h-9 md:w-10 md:h-10 object-cover rounded-lg border border-slate-200 shrink-0" 
-              />
+                className="w-9 h-9 md:w-10 md:h-10 object-cover rounded-lg border border-slate-200 shrink-0" loading="lazy" decoding="async" />
               <div className="min-w-0">
                 <h4 className="text-xs md:text-sm font-black text-slate-800 truncate max-w-[110px] sm:max-w-[200px] md:max-w-xs">
                   {isAr ? product.nameAr : product.nameTr}
@@ -747,79 +791,99 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
         <span className="text-orange-600 font-bold truncate">{isAr ? product.nameAr : product.nameTr}</span>
       </nav>
 
-      {/* 2. Main Product Hero - Added pt-2 mt-1 for breathing room below fixed header */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 bg-white rounded-2xl border border-slate-200 p-4 md:p-6 shadow-2xs mt-2 md:mt-0">
+      {/* 2. Main Product Hero - Seamless iOS / Trendyol Layout */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 lg:gap-6 bg-white rounded-2xl md:border md:border-slate-200 p-2 sm:p-4 md:p-6 md:shadow-2xs mt-0">
         
         {/* Left Column: Product Image */}
         <div className="lg:col-span-5 space-y-3">
-          <div className="aspect-square bg-slate-50 border border-slate-100 rounded-xl overflow-hidden relative group">
+          <div className="aspect-square bg-slate-50 border border-slate-100 rounded-2xl overflow-hidden relative group shadow-2xs">
             <img 
               src={product.image} 
               alt={isAr ? product.nameAr : product.nameTr} 
-              className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
-            />
+              className="w-full h-full object-cover group-hover:scale-105 transition duration-300" loading="lazy" decoding="async" />
 
-            {/* Wishlist Heart Top Left */}
-            {toggleFavorite && (
-              <button
-                type="button"
-                onClick={() => toggleFavorite(product.id)}
-                className="absolute top-2.5 left-2.5 w-9 h-9 bg-white/90 rounded-full shadow-xs text-rose-500 flex items-center justify-center transition active:scale-90 z-10 cursor-pointer"
-                title={isAr ? 'إضافة للمفضلة' : 'Favorilere Ekle'}
-              >
-                <i className={`${favorites?.some(f => String(f) === String(product.id)) ? 'fas text-rose-500 scale-110' : 'far text-slate-400'} fa-heart text-sm transition-transform`}></i>
-              </button>
-            )}
-
-            {/* Top Right Badges (Matching Image 3) */}
-            <div className="absolute top-2.5 right-2.5 flex flex-col gap-1 items-end z-10">
-              {product.catId === 23 || product.id === 'WEB-DEV' || product.id === 'WEB-DESIGN' ? (
-                <div className="bg-emerald-700/90 text-white text-[10px] font-black px-2.5 py-1 rounded-full shadow-md flex items-center gap-1 backdrop-blur-xs border border-emerald-300/30">
+            {/* Top-Start Badges (Authentic Trendyol Badges Layout) */}
+            <div className="absolute top-2.5 start-2.5 flex flex-col gap-1.5 items-start z-10 pointer-events-none">
+              {/* Optional Category Specialized Badge */}
+              {(product.catId === 23 || product.id === 'WEB-DEV' || product.id === 'WEB-DESIGN') && (
+                <div className="bg-emerald-700 text-white text-[10px] font-black px-2.5 py-1 rounded-full shadow-sm flex items-center gap-1 backdrop-blur-xs border border-emerald-300/30">
                   <i className="fas fa-laptop-code text-emerald-200 text-[10px]"></i>
                   <span>{isAr ? 'تصميم وتطوير مواقع 💻' : 'Web Tasarım & Yazılım 💻'}</span>
                 </div>
-              ) : null}
-              <div className="bg-slate-700/90 text-white text-[10px] font-bold px-2 py-0.5 rounded flex items-center gap-1 shadow-2xs backdrop-blur-xs">
-                <i className="fas fa-truck text-[9px]"></i>
-                <span>{isAr ? 'شحن مجاني' : 'Kargo Bedava'}</span>
-              </div>
-              <div className="bg-amber-400 text-slate-900 text-[10px] font-black px-2 py-0.5 rounded flex items-center gap-1 shadow-2xs">
-                <i className="fas fa-bolt text-[9px]"></i>
-                <span>{isAr ? 'فرص التسوق' : 'Fırsat Ürünü'}</span>
-              </div>
+              )}
+
+              {/* 1. Kargo Bedava Badge (Dark Slate/Charcoal Box Badge like Trendyol) */}
+              {isFreeShipping && (
+                <div className="bg-slate-900/95 text-white text-[10px] font-black px-2.5 py-1 rounded-md flex items-center gap-1.5 shadow-md tracking-wider">
+                  <i className="fas fa-box-open text-[10px] text-white"></i>
+                  <span>{isAr ? 'شحن مجاني' : 'KARGO BEDAVA'}</span>
+                </div>
+              )}
+
+              {/* 2. Kuponlu Ürün Badge (Trendyol Vibrant Rose Badge) */}
+              {hasCoupon && (
+                <div className="bg-rose-500 text-white text-[10px] font-black px-2.5 py-1 rounded-md flex items-center gap-1.5 shadow-md tracking-wider">
+                  <i className="fas fa-ticket-alt text-[10px]"></i>
+                  <span>{isAr ? 'منتج بكوبون' : 'KUPONLU ÜRÜN'}</span>
+                </div>
+              )}
+
+              {/* 3. Avantajlı Ürün Badge (Trendyol Deep Purple Pill with 2 Golden Stars on Top) */}
+              {isAdvantageous && (
+                <div className="bg-purple-900 text-white text-[10px] font-black px-2.5 py-1 rounded-md flex items-center gap-1.5 shadow-md tracking-wider border border-purple-700/50">
+                  <span className="text-amber-300 text-[11px] leading-none">★★</span>
+                  <span>{isAr ? 'منتج مميز واقتصادي' : 'AVANTAJLI ÜRÜN'}</span>
+                </div>
+              )}
             </div>
 
-            {/* Direct Share Overlay Button */}
-            <button
-              type="button"
-              onClick={handleShareClick}
-              className={`absolute bottom-2.5 right-2.5 bg-white/90 border border-slate-200 w-9 h-9 rounded-full shadow-xs flex items-center justify-center transition-all z-10 ${
-                shareCopied ? 'text-emerald-600 border-emerald-300 scale-110' : 'text-slate-700 hover:text-orange-600'
-              }`}
-              title={isAr ? 'مشاركة الرابط المباشر' : 'Ürün Linkini Paylaş'}
-            >
-              <i className={`fas ${shareCopied ? 'fa-check' : 'fa-share-alt'} text-xs`}></i>
-            </button>
+            {/* Top-End Floating Circular Action Buttons (Matching Trendyol: Stacked Heart & Share) */}
+            <div className="absolute top-2.5 end-2.5 flex flex-col gap-2 z-10">
+              {/* Wishlist Heart Top Button */}
+              {toggleFavorite && (
+                <button
+                  type="button"
+                  onClick={() => toggleFavorite(product.id)}
+                  className="w-9 h-9 bg-white/95 backdrop-blur-xs rounded-full shadow-md text-slate-700 hover:text-rose-500 border border-slate-100 flex items-center justify-center transition-all active:scale-90 cursor-pointer"
+                  title={isAr ? 'إضافة للمفضلة' : 'Favorilere Ekle'}
+                >
+                  <i className={`${favorites?.some(f => String(f) === String(product.id)) ? 'fas text-rose-500 scale-110' : 'far text-slate-600'} fa-heart text-sm transition-transform`}></i>
+                </button>
+              )}
+
+              {/* Direct Share Overlay Button (Right below heart) */}
+              <button
+                type="button"
+                onClick={handleShareClick}
+                className={`w-9 h-9 bg-white/95 backdrop-blur-xs rounded-full shadow-md border border-slate-100 flex items-center justify-center transition-all active:scale-90 cursor-pointer ${
+                  shareCopied ? 'text-emerald-600 border-emerald-300 scale-105' : 'text-slate-700 hover:text-orange-600'
+                }`}
+                title={isAr ? 'مشاركة الرابط المباشر' : 'Ürün Linkini Paylaş'}
+              >
+                <i className={`fas ${shareCopied ? 'fa-check text-emerald-600' : 'fa-share-alt'} text-xs`}></i>
+              </button>
+            </div>
           </div>
         </div>
 
-        {/* Right Column: Details & Customizer (Clean Hierarchy: Title -> Description -> Rating) */}
-        <div className="lg:col-span-7 flex flex-col justify-between space-y-4 text-start">
-          <div className="space-y-3">
-            
+        {/* Right Column: Details & Customizer (Clean Hierarchy: Title -> Rating -> Description) */}
+        <div className="lg:col-span-7 flex flex-col justify-between space-y-3.5 text-start">
+          <div className="space-y-2.5">
+
             {/* Title */}
-            <h1 className="text-base md:text-xl font-bold text-slate-900 leading-snug">
+            <h1 className="text-base sm:text-lg md:text-xl font-bold text-slate-900 leading-snug tracking-tight">
               {isAr ? product.nameAr : product.nameTr}
             </h1>
 
-            {/* Product Description (Directly under product name as requested) */}
-            {(product.descAr || product.descTr) && (
-              <div className="text-slate-600 text-xs md:text-sm leading-relaxed text-start space-y-2 bg-slate-50/70 p-3.5 rounded-2xl border border-slate-200/60">
-                <p>{isAr ? product.descAr : product.descTr}</p>
+            {/* Product Description (Bilingual clean typography, strictly respecting selected language) */}
+            {resolvedDesc && (
+              <div className="text-slate-600 text-xs sm:text-sm leading-relaxed text-start space-y-2 pt-0.5">
+                <p>{resolvedDesc}</p>
                 {product.note && (
-                  <p className="text-xs text-orange-600 font-bold bg-orange-50/50 p-2.5 rounded-xl border border-orange-100">
-                    ⚠️ {product.note}
-                  </p>
+                  <div className="text-xs text-amber-900 bg-amber-50/80 p-2.5 rounded-xl border border-amber-200/70 flex items-center gap-2">
+                    <i className="fas fa-info-circle text-amber-600 shrink-0"></i>
+                    <span>{product.note}</span>
+                  </div>
                 )}
               </div>
             )}
@@ -1140,15 +1204,15 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
             </div>
           )}
 
-          {/* 5. Cost & Add to Cart Action Bottom Strip */}
-          <div className="bg-slate-50/80 rounded-xl p-3.5 md:p-4 border border-slate-200/80 shadow-2xs space-y-3">
+          {/* 5. Cost & Add to Cart Action Bottom Strip (Desktop only - on mobile price & buy are housed in the sticky bottom bar) */}
+          <div className="hidden md:block bg-slate-50/80 rounded-xl p-3.5 md:p-4 border border-slate-200/80 shadow-2xs space-y-3">
             {/* Top row: Price and Quantity */}
             <div className="flex items-center justify-between gap-3 flex-wrap">
               <div className="text-start">
                 <p className="text-[10px] text-slate-400 font-medium uppercase">{isAr ? 'التكلفة الإجمالية' : 'Toplam Tutar'}</p>
                 <div className="flex items-baseline gap-1 mt-0.5">
-                  <span className="text-xl md:text-2xl font-black text-orange-600 font-mono">{formatPrice(totalCost)}</span>
-                  <span className="text-[9px] text-slate-400 ml-1">({isAr ? 'شامل الضريبة' : 'KDV Dahil'})</span>
+                  <span className="text-2xl md:text-3xl font-black text-orange-600 font-mono tracking-tight">{formatPrice(totalCost)}</span>
+                  <span className="text-[10px] text-slate-400 font-bold ml-1">({isAr ? 'شامل الضريبة' : 'KDV Dahil'})</span>
                 </div>
               </div>
 
@@ -1198,8 +1262,8 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
               </div>
             </div>
 
-            {/* Desktop Action Buttons (Hidden on mobile since mobile uses fixed bottom bar) */}
-            <div className="hidden md:flex items-center gap-2.5 w-full pt-2.5 border-t border-slate-200/60">
+            {/* Desktop Action Buttons */}
+            <div className="flex items-center gap-2.5 w-full pt-2.5 border-t border-slate-200/60">
               {/* Favorite Heart Button */}
               {toggleFavorite && (
                 <button
@@ -1222,23 +1286,28 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
                 <span>{isAr ? 'إضافة إلى السلة' : 'Sepete Ekle'}</span>
               </button>
 
-              {/* Design Option Checkbox Toggle */}
-              <label className={`flex-1 h-10 px-3 rounded-lg border-2 flex items-center justify-center gap-2 cursor-pointer select-none text-xs font-black transition ${
-                designOption === 'request_service' 
-                  ? 'bg-amber-500 border-amber-500 text-slate-950 shadow-xs' 
-                  : 'bg-amber-50/80 border-amber-300 text-amber-900 hover:bg-amber-100'
-              }`}>
-                <input
-                  type="checkbox"
-                  checked={designOption === 'request_service'}
-                  onChange={(e) => setDesignOption(e.target.checked ? 'request_service' : 'upload')}
-                  className="w-4 h-4 accent-amber-900 text-amber-900 rounded cursor-pointer"
-                />
+              {/* Elegant iOS-Style Design Service Option Button */}
+              <button
+                type="button"
+                onClick={() => setDesignOption(designOption === 'request_service' ? 'upload' : 'request_service')}
+                className={`flex-1 h-10 px-3 rounded-lg border flex items-center justify-center gap-2 cursor-pointer select-none text-xs font-bold transition-all active:scale-98 ${
+                  designOption === 'request_service'
+                    ? 'bg-amber-50 border-amber-500 text-amber-950 ring-1 ring-amber-400'
+                    : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100 hover:border-slate-300'
+                }`}
+              >
+                <div className={`w-4 h-4 rounded-full border flex items-center justify-center text-[9px] transition-colors ${
+                  designOption === 'request_service'
+                    ? 'bg-amber-500 border-amber-500 text-white'
+                    : 'border-slate-300 bg-white'
+                }`}>
+                  {designOption === 'request_service' && <i className="fas fa-check"></i>}
+                </div>
                 <span className="flex items-center gap-1.5">
-                  <span>🎨</span>
-                  <span>{isAr ? 'طلب خيار تصميم' : 'Tasarım Seçeneği'}</span>
+                  <span className="text-sm">🎨</span>
+                  <span>{isAr ? 'طلب تصميم احترافي' : 'Tasarım Desteği İste'}</span>
                 </span>
-              </label>
+              </button>
             </div>
           </div>
 
@@ -1414,8 +1483,7 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
                             src={reviewImage} 
                             alt="review thumbnail" 
                             className="w-6 h-6 rounded-md object-cover border border-slate-300"
-                            referrerPolicy="no-referrer"
-                          />
+                            referrerPolicy="no-referrer" loading="lazy" decoding="async" />
                         )}
                         <span className="text-[10px] font-bold text-slate-600 truncate max-w-[120px]">{reviewImageName}</span>
                         <button 
@@ -1476,8 +1544,7 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
                               src={rev.image} 
                               alt="Customer uploaded review" 
                               className="max-w-[150px] max-h-[150px] rounded-xl object-cover border border-slate-200 shadow-xs hover:shadow-md transition duration-300"
-                              referrerPolicy="no-referrer"
-                            />
+                              referrerPolicy="no-referrer" loading="lazy" decoding="async" />
                           </div>
                         )}
                       </div>
@@ -1527,8 +1594,7 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
                     <img 
                       src={p.image} 
                       alt={isAr ? p.nameAr : p.nameTr} 
-                      className="w-full h-full object-cover group-hover:scale-105 transition duration-500"
-                    />
+                      className="w-full h-full object-cover group-hover:scale-105 transition duration-500" loading="lazy" decoding="async" />
                   </div>
 
                   <div className="space-y-1.5 flex-1 flex flex-col justify-between">
@@ -1582,9 +1648,9 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
       )}
 
       {/* 5. Contracts & Legal Agreements Accordion */}
-      <div className="mt-8 bg-white border border-slate-200/80 rounded-2xl overflow-hidden shadow-2xs text-start">
+      <div className="mt-4 mb-1 bg-white border border-slate-200/80 rounded-2xl overflow-hidden shadow-2xs text-start">
         <details className="group border-b border-slate-100">
-          <summary className="px-4 py-3.5 font-bold text-xs text-slate-800 flex justify-between items-center cursor-pointer select-none hover:bg-slate-50 transition">
+          <summary className="px-4 py-3 font-bold text-xs text-slate-800 flex justify-between items-center cursor-pointer select-none hover:bg-slate-50 transition">
             <span className="flex items-center gap-2">
               <i className="fas fa-file-contract text-slate-400"></i>
               <span>{isAr ? 'العقود والشروط الفنية' : 'Sözleşmeler ve Şartlar'}</span>
@@ -1598,7 +1664,7 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
         </details>
 
         <details className="group border-b border-slate-100">
-          <summary className="px-4 py-3.5 font-bold text-xs text-slate-800 flex justify-between items-center cursor-pointer select-none hover:bg-slate-50 transition">
+          <summary className="px-4 py-3 font-bold text-xs text-slate-800 flex justify-between items-center cursor-pointer select-none hover:bg-slate-50 transition">
             <span>{isAr ? 'عقد البيع عن بعد' : 'Mesafeli Satış Sözleşmesi'}</span>
             <i className="fas fa-chevron-down text-xs text-slate-400 group-open:rotate-180 transition-transform"></i>
           </summary>
@@ -1610,7 +1676,7 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
         </details>
 
         <details className="group">
-          <summary className="px-4 py-3.5 font-bold text-xs text-slate-800 flex justify-between items-center cursor-pointer select-none hover:bg-slate-50 transition">
+          <summary className="px-4 py-3 font-bold text-xs text-slate-800 flex justify-between items-center cursor-pointer select-none hover:bg-slate-50 transition">
             <span>{isAr ? 'نموذج المعلومات الأولية' : 'Ön Bilgilendirme Formu'}</span>
             <i className="fas fa-chevron-down text-xs text-slate-400 group-open:rotate-180 transition-transform"></i>
           </summary>
@@ -1622,46 +1688,67 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
         </details>
       </div>
 
-      {/* 6. Sticky Bottom Mobile Purchase Bar (Fixed at bottom-0, replaces global BottomNav on Product page) */}
-      <div className="md:hidden fixed bottom-0 left-0 right-0 bg-white border-t border-slate-200/90 p-3 shadow-[0_-4px_25px_rgba(0,0,0,0.12)] z-[100] flex items-center justify-between gap-2.5">
-        {/* Price */}
-        <div className="text-start shrink-0">
-          <p className="text-base font-black text-orange-600 font-mono leading-none">{formatPrice(totalCost)}</p>
+      {/* 6. Sticky Bottom Mobile Purchase Bar (Fixed at bottom-0, iOS & Trendyol Style) */}
+      <div className="md:hidden fixed bottom-0 left-0 right-0 bg-white border-t border-slate-200 px-3.5 py-2.5 shadow-[0_-6px_25px_rgba(0,0,0,0.09)] z-[100] flex items-center justify-between gap-3">
+        {/* Price & Trendyol Lowest Price Highlight */}
+        <div className="text-start shrink-0 min-w-[125px] leading-tight">
+          <div className="flex flex-col justify-center">
+            {/* Trendyol Lowest 10-Days Price Highlight in Red */}
+            <div className="flex items-center gap-1 text-[10px] font-black text-rose-600 leading-none mb-1">
+              <span>{isAr ? 'أقل سعر لآخر 10 أيام!' : 'Son 10 Günün En Düşük Fiyatı!'}</span>
+              <i className="fas fa-info-circle text-[9px] text-rose-400"></i>
+            </div>
+
+            {/* Price Line: Old Slashed Price + Current Bold Price + Currency */}
+            <div className="flex items-baseline gap-1 leading-none">
+              <span className="text-[11px] text-slate-400 line-through font-semibold font-mono">
+                {Math.round(totalCost * 1.15)} TL
+              </span>
+              <span className="text-2xl sm:text-3xl font-black text-rose-600 font-mono tracking-tight">
+                {totalCost}
+              </span>
+              <span className="text-base font-black text-rose-600 font-sans">
+                TL
+              </span>
+            </div>
+
+            {/* Free Shipping Badge */}
+            {isFreeShipping && (
+              <div className="flex items-center gap-1 text-[10px] font-black text-emerald-600 mt-0.5 leading-none">
+                <i className="fas fa-truck text-[9px]"></i>
+                <span>{isAr ? 'شحن مجاني' : 'Kargo Bedava'}</span>
+              </div>
+            )}
+          </div>
         </div>
 
-        {/* Action Buttons */}
+        {/* Action Buttons: Design Service Pill + Trendyol Style Add to Cart */}
         <div className="flex-1 flex items-center gap-2">
-          {/* Design Option Checkbox Toggle */}
-          <label className={`flex-1 py-2.5 px-2 rounded-xl border flex items-center justify-center gap-1.5 cursor-pointer select-none text-xs font-black transition ${
-            designOption === 'request_service'
-              ? 'bg-amber-500 border-amber-500 text-slate-950 shadow-xs'
-              : 'bg-amber-50 border-amber-300 text-amber-900 hover:bg-amber-100'
-          }`}>
-            <input
-              type="checkbox"
-              checked={designOption === 'request_service'}
-              onChange={(e) => setDesignOption(e.target.checked ? 'request_service' : 'upload')}
-              className="w-3.5 h-3.5 accent-amber-900 text-amber-900 rounded cursor-pointer"
-            />
-            <span className="whitespace-nowrap flex items-center gap-1">
-              <span>🎨</span>
-              <span>{isAr ? 'خيار تصميم' : 'Tasarım Seçeneği'}</span>
-            </span>
-          </label>
+          {/* Elegant iOS-Style Design Option Toggle Button */}
+          <button
+            type="button"
+            onClick={() => setDesignOption(designOption === 'request_service' ? 'upload' : 'request_service')}
+            className={`py-2.5 px-2.5 rounded-xl border flex items-center justify-center gap-1.5 cursor-pointer select-none text-[11px] font-bold transition active:scale-95 shrink-0 ${
+              designOption === 'request_service'
+                ? 'bg-amber-500 text-slate-950 border-amber-500 shadow-2xs font-black'
+                : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+            }`}
+            title={isAr ? 'طلب تصميم احترافي' : 'Tasarım Desteği İste'}
+          >
+            <span className="text-xs">🎨</span>
+            <span className="whitespace-nowrap">{isAr ? 'تصميم' : 'Tasarım'}</span>
+            <i className={`fas text-[9px] ${designOption === 'request_service' ? 'fa-check text-slate-950' : 'fa-plus text-slate-400'}`}></i>
+          </button>
 
-          {/* Add to Cart Button with Floating Green Free Shipping Badge */}
-          <div className="flex-1 relative">
-            <span className="absolute -top-3 left-1 bg-emerald-600 text-white font-extrabold text-[8px] px-1.5 py-0.5 rounded-full shadow-2xs z-10 animate-bounce whitespace-nowrap">
-              {isAr ? 'شحن مجاني' : 'Kargo Bedava'}
-            </span>
-            <button
-              type="button"
-              onClick={handleAddToCartClick}
-              className="w-full bg-orange-500 hover:bg-orange-600 text-white font-black text-xs py-2.5 px-1.5 rounded-xl flex items-center justify-center gap-1 shadow-md transition active:scale-95 cursor-pointer"
-            >
-              <span className="whitespace-nowrap">{isAr ? 'إضافة إلى السلة' : 'Sepete Ekle'}</span>
-            </button>
-          </div>
+          {/* Primary Add to Cart Button (Trendyol Vibrant Orange & Large) */}
+          <button
+            type="button"
+            onClick={handleAddToCartClick}
+            className="flex-1 bg-orange-500 hover:bg-orange-600 active:bg-orange-700 text-white font-black text-sm py-3 px-3 rounded-xl flex items-center justify-center gap-2 shadow-md shadow-orange-500/25 transition active:scale-95 cursor-pointer"
+          >
+            <i className="fas fa-shopping-cart text-sm"></i>
+            <span className="whitespace-nowrap font-extrabold tracking-wide">{isAr ? 'إضافة إلى السلة' : 'Sepete Ekle'}</span>
+          </button>
         </div>
       </div>
 
@@ -1807,7 +1894,7 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
 
             {/* Product summary card */}
             <div className="flex items-center gap-3 bg-slate-50 p-2.5 rounded-xl border border-slate-200/80">
-              <img src={product.image} alt="" className="w-12 h-12 rounded-lg object-cover border border-slate-200 shrink-0" />
+              <img src={product.image} alt="" className="w-12 h-12 rounded-lg object-cover border border-slate-200 shrink-0" loading="lazy" decoding="async" />
               <div className="flex-1 min-w-0">
                 <p className="text-xs font-bold text-slate-800 truncate">{isAr ? product.nameAr : product.nameTr}</p>
                 <p className="text-[10px] text-slate-500 mt-0.5">{isAr ? 'يرجى كتابة العرض والارتفاع بالسنتمتر (سم)' : 'Lütfen genişlik ve yüksekliği santimetre (cm) giriniz'}</p>

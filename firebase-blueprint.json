@@ -101,6 +101,22 @@
         "date": { "type": "string", "description": "Creation date of the review" }
       },
       "required": ["id", "productId", "userId", "name", "rating", "comment", "date"]
+    },
+    "SubsiteRegistry": {
+      "title": "SubsiteRegistry",
+      "description": "Registered subsites for SaaS platforms integration",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Unique subsite ID" },
+        "name": { "type": "string", "description": "Display name of the subsite" },
+        "origin": { "type": "string", "description": "Root URL origin of the subsite" },
+        "restaurantId": { "type": "string", "description": "Linked restaurant tenant ID" },
+        "keyHash": { "type": "string", "description": "SHA-256 hash of the sync API key" },
+        "keyLast4": { "type": "string", "description": "Last 4 digits of the API key for UI identification" },
+        "status": { "type": "string", "enum": ["active", "disabled"], "description": "Activation status" },
+        "createdAt": { "type": "string", "description": "Registration date and time" }
+      },
+      "required": ["id", "name", "origin", "restaurantId", "keyHash", "keyLast4", "status", "createdAt"]
     }
   },
   "firestore": {
@@ -132,6 +148,10 @@
     },
     "/products/{productId}": {
       "description": "Live store products and pricing details"
+    },
+    "/subsites_registry/{docId}": {
+      "schema": "SubsiteRegistry",
+      "description": "Secure registries of connected subsites and sync keys"
     }
   }
 }

@@ -23,16 +23,16 @@ export const StartupSplashOverlay: React.FC<StartupSplashOverlayProps> = ({ onFi
       setShowReload(true);
     }, 4500);
 
-    // Fade out smoothly shortly after initial mount
+    // Fade out smoothly and quickly shortly after initial mount for fast loading speed
     const fadeTimer = setTimeout(() => {
       setFading(true);
-    }, 650);
+    }, 400);
 
     // Fully remove from DOM after fade animation completes
     const removeTimer = setTimeout(() => {
       setVisible(false);
       if (onFinish) onFinish();
-    }, 1150);
+    }, 850);
 
     return () => {
       clearTimeout(reloadTimer);

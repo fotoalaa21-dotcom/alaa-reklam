@@ -1,61 +1,81 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 500 500" width="100%" height="100%">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 600" width="100%" height="100%">
   <defs>
-    <!-- Background Gradient (Subtle luxury dark metallic) -->
-    <radialGradient id="darkBg" cx="50%" cy="50%" r="60%">
-      <stop offset="0%" stop-color="#242c3d" />
-      <stop offset="60%" stop-color="#141923" />
-      <stop offset="100%" stop-color="#0a0d14" />
+    <!-- Background Radial Gradient: Brushed Slate/Gunmetal -->
+    <radialGradient id="bgDarkMetal" cx="50%" cy="45%" r="65%">
+      <stop offset="0%" stop-color="#3b485d" />
+      <stop offset="35%" stop-color="#283344" />
+      <stop offset="70%" stop-color="#18202d" />
+      <stop offset="100%" stop-color="#0b0f16" />
     </radialGradient>
 
-    <!-- Gold Gradients for 3D Crown and Calligraphy -->
-    <linearGradient id="goldLight" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#fff5c0" />
-      <stop offset="25%" stop-color="#ffd257" />
-      <stop offset="50%" stop-color="#e6a117" />
-      <stop offset="75%" stop-color="#b37408" />
-      <stop offset="100%" stop-color="#fff2a8" />
-    </linearGradient>
+    <!-- Brushed Texture Pattern -->
+    <pattern id="brushedLines" width="100" height="4" patternUnits="userSpaceOnUse">
+      <line x1="0" y1="1" x2="100" y2="1" stroke="#ffffff" stroke-width="0.3" opacity="0.04" />
+      <line x1="0" y1="3" x2="100" y2="3" stroke="#000000" stroke-width="0.4" opacity="0.1" />
+    </pattern>
 
-    <linearGradient id="goldShine" x1="0%" y1="0%" x2="100%" y2="0%">
-      <stop offset="0%" stop-color="#e6a117" />
-      <stop offset="35%" stop-color="#fff8db" />
-      <stop offset="50%" stop-color="#ffe885" />
-      <stop offset="85%" stop-color="#cf8806" />
-      <stop offset="100%" stop-color="#8a5300" />
-    </linearGradient>
-
-    <!-- Red Enamel Frame Gradient -->
-    <linearGradient id="redEnamel" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#ff3344" />
-      <stop offset="30%" stop-color="#b80c1e" />
-      <stop offset="70%" stop-color="#7a030f" />
-      <stop offset="100%" stop-color="#990b19" />
-    </linearGradient>
-
-    <!-- Silver / Chrome Gradient for Calligraphy Shadow/Accent -->
-    <linearGradient id="chromeShine" x1="0%" y1="0%" x2="100%" y2="100%">
+    <!-- Luxury 24K Gold Gradients -->
+    <linearGradient id="gold3DBright" x1="0%" y1="0%" x2="100%" y2="100%">
       <stop offset="0%" stop-color="#ffffff" />
-      <stop offset="40%" stop-color="#d4dbe4" />
-      <stop offset="70%" stop-color="#8a99ad" />
-      <stop offset="100%" stop-color="#e2e8f0" />
+      <stop offset="15%" stop-color="#fff4b8" />
+      <stop offset="35%" stop-color="#f5be27" />
+      <stop offset="60%" stop-color="#d98e04" />
+      <stop offset="85%" stop-color="#8a5300" />
+      <stop offset="100%" stop-color="#ffd54f" />
     </linearGradient>
 
-    <!-- Ruby Gem Gradient -->
-    <radialGradient id="rubyGlow" cx="35%" cy="35%" r="65%">
-      <stop offset="0%" stop-color="#ff6b7b" />
-      <stop offset="50%" stop-color="#d90429" />
-      <stop offset="100%" stop-color="#59000a" />
+    <linearGradient id="goldBevelLight" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#fffde6" />
+      <stop offset="30%" stop-color="#f7cb45" />
+      <stop offset="70%" stop-color="#bd7a02" />
+      <stop offset="100%" stop-color="#6e4300" />
+    </linearGradient>
+
+    <linearGradient id="goldHorizontalShine" x1="0%" y1="50%" x2="100%" y2="50%">
+      <stop offset="0%" stop-color="#945d00" />
+      <stop offset="25%" stop-color="#fdd835" />
+      <stop offset="45%" stop-color="#ffffff" />
+      <stop offset="65%" stop-color="#ffb300" />
+      <stop offset="100%" stop-color="#734200" />
+    </linearGradient>
+
+    <!-- Polished Chrome / Platinum Gradients -->
+    <linearGradient id="chromeBevel" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" />
+      <stop offset="25%" stop-color="#e2e8f0" />
+      <stop offset="50%" stop-color="#94a3b8" />
+      <stop offset="75%" stop-color="#475569" />
+      <stop offset="90%" stop-color="#cbd5e1" />
+      <stop offset="100%" stop-color="#ffffff" />
+    </linearGradient>
+
+    <!-- Deep Metallic Ruby Red Ribbon Gradient -->
+    <radialGradient id="redRingGradient" cx="45%" cy="35%" r="70%">
+      <stop offset="0%" stop-color="#ff2a3d" />
+      <stop offset="30%" stop-color="#c90a1e" />
+      <stop offset="70%" stop-color="#75000c" />
+      <stop offset="100%" stop-color="#4a0006" />
     </radialGradient>
 
-    <!-- Glowing Filters -->
-    <filter id="goldGlow" x="-20%" y="-20%" width="140%" height="140%">
-      <feGaussianBlur stdDeviation="5" result="blur" />
-      <feComposite in="SourceGraphic" in2="blur" operator="over" />
-    </filter>
+    <!-- Ruby Gemstone Shading -->
+    <radialGradient id="rubyJewel" cx="35%" cy="30%" r="65%">
+      <stop offset="0%" stop-color="#ff94a2" />
+      <stop offset="30%" stop-color="#ff1744" />
+      <stop offset="70%" stop-color="#b7001b" />
+      <stop offset="100%" stop-color="#4a0007" />
+    </radialGradient>
 
-    <filter id="intenseGlow" x="-50%" y="-50%" width="200%" height="200%">
-      <feGaussianBlur stdDeviation="8" result="blur1" />
-      <feGaussianBlur stdDeviation="16" result="blur2" />
+    <!-- Diamond Sparkle Shader -->
+    <radialGradient id="diamondWhite" cx="40%" cy="40%" r="60%">
+      <stop offset="0%" stop-color="#ffffff" />
+      <stop offset="50%" stop-color="#dbeafe" />
+      <stop offset="100%" stop-color="#93c5fd" />
+    </radialGradient>
+
+    <!-- Ambient & Intense Glow Filters -->
+    <filter id="superGlow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="6" result="blur1" />
+      <feGaussianBlur stdDeviation="15" result="blur2" />
       <feMerge>
         <feMergeNode in="blur2" />
         <feMergeNode in="blur1" />
@@ -63,176 +83,223 @@
       </feMerge>
     </filter>
 
-    <!-- Shine animation clip paths & sweeps -->
-    <linearGradient id="shimmerSweep" x1="0%" y1="0%" x2="100%" y2="0%">
-      <stop offset="0%" stop-color="white" stop-opacity="0" />
-      <stop offset="50%" stop-color="white" stop-opacity="0.8" />
-      <stop offset="100%" stop-color="white" stop-opacity="0" />
-    </linearGradient>
+    <filter id="drop3DShadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="10" stdDeviation="12" flood-color="#000000" flood-opacity="0.85" />
+    </filter>
+
+    <filter id="softGlow" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="4" result="blur" />
+      <feMerge>
+        <feMergeNode in="blur" />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
+    </filter>
+
+    <!-- Star Flare Shape Definition -->
+    <g id="starFlare">
+      <ellipse cx="0" cy="0" rx="18" ry="2.5" fill="#fff9d6" opacity="0.9" />
+      <ellipse cx="0" cy="0" rx="2.5" ry="18" fill="#fff9d6" opacity="0.9" />
+      <circle cx="0" cy="0" r="3.5" fill="#ffffff" />
+      <circle cx="0" cy="0" r="7" fill="#ffd54f" opacity="0.4" filter="url(#softGlow)" />
+    </g>
   </defs>
 
   <style>
-    @keyframes pulseGlow {
-      0%, 100% { transform: scale(1); filter: drop-shadow(0 0 12px rgba(245, 158, 11, 0.45)); }
-      50% { transform: scale(1.02); filter: drop-shadow(0 0 26px rgba(245, 158, 11, 0.85)); }
+    @keyframes subtleBreathing {
+      0%, 100% { transform: scale(1); filter: drop-shadow(0 0 20px rgba(245, 158, 11, 0.4)); }
+      50% { transform: scale(1.018); filter: drop-shadow(0 0 35px rgba(245, 158, 11, 0.8)); }
     }
-    @keyframes rotateSparkle {
-      0% { transform: rotate(0deg); opacity: 0.3; }
-      50% { opacity: 1; transform: rotate(180deg) scale(1.2); }
-      100% { transform: rotate(360deg); opacity: 0.3; }
+    @keyframes flareGlitter1 {
+      0%, 100% { transform: scale(0.6) rotate(0deg); opacity: 0.3; }
+      50% { transform: scale(1.3) rotate(45deg); opacity: 1; }
     }
-    @keyframes shimmerMove {
-      0% { transform: translateX(-150%) rotate(25deg); }
-      100% { transform: translateX(250%) rotate(25deg); }
+    @keyframes flareGlitter2 {
+      0%, 100% { transform: scale(1.2) rotate(45deg); opacity: 0.9; }
+      50% { transform: scale(0.5) rotate(90deg); opacity: 0.2; }
     }
-    @keyframes floatParticle {
-      0%, 100% { transform: translateY(0px) scale(0.8); opacity: 0.2; }
-      50% { transform: translateY(-12px) scale(1.3); opacity: 1; }
+    @keyframes particleOrbit {
+      0% { transform: rotate(0deg) translateY(0px); }
+      50% { transform: rotate(180deg) translateY(-8px); }
+      100% { transform: rotate(360deg) translateY(0px); }
     }
-    .logo-container {
-      transform-origin: center center;
-      animation: pulseGlow 3s ease-in-out infinite;
+    .main-logo-group {
+      transform-origin: 300px 300px;
+      animation: subtleBreathing 3.5s ease-in-out infinite;
     }
-    .sparkle-slow {
-      transform-origin: 250px 250px;
-      animation: rotateSparkle 8s linear infinite;
-    }
-    .particle-1 { animation: floatParticle 2.5s ease-in-out infinite; }
-    .particle-2 { animation: floatParticle 3.2s ease-in-out infinite 0.8s; }
-    .particle-3 { animation: floatParticle 2.8s ease-in-out infinite 1.5s; }
+    .flare-pos-1 { transform-origin: 145px 335px; animation: flareGlitter1 2.2s ease-in-out infinite; }
+    .flare-pos-2 { transform-origin: 465px 315px; animation: flareGlitter2 2.7s ease-in-out infinite 0.5s; }
+    .flare-pos-3 { transform-origin: 300px 85px;  animation: flareGlitter1 3.1s ease-in-out infinite 1.1s; }
+    .flare-pos-4 { transform-origin: 430px 485px; animation: flareGlitter2 2.4s ease-in-out infinite 1.4s; }
   </style>
 
-  <!-- Dark Circular Base / Backdrop Glow -->
-  <circle cx="250" cy="250" r="235" fill="url(#darkBg)" stroke="#2a3447" stroke-width="3" />
-  <circle cx="250" cy="250" r="230" fill="none" stroke="url(#goldLight)" stroke-width="1.5" opacity="0.3" />
+  <!-- Metallic Canvas Background -->
+  <rect width="600" height="600" fill="url(#bgDarkMetal)" />
+  <rect width="600" height="600" fill="url(#brushedLines)" />
 
-  <!-- Animated Sparkling Particle Rays -->
-  <g class="sparkle-slow" opacity="0.6">
-    <circle cx="90" cy="140" r="3" fill="#ffeaa7" filter="url(#goldGlow)" />
-    <circle cx="410" cy="160" r="4" fill="#ffd32a" filter="url(#goldGlow)" />
-    <circle cx="390" cy="360" r="3" fill="#fff" filter="url(#goldGlow)" />
-    <circle cx="110" cy="380" r="4" fill="#ffeaa7" filter="url(#goldGlow)" />
-    <polygon points="250,20 254,32 266,36 254,40 250,52 246,40 234,36 246,32" fill="#ffd700" filter="url(#goldGlow)" />
-  </g>
+  <!-- Radial Vignette Border -->
+  <circle cx="300" cy="300" r="285" fill="none" stroke="#0e141f" stroke-width="28" opacity="0.7" />
 
-  <!-- Ambient Floating Particles -->
-  <g>
-    <circle cx="140" cy="210" r="2.5" fill="#ffe57f" class="particle-1" />
-    <circle cx="360" cy="230" r="3" fill="#ffd54f" class="particle-2" />
-    <circle cx="200" cy="130" r="2" fill="#fff9c4" class="particle-3" />
-    <circle cx="310" cy="120" r="2.5" fill="#ffecb3" class="particle-1" />
-  </g>
+  <!-- Animated Star Flare Highlights -->
+  <use href="#starFlare" x="145" y="335" class="flare-pos-1" />
+  <use href="#starFlare" x="465" y="315" class="flare-pos-2" />
+  <use href="#starFlare" x="300" y="85"  class="flare-pos-3" />
+  <use href="#starFlare" x="430" y="485" class="flare-pos-4" />
 
-  <!-- Main Logo Structure -->
-  <g class="logo-container">
-    <!-- Outer Red Luxury Enamel Ring -->
-    <circle cx="250" cy="265" r="175" fill="none" stroke="url(#redEnamel)" stroke-width="26" filter="url(#goldGlow)" />
+  <!-- Floating Sparkles -->
+  <circle cx="180" cy="180" r="2" fill="#fff" opacity="0.6" />
+  <circle cx="430" cy="200" r="2.5" fill="#ffd54f" opacity="0.7" />
+  <circle cx="150" cy="420" r="1.8" fill="#ffd54f" opacity="0.5" />
+  <circle cx="460" cy="410" r="2.2" fill="#fff" opacity="0.7" />
+
+  <!-- MAIN 3D EMBLEMATIC LOGO -->
+  <g class="main-logo-group" filter="url(#drop3DShadow)">
     
-    <!-- Outer & Inner Golden Trim Ribbons -->
-    <circle cx="250" cy="265" r="188" fill="none" stroke="url(#goldLight)" stroke-width="4.5" />
-    <circle cx="250" cy="265" r="162" fill="none" stroke="url(#goldLight)" stroke-width="4.5" />
+    <!-- 1. OUTER DEEP RED METALLIC CIRCULAR ENAMEL RING -->
+    <circle cx="300" cy="320" r="205" fill="none" stroke="#000000" stroke-width="38" opacity="0.6" />
+    <circle cx="300" cy="320" r="205" fill="none" stroke="url(#redRingGradient)" stroke-width="32" />
+    
+    <!-- Outer & Inner 3D Golden Filigree Trim Rings -->
+    <circle cx="300" cy="320" r="222" fill="none" stroke="url(#gold3DBright)" stroke-width="5" />
+    <circle cx="300" cy="320" r="220" fill="none" stroke="#663c00" stroke-width="1.5" />
+    <circle cx="300" cy="320" r="188" fill="none" stroke="url(#gold3DBright)" stroke-width="5" />
+    <circle cx="300" cy="320" r="190" fill="none" stroke="#663c00" stroke-width="1.5" />
 
-    <!-- Ornate Damask Gold Pattern on Red Ring (Left & Right Flanks) -->
-    <g stroke="url(#goldShine)" stroke-width="1.8" fill="none" opacity="0.85">
-      <path d="M 88,245 C 95,230 102,240 108,255 C 112,270 100,285 92,275" />
-      <path d="M 412,245 C 405,230 398,240 392,255 C 388,270 400,285 408,275" />
-      <path d="M 120,165 C 130,155 140,165 135,178" />
-      <path d="M 380,165 C 370,155 360,165 365,178" />
+    <!-- Ornate Damask Gold Scrollwork on Red Ring (Left Side) -->
+    <g stroke="url(#goldHorizontalShine)" stroke-width="2.5" fill="none" opacity="0.9" stroke-linecap="round">
+      <path d="M 115,280 Q 130,260 145,290 T 120,330" />
+      <path d="M 125,320 C 138,305 142,340 130,360" />
+      <circle cx="132" cy="275" r="2.5" fill="url(#gold3DBright)" />
+      <circle cx="118" cy="345" r="2.5" fill="url(#gold3DBright)" />
     </g>
 
-    <!-- Inner Dark Core for Calligraphy -->
-    <circle cx="250" cy="265" r="158" fill="#151b26" />
-    <circle cx="250" cy="265" r="154" fill="none" stroke="#252f42" stroke-width="2" />
+    <!-- Ornate Damask Gold Scrollwork on Red Ring (Right Side) -->
+    <g stroke="url(#goldHorizontalShine)" stroke-width="2.5" fill="none" opacity="0.9" stroke-linecap="round">
+      <path d="M 485,280 Q 470,260 455,290 T 480,330" />
+      <path d="M 475,320 C 462,305 458,340 470,360" />
+      <circle cx="468" cy="275" r="2.5" fill="url(#gold3DBright)" />
+      <circle cx="482" cy="345" r="2.5" fill="url(#gold3DBright)" />
+    </g>
 
-    <!-- ROYAL 3D CROWN (Top Center) -->
-    <g transform="translate(180, 52)">
-      <!-- Crown Base Arch -->
-      <path d="M 10,75 Q 70,86 130,75 L 126,86 Q 70,96 14,86 Z" fill="url(#goldLight)" stroke="#613e00" stroke-width="1.5" />
+    <!-- Inner Core Dark Recessed Disk -->
+    <circle cx="300" cy="320" r="184" fill="#1b2330" />
+    <circle cx="300" cy="320" r="182" fill="none" stroke="#0a0e14" stroke-width="4" />
+    <circle cx="300" cy="320" r="184" fill="url(#brushedLines)" opacity="0.5" />
+
+    <!-- 2. ROYAL 3D CROWN (Top Center) -->
+    <g transform="translate(210, 65)">
+      <!-- Drop Shadow of Crown -->
+      <path d="M 15,85 L 0,40 L 45,58 L 90,15 L 135,58 L 180,40 L 165,85 Q 90,100 15,85 Z" fill="#000000" opacity="0.5" />
+
+      <!-- Velvet Red Crown Inset -->
+      <path d="M 25,82 Q 90,45 155,82 Q 90,95 25,82 Z" fill="url(#redRingGradient)" stroke="#420208" stroke-width="1.5" />
+
+      <!-- Golden Crown Arch Base with Pearls -->
+      <path d="M 15,85 Q 90,98 165,85 L 160,98 Q 90,110 20,98 Z" fill="url(#goldBevelLight)" stroke="#4d2c00" stroke-width="2" />
       
-      <!-- Crown Body Peaks -->
-      <path d="M 14,75 L 0,35 L 35,52 L 70,15 L 105,52 L 140,35 L 126,75 Q 70,86 14,75 Z" 
-            fill="url(#goldShine)" stroke="#805300" stroke-width="2" filter="url(#goldGlow)" />
-
-      <!-- Crown Velvet Cap Backing -->
-      <path d="M 22,72 Q 70,40 118,72 Q 70,82 22,72 Z" fill="#7a030f" opacity="0.9" />
-
-      <!-- Ruby Jewels on Crown -->
-      <circle cx="0" cy="35" r="6" fill="url(#rubyGlow)" stroke="url(#goldLight)" stroke-width="1.5" />
-      <circle cx="35" cy="52" r="5" fill="url(#rubyGlow)" stroke="url(#goldLight)" stroke-width="1.5" />
-      <circle cx="70" cy="15" r="8" fill="url(#rubyGlow)" stroke="url(#goldLight)" stroke-width="2" />
-      <circle cx="105" cy="52" r="5" fill="url(#rubyGlow)" stroke="url(#goldLight)" stroke-width="1.5" />
-      <circle cx="140" cy="35" r="6" fill="url(#rubyGlow)" stroke="url(#goldLight)" stroke-width="1.5" />
-
-      <!-- Base Crown Diamonds -->
-      <circle cx="35" cy="80" r="3" fill="#fff" />
-      <circle cx="70" cy="82" r="4" fill="url(#rubyGlow)" />
-      <circle cx="105" cy="80" r="3" fill="#fff" />
-    </g>
-
-    <!-- 3D ARABIC CALLIGRAPHY "علاء" (Central Masterpiece) -->
-    <g transform="translate(130, 160)">
-      <!-- 3D Drop Shadow / Deep Extrusion -->
-      <path d="M 180,60 C 210,90 200,160 140,180 C 80,200 40,160 40,120 C 40,80 90,50 140,50 C 170,50 190,80 190,110 C 190,150 140,170 90,170 C 50,170 30,130 50,90" 
-            fill="none" stroke="#0b0e14" stroke-width="26" stroke-linecap="round" stroke-linejoin="round" />
-
-      <!-- Chrome/Silver Depth Wing on Left ('Ain Head) -->
-      <path d="M 65,110 C 45,95 40,65 70,50 C 95,38 120,55 110,85 C 98,118 70,135 48,125" 
-            fill="url(#chromeShine)" stroke="#2f3b4c" stroke-width="2" filter="url(#goldGlow)" />
-
-      <!-- Main Master Calligraphic Sweeps in 3D Gold -->
-      <path d="M 215,90 C 210,35 155,20 120,45 C 90,68 85,110 115,135 C 145,158 190,140 205,100" 
-            fill="none" stroke="url(#goldShine)" stroke-width="18" stroke-linecap="round" filter="url(#goldGlow)" />
+      <!-- Crown Spikes and Peaks in 3D Gold -->
+      <path d="M 18,85 L 0,38 L 45,58 L 90,15 L 135,58 L 180,38 L 162,85 Q 90,98 18,85 Z" 
+            fill="url(#gold3DBright)" stroke="#523100" stroke-width="2.5" filter="url(#softGlow)" />
       
-      <!-- Central Lam-Alef Loop & Hamza -->
-      <path d="M 155,40 L 155,145 C 155,165 130,175 105,170 C 70,165 60,130 75,100" 
-            fill="none" stroke="url(#goldLight)" stroke-width="16" stroke-linecap="round" />
+      <!-- Crown Peak Highlights -->
+      <path d="M 90,15 L 90,75 M 45,58 L 45,80 M 135,58 L 135,80" stroke="#fffceb" stroke-width="2" stroke-linecap="round" opacity="0.8" />
 
-      <!-- Sharp 3D Bevel Highlight along Calligraphy Center -->
-      <path d="M 215,90 C 210,40 160,25 125,50 C 95,72 90,110 120,132" 
-            fill="none" stroke="#fffceb" stroke-width="4" stroke-linecap="round" opacity="0.9" />
+      <!-- Sparkling Ruby Jewels on Peaks -->
+      <circle cx="0" cy="38" r="8" fill="url(#rubyJewel)" stroke="url(#gold3DBright)" stroke-width="2" />
+      <circle cx="45" cy="58" r="7" fill="url(#rubyJewel)" stroke="url(#gold3DBright)" stroke-width="2" />
+      <circle cx="90" cy="15" r="10" fill="url(#rubyJewel)" stroke="url(#gold3DBright)" stroke-width="2.5" filter="url(#softGlow)" />
+      <circle cx="135" cy="58" r="7" fill="url(#rubyJewel)" stroke="url(#gold3DBright)" stroke-width="2" />
+      <circle cx="180" cy="38" r="8" fill="url(#rubyJewel)" stroke="url(#gold3DBright)" stroke-width="2" />
 
-      <!-- Elegant Hamza / Diacritics -->
-      <path d="M 195,140 C 205,130 215,135 210,148 C 205,158 190,158 195,140 Z" fill="url(#goldLight)" stroke="#734b00" stroke-width="1.5" />
-      <circle cx="178" cy="165" r="4" fill="url(#goldLight)" />
-      <circle cx="192" cy="172" r="3.5" fill="url(#goldLight)" />
+      <!-- Diamond Studs on Crown Headband -->
+      <circle cx="45" cy="92" r="3.5" fill="url(#diamondWhite)" />
+      <circle cx="90" cy="96" r="4.5" fill="url(#rubyJewel)" stroke="url(#gold3DBright)" stroke-width="1" />
+      <circle cx="135" cy="92" r="3.5" fill="url(#diamondWhite)" />
     </g>
 
-    <!-- 3D ENGLISH LOGO "ALAA" (Bottom Center Crest) -->
-    <g transform="translate(100, 345)">
-      <!-- Background Ribbon Plate with Red Wings -->
-      <path d="M 20,40 L 60,10 L 240,10 L 280,40 L 260,55 L 230,45 L 70,45 L 40,55 Z" 
-            fill="url(#redEnamel)" stroke="url(#goldLight)" stroke-width="3" filter="url(#goldGlow)" />
+    <!-- 3. 3D ARABIC CALLIGRAPHY "علاء" (Center Stage) -->
+    <g transform="translate(155, 195)">
       
-      <!-- 3D "ALAA" Letters in Beveled Gold & Chrome -->
-      <!-- A 1 -->
-      <path d="M 68,42 L 88,14 L 108,42 L 96,42 L 88,27 L 80,42 Z" fill="url(#goldShine)" stroke="#4d3000" stroke-width="1.5" />
-      <polygon points="84,33 92,33 88,26" fill="#1a202c" />
+      <!-- 3D Extrusion Depth Layer (Shadow) -->
+      <g fill="none" stroke="#080b10" stroke-width="32" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M 70,120 C 50,85 70,40 120,40 C 180,40 215,85 215,135 C 215,200 150,225 80,210 C 30,195 20,140 45,100" />
+        <path d="M 185,55 L 185,175 C 185,215 145,230 100,220" />
+      </g>
 
-      <!-- L -->
-      <path d="M 116,14 L 128,14 L 128,34 L 148,34 L 148,42 L 116,42 Z" fill="url(#chromeShine)" stroke="#334155" stroke-width="1.5" />
+      <!-- Left Silver/Chrome Wing of 'Ain -->
+      <path d="M 68,125 C 40,105 38,60 78,42 C 105,30 135,50 125,85 C 112,125 78,145 52,135 Z" 
+            fill="url(#chromeBevel)" stroke="#1e293b" stroke-width="2.5" filter="url(#softGlow)" />
+      <!-- Chrome Bevel Ridge -->
+      <path d="M 78,42 C 95,50 105,75 92,105" fill="none" stroke="#ffffff" stroke-width="3" stroke-linecap="round" />
 
-      <!-- A 2 -->
-      <path d="M 156,42 L 176,14 L 196,42 L 184,42 L 176,27 L 168,42 Z" fill="url(#goldShine)" stroke="#4d3000" stroke-width="1.5" />
-      <polygon points="172,33 180,33 176,26" fill="#1a202c" />
+      <!-- Main 3D Golden Stroke of Calligraphy "علاء" -->
+      <path d="M 235,115 C 230,50 170,30 125,55 C 90,80 85,130 120,165 C 160,195 215,170 230,125" 
+            fill="none" stroke="url(#gold3DBright)" stroke-width="24" stroke-linecap="round" filter="url(#softGlow)" />
+      
+      <!-- Vertical Lam-Alef Shaft and Lower Sweep -->
+      <path d="M 175,45 L 175,170 C 175,195 145,210 110,200 C 65,190 55,145 75,110" 
+            fill="none" stroke="url(#goldBevelLight)" stroke-width="20" stroke-linecap="round" />
 
-      <!-- A 3 -->
-      <path d="M 204,42 L 224,14 L 244,42 L 232,42 L 224,27 L 216,42 Z" fill="url(#chromeShine)" stroke="#334155" stroke-width="1.5" />
-      <polygon points="220,33 228,33 224,26" fill="#1a202c" />
+      <!-- Center Specular Highlight Line -->
+      <path d="M 235,115 C 230,55 175,35 130,60 C 98,82 95,128 125,158" 
+            fill="none" stroke="#ffffff" stroke-width="5" stroke-linecap="round" opacity="0.9" />
 
-      <!-- Registered Trademark ® -->
-      <circle cx="254" cy="18" r="4.5" fill="none" stroke="url(#goldLight)" stroke-width="1" />
-      <text x="254" y="21" font-size="6" font-family="Arial" font-weight="bold" fill="url(#goldLight)" text-anchor="middle">R</text>
+      <path d="M 175,45 L 175,160" fill="none" stroke="#ffffff" stroke-width="4.5" stroke-linecap="round" opacity="0.85" />
+
+      <!-- 3D Gold Diacritics & Hamza -->
+      <path d="M 220,175 C 235,160 248,168 240,185 C 232,198 215,198 220,175 Z" fill="url(#gold3DBright)" stroke="#573400" stroke-width="2" />
+      <circle cx="195" cy="205" r="5" fill="url(#gold3DBright)" stroke="#573400" stroke-width="1.5" />
+      <circle cx="212" cy="214" r="4.5" fill="url(#gold3DBright)" stroke="#573400" stroke-width="1.5" />
     </g>
 
-    <!-- SUBTITLE "Reklam Matbaa" IN GOLDEN TYPOGRAPHY -->
-    <g transform="translate(250, 422)">
-      <text x="0" y="0" font-family="'Cairo', 'Roboto', sans-serif" font-size="18" font-weight="800" fill="url(#goldLight)" 
-            text-anchor="middle" letter-spacing="3" filter="url(#goldGlow)">
+    <!-- 4. 3D METALLIC CREST BANNER "ALAA" -->
+    <g transform="translate(125, 415)">
+      <!-- Drop Shadow of Banner -->
+      <path d="M 15,50 L 60,15 L 290,15 L 335,50 L 310,70 L 275,58 L 75,58 L 40,70 Z" fill="#000000" opacity="0.7" />
+
+      <!-- Red Enamel Wings Banner Plate -->
+      <path d="M 20,48 L 65,18 L 285,18 L 330,48 L 305,65 L 270,54 L 80,54 L 45,65 Z" 
+            fill="url(#redRingGradient)" stroke="url(#gold3DBright)" stroke-width="3.5" filter="url(#softGlow)" />
+
+      <!-- 3D "ALAA" Letters in Gold & Chrome -->
+      <!-- A 1 (Gold) -->
+      <g transform="translate(75, 20)">
+        <path d="M 0,32 L 24,0 L 48,32 L 34,32 L 24,15 L 14,32 Z" fill="url(#gold3DBright)" stroke="#4a2c00" stroke-width="2" />
+        <polygon points="19,22 29,22 24,14" fill="#1b2330" />
+      </g>
+
+      <!-- L (Chrome Platinum) -->
+      <g transform="translate(135, 20)">
+        <path d="M 0,0 L 15,0 L 15,22 L 40,22 L 40,32 L 0,32 Z" fill="url(#chromeBevel)" stroke="#1e293b" stroke-width="2" />
+      </g>
+
+      <!-- A 2 (Gold) -->
+      <g transform="translate(185, 20)">
+        <path d="M 0,32 L 24,0 L 48,32 L 34,32 L 24,15 L 14,32 Z" fill="url(#gold3DBright)" stroke="#4a2c00" stroke-width="2" />
+        <polygon points="19,22 29,22 24,14" fill="#1b2330" />
+      </g>
+
+      <!-- A 3 (Chrome Platinum) -->
+      <g transform="translate(245, 20)">
+        <path d="M 0,32 L 24,0 L 48,32 L 34,32 L 24,15 L 14,32 Z" fill="url(#chromeBevel)" stroke="#1e293b" stroke-width="2" />
+        <polygon points="19,22 29,22 24,14" fill="#1b2330" />
+      </g>
+
+      <!-- Registered Trademark Symbol ® -->
+      <circle cx="302" cy="24" r="5.5" fill="none" stroke="url(#gold3DBright)" stroke-width="1.2" />
+      <text x="302" y="27.5" font-size="7.5" font-family="Arial, sans-serif" font-weight="900" fill="url(#gold3DBright)" text-anchor="middle">R</text>
+    </g>
+
+    <!-- 5. SUBTITLE TYPOGRAPHY "Reklam Matbaa" -->
+    <g transform="translate(300, 510)">
+      <text x="0" y="0" font-family="'Cinzel', 'Times New Roman', 'Cairo', serif" font-size="22" font-weight="900" fill="url(#gold3DBright)" 
+            text-anchor="middle" letter-spacing="4" filter="url(#softGlow)">
         Reklam Matbaa
       </text>
-      <!-- Underline Swash -->
-      <path d="M -80,8 Q 0,16 80,8" fill="none" stroke="url(#goldShine)" stroke-width="2.5" stroke-linecap="round" />
-      <circle cx="0" cy="12" r="3" fill="url(#rubyGlow)" stroke="url(#goldLight)" stroke-width="1" />
+
+      <!-- Golden Flourish Wing Underline -->
+      <path d="M -110,12 Q 0,22 110,12" fill="none" stroke="url(#goldHorizontalShine)" stroke-width="3" stroke-linecap="round" />
+      <circle cx="0" cy="17" r="3.5" fill="url(#rubyJewel)" stroke="url(#gold3DBright)" stroke-width="1" />
     </g>
+
   </g>
 </svg>

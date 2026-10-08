@@ -1,4 +1,6 @@
 import * as XLSX from 'xlsx';
+import { downloadFile } from './downloadHelper';
+import { authFetch } from './authFetch';
 import { Product, Variant, Category, Order, User } from '../types';
 import { CATEGORIES, PRODUCTS_DB } from '../constants';
 import { saveProductsBatchToFirestore, saveProductToFirestore, deleteCategoryProductsFromFirestore } from '../firebaseService';
@@ -7,6 +9,7 @@ export const DEFAULT_GOOGLE_SHEET_ID = '1bQvsUq_bCHiv1hv8Oks5DbTt13vjLkKVaIjJQ1R
 export const DEFAULT_GOOGLE_SHEET_URL = 'https://docs.google.com/spreadsheets/d/1bQvsUq_bCHiv1hv8Oks5DbTt13vjLkKVaIjJQ1Rkg0s/edit';
 
 export interface ProductExcelRow {
+  rowNumber?: number;
   subCatName?: string;
   nameAr: string;
   nameTr: string;
@@ -17,6 +20,13 @@ export interface ProductExcelRow {
   unitNote?: string;
   material?: string;
   price: number;
+  rawPriceStr?: string;
+  supplier1Name?: string;
+  supplier1CostTRY?: number;
+  supplier2Name?: string;
+  supplier2CostTRY?: number;
+  supplier3Name?: string;
+  supplier3CostTRY?: number;
   costPriceTRY?: number;
   costPriceUSD?: number;
   prepTime?: string;
@@ -31,6 +41,44 @@ export interface ProductExcelRow {
   stock?: number;
 }
 
+export interface ProductValidationError {
+  rowNumber: number;
+  sku: string;
+  field: 'sku' | 'nameAr' | 'nameTr' | 'price' | 'currency' | 'catId' | 'image' | 'stock' | 'variant';
+  messageAr: string;
+  messageTr: string;
+}
+
+export interface ProductImportDiff {
+  rowNumber: number;
+  type: 'new' | 'update' | 'error' | 'duplicate_sku';
+  sku: string;
+  nameAr: string;
+  nameTr: string;
+  row: ProductExcelRow;
+  existingProduct?: Product;
+  priceChanged?: boolean;
+  oldPrice?: number;
+  newPrice?: number;
+  imageChanged?: boolean;
+  oldImage?: string;
+  newImage?: string;
+  errors: ProductValidationError[];
+}
+
+export interface ImportValidationSummary {
+  totalRows: number;
+  validRowsCount: number;
+  newProductsCount: number;
+  updatedPricesCount: number;
+  updatedImagesCount: number;
+  errorsCount: number;
+  duplicateSkusCount: number;
+  diffs: ProductImportDiff[];
+  errors: ProductValidationError[];
+  validRowsToCommit: ProductExcelRow[];
+}
+
 export const EXCEL_COLUMNS = [
   'القسم الفرعي', // A: Sub-Category
   'اسم المنتج (العربي)', // B: Name AR (Source of Truth)
@@ -42,18 +90,90 @@ export const EXCEL_COLUMNS = [
   'الوحدة/ملاحظة القياس', // H: Unit/Note
   'المادة', // I: Material
   'سعر المبيع (₺TRY)', // J: Selling Price TRY (Never 0)
-  'سعر التكلفة (₺TRY)', // K: Cost Price TRY
-  'سعر التكلفة ($USD)', // L: Cost Price USD
-  'وقت التحضير', // M: Prep Time
-  'الوزن (كغ)', // N: Weight kg
-  'الوصف والمواصفات الأساسية (SEO)', // O: Description / SEO
-  'SEO Title', // P: SEO Title
-  'كلمات مفتاحية', // Q: Keywords
-  'رابط الصورة', // R: Image URL
-  'المورد', // S: Supplier
-  'ملاحظات داخلية', // T: Internal Notes
-  'التصنيف الرئيسي / نوع المطبوعات' // U: Main Category
+  'المورد 1 - الاسم', // K: Supplier 1 Name
+  'المورد 1 - السعر (₺TRY)', // L: Supplier 1 Cost TRY
+  'المورد 2 - الاسم', // M: Supplier 2 Name
+  'المورد 2 - السعر (₺TRY)', // N: Supplier 2 Cost TRY
+  'المورد 3 - الاسم', // O: Supplier 3 Name
+  'المورد 3 - السعر (₺TRY)', // P: Supplier 3 Cost TRY
+  'سعر التكلفة ($USD)', // Q: Cost Price USD
+  'وقت التحضير', // R: Prep Time
+  'الوزن (كغ)', // S: Weight kg
+  'الوصف والمواصفات الأساسية (SEO)', // T: Description / SEO
+  'SEO Title', // U: SEO Title
+  'كلمات مفتاحية', // V: Keywords
+  'رابط الصورة', // W: Image URL
+  'المورد', // X: Supplier (Primary/Preferred)
+  'ملاحظات داخلية', // Y: Internal Notes
+  'التصنيف الرئيسي / نوع المطبوعات' // Z: Main Category
 ];
+
+/**
+ * Resolves the effective lowest cost price (TRY) from multiple suppliers.
+ * Returns the lowest cost among entered suppliers, or fallback cost.
+ */
+export const calculateEffectiveCost = (item: {
+  supplier1CostTRY?: number;
+  supplier2CostTRY?: number;
+  supplier3CostTRY?: number;
+  costPriceTRY?: number;
+  supplier1Name?: string;
+  supplier2Name?: string;
+  supplier3Name?: string;
+  supplier?: string;
+}): {
+  effectiveCost?: number;
+  bestSupplier?: string;
+  suppliers: { name: string; cost: number }[];
+} => {
+  const validSuppliers: { name: string; cost: number }[] = [];
+
+  if (item.supplier1CostTRY !== undefined && item.supplier1CostTRY !== null && Number(item.supplier1CostTRY) > 0) {
+    validSuppliers.push({
+      name: (item.supplier1Name && item.supplier1Name.trim()) ? item.supplier1Name.trim() : 'المورد 1',
+      cost: Number(item.supplier1CostTRY)
+    });
+  }
+
+  if (item.supplier2CostTRY !== undefined && item.supplier2CostTRY !== null && Number(item.supplier2CostTRY) > 0) {
+    validSuppliers.push({
+      name: (item.supplier2Name && item.supplier2Name.trim()) ? item.supplier2Name.trim() : 'المورد 2',
+      cost: Number(item.supplier2CostTRY)
+    });
+  }
+
+  if (item.supplier3CostTRY !== undefined && item.supplier3CostTRY !== null && Number(item.supplier3CostTRY) > 0) {
+    validSuppliers.push({
+      name: (item.supplier3Name && item.supplier3Name.trim()) ? item.supplier3Name.trim() : 'المورد 3',
+      cost: Number(item.supplier3CostTRY)
+    });
+  }
+
+  if (validSuppliers.length > 0) {
+    validSuppliers.sort((a, b) => a.cost - b.cost);
+    return {
+      effectiveCost: validSuppliers[0].cost,
+      bestSupplier: validSuppliers[0].name,
+      suppliers: validSuppliers
+    };
+  }
+
+  if (item.costPriceTRY !== undefined && item.costPriceTRY !== null && Number(item.costPriceTRY) > 0) {
+    const cost = Number(item.costPriceTRY);
+    const supName = item.supplier?.trim() || undefined;
+    return {
+      effectiveCost: cost,
+      bestSupplier: supName,
+      suppliers: supName ? [{ name: supName, cost }] : []
+    };
+  }
+
+  return {
+    effectiveCost: undefined,
+    bestSupplier: item.supplier?.trim() || undefined,
+    suppliers: []
+  };
+};
 
 /**
  * Clean & format a string for CSV
@@ -93,7 +213,7 @@ export const cleanNumericPrice = (val: any): number => {
 };
 
 /**
- * Generate binary XLSX Blob from products list matching the exact 20 columns.
+ * Generate binary XLSX Blob from products list matching the exact 26 columns.
  */
 export const generateProductsXlsxBlob = (products: Product[], categories: Category[] = CATEGORIES): Blob => {
   const data: any[][] = [];
@@ -110,7 +230,7 @@ export const generateProductsXlsxBlob = (products: Product[], categories: Catego
       currentCatId = p.catId;
       const cat = categories.find(c => c.id === currentCatId);
       if (cat) {
-        const bannerRow = Array(20).fill('');
+        const bannerRow = Array(26).fill('');
         bannerRow[0] = `--- ${cat.id} ${cat.nameTr} (${cat.nameAr}) ---`;
         data.push(bannerRow);
       }
@@ -121,6 +241,16 @@ export const generateProductsXlsxBlob = (products: Product[], categories: Catego
     const productType = p.productType || (p.parentSku ? 'متغير' : (p.variants && p.variants.length > 0 ? 'أب' : 'منتج'));
     const unitNote = p.unitNote || (p.pricingMode === 'area' ? 'm²' : 'Adet');
     const keywordsStr = Array.isArray(p.keywords) ? p.keywords.join(', ') : (p.keywords || '');
+    const effective = calculateEffectiveCost(p);
+    const mainCatName = categories.find(c => c.id === p.catId)?.nameAr || '';
+
+    const sup1Name = p.supplier1Name || '';
+    const sup1Cost = p.supplier1CostTRY !== undefined ? p.supplier1CostTRY : (p.costPriceTRY !== undefined ? p.costPriceTRY : '');
+    const sup2Name = p.supplier2Name || '';
+    const sup2Cost = p.supplier2CostTRY !== undefined ? p.supplier2CostTRY : '';
+    const sup3Name = p.supplier3Name || '';
+    const sup3Cost = p.supplier3CostTRY !== undefined ? p.supplier3CostTRY : '';
+    const supPrimary = p.supplier || effective.bestSupplier || '';
 
     data.push([
       p.subCatName || '',
@@ -133,7 +263,12 @@ export const generateProductsXlsxBlob = (products: Product[], categories: Catego
       unitNote,
       p.material || '',
       p.price || 0,
-      p.costPriceTRY !== undefined ? p.costPriceTRY : '',
+      sup1Name,
+      sup1Cost,
+      sup2Name,
+      sup2Cost,
+      sup3Name,
+      sup3Cost,
       p.costPriceUSD !== undefined ? p.costPriceUSD : '',
       p.prepTime || '',
       p.weightKg || '',
@@ -141,8 +276,9 @@ export const generateProductsXlsxBlob = (products: Product[], categories: Catego
       p.seoTitle || (p.nameAr ? `${p.nameAr} | علاء ريكلام` : ''),
       keywordsStr,
       p.image || '',
-      p.supplier || '',
-      p.internalNotes || ''
+      supPrimary,
+      p.internalNotes || '',
+      mainCatName
     ]);
 
     // Sub-variants if any
@@ -150,6 +286,15 @@ export const generateProductsXlsxBlob = (products: Product[], categories: Catego
       p.variants.forEach((v) => {
         const vSku = v.sku || `${sku}-${v.id}`;
         const vUnitNote = (v.pricingMode === 'area' ? 'm²' : 'Adet');
+        const vEff = calculateEffectiveCost(v);
+        const vSup1Name = v.supplier1Name || p.supplier1Name || '';
+        const vSup1Cost = v.supplier1CostTRY !== undefined ? v.supplier1CostTRY : (v.costPriceTRY !== undefined ? v.costPriceTRY : '');
+        const vSup2Name = v.supplier2Name || p.supplier2Name || '';
+        const vSup2Cost = v.supplier2CostTRY !== undefined ? v.supplier2CostTRY : '';
+        const vSup3Name = v.supplier3Name || p.supplier3Name || '';
+        const vSup3Cost = v.supplier3CostTRY !== undefined ? v.supplier3CostTRY : '';
+        const vSupPrimary = v.supplier || vEff.bestSupplier || supPrimary;
+
         data.push([
           p.subCatName || '',
           v.nameAr || '',
@@ -161,16 +306,22 @@ export const generateProductsXlsxBlob = (products: Product[], categories: Catego
           vUnitNote,
           v.material || p.material || '',
           v.price || p.price || 0,
-          v.costPriceTRY !== undefined ? v.costPriceTRY : '',
-          v.costPriceUSD !== undefined ? v.costPriceUSD : '',
+          vSup1Name,
+          vSup1Cost,
+          vSup2Name,
+          vSup2Cost,
+          vSup3Name,
+          vSup3Cost,
+          v.costPriceUSD !== undefined ? v.costPriceUSD : (p.costPriceUSD !== undefined ? p.costPriceUSD : ''),
           p.prepTime || '',
           p.weightKg || '',
           v.descAr || p.descAr || '',
           p.seoTitle || '',
           keywordsStr,
           p.image || '',
-          v.supplier || p.supplier || '',
-          v.internalNotes || p.internalNotes || ''
+          vSupPrimary,
+          v.internalNotes || p.internalNotes || '',
+          mainCatName
         ]);
       });
     }
@@ -178,7 +329,7 @@ export const generateProductsXlsxBlob = (products: Product[], categories: Catego
 
   const ws = XLSX.utils.aoa_to_sheet(data);
 
-  // Set column widths for comfortable viewing
+  // Set column widths for comfortable viewing (26 columns)
   ws['!cols'] = [
     { wch: 18 }, // SubCat
     { wch: 28 }, // Name Ar
@@ -190,7 +341,12 @@ export const generateProductsXlsxBlob = (products: Product[], categories: Catego
     { wch: 12 }, // Unit
     { wch: 16 }, // Material
     { wch: 14 }, // Price TRY
-    { wch: 14 }, // Cost TRY
+    { wch: 20 }, // Supplier 1 Name
+    { wch: 14 }, // Supplier 1 Cost TRY
+    { wch: 20 }, // Supplier 2 Name
+    { wch: 14 }, // Supplier 2 Cost TRY
+    { wch: 20 }, // Supplier 3 Name
+    { wch: 14 }, // Supplier 3 Cost TRY
     { wch: 14 }, // Cost USD
     { wch: 14 }, // Prep Time
     { wch: 12 }, // Weight
@@ -200,6 +356,7 @@ export const generateProductsXlsxBlob = (products: Product[], categories: Catego
     { wch: 25 }, // Image URL
     { wch: 18 }, // Supplier
     { wch: 25 }, // Notes
+    { wch: 25 }  // Main Category
   ];
 
   const wb = XLSX.utils.book_new();
@@ -210,7 +367,7 @@ export const generateProductsXlsxBlob = (products: Product[], categories: Catego
 };
 
 /**
- * Generate CSV string from the products list matching the exact 20 columns.
+ * Generate CSV string from the products list matching the exact 26 columns.
  */
 export const generateProductsCsv = (products: Product[], categories: Category[] = CATEGORIES): string => {
   const rows: string[] = [];
@@ -226,7 +383,7 @@ export const generateProductsCsv = (products: Product[], categories: Category[] 
       currentCatId = p.catId;
       const cat = categories.find(c => c.id === currentCatId);
       if (cat) {
-        const bannerRow = Array(20).fill('""');
+        const bannerRow = Array(26).fill('""');
         bannerRow[0] = escapeCsv(`${cat.id} ${cat.nameTr} (${cat.nameAr})`);
         rows.push(bannerRow.join(','));
       }
@@ -237,6 +394,16 @@ export const generateProductsCsv = (products: Product[], categories: Category[] 
     const productType = p.productType || (p.parentSku ? 'متغير' : (p.variants && p.variants.length > 0 ? 'أب' : 'منتج'));
     const unitNote = p.unitNote || (p.pricingMode === 'area' ? 'm²' : 'Adet');
     const keywordsStr = Array.isArray(p.keywords) ? p.keywords.join(', ') : (p.keywords || '');
+    const effective = calculateEffectiveCost(p);
+    const mainCatName = categories.find(c => c.id === p.catId)?.nameAr || '';
+
+    const sup1Name = p.supplier1Name || '';
+    const sup1Cost = p.supplier1CostTRY !== undefined ? p.supplier1CostTRY : (p.costPriceTRY !== undefined ? p.costPriceTRY : '');
+    const sup2Name = p.supplier2Name || '';
+    const sup2Cost = p.supplier2CostTRY !== undefined ? p.supplier2CostTRY : '';
+    const sup3Name = p.supplier3Name || '';
+    const sup3Cost = p.supplier3CostTRY !== undefined ? p.supplier3CostTRY : '';
+    const supPrimary = p.supplier || effective.bestSupplier || '';
 
     const mainRow = [
       escapeCsv(p.subCatName || ''),
@@ -249,7 +416,12 @@ export const generateProductsCsv = (products: Product[], categories: Category[] 
       escapeCsv(unitNote),
       escapeCsv(p.material || ''),
       escapeCsv(p.price || 0),
-      escapeCsv(p.costPriceTRY !== undefined ? p.costPriceTRY : ''),
+      escapeCsv(sup1Name),
+      escapeCsv(sup1Cost),
+      escapeCsv(sup2Name),
+      escapeCsv(sup2Cost),
+      escapeCsv(sup3Name),
+      escapeCsv(sup3Cost),
       escapeCsv(p.costPriceUSD !== undefined ? `${p.costPriceUSD} $` : ''),
       escapeCsv(p.prepTime || ''),
       escapeCsv(p.weightKg || ''),
@@ -257,8 +429,9 @@ export const generateProductsCsv = (products: Product[], categories: Category[] 
       escapeCsv(p.seoTitle || (p.nameAr ? `${p.nameAr} | علاء ريكلام` : '')),
       escapeCsv(keywordsStr),
       escapeCsv(p.image || ''),
-      escapeCsv(p.supplier || ''),
-      escapeCsv(p.internalNotes || '')
+      escapeCsv(supPrimary),
+      escapeCsv(p.internalNotes || ''),
+      escapeCsv(mainCatName)
     ];
     rows.push(mainRow.join(','));
 
@@ -266,6 +439,15 @@ export const generateProductsCsv = (products: Product[], categories: Category[] 
       p.variants.forEach((v) => {
         const vSku = v.sku || `${sku}-${v.id}`;
         const vUnitNote = (v.pricingMode === 'area' ? 'm²' : 'Adet');
+        const vEff = calculateEffectiveCost(v);
+        const vSup1Name = v.supplier1Name || p.supplier1Name || '';
+        const vSup1Cost = v.supplier1CostTRY !== undefined ? v.supplier1CostTRY : (v.costPriceTRY !== undefined ? v.costPriceTRY : '');
+        const vSup2Name = v.supplier2Name || p.supplier2Name || '';
+        const vSup2Cost = v.supplier2CostTRY !== undefined ? v.supplier2CostTRY : '';
+        const vSup3Name = v.supplier3Name || p.supplier3Name || '';
+        const vSup3Cost = v.supplier3CostTRY !== undefined ? v.supplier3CostTRY : '';
+        const vSupPrimary = v.supplier || vEff.bestSupplier || supPrimary;
+
         const vRow = [
           escapeCsv(p.subCatName || ''),
           escapeCsv(v.nameAr || ''),
@@ -277,7 +459,12 @@ export const generateProductsCsv = (products: Product[], categories: Category[] 
           escapeCsv(vUnitNote),
           escapeCsv(v.material || p.material || ''),
           escapeCsv(v.price || p.price || 0),
-          escapeCsv(v.costPriceTRY !== undefined ? v.costPriceTRY : ''),
+          escapeCsv(vSup1Name),
+          escapeCsv(vSup1Cost),
+          escapeCsv(vSup2Name),
+          escapeCsv(vSup2Cost),
+          escapeCsv(vSup3Name),
+          escapeCsv(vSup3Cost),
           escapeCsv(v.costPriceUSD !== undefined ? `${v.costPriceUSD} $` : ''),
           escapeCsv(p.prepTime || ''),
           escapeCsv(p.weightKg || ''),
@@ -285,8 +472,9 @@ export const generateProductsCsv = (products: Product[], categories: Category[] 
           escapeCsv(p.seoTitle || ''),
           escapeCsv(keywordsStr),
           escapeCsv(p.image || ''),
-          escapeCsv(v.supplier || p.supplier || ''),
-          escapeCsv(v.internalNotes || p.internalNotes || '')
+          escapeCsv(vSupPrimary),
+          escapeCsv(v.internalNotes || p.internalNotes || ''),
+          escapeCsv(mainCatName)
         ];
         rows.push(vRow.join(','));
       });
@@ -345,7 +533,21 @@ export const parse2DArrayToRows = (matrix: any[][]): { rows: ProductExcelRow[]; 
   const unitIdx = findIndex(['الوحدة/ملاحظة القياس', 'الوحدة', 'وحدة القياس', 'unit', 'birim', 'ملاحظة القياس']);
   const materialIdx = findIndex(['المادة', 'الخامة', 'نوع الورق', 'المعدن', 'نوع القماش', 'material', 'malzeme', 'materyal']);
   const priceIdx = findIndex(['سعر المبيع (₺try)', 'سعر المبيع', 'سعر البيع', 'السعر', 'سعر', 'المبلغ', 'القيمة', 'price', 'fiyat', 'satış', 'satış fiyatı', 'ücret', 'tutar', 'birim fiyat', 'base_price', 'sale price']);
-  const costTryIdx = findIndex(['سعر التكلفة (₺try)', 'سعر التكلفة (try)', 'سعر التكلفة', 'التكلفة', 'تكلفة تركي', 'تكلفة', 'maliyet (tl)', 'maliyet try', 'maliyet', 'cost try', 'cost (try)', 'alış fiyatı', 'alış']);
+
+  // Supplier 1, 2, 3 Names & Prices
+  const sup1NameIdx = findIndex(['المورد 1 - الاسم', 'اسم المورد 1', 'مورد 1 - الاسم', 'مورد 1', 'المورد 1', 'supplier 1 name', 'supplier 1', 'tedarikçi 1']);
+  const sup1CostIdx = findIndex(['المورد 1 - السعر', 'سعر المورد 1', 'مورد 1 - السعر', 'تكلفة مورد 1', 'supplier 1 price', 'supplier 1 cost', 'tedarikçi 1 fiyat', 'maliyet 1']);
+
+  const sup2NameIdx = findIndex(['المورد 2 - الاسم', 'اسم المورد 2', 'مورد 2 - الاسم', 'مورد 2', 'المورد 2', 'supplier 2 name', 'supplier 2', 'tedarikçi 2']);
+  const sup2CostIdx = findIndex(['المورد 2 - السعر', 'سعر المورد 2', 'مورد 2 - السعر', 'تكلفة مورد 2', 'supplier 2 price', 'supplier 2 cost', 'tedarikçi 2 fiyat', 'maliyet 2']);
+
+  const sup3NameIdx = findIndex(['المورد 3 - الاسم', 'اسم المورد 3', 'مورد 3 - الاسم', 'مورد 3', 'المورد 3', 'supplier 3 name', 'supplier 3', 'tedarikçi 3']);
+  const sup3CostIdx = findIndex(['المورد 3 - السعر', 'سعر المورد 3', 'مورد 3 - السعر', 'تكلفة مورد 3', 'supplier 3 price', 'supplier 3 cost', 'tedarikçi 3 fiyat', 'maliyet 3']);
+
+  // Legacy single cost if present in older sheets
+  const legacyCostTryIdx = findIndex(['سعر التكلفة (₺try)', 'سعر التكلفة (try)', 'سعر التكلفة', 'التكلفة', 'تكلفة تركي', 'تكلفة', 'maliyet (tl)', 'maliyet try', 'cost try', 'cost (try)', 'alış fiyatı', 'alış']);
+  const isLegacySheet = (sup1CostIdx === -1 && legacyCostTryIdx !== -1);
+
   const costUsdIdx = findIndex(['سعر التكلفة ($usd)', 'سعر التكلفة (usd)', 'تكلفة دولار', 'cost usd', 'cost ($)', 'maliyet (usd)', 'maliyet $', 'usd']);
   const prepTimeIdx = findIndex(['وقت التحضير', 'المدة', 'وقت التسليم', 'التجهيز', 'prep time', 'hazırlık', 'teslimat süresi', 'süre']);
   const weightIdx = findIndex(['الوزن (كغ)', 'الوزن', 'weight', 'ağırlık', 'kg']);
@@ -353,7 +555,7 @@ export const parse2DArrayToRows = (matrix: any[][]): { rows: ProductExcelRow[]; 
   const seoTitleIdx = findIndex(['seo title', 'عنوان seo', 'seo']);
   const keywordsIdx = findIndex(['كلمات مفتاحية', 'الكلمات المفتاحية', 'كلمات الدلالية', 'keywords', 'anahtar kelimeler', 'tags']);
   const imageIdx = findIndex(['رابط الصورة', 'الصورة', 'صورة', 'image', 'resim', 'görsel', 'photo', 'url']);
-  const supplierIdx = findIndex(['المورد', 'المطبعة', 'المصدر', 'الورشة', 'الشريك', 'supplier', 'tedarikçi', 'matbaa', 'firma']);
+  const supplierIdx = findIndex(['المورد المعتمد', 'المورد', 'المطبعة', 'المصدر', 'الورشة', 'الشريك', 'supplier', 'tedarikçi', 'matbaa', 'firma']);
   const internalNotesIdx = findIndex(['ملاحظات داخلية', 'ملاحظات', 'ملاحظة', 'internal notes', 'iç notlar', 'notlar', 'note']);
   const mainCatIdx = findIndex(['التصنيف الرئيسي / نوع المطبوعات', 'التصنيف الرئيسي', 'نوع المطبوعات', 'main category', 'ana kategori']);
   const stockIdx = findIndex(['الكمية', 'المخزون', 'الرصيد', 'stock', 'stok', 'qty', 'quantity', 'adet sayısı', 'متاح', 'المتوفر']);
@@ -367,14 +569,14 @@ export const parse2DArrayToRows = (matrix: any[][]): { rows: ProductExcelRow[]; 
     }
 
     const firstCell = String(cols[0] || '').trim();
-    const mainCatCell = mainCatIdx !== -1 && cols[mainCatIdx] ? String(cols[mainCatIdx]).trim() : (cols[20] ? String(cols[20]).trim() : '');
+    const mainCatCell = mainCatIdx !== -1 && cols[mainCatIdx] ? String(cols[mainCatIdx]).trim() : (cols[isLegacySheet ? 20 : 25] ? String(cols[isLegacySheet ? 20 : 25]).trim() : '');
 
-    // Detect category banner line from Column A or Column U
+    // Detect category banner line from Column A or Column U/Z
     const bannerCandidate = firstCell || mainCatCell;
     const catMatch = bannerCandidate.match(/^[-*\s]*(\d+)\s+/);
     if (catMatch) {
       const parsedCatId = parseInt(catMatch[1], 10);
-      if (!isNaN(parsedCatId) && parsedCatId >= 1 && parsedCatId <= 30) {
+      if (!isNaN(parsedCatId) && parsedCatId >= 1) {
         activeCatId = parsedCatId;
         continue;
       }
@@ -384,7 +586,7 @@ export const parse2DArrayToRows = (matrix: any[][]): { rows: ProductExcelRow[]; 
       if (idx !== -1 && idx < cols.length && cols[idx] !== undefined && cols[idx] !== null) {
         return String(cols[idx]).trim();
       }
-      if (fallbackIdx < cols.length && cols[fallbackIdx] !== undefined && cols[fallbackIdx] !== null) {
+      if (fallbackIdx !== -1 && fallbackIdx < cols.length && cols[fallbackIdx] !== undefined && cols[fallbackIdx] !== null) {
         return String(cols[fallbackIdx]).trim();
       }
       return '';
@@ -393,9 +595,9 @@ export const parse2DArrayToRows = (matrix: any[][]): { rows: ProductExcelRow[]; 
     // Strict bilingual source of truth: Col B (1) for Arabic, Col C (2) for Turkish
     const nameAr = getVal(nameArIdx, 1);
     const nameTr = getVal(nameTrIdx, 2);
-    const sku = getVal(skuIdx, 3) || `SKU-${activeCatId}-${i}`;
+    const sku = getVal(skuIdx, 3); // Do NOT invent fake SKU fallback; let validator flag missing SKU!
 
-    // Include row if it has a name or SKU
+    // Include row if it has any identifier
     if (!nameAr && !nameTr && !sku) continue;
 
     const subCatName = getVal(subCatIdx, 0);
@@ -405,33 +607,65 @@ export const parse2DArrayToRows = (matrix: any[][]): { rows: ProductExcelRow[]; 
     const unitNote = getVal(unitIdx, 7);
     const material = getVal(materialIdx, 8);
     const rawPrice = getVal(priceIdx, 9);
-    const rawCostTRY = getVal(costTryIdx, 10);
-    const rawCostUSD = getVal(costUsdIdx, 11);
-    const prepTime = getVal(prepTimeIdx, 12);
-    const weightKg = getVal(weightIdx, 13);
-    const desc = getVal(descIdx, 14); // Column O used for both languages
-    const seoTitle = getVal(seoTitleIdx, 15);
-    const keywords = getVal(keywordsIdx, 16);
-    const image = getVal(imageIdx, 17);
-    const supplier = getVal(supplierIdx, 18);
-    const internalNotes = getVal(internalNotesIdx, 19);
+
+    // Multi-supplier values
+    let supplier1Name = getVal(sup1NameIdx, isLegacySheet ? -1 : 10) || undefined;
+    let rawSup1Cost = getVal(sup1CostIdx, isLegacySheet ? -1 : 11);
+    let supplier2Name = getVal(sup2NameIdx, isLegacySheet ? -1 : 12) || undefined;
+    let rawSup2Cost = getVal(sup2CostIdx, isLegacySheet ? -1 : 13);
+    let supplier3Name = getVal(sup3NameIdx, isLegacySheet ? -1 : 14) || undefined;
+    let rawSup3Cost = getVal(sup3CostIdx, isLegacySheet ? -1 : 15);
+
+    // Legacy cost fallback
+    const rawLegacyCostTRY = isLegacySheet ? getVal(legacyCostTryIdx, 10) : '';
+    if (isLegacySheet && rawLegacyCostTRY) {
+      rawSup1Cost = rawLegacyCostTRY;
+    }
+
+    const supplier1CostTRY = rawSup1Cost ? cleanNumericPrice(rawSup1Cost) : undefined;
+    const supplier2CostTRY = rawSup2Cost ? cleanNumericPrice(rawSup2Cost) : undefined;
+    const supplier3CostTRY = rawSup3Cost ? cleanNumericPrice(rawSup3Cost) : undefined;
+
+    const rawCostUSD = getVal(costUsdIdx, isLegacySheet ? 11 : 16);
+    const prepTime = getVal(prepTimeIdx, isLegacySheet ? 12 : 17);
+    const weightKg = getVal(weightIdx, isLegacySheet ? 13 : 18);
+    const desc = getVal(descIdx, isLegacySheet ? 14 : 19);
+    const seoTitle = getVal(seoTitleIdx, isLegacySheet ? 15 : 20);
+    const keywords = getVal(keywordsIdx, isLegacySheet ? 16 : 21);
+    const image = getVal(imageIdx, isLegacySheet ? 17 : 22);
+    const supplier = getVal(supplierIdx, isLegacySheet ? 18 : 23);
+    const internalNotes = getVal(internalNotesIdx, isLegacySheet ? 19 : 24);
     const rawStock = stockIdx !== -1 ? getVal(stockIdx, -1) : '';
 
-    let price = cleanNumericPrice(rawPrice);
-    const costPriceTRY = rawCostTRY ? cleanNumericPrice(rawCostTRY) : undefined;
+    const price = cleanNumericPrice(rawPrice);
     const costPriceUSD = rawCostUSD ? cleanNumericPrice(rawCostUSD) : undefined;
-    const stock = rawStock ? parseInt(rawStock.replace(/\D/g, ''), 10) : undefined;
-
-    // Guarantee selling price is NEVER 0
-    if (price <= 0) {
-      if (costPriceTRY && costPriceTRY > 0) {
-        price = Math.round(costPriceTRY * 1.5);
-      } else if (costPriceUSD && costPriceUSD > 0) {
-        price = Math.round(costPriceUSD * 35 * 1.5);
+    
+    let stock: number | undefined = undefined;
+    if (rawStock && rawStock.trim() !== '' && rawStock.trim() !== '-') {
+      const sTrim = rawStock.trim();
+      if (/^-?\d+$/.test(sTrim)) {
+        stock = parseInt(sTrim, 10);
       } else {
-        price = 100;
+        stock = NaN; // invalid non-integer stock so validator catches it!
       }
     }
+
+    // Calculate effective lowest cost among the 3 suppliers
+    const effectiveCostResult = calculateEffectiveCost({
+      supplier1CostTRY,
+      supplier2CostTRY,
+      supplier3CostTRY,
+      costPriceTRY: supplier1CostTRY,
+      supplier1Name,
+      supplier2Name,
+      supplier3Name,
+      supplier: supplier || undefined
+    });
+
+    const costPriceTRY = effectiveCostResult.effectiveCost;
+
+    // 🔴 7. CRITICAL FIX: NEVER invent price = 100 or default price!
+    // If price is missing or invalid, it is kept as parsed (<=0 or NaN) and validator will stop this row!
 
     let productType: any = 'single';
     if (productTypeStr.includes('أب') || productTypeStr.toLowerCase().includes('parent')) {
@@ -445,7 +679,7 @@ export const parse2DArrayToRows = (matrix: any[][]): { rows: ProductExcelRow[]; 
       const mMatch = mainCatCell.match(/^[-*\s]*(\d+)/);
       if (mMatch) {
         const num = parseInt(mMatch[1], 10);
-        if (num >= 1 && num <= 30) catId = num;
+        if (num >= 1) catId = num;
       } else {
         const found = CATEGORIES.find(c => mainCatCell.includes(c.nameAr) || mainCatCell.includes(c.nameTr));
         if (found) catId = found.id;
@@ -459,16 +693,24 @@ export const parse2DArrayToRows = (matrix: any[][]): { rows: ProductExcelRow[]; 
     }
 
     rows.push({
+      rowNumber: i + 1,
       subCatName: subCatName || undefined,
-      nameAr: nameAr || nameTr || 'منتج غير مسمى',
-      nameTr: nameTr || nameAr || 'İsimsiz Ürün',
-      sku: sku.replace(/^#/, '').trim(),
+      nameAr: nameAr ? nameAr.trim() : '',
+      nameTr: nameTr ? nameTr.trim() : '',
+      sku: sku ? sku.replace(/^#/, '').trim() : '',
       parentSku: (parentSku && parentSku !== '-') ? parentSku.replace(/^#/, '').trim() : undefined,
       productType,
       ebat: ebat || undefined,
       unitNote: unitNote || undefined,
       material: material || undefined,
-      price,
+      price: isNaN(price) ? 0 : price,
+      rawPriceStr: rawPrice || undefined,
+      supplier1Name,
+      supplier1CostTRY,
+      supplier2Name,
+      supplier2CostTRY,
+      supplier3Name,
+      supplier3CostTRY,
       costPriceTRY,
       costPriceUSD,
       prepTime: prepTime || undefined,
@@ -476,8 +718,8 @@ export const parse2DArrayToRows = (matrix: any[][]): { rows: ProductExcelRow[]; 
       descAr: desc || undefined,
       seoTitle: seoTitle || undefined,
       keywords: keywords || undefined,
-      image: image && image.startsWith('http') ? image : undefined,
-      supplier: supplier || undefined,
+      image: image ? image.trim() : undefined,
+      supplier: supplier || effectiveCostResult.bestSupplier || undefined,
       internalNotes: internalNotes || undefined,
       catId,
       stock: !isNaN(stock as number) ? stock : undefined
@@ -485,6 +727,252 @@ export const parse2DArrayToRows = (matrix: any[][]): { rows: ProductExcelRow[]; 
   }
 
   return { rows, errors };
+};
+
+/**
+ * 🟠 9. Comprehensive Product Validation & Change Diff Generator
+ * Validates each product against all 10 rules. Any invalid row is flagged with exact SKU & error
+ * and is strictly excluded from validRowsToCommit.
+ */
+export const validateProductExcelRows = (
+  rows: ProductExcelRow[],
+  existingProducts: Product[] = []
+): ImportValidationSummary => {
+  const errors: ProductValidationError[] = [];
+  const diffs: ProductImportDiff[] = [];
+  const validRowsToCommit: ProductExcelRow[] = [];
+
+  let newProductsCount = 0;
+  let updatedPricesCount = 0;
+  let updatedImagesCount = 0;
+  let duplicateSkusCount = 0;
+
+  // Track existing products by SKU and ID for quick lookup
+  const existingMap = new Map<string, Product>();
+  existingProducts.forEach(p => {
+    if (p.sku) existingMap.set(p.sku.trim().toUpperCase(), p);
+    if (p.id) existingMap.set(p.id.trim().toUpperCase(), p);
+  });
+
+  const processedSkusInThisBatch = new Set<string>();
+
+  rows.forEach((row, index) => {
+    const rowNum = row.rowNumber || (index + 2);
+    const rowErrors: ProductValidationError[] = [];
+    const cleanSku = (row.sku || '').trim().toUpperCase();
+
+    // 1. SKU موجود
+    if (!cleanSku || cleanSku === '-') {
+      rowErrors.push({
+        rowNumber: rowNum,
+        sku: 'مفقود',
+        field: 'sku',
+        messageAr: `الصف ${rowNum}: كود المنتج (SKU) مفقود.`,
+        messageTr: `Satır ${rowNum}: Ürün kodu (SKU) eksik.`
+      });
+    }
+
+    // 2. SKU فريد داخل الملف
+    if (cleanSku && cleanSku !== '-') {
+      if (processedSkusInThisBatch.has(cleanSku)) {
+        duplicateSkusCount++;
+        rowErrors.push({
+          rowNumber: rowNum,
+          sku: row.sku,
+          field: 'sku',
+          messageAr: `SKU ${row.sku}: كود مكرر في الملف أكثر من مرة (Duplicate SKU).`,
+          messageTr: `SKU ${row.sku}: Dosya içinde mükerrer ürün kodu.`
+        });
+      } else {
+        processedSkusInThisBatch.add(cleanSku);
+      }
+    }
+
+    // 3. اسم عربي موجود
+    if (!row.nameAr || !row.nameAr.trim() || row.nameAr.trim() === 'منتج غير مسمى') {
+      rowErrors.push({
+        rowNumber: rowNum,
+        sku: row.sku || `الصف ${rowNum}`,
+        field: 'nameAr',
+        messageAr: `SKU ${row.sku || rowNum}: اسم المنتج بالعربية مفقود.`,
+        messageTr: `SKU ${row.sku || rowNum}: Arapça ürün adı eksik.`
+      });
+    }
+
+    // 4. اسم تركي موجود
+    if (!row.nameTr || !row.nameTr.trim() || row.nameTr.trim() === 'İsimsiz Ürün') {
+      rowErrors.push({
+        rowNumber: rowNum,
+        sku: row.sku || `الصف ${rowNum}`,
+        field: 'nameTr',
+        messageAr: `SKU ${row.sku || rowNum}: اسم المنتج بالتركية (Ürün Adı) مفقود.`,
+        messageTr: `SKU ${row.sku || rowNum}: Türkçe ürün adı eksik.`
+      });
+    }
+
+    // 5. السعر أكبر من صفر (> 0) (🔴 7. CRITICAL: Stop import of this row if price is missing or invalid)
+    if (row.price === undefined || row.price === null || isNaN(row.price) || row.price <= 0) {
+      rowErrors.push({
+        rowNumber: rowNum,
+        sku: row.sku || `الصف ${rowNum}`,
+        field: 'price',
+        messageAr: `SKU ${row.sku || rowNum}: السعر مفقود أو غير صالح.`,
+        messageTr: `SKU ${row.sku || rowNum}: Fiyat eksik veya geçersiz (0'dan büyük olmalı).`
+      });
+    }
+
+    // 6. العملة صحيحة
+    if (row.rawPriceStr) {
+      const hasInvalidCurrency = /[a-zA-Z]{3,}/.test(row.rawPriceStr) && 
+        !/(TRY|TL|USD|EUR)/i.test(row.rawPriceStr);
+      if (hasInvalidCurrency) {
+        rowErrors.push({
+          rowNumber: rowNum,
+          sku: row.sku || `الصف ${rowNum}`,
+          field: 'currency',
+          messageAr: `SKU ${row.sku || rowNum}: رمز العملة غير صالح أو غير مدعوم.`,
+          messageTr: `SKU ${row.sku || rowNum}: Geçersiz para birimi sembolü.`
+        });
+      }
+    }
+
+    // 7. Category موجودة
+    const catExists = CATEGORIES.some(c => c.id === row.catId);
+    if (!row.catId || !catExists) {
+      rowErrors.push({
+        rowNumber: rowNum,
+        sku: row.sku || `الصف ${rowNum}`,
+        field: 'catId',
+        messageAr: `SKU ${row.sku || rowNum}: التصنيف الرئيسي (Category) مفقود أو غير صالح.`,
+        messageTr: `SKU ${row.sku || rowNum}: Ana kategori eksik veya geçersiz.`
+      });
+    }
+
+    // 8. الصورة صحيحة
+    const existingForImage = cleanSku ? existingMap.get(cleanSku) : undefined;
+    const hasImage = Boolean((row.image && row.image.trim()) || existingForImage?.image);
+    if (!hasImage) {
+      rowErrors.push({
+        rowNumber: rowNum,
+        sku: row.sku || `الصف ${rowNum}`,
+        field: 'image',
+        messageAr: `SKU ${row.sku || rowNum}: رابط الصورة مفقود أو غير محدد.`,
+        messageTr: `SKU ${row.sku || rowNum}: Ürün resmi bağlantısı eksik.`
+      });
+    } else if (row.image && row.image.trim()) {
+      const img = row.image.trim();
+      const isValidImg = img.startsWith('http://') || img.startsWith('https://') || img.startsWith('/') || img.startsWith('data:image/');
+      if (!isValidImg) {
+        rowErrors.push({
+          rowNumber: rowNum,
+          sku: row.sku || `الصف ${rowNum}`,
+          field: 'image',
+          messageAr: `SKU ${row.sku || rowNum}: رابط الصورة غير صالح (يجب أن يبدأ بـ http/https أو مسار صورة صحيح).`,
+          messageTr: `SKU ${row.sku || rowNum}: Resim bağlantısı geçersiz.`
+        });
+      }
+    }
+
+    // 9. Variant SKU فريد
+    if (row.productType === 'variant') {
+      if (!row.parentSku || !row.parentSku.trim() || row.parentSku === '-') {
+        rowErrors.push({
+          rowNumber: rowNum,
+          sku: row.sku || `الصف ${rowNum}`,
+          field: 'variant',
+          messageAr: `SKU ${row.sku || rowNum}: كود المتغير (Variant SKU) يجب أن يرتبط بكود منتج أب (Parent SKU).`,
+          messageTr: `SKU ${row.sku || rowNum}: Varyant ürünü için ana ürün kodu (Parent SKU) gereklidir.`
+        });
+      } else if (cleanSku === row.parentSku.trim().toUpperCase()) {
+        rowErrors.push({
+          rowNumber: rowNum,
+          sku: row.sku,
+          field: 'variant',
+          messageAr: `SKU ${row.sku}: كود المتغير (Variant SKU) لا يمكن أن يطابق كود المنتج الأب.`,
+          messageTr: `SKU ${row.sku}: Varyant SKU'su ana ürün ile aynı olamaz.`
+        });
+      }
+    }
+
+    // 10. Stock رقم صحيح
+    if (row.stock !== undefined && row.stock !== null) {
+      if (isNaN(row.stock) || row.stock < 0 || !Number.isInteger(row.stock)) {
+        rowErrors.push({
+          rowNumber: rowNum,
+          sku: row.sku || `الصف ${rowNum}`,
+          field: 'stock',
+          messageAr: `SKU ${row.sku || rowNum}: كمية المخزون (Stock) يجب أن تكون رقماً صحيحاً (0 أو أكثر).`,
+          messageTr: `SKU ${row.sku || rowNum}: Stok miktarı 0 veya daha büyük bir tam sayı olmalıdır.`
+        });
+      }
+    }
+
+    if (rowErrors.length > 0) {
+      errors.push(...rowErrors);
+      diffs.push({
+        rowNumber: rowNum,
+        type: rowErrors.some(e => e.messageAr.includes('مكرر')) ? 'duplicate_sku' : 'error',
+        sku: row.sku || 'N/A',
+        nameAr: row.nameAr || 'غير محدد',
+        nameTr: row.nameTr || 'Belirtilmemiş',
+        row,
+        errors: rowErrors
+      });
+    } else {
+      // Row is completely valid!
+      validRowsToCommit.push(row);
+
+      const existing = cleanSku ? existingMap.get(cleanSku) : undefined;
+      if (existing) {
+        const priceChanged = Boolean(row.price && Number(row.price) !== Number(existing.price));
+        if (priceChanged) updatedPricesCount++;
+
+        const imageChanged = Boolean(row.image && row.image.trim() !== (existing.image || '').trim());
+        if (imageChanged) updatedImagesCount++;
+
+        diffs.push({
+          rowNumber: rowNum,
+          type: 'update',
+          sku: row.sku,
+          nameAr: row.nameAr,
+          nameTr: row.nameTr,
+          row,
+          existingProduct: existing,
+          priceChanged,
+          oldPrice: existing.price,
+          newPrice: row.price,
+          imageChanged,
+          oldImage: existing.image,
+          newImage: row.image,
+          errors: []
+        });
+      } else {
+        newProductsCount++;
+        diffs.push({
+          rowNumber: rowNum,
+          type: 'new',
+          sku: row.sku,
+          nameAr: row.nameAr,
+          nameTr: row.nameTr,
+          row,
+          errors: []
+        });
+      }
+    }
+  });
+
+  return {
+    totalRows: rows.length,
+    validRowsCount: validRowsToCommit.length,
+    newProductsCount,
+    updatedPricesCount,
+    updatedImagesCount,
+    errorsCount: errors.length,
+    duplicateSkusCount,
+    diffs,
+    errors,
+    validRowsToCommit
+  };
 };
 
 /**
@@ -558,75 +1046,80 @@ export const parseExcelFile = async (file: File): Promise<{ rows: ProductExcelRo
  * Fetch and parse a Google Sheets document directly via URL with 30s timeout
  */
 export const fetchGoogleSheetCsv = async (sheetUrl: string, timeoutMs: number = 30000): Promise<{ rows: ProductExcelRow[]; errors: string[]; rawText?: string }> => {
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+  const cleanUrl = (sheetUrl || '').trim();
+  const sheetIdMatch = cleanUrl.match(/\/spreadsheets\/(?:u\/\d+\/)?d\/([a-zA-Z0-9-_]+)/);
+  const sheetId = sheetIdMatch ? sheetIdMatch[1] : (/^[a-zA-Z0-9-_]{30,60}$/.test(cleanUrl) ? cleanUrl : DEFAULT_GOOGLE_SHEET_ID);
+  const gidMatch = cleanUrl.match(/[#&?]gid=([0-9]+)/);
+  const gidParam = gidMatch ? `&gid=${gidMatch[1]}` : '';
 
+  // 1. First attempt: Direct ultra-fast Google Visualization (GViz) CSV endpoint (< 300ms)
   try {
-    // 1. First attempt: Use robust server proxy
-    try {
-      const response = await fetch('/api/proxy-sheet-csv', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ url: sheetUrl }),
-        signal: controller.signal
-      });
-
-      const data = await response.json();
-      if (response.ok && data.success && data.csvText) {
-        clearTimeout(timeoutId);
-        const { rows, errors } = parseRawCsvText(data.csvText);
-        return { rows, errors, rawText: data.csvText };
-      }
-    } catch (proxyErr: any) {
-      if (proxyErr.name === 'AbortError') {
-        clearTimeout(timeoutId);
-        return { rows: [], errors: ['⚠️ استغرقت المزامنة أكثر من 30 ثانية وتم إلغاؤها لتجنب تعليق النظام'] };
-      }
-      console.warn('Proxy fetch note:', proxyErr);
-    }
-
-    // 2. Client-side Fallback: Try direct GViz CSV URL in browser
-    const cleanUrl = sheetUrl.trim();
-    const sheetIdMatch = cleanUrl.match(/\/spreadsheets\/(?:u\/\d+\/)?d\/([a-zA-Z0-9-_]+)/);
-    if (sheetIdMatch) {
-      const sheetId = sheetIdMatch[1];
-      const gidMatch = cleanUrl.match(/[#&?]gid=([0-9]+)/);
-      const gidParam = gidMatch ? `&gid=${gidMatch[1]}` : '';
-      try {
-        const directResp = await fetch(`https://docs.google.com/spreadsheets/d/${sheetId}/gviz/tq?tqx=out:csv${gidParam}`, {
-          signal: controller.signal
-        });
-        if (directResp.ok) {
-          const directCsv = await directResp.text();
-          if (directCsv && directCsv.trim().length > 0 && !directCsv.includes('<!DOCTYPE html')) {
-            clearTimeout(timeoutId);
-            const { rows, errors } = parseRawCsvText(directCsv);
-            return { rows, errors, rawText: directCsv };
-          }
-        }
-      } catch (clientErr: any) {
-        if (clientErr.name === 'AbortError') {
-          clearTimeout(timeoutId);
-          return { rows: [], errors: ['⚠️ استغرقت المزامنة أكثر من 30 ثانية وتم إلغاؤها لتجنب تعليق النظام'] };
+    const directUrl = `https://docs.google.com/spreadsheets/d/${sheetId}/gviz/tq?tqx=out:csv${gidParam}`;
+    const directCtrl = new AbortController();
+    const directTimeout = setTimeout(() => directCtrl.abort(), 6000);
+    const directResp = await fetch(directUrl, { signal: directCtrl.signal }).finally(() => clearTimeout(directTimeout));
+    if (directResp.ok) {
+      const directCsv = await directResp.text();
+      if (directCsv && directCsv.trim().length > 20 && !directCsv.includes('<!DOCTYPE html') && !directCsv.includes('<html')) {
+        const { rows, errors } = parseRawCsvText(directCsv);
+        if (rows.length > 0) {
+          return { rows, errors, rawText: directCsv };
         }
       }
     }
-
-    clearTimeout(timeoutId);
-    return { rows: [], errors: ['فشل الاتصال بجدول بيانات Google'] };
-  } catch (err: any) {
-    clearTimeout(timeoutId);
-    if (err.name === 'AbortError') {
-      return { rows: [], errors: ['⚠️ استغرقت المزامنة أكثر من 30 ثانية وتم إلغاؤها لتجنب تعليق النظام'] };
-    }
-    console.error('Fetch Google Sheet error:', err);
-    return { rows: [], errors: [`حدث خطأ أثناء جلب جدول جوجل: ${err.message || 'خطأ في الشبكة'}`] };
+  } catch (directErr: any) {
+    console.log('Direct client GViz fetch note:', directErr?.message || directErr);
   }
+
+  // 2. Second attempt: Direct Export CSV endpoint
+  try {
+    const exportUrl = `https://docs.google.com/spreadsheets/d/${sheetId}/export?format=csv${gidParam}`;
+    const expCtrl = new AbortController();
+    const expTimeout = setTimeout(() => expCtrl.abort(), 6000);
+    const expResp = await fetch(exportUrl, { signal: expCtrl.signal }).finally(() => clearTimeout(expTimeout));
+    if (expResp.ok) {
+      const expCsv = await expResp.text();
+      if (expCsv && expCsv.trim().length > 20 && !expCsv.includes('<!DOCTYPE html') && !expCsv.includes('<html')) {
+        const { rows, errors } = parseRawCsvText(expCsv);
+        if (rows.length > 0) {
+          return { rows, errors, rawText: expCsv };
+        }
+      }
+    }
+  } catch (expErr: any) {
+    console.log('Direct export CSV note:', expErr?.message || expErr);
+  }
+
+  // 3. Third attempt: Resilient server-side proxy
+  try {
+    const proxyCtrl = new AbortController();
+    const proxyTimeout = setTimeout(() => proxyCtrl.abort(), 12000);
+    const response = await authFetch('/api/proxy-sheet-csv', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url: cleanUrl || DEFAULT_GOOGLE_SHEET_URL }),
+      signal: proxyCtrl.signal
+    }).finally(() => clearTimeout(proxyTimeout));
+
+    if (response.ok) {
+      const data = await response.json();
+      if (data.success && data.csvText) {
+        const { rows, errors } = parseRawCsvText(data.csvText);
+        if (rows.length > 0) {
+          return { rows, errors, rawText: data.csvText };
+        }
+      }
+    }
+  } catch (proxyErr: any) {
+    console.warn('Proxy fetch note:', proxyErr?.message || proxyErr);
+  }
+
+  return {
+    rows: [],
+    errors: ['تعذر جلب بيانات جدول Google Sheets. يرجى التأكد من أن إذن مشاركة الجدول مضبوط على: "أي شخص لديه الرابط يمكنه العرض" (Anyone with the link can view).']
+  };
 };
 
-/**
- * 2. Generate Orders XLSX Blob (سجل الطلبات والمبيعات)
- */
 export const generateOrdersXlsxBlob = (orders: Order[], products: Product[] = PRODUCTS_DB): Blob => {
   const headers = [
     'رقم الطلب (Order ID)',
@@ -888,96 +1381,391 @@ export const generateExpensesPurchasesXlsxBlob = (
 };
 
 /**
- * 5. Generate Master Business Backup XLSX (ملف إكسل الأعمال الشامل 4 في 1)
+ * 5. Generate Master Business Backup XLSX (ملف إكسل الأعمال الشامل 5 في 1 متضمنا الموردين والتكاليف)
  */
+export const buildMasterBusinessBackupWorkbook = (
+  products: Product[] = [],
+  orders: Order[] = [],
+  users: User[] = [],
+  expenses: any[] = [],
+  categories: Category[] = CATEGORIES
+): XLSX.WorkBook => {
+  const wb = XLSX.utils.book_new();
+  const safeProducts = Array.isArray(products) && products.length > 0 ? products : (PRODUCTS_DB || []);
+  const safeOrders = Array.isArray(orders) ? orders : [];
+  const safeUsers = Array.isArray(users) ? users : [];
+  const safeExpenses = Array.isArray(expenses) ? expenses : [];
+  const safeCategories = Array.isArray(categories) && categories.length > 0 ? categories : (CATEGORIES || []);
+
+  // Tab 1: Products & Variants with accurate supplier cost & selling prices
+  const prodData: any[][] = [EXCEL_COLUMNS];
+  const sortedProducts = [...safeProducts].sort((a, b) => (a.catId || 0) - (b.catId || 0));
+  let currentCatId: number | null = null;
+
+  sortedProducts.forEach((p) => {
+    if (!p) return;
+    if (p.catId && p.catId !== currentCatId) {
+      currentCatId = p.catId;
+      const cat = safeCategories.find(c => c.id === currentCatId);
+      if (cat) {
+        const bannerRow = Array(26).fill('');
+        bannerRow[0] = `--- ${cat.id} ${cat.nameTr || ''} (${cat.nameAr || ''}) ---`;
+        prodData.push(bannerRow);
+      }
+    }
+
+    const sku = p.sku || p.id || '';
+    const parentSku = p.parentSku || (p.variants && p.variants.length > 0 ? sku : '');
+    const productType = p.productType || (p.parentSku ? 'متغير' : (p.variants && p.variants.length > 0 ? 'أب' : 'منتج'));
+    const unitNote = p.unitNote || (p.pricingMode === 'area' ? 'm²' : 'Adet');
+    const keywordsStr = Array.isArray(p.keywords) ? p.keywords.join(', ') : (p.keywords || '');
+    const effective = calculateEffectiveCost(p);
+    const mainCatName = safeCategories.find(c => c.id === p.catId)?.nameAr || '';
+
+    const sup1Name = p.supplier1Name || '';
+    const sup1Cost = p.supplier1CostTRY !== undefined ? p.supplier1CostTRY : (p.costPriceTRY !== undefined ? p.costPriceTRY : '');
+    const sup2Name = p.supplier2Name || '';
+    const sup2Cost = p.supplier2CostTRY !== undefined ? p.supplier2CostTRY : '';
+    const sup3Name = p.supplier3Name || '';
+    const sup3Cost = p.supplier3CostTRY !== undefined ? p.supplier3CostTRY : '';
+    const supPrimary = p.supplier || effective.bestSupplier || '';
+
+    prodData.push([
+      p.subCatName || '',
+      p.nameAr || '',
+      p.nameTr || '',
+      sku,
+      parentSku,
+      productType,
+      p.ebat || '',
+      unitNote,
+      p.material || '',
+      p.price || 0,
+      sup1Name,
+      sup1Cost,
+      sup2Name,
+      sup2Cost,
+      sup3Name,
+      sup3Cost,
+      p.costPriceUSD !== undefined ? p.costPriceUSD : '',
+      p.prepTime || '',
+      p.weightKg || '',
+      p.descAr || '',
+      p.seoTitle || (p.nameAr ? `${p.nameAr} | علاء ريكلام` : ''),
+      keywordsStr,
+      p.image || '',
+      supPrimary,
+      p.internalNotes || '',
+      mainCatName
+    ]);
+
+    // Also include variants for full completeness
+    if (p.variants && Array.isArray(p.variants) && p.variants.length > 0) {
+      p.variants.forEach((v) => {
+        if (!v) return;
+        const vSku = v.sku || `${sku}-${v.id}`;
+        const vUnitNote = (v.pricingMode === 'area' ? 'm²' : 'Adet');
+        const vEff = calculateEffectiveCost(v);
+        const vSup1Name = v.supplier1Name || p.supplier1Name || '';
+        const vSup1Cost = v.supplier1CostTRY !== undefined ? v.supplier1CostTRY : (v.costPriceTRY !== undefined ? v.costPriceTRY : '');
+        const vSup2Name = v.supplier2Name || p.supplier2Name || '';
+        const vSup2Cost = v.supplier2CostTRY !== undefined ? v.supplier2CostTRY : '';
+        const vSup3Name = v.supplier3Name || p.supplier3Name || '';
+        const vSup3Cost = v.supplier3CostTRY !== undefined ? v.supplier3CostTRY : '';
+        const vSupPrimary = v.supplier || vEff.bestSupplier || supPrimary;
+
+        prodData.push([
+          p.subCatName || '',
+          v.nameAr || '',
+          v.nameTr || '',
+          vSku,
+          sku,
+          'متغير',
+          v.ebat || p.ebat || '',
+          vUnitNote,
+          v.material || p.material || '',
+          v.price || p.price || 0,
+          vSup1Name,
+          vSup1Cost,
+          vSup2Name,
+          vSup2Cost,
+          vSup3Name,
+          vSup3Cost,
+          v.costPriceUSD !== undefined ? v.costPriceUSD : (p.costPriceUSD !== undefined ? p.costPriceUSD : ''),
+          v.prepTime || p.prepTime || '',
+          v.weightKg || p.weightKg || '',
+          v.descAr || p.descAr || '',
+          p.seoTitle || '',
+          keywordsStr,
+          v.image || p.image || '',
+          vSupPrimary,
+          v.internalNotes || p.internalNotes || '',
+          mainCatName
+        ]);
+      });
+    }
+  });
+  const wsProd = XLSX.utils.aoa_to_sheet(prodData);
+  XLSX.utils.book_append_sheet(wb, wsProd, '1- المنتجات والأسعار والتكاليف');
+
+  // Tab 2: Dedicated Suppliers & Cost Comparison Matrix
+  const supMatrixHeaders = [
+    'اسم المورد',
+    'اسم المنتج / الخامة',
+    'كود الصنف SKU',
+    'التصنيف الرئيسي',
+    'سعر التكلفة (₺TRY)',
+    'سعر التكلفة ($USD)',
+    'سعر البيع للجمهور (₺TRY)',
+    'هامش الربح المتوقع للوحدة (₺TRY)',
+    'نسبة هامش الربح %',
+    'حالة المورد',
+    'ملاحظات التوريد والجودة'
+  ];
+  const supMatrixData: any[][] = [supMatrixHeaders];
+
+  // Populate supplier rows from all products and variants
+  safeProducts.forEach(p => {
+    if (!p) return;
+    const mainCat = safeCategories.find(c => c.id === p.catId)?.nameAr || '';
+    const sellingPrice = p.price || 0;
+
+    // Supplier 1
+    if (p.supplier1Name || p.supplier1CostTRY) {
+      const costTRY = p.supplier1CostTRY || 0;
+      const profitTRY = sellingPrice > 0 && costTRY > 0 ? (sellingPrice - costTRY) : 0;
+      const marginPct = sellingPrice > 0 && costTRY > 0 ? ((profitTRY / sellingPrice) * 100).toFixed(1) + '%' : '';
+      supMatrixData.push([
+        p.supplier1Name || 'مورد 1',
+        p.nameAr || '',
+        p.sku || p.id || '',
+        mainCat,
+        costTRY || '',
+        p.costPriceUSD || '',
+        sellingPrice,
+        profitTRY > 0 ? profitTRY.toFixed(2) : '',
+        marginPct,
+        p.supplier === p.supplier1Name ? 'مورد رئيسي مفضل ⭐' : 'مورد بديل 1',
+        p.internalNotes || ''
+      ]);
+    }
+
+    // Supplier 2
+    if (p.supplier2Name || p.supplier2CostTRY) {
+      const costTRY = p.supplier2CostTRY || 0;
+      const profitTRY = sellingPrice > 0 && costTRY > 0 ? (sellingPrice - costTRY) : 0;
+      const marginPct = sellingPrice > 0 && costTRY > 0 ? ((profitTRY / sellingPrice) * 100).toFixed(1) + '%' : '';
+      supMatrixData.push([
+        p.supplier2Name || 'مورد 2',
+        p.nameAr || '',
+        p.sku || p.id || '',
+        mainCat,
+        costTRY || '',
+        '',
+        sellingPrice,
+        profitTRY > 0 ? profitTRY.toFixed(2) : '',
+        marginPct,
+        p.supplier === p.supplier2Name ? 'مورد رئيسي مفضل ⭐' : 'مورد بديل 2',
+        p.internalNotes || ''
+      ]);
+    }
+
+    // Supplier 3
+    if (p.supplier3Name || p.supplier3CostTRY) {
+      const costTRY = p.supplier3CostTRY || 0;
+      const profitTRY = sellingPrice > 0 && costTRY > 0 ? (sellingPrice - costTRY) : 0;
+      const marginPct = sellingPrice > 0 && costTRY > 0 ? ((profitTRY / sellingPrice) * 100).toFixed(1) + '%' : '';
+      supMatrixData.push([
+        p.supplier3Name || 'مورد 3',
+        p.nameAr || '',
+        p.sku || p.id || '',
+        mainCat,
+        costTRY || '',
+        '',
+        sellingPrice,
+        profitTRY > 0 ? profitTRY.toFixed(2) : '',
+        marginPct,
+        p.supplier === p.supplier3Name ? 'مورد رئيسي مفضل ⭐' : 'مورد بديل 3',
+        p.internalNotes || ''
+      ]);
+    }
+
+    // Generic Supplier if none of 1,2,3 specified but supplier/costPriceTRY exists
+    if (!p.supplier1Name && !p.supplier2Name && !p.supplier3Name && (p.supplier || p.costPriceTRY)) {
+      const costTRY = p.costPriceTRY || 0;
+      const profitTRY = sellingPrice > 0 && costTRY > 0 ? (sellingPrice - costTRY) : 0;
+      const marginPct = sellingPrice > 0 && costTRY > 0 ? ((profitTRY / sellingPrice) * 100).toFixed(1) + '%' : '';
+      supMatrixData.push([
+        p.supplier || 'مورد عام',
+        p.nameAr || '',
+        p.sku || p.id || '',
+        mainCat,
+        costTRY || '',
+        p.costPriceUSD || '',
+        sellingPrice,
+        profitTRY > 0 ? profitTRY.toFixed(2) : '',
+        marginPct,
+        'مورد رئيسي ⭐',
+        p.internalNotes || ''
+      ]);
+    }
+  });
+
+  const wsSup = XLSX.utils.aoa_to_sheet(supMatrixData);
+  XLSX.utils.book_append_sheet(wb, wsSup, '2- دليل الموردين ومقارنة التكاليف');
+
+  // Tab 3: Orders & Sales History
+  const orderHeaders = [
+    'رقم الطلب',
+    'تاريخ الطلب',
+    'الاسم الكامل',
+    'رقم الهاتف',
+    'البريد الإلكتروني',
+    'الولاية (İl)',
+    'المقاطعة (İlçe)',
+    'المحلة (Mahalle)',
+    'العنوان التفصيلي',
+    'الأصناف والكميات',
+    'إجمالي الطلب (₺TRY)',
+    'حالة الطلب',
+    'حالة الدفع',
+    'طريقة الدفع',
+    'المندوب',
+    'ملاحظات الطلب'
+  ];
+  const orderData: any[][] = [orderHeaders];
+  safeOrders.forEach(o => {
+    if (!o) return;
+    const summary = Array.isArray(o.items) ? o.items.map(i => `${i?.productName || ''} (x${i?.quantity || 1})`).join(', ') : '';
+    const detailedAddr = o.detailedAddress || o.shippingAddress || o.address || '';
+    orderData.push([
+      o.id || '',
+      o.date || '',
+      o.customerName || (o as any).name || '',
+      o.customerPhone || (o as any).phone || '',
+      o.customerEmail || (o as any).email || '',
+      o.city || '',
+      o.district || '',
+      o.neighborhood || '',
+      detailedAddr,
+      summary,
+      o.totalAmount || 0,
+      o.status || '',
+      o.paymentStatus || '',
+      o.paymentMethod || 'نقداً عند الاستلام',
+      o.driverName || '',
+      o.note || ''
+    ]);
+  });
+  const wsOrder = XLSX.utils.aoa_to_sheet(orderData);
+  XLSX.utils.book_append_sheet(wb, wsOrder, '3- سجل الطلبات والمبيعات');
+
+  // Tab 4: Customers Database
+  const userHeaders = [
+    'معرف العميل',
+    'الاسم الكامل',
+    'رقم الهاتف',
+    'البريد الإلكتروني',
+    'الولاية (İl)',
+    'المقاطعة (İlçe)',
+    'المحلة (Mahalle)',
+    'العنوان التفصيلي',
+    'تاريخ التسجيل',
+    'نوع الحساب',
+    'إجمالي الطلبات',
+    'إجمالي المشتريات (₺TRY)'
+  ];
+  const userData: any[][] = [userHeaders];
+  safeUsers.forEach(u => {
+    if (!u) return;
+    const userOrders = safeOrders.filter(o => o && ((u.phone && o.customerPhone === u.phone) || (u.email && o.customerEmail === u.email)));
+    const userTotalSpend = userOrders.reduce((sum, o) => sum + (o?.totalAmount || 0), 0);
+    userData.push([
+      u.id || '',
+      u.name || (u as any).displayName || '',
+      u.phone || '',
+      u.email || '',
+      u.city || '',
+      u.district || '',
+      u.neighborhood || '',
+      u.address || '',
+      u.createdAt || '',
+      u.isAdmin ? 'مدير نظام' : 'عميل مسجل',
+      userOrders.length,
+      userTotalSpend
+    ]);
+  });
+  const wsUser = XLSX.utils.aoa_to_sheet(userData);
+  XLSX.utils.book_append_sheet(wb, wsUser, '4- دليل العملاء والمشترين');
+
+  // Tab 5: Expenses & Operating Purchases
+  const expHeaders = ['الكود', 'التاريخ', 'التصنيف', 'البيان والتفاصيل', 'المورد / الجهة', 'المبلغ (₺TRY)'];
+  const expData: any[][] = [expHeaders];
+  if (safeExpenses.length > 0) {
+    safeExpenses.forEach((e, idx) => {
+      if (!e) return;
+      expData.push([e.id || `EXP-${idx+1}`, e.date || '', e.category || '', e.description || '', e.supplier || '', e.amountTRY || e.amount || 0]);
+    });
+  } else {
+    safeProducts.filter(p => p && (p.supplier || p.supplier1Name || p.costPriceTRY)).forEach((p, idx) => {
+      const sup = p.supplier || p.supplier1Name || 'مورد خامات';
+      const cost = p.supplier1CostTRY || p.costPriceTRY || 0;
+      expData.push([`SUP-${idx+1}`, new Date().toISOString().split('T')[0], 'تكلفة خامات ومنتجات توريد', p.nameAr || '', sup, cost]);
+    });
+  }
+  const wsExp = XLSX.utils.aoa_to_sheet(expData);
+  XLSX.utils.book_append_sheet(wb, wsExp, '5- المصروفات والمشتريات');
+
+  return wb;
+};
+
 export const generateMasterBusinessBackupXlsx = (
-  products: Product[] = PRODUCTS_DB,
+  products: Product[] = [],
   orders: Order[] = [],
   users: User[] = [],
   expenses: any[] = [],
   categories: Category[] = CATEGORIES
 ): Blob => {
-  const wb = XLSX.utils.book_new();
-
-  // Tab 1: Products
-  const prodData: any[][] = [EXCEL_COLUMNS];
-  products.forEach(p => {
-    prodData.push([
-      p.subCatName || '',
-      p.nameAr || '',
-      p.nameTr || '',
-      p.sku || p.id || '',
-      p.parentSku || '',
-      p.productType || 'منتج',
-      p.ebat || '',
-      p.unitNote || 'Adet',
-      p.material || '',
-      p.price || 0,
-      p.costPriceTRY !== undefined ? p.costPriceTRY : '',
-      p.costPriceUSD !== undefined ? p.costPriceUSD : '',
-      p.prepTime || '',
-      p.weightKg || '',
-      p.descAr || '',
-      p.seoTitle || '',
-      Array.isArray(p.keywords) ? p.keywords.join(', ') : (p.keywords || ''),
-      p.image || '',
-      p.supplier || '',
-      p.internalNotes || ''
-    ]);
-  });
-  const wsProd = XLSX.utils.aoa_to_sheet(prodData);
-  XLSX.utils.book_append_sheet(wb, wsProd, '1- المنتجات والأسعار');
-
-  // Tab 2: Orders
-  const orderHeaders = [
-    'رقم الطلب', 'اسم العميل', 'رقم الهاتف', 'البريد', 'المدينة', 'العنوان',
-    'التاريخ', 'حالة الطلب', 'حالة الدفع', 'الأصناف', 'الإجمالي (₺)', 'المندوب', 'ملاحظات'
-  ];
-  const orderData: any[][] = [orderHeaders];
-  orders.forEach(o => {
-    const summary = (o.items || []).map(i => `${i.productName} (x${i.quantity})`).join(', ');
-    orderData.push([
-      o.id, o.customerName, o.customerPhone, o.customerEmail || '', o.city || '', o.detailedAddress || '',
-      o.date, o.status, o.paymentStatus, summary, o.totalAmount, o.driverName || '', o.note || ''
-    ]);
-  });
-  const wsOrder = XLSX.utils.aoa_to_sheet(orderData);
-  XLSX.utils.book_append_sheet(wb, wsOrder, '2- الطلبات والمبيعات');
-
-  // Tab 3: Customers
-  const userHeaders = ['المعرف', 'اسم العميل', 'الهاتف', 'البريد', 'المدينة', 'العنوان', 'تاريخ الانضمام', 'النوع'];
-  const userData: any[][] = [userHeaders];
-  users.forEach(u => {
-    userData.push([u.id, u.name, u.phone, u.email, u.city || '', u.address || '', u.createdAt || '', u.isAdmin ? 'مدير' : 'عميل']);
-  });
-  const wsUser = XLSX.utils.aoa_to_sheet(userData);
-  XLSX.utils.book_append_sheet(wb, wsUser, '3- العملاء والمستخدمين');
-
-  // Tab 4: Expenses & Suppliers
-  const expHeaders = ['الكود', 'التاريخ', 'التصنيف', 'البيان', 'المورد', 'المبلغ (₺TRY)'];
-  const expData: any[][] = [expHeaders];
-  if (expenses.length > 0) {
-    expenses.forEach((e, idx) => expData.push([e.id || `EXP-${idx+1}`, e.date, e.category, e.description, e.supplier, e.amountTRY || e.amount]));
-  } else {
-    products.filter(p => p.supplier).forEach((p, idx) => {
-      expData.push([`SUP-${idx+1}`, new Date().toISOString().split('T')[0], 'تكلفة خامات ومنتجات', p.nameAr, p.supplier, p.costPriceTRY || 0]);
-    });
-  }
-  const wsExp = XLSX.utils.aoa_to_sheet(expData);
-  XLSX.utils.book_append_sheet(wb, wsExp, '4- المشتريات والمصروفات');
-
+  const wb = buildMasterBusinessBackupWorkbook(products, orders, users, expenses, categories);
   const wbout = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
   return new Blob([wbout], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
 };
 
-/**
- * Helper to check if a product has changed compared to its existing version (Incremental Update Engine)
- */
+export const exportMasterBusinessBackupToXlsxFile = (
+  products: Product[] = [],
+  orders: Order[] = [],
+  users: User[] = [],
+  expenses: any[] = [],
+  categories: Category[] = CATEGORIES,
+  filename?: string
+): boolean => {
+  const actualFilename = filename || `alaa_reklam_master_business_backup_${new Date().toISOString().split('T')[0]}.xlsx`;
+  const wb = buildMasterBusinessBackupWorkbook(products, orders, users, expenses, categories);
+  try {
+    XLSX.writeFile(wb, actualFilename);
+    return true;
+  } catch (err) {
+    console.warn('XLSX.writeFile failed, trying blob download...', err);
+    try {
+      const blob = generateMasterBusinessBackupXlsx(products, orders, users, expenses, categories);
+      return downloadFile(blob, actualFilename, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    } catch (e2) {
+      console.error('Blob download also failed:', e2);
+      return false;
+    }
+  }
+};
 export const hasProductChanged = (newP: Product, oldP?: Product): boolean => {
   if (!oldP) return true;
   if (newP.nameAr !== oldP.nameAr) return true;
   if (newP.nameTr !== oldP.nameTr) return true;
   if (Number(newP.price || 0) !== Number(oldP.price || 0)) return true;
+  if (newP.supplier1Name !== oldP.supplier1Name) return true;
+  if (newP.supplier1CostTRY !== oldP.supplier1CostTRY) return true;
+  if (newP.supplier2Name !== oldP.supplier2Name) return true;
+  if (newP.supplier2CostTRY !== oldP.supplier2CostTRY) return true;
+  if (newP.supplier3Name !== oldP.supplier3Name) return true;
+  if (newP.supplier3CostTRY !== oldP.supplier3CostTRY) return true;
   if (newP.costPriceTRY !== oldP.costPriceTRY) return true;
   if (newP.costPriceUSD !== oldP.costPriceUSD) return true;
   if (newP.catId !== oldP.catId) return true;
@@ -1014,6 +1802,12 @@ export const hasProductChanged = (newP: Product, oldP?: Product): boolean => {
       nv.nameAr !== ov.nameAr ||
       nv.nameTr !== ov.nameTr ||
       Number(nv.price || 0) !== Number(ov.price || 0) ||
+      nv.supplier1Name !== ov.supplier1Name ||
+      nv.supplier1CostTRY !== ov.supplier1CostTRY ||
+      nv.supplier2Name !== ov.supplier2Name ||
+      nv.supplier2CostTRY !== ov.supplier2CostTRY ||
+      nv.supplier3Name !== ov.supplier3Name ||
+      nv.supplier3CostTRY !== ov.supplier3CostTRY ||
       nv.costPriceTRY !== ov.costPriceTRY ||
       nv.costPriceUSD !== ov.costPriceUSD ||
       nv.ebat !== ov.ebat ||
@@ -1064,15 +1858,6 @@ export const syncAndApplyGoogleSheet = async (
 
   // 2. Wrap sync in a strict 30-second timeout
   const syncExecution = async () => {
-    // A. Clean Category 1 if forced
-    try {
-      if (force) {
-        await deleteCategoryProductsFromFirestore(1);
-      }
-    } catch (cleanErr) {
-      console.warn('Note on pre-sync Category 1 cleanup:', cleanErr);
-    }
-
     // B. Fetch live CSV with 28s timeout
     const { rows, errors } = await fetchGoogleSheetCsv(targetUrl, 28000);
     if (errors.length > 0 && rows.length === 0) {
@@ -1117,7 +1902,13 @@ export const syncAndApplyGoogleSheet = async (
         ? row.keywords.split(',').map((k) => k.trim()).filter(Boolean)
         : existing?.keywords || [];
 
-      const finalPrice = row.price > 0 ? row.price : (existing?.price && existing.price > 0 ? existing.price : 100);
+      // 🔴 7. CRITICAL: If product price is missing or invalid, do NOT invent a price like 100, do NOT use a hidden default price!
+      if (row.price === undefined || row.price === null || isNaN(row.price) || row.price <= 0) {
+        errors.push(`SKU ${itemSku}: السعر مفقود أو غير صالح.`);
+        continue; // Stop importing this row!
+      }
+
+      const finalPrice = row.price;
 
       if (isVariant && cleanParentSku) {
         rawVariants.push({
@@ -1127,16 +1918,22 @@ export const syncAndApplyGoogleSheet = async (
           nameAr: row.nameAr,
           nameTr: row.nameTr,
           price: finalPrice,
-          costPriceTRY: row.costPriceTRY,
-          costPriceUSD: row.costPriceUSD,
+          supplier1Name: row.supplier1Name || existing?.supplier1Name,
+          supplier1CostTRY: row.supplier1CostTRY !== undefined ? row.supplier1CostTRY : existing?.supplier1CostTRY,
+          supplier2Name: row.supplier2Name || existing?.supplier2Name,
+          supplier2CostTRY: row.supplier2CostTRY !== undefined ? row.supplier2CostTRY : existing?.supplier2CostTRY,
+          supplier3Name: row.supplier3Name || existing?.supplier3Name,
+          supplier3CostTRY: row.supplier3CostTRY !== undefined ? row.supplier3CostTRY : existing?.supplier3CostTRY,
+          costPriceTRY: row.costPriceTRY !== undefined ? row.costPriceTRY : existing?.costPriceTRY,
+          costPriceUSD: row.costPriceUSD !== undefined ? row.costPriceUSD : existing?.costPriceUSD,
           ebat: row.ebat,
           material: row.material,
           unitNote: row.unitNote,
           descAr: row.descAr || '',
           descTr: row.descAr || '',
           image: row.image,
-          supplier: row.supplier,
-          internalNotes: row.internalNotes,
+          supplier: row.supplier || existing?.supplier,
+          internalNotes: row.internalNotes || existing?.internalNotes,
           catId: row.catId || 1
         });
       } else {
@@ -1152,6 +1949,12 @@ export const syncAndApplyGoogleSheet = async (
           descAr: row.descAr || existing?.descAr || '',
           descTr: row.descAr || existing?.descTr || '',
           price: finalPrice,
+          supplier1Name: row.supplier1Name || existing?.supplier1Name,
+          supplier1CostTRY: row.supplier1CostTRY !== undefined ? row.supplier1CostTRY : existing?.supplier1CostTRY,
+          supplier2Name: row.supplier2Name || existing?.supplier2Name,
+          supplier2CostTRY: row.supplier2CostTRY !== undefined ? row.supplier2CostTRY : existing?.supplier2CostTRY,
+          supplier3Name: row.supplier3Name || existing?.supplier3Name,
+          supplier3CostTRY: row.supplier3CostTRY !== undefined ? row.supplier3CostTRY : existing?.supplier3CostTRY,
           costPriceTRY: row.costPriceTRY !== undefined ? row.costPriceTRY : existing?.costPriceTRY,
           costPriceUSD: row.costPriceUSD !== undefined ? row.costPriceUSD : existing?.costPriceUSD,
           ebat: row.ebat || existing?.ebat,
@@ -1186,6 +1989,12 @@ export const syncAndApplyGoogleSheet = async (
           nameTr: v.nameTr,
           sku: v.sku,
           price: v.price,
+          supplier1Name: v.supplier1Name,
+          supplier1CostTRY: v.supplier1CostTRY,
+          supplier2Name: v.supplier2Name,
+          supplier2CostTRY: v.supplier2CostTRY,
+          supplier3Name: v.supplier3Name,
+          supplier3CostTRY: v.supplier3CostTRY,
           costPriceTRY: v.costPriceTRY,
           costPriceUSD: v.costPriceUSD,
           ebat: v.ebat,
@@ -1211,6 +2020,12 @@ export const syncAndApplyGoogleSheet = async (
           descAr: v.descAr,
           descTr: v.descTr,
           price: v.price,
+          supplier1Name: v.supplier1Name,
+          supplier1CostTRY: v.supplier1CostTRY,
+          supplier2Name: v.supplier2Name,
+          supplier2CostTRY: v.supplier2CostTRY,
+          supplier3Name: v.supplier3Name,
+          supplier3CostTRY: v.supplier3CostTRY,
           costPriceTRY: v.costPriceTRY,
           costPriceUSD: v.costPriceUSD,
           ebat: v.ebat,
@@ -1286,8 +2101,8 @@ export const syncAndApplyGoogleSheet = async (
   // Enforce 30s timeout on the whole execution
   const timeoutPromise = new Promise<{ success: boolean; count: number; newCount: number; updateCount: number; changedCount: number; errors: string[] }>((_, reject) => {
     setTimeout(() => {
-      reject(new Error('⚠️ استغرقت المزامنة أكثر من 30 ثانية وتم إلغاؤها لتجنب تعليق النظام'));
-    }, 30000);
+      reject(new Error('⚠️ استغرقت المزامنة وقتاً أطول من المعتاد. يرجى التحقق من اتصال الإنترنت.'));
+    }, 60000);
   });
 
   try {

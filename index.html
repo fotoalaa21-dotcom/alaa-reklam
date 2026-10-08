@@ -1,38 +1,45 @@
 <!DOCTYPE html>
-<html lang="ar" dir="rtl">
+<html lang="ar" dir="rtl" class="notranslate" translate="no">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="google" content="notranslate">
     <title>Alaa Reklam | علاء ريكلام</title>
     
-    <meta name="description" content="Alaa Reklam - متجر متكامل لخدمات الطباعة، الأرمات، الهدايا، والتصميم في تركيا.">
+    <meta name="description" content="منصة شركة العلاء المتكاملة: تصفح أكثر من 26 قسماً متخصصاً و400 منتج في عالم الطباعة والدعاية والإعلان في تركيا. دعم ثلاث لغات (عربي / تركي / إنجليزي).">
     <meta name="keywords" content="Alaa Reklam, طباعة, لوحات, هدايا, كروت فيزيت, Tabela, Matbaa, Mersin, تصميم شعار, فلكس, فينيل, بروشور, تسويق الكتروني, تغليف سيارات, CNC">
     <meta name="author" content="Alaa Reklam">
 
-    <!-- Meta (Facebook) Pixel Code -->
+    <!-- Open Graph / Facebook / WhatsApp -->
+    <meta property="og:type" content="website">
+    <meta property="og:title" content="Alaa Reklam | علاء ريكلام - حلول الطباعة والإعلان المتكاملة">
+    <meta property="og:description" content="متجر متكامل لخدمات الطباعة، اللوحات الإعلانية، الهدايا الترويجية، والتصميم في تركيا.">
+    <meta property="og:image" content="/icon.svg">
+    <meta property="og:site_name" content="Alaa Reklam">
+
+    <!-- Twitter Meta Tags -->
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:title" content="Alaa Reklam | علاء ريكلام">
+    <meta name="twitter:description" content="متجر متكامل لخدمات الطباعة، اللوحات الإعلانية، والتصميم في تركيا.">
+    <meta name="twitter:image" content="/icon.svg">
+
+    <!-- Error & Background Service Suppressor -->
     <script>
       window.addEventListener('error', function (e) {
-        if (e.message && e.message.includes('ResizeObserver')) {
+        var msg = e && e.message ? String(e.message) : '';
+        if (msg.includes('ResizeObserver') || msg.includes('installations')) {
           e.stopImmediatePropagation();
+          e.preventDefault();
         }
       });
-      !function(f,b,e,v,n,t,s)
-      {if(f.fbq)return;n=f.fbq=function(){n.callMethod?
-      n.callMethod.apply(n,arguments):n.queue.push(arguments)};
-      if(!f._fbq)f._fbq=n;n.push=n;n.loaded=!0;n.version='2.0';
-      n.queue=[];t=b.createElement(e);t.async=!0;
-      t.src=v;s=b.getElementsByTagName(e)[0];
-      s.parentNode.insertBefore(t,s)}(window, document,'script',
-      'https://connect.facebook.net/en_US/fbevents.js');
+      window.addEventListener('unhandledrejection', function (e) {
+        var reason = e && e.reason ? (e.reason.message || String(e.reason)) : '';
+        if (reason.includes('installations') || reason.includes('ResizeObserver')) {
+          e.stopImmediatePropagation();
+          e.preventDefault();
+        }
+      });
     </script>
-    <script type="module">
-      const pixelId = import.meta.env.VITE_FB_PIXEL_ID || '747737368239632';
-      if (window.fbq) {
-        window.fbq('init', pixelId);
-        window.fbq('track', 'PageView');
-      }
-    </script>
-    <!-- End Meta (Facebook) Pixel Code -->
 
     <!-- Progressive Web App (PWA) Meta & Links -->
     <link rel="manifest" href="/manifest.json">
@@ -81,137 +88,33 @@
             transform: translateY(-5px);
             box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.1), 0 8px 10px -6px rgba(0, 0, 0, 0.1);
         }
-        
-        /* Custom Preloader Styles - Luxury Animated Logo */
-        #app-loader {
-            position: fixed;
-            inset: 0;
-            width: 100vw;
-            height: 100vh;
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            justify-content: center;
-            background: radial-gradient(circle at center, #1e293b 0%, #0f172a 60%, #090d16 100%);
-            font-family: 'Cairo', sans-serif;
-            text-align: center;
-            padding: 24px;
-            z-index: 99999;
-            box-sizing: border-box;
-            transition: opacity 0.45s cubic-bezier(0.4, 0, 0.2, 1), visibility 0.45s ease;
-        }
 
-        .loader-logo-wrapper {
-            position: relative;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            /* Responsive Width: Mobile max 200px, Desktop max 400px */
-            width: 70vw;
-            max-width: 200px;
-            aspect-ratio: 1 / 1;
-            margin: 0 auto;
-            animation: loaderFloat 3s ease-in-out infinite alternate;
-        }
-
-        @media (min-width: 768px) {
-            .loader-logo-wrapper {
-                width: 380px;
-                max-width: 400px;
-            }
-        }
-
-        @keyframes loaderFloat {
-            0% { transform: translateY(0px) scale(0.98); filter: drop-shadow(0 0 15px rgba(245, 158, 11, 0.35)); }
-            100% { transform: translateY(-8px) scale(1.02); filter: drop-shadow(0 0 35px rgba(245, 158, 11, 0.75)); }
-        }
-
-        .loader-image-el {
-            width: 100%;
-            height: 100%;
-            object-fit: contain;
-            user-select: none;
-            pointer-events: none;
-            border-radius: 24px;
-        }
-
-        .loader-shimmer-ring {
-            position: absolute;
-            inset: -8px;
-            border-radius: 50%;
-            border: 2px solid rgba(245, 158, 11, 0.3);
-            animation: ringPulse 2.4s ease-out infinite;
-            pointer-events: none;
-        }
-
-        @keyframes ringPulse {
-            0% { transform: scale(0.9); opacity: 0.8; }
-            100% { transform: scale(1.25); opacity: 0; }
-        }
-
-        .reload-btn-fallback {
-            display: none;
-            margin-top: 24px;
-            background: linear-gradient(135deg, #f59e0b, #d97706);
-            color: #0f172a;
-            border: none;
-            padding: 12px 26px;
-            border-radius: 14px;
-            font-weight: 800;
-            font-size: 14px;
-            cursor: pointer;
-            box-shadow: 0 8px 24px rgba(217, 119, 6, 0.35);
-            transition: all 0.2s ease;
-        }
-        .reload-btn-fallback:hover {
-            transform: translateY(-2px);
-            box-shadow: 0 12px 28px rgba(217, 119, 6, 0.5);
-        }
     </style>
 
 <link rel="stylesheet" href="/index.css">
 </head>
-<body>
-    <noscript>
-      <img height="1" width="1" style="display:none"
-        src="https://www.facebook.com/tr?id=747737368239632&ev=PageView&noscript=1"
-        alt=""
-      />
-    </noscript>
+<body class="notranslate" translate="no">
 
-    <!-- App Root with Branded Animated Logo Preloader -->
-    <div id="root">
-        <div id="app-loader">
-            <div class="loader-logo-wrapper">
-                <div class="loader-shimmer-ring"></div>
-                <img id="loader-brand-img" class="loader-image-el" src="/loading-logo.svg" alt="Alaa Reklam Logo" loading="eager" />
-            </div>
-            
-            <button id="loader-reload-btn" class="reload-btn-fallback" onclick="window.location.reload()">
-                إعادة تحميل الصفحة 🔄
-            </button>
-        </div>
-        <script>
-            // Support future custom startup image stored by admin
-            try {
-                var customLogo = localStorage.getItem('alaa_custom_loader_logo');
-                if (customLogo) {
-                    var imgEl = document.getElementById('loader-brand-img');
-                    if (imgEl) imgEl.src = customLogo;
-                }
-            } catch(e){}
+    <!-- App Root -->
+    <div id="root"></div>
 
-            // Fast fallback: If connection is slow, show reload button smoothly after 4 seconds
-            setTimeout(function() {
-                var btn = document.getElementById('loader-reload-btn');
-                if (btn) {
-                    btn.style.display = 'inline-flex';
-                    btn.style.alignItems = 'center';
-                    btn.style.gap = '6px';
-                }
-            }, 4000);
-        </script>
-    </div>
+    <!-- Legacy Google Translate Artifact Cleanup -->
+    <script type="text/javascript">
+      try {
+        // Clear any old googtrans cookies
+        document.cookie = "googtrans=; expires=Thu, 01 Jan 1970 00:00:00 UTC; path=/;";
+        document.cookie = "googtrans=; expires=Thu, 01 Jan 1970 00:00:00 UTC; path=/; domain=" + window.location.hostname + ";";
+        document.cookie = "googtrans=; expires=Thu, 01 Jan 1970 00:00:00 UTC; path=/; domain=." + window.location.hostname + ";";
+        // Remove injected frames
+        var removeFrames = function() {
+          var frames = document.querySelectorAll('.goog-te-banner-frame, iframe.skiptranslate, #goog-gt-tt, .goog-te-balloon-frame');
+          frames.forEach(function(f) { if (f && f.parentNode) f.parentNode.removeChild(f); });
+          if (document.body) { document.body.style.top = '0px'; }
+        };
+        window.addEventListener('load', removeFrames);
+        setTimeout(removeFrames, 500);
+      } catch(e) {}
+    </script>
 
     <script type="module" src="/index.tsx"></script>
 </body>

@@ -1,4 +1,4 @@
-import { Product, Category } from './types';
+import { Product, Category, Lang } from './types';
 import { CATEGORIES, PRODUCTS_DB } from './constants';
 
 // Colloquial & Dialect Maps for Arabic
@@ -190,7 +190,7 @@ export const fuzzyMatchToken = (queryToken: string, targetWords: string[]): bool
 };
 
 // Resolves a search term to the most appropriate category ID
-export const findCategoryForSearch = (term: string, lang: 'ar' | 'tr'): number | null => {
+export const findCategoryForSearch = (term: string, lang: Lang): number | null => {
   if (!term) return null;
   const normQuery = normalizeText(term.trim());
   if (!normQuery) return null;
@@ -241,7 +241,7 @@ export const findCategoryForSearch = (term: string, lang: 'ar' | 'tr'): number |
 // Perform high-performance semantic search on all products
 export const semanticSearchProducts = (
   query: string, 
-  lang: 'ar' | 'tr', 
+  lang: Lang, 
   activeCatId?: number | null
 ): Product[] => {
   let products = PRODUCTS_DB;

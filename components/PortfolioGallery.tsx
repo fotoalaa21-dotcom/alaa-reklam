@@ -1,6 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { Lang, PortfolioItem } from '../types';
 import { listenToPortfolio, DEFAULT_PORTFOLIO_ITEMS } from '../firebaseService';
+import { CONTACT_INFO } from '../constants';
+import { getOptimizedImageUrl } from '../utils/cloudinary';
 
 interface PortfolioGalleryProps {
   lang: Lang;
@@ -100,35 +102,55 @@ export const PortfolioGallery: React.FC<PortfolioGalleryProps> = ({ lang, setPag
           </h1>
         </div>
 
-        {/* Filter Bar & Search */}
-        <div className="mb-8 max-w-md mx-auto relative">
-          <i className="fas fa-search absolute ltr:left-4 rtl:right-4 top-1/2 -translate-y-1/2 text-slate-400 text-sm"></i>
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder={lang === 'ar' ? 'ابحث في معرض الأعمال...' : 'Galeride ara...'}
-            className="w-full bg-slate-800/90 border border-slate-700/80 rounded-2xl py-3 rtl:pr-11 rtl:pl-4 ltr:pl-11 ltr:pr-4 text-xs md:text-sm text-white placeholder-slate-400 focus:outline-none focus:border-amber-400 focus:ring-1 focus:ring-amber-400 transition"
-          />
-          {searchQuery && (
-            <button
-              onClick={() => setSearchQuery('')}
-              className="absolute ltr:right-3 rtl:left-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white p-1"
-            >
-              <i className="fas fa-times text-xs"></i>
-            </button>
-          )}
+        {/* Filter Bar & Category Pills */}
+        <div className="mb-6 space-y-4">
+          <div className="max-w-md mx-auto relative">
+            <i className="fas fa-search absolute ltr:left-4 rtl:right-4 top-1/2 -translate-y-1/2 text-slate-400 text-sm"></i>
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder={lang === 'ar' ? 'ابحث في معرض الأعمال والمشاريع...' : 'Galeride ve projelerde ara...'}
+              className="w-full bg-slate-800/90 border border-slate-700/80 rounded-2xl py-2.5 rtl:pr-11 rtl:pl-4 ltr:pl-11 ltr:pr-4 text-xs md:text-sm text-white placeholder-slate-400 focus:outline-none focus:border-amber-400 focus:ring-1 focus:ring-amber-400 transition shadow-inner"
+            />
+            {searchQuery && (
+              <button
+                onClick={() => setSearchQuery('')}
+                className="absolute ltr:right-3 rtl:left-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white p-1"
+              >
+                <i className="fas fa-times text-xs"></i>
+              </button>
+            )}
+          </div>
+
+          {/* Category Filter Pills */}
+          <div className="flex items-center justify-start sm:justify-center gap-1.5 sm:gap-2 overflow-x-auto no-scrollbar pb-1 px-1">
+            {categories.map((cat) => (
+              <button
+                key={cat.id}
+                onClick={() => setSelectedCategory(cat.id)}
+                className={`px-3 py-1.5 rounded-xl text-[11px] sm:text-xs font-black transition-all flex items-center gap-1.5 whitespace-nowrap cursor-pointer shrink-0 active:scale-95 ${
+                  selectedCategory === cat.id
+                    ? 'bg-amber-500 text-slate-950 shadow-md shadow-amber-500/20'
+                    : 'bg-slate-800/90 hover:bg-slate-750 text-slate-300 border border-slate-700/80 hover:text-white'
+                }`}
+              >
+                <i className={`${cat.icon} text-[10px]`}></i>
+                <span>{lang === 'ar' ? cat.nameAr : cat.nameTr}</span>
+              </button>
+            ))}
+          </div>
         </div>
 
-        {/* Portfolio Items Grid */}
+        {/* Portfolio Items Grid - 2-Column Mobile Grid & Compact Minimalist Cards */}
         {loading ? (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
+          <div className="grid grid-cols-2 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4 lg:gap-5">
             {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => (
-              <div key={n} className="bg-slate-800/50 rounded-2xl overflow-hidden border border-slate-700/50 animate-pulse h-80">
-                <div className="h-48 bg-slate-700/60"></div>
-                <div className="p-4 space-y-2">
-                  <div className="h-4 bg-slate-700 rounded w-3/4"></div>
-                  <div className="h-3 bg-slate-700/60 rounded w-1/2"></div>
+              <div key={n} className="bg-slate-800/50 rounded-xl sm:rounded-2xl overflow-hidden border border-slate-700/50 animate-pulse h-60 sm:h-72">
+                <div className="h-32 sm:h-44 bg-slate-700/60"></div>
+                <div className="p-3 space-y-2">
+                  <div className="h-3.5 bg-slate-700 rounded w-3/4"></div>
+                  <div className="h-2.5 bg-slate-700/60 rounded w-1/2"></div>
                 </div>
               </div>
             ))}
@@ -147,13 +169,13 @@ export const PortfolioGallery: React.FC<PortfolioGalleryProps> = ({ lang, setPag
                 setSelectedCategory('all');
                 setSearchQuery('');
               }}
-              className="mt-4 px-4 py-2 bg-slate-700 hover:bg-slate-600 text-white rounded-xl text-xs font-bold transition"
+              className="mt-4 px-4 py-2 bg-slate-700 hover:bg-slate-600 text-white rounded-xl text-xs font-bold transition cursor-pointer"
             >
               {lang === 'ar' ? 'إعادة ضبط الفلاتر' : 'Filtreleri Sıfırla'}
             </button>
           </div>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
+          <div className="grid grid-cols-2 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4 lg:gap-5">
             {filteredItems.map((item) => {
               const title = lang === 'ar' ? item.titleAr : item.titleTr;
               const desc = lang === 'ar' ? item.descAr : item.descTr;
@@ -162,68 +184,84 @@ export const PortfolioGallery: React.FC<PortfolioGalleryProps> = ({ lang, setPag
                 <div
                   key={item.id}
                   onClick={() => setActiveModalItem(item)}
-                  className="group bg-slate-800/70 hover:bg-slate-800 border border-slate-700/70 hover:border-amber-400/50 rounded-2xl overflow-hidden shadow-lg transition-all duration-300 hover:-translate-y-1.5 cursor-pointer flex flex-col"
+                  className="group bg-slate-800/80 hover:bg-slate-800 border border-slate-700/60 hover:border-amber-400/50 rounded-xl sm:rounded-2xl overflow-hidden shadow-md transition-all duration-300 hover:-translate-y-1 cursor-pointer flex flex-col justify-between"
                 >
-                  {/* Image Container with fixed ratio */}
+                  {/* Image Container with compact 4:3 ratio */}
                   <div className="relative aspect-[4/3] w-full overflow-hidden bg-slate-950">
                     <img
-                      src={item.imageUrl}
+                      src={getOptimizedImageUrl(item.imageUrl, { width: 600, quality: 'auto' })}
                       alt={title}
                       referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-110"
+                      className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105" 
+                      loading="lazy" 
+                      decoding="async" 
                     />
                     <div className="absolute inset-0 bg-gradient-to-t from-slate-950/90 via-slate-950/20 to-transparent opacity-80 group-hover:opacity-60 transition-opacity"></div>
 
                     {/* Featured Tag */}
                     {item.featured && (
-                      <span className="absolute top-3 rtl:right-3 ltr:left-3 bg-amber-500 text-slate-950 font-black text-[10px] px-2.5 py-1 rounded-full uppercase shadow-md flex items-center gap-1">
-                        <i className="fas fa-star text-[9px]"></i>
+                      <span className="absolute top-2 rtl:right-2 ltr:left-2 bg-amber-500 text-slate-950 font-black text-[9px] sm:text-[10px] px-2 py-0.5 rounded-full uppercase shadow-xs flex items-center gap-1">
+                        <i className="fas fa-star text-[8px]"></i>
                         <span>{lang === 'ar' ? 'مميز' : 'Öne Çıkan'}</span>
                       </span>
                     )}
 
                     {/* Category Badge */}
-                    <span className="absolute bottom-3 rtl:right-3 ltr:left-3 bg-slate-900/90 backdrop-blur-md text-amber-400 border border-amber-500/30 text-[10px] font-bold px-2.5 py-1 rounded-lg">
+                    <span className="absolute bottom-2 rtl:right-2 ltr:left-2 bg-slate-900/90 backdrop-blur-md text-amber-400 border border-amber-500/30 text-[9px] sm:text-[10px] font-bold px-2 py-0.5 rounded-md">
                       {getCategoryLabel(item.category)}
                     </span>
 
                     {/* Zoom Icon Overlay */}
-                    <div className="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity bg-slate-950/40 backdrop-blur-xs">
-                      <span className="w-12 h-12 rounded-full bg-amber-500 text-slate-950 flex items-center justify-center text-lg font-bold shadow-xl transform scale-75 group-hover:scale-100 transition-transform">
+                    <div className="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity bg-slate-950/40 backdrop-blur-2xs">
+                      <span className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-amber-500 text-slate-950 flex items-center justify-center text-xs sm:text-sm font-bold shadow-lg transform scale-75 group-hover:scale-100 transition-transform">
                         <i className="fas fa-search-plus"></i>
                       </span>
                     </div>
                   </div>
 
-                  {/* Body Content */}
-                  <div className="p-4 flex-grow flex flex-col justify-between">
+                  {/* Body Content - Compact & Minimalist */}
+                  <div className="p-2.5 sm:p-3.5 flex-grow flex flex-col justify-between space-y-2">
                     <div>
-                      <h3 className="font-extrabold text-sm text-white group-hover:text-amber-400 transition-colors line-clamp-2 leading-snug mb-1.5">
+                      <h3 className="font-bold text-xs sm:text-sm text-white group-hover:text-amber-400 transition-colors line-clamp-1 sm:line-clamp-2 leading-tight mb-1">
                         {title}
                       </h3>
                       {item.clientName && (
-                        <p className="text-[11px] text-slate-400 flex items-center gap-1.5 mb-2">
-                          <i className="fas fa-building text-amber-400/80 text-[10px]"></i>
+                        <p className="text-[10px] sm:text-[11px] text-amber-400/90 flex items-center gap-1 font-semibold line-clamp-1 mb-1">
+                          <i className="fas fa-building text-[9px]"></i>
                           <span>{item.clientName}</span>
                         </p>
                       )}
-                      {desc && <p className="text-xs text-slate-300/80 line-clamp-2 leading-relaxed mb-3">{desc}</p>}
+                      {desc && <p className="hidden sm:block text-[11px] text-slate-300/80 line-clamp-2 leading-snug">{desc}</p>}
                     </div>
 
-                    {/* Tags & Action Footer */}
-                    <div className="pt-3 border-t border-slate-700/50 flex items-center justify-between">
-                      <div className="flex flex-wrap gap-1">
-                        {item.tags?.slice(0, 2).map((tag, idx) => (
-                          <span key={idx} className="text-[10px] bg-slate-700/60 text-slate-300 px-2 py-0.5 rounded-md">
-                            #{tag}
-                          </span>
-                        ))}
-                      </div>
+                    {/* Action Footer */}
+                    <div className="pt-2 sm:pt-2.5 border-t border-slate-700/50 flex items-center justify-between gap-1.5">
+                      <a
+                        href={`https://wa.me/${CONTACT_INFO.whatsapp}?text=${encodeURIComponent(
+                          lang === 'ar'
+                            ? `مرحباً ألاء للإعلانات، أرغب بطلب مشروع مماثل لـ "${title}"`
+                            : `Merhaba Alaa Reklam, "${title}" projenize benzer bir sipariş vermek istiyorum.`
+                        )}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        onClick={(e) => e.stopPropagation()}
+                        className="flex-1 inline-flex items-center justify-center gap-1 py-1.5 px-2 rounded-lg sm:rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[10px] sm:text-xs shadow-xs transition-all cursor-pointer"
+                      >
+                        <i className="fab fa-whatsapp text-xs sm:text-sm"></i>
+                        <span className="truncate">{lang === 'ar' ? 'طلب مماثل' : 'Sipariş'}</span>
+                      </a>
 
-                      <span className="text-xs font-black text-amber-400 flex items-center gap-1 group-hover:translate-x-1 rtl:group-hover:-translate-x-1 transition-transform">
-                        <span>{lang === 'ar' ? 'عرض' : 'İncele'}</span>
-                        <i className={`fas ${lang === 'ar' ? 'fa-arrow-left' : 'fa-arrow-right'} text-[10px]`}></i>
-                      </span>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setActiveModalItem(item);
+                        }}
+                        className="p-1.5 sm:p-2 rounded-lg sm:rounded-xl bg-slate-700/80 hover:bg-slate-700 text-slate-300 hover:text-white transition-colors text-[10px] sm:text-xs font-bold shrink-0 cursor-pointer"
+                        title={lang === 'ar' ? 'معاينة العمل' : 'İncele'}
+                      >
+                        <i className="fas fa-expand-alt"></i>
+                      </button>
                     </div>
                   </div>
                 </div>
@@ -274,8 +312,7 @@ export const PortfolioGallery: React.FC<PortfolioGalleryProps> = ({ lang, setPag
                 src={activeModalItem.imageUrl}
                 alt={lang === 'ar' ? activeModalItem.titleAr : activeModalItem.titleTr}
                 referrerPolicy="no-referrer"
-                className="w-full max-h-[60vh] object-contain"
-              />
+                className="w-full max-h-[60vh] object-contain" loading="lazy" decoding="async" />
               <span className="absolute bottom-4 rtl:right-4 ltr:left-4 bg-slate-900/90 border border-amber-500/30 text-amber-400 text-xs font-bold px-3 py-1.5 rounded-xl">
                 {getCategoryLabel(activeModalItem.category)}
               </span>

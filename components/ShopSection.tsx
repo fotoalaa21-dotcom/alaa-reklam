@@ -3,6 +3,8 @@ import { CATEGORIES, PRODUCTS_DB } from '../constants';
 import { Lang, Product, CartItem, User } from '../types';
 import ProductCard from './ProductCard';
 import { getUserInterestProfile } from '../recommendationEngine';
+import SEOHelmet from './SEOHelmet';
+import { t, getCategoryName, getProductName } from '../src/utils/translations';
 
 interface ShopSectionProps {
   lang: Lang;
@@ -17,6 +19,21 @@ interface ShopSectionProps {
   addToCart?: (item: CartItem) => void;
   currentUser?: User | null;
 }
+
+const getGroupName = (group: any, lang: Lang) => {
+  if (lang === 'ar') return group.nameAr;
+  if (lang === 'tr') return group.nameTr;
+  const englishMap: Record<string, string> = {
+    all: 'All Categories',
+    digital: 'Digital & Software',
+    print: 'Cards & Printing',
+    signs: 'Signage & Signs',
+    promo: 'Gifts & Textiles',
+    packaging: 'Packaging & Cafes',
+    design: 'Design & Media'
+  };
+  return englishMap[group.id] || group.nameTr;
+};
 
 const ShopSection: React.FC<ShopSectionProps> = ({
   lang,
@@ -68,11 +85,12 @@ const ShopSection: React.FC<ShopSectionProps> = ({
 
   const DEPARTMENT_GROUPS = useMemo(() => [
     { id: 'all', nameAr: 'جميع الفئات', nameTr: 'Tüm Kategoriler', catIds: [] },
+    { id: 'digital', nameAr: 'الخدمات الرقمية والبرمجية', nameTr: 'Yazılım ve Dijital', catIds: [27, 23] },
     { id: 'print', nameAr: 'الكروت والمطبوعات', nameTr: 'Kartvizit & Baskı', catIds: [9, 11, 12, 13, 10] },
     { id: 'signs', nameAr: 'اللوحات والأرمات', nameTr: 'Tabela & Reklam', catIds: [2, 3, 4, 7, 8, 26] },
     { id: 'promo', nameAr: 'الهدايا والملابس', nameTr: 'Tekstil & Hediyelik', catIds: [17, 18, 19, 21, 22] },
     { id: 'packaging', nameAr: 'التغليف والمطاعم', nameTr: 'Ambalaj & Restoran', catIds: [14, 15, 16, 5, 6] },
-    { id: 'design', nameAr: 'التصميم والتصوير', nameTr: 'Tasarım & Medya', catIds: [1, 20, 23, 24, 25] },
+    { id: 'design', nameAr: 'التصميم والتصوير', nameTr: 'Tasarım & Medya', catIds: [1, 20, 24, 25] },
   ], []);
 
   // Filtered categories for selected top department
@@ -84,17 +102,29 @@ const ShopSection: React.FC<ShopSectionProps> = ({
     return list.length > 0 ? list : CATEGORIES;
   }, [selectedDept, DEPARTMENT_GROUPS]);
 
-  // Default to selectedCategory if provided, otherwise default to category ID 1
+  // Default to selectedCategory if provided, otherwise default to first category (id: 27)
   const [activeCat, setActiveCat] = useState<number>(() => {
     if (selectedCategory && CATEGORIES.some(c => c.id === selectedCategory)) {
       return selectedCategory;
     }
-    return CATEGORIES[0]?.id || 1;
+    return CATEGORIES[0]?.id || 27;
   });
 
   // Mobile Collapsible Sidebar State
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState<boolean>(true);
   const [productsVersion, setProductsVersion] = useState<number>(0);
+
+  // Desktop Sidebar collapse state (expanded by default, collapsible to icon-only like reference)
+  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(false);
+
+  // Map category product counts
+  const categoryProductCounts = useMemo(() => {
+    const counts: Record<number, number> = {};
+    PRODUCTS_DB.forEach(p => {
+      counts[p.catId] = (counts[p.catId] || 0) + 1;
+    });
+    return counts;
+  }, [productsVersion]);
 
   // Re-render immediately when products are updated or synced
   useEffect(() => {
@@ -190,7 +220,7 @@ const ShopSection: React.FC<ShopSectionProps> = ({
         addToCart({
           id: (product.id || "") + "_" + Date.now(),
           productId: product.id || "",
-          productName: isAr ? (product.nameAr || "منتج") : (product.nameTr || "Ürün"),
+          productName: getProductName(product, lang) || "Product",
           price: typeof product.price === 'number' ? product.price : 150,
           quantity: 1,
           image: product.image || ""
@@ -201,6 +231,18 @@ const ShopSection: React.FC<ShopSectionProps> = ({
 
   return (
     <div className="w-full bg-slate-50 font-sans min-h-screen py-2 sm:py-3 md:py-6">
+      {/* 🚀 Dynamic SEO Category Metadata */}
+      <SEOHelmet
+        lang={lang}
+        title={lang === 'ar' ? `قسم ${activeCategoryObj.nameAr} - طباعة وإعلان` : lang === 'en' ? `${getCategoryName(activeCategoryObj, lang)} Category - Printing & Signage` : `${activeCategoryObj.nameTr} - Dijital Baskı ve Tabela`}
+        description={lang === 'ar' 
+          ? `استكشف منتجات ${activeCategoryObj.nameAr} بأعلى مواصفات الجودة وأحدث تقنيات الطباعة في تركيا مع شركة العلاء.` 
+          : lang === 'en'
+            ? `Explore ${getCategoryName(activeCategoryObj, lang)} products with the highest quality standards and direct prices.`
+            : `${activeCategoryObj.nameTr} kategorisindeki en kaliteli ürünler ve uygun fiyatlı baskı çözümleri.`}
+        keywords={getCategoryName(activeCategoryObj, lang)}
+      />
+
       <div className="max-w-7xl mx-auto px-2 sm:px-4 md:px-6">
 
         {/* MOBILE TOP NAVIGATION BAR & CATEGORY PILLS (Clean single search experience) */}
@@ -226,7 +268,7 @@ const ShopSection: React.FC<ShopSectionProps> = ({
                       : 'bg-white text-slate-700 hover:bg-slate-100 border border-slate-200/90'
                   }`}
                 >
-                  {isAr ? group.nameAr : group.nameTr}
+                  {getGroupName(group, lang)}
                 </button>
               );
             })}
@@ -237,47 +279,95 @@ const ShopSection: React.FC<ShopSectionProps> = ({
         {/* MAIN LAYOUT SPLIT (Desktop vs Mobile) */}
         <div className="flex flex-col md:flex-row items-start gap-4 md:gap-6 mt-3 sm:mt-4 md:mt-6">
           
-          {/* DESKTOP CATEGORIES SIDEBAR (`hidden md:block`) */}
-          <aside className="hidden md:block w-64 bg-white border border-slate-200/80 rounded-2xl p-3 shadow-2xs shrink-0 sticky top-28 z-10">
-            <div className="flex items-center justify-between pb-2 mb-2 border-b border-slate-100 px-2">
-              <span className="text-xs font-black text-slate-800 flex items-center gap-2">
-                <i className="fas fa-th-large text-orange-500 text-sm"></i>
-                {isAr ? 'الأقسام الرئيسية' : 'Kategoriler'}
-              </span>
-            </div>
+          {/* DESKTOP CATEGORIES SIDEBAR (Inspired by Dovee Sleek Sidebar UI) */}
+          <aside className={`hidden md:block transition-all duration-300 ease-in-out shrink-0 sticky top-24 z-10 ${
+            isSidebarCollapsed ? 'w-20' : 'w-72'
+          }`}>
+            <div className="bg-white/95 backdrop-blur-sm border border-slate-200/90 rounded-3xl p-3 shadow-sm flex flex-col max-h-[calc(100vh-120px)] overflow-hidden">
+              
+              {/* Mac-style Window Controls Header & Collapse Toggle */}
+              <div className="flex items-center justify-between pb-3 mb-2 border-b border-slate-100 px-2 pt-1">
+                {/* Traffic Light Dots */}
+                <div className="flex items-center gap-1.5">
+                  <span className="w-2.5 h-2.5 rounded-full bg-rose-500 inline-block shadow-2xs"></span>
+                  <span className="w-2.5 h-2.5 rounded-full bg-amber-400 inline-block shadow-2xs"></span>
+                  <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 inline-block shadow-2xs"></span>
+                </div>
 
-            <div className="flex flex-col gap-1.5 p-0">
-              {CATEGORIES.map(cat => {
-                const isActive = cat.id === activeCat;
-                return (
-                  <button
-                    key={cat.id}
-                    type="button"
-                    onClick={() => setActiveCat(cat.id)}
-                    className={`w-full text-start px-2.5 py-2 rounded-xl transition-all duration-150 flex items-center justify-between gap-2.5 cursor-pointer text-xs ${
-                      isActive
-                        ? 'bg-orange-500 text-white font-black shadow-sm'
-                        : 'text-slate-700 font-bold hover:bg-slate-100 hover:text-slate-900'
-                    }`}
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <div className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 text-xs transition ${
+                {/* Header Title & Brand when expanded */}
+                {!isSidebarCollapsed && (
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-black text-slate-800">
+                      {t('all_categories', lang, 'Categories')}
+                    </span>
+                  </div>
+                )}
+
+                {/* Sidebar Collapse/Expand Toggle Button */}
+                <button
+                  type="button"
+                  onClick={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
+                  className="w-6 h-6 rounded-full bg-slate-100 hover:bg-orange-50 hover:text-orange-600 text-slate-600 flex items-center justify-center text-[10px] transition-all cursor-pointer shadow-2xs"
+                  title={isSidebarCollapsed ? (isAr ? 'توسيع القائمة' : lang === 'en' ? 'Expand Menu' : 'Genişlet') : (isAr ? 'طي القائمة' : lang === 'en' ? 'Collapse Menu' : 'Daralt')}
+                >
+                  <i className={`fas ${
+                    isSidebarCollapsed 
+                      ? (isAr ? 'fa-chevron-left' : 'fa-chevron-right') 
+                      : (isAr ? 'fa-chevron-right' : 'fa-chevron-left')
+                  }`}></i>
+                </button>
+              </div>
+
+              {/* Category Items List with custom scrollbar */}
+              <div className="flex flex-col gap-1.5 overflow-y-auto custom-scrollbar flex-1 pe-1 py-1">
+                {CATEGORIES.map(cat => {
+                  const isActive = cat.id === activeCat;
+                  
+                  return (
+                    <button
+                      key={cat.id}
+                      type="button"
+                      onClick={() => setActiveCat(cat.id)}
+                      className={`group w-full relative transition-all duration-200 flex items-center rounded-2xl cursor-pointer ${
+                        isSidebarCollapsed
+                          ? 'justify-center p-2.5'
+                          : 'justify-start px-3 py-2.5'
+                      } ${
                         isActive
-                          ? 'bg-white/20 text-white'
-                          : 'bg-orange-50 text-orange-600 border border-orange-200/60'
-                      }`}>
-                        <i className={`fas ${cat.icon}`}></i>
+                          ? 'bg-orange-50/90 text-orange-950 font-black shadow-2xs'
+                          : 'text-slate-700 font-bold hover:bg-slate-100/80 hover:text-slate-900'
+                      }`}
+                      title={isSidebarCollapsed ? getCategoryName(cat, lang) : undefined}
+                    >
+                      {/* Active Vertical Accent Bar */}
+                      {isActive && (
+                        <span className={`absolute top-2 bottom-2 w-1.5 bg-orange-500 rounded-full ${
+                          isAr ? 'end-0.5' : 'start-0.5'
+                        }`}></span>
+                      )}
+
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        {/* Category Icon in sleek rounded container */}
+                        <div className={`w-8 h-8 rounded-xl flex items-center justify-center text-xs transition-all duration-200 shrink-0 ${
+                          isActive
+                            ? 'bg-orange-500 text-white shadow-xs scale-105'
+                            : 'bg-slate-100 text-slate-600 group-hover:bg-slate-200 group-hover:text-slate-900 group-hover:scale-105'
+                        }`}>
+                          <i className={`fas ${cat.icon || 'fa-folder'}`}></i>
+                        </div>
+
+                        {/* Category Name (When Expanded) */}
+                        {!isSidebarCollapsed && (
+                          <span className="truncate text-xs font-bold text-start">
+                            {getCategoryName(cat, lang)}
+                          </span>
+                        )}
                       </div>
-                      <span className="truncate whitespace-nowrap">
-                        {isAr ? cat.nameAr : cat.nameTr}
-                      </span>
-                    </div>
-                    {isActive && (
-                      <i className={`fas ${isAr ? 'fa-chevron-left' : 'fa-chevron-right'} text-[10px]`}></i>
-                    )}
-                  </button>
-                );
-              })}
+                    </button>
+                  );
+                })}
+              </div>
+
             </div>
           </aside>
 
@@ -285,9 +375,9 @@ const ShopSection: React.FC<ShopSectionProps> = ({
           <div className="block md:hidden w-full bg-white border border-slate-200/90 rounded-2xl shadow-2xs overflow-hidden mb-16 relative">
             <div className="flex h-[calc(100vh-210px)] min-h-[480px] relative overflow-hidden">
 
-              {/* VERTICAL SIDEBAR MENU WITH COLLAPSIBLE SLIDE & ANIMATION */}
+              {/* VERTICAL SIDEBAR MENU WITH COLLAPSIBLE SLIDE & ICONS */}
               <div 
-                className={`bg-slate-50/90 border-e border-slate-200/80 overflow-y-auto custom-scrollbar shrink-0 py-1 transition-all duration-300 ease-in-out ${
+                className={`bg-slate-50/95 border-e border-slate-200/80 overflow-y-auto custom-scrollbar shrink-0 py-1 transition-all duration-300 ease-in-out ${
                   isMobileSidebarOpen ? 'w-24 sm:w-28 opacity-100' : 'w-0 opacity-0 border-none overflow-hidden'
                 }`}
               >
@@ -301,7 +391,7 @@ const ShopSection: React.FC<ShopSectionProps> = ({
                         setActiveCat(cat.id);
                         setMobileViewMode('grid');
                       }}
-                      className={`w-full text-center px-1.5 py-2.5 transition-all relative flex flex-col items-center justify-center cursor-pointer border-b border-slate-100/80 ${
+                      className={`w-full text-center px-1.5 py-3 transition-all relative flex flex-col items-center justify-center gap-1.5 cursor-pointer border-b border-slate-100/80 ${
                         isActive
                           ? 'bg-white text-orange-600 font-black shadow-2xs'
                           : 'text-slate-700 font-bold hover:bg-slate-100'
@@ -312,18 +402,18 @@ const ShopSection: React.FC<ShopSectionProps> = ({
                         <span className="absolute top-0 bottom-0 start-0 w-1 bg-orange-500 rounded-e-md"></span>
                       )}
 
-                      {/* Expressive Category Icon */}
-                      <div className={`w-8 h-8 rounded-xl flex items-center justify-center text-xs mb-1.5 transition ${
-                        isActive
-                          ? 'bg-orange-500 text-white shadow-2xs'
-                          : 'bg-white text-slate-600 border border-slate-200/80 shadow-2xs'
+                      {/* CATEGORY ICON IN SOFT CONTAINER */}
+                      <div className={`w-7 h-7 rounded-lg flex items-center justify-center text-xs transition-all ${
+                        isActive 
+                          ? 'bg-orange-500 text-white shadow-2xs scale-105' 
+                          : 'bg-slate-200/70 text-slate-600'
                       }`}>
-                        <i className={`fas ${cat.icon}`}></i>
+                        <i className={`fas ${cat.icon || 'fa-folder'} text-[11px]`}></i>
                       </div>
 
-                      {/* Category Name */}
-                      <span className="text-[10px] leading-tight line-clamp-2 text-center font-bold px-0.5">
-                        {isAr ? cat.nameAr : cat.nameTr}
+                      {/* TEXT NAME */}
+                      <span className="text-[10px] leading-snug line-clamp-2 text-center">
+                        {getCategoryName(cat, lang)}
                       </span>
                     </button>
                   );
@@ -339,7 +429,7 @@ const ShopSection: React.FC<ShopSectionProps> = ({
                     ? 'start-24 sm:start-28 -ms-2.5' 
                     : 'start-0'
                 }`}
-                title={isAr ? (isMobileSidebarOpen ? 'إخفاء الأقسام' : 'إظهار الأقسام') : (isMobileSidebarOpen ? 'Kategorileri Gizle' : 'Kategorileri Göster')}
+                title={lang === 'ar' ? (isMobileSidebarOpen ? 'إخفاء الأقسام' : 'إظهار الأقسام') : lang === 'en' ? (isMobileSidebarOpen ? 'Hide Categories' : 'Show Categories') : (isMobileSidebarOpen ? 'Kategorileri Gizle' : 'Kategorileri Göster')}
               >
                 {/* Sleek Pull Handle Tab */}
                 <div className="w-5 h-12 bg-white/95 backdrop-blur-xs border border-slate-300/90 text-slate-700 hover:text-orange-600 hover:bg-orange-50 shadow-md rounded-e-xl flex flex-col items-center justify-center gap-0.5 active:scale-95 transition-all">
@@ -369,7 +459,7 @@ const ShopSection: React.FC<ShopSectionProps> = ({
                         <i className="fas fa-border-all text-xs"></i>
                       </div>
                       <span className="text-[10px] font-black text-orange-950 leading-tight">
-                        {isAr ? 'عرض الكل' : 'Tümünü Gör'}
+                        {lang === 'ar' ? 'عرض الكل' : lang === 'en' ? 'View All' : 'Tümünü Gör'}
                       </span>
                     </button>
 
@@ -383,7 +473,7 @@ const ShopSection: React.FC<ShopSectionProps> = ({
                         <div className="w-full flex-1 rounded-xl overflow-hidden bg-slate-50 border border-slate-100 flex items-center justify-center mb-1 relative">
                           <img
                             src={product.image}
-                            alt={isAr ? product.nameAr : product.nameTr}
+                            alt={getProductName(product, lang)}
                             className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
                             loading="lazy"
                             onError={(e) => {
@@ -393,7 +483,7 @@ const ShopSection: React.FC<ShopSectionProps> = ({
                         </div>
 
                         <span className="text-[10px] font-extrabold text-slate-800 text-center line-clamp-2 leading-tight px-0.5">
-                          {isAr ? product.nameAr : product.nameTr}
+                          {getProductName(product, lang)}
                         </span>
                       </div>
                     ))}
@@ -448,7 +538,7 @@ const ShopSection: React.FC<ShopSectionProps> = ({
               <div className="bg-white rounded-2xl border border-slate-200/80 p-8 text-center my-6">
                 <i className="fas fa-search text-3xl text-slate-300 mb-2 block"></i>
                 <p className="text-xs font-bold text-slate-600">
-                  {isAr ? 'لم يتم العثور على منتجات في هذا القسم.' : 'Bu kategoride ürün bulunamadı.'}
+                  {lang === 'ar' ? 'لم يتم العثور على منتجات في هذا القسم.' : lang === 'en' ? 'No products found in this category.' : 'Bu kategoride ürün bulunamadı.'}
                 </p>
               </div>
             )}

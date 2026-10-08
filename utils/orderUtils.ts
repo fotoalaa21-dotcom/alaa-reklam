@@ -1,3 +1,5 @@
+import { Lang } from '../types';
+
 /**
  * Converts any Eastern Arabic digits (٠-٩) to standard English/Latin digits (0-9).
  */
@@ -35,9 +37,9 @@ export function formatOrderId(id: string | undefined | null): string {
 }
 
 /**
- * Safely format order dates in Arabic or Turkish using standard English digits (0-9)
+ * Safely format order dates in Arabic, Turkish or English using standard English digits (0-9)
  */
-export function formatOrderDate(dateStr: string | undefined | null, createdAtStr?: string, currentLang: 'ar' | 'tr' = 'ar'): string {
+export function formatOrderDate(dateStr: string | undefined | null, createdAtStr?: string, currentLang: Lang = 'ar'): string {
   if (dateStr && dateStr !== 'Invalid Date' && dateStr.trim().length > 0) {
     return toEnDigits(dateStr);
   }
@@ -46,7 +48,8 @@ export function formatOrderDate(dateStr: string | undefined | null, createdAtStr
     try {
       const parsed = new Date(createdAtStr);
       if (!isNaN(parsed.getTime())) {
-        const formatted = parsed.toLocaleDateString(currentLang === 'ar' ? 'ar-EG-u-nu-latn' : 'tr-TR', {
+        const locale = currentLang === 'ar' ? 'ar-EG-u-nu-latn' : currentLang === 'en' ? 'en-US' : 'tr-TR';
+        const formatted = parsed.toLocaleDateString(locale, {
           year: 'numeric',
           month: 'short',
           day: 'numeric'

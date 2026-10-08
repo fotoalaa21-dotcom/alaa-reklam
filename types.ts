@@ -1,5 +1,4 @@
-
-export type Lang = 'ar' | 'tr';
+export type Lang = 'ar' | 'tr' | 'en';
 
 export interface Variant {
   id: string;
@@ -11,8 +10,14 @@ export interface Variant {
   descTr?: string;
   image?: string;
   price?: number; // Price per unit or per m2 (Selling price)
-  costPriceTRY?: number; // Internal secret cost price in TRY
+  costPriceTRY?: number; // Internal secret cost price in TRY (Cheapest / effective)
   costPriceUSD?: number; // Internal secret cost price in USD
+  supplier1Name?: string; // Supplier 1 Name (e.g. مطبعة الشمال)
+  supplier1CostTRY?: number; // Supplier 1 Cost in TRY
+  supplier2Name?: string; // Supplier 2 Name
+  supplier2CostTRY?: number; // Supplier 2 Cost in TRY
+  supplier3Name?: string; // Supplier 3 Name
+  supplier3CostTRY?: number; // Supplier 3 Cost in TRY
   ebat?: string; // Size / Dimensions (e.g. 35x50 cm, A4)
   unitNote?: string;
   material?: string; // Material specs (e.g. كروم ذهبي + LED)
@@ -23,6 +28,8 @@ export interface Variant {
   internalNotes?: string; // Internal shop notes
   designFee?: number; // Custom design fee in TRY
   stock?: number; // Stock count for this variant
+  pricingTiers?: { minQty?: number; minQuantity?: number; minArea?: number; price: number }[];
+  minPrice?: number;
 }
 
 export interface Product {
@@ -46,9 +53,17 @@ export interface Product {
   tags?: string | string[];
   variants?: Variant[];
   price?: number; // Base selling price in TRY
-  costPriceTRY?: number; // Wholesale / Cost price in TRY (Admin-only confidential)
+  costPriceTRY?: number; // Wholesale / Cost price in TRY (Admin-only confidential - Effective lowest cost)
   costPriceUSD?: number; // Wholesale / Cost price in USD (Admin-only confidential)
+  supplier1Name?: string; // Supplier 1 Name (e.g. مطبعة الشمال)
+  supplier1CostTRY?: number; // Supplier 1 Cost in TRY
+  supplier2Name?: string; // Supplier 2 Name (e.g. مطبعة الجنوب)
+  supplier2CostTRY?: number; // Supplier 2 Cost in TRY
+  supplier3Name?: string; // Supplier 3 Name (e.g. مصنع إسطنبول)
+  supplier3CostTRY?: number; // Supplier 3 Cost in TRY
   designFee?: number; // Design service fee in TRY (اختيار مع تصميم / بدون تصميم)
+  pricingTiers?: { minQty?: number; minQuantity?: number; minArea?: number; price: number }[];
+  minPrice?: number;
   ebat?: string; // Size / Dimensions (المقاس)
   unitNote?: string; // Unit note (m², Adet, بالمشروع, باقة شهرية, إلخ)
   material?: string; // Material specifications (المادة والخامة)
@@ -58,6 +73,10 @@ export interface Product {
   supplier?: string; // Confidential supplier / printing house name (المورد / اسم المطبعة)
   internalNotes?: string; // Confidential workshop notes & profit margins (ملاحظات داخلية)
   stock?: number; // Stock count if no variants, or total stock
+  freeShipping?: boolean; // 📦 Kargo Bedava / شحن مجاني
+  hasCoupon?: boolean; // 🏷️ Kuponlu Ürün / منتج عليه كوبون
+  isAdvantageous?: boolean; // ⭐⭐ Avantajlı Ürün / منتج مميز واقتصادي
+  isSensitive?: boolean; // 🔒 منتج حساس استراتيجي (محمي من تعديل مدير المحتوى)
 }
 
 export interface Category {
@@ -75,6 +94,18 @@ export interface ContactInfo {
   instagram: string;
 }
 
+export interface ContactMessage {
+  id: string;
+  name: string;
+  email?: string;
+  phone?: string;
+  subject?: string;
+  message: string;
+  ip?: string;
+  createdAt: string;
+  status?: 'unread' | 'read' | 'replied';
+}
+
 export interface CartItem {
   id: string;
   productId: string;
@@ -82,11 +113,17 @@ export interface CartItem {
   title?: string;
   titleAr?: string;
   titleTr?: string;
+  name?: string;
   nameAr?: string;
   nameTr?: string;
+  category?: string;
+  categoryNameAr?: string;
+  categoryNameTr?: string;
   variantName?: string;
-  price: number;
-  totalPrice?: number;
+  variantId?: string;
+  price: number; 
+  unitPrice?: number; 
+  totalPrice?: number; 
   quantity: number;
   width?: number;
   height?: number;
@@ -94,14 +131,18 @@ export interface CartItem {
   hasBleed?: boolean;
   note?: string;
   image: string;
-  fileName?: string; // For uploaded design files
-  fileUrl?: string; // For design files uploaded to Firebase Storage
+  fileName?: string;
+  fileUrl?: string; 
   customDesignUrl?: string;
   designFileUrl?: string;
-  isCustomizationPending?: boolean; // Flagged when added via Quick Add without customization
+  uploadedFile?: string;
+  designFile?: string;
+  designNote?: string;
+  logoUrl?: string;
+  isCustomizationPending?: boolean;
   designOption?: 'upload' | 'request_service';
-  designFee?: number; // Added design service fee amount in TRY
-  basePrice?: number; // Base product printing price before design fee
+  designFee?: number;
+  basePrice?: number;
   designRequestNotes?: string;
   shopPhotoName?: string;
   shopPhotoUrl?: string;
@@ -130,7 +171,15 @@ export interface ChatMessage {
 }
 
 export type OrderStatus = 'received' | 'review' | 'production' | 'packaging' | 'delivery' | 'delivered' | 'cancelled' | 'pending_payment' | 'approved' | 'pending' | 'designing' | 'customer_approval';
-export type PaymentStatus = 'paid' | 'pending';
+export type PaymentStatus = 
+  | 'pending'
+  | 'processing'
+  | 'authorized'
+  | 'paid'
+  | 'failed'
+  | 'cancelled'
+  | 'refunded'
+  | 'partially_refunded';
 
 export interface User {
   id: string;
@@ -156,11 +205,13 @@ export interface User {
   isAdmin?: boolean;
   savedDimensions?: { id: string; label: string; width: number; height: number; notes?: string }[];
   loyaltyPoints?: number;
+  points?: number;
   walletBalance?: number;
   isWhiteSeller?: boolean;
   whiteSellerStoreName?: string;
   taxId?: string;
   role?: string;
+  permissions?: ('orders.read' | 'orders.update' | 'products.read' | 'products.write' | 'finance.read' | 'finance.write' | 'users.read' | 'users.write' | 'settings.write')[];
   createdAt?: string;
   whiteSellerLogoUrl?: string;
   whiteSellerDiscountRate?: number;
@@ -181,6 +232,7 @@ export interface Invoice {
 
 export interface Order {
   id: string;
+  userId?: string;
   customerName: string;
   customerPhone: string;
   customerEmail?: string;
@@ -193,6 +245,7 @@ export interface Order {
   detailedAddress?: string;
   shippingAddress?: string;
   addressLine?: string;
+  address?: string;
   paymentMethod?: string;
   date: string;
   createdAt?: string;
@@ -200,7 +253,15 @@ export interface Order {
   paymentStatus: PaymentStatus;
   items: CartItem[];
   totalAmount: number;
+  total?: number;
   totalPrice?: number;
+  subtotal?: number;
+  discountAmount?: number;
+  deliveryFee?: number;
+  pointsDiscount?: number;
+  couponCode?: string;
+  appliedCoupon?: string;
+  designFile?: string;
   note?: string;
   notes?: string;
   invoiceId?: string;
@@ -233,33 +294,43 @@ export interface Order {
   designRequirementsNote?: string;
   designReferenceFiles?: string[];
   unreadStatusChangeNotification?: boolean;
+  isGuest?: boolean;
+  idempotencyKey?: string;
 }
 
 export interface SavedCard {
   id: string;
   userId: string;
   cardHolder: string;
-  cardNumber: string;
+  last4: string;
   expiry: string;
-  cvv: string;
-  bankNameAr: string;
-  bankNameTr: string;
-  cardType: 'visa' | 'mastercard';
-  isAlaaPlus?: boolean;
-  isAlaaReklamPro?: boolean;
+  cardType: 'visa' | 'mastercard' | 'troy' | 'amex' | 'other';
+  nickname?: string;
   nicknameAr?: string;
   nicknameTr?: string;
+  bankNameAr?: string;
+  bankNameTr?: string;
+  isAlaaPlus?: boolean;
+  isAlaaReklamPro?: boolean;
+  paymentTransactionId?: string;
+  paymentProvider?: string;
+  paymentSessionId?: string;
+  is3DSecureVerified?: boolean;
+  refundAmount?: number;
+  refundReason?: string;
+  refundedAt?: string;
+  paymentFailureReason?: string;
 }
 
 export interface SupportMessage {
   id: string;
-  senderId: string; // user.id or 'admin'
+  senderId: string;
   senderName: string;
   userName?: string;
-  recipientId: string; // user.id or 'admin' or general
+  recipientId: string;
   text: string;
   message?: string;
-  timestamp: string; // ISO string
+  timestamp: string;
   createdAt?: string;
   read?: boolean;
 }
@@ -273,8 +344,21 @@ export interface ActivityLog {
   details?: string;
   detailsAr?: string;
   detailsTr?: string;
-  timestamp: string; // ISO string
-  targetId?: string;  // e.g. orderId or productId
+  timestamp: string;
+  targetId?: string;
+}
+
+export interface OrderAuditLog {
+  id: string;
+  orderId: string;
+  action: string;
+  changedBy: string;
+  oldValue: string;
+  newValue: string;
+  timestamp: string;
+  ipAddress?: string;
+  requestId?: string;
+  note?: string;
 }
 
 export interface SharedCollection {
@@ -306,6 +390,7 @@ export interface SearchLogItem {
   id: string;
   query: string;
   resultCount: number;
+  resultsCount?: number;
   timestamp: string;
   userId?: string;
   userName?: string;
@@ -321,8 +406,6 @@ export interface Coupon {
   expiryDate?: string;
   minOrderAmount?: number;
   createdDate?: string;
-
-  // Advanced Group Discount & Wallet fields
   scope?: 'general' | 'product_group';
   applicableProductIds?: string[];
   applicableCategoryIds?: number[];
@@ -350,8 +433,8 @@ export interface UserBehaviorLog {
 }
 
 export interface UserProfileInterest {
-  categoryScores: Record<number, number>; // catId -> weighted score
-  keywordScores: Record<string, number>;  // keyword -> weighted score
+  categoryScores: Record<number, number>;
+  keywordScores: Record<string, number>;
   viewedProductIds: string[];
   favoriteProductIds: string[];
   cartProductIds: string[];
@@ -379,7 +462,7 @@ export interface Complaint {
 export interface SpinWheelPrize {
   id: string;
   discountAmount: number;
-  probability: number; // 0 to 100, sum of all prizes = 100
+  probability: number;
   minOrderValue: number;
   label: string;
 }
@@ -388,7 +471,7 @@ export interface SpinWheelConfig {
   enabledAfterLogin: boolean;
   enabledAfterPurchase: boolean;
   spinsAllowedPerPeriod: number;
-  periodInDays: number; // e.g., 1 for daily or 999999 for lifetime once
+  periodInDays: number;
   prizes: SpinWheelPrize[];
 }
 
@@ -401,8 +484,466 @@ export interface SpinWheelRecord {
   triggerType?: 'afterLogin' | 'afterPurchase';
 }
 
+export interface SiteHeroConfig {
+  topBadgeAr?: string;
+  topBadgeTr?: string;
+  topAnnouncementAr?: string;
+  topAnnouncementTr?: string;
+  topLinkTextAr?: string;
+  topLinkTextTr?: string;
+  taglineAr?: string;
+  taglineTr?: string;
+  titleAr?: string;
+  titleTr?: string;
+  titleGradientAr?: string;
+  titleGradientTr?: string;
+  subtitleAr?: string;
+  subtitleTr?: string;
+  primaryButtonTextAr?: string;
+  primaryButtonTextTr?: string;
+  secondaryButtonTextAr?: string;
+  secondaryButtonTextTr?: string;
+  bgImageUrl?: string;
+  stat1Value?: string;
+  stat1LabelAr?: string;
+  stat1LabelTr?: string;
+  stat2Value?: string;
+  stat2LabelAr?: string;
+  stat2LabelTr?: string;
+  stat3Value?: string;
+  stat3LabelAr?: string;
+  stat3LabelTr?: string;
+}
 
+export interface SiteBannerItem {
+  id: string;
+  titleAr: string;
+  titleTr: string;
+  subtitleAr?: string;
+  subtitleTr?: string;
+  imageUrl?: string;
+  linkUrl?: string;
+  buttonTextAr?: string;
+  buttonTextTr?: string;
+  badgeAr?: string;
+  badgeTr?: string;
+  isActive: boolean;
+  theme?: 'orange' | 'blue' | 'amber' | 'emerald' | 'purple';
+}
 
+export interface SitePromoConfig {
+  summerOfferActive?: boolean;
+  summerOfferTitleAr?: string;
+  summerOfferTitleTr?: string;
+  summerOfferTextAr?: string;
+  summerOfferTextTr?: string;
+  summerOfferDiscount?: string;
+  ctaBannerTitleAr?: string;
+  ctaBannerTitleTr?: string;
+  ctaBannerSubtitleAr?: string;
+  ctaBannerSubtitleTr?: string;
+  ctaBannerButtonTextAr?: string;
+  ctaBannerButtonTextTr?: string;
+  ctaBannerPhone?: string;
+  banners?: SiteBannerItem[];
+}
 
+export interface SitePartnerItem {
+  id: string;
+  name: string;
+  logoUrl: string;
+  websiteUrl?: string;
+  order?: number;
+}
 
+export interface SiteMostRequestedItem {
+  id: string;
+  titleAr: string;
+  titleTr: string;
+  categoryNameAr?: string;
+  categoryNameTr?: string;
+  imageUrl: string;
+  badgeAr?: string;
+  badgeTr?: string;
+  price?: string;
+  linkUrl?: string;
+}
 
+export interface SitePortfolioItemCMS {
+  id: string;
+  titleAr: string;
+  titleTr: string;
+  categoryAr: string;
+  categoryTr: string;
+  imageUrl: string;
+  descAr?: string;
+  descTr?: string;
+}
+
+export interface SiteJourneyStep {
+  id: string;
+  stepNumber: string;
+  titleAr: string;
+  titleTr: string;
+  descAr: string;
+  descTr: string;
+  icon: string;
+}
+
+export interface SiteTestimonialItem {
+  id: string;
+  name: string;
+  role: string;
+  textAr: string;
+  textTr: string;
+  stars: number;
+  avatarUrl?: string;
+}
+
+export interface SiteFooterSocialConfig {
+  quickLinksTitleAr?: string;
+  quickLinksTitleTr?: string;
+  aboutTextAr?: string;
+  aboutTextTr?: string;
+  phone?: string;
+  whatsapp?: string;
+  email?: string;
+  address?: string;
+  mapsUrl?: string;
+  facebookUrl?: string;
+  instagramUrl?: string;
+  tiktokUrl?: string;
+}
+
+export interface SiteStatisticsConfig {
+  enabled?: boolean;
+  stats: {
+    id: string;
+    number: string;
+    labelAr: string;
+    labelTr: string;
+    icon: string;
+    color?: string;
+  }[];
+}
+
+export interface SiteFAQItem {
+  id: string;
+  qAr: string;
+  qTr: string;
+  aAr: string;
+  aTr: string;
+}
+
+export interface SiteLegalDocItem {
+  titleAr?: string;
+  titleTr?: string;
+  contentAr?: string;
+  contentTr?: string;
+}
+
+export interface SiteLegalDocsConfig {
+  privacy?: SiteLegalDocItem;
+  terms?: SiteLegalDocItem;
+  sales?: SiteLegalDocItem;
+  pre?: SiteLegalDocItem;
+  return?: SiteLegalDocItem;
+  kvkk?: SiteLegalDocItem;
+  delivery?: SiteLegalDocItem;
+}
+
+export interface SubsiteConnectionItem {
+  id: string;
+  name: string;
+  domain: string;
+  type: 'qr_menu' | 'b2b_portal' | 'sub_store' | 'agency' | 'custom';
+  apiKey: string;
+  status: 'active' | 'paused' | 'testing';
+  allowLoginSync: boolean;
+  allowOrderSync: boolean;
+  allowStockSync: boolean;
+  notes?: string;
+  lastPingAt?: string;
+  totalSyncedOrders?: number;
+  totalSyncedUsers?: number;
+  createdAt: string;
+}
+
+export interface SubsiteSyncConfig {
+  syncApiKey: string;
+  parentSiteUrl: string;
+  autoDetectParentUrl: boolean;
+  environmentMode: 'auto' | 'development' | 'preview' | 'production';
+  enableLoginSync: boolean;
+  enableOrderSync: boolean;
+  enableStockSync: boolean;
+  allowedOrigins: string[];
+  subsites: SubsiteConnectionItem[];
+  webhookEndpoint: string;
+  tokenExpiryHours: number;
+  keyLastRotatedAt?: string;
+  lastUpdated?: string;
+  updatedBy?: string;
+}
+
+export interface SubSiteConnection {
+  id: string;
+  name: string;
+  url: string;
+  type: 'qr_menu' | 'sub_store' | 'b2b_portal' | 'pos_branch' | 'affiliate';
+  apiKey: string;
+  status: 'active' | 'inactive' | 'syncing';
+  lastSyncAt?: string;
+  syncProducts: boolean;
+  syncOrders: boolean;
+  syncPricing: boolean;
+  notes?: string;
+}
+
+export interface MasterSystemSettings {
+  siteNameAr: string;
+  siteNameTr: string;
+  siteSloganAr: string;
+  siteSloganTr: string;
+  contactPhone: string;
+  contactWhatsapp: string;
+  contactEmail: string;
+  addressAr: string;
+  addressTr: string;
+  currency: string;
+  taxRatePercent: number;
+  flatShippingFee: number;
+  freeShippingThreshold: number;
+  maintenanceMode: boolean;
+  maintenanceMessageAr?: string;
+  maintenanceMessageTr?: string;
+  subSites: SubSiteConnection[];
+  saasSecretKey: string;
+  webhookEndpoint: string;
+  autoSyncOrdersAcrossSites: boolean;
+  autoSyncStockAcrossSites: boolean;
+  googleSheets: {
+    enabled: boolean;
+    sheetId: string;
+    autoSyncOnNewOrder: boolean;
+    lastSyncTime?: string;
+  };
+  vapiVoice: {
+    enabled: boolean;
+    publicKey: string;
+    assistantId: string;
+    language: 'ar' | 'tr' | 'en';
+  };
+  analytics: {
+    gaMeasurementId: string;
+    fbPixelId: string;
+  };
+  aiConfig: {
+    enabled: boolean;
+    assistantName: string;
+    welcomeMessageAr?: string;
+    welcomeMessageTr?: string;
+  };
+  alertSettings: {
+    soundEnabled: boolean;
+    soundVolume: number;
+    emailAlertsEnabled: boolean;
+    whatsappAlertsEnabled: boolean;
+    pushAlertsEnabled: boolean;
+  };
+  paymentGateways: {
+    iyzico: {
+      enabled: boolean;
+      apiKey: string;
+      secretKey?: string;
+      baseUrl: string;
+      sandboxMode: boolean;
+    };
+    stripe: {
+      enabled: boolean;
+      publishableKey: string;
+      secretKey?: string;
+      webhookSecret: string;
+      testMode: boolean;
+    };
+    paytr: {
+      enabled: boolean;
+      merchantId: string;
+      merchantKey: string;
+      merchantSalt: string;
+      testMode: boolean;
+    };
+    bankTransfer: {
+      enabled: boolean;
+      bankName: string;
+      accountHolder: string;
+      iban: string;
+      notesAr?: string;
+      notesTr?: string;
+    };
+    cashOnDelivery: {
+      enabled: boolean;
+      additionalFee: number;
+    };
+  };
+  customApiKeys: Array<{
+    id: string;
+    name: string;
+    serviceName: string;
+    keyValue: string;
+    secretValue?: string;
+    description?: string;
+    status: 'active' | 'inactive';
+    createdAt: string;
+  }>;
+}
+
+export interface SiteConfig {
+  hero: SiteHeroConfig;
+  promos: SitePromoConfig;
+  stats: SiteStatisticsConfig;
+  partners?: SitePartnerItem[] | any;
+  mostRequested?: {
+    titleAr?: string;
+    titleTr?: string;
+    subtitleAr?: string;
+    subtitleTr?: string;
+    items?: SiteMostRequestedItem[];
+  } | any;
+  portfolio?: {
+    titleAr?: string;
+    titleTr?: string;
+    subtitleAr?: string;
+    subtitleTr?: string;
+    items?: SitePortfolioItemCMS[];
+  } | any;
+  journey?: {
+    titleAr?: string;
+    titleTr?: string;
+    subtitleAr?: string;
+    subtitleTr?: string;
+    steps?: SiteJourneyStep[];
+  } | any;
+  customerJourney?: any;
+  testimonials?: {
+    titleAr?: string;
+    titleTr?: string;
+    subtitleAr?: string;
+    subtitleTr?: string;
+    badgeAr?: string;
+    badgeTr?: string;
+    headingAr?: string;
+    headingTr?: string;
+    items?: SiteTestimonialItem[] | any;
+  } | any;
+  faq?: {
+    titleAr?: string;
+    titleTr?: string;
+    subtitleAr?: string;
+    subtitleTr?: string;
+    items?: SiteFAQItem[];
+  };
+  legalDocs?: SiteLegalDocsConfig;
+  footer?: any;
+  contactInfo?: any;
+  footerSocial?: SiteFooterSocialConfig;
+  systemSettings?: MasterSystemSettings;
+  subsiteSyncSettings?: SubsiteSyncConfig;
+  lastUpdated?: string;
+  updatedBy?: string;
+}
+
+export type AdminRole = 
+  | 'super_admin'
+  | 'cashier'
+  | 'sales'
+  | 'production'
+  | 'finance'
+  | 'support'
+  | 'content_manager'
+  | 'warehouse'
+  | 'viewer';
+
+export type EmployeeRole = AdminRole | 'Admin' | 'Designer' | 'Printer' | 'Sales' | 'Cashier' | 'admin' | 'designer' | 'printer' | 'sales' | 'cashier';
+
+export interface Employee {
+  id: string;
+  name: string;
+  email: string;
+  phone?: string;
+  role: EmployeeRole;
+  department?: string;
+  isActive: boolean;
+  notes?: string;
+  createdAt?: string;
+  permissions?: string[];
+}
+
+export interface SystemLog {
+  id: string;
+  type: 'critical_error' | 'unhandled_rejection' | 'global_error' | 'api_error' | 'react_error' | 'page_404';
+  message: string;
+  friendlyMessage?: string;
+  errorName?: string;
+  stack?: string;
+  componentStack?: string;
+  url: string;
+  pathname?: string;
+  userAgent: string;
+  userId?: string;
+  userEmail?: string;
+  userName?: string;
+  timestamp: string;
+  resolved?: boolean;
+  metadata?: Record<string, any>;
+}
+
+export interface ApiVaultConfig {
+  lastUpdated?: string;
+  updatedBy?: string;
+  googleMaps: {
+    apiKey: string;
+    enabled: boolean;
+  };
+  vapiVoice: {
+    enabled: boolean;
+    publicKey: string;
+    assistantId: string;
+    language: 'ar' | 'tr';
+  };
+  firebase: {
+    projectId: string;
+    apiKey: string;
+    appId: string;
+    authDomain: string;
+    storageBucket: string;
+    messagingSenderId: string;
+    measurementId: string;
+    oAuthClientId?: string;
+  };
+  cloudinary: {
+    cloudName: string;
+    apiKey: string;
+    apiSecret?: string;
+    enabled: boolean;
+  };
+  analytics: {
+    fbPixelId: string;
+    gaMeasurementId: string;
+    enabled: boolean;
+  };
+  resend?: {
+    apiKey?: string;
+    fromEmail?: string;
+    enabled?: boolean;
+  };
+  saasMaster?: {
+    secretKey?: string;
+    webhookUrl?: string;
+    enabled?: boolean;
+  };
+  gemini?: {
+    apiKey?: string;
+    enabled?: boolean;
+  };
+}

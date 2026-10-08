@@ -1,6 +1,7 @@
 import { PRODUCTS_DB } from './constants';
 import { auth } from './firebase';
 import { saveReviewToFirestore } from './firebaseService';
+import { Lang } from './types';
 
 export interface Review {
   id: string;
@@ -389,7 +390,7 @@ const PRODUCT_SPECIFIC_COMMENTS_TR: Record<string, string[]> = {
 function getUniqueReviewTemplate(
   catId: number, 
   productId: string,
-  lang: 'ar' | 'tr', 
+  lang: Lang, 
   index: number
 ): { comment: string; rating: number } {
   const hash = getStringHash(productId);
@@ -419,7 +420,7 @@ function getUniqueReviewTemplate(
 }
 
 // Generate organic mock reviews based on product properties
-export function getMockReviews(productId: string, lang: 'ar' | 'tr'): Review[] {
+export function getMockReviews(productId: string, lang: Lang): Review[] {
   const product = PRODUCTS_DB.find(p => p.id === productId);
   if (!product) return [];
 
@@ -494,7 +495,7 @@ export function getProductBaseline(productId: string) {
   };
 }
 
-export function getProductRatingData(productId: string, lang: 'ar' | 'tr' = 'ar'): RatingData {
+export function getProductRatingData(productId: string, lang: Lang = 'ar'): RatingData {
   const baseline = getProductBaseline(productId);
   const mockReviews = getMockReviews(productId, lang);
   
@@ -543,7 +544,7 @@ export function addProductReview(
   name: string, 
   rating: number, 
   comment: string,
-  lang: 'ar' | 'tr' = 'ar',
+  lang: Lang = 'ar',
   image?: string
 ): RatingData {
   let userReviews: Review[] = [];

@@ -57,7 +57,7 @@ export const TURKEY_CITIES: CityData[] = [
       { tr: 'Tarsus', ar: 'طرسوس' },
       { tr: 'Silifke', ar: 'سيليفكي' },
       { tr: 'Anamur', ar: 'أنامور' },
-      { tr: 'Erdemli', ar: 'إردمبي' },
+      { tr: 'Erdemli', ar: 'إردملي' },
       { tr: 'Mut', ar: 'موت' },
       { tr: 'Gülnar', ar: 'غولنار' },
       { tr: 'Bozyazı', ar: 'بوزيازي' },

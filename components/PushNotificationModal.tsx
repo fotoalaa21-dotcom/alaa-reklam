@@ -14,16 +14,9 @@ export const PushNotificationModal: React.FC<PushNotificationModalProps> = ({
 }) => {
   const [showModal, setShowModal] = useState(false);
 
+  // Disabled automatic pop up to prevent interrupting the user or customers browsing the store.
   useEffect(() => {
-    if (currentUser) {
-      const askedBefore = localStorage.getItem(`alaa_push_prompt_asked_${currentUser.id}`);
-      if (!askedBefore && typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'default') {
-        const timer = setTimeout(() => {
-          setShowModal(true);
-        }, 2000);
-        return () => clearTimeout(timer);
-      }
-    }
+    // Keep auto-popup disabled by default
   }, [currentUser]);
 
   const handleYes = async () => {

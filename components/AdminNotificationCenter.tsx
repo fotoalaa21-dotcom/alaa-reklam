@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { Order, User, Lang, SupportMessage, Complaint } from '../types';
+import { Order, User, Lang, SupportMessage, Complaint, ContactMessage } from '../types';
 import { formatOrderId } from '../utils/orderUtils';
 
 interface AdminNotificationCenterProps {
@@ -7,6 +7,7 @@ interface AdminNotificationCenterProps {
   users: User[];
   supportMessages?: SupportMessage[];
   complaints?: Complaint[];
+  contactMessages?: ContactMessage[];
   lang: Lang;
   onSelectOrder?: (orderId: string) => void;
   onSelectUser?: (userId: string) => void;
@@ -15,7 +16,7 @@ interface AdminNotificationCenterProps {
 
 export interface AdminNotificationItem {
   id: string;
-  type: 'order' | 'user' | 'quote' | 'support' | 'complaint';
+  type: 'order' | 'user' | 'quote' | 'support' | 'complaint' | 'contact';
   titleAr: string;
   titleTr: string;
   descAr: string;
@@ -33,6 +34,7 @@ export const AdminNotificationCenter: React.FC<AdminNotificationCenterProps> = (
   users = [],
   supportMessages = [],
   complaints = [],
+  contactMessages = [],
   lang = 'ar',
   onSelectOrder,
   onSelectUser,
@@ -99,7 +101,26 @@ export const AdminNotificationCenter: React.FC<AdminNotificationCenterProps> = (
       });
     });
 
-    // 3. Support & Complaints
+    // 3. Contact Form Messages
+    contactMessages.forEach((msg) => {
+      const msgDate = msg.createdAt ? new Date(msg.createdAt).toISOString().split('T')[0] : 'اليوم';
+      list.push({
+        id: `contact_${msg.id}`,
+        type: 'contact',
+        titleAr: `📬 استفسار جديد من: ${msg.name}`,
+        titleTr: `📬 Yeni İletişim Mesajı: ${msg.name}`,
+        descAr: `الموضوع: ${msg.subject || 'استفسار'} | هاتف: ${msg.phone || 'غير محدد'} | الرسالة: ${msg.message.slice(0, 70)}...`,
+        descTr: `Konu: ${msg.subject || 'İletişim'} | Tel: ${msg.phone || 'N/A'} | Mesaj: ${msg.message.slice(0, 70)}...`,
+        timestamp: msgDate,
+        timeAgo: 'جديد',
+        isRead: readIds.includes(`contact_${msg.id}`),
+        targetId: msg.id,
+        icon: 'fas fa-envelope-open-text',
+        colorClass: 'bg-orange-500 text-white'
+      });
+    });
+
+    // 4. Support & Complaints
     supportMessages.forEach((msg) => {
       list.push({
         id: `sup_${msg.id}`,
@@ -119,7 +140,7 @@ export const AdminNotificationCenter: React.FC<AdminNotificationCenterProps> = (
 
     // Sort newest first
     return list;
-  }, [orders, users, supportMessages, readIds]);
+  }, [orders, users, contactMessages, supportMessages, readIds]);
 
   const unreadCount = useMemo(() => {
     return notifications.filter(n => !n.isRead).length;

@@ -1,20 +1,14 @@
-import React, { useState, useMemo } from 'react';
-import { Lang } from '../types';
-
-interface FAQItem {
-  id: string;
-  qAr: string;
-  qTr: string;
-  aAr: string;
-  aTr: string;
-}
+import React, { useState, useMemo, useEffect } from 'react';
+import { Lang, SiteConfig, SiteFAQItem } from '../types';
+import { getSiteConfigFromFirestore } from '../firebaseService';
 
 interface FAQSectionProps {
   lang: Lang;
   onContactClick?: () => void;
+  siteConfig?: SiteConfig;
 }
 
-const FAQ_ITEMS: FAQItem[] = [
+const FAQ_ITEMS: SiteFAQItem[] = [
   {
     id: 'faq-1',
     qAr: 'كيف يمكنني رفع تصميم مخصص لمطبوعاتي؟',
@@ -87,26 +81,40 @@ const FAQ_ITEMS: FAQItem[] = [
   }
 ];
 
-export const FAQSection: React.FC<FAQSectionProps> = ({ lang, onContactClick }) => {
+export const FAQSection: React.FC<FAQSectionProps> = ({ lang, onContactClick, siteConfig }) => {
   const isAr = lang === 'ar';
   // Default open first item for immediate UX feedback
   const [openIds, setOpenIds] = useState<Record<string, boolean>>({ 'faq-1': true });
   const [searchQuery, setSearchQuery] = useState<string>('');
+  const [dynamicFAQs, setDynamicFAQs] = useState<SiteFAQItem[]>(siteConfig?.faq?.items || FAQ_ITEMS);
+
+  useEffect(() => {
+    if (siteConfig?.faq?.items && siteConfig.faq.items.length > 0) {
+      setDynamicFAQs(siteConfig.faq.items);
+    } else {
+      getSiteConfigFromFirestore().then(cfg => {
+        if (cfg?.faq?.items && cfg.faq.items.length > 0) {
+          setDynamicFAQs(cfg.faq.items);
+        }
+      }).catch(() => {});
+    }
+  }, [siteConfig]);
 
   const toggleFAQ = (id: string) => {
     setOpenIds(prev => ({ ...prev, [id]: !prev[id] }));
   };
 
   const filteredFAQs = useMemo(() => {
+    const activeList = dynamicFAQs.length > 0 ? dynamicFAQs : FAQ_ITEMS;
     const query = searchQuery.toLowerCase().trim();
-    if (!query) return FAQ_ITEMS;
+    if (!query) return activeList;
 
-    return FAQ_ITEMS.filter(item => {
+    return activeList.filter(item => {
       const qText = (isAr ? item.qAr : item.qTr).toLowerCase();
       const aText = (isAr ? item.aAr : item.aTr).toLowerCase();
       return qText.includes(query) || aText.includes(query);
     });
-  }, [searchQuery, isAr]);
+  }, [searchQuery, isAr, dynamicFAQs]);
 
   return (
     <div className="bg-white min-h-screen text-slate-900 py-10 md:py-16 animate-fade-in">

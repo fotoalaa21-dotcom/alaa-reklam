@@ -1,9 +1,11 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
-import { HashRouter } from 'react-router-dom';
+import { BrowserRouter } from 'react-router-dom';
+import { HelmetProvider } from 'react-helmet-async';
 import App from './App';
 import GlobalErrorBoundary from './components/GlobalErrorBoundary';
 import { CurrencyProvider } from './CurrencyContext';
+import { SiteConfigProvider } from './SiteConfigContext';
 import './index.css';
 
 const rootElement = document.getElementById('root');
@@ -14,14 +16,19 @@ if (!rootElement) {
 const root = ReactDOM.createRoot(rootElement);
 root.render(
   <React.StrictMode>
-    <GlobalErrorBoundary>
-      <HashRouter>
-        <CurrencyProvider>
-          <App />
-        </CurrencyProvider>
-      </HashRouter>
-    </GlobalErrorBoundary>
+    <HelmetProvider>
+      <GlobalErrorBoundary>
+        <BrowserRouter>
+          <CurrencyProvider>
+            <SiteConfigProvider>
+              <App />
+            </SiteConfigProvider>
+          </CurrencyProvider>
+        </BrowserRouter>
+      </GlobalErrorBoundary>
+    </HelmetProvider>
   </React.StrictMode>
 );
+
 
 

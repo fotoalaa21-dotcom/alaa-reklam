@@ -36,8 +36,8 @@ const CurrencyContext = createContext<CurrencyContextType>({
   setCurrency: () => {},
   rates: DEFAULT_RATES,
   loading: false,
-  formatPrice: (p) => `TL ${Math.round(p).toLocaleString()}`,
-  formatPriceVal: (p) => ({ amount: Math.round(p), formatted: `TL ${Math.round(p).toLocaleString()}`, symbol: 'TL', currency: 'TRY' }),
+  formatPrice: (p) => `${Math.round(p).toLocaleString('tr-TR')} TL`,
+  formatPriceVal: (p) => ({ amount: Math.round(p), formatted: `${Math.round(p).toLocaleString('tr-TR')} TL`, symbol: 'TL', currency: 'TRY' }),
   usdToTry: 33.00,
   eurToTry: 36.00,
   isLive: false,
@@ -66,33 +66,49 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const fetchRates = async () => {
     setLoading(true);
     try {
-      const res = await fetch('https://v6.exchangerate-api.com/v6/a1568ffb47639ff70b99eea9/latest/TRY');
-      if (!res.ok) throw new Error('Failed to fetch exchange rates');
-      const data = await res.json();
-      
-      if (data.result === 'success' && data.conversion_rates) {
-        const usdRate = data.conversion_rates.USD;
-        const eurRate = data.conversion_rates.EUR;
-
-        // conversion_rates.USD = 1 TRY in USD, so 1 USD = 1 / conversion_rates.USD
-        const usdToTry = usdRate ? Number((1 / usdRate).toFixed(2)) : 33.00;
-        const eurToTry = eurRate ? Number((1 / eurRate).toFixed(2)) : 36.00;
-
-        setRates({
-          usdToTry,
-          eurToTry,
-          isLive: true,
-          lastUpdated: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-          isOfflineFallback: false,
-        });
-      } else {
-        throw new Error('API returned non-success result');
+      // 1. First attempt: Safe backend proxy endpoint
+      const res = await fetch('/api/currency-rates');
+      if (res.ok) {
+        const data = await res.json();
+        if (data.success && data.usdToTry && data.eurToTry) {
+          setRates({
+            usdToTry: data.usdToTry,
+            eurToTry: data.eurToTry,
+            isLive: true,
+            lastUpdated: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+            isOfflineFallback: false,
+          });
+          return;
+        }
       }
+
+      // 2. Direct open public endpoint fallback (free, public, no key required)
+      const openRes = await fetch('https://open.er-api.com/v6/latest/TRY');
+      if (openRes.ok) {
+        const openData = await openRes.json();
+        if (openData && openData.rates) {
+          const usdRate = openData.rates.USD;
+          const eurRate = openData.rates.EUR;
+          const usdToTry = usdRate ? Number((1 / usdRate).toFixed(2)) : 34.20;
+          const eurToTry = eurRate ? Number((1 / eurRate).toFixed(2)) : 37.10;
+
+          setRates({
+            usdToTry,
+            eurToTry,
+            isLive: true,
+            lastUpdated: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+            isOfflineFallback: false,
+          });
+          return;
+        }
+      }
+
+      throw new Error('Could not obtain live exchange rates');
     } catch (err) {
-      console.warn('Exchange Rate API unavailable, using fallback rates (1 USD = 33 TRY, 1 EUR = 36 TRY):', err);
+      console.warn('Currency rates API fallback activated:', err);
       setRates({
-        usdToTry: 33.00,
-        eurToTry: 36.00,
+        usdToTry: 34.00,
+        eurToTry: 37.00,
         isLive: false,
         lastUpdated: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         isOfflineFallback: true,
@@ -133,7 +149,7 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     const amount = Math.round(raw);
     return {
       amount,
-      formatted: `TL ${amount.toLocaleString()}`,
+      formatted: `${amount.toLocaleString('tr-TR')} TL`,
       symbol: 'TL',
       currency: 'TRY' as CurrencyCode
     };
