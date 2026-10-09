@@ -10,6 +10,7 @@ import { db, storage } from "../firebase";
 import { useCurrency } from '../CurrencyContext';
 import DpiCheckerBadge from './DpiCheckerBadge';
 import SEOHelmet from './SEOHelmet';
+import { uploadToCloudinary } from '../utils/cloudinary';
 
 const getProductSpecs = (productId: string, catId: number, isAr: boolean): string[] => {
   const specsMap: Record<string, { ar: string[]; tr: string[] }> = {
@@ -343,9 +344,7 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
       });
       const uniqueFileName = `${uuid}.${fileExtension}`;
 
-      const storageRef = ref(storage, `design_requests/${currentUser.id}/${uniqueFileName}`);
-      const snapshot = await uploadBytes(storageRef, file);
-      const downloadUrl = await getDownloadURL(snapshot.ref);
+      const downloadUrl = await uploadToCloudinary(file, { folder: 'design_requests', filename: uniqueFileName });
       setCustomFileData(downloadUrl);
     } catch (err) {
       console.error("Storage upload failed, fallback to base64", err);

@@ -11,7 +11,8 @@ import {
   getDocFromCache,
   writeBatch,
   orderBy,
-  limit
+  limit,
+  updateDoc
 } from "firebase/firestore";
 import { 
   createUserWithEmailAndPassword, 
@@ -32,6 +33,7 @@ import firebaseConfigFallback from "./firebase-applet-config.json";
 import { PRODUCTS_DB, INITIAL_STATIC_PRODUCTS } from "./constants";
 import { recalculateOrderSecurity } from "./utils/priceSecurity";
 import { compressImageToWebP, compressBase64ToWebP } from "./utils/imageCompressor";
+import { uploadToCloudinary } from "./utils/cloudinary";
 
 // Collection names in Firestore
 const USERS_COL = "users";
@@ -245,6 +247,19 @@ export async function saveOrderToFirestore(order: Order): Promise<void> {
 }
 
 /**
+ * Updates specific allowed fields of an order in Firestore.
+ */
+export async function updateOrderFieldsInFirestore(orderId: string, fieldsToUpdate: Partial<Order>): Promise<void> {
+  try {
+    const orderRef = doc(db, ORDERS_COL, orderId);
+    await updateDoc(orderRef, cleanUndefined(fieldsToUpdate));
+  } catch (error) {
+    console.error("Error updating specific order fields in Firestore:", error);
+    throw error;
+  }
+}
+
+/**
  * Deletes an order from Firestore
  */
 export async function deleteOrderFromFirestore(orderId: string): Promise<void> {
@@ -363,6 +378,11 @@ export function listenToUsers(onUpdate: (users: User[]) => void) {
  */
 export async function resetFirestoreDemoData(initialUsers: User[], initialOrders: Order[]): Promise<void> {
   try {
+    // 🔒 Strictly prohibit resetting data in production
+    const isProduction = true; // Hard lock in production
+    if (isProduction) {
+      throw new Error("🚫 [Security Alert] Database reset and demo data seeding is strictly prohibited in production!");
+    }
     // Delete all current users
     const usersSnap = await getDocs(collection(db, USERS_COL));
     for (const d of usersSnap.docs) {
@@ -1160,32 +1180,11 @@ export function listenToProducts(onUpdate: (products: Product[]) => void) {
 }
 
 /**
- * Uploads a file (Logo, Profile Pic, Invoice Attachment) to Firebase Storage with automatic WebP compression.
+ * Uploads a file (Logo, Profile Pic, Invoice Attachment) to Cloudinary securely.
  */
 export async function uploadFileToStorage(file: File, folder: string, filename: string): Promise<string> {
   try {
-    // 🚀 Automatically compress images to WebP format for optimal loading performance
-    let processedFile = file;
-    if (file.type.startsWith("image/") && file.type !== "image/svg+xml") {
-      try {
-        processedFile = await compressImageToWebP(file, {
-          maxWidth: 1920,
-          quality: 0.82,
-          outputFormat: "image/webp"
-        });
-      } catch (cErr) {
-        console.warn("⚠️ Image compression skipped, using original file:", cErr);
-        processedFile = file;
-      }
-    }
-
-    const safeFileName = processedFile.name.endsWith('.webp') ? processedFile.name : filename;
-    const fileRef = ref(storage, `${folder}/${Date.now()}_${safeFileName}`);
-    const snapshot = await uploadBytes(fileRef, processedFile, {
-      contentType: processedFile.type || 'application/octet-stream'
-    });
-    const downloadUrl = await getDownloadURL(snapshot.ref);
-    return downloadUrl;
+    return await uploadToCloudinary(file, { folder, filename });
   } catch (error) {
     console.error("Error uploading file to storage:", error);
     throw error;
@@ -1193,44 +1192,14 @@ export async function uploadFileToStorage(file: File, folder: string, filename: 
 }
 
 /**
- * Uploads a base64-encoded image string to Firebase Storage with automatic WebP compression.
- * This is perfect for custom logo uploads or profile picture previews.
+ * Uploads a base64-encoded image string to Cloudinary securely.
  */
 export async function uploadBase64ToStorage(base64Data: string, folder: string, filename: string): Promise<string> {
-  console.log(`📤 [Storage] Initiating base64 upload to folder '${folder}' with filename '${filename}'`);
+  console.log(`📤 [Cloudinary via firebaseService] Initiating base64 upload to folder '${folder}' with filename '${filename}'`);
   try {
-    // 🚀 Automatically convert base64 image data to lightweight WebP
-    let optimizedBase64 = base64Data;
-    try {
-      optimizedBase64 = await compressBase64ToWebP(base64Data, 1600, 0.82);
-    } catch (_) {}
-
-    const fileRef = ref(storage, `${folder}/${Date.now()}_${filename.replace(/\.[^/.]+$/, "")}.webp`);
-    // Strip data URL scheme prefix if present
-    const base64Content = optimizedBase64.includes(",") ? optimizedBase64.split(",")[1] : optimizedBase64;
-    
-    // Detect mime type for proper content-type metadata
-    let contentType = "image/webp";
-    if (optimizedBase64.startsWith("data:")) {
-      const mimeMatch = optimizedBase64.match(/data:([^;]+);/);
-      if (mimeMatch) contentType = mimeMatch[1];
-    }
-    
-    const uploadPromise = uploadString(fileRef, base64Content, 'base64', {
-      contentType: contentType
-    });
-
-    const timeoutPromise = new Promise<never>((_, reject) =>
-      setTimeout(() => reject(new Error("انتهت مهلة رفع الصورة إلى التخزين (30 ثانية)")), 30000)
-    );
-
-    const snapshot = await Promise.race([uploadPromise, timeoutPromise]);
-    
-    const downloadUrl = await getDownloadURL(snapshot.ref);
-    console.log("✅ [Storage] Upload and URL retrieval successful:", downloadUrl);
-    return downloadUrl;
+    return await uploadToCloudinary(base64Data, { folder, filename });
   } catch (error) {
-    console.error("❌ Error or timeout uploading base64 data to storage:", error);
+    console.error("❌ Error uploading base64 data to storage:", error);
     throw error;
   }
 }

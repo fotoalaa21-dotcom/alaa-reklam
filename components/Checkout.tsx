@@ -15,6 +15,8 @@ import { reverseGeocodeCoordinates } from '../utils/accurateGeocoding';
 import UnifiedAddressForm, { UnifiedAddressData } from './UnifiedAddressForm';
 import { sanitizeErrorMessage } from '../utils/errorSanitizer';
 
+const CARD_PAYMENTS_ENABLED = false;
+
 interface CheckoutProps {
   lang: Lang;
   cart: CartItem[];
@@ -551,7 +553,7 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
   };
 
   // 2. Payment State
-  const [paymentMethod, setPaymentMethod] = useState<'card' | 'bank' | 'western' | 'mock'>('card');
+  const [paymentMethod, setPaymentMethod] = useState<'card' | 'bank' | 'western'>('bank');
   const [use3D, setUse3D] = useState(true);
 
   // 🛡️ Hosted 3D Secure Gateway states (Zero Card Exposure)
@@ -1315,50 +1317,7 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
     }
 
     if (paymentMethod === 'card') {
-      const cardErrors: Record<string, boolean> = {};
-
-      if (cardInputMode === 'saved') {
-        if (!selectedSavedCardId) {
-          setCheckoutError(isAr ? '⚠️ يرجى اختيار بطاقة دفع من قائمة بطاقاتك المحفوظة أو إدخال بطاقة جديدة' : '⚠️ Lütfen kayıtlı bir kart seçin veya yeni bir kart girin');
-          return;
-        }
-      } else {
-        // Validate new card fields
-        if (!cardHolder.trim() || cardHolder.trim().length < 3) {
-          cardErrors.cardHolder = true;
-        }
-        const cleanCardNum = cardNumber.replace(/\D/g, '');
-        if (cleanCardNum.length < 15) {
-          cardErrors.cardNumber = true;
-        }
-        const cleanExpiry = cardExpiry.trim();
-        if (!/^(0[1-9]|1[0-2])\/?([0-9]{2})$/.test(cleanExpiry)) {
-          cardErrors.cardExpiry = true;
-        }
-        const cleanCvv = cardCvv.replace(/\D/g, '');
-        if (cleanCvv.length < 3) {
-          cardErrors.cardCvv = true;
-        }
-
-        if (Object.keys(cardErrors).length > 0) {
-          setValidationErrors(prev => ({ ...prev, ...cardErrors }));
-          setCheckoutError(isAr 
-            ? '⚠️ يرجى تصحيح بيانات بطاقة الدفع المحددة باللون الأحمر (الاسم، رقم البطاقة، تاريخ الانتهاء، ورمز CVC)' 
-            : '⚠️ Lütfen kırmızı ile vurgulanan kart bilgilerini (İsim, Kart No, SKT, CVC) kontrol ediniz');
-          setTimeout(() => {
-            const firstErrorEl = document.querySelector('.border-red-500, .ring-red-500') as HTMLElement;
-            if (firstErrorEl) {
-              firstErrorEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
-              if (typeof firstErrorEl.focus === 'function') firstErrorEl.focus();
-            }
-          }, 50);
-          return;
-        }
-      }
-
-      // 🛡️ Hosted 3D Secure Checkout Flow:
-      // Orders start as 'pending' on server, and transition to 'paid'
-      // upon 3D Secure verification.
+      // 🛡️ Hosted 3D Secure Checkout Flow (Zero Card Exposure):
       finalizeOrder('pending', isAr ? 'طلب جديد - بانتظار إتمام الدفع الإلكتروني (3D Secure)' : 'Yeni sipariş - 3D Secure ödeme bekleniyor');
       return;
     } else if (paymentMethod === 'bank') {
@@ -1407,15 +1366,6 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
           : `Onay bekleyen Western Union (MTCN: ${wuMtcn} | Gönderen: ${wuSenderName} | Üke: ${wuCountry} | Tutar: ${wuAmount || 'Belirtilmedi'})`
         );
       }, 1500);
-    } else if (paymentMethod === 'mock') {
-      setIsProcessing(true);
-      setTimeout(() => {
-        setIsProcessing(false);
-        finalizeOrder('paid', isAr 
-          ? 'تم تأكيد الطلب بنجاح عبر الدفع التجريبي (Mock Payment - Test Mode)' 
-          : 'Sipariş, Mock Ödeme (Test Modu) ile başarıyla onaylandı'
-        );
-      }, 1000);
     }
   };
 
@@ -1665,7 +1615,7 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
         waMessage += `• *الاسم:* ${fullName.trim()}\n`;
         waMessage += `• *الهاتف:* ${phone.trim()}\n`;
         waMessage += `• *العنوان:* ${detailedAddressStr}\n`;
-        waMessage += `• *طريقة الدفع:* ${paymentMethod === 'bank' ? 'حوالة بنكية محلية' : paymentMethod === 'card' ? 'بطاقة الائتمان' : paymentMethod === 'mock' ? 'دفع تجريبي (Mock)' : 'حوالة Western Union'}\n\n`;
+        waMessage += `• *طريقة الدفع:* ${paymentMethod === 'bank' ? 'حوالة بنكية محلية' : paymentMethod === 'card' ? 'بطاقة الائتمان' : 'حوالة Western Union'}\n\n`;
         
         waMessage += `📦 *المنتجات المطلوبة:*\n`;
         cart.forEach((item, index) => {
@@ -1688,7 +1638,7 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
         waMessage += `• *Adı Soyadı:* ${fullName.trim()}\n`;
         waMessage += `• *Telefon:* ${phone.trim()}\n`;
         waMessage += `• *Adres:* ${detailedAddressStr}\n`;
-        waMessage += `• *Ödeme Tipi:* ${paymentMethod === 'bank' ? 'Banka Havalesi' : paymentMethod === 'card' ? 'Kredi Kartı' : paymentMethod === 'mock' ? 'Mock Ödeme (Test)' : 'Western Union Havalesi'}\n\n`;
+        waMessage += `• *Ödeme Tipi:* ${paymentMethod === 'bank' ? 'Banka Havalesi' : paymentMethod === 'card' ? 'Kredi Kartı' : 'Western Union Havalesi'}\n\n`;
         
         waMessage += `📦 *Sipariş Edilen Ürünler:*\n`;
         cart.forEach((item, index) => {
@@ -2005,7 +1955,7 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
               </div>
 
               {/* PAYMENT METHOD TABS */}
-              <div className="grid grid-cols-3 gap-2 pb-2">
+              <div className={`grid ${CARD_PAYMENTS_ENABLED ? 'grid-cols-2' : 'grid-cols-1'} gap-2 pb-2`}>
                 {/* Bank Transfer Tab */}
                 <button
                   type="button"
@@ -2020,480 +1970,45 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
                 </button>
 
                 {/* Credit Card Tab */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPaymentMethod('card');
-                    setCheckoutError('');
-                  }}
-                  className={`p-3.5 rounded-2xl border text-center transition-all flex flex-col items-center justify-center gap-1.5 cursor-pointer ${paymentMethod === 'card' ? 'border-orange-500 bg-orange-50/10 text-orange-600 font-extrabold shadow-sm' : 'border-slate-100 text-slate-500 hover:bg-slate-50'}`}
-                >
-                  <i className="fas fa-credit-card text-sm md:text-base"></i>
-                  <span className="text-[10px] md:text-xs font-black">{isAr ? 'بطاقة الائتمان' : 'Kredi Kartı'}</span>
-                </button>
-
-                {/* Mock Payment Tab */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPaymentMethod('mock');
-                    setCheckoutError('');
-                  }}
-                  className={`p-3.5 rounded-2xl border text-center transition-all flex flex-col items-center justify-center gap-1.5 cursor-pointer ${paymentMethod === 'mock' ? 'border-orange-500 bg-orange-50/10 text-orange-600 font-extrabold shadow-sm' : 'border-slate-100 text-slate-500 hover:bg-slate-50'} ${showMockPaymentOption ? 'ring-2 ring-blue-500/80 animate-pulse' : ''}`}
-                >
-                  <i className="fas fa-flask text-sm md:text-base"></i>
-                  <span className="text-[10px] md:text-xs font-black flex items-center gap-1">
-                    {isAr ? 'دفع تجريبي' : 'Mock Ödeme'}
-                    {showMockPaymentOption && <span className="bg-blue-500 w-1.5 h-1.5 rounded-full inline-block animate-ping"></span>}
-                  </span>
-                </button>
+                {CARD_PAYMENTS_ENABLED && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPaymentMethod('card');
+                      setCheckoutError('');
+                    }}
+                    className={`p-3.5 rounded-2xl border text-center transition-all flex flex-col items-center justify-center gap-1.5 cursor-pointer ${paymentMethod === 'card' ? 'border-orange-500 bg-orange-50/10 text-orange-600 font-extrabold shadow-sm' : 'border-slate-100 text-slate-500 hover:bg-slate-50'}`}
+                  >
+                    <i className="fas fa-credit-card text-sm md:text-base"></i>
+                    <span className="text-[10px] md:text-xs font-black">{isAr ? 'بطاقة الائتمان' : 'Kredi Kartı'}</span>
+                  </button>
+                )}
               </div>
 
               {/* TAB 1: HOSTED 3D SECURE PAYMENT GATEWAY (PCI-DSS COMPLIANT) */}
               {paymentMethod === 'card' && (
                 <div className="space-y-5 animate-fade-in text-start">
-                  {/* Mode Selector Tabs (Saved Cards vs New Card) */}
-                  {savedCards.length > 0 && (
-                    <div className="flex items-center gap-2 bg-slate-100 p-1.5 rounded-2xl">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setCardInputMode('saved');
-                          setCheckoutError('');
-                        }}
-                        className={`flex-1 py-2.5 px-3 rounded-xl text-xs font-black transition-all flex items-center justify-center gap-2 cursor-pointer ${
-                          cardInputMode === 'saved'
-                            ? 'bg-white text-orange-600 shadow-sm'
-                            : 'text-slate-600 hover:text-slate-900'
-                        }`}
-                      >
-                        <i className="fas fa-wallet"></i>
-                        <span>{isAr ? `بطاقاتي المحفوظة (${savedCards.length})` : `Kayıtlı Kartlarım (${savedCards.length})`}</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setCardInputMode('new');
-                          setCheckoutError('');
-                        }}
-                        className={`flex-1 py-2.5 px-3 rounded-xl text-xs font-black transition-all flex items-center justify-center gap-2 cursor-pointer ${
-                          cardInputMode === 'new'
-                            ? 'bg-white text-orange-600 shadow-sm'
-                            : 'text-slate-600 hover:text-slate-900'
-                        }`}
-                      >
-                        <i className="fas fa-plus-circle"></i>
-                        <span>{isAr ? 'إدخال بطاقة دفع جديدة' : 'Yeni Kart Kullan'}</span>
-                      </button>
-                    </div>
-                  )}
-
-                  {/* 1. SAVED CARDS LIST */}
-                  {cardInputMode === 'saved' && savedCards.length > 0 && (
-                    <div className="space-y-3">
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        {savedCards.map((c) => {
-                          const isSelected = selectedSavedCardId === c.id;
-                          return (
-                            <div
-                              key={c.id}
-                              onClick={() => {
-                                setSelectedSavedCardId(c.id);
-                                setCheckoutError('');
-                              }}
-                              className={`p-4 rounded-2xl border-2 transition-all cursor-pointer relative overflow-hidden flex flex-col justify-between gap-3 ${
-                                isSelected
-                                  ? 'border-orange-500 bg-gradient-to-br from-orange-50/50 to-amber-50/20 shadow-md ring-2 ring-orange-400/20'
-                                  : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50'
-                              }`}
-                            >
-                              <div className="flex items-center justify-between">
-                                <div className="flex items-center gap-2">
-                                  <div className={`w-4 h-4 rounded-full border-2 flex items-center justify-center ${isSelected ? 'border-orange-500 bg-orange-500' : 'border-slate-300'}`}>
-                                    {isSelected && <div className="w-1.5 h-1.5 rounded-full bg-white"></div>}
-                                  </div>
-                                  <span className="text-xs font-black text-slate-800">
-                                    {c.nickname || (isAr ? 'بطاقة مصرفية' : 'Banka Kartı')}
-                                  </span>
-                                </div>
-                                <span className={`text-[10px] font-black uppercase px-2 py-0.5 rounded-md ${
-                                  c.cardType === 'visa' ? 'bg-blue-100 text-blue-800' : c.cardType === 'troy' ? 'bg-teal-100 text-teal-800' : 'bg-amber-100 text-amber-800'
-                                }`}>
-                                  {c.cardType.toUpperCase()}
-                                </span>
-                              </div>
-
-                              <div className="flex items-center justify-between font-mono text-xs text-slate-700 font-bold">
-                                <span>•••• •••• •••• {c.last4}</span>
-                                <span className="text-[11px] text-slate-500">{c.expiry}</span>
-                              </div>
-
-                              <div className="text-[11px] text-slate-500 truncate font-semibold">
-                                {c.cardHolder}
-                              </div>
-                            </div>
-                          );
-                        })}
+                  <div className="p-5 bg-gradient-to-r from-slate-900 to-blue-950 text-white rounded-3xl border border-slate-800 space-y-4">
+                    <div className="flex items-center gap-3">
+                      <div className="w-10 h-10 rounded-2xl bg-emerald-500/20 border border-emerald-500/30 flex items-center justify-center text-emerald-400 shrink-0">
+                        <i className="fas fa-lock text-lg"></i>
                       </div>
-
-                      <button
-                        type="button"
-                        onClick={() => setCardInputMode('new')}
-                        className="text-xs font-bold text-orange-600 hover:text-orange-700 flex items-center gap-1.5 pt-1 cursor-pointer"
-                      >
-                        <i className="fas fa-plus"></i>
-                        <span>{isAr ? 'أو استخدم بطاقة ائتمان / خصم جديدة...' : 'veya yeni bir kredi / banka kartı kullan...'}</span>
-                      </button>
-                    </div>
-                  )}
-
-                  {/* 2. NEW INTERACTIVE CARD FORM */}
-                  {cardInputMode === 'new' && (
-                    <div className="space-y-5">
-                      {/* Realistic 3D Interactive Card Preview Graphic */}
-                      <div className="relative w-full max-w-sm mx-auto h-48 rounded-3xl p-5 text-white shadow-2xl overflow-hidden transition-all duration-300 transform hover:scale-[1.02] bg-gradient-to-tr from-slate-900 via-indigo-950 to-slate-800 border border-slate-700">
-                        {/* Background metallic shimmer */}
-                        <div className="absolute -right-10 -bottom-10 w-40 h-40 bg-amber-500/20 rounded-full blur-2xl pointer-events-none"></div>
-                        <div className="absolute -left-10 -top-10 w-40 h-40 bg-blue-500/20 rounded-full blur-2xl pointer-events-none"></div>
-
-                        <div className="relative z-10 h-full flex flex-col justify-between">
-                          {/* Top row: Chip + Brand */}
-                          <div className="flex items-center justify-between">
-                            <div className="flex items-center gap-2">
-                              {/* EMV Chip Graphic */}
-                              <div className="w-10 h-7 rounded-lg bg-gradient-to-tr from-amber-300 via-yellow-200 to-amber-400 border border-amber-500/50 shadow flex items-center justify-center relative overflow-hidden">
-                                <div className="absolute inset-x-0 top-1/2 -translate-y-1/2 h-[1px] bg-amber-700/40"></div>
-                                <div className="absolute inset-y-0 left-1/2 -translate-x-1/2 w-[1px] bg-amber-700/40"></div>
-                              </div>
-                              {/* Contactless Signal */}
-                              <i className="fas fa-wifi rotate-90 text-slate-300 text-xs opacity-70"></i>
-                            </div>
-
-                            {/* Card Brand Badge */}
-                            <div className="flex items-center gap-1.5 bg-white/10 backdrop-blur-md px-3 py-1 rounded-xl border border-white/15">
-                              {detectCardBrand(cardNumber) === 'visa' && (
-                                <span className="font-black italic text-sm tracking-wider text-blue-300">VISA</span>
-                              )}
-                              {detectCardBrand(cardNumber) === 'mastercard' && (
-                                <div className="flex items-center">
-                                  <div className="w-4 h-4 rounded-full bg-red-500 opacity-90 -mr-1.5"></div>
-                                  <div className="w-4 h-4 rounded-full bg-amber-400 opacity-90"></div>
-                                </div>
-                              )}
-                              {detectCardBrand(cardNumber) === 'troy' && (
-                                <span className="font-black text-xs text-teal-300 tracking-wider">TROY</span>
-                              )}
-                              {detectCardBrand(cardNumber) === 'amex' && (
-                                <span className="font-black text-xs text-cyan-300 tracking-wider">AMEX</span>
-                              )}
-                              {detectCardBrand(cardNumber) === 'generic' && (
-                                <span className="text-[10px] font-black text-slate-300 tracking-wider uppercase">
-                                  {isAr ? 'بطاقة مصرفية' : 'CARD'}
-                                </span>
-                              )}
-                            </div>
-                          </div>
-
-                          {/* Card Number */}
-                          <div className="text-center">
-                            <p className="font-mono text-base sm:text-lg font-bold tracking-[0.2em] text-slate-100 drop-shadow">
-                              {cardNumber.trim() ? formatCardNumber(cardNumber) : '•••• •••• •••• ••••'}
-                            </p>
-                          </div>
-
-                          {/* Bottom row: Cardholder & Expiry */}
-                          <div className="flex items-end justify-between text-xs">
-                            <div className="max-w-[65%]">
-                              <p className="text-[9px] text-slate-400 uppercase tracking-wider font-semibold">
-                                {isAr ? 'حامل البطاقة' : 'CARDHOLDER'}
-                              </p>
-                              <p className="font-mono font-bold text-white truncate text-[11px] sm:text-xs uppercase">
-                                {cardHolder.trim() || (currentUser?.name || (isAr ? 'اسم صاحب البطاقة' : 'AD SOYAD'))}
-                              </p>
-                            </div>
-                            <div className="text-end">
-                              <p className="text-[9px] text-slate-400 uppercase tracking-wider font-semibold">
-                                {isAr ? 'تاريخ الصلاحية' : 'EXPIRES'}
-                              </p>
-                              <p className="font-mono font-bold text-white text-[11px] sm:text-xs">
-                                {cardExpiry.trim() || 'MM/YY'}
-                              </p>
-                            </div>
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Quick Sandbox 1-Click Test Cards Bar - Strictly restricted to explicit sandbox mode */}
-                      {Boolean(hostedSession?.sandbox) && (
-                        <div className="p-3.5 bg-slate-50 border border-slate-200/90 rounded-2xl space-y-2">
-                          <div className="flex items-center justify-between">
-                            <span className="text-[11px] font-black text-slate-700 flex items-center gap-1.5">
-                              <span>⚡</span>
-                              <span>{isAr ? 'تعبئة سريعة لبطاقات الاختبار التجريبية (Sandbox):' : 'Hızlı Test Kartı Doldur (Sandbox):'}</span>
-                            </span>
-                            <span className="text-[10px] bg-blue-100 text-blue-800 font-bold px-2 py-0.5 rounded-md">
-                              1-Click Test
-                            </span>
-                          </div>
-                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                            <button
-                              type="button"
-                              onClick={() => handleFillTestCard('visa')}
-                              className="p-2 bg-white hover:bg-blue-50 border border-slate-200 hover:border-blue-300 rounded-xl text-[10px] font-bold text-blue-700 flex items-center justify-center gap-1 transition cursor-pointer shadow-xs"
-                            >
-                              <i className="fab fa-cc-visa text-xs"></i>
-                              <span>Visa 3D</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleFillTestCard('mastercard')}
-                              className="p-2 bg-white hover:bg-amber-50 border border-slate-200 hover:border-amber-300 rounded-xl text-[10px] font-bold text-amber-700 flex items-center justify-center gap-1 transition cursor-pointer shadow-xs"
-                            >
-                              <i className="fab fa-cc-mastercard text-xs"></i>
-                              <span>MasterCard</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleFillTestCard('troy')}
-                              className="p-2 bg-white hover:bg-teal-50 border border-slate-200 hover:border-teal-300 rounded-xl text-[10px] font-bold text-teal-700 flex items-center justify-center gap-1 transition cursor-pointer shadow-xs"
-                            >
-                              <i className="fas fa-credit-card text-xs"></i>
-                              <span>Troy Kart</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleFillTestCard('fail')}
-                              className="p-2 bg-white hover:bg-rose-50 border border-slate-200 hover:border-rose-300 rounded-xl text-[10px] font-bold text-rose-700 flex items-center justify-center gap-1 transition cursor-pointer shadow-xs"
-                            >
-                              <i className="fas fa-times-circle text-xs"></i>
-                              <span>{isAr ? 'رصيد غير كافٍ' : 'Yetersiz Bakiye'}</span>
-                            </button>
-                          </div>
-                        </div>
-                      )}
-
-                      {/* Card Input Fields Grid */}
-                      <div className="space-y-4">
-                        {/* 1. Cardholder Name */}
-                        <div>
-                          <label className="block text-xs font-black text-slate-700 mb-1.5">
-                            {isAr ? 'اسم صاحب البطاقة (كما هو مدون على البطاقة)' : 'Kart Üzerindeki İsim ve Soyisim'}
-                            <span className="text-red-500 font-bold ml-1">*</span>
-                          </label>
-                          <div className="relative">
-                            <input
-                              type="text"
-                              value={cardHolder}
-                              onChange={(e) => {
-                                setCardHolder(e.target.value.toUpperCase());
-                                setValidationErrors(prev => ({ ...prev, cardHolder: false }));
-                              }}
-                              placeholder={isAr ? 'مثال: ALAA AL-REKLAM' : 'Örn: AHMET YILMAZ'}
-                              className={`w-full px-4 py-3 rounded-2xl border text-xs sm:text-sm font-bold transition-all uppercase ${
-                                validationErrors.cardHolder
-                                  ? 'border-red-500 ring-2 ring-red-400/20 bg-red-50/20'
-                                  : 'border-slate-200 focus:border-orange-500 focus:ring-2 focus:ring-orange-500/20'
-                              }`}
-                            />
-                            <div className="absolute top-1/2 -translate-y-1/2 end-3.5 text-slate-400 pointer-events-none">
-                              <i className="fas fa-user text-xs"></i>
-                            </div>
-                          </div>
-                          {validationErrors.cardHolder && (
-                            <p className="text-[10px] text-red-500 font-bold mt-1">
-                              {isAr ? '⚠️ يرجى إدخال اسم صاحب البطاقة الثلاثي' : '⚠️ Lütfen kart üzerindeki ismi giriniz'}
-                            </p>
-                          )}
-                        </div>
-
-                        {/* 2. Card Number */}
-                        <div>
-                          <label className="block text-xs font-black text-slate-700 mb-1.5 flex items-center justify-between">
-                            <span>
-                              {isAr ? 'رقم البطاقة الائتمانية (16 رقماً)' : 'Kart Numarası (16 Haneli)'}
-                              <span className="text-red-500 font-bold ml-1">*</span>
-                            </span>
-                            {cardNumber.replace(/\D/g, '').length >= 13 && (
-                              <span className={`text-[10px] font-bold flex items-center gap-1 ${isCardLuhnValid(cardNumber) ? 'text-emerald-600' : 'text-amber-600'}`}>
-                                {isCardLuhnValid(cardNumber) ? '✓ رقم بطاقة صالح' : '⚠️ تحقق من الأرقام'}
-                              </span>
-                            )}
-                          </label>
-                          <div className="relative">
-                            <input
-                              type="text"
-                              maxLength={19}
-                              value={cardNumber}
-                              onChange={(e) => {
-                                setCardNumber(formatCardNumber(e.target.value));
-                                setValidationErrors(prev => ({ ...prev, cardNumber: false }));
-                              }}
-                              placeholder="0000 0000 0000 0000"
-                              dir="ltr"
-                              className={`w-full px-4 py-3 rounded-2xl border text-xs sm:text-sm font-mono font-bold tracking-wider transition-all ${
-                                validationErrors.cardNumber
-                                  ? 'border-red-500 ring-2 ring-red-400/20 bg-red-50/20'
-                                  : 'border-slate-200 focus:border-orange-500 focus:ring-2 focus:ring-orange-500/20'
-                              }`}
-                            />
-                            <div className="absolute top-1/2 -translate-y-1/2 end-3.5 text-slate-400 pointer-events-none flex items-center gap-1.5">
-                              {detectCardBrand(cardNumber) === 'visa' && <i className="fab fa-cc-visa text-blue-600 text-lg"></i>}
-                              {detectCardBrand(cardNumber) === 'mastercard' && <i className="fab fa-cc-mastercard text-amber-600 text-lg"></i>}
-                              {detectCardBrand(cardNumber) === 'troy' && <span className="font-black text-[10px] bg-teal-600 text-white px-1.5 py-0.5 rounded">TROY</span>}
-                              {detectCardBrand(cardNumber) === 'generic' && <i className="far fa-credit-card text-base"></i>}
-                            </div>
-                          </div>
-                          {validationErrors.cardNumber && (
-                            <p className="text-[10px] text-red-500 font-bold mt-1">
-                              {isAr ? '⚠️ يرجى إدخال رقم بطاقة صحيح مكون من 16 رقماً' : '⚠️ Lütfen geçerli 16 haneli kart numarası giriniz'}
-                            </p>
-                          )}
-                        </div>
-
-                        {/* 3. Expiry + CVV row */}
-                        <div className="grid grid-cols-2 gap-3">
-                          {/* Expiration Date */}
-                          <div>
-                            <label className="block text-xs font-black text-slate-700 mb-1.5">
-                              {isAr ? 'تاريخ الصلاحية' : 'Son Kullanma Tarihi'}
-                              <span className="text-red-500 font-bold ml-1">*</span>
-                            </label>
-                            <input
-                              type="text"
-                              maxLength={5}
-                              value={cardExpiry}
-                              onChange={(e) => {
-                                setCardExpiry(formatCardExpiry(e.target.value));
-                                setValidationErrors(prev => ({ ...prev, cardExpiry: false }));
-                              }}
-                              placeholder="MM / YY"
-                              dir="ltr"
-                              className={`w-full px-4 py-3 rounded-2xl border text-xs sm:text-sm font-mono font-bold text-center transition-all ${
-                                validationErrors.cardExpiry
-                                  ? 'border-red-500 ring-2 ring-red-400/20 bg-red-50/20'
-                                  : 'border-slate-200 focus:border-orange-500 focus:ring-2 focus:ring-orange-500/20'
-                              }`}
-                            />
-                            {validationErrors.cardExpiry && (
-                              <p className="text-[10px] text-red-500 font-bold mt-1">
-                                {isAr ? '⚠️ شهر/سنة (MM/YY)' : '⚠️ AA/YY formatında'}
-                              </p>
-                            )}
-                          </div>
-
-                          {/* CVV / CVC */}
-                          <div>
-                            <label className="block text-xs font-black text-slate-700 mb-1.5 flex items-center justify-between">
-                              <span>
-                                {isAr ? 'رمز الأمان (CVC)' : 'Güvenlik Kodu (CVC)'}
-                                <span className="text-red-500 font-bold ml-1">*</span>
-                              </span>
-                              <span className="text-[10px] text-slate-400 cursor-help" title={isAr ? 'آخر 3 أرقام على ظهر البطاقة' : 'Kartın arkasındaki son 3 hane'}>
-                                ❓
-                              </span>
-                            </label>
-                            <input
-                              type="password"
-                              maxLength={4}
-                              value={cardCvv}
-                              onChange={(e) => {
-                                setCardCvv(e.target.value.replace(/\D/g, '').slice(0, 4));
-                                setValidationErrors(prev => ({ ...prev, cardCvv: false }));
-                              }}
-                              placeholder="•••"
-                              dir="ltr"
-                              className={`w-full px-4 py-3 rounded-2xl border text-xs sm:text-sm font-mono font-bold text-center tracking-widest transition-all ${
-                                validationErrors.cardCvv
-                                  ? 'border-red-500 ring-2 ring-red-400/20 bg-red-50/20'
-                                  : 'border-slate-200 focus:border-orange-500 focus:ring-2 focus:ring-orange-500/20'
-                              }`}
-                            />
-                            {validationErrors.cardCvv && (
-                              <p className="text-[10px] text-red-500 font-bold mt-1">
-                                {isAr ? '⚠️ 3 أو 4 أرقام' : '⚠️ 3 haneli kod'}
-                              </p>
-                            )}
-                          </div>
-                        </div>
-
-                        {/* 4. Installment Selector (Taksit Seçenekleri) */}
-                        <div className="p-3.5 bg-slate-50 border border-slate-200/80 rounded-2xl space-y-2.5">
-                          <label className="block text-xs font-black text-slate-700 flex items-center justify-between">
-                            <span className="flex items-center gap-1.5">
-                              <i className="fas fa-layer-group text-orange-500 text-xs"></i>
-                              <span>{isAr ? 'خيارات التقسيط البنكي (Taksit):' : 'Taksit Seçenekleri:'}</span>
-                            </span>
-                            <span className="text-[10px] text-emerald-600 font-bold">
-                              {isAr ? 'بدون فوائد إضافية (0% Faiz)' : '0% Vade Farkı'}
-                            </span>
-                          </label>
-
-                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                            {[
-                              { count: 1, labelAr: 'دفعة واحدة', labelTr: 'Tek Çekim' },
-                              { count: 3, labelAr: '3 أقساط', labelTr: '3 Taksit' },
-                              { count: 6, labelAr: '6 أقساط', labelTr: '6 Taksit' },
-                              { count: 12, labelAr: '12 قسطاً', labelTr: '12 Taksit' }
-                            ].map((opt) => {
-                              const isSel = cardInstallments === opt.count;
-                              const monthlyAmount = (finalTotal / opt.count).toFixed(2);
-                              return (
-                                <button
-                                  key={opt.count}
-                                  type="button"
-                                  onClick={() => setCardInstallments(opt.count)}
-                                  className={`p-2.5 rounded-xl border text-center transition-all cursor-pointer flex flex-col items-center justify-center gap-0.5 ${
-                                    isSel
-                                      ? 'border-orange-500 bg-white text-orange-600 font-extrabold shadow-sm ring-1 ring-orange-400/20'
-                                      : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
-                                  }`}
-                                >
-                                  <span className="text-[11px] font-black">{isAr ? opt.labelAr : opt.labelTr}</span>
-                                  <span className="text-[10px] font-mono text-slate-500">
-                                    {monthlyAmount} TL / {isAr ? 'شهر' : 'ay'}
-                                  </span>
-                                </button>
-                              );
-                            })}
-                          </div>
-                        </div>
-
-                        {/* 5. Save Card for Future Tokenized Checkout */}
-                        <div className="pt-2">
-                          <label className="flex items-start gap-2.5 cursor-pointer select-none">
-                            <input
-                              type="checkbox"
-                              checked={cardSaveForFuture}
-                              onChange={(e) => setCardSaveForFuture(e.target.checked)}
-                              className="h-4 w-4 text-orange-500 border-slate-300 rounded focus:ring-orange-500 mt-0.5 cursor-pointer"
-                            />
-                            <div className="text-start">
-                              <p className="text-xs font-black text-slate-800">
-                                {isAr ? '🔒 حفظ هذه البطاقة بأمان لعمليات الشراء القادمة' : '🔒 Bu kartı sonraki alışverişlerim için güvenle kaydet'}
-                              </p>
-                              <p className="text-[10px] text-slate-400 mt-0.5 leading-relaxed">
-                                {isAr
-                                  ? 'يتم تشفير وتخزين البطاقة عبر نظام Tokenization المصرفي المشفر بأعلى معايير PCI-DSS دون تخزين رمز CVC.'
-                                  : 'Kartınız PCI-DSS standartlarında şifrelenerek token olarak saklanır, CVC kodu asla tutulmaz.'}
-                              </p>
-                            </div>
-                          </label>
-                        </div>
+                      <div>
+                        <h4 className="text-sm font-black text-white">
+                          {isAr ? '🔒 بوابة دفع آمنة مشفرة بالكامل' : '🔒 %100 Güvenli ve Lisanslı Ödeme Sayfası'}
+                        </h4>
+                        <p className="text-[11px] text-slate-300 mt-0.5 leading-relaxed">
+                          {isAr
+                            ? 'سيتم توجيهك بأمان إلى صفحة الدفع الخارجية المشفرة لإتمام عملية الدفع عبر بروتوكول 3D Secure. نحن لا نجمع أو نخزن أي بيانات بطاقة على موقعنا.'
+                            : 'Ödemenizi güvenle tamamlamanız için lisanslı 3D Secure ödeme sayfasına yönlendirileceksiniz. Kart bilgileriniz asla bizim tarafımızdan kaydedilmez.'}
+                        </p>
                       </div>
                     </div>
-                  )}
 
-                  {/* PCI-DSS & 3D Secure Security Badge Footer */}
-                  <div className="p-3 bg-gradient-to-r from-slate-900 to-indigo-950 text-white rounded-2xl flex items-center justify-between text-xs border border-slate-800">
-                    <div className="flex items-center gap-2">
-                      <i className="fas fa-shield-alt text-emerald-400 text-sm"></i>
-                      <span className="font-bold text-[11px]">
-                        {isAr ? 'محمي ببروتوكول 3D Secure 2.0 والتحقق البنكي' : '3D Secure 2.0 ve Banka Onayı ile Güvende'}
-                      </span>
+                    <div className="pt-2 flex justify-between items-center text-[10px] text-slate-400 border-t border-white/10">
+                      <span>✓ PCI-DSS Level 1 Compliant</span>
+                      <span>✓ 256-bit SSL Encryption</span>
                     </div>
-                    <span className="bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 text-[9px] px-2 py-0.5 rounded-full font-black">
-                      PCI-DSS Level 1
-                    </span>
                   </div>
                 </div>
               )}
@@ -2643,32 +2158,6 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
                       </div>
                     </div>
 
-                  </div>
-                </div>
-              )}
-
-              {/* TAB 3: MOCK PAYMENT FOR EASY DEMO TESTING */}
-              {paymentMethod === 'mock' && (
-                <div className="space-y-4 animate-fade-in text-start">
-                  <div className="bg-blue-50/50 border border-blue-100 rounded-2xl p-4 md:p-5 space-y-4">
-                    <div className="flex items-center gap-2 text-blue-800">
-                      <i className="fas fa-flask text-lg animate-bounce"></i>
-                      <span className="text-xs font-black">
-                        {isAr ? '🧪 نظام الدفع التجريبي والمحاكاة (Mock Payment)' : '🧪 Mock Ödeme ve Test Simülasyonu'}
-                      </span>
-                    </div>
-                    <p className="text-[11px] text-blue-600 leading-relaxed font-medium">
-                      {isAr 
-                        ? 'قمنا بتوفير خيار الدفع التجريبي (Mock Payment) لكي تتمكن من إتمام عملية الشراء بنجاح وتجربة ميزات النظام بالكامل (مثل لوحة التحكم، وإصدار الفواتير التلقائي بصيغة PDF، وتوليد الطلبات في قواعد البيانات) دون الحاجة لربط بوابات دفع حقيقية أو إدخال بطاقات فعلية.' 
-                        : 'Gerçek bir ödeme altyapısı (Iyzico gibi) bağlanana kadar, sipariş süreçlerini, PDF fatura yönetimini ve veri tabanı kayıtlarını test edebilmeniz için bu test modu etkinleştirilmiştir.'}
-                    </p>
-                    <div className="bg-white/80 rounded-xl p-3 border border-blue-100/80 shadow-3xs flex items-center justify-between text-[11px] font-bold text-slate-700">
-                      <span>{isAr ? 'حالة وضع الاختبار السريع:' : 'Test Modu Durumu:'}</span>
-                      <span className="text-emerald-600 font-extrabold flex items-center gap-1 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-100 font-mono text-[10px]">
-                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 inline-block animate-pulse"></span>
-                        {isAr ? 'جاهز للتأكيد التلقائي' : 'ONAYLAMAYA HAZIR'}
-                      </span>
-                    </div>
                   </div>
                 </div>
               )}

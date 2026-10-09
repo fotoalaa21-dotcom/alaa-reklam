@@ -66,7 +66,7 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const fetchRates = async () => {
     setLoading(true);
     try {
-      // 1. First attempt: Safe backend proxy endpoint
+      // 1. Safe backend proxy endpoint only
       const res = await fetch('/api/currency-rates');
       if (res.ok) {
         const data = await res.json();
@@ -82,28 +82,7 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         }
       }
 
-      // 2. Direct open public endpoint fallback (free, public, no key required)
-      const openRes = await fetch('https://open.er-api.com/v6/latest/TRY');
-      if (openRes.ok) {
-        const openData = await openRes.json();
-        if (openData && openData.rates) {
-          const usdRate = openData.rates.USD;
-          const eurRate = openData.rates.EUR;
-          const usdToTry = usdRate ? Number((1 / usdRate).toFixed(2)) : 34.20;
-          const eurToTry = eurRate ? Number((1 / eurRate).toFixed(2)) : 37.10;
-
-          setRates({
-            usdToTry,
-            eurToTry,
-            isLive: true,
-            lastUpdated: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-            isOfflineFallback: false,
-          });
-          return;
-        }
-      }
-
-      throw new Error('Could not obtain live exchange rates');
+      throw new Error('Could not obtain live exchange rates from backend');
     } catch (err) {
       console.warn('Currency rates API fallback activated:', err);
       setRates({

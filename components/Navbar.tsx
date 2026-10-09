@@ -212,7 +212,7 @@ const Navbar: React.FC<NavbarProps> = ({
     return () => unsubscribe();
   }, []);
 
-  const unreadPromoCount = activePromos.filter(p => !dismissedNotifications.includes(p.id)).length;
+  const unreadPromoCount = currentUser ? activePromos.filter(p => !dismissedNotifications.includes(p.id)).length : 0;
 
   const handleNavbarLogin = async () => {
     try {
@@ -1163,7 +1163,9 @@ const Navbar: React.FC<NavbarProps> = ({
                   title={tr3('مركز الرسائل والدعم', 'Mesajlar', 'Messages & Support')}
                 >
                   <i className="far fa-envelope text-sm"></i>
-                  <span className="absolute -top-0.5 -right-0.5 w-2 h-2 bg-orange-500 rounded-full border-2 border-white"></span>
+                  {currentUser && unreadSupportCount > 0 && (
+                    <span className="absolute -top-0.5 -right-0.5 w-2 h-2 bg-orange-500 rounded-full border-2 border-white animate-pulse"></span>
+                  )}
                 </button>
               </div>
 

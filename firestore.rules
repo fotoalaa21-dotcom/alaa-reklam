@@ -81,7 +81,7 @@ service cloud.firestore {
     // 1. Users Collection: Each user can only read/write their own profile (strictly forbidden from escalating role/isAdmin fields)
     match /users/{userId} {
       allow read: if isOwner(userId) || isAdmin();
-      allow create: if isOwner(userId) || isAdmin();
+      allow create: if (isOwner(userId) && !request.resource.data.keys().hasAny(['isAdmin','role','admin','permissions'])) || isAdmin();
       allow update: if (
         isOwner(userId) && 
         (!('uid' in request.resource.data) || request.resource.data.uid == userId) &&
@@ -93,19 +93,7 @@ service cloud.firestore {
     // 2. Orders Collection: Strict validation on creation; only owner (userId) or admin can read.
     // Client update is limited to non-price/non-status fields (notes, feedback). Status is updated strictly via secure backend.
     match /orders/{orderId} {
-      allow create: if request.resource.data.keys().hasAll(['id', 'customerName', 'customerPhone', 'items', 'totalAmount', 'status', 'paymentStatus']) &&
-                       request.resource.data.id is string &&
-                       request.resource.data.customerName is string &&
-                       request.resource.data.customerPhone is string &&
-                       request.resource.data.totalAmount is number &&
-                       request.resource.data.items is list &&
-                       request.resource.data.items.size() <= 50 &&
-                       // 🛡️ CRITICAL PAYMENT STATUS SECURITY:
-                       // Non-admin client creation cannot set paymentStatus to 'paid'.
-                       (
-                         (isSuperAdmin() || hasRole('finance')) ||
-                         (request.resource.data.paymentStatus in ['pending', 'processing', 'pending_payment'])
-                       );
+      allow create: if false;
       allow read: if isStaff() || (isAuthenticated() && resource.data.userId == request.auth.uid);
       allow update: if (
         // Regular customer updates allowed ONLY for safe non-financial fields (Price & paymentStatus tamper-proof)
@@ -113,7 +101,7 @@ service cloud.firestore {
         resource.data.userId == request.auth.uid && 
         userIdUnchanged() && 
         request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-          'customerNote', 'feedbackComment', 'rating', 'ratingSubmittedAt', 'customerConfirmedReceipt', 'customerReportedIssue', 'issueReportedAt'
+          'customerNote', 'feedbackComment', 'reviewText', 'rating', 'ratingSubmittedAt', 'customerConfirmedReceipt', 'customerReportedIssue', 'issueReportedAt', 'confirmed', 'proofDesignStatus'
         ])
       ) || (
         // Staff/Admin updates from frontend:
@@ -233,21 +221,21 @@ service cloud.firestore {
       allow read, write: if isSuperAdmin() || hasRole('finance');
     }
 
-    // 9. Private Server Configuration & Subsites registries (Server-only access)
+    // 9. Private Server Configuration & Subsites registries
     match /private_config/{docId} {
       allow read, write: if false;
     }
 
     match /subsites_registry/{docId} {
-      allow read, write: if false;
+      allow read, write: if isAdmin();
     }
 
     match /saas_subscription_logs/{docId} {
-      allow read, write: if false;
+      allow read, write: if isAdmin();
     }
 
     match /subscription_requests/{docId} {
-      allow read, write: if false;
+      allow read, write: if isAdmin();
     }
 
     // 10. Legacy API Keys document: Explicitly blocked from client access
@@ -258,7 +246,7 @@ service cloud.firestore {
     // 11. Public Store Settings & Configurations (e.g. settings/public_keys): Publicly readable (excluding api_keys), only Admin can write
     match /settings/{settingId} {
       allow read: if settingId != 'api_keys';
-      allow write: if isAdmin() && settingId != 'api_keys';
+      allow write: if isSuperAdmin() && settingId != 'api_keys';
     }
 
     // 12. Discount Coupons: Publicly readable for checkout validation, only Admin can manage

@@ -131,7 +131,7 @@ export async function reverseGeocodeCoordinates(
     const resp = await fetch('/api/reverse-geocode', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ lat, lng, key: clientKey })
+      body: JSON.stringify({ lat, lng })
     });
 
     if (resp.ok) {

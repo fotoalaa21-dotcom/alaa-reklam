@@ -11,13 +11,12 @@ import UnifiedAddressForm, { UnifiedAddressData } from './UnifiedAddressForm';
 import { CONTACT_INFO, PRODUCTS_DB } from '../constants';
 import { 
   saveUserToFirestore, 
-  saveOrderToFirestore, 
+  updateOrderFieldsInFirestore,
   getOrdersFromFirestore,
   deleteOrderFromFirestore, 
   listenToOrders,
   listenToUserOrders,
   listenToUsers,
-  resetFirestoreDemoData,
   signUpWithAuth,
   signInWithAuth,
   resetPasswordWithAuth,
@@ -2286,7 +2285,8 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
       const updatedOrder = {
         ...ratingOrder,
         rating: ratingStars,
-        reviewText: ratingComment
+        reviewText: ratingComment,
+        ratingSubmittedAt: new Date().toISOString()
       };
       
       // Update local orders state
@@ -2295,7 +2295,11 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
       localStorage.setItem('alaa_orders', JSON.stringify(updatedOrders));
       
       // Save directly to Firestore in the background
-      await saveOrderToFirestore(updatedOrder);
+      await updateOrderFieldsInFirestore(ratingOrder.id, {
+        rating: ratingStars,
+        reviewText: ratingComment,
+        ratingSubmittedAt: updatedOrder.ratingSubmittedAt
+      });
       
       addToast(
         `🎉 شكراً جزيلاً لتقييمك! تم حفظ تقييمك (${ratingStars} نجوم) بنجاح.`,
@@ -3138,7 +3142,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
     localStorage.setItem('alaa_orders', JSON.stringify(updatedOrders));
 
     // Save to Firestore
-    saveOrderToFirestore({ ...order, confirmed: true }).catch(err => console.error("Error saving confirmed order to Firestore:", err));
+    updateOrderFieldsInFirestore(order.id, { confirmed: true }).catch(err => console.error("Error saving confirmed order to Firestore:", err));
 
     // Update active invoice order view so it reflects confirmation immediately
     if (activeInvoiceOrder && activeInvoiceOrder.id === order.id) {
@@ -3176,7 +3180,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
 
     // Save to Firestore in a bulk-like manner
     unconfirmed.forEach((o) => {
-      saveOrderToFirestore({ ...o, confirmed: true }).catch(err => console.error("Error bulk confirming order in Firestore:", err));
+      updateOrderFieldsInFirestore(o.id, { confirmed: true }).catch(err => console.error("Error bulk confirming order in Firestore:", err));
     });
 
     // If any active invoice is open, update it
@@ -3225,7 +3229,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
 
         const updatedOrder = { ...o, status: newStatus };
         // Save update to Firestore
-        saveOrderToFirestore(updatedOrder).catch(err => console.error("Error updating order status in Firestore:", err));
+        updateOrderFieldsInFirestore(orderId, { status: newStatus }).catch(err => console.error("Error updating order status in Firestore:", err));
 
         return updatedOrder;
       }
@@ -3308,77 +3312,6 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
     });
   };
 
-  // Admin: Create simulated order
-  const handleCreateSimulatedOrder = () => {
-    const randomId = `#${Math.floor(100000 + Math.random() * 900000)}`;
-    const newSimOrder: Order = {
-      id: randomId,
-      customerName: lang === 'ar' ? 'زبون تجريبي جديد' : 'Yeni Demo Müşteri',
-      customerPhone: '05300000000',
-      customerEmail: currentUser ? currentUser.email : 'demo@example.com',
-      date: new Date().toISOString().split('T')[0],
-      status: 'received',
-      paymentStatus: 'pending',
-      totalAmount: 1200,
-      note: 'طلب عينة تجريبية لمحاكاة النظام',
-      invoiceId: `INV-${randomId.replace('#', '')}`,
-      items: [
-        {
-          id: `sim-item-${Date.now()}`,
-          productId: 'CYML4',
-          productName: 'بروشورات إعلانية فاخرة (Brochures)',
-          variantName: 'ورق كوشيه 150 غرام - طباعة وجهين ملون',
-          price: 1200,
-          quantity: 1000,
-          image: 'https://placehold.co/300x200/1e3a8a/ffffff?text=Brochures',
-          note: 'تصميم تجاري جاهز'
-        }
-      ]
-    };
-
-    const updated = [newSimOrder, ...orders];
-    setOrders(updated);
-    localStorage.setItem('alaa_orders', JSON.stringify(updated));
-
-    // Save to Firestore
-    saveOrderToFirestore(newSimOrder).catch(err => console.error("Error saving simulated order to Firestore:", err));
-
-    window.dispatchEvent(new Event('order-placed'));
-
-    addToast(
-      `🆕 تم إنشاء طلب تجريبي جديد بنجاح: ${randomId}`,
-      `🆕 Yeni demo sipariş oluşturuldu: ${randomId}`
-    );
-  };
-
-  // Admin: Reset database to default mock states
-  const handleResetDemoData = () => {
-    setConfirmModal({
-      isOpen: true,
-      titleAr: 'إعادة ضبط البيانات التجريبية',
-      titleTr: 'Demo Verilerini Sıfırla',
-      messageAr: 'هل تود استعادة الطلبات الافتراضية التجريبية وتصفير التعديلات المحلية الحالية؟',
-      messageTr: 'Demo sipariş verilerini sıfırlamak istiyor musunuz? Yeni eklediğiniz siparişler silinecektir.',
-      onConfirm: () => {
-        localStorage.setItem('alaa_orders', JSON.stringify(INITIAL_MOCK_ORDERS));
-        localStorage.setItem('alaa_users', JSON.stringify(INITIAL_MOCK_USERS));
-        setOrders(INITIAL_MOCK_ORDERS);
-        setUsers(INITIAL_MOCK_USERS);
-        setSearchedOrder(null);
-        setActiveInvoiceOrder(null);
-        setSearchError('');
-
-        // Reset Firestore
-        resetFirestoreDemoData(INITIAL_MOCK_USERS, INITIAL_MOCK_ORDERS).catch(err => console.error("Error resetting Firestore demo data:", err));
-
-        window.dispatchEvent(new Event('order-placed'));
-        addToast(
-          '🔄 تم تصفير قاعدة البيانات واستعادة قيم المحاكاة الافتراضية',
-          '🔄 Veritabanı varsayılana sıfırlandı ve demo verileri geri yüklendi.'
-        );
-      }
-    });
-  };
   // Helpers
   const getStatusIndex = (currentStatus: OrderStatus) => {
     return STATUS_STAGES.findIndex(stage => stage.key === currentStatus);
@@ -3830,10 +3763,11 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                       <input
                         type="text"
                         required
+                        dir="ltr"
                         placeholder={lang === 'ar' ? 'البريد الإلكتروني' : 'E-posta Adresi'}
                         value={loginIdentifier}
                         onChange={(e) => setLoginIdentifier(e.target.value)}
-                        className="w-full bg-white text-xs md:text-sm rounded-lg border border-slate-200 p-3 outline-none focus:border-blue-600 focus:ring-1 focus:ring-blue-600 transition"
+                        className={`w-full bg-white text-xs md:text-sm rounded-lg border border-slate-200 p-3 outline-none focus:border-blue-600 focus:ring-1 focus:ring-blue-600 transition text-left ${lang === 'ar' ? 'placeholder:text-right' : 'placeholder:text-left'}`}
                       />
                     </div>
 
@@ -3844,10 +3778,11 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                       <input
                         type="password"
                         required
+                        dir="ltr"
                         placeholder={lang === 'ar' ? 'كلمة المرور' : 'Şifre'}
                         value={loginPassword}
                         onChange={(e) => setLoginPassword(e.target.value)}
-                        className="w-full bg-white text-xs md:text-sm rounded-lg border border-slate-200 p-3 outline-none focus:border-blue-600 focus:ring-1 focus:ring-blue-600 transition"
+                        className={`w-full bg-white text-xs md:text-sm rounded-lg border border-slate-200 p-3 outline-none focus:border-blue-600 focus:ring-1 focus:ring-blue-600 transition text-left ${lang === 'ar' ? 'placeholder:text-right' : 'placeholder:text-left'}`}
                       />
                     </div>
 
@@ -3862,23 +3797,12 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                       </button>
                     </div>
 
-                    {/* Buttons Side by Side matching Screenshot 2 exactly */}
-                    <div className="flex flex-row gap-4 pt-4">
-                      {/* Left button: Register (Green) */}
-                      <button
-                        type="button"
-                        disabled={isAuthLoading}
-                        onClick={() => { setAuthTab('signup'); setAuthError(''); setAuthSuccess(''); }}
-                        className="flex-1 bg-[#10a37f] hover:bg-[#0e8d6d] text-white font-bold py-3 px-6 rounded-lg transition text-center text-xs md:text-sm shadow-xs"
-                      >
-                        {lang === 'ar' ? 'سجل' : 'Kayıt Ol'}
-                      </button>
-
-                      {/* Right button: Login (Dark Blue) */}
+                    {/* Solid Single Focal Submit Button (Highly Prominent) */}
+                    <div className="pt-2">
                       <button
                         type="submit"
                         disabled={isAuthLoading}
-                        className="flex-1 bg-[#203a54] hover:bg-[#152739] text-white font-bold py-3 px-6 rounded-lg transition text-center text-xs md:text-sm shadow-xs flex items-center justify-center gap-2"
+                        className="w-full bg-[#203a54] hover:bg-[#152739] text-white font-extrabold py-3.5 px-6 rounded-xl transition text-center text-xs md:text-sm shadow-md hover:shadow-lg active:scale-95 flex items-center justify-center gap-2 cursor-pointer"
                       >
                         {isAuthLoading ? (
                           <>
@@ -3894,8 +3818,22 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                       </button>
                     </div>
 
+                    {/* Secondary Subtle Call-To-Action to Create Account (Zero Button-Confusion) */}
+                    <div className="text-center pt-2 pb-1 bg-slate-50/50 rounded-2xl border border-slate-100 p-3">
+                      <span className="text-xs text-slate-500 font-medium">
+                        {lang === 'ar' ? 'ليس لديك حساب بعد؟ ' : 'Henüz hesabınız yok mu? '}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => { setAuthTab('signup'); setAuthError(''); setAuthSuccess(''); }}
+                        className="text-xs text-[#10a37f] hover:text-[#0e8d6d] font-black hover:underline transition cursor-pointer"
+                      >
+                        {lang === 'ar' ? 'إنشاء حساب جديد (سجل الآن) 💡' : 'Yeni Hesap Oluştur 💡'}
+                      </button>
+                    </div>
+
                     {/* Divider */}
-                    <div className="relative flex py-2 items-center">
+                    <div className="relative flex py-1 items-center">
                       <div className="flex-grow border-t border-slate-200"></div>
                       <span className="flex-shrink mx-4 text-slate-400 text-[11px] font-bold uppercase">{lang === 'ar' ? 'أو سجل عبر' : 'Veya ile giriş yap'}</span>
                       <div className="flex-grow border-t border-slate-200"></div>
@@ -3906,7 +3844,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                       type="button"
                       disabled={isAuthLoading}
                       onClick={handleGoogleSignIn}
-                      className="w-full bg-white hover:bg-slate-50 text-slate-700 font-bold py-3 px-6 rounded-lg border border-slate-200 hover:border-slate-300 transition text-center text-xs md:text-sm shadow-xs flex items-center justify-center gap-2 cursor-pointer"
+                      className="w-full bg-white hover:bg-slate-50 text-slate-700 font-bold py-3.5 px-6 rounded-xl border border-slate-200 hover:border-slate-300 transition text-center text-xs md:text-sm shadow-xs flex items-center justify-center gap-2 cursor-pointer"
                     >
                       <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none">
                         <path d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" fill="#4285F4"/>
@@ -3955,10 +3893,11 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                       <input
                         type="email"
                         required
+                        dir="ltr"
                         placeholder=""
                         value={signupEmail}
                         onChange={(e) => setSignupEmail(e.target.value)}
-                        className="w-full bg-white text-xs md:text-sm rounded-lg border border-slate-200 p-3 outline-none focus:border-blue-600 focus:ring-1 focus:ring-blue-600 transition"
+                        className="w-full bg-white text-xs md:text-sm rounded-lg border border-slate-200 p-3 outline-none focus:border-blue-600 focus:ring-1 focus:ring-blue-600 transition text-left placeholder:text-left"
                       />
                     </div>
 
@@ -3969,30 +3908,21 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                       <input
                         type="password"
                         required
+                        dir="ltr"
                         minLength={6}
                         placeholder="••••••••"
                         value={signupPassword}
                         onChange={(e) => setSignupPassword(e.target.value)}
-                        className="w-full bg-white text-xs md:text-sm rounded-lg border border-slate-200 p-3 outline-none focus:border-blue-600 focus:ring-1 focus:ring-blue-600 transition"
+                        className="w-full bg-white text-xs md:text-sm rounded-lg border border-slate-200 p-3 outline-none focus:border-blue-600 focus:ring-1 focus:ring-blue-600 transition text-left placeholder:text-left"
                       />
                     </div>
 
-                    <div className="flex flex-row gap-4 pt-4">
-                      {/* Left: Login instead */}
-                      <button
-                        type="button"
-                        disabled={isAuthLoading}
-                        onClick={() => { setAuthTab('login'); setAuthError(''); setAuthSuccess(''); }}
-                        className="flex-1 bg-[#203a54] hover:bg-[#152739] text-white font-bold py-3 px-6 rounded-lg transition text-center text-xs md:text-sm"
-                      >
-                        {lang === 'ar' ? 'تسجيل الدخول' : 'Giriş Yap'}
-                      </button>
-
-                      {/* Right: Submit Register */}
+                    {/* Solid Single Focal Submit Button (Highly Prominent) */}
+                    <div className="pt-2">
                       <button
                         type="submit"
                         disabled={isAuthLoading}
-                        className="flex-1 bg-[#10a37f] hover:bg-[#0e8d6d] text-white font-bold py-3 px-6 rounded-lg transition text-center text-xs md:text-sm flex items-center justify-center gap-2"
+                        className="w-full bg-[#10a37f] hover:bg-[#0e8d6d] text-white font-extrabold py-3.5 px-6 rounded-xl transition text-center text-xs md:text-sm shadow-md hover:shadow-lg active:scale-95 flex items-center justify-center gap-2 cursor-pointer"
                       >
                         {isAuthLoading ? (
                           <>
@@ -4005,6 +3935,20 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                         ) : (
                           lang === 'ar' ? 'سجل الحساب' : 'Kayıt Ol'
                         )}
+                      </button>
+                    </div>
+
+                    {/* Secondary Subtle Call-To-Action to Log In instead */}
+                    <div className="text-center pt-2 pb-1 bg-slate-50/50 rounded-2xl border border-slate-100 p-3">
+                      <span className="text-xs text-slate-500 font-medium">
+                        {lang === 'ar' ? 'لديك حساب بالفعل؟ ' : 'Zaten hesabınız var mı? '}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => { setAuthTab('login'); setAuthError(''); setAuthSuccess(''); }}
+                        className="text-xs text-[#203a54] hover:text-[#152739] font-black hover:underline transition cursor-pointer"
+                      >
+                        {lang === 'ar' ? 'تسجيل الدخول الآن 🔑' : 'Giriş Yap 🔑'}
                       </button>
                     </div>
                   </form>
@@ -4020,10 +3964,11 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                       <input
                         type="text"
                         required
+                        dir="ltr"
                         placeholder="your.email@example.com"
                         value={forgotIdentifier}
                         onChange={(e) => setForgotIdentifier(e.target.value)}
-                        className="w-full bg-white text-xs md:text-sm rounded-lg border border-slate-200 p-3 outline-none focus:border-blue-600 focus:ring-1 focus:ring-blue-600 transition"
+                        className="w-full bg-white text-xs md:text-sm rounded-lg border border-slate-200 p-3 outline-none focus:border-blue-600 focus:ring-1 focus:ring-blue-600 transition text-left placeholder:text-left"
                       />
                     </div>
 
@@ -5703,7 +5648,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                                             const updated = orders.map(o => o.id === order.id ? { ...o, proofDesignStatus: 'approved' as const } : o);
                                             setOrders(updated);
                                             localStorage.setItem('alaa_orders', JSON.stringify(updated));
-                                            await saveOrderToFirestore({ ...order, proofDesignStatus: 'approved' });
+                                            await updateOrderFieldsInFirestore(order.id, { proofDesignStatus: 'approved' });
                                             playStatusUpdateSound();
                                             addToast('🎉 تم اعتماد بروفا التصميم بنجاح!', '🎉 Tasarım onaylandı!');
                                           }}

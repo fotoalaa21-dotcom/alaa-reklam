@@ -23,6 +23,9 @@ interface AdminProductManagerProps {
   showToast: (message: string, type: 'success' | 'error' | 'info') => void;
   currentUser?: any;
   onOpenExcelSyncModal: () => void;
+  subView?: 'catalog' | 'categories';
+  setSubView?: (view: 'catalog' | 'categories') => void;
+  openAddProductTrigger?: number;
 }
 
 export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
@@ -31,8 +34,23 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
   setProducts,
   showToast,
   currentUser,
-  onOpenExcelSyncModal
+  onOpenExcelSyncModal,
+  subView = 'catalog',
+  setSubView,
+  openAddProductTrigger
 }) => {
+  // Active View Mode synced with prop
+  const [activeViewMode, setActiveViewMode] = useState<'catalog' | 'categories'>(subView || 'catalog');
+  
+  useEffect(() => {
+    if (subView) {
+      setActiveViewMode(subView);
+    }
+  }, [subView]);
+
+  // Selected Category expanded in categories view
+  const [expandedCatId, setExpandedCatId] = useState<number | null>(null);
+
   // Search & Filter States
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategoryFilter, setSelectedCategoryFilter] = useState<string>('all');
@@ -42,6 +60,16 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
   // Category Folders Collapsed / Expanded Map
   const [collapsedCategories, setCollapsedCategories] = useState<Record<number, boolean>>({});
   const [isAllCollapsed, setIsAllCollapsed] = useState(false);
+
+  // Count products for each category
+  const categoryCounts = useMemo(() => {
+    const counts: Record<number, number> = {};
+    products.forEach(p => {
+      const catId = p.catId || 999;
+      counts[catId] = (counts[catId] || 0) + 1;
+    });
+    return counts;
+  }, [products]);
 
   // Sync state
   const [isSyncingSheets, setIsSyncingSheets] = useState(false);
@@ -373,6 +401,12 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
     setEditingVariantIndex(null);
     setIsEditorOpen(true);
   };
+
+  useEffect(() => {
+    if (openAddProductTrigger && openAddProductTrigger > 0) {
+      handleOpenEditor();
+    }
+  }, [openAddProductTrigger]);
 
   // Upload Product Image to Cloudinary
   const handleUploadImageFile = async (file: File) => {
@@ -728,7 +762,7 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
                 <span>{lang === 'ar' ? '1. البيانات الأساسية والهوية' : '1. Temel Bilgiler'}</span>
               </h4>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                 <div>
                   <label className="block font-bold text-slate-700 mb-1.5">
                     {lang === 'ar' ? 'اسم المنتج (العربي) *' : 'Ürün Adı (Arapça) *'}
@@ -739,7 +773,7 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
                     value={formNameAr}
                     onChange={(e) => setFormNameAr(e.target.value)}
                     placeholder="مثال: كرت شخصي فاخر 350 غرام"
-                    className="w-full border border-slate-200 rounded-xl p-3 text-xs font-bold focus:border-emerald-500 focus:outline-hidden"
+                    className="w-full border border-slate-300 rounded-lg p-2.5 text-xs font-bold text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-600 transition shadow-2xs"
                   />
                 </div>
 
@@ -753,7 +787,7 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
                     value={formNameTr}
                     onChange={(e) => setFormNameTr(e.target.value)}
                     placeholder="Örn: Lüks Kartvizit 350gr Mat Kuşe"
-                    className="w-full border border-slate-200 rounded-xl p-3 text-xs font-bold focus:border-emerald-500 focus:outline-hidden"
+                    className="w-full border border-slate-300 rounded-lg p-2.5 text-xs font-bold text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-600 transition shadow-2xs"
                   />
                 </div>
 
@@ -764,7 +798,7 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
                   <select
                     value={formCatId}
                     onChange={(e) => setFormCatId(Number(e.target.value))}
-                    className="w-full border border-slate-200 rounded-xl p-3 text-xs font-bold bg-slate-50 focus:border-emerald-500 focus:outline-hidden"
+                    className="w-full border border-slate-300 rounded-lg p-2.5 text-xs font-bold bg-slate-50 text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-600 transition shadow-2xs"
                   >
                     {CATEGORIES.map(c => (
                       <option key={c.id} value={c.id}>
@@ -783,7 +817,7 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
                     value={formSku}
                     onChange={(e) => setFormSku(e.target.value)}
                     placeholder="SKU-..."
-                    className="w-full border border-slate-200 rounded-xl p-3 text-xs font-mono font-bold focus:border-emerald-500 focus:outline-hidden"
+                    className="w-full border border-slate-300 rounded-lg p-2.5 text-xs font-mono font-bold text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-600 transition shadow-2xs"
                   />
                 </div>
 
@@ -796,7 +830,7 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
                     value={formSubCatName}
                     onChange={(e) => setFormSubCatName(e.target.value)}
                     placeholder="مثال: كروت سلفان مطفي، أرمات مضيئة..."
-                    className="w-full border border-slate-200 rounded-xl p-3 text-xs font-bold focus:border-emerald-500 focus:outline-hidden"
+                    className="w-full border border-slate-300 rounded-lg p-2.5 text-xs font-bold text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-600 transition shadow-2xs"
                   />
                 </div>
 
@@ -807,7 +841,7 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
                   <select
                     value={formProductType}
                     onChange={(e) => setFormProductType(e.target.value as any)}
-                    className="w-full border border-slate-200 rounded-xl p-3 text-xs font-bold bg-slate-50 focus:border-emerald-500 focus:outline-hidden"
+                    className="w-full border border-slate-300 rounded-lg p-2.5 text-xs font-bold bg-slate-50 text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-600 transition shadow-2xs"
                   >
                     <option value="منتج">{lang === 'ar' ? 'منتج عادي مفرد' : 'Tekil Ürün'}</option>
                     <option value="أب">{lang === 'ar' ? 'منتج أب (يحتوي خيارات ومقاسات)' : 'Ana Ürün (Varyantlı)'}</option>
@@ -824,7 +858,7 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
                 <span>{lang === 'ar' ? '2. الأسعار والإنتاج (طباعة حسب الطلب)' : '2. Fiyatlandırma & Baskı Durumu'}</span>
               </h4>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                 <div>
                   <label className="block font-bold text-slate-700 mb-1.5">
                     {lang === 'ar' ? 'سعر البيع (₺TRY) *' : 'Satış Fiyatı (₺TRY) *'}
@@ -835,7 +869,7 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
                     min={0}
                     value={formPrice}
                     onChange={(e) => setFormPrice(e.target.value)}
-                    className="w-full border border-slate-200 rounded-xl p-3 text-xs font-mono font-black text-emerald-600 focus:border-emerald-500 focus:outline-hidden"
+                    className="w-full border border-slate-300 rounded-lg p-2.5 text-xs font-mono font-black text-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-600 transition shadow-2xs"
                   />
                 </div>
 
@@ -846,7 +880,7 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
                   <select
                     value={formPricingMode}
                     onChange={(e) => setFormPricingMode(e.target.value as any)}
-                    className="w-full border border-slate-200 rounded-xl p-3 text-xs font-bold bg-slate-50 focus:border-emerald-500 focus:outline-hidden"
+                    className="w-full border border-slate-300 rounded-lg p-2.5 text-xs font-bold bg-slate-50 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-600 transition shadow-2xs"
                   >
                     <option value="unit">{lang === 'ar' ? 'بالقطعة / الباقة (Unit)' : 'Adet Başı'}</option>
                     <option value="area">{lang === 'ar' ? 'بالمتر المربع (m² Area)' : 'Metrekare (m²)'}</option>
@@ -863,7 +897,7 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
                     value={formCostPriceTRY}
                     onChange={(e) => setFormCostPriceTRY(e.target.value)}
                     placeholder="اختياري"
-                    className="w-full border border-slate-200 rounded-xl p-3 text-xs font-mono text-slate-700 focus:border-emerald-500 focus:outline-hidden"
+                    className="w-full border border-slate-300 rounded-lg p-2.5 text-xs font-mono text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-600 transition shadow-2xs"
                   />
                 </div>
 
@@ -885,7 +919,7 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
                       else if (val === 'in_stock') setFormStock(100);
                       else if (val === 'out_of_stock') setFormStock(0);
                     }}
-                    className="w-full border border-slate-200 rounded-xl p-3 text-xs font-bold bg-emerald-50/60 text-emerald-950 focus:border-emerald-500 focus:outline-hidden"
+                    className="w-full border border-slate-300 rounded-lg p-2.5 text-xs font-bold bg-emerald-50/60 text-emerald-950 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-600 transition shadow-2xs"
                   >
                     <option value="on_demand">{lang === 'ar' ? '🖨️ طباعة وتصنيع حسب الطلب (غير محدود)' : '🖨️ İsteğe Bağlı Baskı (Sınırsız)'}</option>
                     <option value="in_stock">{lang === 'ar' ? '⚡ جاهز للتسليم الفوري' : '⚡ Hemen Teslime Hazır'}</option>
@@ -961,7 +995,7 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
                 <span>{lang === 'ar' ? '3. المواصفات الفنية والقياسات' : '3. Teknik Özellikler & Ölçüler'}</span>
               </h4>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                 <div>
                   <label className="block font-bold text-slate-700 mb-1.5">
                     {lang === 'ar' ? 'المقاس / الأبعاد (Ebat)' : 'Ölçü / Ebat'}
@@ -971,7 +1005,7 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
                     value={formEbat}
                     onChange={(e) => setFormEbat(e.target.value)}
                     placeholder="مثال: 8.5x5.5 سم أو 50x70 سم"
-                    className="w-full border border-slate-200 rounded-xl p-3 text-xs font-bold focus:border-emerald-500 focus:outline-hidden"
+                    className="w-full border border-slate-300 rounded-lg p-2.5 text-xs font-bold text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-600 transition shadow-2xs"
                   />
                 </div>
 
@@ -984,7 +1018,7 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
                     value={formMaterial}
                     onChange={(e) => setFormMaterial(e.target.value)}
                     placeholder="مثال: فينيل ألماني، ورق كوشيه 350غ"
-                    className="w-full border border-slate-200 rounded-xl p-3 text-xs font-bold focus:border-emerald-500 focus:outline-hidden"
+                    className="w-full border border-slate-300 rounded-lg p-2.5 text-xs font-bold text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-600 transition shadow-2xs"
                   />
                 </div>
 
@@ -997,7 +1031,7 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
                     value={formPrepTime}
                     onChange={(e) => setFormPrepTime(e.target.value)}
                     placeholder="مثال: 2-3 أيام عمل"
-                    className="w-full border border-slate-200 rounded-xl p-3 text-xs font-bold focus:border-emerald-500 focus:outline-hidden"
+                    className="w-full border border-slate-300 rounded-lg p-2.5 text-xs font-bold text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-600 transition shadow-2xs"
                   />
                 </div>
 
@@ -1010,7 +1044,7 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
                     value={formUnitNote}
                     onChange={(e) => setFormUnitNote(e.target.value)}
                     placeholder="مثال: 1000 كرت، قطعة، م²"
-                    className="w-full border border-slate-200 rounded-xl p-3 text-xs font-bold focus:border-emerald-500 focus:outline-hidden"
+                    className="w-full border border-slate-300 rounded-lg p-2.5 text-xs font-bold text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-600 transition shadow-2xs"
                   />
                 </div>
               </div>
@@ -1530,6 +1564,64 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
           </div>
         </div>
 
+        {/* Navigation Tabs: Catalog vs Categories */}
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-1 border-t border-slate-100">
+          <div className="flex items-center gap-2 p-1 bg-slate-100/90 rounded-2xl border border-slate-200/70">
+            <button
+              type="button"
+              onClick={() => {
+                setActiveViewMode('catalog');
+                if (setSubView) setSubView('catalog');
+              }}
+              className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-black transition cursor-pointer ${
+                activeViewMode === 'catalog'
+                  ? 'bg-white text-slate-900 shadow-xs border border-slate-200/60'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <i className="fas fa-book-open text-emerald-600"></i>
+              <span>{lang === 'ar' ? 'جدول الكتالوج والأسعار' : 'Ürün Kataloğu'}</span>
+              <span className={`text-[10px] px-2 py-0.5 rounded-full font-mono ${activeViewMode === 'catalog' ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-600'}`}>
+                {safeUniqueProducts.length}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setActiveViewMode('categories');
+                if (setSubView) setSubView('categories');
+              }}
+              className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-black transition cursor-pointer ${
+                activeViewMode === 'categories'
+                  ? 'bg-white text-slate-900 shadow-xs border border-slate-200/60'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <i className="fas fa-tags text-emerald-600"></i>
+              <span>{lang === 'ar' ? 'تصفح وإدارة التصنيفات والأقسام' : 'Kategoriler & Bölümler'}</span>
+              <span className={`text-[10px] px-2 py-0.5 rounded-full font-mono ${activeViewMode === 'categories' ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-600'}`}>
+                {CATEGORIES.length}
+              </span>
+            </button>
+          </div>
+
+          {selectedCategoryFilter !== 'all' && (
+            <div className="flex items-center gap-2 bg-emerald-50 border border-emerald-200 px-3 py-1.5 rounded-xl text-xs">
+              <span className="text-emerald-800 font-bold">
+                {lang === 'ar' ? 'القسم المفلتر حالياً:' : 'Filtrelenen:'} {CATEGORIES.find(c => String(c.id) === selectedCategoryFilter)?.nameAr || selectedCategoryFilter}
+              </span>
+              <button
+                type="button"
+                onClick={() => setSelectedCategoryFilter('all')}
+                className="text-emerald-700 hover:text-emerald-900 font-black text-xs underline cursor-pointer"
+              >
+                {lang === 'ar' ? 'إلغاء التصفية' : 'Temizle'}
+              </button>
+            </div>
+          )}
+        </div>
+
         {/* Search, Filter & View Controls Bar */}
         <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3 pt-2">
           {/* Search Input */}
@@ -1605,8 +1697,163 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
         </div>
       </div>
 
-      {/* Main Collapsible Category Folders + Sleek Vertical Tables */}
-      <div className="space-y-4">
+      {/* Categories Grid View or Collapsible Folders */}
+      {(activeViewMode === 'categories' || subView === 'categories') ? (
+        <div className="space-y-6 animate-fade-in">
+          {/* Header Banner for Categories Hub */}
+          <div className="bg-gradient-to-r from-emerald-900 to-teal-950 text-white rounded-3xl p-6 sm:p-7 border border-emerald-800/80 shadow-md flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="space-y-1">
+              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/20 text-emerald-300 text-xs font-black">
+                <i className="fas fa-tags"></i>
+                <span>{lang === 'ar' ? 'دليل وأقسام متجر شركة علاء' : 'Kategori Kataloğu'}</span>
+              </div>
+              <h2 className="text-xl font-black text-white">
+                {lang === 'ar' ? 'تصفح وإدارة كافة الأقسام والتصنيفات' : 'Tüm Kategorileri Yönet ve Filtrele'}
+              </h2>
+              <p className="text-xs text-emerald-200/80 max-w-xl">
+                {lang === 'ar'
+                  ? 'يمكنك استعراض منتجات كل قسم بشكل مباشر، تصفية المنتجات في الكتالوج، أو إضافة منتج جديد مباشرة داخل أي قسم.'
+                  : 'Kategorilerdeki ürünleri doğrudan inceleyin veya belirli bir kategoriye yeni ürün ekleyin.'}
+              </p>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveViewMode('catalog');
+                  if (setSubView) setSubView('catalog');
+                }}
+                className="px-4 py-2.5 bg-white/10 hover:bg-white/20 text-white rounded-xl text-xs font-black transition border border-white/20 flex items-center gap-2 cursor-pointer"
+              >
+                <i className="fas fa-book-open"></i>
+                <span>{lang === 'ar' ? 'الذهاب للكتالوج الشامل' : 'Kataloğa Dön'}</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Categories Grid */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+            {CATEGORIES.map(category => {
+              const prodCount = categoryCounts[category.id] || 0;
+              const isExpanded = expandedCatId === category.id;
+              const catProds = products.filter(p => p.catId === category.id);
+
+              return (
+                <div 
+                  key={category.id}
+                  className={`bg-white border rounded-3xl p-5 shadow-xs transition-all flex flex-col justify-between group space-y-4 text-start relative overflow-hidden ${
+                    isExpanded ? 'border-emerald-500 ring-2 ring-emerald-500/20 shadow-md' : 'border-slate-200 hover:border-emerald-400'
+                  }`}
+                >
+                  {/* Accent Background Decoration */}
+                  <div className="absolute -right-6 -bottom-6 w-20 h-20 bg-emerald-50/40 rounded-full group-hover:scale-125 transition-transform pointer-events-none"></div>
+
+                  <div className="flex items-start justify-between">
+                    <div className="w-12 h-12 rounded-2xl bg-emerald-50 border border-emerald-100 flex items-center justify-center text-emerald-600 text-lg shadow-xs group-hover:bg-emerald-600 group-hover:text-white transition-all">
+                      <i className={`fas ${category.icon || 'fa-folder'}`}></i>
+                    </div>
+                    <span className="px-2.5 py-0.5 bg-slate-100 text-slate-700 text-[10px] font-black rounded-full font-mono">
+                      ID: {category.id}
+                    </span>
+                  </div>
+
+                  <div className="space-y-1">
+                    <h3 className="text-sm font-black text-slate-900 leading-snug group-hover:text-emerald-700 transition-colors">
+                      {lang === 'ar' ? category.nameAr : category.nameTr}
+                    </h3>
+                    <p className="text-[11px] text-slate-500 font-bold">
+                      {lang === 'ar' ? `${prodCount} منتج معتمد داخل القسم` : `${prodCount} Onaylı Ürün`}
+                    </p>
+                  </div>
+
+                  {/* Quick Action Buttons */}
+                  <div className="pt-2 border-t border-slate-100 flex flex-col gap-2">
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedCategoryFilter(String(category.id));
+                          setActiveViewMode('catalog');
+                          if (setSubView) setSubView('catalog');
+                        }}
+                        className="flex-1 py-2 px-2.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 font-black text-[11px] rounded-xl transition flex items-center justify-center gap-1.5 cursor-pointer"
+                        title={lang === 'ar' ? 'عرض في جدول الكتالوج' : 'Katalogda Gör'}
+                      >
+                        <i className="fas fa-list text-[10px]"></i>
+                        <span>{lang === 'ar' ? 'عرض بالكتالوج' : 'Katalog'}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setExpandedCatId(isExpanded ? null : category.id)}
+                        className={`py-2 px-3 font-black text-[11px] rounded-xl transition flex items-center justify-center gap-1.5 cursor-pointer ${
+                          isExpanded ? 'bg-slate-900 text-white' : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+                        }`}
+                        title={lang === 'ar' ? 'استعراض سريع للمنتجات' : 'Hızlı İncele'}
+                      >
+                        <i className={`fas ${isExpanded ? 'fa-chevron-up' : 'fa-eye'} text-[10px]`}></i>
+                        <span>{isExpanded ? (lang === 'ar' ? 'إغلاق' : 'Kapat') : (lang === 'ar' ? 'معاينة' : 'İncele')}</span>
+                      </button>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => handleOpenEditor(undefined, category.id)}
+                      className="w-full py-1.5 text-center text-[10px] text-slate-500 hover:text-emerald-700 font-black hover:underline flex items-center justify-center gap-1 cursor-pointer"
+                    >
+                      <i className="fas fa-plus text-[9px]"></i>
+                      <span>{lang === 'ar' ? '+ إضافة منتج داخل هذا القسم' : '+ Bu Kategoriye Ürün Ekle'}</span>
+                    </button>
+                  </div>
+
+                  {/* Inline Expanded Product Preview */}
+                  {isExpanded && (
+                    <div className="mt-2 pt-3 border-t border-slate-200 space-y-2 max-h-56 overflow-y-auto custom-scrollbar animate-fade-in bg-slate-50 p-2.5 rounded-2xl">
+                      <div className="text-[10px] font-black text-slate-700 flex items-center justify-between">
+                        <span>{lang === 'ar' ? 'منتجات هذا القسم:' : 'Kategori Ürünleri:'}</span>
+                        <span className="font-mono text-emerald-700 font-bold">{catProds.length}</span>
+                      </div>
+                      {catProds.length === 0 ? (
+                        <p className="text-[10px] text-slate-400 py-2 text-center">
+                          {lang === 'ar' ? 'لا توجد منتجات مسجلة في هذا القسم حالياً' : 'Bu kategoride ürün yok'}
+                        </p>
+                      ) : (
+                        catProds.map(p => (
+                          <div 
+                            key={p.id}
+                            className="flex items-center justify-between gap-2 p-1.5 bg-white rounded-xl border border-slate-200/80 hover:border-emerald-300 transition"
+                          >
+                            <div className="flex items-center gap-2 overflow-hidden">
+                              {p.image ? (
+                                <img src={p.image} alt={p.nameAr} className="w-7 h-7 object-cover rounded-lg shrink-0 border border-slate-200" referrerPolicy="no-referrer" />
+                              ) : (
+                                <div className="w-7 h-7 bg-slate-100 rounded-lg flex items-center justify-center text-slate-400 text-xs shrink-0"><i className="fas fa-box"></i></div>
+                              )}
+                              <div className="overflow-hidden">
+                                <p className="text-[11px] font-black text-slate-800 truncate">{lang === 'ar' ? p.nameAr : p.nameTr}</p>
+                                <p className="text-[9px] text-slate-500 font-mono">{p.price} TL</p>
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => handleOpenEditor(p)}
+                              className="px-2 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-[10px] font-bold shrink-0 cursor-pointer"
+                            >
+                              <i className="fas fa-edit"></i>
+                            </button>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      ) : (
+        <div className="space-y-4">
         {categoryGroups.length === 0 ? (
           <div className="bg-white border border-slate-200 rounded-3xl p-12 text-center space-y-3">
             <div className="w-16 h-16 rounded-full bg-slate-100 flex items-center justify-center text-slate-400 mx-auto text-2xl">
@@ -1904,7 +2151,8 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
             );
           })
         )}
-      </div>
+        </div>
+      )}
 
       {/* UNIFIED SINGLE-WINDOW PRODUCT & OPTIONS EDITOR MODAL (Disabled in favor of full page editor) */}
       {false && (
@@ -2042,7 +2290,7 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
                   <span>{lang === 'ar' ? '2. الأسعار والتكلفة وهوامش الربح' : '2. Fiyatlandırma & Maliyet'}</span>
                 </h4>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
                   <div>
                     <label className="block font-bold text-slate-700 mb-1">
                       {lang === 'ar' ? 'سعر البيع (₺TRY) *' : 'Satış Fiyatı (₺TRY) *'}
@@ -2053,7 +2301,7 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
                       min={0}
                       value={formPrice}
                       onChange={(e) => setFormPrice(e.target.value)}
-                      className="w-full border border-slate-200 rounded-xl p-2.5 text-xs font-mono font-black text-emerald-600 focus:border-emerald-500 focus:outline-hidden"
+                      className="w-full border border-slate-300 rounded-lg p-2.5 text-xs font-mono font-black text-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-600 transition shadow-2xs"
                     />
                   </div>
 
@@ -2064,7 +2312,7 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
                     <select
                       value={formPricingMode}
                       onChange={(e) => setFormPricingMode(e.target.value as any)}
-                      className="w-full border border-slate-200 rounded-xl p-2.5 text-xs font-bold bg-slate-50 focus:border-emerald-500 focus:outline-hidden"
+                      className="w-full border border-slate-300 rounded-lg p-2.5 text-xs font-bold bg-slate-50 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-600 transition shadow-2xs"
                     >
                       <option value="unit">{lang === 'ar' ? 'بالقطعة / الباقة (Unit)' : 'Adet Başı'}</option>
                       <option value="area">{lang === 'ar' ? 'بالمتر المربع (m² Area)' : 'Metrekare (m²)'}</option>
@@ -2081,7 +2329,7 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
                       value={formCostPriceTRY}
                       onChange={(e) => setFormCostPriceTRY(e.target.value)}
                       placeholder="اختياري"
-                      className="w-full border border-slate-200 rounded-xl p-2.5 text-xs font-mono text-slate-700 focus:border-emerald-500 focus:outline-hidden"
+                      className="w-full border border-slate-300 rounded-lg p-2.5 text-xs font-mono text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-600 transition shadow-2xs"
                     />
                   </div>
 
@@ -2094,7 +2342,7 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
                       min={0}
                       value={formStock}
                       onChange={(e) => setFormStock(e.target.value)}
-                      className="w-full border border-slate-200 rounded-xl p-2.5 text-xs font-mono font-bold text-slate-800 focus:border-emerald-500 focus:outline-hidden"
+                      className="w-full border border-slate-300 rounded-lg p-2.5 text-xs font-mono font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-600 transition shadow-2xs"
                     />
                   </div>
                 </div>
@@ -2166,7 +2414,7 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
                   <span>{lang === 'ar' ? '3. المواصفات الفنية والقياسات' : '3. Teknik Özellikler & Ölçüler'}</span>
                 </h4>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
                   <div>
                     <label className="block font-bold text-slate-700 mb-1">
                       {lang === 'ar' ? 'المقاس / الأبعاد (Ebat)' : 'Ölçü / Ebat'}
@@ -2176,7 +2424,7 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
                       value={formEbat}
                       onChange={(e) => setFormEbat(e.target.value)}
                       placeholder="مثال: 8.5x5.5 سم أو 50x70 سم"
-                      className="w-full border border-slate-200 rounded-xl p-2.5 text-xs font-bold focus:border-emerald-500 focus:outline-hidden"
+                      className="w-full border border-slate-300 rounded-lg p-2.5 text-xs font-bold text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-600 transition shadow-2xs"
                     />
                   </div>
 
@@ -2189,7 +2437,7 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
                       value={formMaterial}
                       onChange={(e) => setFormMaterial(e.target.value)}
                       placeholder="مثال: فينيل ألماني، ورق كوشيه 350غ"
-                      className="w-full border border-slate-200 rounded-xl p-2.5 text-xs font-bold focus:border-emerald-500 focus:outline-hidden"
+                      className="w-full border border-slate-300 rounded-lg p-2.5 text-xs font-bold text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-600 transition shadow-2xs"
                     />
                   </div>
 
@@ -2202,7 +2450,7 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
                       value={formPrepTime}
                       onChange={(e) => setFormPrepTime(e.target.value)}
                       placeholder="مثال: 2-3 أيام عمل"
-                      className="w-full border border-slate-200 rounded-xl p-2.5 text-xs font-bold focus:border-emerald-500 focus:outline-hidden"
+                      className="w-full border border-slate-300 rounded-lg p-2.5 text-xs font-bold text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-600 transition shadow-2xs"
                     />
                   </div>
 
@@ -2215,7 +2463,7 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
                       value={formUnitNote}
                       onChange={(e) => setFormUnitNote(e.target.value)}
                       placeholder="مثال: 1000 كرت، قطعة، م²"
-                      className="w-full border border-slate-200 rounded-xl p-2.5 text-xs font-bold focus:border-emerald-500 focus:outline-hidden"
+                      className="w-full border border-slate-300 rounded-lg p-2.5 text-xs font-bold text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-600 transition shadow-2xs"
                     />
                   </div>
                 </div>

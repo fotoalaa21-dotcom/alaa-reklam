@@ -1,4 +1,3 @@
-import { uploadFileToStorage, uploadBase64ToStorage } from '../firebaseService';
 import { authFetch } from './authFetch';
 
 export interface ImageOptimizationOptions {
@@ -151,22 +150,12 @@ export async function uploadToCloudinary(
         console.log('✅ [MediaOptimizer] Cloudinary upload successful:', data.url);
         return data.url;
       }
-    } else {
-      const errData = await response.json().catch(() => ({}));
-      console.warn('⚠️ [MediaOptimizer] Cloudinary server upload responded with:', response.status, errData);
-      if (errData.code === 'CLOUDINARY_NOT_CONFIGURED') {
-        console.info('ℹ️ [MediaOptimizer] Falling back to Firebase Storage...');
-      }
     }
-  } catch (err) {
-    console.warn('⚠️ [MediaOptimizer] Cloudinary upload failed or unreachable, switching to fallback storage:', err);
-  }
-
-  // Fallback to Firebase Storage
-  console.log('🔄 [MediaOptimizer] Storing image via Firebase Storage fallback...');
-  if (typeof fileOrData === 'object') {
-    return await uploadFileToStorage(fileOrData, `site_assets/${folder}`, filename);
-  } else {
-    return await uploadBase64ToStorage(fileOrData, `site_assets/${folder}`, filename);
+    const errData = await response.json().catch(() => ({}));
+    console.error('❌ [MediaOptimizer] Cloudinary server upload responded with error:', response.status, errData);
+    throw new Error(errData?.error || 'فشل رفع الملف إلى خادم Cloudinary. يرجى التأكد من صيغة وحجم الملف.');
+  } catch (err: any) {
+    console.error('❌ [MediaOptimizer] Cloudinary upload failed:', err);
+    throw new Error(err?.message || 'فشل رفع الملف إلى خادم السحابة Cloudinary. يرجى مراجعة إعدادات الخادم.');
   }
 }

@@ -39,6 +39,7 @@ interface ExcelProductSyncModalProps {
   expenses?: any[];
   onProductsUpdated?: () => void;
   showToast?: (msg: string, type?: 'success' | 'error' | 'info') => void;
+  isInline?: boolean;
 }
 
 export const ExcelProductSyncModal: React.FC<ExcelProductSyncModalProps> = ({
@@ -52,6 +53,7 @@ export const ExcelProductSyncModal: React.FC<ExcelProductSyncModalProps> = ({
   expenses = [],
   onProductsUpdated,
   showToast,
+  isInline = false,
 }) => {
   // ALL HOOKS MUST BE DECLARED UNCONDITIONALLY AT TOP LEVEL
   const [activeTab, setActiveTab] = useState<'google_sheets' | 'import_file' | 'paste' | 'export'>('google_sheets');
@@ -117,7 +119,7 @@ export const ExcelProductSyncModal: React.FC<ExcelProductSyncModalProps> = ({
   }, [googleSheetUrl]);
 
   // If modal is not open, return null only AFTER all hooks are evaluated
-  if (!isOpen) return null;
+  if (!isOpen && !isInline) return null;
 
   // 1. Export as Real Products XLSX
   const handleExportXLSX = () => {
@@ -544,34 +546,35 @@ export const ExcelProductSyncModal: React.FC<ExcelProductSyncModalProps> = ({
     }
   };
 
-  return (
-    <div className="fixed inset-0 z-[999999] bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-3 sm:p-6 overflow-y-auto font-sans">
-      <div className="bg-white rounded-3xl w-full max-w-5xl shadow-2xl border border-slate-200/80 my-auto overflow-hidden flex flex-col max-h-[94vh] text-start">
-        
-        {/* Modal Header */}
-        <div className="bg-gradient-to-r from-slate-950 via-slate-900 to-blue-950 px-6 py-5 text-white flex justify-between items-center shrink-0 border-b border-slate-800">
-          <div className="flex items-center gap-3">
-            <div className="w-11 h-11 rounded-2xl bg-emerald-500/20 border border-emerald-500/30 flex items-center justify-center text-emerald-400 shrink-0">
-              <i className="fas fa-file-excel text-xl"></i>
-            </div>
-            <div>
-              <h3 className="text-base font-black text-white flex items-center gap-2">
-                {lang === 'ar' ? 'مركز إدارة وتصدير إكسل الشامل للمؤسسة 📊' : 'Kapsamlı Excel & Google Sheets Yönetim Merkezi 📊'}
-              </h3>
-              <p className="text-xs text-slate-300 mt-0.5">
-                {lang === 'ar'
-                  ? 'مزامنة Google Sheets، استيراد إكسل، وتصدير كافة بيانات المؤسسة (المنتجات، الطلبات، العملاء، والمشتريات)'
-                  : 'Google Sheets senkronizasyonu, Excel içe/dışa aktarma ve tüm işletme verileri'}
-              </p>
-            </div>
+  const innerContent = (
+    <div className={`bg-white rounded-3xl w-full border border-slate-200/80 overflow-hidden flex flex-col text-start ${isInline ? '' : 'max-w-5xl shadow-2xl my-auto max-h-[94vh]'}`}>
+      
+      {/* Modal Header */}
+      <div className="bg-gradient-to-r from-slate-950 via-slate-900 to-blue-950 px-6 py-5 text-white flex justify-between items-center shrink-0 border-b border-slate-800">
+        <div className="flex items-center gap-3">
+          <div className="w-11 h-11 rounded-2xl bg-emerald-500/20 border border-emerald-500/30 flex items-center justify-center text-emerald-400 shrink-0">
+            <i className="fas fa-file-excel text-xl"></i>
           </div>
+          <div>
+            <h3 className="text-base font-black text-white flex items-center gap-2">
+              {lang === 'ar' ? 'مركز إدارة وتصدير إكسل الشامل للمؤسسة 📊' : 'Kapsamlı Excel & Google Sheets Yönetim Merkezi 📊'}
+            </h3>
+            <p className="text-xs text-slate-300 mt-0.5">
+              {lang === 'ar'
+                ? 'مزامنة Google Sheets، استيراد إكسل، وتصدير كافة بيانات المؤسسة (المنتجات، الطلبات، العملاء، والمشتريات)'
+                : 'Google Sheets senkronizasyonu, Excel içe/dışa aktarma ve tüm işletme verileri'}
+            </p>
+          </div>
+        </div>
+        {!isInline && (
           <button
             onClick={onClose}
             className="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center transition text-white cursor-pointer"
           >
             <i className="fas fa-times text-base"></i>
           </button>
-        </div>
+        )}
+      </div>
 
         {/* Navigation Tabs */}
         <div className="bg-slate-50 border-b border-slate-200 px-6 py-3 flex gap-2 overflow-x-auto shrink-0 custom-scrollbar">
@@ -1379,15 +1382,26 @@ export const ExcelProductSyncModal: React.FC<ExcelProductSyncModalProps> = ({
             <i className="fas fa-shield-alt text-emerald-600"></i>
             <span>{lang === 'ar' ? 'تحديث فوري ومباشر في السحابة وقاعدة البيانات' : 'Bulut veritabanında anında ve doğrudan güncelleme'}</span>
           </div>
-          <button
-            onClick={onClose}
-            className="bg-slate-200 hover:bg-slate-300 text-slate-700 text-xs font-bold px-5 py-2.5 rounded-xl transition cursor-pointer"
-          >
-            {lang === 'ar' ? 'إغلاق النافذة' : 'Kapat'}
-          </button>
+          {!isInline && (
+            <button
+              onClick={onClose}
+              className="bg-slate-200 hover:bg-slate-300 text-slate-700 text-xs font-bold px-5 py-2.5 rounded-xl transition cursor-pointer"
+            >
+              {lang === 'ar' ? 'إغلاق النافذة' : 'Kapat'}
+            </button>
+          )}
         </div>
 
       </div>
+  );
+
+  if (isInline) {
+    return innerContent;
+  }
+
+  return (
+    <div className="fixed inset-0 z-[999999] bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-3 sm:p-6 overflow-y-auto font-sans">
+      {innerContent}
     </div>
   );
 };

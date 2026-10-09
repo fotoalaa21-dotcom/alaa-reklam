@@ -13,7 +13,7 @@ import ComplementaryProductsWidget from './ComplementaryProductsWidget';
 import DpiCheckerBadge from './DpiCheckerBadge';
 import { motion } from 'motion/react';
 import SEOHelmet from './SEOHelmet';
-import { getOptimizedImageUrl } from '../utils/cloudinary';
+import { getOptimizedImageUrl, uploadToCloudinary } from '../utils/cloudinary';
 import { t, getProductName, getProductDesc, getCategoryName } from '../src/utils/translations';
 
 interface ProductDetailModalProps {
@@ -334,9 +334,7 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
         });
         const uniqueFileName = `${uuid}.${fileExtension}`;
 
-        const fileRef = ref(storage, `design_requests/${currentUser.id}/${uniqueFileName}`);
-        await uploadBytes(fileRef, file);
-        const url = await getDownloadURL(fileRef);
+        const url = await uploadToCloudinary(file, { folder: 'design_requests', filename: uniqueFileName });
         setFileUrl(url);
       } catch (err) {
         console.error("Storage upload failed:", err);
@@ -365,9 +363,7 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
         });
         const uniqueFileName = `shop_photo_${uuid}.${fileExtension}`;
 
-        const fileRef = ref(storage, `uploads/${currentUser.id}/${uniqueFileName}`);
-        await uploadBytes(fileRef, file);
-        const url = await getDownloadURL(fileRef);
+        const url = await uploadToCloudinary(file, { folder: 'uploads', filename: uniqueFileName });
         setShopPhotoUrl(url);
       } catch (err) {
         console.error("Shop photo upload failed:", err);
