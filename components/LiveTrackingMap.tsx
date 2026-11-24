@@ -147,7 +147,7 @@ function TrackingMapContent({ order, lang }: { order: Order; lang: Lang }) {
     polylineRef.current = new google.maps.Polyline({
       path: [driverCoords, customerCoords],
       geodesic: true,
-      strokeColor: '#ff5a00',
+      strokeColor: '#f97316',
       strokeOpacity: 0.8,
       strokeWeight: 4,
       map: map,
@@ -207,7 +207,7 @@ function TrackingMapContent({ order, lang }: { order: Order; lang: Lang }) {
             <span className="text-[10px] text-slate-400 font-bold block">
               {lang === 'ar' ? 'الوقت والمسافة المقدرة:' : 'Tahmini Varış Süresi:'}
             </span>
-            <span className="text-xs font-black text-[#ff5a00]">
+            <span className="text-xs font-black text-brand">
               {lang === 'ar'
                 ? `المسافة: ${etaInfo.distance} | الوصول خلال: ${etaInfo.duration} ⏱️`
                 : `Mesafe: ${etaInfo.distance} | Varış: ${etaInfo.duration} ⏱️`}
@@ -261,8 +261,8 @@ function TrackingMapContent({ order, lang }: { order: Order; lang: Lang }) {
       <div className="flex justify-between items-center text-[10px] text-slate-400 px-1">
         <span>
           {lang === 'ar'
-            ? `آخر تحديث لموقع السائق: ${order.liveLocation?.lastUpdated ? new Date(order.liveLocation.lastUpdated).toLocaleTimeString() : 'الآن'}`
-            : `Kurye son konum güncellemesi: ${order.liveLocation?.lastUpdated ? new Date(order.liveLocation.lastUpdated).toLocaleTimeString() : 'Şimdi'}`}
+            ? `آخر تحديث لموقع السائق: ${order.liveLocation?.lastUpdated ? new Date(order.liveLocation.lastUpdated).toLocaleTimeString('en-US') : 'الآن'}`
+            : `Kurye son konum güncellemesi: ${order.liveLocation?.lastUpdated ? new Date(order.liveLocation.lastUpdated).toLocaleTimeString('en-US') : 'Şimdi'}`}
         </span>
         <span className="flex items-center gap-1 font-black text-emerald-600">
           <span className="w-1.5 h-1.5 bg-emerald-500 rounded-full animate-ping"></span>
@@ -319,7 +319,7 @@ export default function LiveTrackingMap({ order, lang }: LiveTrackingMapProps) {
             <span className="text-[10px] text-orange-800 font-bold block mb-0.5">
               {isAr ? 'الوقت المقدر للوصول' : 'Tahmini Varış Süresi'}
             </span>
-            <span className="text-xs font-black text-[#ff5a00] flex items-center justify-center sm:justify-end gap-1">
+            <span className="text-xs font-black text-brand flex items-center justify-center sm:justify-end gap-1">
               <span>⏱️ 12-18 {isAr ? 'دقيقة' : 'dakika'}</span>
               <span className="text-slate-300">|</span>
               <span>4.8 {isAr ? 'كم متبقي' : 'km kaldı'}</span>
@@ -329,7 +329,7 @@ export default function LiveTrackingMap({ order, lang }: LiveTrackingMapProps) {
 
         {/* Animated Visual Route Simulation */}
         <div className="bg-slate-50 border border-slate-100 rounded-2xl p-5 relative overflow-hidden">
-          <div className="absolute top-0 right-0 p-2 text-[9px] text-emerald-600 font-bold flex items-center gap-1 bg-emerald-50 rounded-bl-xl border-l border-b border-emerald-100/50">
+          <div className="absolute top-0 right-0 p-2 text-[11px] text-emerald-600 font-bold flex items-center gap-1 bg-emerald-50 rounded-bl-xl border-l border-b border-emerald-100/50">
             <span className="w-1.5 h-1.5 bg-emerald-500 rounded-full animate-ping"></span>
             {isAr ? 'متصل بنظام التوجيه' : 'Rota Sunucusu Aktif'}
           </div>
@@ -353,7 +353,7 @@ export default function LiveTrackingMap({ order, lang }: LiveTrackingMapProps) {
                 <div className="w-8 h-8 bg-orange-500 text-white rounded-full flex items-center justify-center shadow-lg border-2 border-white text-sm">
                   🛵
                 </div>
-                <span className="text-[9px] font-extrabold text-orange-600 bg-orange-50 px-2 py-0.5 rounded-full border border-orange-100 mt-1 whitespace-nowrap">
+                <span className="text-[11px] font-extrabold text-orange-600 bg-orange-50 px-2 py-0.5 rounded-full border border-orange-100 mt-1 whitespace-nowrap">
                   {isAr ? 'في الطريق' : 'Yolda'}
                 </span>
               </div>
@@ -386,7 +386,7 @@ export default function LiveTrackingMap({ order, lang }: LiveTrackingMapProps) {
               <span className="font-medium text-slate-500 line-through">{isAr ? 'تم التسليم لـ كابتن التوصيل' : 'Kuryeye teslim edildi'}</span>
             </div>
             <div className="flex items-center gap-2.5 text-xs text-slate-800 font-black">
-              <span className="w-2 h-2 bg-[#ff5a00] rounded-full animate-ping"></span>
+              <span className="w-2 h-2 bg-brand rounded-full animate-ping"></span>
               <span>{isAr ? 'كابتن التوصيل في طريقه إلى موقعك' : 'Kurye adresinize doğru hareket halinde'}</span>
             </div>
             <div className="flex items-center gap-2.5 text-xs text-slate-400 font-medium pl-4">
@@ -409,8 +409,8 @@ export default function LiveTrackingMap({ order, lang }: LiveTrackingMapProps) {
             <div className="border-t border-slate-100 pt-3 flex items-center justify-between text-[10px] text-slate-400">
               <span>
                 {isAr
-                  ? `آخر تحديث للحركة: ${order.liveLocation?.lastUpdated ? new Date(order.liveLocation.lastUpdated).toLocaleTimeString() : (isAr ? 'الآن' : 'Şimdi')}`
-                  : `Son konum güncellemesi: ${order.liveLocation?.lastUpdated ? new Date(order.liveLocation.lastUpdated).toLocaleTimeString() : (isAr ? 'الآن' : 'Şimdi')}`}
+                  ? `آخر تحديث للحركة: ${order.liveLocation?.lastUpdated ? new Date(order.liveLocation.lastUpdated).toLocaleTimeString('en-US') : (isAr ? 'الآن' : 'Şimdi')}`
+                  : `Son konum güncellemesi: ${order.liveLocation?.lastUpdated ? new Date(order.liveLocation.lastUpdated).toLocaleTimeString('en-US') : (isAr ? 'الآن' : 'Şimdi')}`}
               </span>
               <span className="text-emerald-600 font-extrabold flex items-center gap-1">
                 <span className="w-1.5 h-1.5 bg-emerald-500 rounded-full animate-ping"></span>

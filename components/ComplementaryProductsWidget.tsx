@@ -74,7 +74,7 @@ export const ComplementaryProductsWidget: React.FC<ComplementaryProductsWidgetPr
                   }}
                   className="mt-2 w-full bg-slate-100 hover:bg-amber-500 hover:text-white text-slate-700 text-[10px] font-black py-1.5 px-2 rounded-xl transition flex items-center justify-center gap-1 cursor-pointer"
                 >
-                  <i className="fas fa-plus text-[9px]"></i>
+                  <i className="fas fa-plus text-[11px]"></i>
                   <span>{lang === 'ar' ? 'إضافة للطلب' : 'Ekle'}</span>
                 </button>
               )}

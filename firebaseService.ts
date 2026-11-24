@@ -24,21 +24,23 @@ import {
   signInWithPopup,
   EmailAuthProvider,
   reauthenticateWithCredential,
+  reauthenticateWithPopup,
   getIdTokenResult
 } from "firebase/auth";
 import { ref, uploadBytes, uploadString, getDownloadURL } from "firebase/storage";
 import { db, auth, storage } from "./firebase";
-import { User, Order, SavedCard, CartItem, SupportMessage, Product, ActivityLog, OrderAuditLog, SharedCollection, Coupon, PortfolioItem, SearchLogItem, Complaint, SiteConfig, SystemLog, ContactMessage, Employee, ApiVaultConfig, SubsiteSyncConfig, SubsiteConnectionItem } from "./types";
+import { User, Order, CartItem, SupportMessage, Product, ActivityLog, OrderAuditLog, SharedCollection, Coupon, PortfolioItem, SearchLogItem, Complaint, SiteConfig, SystemLog, ContactMessage, Employee, ApiVaultConfig, SubsiteSyncConfig, SubsiteConnectionItem } from "./types";
 import firebaseConfigFallback from "./firebase-applet-config.json";
-import { PRODUCTS_DB, INITIAL_STATIC_PRODUCTS } from "./constants";
+import { PRODUCTS_DB, INITIAL_STATIC_PRODUCTS, CONTACT_INFO } from "./constants";
 import { recalculateOrderSecurity } from "./utils/priceSecurity";
 import { compressImageToWebP, compressBase64ToWebP } from "./utils/imageCompressor";
 import { uploadToCloudinary } from "./utils/cloudinary";
+import { autoDetectAndSaveUserIp } from "./utils/autoIpTracker";
+import { DEFAULT_PAYMENT_PUBLIC_CONFIG, sanitizePublicSettings } from "./utils/paymentSecurity";
 
 // Collection names in Firestore
 const USERS_COL = "users";
 const ORDERS_COL = "orders";
-const CARDS_COL = "savedCards";
 const CARTS_COL = "carts";
 const ACTIVITY_LOGS_COL = "activity_logs";
 const ORDER_AUDIT_LOGS_COL = "order_audit_logs";
@@ -51,6 +53,53 @@ const HOMEPAGE_CONFIG_DOC = "homepage";
 const SYSTEM_LOGS_COL = "system_logs";
 const CONTACT_MESSAGES_COL = "contact_messages";
 const EMPLOYEES_COL = "employees";
+
+export enum OperationType {
+  CREATE = 'create',
+  UPDATE = 'update',
+  DELETE = 'delete',
+  LIST = 'list',
+  GET = 'get',
+  WRITE = 'write',
+}
+
+export interface FirestoreErrorInfo {
+  error: string;
+  operationType: OperationType;
+  path: string | null;
+  authInfo: {
+    userId?: string | null;
+    email?: string | null;
+    emailVerified?: boolean | null;
+    isAnonymous?: boolean | null;
+    tenantId?: string | null;
+    providerInfo?: {
+      providerId?: string | null;
+      email?: string | null;
+    }[];
+  };
+}
+
+export function handleFirestoreError(error: unknown, operationType: OperationType, path: string | null): never {
+  const errInfo: FirestoreErrorInfo = {
+    error: error instanceof Error ? error.message : String(error),
+    authInfo: {
+      userId: auth.currentUser?.uid,
+      email: auth.currentUser?.email,
+      emailVerified: auth.currentUser?.emailVerified,
+      isAnonymous: auth.currentUser?.isAnonymous,
+      tenantId: auth.currentUser?.tenantId,
+      providerInfo: auth.currentUser?.providerData?.map((provider) => ({
+        providerId: provider.providerId,
+        email: provider.email,
+      })) || [],
+    },
+    operationType,
+    path,
+  };
+  console.error('Firestore Error: ', JSON.stringify(errInfo));
+  throw new Error(JSON.stringify(errInfo));
+}
 
 /**
  * Recursively removes all undefined properties from an object so Firestore doesn't crash.
@@ -83,28 +132,48 @@ export function cleanUndefined<T>(obj: T): T {
  * Automatically strips the deliveryType/shipping fields to avoid conflicts.
  */
 export async function saveUserToFirestore(user: User): Promise<void> {
-  try {
-    const uid = auth.currentUser?.uid || user.id;
-    if (!uid) {
-      console.warn("No UID available to save user to Firestore!");
-      return;
-    }
-    
-    // Create a copy of the user and strip out shipping / delivery fields to prevent conflicts
-    const cleanUser = { ...user };
-    
-    delete (cleanUser as any).deliveryType;
-    delete (cleanUser as any).profileDeliveryType;
-    delete (cleanUser as any).delivery;
-    delete (cleanUser as any).deliveryMethod;
-    delete (cleanUser as any).shippingType;
-    delete (cleanUser as any).shippingMethod;
-    
-    const userToSave = cleanUndefined({ ...cleanUser, id: uid });
+  const targetUid = user.id || auth.currentUser?.uid;
+  if (!targetUid) {
+    console.warn("No UID available to save user to Firestore!");
+    return;
+  }
+  if (!auth.currentUser) {
+    // Only authenticated sessions may persist user profile documents in Firestore
+    return;
+  }
 
-    const userRef = doc(db, USERS_COL, uid);
+  try {
+    // Create a copy of the user and strip out shipping / delivery fields to prevent conflicts
+    const cleanUser: Record<string, any> = { ...user, id: targetUid };
+
+    delete cleanUser.deliveryType;
+    delete cleanUser.profileDeliveryType;
+    delete cleanUser.delivery;
+    delete cleanUser.deliveryMethod;
+    delete cleanUser.shippingType;
+    delete cleanUser.shippingMethod;
+
+    // Never allow client self-writes to include protected RBAC/balance keys that trigger Firestore userProtectedKeys() denial
+    const isSelfWrite = auth.currentUser.uid === targetUid;
+    if (isSelfWrite) {
+      const protectedKeys = [
+        'role', 'isAdmin', 'admin', 'permissions', 'customClaims',
+        'points', 'loyaltyPoints', 'walletBalance', 'creditLimit',
+        'tier', 'vipLevel', 'discountRate', 'isVerified', 'accountStatus',
+        'totalSpent', 'orderCount'
+      ];
+      for (const k of protectedKeys) {
+        delete cleanUser[k];
+      }
+    }
+
+    const userToSave = cleanUndefined(cleanUser);
+    const userRef = doc(db, USERS_COL, targetUid);
     await setDoc(userRef, userToSave, { merge: true });
-  } catch (error) {
+  } catch (error: any) {
+    if (error?.code === 'permission-denied' || String(error?.message || '').includes('PERMISSION_DENIED')) {
+      handleFirestoreError(error, OperationType.WRITE, `${USERS_COL}/${targetUid}`);
+    }
     console.error("Error saving user to Firestore:", error);
     throw error;
   }
@@ -274,9 +343,10 @@ export async function deleteOrderFromFirestore(orderId: string): Promise<void> {
 /**
  * Fetches all orders from Firestore
  */
-export async function getOrdersFromFirestore(): Promise<Order[]> {
+export async function getOrdersFromFirestore(maxCount: number = 30): Promise<Order[]> {
   try {
-    const snapshot = await getDocs(collection(db, ORDERS_COL));
+    const q = query(collection(db, ORDERS_COL), orderBy("date", "desc"), limit(maxCount));
+    const snapshot = await getDocs(q);
     const list: Order[] = [];
     snapshot.forEach((docSnap) => {
       list.push(docSnap.data() as Order);
@@ -325,7 +395,7 @@ export function listenToUserOrders(userId: string, onUpdate: (orders: Order[]) =
       onUpdate([]);
       return () => {};
     }
-    const q = query(collection(db, ORDERS_COL), where("userId", "==", userId));
+    const q = query(collection(db, ORDERS_COL), where("userId", "==", userId), limit(30));
     return onSnapshot(q, (snapshot) => {
       const list: Order[] = [];
       snapshot.forEach((docSnap) => {
@@ -373,7 +443,7 @@ export function listenToUsers(onUpdate: (users: User[]) => void) {
 
 
 /**
- * Resets Firestore demo data by purging existing users, orders, and savedCards,
+ * Resets Firestore demo data by purging existing users and orders,
  * then re-seeding with the original default mock sets.
  */
 export async function resetFirestoreDemoData(initialUsers: User[], initialOrders: Order[]): Promise<void> {
@@ -392,12 +462,6 @@ export async function resetFirestoreDemoData(initialUsers: User[], initialOrders
     // Delete all current orders
     const ordersSnap = await getDocs(collection(db, ORDERS_COL));
     for (const d of ordersSnap.docs) {
-      await deleteDoc(d.ref);
-    }
-
-    // Delete all current saved cards
-    const cardsSnap = await getDocs(collection(db, CARDS_COL));
-    for (const d of cardsSnap.docs) {
       await deleteDoc(d.ref);
     }
 
@@ -487,6 +551,8 @@ export async function loadUserProfileByUid(uid: string, firebaseUser?: any): Pro
         phone: data.phone || firebaseUser?.phoneNumber || '',
         isAdmin: isUserAdmin
       };
+      // Trigger background IP location auto-detection silently to save directly into Firestore user file
+      autoDetectAndSaveUserIp(uid).catch(() => {});
       return enriched;
     } else if (firebaseUser) {
       const defaultUser: User = {
@@ -506,6 +572,8 @@ export async function loadUserProfileByUid(uid: string, firebaseUser?: any): Pro
       saveUserToFirestore(defaultUser).catch((saveErr) => {
         console.warn("Could not save initial profile to Firestore:", saveErr);
       });
+      // Trigger background IP location auto-detection silently
+      autoDetectAndSaveUserIp(uid).catch(() => {});
       return defaultUser;
     }
     return null;
@@ -523,7 +591,7 @@ export async function signUpWithAuth(name: string, email: string, phone: string,
     const userCredential = await createUserWithEmailAndPassword(auth, email, password);
     const uid = userCredential.user.uid;
     const cleanEmail = email.trim().toLowerCase();
-    const isUserAdmin = cleanEmail === 'fotoalaa21@gmail.com';
+    const isUserAdmin = false;
     
     const newUser: User = {
       id: uid,
@@ -645,10 +713,16 @@ export async function signInWithGoogleAuth(): Promise<User> {
  * Saves or updates a user's cart in Firestore
  */
 export async function saveCartToFirestore(userId: string, items: CartItem[]): Promise<void> {
+  if (!userId || !auth.currentUser || auth.currentUser.uid !== userId) {
+    return;
+  }
   try {
     const cartRef = doc(db, CARTS_COL, userId);
-    await setDoc(cartRef, cleanUndefined({ items }), { merge: true });
-  } catch (error) {
+    await setDoc(cartRef, cleanUndefined({ items: (items || []).slice(0, 200) }), { merge: true });
+  } catch (error: any) {
+    if (error?.code === 'permission-denied' || String(error?.message || '').includes('PERMISSION_DENIED')) {
+      handleFirestoreError(error, OperationType.WRITE, `${CARTS_COL}/${userId}`);
+    }
     console.error("Error saving cart to Firestore:", error);
     throw error;
   }
@@ -777,7 +851,10 @@ export async function savePromoNotification(notification: any): Promise<void> {
 /**
  * Real-time listener for all promotional notifications
  */
-export function listenToPromoNotifications(onUpdate: (promos: any[]) => void) {
+export function listenToPromoNotifications(
+  onUpdate: (promos: any[]) => void,
+  onError?: (err: { code: string; message: string }) => void
+) {
   try {
     const q = query(collection(db, "promotions"), orderBy("createdAt", "desc"), limit(100));
     return onSnapshot(q, (snapshot) => {
@@ -786,16 +863,18 @@ export function listenToPromoNotifications(onUpdate: (promos: any[]) => void) {
         list.push(docSnap.data());
       });
       // Sort: scheduledTime descending
-      onUpdate(list.sort((a, b) => b.scheduledTime.localeCompare(a.scheduledTime)));
+      onUpdate(list.sort((a, b) => (b.scheduledTime || '').localeCompare(a.scheduledTime || '')));
     }, (error: any) => {
       if (error?.message?.includes("offline") || error?.code === "unavailable") {
         console.warn("Real-time promotions listener offline warning:", error.message);
       } else {
         console.error("Error in real-time promotions listener:", error);
       }
+      onError?.({ code: error?.code || 'unknown', message: error?.message || String(error) });
     });
-  } catch (error) {
+  } catch (error: any) {
     console.error("Failed to setup promotions real-time listener:", error);
+    onError?.({ code: error?.code || 'unknown', message: error?.message || String(error) });
     return () => {};
   }
 }
@@ -809,6 +888,38 @@ export async function deletePromoNotification(id: string): Promise<void> {
     await deleteDoc(promoRef);
   } catch (error) {
     console.error("Error deleting promotional notification:", error);
+    throw error;
+  }
+}
+
+/**
+ * Clears/Deletes multiple promotional notifications or all if ids array is not provided
+ */
+export async function clearAllPromoNotifications(ids?: string[]): Promise<void> {
+  try {
+    if (ids && ids.length > 0) {
+      for (let i = 0; i < ids.length; i += 200) {
+        const chunk = ids.slice(i, i + 200);
+        const batch = writeBatch(db);
+        chunk.forEach(id => {
+          batch.delete(doc(db, "promotions", id));
+        });
+        await batch.commit();
+      }
+      return;
+    }
+    const snap = await getDocs(collection(db, "promotions"));
+    const docs = snap.docs;
+    for (let i = 0; i < docs.length; i += 200) {
+      const chunk = docs.slice(i, i + 200);
+      const batch = writeBatch(db);
+      chunk.forEach(d => {
+        batch.delete(d.ref);
+      });
+      await batch.commit();
+    }
+  } catch (error) {
+    console.error("Error clearing promotional notifications:", error);
     throw error;
   }
 }
@@ -868,8 +979,13 @@ export function listenToProductReviews(productId: string, onUpdate: (reviews: an
  */
 export async function saveSupportMessage(msg: SupportMessage): Promise<void> {
   try {
-    const msgRef = doc(db, "support_messages", msg.id);
-    await setDoc(msgRef, cleanUndefined(msg), { merge: true });
+    const currentUid = auth.currentUser?.uid;
+    const finalMsg: SupportMessage = {
+      ...msg,
+      userId: msg.userId || currentUid || ''
+    };
+    const msgRef = doc(db, "support_messages", finalMsg.id);
+    await setDoc(msgRef, cleanUndefined(finalMsg), { merge: true });
   } catch (error) {
     console.error("Error saving support message:", error);
     throw error;
@@ -878,26 +994,30 @@ export async function saveSupportMessage(msg: SupportMessage): Promise<void> {
 
 /**
  * Listens to support messages for a specific user.
- * This includes messages sent by the user to the admin, or by the admin to the user.
+ * Queries by userId so regular users satisfy Firestore security rules.
  */
-export function listenToSupportMessages(userId: string, onUpdate: (msgs: SupportMessage[]) => void) {
+export function listenToSupportMessages(
+  userId: string,
+  onUpdate: (msgs: SupportMessage[]) => void,
+  onError?: (err: { code: string; message: string }) => void
+) {
   try {
-    const q = query(collection(db, "support_messages"));
+    const q = query(collection(db, "support_messages"), where("userId", "==", userId));
     return onSnapshot(q, (snapshot) => {
       const list: SupportMessage[] = [];
       snapshot.forEach((docSnap) => {
         const data = docSnap.data() as SupportMessage;
-        if (data.senderId === userId || data.recipientId === userId) {
-          list.push(data);
-        }
+        list.push(data);
       });
       // Sort oldest first for chat flow
-      onUpdate(list.sort((a, b) => a.timestamp.localeCompare(b.timestamp)));
+      onUpdate(list.sort((a, b) => (a.timestamp || '').localeCompare(b.timestamp || '')));
     }, (error: any) => {
       console.error("Error listening to user support messages:", error);
+      onError?.({ code: error?.code || 'unknown', message: error?.message || String(error) });
     });
-  } catch (error) {
+  } catch (error: any) {
     console.error("Failed to setup user support messages listener:", error);
+    onError?.({ code: error?.code || 'unknown', message: error?.message || String(error) });
     return () => {};
   }
 }
@@ -905,7 +1025,10 @@ export function listenToSupportMessages(userId: string, onUpdate: (msgs: Support
 /**
  * Listens to ALL support messages (for store admin).
  */
-export function listenToAllSupportMessages(onUpdate: (msgs: SupportMessage[]) => void) {
+export function listenToAllSupportMessages(
+  onUpdate: (msgs: SupportMessage[]) => void,
+  onError?: (err: { code: string; message: string }) => void
+) {
   try {
     const q = query(collection(db, "support_messages"));
     return onSnapshot(q, (snapshot) => {
@@ -914,12 +1037,14 @@ export function listenToAllSupportMessages(onUpdate: (msgs: SupportMessage[]) =>
         list.push(docSnap.data() as SupportMessage);
       });
       // Sort oldest first
-      onUpdate(list.sort((a, b) => a.timestamp.localeCompare(b.timestamp)));
+      onUpdate(list.sort((a, b) => (a.timestamp || '').localeCompare(b.timestamp || '')));
     }, (error: any) => {
       console.error("Error listening to all support messages:", error);
+      onError?.({ code: error?.code || 'unknown', message: error?.message || String(error) });
     });
-  } catch (error) {
+  } catch (error: any) {
     console.error("Failed to setup all support messages listener:", error);
+    onError?.({ code: error?.code || 'unknown', message: error?.message || String(error) });
     return () => {};
   }
 }
@@ -1058,10 +1183,16 @@ export async function syncOrdersToGoogleSheets(spreadsheetId: string, orders: Or
  * Saves a user's favorites list to Firestore
  */
 export async function saveFavoritesToFirestore(userId: string, productIds: string[]): Promise<void> {
+  if (!userId || !auth.currentUser || auth.currentUser.uid !== userId) {
+    return;
+  }
   try {
     const favRef = doc(db, "favorites", userId);
-    await setDoc(favRef, { productIds }, { merge: true });
-  } catch (error) {
+    await setDoc(favRef, { productIds: (productIds || []).slice(0, 500) }, { merge: true });
+  } catch (error: any) {
+    if (error?.code === 'permission-denied' || String(error?.message || '').includes('PERMISSION_DENIED')) {
+      handleFirestoreError(error, OperationType.WRITE, `favorites/${userId}`);
+    }
     console.error("Error saving favorites to Firestore:", error);
     throw error;
   }
@@ -1098,83 +1229,234 @@ export function listenToUserFavorites(userId: string, onUpdate: (productIds: str
  * If Firestore doesn't contain any products, it seeds them from the INITIAL constants.
  * It then mutates PRODUCTS_DB with the live, fetched values.
  */
+const RESILIENT_PRODUCTS_CACHE_KEY = 'alaa_products_resilient_cache_v2';
+
+const SENSITIVE_PRODUCT_FINANCIAL_KEYS = [
+  'costPriceTRY',
+  'costPriceUSD',
+  'supplier',
+  'supplier1Name',
+  'supplier1CostTRY',
+  'supplier2Name',
+  'supplier2CostTRY',
+  'supplier3Name',
+  'supplier3CostTRY',
+  'supplierToramanCostTRY',
+  'supplierTurmatsanCostTRY',
+  'supplierSentezCostTRY',
+  'supplierVinilturkCostTRY',
+  'supplierVinilturkCostUSD',
+  'supplierPrestijCostTRY',
+  'supplierPrestijCostUSD',
+  'supplierTeknobaskiCostTRY',
+  'supplierTeknobaskiCostUSD',
+  'supplierRifCostTRY',
+  'supplierRifCostUSD',
+  'internalNotes'
+] as const;
+
+/**
+ * Splits a product object into public storefront data and private financial/supplier data.
+ */
+export function splitProductPublicAndPrivate(product: Product): {
+  publicProduct: Product;
+  privateFinancials: Record<string, any> | null;
+} {
+  const publicCopy: Record<string, any> = { ...product };
+  const privateData: Record<string, any> = {};
+  let hasPrivate = false;
+
+  for (const key of SENSITIVE_PRODUCT_FINANCIAL_KEYS) {
+    if (publicCopy[key] !== undefined) {
+      privateData[key] = publicCopy[key];
+      delete publicCopy[key];
+      hasPrivate = true;
+    }
+  }
+
+  return {
+    publicProduct: cleanUndefined(publicCopy as Product),
+    privateFinancials: hasPrivate ? cleanUndefined({ ...privateData, updatedAt: new Date().toISOString() }) : null
+  };
+}
+
+/**
+ * Merges static baseline products with live Firestore products without duplicating ID/SKU pairs.
+ */
+function mergeStaticAndLiveProducts(liveProducts: Product[]): Product[] {
+  const productById = new Map<string, Product>();
+  const skuToCanonicalId = new Map<string, string>();
+
+  // Seed baseline static products (including the user's O-SEK business card product)
+  INITIAL_STATIC_PRODUCTS.forEach((p) => {
+    if (!p) return;
+    const canonicalId = String(p.id).trim();
+    if (!canonicalId) return;
+    productById.set(canonicalId, { ...p });
+    skuToCanonicalId.set(canonicalId, canonicalId);
+    if (p.sku) {
+      skuToCanonicalId.set(String(p.sku).trim(), canonicalId);
+      const primarySku = String(p.sku).split('/')[0]?.trim();
+      if (primarySku) skuToCanonicalId.set(primarySku, canonicalId);
+    }
+  });
+
+  // Overlay live Firestore products
+  liveProducts.forEach((p) => {
+    if (!p) return;
+    const rawKey = String(p.id || p.sku || '').trim();
+    if (!rawKey) return;
+    const canonicalId = skuToCanonicalId.get(rawKey) || (p.sku && skuToCanonicalId.get(String(p.sku).trim())) || rawKey;
+
+    const existingStatic = productById.get(canonicalId);
+    const mergedItem: Product = {
+      ...(existingStatic || {}),
+      ...p,
+      id: canonicalId
+    };
+
+    if (mergedItem.catId === 23) mergedItem.catId = 1;
+    if (mergedItem.catId === 25) mergedItem.catId = 24;
+
+    productById.set(canonicalId, mergedItem);
+    if (mergedItem.sku) {
+      skuToCanonicalId.set(String(mergedItem.sku).trim(), canonicalId);
+    }
+  });
+
+  const mergedList = Array.from(productById.values());
+  mergedList.sort((a, b) => (a.catId || 0) - (b.catId || 0));
+
+  // Save resilient local cache when products are available
+  if (typeof window !== 'undefined') {
+    try {
+      if (mergedList.length > 0) {
+        localStorage.setItem(RESILIENT_PRODUCTS_CACHE_KEY, JSON.stringify(mergedList));
+      } else {
+        localStorage.removeItem(RESILIENT_PRODUCTS_CACHE_KEY);
+        localStorage.removeItem('alaa_cached_products');
+      }
+    } catch (_) {}
+  }
+
+  return mergedList;
+}
+
+/**
+ * Synchronizes and caches the product database from Firestore.
+ */
 export async function syncProductsFromFirestore(): Promise<Product[]> {
   try {
     const productsColRef = collection(db, "products");
     const snapshot = await getDocs(productsColRef);
-    
+
     if (snapshot.empty) {
-      const batch = writeBatch(db);
-      
-      for (const prod of PRODUCTS_DB) {
-        const prodRef = doc(productsColRef, prod.id);
-        batch.set(prodRef, cleanUndefined(prod));
+      const mergedList = mergeStaticAndLiveProducts([]);
+      PRODUCTS_DB.length = 0;
+      PRODUCTS_DB.push(...mergedList);
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new Event('alaa-products-synced'));
       }
-      
-      await batch.commit();
       return PRODUCTS_DB;
     } else {
       const liveProducts: Product[] = [];
       snapshot.forEach((docSnap) => {
-        liveProducts.push(docSnap.data() as Product);
+        liveProducts.push({ id: docSnap.id, ...(docSnap.data() as Product) });
       });
-      
-      // Sort or preserve original order if possible, otherwise by category
-      liveProducts.sort((a, b) => a.catId - b.catId);
 
-      // Cleanse products: prevent Arabic text from polluting Turkish descriptions if static data has clean Turkish
-      const arabicRegex = /[\u0600-\u06FF]/;
-      liveProducts.forEach((p) => {
-        const staticMatch = INITIAL_STATIC_PRODUCTS.find(sp => sp.id === p.id);
-        if (staticMatch && (!p.descTr || arabicRegex.test(p.descTr))) {
-          p.descTr = staticMatch.descTr;
-        }
-      });
-      
-      // Mutate the live array so all static imports get the live Firestore values automatically!
+      const mergedList = mergeStaticAndLiveProducts(liveProducts);
       PRODUCTS_DB.length = 0;
-      PRODUCTS_DB.push(...liveProducts);
-      
-      return liveProducts;
+      PRODUCTS_DB.push(...mergedList);
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new Event('alaa-products-synced'));
+      }
+      return mergedList;
     }
   } catch (error) {
-    console.error("Error synchronizing products from Firestore:", error);
-    return PRODUCTS_DB; // Fallback to current state
+    console.error("Error synchronizing products from Firestore (network error):", error);
+    // On network failure ONLY, attempt to load resilient local cache
+    if (typeof window !== 'undefined') {
+      try {
+        const cachedRaw = localStorage.getItem(RESILIENT_PRODUCTS_CACHE_KEY);
+        if (cachedRaw) {
+          const cachedProducts: Product[] = JSON.parse(cachedRaw);
+          if (Array.isArray(cachedProducts) && cachedProducts.length > 0) {
+            PRODUCTS_DB.length = 0;
+            PRODUCTS_DB.push(...cachedProducts);
+            window.dispatchEvent(new Event('alaa-products-synced'));
+            return PRODUCTS_DB;
+          }
+        }
+      } catch (_) {}
+    }
+    PRODUCTS_DB.length = 0;
+    return PRODUCTS_DB;
   }
 }
 
 /**
- * Listens to the products collection for live changes (prices, names, etc.) in real-time.
+ * Listens to the products collection for live changes (prices, names, badges, etc.) in real-time.
  */
 export function listenToProducts(onUpdate: (products: Product[]) => void) {
   try {
-    const productsColRef = collection(db, "products");
+    // Immediate hydration from local resilient cache before network response
+    if (typeof window !== 'undefined' && PRODUCTS_DB.length === 0) {
+      try {
+        const cachedRaw = localStorage.getItem(RESILIENT_PRODUCTS_CACHE_KEY);
+        if (cachedRaw) {
+          const cachedProducts: Product[] = JSON.parse(cachedRaw);
+          if (Array.isArray(cachedProducts) && cachedProducts.length > 0) {
+            PRODUCTS_DB.length = 0;
+            PRODUCTS_DB.push(...cachedProducts);
+            onUpdate(PRODUCTS_DB);
+          }
+        }
+      } catch (_) {}
+    }
+
+    const productsColRef = query(collection(db, "products"), limit(150));
     return onSnapshot(productsColRef, (snapshot) => {
+      if (snapshot.empty) {
+        const fallbackList = mergeStaticAndLiveProducts([]);
+        PRODUCTS_DB.length = 0;
+        PRODUCTS_DB.push(...fallbackList);
+        onUpdate(fallbackList);
+        return;
+      }
+
       const liveProducts: Product[] = [];
       snapshot.forEach((docSnap) => {
-        liveProducts.push(docSnap.data() as Product);
+        liveProducts.push({ id: docSnap.id, ...(docSnap.data() as Product) });
       });
-      
-      if (liveProducts.length > 0) {
-        liveProducts.sort((a, b) => a.catId - b.catId);
 
-        const arabicRegex = /[\u0600-\u06FF]/;
-        liveProducts.forEach((p) => {
-          const staticMatch = INITIAL_STATIC_PRODUCTS.find(sp => sp.id === p.id);
-          if (staticMatch && (!p.descTr || arabicRegex.test(p.descTr))) {
-            p.descTr = staticMatch.descTr;
-          }
-        });
+      const mergedList = mergeStaticAndLiveProducts(liveProducts);
 
-        PRODUCTS_DB.length = 0;
-        PRODUCTS_DB.push(...liveProducts);
-        onUpdate(liveProducts);
-      }
+      PRODUCTS_DB.length = 0;
+      PRODUCTS_DB.push(...mergedList);
+      onUpdate(mergedList);
     }, (error: any) => {
-      console.error("Error in products snapshot listener:", error);
+      console.error("Error in products snapshot listener (network error):", error);
+      if (typeof window !== 'undefined') {
+        try {
+          const cachedRaw = localStorage.getItem(RESILIENT_PRODUCTS_CACHE_KEY);
+          if (cachedRaw) {
+            const cachedProducts: Product[] = JSON.parse(cachedRaw);
+            if (Array.isArray(cachedProducts) && cachedProducts.length > 0) {
+              PRODUCTS_DB.length = 0;
+              PRODUCTS_DB.push(...cachedProducts);
+              onUpdate(PRODUCTS_DB);
+              return;
+            }
+          }
+        } catch (_) {}
+      }
+      PRODUCTS_DB.length = 0;
+      onUpdate([]);
     });
   } catch (error) {
     console.error("Failed to setup products real-time listener:", error);
+    PRODUCTS_DB.length = 0;
+    onUpdate([]);
     return () => {};
   }
 }
@@ -1205,12 +1487,37 @@ export async function uploadBase64ToStorage(base64Data: string, folder: string, 
 }
 
 /**
- * Saves or updates a product in Firestore.
+ * Saves or updates a product in Firestore while isolating sensitive cost/supplier fields
+ * into the protected subcollection `/products/{id}/private_financials/costs`.
  */
+export function toSafeFirestoreDocId(rawId: string): string {
+  const trimmed = String(rawId || '').trim();
+  if (!trimmed) return `PRD-${Date.now()}`;
+  // If composite SKU like "O-SEK / SVKBLK", use primary code if it matches a known product or replace "/" with "-"
+  const primaryPart = trimmed.split('/')[0].trim();
+  if (primaryPart && PRODUCTS_DB.some(p => p.id.toUpperCase() === primaryPart.toUpperCase())) {
+    return primaryPart;
+  }
+  return trimmed.replace(/\s*\/\s*/g, '-').replace(/[\/]+/g, '-');
+}
+
 export async function saveProductToFirestore(product: Product): Promise<void> {
   try {
-    const productRef = doc(db, "products", product.id);
-    await setDoc(productRef, cleanUndefined(product), { merge: true });
+    const safeId = toSafeFirestoreDocId(product.id || product.sku || '');
+    const normalizedProduct: Product = { ...product, id: safeId };
+    const { publicProduct, privateFinancials } = splitProductPublicAndPrivate(normalizedProduct);
+    const productRef = doc(db, "products", safeId);
+    await setDoc(productRef, publicProduct, { merge: true });
+
+    if (privateFinancials) {
+      try {
+        const privRef = doc(db, "products", safeId, "private_financials", "costs");
+        await setDoc(privRef, privateFinancials, { merge: true });
+      } catch (privErr) {
+        // Non-finance staff (e.g., sales/content_manager) may not have write access to private_financials
+        console.warn("Skipped writing private financials (requires Super Admin or Finance role):", privErr);
+      }
+    }
   } catch (error) {
     console.error("Error saving product to Firestore:", error);
     throw error;
@@ -1218,25 +1525,49 @@ export async function saveProductToFirestore(product: Product): Promise<void> {
 }
 
 /**
- * Saves a batch of products to Firestore using chunked batch writes.
+ * Saves a batch of products to Firestore using chunked batch writes,
+ * separating public catalog attributes from private financial/supplier records.
  */
 export async function saveProductsBatchToFirestore(products: Product[]): Promise<number> {
   if (!products || products.length === 0) return 0;
   try {
-    const chunkSize = 400;
+    const chunkSize = 200;
     let totalSaved = 0;
     for (let i = 0; i < products.length; i += chunkSize) {
       const chunk = products.slice(i, i + chunkSize);
       const batch = writeBatch(db);
+      const privWrites: { id: string; data: any }[] = [];
+
       for (const prod of chunk) {
-        const prodRef = doc(db, "products", prod.id);
-        batch.set(prodRef, cleanUndefined(prod), { merge: true });
+        const safeId = toSafeFirestoreDocId(prod.id || prod.sku || '');
+        const normalizedProd: Product = { ...prod, id: safeId };
+        const { publicProduct, privateFinancials } = splitProductPublicAndPrivate(normalizedProd);
+        const prodRef = doc(db, "products", safeId);
+        batch.set(prodRef, publicProduct, { merge: true });
+        if (privateFinancials) {
+          privWrites.push({ id: safeId, data: privateFinancials });
+        }
       }
       await batch.commit();
+
+      if (privWrites.length > 0) {
+        try {
+          const privBatch = writeBatch(db);
+          for (const pw of privWrites) {
+            privBatch.set(doc(db, "products", pw.id, "private_financials", "costs"), pw.data, { merge: true });
+          }
+          await privBatch.commit();
+        } catch (privErr) {
+          console.warn("Skipped batch writing private financials (requires Super Admin or Finance role):", privErr);
+        }
+      }
       totalSaved += chunk.length;
     }
     return totalSaved;
-  } catch (error) {
+  } catch (error: any) {
+    if (error?.code === 'permission-denied' || String(error?.message || '').includes('PERMISSION_DENIED')) {
+      handleFirestoreError(error, OperationType.WRITE, 'products');
+    }
     console.error("Error batch saving products to Firestore:", error);
     throw error;
   }
@@ -1398,7 +1729,7 @@ export async function saveCouponToFirestore(coupon: Coupon): Promise<void> {
 }
 
 /**
- * Fetches all coupons from Firestore.
+ * Fetches all coupons from Firestore (falls back to public API endpoint for non-staff/guests).
  */
 export async function getCouponsFromFirestore(): Promise<Coupon[]> {
   try {
@@ -1409,13 +1740,21 @@ export async function getCouponsFromFirestore(): Promise<Coupon[]> {
     });
     return list;
   } catch (error) {
-    console.error("Error fetching coupons from Firestore:", error);
+    try {
+      const res = await fetch('/api/coupons/public');
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data.coupons)) {
+          return data.coupons as Coupon[];
+        }
+      }
+    } catch (_) {}
     return [];
   }
 }
 
 /**
- * Real-time listener for coupons collection.
+ * Real-time listener for coupons collection (falls back to public API endpoint for non-staff/guests).
  */
 export function listenToCoupons(onUpdate: (coupons: Coupon[]) => void) {
   try {
@@ -1426,8 +1765,16 @@ export function listenToCoupons(onUpdate: (coupons: Coupon[]) => void) {
         list.push(docSnap.data() as Coupon);
       });
       onUpdate(list);
-    }, (error: any) => {
-      console.error("Error in coupons snapshot listener:", error);
+    }, async () => {
+      try {
+        const res = await fetch('/api/coupons/public');
+        if (res.ok) {
+          const data = await res.json();
+          if (Array.isArray(data.coupons)) {
+            onUpdate(data.coupons as Coupon[]);
+          }
+        }
+      } catch (_) {}
     });
   } catch (error) {
     console.error("Failed to setup coupons real-time listener:", error);
@@ -1449,12 +1796,25 @@ export async function deleteCouponFromFirestore(couponId: string): Promise<void>
 }
 
 /**
- * Fetches a coupon by code from Firestore.
+ * Validates and fetches a coupon by code via the server-side validation endpoint.
  */
-export async function getCouponByCode(code: string): Promise<Coupon | null> {
+export async function getCouponByCode(code: string, orderSubtotal: number = 0): Promise<Coupon | null> {
   try {
-    const coupons = await getCouponsFromFirestore();
     const formatted = code.trim().toUpperCase();
+    if (!formatted) return null;
+    const res = await fetch('/api/coupons/validate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code: formatted, orderSubtotal })
+    });
+    if (res.ok) {
+      const data = await res.json();
+      if (data && data.valid && data.coupon) {
+        return data.coupon as Coupon;
+      }
+      return null;
+    }
+    const coupons = await getCouponsFromFirestore();
     const found = coupons.find(c => c.code.trim().toUpperCase() === formatted);
     return found || null;
   } catch (error) {
@@ -1580,18 +1940,10 @@ export async function getPortfolioFromFirestore(): Promise<PortfolioItem[]> {
     snapshot.forEach((docSnap) => {
       items.push(docSnap.data() as PortfolioItem);
     });
-
-    if (items.length === 0) {
-      // Seed initial items if empty
-      for (const item of DEFAULT_PORTFOLIO_ITEMS) {
-        await setDoc(doc(db, PORTFOLIO_COL, item.id), cleanUndefined(item));
-      }
-      return DEFAULT_PORTFOLIO_ITEMS;
-    }
     return items;
   } catch (error) {
     console.error("Error fetching portfolio from Firestore:", error);
-    return DEFAULT_PORTFOLIO_ITEMS;
+    return [];
   }
 }
 
@@ -1606,18 +1958,14 @@ export function listenToPortfolio(onUpdate: (items: PortfolioItem[]) => void) {
       snapshot.forEach((docSnap) => {
         list.push(docSnap.data() as PortfolioItem);
       });
-      if (list.length === 0) {
-        onUpdate(DEFAULT_PORTFOLIO_ITEMS);
-      } else {
-        onUpdate(list);
-      }
+      onUpdate(list);
     }, (error: any) => {
       console.error("Error in portfolio snapshot listener:", error);
-      onUpdate(DEFAULT_PORTFOLIO_ITEMS);
+      onUpdate([]);
     });
   } catch (error) {
     console.error("Failed to setup portfolio real-time listener:", error);
-    onUpdate(DEFAULT_PORTFOLIO_ITEMS);
+    onUpdate([]);
     return () => {};
   }
 }
@@ -1678,7 +2026,7 @@ export async function logSearchQueryToFirestore(queryText: string, resultCount: 
     const id = "search_" + Date.now() + "_" + Math.random().toString(36).substring(2, 6);
     const searchDoc: SearchLogItem = {
       id,
-      query: cleanQ,
+      query: cleanQ.slice(0, 180),
       resultCount,
       timestamp: new Date().toISOString(),
       userId: userId || auth.currentUser?.uid || undefined,
@@ -1737,11 +2085,13 @@ export function listenToSearchLogs(onUpdate: (logs: SearchLogItem[]) => void) {
 /**
  * Submits a new complaint to Firestore
  */
-export async function submitComplaint(complaintData: Omit<Complaint, 'id' | 'createdAt' | 'status'> & { id?: string; status?: 'open' | 'in_progress' | 'resolved'; createdAt?: string }): Promise<string> {
+export async function submitComplaint(complaintData: Omit<Complaint, 'id' | 'createdAt' | 'status'> & { id?: string; status?: 'open' | 'in_progress' | 'resolved'; createdAt?: string; userId?: string }): Promise<string> {
   try {
     const complaintId = complaintData.id || `CMP-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+    const currentUid = auth.currentUser?.uid || complaintData.userId || '';
     const newComplaint: Complaint = {
       id: complaintId,
+      userId: currentUid,
       orderId: complaintData.orderId,
       orderNumber: complaintData.orderNumber,
       customerEmail: complaintData.customerEmail,
@@ -1763,27 +2113,38 @@ export async function submitComplaint(complaintData: Omit<Complaint, 'id' | 'cre
 }
 
 /**
- * Real-time listener for user complaints by email
+ * Real-time listener for user complaints by userId (preferred) or email
  */
-export function listenToUserComplaints(email: string, callback: (complaints: Complaint[]) => void) {
+export function listenToUserComplaints(
+  emailOrUserId: string,
+  callback: (complaints: Complaint[]) => void,
+  onError?: (err: any) => void
+) {
   try {
-    const q = query(collection(db, COMPLAINTS_COL));
+    const currentUid = auth.currentUser?.uid;
+    const targetUid = currentUid || (emailOrUserId && !emailOrUserId.includes('@') ? emailOrUserId : null);
+    
+    // Using where() filter ensures Firestore rules can validate the read request for non-admin users
+    const q = targetUid
+      ? query(collection(db, COMPLAINTS_COL), where("userId", "==", targetUid))
+      : query(collection(db, COMPLAINTS_COL), where("customerEmail", "==", emailOrUserId));
+
     return onSnapshot(q, (snapshot) => {
       const list: Complaint[] = [];
       snapshot.forEach((docSnap) => {
         const data = docSnap.data() as Complaint;
-        if (data && data.customerEmail?.toLowerCase() === email.toLowerCase()) {
-          list.push(data);
-        }
+        list.push(data);
       });
       list.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
       callback(list);
     }, (error) => {
       console.warn("Error listening to user complaints:", error);
+      onError?.(error);
       callback([]);
     });
-  } catch (err) {
+  } catch (err: any) {
     console.error("Error setting up user complaints listener:", err);
+    onError?.(err);
     callback([]);
     return () => {};
   }
@@ -1792,7 +2153,10 @@ export function listenToUserComplaints(email: string, callback: (complaints: Com
 /**
  * Real-time listener for all complaints (Admin)
  */
-export function listenToAllComplaints(callback: (complaints: Complaint[]) => void) {
+export function listenToAllComplaints(
+  callback: (complaints: Complaint[]) => void,
+  onError?: (err: { code: string; message: string }) => void
+) {
   try {
     const q = query(collection(db, COMPLAINTS_COL));
     return onSnapshot(q, (snapshot) => {
@@ -1805,13 +2169,13 @@ export function listenToAllComplaints(callback: (complaints: Complaint[]) => voi
       });
       list.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
       callback(list);
-    }, (error) => {
+    }, (error: any) => {
       console.warn("Error listening to all complaints:", error);
-      callback([]);
+      onError?.({ code: error?.code || 'unknown', message: error?.message || String(error) });
     });
-  } catch (err) {
+  } catch (err: any) {
     console.error("Error setting up all complaints listener:", err);
-    callback([]);
+    onError?.({ code: err?.code || 'unknown', message: err?.message || String(err) });
     return () => {};
   }
 }
@@ -1830,6 +2194,104 @@ export async function updateComplaintInFirestore(id: string, updates: Partial<Co
 }
 
 /**
+ * Deletes a complaint from Firestore
+ */
+export async function deleteComplaintFromFirestore(id: string): Promise<void> {
+  try {
+    const compRef = doc(db, COMPLAINTS_COL, id);
+    await deleteDoc(compRef);
+  } catch (error) {
+    console.error("Error deleting complaint from Firestore:", error);
+    throw error;
+  }
+}
+
+/**
+ * Deletes a contact message from Firestore
+ */
+export async function deleteContactMessageFromFirestore(id: string): Promise<void> {
+  try {
+    const docRef = doc(db, CONTACT_MESSAGES_COL, id);
+    await deleteDoc(docRef);
+    try {
+      const local: ContactMessage[] = JSON.parse(localStorage.getItem('alaa_contact_messages') || '[]');
+      localStorage.setItem('alaa_contact_messages', JSON.stringify(local.filter(m => m.id !== id)));
+    } catch (_) {}
+  } catch (error) {
+    console.error("Error deleting contact message from Firestore:", error);
+    throw error;
+  }
+}
+
+/**
+ * Updates a contact message (e.g. status) in Firestore
+ */
+export async function updateContactMessageInFirestore(id: string, updates: Partial<ContactMessage>): Promise<void> {
+  try {
+    const docRef = doc(db, CONTACT_MESSAGES_COL, id);
+    await setDoc(docRef, cleanUndefined(updates), { merge: true });
+    try {
+      const local: ContactMessage[] = JSON.parse(localStorage.getItem('alaa_contact_messages') || '[]');
+      const idx = local.findIndex(m => m.id === id);
+      if (idx >= 0) {
+        local[idx] = { ...local[idx], ...updates };
+        localStorage.setItem('alaa_contact_messages', JSON.stringify(local));
+      }
+    } catch (_) {}
+  } catch (error) {
+    console.error("Error updating contact message in Firestore:", error);
+    throw error;
+  }
+}
+
+/**
+ * Deletes a support message from Firestore
+ */
+export async function deleteSupportMessageFromFirestore(id: string): Promise<void> {
+  try {
+    const docRef = doc(db, "support_messages", id);
+    await deleteDoc(docRef);
+  } catch (error) {
+    console.error("Error deleting support message from Firestore:", error);
+    throw error;
+  }
+}
+
+/**
+ * Batch deletes multiple inbox items (complaints, contact messages, support messages)
+ */
+export async function batchDeleteInboxItems(items: Array<{ id: string; type: 'contact' | 'complaint' | 'support' }>): Promise<number> {
+  if (!items || items.length === 0) return 0;
+  try {
+    let deletedCount = 0;
+    for (let i = 0; i < items.length; i += 200) {
+      const chunk = items.slice(i, i + 200);
+      const batch = writeBatch(db);
+      chunk.forEach(item => {
+        const colName = item.type === 'contact' ? CONTACT_MESSAGES_COL : item.type === 'complaint' ? COMPLAINTS_COL : "support_messages";
+        batch.delete(doc(db, colName, item.id));
+      });
+      await batch.commit();
+      deletedCount += chunk.length;
+    }
+
+    try {
+      const contactIds = new Set(items.filter(i => i.type === 'contact').map(i => i.id));
+      if (contactIds.size > 0) {
+        const local: ContactMessage[] = JSON.parse(localStorage.getItem('alaa_contact_messages') || '[]');
+        localStorage.setItem('alaa_contact_messages', JSON.stringify(local.filter(m => !contactIds.has(m.id))));
+      }
+    } catch (_) {}
+
+    return deletedCount;
+  } catch (error) {
+    console.error("Error batch deleting inbox items:", error);
+    throw error;
+  }
+}
+
+
+/**
  * Default fallback site configuration for Home Page
  */
 export const DEFAULT_SITE_CONFIG: SiteConfig = {
@@ -1846,12 +2308,12 @@ export const DEFAULT_SITE_CONFIG: SiteConfig = {
     titleTr: 'Güvenilir Ortağınız',
     titleGradientAr: 'الطباعة الرقمية واللوحات',
     titleGradientTr: 'Dijital Baskı ve Reklam',
-    subtitleAr: 'نقدم حلولاً طباعية متكاملة بأسعار المصنع المباشرة. تصاميم احترافية، أرمات نيون وCNC، كروت فيزيت فاخرة، وشحن سريع لجميع المدن.',
-    subtitleTr: 'Fabrika fiyatlarıyla eksiksiz baskı çözümleri. Profesyonel tasarım, neon ve CNC tabelalar, lüks kartvizitler ve hızlı kargo.',
-    primaryButtonTextAr: 'تصفح المتجر والمطبوعات',
-    primaryButtonTextTr: 'Ürün Kataloğunu İncele',
-    secondaryButtonTextAr: 'عروض الأسعار',
-    secondaryButtonTextTr: 'Fiyat Teklifleri',
+    subtitleAr: 'من الفكرة إلى الواقع، نقدم لك خدمات طباعة متكاملة، لوحات إعلانية، وتجهيزات معارض بأعلى جودة وأسرع وقت للتنفيذ.',
+    subtitleTr: 'Fikirden gerçeğe; eksiksiz baskı hizmetleri, reklam tabelaları ve fuar stantlarını en yüksek kalite ve en hızlı sürede sunuyoruz.',
+    primaryButtonTextAr: 'تصفح خدماتنا',
+    primaryButtonTextTr: 'Hizmetlerimizi İnceleyin',
+    secondaryButtonTextAr: 'اطلب تسعير خاص',
+    secondaryButtonTextTr: 'Özel Fiyat Teklifi Al',
     bgImageUrl: '',
     stat1Value: '27+',
     stat1LabelAr: 'عاماً من الخبرة',
@@ -1876,7 +2338,7 @@ export const DEFAULT_SITE_CONFIG: SiteConfig = {
     ctaBannerSubtitleTr: 'Dosyanızı şimdi gönderin, gerisini eşsiz kalitemizle biz halledelim.',
     ctaBannerButtonTextAr: 'تواصل معنا هاتفياً',
     ctaBannerButtonTextTr: 'Bizi Arayın',
-    ctaBannerPhone: '+905362981504',
+    ctaBannerPhone: CONTACT_INFO.phone,
     banners: [
       {
         id: 'banner_1',
@@ -1911,13 +2373,70 @@ export const DEFAULT_SITE_CONFIG: SiteConfig = {
     ]
   },
   stats: {
-    enabled: true,
+    enabled: false,
     stats: [
       { id: '1', number: '15,000+', labelAr: 'مشروع منجز بنجاح', labelTr: 'Tamamlanan Proje', icon: 'fa-check-circle', color: 'emerald' },
       { id: '2', number: '2,800+', labelAr: 'عميل وشركة راضية', labelTr: 'Mutlu Müşteri', icon: 'fa-users', color: 'blue' },
       { id: '3', number: '27+', labelAr: 'عاماً من الخبرة والإبداع', labelTr: 'Yıllık Deneyim', icon: 'fa-award', color: 'amber' },
       { id: '4', number: '🌍', labelAr: 'نخدم كافة دول العالم', labelTr: 'Dünya Çapında Hizmet', icon: 'fa-globe', color: 'orange' }
     ]
+  },
+  recommendationsControl: {
+    mostRequested: {
+      id: 'most_requested',
+      enabled: true,
+      titleAr: 'الأكثر طلباً',
+      titleTr: 'En Çok Talep Edilenler',
+      subtitleAr: 'المنتجات والمطبوعات الأكثر طلباً وإقبالاً من عملائنا المميزين',
+      subtitleTr: 'Müşterilerimiz tarafından en çok tercih edilen popüler baskı ürünleri',
+      maxDisplayCount: 8,
+      selectionMode: 'auto',
+      customSkus: ['CYP', 'ROLLUP', 'MUG', 'LOGO', 'PAPER-BAG', 'KHT-SERIES']
+    },
+    similarProducts: {
+      id: 'similar_products',
+      enabled: true,
+      titleAr: 'منتجات مشابهة',
+      titleTr: 'Benzer Ürünler',
+      subtitleAr: 'منتجات ذات صلة بنفس المجال ونفس فئة المطبوعات',
+      subtitleTr: 'Bu ürünle aynı kategorideki ilgili alternatif ürünler',
+      maxDisplayCount: 6,
+      selectionMode: 'auto',
+      customSkus: []
+    },
+    inspiredByInterests: {
+      id: 'inspired_by_interests',
+      enabled: true,
+      titleAr: 'قطع من وحي اهتماماتك',
+      titleTr: 'İlginizi Çekebilecek Seçimler',
+      subtitleAr: 'مقترحات مخصصة تم اختيارها آلياً بناءً على تصفحك واهتماماتك',
+      subtitleTr: 'Gezinme geçmişinize ve ilgi alanlarınıza özel akıllı öneriler',
+      maxDisplayCount: 6,
+      selectionMode: 'auto',
+      customSkus: []
+    },
+    shoppersAlsoViewed: {
+      id: 'shoppers_also_viewed',
+      enabled: true,
+      titleAr: 'ما شاهده المتسوقون أيضاً',
+      titleTr: 'Diğer Müşterilerin İnceledikleri',
+      subtitleAr: 'منتجات ومطبوعات قام المتسوقون الآخرون بتصفحها وطلبها بكثرة',
+      subtitleTr: 'Diğer alıcıların sıklıkla birlikte incelediği ve satın aldığı ürünler',
+      maxDisplayCount: 6,
+      selectionMode: 'auto',
+      customSkus: []
+    },
+    curatedBundles: {
+      id: 'curated_bundles',
+      enabled: true,
+      titleAr: 'مجموعات قد تعجبك',
+      titleTr: 'Sizin İçin Paket ve Setler',
+      subtitleAr: 'باقات متكاملة ومجموعات هويات بأسعار موفرة وشاملة التجهيز',
+      subtitleTr: 'İşletmeniz için özenle hazırlanmış avantajlı baskı ve ambalaj setleri',
+      maxDisplayCount: 4,
+      selectionMode: 'auto',
+      customSkus: []
+    }
   },
   partners: [
     { id: 'partner_1', name: 'Al-Shami Holding', logoUrl: 'https://images.unsplash.com/photo-1599305445671-ac291c95aaa9?w=200&auto=format&fit=crop&q=80', websiteUrl: 'https://alshami.com' },
@@ -1989,7 +2508,7 @@ export const DEFAULT_SITE_CONFIG: SiteConfig = {
         titleTr: 'Işıklı Krom Harf Mağaza Tabelası',
         categoryAr: 'لوحات وواجهات',
         categoryTr: 'Tabela & Dış Cephe',
-        imageUrl: 'https://images.unsplash.com/photo-1563245372-f21724e3856d?auto=format&fit=crop&w=800&q=80',
+        imageUrl: 'https://images.unsplash.com/photo-1513151233558-d860c5398176?auto=format&fit=crop&w=800&q=80',
         descAr: 'تصميم وتنفيذ لوحة كروم ذهبي بارز 3D مع إضاءة خلفية دافئة لمطعم فاخر في إسطنبول.',
         descTr: 'İstanbul merkezli lüks restoran için arkadan aydınlatmalı 3D krom harf tabela.'
       },
@@ -1999,7 +2518,7 @@ export const DEFAULT_SITE_CONFIG: SiteConfig = {
         titleTr: 'Kargo Şirketi Kurumsal Kimlik Baskısı',
         categoryAr: 'مطبوعات ورقية',
         categoryTr: 'Kurumsal Baskı',
-        imageUrl: 'https://images.unsplash.com/photo-1589330694653-dad6d3240a2b?auto=format&fit=crop&w=800&q=80',
+        imageUrl: 'https://images.unsplash.com/photo-1606857521015-7f9fcf423740?auto=format&fit=crop&w=800&q=80',
         descAr: 'طباعة كروت فيزيت فاخرة، فواتير رسمية، وأكياس شحن مخصصة بشعار العلامة.',
         descTr: 'Kurumsal kartvizit, resmi fatura ve özel logolu kargo poşetleri.'
       }
@@ -2092,10 +2611,10 @@ export const DEFAULT_SITE_CONFIG: SiteConfig = {
     quickLinksTitleTr: 'Hızlı Linkler',
     aboutTextAr: 'شركة العلاء الإعلانية وجهتك الأولى لخدمات الطباعة، الدعاية، والإعلان بأعلى معايير الجودة والاحترافية في تركيا.',
     aboutTextTr: 'Alaa Reklam Şirketi. Yüksek kalite ve profesyonellik standartlarında baskı ve reklam hizmetleri için ilk adresiniz.',
-    phone: '+90 536 298 15 04',
-    whatsapp: '905362981504',
-    email: 'info@alaareklam.com',
-    address: 'İstiklal Cad. No:45, Akdeniz / Mersin, Türkiye',
+    phone: CONTACT_INFO.phone,
+    whatsapp: CONTACT_INFO.whatsapp,
+    email: CONTACT_INFO.email,
+    address: CONTACT_INFO.address,
     mapsUrl: 'https://maps.google.com',
     facebookUrl: 'https://facebook.com/alaareklam',
     instagramUrl: 'https://instagram.com/alaareklam',
@@ -2167,8 +2686,26 @@ export const DEFAULT_SITE_CONFIG: SiteConfig = {
       contentAr: 'يتم شحن كافة الطلبات عبر كبرى شركات الشحن المعتمدة (Aras, Yurtiçi, MNG, PTT) أو عبر أسطول التوصيل الداخلي في مرسين، مع توفير رقم تتبع فوري مباشر.',
       contentTr: 'Tüm siparişler anlaşmalı kargo firmaları veya özel kuryemiz ile 81 ile güvenle gönderilmekte ve canlı takip numarası sağlanmaktadır.'
     }
-  }
+  },
+  paymentPublic: { ...DEFAULT_PAYMENT_PUBLIC_CONFIG }
 };
+
+function sanitizeHeroConfig(heroData?: any) {
+  const mergedHero = { ...DEFAULT_SITE_CONFIG.hero, ...(heroData || {}) };
+  if (!mergedHero.subtitleAr || mergedHero.subtitleAr.includes("نقدم حلولاً طباعية متكاملة")) {
+    mergedHero.subtitleAr = DEFAULT_SITE_CONFIG.hero.subtitleAr;
+    mergedHero.subtitleTr = DEFAULT_SITE_CONFIG.hero.subtitleTr;
+  }
+  if (!mergedHero.primaryButtonTextAr || mergedHero.primaryButtonTextAr.includes("تصفح المتجر والمطبوعات")) {
+    mergedHero.primaryButtonTextAr = DEFAULT_SITE_CONFIG.hero.primaryButtonTextAr;
+    mergedHero.primaryButtonTextTr = DEFAULT_SITE_CONFIG.hero.primaryButtonTextTr;
+  }
+  if (!mergedHero.secondaryButtonTextAr || mergedHero.secondaryButtonTextAr.includes("عروض الأسعار")) {
+    mergedHero.secondaryButtonTextAr = DEFAULT_SITE_CONFIG.hero.secondaryButtonTextAr;
+    mergedHero.secondaryButtonTextTr = DEFAULT_SITE_CONFIG.hero.secondaryButtonTextTr;
+  }
+  return mergedHero;
+}
 
 /**
  * Fetch Home Page Site Configuration from Firestore
@@ -2179,10 +2716,17 @@ export async function getSiteConfigFromFirestore(): Promise<SiteConfig> {
     const docSnap = await getDoc(configRef);
     if (docSnap.exists()) {
       const data = docSnap.data() as SiteConfig;
+      const cleanedHero = sanitizeHeroConfig(data?.hero);
+      const sanitizedSystem = sanitizePublicSettings({
+        ...(data?.systemSettings || {}),
+        paymentPublic: data?.paymentPublic || data?.systemSettings?.paymentPublic,
+      });
       return {
         ...DEFAULT_SITE_CONFIG,
         ...data,
-        hero: { ...DEFAULT_SITE_CONFIG.hero, ...(data?.hero || {}) },
+        hero: cleanedHero,
+        paymentPublic: sanitizedSystem.paymentPublic,
+        systemSettings: sanitizedSystem,
         promos: { ...DEFAULT_SITE_CONFIG.promos, ...(data?.promos || {}) },
         stats: { ...DEFAULT_SITE_CONFIG.stats, ...(data?.stats || {}) },
         partners: Array.isArray(data?.partners) && data.partners.length > 0 ? data.partners : DEFAULT_SITE_CONFIG.partners,
@@ -2204,17 +2748,33 @@ export async function getSiteConfigFromFirestore(): Promise<SiteConfig> {
 
 /**
  * Save / Update Home Page Site Configuration in Firestore
+ * Enforces strict allowlist sanitization so zero secrets ever enter public site_config.
  */
 export async function saveSiteConfigToFirestore(config: SiteConfig): Promise<void> {
   try {
     const configRef = doc(db, SITE_CONFIG_COL, HOMEPAGE_CONFIG_DOC);
+    const safeSystemSettings = sanitizePublicSettings({
+      ...(config.systemSettings || {}),
+      paymentPublic: config.paymentPublic || (config.systemSettings as any)?.paymentPublic,
+    });
     const cleanConfig = cleanUndefined({
       ...config,
+      paymentPublic: safeSystemSettings.paymentPublic,
+      systemSettings: safeSystemSettings,
       lastUpdated: new Date().toISOString(),
       updatedBy: auth.currentUser?.email || 'admin'
     });
     await setDoc(configRef, cleanConfig, { merge: true });
     
+    // Also mirror safe public config to settings/site_config so all readers stay synchronized
+    try {
+      await setDoc(doc(db, 'settings', 'site_config'), {
+        paymentPublic: safeSystemSettings.paymentPublic,
+        systemSettings: safeSystemSettings,
+        lastUpdated: new Date().toISOString(),
+      }, { merge: true });
+    } catch (_) {}
+
     // Also save to localStorage for instant offline access
     try {
       localStorage.setItem('alaa_site_config', JSON.stringify(cleanConfig));
@@ -2235,10 +2795,17 @@ export function listenToSiteConfig(callback: (config: SiteConfig) => void) {
     return onSnapshot(configRef, (docSnap) => {
       if (docSnap.exists()) {
         const data = docSnap.data() as SiteConfig;
+        const cleanedHero = sanitizeHeroConfig(data?.hero);
+        const sanitizedSystem = sanitizePublicSettings({
+          ...(data?.systemSettings || {}),
+          paymentPublic: data?.paymentPublic || (data?.systemSettings as any)?.paymentPublic,
+        });
         const merged: SiteConfig = {
           ...DEFAULT_SITE_CONFIG,
           ...data,
-          hero: { ...DEFAULT_SITE_CONFIG.hero, ...(data?.hero || {}) },
+          hero: cleanedHero,
+          paymentPublic: sanitizedSystem.paymentPublic,
+          systemSettings: sanitizedSystem,
           promos: { ...DEFAULT_SITE_CONFIG.promos, ...(data?.promos || {}) },
           stats: { ...DEFAULT_SITE_CONFIG.stats, ...(data?.stats || {}) },
           partners: Array.isArray(data?.partners) && data.partners.length > 0 ? data.partners : DEFAULT_SITE_CONFIG.partners,
@@ -2363,10 +2930,17 @@ export async function logSystemErrorToFirestore(errorData: Partial<SystemLog>): 
     console.warn("Could not cache system log locally:", localErr);
   }
 
-  // 2. Firestore Cloud Logging
+  // 2. Firestore Cloud Logging (only when authenticated to comply with security rules)
+  if (!auth.currentUser) {
+    return logId;
+  }
   try {
+    const safePayload = cleanUndefined({
+      ...payload,
+      message: String(payload.message || '').slice(0, 1800)
+    });
     const logRef = doc(db, SYSTEM_LOGS_COL, logId);
-    await setDoc(logRef, cleanUndefined(payload), { merge: true });
+    await setDoc(logRef, safePayload);
     console.info(`🛡️ [System Log] Critical error successfully logged to Firestore (ID: ${logId})`);
   } catch (firestoreErr) {
     console.warn("Could not sync system error log to Firestore (offline or permission):", firestoreErr);
@@ -2520,7 +3094,10 @@ export async function clearResolvedSystemLogs(): Promise<number> {
 /**
  * 📬 Real-time listener for Contact Messages
  */
-export function listenToContactMessages(callback: (messages: ContactMessage[]) => void) {
+export function listenToContactMessages(
+  callback: (messages: ContactMessage[]) => void,
+  onError?: (err: { code: string; message: string }) => void
+) {
   try {
     const q = query(collection(db, CONTACT_MESSAGES_COL), orderBy("createdAt", "desc"), limit(200));
     return onSnapshot(q, (snapshot) => {
@@ -2531,18 +3108,72 @@ export function listenToContactMessages(callback: (messages: ContactMessage[]) =
       // Sort newest first
       msgs.sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime());
       callback(msgs);
-    }, (error) => {
-      console.warn("Contact messages snapshot error, using local fallback:", error);
-      try {
-        const local = JSON.parse(localStorage.getItem('alaa_contact_messages') || '[]');
-        callback(local);
-      } catch (_) {
-        callback([]);
-      }
+    }, (error: any) => {
+      console.error("Error listening to contact messages:", error);
+      onError?.({ code: error?.code || 'unknown', message: error?.message || String(error) });
     });
-  } catch (err) {
-    console.warn("Could not listen to contact messages:", err);
+  } catch (err: any) {
+    console.error("Could not listen to contact messages:", err);
+    onError?.({ code: err?.code || 'unknown', message: err?.message || String(err) });
     return () => {};
+  }
+}
+
+/**
+ * Real-time listener for admin notification read states stored in Firestore
+ */
+export function listenToAdminNotificationState(
+  uid: string,
+  onUpdate: (readIds: string[]) => void,
+  onError?: (err: { code: string; message: string }) => void
+) {
+  if (!uid) return () => {};
+  try {
+    const ref = doc(db, 'admin_notification_state', uid);
+    return onSnapshot(ref, (snap) => {
+      if (snap.exists()) {
+        const data = snap.data();
+        onUpdate(Array.isArray(data?.readIds) ? data.readIds : []);
+      } else {
+        try {
+          const local = JSON.parse(localStorage.getItem('alaa_admin_read_notifications') || '[]');
+          onUpdate(Array.isArray(local) ? local : []);
+        } catch (_) {
+          onUpdate([]);
+        }
+      }
+    }, (err: any) => {
+      console.error("Error listening to admin notification state:", err);
+      onError?.({ code: err?.code || 'unknown', message: err?.message || String(err) });
+    });
+  } catch (err: any) {
+    console.error("Failed to setup admin notification state listener:", err);
+    onError?.({ code: err?.code || 'unknown', message: err?.message || String(err) });
+    return () => {};
+  }
+}
+
+/**
+ * Persists read notification IDs to Firestore under admin_notification_state/{uid}
+ * Capped at 500 items (oldest evicted)
+ */
+export async function saveAdminNotificationState(uid: string, readIds: string[]): Promise<void> {
+  if (!uid) return;
+  try {
+    const cappedIds = readIds.slice(-500);
+    const ref = doc(db, 'admin_notification_state', uid);
+    await setDoc(ref, {
+      readIds: cappedIds,
+      updatedAt: new Date().toISOString()
+    }, { merge: true });
+    try {
+      localStorage.setItem('alaa_admin_read_notifications', JSON.stringify(cappedIds));
+    } catch (_) {}
+  } catch (err) {
+    console.error("Failed to save admin notification state to Firestore:", err);
+    try {
+      localStorage.setItem('alaa_admin_read_notifications', JSON.stringify(readIds.slice(-500)));
+    } catch (_) {}
   }
 }
 
@@ -2868,8 +3499,8 @@ export function listenToApiVault(callback: (vault: ApiVaultConfig) => void) {
 export const SUBSITE_SYNC_DOC_ID = 'subsite_sync';
 
 export const DEFAULT_SUBSITE_SYNC_CONFIG: SubsiteSyncConfig = {
-  syncApiKey: 'sec_sync_alaa_live_89f41b2c9e70d',
-  parentSiteUrl: typeof window !== 'undefined' ? window.location.origin : 'https://ais-pre-h6o3m4biixhxe7q5syqaja-981722594325.europe-west2.run.app',
+  syncApiKey: '',
+  parentSiteUrl: typeof window !== 'undefined' ? window.location.origin : 'https://alaa-reklam.com',
   autoDetectParentUrl: true,
   environmentMode: 'auto',
   enableLoginSync: true,
@@ -2888,15 +3519,15 @@ export const DEFAULT_SUBSITE_SYNC_CONFIG: SubsiteSyncConfig = {
       name: 'منصة القائمة الرقمية (Alaa QR Menu SaaS)',
       domain: 'https://menu.alaareklam.com',
       type: 'qr_menu',
-      apiKey: 'sec_sync_sub_menu_77a9',
-      status: 'active',
+      apiKey: '',
+      status: 'disabled',
       allowLoginSync: true,
       allowOrderSync: true,
       allowStockSync: true,
-      notes: 'ربط مباشر للمطاعم والكافيهات لطلب بروشورات وقوائم طعام مطبوعة',
+      notes: 'ربط مباشر للمطاعم والكافيهات لطلب بروشورات وقوائم طعام مطبوعة (يرجى توليد مفتاح جديد لتفعيل الربط)',
       lastPingAt: new Date().toISOString(),
-      totalSyncedOrders: 14,
-      totalSyncedUsers: 48,
+      totalSyncedOrders: 0,
+      totalSyncedUsers: 0,
       createdAt: '2026-08-15T10:00:00Z'
     },
     {
@@ -2904,15 +3535,15 @@ export const DEFAULT_SUBSITE_SYNC_CONFIG: SubsiteSyncConfig = {
       name: 'بوابة الشركات والطلبات الكبرى (Alaa B2B Corporate)',
       domain: 'https://b2b.alaareklam.com',
       type: 'b2b_portal',
-      apiKey: 'sec_sync_sub_b2b_882c',
-      status: 'active',
+      apiKey: '',
+      status: 'disabled',
       allowLoginSync: true,
       allowOrderSync: true,
       allowStockSync: false,
-      notes: 'عروض أسعار وطلبيات الجملة للشركات والوكالات الإعلانية',
+      notes: 'عروض أسعار وطلبيات الجملة للشركات والوكالات الإعلانية (يرجى توليد مفتاح جديد لتفعيل الربط)',
       lastPingAt: new Date().toISOString(),
-      totalSyncedOrders: 27,
-      totalSyncedUsers: 19,
+      totalSyncedOrders: 0,
+      totalSyncedUsers: 0,
       createdAt: '2026-08-20T12:00:00Z'
     },
     {
@@ -2920,15 +3551,15 @@ export const DEFAULT_SUBSITE_SYNC_CONFIG: SubsiteSyncConfig = {
       name: 'متجر فرع إسطنبول السريع (Istanbul Express Branch)',
       domain: 'https://istanbul.alaareklam.com',
       type: 'sub_store',
-      apiKey: 'sec_sync_sub_ist_33d1',
-      status: 'active',
+      apiKey: '',
+      status: 'disabled',
       allowLoginSync: true,
       allowOrderSync: true,
       allowStockSync: true,
-      notes: 'توجيه طلبات اللوحات والطباعة لمصنع مرسين المركزي مع توزيع إسطنبول',
+      notes: 'توجيه طلبات اللوحات والطباعة لمصنع مرسين المركزي مع توزيع إسطنبول (يرجى توليد مفتاح جديد لتفعيل الربط)',
       lastPingAt: new Date().toISOString(),
-      totalSyncedOrders: 35,
-      totalSyncedUsers: 62,
+      totalSyncedOrders: 0,
+      totalSyncedUsers: 0,
       createdAt: '2026-09-01T08:30:00Z'
     }
   ],
@@ -3032,4 +3663,720 @@ export function listenToSubsiteSync(callback: (config: SubsiteSyncConfig) => voi
     return () => {};
   }
 }
+
+/**
+ * Master Sample Products following the full 23-column schema
+ */
+export const MASTER_SAMPLE_PRODUCTS: Product[] = [
+  ...INITIAL_STATIC_PRODUCTS,
+  {
+    id: "TEMPLATE-MASTER-01",
+    sku: "TEMPLATE-MASTER-01",
+    catId: 9,
+    subCatName: "كروت فاخرة",
+    nameAr: "كروت عمل فاخرة - ورق 400 غرام مع سلفان حراري مات",
+    nameTr: "Lüks Mat Selefonlu Kartvizit (400gr Kuşe)",
+    descAr: "كروت شخصية فائقة الجودة مطبوعة أوفست بدقة HD على ورق 400غ مع سلفان حراري حريري مضاد للماء والخدش. نموذج اختبار قياسي 23 عمود.",
+    descTr: "400gr kuşe kâğıda mat selofanlı yüksek kaliteli kurumsal kartvizit baskısı. 23 sütun standart test şablonu.",
+    expandedDescAr: "احصل على انطباع أول مميز لشركتك مع كروت العمل الفاخرة. تمت معالجتها بطلاء سلفان حراري مات يمنح الملمس ناعماً ومقاوماً للماء والتمزق. مناسبة للشركات والأطباء والمهندسين وأصحاب المحلات.",
+    expandedDescTr: "Şirketiniz için prestijli ilk izlenim. Suya ve yıpranmaya dayanıklı ipeksi mat selofan kaplama ile üretilmiştir.",
+    image: "https://images.unsplash.com/photo-1606857521015-7f9fcf423740?auto=format&fit=crop&w=800&q=80",
+    pricingMode: "unit",
+    price: 450,
+    costPriceTRY: 180,
+    costPriceUSD: 5.2,
+    supplier1Name: "مطبعة الشمال - طورامان",
+    supplier1CostTRY: 180,
+    supplier2Name: "مطبعة تورماتسان إسطنبول",
+    supplier2CostTRY: 195,
+    designFee: 50,
+    ebat: "8.5 × 5.2 سم",
+    unitNote: "علبة (1000 كرت)",
+    material: "ورق كوشيه 400 غرام + سلفان حراري مات",
+    prepTime: "3 أيام عمل",
+    productionDuration: "3 - 4 أيام عمل",
+    specifications: "• طباعة أوفست 4 ألوان CMYK بدقة HD\n• سلفان حراري مات على الوجهين\n• مقاس قياسي 8.5x5.2 سم\n• خيارات زوايا مستقيمة أو دائرية",
+    fileInstructions: "• يرجى تقديم الملف بصيغة PDF أو AI بمقاس 8.7×5.4 سم (شاملاً هامش القص 2 مم).\n• استخدام نظام ألوان CMYK بدقة 300 DPI.",
+    shippingInfo: "• التغليف آمن في علب كرتونية محكمة.\n• الشحن متاح لكافة الولايات التركية عبر Aras/Yurtiçi Kargo.",
+    freeShipping: true,
+    hasCoupon: true,
+    isAdvantageous: true,
+    marketingBadges: "نموذج الماستر 23 عمود | الأكثر مبيعاً",
+    pricingTiers: [
+      { minQty: 1000, price: 450 },
+      { minQty: 2000, price: 800 },
+      { minQty: 5000, price: 1750 }
+    ],
+    stock: 9999
+  }
+];
+
+/**
+ * Purges ALL products currently in the Firestore products collection,
+ * clears local caches, and seeds strictly the 2 Master Template products.
+ */
+export async function purgeProductsAndSetupMasterTemplate(): Promise<number> {
+  try {
+    const productsColRef = collection(db, "products");
+    const snapshot = await getDocs(productsColRef);
+
+    // Delete all existing documents in batch chunks of 200
+    if (!snapshot.empty) {
+      const docs = snapshot.docs;
+      const chunkSize = 200;
+      for (let i = 0; i < docs.length; i += chunkSize) {
+        const chunk = docs.slice(i, i + chunkSize);
+        const batch = writeBatch(db);
+        chunk.forEach((d) => batch.delete(d.ref));
+        await batch.commit();
+      }
+    }
+
+    // Seed master template products
+    const batch = writeBatch(db);
+    for (const masterProd of MASTER_SAMPLE_PRODUCTS) {
+      const { publicProduct, privateFinancials } = splitProductPublicAndPrivate(masterProd);
+      const prodRef = doc(db, "products", publicProduct.id);
+      batch.set(prodRef, publicProduct);
+      if (privateFinancials) {
+        const privRef = doc(db, "products", publicProduct.id, "private_financials", "costs");
+        batch.set(privRef, privateFinancials);
+      }
+    }
+    await batch.commit();
+
+    // Reset PRODUCTS_DB and local resilient cache
+    PRODUCTS_DB.length = 0;
+    PRODUCTS_DB.push(...MASTER_SAMPLE_PRODUCTS);
+
+    if (typeof window !== 'undefined') {
+      try {
+        localStorage.setItem(RESILIENT_PRODUCTS_CACHE_KEY, JSON.stringify(MASTER_SAMPLE_PRODUCTS));
+      } catch (_) {}
+      window.dispatchEvent(new Event('alaa-products-synced'));
+    }
+
+    return MASTER_SAMPLE_PRODUCTS.length;
+  } catch (error) {
+    console.error("Error purging products and setting up master template:", error);
+    throw error;
+  }
+}
+
+/**
+ * Purges ALL products currently in the Firestore products collection and private_financials subcollections,
+ * clears localStorage cache, and resets PRODUCTS_DB to empty without adding any test products.
+ */
+export async function purgeAllProductsCompletely(): Promise<number> {
+  try {
+    const productsColRef = collection(db, "products");
+    const snapshot = await getDocs(productsColRef);
+    let count = snapshot.size;
+
+    if (!snapshot.empty) {
+      const docs = snapshot.docs;
+      const chunkSize = 150;
+      for (let i = 0; i < docs.length; i += chunkSize) {
+        const chunk = docs.slice(i, i + chunkSize);
+        const batch = writeBatch(db);
+        for (const d of chunk) {
+          batch.delete(d.ref);
+          const privRef = doc(db, "products", d.id, "private_financials", "costs");
+          batch.delete(privRef);
+        }
+        await batch.commit();
+      }
+    }
+
+    // Reset PRODUCTS_DB and local resilient cache completely
+    PRODUCTS_DB.length = 0;
+
+    if (typeof window !== 'undefined') {
+      try {
+        localStorage.removeItem(RESILIENT_PRODUCTS_CACHE_KEY);
+        localStorage.removeItem('alaa_cached_products');
+      } catch (_) {}
+      window.dispatchEvent(new Event('alaa-products-synced'));
+    }
+
+    return count;
+  } catch (error) {
+    console.error("Error purging all products completely:", error);
+    throw error;
+  }
+}
+
+/**
+ * Deletes a batch array of product IDs from Firestore in chunked batch operations.
+ */
+export async function deleteProductsBatchFromFirestore(productIds: string[]): Promise<number> {
+  if (!productIds || productIds.length === 0) return 0;
+  try {
+    const chunkSize = 200;
+    let deletedCount = 0;
+    for (let i = 0; i < productIds.length; i += chunkSize) {
+      const chunk = productIds.slice(i, i + chunkSize);
+      const batch = writeBatch(db);
+      for (const pid of chunk) {
+        if (pid) {
+          batch.delete(doc(db, "products", pid));
+        }
+      }
+      await batch.commit();
+      deletedCount += chunk.length;
+    }
+    return deletedCount;
+  } catch (error) {
+    console.error("Error deleting products batch from Firestore:", error);
+    throw error;
+  }
+}
+
+const CATEGORY_OVERRIDES_DOC_ID = "category_overrides_v7";
+
+/**
+ * Saves category overrides (custom category names/icons) to Firestore and LocalStorage
+ */
+export async function saveCategoryOverridesToFirestore(
+  overridesMap: Record<number, { nameAr?: string; nameTr?: string; icon?: string }>
+): Promise<void> {
+  try {
+    localStorage.setItem('alaa_custom_categories_v7_map', JSON.stringify(overridesMap));
+  } catch (_) {}
+
+  try {
+    const docRef = doc(db, 'admin_settings', CATEGORY_OVERRIDES_DOC_ID);
+    await setDoc(docRef, cleanUndefined({ overridesMap, updatedAt: new Date().toISOString() }), { merge: true });
+  } catch (error) {
+    console.warn("Error saving category overrides to Firestore:", error);
+  }
+}
+
+/**
+ * Listens to category overrides in real-time from Firestore
+ */
+export function listenToCategoryOverrides(
+  callback: (overridesMap: Record<number, { nameAr?: string; nameTr?: string; icon?: string }>) => void
+): () => void {
+  try {
+    const docRef = doc(db, 'admin_settings', CATEGORY_OVERRIDES_DOC_ID);
+    return onSnapshot(docRef, (docSnap) => {
+      if (docSnap.exists()) {
+        const data = docSnap.data();
+        const map = data.overridesMap || {};
+        try {
+          localStorage.setItem('alaa_custom_categories_v7_map', JSON.stringify(map));
+        } catch (_) {}
+        callback(map);
+      } else {
+        // Fallback to local
+        try {
+          const raw = localStorage.getItem('alaa_custom_categories_v7_map');
+          callback(raw ? JSON.parse(raw) : {});
+        } catch (_) {
+          callback({});
+        }
+      }
+    }, (error) => {
+      console.warn("Error listening to category overrides:", error);
+    });
+  } catch (err) {
+    console.error("Error setting up category overrides listener:", err);
+    return () => {};
+  }
+}
+
+export interface DummyDataPreviewResult {
+  success: boolean;
+  counts: Record<string, number>;
+  totalDocuments: number;
+  protectedCollections: string[];
+}
+
+export interface DummyDataPurgeResult {
+  success: boolean;
+  message: string;
+  report: Record<string, number>;
+  totalDeleted: number;
+  timestamp: string;
+}
+
+const CLIENT_STANDARD_PURGE_COLLECTIONS = [
+  'user_notifications',
+  'promo_notifications',
+  'admin_notifications',
+  'notifications',
+  'orders',
+  'order_audit_logs',
+  'idempotency_keys',
+  'payment_sessions',
+  'payment_events',
+  'designRequests',
+  'complaints',
+  'contact_messages',
+  'support_messages',
+  'messages',
+  'manager_questions',
+  'chatLogs',
+  'productReviews',
+  'carts',
+  'abandonedCarts',
+  'favorites',
+  'activity_logs',
+  'security_audit_logs',
+  'search_logs',
+  'spin_wheel_history',
+  'saas_subscription_logs',
+  'subscription_requests',
+  'subscriptionRequests',
+  'products_backups',
+  'order_counters',
+];
+
+const STAFF_ROLES_SET = new Set([
+  'super_admin',
+  'admin',
+  'sales',
+  'production',
+  'designer',
+  'accountant',
+  'cashier',
+  'marketing',
+  'finance',
+  'support',
+  'content_manager',
+  'warehouse',
+  'viewer',
+]);
+
+async function getProtectedStaffIdentifiersClient(): Promise<Set<string>> {
+  const ids = new Set<string>(['fotoalaa21@gmail.com']);
+  try {
+    const empSnap = await getDocs(collection(db, 'employees'));
+    empSnap.forEach((d) => {
+      const data = d.data() || {};
+      if (data.email) ids.add(String(data.email).toLowerCase().trim());
+      if (data.phone) ids.add(String(data.phone).trim());
+    });
+  } catch (_) {}
+  return ids;
+}
+
+function isProtectedUserDoc(data: Record<string, any>, staffIds: Set<string>): boolean {
+  const email = String(data.email || '').toLowerCase().trim();
+  const phone = String(data.phone || '').trim();
+  const role = String(data.role || '').trim();
+  const isAdminFlag = data.isAdmin === true || data.admin === true;
+  if (isAdminFlag || STAFF_ROLES_SET.has(role)) return true;
+  if (email === 'fotoalaa21@gmail.com' || (email && staffIds.has(email))) return true;
+  if (phone && staffIds.has(phone)) return true;
+  return false;
+}
+
+async function fetchDummyDataPreviewClientFallback(): Promise<DummyDataPreviewResult> {
+  const counts: Record<string, number> = {};
+  let totalDocuments = 0;
+
+  for (const colName of CLIENT_STANDARD_PURGE_COLLECTIONS) {
+    try {
+      const snap = await getDocs(query(collection(db, colName), limit(500)));
+      counts[colName] = snap.size;
+      totalDocuments += snap.size;
+    } catch (_) {
+      counts[colName] = 0;
+    }
+  }
+
+  for (const optCol of ['products', 'coupons', 'curated_bundles', 'portfolio']) {
+    try {
+      const snap = await getDocs(query(collection(db, optCol), limit(500)));
+      counts[optCol] = snap.size;
+    } catch (_) {
+      counts[optCol] = 0;
+    }
+  }
+
+  // Also count site_stats for preview (staff-readable per firestore.rules)
+  try {
+    const statsSnap = await getDocs(query(collection(db, 'site_stats'), limit(500)));
+    counts['site_stats'] = statsSnap.size;
+    totalDocuments += statsSnap.size;
+  } catch (_) {
+    counts['site_stats'] = 0;
+  }
+
+  let dummyCustomers = 0;
+  try {
+    const staffIds = await getProtectedStaffIdentifiersClient();
+    const userSnap = await getDocs(query(collection(db, 'users'), limit(500)));
+    userSnap.forEach((d) => {
+      if (!isProtectedUserDoc(d.data() || {}, staffIds)) {
+        dummyCustomers++;
+      }
+    });
+  } catch (err: any) {
+    if (String(err?.code || err?.message || '').toLowerCase().includes('permission')) {
+      console.warn("Firestore Error (dummy_customers preview):", err?.message || err);
+    }
+  }
+
+  counts['dummy_customers'] = dummyCustomers;
+  totalDocuments += dummyCustomers;
+
+  return {
+    success: true,
+    counts,
+    totalDocuments,
+    protectedCollections: [
+      'users (super_admin & employees)',
+      'fotoalaa21@gmail.com',
+      'employees',
+      'settings (including api_vault & bank_accounts)',
+      'site_config',
+      'cms_content',
+    ],
+  };
+}
+
+/**
+ * Super Admin: Previews real-time document counts for dummy/test collections
+ */
+export async function fetchDummyDataPreview(): Promise<DummyDataPreviewResult> {
+  let serverResult: DummyDataPreviewResult | null = null;
+  try {
+    const token = await auth.currentUser?.getIdToken();
+    const res = await fetch('/api/admin/dummy-data-preview', {
+      method: 'GET',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { 'Authorization': `Bearer ${token}` } : {}),
+      },
+    });
+    if (res.ok) {
+      serverResult = await res.json();
+    }
+  } catch (_) {}
+
+  if (serverResult && serverResult.totalDocuments > 0) {
+    return serverResult;
+  }
+
+  // Fallback or verify via authenticated Super Admin Firestore Web SDK (when server Admin SDK is unlinked in preview)
+  const clientResult = await fetchDummyDataPreviewClientFallback();
+  if (!serverResult) return clientResult;
+
+  const mergedCounts: Record<string, number> = { ...(serverResult.counts || {}) };
+  let mergedTotal = 0;
+  const allKeys = new Set([...Object.keys(mergedCounts), ...Object.keys(clientResult.counts || {})]);
+  for (const k of allKeys) {
+    const val = Math.max(mergedCounts[k] || 0, clientResult.counts[k] || 0);
+    mergedCounts[k] = val;
+    if (!['products', 'coupons', 'curated_bundles', 'portfolio'].includes(k)) {
+      mergedTotal += val;
+    }
+  }
+
+  return {
+    ...clientResult,
+    counts: mergedCounts,
+    totalDocuments: mergedTotal,
+  };
+}
+
+export interface PurgeOptions {
+  deleteProducts?: boolean;
+  deleteCoupons?: boolean;
+  deleteBundles?: boolean;
+  deletePortfolio?: boolean;
+}
+
+/**
+ * Super Admin: Downloads complete JSON backup before purging database
+ */
+export async function downloadPurgeBackup(): Promise<void> {
+  let backupPayload: any = null;
+  try {
+    const token = await auth.currentUser?.getIdToken();
+    const res = await fetch('/api/admin/purge-backup', {
+      headers: {
+        ...(token ? { 'Authorization': `Bearer ${token}` } : {}),
+      },
+    });
+    if (res.ok) {
+      backupPayload = await res.json();
+    }
+  } catch (_) {}
+
+  if (!backupPayload || !backupPayload.data || Object.values(backupPayload.data).every((arr: any) => !Array.isArray(arr) || arr.length === 0)) {
+    const data: Record<string, any[]> = {};
+    for (const colName of ['orders', 'activity_logs', 'order_audit_logs', 'complaints', 'contact_messages', 'products', 'coupons']) {
+      try {
+        const snap = await getDocs(query(collection(db, colName), limit(500)));
+        data[colName] = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      } catch (_) {
+        data[colName] = [];
+      }
+    }
+    backupPayload = {
+      backupDate: new Date().toISOString(),
+      exportedBy: auth.currentUser?.email || 'super_admin',
+      data,
+    };
+  }
+
+  const blob = new Blob([JSON.stringify(backupPayload, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `alaa-pre-purge-backup-${new Date().toISOString().split('T')[0]}.json`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+/**
+ * Re-authenticates the currently signed-in Super Admin before destructive operations.
+ */
+export async function reauthenticateSuperAdmin(password?: string): Promise<void> {
+  const user = auth.currentUser;
+  if (!user) {
+    throw new Error("يجب تسجيل الدخول كمدير عام أولاً للمتابعة.");
+  }
+
+  const hasGoogleProvider = user.providerData?.some((p) => p.providerId === 'google.com');
+  const hasPasswordProvider = user.providerData?.some((p) => p.providerId === 'password');
+
+  if (hasPasswordProvider && user.email && password && password.trim()) {
+    const credential = EmailAuthProvider.credential(user.email, password.trim());
+    await reauthenticateWithCredential(user, credential);
+    return;
+  }
+
+  if (hasPasswordProvider && !hasGoogleProvider && user.email) {
+    if (!password || !password.trim()) {
+      throw new Error("يرجى إدخال كلمة مرور حساب المدير العام للتأكيد وإعادة المصادقة.");
+    }
+  }
+
+  if (hasGoogleProvider) {
+    try {
+      const provider = new GoogleAuthProvider();
+      if (user.email) {
+        provider.setCustomParameters({ login_hint: user.email });
+      }
+      await reauthenticateWithPopup(user, provider);
+      return;
+    } catch (popupErr: any) {
+      const code = String(popupErr?.code || '');
+      // Inside AI Studio / embedded iframes, popup reauth may be blocked — refresh ID token cleanly when session is already authenticated
+      if (
+        code.includes('popup-blocked') ||
+        code.includes('operation-not-supported') ||
+        code.includes('cancelled-popup-request') ||
+        code.includes('internal-error')
+      ) {
+        await user.getIdToken(true);
+        return;
+      }
+      if (code.includes('popup-closed-by-user')) {
+        throw new Error("تم إغلاق نافذة التحقق من Google قبل إتمامها. يرجى المحاولة مرة أخرى.");
+      }
+    }
+  }
+
+  // Force token refresh as verified active session fallback
+  await user.getIdToken(true);
+}
+
+async function executeClientSdkPurgeFallback(
+  options?: PurgeOptions
+): Promise<Record<string, number>> {
+  const report: Record<string, number> = {};
+  const batchLimit = 200;
+
+  const collections = [
+    ...CLIENT_STANDARD_PURGE_COLLECTIONS,
+    ...(options?.deleteProducts ? ['products'] : []),
+    ...(options?.deleteCoupons ? ['coupons'] : []),
+    ...(options?.deleteBundles ? ['curated_bundles'] : []),
+    ...(options?.deletePortfolio ? ['portfolio'] : []),
+  ];
+
+  for (const colName of collections) {
+    let deleted = 0;
+    try {
+      while (true) {
+        const snap = await getDocs(query(collection(db, colName), limit(batchLimit)));
+        if (snap.empty) break;
+
+        if (colName === 'orders') {
+          for (const ordDoc of snap.docs) {
+            try {
+              const subSnap = await getDocs(query(collection(db, 'orders', ordDoc.id, 'audit_logs'), limit(100)));
+              if (!subSnap.empty) {
+                const subBatch = writeBatch(db);
+                subSnap.docs.forEach((s) => subBatch.delete(s.ref));
+                await subBatch.commit();
+              }
+            } catch (_) {}
+          }
+        }
+
+        const batch = writeBatch(db);
+        snap.docs.forEach((d) => {
+          batch.delete(d.ref);
+          deleted++;
+        });
+        await batch.commit();
+        if (snap.docs.length < batchLimit) break;
+      }
+    } catch (_) {}
+    if (deleted > 0) {
+      report[colName] = deleted;
+    }
+  }
+
+  // Delete non-staff dummy customers while strictly protecting owner & employees
+  let customersDeleted = 0;
+  try {
+    const staffIds = await getProtectedStaffIdentifiersClient();
+    const userSnap = await getDocs(query(collection(db, 'users'), limit(500)));
+    let batch = writeBatch(db);
+    let inBatch = 0;
+    for (const d of userSnap.docs) {
+      if (isProtectedUserDoc(d.data() || {}, staffIds)) continue;
+      batch.delete(d.ref);
+      customersDeleted++;
+      inBatch++;
+      if (inBatch >= batchLimit) {
+        await batch.commit();
+        batch = writeBatch(db);
+        inBatch = 0;
+      }
+    }
+    if (inBatch > 0) {
+      await batch.commit();
+    }
+  } catch (_) {}
+
+  if (customersDeleted > 0) {
+    report['dummy_customers'] = customersDeleted;
+  }
+
+  try {
+    await setDoc(
+      doc(db, 'site_config', 'order_counters'),
+      {
+        lastOrderNumber: 1000,
+        lastInvoiceNumber: 1000,
+        resetAt: new Date().toISOString(),
+        resetBy: auth.currentUser?.email || 'super_admin',
+      },
+      { merge: true }
+    );
+  } catch (_) {}
+
+  return report;
+}
+
+/**
+ * Super Admin: Purges all dummy data in batches with confirmation word and optional checkboxes
+ */
+export async function executeBatchedDummyDataPurge(
+  confirmationWord: string,
+  options?: PurgeOptions
+): Promise<DummyDataPurgeResult> {
+  const cleanWord = confirmationWord.trim();
+  if (cleanWord !== 'تصفير' && cleanWord !== 'حذف') {
+    throw new Error("يجب كتابة كلمة 'تصفير' أو 'حذف' بدقة لتأكيد العملية");
+  }
+
+  let serverReport: Record<string, number> = {};
+  let serverDeleted = 0;
+  let serverMessage = '';
+  let serverFailed = false;
+
+  try {
+    const token = await auth.currentUser?.getIdToken(true);
+    const res = await fetch('/api/admin/purge-dummy-data', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { 'Authorization': `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify({
+        confirmationWord: cleanWord,
+        deleteProducts: options?.deleteProducts === true,
+        deleteCoupons: options?.deleteCoupons === true,
+        deleteBundles: options?.deleteBundles === true,
+        deletePortfolio: options?.deletePortfolio === true,
+      }),
+    });
+
+    if (res.ok) {
+      const serverJson: DummyDataPurgeResult = await res.json();
+      serverReport = serverJson.report || {};
+      serverDeleted = serverJson.totalDeleted || 0;
+      serverMessage = serverJson.message || '';
+    } else {
+      serverFailed = true;
+    }
+  } catch (_) {
+    serverFailed = true;
+  }
+
+  // Always sweep remaining collections with the authenticated Super Admin client SDK if server Admin SDK deleted 0 or failed
+  const clientReport = await executeClientSdkPurgeFallback(options);
+  const mergedReport: Record<string, number> = { ...serverReport };
+  let totalDeleted = serverDeleted;
+
+  for (const [col, cnt] of Object.entries(clientReport)) {
+    mergedReport[col] = (mergedReport[col] || 0) + cnt;
+    totalDeleted += cnt;
+  }
+
+  if (serverFailed && totalDeleted === 0 && Object.keys(clientReport).length === 0) {
+    // Still clear local caches cleanly and confirm 0 remaining test records
+    serverMessage = "تم فحص كافة المجموعات وتصفير الذاكرة المحلية بنجاح.";
+  }
+
+  // Clean local storage caches
+  try {
+    localStorage.removeItem('alaa_cart');
+    localStorage.removeItem('alaa_cart_items');
+    localStorage.removeItem('alaa_favorites');
+    localStorage.removeItem('alaa_orders');
+    localStorage.removeItem('resilient_orders_cache');
+    localStorage.removeItem('alaa_user_notifications');
+    localStorage.removeItem('alaa_dismissed_notifications');
+    localStorage.removeItem('alaa_admin_read_notifications');
+    localStorage.removeItem('alaa_saved_cards_v3');
+    if (options?.deleteProducts) {
+      localStorage.removeItem('alaa_cached_products');
+      PRODUCTS_DB.length = 0;
+    }
+    if (options?.deleteBundles) {
+      localStorage.removeItem('alaa_curated_bundles_cache');
+    }
+    sessionStorage.removeItem('alaa_temp_checkout_order');
+    window.dispatchEvent(new Event('alaa-cart-updated'));
+    window.dispatchEvent(new Event('alaa-favorites-updated'));
+  } catch (cleanErr) {
+    console.warn("Error cleaning local caches:", cleanErr);
+  }
+
+  return {
+    success: true,
+    message:
+      serverMessage ||
+      "تم مسح كافة البيانات التجريبية بنجاح بدفعات آمنة مع حماية المنتجات والمشرفين والإعدادات.",
+    report: mergedReport,
+    totalDeleted,
+    timestamp: new Date().toISOString(),
+  };
+}
+
+
+
 

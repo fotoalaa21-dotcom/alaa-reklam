@@ -5,16 +5,36 @@ echo "=========================================="
 echo "🚀 Running Pre-Deploy Mandatory CI Check"
 echo "=========================================="
 
-echo "📦 Step 1/4: Installing Dependencies (npm install)..."
+echo "📞 Step 1/5: Checking for hardcoded company phone numbers outside constants.ts..."
+# Disallow hardcoding known company phone variations in components and source code
+FOUND_HARDCODED_PHONES=$(grep -rn \
+  --exclude="constants.ts" \
+  --exclude="ci-check.sh" \
+  --exclude="*.md" \
+  --exclude="*.json" \
+  --exclude-dir="node_modules" \
+  --exclude-dir=".git" \
+  --exclude-dir="dist" \
+  --exclude-dir=".tempmediaStorage" \
+  -E '\+90\s*(536\s*061\s*83\s*14|536\s*298\s*15\s*04|534\s*838\s*52\s*32|534\s*853\s*43\s*00|534\s*202\s*86\s*82)' components/ utils/ App.tsx || true)
+
+if [ -n "$FOUND_HARDCODED_PHONES" ]; then
+  echo "❌ CI Check Failed: Found hardcoded company phone number(s) outside constants.ts:"
+  echo "$FOUND_HARDCODED_PHONES"
+  exit 1
+fi
+echo "✅ No hardcoded company phone numbers found in application source."
+
+echo "📦 Step 2/5: Installing Dependencies (npm install)..."
 npm install
 
-echo "🔍 Step 2/4: Linting Codebase (npm run lint)..."
+echo "🔍 Step 3/5: Linting Codebase (npm run lint)..."
 npm run lint
 
-echo "🏷️ Step 3/4: Typechecking Codebase (npm run typecheck)..."
+echo "🏷️ Step 4/5: Typechecking Codebase (npm run typecheck)..."
 npm run typecheck
 
-echo "🏗️ Step 4/4: Building Production Bundle (npm run build)..."
+echo "🏗️ Step 5/5: Building Production Bundle (npm run build)..."
 npm run build
 
 echo "=========================================="

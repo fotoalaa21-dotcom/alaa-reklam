@@ -17,7 +17,7 @@ export const OptimizedImage: React.FC<OptimizedImageProps> = ({
   className = 'w-full h-full object-cover',
   containerClassName = 'relative overflow-hidden',
   optimizationOptions,
-  fallbackSrc = 'https://placehold.co/600x400/f8fafc/1e293b?text=Alaa+Reklam',
+  fallbackSrc = 'https://images.unsplash.com/photo-1589829545856-d10d557cf95f?auto=format&fit=crop&w=800&q=80',
   showShimmer = true,
   onLoad,
   onError,

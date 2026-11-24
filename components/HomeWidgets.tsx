@@ -1,10 +1,11 @@
 
 import React, { useState, useEffect } from 'react';
 import { Lang, Product, CartItem, SiteConfig, User } from '../types';
-import { CATEGORIES, TESTIMONIALS, CONTACT_INFO, PRODUCTS_DB } from '../constants';
+import { CATEGORIES, OFFICIAL_UMBRELLAS, TESTIMONIALS, CONTACT_INFO, PRODUCTS_DB } from '../constants';
 import ProductCard from './ProductCard';
 import { DEFAULT_SITE_CONFIG } from '../firebaseService';
 import { getCategoryName } from '../src/utils/translations';
+import { useSiteConfig } from '../SiteConfigContext';
 
 interface HomeWidgetsProps {
   lang: Lang;
@@ -12,33 +13,30 @@ interface HomeWidgetsProps {
 }
 
 const FeaturedCategories: React.FC<HomeWidgetsProps> = React.memo(({ lang, onCategoryClick }) => {
-  // Ordered sequence exactly as shown in screenshot: Business Cards, Stickers/Vinyl, Signs/Boards, Promo Gifts, Apparel, Packaging
-  const featuredIds = [9, 3, 2, 18, 17, 14];
-  const featuredCats = featuredIds
-    .map(id => CATEGORIES.find(c => c.id === id))
-    .filter((c): c is typeof CATEGORIES[0] => !!c);
-
   return (
-    <div className="py-16 bg-[#fafbfc] border-y border-slate-100/80">
+    <div className="py-16 bg-slate-50 border-y border-slate-100/80">
       <div className="container mx-auto px-4 max-w-6xl">
         <div className="text-center mb-12">
-          <h2 className="text-xl md:text-2xl font-extrabold text-slate-500 tracking-wide uppercase opacity-90">
-            {lang === 'ar' ? 'اختصارات سريعة لأهم منتجاتنا' : lang === 'en' ? 'Quick Shortcuts to Our Top Products' : 'En Popüler Ürünlerimizin Hızlı Kısayolları'}
+          <h2 className="text-lg md:text-xl font-extrabold text-slate-800 tracking-tight">
+            {lang === 'ar' ? 'تصفح أقسام منتجاتنا وخدماتنا' : lang === 'en' ? 'Explore Our Product & Service Categories' : 'Ürün ve Hizmet Kategorilerimiz'}
           </h2>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 md:gap-8">
-          {featuredCats.map(cat => (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6 md:gap-7">
+          {OFFICIAL_UMBRELLAS.map(umb => (
             <button
-              key={cat.id}
-              onClick={() => onCategoryClick(cat.id)}
-              className="flex flex-col items-center justify-center p-8 py-11 bg-[#f8fafc]/60 hover:bg-white border border-[#e2e8f0]/40 hover:border-blue-200/50 rounded-[24px] transition-all duration-300 hover:shadow-xl hover:shadow-slate-100/40 hover:-translate-y-1.5 group cursor-pointer"
+              key={umb.id}
+              onClick={() => onCategoryClick(-umb.umbrellaId)}
+              className="flex flex-col items-center justify-center p-7 py-9 bg-slate-50/60 hover:bg-white border border-slate-200/60 hover:border-orange-300 rounded-[24px] transition-all duration-300 hover:shadow-xl hover:shadow-slate-100/40 hover:-translate-y-1.5 group cursor-pointer text-center"
             >
-              <div className="w-16 h-16 bg-white border border-[#e2e8f0]/30 rounded-full flex items-center justify-center text-blue-600 shadow-md shadow-blue-100/40 mb-6 group-hover:scale-110 transition-transform duration-300">
-                <i className={`fas ${cat.icon} text-xl md:text-2xl`}></i>
+              <div className="w-15 h-15 bg-white border border-slate-200/40 rounded-full flex items-center justify-center text-orange-600 shadow-md shadow-orange-100/40 mb-4 group-hover:scale-110 transition-transform duration-300">
+                <i className={`fas ${umb.icon} text-xl`}></i>
               </div>
-              <span className="font-extrabold text-slate-800 text-sm md:text-base tracking-wide group-hover:text-blue-700 transition-colors">
-                {getCategoryName(cat, lang)}
+              <span className="font-extrabold text-slate-900 text-sm md:text-base tracking-wide group-hover:text-orange-700 transition-colors mb-1">
+                {lang === 'ar' ? umb.nameAr : lang === 'en' ? umb.nameEn : umb.nameTr}
+              </span>
+              <span className="text-xs font-bold text-slate-400">
+                {lang === 'ar' ? umb.shortNameTr : umb.shortNameAr}
               </span>
             </button>
           ))}
@@ -59,20 +57,22 @@ const Testimonials: React.FC<{ lang: Lang; siteConfig?: SiteConfig }> = React.me
         id: item.id || idx + 1,
         name: item.name || (isAr ? 'عميل معتمد' : 'Onaylı Müşteri'),
         role: (isAr ? (item.roleAr || item.role) : (item.roleTr || item.role)) || (isAr ? 'شريك نجاح' : 'Çözüm Ortağı'),
-        textAr: item.textAr || item.quoteAr || item.text || 'جودة ممتازة في الطباعة وسرعة فائقة في التنفيذ والتسليم. شكراً لفريق علاء ريكلام!',
-        textTr: item.textTr || item.quoteTr || item.text || 'Mükemmel baskı kalitesi ve hızlı teslimat. Alaa Reklam ekibine teşekkür ederiz!',
+        textAr: item.textAr || item.quoteAr || item.text || '',
+        textTr: item.textTr || item.quoteTr || item.text || '',
         stars: item.stars || item.rating || 5
       }))
-    : TESTIMONIALS;
+    : [];
+
+  if (!testimonialsList.length) return null;
 
   return (
     <div className="pt-8 pb-3 md:py-16 bg-slate-50 border-t border-slate-200">
       <div className="container mx-auto px-4">
         <div className="text-center mb-6 md:mb-12">
-           <span className="text-blue-600 font-bold text-sm tracking-wider uppercase mb-2 block">
+           <span className="text-orange-600 font-bold text-xs tracking-wider uppercase mb-1.5 block">
              {badge}
            </span>
-           <h2 className="text-3xl md:text-4xl font-bold text-slate-800">
+           <h2 className="text-xl md:text-2xl font-extrabold text-slate-900">
              {heading}
            </h2>
         </div>
@@ -90,7 +90,7 @@ const Testimonials: React.FC<{ lang: Lang; siteConfig?: SiteConfig }> = React.me
                   </div>
                   <span className="inline-flex items-center gap-1 text-[10px] font-black text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200/60">
                     <i className="fas fa-badge-check text-emerald-600"></i>
-                    <span>{isAr ? 'عميل موثّق ✓' : 'Doğrulanmış Müşteri ✓'}</span>
+                    <span>{isAr ? 'عميل موثّق' : 'Doğrulanmış Müşteri'}</span>
                   </span>
                 </div>
 
@@ -129,7 +129,7 @@ const Testimonials: React.FC<{ lang: Lang; siteConfig?: SiteConfig }> = React.me
                   </p>
                   {(t.locationAr || t.locationTr) && (
                     <span className="text-[10px] text-slate-400 font-medium flex items-center gap-1 mt-0.5">
-                      <i className="fas fa-map-marker-alt text-[9px] text-orange-500"></i>
+                      <i className="fas fa-map-marker-alt text-[11px] text-orange-500"></i>
                       <span>{isAr ? t.locationAr : t.locationTr}</span>
                       {t.dateAr && <span className="text-slate-300 mx-1">•</span>}
                       {t.dateAr && <span>{isAr ? t.dateAr : t.dateTr}</span>}
@@ -146,17 +146,17 @@ const Testimonials: React.FC<{ lang: Lang; siteConfig?: SiteConfig }> = React.me
           <div className="space-y-4 md:space-y-0 md:grid md:grid-cols-2 md:gap-6">
             
             {/* Row 1: Safe Shopping (4 Badges in one row on mobile, 4 in grid on desktop) */}
-            <div className="bg-[#F8FAFC] border border-slate-200/70 p-3 sm:p-4 rounded-xl sm:rounded-2xl shadow-2xs hover:shadow-xs transition-all duration-300 flex flex-col justify-between">
+            <div className="bg-slate-50 border border-slate-200/70 p-3 sm:p-4 rounded-xl sm:rounded-2xl shadow-2xs hover:shadow-xs transition-all duration-300 flex flex-col justify-between">
               <div className="flex items-center justify-between gap-2.5 sm:gap-4 mb-2.5">
                 <h3 className="text-xs sm:text-sm md:text-base font-black text-slate-800 tracking-wide flex items-center justify-center gap-1.5 select-none leading-tight">
-                  <span className="text-blue-600"><i className="fas fa-shield-alt text-sm sm:text-base"></i></span>
+                  <span className="text-orange-600"><i className="fas fa-shield-alt text-sm sm:text-base"></i></span>
                   <span>{lang === 'ar' ? 'التسوق والدفع الآمن 100%' : lang === 'en' ? '100% Safe Shopping & Payments' : 'Güvenli Alışveriş ve Ödeme'}</span>
                 </h3>
               </div>
               
               <div className="grid grid-cols-4 gap-2 sm:gap-3 w-full">
                 {/* Visa */}
-                <div className="bg-white p-1 sm:p-2 rounded-lg sm:rounded-xl border border-slate-200/90 h-9 sm:h-12 flex items-center justify-center shadow-2xs select-none hover:border-blue-500 hover:shadow-sm transition duration-200" title="Visa">
+                <div className="bg-white p-1 sm:p-2 rounded-lg sm:rounded-xl border border-slate-200/90 h-9 sm:h-12 flex items-center justify-center shadow-2xs select-none hover:border-orange-500 hover:shadow-sm transition duration-200" title="Visa">
                   <svg viewBox="0 0 100 60" className="h-full w-full max-h-6 sm:max-h-8" fill="#1A1F71">
                     <g transform="translate(6, 12)">
                       <path d="M21.5 5h12l-7.5 25h-12L21.5 5z" fill="#1A1F71" />
@@ -173,7 +173,7 @@ const Testimonials: React.FC<{ lang: Lang; siteConfig?: SiteConfig }> = React.me
                     <circle cx="40" cy="25" r="18" fill="#EB001B" />
                     <circle cx="60" cy="25" r="18" fill="#F79E1B" opacity="0.9" />
                     <path d="M 50 10.15 A 18 18 0 0 1 50 39.85 A 18 18 0 0 1 50 10.15 Z" fill="#FF5F00" />
-                    <text x="50" y="54" fill="#1E293B" fontSize="7.5" fontWeight="600" fontFamily='"Inter", sans-serif' textAnchor="middle">mastercard</text>
+                    <text x="50" y="54" fill="#27272a" fontSize="7.5" fontWeight="600" fontFamily='"Inter", sans-serif' textAnchor="middle">mastercard</text>
                   </svg>
                 </div>
 
@@ -190,7 +190,7 @@ const Testimonials: React.FC<{ lang: Lang; siteConfig?: SiteConfig }> = React.me
                 {/* Troy */}
                 <div className="bg-white p-1 sm:p-2 rounded-lg sm:rounded-xl border border-slate-200/90 h-9 sm:h-12 flex items-center justify-center shadow-2xs select-none hover:border-amber-500 hover:shadow-sm transition duration-200" title="troy">
                   <svg viewBox="0 0 100 60" className="h-full w-full max-h-6 sm:max-h-8">
-                    <text x="50" y="32" fill="#1E293B" fontSize="28" fontWeight="950" fontStyle="italic" fontFamily='"Inter", sans-serif' textAnchor="middle" letterSpacing="-1">troy</text>
+                    <text x="50" y="32" fill="#27272a" fontSize="28" fontWeight="950" fontStyle="italic" fontFamily='"Inter", sans-serif' textAnchor="middle" letterSpacing="-1">troy</text>
                     <path d="M22 38 C 32 42, 68 42, 78 38" stroke="#F59E0B" strokeWidth="4.5" strokeLinecap="round" fill="none" />
                   </svg>
                 </div>
@@ -198,7 +198,7 @@ const Testimonials: React.FC<{ lang: Lang; siteConfig?: SiteConfig }> = React.me
             </div>
 
             {/* Row 2: Safety & Security Certificates (4 Badges in one row on mobile, 4 in grid on desktop) */}
-            <div className="bg-[#F8FAFC] border border-slate-200/70 p-3 sm:p-4 rounded-xl sm:rounded-2xl shadow-2xs hover:shadow-xs transition-all duration-300 flex flex-col justify-between">
+            <div className="bg-slate-50 border border-slate-200/70 p-3 sm:p-4 rounded-xl sm:rounded-2xl shadow-2xs hover:shadow-xs transition-all duration-300 flex flex-col justify-between">
               <div className="flex items-center justify-between gap-2.5 sm:gap-4 mb-2.5">
                 <h3 className="text-xs sm:text-sm md:text-base font-black text-slate-800 tracking-wide flex items-center justify-center gap-1.5 select-none leading-tight">
                   <span className="text-emerald-600"><i className="fas fa-stamp text-sm sm:text-base"></i></span>
@@ -225,7 +225,7 @@ const Testimonials: React.FC<{ lang: Lang; siteConfig?: SiteConfig }> = React.me
                 {/* ETBIS */}
                 <div className="bg-white p-1 sm:p-2 rounded-lg sm:rounded-xl border border-slate-200/90 h-9 sm:h-12 flex items-center justify-center shadow-2xs select-none hover:border-red-500 hover:shadow-sm transition duration-200" title="ETBİS">
                   <svg viewBox="0 0 100 45" className="h-full w-full max-h-6 sm:max-h-8">
-                    <g transform="translate(6, 4)" fill="#1E293B">
+                    <g transform="translate(6, 4)" fill="#27272a">
                       <rect width="36" height="36" rx="4" fill="#FFFFFF" stroke="#E2E8F0" strokeWidth="1" />
                       <rect x="3" y="3" width="9" height="9" />
                       <rect x="5" y="5" width="5" height="5" fill="#FFFFFF" />
@@ -251,14 +251,14 @@ const Testimonials: React.FC<{ lang: Lang; siteConfig?: SiteConfig }> = React.me
                 </div>
 
                 {/* ISO 27001 */}
-                <div className="bg-white p-1 sm:p-2 rounded-lg sm:rounded-xl border border-slate-200/90 h-9 sm:h-12 flex items-center justify-center shadow-2xs select-none hover:border-blue-500 hover:shadow-sm transition duration-200" title="ISO 27001">
+                <div className="bg-white p-1 sm:p-2 rounded-lg sm:rounded-xl border border-slate-200/90 h-9 sm:h-12 flex items-center justify-center shadow-2xs select-none hover:border-orange-500 hover:shadow-sm transition duration-200" title="ISO 27001">
                   <svg viewBox="0 0 100 45" className="h-full w-full max-h-6 sm:max-h-8">
                     <g transform="translate(6, 4)">
                       <polygon points="18,4 21.5,10.5 28.5,11.5 23.5,16.5 25,23.5 18,20 11,23.5 12.5,16.5 7.5,11.5 14.5,10.5" fill="#3B82F6" />
-                      <circle cx="18" cy="18" r="9" fill="#1E3A8A" />
+                      <circle cx="18" cy="18" r="9" fill="#18181b" />
                       <text x="18" y="20.5" fill="#FFFFFF" fontSize="7.5" fontWeight="950" textAnchor="middle" fontFamily="sans-serif">ISO</text>
                     </g>
-                    <text x="44" y="20" fill="#1E3A8A" fontSize="10.5" fontWeight="950" fontFamily="sans-serif">ISO 27001</text>
+                    <text x="44" y="20" fill="#18181b" fontSize="10.5" fontWeight="950" fontFamily="sans-serif">ISO 27001</text>
                     <text x="44" y="32" fill="#3B82F6" fontSize="7.5" fontWeight="700" fontFamily="sans-serif">SECURED</text>
                   </svg>
                 </div>
@@ -316,7 +316,7 @@ const CLIENT_LOGOS_DATA = [
   {
     name: "Yıldız Group",
     svg: (
-      <svg className="h-8 w-auto text-slate-400 group-hover:text-blue-600 transition-colors duration-300" viewBox="0 0 160 40" fill="currentColor">
+      <svg className="h-8 w-auto text-slate-400 group-hover:text-orange-600 transition-colors duration-300" viewBox="0 0 160 40" fill="currentColor">
         <g transform="translate(5, 5)">
           <polygon points="15,2 18,10 27,10 20,15 23,24 15,18 7,24 10,15 3,10 12,10" />
           <path d="M 2 24 L 28 24" stroke="currentColor" strokeWidth="1.5" strokeDasharray="3,3" />
@@ -389,14 +389,14 @@ const SummerOfferWidget: React.FC<{ lang: Lang; onExploreClick?: () => void; sit
 
   const badgeTitle = isAr ? (promos.summerOfferTitleAr || 'عرض الصيف') : (promos.summerOfferTitleTr || 'Yaz Fırsatı');
   const offerText = isAr 
-    ? (promos.summerOfferTextAr || '🔥 خصم حقيقي 15% على كافة المطبوعات واللوحات الإعلانية وتصاميم الهوية + شحن مجاني لمرسين!')
-    : (promos.summerOfferTextTr || '🔥 Tüm baskı ve tabela ürünlerinde %15 indirim + Mersin içi ücretsiz kargo!');
+    ? (promos.summerOfferTextAr || 'خصم حقيقي 15% على كافة المطبوعات واللوحات الإعلانية وتصاميم الهوية + شحن مجاني لمرسين!')
+    : (promos.summerOfferTextTr || 'Tüm baskı ve tabela ürünlerinde %15 indirim + Mersin içi ücretsiz kargo!');
 
   return (
     <div className="bg-gradient-to-r from-amber-500 via-orange-500 to-amber-600 text-slate-950 shadow-md relative overflow-hidden border-b border-amber-400/40 py-3 px-4 z-20">
       <div className="container mx-auto flex flex-col sm:flex-row items-center justify-between gap-3 text-center sm:text-start">
         <div className="flex items-center gap-2.5 text-xs sm:text-sm font-black text-slate-950">
-          <span className="bg-slate-950 text-amber-400 text-[10px] sm:text-xs uppercase px-2.5 py-1 rounded-lg font-black tracking-wider animate-pulse shrink-0 flex items-center gap-1 shadow-xs">
+          <span className="bg-slate-950 text-amber-400 text-[10px] sm:text-xs uppercase px-2.5 py-1 rounded-lg font-black tracking-wider shrink-0 flex items-center gap-1 shadow-xs">
             <i className="fas fa-sun text-amber-400"></i>
             {badgeTitle}
           </span>
@@ -409,7 +409,7 @@ const SummerOfferWidget: React.FC<{ lang: Lang; onExploreClick?: () => void; sit
           {onExploreClick && (
             <button
               onClick={onExploreClick}
-              className="bg-slate-950 hover:bg-slate-900 text-white font-black text-xs px-3.5 py-1.5 rounded-xl shadow-xs transition flex items-center gap-1.5 cursor-pointer"
+              className="bg-white hover:bg-orange-50 text-orange-700 border border-orange-200 font-black text-xs px-3.5 py-1.5 rounded-xl shadow-2xs transition flex items-center gap-1.5 cursor-pointer"
             >
               <span>{isAr ? 'استكشف العروض' : 'Fırsatları İncele'}</span>
               <i className="fas fa-arrow-left text-[10px] rtl:rotate-0 ltr:rotate-180"></i>
@@ -441,24 +441,24 @@ const PromoBanner: React.FC<{ lang: Lang; siteConfig?: SiteConfig }> = React.mem
   const phone = promos.ctaBannerPhone || CONTACT_INFO.phone;
 
   return (
-    <div className="bg-blue-900 text-white py-12 relative overflow-hidden">
-        <div className="absolute top-0 right-0 w-64 h-64 bg-white/5 rounded-full blur-3xl transform translate-x-1/2 -translate-y-1/2"></div>
-        <div className="absolute bottom-0 left-0 w-64 h-64 bg-white/5 rounded-full blur-3xl transform -translate-x-1/2 translate-y-1/2"></div>
+    <div className="bg-gradient-to-r from-orange-600 via-orange-500 to-amber-500 text-white py-10 md:py-12 relative overflow-hidden">
+        <div className="absolute top-0 right-0 w-64 h-64 bg-white/10 rounded-full blur-3xl transform translate-x-1/2 -translate-y-1/2"></div>
+        <div className="absolute bottom-0 left-0 w-64 h-64 bg-white/10 rounded-full blur-3xl transform -translate-x-1/2 translate-y-1/2"></div>
         
         <div className="container mx-auto px-4 relative z-10 flex flex-col md:flex-row items-center justify-between gap-6 text-center md:text-start">
             <div>
-                <h2 className="text-2xl md:text-3xl font-bold mb-2">
+                <h2 className="text-xl md:text-2xl font-extrabold mb-1.5 text-white">
                     {title}
                 </h2>
-                <p className="text-blue-200 text-lg">
+                <p className="text-orange-50 text-sm md:text-base font-medium">
                     {subtitle}
                 </p>
             </div>
             <a 
                 href={`tel:${phone}`} 
-                className="bg-white text-blue-900 px-8 py-3 rounded-xl font-bold hover:bg-blue-50 transition shadow-lg flex items-center gap-2"
+                className="bg-white text-orange-600 px-8 py-3 rounded-xl font-extrabold hover:bg-orange-50 transition shadow-md flex items-center gap-2"
             >
-                <i className="fas fa-phone text-xl text-blue-600"></i>
+                <i className="fas fa-phone text-lg text-orange-600"></i>
                 {buttonText}
             </a>
         </div>
@@ -471,20 +471,22 @@ const PromoBanner: React.FC<{ lang: Lang; siteConfig?: SiteConfig }> = React.mem
  */
 const HomeStatisticsWidget: React.FC<{ lang: Lang; siteConfig?: SiteConfig }> = React.memo(({ lang, siteConfig }) => {
   const isAr = lang === 'ar';
-  const statsConfig = siteConfig?.stats || DEFAULT_SITE_CONFIG.stats;
+  const statsConfig = siteConfig?.stats;
 
-  if (statsConfig.enabled === false) return null;
+  if (!statsConfig || statsConfig.enabled !== true || !Array.isArray(statsConfig.stats) || statsConfig.stats.length === 0) {
+    return null;
+  }
 
   return (
-    <div className="py-6 sm:py-8 bg-slate-900 text-white border-y border-slate-800 relative overflow-hidden">
+    <div className="py-6 sm:py-8 bg-orange-50/60 text-slate-800 border-y border-orange-200/60 relative overflow-hidden">
       <div className="container mx-auto px-2 sm:px-4 max-w-7xl relative z-10">
         <div className="grid grid-cols-4 gap-1.5 sm:gap-4 text-center">
           {(statsConfig.stats || []).map((st) => (
-            <div key={st.id} className="p-2 sm:p-4 rounded-xl sm:rounded-2xl bg-slate-800/50 border border-slate-700/60 backdrop-blur-xs transition hover:-translate-y-1">
-              <div className="text-base sm:text-2xl md:text-3xl font-black text-amber-400 mb-0.5 sm:mb-1">
+            <div key={st.id} className="p-2 sm:p-4 rounded-xl sm:rounded-2xl bg-white border border-orange-200/70 shadow-2xs transition hover:-translate-y-1">
+              <div className="text-base sm:text-2xl md:text-3xl font-black text-orange-600 mb-0.5 sm:mb-1">
                 {st.number}
               </div>
-              <div className="text-[10px] sm:text-xs md:text-sm font-bold text-slate-300 leading-tight">
+              <div className="text-[10px] sm:text-xs md:text-sm font-bold text-slate-600 leading-tight">
                 {isAr ? st.labelAr : st.labelTr}
               </div>
             </div>
@@ -521,17 +523,17 @@ const HomeDynamicBanners: React.FC<{ lang: Lang; siteConfig?: SiteConfig; setPag
                 decoding="async"
                 referrerPolicy="no-referrer"
               />
-              <div className="absolute inset-0 bg-gradient-to-t from-slate-950/90 via-slate-900/40 to-transparent flex flex-col justify-end p-4 sm:p-6 md:p-8 text-white">
+              <div className="absolute inset-0 bg-gradient-to-t from-slate-950/95 via-slate-950/60 to-slate-950/15 flex flex-col justify-end p-4 sm:p-6 md:p-8 text-white">
                 {banner.badgeAr && (
-                  <span className="inline-block px-2.5 py-0.5 md:px-3 md:py-1 bg-amber-500 text-slate-950 text-[10px] md:text-xs font-black rounded-lg w-fit mb-1.5 md:mb-2 shadow-xs">
+                  <span className="inline-block px-2.5 py-0.5 md:px-3 md:py-1 bg-amber-500 text-slate-950 text-[10px] md:text-xs font-black rounded-lg w-fit mb-2 shadow-sm">
                     {isAr ? banner.badgeAr : banner.badgeTr || banner.badgeAr}
                   </span>
                 )}
-                <h3 className="text-base sm:text-xl md:text-2xl font-black mb-1 line-clamp-1">
+                <h3 className="text-base sm:text-xl md:text-2xl font-black text-white leading-snug drop-shadow-sm mb-1.5 line-clamp-1">
                   {isAr ? banner.titleAr : banner.titleTr}
                 </h3>
                 {banner.subtitleAr && (
-                  <p className="text-[11px] sm:text-xs md:text-sm text-slate-300 line-clamp-2">
+                  <p className="text-[11px] sm:text-xs md:text-sm text-slate-100 leading-relaxed drop-shadow-xs line-clamp-2">
                     {isAr ? banner.subtitleAr : banner.subtitleTr}
                   </p>
                 )}
@@ -568,29 +570,42 @@ const LatestProducts: React.FC<LatestProductsProps> = React.memo(({
     toggleFavorite, 
     addToCart 
 }) => {
-    // Select specific diverse products to showcase from the active products catalog
+    const { siteConfig } = useSiteConfig();
     const catalog = (products && products.length > 0) ? products : PRODUCTS_DB;
-    const showcaseIds = ['CYP', 'ROLLUP', 'MUG', 'LOGO', 'PAPER-BAG', 'KHT-SERIES', 'STICK-SUGAR', 'INVIT'];
-    
-    // Deduplicate and prioritize showcase products
+    const cmsItems = siteConfig?.mostRequested?.items || [];
+
     const seenIds = new Set<string>();
     const matchedProducts: Product[] = [];
-    
-    // 1. First add matching showcase items
-    showcaseIds.forEach(id => {
-        const found = catalog.find(p => p.id === id);
-        if (found && !seenIds.has(found.id)) {
-            seenIds.add(found.id);
-            matchedProducts.push(found);
-        }
-    });
 
-    // 2. Fill remaining slots up to 8 unique products from catalog
-    for (const p of catalog) {
-        if (matchedProducts.length >= 8) break;
-        if (!seenIds.has(p.id)) {
-            seenIds.add(p.id);
-            matchedProducts.push(p);
+    // 1. First add CMS featured items from siteConfig
+    if (cmsItems.length > 0) {
+        cmsItems.forEach((item: any) => {
+            const itemId = item.id || item.productId || item.sku;
+            const found = catalog.find(p => p.id === itemId || p.sku === itemId || (p.id && String(p.id).toUpperCase() === String(itemId).toUpperCase()));
+            if (found && !seenIds.has(found.id)) {
+                seenIds.add(found.id);
+                const enriched = item.badgeAr ? { ...found, marketingBadges: item.badgeAr } : found;
+                matchedProducts.push(enriched);
+            }
+        });
+    }
+
+    // 2. Fill remaining slots if < 4
+    if (matchedProducts.length < 4) {
+        const defaultShowcaseIds = ['CYP', 'ROLLUP', 'MUG', 'LOGO', 'PAPER-BAG', 'KHT-SERIES', 'STICK-SUGAR', 'INVIT'];
+        defaultShowcaseIds.forEach(id => {
+            const found = catalog.find(p => p.id === id);
+            if (found && !seenIds.has(found.id)) {
+                seenIds.add(found.id);
+                matchedProducts.push(found);
+            }
+        });
+        for (const p of catalog) {
+            if (matchedProducts.length >= 8) break;
+            if (!seenIds.has(p.id)) {
+                seenIds.add(p.id);
+                matchedProducts.push(p);
+            }
         }
     }
 
@@ -608,11 +623,11 @@ const LatestProducts: React.FC<LatestProductsProps> = React.memo(({
     return (
         <div className="container mx-auto px-4 mt-16 mb-12">
             <div className="text-center mb-10">
-                <h2 className="text-3xl font-bold text-slate-800 mb-2">
+                <h2 className="text-xl md:text-2xl font-extrabold text-slate-900 mb-2">
                     {lang === 'ar' ? 'الأكثر طلباً' : lang === 'en' ? 'Bestsellers' : 'En Çok Satanlar'}
                 </h2>
-                <div className="w-16 h-1 bg-blue-500 mx-auto rounded-full mb-4"></div>
-                <p className="text-slate-500">
+                <div className="w-14 h-1 bg-orange-600 mx-auto rounded-full mb-3"></div>
+                <p className="text-slate-500 text-sm">
                     {lang === 'ar' ? 'خدماتنا الإعلانية ومطبوعاتنا الأكثر طلباً ورواجاً في تركيا' : lang === 'en' ? 'Our most demanded printing and advertising services in Turkey' : "Türkiye'de en çok tercih edilen reklam ve baskı çözümlerimiz"}
                 </p>
             </div>
@@ -652,7 +667,7 @@ const LatestProducts: React.FC<LatestProductsProps> = React.memo(({
             <div className="text-center mt-12">
                 <button 
                     onClick={onViewAll}
-                    className="inline-flex items-center gap-2 bg-white border-2 border-blue-600 text-blue-600 px-10 py-3 rounded-full font-bold hover:bg-blue-600 hover:text-white transition-all duration-300 shadow-md hover:shadow-lg"
+                    className="inline-flex items-center gap-2 bg-white border-2 border-orange-500 text-orange-600 px-8 py-2.5 rounded-full font-bold text-sm hover:bg-orange-600 hover:text-white transition-all duration-300 shadow-xs hover:shadow-md cursor-pointer"
                 >
                     {lang === 'ar' ? 'عرض كل المنتجات' : lang === 'en' ? 'View All Products' : 'Tüm Ürünleri Gör'}
                     <i className={`fas ${lang === 'ar' ? 'fa-arrow-left' : 'fa-arrow-right'}`}></i>

@@ -83,15 +83,15 @@ export const PersonalizedFeed: React.FC<PersonalizedFeedProps> = React.memo(({
     : bundles;
 
   return (
-    <div className="w-full bg-[#fafbfc] border-y border-slate-200/60 py-8 text-start font-sans">
+    <div className="w-full bg-slate-50 border-y border-slate-200/60 py-8 text-start font-sans">
       <div className="container mx-auto px-4 max-w-5xl">
         
         {/* Section Header & Compact Filters */}
         <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 mb-6">
           <div className="space-y-1">
             <div className="flex items-center gap-1.5">
-              <span className="bg-orange-500 text-white text-[9px] font-black uppercase px-2 py-0.5 rounded-md flex items-center gap-1 shadow-xs">
-                <i className="fas fa-gift text-[8px]"></i>
+              <span className="bg-orange-500 text-white text-[11px] font-black uppercase px-2 py-0.5 rounded-md flex items-center gap-1 shadow-xs">
+                <i className="fas fa-gift text-[11px]"></i>
                 <span>{isAr ? 'عروض حصرية' : 'ÖZEL FIRSATLAR'}</span>
               </span>
             </div>
@@ -115,19 +115,19 @@ export const PersonalizedFeed: React.FC<PersonalizedFeedProps> = React.memo(({
             </button>
             <button
               onClick={() => handleSelectBundle('new_restaurant')}
-              className={`text-[10px] font-extrabold px-2.5 py-1 rounded-lg transition cursor-pointer ${selectedPersona === 'new_restaurant' ? 'bg-[#203a54] text-white shadow-2xs' : 'text-slate-600 hover:text-slate-800'}`}
+              className={`text-[10px] font-extrabold px-2.5 py-1 rounded-lg transition cursor-pointer ${selectedPersona === 'new_restaurant' ? 'bg-slate-900 text-white shadow-2xs' : 'text-slate-600 hover:text-slate-800'}`}
             >
               🍔 {isAr ? 'مطعم ومقهى' : 'Restoran'}
             </button>
             <button
               onClick={() => handleSelectBundle('brand_identity')}
-              className={`text-[10px] font-extrabold px-2.5 py-1 rounded-lg transition cursor-pointer ${selectedPersona === 'brand_identity' ? 'bg-[#203a54] text-white shadow-2xs' : 'text-slate-600 hover:text-slate-800'}`}
+              className={`text-[10px] font-extrabold px-2.5 py-1 rounded-lg transition cursor-pointer ${selectedPersona === 'brand_identity' ? 'bg-slate-900 text-white shadow-2xs' : 'text-slate-600 hover:text-slate-800'}`}
             >
               👔 {isAr ? 'هوية بصرية' : 'Kimlik'}
             </button>
             <button
               onClick={() => handleSelectBundle('shop_signage')}
-              className={`text-[10px] font-extrabold px-2.5 py-1 rounded-lg transition cursor-pointer ${selectedPersona === 'shop_signage' ? 'bg-[#203a54] text-white shadow-2xs' : 'text-slate-600 hover:text-slate-800'}`}
+              className={`text-[10px] font-extrabold px-2.5 py-1 rounded-lg transition cursor-pointer ${selectedPersona === 'shop_signage' ? 'bg-slate-900 text-white shadow-2xs' : 'text-slate-600 hover:text-slate-800'}`}
             >
               🏢 {isAr ? 'لوحة وديكور' : 'Tabela'}
             </button>
@@ -152,7 +152,7 @@ export const PersonalizedFeed: React.FC<PersonalizedFeedProps> = React.memo(({
                       {isAr ? bundle.titleAr : bundle.titleTr}
                     </h3>
                   </div>
-                  <span className="bg-red-500 text-white text-[8px] font-black px-1.5 py-0.5 rounded-md uppercase shrink-0">
+                  <span className="bg-red-500 text-white text-[11px] font-black px-1.5 py-0.5 rounded-md uppercase shrink-0">
                     {isAr ? `توفير ${bundle.discount}` : `%${bundle.discount} İNDİRİM`}
                   </span>
                 </div>
@@ -165,7 +165,7 @@ export const PersonalizedFeed: React.FC<PersonalizedFeedProps> = React.memo(({
 
               {/* Products included - Minimal layout */}
               <div className="mt-3 pt-2.5 border-t border-slate-100/80">
-                <span className="text-[9px] text-slate-400 font-bold block mb-1.5 uppercase">
+                <span className="text-[11px] text-slate-400 font-bold block mb-1.5 uppercase">
                   {isAr ? 'المحتويات الموصى بها:' : 'Önerilen İçerik:'}
                 </span>
                 <div className="flex flex-col gap-1.5">
@@ -187,7 +187,7 @@ export const PersonalizedFeed: React.FC<PersonalizedFeedProps> = React.memo(({
                           {isAr ? prod.nameAr : prod.nameTr}
                         </span>
                       </div>
-                      <span className="text-[9px] text-slate-400 shrink-0 font-mono">
+                      <span dir="ltr" className="text-[11px] text-slate-400 shrink-0 font-mono inline-block">
                         {formatPrice(prod.price || 0)}
                       </span>
                     </div>
@@ -198,17 +198,17 @@ export const PersonalizedFeed: React.FC<PersonalizedFeedProps> = React.memo(({
               {/* Sleek integrated Coupon & Copy Button */}
               <div className="mt-3 pt-2.5 border-t border-slate-100/80 flex items-center justify-between gap-2">
                 <div className="flex items-center gap-1 min-w-0">
-                  <span className="text-[9px] text-slate-400 font-bold shrink-0">
+                  <span className="text-[11px] text-slate-400 font-bold shrink-0">
                     {isAr ? 'كوبون:' : 'Kupon:'}
                   </span>
                   <button
                     type="button"
                     onClick={(e) => handleCopyCoupon(bundle.coupon, e)}
-                    className="font-mono text-[9px] font-extrabold text-[#203a54] bg-[#203a54]/5 hover:bg-[#203a54]/10 px-2 py-0.5 rounded-full transition flex items-center gap-1 cursor-pointer truncate"
+                    className="font-mono text-[11px] font-extrabold text-slate-900 bg-slate-900/5 hover:bg-slate-900/10 px-2 py-0.5 rounded-full transition flex items-center gap-1 cursor-pointer truncate min-w-0"
                     title={isAr ? 'نسخ الكود' : 'Kopyala'}
                   >
                     <span>{bundle.coupon}</span>
-                    <i className={`fas ${copiedCoupon === bundle.coupon ? 'fa-check text-emerald-500' : 'fa-copy'} text-[8px]`}></i>
+                    <i className={`fas ${copiedCoupon === bundle.coupon ? 'fa-check text-emerald-500' : 'fa-copy'} text-[11px]`}></i>
                   </button>
                 </div>
 
@@ -227,9 +227,9 @@ export const PersonalizedFeed: React.FC<PersonalizedFeedProps> = React.memo(({
                       });
                     });
                   }}
-                  className="bg-[#203a54] hover:bg-slate-800 text-white text-[9px] font-extrabold px-2.5 py-1 rounded-lg transition shrink-0 cursor-pointer flex items-center gap-1"
+                  className="bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-extrabold px-2.5 py-1 rounded-lg transition shrink-0 cursor-pointer flex items-center gap-1"
                 >
-                  <i className="fas fa-shopping-bag text-[8px]"></i>
+                  <i className="fas fa-shopping-bag text-[11px]"></i>
                   <span>{isAr ? 'إضافة الكل' : 'Seti Ekle'}</span>
                 </button>
               </div>

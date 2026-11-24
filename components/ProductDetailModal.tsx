@@ -1,7 +1,8 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
-import { storage } from '../firebase';
+import { collection, addDoc } from 'firebase/firestore';
+import { storage, db } from '../firebase';
 import { Lang, Product, Variant, CartItem, SmartCalcResult, User } from '../types';
 import SmartCalculator from './SmartCalculator';
 import { LogoVisualizer } from './LogoVisualizer';
@@ -15,6 +16,21 @@ import { motion } from 'motion/react';
 import SEOHelmet from './SEOHelmet';
 import { getOptimizedImageUrl, uploadToCloudinary } from '../utils/cloudinary';
 import { t, getProductName, getProductDesc, getCategoryName } from '../src/utils/translations';
+import { 
+  getProductMaterial, 
+  getProductProductionDuration, 
+  getProductQuantityRule, 
+  isMeterBasedProduct, 
+  getProductEbat, 
+  getProductFileInstructions, 
+  getProductShippingInfo,
+  isDigitalProduct,
+  getProductSpecificationsList,
+  formatDurationWithShipping
+} from '../utils/productSpecs';
+import { calculateBusinessDeliveryDate, PROFESSIONAL_DESIGN_FEE } from '../utils/commercialLogic';
+import { getProductDefaultImage } from '../utils/productImageHelper';
+import ShippingDeliveryEstimateBox from './ShippingDeliveryEstimateBox';
 
 interface ProductDetailModalProps {
   product: Product;
@@ -101,10 +117,11 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
   
   // Dynamic images list for carousel
   const imagesList = React.useMemo(() => {
+    const defaultImg = getProductDefaultImage(product);
     if (product.images && product.images.length > 0) {
-      return product.images;
+      return product.images.map(img => img.includes('Foto') || img.includes('placehold') ? defaultImg : img);
     }
-    const fallbackList = [product.image];
+    const fallbackList = [defaultImg];
     // Category-specific/product-specific additional mock images for a spectacular rich-looking carousel
     if (product.id === "LOGO" || product.catId === 1) {
       fallbackList.push(
@@ -140,16 +157,68 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
     return fallbackList;
   }, [product]);
 
+  const draftKey = `alaa_quote_draft_${product?.id || 'general'}`;
+
   // Dimensions
-  const [width, setWidth] = useState(prefilledWidth);
-  const [height, setHeight] = useState(prefilledHeight);
+  const [width, setWidth] = useState(prefilledWidth || (product.pricingMode === 'area' ? "100" : ""));
+  const [height, setHeight] = useState(prefilledHeight || (product.pricingMode === 'area' ? "100" : ""));
   
   const [quantity, setQuantity] = useState(1);
-  const [note, setNote] = useState(prefilledWidth ? tr3("تمت القياسات عبر الكاميرا (تقديرية) - ستتم المراجعة النهائية قبل التصنيع", "Ölçümler kamera ile yapılmıştır (tahmini) - üretim öncesi kontrol edilecektir", "Measurements taken via camera (approximate) - will be verified before production") : "");
+  const [note, setNote] = useState(() => {
+    if (prefilledWidth) return tr3("تمت القياسات عبر الكاميرا (تقديرية) - ستتم المراجعة النهائية قبل التصنيع", "Ölçümler kamera ile yapılmıştır", "Measurements taken via camera");
+    if (typeof window === 'undefined') return '';
+    try {
+      const saved = localStorage.getItem(draftKey);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (parsed.note) return parsed.note;
+      }
+    } catch (_) {}
+    return '';
+  });
   
   // Design options state
   const [designOption, setDesignOption] = useState<'upload' | 'request_service'>('upload');
-  const [designRequestNotes, setDesignRequestNotes] = useState('');
+  const [designRequestNotes, setDesignRequestNotes] = useState(() => {
+    if (typeof window === 'undefined') return '';
+    try {
+      const saved = localStorage.getItem(draftKey);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (parsed.designRequestNotes) return parsed.designRequestNotes;
+      }
+    } catch (_) {}
+    return '';
+  });
+
+  const [managerQuestionText, setManagerQuestionText] = useState(() => {
+    if (typeof window === 'undefined') return '';
+    try {
+      const saved = localStorage.getItem(draftKey);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (parsed.managerQuestionText) return parsed.managerQuestionText;
+      }
+    } catch (_) {}
+    return '';
+  });
+
+  const [isDraftSaved, setIsDraftSaved] = useState(false);
+
+  // Auto-save draft to localStorage
+  useEffect(() => {
+    if (typeof window === 'undefined' || !product?.id) return;
+    try {
+      const payload = { note, designRequestNotes, managerQuestionText, updatedAt: Date.now() };
+      localStorage.setItem(draftKey, JSON.stringify(payload));
+      if (note || designRequestNotes || managerQuestionText) {
+        setIsDraftSaved(true);
+        const t = setTimeout(() => setIsDraftSaved(false), 2500);
+        return () => clearTimeout(t);
+      }
+    } catch (_) {}
+  }, [note, designRequestNotes, managerQuestionText, draftKey, product?.id]);
+
   const [fileName, setFileName] = useState<string | null>(null);
   const [uploadedFileObj, setUploadedFileObj] = useState<File | null>(null);
   const [isUploading, setIsUploading] = useState(false);
@@ -216,7 +285,29 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const isAreaProduct = selectedVariant ? selectedVariant.pricingMode === 'area' : product.pricingMode === 'area';
+  // Tabs state for Technical Specs, File Instructions, Production & Shipping
+  const [modalActiveTab, setModalActiveTab] = useState<'specs' | 'instructions' | 'shipping'>('specs');
+  const [isDesignSectionOpen, setIsDesignSectionOpen] = useState(false);
+  const [isAskManagerOpen, setIsAskManagerOpen] = useState(false);
+  const [managerQuestionSent, setManagerQuestionSent] = useState(false);
+  const [isSendingManagerQuestion, setIsSendingManagerQuestion] = useState(false);
+
+  const activeUnitNote = selectedVariant?.unitNote || product.unitNote || product.note || '';
+  const qtyRule = getProductQuantityRule(activeUnitNote);
+  const isAreaProduct = isMeterBasedProduct(product, selectedVariant);
+  const isDigital = isDigitalProduct(product);
+  const displayMaterial = isDigital ? '' : getProductMaterial(product, selectedVariant, lang);
+  const displayEbat = isDigital ? '' : getProductEbat(product, selectedVariant);
+  const displayProductionDuration = getProductProductionDuration(product, selectedVariant, lang);
+  const technicalSpecifications = getProductSpecificationsList(product, selectedVariant, isAr);
+  const fileInstructions = getProductFileInstructions(product, selectedVariant, isAr);
+  const shippingInfo = isDigital ? null : getProductShippingInfo(product, selectedVariant, isAr);
+
+  useEffect(() => {
+    if (quantity < 1) {
+      setQuantity(1);
+    }
+  }, [product.id, selectedVariant?.id]);
   
   // Detect if this is a box/bag product that fits the Smart-Calculator pricing
   const isCalculatorProduct = product.catId === 14 || product.id === 'PAPER-BAG' || product.id === 'BOX-CARTON' || product.id === 'BOX-CUSTOM';
@@ -288,26 +379,31 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
     }
   };
 
-  const calculatedDesignFee = getDesignFee(product.catId, product.designFee || selectedVariant?.designFee);
+  const calculatedDesignFee = product.designFee || selectedVariant?.designFee || PROFESSIONAL_DESIGN_FEE;
   const activeDesignFee = designOption === 'request_service' ? calculatedDesignFee : 0;
+  const estDelivery = calculateBusinessDeliveryDate(displayProductionDuration);
 
   // Calculate Total Price (Non-calculator standard products)
   useEffect(() => {
     if (activePrice) {
+      const effectiveQty = Math.max(1, quantity || 1);
       if (isAreaProduct) {
         let w = parseFloat(width);
         let h = parseFloat(height);
 
         if (!isNaN(w) && !isNaN(h) && w > 0 && h > 0) {
-          // Area in m2: (cm * cm) / 10000
-          const area = (w * h) / 10000;
-          const base = Math.ceil(area * activePrice * quantity);
+          // Area in m2: (cm * cm) / 10000 with minimum 1 m2 standard billing rule
+          const rawArea = (w * h) / 10000;
+          const area = Math.max(1, rawArea);
+          const base = Math.ceil(area * activePrice * effectiveQty);
           setTotalPrice(base + activeDesignFee); 
         } else {
-          setTotalPrice(null);
+          // Fallback to 1 m2 default
+          const base = Math.ceil(1 * activePrice * effectiveQty);
+          setTotalPrice(base + activeDesignFee);
         }
       } else {
-        const base = activePrice * quantity;
+        const base = Math.round(activePrice * effectiveQty);
         setTotalPrice(base + activeDesignFee);
       }
     } else {
@@ -374,21 +470,32 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
     }
   };
 
-  const handleAddToCart = () => {
+  const handleAddToCart = (): boolean => {
     // Validation
     if (isAreaProduct && (!width || !height)) {
         showModalAlert(tr3("يرجى إدخال الطول والعرض", "Lütfen en ve boy giriniz", "Please enter width and height"), "error");
-        return;
+        return false;
     }
 
     if (isUploading || isUploadingShopPhoto) {
         showModalAlert(tr3("يرجى الانتظار حتى اكتمال رفع الملفات ⏳", "Lütfen dosyaların yüklenmesini bekleyin ⏳", "Please wait for files to upload ⏳"), "error");
-        return;
+        return false;
     }
 
+    const safeQty = Math.max(1, quantity || 1);
     const baseCalculatedPrice = isAreaProduct 
-      ? Math.ceil((parseFloat(width || "0") * parseFloat(height || "0") / 10000) * activePrice * quantity)
-      : activePrice * quantity;
+      ? Math.ceil((parseFloat(width || "0") * parseFloat(height || "0") / 10000) * activePrice * safeQty)
+      : activePrice * safeQty;
+
+    const effectiveUnitPrice = safeQty > 0
+      ? (totalPrice || 0) / safeQty
+      : (totalPrice || 0);
+
+    const totalPackPieces = safeQty * qtyRule.step;
+    const packNote = qtyRule.isFixedPack
+      ? (lang === 'ar' ? `📦 باقة (${totalPackPieces} قطعة)` : `📦 Paket (${totalPackPieces} Adet)`)
+      : '';
+    const finalNote = [packNote, note].filter(Boolean).join(' | ');
 
     const newItem: CartItem = {
         id: Date.now().toString(),
@@ -396,11 +503,12 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
         productName: getProductName(product, lang) || "Product",
         variantName: selectedVariant ? (lang === 'ar' ? selectedVariant.nameAr : lang === 'en' ? (selectedVariant as any).nameEn || selectedVariant.nameTr : selectedVariant.nameTr) : undefined,
         variantId: selectedVariant?.id,
-        price: totalPrice || 0,
+        price: effectiveUnitPrice,
+        unitPrice: effectiveUnitPrice,
         basePrice: baseCalculatedPrice,
         designFee: designOption === 'request_service' ? calculatedDesignFee : 0,
         quantity: quantity,
-        note: note,
+        note: finalNote,
         image: imagesList[activeImageIndex] || product?.image || "",
         width: (width) ? parseFloat(width) : undefined,
         height: (height) ? parseFloat(height) : undefined,
@@ -414,13 +522,25 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
 
     addToCart(newItem);
     setAddedSuccessfully(true);
+    try {
+      localStorage.removeItem(draftKey);
+    } catch (_) {}
     setTimeout(() => {
         setAddedSuccessfully(false);
     }, 4500);
+    return true;
+  };
+
+  const handleBuyNow = () => {
+    const success = handleAddToCart();
+    if (success) {
+      onClose();
+      if (setPage) setPage('checkout');
+    }
   };
 
   const handleImageError = (e: React.SyntheticEvent<HTMLImageElement, Event>) => {
-    e.currentTarget.src = "https://placehold.co/600x400/f1f5f9/1e3a8a?text=Foto+Alaa";
+    e.currentTarget.src = getProductDefaultImage(product);
     e.currentTarget.onerror = null;
   };
 
@@ -462,18 +582,18 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
         className="bg-white rounded-2xl shadow-2xl w-full max-w-lg md:max-w-xl overflow-hidden flex flex-col max-h-[92dvh] sm:max-h-[90vh] my-auto"
       >
         {/* Header */}
-        <div className="bg-gradient-to-r from-blue-900 via-blue-800 to-indigo-900 text-white px-4 sm:px-6 py-3.5 sm:py-4 flex justify-between items-center shrink-0 border-b border-blue-800/60 shadow-xs">
+        <div className="bg-white text-slate-900 px-4 sm:px-6 py-3.5 sm:py-4 flex justify-between items-center shrink-0 border-b border-slate-200/90 shadow-2xs">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-8 h-8 rounded-lg bg-white/10 flex items-center justify-center shrink-0">
-              <i className={`fas ${quickOnly ? 'fa-sliders-h text-blue-300' : 'fa-info-circle text-blue-200'} text-sm`}></i>
+            <div className="w-8 h-8 rounded-lg bg-orange-50 text-orange-600 border border-orange-200 flex items-center justify-center shrink-0">
+              <i className={`fas ${quickOnly ? 'fa-sliders-h text-orange-600' : 'fa-info-circle text-orange-600'} text-sm`}></i>
             </div>
             <div className="min-w-0">
-              <h3 className="font-bold text-base sm:text-lg leading-tight truncate">
+              <h3 className="font-bold text-base sm:text-lg leading-tight truncate text-slate-900">
                 {quickOnly 
                   ? tr3('اختصارات التخصيص والطلب السريع', 'Hızlı Özelleştirme Kısayolu', 'Quick Customization') : getProductName(product, lang)}
               </h3>
               {!quickOnly && (
-                <span className="text-[11px] text-blue-200/80 font-medium block truncate">
+                <span className="text-[11px] text-slate-500 font-medium block truncate">
                   {tr3('حدد المواصفات والمقاسات وأضف للمشتريات', 'Ölçü ve seçenekleri belirleyin', 'Select options, sizes and add to cart')}
                 </span>
               )}
@@ -481,7 +601,7 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
           </div>
           <button 
             onClick={onClose} 
-            className="text-white/80 hover:text-white hover:bg-white/10 w-8 h-8 flex items-center justify-center rounded-full transition cursor-pointer shrink-0 ml-2"
+            className="text-slate-400 hover:text-slate-800 hover:bg-slate-100 w-8 h-8 flex items-center justify-center rounded-full transition cursor-pointer shrink-0 ml-2"
             aria-label="Close modal"
           >
             <i className="fas fa-times text-base"></i>
@@ -572,8 +692,8 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                     <span>{tr3('تصميم وتطوير مواقع 💻', 'Web Tasarım & Yazılım 💻', 'Web Design & Software 💻')}</span>
                   </div>
                 ) : null}
-                <div className="bg-slate-900/90 text-white font-black text-[10px] px-2.5 py-1 rounded-r-full shadow-md flex items-center gap-1.5 backdrop-blur-xs">
-                  <i className="fas fa-box text-orange-400 text-[10px]"></i>
+                <div className="bg-white/95 text-slate-900 border border-slate-200/90 font-black text-[10px] px-2.5 py-1 rounded-r-full shadow-md flex items-center gap-1.5 backdrop-blur-xs">
+                  <i className="fas fa-box text-orange-500 text-[10px]"></i>
                   <span>{tr3('شحن مجاني', 'Kargo Bedava', 'Free Shipping')}</span>
                 </div>
                 <div className="bg-amber-400 text-slate-900 font-black text-[10px] px-2.5 py-1 rounded-r-full shadow-md flex items-center gap-1.5">
@@ -621,26 +741,25 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
           )}
 
           {/* Product Header / Title Summary */}
-          <div className="space-y-2.5">
+          <div className="space-y-2">
             <div className="flex justify-between items-start gap-3">
               <div className="text-start flex-1 min-w-0">
                 <h2 className="text-lg sm:text-xl font-bold text-gray-900 leading-snug">
                   {getProductName(product, lang)}
                 </h2>
-                
-                {/* Print On Demand & Open Quantity Badge */}
-                <div className="flex items-center gap-2 mt-2 flex-wrap">
-                  <span className="inline-flex items-center gap-1.5 text-[11px] font-black text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-lg shadow-2xs">
-                    <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-                    <span>{tr3('🖨️ طباعة حسب الطلب (الطلبيات والكميات مفتوحة)', '🖨️ Siparişe Özel Baskı (Siparişler Açık)', '🖨️ Print on Demand (Open Quantities)')}</span>
-                  </span>
-                  {product.prepTime && (
-                    <span className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-600 bg-slate-100 border border-slate-200 px-2.5 py-1 rounded-lg font-sans">
-                      <i className="far fa-clock text-slate-500 text-[10px]"></i>
-                      <span>{tr3(`مدة التجهيز: ${product.prepTime}`, `Hazırlık: ${product.prepTime}`, `Lead Time: ${product.prepTime}`)}</span>
+                {selectedVariant && (
+                  <div className="flex items-center gap-1.5 mt-1.5">
+                    <span className="text-[11px] font-bold text-orange-700 bg-orange-50 px-2.5 py-0.5 rounded-md border border-orange-200 inline-flex items-center gap-1.5">
+                      <i className="fas fa-layer-group text-[10px]"></i>
+                      <span>{tr3('الخيار المحدد:', 'Seçili Seçenek:', 'Selected Option:')} {isAr ? selectedVariant.nameAr : isEn ? ((selectedVariant as any).nameEn || selectedVariant.nameTr) : selectedVariant.nameTr}</span>
                     </span>
-                  )}
-                </div>
+                  </div>
+                )}
+                {currentDescription && (
+                  <p className="text-xs text-slate-600 leading-relaxed mt-2 whitespace-pre-line bg-slate-50 p-2.5 rounded-xl border border-slate-100">
+                    {currentDescription}
+                  </p>
+                )}
               </div>
               <div className="flex items-center gap-2 shrink-0 pt-0.5">
                 {/* Favorite Heart Button (Accessible for all products) */}
@@ -660,7 +779,7 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                   <div className="relative">
                     <button
                       onClick={handleShareProduct}
-                      className="flex items-center justify-center gap-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-bold py-1.5 px-3 rounded-lg shadow-xs hover:shadow transition-all duration-300 cursor-pointer"
+                      className="flex items-center justify-center gap-1.5 bg-slate-100 hover:bg-orange-50 text-slate-700 hover:text-orange-600 text-xs font-bold py-1.5 px-3 rounded-lg shadow-xs hover:shadow transition-all duration-300 cursor-pointer"
                       title={tr3('مشاركة المنتج', 'Ürünü Paylaş', 'Share Product')}
                     >
                       <i className="fas fa-share-alt text-xs"></i>
@@ -679,23 +798,24 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                             {tr3('مشاركة عبر', 'Paylaş', 'Share Via')}
                           </div>
                           
-                          {/* WhatsApp Option */}
+                          {/* Telegram Option */}
                           <a
-                            href={`https://api.whatsapp.com/send?text=${encodeURIComponent(
-                              tr3(
-                                `السلام عليكم، أود مشاركة هذا المنتج الرائع معك: *${product.nameAr}* 🌟\nالرابط: `,
-                                `Merhaba, bu harika ürünü seninle paylaşmak istedim: *${product.nameTr}* 🌟\nLink: `,
-                                `Hello, check out this great product: *${getProductName(product, lang)}* 🌟\nLink: `
-                              ) + 
+                            href={`https://t.me/share/url?url=${encodeURIComponent(
                               `${window.location.origin}/#/product/${product.id}`
+                            )}&text=${encodeURIComponent(
+                              tr3(
+                                `السلام عليكم، أود مشاركة هذا المنتج الرائع معك: ${product.nameAr}`,
+                                `Merhaba, bu harika ürünü seninle paylaşmak istedim: ${product.nameTr}`,
+                                `Hello, check out this product: ${getProductName(product, lang)}`
+                              )
                             )}`}
                             target="_blank"
                             rel="noopener noreferrer"
                             onClick={() => setShowShareFallback(false)}
                             className="flex items-center gap-2.5 px-3 py-2 text-xs text-slate-700 hover:bg-slate-50 font-bold transition-colors"
                           >
-                            <i className="fab fa-whatsapp text-[#25D366] text-sm"></i>
-                            <span>واتساب / WhatsApp</span>
+                            <i className="fab fa-telegram text-[#0088cc] text-sm"></i>
+                            <span>تيليجرام / Telegram</span>
                           </a>
 
                           {/* Facebook Option */}
@@ -723,7 +843,7 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                             <i className={`fas ${copied ? 'fa-check text-emerald-500' : 'fa-link text-slate-500'} text-xs w-4 text-center`}></i>
                             <span className={copied ? 'text-emerald-600' : ''}>
                               {copied 
-                                ? tr3('تم النسخ! ✓', 'Kopyalandı! ✓', 'Copied! ✓') 
+                                ? tr3('تم النسخ', 'Kopyalandı', 'Copied') 
                                 : tr3('نسخ رابط المنتج', 'Linki Kopyala', 'Copy Link')}
                             </span>
                           </button>
@@ -735,61 +855,151 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
               </div>
             </div>
             
-            {/* Meta Tags: SKU, Rating, monthly order count */}
-            <div className="flex items-center gap-2 flex-wrap justify-start pt-0.5">
-               <span className="text-[10px] bg-slate-100 text-slate-500 px-2 py-0.5 rounded border border-slate-200 font-mono">
-                  #{product.id}
-               </span>
-               <button 
+            {/* Meta Tags: Rating and Ask Question at the end */}
+            <div className="flex items-center justify-between gap-2 flex-wrap pt-0.5">
+               <div className="flex items-center gap-2 flex-wrap">
+                 <button 
+                   type="button"
+                   onClick={() => {
+                     setModalActiveTab('specs');
+                     const element = document.getElementById('modal-reviews-section');
+                     if (element) {
+                       element.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                     }
+                   }}
+                   className="flex items-center gap-1 bg-amber-50/50 hover:bg-amber-100/60 border border-amber-100 px-2.5 py-0.5 rounded text-amber-500 cursor-pointer transition active:scale-95"
+                 >
+                   <div className="flex text-amber-400 text-[10px] gap-0.5">
+                     {[1, 2, 3, 4, 5].map((star) => (
+                       <i 
+                         key={star} 
+                         className={ratingData.average >= star ? 'fas fa-star' : ratingData.average >= star - 0.5 ? 'fas fa-star-half-alt' : 'far fa-star'}
+                       ></i>
+                     ))}
+                   </div>
+                   <span className="text-[10px] font-bold text-slate-600 font-mono">{ratingData.average.toFixed(1)}</span>
+                   <span className="text-[11px] text-slate-400">({ratingData.count})</span>
+                 </button>
+               </div>
+
+               {/* Ask Manager Question at the end of the line */}
+               <button
                  type="button"
                  onClick={() => {
-                   const element = document.getElementById('modal-reviews-section');
-                   if (element) {
-                     element.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-                   }
+                   setManagerQuestionSent(false);
+                   setIsAskManagerOpen(true);
                  }}
-                 className="flex items-center gap-1 bg-amber-50/50 hover:bg-amber-100/60 border border-amber-100 px-2.5 py-0.5 rounded text-amber-500 cursor-pointer transition active:scale-95"
+                 className="inline-flex items-center gap-1.5 text-[11px] text-slate-700 hover:text-orange-600 font-bold bg-slate-50 hover:bg-orange-50 px-2.5 py-1 rounded-lg border border-slate-200 transition cursor-pointer"
                >
-                 <div className="flex text-amber-400 text-[10px] gap-0.5">
-                   {[1, 2, 3, 4, 5].map((star) => (
-                     <i 
-                       key={star} 
-                       className={ratingData.average >= star ? 'fas fa-star' : ratingData.average >= star - 0.5 ? 'fas fa-star-half-alt' : 'far fa-star'}
-                     ></i>
-                   ))}
-                 </div>
-                 <span className="text-[10px] font-bold text-slate-600 font-mono">{ratingData.average.toFixed(1)}</span>
-                 <span className="text-[9px] text-slate-400">({ratingData.count})</span>
+                 <i className="fas fa-comments text-orange-500 text-xs"></i>
+                 <span>{tr3('طرح سؤال للمسؤول', 'Yöneticiye Soru Sor', 'Ask Manager')}</span>
                </button>
-               
-               <span className="text-[10px] bg-emerald-50 text-emerald-700 border border-emerald-200/80 px-2 py-0.5 rounded-md font-bold flex items-center gap-1">
-                 <i className="fas fa-fire text-amber-500 text-[10px]"></i>
-                 <span>{tr3('تم طلب 300+ قطعة هذا الشهر', 'Bu ay 300+ adet sipariş verildi', '300+ ordered this month')}</span>
-               </span>
             </div>
+
+            {/* 🌟 Smart UI Badges (Adaptable Specs Grid - Conditional for Digital Services) */}
+            {isDigital ? (
+              <div className="grid grid-cols-2 gap-2 pt-2">
+                <div className="bg-slate-50/90 border border-slate-200/80 rounded-xl p-2 flex items-center gap-2 shadow-2xs">
+                  <div className="w-7 h-7 rounded-lg bg-orange-50 text-orange-600 flex items-center justify-center text-xs shrink-0 border border-orange-100">
+                    <i className="fas fa-laptop-code"></i>
+                  </div>
+                  <div className="min-w-0">
+                    <span className="text-[11px] text-slate-400 block font-bold leading-none">{tr3('نوع الخدمة', 'Hizmet Türü', 'Service Type')}</span>
+                    <span className="text-xs font-black text-slate-800 truncate block mt-0.5">{tr3('حلول برمجية ورقمية', 'Yazılım ve Dijital Çözüm', 'Digital Solution')}</span>
+                  </div>
+                </div>
+
+                {displayProductionDuration && (
+                  <div className="bg-emerald-50/90 border border-emerald-200/80 rounded-xl p-2 flex items-center gap-2 shadow-2xs">
+                    <div className="w-7 h-7 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center text-xs shrink-0 border border-emerald-200">
+                      <i className="fas fa-bolt"></i>
+                    </div>
+                    <div className="min-w-0">
+                      <span className="text-[11px] text-emerald-700/80 block font-bold leading-none">{tr3('مدة الإنجاز', 'Teslimat Süresi', 'Lead Time')}</span>
+                      <span className="text-xs font-black text-emerald-800 truncate block mt-0.5">
+                        {isAr ? `إنجاز خلال ${formatDurationWithShipping(displayProductionDuration, 'ar')}` : formatDurationWithShipping(displayProductionDuration, lang === 'en' ? 'en' : 'tr')}
+                      </span>
+                    </div>
+                  </div>
+                )}
+              </div>
+            ) : (
+                <div className="grid grid-cols-3 gap-2 sm:gap-2.5 pt-2">
+                  {/* Card 1: المادة */}
+                  <div className="bg-white border border-slate-200/90 rounded-2xl p-3 text-start shadow-2xs">
+                    <span className="text-[10px] text-slate-400 font-bold block mb-1">
+                      {tr3('المادة', 'Malzeme', 'Material')}
+                    </span>
+                    <span className="text-xs sm:text-sm font-extrabold text-slate-900 truncate block" title={displayMaterial || ''}>
+                      {displayMaterial || (isAr ? 'خامة فاخرة معتمدة' : 'Kaliteli Malzeme')}
+                    </span>
+                  </div>
+
+                  {/* Card 2: المقاس / الأبعاد */}
+                  <div className="bg-white border border-slate-200/90 rounded-2xl p-3 text-start shadow-2xs">
+                    <span className="text-[10px] text-slate-400 font-bold block mb-1">
+                      {tr3('المقاس / الأبعاد', 'Ebat / Ölçü', 'Size')}
+                    </span>
+                    <span className="text-xs sm:text-sm font-extrabold text-slate-900 truncate block" title={displayEbat || ''}>
+                      {displayEbat || (isAreaProduct ? (isAr ? 'حسب القياس' : 'Özel Ölçü') : (isAr ? 'قياسي' : 'Standart'))}
+                    </span>
+                  </div>
+
+                  {/* Card 3: الكمية في العبوة */}
+                  <div className="bg-white border border-slate-200/90 rounded-2xl p-3 text-start shadow-2xs">
+                    <span className="text-[10px] text-slate-400 font-bold block mb-1">
+                      {tr3('الكمية في العبوة', 'Paket İçi Adet', 'Pack Quantity')}
+                    </span>
+                    <span className="text-xs sm:text-sm font-extrabold text-slate-900 truncate block">
+                      {selectedVariant?.unitNote || product.unitNote || (qtyRule.isFixedPack ? `${qtyRule.minQuantity} Adet` : (isAr ? '1 قطعة' : '1 Adet'))}
+                    </span>
+                  </div>
+                </div>
+            )}
           </div>
 
-          {/* SECTION 1: Interactive Design Choice Module */}
-          <div className="bg-slate-50/90 border border-slate-200 rounded-2xl p-3.5 sm:p-4.5 space-y-3.5 shadow-2xs">
-            <div className="flex items-center justify-between gap-2 border-b border-slate-200/70 pb-2.5">
-              <span className="text-xs sm:text-sm font-bold text-slate-800 flex items-center gap-2">
-                <i className="fas fa-palette text-blue-600"></i>
-                {tr3('خيارات ملف التصميم والطباعة', 'Tasarım Dosyası ve Baskı Seçeneği', 'Design File & Print Options')}
-              </span>
-              <span className="text-[10px] font-bold text-slate-600 bg-white px-2 py-0.5 rounded-md border border-slate-200">
-                {designOption === 'upload' 
-                  ? tr3('طباعة مباشرة (+0 ₺)', 'Doğrudan Baskı (+0 ₺)', 'Direct Print (+0 ₺)') 
-                  : tr3(`خدمة تصميم (+${calculatedDesignFee} ₺)`, `Tasarım Hizmeti (+${calculatedDesignFee} ₺)`, `Design Service (+${calculatedDesignFee} ₺)`)}
-              </span>
-            </div>
+          {/* SECTION 1: Interactive Design Choice Module (Collapsible Accordion) */}
+          <div className="bg-slate-50/90 border border-slate-200 rounded-2xl overflow-hidden shadow-2xs">
+            <button
+              type="button"
+              onClick={() => setIsDesignSectionOpen(!isDesignSectionOpen)}
+              className="w-full p-3.5 sm:p-4 flex items-center justify-between bg-white hover:bg-slate-50 transition cursor-pointer text-start select-none"
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className={`w-8 h-8 rounded-xl flex items-center justify-center text-sm shrink-0 ${
+                  designOption === 'upload' ? 'bg-orange-100 text-orange-700' : 'bg-amber-100 text-amber-800'
+                }`}>
+                  <i className={`fas ${designOption === 'upload' ? 'fa-file-upload' : 'fa-magic'}`}></i>
+                </div>
+                <div className="min-w-0">
+                  <span className="text-xs sm:text-sm font-extrabold text-slate-800 block truncate">
+                    {tr3('ملف التصميم والتنفيذ (اختياري - اضغط للفتح أو الإغلاق)', 'Tasarım Dosyası (Açmak / Kapatmak İçin Tıkla)', 'Design File & Options (Click to toggle)')}
+                  </span>
+                  <span className="text-[10.5px] text-slate-500 font-medium block truncate">
+                    {designOption === 'upload'
+                      ? (fileName ? fileName : tr3('اضغط لرفع ملف التصميم (PDF, AI, PSD)', 'Tasarım dosyası yüklemek için tıkla', 'Click to upload design file'))
+                      : tr3('تم اختيار: طلب تصميم مخصص من فريقنا', 'Özel tasarım hizmeti seçildi', 'Custom design requested')}
+                  </span>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700">
+                  {isDesignSectionOpen ? (isAr ? 'إغلاق' : 'Kapat') : (isAr ? 'فتح' : 'Aç')}
+                </span>
+                <i className={`fas fa-chevron-${isDesignSectionOpen ? 'up' : 'down'} text-xs text-slate-400 transition-transform`}></i>
+              </div>
+            </button>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 sm:gap-2.5">
+            {isDesignSectionOpen && (
+              <div className="p-3.5 sm:p-4 border-t border-slate-200/80 space-y-3.5 bg-slate-50/50 animate-fade-in">
+
+            <div className="grid grid-cols-2 gap-2 sm:gap-2.5">
               <button
                 type="button"
                 onClick={() => setDesignOption('upload')}
                 className={`p-3 sm:p-3.5 rounded-xl border text-xs sm:text-sm font-bold transition flex flex-col items-center justify-center gap-1.5 text-center cursor-pointer ${
                   designOption === 'upload'
-                    ? 'bg-blue-600 text-white border-blue-600 shadow-md ring-2 ring-blue-300'
+                    ? 'bg-orange-600 text-white border-orange-600 shadow-md ring-2 ring-orange-200'
                     : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100 hover:border-slate-300'
                 }`}
               >
@@ -829,7 +1039,7 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
             {designOption === 'upload' ? (
               <div className="space-y-2.5 pt-1">
                 <div 
-                  className="border-2 border-dashed border-slate-300 hover:border-blue-500 rounded-xl p-4 sm:p-5 text-center hover:bg-blue-50/40 transition cursor-pointer group bg-white" 
+                  className="border-2 border-dashed border-slate-300 hover:border-orange-500 rounded-xl p-4 sm:p-5 text-center hover:bg-orange-50/40 transition cursor-pointer group bg-white" 
                   onClick={() => !isUploading && fileInputRef.current?.click()}
                 >
                     <input 
@@ -842,20 +1052,20 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                     />
                     {isUploading ? (
                       <div className="flex flex-col items-center justify-center py-2 space-y-2">
-                        <i className="fas fa-spinner fa-spin text-2xl text-blue-600"></i>
+                        <i className="fas fa-spinner fa-spin text-2xl text-orange-600"></i>
                         <span className="text-xs font-bold text-slate-600">
                           {tr3('جاري رفع ملف التصميم للتخزين السحابي...', 'Dosya yükleniyor...', 'Uploading design file...')}
                         </span>
                       </div>
                     ) : (
                       <div className="space-y-1.5">
-                        <i className={`fas ${fileName ? 'fa-check-circle text-emerald-500' : 'fa-cloud-upload-alt text-slate-400 group-hover:text-blue-500'} text-2xl sm:text-3xl mb-1`}></i>
+                        <i className={`fas ${fileName ? 'fa-check-circle text-emerald-500' : 'fa-cloud-upload-alt text-slate-400 group-hover:text-orange-500'} text-2xl sm:text-3xl mb-1`}></i>
                         <div className="text-xs sm:text-sm font-bold text-slate-700">
-                            {fileName ? fileName : tr3('🎨 ارفع ملف التصميم الخاص بك', '🎨 Tasarım Dosyanızı Yükleyin', '🎨 Upload Your Design File')}
+                            {fileName ? fileName : tr3('ارفع ملف التصميم الخاص بك', 'Tasarım Dosyanızı Yükleyin', 'Upload Your Design File')}
                         </div>
                         <div className="text-[11px] text-slate-400 leading-normal">
                           {fileName 
-                            ? tr3('تم اختيار الملف بنجاح ✓ اضغط للتغيير', 'Dosya seçildi ✓ Değiştirmek için tıklayın', 'File selected ✓ Click to change') 
+                            ? tr3('تم اختيار الملف بنجاح — اضغط للتغيير', 'Dosya seçildi — Değiştirmek için tıklayın', 'File selected — Click to change') 
                             : tr3('اضغط لاختيار ملف من جهازك (PDF, AI, PSD, CDR, JPG, PNG)', 'Dosya seçmek için tıklayın (PDF, AI, PSD, CDR, JPG, PNG)', 'Click to select file from your device (PDF, AI, PSD, CDR, JPG, PNG)')}
                         </div>
                       </div>
@@ -875,7 +1085,7 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                   </div>
                   <div>
                     <h5 className="font-extrabold text-xs sm:text-sm text-slate-900 leading-tight">
-                      {tr3('خدمة التصميم الاحترافية ✨', 'Profesyonel Tasarım Hizmeti ✨', 'Professional Design Service ✨')}
+                      {tr3('خدمة التصميم الاحترافية', 'Profesyonel Tasarım Hizmeti', 'Professional Design Service')}
                     </h5>
                     <p className="text-[11px] text-slate-700 mt-1 leading-relaxed">
                       {tr3('مرحباً بك! فريقنا الإبداعي جاهز لتحويل فكرتك إلى واقع وتجهيز المقاسات والقوالب الاحترافية.', 'Hoş geldiniz! Yaratıcı ekibimiz fikrinizi gerçeğe dönüştürmeye ve profesyonel baskı kalıplarını hazırlamaya hazır.', 'Welcome! Our creative team is ready to bring your vision to life and prepare professional printing templates.')}
@@ -922,20 +1132,48 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                     ) : (
                       <span className="text-xs font-bold text-slate-700 flex items-center gap-2">
                         <i className={`fas ${shopPhotoName ? 'fa-check text-emerald-600' : 'fa-camera text-amber-600'}`}></i>
-                        <span>{shopPhotoName ? shopPhotoName : tr3('📷 اضغط لإرفاق صورة الواجهة/المحل', '📷 Mağaza Görseli Yükle', '📷 Upload Storefront / Sample Photo')}</span>
+                        <span>{shopPhotoName ? shopPhotoName : tr3('اضغط لإرفاق صورة الواجهة/المحل', 'Mağaza Görseli Yükle', 'Upload Storefront / Sample Photo')}</span>
                       </span>
                     )}
                   </div>
                 </div>
               </div>
             )}
+              </div>
+            )}
+          </div>
+
+          {/* Notes & Instructions placed DIRECTLY UNDERNEATH the design section (Can write without uploading) */}
+          <div className="space-y-1.5 text-start">
+            <label className="block text-xs sm:text-sm font-bold text-slate-700 flex items-center justify-between flex-wrap gap-1">
+              <span className="flex items-center gap-1.5">
+                <i className="far fa-edit text-slate-400"></i>
+                <span>{tr3('ملاحظات خاصة بالتنفيذ أو تفاصيل التصميم (بدون الحاجة لرفع ملف):', 'Sipariş Notu & Detaylar (Dosya yüklemeden yazabilirsiniz):', 'Order Notes & Details (Can write without uploading):')}</span>
+              </span>
+              <div className="flex items-center gap-2">
+                {isDraftSaved && (
+                  <span className="text-[10px] bg-emerald-50 text-emerald-700 font-bold px-2 py-0.5 rounded-md border border-emerald-200 inline-flex items-center gap-1 animate-fade-in">
+                    <i className="fas fa-cloud text-emerald-600"></i>
+                    <span>{tr3('💾 تم حفظ المسودة مؤقتاً', '💾 Taslak', '💾 Draft Saved')}</span>
+                  </span>
+                )}
+                <span className="text-[10px] text-slate-400 font-normal">{isAr ? 'اختياري' : 'Opsiyonel'}</span>
+              </div>
+            </label>
+            <textarea 
+              rows={2} 
+              value={note} 
+              onChange={(e) => setNote(e.target.value)}
+              className="w-full p-3 border border-slate-200 rounded-xl focus:ring-2 focus:ring-orange-500 outline-none text-xs sm:text-sm bg-white placeholder:text-slate-400 resize-none font-medium"
+              placeholder={tr3('اكتب أي تفاصيل، نصوص، ألوان، أو روابط Google Drive / WeTransfer هنا...', 'Detayları, özel istekleri veya indirme linklerini buraya yazın...', 'Write any additional instructions, notes, or Google Drive / WeTransfer links here...')}
+            ></textarea>
           </div>
 
           {/* SECTION 2: Dimensions / Variants / Calculator */}
           {isCalculatorProduct ? (
             <div className="bg-slate-50/90 border border-slate-200 rounded-2xl p-3.5 sm:p-4.5 space-y-3.5">
               <h4 className="font-bold text-slate-800 text-xs sm:text-sm flex items-center gap-2 border-b border-slate-200/70 pb-2">
-                <i className="fas fa-calculator text-blue-600"></i>
+                <i className="fas fa-calculator text-orange-600"></i>
                 <span>{tr3('حاسبة المواصفات والمقاسات الذكية للتسعير المباشر', 'Doğrudan Fiyatlandırma İçin Akıllı Ölçü Hesaplayıcı', 'Smart Specifications & Pricing Calculator')}</span>
               </h4>
               <SmartCalculator
@@ -969,21 +1207,21 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
             <div className="space-y-4">
               {/* Custom / Area Inputs (Prioritize size/measurements) */}
               {isAreaProduct && (
-                <div className="bg-blue-50/70 border border-blue-200/80 p-3.5 sm:p-4.5 rounded-2xl space-y-3">
-                  <div className="flex justify-between items-center border-b border-blue-100 pb-2">
-                    <h4 className="font-bold text-xs sm:text-sm flex items-center gap-2 text-blue-950">
-                      <i className="fas fa-ruler-combined text-blue-600"></i>
+                <div className="bg-orange-50/60 border border-orange-200/80 p-3.5 sm:p-4.5 rounded-2xl space-y-3">
+                  <div className="flex justify-between items-center border-b border-orange-100 pb-2">
+                    <h4 className="font-bold text-xs sm:text-sm flex items-center gap-2 text-slate-950">
+                      <i className="fas fa-ruler-combined text-orange-600"></i>
                       <span>{tr3('الأبعاد والقياسات (بالسنتيمتر - cm)', 'Ölçüler ve Boyutlar (cm)', 'Dimensions & Measurements (cm)')}</span>
                     </h4>
                     {width && height && parseFloat(width) > 0 && parseFloat(height) > 0 && (
-                      <span className="text-[11px] font-mono font-bold bg-blue-100 text-blue-900 px-2.5 py-0.5 rounded-lg border border-blue-200">
+                      <span className="text-[11px] font-mono font-bold bg-orange-100 text-slate-900 px-2.5 py-0.5 rounded-lg border border-orange-200">
                         {((parseFloat(width) * parseFloat(height)) / 10000).toFixed(2)} م²
                       </span>
                     )}
                   </div>
 
                   <div className="grid grid-cols-2 gap-3 sm:gap-4">
-                    <div className="bg-white p-2.5 sm:p-3 rounded-xl border border-blue-200/80 shadow-2xs">
+                    <div className="bg-white p-2.5 sm:p-3 rounded-xl border border-orange-200/80 shadow-2xs">
                       <label className="block text-[11px] font-bold text-slate-600 mb-1">
                         {tr3('العرض (W) - سم', 'En (W) - cm', 'Width (W) - cm')}
                       </label>
@@ -991,11 +1229,11 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                         type="number" 
                         value={width} 
                         onChange={(e) => setWidth(e.target.value)}
-                        className="w-full p-2 bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:ring-2 focus:ring-blue-500 outline-none text-center font-bold text-sm sm:text-base font-mono"
+                        className="w-full p-2 bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:ring-2 focus:ring-orange-500 outline-none text-center font-bold text-sm sm:text-base font-mono"
                         placeholder="0"
                       />
                     </div>
-                    <div className="bg-white p-2.5 sm:p-3 rounded-xl border border-blue-200/80 shadow-2xs">
+                    <div className="bg-white p-2.5 sm:p-3 rounded-xl border border-orange-200/80 shadow-2xs">
                       <label className="block text-[11px] font-bold text-slate-600 mb-1">
                         {tr3('الارتفاع (H) - سم', 'Boy (H) - cm', 'Height (H) - cm')}
                       </label>
@@ -1003,7 +1241,7 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                         type="number" 
                         value={height} 
                         onChange={(e) => setHeight(e.target.value)}
-                        className="w-full p-2 bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:ring-2 focus:ring-blue-500 outline-none text-center font-bold text-sm sm:text-base font-mono"
+                        className="w-full p-2 bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:ring-2 focus:ring-orange-500 outline-none text-center font-bold text-sm sm:text-base font-mono"
                         placeholder="0"
                       />
                     </div>
@@ -1013,57 +1251,101 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
 
               {/* Variant Selector Grid */}
               {product.variants && product.variants.length > 0 && (
-                <div className="bg-slate-50/80 border border-slate-200/80 rounded-2xl p-3.5 sm:p-4.5 space-y-2.5">
-                  <label className="block text-xs sm:text-sm font-bold text-slate-800 flex items-center gap-2">
-                    <i className="fas fa-layer-group text-slate-500"></i>
-                    <span>{tr3('المواصفات والخيارات المتاحة:', 'Seçenekler:', 'Available Options & Specs:')}</span>
-                  </label>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 sm:gap-2.5">
-                    {product.variants.map((v) => (
-                      <button
-                        key={v.id}
-                        type="button"
-                        onClick={() => setSelectedVariant(v)}
-                        className={`p-3 rounded-xl border transition-all duration-200 flex items-center justify-between gap-2 text-start cursor-pointer group relative ${
-                          selectedVariant?.id === v.id
-                            ? 'bg-blue-600 text-white border-blue-600 shadow-md ring-2 ring-blue-200'
-                            : 'bg-white text-slate-700 border-slate-200 hover:bg-blue-50/60 hover:border-blue-300'
-                        }`}
-                      >
-                        <span className="font-bold text-xs sm:text-sm leading-tight">
-                          {isAr ? v.nameAr : isEn ? ((v as any).nameEn || v.nameTr) : v.nameTr}
-                        </span>
-                        {v.price && (
-                          <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full shrink-0 font-mono ${
-                            selectedVariant?.id === v.id 
-                              ? 'bg-white/20 text-white' 
-                              : 'bg-slate-100 text-slate-600 group-hover:bg-white group-hover:text-blue-600'
-                          }`}>
-                            {v.price} TL
-                          </span>
-                        )}
-                      </button>
-                    ))}
+                <div className="bg-slate-50/80 border border-slate-200/80 rounded-2xl p-3.5 sm:p-4.5 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="block text-xs sm:text-sm font-black text-slate-800 flex items-center gap-2">
+                      <i className="fas fa-layer-group text-orange-600"></i>
+                      <span>{tr3('المواصفات والخيارات المتاحة لهذا المنتج:', 'Seçenekler:', 'Available Options & Specs:')}</span>
+                      <span className="text-[10px] bg-orange-100 text-orange-700 px-2 py-0.5 rounded-full font-bold">
+                        {product.variants.length} {tr3('خيارات', 'seçenek', 'options')}
+                      </span>
+                    </label>
+                    {selectedVariant && (
+                      <span className="text-xs font-bold text-orange-600 bg-orange-50 px-2 py-0.5 rounded-md border border-orange-200 truncate max-w-[170px]">
+                        {isAr ? selectedVariant.nameAr : isEn ? ((selectedVariant as any).nameEn || selectedVariant.nameTr) : selectedVariant.nameTr}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 sm:gap-2.5">
+                    {product.variants.map((v) => {
+                      const isSelected = selectedVariant?.id === v.id;
+                      return (
+                        <button
+                          key={v.id}
+                          type="button"
+                          onClick={() => setSelectedVariant(v)}
+                          className={`p-3 rounded-xl border transition-all duration-200 flex flex-col justify-between gap-1.5 text-start cursor-pointer group relative ${
+                            isSelected
+                              ? 'bg-orange-600 text-white border-orange-600 shadow-md ring-2 ring-orange-200'
+                              : 'bg-white text-slate-700 border-slate-200 hover:bg-orange-50/60 hover:border-orange-300'
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-1 w-full">
+                            <span className="font-bold text-xs sm:text-sm leading-tight">
+                              {isAr ? v.nameAr : isEn ? ((v as any).nameEn || v.nameTr) : v.nameTr}
+                            </span>
+                            {isSelected ? (
+                              <i className="fas fa-check-circle text-xs shrink-0 text-white"></i>
+                            ) : (
+                              <span className="w-2 h-2 rounded-full bg-slate-200 group-hover:bg-orange-300 shrink-0 mt-1"></span>
+                            )}
+                          </div>
+
+                          <div className="flex items-center justify-between gap-1 w-full pt-1 border-t border-current/10">
+                            {v.price ? (
+                              <span className={`text-[10px] sm:text-[11px] font-bold px-2 py-0.5 rounded-full font-mono ${
+                                isSelected ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-700'
+                              }`}>
+                                {v.price} TL
+                              </span>
+                            ) : (
+                              <span className="text-[10px] opacity-70">{tr3('حسب الطلب', 'İsteğe Bağlı', 'On Request')}</span>
+                            )}
+                            {v.ebat && (
+                              <span className={`text-[11px] font-bold px-1.5 py-0.5 rounded ${isSelected ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-600'}`}>
+                                {v.ebat}
+                              </span>
+                            )}
+                          </div>
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
               )}
 
-              {/* Quantity Input Box */}
+              {/* Quantity Input Box (Input shows 1, 2, 3... while yellow badge multiplies: 1000, 2000, 3000...) */}
               <div className="bg-slate-50 border border-slate-200 p-3.5 sm:p-4 rounded-2xl flex justify-between items-center gap-3">
-                <h4 className="font-bold text-slate-800 text-xs sm:text-sm flex items-center gap-2">
-                  <i className="fas fa-cubes text-slate-500"></i>
-                  <span>{tr3('الكمية المطلوبة', 'Adet', 'Quantity')}</span>
-                </h4>
+                <div>
+                  <h4 className="font-bold text-slate-800 text-xs sm:text-sm flex items-center gap-2">
+                    <i className="fas fa-cubes text-slate-500"></i>
+                    <span>{tr3('الكمية المطلوبة', 'Adet', 'Quantity')}</span>
+                  </h4>
+                  {qtyRule.isFixedPack && (() => {
+                    const isCardItem = /(كرت|كروت|بطاق|kartvizit)/i.test(`${product.nameAr || ''} ${product.nameTr || ''} ${product.printType || ''}`);
+                    const unitWord = isAr ? (isCardItem ? 'كرت' : 'قطعة') : 'Adet';
+                    const currentQty = Math.max(1, quantity || 1);
+                    const totalPackCount = currentQty * qtyRule.step;
+                    return (
+                      <span className="text-[10px] font-bold text-amber-800 bg-amber-100/90 px-2 py-0.5 rounded-md border border-amber-200/90 mt-1 inline-block whitespace-nowrap">
+                        ({currentQty} = {totalPackCount} {unitWord})
+                      </span>
+                    );
+                  })()}
+                </div>
                 <div dir="ltr" className="flex items-center gap-2">
                   <button 
-                    onClick={() => setQuantity(Math.max(1, quantity - 1))}
-                    className="w-9 h-9 sm:w-10 sm:h-10 bg-white border border-slate-200 rounded-xl shadow-2xs hover:bg-slate-100 active:scale-95 font-bold text-slate-700 flex items-center justify-center cursor-pointer transition"
+                    onClick={() => setQuantity(Math.max(1, (quantity || 1) - 1))}
+                    disabled={(quantity || 1) <= 1}
+                    className="w-9 h-9 sm:w-10 sm:h-10 bg-white border border-slate-200 rounded-xl shadow-2xs hover:bg-slate-100 active:scale-95 font-bold text-slate-700 flex items-center justify-center cursor-pointer transition disabled:opacity-40 disabled:cursor-not-allowed"
                     type="button"
                   >-</button>
                   <input 
                     type="number" 
-                    min="1" 
-                    max="99999" 
+                    min={1}
+                    step={1} 
+                    max="999999" 
                     value={quantity || ''} 
                     onFocus={(e) => e.target.select()}
                     onChange={(e) => {
@@ -1085,71 +1367,239 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                     className="w-16 sm:w-20 text-center font-bold font-mono text-sm sm:text-base bg-white border border-slate-300 rounded-xl py-1.5 text-slate-900 focus:outline-none focus:ring-2 focus:ring-orange-500 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none cursor-text select-all"
                   />
                   <button 
-                    onClick={() => setQuantity(quantity + 1)}
+                    onClick={() => setQuantity((quantity || 1) + 1)}
                     className="w-9 h-9 sm:w-10 sm:h-10 bg-white border border-slate-200 rounded-xl shadow-2xs hover:bg-slate-100 active:scale-95 font-bold text-slate-700 flex items-center justify-center cursor-pointer transition"
                     type="button"
                   >+</button>
                 </div>
               </div>
 
-              {/* Total Price Display Card */}
+              {/* Total Price Display Card (No Total Cost label, formatted with + KDV) */}
               {totalPrice !== null && (
-                <div className="bg-gradient-to-br from-emerald-50 via-emerald-50/90 to-teal-50/70 border border-emerald-200/90 p-4 sm:p-4.5 rounded-2xl space-y-2 animate-fade-in shadow-2xs">
-                  <div className="flex justify-between items-center text-xs text-slate-600">
-                    <span>{tr3('سعر الطباعة الأساسي:', 'Baskı Tutarı:', 'Base Print Price:')}</span>
-                    <span className="font-bold font-mono text-slate-800">
-                      {((totalPrice || 0) - activeDesignFee).toLocaleString()} TL
-                    </span>
-                  </div>
+                <div className="bg-slate-50/80 border border-slate-200/80 p-3.5 sm:p-4 rounded-2xl space-y-2 animate-fade-in shadow-2xs">
                   {activeDesignFee > 0 && (
                     <div className="flex justify-between items-center text-xs text-amber-900 font-bold bg-amber-100/70 px-2.5 py-1 rounded-lg border border-amber-200">
-                      <span className="flex items-center gap-1">
-                        <span>🎨</span>
+                      <span className="flex items-center gap-1.5">
+                        <i className="fas fa-palette text-amber-700 text-xs"></i>
                         <span>{tr3('خدمة التصميم الاحترافي:', 'Tasarım Hizmet Bedeli:', 'Design Service Fee:')}</span>
                       </span>
-                      <span className="font-mono">+{activeDesignFee.toLocaleString()} TL</span>
+                      <span dir="ltr" className="font-mono">+{activeDesignFee.toLocaleString('en-US')} TL</span>
                     </div>
                   )}
-                  <div className="flex justify-between items-center pt-2 border-t border-emerald-200/80">
-                    <span className="text-emerald-950 font-extrabold text-xs sm:text-sm">
-                      {tr3('السعر الإجمالي النهائي:', 'Toplam Tutar:', 'Total Final Price:')}
-                    </span>
-                    <span className="text-lg sm:text-xl font-black text-emerald-700 font-mono">
-                      {(totalPrice || 0).toLocaleString()} TL
-                    </span>
+                  <div className="flex items-center justify-between pt-1">
+                    <div dir="ltr" className="flex items-baseline gap-2">
+                      <span className="text-xl sm:text-2xl font-black text-orange-600 font-mono tracking-tight">
+                        {(totalPrice || 0).toLocaleString('en-US')} TL
+                      </span>
+                      <span className="text-xs font-black text-slate-700 bg-slate-100 px-2 py-0.5 rounded border border-slate-200 font-mono">
+                        + KDV
+                      </span>
+                    </div>
+                    {Boolean(product.freeShipping) && (
+                      <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200 inline-flex items-center gap-1">
+                        <i className="fas fa-truck text-[10px]"></i>
+                        <span>{isAr ? 'شحن مجاني' : 'Kargo Bedava'}</span>
+                      </span>
+                    )}
                   </div>
                 </div>
               )}
             </div>
           )}
 
-          {/* SECTION 3: Additional Notes */}
-          <div className="space-y-1.5">
-            <label className="block text-xs sm:text-sm font-bold text-slate-700 flex items-center gap-1.5">
-              <i className="far fa-edit text-slate-400"></i>
-              <span>{tr3('ملاحظات إضافية على الطلب (اختياري)', 'Ek Notlar (Opsiyonel)', 'Additional Order Notes (Optional)')}</span>
-            </label>
-            <textarea 
-              rows={2} 
-              value={note} 
-              onChange={(e) => setNote(e.target.value)}
-              className="w-full p-3 border border-slate-200 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none text-xs sm:text-sm bg-white placeholder:text-slate-400"
-              placeholder={tr3('اكتب أي تفاصيل أخرى أو تعليمات خاصة هنا...', 'Detayları buraya yazın...', 'Write any additional instructions or special notes here...')}
-            ></textarea>
-          </div>
+          {/* SECTION 4: Universal Dynamic Information Tabs (Specs, Files, Shipping) */}
+          <div className="border-t border-slate-100 pt-4 space-y-3.5 text-start">
+            {/* Dynamic Tab Navigation Headers (Safely hides tabs if no data) */}
+            <div className="flex border-b border-slate-150 pb-2.5 gap-4 text-xs font-bold overflow-x-auto scrollbar-none whitespace-nowrap">
+              {/* Tab 1: المواصفات الفنية */}
+              <button
+                type="button"
+                onClick={() => setModalActiveTab('specs')}
+                className={`pb-2 transition relative cursor-pointer ${
+                  modalActiveTab === 'specs'
+                    ? 'text-orange-600 font-extrabold after:absolute after:bottom-[-10px] after:left-0 after:w-full after:h-0.5 after:bg-orange-600'
+                    : 'text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                {tr3('المواصفات الفنية', 'Teknik Özellikler', 'Specifications')}
+              </button>
 
-          {/* SECTION 4: Product Description & Details (When in full modal mode) */}
-          {!quickOnly && (
-            <div className="border-t border-slate-100 pt-4 space-y-2 text-start">
-              <h4 className="font-bold text-slate-800 text-xs sm:text-sm flex items-center gap-1.5">
-                <i className="fas fa-info-circle text-blue-600"></i>
-                <span>{tr3('تفاصيل المنتج ووصفه:', 'Ürün Açıklaması & Detayları:', 'Product Description & Details:')}</span>
-              </h4>
-              <p className="text-xs sm:text-sm text-slate-600 leading-relaxed whitespace-pre-line bg-slate-50 p-3.5 sm:p-4 rounded-2xl border border-slate-100">
-                 {currentDescription}
-              </p>
+              {/* Tab 2: تعليمات الملفات */}
+              {fileInstructions && fileInstructions.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setModalActiveTab('instructions')}
+                  className={`pb-2 transition relative cursor-pointer ${
+                    modalActiveTab === 'instructions'
+                      ? 'text-orange-600 font-extrabold after:absolute after:bottom-[-10px] after:left-0 after:w-full after:h-0.5 after:bg-orange-600'
+                      : 'text-slate-500 hover:text-slate-800'
+                  }`}
+                >
+                  {tr3('تعليمات تجهيز الملفات', 'Dosya Hazırlama Rehberi', 'File Instructions')}
+                </button>
+              )}
             </div>
-          )}
+
+            {/* Tab 1 Content: Specifications (Pull from Column V) */}
+            {modalActiveTab === 'specs' && (
+              isDigital ? (
+                /* Digital Services View */
+                <div className="space-y-3 animate-fade-in">
+                  <div className="bg-orange-50/80 text-slate-800 p-3.5 rounded-xl border border-orange-200 flex items-center justify-between">
+                    <div>
+                      <span className="text-[10px] text-orange-600 font-bold block">{tr3('الخدمات البرمجية والحلول الرقمية', 'Yazılım ve Dijital Çözümler', 'Digital Services')}</span>
+                      <h5 className="text-xs font-black text-slate-800">{tr3('المواصفات الفنية للحل الرقمي', 'Dijital Çözüm Teknik Detayları', 'Technical Specifications')}</h5>
+                    </div>
+                    {displayProductionDuration && (
+                      <span className="text-[10px] bg-white text-orange-700 border border-orange-200 px-2 py-1 rounded-md font-bold inline-flex items-center gap-1 shadow-2xs">
+                        <i className="fas fa-bolt text-[9px] text-orange-500"></i>
+                        <span>{displayProductionDuration}</span>
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Bullet Specs List */}
+                  <ul className="space-y-1.5 text-xs">
+                    {technicalSpecifications.map((spec, idx) => (
+                      <li key={idx} className="flex items-start gap-2 bg-slate-50 p-2.5 rounded-lg border border-slate-100">
+                        <i className="fas fa-check text-emerald-600 text-[10px] mt-1 shrink-0"></i>
+                        <span className="text-slate-700 leading-relaxed">{spec}</span>
+                      </li>
+                    ))}
+                  </ul>
+
+                  {!quickOnly && currentDescription && (
+                    <p className="text-xs text-slate-600 leading-relaxed whitespace-pre-line bg-slate-50 p-3 rounded-xl border border-slate-100">
+                      {currentDescription}
+                    </p>
+                  )}
+                </div>
+              ) : (
+                /* Physical Products View - Clean Modern Bullet List Layout */
+                <div className="space-y-3.5 animate-fade-in">
+                  <div className="grid grid-cols-1 md:grid-cols-12 gap-3.5">
+                    {/* Right Column: Technical Specifications Bullet List */}
+                    <div className="md:col-span-7 bg-white p-4 rounded-2xl border border-slate-200/90 shadow-2xs space-y-2.5 text-start">
+                      <div className="border-b border-slate-100 pb-2">
+                        <h5 className="font-extrabold text-xs text-slate-900 flex items-center gap-1.5">
+                          <i className="fas fa-list-check text-orange-600 text-xs"></i>
+                          <span>{tr3('المواصفات الفنية الخاصة بالمنتج:', 'Ürüne Özel Teknik Özellikler:', 'Product Technical Specifications:')}</span>
+                        </h5>
+                      </div>
+
+                      <ul className="space-y-2 text-xs text-slate-700 pt-1">
+                        {technicalSpecifications.map((spec, idx) => (
+                          <li key={idx} className="flex items-start gap-2">
+                            <span className="text-amber-500 font-black text-sm shrink-0 leading-none mt-0.5">•</span>
+                            <span className="leading-relaxed font-medium">{spec}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+
+                    {/* Left Column: Production & Express Shipping Box */}
+                    <div className="md:col-span-5 bg-slate-50/90 p-4 rounded-2xl border border-slate-200/90 shadow-2xs space-y-3 text-start flex flex-col justify-between">
+                      <div>
+                        <h5 className="font-extrabold text-xs text-slate-900 flex items-center gap-1.5 border-b border-slate-200/70 pb-2 mb-2">
+                          <i className="fas fa-truck text-emerald-600 text-xs"></i>
+                          <span>{tr3('معلومات الإنتاج والشحن والتوصيل السريع:', 'Üretim ve Hızlı Kargo Bilgisi:', 'Production & Express Shipping:')}</span>
+                        </h5>
+                        <p className="text-xs text-slate-600 leading-relaxed">
+                          {tr3(
+                            'مدة الإنتاج والتوصيل تُحدد بحسب نوع المنتج والبلد وشركة الشحن، وتُعرض كمدة تقديرية حتى تأكيد الطلب.',
+                            'Üretim ve teslimat süresi ürün türü ve kargo firmasına göre belirlenir ve sipariş onayına kadar tahmini olarak gösterilir.',
+                            'Production and shipping lead time is estimated based on product type and courier company until order confirmation.'
+                          )}
+                        </p>
+                      </div>
+
+                      <div className="pt-2 border-t border-slate-200/70">
+                        <ShippingDeliveryEstimateBox
+                          isShipping={true}
+                          daysCount={estDelivery.productionDays || 1}
+                          deliveryDateStr={isAr ? estDelivery.formattedDateAr : estDelivery.formattedDateTr}
+                          lang={lang}
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  {!quickOnly && currentDescription && (
+                    <p className="text-xs text-slate-600 leading-relaxed whitespace-pre-line bg-slate-50 p-3 rounded-xl border border-slate-100">
+                      {currentDescription}
+                    </p>
+                  )}
+                </div>
+              )
+            )}
+
+            {/* Tab 2 Content: File Preparation Guidelines */}
+            {modalActiveTab === 'instructions' && fileInstructions && (
+              <div className="space-y-3 animate-fade-in bg-slate-50/70 p-4 rounded-2xl border border-slate-200 text-start shadow-2xs">
+                <div className="border-b border-slate-200/80 pb-2.5">
+                  <h5 className="font-extrabold text-xs text-slate-900 flex items-center gap-1.5">
+                    <i className="fas fa-lightbulb text-amber-500 text-xs"></i>
+                    <span>{tr3('دليل وقواعد تجهيز وتسليم الملفات لهذا المنتج:', 'Bu Ürün İçin Dosya Hazırlama Rehberi:', 'File Setup Guide & Delivery Rules:')}</span>
+                  </h5>
+                </div>
+
+                <ul className="space-y-2 text-xs text-slate-700 pt-1">
+                  {fileInstructions.map((instruction, idx) => (
+                    <li key={idx} className="flex items-start gap-2">
+                      <span className="text-slate-400 font-bold shrink-0 leading-none mt-0.5">•</span>
+                      <span className="leading-relaxed font-medium">{instruction}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {/* Tab 3 Content: Production & Shipping */}
+            {modalActiveTab === 'shipping' && (
+              <div className="space-y-3 animate-fade-in bg-emerald-50/40 p-4 rounded-2xl border border-emerald-100">
+                <div className="flex items-center justify-between border-b border-emerald-100/80 pb-2.5">
+                  <h5 className="font-bold text-xs text-emerald-950 flex items-center gap-1.5">
+                    <i className="fas fa-truck text-emerald-600"></i>
+                    <span>{tr3('مراحل التصنيع والشحن والتسليم:', 'Üretim ve Kargo Süreci:', 'Production & Delivery Journey:')}</span>
+                  </h5>
+                  {(product.productionDuration || product.prepTime) && (
+                    <span className="text-[10px] font-black bg-emerald-100 text-emerald-800 px-2.5 py-0.5 rounded-md">
+                      {formatDurationWithShipping(product.productionDuration || product.prepTime || '', lang === 'tr' ? 'tr' : 'ar')}
+                    </span>
+                  )}
+                </div>
+
+                {/* Standard Shipping Steps */}
+                {shippingInfo?.steps && (
+                  <div className="space-y-2 pt-1">
+                    {shippingInfo.steps.map((st, idx) => (
+                      <div key={idx} className="bg-white p-2.5 rounded-xl border border-emerald-100 flex items-start gap-2.5">
+                        <span className="w-5 h-5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-black flex items-center justify-center shrink-0 mt-0.5">
+                          {idx + 1}
+                        </span>
+                        <div>
+                          <h6 className="text-[11px] font-bold text-slate-800">{st.title}</h6>
+                          <p className="text-[10px] text-slate-500 leading-normal">{st.desc}</p>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {/* Custom product shipping info if available */}
+                {product.shippingInfo && (
+                  <div className="bg-white/80 p-2.5 rounded-xl border border-emerald-100 text-[11px] text-slate-700 leading-relaxed">
+                    <span className="font-bold block mb-0.5 text-emerald-900">
+                      {tr3('معلومات إضافية للشحن والتغليف:', 'Ek Kargo ve Paketleme Bilgisi:', 'Additional Shipping Details:')}
+                    </span>
+                    <span className="whitespace-pre-line">
+                      {Array.isArray(product.shippingInfo) ? product.shippingInfo.join('\n') : product.shippingInfo}
+                    </span>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
 
           {/* SECTION 5: Customer Reviews & Ratings */}
           {!quickOnly && (
@@ -1172,7 +1622,7 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                     </span>
                   </div>
                   <p className="text-[10px] text-slate-400 leading-normal mt-1 max-w-sm">
-                    {tr3("⭐ هذا التقييم يعتمد على الطلبات التاريخية المنفذة في السوق التركي والآراء المضافة حديثاً.", "⭐ Bu değerlendirme, Türkiye pazarında tamamlanan sipariş geçmişine ve yeni eklenen müşteri yorumlarına dayanmaktadır.", "⭐ This rating is based on completed customer orders and verified reviews in Turkey.")}
+                    {tr3("هذا التقييم يعتمد على الطلبات التاريخية المنفذة في السوق التركي والآراء المضافة حديثاً.", "Bu değerlendirme, Türkiye pazarında tamamlanan sipariş geçmişine ve yeni eklenen müşteri yorumlarına dayanmaktadır.", "This rating is based on completed customer orders and verified reviews in Turkey.")}
                   </p>
                 </div>
                 
@@ -1205,7 +1655,7 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                     <button
                       type="button"
                       onClick={() => setReviewSubmitted(false)}
-                      className="mt-2 text-[10px] text-blue-600 font-bold hover:underline"
+                      className="mt-2 text-[10px] text-orange-600 font-bold hover:underline cursor-pointer"
                     >
                       {tr3('كتابة تقييم آخر', 'Yeni bir değerlendirme yaz', 'Write another review')}
                     </button>
@@ -1256,7 +1706,7 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                       <button
                         type="submit"
                         disabled={!reviewName.trim() || !reviewComment.trim()}
-                        className="w-full bg-slate-900 text-white text-xs font-bold py-2.5 px-3 rounded-lg hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed transition duration-150 cursor-pointer"
+                        className="w-full bg-orange-600 text-white text-xs font-bold py-2.5 px-3 rounded-lg hover:bg-orange-700 disabled:opacity-40 disabled:cursor-not-allowed transition duration-150 cursor-pointer"
                       >
                         {tr3('نشر التقييم', 'Değerlendirmeyi Yayınla', 'Submit Review')}
                       </button>
@@ -1302,13 +1752,13 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                               <span className="text-[11px] font-bold text-slate-800 truncate">
                                 {rev.name}
                               </span>
-                              <span className="text-[9px] text-slate-400 font-mono shrink-0">
+                              <span className="text-[11px] text-slate-400 font-mono shrink-0">
                                 {rev.date}
                               </span>
                             </div>
                             
                             {/* Stars */}
-                            <div className="flex text-amber-400 text-[9px] gap-0.5 mb-1">
+                            <div className="flex text-amber-400 text-[11px] gap-0.5 mb-1">
                               {[1, 2, 3, 4, 5].map((star) => (
                                 <i 
                                   key={star} 
@@ -1334,6 +1784,21 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
         {/* Footer Actions with Responsive & Spacious Mobile/Desktop Layout */}
         {!isCalculatorProduct && (
           <div className="p-3 sm:p-4 border-t border-slate-200 bg-white/95 backdrop-blur-md flex flex-col gap-2.5 shrink-0 z-20 w-full shadow-lg">
+            {/* Urgency Badge */}
+            {displayProductionDuration && (
+              <div className="flex items-center gap-2 bg-emerald-50/90 border border-emerald-200/80 px-2.5 py-1.5 rounded-xl text-[11px] font-bold text-emerald-900 w-fit">
+                <i className="fas fa-box text-emerald-700 text-xs shrink-0"></i>
+                <span>
+                  {isAr 
+                    ? `جاهز خلال ${formatDurationWithShipping(displayProductionDuration, 'ar')}` 
+                    : formatDurationWithShipping(displayProductionDuration, lang === 'en' ? 'en' : 'tr')}
+                </span>
+                <span className="text-[10px] text-emerald-700/80 font-normal">
+                  {isAr ? '• إنتاج وتسليم سريع' : '• Hızlı üretim ve kargo'}
+                </span>
+              </div>
+            )}
+
             {/* Action Row */}
             <div className="flex items-center gap-2 sm:gap-3 w-full">
               {/* Favorite Heart Button */}
@@ -1348,16 +1813,25 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                 </button>
               )}
 
-              {/* Add to Cart (Primary Call-to-Action) */}
+              {/* Add to Cart */}
               <button 
                 onClick={handleAddToCart}
-                className="flex-1 h-11 sm:h-12 rounded-xl font-extrabold flex items-center justify-center gap-2 shadow-md hover:shadow-lg transition bg-orange-500 hover:bg-orange-600 text-white text-xs sm:text-sm active:scale-95 cursor-pointer"
+                className="flex-1 h-11 sm:h-12 rounded-xl font-extrabold flex items-center justify-center gap-2 shadow-md hover:shadow-lg transition bg-orange-600 hover:bg-orange-700 text-white text-xs sm:text-sm active:scale-95 cursor-pointer"
               >
                 <i className="fas fa-shopping-cart text-xs sm:text-sm"></i>
-                <span>{tr3('إضافة للسلة وإتمام الطلب', 'Sepete Ekle', 'Add to Cart')}</span>
+                <span>{tr3('أضف إلى السلة', 'Sepete Ekle', 'Add to Cart')}</span>
+              </button>
+
+              {/* Buy Now (Direct Checkout) */}
+              <button 
+                onClick={handleBuyNow}
+                className="flex-1 h-11 sm:h-12 rounded-xl font-extrabold flex items-center justify-center gap-2 shadow-xs hover:shadow-md transition bg-orange-50 hover:bg-orange-100 text-orange-700 border-2 border-orange-500 text-xs sm:text-sm active:scale-95 cursor-pointer"
+              >
+                <i className="fas fa-bolt text-xs sm:text-sm text-orange-600"></i>
+                <span>{tr3('اشتري الآن', 'Hemen Satın Al', 'Buy Now')}</span>
                 {totalPrice !== null && (
-                  <span className="font-mono bg-black/15 px-2 py-0.5 rounded-lg text-xs font-bold mr-1">
-                    {totalPrice.toLocaleString()} ₺
+                  <span className="font-mono bg-orange-600/10 text-orange-800 px-2 py-0.5 rounded-lg text-xs font-bold mr-0.5" dir="ltr">
+                    {totalPrice.toLocaleString('en-US')} TL
                   </span>
                 )}
               </button>
@@ -1418,6 +1892,139 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                   <i className={`fas ${lang === 'ar' ? 'fa-chevron-left' : 'fa-chevron-right'} text-sm`}></i>
                 </button>
               </>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Ask Question to Manager / Admin Modal */}
+      {isAskManagerOpen && (
+        <div
+          className="fixed inset-0 z-[20500] bg-slate-900/70 backdrop-blur-xs flex items-center justify-center p-4 animate-fade-in"
+          onClick={() => {
+            setIsAskManagerOpen(false);
+            setManagerQuestionSent(false);
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-slate-100 text-start relative overflow-hidden space-y-4"
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-10 h-10 rounded-full bg-gradient-to-tr from-orange-500 to-amber-500 text-white flex items-center justify-center text-lg font-black shadow-md">
+                  <i className="fas fa-user-shield"></i>
+                </div>
+                <div>
+                  <h3 className="font-black text-sm text-slate-900">
+                    {tr3('طرح سؤال لمدير الشركة / المسؤول', 'Yöneticiye / Yetkiliye Soru Sor', 'Ask Manager / Specialist')}
+                  </h3>
+                  <p className="text-[10px] text-slate-400 font-bold truncate max-w-[220px]">
+                    {getProductName(product, lang)}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsAskManagerOpen(false);
+                  setManagerQuestionSent(false);
+                  setManagerQuestionText('');
+                }}
+                className="w-8 h-8 rounded-full bg-slate-100 text-slate-400 hover:text-slate-700 flex items-center justify-center transition cursor-pointer"
+              >
+                <i className="fas fa-times"></i>
+              </button>
+            </div>
+
+            {managerQuestionSent ? (
+              <div className="py-6 text-center space-y-3">
+                <div className="w-14 h-14 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center text-2xl mx-auto shadow-inner">
+                  <i className="fas fa-check-circle"></i>
+                </div>
+                <h4 className="font-black text-base text-slate-800">
+                  {tr3('تم إرسال سؤالك بنجاح إلى المدير!', 'Sorunuz Yöneticiye İletildi!', 'Your question was sent to the manager!')}
+                </h4>
+                <p className="text-xs text-slate-500 max-w-xs mx-auto leading-relaxed">
+                  {tr3(
+                    'سيقوم المدير الفني بالرد على استفسارك في أقرب وقت عبر النظام والواتساب.',
+                    'Yönetici ekibimiz en kısa sürede yanıt verecektir.',
+                    'Our team will respond to your inquiry shortly.'
+                  )}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsAskManagerOpen(false);
+                    setManagerQuestionSent(false);
+                    setManagerQuestionText('');
+                  }}
+                  className="bg-orange-500 hover:bg-orange-600 text-white font-black text-xs px-6 py-2.5 rounded-xl transition cursor-pointer mt-2 shadow-sm"
+                >
+                  {tr3('موافق', 'Tamam', 'OK')}
+                </button>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                <div className="bg-amber-50 border border-amber-200/80 p-3 rounded-2xl flex items-start gap-2.5">
+                  <i className="fas fa-info-circle text-amber-600 text-sm shrink-0 mt-0.5"></i>
+                  <p className="text-xs text-amber-900 font-medium leading-relaxed">
+                    {tr3(
+                      'يمكنك كتابة سؤالك أو مواصفاتك الخاصة مباشرة لمدير الشركة والمطبعة:',
+                      'Sorunuzu veya özel talebinizi doğrudan yöneticiye iletebilirsiniz:',
+                      'Write your question or custom requirements directly to the production manager:'
+                    )}
+                  </p>
+                </div>
+
+                <textarea
+                  value={managerQuestionText}
+                  onChange={(e) => setManagerQuestionText(e.target.value)}
+                  placeholder={tr3('اكتب سؤالك هنا...', 'Sorunuzu buraya yazın...', 'Write your question here...')}
+                  rows={4}
+                  className="w-full p-3 bg-slate-50 border border-slate-200 rounded-2xl text-xs text-slate-800 focus:outline-none focus:border-orange-500 transition resize-none"
+                />
+
+                <div className="flex items-center justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setIsAskManagerOpen(false)}
+                    className="px-4 py-2 bg-slate-100 text-slate-600 font-black text-xs rounded-xl hover:bg-slate-200 transition cursor-pointer"
+                  >
+                    {tr3('إلغاء', 'İptal', 'Cancel')}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!managerQuestionText.trim() || isSendingManagerQuestion}
+                    onClick={async () => {
+                      if (!managerQuestionText.trim()) return;
+                      setIsSendingManagerQuestion(true);
+                      try {
+                        await addDoc(collection(db, 'manager_questions'), {
+                          productId: product.id,
+                          productName: getProductName(product, lang),
+                          question: managerQuestionText.trim(),
+                          userEmail: currentUser?.email || 'guest',
+                          userName: currentUser?.name || 'Visitor',
+                          createdAt: new Date().toISOString()
+                        });
+                      } catch (err) {
+                        console.warn('Question submit fallback:', err);
+                      } finally {
+                        setIsSendingManagerQuestion(false);
+                        setManagerQuestionSent(true);
+                        try {
+                          localStorage.removeItem(draftKey);
+                        } catch (_) {}
+                      }
+                    }}
+                    className="px-5 py-2 bg-orange-500 hover:bg-orange-600 disabled:opacity-50 text-white font-black text-xs rounded-xl transition cursor-pointer shadow-sm flex items-center gap-1.5"
+                  >
+                    <i className="fas fa-paper-plane text-xs"></i>
+                    <span>{tr3('إرسال للمدير', 'Yöneticiye Gönder', 'Send to Manager')}</span>
+                  </button>
+                </div>
+              </div>
             )}
           </div>
         </div>

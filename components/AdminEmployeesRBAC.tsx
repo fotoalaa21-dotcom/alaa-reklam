@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Lang, Employee, EmployeeRole, AdminRole } from '../types';
+import { CONTACT_INFO } from '../constants';
 import { ALL_PERMISSIONS, AdminPermission } from '../utils/permissions';
 import { 
   listenToEmployees, 
@@ -22,7 +23,7 @@ const DEFAULT_EMPLOYEES: Employee[] = [
     email: 'admin@alaareklam.com',
     role: 'super_admin',
     department: 'الإدارة العامة والتنفيذية',
-    phone: '+90 536 298 15 04',
+    phone: CONTACT_INFO.phone,
     isActive: true,
     createdAt: new Date().toISOString()
   },
@@ -65,6 +66,7 @@ export const AdminEmployeesRBAC: React.FC<AdminEmployeesRBACProps> = ({ lang, cu
   const [editingEmployee, setEditingEmployee] = useState<Employee | null>(null);
   const [isModalOpen, setIsModalOpen] = useState<boolean>(false);
   const [saving, setSaving] = useState<boolean>(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [subTab, setSubTab] = useState<'employees' | 'security_tester'>('employees');
 
   useEffect(() => {
@@ -121,11 +123,12 @@ export const AdminEmployeesRBAC: React.FC<AdminEmployeesRBACProps> = ({ lang, cu
         console.warn("Could not sync custom claims immediately:", claimsErr);
       }
 
+      setSaveError(null);
       setIsModalOpen(false);
       setEditingEmployee(null);
     } catch (err) {
       console.error("Error saving employee:", err);
-      alert(isAr ? 'فشل حفظ بيانات الموظف' : 'Çalışan kaydedilemedi');
+      setSaveError(isAr ? 'فشل حفظ بيانات الموظف' : 'Çalışan kaydedilemedi');
     } finally {
       setSaving(false);
     }
@@ -154,15 +157,15 @@ export const AdminEmployeesRBAC: React.FC<AdminEmployeesRBACProps> = ({ lang, cu
       case 'designer':
       case 'Printer':
       case 'Designer':
-        return <span className="px-2.5 py-1 rounded-full text-xs font-black bg-blue-100 text-blue-800 border border-blue-200">🏭 {isAr ? 'الإنتاج والمطبعة (Production)' : 'Üretim & Baskı'}</span>;
+        return <span className="px-2.5 py-1 rounded-full text-xs font-black bg-brand-soft text-brand-strong border border-brand-border">🏭 {isAr ? 'الإنتاج والمطبعة (Production)' : 'Üretim & Baskı'}</span>;
       case 'finance':
         return <span className="px-2.5 py-1 rounded-full text-xs font-black bg-amber-100 text-amber-800 border border-amber-200">💰 {isAr ? 'المالية والحسابات (Finance)' : 'Finans & Muhasebe'}</span>;
       case 'support':
-        return <span className="px-2.5 py-1 rounded-full text-xs font-black bg-teal-100 text-teal-800 border border-teal-200">🎧 {isAr ? 'الدعم وخدمة العملاء (Support)' : 'Müşteri Desteği'}</span>;
+        return <span className="px-2.5 py-1 rounded-full text-xs font-black bg-blue-100 text-blue-700 border border-blue-200">🎧 {isAr ? 'الدعم وخدمة العملاء (Support)' : 'Müşteri Desteği'}</span>;
       case 'content_manager':
-        return <span className="px-2.5 py-1 rounded-full text-xs font-black bg-purple-100 text-purple-800 border border-purple-200">📝 {isAr ? 'مدير المحتوى والمنتجات (Content)' : 'İçerik Yöneticisi'}</span>;
+        return <span className="px-2.5 py-1 rounded-full text-xs font-black bg-blue-50 text-blue-700 border border-blue-200">📝 {isAr ? 'مدير المحتوى والمنتجات (Content)' : 'İçerik Yöneticisi'}</span>;
       case 'warehouse':
-        return <span className="px-2.5 py-1 rounded-full text-xs font-black bg-orange-100 text-orange-800 border border-orange-200">📦 {isAr ? 'المستودع والمخزون (Warehouse)' : 'Depo & Sevkiyat'}</span>;
+        return <span className="px-2.5 py-1 rounded-full text-xs font-black bg-amber-100 text-amber-800 border border-amber-200">📦 {isAr ? 'المستودع والمخزون (Warehouse)' : 'Depo & Sevkiyat'}</span>;
       case 'viewer':
         return <span className="px-2.5 py-1 rounded-full text-xs font-black bg-slate-100 text-slate-700 border border-slate-200">👁️ {isAr ? 'مشاهد فقط (Viewer)' : 'Görüntüleyici'}</span>;
       default:
@@ -176,7 +179,7 @@ export const AdminEmployeesRBAC: React.FC<AdminEmployeesRBACProps> = ({ lang, cu
       <div className="bg-white border border-slate-200/80 rounded-2xl p-6 shadow-xs flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
         <div className="space-y-1">
           <div className="flex items-center gap-2">
-            <span className="w-2.5 h-2.5 rounded-full bg-purple-500"></span>
+            <span className="w-2.5 h-2.5 rounded-full bg-brand"></span>
             <h2 className="text-xl font-black text-slate-900">
               {isAr ? '👥 إدارة الموظفين والصلاحيات (Employees & RBAC)' : '👥 Çalışanlar ve Yetki Yönetimi (RBAC)'}
             </h2>
@@ -252,7 +255,7 @@ export const AdminEmployeesRBAC: React.FC<AdminEmployeesRBACProps> = ({ lang, cu
         </div>
 
         <div className="p-4 bg-blue-50/70 border border-blue-200/80 rounded-2xl space-y-1.5">
-          <div className="flex items-center gap-2 text-xs font-black text-blue-900">
+          <div className="flex items-center gap-2 text-xs font-black text-slate-900">
             <i className="fas fa-print text-blue-600"></i>
             <span>{isAr ? 'مسؤول المطبعة (Printer)' : 'Baskı Sorumlusu'}</span>
           </div>
@@ -471,10 +474,20 @@ export const AdminEmployeesRBAC: React.FC<AdminEmployeesRBACProps> = ({ lang, cu
                 </label>
               </div>
 
+              {saveError && (
+                <div className="bg-rose-50 border border-rose-200 text-rose-800 px-3 py-2 rounded-xl text-xs font-bold flex items-center justify-between gap-2">
+                  <span>⚠️ {saveError}</span>
+                  <button type="button" onClick={() => setSaveError(null)} className="text-rose-500 hover:text-rose-700 cursor-pointer">✕</button>
+                </div>
+              )}
+
               <div className="flex items-center justify-end gap-2 pt-4 border-t border-slate-100">
                 <button
                   type="button"
-                  onClick={() => setIsModalOpen(false)}
+                  onClick={() => {
+                    setSaveError(null);
+                    setIsModalOpen(false);
+                  }}
                   className="px-4 py-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50 font-bold cursor-pointer"
                 >
                   {isAr ? 'إلغاء' : 'İptal'}

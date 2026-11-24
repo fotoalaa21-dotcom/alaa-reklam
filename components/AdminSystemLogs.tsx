@@ -229,7 +229,7 @@ export const AdminSystemLogs: React.FC<AdminSystemLogsProps> = ({ lang, showToas
           <div className="divide-y divide-slate-100">
             {filteredLogs.map((log) => {
               const isSelected = selectedLog?.id === log.id;
-              const dateStr = log.timestamp ? new Date(log.timestamp).toLocaleString(lang === 'ar' ? 'ar-SA' : 'tr-TR') : '—';
+              const dateStr = log.timestamp ? new Date(log.timestamp).toLocaleString(lang === 'ar' ? 'ar-EG-u-nu-latn' : 'tr-TR') : '—';
               
               let typeBadgeBg = 'bg-slate-100 text-slate-700 border-slate-200';
               let typeLabel: string = log.type;
@@ -240,7 +240,7 @@ export const AdminSystemLogs: React.FC<AdminSystemLogsProps> = ({ lang, showToas
                 typeBadgeBg = 'bg-amber-100 text-amber-800 border-amber-200';
                 typeLabel = '404 Not Found';
               } else if (log.type === 'unhandled_rejection') {
-                typeBadgeBg = 'bg-purple-100 text-purple-800 border-purple-200';
+                typeBadgeBg = 'bg-rose-100 text-rose-800 border-rose-200';
                 typeLabel = 'Promise Rejection';
               }
 
@@ -279,7 +279,7 @@ export const AdminSystemLogs: React.FC<AdminSystemLogsProps> = ({ lang, showToas
                       {/* Meta Path & User */}
                       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-500 font-bold">
                         {log.url && (
-                          <div className="flex items-center gap-1 text-slate-600 truncate max-w-sm" title={log.url}>
+                          <div className="flex items-center gap-1 text-slate-600 truncate max-w-sm min-w-0" title={log.url}>
                             <i className="fas fa-link text-[10px] text-slate-400"></i>
                             <span className="truncate">{log.pathname || log.url}</span>
                           </div>

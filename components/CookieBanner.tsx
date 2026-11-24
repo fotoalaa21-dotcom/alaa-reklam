@@ -118,25 +118,25 @@ export const CookieBanner: React.FC<CookieBannerProps> = ({ lang }) => {
 
   return (
     <>
-      {/* 🍪 Standard Cookie Banner */}
+      {/* Standard Cookie Banner */}
       {showBanner && !showSettingsModal && (
-        <div className="fixed bottom-20 sm:bottom-4 left-4 right-4 sm:left-auto sm:right-4 z-40 max-w-lg bg-slate-950/95 backdrop-blur-md text-white rounded-2xl p-5 shadow-2xl border border-slate-800/80 animate-slideUp font-sans">
+        <div className="fixed bottom-20 sm:bottom-4 left-4 right-4 sm:left-auto sm:right-4 z-40 max-w-lg bg-white/95 backdrop-blur-md text-slate-800 rounded-2xl p-5 shadow-2xl border border-orange-200/90 animate-slideUp font-sans">
           <div className="space-y-4">
             <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-blue-500/20 text-blue-400 flex items-center justify-center text-xl shrink-0">
-                🍪
+              <div className="w-10 h-10 rounded-xl bg-orange-50 text-orange-600 border border-orange-200 flex items-center justify-center text-lg shrink-0">
+                <i className="fas fa-cookie-bite"></i>
               </div>
               <div className="text-start">
-                <h4 className="text-sm font-black text-white">
-                  {lang === 'ar' ? 'إعدادات ملفات الكوكيز والخصوصية 🛡️' : 'Gizlilik ve Çerez Tercihleriniz 🛡️'}
+                <h4 className="text-sm font-black text-slate-800">
+                  {lang === 'ar' ? 'إعدادات ملفات الكوكيز والخصوصية' : 'Gizlilik ve Çerez Tercihleriniz'}
                 </h4>
-                <p className="text-[10px] text-slate-400 mt-0.5">
+                <p className="text-[10px] text-slate-500 mt-0.5">
                   {lang === 'ar' ? 'نحن نحترم رغباتك وحقوقك في حماية البيانات' : 'Veri gizliliğinize ve tercihlerinize saygı duyuyoruz'}
                 </p>
               </div>
             </div>
 
-            <p className="text-xs text-slate-300 leading-relaxed text-start">
+            <p className="text-xs text-slate-600 leading-relaxed text-start">
               {lang === 'ar' ? (
                 <>
                   نحن نستخدم ملفات تعريف الارتباط لتوفير مميزات أساسية للأمان وإتمام المعاملات وحفظ سلتك وتخصيص تجربتك التصفحية. يمكنك التحكم الكامل في التفضيلات واختيار ما ترغب في السماح به أدناه في أي وقت وفق قوانين حماية البيانات العامة.
@@ -148,49 +148,49 @@ export const CookieBanner: React.FC<CookieBannerProps> = ({ lang }) => {
               )}
             </p>
 
-            <div className="flex flex-wrap items-center justify-end gap-2 pt-1 border-t border-slate-800/50">
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-slate-100">
               <button
                 type="button"
                 onClick={() => setShowSettingsModal(true)}
-                className="bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold text-xs py-2 px-4 rounded-xl transition cursor-pointer active:scale-95 shrink-0"
+                className="bg-orange-50 hover:bg-orange-100 text-orange-700 border border-orange-200 font-bold text-xs py-2 px-4 rounded-xl transition cursor-pointer active:scale-95 shrink-0"
               >
-                {lang === 'ar' ? 'تخصيص الإعدادات ⚙️' : 'Tercihleri Özelleştir ⚙️'}
+                {lang === 'ar' ? 'تخصيص الإعدادات' : 'Tercihleri Özelleştir'}
               </button>
               <button
                 type="button"
                 onClick={handleRejectAllNonEssential}
-                className="bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 font-bold text-xs py-2 px-4 rounded-xl transition cursor-pointer active:scale-95 shrink-0"
+                className="bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs py-2 px-4 rounded-xl transition cursor-pointer active:scale-95 shrink-0"
               >
                 {lang === 'ar' ? 'رفض غير الضروري' : 'Zorunlu Olmayanları Reddet'}
               </button>
               <button
                 type="button"
                 onClick={handleAcceptAll}
-                className="bg-blue-600 hover:bg-blue-500 text-white font-black text-xs py-2 px-5 rounded-xl transition shadow-md shadow-blue-600/10 cursor-pointer active:scale-95 shrink-0"
+                className="bg-orange-600 hover:bg-orange-700 text-white font-black text-xs py-2 px-5 rounded-xl transition shadow-sm shadow-orange-600/20 cursor-pointer active:scale-95 shrink-0"
               >
-                {lang === 'ar' ? 'قبول الكل ✅' : 'Hepsini Kabul Et ✅'}
+                {lang === 'ar' ? 'قبول الكل' : 'Hepsini Kabul Et'}
               </button>
             </div>
           </div>
         </div>
       )}
 
-      {/* ⚙️ Custom Settings Preference Modal */}
+      {/* Custom Settings Preference Modal */}
       {showSettingsModal && (
-        <div className="fixed inset-0 z-[999999] bg-slate-950/70 backdrop-blur-md flex items-center justify-center p-4 overflow-y-auto font-sans">
+        <div className="fixed inset-0 z-[999999] bg-black/60 backdrop-blur-md flex items-center justify-center p-4 overflow-y-auto font-sans">
           <div className="bg-white rounded-3xl w-full max-w-lg shadow-2xl border border-slate-200 overflow-hidden flex flex-col text-start">
             
             {/* Modal Header */}
-            <div className="bg-slate-900 px-6 py-5 text-white flex justify-between items-center shrink-0 border-b border-slate-800">
+            <div className="bg-orange-50/90 px-6 py-5 text-slate-800 flex justify-between items-center shrink-0 border-b border-orange-200/80">
               <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-blue-500/20 border border-blue-500/30 flex items-center justify-center text-blue-400">
-                  <i className="fas fa-cookie-bite text-lg animate-pulse"></i>
+                <div className="w-10 h-10 rounded-xl bg-white border border-orange-200 flex items-center justify-center text-orange-600 shadow-2xs">
+                  <i className="fas fa-cookie-bite text-lg"></i>
                 </div>
                 <div>
-                  <h3 className="text-sm font-black text-white">
-                    {lang === 'ar' ? 'مركز تفضيلات ملفات الكوكيز والخصوصية 🛡️' : 'Çerez ve Gizlilik Tercihleri Merkezi 🛡️'}
+                  <h3 className="text-sm font-black text-slate-800">
+                    {lang === 'ar' ? 'مركز تفضيلات ملفات الكوكيز والخصوصية' : 'Çerez ve Gizlilik Tercihleri Merkezi'}
                   </h3>
-                  <p className="text-[10px] text-slate-400 mt-0.5">
+                  <p className="text-[10px] text-slate-500 mt-0.5">
                     {lang === 'ar' ? 'اختر وتخصيص نوع البيانات التي تسمح بجمعها' : 'İzin vermek istediğiniz veri kategorilerini seçin'}
                   </p>
                 </div>
@@ -198,9 +198,9 @@ export const CookieBanner: React.FC<CookieBannerProps> = ({ lang }) => {
               <button
                 type="button"
                 onClick={() => setShowSettingsModal(false)}
-                className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-white cursor-pointer"
+                className="w-8 h-8 rounded-full bg-white hover:bg-orange-100 border border-orange-200 flex items-center justify-center text-slate-600 cursor-pointer"
               >
-                ✕
+                <i className="fas fa-times text-xs"></i>
               </button>
             </div>
 
@@ -210,8 +210,8 @@ export const CookieBanner: React.FC<CookieBannerProps> = ({ lang }) => {
               {/* Category 1: Essential (Mandatory) */}
               <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 flex items-start justify-between gap-4">
                 <div className="space-y-1">
-                  <h4 className="text-xs font-black text-slate-900 flex items-center gap-1.5">
-                    <span className="w-1.5 h-1.5 bg-slate-900 rounded-full"></span>
+                  <h4 className="text-xs font-black text-slate-800 flex items-center gap-1.5">
+                    <span className="w-1.5 h-1.5 bg-emerald-500 rounded-full"></span>
                     {lang === 'ar' ? 'ملفات كوكيز ضرورية (Essential)' : 'Zorunlu Çerezler (Essential)'}
                   </h4>
                   <p className="text-[11px] text-slate-500 leading-relaxed font-medium">
@@ -221,26 +221,17 @@ export const CookieBanner: React.FC<CookieBannerProps> = ({ lang }) => {
                   </p>
                 </div>
                 <div className="shrink-0 flex items-center gap-1.5">
-                  <span className="text-[10px] font-black text-emerald-600 bg-emerald-100 px-2 py-0.5 rounded-md">
+                  <span className="text-[10px] font-black text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded-md">
                     {lang === 'ar' ? 'نشطة دائماً' : 'Aktif'}
                   </span>
-                  <div className="relative inline-block w-9 h-5 align-middle select-none">
-                    <input
-                      type="checkbox"
-                      checked={true}
-                      disabled
-                      className="absolute block w-5 h-5 rounded-full bg-slate-300 border-4 border-slate-300 appearance-none cursor-not-allowed right-0 top-0 checked:bg-slate-400 checked:translate-x-full transition-transform"
-                    />
-                    <label className="block overflow-hidden h-5 rounded-full bg-slate-200 cursor-not-allowed"></label>
-                  </div>
                 </div>
               </div>
 
               {/* Category 2: Analytics (تحليلات) */}
               <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 flex items-start justify-between gap-4">
                 <div className="space-y-1">
-                  <h4 className="text-xs font-black text-slate-900 flex items-center gap-1.5">
-                    <span className="w-1.5 h-1.5 bg-blue-500 rounded-full"></span>
+                  <h4 className="text-xs font-black text-slate-800 flex items-center gap-1.5">
+                    <span className="w-1.5 h-1.5 bg-orange-500 rounded-full"></span>
                     {lang === 'ar' ? 'ملفات كوكيز تحليلات (Analytics)' : 'Analitik Çerezler (Analytics)'}
                   </h4>
                   <p className="text-[11px] text-slate-500 leading-relaxed font-medium">
@@ -257,7 +248,7 @@ export const CookieBanner: React.FC<CookieBannerProps> = ({ lang }) => {
                       onChange={(e) => setAnalyticsAllowed(e.target.checked)}
                       className="sr-only peer"
                     />
-                    <div className="w-9 h-5 bg-slate-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full rtl:peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:start-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-blue-600"></div>
+                    <div className="w-9 h-5 bg-slate-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full rtl:peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:start-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-orange-600"></div>
                   </label>
                 </div>
               </div>
@@ -265,8 +256,8 @@ export const CookieBanner: React.FC<CookieBannerProps> = ({ lang }) => {
               {/* Category 3: Marketing (تسويق) */}
               <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 flex items-start justify-between gap-4">
                 <div className="space-y-1">
-                  <h4 className="text-xs font-black text-slate-900 flex items-center gap-1.5">
-                    <span className="w-1.5 h-1.5 bg-purple-500 rounded-full"></span>
+                  <h4 className="text-xs font-black text-slate-800 flex items-center gap-1.5">
+                    <span className="w-1.5 h-1.5 bg-orange-500 rounded-full"></span>
                     {lang === 'ar' ? 'ملفات كوكيز تسويق وإعلانات (Marketing)' : 'Pazarlama Çerezleri (Marketing)'}
                   </h4>
                   <p className="text-[11px] text-slate-500 leading-relaxed font-medium">
@@ -283,7 +274,7 @@ export const CookieBanner: React.FC<CookieBannerProps> = ({ lang }) => {
                       onChange={(e) => setMarketingAllowed(e.target.checked)}
                       className="sr-only peer"
                     />
-                    <div className="w-9 h-5 bg-slate-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full rtl:peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:start-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-purple-600"></div>
+                    <div className="w-9 h-5 bg-slate-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full rtl:peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:start-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-orange-600"></div>
                   </label>
                 </div>
               </div>
@@ -291,7 +282,7 @@ export const CookieBanner: React.FC<CookieBannerProps> = ({ lang }) => {
               {/* Category 4: Personalization (تخصيص) */}
               <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 flex items-start justify-between gap-4">
                 <div className="space-y-1">
-                  <h4 className="text-xs font-black text-slate-900 flex items-center gap-1.5">
+                  <h4 className="text-xs font-black text-slate-800 flex items-center gap-1.5">
                     <span className="w-1.5 h-1.5 bg-amber-500 rounded-full"></span>
                     {lang === 'ar' ? 'ملفات كوكيز تخصيص (Personalization)' : 'Kişiselleştirme Çerezleri (Personalization)'}
                   </h4>
@@ -330,16 +321,16 @@ export const CookieBanner: React.FC<CookieBannerProps> = ({ lang }) => {
                 <button
                   type="button"
                   onClick={handleSaveCustomSettings}
-                  className="bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs py-2.5 px-4 rounded-xl transition cursor-pointer"
+                  className="bg-orange-50 hover:bg-orange-100 text-orange-700 border border-orange-200 font-bold text-xs py-2.5 px-4 rounded-xl transition cursor-pointer"
                 >
                   {lang === 'ar' ? 'حفظ الخيارات التفضيلية' : 'Tercihleri Kaydet'}
                 </button>
                 <button
                   type="button"
                   onClick={handleAcceptAll}
-                  className="bg-blue-600 hover:bg-blue-500 text-white font-black text-xs py-2.5 px-5 rounded-xl transition shadow-md shadow-blue-600/15 cursor-pointer"
+                  className="bg-orange-600 hover:bg-orange-700 text-white font-black text-xs py-2.5 px-5 rounded-xl transition shadow-md shadow-orange-600/15 cursor-pointer"
                 >
-                  {lang === 'ar' ? 'قبول الكل ✅' : 'Tümünü Kabul Et ✅'}
+                  {lang === 'ar' ? 'قبول الكل' : 'Tümünü Kabul Et'}
                 </button>
               </div>
             </div>

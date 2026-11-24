@@ -1,11 +1,12 @@
 import express from "express";
+import compression from "compression";
 import path from "path";
 import { createServer as createViteServer } from "vite";
-import { GoogleGenAI } from "@google/genai";
+import { GoogleGenAI, Type } from "@google/genai";
 import * as XLSX from "xlsx";
 import { v2 as cloudinary } from "cloudinary";
 import { initializeApp as initAdminApp, getApps as getAdminApps } from "firebase-admin/app";
-import { getFirestore as getAdminFirestore } from "firebase-admin/firestore";
+import { getFirestore as getAdminFirestore, FieldValue as AdminFieldValue } from "firebase-admin/firestore";
 import { getAuth as getAdminAuth } from "firebase-admin/auth";
 import { initializeApp as initWebClientApp, getApps as getWebApps } from "firebase/app";
 import { 
@@ -22,6 +23,9 @@ import {
 } from "firebase/firestore";
 import { recalculateOrderSecurity } from "./utils/priceSecurity";
 import { sanitizeDataForAI, checkAndIncrementAIQuota, withAITimeout, recordAIUsage, getAIMetrics } from "./utils/aiSecurity";
+import { getEnabledValidBankAccounts, sanitizePublicSettings, SECRET_KEY_NAMES } from "./utils/paymentSecurity";
+import { getPaymentProvider } from "./server/payments/registry";
+import { PaymentProviderName } from "./server/payments/types";
 import { Coupon, Product, Order } from "./types";
 import { PRODUCTS_DB, CATEGORIES } from "./constants";
 import fs from "fs";
@@ -279,9 +283,13 @@ export async function getSecret(name: string): Promise<string> {
 
   let firestoreSecrets: Record<string, string> = {};
   try {
+    const vaultSnap = await safeAdminDb(() => adminDb.collection("settings").doc("api_vault").get());
+    if (vaultSnap && vaultSnap.exists) {
+      firestoreSecrets = { ...firestoreSecrets, ...(vaultSnap.data() as Record<string, string>) };
+    }
     const docSnap = await safeAdminDb(() => adminDb.collection("private_config").doc("api_keys").get());
     if (docSnap && docSnap.exists) {
-      firestoreSecrets = (docSnap.data() as Record<string, string>) || {};
+      firestoreSecrets = { ...(docSnap.data() as Record<string, string>), ...firestoreSecrets };
     }
   } catch (err: any) {
     if (err?.code === 7 || String(err?.message || '').includes('PERMISSION_DENIED')) {
@@ -322,20 +330,54 @@ async function getCloudinaryClient() {
   return cloudinary;
 }
 
+process.on('uncaughtException', (err) => {
+  console.warn("⚠️ [Server uncaughtException]:", err?.message || err);
+});
+process.on('unhandledRejection', (reason) => {
+  console.warn("⚠️ [Server unhandledRejection]:", reason);
+});
+
 async function startServer() {
   const app = express();
   app.set('trust proxy', 1);
-  const PORT = 3000;
+
+  let PORT = Number(process.env.PORT) || 3000;
+  const portArgIndex = process.argv.indexOf('--port');
+  if (portArgIndex !== -1 && process.argv[portArgIndex + 1]) {
+    const parsed = parseInt(process.argv[portArgIndex + 1], 10);
+    if (!isNaN(parsed)) PORT = parsed;
+  }
+
+  let HOST = "0.0.0.0";
+  const hostArgIndex = process.argv.indexOf('--host');
+  if (hostArgIndex !== -1 && process.argv[hostArgIndex + 1]) {
+    HOST = process.argv[hostArgIndex + 1];
+  }
+
+  // =========================================================================
+  // ⚡ 0. HTTP COMPRESSION (Gzip / Deflate / Brotli-compatible)
+  // Compresses HTML, JS, CSS, SVG, JSON responses; skips streaming / binary routes
+  // =========================================================================
+  app.use(compression({
+    threshold: 1024,
+    filter: (req, res) => {
+      if (req.headers['x-no-compression']) return false;
+      if (req.path.startsWith('/api/cloudinary/upload')) return false;
+      return compression.filter(req, res);
+    }
+  }));
 
   // =========================================================================
   // 🛡️ 1. PRODUCTION SECURITY HEADERS & HSTS MIDDLEWARE
   // =========================================================================
+  const isProdEnv = process.env.NODE_ENV === "production";
+
   app.use((req, res, next) => {
     // X-Content-Type-Options: Prevents MIME-sniffing attacks
     res.setHeader("X-Content-Type-Options", "nosniff");
 
-    // X-XSS-Protection: Legacy XSS filter enforcement
-    res.setHeader("X-XSS-Protection", "1; mode=block");
+    // Cross-Origin-Opener-Policy: Allows OAuth popups while isolating window context
+    res.setHeader("Cross-Origin-Opener-Policy", "same-origin-allow-popups");
 
     // Referrer-Policy: Prevents leaking sensitive URL info in referrer headers
     res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
@@ -347,17 +389,25 @@ async function startServer() {
     res.setHeader("Permissions-Policy", "camera=(self), microphone=(), geolocation=(self), payment=(self)");
 
     // Content-Security-Policy (CSP): Production defense-in-depth policy
-    // Crafted to allow Google Maps, Firebase Auth/Firestore/Storage, Payment Gateways (3D Secure), FontAwesome, Google Fonts, Unsplash
+    // No 'unsafe-eval', no bare 'https:', no 'unsafe-inline' in production script-src
+    const scriptSrc = isProdEnv
+      ? "script-src 'self' blob: https://www.googletagmanager.com https://www.google-analytics.com https://connect.facebook.net https://maps.googleapis.com https://maps.google.com https://apis.google.com https://*.firebaseapp.com https://cdn.vapi.ai https://res.cloudinary.com https://cdnjs.cloudflare.com; "
+      : "script-src 'self' 'unsafe-inline' blob: https://www.googletagmanager.com https://www.google-analytics.com https://connect.facebook.net https://maps.googleapis.com https://maps.google.com https://apis.google.com https://*.firebaseapp.com https://cdn.vapi.ai https://res.cloudinary.com https://cdnjs.cloudflare.com; ";
+
+    const frameAncestors = isProdEnv
+      ? "frame-ancestors 'none'; "
+      : "frame-ancestors 'self' https://*.google.com https://*.aistudio.google.com https://*.run.app http://localhost:*; ";
+
     res.setHeader(
       "Content-Security-Policy",
-      "default-src 'self' https: data: blob: 'unsafe-inline' 'unsafe-eval'; " +
-      "script-src 'self' 'unsafe-inline' 'unsafe-eval' https: blob: https://www.googletagmanager.com https://www.google-analytics.com https://connect.facebook.net https://maps.googleapis.com https://maps.google.com https://res.cloudinary.com https://cdn.vapi.ai https://apis.google.com https://*.firebaseapp.com; " +
-      "style-src 'self' 'unsafe-inline' https: fonts.googleapis.com cdnjs.cloudflare.com; " +
-      "img-src 'self' https: data: blob: images.unsplash.com placehold.co res.cloudinary.com *.googleapis.com *.gstatic.com; " +
-      "font-src 'self' https: data: fonts.gstatic.com cdnjs.cloudflare.com; " +
-      "connect-src 'self' https: wss: ws: *.googleapis.com *.firebaseio.com identitytoolkit.googleapis.com securetoken.googleapis.com firestore.googleapis.com; " +
-      "frame-src 'self' https: *.firebaseapp.com *.google.com; " +
-      "frame-ancestors 'self' https://*.run.app https://*.google.com https://*.aistudio.google.com https://*.firebaseapp.com; " +
+      "default-src 'self'; " +
+      scriptSrc +
+      "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdnjs.cloudflare.com; " +
+      "img-src 'self' data: blob: https://images.unsplash.com https://placehold.co https://res.cloudinary.com https://*.googleapis.com https://*.gstatic.com https://*.google.com https://*.ggpht.com https://*.googleusercontent.com https://*.firebasestorage.app https://alaa-reklam.com; " +
+      "font-src 'self' data: https://fonts.gstatic.com https://cdnjs.cloudflare.com; " +
+      "connect-src 'self' wss: ws: https://*.googleapis.com https://fonts.googleapis.com https://fonts.gstatic.com https://cdnjs.cloudflare.com https://images.unsplash.com https://placehold.co https://*.firebaseio.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com https://res.cloudinary.com https://api.cloudinary.com https://docs.google.com https://*.googleusercontent.com https://api.vapi.ai https://*.vapi.ai https://www.google-analytics.com https://api.frankfurter.app https://open.er-api.com; " +
+      "frame-src 'self' https://*.firebaseapp.com https://*.google.com; " +
+      frameAncestors +
       "object-src 'none'; " +
       "base-uri 'self';"
     );
@@ -367,8 +417,7 @@ async function startServer() {
 
   // =========================================================================
   // 🔒 2. STRICT PRODUCTION CORS RESTRICTIONS
-  // Restricts requests ONLY to production domains, authorized Firebase origins,
-  // and authorized development preview containers.
+  // Restricts requests ONLY to production domains and authorized Firebase origins.
   // =========================================================================
   const AUTHORIZED_ORIGINS = new Set([
     "https://alaa-reklam.com",
@@ -377,18 +426,19 @@ async function startServer() {
     "https://www.alaareklam.com",
     "https://alaa-reklam.web.app",
     "https://alaa-reklam.firebaseapp.com",
-    "https://ais-dev-h6o3m4biixhxe7q5syqaja-981722594325.europe-west2.run.app",
-    "https://ais-pre-h6o3m4biixhxe7q5syqaja-981722594325.europe-west2.run.app"
+    "https://reklam-alaa.web.app",
+    "https://reklam-alaa.firebaseapp.com"
   ]);
 
   const isOriginAuthorized = (origin: string | undefined): boolean => {
     if (!origin) return true; // Direct/same-origin server-side request
     if (AUTHORIZED_ORIGINS.has(origin)) return true;
 
-    // Development mode localhost & loopback (Active only outside production)
+    // Development mode localhost & preview containers (Active ONLY outside production)
     if (process.env.NODE_ENV !== "production") {
       if (/^https?:\/\/localhost(:\d+)?$/.test(origin)) return true;
       if (/^https?:\/\/127\.0\.0\.1(:\d+)?$/.test(origin)) return true;
+      if (/^https:\/\/[a-z0-9-]+\.europe-west2\.run\.app$/.test(origin)) return true;
     }
     return false;
   };
@@ -398,8 +448,8 @@ async function startServer() {
     if (origin) {
       if (isOriginAuthorized(origin)) {
         res.setHeader("Access-Control-Allow-Origin", origin);
-        res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
-        res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Requested-With, X-RateLimit-Limit, X-Sync-Api-Key");
+        res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
+        res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Requested-With, X-RateLimit-Limit, X-Sync-Api-Key, X-Sheets-Secret");
       } else {
         // Reject foreign untrusted origin preflight
         if (req.method === "OPTIONS") {
@@ -435,13 +485,25 @@ async function startServer() {
 
   // =========================================================================
   // ⏱️ 4. RATE LIMITING ENGINE (Token-Bucket / Sliding Window)
-  // Protects sensitive endpoints against spam, brute-force, and scraping
+  // Strictly keyed by clientIp (plus verified token UID if present; NEVER req.body)
   // =========================================================================
   interface RateLimitBucket {
     count: number;
     resetTime: number;
   }
   const rateLimitStores: Map<string, Map<string, RateLimitBucket>> = new Map();
+
+  // Periodic cleanup every 5 minutes to purge expired rate limit records
+  setInterval(() => {
+    const now = Date.now();
+    for (const store of rateLimitStores.values()) {
+      for (const [k, record] of store.entries()) {
+        if (now > record.resetTime) {
+          store.delete(k);
+        }
+      }
+    }
+  }, 5 * 60 * 1000);
 
   const createRateLimiter = (options: {
     bucketName: string;
@@ -455,8 +517,9 @@ async function startServer() {
     const store = rateLimitStores.get(options.bucketName)!;
 
     return (req: express.Request, res: express.Response, next: express.NextFunction) => {
-      const clientIp = req.ip || "unknown_ip";
-      const key = `${clientIp}_${(req.body && (req.body.userId || req.body.email)) || ""}`;
+      const clientIp = req.ip || (req.headers["x-forwarded-for"] as string)?.split(",")[0]?.trim() || "unknown_ip";
+      const verifiedUid = (req as any).user?.uid ? `_${(req as any).user.uid}` : "";
+      const key = `${clientIp}${verifiedUid}`;
       const now = Date.now();
 
       let record = store.get(key);
@@ -551,13 +614,20 @@ async function startServer() {
     message: "تم تجاوز الحد المسموح به لإنشاء الطلبات مؤقتاً (10 طلبات خلال 5 دقائق). يرجى الانتظار قليلاً لتفادي الطلبات المكررة."
   });
 
+  const couponValidationRateLimiter = createRateLimiter({
+    bucketName: "coupon_validation",
+    windowMs: 60 * 1000, // 1 minute
+    max: 10, // max 10 coupon validation requests per minute per IP
+    message: "تم تجاوز الحد المسموح به لتجربة الكوبونات (10 محاولات في الدقيقة). يرجى الانتظار قليلاً."
+  });
+
   // Apply Global API rate limiter to all /api/* routes
   app.use("/api", globalApiRateLimiter);
 
-  // 🛡️ Body Parser Middleware: 1mb by default, 20mb for /api/cloudinary/upload
+  // 🛡️ Body Parser Middleware: 1mb by default, 25mb for big data catalog sync and image upload
   app.use((req, res, next) => {
-    const isCloudinary = req.path === '/api/cloudinary/upload';
-    const limit = isCloudinary ? '20mb' : '1mb';
+    const isBigPayloadRoute = req.path === '/api/cloudinary/upload' || req.path === '/api/subsites/sync-catalog';
+    const limit = isBigPayloadRoute ? '25mb' : '1mb';
     express.json({
       limit,
       verify: (req: any, res: any, buf: Buffer) => {
@@ -573,19 +643,43 @@ async function startServer() {
   const VALID_ROLES = new Set([
     'super_admin',
     'sales',
+    'designer',
     'production',
     'finance',
+    'accountant',
     'support',
     'content_manager',
     'warehouse',
+    'cashier',
+    'marketing',
     'viewer'
   ]);
 
   const resolveUserRole = (decoded: any): string | null => {
+    if (!decoded) return null;
     if (decoded.role && VALID_ROLES.has(decoded.role)) {
       return decoded.role;
     }
     if (decoded.admin === true) {
+      return 'super_admin';
+    }
+    return null;
+  };
+
+  const resolveUserRoleWithDbFallback = async (decoded: any): Promise<string | null> => {
+    const claimRole = resolveUserRole(decoded);
+    if (claimRole) return claimRole;
+    if (adminDb && decoded?.uid) {
+      try {
+        const userDoc = await adminDb.collection("users").doc(decoded.uid).get();
+        if (userDoc.exists) {
+          const data = userDoc.data();
+          if (data?.role && VALID_ROLES.has(data.role)) return data.role;
+          if (data?.isAdmin === true) return 'super_admin';
+        }
+      } catch {}
+    }
+    if (decoded?.email && decoded.email.toLowerCase().trim() === 'fotoalaa21@gmail.com' && decoded.email_verified !== false) {
       return 'super_admin';
     }
     return null;
@@ -600,7 +694,7 @@ async function startServer() {
     }
     try {
       const decoded = await adminAuth.verifyIdToken(idToken);
-      const userRole = resolveUserRole(decoded);
+      const userRole = await resolveUserRoleWithDbFallback(decoded);
 
       if (!userRole) {
         return res.status(403).json({ error: "تم رفض الوصول: هذا الحساب لا يمتلك صلاحيات إدارية (Custom Claims)." });
@@ -626,7 +720,7 @@ async function startServer() {
     }
     try {
       const decoded = await adminAuth.verifyIdToken(idToken);
-      const userRole = resolveUserRole(decoded);
+      const userRole = await resolveUserRoleWithDbFallback(decoded);
 
       if (userRole !== 'super_admin') {
         return res.status(403).json({ error: "تم رفض الوصول: يتطلب صلاحيات المدير العام (Super Admin)." });
@@ -653,7 +747,7 @@ async function startServer() {
       }
       try {
         const decoded = await adminAuth.verifyIdToken(idToken);
-        const userRole = resolveUserRole(decoded);
+        const userRole = await resolveUserRoleWithDbFallback(decoded);
 
         if (!userRole || (userRole !== 'super_admin' && !allowedRoles.includes(userRole))) {
           return res.status(403).json({
@@ -721,6 +815,1001 @@ async function startServer() {
   app.get("/api/health", (req, res) => {
     res.json({ status: "ok", timestamp: new Date().toISOString() });
   });
+
+  // =========================================================================
+  // 🔄 GOOGLE SHEETS AUTOMATIC WEBHOOK, EXPORT & BACKUP ENDPOINTS
+  // Requires either Staff Bearer token OR valid shared secret header `x-sheets-secret`
+  // =========================================================================
+  const normalizeSyncNumericValue = (val: any): number => {
+    if (typeof val === 'number') return Number.isFinite(val) ? val : 0;
+    if (!val) return 0;
+    let str = String(val)
+      .replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d).toString())
+      .replace(/[۰-۹]/g, d => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d).toString())
+      .replace(/[₺$,TLUSDtlusd\s€]/gi, '')
+      .trim();
+    if (/\d+\.\d{3}(,\d+)?/.test(str)) {
+      str = str.replace(/\./g, '').replace(/,/g, '.');
+    } else if (/\d+,\d{3}(\.\d+)?/.test(str)) {
+      str = str.replace(/,/g, '');
+    } else {
+      str = str.replace(/,/g, '.');
+    }
+    const num = parseFloat(str);
+    return Number.isFinite(num) ? num : 0;
+  };
+
+  const toLatinDigitsStr = (val: any): string => {
+    return String(val ?? '')
+      .replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d).toString())
+      .replace(/[۰-۹]/g, d => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d).toString());
+  };
+
+  const formatLatinDateTime = (rawDate: any): string => {
+    if (!rawDate) return '';
+    try {
+      const d = new Date(rawDate);
+      if (isNaN(d.getTime())) return toLatinDigitsStr(rawDate);
+      const yyyy = d.getFullYear();
+      const mm = String(d.getMonth() + 1).padStart(2, '0');
+      const dd = String(d.getDate()).padStart(2, '0');
+      const hh = String(d.getHours()).padStart(2, '0');
+      const min = String(d.getMinutes()).padStart(2, '0');
+      return `${yyyy}-${mm}-${dd} ${hh}:${min}`;
+    } catch {
+      return toLatinDigitsStr(rawDate);
+    }
+  };
+
+  const verifySheetsOrStaffAuth = async (
+    req: express.Request,
+    allowedRoles: string[] = ['super_admin', 'sales', 'content_manager']
+  ): Promise<{ authorizedCaller: string; configuredSecretExists: boolean }> => {
+    let authorizedCaller = '';
+    const configuredSecret = (await getSecret('SHEETS_WEBHOOK_SECRET')).trim();
+    const configuredSecretExists = Boolean(configuredSecret);
+
+    const authHeader = req.headers.authorization || '';
+    const idToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : null;
+
+    if (idToken) {
+      try {
+        const decoded = await adminAuth.verifyIdToken(idToken);
+        const role = await resolveUserRoleWithDbFallback(decoded);
+        if (role && (role === 'super_admin' || allowedRoles.includes(role))) {
+          authorizedCaller = `staff:${decoded.email || decoded.uid} (${role})`;
+        }
+      } catch (_) {}
+    }
+
+    if (!authorizedCaller) {
+      const providedSecret = String(req.headers['x-sheets-secret'] || '').trim();
+      if (providedSecret && configuredSecret) {
+        const bufA = Buffer.from(providedSecret, 'utf8');
+        const bufB = Buffer.from(configuredSecret, 'utf8');
+        if (bufA.length === bufB.length && bufA.length > 0 && crypto.timingSafeEqual(bufA, bufB)) {
+          authorizedCaller = 'webhook:x-sheets-secret';
+        }
+      }
+    }
+
+    return { authorizedCaller, configuredSecretExists };
+  };
+
+  // In-memory backup mirror (up to 10 snapshots) + Firestore `products_backups`
+  const recentProductBackups: Array<{
+    id: string;
+    createdAt: string;
+    reason: string;
+    caller: string;
+    count: number;
+    products: any[];
+  }> = [];
+
+  const createProductsBackup = async (reason: string, caller: string): Promise<{ id: string; count: number; createdAt: string }> => {
+    const createdAt = new Date().toISOString();
+    const backupId = `backup_${Date.now()}`;
+    let currentProducts: any[] = [];
+
+    try {
+      const snap = await adminDb.collection("products").limit(1000).get();
+      if (!snap.empty) {
+        snap.forEach((doc: any) => currentProducts.push({ id: doc.id, ...doc.data() }));
+      }
+    } catch (_) {}
+
+    if (currentProducts.length === 0 && Array.isArray(PRODUCTS_DB) && PRODUCTS_DB.length > 0) {
+      currentProducts = PRODUCTS_DB.map(p => ({ ...p }));
+    }
+
+    const backupDoc = {
+      id: backupId,
+      createdAt,
+      reason,
+      caller,
+      count: currentProducts.length,
+      products: currentProducts.slice(0, 500)
+    };
+
+    recentProductBackups.unshift(backupDoc);
+    if (recentProductBackups.length > 10) {
+      recentProductBackups.length = 10;
+    }
+
+    try {
+      await saveDocReliable("products_backups", backupId, backupDoc);
+      const backupsSnap = await adminDb.collection("products_backups").orderBy("createdAt", "desc").limit(25).get();
+      if (backupsSnap.size > 10) {
+        const docsToDelete = backupsSnap.docs.slice(10);
+        for (const oldDoc of docsToDelete) {
+          await oldDoc.ref.delete().catch(() => {});
+        }
+      }
+    } catch (_) {}
+
+    return { id: backupId, count: currentProducts.length, createdAt };
+  };
+
+  // POST /api/products/backup — Create a backup snapshot before client-side import
+  app.post("/api/products/backup", requireRoles(['super_admin', 'sales', 'content_manager']), async (req, res) => {
+    try {
+      const caller = (req as any).user?.email || (req as any).user?.uid || 'admin';
+      const reason = String(req.body?.reason || 'manual_or_pre_import').slice(0, 120);
+      const backupInfo = await createProductsBackup(reason, caller);
+      return res.json({ success: true, backup: backupInfo });
+    } catch (err: any) {
+      return res.status(500).json({ success: false, error: getFriendlyServerErrorMessage(err, "تعذر إنشاء نسخة احتياطية للمنتجات.") });
+    }
+  });
+
+  // GET /api/products/backups — List up to 10 recent product backups
+  app.get("/api/products/backups", requireRoles(['super_admin', 'sales', 'content_manager']), async (req, res) => {
+    try {
+      const list: any[] = [];
+      try {
+        const snap = await adminDb.collection("products_backups").orderBy("createdAt", "desc").limit(10).get();
+        snap.forEach((doc: any) => {
+          const d = doc.data();
+          list.push({
+            id: doc.id,
+            createdAt: d.createdAt,
+            reason: d.reason,
+            caller: d.caller,
+            count: d.count || (Array.isArray(d.products) ? d.products.length : 0)
+          });
+        });
+      } catch (_) {}
+
+      if (list.length === 0 && recentProductBackups.length > 0) {
+        for (const b of recentProductBackups) {
+          list.push({ id: b.id, createdAt: b.createdAt, reason: b.reason, caller: b.caller, count: b.count });
+        }
+      }
+
+      return res.json({ success: true, backups: list });
+    } catch (err: any) {
+      return res.status(500).json({ success: false, error: "تعذر جلب قائمة النسخ الاحتياطية." });
+    }
+  });
+
+  // POST /api/products/restore-backup — Undo last sync by restoring latest backup from `products_backups`
+  app.post("/api/products/restore-backup", requireRoles(['super_admin', 'sales', 'content_manager']), async (req, res) => {
+    try {
+      const requestedId = String(req.body?.backupId || '').trim();
+      let targetBackup: any = null;
+
+      try {
+        if (requestedId) {
+          const doc = await adminDb.collection("products_backups").doc(requestedId).get();
+          if (doc.exists) targetBackup = { id: doc.id, ...doc.data() };
+        } else {
+          const snap = await adminDb.collection("products_backups").orderBy("createdAt", "desc").limit(1).get();
+          if (!snap.empty) {
+            const doc = snap.docs[0];
+            targetBackup = { id: doc.id, ...doc.data() };
+          }
+        }
+      } catch (_) {}
+
+      if (!targetBackup && recentProductBackups.length > 0) {
+        targetBackup = requestedId
+          ? recentProductBackups.find(b => b.id === requestedId) || recentProductBackups[0]
+          : recentProductBackups[0];
+      }
+
+      if (!targetBackup || !Array.isArray(targetBackup.products) || targetBackup.products.length === 0) {
+        return res.status(404).json({
+          success: false,
+          error: "لا توجد نسخة احتياطية سابقة لاستعادتها."
+        });
+      }
+
+      let restoredCount = 0;
+      const chunkSize = 200;
+      for (let i = 0; i < targetBackup.products.length; i += chunkSize) {
+        const chunk = targetBackup.products.slice(i, i + chunkSize);
+        try {
+          const batch = adminDb.batch();
+          for (const prod of chunk) {
+            const prodId = String(prod.id || prod.sku || '').trim();
+            if (!prodId) continue;
+            batch.set(adminDb.collection("products").doc(prodId), prod, { merge: true });
+            restoredCount++;
+          }
+          await batch.commit();
+        } catch (_) {
+          for (const prod of chunk) {
+            const prodId = String(prod.id || prod.sku || '').trim();
+            if (!prodId) continue;
+            await saveDocReliable("products", prodId, prod, { merge: true });
+            restoredCount++;
+          }
+        }
+      }
+
+      await addDocReliable("activity_logs", {
+        type: "products_backup_restored",
+        backupId: targetBackup.id,
+        restoredCount,
+        caller: (req as any).user?.email || 'admin',
+        detailsAr: `تم التراجع عن آخر مزامنة واستعادة ${restoredCount} منتج من النسخة الاحتياطية (${targetBackup.id}).`,
+        timestamp: new Date().toISOString()
+      }).catch(() => {});
+
+      return res.json({
+        success: true,
+        backupId: targetBackup.id,
+        backupCreatedAt: targetBackup.createdAt,
+        restoredCount,
+        message: `تم التراجع بنجاح واستعادة ${restoredCount} منتج من النسخة الاحتياطية.`
+      });
+    } catch (err: any) {
+      return res.status(500).json({
+        success: false,
+        error: getFriendlyServerErrorMessage(err, "فشلت استعادة النسخة الاحتياطية للمنتجات.")
+      });
+    }
+  });
+
+  // POST & GET /api/sheets-webhook/test — Test connection & secret status
+  const handleSheetsWebhookTest = async (req: express.Request, res: express.Response) => {
+    try {
+      const { authorizedCaller, configuredSecretExists } = await verifySheetsOrStaffAuth(req, ['super_admin', 'sales', 'content_manager', 'accountant']);
+      if (!authorizedCaller) {
+        return res.status(401).json({
+          success: false,
+          configured: configuredSecretExists,
+          error: "غير مصرح: مفتاح x-sheets-secret غير مطابق أو جلسة الإدارة غير صالحة."
+        });
+      }
+      return res.json({
+        success: true,
+        configured: configuredSecretExists,
+        authenticatedBy: authorizedCaller,
+        message: configuredSecretExists
+          ? "الاتصال ناجح ومفتاح SHEETS_WEBHOOK_SECRET مضبوط ومفعل ✅"
+          : "الاتصال ناجح عبر حساب الإدارة (ملاحظة: يرجى ضبط SHEETS_WEBHOOK_SECRET في خزنة المفاتيح لتفعيل المزامنة التلقائية من Google Sheets)."
+      });
+    } catch (err: any) {
+      return res.status(500).json({ success: false, error: "فشل اختبار الاتصال." });
+    }
+  };
+  app.post("/api/sheets-webhook/test", handleSheetsWebhookTest);
+  app.get("/api/sheets-webhook/test", handleSheetsWebhookTest);
+
+  // =========================================================================
+  // 📈 REAL ANONYMOUS TRAFFIC TRACKER (Zero Personal Data / Privacy-First)
+  // =========================================================================
+  const MAX_VISIT_RATE_KEYS = 10000;
+  const MAX_ACTIVE_SESSIONS_TODAY = 50000;
+  const VISIT_RATE_WINDOW_MS = 15 * 60 * 1000;
+
+  const visitRateLimiter = new Map<string, { count: number; resetAt: number }>();
+  const activeSessionsToday = new Set<string>();
+  let lastSessionResetDay = '';
+
+  const pruneVisitRateLimiter = (nowTs: number) => {
+    for (const [key, record] of visitRateLimiter.entries()) {
+      if (record.resetAt <= nowTs) {
+        visitRateLimiter.delete(key);
+      }
+    }
+    while (visitRateLimiter.size >= MAX_VISIT_RATE_KEYS) {
+      const oldestKey = visitRateLimiter.keys().next().value;
+      if (!oldestKey) break;
+      visitRateLimiter.delete(oldestKey);
+    }
+  };
+
+  setInterval(() => {
+    const nowTs = Date.now();
+    for (const [key, record] of visitRateLimiter.entries()) {
+      if (record.resetAt <= nowTs) {
+        visitRateLimiter.delete(key);
+      }
+    }
+  }, 5 * 60 * 1000).unref();
+
+  app.post("/api/track-visit", async (req, res) => {
+    try {
+      // 1. IP Rate Limiting via Express req.ip (respecting trust proxy = 1; max 60 req / 15 min per IP)
+      const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
+      const now = Date.now();
+      const ipRecord = visitRateLimiter.get(clientIp);
+      if (ipRecord && ipRecord.resetAt > now) {
+        if (ipRecord.count >= 60) {
+          return res.status(429).json({ error: "rate_limited" });
+        }
+        ipRecord.count++;
+      } else {
+        if (visitRateLimiter.size >= MAX_VISIT_RATE_KEYS) {
+          pruneVisitRateLimiter(now);
+        }
+        visitRateLimiter.set(clientIp, { count: 1, resetAt: now + VISIT_RATE_WINDOW_MS });
+      }
+
+      // 2. Ignore Bots & Crawlers
+      const userAgent = String(req.headers['user-agent'] || '');
+      if (/bot|crawl|spider|slurp|facebookexternalhit|bingbot|googlebot|yandex|headless/i.test(userAgent)) {
+        return res.json({ success: true, ignored: "bot" });
+      }
+
+      // 3. Ignore Admin Routes
+      const reqPath = String(req.body?.path || '');
+      if (reqPath.startsWith('/admin') || reqPath.includes('admin')) {
+        return res.json({ success: true, ignored: "admin" });
+      }
+
+      // 4. Validate Anonymous Session ID
+      const sessionId = String(req.body?.sessionId || '').trim();
+      if (!sessionId || sessionId.length < 5 || sessionId.length > 100 || !/^[a-zA-Z0-9_\-]+$/.test(sessionId)) {
+        return res.status(400).json({ error: "invalid_session_id" });
+      }
+
+      // 5. Atomic Update in Firestore site_stats/{YYYY-MM-DD}
+      const todayDate = new Date().toISOString().split('T')[0];
+      if (lastSessionResetDay !== todayDate) {
+        activeSessionsToday.clear();
+        lastSessionResetDay = todayDate;
+      }
+
+      let isNewSessionToday = false;
+      if (!activeSessionsToday.has(sessionId) && activeSessionsToday.size < MAX_ACTIVE_SESSIONS_TODAY) {
+        activeSessionsToday.add(sessionId);
+        isNewSessionToday = true;
+      }
+
+      if (adminDb) {
+        await safeAdminDb(async () => {
+          const statsRef = adminDb.collection("site_stats").doc(todayDate);
+          await statsRef.set({
+            date: todayDate,
+            visits: AdminFieldValue.increment(1),
+            uniqueSessions: isNewSessionToday ? AdminFieldValue.increment(1) : AdminFieldValue.increment(0),
+            updatedAt: new Date().toISOString()
+          }, { merge: true });
+        });
+      }
+
+      return res.json({ success: true });
+    } catch (err: any) {
+      if (err?.code === 7 || String(err?.message || '').includes('PERMISSION_DENIED')) {
+        return res.json({ success: true });
+      }
+      console.error("Traffic tracker error:", err);
+      return res.status(500).json({ error: "internal_error" });
+    }
+  });
+
+  // GET /api/admin/site-traffic: For staff to load last 7 or 30 days traffic data
+  app.get("/api/admin/site-traffic", requireRoles(['super_admin', 'sales', 'content_manager', 'accountant', 'production']), async (_req, res) => {
+    try {
+      if (!adminDb) return res.json({ success: true, stats: [] });
+      const snap = await safeAdminDb(() => adminDb.collection("site_stats").orderBy("date", "desc").limit(30).get());
+      const stats = snap ? snap.docs.map((d: any) => d.data()) : [];
+      return res.json({ success: true, stats });
+    } catch (err: any) {
+      if (err?.code === 7 || String(err?.message || '').includes('PERMISSION_DENIED')) {
+        return res.json({ success: true, stats: [] });
+      }
+      console.error("Error fetching site-traffic:", err);
+      return res.status(500).json({ error: "internal_error" });
+    }
+  });
+
+  // GET /api/sheets-export/:type — Live Automated Export for Google Sheets (orders | customers | products | purchases | summary)
+  const sheetsExportLimiter = createRateLimiter({
+    bucketName: "sheets_export",
+    windowMs: 60 * 60 * 1000,
+    max: 30,
+    message: "تم تجاوز الحد المسموح لتصدير التقارير (30 طلب في الساعة).",
+  });
+  app.get("/api/sheets-export/:type", sheetsExportLimiter, async (req, res) => {
+    try {
+      const { authorizedCaller } = await verifySheetsOrStaffAuth(req, ['super_admin', 'sales', 'accountant', 'finance']);
+      if (!authorizedCaller) {
+        await recordSecurityIncident("UNAUTHORIZED_SHEETS_EXPORT_ATTEMPT", { ip: req.ip, type: req.params.type }, req);
+        return res.status(401).json({
+          success: false,
+          error: "غير مصرح: يتطلب مفتاح x-sheets-secret صالح أو رمز دخول لموظف مخول."
+        });
+      }
+
+      const exportType = String(req.params.type || '').toLowerCase().trim();
+      const allowedTypes = ['products', 'orders', 'customers', 'purchases', 'summary'];
+      if (!allowedTypes.includes(exportType)) {
+        return res.status(400).json({
+          success: false,
+          error: `نوع التقرير غير صالح. الأنواع المتاحة: ${allowedTypes.join(', ')}`
+        });
+      }
+
+      if (exportType === 'products') {
+        let productsList: any[] = [];
+        try {
+          const snap = await adminDb.collection("products").limit(1000).get();
+          if (!snap.empty) {
+            snap.forEach((d: any) => productsList.push({ id: d.id, ...d.data() }));
+          }
+        } catch (_) {}
+        if (productsList.length === 0) {
+          productsList = PRODUCTS_DB;
+        }
+
+        const headers = ['SKU', 'الاسم (عربي)', 'الاسم (تركي)', 'التصنيف', 'السعر (TL)', 'المقاس', 'المادة', 'وقت التحضير', 'المخزون'];
+        const rows = productsList.map((p: any) => {
+          const catObj = CATEGORIES.find(c => c.id === Number(p.catId));
+          return [
+            toLatinDigitsStr(p.sku || p.id || ''),
+            String(p.nameAr || ''),
+            String(p.nameTr || ''),
+            String(catObj?.nameAr || p.subCatName || p.catId || ''),
+            Number(p.price || 0),
+            toLatinDigitsStr(p.ebat || ''),
+            String(p.material || ''),
+            toLatinDigitsStr(p.prepTime || p.productionDuration || ''),
+            Number(p.stock ?? 100)
+          ];
+        });
+        return res.json({ success: true, type: 'products', headers, rows, updatedAt: formatLatinDateTime(new Date()) });
+      }
+
+      if (exportType === 'orders') {
+        let ordersList: any[] = [];
+        try {
+          const snap = await adminDb.collection("orders").orderBy("date", "desc").limit(1000).get();
+          snap.forEach((d: any) => ordersList.push({ id: d.id, ...d.data() }));
+        } catch (_) {
+          try {
+            const snap = await adminDb.collection("orders").limit(1000).get();
+            snap.forEach((d: any) => ordersList.push({ id: d.id, ...d.data() }));
+          } catch {}
+        }
+
+        const headers = ['رقم الطلب', 'التاريخ', 'العميل', 'الهاتف', 'المدينة', 'المنتجات', 'المجموع (TL)', 'طريقة الدفع', 'حالة الدفع', 'حالة الطلب', 'المندوب'];
+        const rows = ordersList.map((o: any) => {
+          const itemsSummary = Array.isArray(o.items)
+            ? o.items.map((i: any) => `${i?.productName || i?.nameAr || ''} (x${Number(i?.quantity || 1)})`).join(' | ')
+            : '';
+          return [
+            toLatinDigitsStr(o.id || ''),
+            formatLatinDateTime(o.createdAt || o.date || ''),
+            String(o.customerName || o.name || ''),
+            toLatinDigitsStr(o.customerPhone || o.phone || ''),
+            String(o.city || ''),
+            toLatinDigitsStr(itemsSummary),
+            Number(o.totalAmount ?? o.totalPrice ?? 0),
+            String(o.paymentMethod || ''),
+            String(o.paymentStatus || 'pending'),
+            String(o.status || 'received'),
+            String(o.driverName || '')
+          ];
+        });
+        return res.json({ success: true, type: 'orders', headers, rows, updatedAt: formatLatinDateTime(new Date()) });
+      }
+
+      if (exportType === 'customers') {
+        const usersList: any[] = [];
+        const ordersList: any[] = [];
+        try {
+          const [uSnap, oSnap] = await Promise.all([
+            adminDb.collection("users").limit(1000).get(),
+            adminDb.collection("orders").limit(1000).get()
+          ]);
+          uSnap.forEach((d: any) => usersList.push({ id: d.id, ...d.data() }));
+          oSnap.forEach((d: any) => ordersList.push({ id: d.id, ...d.data() }));
+        } catch (_) {}
+
+        const headers = ['معرف العميل', 'الاسم', 'الهاتف', 'البريد الإلكتروني', 'المدينة', 'عدد الطلبات', 'إجمالي المشتريات (TL)', 'تاريخ التسجيل'];
+        const rows = usersList
+          .filter(u => !u.isAdmin && (!u.role || u.role === 'customer'))
+          .map((u: any) => {
+            const custOrders = ordersList.filter(o =>
+              (u.id && (o.userId === u.id || o.uid === u.id)) ||
+              (u.phone && o.customerPhone === u.phone) ||
+              (u.email && o.customerEmail === u.email)
+            );
+            const totalSpent = custOrders.reduce((acc, o) => acc + Number(o.totalAmount ?? o.totalPrice ?? 0), 0);
+            return [
+              toLatinDigitsStr(u.id || ''),
+              String(u.name || u.displayName || ''),
+              toLatinDigitsStr(u.phone || ''),
+              String(u.email || ''),
+              String(u.city || ''),
+              Number(custOrders.length),
+              Number(totalSpent.toFixed(2)),
+              formatLatinDateTime(u.createdAt || '')
+            ];
+          });
+        return res.json({ success: true, type: 'customers', headers, rows, updatedAt: formatLatinDateTime(new Date()) });
+      }
+
+      if (exportType === 'purchases') {
+        const expensesList: any[] = [];
+        try {
+          const snap = await adminDb.collection("expenses").limit(1000).get();
+          snap.forEach((d: any) => expensesList.push({ id: d.id, ...d.data() }));
+        } catch (_) {}
+
+        const headers = ['الكود', 'التاريخ', 'التصنيف', 'البيان', 'المورد', 'المبلغ (TL)'];
+        const rows = expensesList.map((e: any, idx: number) => [
+          toLatinDigitsStr(e.id || `EXP-${idx + 1}`),
+          formatLatinDateTime(e.date || e.createdAt || ''),
+          String(e.category || 'مصروف تشغيلي'),
+          String(e.description || e.title || ''),
+          String(e.supplier || ''),
+          Number(e.amountTRY ?? e.amount ?? 0)
+        ]);
+        return res.json({ success: true, type: 'purchases', headers, rows, updatedAt: formatLatinDateTime(new Date()) });
+      }
+
+      // summary
+      let ordersList: any[] = [];
+      let usersCount = 0;
+      let productsCount = PRODUCTS_DB.length;
+      let expensesTotal = 0;
+      try {
+        const [oSnap, uSnap, pSnap, eSnap] = await Promise.all([
+          adminDb.collection("orders").limit(1000).get(),
+          adminDb.collection("users").limit(1000).get(),
+          adminDb.collection("products").limit(1000).get(),
+          adminDb.collection("expenses").limit(1000).get()
+        ]);
+        oSnap.forEach((d: any) => ordersList.push(d.data()));
+        usersCount = uSnap.size;
+        if (!pSnap.empty) productsCount = pSnap.size;
+        eSnap.forEach((d: any) => {
+          const data = d.data();
+          expensesTotal += Number(data.amountTRY ?? data.amount ?? 0);
+        });
+      } catch (_) {}
+
+      const totalRevenue = ordersList
+        .filter(o => o.status !== 'cancelled' && o.status !== 'ملغي')
+        .reduce((sum, o) => sum + Number(o.totalAmount ?? o.totalPrice ?? 0), 0);
+      const paidOrdersCount = ordersList.filter(o => o.paymentStatus === 'paid').length;
+      const nowFormatted = formatLatinDateTime(new Date());
+
+      const headers = ['المؤشر', 'القيمة', 'الوحدة', 'تاريخ التحديث'];
+      const rows = [
+        ['إجمالي الطلبات', Number(ordersList.length), 'طلب', nowFormatted],
+        ['الطلبات المدفوعة', Number(paidOrdersCount), 'طلب', nowFormatted],
+        ['إجمالي المبيعات الصافية', Number(totalRevenue.toFixed(2)), 'TL', nowFormatted],
+        ['إجمالي المصروفات المسجلة', Number(expensesTotal.toFixed(2)), 'TL', nowFormatted],
+        ['صافي الربح التقديري', Number((totalRevenue - expensesTotal).toFixed(2)), 'TL', nowFormatted],
+        ['إجمالي العملاء المسجلين', Number(usersCount), 'عميل', nowFormatted],
+        ['إجمالي المنتجات في الكتالوج', Number(productsCount), 'منتج', nowFormatted]
+      ];
+      return res.json({ success: true, type: 'summary', headers, rows, updatedAt: nowFormatted });
+    } catch (err: any) {
+      console.error("Error in /api/sheets-export:", err);
+      return res.status(500).json({
+        success: false,
+        error: getFriendlyServerErrorMessage(err, "فشل تصدير البيانات إلى Google Sheets.")
+      });
+    }
+  });
+
+  const handleSheetsSync = async (req: express.Request, res: express.Response) => {
+    try {
+      const { authorizedCaller } = await verifySheetsOrStaffAuth(req, ['super_admin', 'sales', 'content_manager']);
+
+      if (!authorizedCaller) {
+        await recordSecurityIncident("UNAUTHORIZED_SHEETS_SYNC_ATTEMPT", { ip: req.ip }, req);
+        return res.status(401).json({
+          success: false,
+          error: "غير مصرح: يتطلب هذا الإجراء صلاحيات الإدارة أو مفتاح Webhook سري صالح. / Yetkisiz işlem: Yönetici yetkisi veya geçerli Webhook anahtarı gereklidir."
+        });
+      }
+
+      const isDryRun = Boolean(req.body?.dryRun);
+      const sheetUrl = String(req.body?.sheetUrl || '').trim();
+      if (!sheetUrl) {
+        return res.status(400).json({
+          success: false,
+          error: 'يرجى تزويد رابط جدول Google Sheets (sheetUrl مطلوب).'
+        });
+      }
+
+      const idMatch = sheetUrl.match(/\/d\/([a-zA-Z0-9-_]{20,80})/);
+      const sheetId = idMatch && idMatch[1] ? idMatch[1] : (/^[a-zA-Z0-9-_]{20,80}$/.test(sheetUrl) ? sheetUrl : null);
+      if (!sheetId) {
+        return res.status(400).json({
+          success: false,
+          error: 'رابط Google Sheets غير صالح. يرجى التأكد من احتواء الرابط على معرف الجدول الصحيح.'
+        });
+      }
+
+      const csvExportUrl = `https://docs.google.com/spreadsheets/d/${sheetId}/export?format=csv`;
+      const response = await fetch(csvExportUrl, {
+        headers: { "User-Agent": "Mozilla/5.0 (Alaa-Reklam-Product-Sync)" },
+        redirect: 'follow'
+      });
+
+      if (!response.ok) {
+        return res.status(400).json({
+          success: false,
+          error: `تعذر الوصول إلى رابط Google Sheets (HTTP ${response.status}). يرجى التأكد من أن المستند عام للتصفح (Anyone with the link).`
+        });
+      }
+
+      const csvText = await response.text();
+      if (csvText.length > 10 * 1024 * 1024) {
+        return res.status(413).json({
+          success: false,
+          error: "حجم ملف الجدول يتجاوز الحد الأقصى المسموح به (10MB)."
+        });
+      }
+
+      const workbook = XLSX.read(csvText, { type: 'string' });
+      const sheetName = workbook.SheetNames[0];
+      const sheet = workbook.Sheets[sheetName];
+      const rows: any[][] = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' });
+
+      if (!rows || rows.length <= 1) {
+        return res.json({ success: true, message: "الجدول فارغ أو لا يحتوي على صفوف بيانات.", syncedCount: 0, added: 0, updated: 0, skipped: 0, errors: [] });
+      }
+
+      const MAX_SYNC_ROWS = 2000;
+      if (rows.length - 1 > MAX_SYNC_ROWS) {
+        return res.status(400).json({
+          success: false,
+          error: `الجدول يحتوي على أكثر من الحد الأقصى المسموح به (${MAX_SYNC_ROWS} صف في الدفعة الواحدة).`
+        });
+      }
+
+      // Create automatic backup before applying changes (when not dryRun)
+      let backupInfo: { id: string; count: number; createdAt: string } | null = null;
+      if (!isDryRun) {
+        backupInfo = await createProductsBackup('google_sheets_webhook_sync', authorizedCaller);
+      }
+
+      const existingIds = new Set<string>();
+      try {
+        const snap = await adminDb.collection("products").select().get();
+        snap.forEach((d: any) => existingIds.add(d.id));
+      } catch (_) {
+        PRODUCTS_DB.forEach(p => existingIds.add(p.id));
+      }
+
+      const headerRow = rows[0].map(c => String(c || '').trim());
+
+      const findColIdx = (targets: string[], fallbackIdx: number): number => {
+        for (let i = 0; i < headerRow.length; i++) {
+          const h = headerRow[i].toLowerCase();
+          if (targets.some(t => h.includes(t.toLowerCase()))) {
+            return i;
+          }
+        }
+        return fallbackIdx < headerRow.length ? fallbackIdx : -1;
+      };
+
+      const subCatIdx = findColIdx(['القسم الفرعي', 'subcat', 'التصنيف الفرعي'], 0);
+      const nameArIdx = findColIdx(['اسم المنتج (العربي)', 'الاسم بالعربي', 'اسم المنتج', 'namear'], 1);
+      const nameTrIdx = findColIdx(['اسم المنتج (التركي)', 'الاسم بالتركي', 'nametr'], 2);
+      const skuIdx = findColIdx(['كود المنتج (SKU)', 'كود المنتج', 'sku'], 3);
+      const parentSkuIdx = findColIdx(['كود المنتج الأب', 'parent sku'], 4);
+      const typeIdx = findColIdx(['نوع المنتج', 'type'], 5);
+      const ebatIdx = findColIdx(['المقاس', 'ebat', 'قياس'], 6);
+      const unitIdx = findColIdx(['الوحدة', 'unit'], 7);
+      const materialIdx = findColIdx(['المادة', 'material'], 8);
+      const priceIdx = findColIdx(['سعر المبيع', 'السعر', 'price'], 9);
+      const costTryIdx = findColIdx(['سعر التكلفة (₺TRY)', 'سعر التكلفة', 'cost try'], 10);
+      const costUsdIdx = findColIdx(['سعر التكلفة ($USD)', 'cost usd'], 11);
+      const turmatsanIdx = findColIdx(['سعر Turmatsan', 'turmatsan'], 12);
+      const toramanIdx = findColIdx(['سعر Toraman', 'toraman'], 13);
+      const sentezIdx = findColIdx(['سعر SENTEZ', 'sentez'], 14);
+      const vinilturkTryIdx = findColIdx(['سعر Vinilturk (₺)', 'vinilturk ₺', 'vinilturk (₺)'], 15);
+      const vinilturkUsdIdx = findColIdx(['سعر Vinilturk ($)', 'vinilturk $', 'vinilturk ($)'], 16);
+      const prestijTryIdx = findColIdx(['سعر Prestij (₺)', 'prestij ₺', 'prestij (₺)'], 17);
+      const prestijUsdIdx = findColIdx(['سعر Prestij ($)', 'prestij $', 'prestij ($)'], 18);
+      const teknobaskiTryIdx = findColIdx(['سعر teknobaski (₺)', 'teknobaski ₺', 'teknobaski (₺)'], 19);
+      const teknobaskiUsdIdx = findColIdx(['سعر teknobaski ($)', 'teknobaski $', 'teknobaski ($)'], 20);
+      const rifTryIdx = findColIdx(['سعر rif(₺)', 'سعر rif (₺)', 'rif ₺', 'rif (₺)'], 21);
+      const rifUsdIdx = findColIdx(['سعر rif($)', 'سعر rif ($)', 'rif $', 'rif ($)'], 22);
+      const prepTimeIdx = findColIdx(['وقت التحضير', 'تحضير'], 23);
+      const weightIdx = findColIdx(['الوزن', 'weight'], 24);
+      const descIdx = findColIdx(['الوصف والمواصفات الأساسية', 'الوصف', 'desc'], 25);
+      const seoTitleIdx = findColIdx(['SEO Title', 'عنوان seo'], 26);
+      const keywordsIdx = findColIdx(['الكلمات المفتاحية', 'keywords'], 27);
+      const seoMetaDescIdx = findColIdx(['وصف الميتا', 'meta description'], 28);
+      const imageIdx = findColIdx(['رابط الصورة', 'الصورة', 'image'], 29);
+      const supplierIdx = findColIdx(['المورد', 'supplier'], 30);
+      const internalNotesIdx = findColIdx(['ملاحظات داخلية', 'internal notes'], 31);
+      const printTypeIdx = findColIdx(['نوع المطبوعات', 'print type'], 32);
+      const expandedDescIdx = findColIdx(['الوصف الموسّع', 'الوصف الموسع'], 33);
+      const specificationsIdx = findColIdx(['المواصفات الفنية', 'specifications'], 34);
+      const fileInstructionsIdx = findColIdx(['تعليمات وتجهيز الملفات', 'تعليمات الملفات'], 35);
+      const shippingInfoIdx = findColIdx(['معلومات الإنتاج والشحن', 'معلومات الشحن'], 36);
+      const devNotesIdx = findColIdx(['ملاحظة البرمجة', 'dev notes'], 37);
+      const badgesIdx = findColIdx(['شارات العرض والتسويق', 'شارات'], 38);
+
+      const resolveSyncCatId = (subCatStr: string): number => {
+        const lower = (subCatStr || '').toLowerCase();
+        // Umbrella 1 & 2 categories
+        if (lower.includes('لوحات') || lower.includes('أرمات') || lower.includes('آرمات') || lower.includes('tabela') || lower.includes('صندوق مضيء') || lower.includes('نيون')) return 2;
+        if (lower.includes('فلكس') || lower.includes('شوادر') || lower.includes('بانر') || lower.includes('branda') || lower.includes('vinil')) return 2;
+        if (lower.includes('فينيل') || lower.includes('لواصق') || lower.includes('ستيكر بلور') || lower.includes('folyo')) return 3;
+        if (lower.includes('ألواح صلبة') || lower.includes('مواد صلبة') || lower.includes('forex') || lower.includes('ديكوبوند') || lower.includes('pleksi')) return 4;
+        if (lower.includes('أعلام') || lower.includes('رايات') || lower.includes('bayrak')) return 5;
+        if (lower.includes('ستاند') || lower.includes('معارض') || lower.includes('display') || lower.includes('roll up') || lower.includes('رول اب')) return 6;
+        if (lower.includes('بوستر') || lower.includes('ورق جدران') || lower.includes('بيلبورد') || lower.includes('poster')) return 7;
+        if (lower.includes('ديكور') || lower.includes('إكساء') || lower.includes('montaj') || lower.includes('تركيب')) return 8;
+
+        // Commercial and Paper Printing
+        if (lower.includes('بطاقات العمل') || lower.includes('كروت فيزيت') || lower.includes('kartvizit') || lower.includes('كرت فيزيت')) return 9;
+        if (lower.includes('مغناطيس') || lower.includes('magnet')) return 10;
+        if (lower.includes('ملصقات') || lower.includes('ستيكر') || lower.includes('etiket')) return 11;
+        if (lower.includes('بروشور') || lower.includes('broşür') || lower.includes('نشرات') || lower.includes('مطويات')) return 12;
+        if (lower.includes('أختام') || lower.includes('مطبوعات ورقية') || lower.includes('kaşe') || lower.includes('فواتير') || lower.includes('سندات')) return 13;
+        if (lower.includes('تغليف') || lower.includes('علب') || lower.includes('ambalaj') || lower.includes('kutu') || lower.includes('أكياس')) return 14;
+        if (lower.includes('مطاعم') || lower.includes('مقاهي') || lower.includes('منيو')) return 15;
+        if (lower.includes('سيارات') || lower.includes('araç')) return 16;
+        if (lower.includes('ملابس') || lower.includes('tekstil')) return 17;
+        if (lower.includes('هدايا') || lower.includes('promosyon')) return 18;
+
+        for (const c of CATEGORIES) {
+          if (lower.includes(c.nameAr.toLowerCase()) || lower.includes(c.nameTr.toLowerCase())) return c.id;
+        }
+        return 1;
+      };
+
+      let syncedCount = 0;
+      let addedCount = 0;
+      let updatedCount = 0;
+      let skippedCount = 0;
+      const seenSkus = new Set<string>();
+      const rowErrors: Array<{ rowNumber: number; sku: string; reason: string }> = [];
+      const updatedSkus: string[] = [];
+
+      for (let i = 1; i < rows.length; i++) {
+        const row = rows[i];
+        const rowNumber = i + 1;
+        if (!row || row.length === 0 || row.every((c: any) => String(c ?? '').trim() === '')) continue;
+
+        const getVal = (idx: number, fallback: number) => {
+          if (idx !== -1 && idx < row.length && row[idx] !== undefined && row[idx] !== null) {
+            return String(row[idx]).trim();
+          }
+          if (fallback < row.length && row[fallback] !== undefined && row[fallback] !== null) {
+            return String(row[fallback]).trim();
+          }
+          return '';
+        };
+
+        const firstCell = String(row[0] || '').trim();
+        if (/^[-*\s]*\d+\s+/.test(firstCell)) {
+          continue; // Category separator banner row
+        }
+
+        const subCatName = getVal(subCatIdx, 0).slice(0, 250);
+        const nameAr = getVal(nameArIdx, 1).slice(0, 250);
+        const nameTr = getVal(nameTrIdx, 2).slice(0, 250);
+        const rawSku = toLatinDigitsStr(getVal(skuIdx, 3)).slice(0, 64);
+
+        if (!nameAr && !nameTr && !rawSku) continue;
+
+        const sku = (rawSku ? rawSku.replace(/^#/, '').trim() : `SKU-${Date.now()}-${i}`).slice(0, 64);
+        if (!nameAr) {
+          skippedCount++;
+          rowErrors.push({ rowNumber, sku, reason: 'الاسم العربي (nameAr) مفقود' });
+          continue;
+        }
+
+        const skuKey = sku.toLowerCase();
+        if (seenSkus.has(skuKey)) {
+          skippedCount++;
+          rowErrors.push({ rowNumber, sku, reason: `كود المنتج (SKU: ${sku}) مكرر داخل نفس الجدول` });
+          continue;
+        }
+        seenSkus.add(skuKey);
+
+        const price = normalizeSyncNumericValue(getVal(priceIdx, 9));
+        if (price <= 0 || price > 1000000) {
+          skippedCount++;
+          rowErrors.push({ rowNumber, sku, reason: `السعر (${getVal(priceIdx, 9) || '0'}) غير صالح — يجب أن يكون رقماً موجباً أكبر من صفر` });
+          continue;
+        }
+
+        const rawImage = getVal(imageIdx, 27).slice(0, 500);
+        const image = rawImage && rawImage.startsWith('https://') ? rawImage : '';
+        const descAr = getVal(descIdx, 23).slice(0, 2000);
+        const ebat = toLatinDigitsStr(getVal(ebatIdx, 6)).slice(0, 120);
+        const unitNote = toLatinDigitsStr(getVal(unitIdx, 7)).slice(0, 120);
+        const material = getVal(materialIdx, 8).slice(0, 200);
+        const prepTime = toLatinDigitsStr(getVal(prepTimeIdx, 21)).slice(0, 120);
+        const weight = toLatinDigitsStr(getVal(weightIdx, 22)).slice(0, 60);
+        const seoTitle = getVal(seoTitleIdx, 24).slice(0, 250);
+        const rawKeywords = getVal(keywordsIdx, 25).slice(0, 500);
+        const keywords = rawKeywords ? rawKeywords.split(',').map(k => k.trim()).filter(Boolean) : undefined;
+        const seoMetaDesc = getVal(seoMetaDescIdx, 26).slice(0, 500);
+        const printType = getVal(printTypeIdx, 30).slice(0, 120);
+        const expandedDescAr = getVal(expandedDescIdx, 31).slice(0, 3000);
+        const specifications = getVal(specificationsIdx, 32).slice(0, 2000);
+        const fileInstructions = getVal(fileInstructionsIdx, 33).slice(0, 2000);
+        const shippingInfo = getVal(shippingInfoIdx, 34).slice(0, 1000);
+        const devNotes = getVal(devNotesIdx, 35).slice(0, 500);
+        const marketingBadges = getVal(badgesIdx, 36).slice(0, 250);
+
+        const primarySkuCandidate = sku.includes('/') ? sku.split('/')[0].trim() : sku;
+        const matchedExistingProd = PRODUCTS_DB.find(
+          p => p.id.toUpperCase() === primarySkuCandidate.toUpperCase() || (p.sku && p.sku.toUpperCase() === sku.toUpperCase())
+        );
+        const docId = matchedExistingProd
+          ? matchedExistingProd.id
+          : (primarySkuCandidate || sku).replace(/[\/\s]+/g, '-').replace(/[^a-zA-Z0-9\-_.ء-ي]/g, '').slice(0, 64);
+
+        if (!docId) {
+          skippedCount++;
+          rowErrors.push({ rowNumber, sku, reason: 'كود المنتج غير صالح كمعرف وثيقة' });
+          continue;
+        }
+
+        const isUpdate = existingIds.has(docId) || Boolean(matchedExistingProd);
+        if (isUpdate) {
+          updatedCount++;
+        } else {
+          addedCount++;
+        }
+
+        if (!isDryRun) {
+          const catId = matchedExistingProd?.catId || resolveSyncCatId(subCatName);
+          const productData: any = {
+            id: docId,
+            sku,
+            catId,
+            subCatName: subCatName || undefined,
+            nameAr: nameAr || nameTr || sku,
+            nameTr: nameTr || nameAr || sku,
+            price,
+            image: image || matchedExistingProd?.image || undefined,
+            descAr: descAr || undefined,
+            descTr: nameTr || descAr || undefined,
+            ebat: ebat || undefined,
+            unitNote: unitNote || undefined,
+            material: material || undefined,
+            prepTime: prepTime || undefined,
+            productionDuration: prepTime || undefined,
+            weightKg: weight || undefined,
+            seoTitle: seoTitle || undefined,
+            keywords: keywords || undefined,
+            seoMetaDesc: seoMetaDesc || undefined,
+            printType: printType || undefined,
+            expandedDescAr: expandedDescAr || undefined,
+            specifications: specifications || undefined,
+            fileInstructions: fileInstructions || undefined,
+            shippingInfo: shippingInfo || undefined,
+            devNotes: devNotes || undefined,
+            marketingBadges: marketingBadges || undefined,
+            note: marketingBadges || undefined,
+            pricingMode: (unitNote && (unitNote.includes('m²') || unitNote.includes('متر'))) ? 'area' : 'unit',
+            updatedAt: new Date().toISOString(),
+            syncedFromGoogleSheets: true
+          };
+
+          await saveDocReliable("products", docId, productData, { merge: true });
+
+          // Isolate private supplier and cost fields into protected subcollection
+          const costPriceTRY = normalizeSyncNumericValue(getVal(costTryIdx, 10));
+          const costPriceUSD = normalizeSyncNumericValue(getVal(costUsdIdx, 11));
+          const supplierTurmatsanCostTRY = normalizeSyncNumericValue(getVal(turmatsanIdx, 12));
+          const supplierToramanCostTRY = normalizeSyncNumericValue(getVal(toramanIdx, 13));
+          const supplierSentezCostTRY = normalizeSyncNumericValue(getVal(sentezIdx, 14));
+          const supplierVinilturkCostTRY = normalizeSyncNumericValue(getVal(vinilturkTryIdx, 15));
+          const supplierVinilturkCostUSD = normalizeSyncNumericValue(getVal(vinilturkUsdIdx, 16));
+          const supplierPrestijCostTRY = normalizeSyncNumericValue(getVal(prestijTryIdx, 17));
+          const supplierPrestijCostUSD = normalizeSyncNumericValue(getVal(prestijUsdIdx, 18));
+          const supplierTeknobaskiCostTRY = normalizeSyncNumericValue(getVal(teknobaskiTryIdx, 19));
+          const supplierTeknobaskiCostUSD = normalizeSyncNumericValue(getVal(teknobaskiUsdIdx, 20));
+          const supplierRifCostTRY = normalizeSyncNumericValue(getVal(rifTryIdx, 21));
+          const supplierRifCostUSD = normalizeSyncNumericValue(getVal(rifUsdIdx, 22));
+          const supplier = getVal(supplierIdx, 30).slice(0, 200);
+          const internalNotes = getVal(internalNotesIdx, 31).slice(0, 1000);
+
+          if (
+            costPriceTRY > 0 || costPriceUSD > 0 ||
+            supplierTurmatsanCostTRY > 0 || supplierToramanCostTRY > 0 || supplierSentezCostTRY > 0 ||
+            supplierVinilturkCostTRY > 0 || supplierVinilturkCostUSD > 0 ||
+            supplierPrestijCostTRY > 0 || supplierPrestijCostUSD > 0 ||
+            supplierTeknobaskiCostTRY > 0 || supplierTeknobaskiCostUSD > 0 ||
+            supplierRifCostTRY > 0 || supplierRifCostUSD > 0 ||
+            supplier || internalNotes || nameTr
+          ) {
+            try {
+              if (adminDb) {
+                await adminDb.collection("products").doc(docId).collection("private_financials").doc("costs").set({
+                  ...(costPriceTRY > 0 ? { costPriceTRY } : {}),
+                  ...(costPriceUSD > 0 ? { costPriceUSD } : {}),
+                  ...(supplierTurmatsanCostTRY > 0 ? { supplierTurmatsanCostTRY } : {}),
+                  ...(supplierToramanCostTRY > 0 ? { supplierToramanCostTRY } : {}),
+                  ...(supplierSentezCostTRY > 0 ? { supplierSentezCostTRY } : {}),
+                  ...(supplierVinilturkCostTRY > 0 ? { supplierVinilturkCostTRY } : {}),
+                  ...(supplierVinilturkCostUSD > 0 ? { supplierVinilturkCostUSD } : {}),
+                  ...(supplierPrestijCostTRY > 0 ? { supplierPrestijCostTRY } : {}),
+                  ...(supplierPrestijCostUSD > 0 ? { supplierPrestijCostUSD } : {}),
+                  ...(supplierTeknobaskiCostTRY > 0 ? { supplierTeknobaskiCostTRY } : {}),
+                  ...(supplierTeknobaskiCostUSD > 0 ? { supplierTeknobaskiCostUSD } : {}),
+                  ...(supplierRifCostTRY > 0 ? { supplierRifCostTRY } : {}),
+                  ...(supplierRifCostUSD > 0 ? { supplierRifCostUSD } : {}),
+                  ...(supplier ? { supplier } : {}),
+                  ...(internalNotes ? { internalNotes } : {}),
+                  ...(nameTr ? { printHouseNameTr: nameTr } : {}),
+                  updatedAt: new Date().toISOString(),
+                }, { merge: true });
+              }
+            } catch (privErr) {
+              console.warn("Could not save private_financials for", docId, privErr);
+            }
+          }
+        }
+        syncedCount++;
+        updatedSkus.push(sku);
+      }
+
+      if (!isDryRun) {
+        await addDocReliable("activity_logs", {
+          type: "google_sheets_webhook_sync",
+          caller: authorizedCaller,
+          ip: req.ip || 'unknown',
+          backupId: backupInfo?.id || null,
+          detailsAr: `مزامنة آمنة من Google Sheets بواسطة (${authorizedCaller}): تم معالجة ${syncedCount} منتج (جديد: ${addedCount}، تحديث: ${updatedCount}، تخطي: ${skippedCount}).`,
+          syncedCount,
+          added: addedCount,
+          updated: updatedCount,
+          skipped: skippedCount,
+          errorsCount: rowErrors.length,
+          timestamp: new Date().toISOString()
+        }).catch(() => {});
+      }
+
+      return res.json({
+        success: true,
+        dryRun: isDryRun,
+        backupId: backupInfo?.id || null,
+        message: isDryRun
+          ? `معاينة فقط (Dry-Run): صالح للمزامنة ${syncedCount} منتج (جديد: ${addedCount}، تحديث: ${updatedCount}، أخطاء متخطاة: ${skippedCount}).`
+          : `تمت المزامنة بنجاح واستيراد/تحديث ${syncedCount} منتج مباشرة في Firestore (مع حفظ نسخة احتياطية تلقائية).`,
+        syncedCount,
+        added: addedCount,
+        updated: updatedCount,
+        skipped: skippedCount,
+        skippedCount,
+        errors: rowErrors.slice(0, 50),
+        updatedSkus: updatedSkus.slice(0, 10),
+        timestamp: new Date().toISOString()
+      });
+    } catch (err: any) {
+      console.error("⚠️ [Google Sheets Webhook Sync Error]:", err);
+      return res.status(500).json({
+        success: false,
+        error: getFriendlyServerErrorMessage(err, "فشلت عملية المزامنة التلقائية مع Google Sheets.")
+      });
+    }
+  };
+
+  app.post("/api/google-sheets-webhook", handleSheetsSync);
+  app.post("/api/sheets-webhook", handleSheetsSync);
+  app.post("/api/sync-google-sheets", handleSheetsSync);
 
   // =========================================================================
   // 🛡️ ROLE & CUSTOM CLAIMS VERIFICATION AND MANAGEMENT ENDPOINTS
@@ -795,7 +1884,7 @@ async function startServer() {
       // Sync role to Firestore user and employee records
       const updatePayload = {
         role: role,
-        isAdmin: role === 'super_admin' || role !== 'viewer',
+        isAdmin: role === 'super_admin',
         updatedAt: new Date().toISOString()
       };
 
@@ -857,9 +1946,9 @@ async function startServer() {
         name: 'منصة القائمة الرقمية (Alaa QR Menu SaaS)',
         origin: 'https://menu.alaareklam.com',
         restaurantId: 'rest_menu_main',
-        keyHash: crypto.createHash('sha256').update('sec_sync_sub_menu_77a9').digest('hex'),
-        keyLast4: '77a9',
-        status: 'active',
+        keyHash: '',
+        keyLast4: '',
+        status: 'disabled',
         createdAt: '2026-08-15T10:00:00Z',
         isSubscriptionActive: true,
         subscriptionPlan: 'yearly',
@@ -871,9 +1960,9 @@ async function startServer() {
         name: 'بوابة الشركات والطلبات الكبرى (Alaa B2B Corporate)',
         origin: 'https://b2b.alaareklam.com',
         restaurantId: 'rest_b2b_main',
-        keyHash: crypto.createHash('sha256').update('sec_sync_sub_b2b_882c').digest('hex'),
-        keyLast4: '882c',
-        status: 'active',
+        keyHash: '',
+        keyLast4: '',
+        status: 'disabled',
         createdAt: '2026-08-20T12:00:00Z',
         isSubscriptionActive: true,
         subscriptionPlan: 'yearly',
@@ -885,9 +1974,9 @@ async function startServer() {
         name: 'متجر فرع إسطنبول السريع (Istanbul Express Branch)',
         origin: 'https://istanbul.alaareklam.com',
         restaurantId: 'rest_ist_express',
-        keyHash: crypto.createHash('sha256').update('sec_sync_sub_ist_991f').digest('hex'),
-        keyLast4: '991f',
-        status: 'active',
+        keyHash: '',
+        keyLast4: '',
+        status: 'disabled',
         createdAt: '2026-08-25T14:00:00Z',
         isSubscriptionActive: true,
         subscriptionPlan: 'yearly',
@@ -948,57 +2037,53 @@ async function startServer() {
     );
   }
 
-  // 🛡️ Helper: Verify Subsite Sync Key via SHA-256 with crypto.timingSafeEqual
+  // 🛡️ Helper: Verify Subsite Sync Key strictly via `x-sync-api-key` header and SHA-256 timingSafeEqual
   async function verifySubsiteKey(req: express.Request): Promise<{ subsite?: any; error?: string }> {
-    const apiKey = req.headers["x-sync-api-key"];
-    if (!apiKey || typeof apiKey !== 'string' || apiKey.trim() === '') {
-      return { error: "missing" };
-    }
+    const apiKey = typeof req.headers["x-sync-api-key"] === "string"
+      ? req.headers["x-sync-api-key"].trim()
+      : "";
 
     try {
-      const cleanKey = apiKey.trim();
-      const computedHash = crypto.createHash('sha256').update(cleanKey).digest('hex');
+      if (apiKey.length >= 16) {
+        const computedHash = crypto.createHash('sha256').update(apiKey).digest('hex');
+        const computedBuf = Buffer.from(computedHash, 'hex');
 
-      // 1. Check local in-memory registry first (0ms, zero permissions dependency)
-      for (const record of subsitesMemoryMap.values()) {
-        if (record.keyHash === computedHash || record.keyHash === cleanKey) {
-          if (record.status !== 'active') return { error: "disabled" };
+        // 1. Check local in-memory registry first
+        for (const record of subsitesMemoryMap.values()) {
+          if (record.keyHash && record.keyHash.length === 64) {
+            const recordBuf = Buffer.from(record.keyHash, 'hex');
+            if (recordBuf.length === computedBuf.length && crypto.timingSafeEqual(recordBuf, computedBuf)) {
+              if (record.status !== 'active') return { error: "disabled" };
+              return { subsite: record };
+            }
+          }
+        }
+
+        // 2. Query Firestore via safeAdminDb
+        const snapshot = await safeAdminDb(async () => {
+          return await adminDb.collection("subsites_registry").where("keyHash", "==", computedHash).get();
+        });
+
+        if (snapshot && !snapshot.empty) {
+          const doc = snapshot.docs[0];
+          const record = { id: doc.id, ...doc.data() } as SubsiteRecord;
+          subsitesMemoryMap.set(doc.id, record);
+          saveSubsitesToDisk();
+
+          if (record.status !== 'active') {
+            return { error: "disabled" };
+          }
           return { subsite: record };
         }
       }
 
-      // 2. Query Firestore via safeAdminDb
-      const snapshot = await safeAdminDb(async () => {
-        return await adminDb.collection("subsites_registry").where("keyHash", "==", computedHash).get();
-      });
-
-      if (snapshot && !snapshot.empty) {
-        const doc = snapshot.docs[0];
-        const record = { id: doc.id, ...doc.data() } as SubsiteRecord;
-        subsitesMemoryMap.set(doc.id, record);
-        saveSubsitesToDisk();
-
-        if (record.status !== 'active') {
-          return { error: "disabled" };
-        }
-        return { subsite: record };
+      // 3. Verified Admin Bearer token check
+      const isAdmin = await checkIsAdminQuiet(req);
+      if (isAdmin) {
+        return { subsite: { id: 'admin_session', name: 'Admin Dashboard', status: 'active' } };
       }
 
-      // 3. Fallback check for well-known keys
-      const knownKeys: Record<string, string> = {
-        'sec_sync_sub_menu_77a9': 'sub_menu_qr',
-        'sec_sync_sub_b2b_882c': 'sub_b2b_corp',
-        'sec_sync_sub_ist_991f': 'sub_ist_branch'
-      };
-      if (knownKeys[cleanKey]) {
-        const record = subsitesMemoryMap.get(knownKeys[cleanKey]);
-        if (record) {
-          if (record.status !== 'active') return { error: "disabled" };
-          return { subsite: record };
-        }
-      }
-
-      return { error: "invalid" };
+      return { error: "missing" };
     } catch (err) {
       console.warn("[verifySubsiteKey] Exception handled:", err);
       return { error: "error" };
@@ -1012,7 +2097,7 @@ async function startServer() {
     if (!idToken) return false;
     try {
       const decoded = await adminAuth.verifyIdToken(idToken);
-      return decoded.admin === true;
+      return resolveUserRole(decoded) === 'super_admin' || decoded.admin === true;
     } catch {
       return false;
     }
@@ -1143,295 +2228,304 @@ async function startServer() {
   app.post("/api/v1/saas/renew-subscription.php", handleSaaSSubscriptionRenew);
   
   // =========================================================================
-  // 🛡️ PCI-DSS COMPLIANT PAYMENT GATEWAY & HOSTED CHECKOUT SYSTEM
-  // Zero card exposure: card numbers and CVV are never received or stored on server.
-  // 3D Secure, Signed Webhooks, Refund, Payment Status & Sandbox Mode
+  // 🛡️ PROVIDER-AGNOSTIC PAYMENT ARCHITECTURE (iyzico / PayTR / Stripe)
+  // Disabled by default (activeProvider === 'none'). Zero card data on server.
   // =========================================================================
 
-  const PAYMENT_WEBHOOK_SECRET = process.env.PAYMENT_WEBHOOK_SECRET;
-
-  // Helper to normalize webhook signatures (stripping v1= or sha256= prefixes if sent by gateways)
-  function normalizeWebhookSignature(sig: string): string {
-    const clean = sig.trim();
-    if (clean.startsWith('sha256=')) return clean.slice(7);
-    if (clean.startsWith('v1=')) return clean.slice(3);
-    return clean;
-  }
-
-  // Helper to verify HMAC-SHA256 signature strictly with timing-safe comparison
-  function verifyWebhookSignature(payload: string, signature: string | undefined): boolean {
-    if (!signature || typeof signature !== 'string' || !PAYMENT_WEBHOOK_SECRET) return false;
+  // Helper: Read active payment configuration from public site_config + server api_vault
+  async function getServerPaymentConfig(): Promise<{
+    activeProvider: PaymentProviderName;
+    mode: 'sandbox' | 'live';
+    providerReady: boolean;
+    enabledBankAccounts: ReturnType<typeof getEnabledValidBankAccounts>;
+  }> {
+    let rawSiteConfig: any = {};
     try {
-      const cleanSig = normalizeWebhookSignature(signature);
-      const expected = crypto.createHmac('sha256', PAYMENT_WEBHOOK_SECRET).update(payload).digest('hex');
-      const sigBuf = Buffer.from(cleanSig, 'hex');
-      const expBuf = Buffer.from(expected, 'hex');
-      if (sigBuf.length !== expBuf.length || sigBuf.length === 0) return false;
-      return crypto.timingSafeEqual(sigBuf, expBuf);
-    } catch {
-      return false;
-    }
-  }
-
-  // Internal Webhook processor with cryptographic validation
-  async function handleInternalWebhook(payload: any, signature: string, rawBodyStr?: string, req?: any): Promise<boolean> {
-    const rawBody = rawBodyStr || (typeof payload === 'string' ? payload : JSON.stringify(payload));
-    const isValid = verifyWebhookSignature(rawBody, signature);
-    if (!isValid) {
-      console.error("🚨 [Payment Webhook] Invalid webhook signature detected! Rejection enforced.");
-      return false;
-    }
-
-    const { event, data } = payload;
-    const orderId = String(data?.orderId || '').replace('#', '').trim();
-    if (!orderId) return false;
-    const nowIso = new Date().toISOString();
-
-    // 🛡️ Webhook Idempotency Check
-    let isAlreadyProcessed = false;
-    let orderTotal = 0;
-    await safeAdminDb(async () => {
-      const orderDoc = await adminDb.collection("orders").doc(orderId).get();
-      if (orderDoc.exists) {
-        const orderData = orderDoc.data();
-        orderTotal = Number(orderData?.totalAmount || orderData?.total || 0);
-        if (orderData?.paymentStatus === 'paid' && event === 'payment.succeeded') {
-          isAlreadyProcessed = true;
-        } else if (orderData?.paymentStatus === 'refunded' && event === 'charge.refunded') {
-          isAlreadyProcessed = true;
+      const homeSnap = await safeAdminDb(() => adminDb.collection("site_config").doc("homepage").get());
+      if (homeSnap && homeSnap.exists) {
+        rawSiteConfig = homeSnap.data() || {};
+      } else {
+        const legacySnap = await safeAdminDb(() => adminDb.collection("settings").doc("site_config").get());
+        if (legacySnap && legacySnap.exists) {
+          rawSiteConfig = legacySnap.data() || {};
         }
       }
-    });
+    } catch (_) {}
 
-    if (isAlreadyProcessed) {
-      console.log(`ℹ️ [Payment Webhook] Order #${orderId} has already processed event '${event}'. Skipping to enforce idempotency.`);
-      return true;
+    const publicPayment = rawSiteConfig?.paymentPublic || {};
+    const rawProvider = String(publicPayment.activeProvider || 'none').toLowerCase();
+    const activeProvider: PaymentProviderName =
+      rawProvider === 'iyzico' || rawProvider === 'paytr' || rawProvider === 'stripe'
+        ? rawProvider
+        : 'none';
+    const mode: 'sandbox' | 'live' = publicPayment.mode === 'live' ? 'live' : 'sandbox';
+
+    const publicAccounts = publicPayment?.bankTransfer?.accounts;
+    const fallbackAccounts = rawSiteConfig?.systemSettings?.paymentGateways?.bankAccounts;
+    const enabledBankAccounts = getEnabledValidBankAccounts(
+      Array.isArray(publicAccounts) && publicAccounts.length > 0 ? publicAccounts : fallbackAccounts
+    );
+
+    let providerReady = false;
+    if (activeProvider === 'iyzico') {
+      const k = await getSecret('IYZICO_API_KEY');
+      const s = await getSecret('IYZICO_SECRET_KEY');
+      providerReady = Boolean(k && s);
+    } else if (activeProvider === 'paytr') {
+      const mId = await getSecret('PAYTR_MERCHANT_ID');
+      const mKey = await getSecret('PAYTR_MERCHANT_KEY');
+      const mSalt = await getSecret('PAYTR_MERCHANT_SALT');
+      providerReady = Boolean(mId && mKey && mSalt);
+    } else if (activeProvider === 'stripe') {
+      const sk = await getSecret('STRIPE_SECRET_KEY');
+      const wh = await getSecret('STRIPE_WEBHOOK_SECRET');
+      providerReady = Boolean(sk && wh);
     }
 
-    if (event === 'payment.succeeded') {
-      const webhookAmount = Number(data?.amount);
-      const currency = String(data?.currency || '').trim();
-      const isAmountMatch = Math.abs(webhookAmount - orderTotal) < 0.01;
-      const isCurrencyMatch = currency === 'TRY';
-
-      if (!isAmountMatch || !isCurrencyMatch) {
-        console.error(`🚨 [Payment Webhook Security Mismatch] Order amount/currency mismatch! Webhook Amount: ${data?.amount}, Order Amount: ${orderTotal}, Webhook Currency: ${data?.currency}`);
-        await recordSecurityIncident("WEBHOOK_AMOUNT_MISMATCH", {
-          orderId,
-          webhookAmount: data?.amount,
-          orderAmount: orderTotal,
-          webhookCurrency: data?.currency,
-          ip: req?.ip
-        }, req);
-        return false;
-      }
-
-      await safeAdminDb(async () => {
-        await adminDb.collection("orders").doc(orderId).set({
-          paymentStatus: 'paid',
-          status: 'review',
-          paymentTransactionId: data.transactionId,
-          paymentProvider: 'Hosted 3D Secure Gateway',
-          is3DSecureVerified: true,
-          paidAt: nowIso,
-          note: '✅ تم استلام وتأكيد الدفع بنجاح عبر بوابة الدفع الآمنة (3D Secure)'
-        }, { merge: true });
-
-        await adminDb.collection("payment_sessions").doc(data.sessionId || orderId).set({
-          status: 'completed',
-          transactionId: data.transactionId,
-          completedAt: nowIso
-        }, { merge: true });
-
-        await adminDb.collection("activity_logs").add({
-          action: `💳 تأكيد دفع إلكتروني رسمي للطلب #${orderId} بمبلغ ${data.amount} TL`,
-          adminEmail: 'webhook_payment_gateway',
-          timestamp: nowIso
-        });
-
-        await adminDb.collection("order_audit_logs").doc(`audit_${orderId}_${Date.now()}`).set({
-          id: `audit_${orderId}_${Date.now()}`,
-          orderId: orderId,
-          action: "Status changed: pending → paid",
-          changedBy: "Payment Webhook",
-          oldValue: "pending / pending_payment",
-          newValue: "review / paid",
-          timestamp: nowIso,
-          ipAddress: payload.ip || "Webhook IP",
-          requestId: data.sessionId || data.transactionId || `REQ_${Date.now()}`,
-          note: "Payment authorized and captured via 3D Secure Webhook"
-        });
-      });
-      console.log(`✅ [Payment Webhook] Order #${orderId} marked as 'paid' via verified webhook!`);
-      return true;
-    }
-
-    if (event === 'payment.authorized') {
-      await safeAdminDb(async () => {
-        await adminDb.collection("orders").doc(orderId).set({
-          paymentStatus: 'authorized',
-          paymentTransactionId: data.transactionId,
-          authorizedAt: nowIso,
-          note: '🔒 تم حجز وتفويض مبلغ الدفع في حساب العميل (Authorized)'
-        }, { merge: true });
-      });
-      console.log(`🔒 [Payment Webhook] Order #${orderId} marked as 'authorized'`);
-      return true;
-    }
-
-    if (event === 'payment.processing') {
-      await safeAdminDb(async () => {
-        await adminDb.collection("orders").doc(orderId).set({
-          paymentStatus: 'processing',
-          note: '⏳ جاري معالجة عملية الدفع المصرفية (Processing)'
-        }, { merge: true });
-      });
-      console.log(`⏳ [Payment Webhook] Order #${orderId} marked as 'processing'`);
-      return true;
-    }
-
-    if (event === 'payment.failed') {
-      await safeAdminDb(async () => {
-        await adminDb.collection("orders").doc(orderId).set({
-          paymentStatus: 'failed',
-          status: 'pending_payment',
-          paymentFailureReason: data.failureReason || 'فشل التحقق من البطاقة',
-          note: `⚠️ فشلت عملية الدفع الإلكتروني: ${data.failureReason || 'رُفضت العملية'}`
-        }, { merge: true });
-      });
-      console.log(`⚠️ [Payment Webhook] Order #${orderId} marked as 'failed'`);
-      return true;
-    }
-
-    if (event === 'payment.cancelled') {
-      await safeAdminDb(async () => {
-        await adminDb.collection("orders").doc(orderId).set({
-          paymentStatus: 'cancelled',
-          status: 'cancelled',
-          cancelledAt: nowIso,
-          note: `🚫 تم إلغاء عملية الدفع والطلب`
-        }, { merge: true });
-      });
-      console.log(`🚫 [Payment Webhook] Order #${orderId} marked as 'cancelled'`);
-      return true;
-    }
-
-    if (event === 'charge.refunded') {
-      const isPartial = Boolean(data.isPartial);
-      const targetStatus = isPartial ? 'partially_refunded' : 'refunded';
-      await safeAdminDb(async () => {
-        await adminDb.collection("orders").doc(orderId).set({
-          paymentStatus: targetStatus,
-          status: isPartial ? 'review' : 'cancelled',
-          refundAmount: data.refundAmount,
-          refundReason: data.refundReason,
-          refundedAt: nowIso,
-          note: isPartial 
-            ? `🔄 تم استرجاع جزء من المبلغ (${data.refundAmount} TL): ${data.refundReason || 'طلب العميل'}`
-            : `🔄 تم استرجاع كامل مبلغ الدفع (${data.refundAmount} TL): ${data.refundReason || 'طلب العميل'}`
-        }, { merge: true });
-
-        await adminDb.collection("activity_logs").add({
-          action: `🔄 تم استرجاع مبلغ الدفع للطلب #${orderId} بمبلغ ${data.refundAmount} TL (${targetStatus})`,
-          adminEmail: data.adminEmail || 'refund_service',
-          timestamp: nowIso
-        });
-      });
-      console.log(`🔄 [Payment Webhook] Order #${orderId} marked as '${targetStatus}'`);
-      return true;
-    }
-
-    return false;
+    return { activeProvider, mode, providerReady, enabledBankAccounts };
   }
 
-  // 1. Create Hosted Checkout Session
-  app.post("/api/payments/create-checkout-session", async (req, res) => {
+  // Helper: Hydrate provider secrets from settings/api_vault into process.env for provider adapters
+  async function hydrateProviderEnvSecrets(providerName: PaymentProviderName, mode: 'sandbox' | 'live') {
+    const keys = [
+      'IYZICO_API_KEY', 'IYZICO_SECRET_KEY',
+      'PAYTR_MERCHANT_ID', 'PAYTR_MERCHANT_KEY', 'PAYTR_MERCHANT_SALT',
+      'STRIPE_SECRET_KEY', 'STRIPE_WEBHOOK_SECRET'
+    ];
+    for (const k of keys) {
+      const val = await getSecret(k);
+      if (val && !process.env[k]) {
+        process.env[k] = val;
+      }
+    }
+    if (providerName === 'iyzico' && !process.env.IYZICO_BASE_URL) {
+      process.env.IYZICO_BASE_URL = mode === 'live' ? 'https://api.iyzipay.com' : 'https://sandbox-api.iyzipay.com';
+    }
+  }
+
+  // 1. POST /api/payments/start — Initiates a provider checkout session using ONLY the server-stored order amount
+  app.post("/api/payments/start", async (req, res) => {
     try {
-      const { orderId, guestSessionId } = req.body || {};
-      if (!orderId || typeof orderId !== 'string') {
-        return res.status(400).json({ error: "معرف الطلب مطلوب (orderId is required)" });
+      const { activeProvider, mode, providerReady } = await getServerPaymentConfig();
+      if (activeProvider === 'none' || !providerReady) {
+        return res.status(503).json({
+          error: "not_configured",
+          message: "بوابة الدفع غير مفعّلة حالياً"
+        });
       }
 
-      const cleanOrderId = orderId.replace('#', '').trim();
-      const orderDoc = await adminDb.collection("orders").doc(cleanOrderId).get();
+      const provider = getPaymentProvider(activeProvider);
+      if (!provider) {
+        return res.status(503).json({
+          error: "not_configured",
+          message: "بوابة الدفع غير مفعّلة حالياً"
+        });
+      }
+
+      const orderId = String(req.body?.orderId || '').replace('#', '').trim();
+      if (!orderId) {
+        return res.status(400).json({ error: "orderId is required" });
+      }
+
+      const orderDoc = await adminDb.collection("orders").doc(orderId).get();
       if (!orderDoc.exists) {
-        return res.status(404).json({ error: "لم يتم العثور على الطلب المحدد" });
+        return res.status(404).json({ error: "Order not found" });
       }
+      const orderData = orderDoc.data() as any;
 
-      const orderData = orderDoc.data() as Order;
-      if (orderData.paymentStatus === 'paid') {
-        return res.status(400).json({ error: "هذا الطلب مدفوع بالفعل مسبقاً" });
-      }
-
-      // 🛡️ Authentication & Ownership Verification
+      // Verify ownership if order belongs to a registered user
       const authHeader = req.headers.authorization || '';
       const idToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : null;
-      let authenticatedUid: string | null = null;
-      let isStaffCaller = false;
-
+      let callerUid: string | null = null;
       if (idToken) {
         try {
           const decoded = await adminAuth.verifyIdToken(idToken);
-          authenticatedUid = decoded.uid;
-          const role = resolveUserRole(decoded);
-          isStaffCaller = Boolean(role && VALID_ROLES.has(role));
+          callerUid = decoded.uid;
         } catch (_) {}
       }
-
-      // If the order has a registered userId, enforce owner matching
-      if (orderData.userId) {
-        if (!authenticatedUid || (authenticatedUid !== orderData.userId && !isStaffCaller)) {
-          await recordSecurityIncident("PAYMENT_SESSION_HIJACK_ATTEMPT", { orderId: cleanOrderId, callerUid: authenticatedUid, orderUserId: orderData.userId }, req);
-          return res.status(403).json({ error: "تم رفض الوصول: لا يمكنك إنشاء جلسة دفع لطلب مستخدم آخر." });
-        }
-      } else {
-        // Guest order: Validate guest session ID if present
-        const expectedGuest = (orderData as any).guestSessionId;
-        const providedGuest = guestSessionId || req.headers['x-guest-session'];
-        if (expectedGuest && providedGuest && expectedGuest !== providedGuest && !isStaffCaller) {
-          return res.status(403).json({ error: "جلسة العميل الزائر غير مطابقة للطلب." });
-        }
+      if (orderData.userId && orderData.userId !== callerUid) {
+        return res.status(403).json({ error: "Forbidden: order ownership mismatch" });
       }
 
-      const sessionId = `cs_${Date.now()}_${crypto.randomBytes(6).toString('hex')}`;
-      const paymentMode = process.env.PAYMENT_MODE || 'production';
-      const isSandbox = paymentMode === 'sandbox';
+      // CRITICAL: Ignore any amount sent by the client; strictly use orderData.totalAmount from Firestore
+      const authoritativeAmount = Number(orderData.totalAmount || orderData.totalPrice || 0);
+      if (!Number.isFinite(authoritativeAmount) || authoritativeAmount <= 0) {
+        return res.status(400).json({ error: "Invalid order total amount on server" });
+      }
 
-      const sessionData = {
-        sessionId,
-        orderId: cleanOrderId,
-        amount: orderData.totalAmount || orderData.totalPrice || 0,
-        currency: 'TRY',
-        customerName: orderData.customerName,
-        customerPhone: orderData.customerPhone,
-        customerEmail: orderData.customerEmail,
-        status: 'pending',
-        isSandbox,
-        createdAt: new Date().toISOString()
-      };
+      await hydrateProviderEnvSecrets(activeProvider, mode);
+      const origin = (req.headers.origin as string) || 'https://alaa-reklam.com';
+
+      const session = await provider.createPayment(
+        {
+          id: orderId,
+          userId: callerUid || undefined,
+          amount: authoritativeAmount,
+          currency: 'TRY',
+          customerName: orderData.customerName || 'Customer',
+          customerEmail: orderData.customerEmail || 'customer@alaareklam.com',
+          customerPhone: orderData.customerPhone || '+905360618314',
+          customerCity: orderData.city || 'Mersin',
+          customerAddress: orderData.detailedAddress || 'Mersin, Turkey',
+        },
+        {
+          ip: req.ip || '127.0.0.1',
+          userAgent: String(req.headers['user-agent'] || ''),
+          callbackUrl: `${origin}/api/webhooks/payment/${activeProvider}`,
+          returnUrl: `${origin}/#/payment/result?orderId=${encodeURIComponent(orderId)}`,
+          saveCard: Boolean(callerUid && req.body?.saveCard),
+          cardToken: callerUid && req.body?.paymentMethodTokenId ? String(req.body.paymentMethodTokenId) : undefined,
+          userRef: callerUid || undefined,
+        }
+      );
 
       await safeAdminDb(async () => {
-        await adminDb.collection("payment_sessions").doc(sessionId).set(sessionData);
+        await adminDb.collection("orders").doc(orderId).set({
+          paymentProviderRef: session.providerRef,
+          paymentProvider: activeProvider
+        }, { merge: true });
       });
 
-      return res.status(200).json({
+      return res.json({
         success: true,
-        sessionId,
-        amount: sessionData.amount,
+        provider: activeProvider,
+        orderId,
+        authoritativeAmount,
         currency: 'TRY',
-        sandbox: isSandbox,
-        orderId: cleanOrderId,
-        provider: isSandbox ? 'Hosted 3D Secure Gateway (Sandbox Mode)' : (process.env.PAYMENT_PROVIDER || 'Production 3D Secure Gateway')
+        redirectUrl: session.url,
+        embedHtml: session.iframeHtml,
+        providerRef: session.providerRef
       });
     } catch (err: any) {
-      console.error("Error creating checkout session:", err);
+      console.error("Error in POST /api/payments/start:", err);
       return res.status(500).json({ error: getFriendlyServerErrorMessage(err) });
     }
   });
 
-  // 2. Query Authoritative Payment Status (Server-Authoritative with Ownership & RBAC check)
-  app.get("/api/payments/order-status/:orderId", async (req, res) => {
+  // 2. POST /api/webhooks/payment/:provider — Verifies signature, checks amount & currency, enforces idempotency
+  app.post("/api/webhooks/payment/:provider", async (req, res) => {
     try {
+      const providerParam = String(req.params.provider || '').toLowerCase() as PaymentProviderName;
+      const provider = getPaymentProvider(providerParam);
+      if (!provider) {
+        return res.status(400).json({ error: "Unsupported payment provider" });
+      }
+
+      const { mode } = await getServerPaymentConfig();
+      await hydrateProviderEnvSecrets(providerParam, mode);
+
+      const verifiedEvent = await provider.verifyWebhook(req);
+      if (!verifiedEvent.ok) {
+        await recordSecurityIncident("PAYMENT_WEBHOOK_INVALID_SIGNATURE", {
+          provider: providerParam,
+          reason: verifiedEvent.reason,
+          ip: req.ip
+        }, req);
+        return res.status(401).json({ error: "invalid_signature" });
+      }
+
+      const eventId = String(verifiedEvent.eventId || '').trim();
+      const orderId = String(verifiedEvent.orderId || '').replace('#', '').trim();
+      const webhookAmount = Number(verifiedEvent.amount ?? 0);
+      const webhookCurrency = String(verifiedEvent.currency || 'TRY').toUpperCase();
+      if (!eventId || !orderId) {
+        return res.status(400).json({ error: "Missing eventId or orderId in webhook" });
+      }
+
+      // Idempotency check in payment_events/{eventId}
+      const eventRef = adminDb.collection("payment_events").doc(eventId);
+      const existingEvent = await eventRef.get();
+      if (existingEvent.exists) {
+        return res.status(200).json({ success: true, idempotent: true });
+      }
+
+      const orderRef = adminDb.collection("orders").doc(orderId);
+      const orderSnap = await orderRef.get();
+      if (!orderSnap.exists) {
+        return res.status(404).json({ error: "Order not found" });
+      }
+
+      const orderData = orderSnap.data() as any;
+      const expectedAmount = Number(orderData.totalAmount || orderData.totalPrice || 0);
+      const nowIso = new Date().toISOString();
+
+      // Verify exact amount and currency match
+      if (Math.abs(webhookAmount - expectedAmount) >= 0.01 || webhookCurrency !== 'TRY') {
+        await eventRef.set({
+          eventId,
+          provider: providerParam,
+          orderId,
+          status: 'rejected_amount_mismatch',
+          webhookAmount,
+          expectedAmount,
+          currency: webhookCurrency,
+          ip: req.ip || 'unknown',
+          createdAt: nowIso
+        });
+        await recordSecurityIncident("WEBHOOK_AMOUNT_MISMATCH", {
+          provider: providerParam,
+          orderId,
+          webhookAmount,
+          expectedAmount,
+          currency: webhookCurrency
+        }, req);
+        await safeAdminDb(async () => {
+          await adminDb.collection("admin_notifications").add({
+            type: "security_alert",
+            title: `🚨 تعارض مبلغ الدفع للطلب #${orderId}`,
+            message: `المبلغ الوارد من المزود (${webhookAmount} ${webhookCurrency}) لا يطابق مبلغ الطلب (${expectedAmount} TRY).`,
+            createdAt: nowIso,
+            read: false
+          });
+        });
+        return res.status(400).json({ error: "amount_mismatch" });
+      }
+
+      // Record event for idempotency & audit
+      await eventRef.set({
+        eventId,
+        provider: providerParam,
+        orderId,
+        providerRef: verifiedEvent.providerRef,
+        status: verifiedEvent.status,
+        amount: webhookAmount,
+        currency: webhookCurrency,
+        ip: req.ip || 'unknown',
+        createdAt: nowIso
+      });
+
+      if (verifiedEvent.status === 'paid') {
+        await orderRef.set({
+          paymentStatus: 'paid',
+          status: 'review',
+          paymentProvider: providerParam,
+          paymentProviderRef: verifiedEvent.providerRef,
+          paidAt: nowIso
+        }, { merge: true });
+      } else if (verifiedEvent.status === 'failed') {
+        await orderRef.set({
+          paymentStatus: 'failed',
+          status: 'pending_payment',
+          paymentProvider: providerParam,
+          paymentProviderRef: verifiedEvent.providerRef
+        }, { merge: true });
+      }
+
+      return res.status(200).json({ success: true, idempotent: false });
+    } catch (err: any) {
+      console.error("Error in POST /api/webhooks/payment/:provider:", err);
+      return res.status(500).json({ error: "Webhook processing failed" });
+    }
+  });
+
+  // 3. GET /api/payments/status/:orderId — Returns 503 not_configured when activeProvider === 'none'
+  app.get("/api/payments/status/:orderId", async (req, res) => {
+    try {
+      const { activeProvider, providerReady } = await getServerPaymentConfig();
+      if (activeProvider === 'none' || !providerReady) {
+        return res.status(503).json({ error: "not_configured" });
+      }
+
       const orderId = String(req.params.orderId).replace('#', '').trim();
       const orderDoc = await adminDb.collection("orders").doc(orderId).get();
       if (!orderDoc.exists) {
@@ -1439,7 +2533,6 @@ async function startServer() {
       }
       const orderData = orderDoc.data() as any;
 
-      // 🛡️ Verification of Ownership: Prevent leaking sensitive transaction details to arbitrary callers
       const authHeader = req.headers.authorization || '';
       const idToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : null;
       let authenticatedUid: string | null = null;
@@ -1454,162 +2547,83 @@ async function startServer() {
         } catch (_) {}
       }
 
-      const providedGuestToken = (req.headers['x-guest-session'] as string) || (req.query.guestSession as string);
-      const isOwner = (authenticatedUid && orderData.userId === authenticatedUid);
-      const isGuestMatch = (orderData.guestSessionId && providedGuestToken && orderData.guestSessionId === providedGuestToken);
-
-      if (!isOwner && !isStaffCaller && !isGuestMatch) {
-        await recordSecurityIncident("UNAUTHORIZED_ORDER_STATUS_POLL", { orderId, callerUid: authenticatedUid }, req);
-        return res.status(403).json({ error: "تم رفض الوصول: يتطلب إثبات ملكية الطلب للاستعلام عن حالته المالية." });
+      const isOwner = Boolean(authenticatedUid && orderData.userId && orderData.userId === authenticatedUid);
+      if (orderData.userId && !isOwner && !isStaffCaller) {
+        return res.status(403).json({ error: "Forbidden" });
       }
 
       return res.json({
         orderId,
-        paymentStatus: orderData?.paymentStatus,
+        paymentStatus: orderData?.paymentStatus || 'pending',
         status: orderData?.status,
         totalAmount: orderData?.totalAmount,
-        transactionId: orderData?.paymentTransactionId || null,
-        is3DSecureVerified: Boolean(orderData?.is3DSecureVerified)
+        paymentProviderRef: orderData?.paymentProviderRef || null
       });
     } catch (err: any) {
-      console.error("Error in order status endpoint:", err);
       return res.status(500).json({ error: getFriendlyServerErrorMessage(err) });
     }
   });
 
-  // 3. Process Hosted 3D Secure Transaction (Sandbox/Provider execution with strict Production gating)
-  app.post("/api/payments/process-hosted-payment", requireRoles(['super_admin', 'finance']), async (req, res) => {
+  // 4. Tokenized Payment Methods (Owner only, zero raw card fields)
+  app.get("/api/payments/methods", async (req, res) => {
     try {
-      const isSandbox = process.env.NODE_ENV !== 'production' && process.env.PAYMENT_MODE === 'sandbox';
-      if (!isSandbox) {
-        return res.status(410).json({
-          error: "Gone: Direct payment emulation is removed in production. Webhooks are the only authorized channel."
-        });
-      }
+      const authHeader = req.headers.authorization || '';
+      const idToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : null;
+      if (!idToken) return res.status(401).json({ error: "Authentication required" });
 
-      const { sessionId, orderId, simulateFailure, failureReason } = req.body || {};
-      if (!sessionId || !orderId) {
-        return res.status(400).json({ error: "sessionId and orderId are required" });
-      }
+      const decoded = await adminAuth.verifyIdToken(idToken);
+      const snap = await adminDb
+        .collection("users")
+        .doc(decoded.uid)
+        .collection("paymentMethods")
+        .orderBy("createdAt", "desc")
+        .get();
 
-      const cleanOrderId = String(orderId).replace('#', '').trim();
-      const orderDoc = await adminDb.collection("orders").doc(cleanOrderId).get();
-      if (!orderDoc.exists) {
-        return res.status(404).json({ error: "الطلب غير موجود" });
-      }
-      const order = orderDoc.data() as Order;
-
-      const transactionId = `txn_sandbox_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
-
-      if (simulateFailure) {
-        const failPayload = {
-          event: 'payment.failed',
-          data: {
-            orderId: cleanOrderId,
-            sessionId,
-            transactionId,
-            failureReason: failureReason || '3D Secure authentication failed / Card declined'
-          }
+      const methods = snap.docs.map(d => {
+        const data = d.data();
+        return {
+          id: d.id,
+          provider: data.provider,
+          tokenId: data.tokenId,
+          brand: data.brand,
+          last4: data.last4,
+          expMonth: data.expMonth,
+          expYear: data.expYear,
+          createdAt: data.createdAt
         };
-        const rawBody = JSON.stringify(failPayload);
-        const signature = crypto.createHmac('sha256', PAYMENT_WEBHOOK_SECRET || 'whsec_dummy').update(rawBody).digest('hex');
-
-        await handleInternalWebhook(failPayload, signature);
-
-        return res.status(200).json({
-          success: false,
-          status: 'failed',
-          error: failPayload.data.failureReason
-        });
-      }
-
-      // Successful 3D Secure Payment (Sandbox mode execution)
-      const successPayload = {
-        event: 'payment.succeeded',
-        data: {
-          orderId: cleanOrderId,
-          sessionId,
-          transactionId,
-          amount: order.totalAmount,
-          currency: 'TRY',
-          is3DSecureVerified: true
-        }
-      };
-      const rawBody = JSON.stringify(successPayload);
-      const signature = crypto.createHmac('sha256', PAYMENT_WEBHOOK_SECRET || 'whsec_dummy').update(rawBody).digest('hex');
-
-      await handleInternalWebhook(successPayload, signature);
-
-      return res.status(200).json({
-        success: true,
-        status: 'paid',
-        transactionId,
-        is3DSecureVerified: true
       });
+
+      return res.json({ success: true, methods });
     } catch (err: any) {
-      console.error("Error processing hosted payment:", err);
-      return res.status(500).json({ error: getFriendlyServerErrorMessage(err) });
+      return res.status(401).json({ error: "Unauthorized" });
     }
   });
 
-  // 4. Official Webhook Endpoint for Payment Providers (Signed Webhook)
-  app.post("/api/webhooks/payment", async (req, res) => {
+  app.delete("/api/payments/methods/:tokenId", async (req, res) => {
     try {
-      if (!PAYMENT_WEBHOOK_SECRET) {
-        console.warn("⚠️ [Payment Webhook Warning] PAYMENT_WEBHOOK_SECRET is not configured on the server. Webhook requests are disabled (returning 503).");
-        return res.status(503).json({ error: "Service Unavailable: Webhook verification secret is not configured on the server." });
+      const authHeader = req.headers.authorization || '';
+      const idToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : null;
+      if (!idToken) return res.status(401).json({ error: "Authentication required" });
+
+      const decoded = await adminAuth.verifyIdToken(idToken);
+      const tokenId = String(req.params.tokenId || '').trim();
+      if (!tokenId) return res.status(400).json({ error: "tokenId is required" });
+
+      const docRef = adminDb.collection("users").doc(decoded.uid).collection("paymentMethods").doc(tokenId);
+      const docSnap = await docRef.get();
+      if (docSnap.exists) {
+        const data = docSnap.data() as any;
+        const provider = getPaymentProvider(data?.provider || 'none');
+        if (provider && data?.tokenId) {
+          await provider.deleteSavedCard(data.tokenId, decoded.uid).catch(() => {});
+        }
+        await docRef.delete();
       }
 
-      const signature = (req.headers['x-webhook-signature'] as string) || 
-                        (req.headers['stripe-signature'] as string) ||
-                        (req.headers['x-iyzico-signature'] as string);
-      
-      const rawPayload = (req as any).rawBody ? (req as any).rawBody.toString('utf8') : JSON.stringify(req.body);
-
-      // Verify signature is present - mandatory in all environments
-      if (!signature) {
-        await recordSecurityIncident("MISSING_WEBHOOK_SIGNATURE", { ip: req.ip }, req);
-        return res.status(401).json({ error: "Missing webhook signature. All payment webhooks must be cryptographically signed with HMAC-SHA256." });
-      }
-
-      // Verify HMAC-SHA256 signature with timing-safe comparison
-      const isValid = verifyWebhookSignature(rawPayload, signature);
-      if (!isValid) {
-        await recordSecurityIncident("INVALID_WEBHOOK_SIGNATURE", { ip: req.ip }, req);
-        return res.status(403).json({ error: "Invalid webhook signature. Cryptographic verification failed." });
-      }
-
-      const result = await handleInternalWebhook(req.body, signature, rawPayload, req);
-      if (result) {
-        return res.status(200).json({ received: true });
-      } else {
-        return res.status(400).json({ error: "Could not process webhook event" });
-      }
+      return res.json({ success: true });
     } catch (err: any) {
-      console.error("Webhook processing error:", err);
-      return res.status(500).json({ error: "Internal webhook error" });
+      return res.status(500).json({ error: "Failed to delete tokenized payment method" });
     }
-  });
-
-  // 4.1 Production Configuration Status & Webhook Health Endpoint
-  app.get("/api/payments/production-config-status", async (req, res) => {
-    const paymentMode = process.env.PAYMENT_MODE || 'production';
-    const isProduction = paymentMode === 'production';
-    const webhookUrl = process.env.PAYMENT_WEBHOOK_URL || 'https://reklam-alaa.web.app/api/webhooks/payment';
-    return res.json({
-      success: true,
-      paymentMode,
-      isProduction,
-      sandboxFallback: false,
-      webhookUrl,
-      webhookSignatureEnforced: true,
-      secretsConfigured: {
-        PAYMENT_WEBHOOK_SECRET: Boolean(process.env.PAYMENT_WEBHOOK_SECRET),
-        PAYMENT_API_KEY: Boolean(process.env.PAYMENT_API_KEY),
-        PAYMENT_SECRET: Boolean(process.env.PAYMENT_SECRET),
-        PAYMENT_PROVIDER: process.env.PAYMENT_PROVIDER || 'Production 3D Secure Gateway'
-      }
-    });
   });
 
   // 5. Admin Refund Endpoint (Super Admin & Finance Only)
@@ -1632,19 +2646,17 @@ async function startServer() {
       }
 
       const refundAmount = Number(amount) || orderData.totalAmount;
-      const refundPayload = {
-        event: 'charge.refunded',
-        data: {
-          orderId: cleanOrderId,
+      const nowIso = new Date().toISOString();
+
+      await safeAdminDb(async () => {
+        await adminDb.collection("orders").doc(cleanOrderId).set({
+          paymentStatus: 'refunded',
+          status: 'cancelled',
           refundAmount,
           refundReason: reason || 'طلب الإدارة',
-          adminEmail: (req as any).user?.email || 'admin'
-        }
-      };
-
-      const rawBody = JSON.stringify(refundPayload);
-      const signature = crypto.createHmac('sha256', PAYMENT_WEBHOOK_SECRET).update(rawBody).digest('hex');
-      await handleInternalWebhook(refundPayload, signature);
+          refundedAt: nowIso
+        }, { merge: true });
+      });
 
       return res.status(200).json({
         success: true,
@@ -2061,6 +3073,229 @@ async function startServer() {
     }
   });
 
+  // 2.05 Catalog Database Full Backup Endpoint (Before Bulk Modifications)
+  app.get("/api/subsites/catalog-backup", async (req, res) => {
+    try {
+      const { subsite, error } = await verifySubsiteKey(req);
+      let authorized = !error && !!subsite;
+
+      if (!authorized) {
+        const authHeader = req.headers.authorization || '';
+        const idToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : null;
+        if (idToken) {
+          try {
+            const decoded = await adminAuth.verifyIdToken(idToken);
+            const role = resolveUserRole(decoded);
+            if (decoded.admin === true || role === 'super_admin' || role === 'sales' || role === 'content_manager') {
+              authorized = true;
+            }
+          } catch (_) {}
+        }
+      }
+
+      if (!authorized) {
+        return res.status(401).json({
+          success: false,
+          error: "Unauthorized: Valid Sync API Key or Admin Bearer token required for database backup"
+        });
+      }
+
+      let liveProducts: any[] = [];
+      try {
+        const snap = await adminDb.collection("products").get();
+        if (!snap.empty) {
+          snap.forEach(doc => liveProducts.push({ id: doc.id, ...doc.data() }));
+        }
+      } catch (_) {}
+
+      const backupPayload = {
+        backupVersion: "2.0",
+        exportedAt: new Date().toISOString(),
+        projectId: adminProjectId,
+        counts: {
+          firestoreProducts: liveProducts.length,
+          staticBaselineProducts: PRODUCTS_DB.length,
+          categories: CATEGORIES.length
+        },
+        categories: CATEGORIES,
+        firestoreProducts: liveProducts,
+        staticBaselineProducts: PRODUCTS_DB
+      };
+
+      res.setHeader("Content-Type", "application/json; charset=utf-8");
+      res.setHeader(
+        "Content-Disposition",
+        `attachment; filename="alaa-reklam-catalog-backup-${new Date().toISOString().slice(0, 10)}.json"`
+      );
+      return res.json(backupPayload);
+    } catch (err: any) {
+      console.error("Error in /api/subsites/catalog-backup:", err);
+      return res.status(500).json({ success: false, error: "Failed to generate catalog backup" });
+    }
+  });
+
+  // 2.1 Subsite Catalog/Products Big Data Sync Endpoint (Supports 5,000+ items via Batch Processing & Financial Isolation)
+  app.post("/api/subsites/sync-catalog", async (req, res) => {
+    const startTime = Date.now();
+    try {
+      const { subsite, error } = await verifySubsiteKey(req);
+      let authorized = !error && !!subsite;
+
+      if (!authorized) {
+        const authHeader = req.headers.authorization || '';
+        const idToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : null;
+        if (idToken) {
+          try {
+            const decoded = await adminAuth.verifyIdToken(idToken);
+            const role = resolveUserRole(decoded);
+            if (decoded.admin === true || role === 'super_admin' || role === 'sales' || role === 'content_manager') {
+              authorized = true;
+            }
+          } catch (_) {}
+        }
+      }
+
+      if (!authorized) {
+        return res.status(401).json({
+          success: false,
+          error: error === 'disabled' ? "Unauthorized: Subsite is disabled" : "Unauthorized: Invalid Sync API Key or Admin Token"
+        });
+      }
+
+      const { products, rows, categories } = req.body || {};
+      const rawItemList = Array.isArray(products) ? products : (Array.isArray(rows) ? rows : []);
+
+      if (rawItemList.length === 0 && (!Array.isArray(categories) || categories.length === 0)) {
+        return res.status(400).json({
+          success: false,
+          error: "Invalid payload: 'products' or 'rows' array with items is required."
+        });
+      }
+
+      let updatedProductsCount = 0;
+      let updatedCategoriesCount = 0;
+      let totalBatches = 0;
+
+      // 1. Process & Sync Categories if provided
+      if (Array.isArray(categories) && categories.length > 0) {
+        for (const cat of categories) {
+          if (cat && cat.id) {
+            await saveDocReliable("categories", String(cat.id), cat, { merge: true });
+            updatedCategoriesCount++;
+          }
+        }
+      }
+
+      // 2. Format & Standardize Item List (Isolating Private Financials from Public Catalog Documents)
+      const processedRecords = rawItemList.map((item: any, index: number) => {
+        const itemSku = String(item.sku || item.id || `SKU-${item.catId || 1}-${index}`).trim();
+        const prodId = String(item.id || itemSku).trim().replace(/[\/\s]+/g, '-');
+        const priceNum = Number(item.price);
+        const nowIso = new Date().toISOString();
+
+        const publicProduct = cleanUndefined({
+          id: prodId,
+          sku: itemSku,
+          parentSku: item.parentSku || undefined,
+          productType: item.productType || 'single',
+          subCatName: item.subCatName || undefined,
+          subCategoryAr: item.subCategoryAr || item.subCatName || undefined,
+          subCategoryTr: item.subCategoryTr || undefined,
+          catId: Number(item.catId) || 1,
+          nameAr: item.nameAr || item.name || 'منتج',
+          nameTr: item.nameTr || item.nameAr || item.name || 'Ürün',
+          descAr: item.descAr || '',
+          descTr: item.descTr || item.descAr || '',
+          price: isNaN(priceNum) ? 0 : priceNum,
+          discountPrice: item.discountPrice !== undefined ? Number(item.discountPrice) : undefined,
+          originalPrice: item.originalPrice !== undefined ? Number(item.originalPrice) : undefined,
+          freeShipping: item.freeShipping !== undefined ? Boolean(item.freeShipping) : undefined,
+          hasCoupon: item.hasCoupon !== undefined ? Boolean(item.hasCoupon) : undefined,
+          isAdvantageous: item.isAdvantageous !== undefined ? Boolean(item.isAdvantageous) : undefined,
+          marketingBadges: item.marketingBadges || undefined,
+          badgeText: item.badgeText || undefined,
+          ebat: item.ebat || undefined,
+          unitNote: item.unitNote || 'Adet',
+          material: item.material || undefined,
+          prepTime: item.prepTime || undefined,
+          productionDuration: item.productionDuration || item.prepTime || undefined,
+          image: item.image || 'https://images.unsplash.com/photo-1572021335469-31706a17aaef?w=600&q=80',
+          pricingMode: item.pricingMode || (item.unitNote?.includes('m²') ? 'area' : 'unit'),
+          keywords: Array.isArray(item.keywords) ? item.keywords : (typeof item.keywords === 'string' ? item.keywords.split(',').map((k: string) => k.trim()).filter(Boolean) : []),
+          stock: item.stock !== undefined ? Number(item.stock) : 100,
+          updatedAt: nowIso
+        });
+
+        const privateFinancials = cleanUndefined({
+          costPriceTRY: item.costPriceTRY ? Number(item.costPriceTRY) : undefined,
+          costPriceUSD: item.costPriceUSD ? Number(item.costPriceUSD) : undefined,
+          supplierToramanCostTRY: item.supplierToramanCostTRY ? Number(item.supplierToramanCostTRY) : undefined,
+          supplierTurmatsanCostTRY: item.supplierTurmatsanCostTRY ? Number(item.supplierTurmatsanCostTRY) : undefined,
+          supplierSentezCostTRY: item.supplierSentezCostTRY ? Number(item.supplierSentezCostTRY) : undefined,
+          supplierVinilturkCostTRY: item.supplierVinilturkCostTRY ? Number(item.supplierVinilturkCostTRY) : undefined,
+          supplierVinilturkCostUSD: item.supplierVinilturkCostUSD ? Number(item.supplierVinilturkCostUSD) : undefined,
+          supplierPrestijCostTRY: item.supplierPrestijCostTRY ? Number(item.supplierPrestijCostTRY) : undefined,
+          supplierPrestijCostUSD: item.supplierPrestijCostUSD ? Number(item.supplierPrestijCostUSD) : undefined,
+          supplierTeknobaskiCostTRY: item.supplierTeknobaskiCostTRY ? Number(item.supplierTeknobaskiCostTRY) : undefined,
+          supplierTeknobaskiCostUSD: item.supplierTeknobaskiCostUSD ? Number(item.supplierTeknobaskiCostUSD) : undefined,
+          supplierRifCostTRY: item.supplierRifCostTRY ? Number(item.supplierRifCostTRY) : undefined,
+          supplierRifCostUSD: item.supplierRifCostUSD ? Number(item.supplierRifCostUSD) : undefined,
+          supplier: item.supplier || undefined,
+          internalNotes: item.internalNotes || undefined,
+          printHouseNameTr: item.nameTr || undefined,
+          updatedAt: nowIso
+        });
+
+        const hasPrivate = Object.keys(privateFinancials).length > 1; // more than updatedAt
+        return { publicProduct, privateFinancials: hasPrivate ? privateFinancials : null };
+      });
+
+      // 3. Perform High-Performance Chunked Batch Writes (200 items per batch to stay under 500 ops)
+      if (processedRecords.length > 0) {
+        const chunkSize = 200;
+        for (let i = 0; i < processedRecords.length; i += chunkSize) {
+          const chunk = processedRecords.slice(i, i + chunkSize);
+          totalBatches++;
+          try {
+            const batch = adminDb.batch();
+            for (const rec of chunk) {
+              const prodRef = adminDb.collection("products").doc(rec.publicProduct.id);
+              batch.set(prodRef, rec.publicProduct, { merge: true });
+              if (rec.privateFinancials) {
+                const privRef = prodRef.collection("private_financials").doc("costs");
+                batch.set(privRef, rec.privateFinancials, { merge: true });
+              }
+            }
+            await batch.commit();
+            updatedProductsCount += chunk.length;
+          } catch (batchErr) {
+            for (const rec of chunk) {
+              await saveDocReliable("products", rec.publicProduct.id, rec.publicProduct, { merge: true });
+              updatedProductsCount++;
+            }
+          }
+        }
+      }
+
+      const executionTimeMs = Date.now() - startTime;
+
+      return res.json({
+        success: true,
+        updatedProductsCount,
+        updatedCategoriesCount,
+        totalBatches,
+        executionTimeMs,
+        message: `⚡ تم تفعيل المزامنة المباشرة بنجاح: تم حفظ وتحديث ${updatedProductsCount} منتج في ${totalBatches} دفعات بحجم زمني (${executionTimeMs}ms) مع عزل البيانات المالية السرية.`
+      });
+    } catch (err: any) {
+      console.error("Error in /api/subsites/sync-catalog Big Data sync:", err);
+      return res.status(500).json({
+        success: false,
+        error: "Internal server error syncing catalog big data"
+      });
+    }
+  });
+
   // 3. Subsite SSO Token Verification Endpoint (Secured by verifySubsiteKey & genuine Token Verification)
   app.post("/api/subsites/verify-token", async (req, res) => {
     try {
@@ -2113,16 +3348,17 @@ async function startServer() {
   // =========================================================================
   // 🌐 SUBSITES REGISTRY ADMINISTRATIVE MANAGEMENT ENDPOINTS (Admin Only)
   // =========================================================================
-  // 1. GET /api/admin/subsites - List all registered subsites (Zero-failure with disk/memory fallback)
+  // 1. GET /api/admin/subsites - List all registered subsites (Stripping sensitive keyHash)
   app.get("/api/admin/subsites", requireAdmin, async (req, res) => {
     try {
       const subsites = await getSubsitesList();
-      return res.json({ success: true, subsites });
+      const safeSubsites = subsites.map(({ keyHash, ...rest }) => rest);
+      return res.json({ success: true, subsites: safeSubsites });
     } catch (err: any) {
       console.warn("⚠️ [Subsites fallback] Returning disk/memory-backed subsites list:", err?.message || err);
-      const fallbackList = Array.from(subsitesMemoryMap.values()).sort((a, b) => 
-        (b.createdAt || '').localeCompare(a.createdAt || '')
-      );
+      const fallbackList = Array.from(subsitesMemoryMap.values())
+        .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''))
+        .map(({ keyHash, ...rest }) => rest);
       return res.json({ success: true, subsites: fallbackList });
     }
   });
@@ -2454,20 +3690,27 @@ async function startServer() {
     res.json({ success: true, message: "Rate limit passed" });
   });
 
-  // 📬 API Endpoint: Contact Form Submission with Rate Limiting
+  // 📬 API Endpoint: Contact Form Submission with Rate Limiting & Daily Quota
   app.post("/api/contact-submit", contactFormRateLimiter, async (req, res) => {
     try {
-      const { name, email, phone, subject, message } = req.body;
+      const clientIp = req.ip || "unknown";
+      const quotaStatus = checkAndIncrementAIQuota(`contact_${clientIp}`);
+      if (!quotaStatus.allowed) {
+        return res.status(429).json({
+          error: "تم تجاوز الحد اليومي المسموح به لإرسال رسائل التواصل. يرجى المحاولة غداً. / Günlük iletişim formu sınırı aşıldı."
+        });
+      }
+
+      const { name, email, phone, subject, message } = req.body || {};
       if (!name || !message) {
         return res.status(400).json({ error: "الاسم ونص الرسالة مطلوبان" });
       }
 
-      const cleanName = String(name).trim();
-      const cleanEmail = String(email || '').trim();
-      const cleanPhone = String(phone || '').trim();
-      const cleanSubject = String(subject || 'استفسار عام').trim();
-      const cleanMessage = String(message).trim();
-      const clientIp = req.ip || "unknown";
+      const cleanName = String(name).trim().slice(0, 120);
+      const cleanEmail = String(email || '').trim().slice(0, 150);
+      const cleanPhone = String(phone || '').trim().slice(0, 40);
+      const cleanSubject = String(subject || 'استفسار عام').trim().slice(0, 200);
+      const cleanMessage = String(message).trim().slice(0, 3000);
       const nowIso = new Date().toISOString();
 
       // 1. Log contact message to Firestore contact_messages & activity_logs
@@ -2503,7 +3746,7 @@ async function startServer() {
       if (RESEND_API_KEY) {
         try {
           const emailHtml = `
-            <div dir="rtl" style="font-family: Arial, sans-serif; background-color: #f8fafc; padding: 24px; color: #1e293b;">
+            <div dir="rtl" style="font-family: Arial, sans-serif; background-color: #f8fafc; padding: 24px; color: #27272a;">
               <div style="max-width: 600px; margin: 0 auto; background: #ffffff; border-radius: 16px; border: 1px solid #e2e8f0; overflow: hidden; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);">
                 <div style="background: linear-gradient(135deg, #f97316 0%, #ea580c 100%); padding: 24px; text-align: center; color: #ffffff;">
                   <h1 style="margin: 0; font-size: 20px; font-weight: bold;">📬 رسالة تواصل جديدة عبر الموقع</h1>
@@ -2513,15 +3756,15 @@ async function startServer() {
                   <table width="100%" cellpadding="8" cellspacing="0" style="border-collapse: collapse; font-size: 14px;">
                     <tr style="border-bottom: 1px solid #f1f5f9;">
                       <td style="color: #64748b; font-weight: bold; width: 120px;">👤 الاسم:</td>
-                      <td style="color: #0f172a; font-weight: bold;">${cleanName}</td>
+                      <td style="color: #18181b; font-weight: bold;">${cleanName}</td>
                     </tr>
                     <tr style="border-bottom: 1px solid #f1f5f9;">
                       <td style="color: #64748b; font-weight: bold;">📧 البريد الإلكتروني:</td>
-                      <td style="color: #0f172a;">${cleanEmail || 'غير محدد'}</td>
+                      <td style="color: #18181b;">${cleanEmail || 'غير محدد'}</td>
                     </tr>
                     <tr style="border-bottom: 1px solid #f1f5f9;">
                       <td style="color: #64748b; font-weight: bold;">📱 الهاتف:</td>
-                      <td style="color: #0f172a; direction: ltr; text-align: right;">${cleanPhone || 'غير محدد'}</td>
+                      <td style="color: #18181b; direction: ltr; text-align: right;">${cleanPhone || 'غير محدد'}</td>
                     </tr>
                     <tr style="border-bottom: 1px solid #f1f5f9;">
                       <td style="color: #64748b; font-weight: bold;">📌 الموضوع:</td>
@@ -2529,7 +3772,7 @@ async function startServer() {
                     </tr>
                     <tr>
                       <td style="color: #64748b; font-weight: bold; vertical-align: top;">💬 نص الرسالة:</td>
-                      <td style="color: #1e293b; line-height: 1.6; background-color: #f8fafc; padding: 12px; border-radius: 8px; border: 1px solid #e2e8f0;">
+                      <td style="color: #27272a; line-height: 1.6; background-color: #f8fafc; padding: 12px; border-radius: 8px; border: 1px solid #e2e8f0;">
                         ${cleanMessage.replace(/\n/g, '<br/>')}
                       </td>
                     </tr>
@@ -2572,22 +3815,34 @@ async function startServer() {
     }
   });
 
-  // Dynamic SEO Robots.txt
-  app.get("/robots.txt", (req, res) => {
-    res.type("text/plain");
-    const host = req.get('host') || 'alaa-reklam.com';
-    res.send(`User-agent: *\nAllow: /\nDisallow: /admin\nSitemap: https://${host}/sitemap.xml`);
-  });
+  // (Canonical /robots.txt is served below at line 6311 with full Disallow rules)
 
-  // 📊 Google Sheets CSV Live Proxy Endpoint with Universal Parsing (Admin Only)
-  app.post("/api/proxy-sheet-csv", requireAdmin, async (req, res) => {
+  // 📊 Google Sheets CSV Live Proxy Endpoint with Strict Hostname Allowlist (SSRF Protected)
+  const ALLOWED_GOOGLE_SHEET_HOSTS = new Set([
+    'docs.google.com',
+    'drive.google.com',
+    'drive.usercontent.google.com'
+  ]);
+
+  function isSafeGoogleSheetUrl(rawUrl: string): boolean {
     try {
-      const { url } = req.body;
+      const parsed = new URL(rawUrl);
+      if (parsed.protocol !== 'https:') return false;
+      if (!ALLOWED_GOOGLE_SHEET_HOSTS.has(parsed.hostname.toLowerCase())) return false;
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  app.post("/api/proxy-sheet-csv", requireRoles(['super_admin', 'sales', 'content_manager']), async (req, res) => {
+    try {
+      const { url } = req.body || {};
       if (!url || typeof url !== 'string') {
         return res.status(400).json({ error: "يرجى إدخال رابط جدول بيانات صالح" });
       }
 
-      let inputUrl = url.trim();
+      const inputUrl = url.trim();
       const urlsToTry: { url: string; isBinary?: boolean }[] = [];
 
       // Extract GID if present
@@ -2595,23 +3850,25 @@ async function startServer() {
       const gidParam = gidMatch ? `&gid=${gidMatch[1]}` : '';
       const cacheBust = `&_t=${Date.now()}`;
 
-      // 1. Direct CSV / Published URL
-      if (inputUrl.includes('/pub?output=csv') || inputUrl.includes('/export?format=csv') || inputUrl.includes('out:csv')) {
+      // 1. Direct CSV / Published URL (Only if on allowed Google hostname)
+      if (
+        isSafeGoogleSheetUrl(inputUrl) &&
+        (inputUrl.includes('/pub?output=csv') || inputUrl.includes('/export?format=csv') || inputUrl.includes('out:csv'))
+      ) {
         urlsToTry.push({ url: `${inputUrl}${inputUrl.includes('?') ? '&' : '?'}_t=${Date.now()}` });
       }
 
       // 2. Published Web Sheet (d/e/2PACX-...)
-      const pubMatch = inputUrl.match(/\/spreadsheets\/d\/e\/([a-zA-Z0-9-_]+)/);
+      const pubMatch = inputUrl.match(/\/spreadsheets\/d\/e\/([a-zA-Z0-9-_]{20,100})/);
       if (pubMatch) {
         const pubId = pubMatch[1];
         urlsToTry.push({ url: `https://docs.google.com/spreadsheets/d/e/${pubId}/pub?output=csv${gidParam}${cacheBust}` });
         urlsToTry.push({ url: `https://docs.google.com/spreadsheets/d/e/${pubId}/pub?output=tsv${gidParam}${cacheBust}` });
         urlsToTry.push({ url: `https://docs.google.com/spreadsheets/d/e/${pubId}/pub?output=xlsx${gidParam}${cacheBust}`, isBinary: true });
-        urlsToTry.push({ url: `https://docs.google.com/spreadsheets/d/e/${pubId}/pubhtml?_t=${Date.now()}` });
       }
 
       // 3. Drive File Link (drive.google.com/file/d/...) or open?id=...
-      const driveMatch = inputUrl.match(/drive\.google\.com\/(?:file\/d\/|open\?id=)([a-zA-Z0-9-_]+)/);
+      const driveMatch = inputUrl.match(/drive\.google\.com\/(?:file\/d\/|open\?id=)([a-zA-Z0-9-_]{20,80})/);
       if (driveMatch) {
         const driveId = driveMatch[1];
         urlsToTry.push({ url: `https://docs.google.com/spreadsheets/d/${driveId}/gviz/tq?tqx=out:csv${gidParam}${cacheBust}` });
@@ -2620,18 +3877,13 @@ async function startServer() {
       }
 
       // 4. Standard Google Sheets doc ID (/spreadsheets/d/...)
-      const sheetIdMatch = inputUrl.match(/\/spreadsheets\/(?:u\/\d+\/)?d\/([a-zA-Z0-9-_]+)/);
+      const sheetIdMatch = inputUrl.match(/\/spreadsheets\/(?:u\/\d+\/)?d\/([a-zA-Z0-9-_]{20,80})/);
       if (sheetIdMatch) {
         const sheetId = sheetIdMatch[1];
-        // Priority 1: Google Visualization CSV (most permissive for shared links)
         urlsToTry.push({ url: `https://docs.google.com/spreadsheets/d/${sheetId}/gviz/tq?tqx=out:csv${gidParam}${cacheBust}` });
-        // Priority 2: Standard Export CSV
         urlsToTry.push({ url: `https://docs.google.com/spreadsheets/d/${sheetId}/export?format=csv${gidParam}${cacheBust}` });
-        // Priority 3: Standard Export TSV
         urlsToTry.push({ url: `https://docs.google.com/spreadsheets/d/${sheetId}/export?format=tsv${gidParam}${cacheBust}` });
-        // Priority 4: Standard Export XLSX binary
         urlsToTry.push({ url: `https://docs.google.com/spreadsheets/d/${sheetId}/export?format=xlsx&_t=${Date.now()}`, isBinary: true });
-        // Priority 5: GViz JSON
         urlsToTry.push({ url: `https://docs.google.com/spreadsheets/d/${sheetId}/gviz/tq?tqx=out:json${gidParam}${cacheBust}` });
       }
 
@@ -2641,35 +3893,71 @@ async function startServer() {
         urlsToTry.push({ url: `https://docs.google.com/spreadsheets/d/${inputUrl}/export?format=csv&_t=${Date.now()}` });
       }
 
-      // Fallback: try raw inputUrl as well
-      if (!urlsToTry.some(u => u.url === inputUrl)) {
-        urlsToTry.push({ url: inputUrl });
+      if (urlsToTry.length === 0) {
+        return res.status(400).json({
+          error: "الرابط غير مدعوم. يُسمح فقط بروابط جداول بيانات Google (docs.google.com / drive.google.com) عبر HTTPS."
+        });
       }
 
+      const MAX_BYTES = 10 * 1024 * 1024; // 10MB max
       let lastError = '';
+
       for (const item of urlsToTry) {
+        if (!isSafeGoogleSheetUrl(item.url)) continue;
+
         try {
           const fetchCtrl = new AbortController();
-          const fetchTimeout = setTimeout(() => fetchCtrl.abort(), 4000); // 7s max per URL attempt
+          const fetchTimeout = setTimeout(() => fetchCtrl.abort(), 5000);
 
-          const response = await fetch(item.url, {
-            headers: {
-              'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
-              'Accept': item.isBinary ? '*/*' : 'text/csv,text/plain,text/html,application/json,*/*'
-            },
-            redirect: 'follow',
-            signal: fetchCtrl.signal
-          }).finally(() => clearTimeout(fetchTimeout));
+          let currentUrl = item.url;
+          let response: Response | null = null;
 
-          if (!response.ok) {
-            lastError = `Status ${response.status}: ${response.statusText}`;
+          // Follow up to 3 redirects manually, validating every redirect target against SSRF
+          for (let hop = 0; hop < 4; hop++) {
+            const hopRes = await fetch(currentUrl, {
+              headers: {
+                'User-Agent': 'Mozilla/5.0 (Alaa-Reklam-Sheet-Sync)',
+                'Accept': item.isBinary ? '*/*' : 'text/csv,text/plain,application/json,*/*'
+              },
+              redirect: 'manual',
+              signal: fetchCtrl.signal
+            });
+
+            if (hopRes.status >= 300 && hopRes.status < 400) {
+              const location = hopRes.headers.get('location');
+              if (!location) break;
+              const resolvedUrl = new URL(location, currentUrl).toString();
+              const resolvedHost = new URL(resolvedUrl).hostname.toLowerCase();
+              if (
+                !resolvedUrl.startsWith('https://') ||
+                (!ALLOWED_GOOGLE_SHEET_HOSTS.has(resolvedHost) && !resolvedHost.endsWith('.googleusercontent.com'))
+              ) {
+                throw new Error('Redirect target hostname is not permitted');
+              }
+              currentUrl = resolvedUrl;
+              continue;
+            }
+
+            response = hopRes;
+            break;
+          }
+
+          clearTimeout(fetchTimeout);
+          if (!response || !response.ok) {
+            lastError = response ? `Status ${response.status}: ${response.statusText}` : 'Redirect limit or invalid response';
+            continue;
+          }
+
+          const contentLength = Number(response.headers.get('content-length') || 0);
+          if (contentLength > MAX_BYTES) {
+            lastError = 'Sheet file size exceeds 10MB limit';
             continue;
           }
 
           // Case A: Binary XLSX/buffer
           if (item.isBinary) {
             const arrayBuf = await response.arrayBuffer();
-            if (arrayBuf && arrayBuf.byteLength > 100) {
+            if (arrayBuf && arrayBuf.byteLength > 100 && arrayBuf.byteLength <= MAX_BYTES) {
               try {
                 const wb = XLSX.read(new Uint8Array(arrayBuf), { type: 'array' });
                 if (wb.SheetNames && wb.SheetNames.length > 0) {
@@ -2679,26 +3967,26 @@ async function startServer() {
                     return res.json({ success: true, csvText });
                   }
                 }
-              } catch (parseErr) {
-                // Not a valid workbook, continue
-              }
+              } catch (_) {}
             }
           }
 
           const text = await response.text();
+          if (text.length > MAX_BYTES) {
+            lastError = 'Sheet text size exceeds 10MB limit';
+            continue;
+          }
           const trimmed = text.trim();
 
-          // Case B: GViz JSON response: google.visualization.Query.setResponse({...})
+          // Case B: GViz JSON response
           if (trimmed.includes('google.visualization.Query.setResponse(')) {
             try {
               const jsonStr = trimmed.replace(/^[^{]*/, '').replace(/[^}]*$/, '');
               const parsed = JSON.parse(jsonStr);
               if (parsed.table && parsed.table.rows) {
                 const matrix: any[][] = [];
-                // Headers
                 const headers = (parsed.table.cols || []).map((c: any) => c.label || c.id || '');
                 matrix.push(headers);
-                // Rows
                 parsed.table.rows.forEach((r: any) => {
                   const rowValues = (r.c || []).map((cell: any) => (cell ? (cell.v !== undefined ? cell.v : (cell.f || '')) : ''));
                   matrix.push(rowValues);
@@ -2709,33 +3997,14 @@ async function startServer() {
                   return res.json({ success: true, csvText });
                 }
               }
-            } catch (jsonErr) {
-              // Ignore and continue
-            }
+            } catch (_) {}
           }
 
-          // Case C: HTML Table (e.g. /pubhtml or published Google Sheet)
-          if (trimmed.includes('<table') && trimmed.includes('</table>')) {
-            try {
-              const wb = XLSX.read(trimmed, { type: 'string' });
-              if (wb.SheetNames && wb.SheetNames.length > 0) {
-                const ws = wb.Sheets[wb.SheetNames[0]];
-                const csvText = XLSX.utils.sheet_to_csv(ws);
-                if (csvText && csvText.trim().length > 10) {
-                  return res.json({ success: true, csvText });
-                }
-              }
-            } catch (htmlErr) {
-              // Ignore and continue
-            }
-          }
-
-          // Case D: Pure CSV / TSV text (check it's not an HTML login/error page)
+          // Case C: Pure CSV / TSV text (check it's not an HTML login/error page)
           if (!trimmed.startsWith('<!DOCTYPE') && !trimmed.startsWith('<html') && trimmed.length > 0) {
             return res.json({ success: true, csvText: trimmed });
           }
 
-          // If it was an HTML page with Google Accounts Login, it means sheet is private
           if (trimmed.includes('accounts.google.com') || trimmed.includes('ServiceLogin') || trimmed.includes('Sign in')) {
             lastError = 'الجدول محمي وخاص (يتطلب تسجيل الدخول). يرجى تغيير إذن المشاركة إلى "أي شخص لديه الرابط يمكنه العرض".';
           }
@@ -2749,60 +4018,126 @@ async function startServer() {
       });
     } catch (err: any) {
       console.error("Error in /api/proxy-sheet-csv:", err);
-      return res.status(500).json({ error: err.message || "فشل جلب بيانات جدول جوجل" });
+      return res.status(500).json({ error: getFriendlyServerErrorMessage(err, "فشل جلب بيانات جدول جوجل") });
     }
   });
 
-  // Dynamic SEO Sitemap.xml
-  app.get("/sitemap.xml", async (req, res) => {
-    res.type("application/xml");
-    const host = req.get('host') || 'alaa-reklam.com';
-    const baseUrl = `https://${host}`;
+  // 🎟️ Server-Side Coupon Validation Endpoint (Protects Firestore coupons collection from public scraping)
+  app.post("/api/coupons/validate", couponValidationRateLimiter, async (req, res) => {
+    try {
+      const { code, orderSubtotal = 0 } = req.body || {};
+      const cleanCode = String(code || '').trim().toUpperCase();
+      if (!cleanCode || cleanCode.length > 50) {
+        return res.status(400).json({
+          valid: false,
+          messageAr: "يرجى إدخال كود كوبون صالح.",
+          messageTr: "Lütfen geçerli bir kupon kodu girin."
+        });
+      }
 
-    // Base main pages
-    const mainPages = [
-      { loc: `${baseUrl}/`, changefreq: 'daily', priority: '1.0' },
-      { loc: `${baseUrl}/#/shop`, changefreq: 'daily', priority: '0.9' },
-      { loc: `${baseUrl}/#/calculator`, changefreq: 'weekly', priority: '0.8' },
-      { loc: `${baseUrl}/#/portfolio`, changefreq: 'weekly', priority: '0.8' },
-      { loc: `${baseUrl}/#/tracking-hub`, changefreq: 'daily', priority: '0.7' },
-      { loc: `${baseUrl}/#/contact`, changefreq: 'monthly', priority: '0.6' },
-      { loc: `${baseUrl}/#/legal/privacy`, changefreq: 'monthly', priority: '0.3' },
-      { loc: `${baseUrl}/#/legal/terms`, changefreq: 'monthly', priority: '0.3' },
-      { loc: `${baseUrl}/#/legal/kvkk`, changefreq: 'monthly', priority: '0.3' },
-      { loc: `${baseUrl}/#/legal/sales`, changefreq: 'monthly', priority: '0.3' },
-      { loc: `${baseUrl}/#/legal/delivery`, changefreq: 'monthly', priority: '0.3' },
-      { loc: `${baseUrl}/#/legal/return`, changefreq: 'monthly', priority: '0.3' },
-    ];
+      let foundCoupon: Coupon | null = null;
+      await safeAdminDb(async () => {
+        const qSnap = await adminDb.collection("coupons").where("code", "==", cleanCode).limit(1).get();
+        if (!qSnap.empty) {
+          foundCoupon = { id: qSnap.docs[0].id, ...qSnap.docs[0].data() } as Coupon;
+        } else {
+          const docSnap = await adminDb.collection("coupons").doc(cleanCode).get();
+          if (docSnap.exists) {
+            foundCoupon = { id: docSnap.id, ...docSnap.data() } as Coupon;
+          }
+        }
+      });
 
-    // Dynamic Category URLs
-    const categoryUrls = CATEGORIES.map(cat => ({
-      loc: `${baseUrl}/#/category/${cat.id}`,
-      changefreq: 'weekly',
-      priority: '0.8'
-    }));
+      if (!foundCoupon || (foundCoupon as Coupon).isActive === false) {
+        return res.status(404).json({
+          valid: false,
+          messageAr: "كود الخصم غير صالح أو غير مفعّل.",
+          messageTr: "Kupon kodu geçersiz veya aktif değil."
+        });
+      }
 
-    // Dynamic Product URLs
-    const productUrls = PRODUCTS_DB.map(prod => ({
-      loc: `${baseUrl}/#/product/${prod.id}`,
-      changefreq: 'weekly',
-      priority: '0.7'
-    }));
+      const couponObj = foundCoupon as Coupon;
+      if (couponObj.expiryDate) {
+        const expTime = new Date(couponObj.expiryDate).getTime();
+        if (!isNaN(expTime) && Date.now() > expTime) {
+          return res.status(400).json({
+            valid: false,
+            messageAr: "انتهت صلاحية كود الخصم هذا.",
+            messageTr: "Bu kupon kodunun süresi dolmuş."
+          });
+        }
+      }
 
-    const allUrls = [...mainPages, ...categoryUrls, ...productUrls];
+      const subtotalNum = Number(orderSubtotal) || 0;
+      const minOrder = Number(couponObj.minOrderAmount) || 0;
+      if (subtotalNum > 0 && minOrder > 0 && subtotalNum < minOrder) {
+        return res.status(400).json({
+          valid: false,
+          minOrderAmount: minOrder,
+          messageAr: `الحد الأدنى للطلب لاستخدام هذا الكوبون هو ${minOrder} TL.`,
+          messageTr: `Bu kuponu kullanmak için minimum sipariş tutarı ${minOrder} TL olmalıdır.`
+        });
+      }
 
-    const urlEntries = allUrls.map(item => `  <url>
-    <loc>${item.loc}</loc>
-    <changefreq>${item.changefreq}</changefreq>
-    <priority>${item.priority}</priority>
-  </url>`).join('\n');
+      return res.json({
+        valid: true,
+        coupon: {
+          id: couponObj.id,
+          code: couponObj.code,
+          discountType: couponObj.discountType || (couponObj.discountPercent ? 'percent' : 'fixed'),
+          discountPercent: Number(couponObj.discountPercent) || 0,
+          discountAmount: Number(couponObj.discountAmount) || 0,
+          minOrderAmount: minOrder,
+          isActive: true,
+          expiryDate: couponObj.expiryDate || undefined,
+          titleAr: couponObj.titleAr || '',
+          titleTr: couponObj.titleTr || ''
+        }
+      });
+    } catch (err: any) {
+      console.error("Error in /api/coupons/validate:", err);
+      return res.status(500).json({
+        valid: false,
+        messageAr: "حدث خطأ أثناء التحقق من الكوبون.",
+        messageTr: "Kupon doğrulanırken bir hata oluştu."
+      });
+    }
+  });
 
-    const sitemap = `<?xml version="1.0" encoding="UTF-8"?>
-<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-${urlEntries}
-</urlset>`;
-
-    res.send(sitemap);
+  // 🎟️ Public Promotional Coupons Showcase Endpoint (Returns only non-private active store coupons)
+  app.get("/api/coupons/public", async (_req, res) => {
+    try {
+      const list: any[] = [];
+      await safeAdminDb(async () => {
+        const snap = await adminDb.collection("coupons").where("isActive", "==", true).limit(30).get();
+        snap.docs.forEach(doc => {
+          const d = doc.data();
+          // Exclude user-specific Spin Wheel coupons from public listing
+          if (d.userId || String(d.code || '').startsWith('SPIN-')) return;
+          list.push({
+            id: doc.id,
+            code: d.code,
+            discountType: d.discountType,
+            discountPercent: d.discountPercent,
+            discountAmount: d.discountAmount,
+            minOrderAmount: d.minOrderAmount,
+            isActive: d.isActive,
+            expiryDate: d.expiryDate,
+            titleAr: d.titleAr,
+            titleTr: d.titleTr,
+            descriptionAr: d.descriptionAr,
+            descriptionTr: d.descriptionTr,
+            badgeAr: d.badgeAr,
+            badgeTr: d.badgeTr,
+            categoryTagAr: d.categoryTagAr,
+            categoryTagTr: d.categoryTagTr
+          });
+        });
+      });
+      return res.json({ success: true, coupons: list });
+    } catch {
+      return res.json({ success: true, coupons: [] });
+    }
   });
 
   // Client error logging endpoint (rate-limited, max 20KB size)
@@ -2995,9 +4330,9 @@ ${urlEntries}
   });
 
 
-  // Reusable multi-model Gemini text generator with automatic fallback, timeouts & token limits
+  // Reusable multi-model Gemini text generator with automatic fallback & timeouts
   async function generateGeminiText(ai: GoogleGenAI, contents: any, systemInstruction?: string): Promise<string> {
-    const models = ['gemini-3.7-flash', 'gemini-3.1-flash-lite', 'gemini-flash-latest'];
+    const models = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'];
     let lastError: any = null;
 
     // Sanitize all input contents to remove credit cards, CVVs, passwords, tokens, and PII
@@ -3010,7 +4345,6 @@ ${urlEntries}
           model,
           contents: cleanContents,
           config: {
-            maxOutputTokens: 1024,
             ...(cleanInstruction ? { systemInstruction: cleanInstruction } : {})
           },
         });
@@ -3252,59 +4586,753 @@ ${topComplaints && topComplaints.length > 0 ? `- أهم الشكاوى: ${topCom
     }
   });
 
-  // AI Product Description Generation Endpoint (Admin Only)
+  // AI Product Description Generation Endpoint (Admin Only - Supports Multi-style Retries & Both Languages)
   app.post("/api/generate-product-description", requireAdmin, async (req, res) => {
     try {
-      const { productName, category, keywords, lang } = req.body;
-      if (!productName) {
+      const { productName, category, keywords, lang, retryCount = 0, generateBoth = false } = req.body;
+      if (!productName || !productName.trim()) {
         return res.status(400).json({ error: "productName is required" });
       }
 
       const apiKey = (await getSecret('GEMINI_API_KEY')) || process.env.GEMINI_API_KEY;
-      let description = "";
+
+      // Varied creative styles for retries & fresh generations
+      const stylesAr = [
+        "أسلوب تسويقي راقٍ يركز على الفخامة والجودة العالية والانطباع الأول المميز للعلامة التجارية.",
+        "أسلوب عملي ومباشر يركز على المواصفات الفنية، المتانة، وسهولة الاستخدام مع الضمان.",
+        "أسلوب إعلاني حماسي ومحفز للشركات والمحلات مع التركيز على جذب العملاء وزيادة المبيعات.",
+        "أسلوب موجز وحديث يبرز الحلول الذكية، سرعة الإنجاز، والتكامل مع هوية النشاط التجاري."
+      ];
+
+      const stylesTr = [
+        "Marka prestijini ve yüksek kaliteyi öne çıkaran şık ve etkivalı bir pazarlama dili.",
+        "Teknik detaylara, dayanıklılığa ve pratik kullanıma odaklanan net ve profesyonel anlatım.",
+        "Müşteri çekmeyi ve satışları artırmayı hedefleyen dinamik ve ikna edici reklam dili.",
+        "Kurumsal kimlikle uyumlu, hızlı teslimat ve modern çözümleri vurgulayan öz içerik."
+      ];
+
+      const currentStyleIndex = Math.abs(Number(retryCount) || 0) % 4;
+
+      if (generateBoth) {
+        let descriptionAr = "";
+        let descriptionTr = "";
+
+        if (apiKey) {
+          try {
+            const ai = new GoogleGenAI({ 
+              apiKey,
+              httpOptions: { headers: { 'User-Agent': 'aistudio-build' } }
+            });
+
+            const prompt = `اسم المنتج: ${productName}
+${category ? `الفئة: ${category}` : ''}
+${keywords ? `الكلمات المفتاحية: ${keywords}` : ''}
+رقم النموذج/المحاولة: ${retryCount}
+
+اكتب وصفين تسويقين احترافيين لهذا المنتج لصالح شركة (Alaa Reklam - ريكلام العلاء للمطبوعات والإعلانات في مرسين):
+1. الأول باللغة العربية (بين 40 إلى 70 كلمة): ${stylesAr[currentStyleIndex]}
+2. الثاني باللغة التركية (بين 40 إلى 70 كلمة): ${stylesTr[currentStyleIndex]}
+
+قم بإرجاع النتيجة بصيغة JSON فقط كالتالي:
+{
+  "descriptionAr": "الوصف بالعربي هنا...",
+  "descriptionTr": "الوصف بالتركي هنا..."
+}`;
+
+            const rawJson = await generateGeminiText(
+              ai, 
+              prompt, 
+              "أنت خبير تسويق وكتابة إعلانات ثنائي اللغة لشركة Alaa Reklam في مرسين. قم بإرجاع JSON فقط بدون أي علامات markdown."
+            );
+
+            const cleanedJson = rawJson.replace(/```json/gi, '').replace(/```/g, '').trim();
+            const parsed = JSON.parse(cleanedJson);
+            if (parsed.descriptionAr) descriptionAr = parsed.descriptionAr.trim();
+            if (parsed.descriptionTr) descriptionTr = parsed.descriptionTr.trim();
+          } catch (e) {
+            console.warn("⚠️ Both-language generation warning:", e);
+          }
+        }
+
+        // Dynamic fallback pools for retries
+        if (!descriptionAr) {
+          const fallbacksAr = [
+            `يتميز ${productName} بجودة طباعة فائقة ودقة عالية تلبي أعلى معايير الاحترافية لدى ريكلام العلاء. خامات متينة ومظهر مميز يعكس هوية علامتك التجارية بأفضل صورة.`,
+            `اختر ${productName} للحصول على لمسة إعلانية مبتكرة تجمع بين دقة الألوان ومتانة التصنيع. صُمم خصيصاً ليمنح نشاطك التجاري حضوراً لافتاً في السوق.`,
+            `نوفر لك ${productName} بأحدث تقنيات الطباعة الرقمية والتجهيز الاحترافي في مرسين. حل عملي واقتصادي يعزز انطباع عملائك ويدوم طويلاً.`,
+            `ارتقِ بهوية شركتك مع ${productName} المخصص بحسب طلبك. تنفيذ سريع وخامات معتمدة تضمن الجودة والمظهر الفاخر لجميع أعمالك.`
+          ];
+          descriptionAr = fallbacksAr[currentStyleIndex % fallbacksAr.length];
+        }
+
+        if (!descriptionTr) {
+          const fallbacksTr = [
+            `${productName}, Alaa Reklam kalitesiyle en yüksek standartlarda üretilmektedir. Canlı baskı kalitesi, dayanıklı malzeme ve profesyonel tasarım anlayışıyla işletmenizin prestijini artırın.`,
+            `${productName} ile markanıza değer katın. Yüksek çözünürlüklü baskı ve uzun ömürlü malzeme yapısıyla işletmeniz için şık ve etkili bir reklam çözümü.`,
+            `Mersin Alaa Reklam güvencesiyle hazırlanan ${productName}, kurumsal kimliğinizi en iyi şekilde yansıtır. Hızlı üretim ve uygun fiyat avantajıyla.`,
+            `Özel tasarım ve kaliteli işçilikle üretilen ${productName}, dikkat çekici görünümüyle müşterilerinizin ilgisini çeker.`
+          ];
+          descriptionTr = fallbacksTr[currentStyleIndex % fallbacksTr.length];
+        }
+
+        return res.json({ descriptionAr, descriptionTr, variationIndex: currentStyleIndex + 1 });
+      } else {
+        const targetLang = lang === 'tr' ? 'tr' : 'ar';
+        let description = "";
+
+        if (apiKey) {
+          try {
+            const ai = new GoogleGenAI({ 
+              apiKey,
+              httpOptions: { headers: { 'User-Agent': 'aistudio-build' } }
+            });
+
+            const langInstruction = targetLang === 'tr' ? 'اللغة التركية (Türkçe)' : 'اللغة العربية';
+            const styleInstruction = targetLang === 'tr' ? stylesTr[currentStyleIndex] : stylesAr[currentStyleIndex];
+
+            const prompt = `اسم المنتج: ${productName}
+${category ? `الفئة: ${category}` : ''}
+${keywords ? `الكلمات المفتاحية: ${keywords}` : ''}
+رقم المحاولة: ${retryCount}
+
+اكتب وصفاً تسويقياً احترافياً جديداً ومختلفاً للمنتج (فقرة واحدة فقط، بين 40 إلى 70 كلمة) بالـ ${langInstruction} لصالح شركة (Alaa Reklam - ريكلام العلاء للمطبوعات والإعلانات في مرسين).
+النمط المطلوب للوصف: ${styleInstruction}
+اكتب الوصف مباشرة بدون أقواس أو مقدمات.`;
+
+            description = await generateGeminiText(
+              ai, 
+              prompt, 
+              "أنت كاتب محتوى تسويقي محترف وخبير في الدعاية والإعلان لشركة Alaa Reklam في مرسين."
+            );
+          } catch (apiErr: any) {
+            console.warn("⚠️ [AI Description] Fallback used:", apiErr?.message || apiErr);
+          }
+        }
+
+        if (!description) {
+          if (targetLang === 'tr') {
+            const fallbacksTr = [
+              `${productName}, Alaa Reklam kalitesiyle en yüksek standartlarda üretilmektedir. Canlı baskı kalitesi, dayanıklı malzeme ve profesyonel tasarım anlayışıyla işletmenizin prestijini artırın.`,
+              `${productName} ile markanıza değer katın. Yüksek çözünürlüklü baskı ve uzun ömürlü malzeme yapısıyla işletmeniz için şık ve etkili bir reklam çözümü.`,
+              `Mersin Alaa Reklam güvencesiyle hazırlanan ${productName}, kurumsal kimliğinizi en iyi şekilde yansıtır. Hızlı üretim ve uygun fiyat avantajıyla.`,
+              `Özel tasarım ve kaliteli işçilikle üretilen ${productName}, dikkat çekici görünümüyle müşterilerinizin ilgisini çeker.`
+            ];
+            description = fallbacksTr[currentStyleIndex % fallbacksTr.length];
+          } else {
+            const fallbacksAr = [
+              `يتميز ${productName} بجودة طباعة فائقة ودقة عالية تلبي أعلى معايير الاحترافية لدى ريكلام العلاء. خامات متينة ومظهر مميز يعكس هوية علامتك التجارية بأفضل صورة.`,
+              `اختر ${productName} للحصول على لمسة إعلانية مبتكرة تجمع بين دقة الألوان ومتانة التصنيع. صُمم خصيصاً ليمنح نشاطك التجاري حضوراً لافتاً في السوق.`,
+              `نوفر لك ${productName} بأحدث تقنيات الطباعة الرقمية والتجهيز الاحترافي في مرسين. حل عملي واقتصادي يعزز انطباع عملائك ويدوم طويلاً.`,
+              `ارتقِ بهوية شركتك مع ${productName} المخصص بحسب طلبك. تنفيذ سريع وخامات معتمدة تضمن الجودة والمظهر الفاخر لجميع أعمالك.`
+            ];
+            description = fallbacksAr[currentStyleIndex % fallbacksAr.length];
+          }
+        }
+
+        return res.json({ description, variationIndex: currentStyleIndex + 1 });
+      }
+    } catch (err: any) {
+      console.error("Error in /api/generate-product-description:", err?.message || err);
+      return res.json({ 
+        description: `${req.body?.productName || 'المنتج'} - خامات عالية الجودة وتصميم احترافي معتمدة من مطابع ريكلام العلاء في مرسين.` 
+      });
+    }
+  });
+
+  // AI Product Description Translation Endpoint (Admin Only)
+  app.post("/api/translate-product-description", requireAdmin, async (req, res) => {
+    try {
+      const { text, sourceLang, targetLang } = req.body;
+      if (!text || !text.trim()) {
+        return res.status(400).json({ error: "text is required" });
+      }
+
+      const apiKey = (await getSecret('GEMINI_API_KEY')) || process.env.GEMINI_API_KEY;
+      let translated = "";
 
       if (apiKey) {
         try {
           const ai = new GoogleGenAI({ 
             apiKey,
-            httpOptions: {
-              headers: {
-                'User-Agent': 'aistudio-build',
-              }
-            }
+            httpOptions: { headers: { 'User-Agent': 'aistudio-build' } }
           });
 
-          const languageInstruction = lang === 'tr' ? 'اللغة التركية (Türkçe)' : 'اللغة العربية';
-          const prompt = `اسم المنتج: ${productName}
-${category ? `الفئة: ${category}` : ''}
-${keywords ? `الكلمات المفتاحية: ${keywords}` : ''}
+          const prompt = `ترجم النص التسويقي التالي الخاص بشركة طباعة وإعلان (Alaa Reklam - مرسين) من ${sourceLang === 'ar' ? 'العربية إلى التركية' : 'التركية إلى العربية'}. حافظ على الأسلوب التسويقي الجذاب والمفردات الدقيقة:
 
-اكتب وصفاً تسويقياً احترافياً وجذاباً للمنتج (فقرة واحدة فقط، بين 40 إلى 80 كلمة) بالـ ${languageInstruction}، بأسلوب يعكس خدمات شركة (Alaa Reklam - ريكلام العلاء للمطبوعات والإعلانات في مرسين). يركز الوصف على إبراز قيمة وفائدة المنتج للزبون وجودة الطباعة والتصميم. اكتب الوصف مباشرة بدون أقواس أو مقدمات.`;
+"${text.trim()}"
 
-          description = await generateGeminiText(
+اكتب الترجمة مباشرة دون أي مقدمات أو ملاحظات.`;
+
+          translated = await generateGeminiText(ai, prompt, "أنت مترجم تسويقي وإعلاني محترف لخبير طباعة وإعلان.");
+        } catch (err: any) {
+          console.warn("Translation failed:", err?.message || err);
+        }
+      }
+
+      if (!translated) {
+        translated = text.trim();
+      }
+
+      return res.json({ translatedText: translated });
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message || "Translation error" });
+    }
+  });
+
+  // 🎨 AI Portfolio Copywriter Endpoint (Analyzes admin note + optional project photo using Gemini)
+  app.post("/api/ai/generate-portfolio-copy", requireRoles(['super_admin', 'content_manager', 'designer']), async (req, res) => {
+    try {
+      const { userNote, imageBase64, imageMimeType, imageUrl, clientName, category } = req.body || {};
+      const cleanNote = typeof userNote === 'string' ? sanitizeDataForAI(userNote.trim()).slice(0, 1500) : '';
+      const cleanClient = typeof clientName === 'string' ? sanitizeDataForAI(clientName.trim()).slice(0, 120) : '';
+
+      if (!cleanNote && !imageBase64 && !imageUrl) {
+        return res.status(400).json({
+          error: "يرجى كتابة ملاحظة قصيرة عمّا قمت بتنفيذه أو رفع صورة العمل أولاً."
+        });
+      }
+
+      const apiKey = (await getSecret('GEMINI_API_KEY')) || process.env.GEMINI_API_KEY;
+      if (!apiKey) {
+        return res.status(500).json({
+          error: "مفتاح Gemini API غير مُعدّ على الخادم حالياً."
+        });
+      }
+
+      const ai = new GoogleGenAI({
+        apiKey,
+        httpOptions: { headers: { 'User-Agent': 'aistudio-build' } }
+      });
+
+      const parts: any[] = [];
+
+      // Attach inline image from client upload if provided (strictly validated MIME + size limit)
+      const allowedMimes = new Set(['image/jpeg', 'image/jpg', 'image/png', 'image/webp']);
+      if (typeof imageBase64 === 'string' && imageBase64.length > 0 && imageBase64.length <= 4_500_000) {
+        const stripped = imageBase64.includes(',') ? imageBase64.split(',')[1] : imageBase64;
+        const mime = allowedMimes.has(String(imageMimeType || '').toLowerCase())
+          ? (String(imageMimeType).toLowerCase() === 'image/jpg' ? 'image/jpeg' : String(imageMimeType).toLowerCase())
+          : 'image/jpeg';
+        parts.push({
+          inlineData: {
+            mimeType: mime,
+            data: stripped
+          }
+        });
+      } else if (typeof imageUrl === 'string' && /^https:\/\/res\.cloudinary\.com\//i.test(imageUrl.trim())) {
+        // Safely fetch trusted Cloudinary image for vision analysis
+        try {
+          const imgResp = await fetch(imageUrl.trim());
+          if (imgResp.ok) {
+            const contentType = (imgResp.headers.get('content-type') || 'image/jpeg').split(';')[0].trim().toLowerCase();
+            if (allowedMimes.has(contentType)) {
+              const arrayBuf = await imgResp.arrayBuffer();
+              if (arrayBuf.byteLength > 0 && arrayBuf.byteLength <= 3_500_000) {
+                parts.push({
+                  inlineData: {
+                    mimeType: contentType === 'image/jpg' ? 'image/jpeg' : contentType,
+                    data: Buffer.from(arrayBuf).toString('base64')
+                  }
+                });
+              }
+            }
+          }
+        } catch (imgErr) {
+          console.warn("Portfolio AI image fetch skipped:", imgErr);
+        }
+      }
+
+      const promptText = `أنت المدير الإبداعي وكاتب المحتوى الاحترافي لمعرض أعمال شركة "علاء ريكلام" (Alaa Reklam) للطباعة الرقمية، اللوحات الإعلانية، الهوية البصرية، والتغليف في مرسين - تركيا.
+
+المطلوب: صياغة بطاقة عرض احترافية وجذابة لعمل منجز سيُعرض داخل "معرض الأعمال" (Portfolio Gallery) بناءً على الصورة المرفقة (إن وجدت) وعلى وصف علاء المختصر لما نفّذه:
+- ما كتبه علاء عن العمل: ${cleanNote || 'غير محدد (اعتمد على الصورة المرفقة)'}
+${cleanClient ? `- اسم العميل / الجهة: ${cleanClient}` : ''}
+${category ? `- التصنيف المبدئي المختار: ${category}` : ''}
+
+القواعد المهمة للصياغة واللغة:
+1. أسلوب معرض أعمال فخم وواقعي (Portfolio Showcase): أبرز الخامات، دقة التنفيذ، التشطيب، الإضاءة أو الطباعة، والنتيجة البصرية الراقية.
+2. لا تكتب أسعاراً ولا عبارات "اطلب الآن" أو "اشترِ"؛ هذا معرض أعمال يستعرض جودة تنفيذنا.
+3. نقاء اللغة العربية والتدقيق الإملائي الصارم: حتى لو كتب علاء ملاحظته باللغة التركية أو بمزيج عربي/تركي أو بأخطاء إملائية، يجب أن تكون حقول (titleAr, descAr, categoryAr, tags) بالعربية الفصيحة التجارية السليمة 100% خالية تماماً من الكلمات التركية والأخطاء الإملائية.
+4. العنوان العربي (titleAr): موجز وجذاب ومهني (من 4 إلى 9 كلمات).
+5. العنوان التركي (titleTr): ترجمة تركية طبيعية واحترافية 100% تناسب السوق التركي بدون أي كلمات عربية.
+6. الوصف العربي (descAr): فقرة احترافية واضحة ومتماسكة (من 25 إلى 55 كلمة) تشرح تفاصيل التنفيذ والخامات بشكل مقنع للعملاء.
+7. الوصف التركي (descTr): مقابل تركي احترافي وطبيعي بنفس الجودة بدون أي كلمات عربية.
+8. اختر التصنيف الأنسب بدقة من القائمة فقط: signage | printing | vehicles | packaging | gifts | other
+   - signage = لوحات وأرمات (Tabela & Kutu Harf)
+   - printing = مطبوعات تجارية (Kurumsal Baskı)
+   - vehicles = تغليف سيارات (Araç Giydirme)
+   - packaging = علب وأكياس (Ambalaj & Poşet)
+   - gifts = هدايا ودروع (Plaket & Promosyon)
+   - other = معارض وإكسسوارات (Fuar & Stant)
+9. أضف من 3 إلى 5 وسوم عربية قصيرة مناسبة (tags).`;
+
+      parts.push({ text: promptText });
+
+      const response = await withAITimeout(
+        ai.models.generateContent({
+          model: 'gemini-4-hydrogen',
+          contents: { parts },
+          config: {
+            systemInstruction: "You are a bilingual Arabic & Turkish portfolio copywriter for Alaa Reklam, a professional print house and signage studio in Mersin, Turkey. Always return strictly valid JSON matching the schema.",
+            responseMimeType: "application/json",
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                titleAr: { type: Type.STRING, description: "Professional concise Arabic portfolio project title (4-9 words)" },
+                titleTr: { type: Type.STRING, description: "Natural Turkish portfolio project title" },
+                descAr: { type: Type.STRING, description: "Polished Arabic portfolio showcase description (25-55 words)" },
+                descTr: { type: Type.STRING, description: "Natural Turkish portfolio showcase description (25-55 words)" },
+                category: { type: Type.STRING, description: "One of: signage, printing, vehicles, packaging, gifts, other" },
+                categoryAr: { type: Type.STRING, description: "Arabic category label" },
+                categoryTr: { type: Type.STRING, description: "Turkish category label" },
+                tags: {
+                  type: Type.ARRAY,
+                  items: { type: Type.STRING },
+                  description: "3 to 5 concise Arabic tags"
+                }
+              },
+              required: ["titleAr", "titleTr", "descAr", "descTr", "category", "categoryAr", "categoryTr", "tags"]
+            }
+          }
+        }),
+        30000
+      );
+
+      const rawText = (response?.text || '').trim();
+      if (!rawText) {
+        return res.status(502).json({ error: "لم يُرجع الذكاء الاصطناعي نصاً، يرجى المحاولة مرة أخرى." });
+      }
+
+      recordAIUsage('gemini-4-hydrogen', cleanNote || 'portfolio-vision', rawText);
+
+      const parsed = JSON.parse(rawText);
+      const validCategories = ['signage', 'printing', 'vehicles', 'packaging', 'gifts', 'other'];
+      const normalizedCategory = validCategories.includes(parsed.category) ? parsed.category : 'signage';
+
+      return res.json({
+        titleAr: String(parsed.titleAr || '').trim(),
+        titleTr: String(parsed.titleTr || '').trim(),
+        descAr: String(parsed.descAr || '').trim(),
+        descTr: String(parsed.descTr || '').trim(),
+        category: normalizedCategory,
+        categoryAr: String(parsed.categoryAr || '').trim(),
+        categoryTr: String(parsed.categoryTr || '').trim(),
+        tags: Array.isArray(parsed.tags) ? parsed.tags.map((t: any) => String(t).trim()).filter(Boolean).slice(0, 6) : []
+      });
+    } catch (err: any) {
+      console.error("Error in /api/ai/generate-portfolio-copy:", err?.message || err);
+      const status = err?.status === 429 ? 429 : 500;
+      return res.status(status).json({
+        error: err?.status === 429
+          ? "تم تجاوز حد الطلبات المؤقت للذكاء الاصطناعي، يرجى المحاولة بعد قليل."
+          : (err?.message || "تعذر توليد الوصف بالذكاء الاصطناعي حالياً.")
+      });
+    }
+  });
+
+  // 🌐✨ AI Translator & Proofreader for Products / Excel Rows (Arabic ⇄ Turkish)
+  // Guarantees 100% clean, proofread Arabic for the Arabic storefront even if input is Turkish/mixed,
+  // clean commercial Turkish for Turkish/other language storefronts, and preserves print-house material specs.
+  app.post("/api/ai/localize-and-proofread-products", requireRoles(['super_admin', 'content_manager', 'designer']), async (req, res) => {
+    try {
+      const rawItems = Array.isArray(req.body?.items) ? req.body.items : [];
+      if (rawItems.length === 0) {
+        return res.status(400).json({ error: "لا توجد صفوف أو منتجات للمعالجة والترجمة." });
+      }
+      if (rawItems.length > 15) {
+        return res.status(400).json({ error: "الحد الأقصى للدفعة الواحدة هو 15 منتجاً. يرجى تقسيم الدفعات." });
+      }
+
+      const apiKey = (await getSecret('GEMINI_API_KEY')) || process.env.GEMINI_API_KEY;
+      if (!apiKey) {
+        return res.status(500).json({ error: "مفتاح Gemini API غير مُعدّ على الخادم حالياً." });
+      }
+
+      const sanitizedItems = rawItems.map((it: any, idx: number) => ({
+        key: String(it?.key ?? idx),
+        nameAr: typeof it?.nameAr === 'string' ? sanitizeDataForAI(it.nameAr.trim()).slice(0, 300) : '',
+        nameTr: typeof it?.nameTr === 'string' ? sanitizeDataForAI(it.nameTr.trim()).slice(0, 300) : '',
+        subCatName: typeof it?.subCatName === 'string' ? sanitizeDataForAI(it.subCatName.trim()).slice(0, 150) : '',
+        descAr: typeof it?.descAr === 'string' ? sanitizeDataForAI(it.descAr.trim()).slice(0, 1200) : '',
+        descTr: typeof it?.descTr === 'string' ? sanitizeDataForAI(it.descTr.trim()).slice(0, 1200) : '',
+        expandedDescAr: typeof it?.expandedDescAr === 'string' ? sanitizeDataForAI(it.expandedDescAr.trim()).slice(0, 2000) : '',
+        expandedDescTr: typeof it?.expandedDescTr === 'string' ? sanitizeDataForAI(it.expandedDescTr.trim()).slice(0, 2000) : '',
+        material: typeof it?.material === 'string' ? sanitizeDataForAI(it.material.trim()).slice(0, 250) : '',
+        specifications: typeof it?.specifications === 'string' ? sanitizeDataForAI(it.specifications.trim()).slice(0, 1200) : '',
+        fileInstructions: typeof it?.fileInstructions === 'string' ? sanitizeDataForAI(it.fileInstructions.trim()).slice(0, 1200) : '',
+        shippingInfo: typeof it?.shippingInfo === 'string' ? sanitizeDataForAI(it.shippingInfo.trim()).slice(0, 1000) : '',
+        prepTime: typeof it?.prepTime === 'string' ? sanitizeDataForAI(it.prepTime.trim()).slice(0, 150) : '',
+        unitNote: typeof it?.unitNote === 'string' ? sanitizeDataForAI(it.unitNote.trim()).slice(0, 150) : '',
+        seoTitle: typeof it?.seoTitle === 'string' ? sanitizeDataForAI(it.seoTitle.trim()).slice(0, 200) : '',
+        seoMetaDesc: typeof it?.seoMetaDesc === 'string' ? sanitizeDataForAI(it.seoMetaDesc.trim()).slice(0, 350) : '',
+      }));
+
+      const ai = new GoogleGenAI({
+        apiKey,
+        httpOptions: { headers: { 'User-Agent': 'aistudio-build' } }
+      });
+
+      const prompt = `أنت المترجم والمصحح الإملائي الرسمي لكتالوج منتجات شركة "علاء ريكلام" (Alaa Reklam) للطباعة الرقمية والأوفست واللوحات الإعلانية في مرسين - تركيا.
+
+سيقوم علاء بإدخال بيانات المنتجات أحياناً باللغة التركية (حسب مصطلحات المطابع في تركيا) وأحياناً بالعربية العامية أو مع أخطاء إملائية أو بمزيج عربي وتركي.
+
+مهمتك الدقيقة لكل عنصر في المصفوفة التالية:
+1. الواجهة العربية (نقاء عربي وتدقيق إملائي 100%):
+   - الحقول (nameAr, subCatName, descAr, expandedDescAr, specifications, fileInstructions, shippingInfo, prepTime, unitNote, seoTitle, seoMetaDesc) يجب أن تكون باللغة العربية التجارية الفصيحة الواضحة والمصححة إملائياً بالكامل.
+   - إذا كان أحد هذه الحقول مكتوباً بالتركية (أو مختلطاً بتركية) أو كان فارغاً مع وجود مقابل تركي في (nameTr / descTr / expandedDescTr)، ترجمه فوراً إلى عربية تجارية احترافية مناسبة لعملاء الطباعة والإعلان.
+   - صحّح جميع الأخطاء الإملائية والمطبعية والعامية (مثل: كرت فزيت -> كرت فيزيت / بطاقة عمل، لوحا -> لوحة، سلوفان، إلخ) مع الحفاظ الكامل على الأرقام والمقاسات (مثل 350gr أو 8.5x5 cm أو CMYK أو 1000 قطعة).
+   - إذا كان حقل اختياري فارغاً في كلا اللغتين (مثل expandedDescAr و expandedDescTr كلاهما فارغ، أو fileInstructions فارغ)، اتركه فارغاً "" ولا تخترع نصوصاً طويلة غير موجودة، باستثناء:
+     * nameAr و nameTr: يجب دائماً تعبئة كليهما بشكل صحيح إذا توفر أحدهما.
+     * descAr و descTr: إذا توفر أحدهما وكان الآخر فارغاً أو كان مجرد نسخة من الاسم، ترجمه للغة المقابلة.
+     * expandedDescAr و expandedDescTr: إذا توفر أحدهما وكان الآخر فارغاً، ترجمه للغة المقابلة.
+2. الواجهة التركية واللغات الأخرى:
+   - الحقول (nameTr, descTr, expandedDescTr) يجب أن تكون باللغة التركية التجارية الاحترافية والطبيعية 100% (مصححة إملائياً وخالية تماماً من أي حروف أو كلمات عربية).
+   - استخدم مصطلحات المطابع التركية القياسية (مثل: Kartvizit, Broşür, Kuşe, Selefon, Yelken Bayrak, Kutu Harf Tabela, Vinil Branda, Ambalaj).
+3. حقل المادة (material):
+   - حافظ على دقة مصطلح الخامة المطبعي كما أدخله علاء (يمكن إبقاء مصطلح الخامة التقني بالتركية مثل "350gr Mat Kuşe + Selefon" أو تنسيقه بوضوح دون فقدان مواصفات المطبعة). إذا كان فارغاً اتركه "".
+4. حافظ على حقل key لكل عنصر كما هو تماماً دون تغيير، وأعد جميع العناصر بنفس العدد والترتيب.
+
+بيانات المنتجات المطلوب ترجمتها وتدقيقها:
+${JSON.stringify(sanitizedItems)}`;
+
+      const response = await withAITimeout(
+        ai.models.generateContent({
+          model: 'gemini-4-hydrogen',
+          contents: prompt,
+          config: {
+            systemInstruction: "You are a strict bilingual Arabic & Turkish print-industry translator and proofreader for Alaa Reklam. Arabic fields must contain 100% proofread commercial Arabic (zero Turkish words/sentences). Turkish fields must contain 100% proofread commercial Turkish (zero Arabic script). Preserve print-house material specs and all numbers/dimensions accurately. Return strictly valid JSON matching the schema.",
+            responseMimeType: "application/json",
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                items: {
+                  type: Type.ARRAY,
+                  items: {
+                    type: Type.OBJECT,
+                    properties: {
+                      key: { type: Type.STRING },
+                      nameAr: { type: Type.STRING },
+                      nameTr: { type: Type.STRING },
+                      subCatName: { type: Type.STRING },
+                      descAr: { type: Type.STRING },
+                      descTr: { type: Type.STRING },
+                      expandedDescAr: { type: Type.STRING },
+                      expandedDescTr: { type: Type.STRING },
+                      material: { type: Type.STRING },
+                      specifications: { type: Type.STRING },
+                      fileInstructions: { type: Type.STRING },
+                      shippingInfo: { type: Type.STRING },
+                      prepTime: { type: Type.STRING },
+                      unitNote: { type: Type.STRING },
+                      seoTitle: { type: Type.STRING },
+                      seoMetaDesc: { type: Type.STRING }
+                    },
+                    required: ["key", "nameAr", "nameTr"]
+                  }
+                }
+              },
+              required: ["items"]
+            }
+          }
+        }),
+        45000
+      );
+
+      const rawText = (response?.text || '').trim();
+      if (!rawText) {
+        return res.status(502).json({ error: "لم يُرجع الذكاء الاصطناعي نتيجة، يرجى المحاولة مرة أخرى." });
+      }
+
+      recordAIUsage('gemini-4-hydrogen', `localize-batch:${sanitizedItems.length}`, rawText);
+      const parsed = JSON.parse(rawText);
+      const outItems = Array.isArray(parsed?.items) ? parsed.items : [];
+
+      return res.json({ success: true, items: outItems });
+    } catch (err: any) {
+      console.error("Error in /api/ai/localize-and-proofread-products:", err?.message || err);
+      const status = err?.status === 429 ? 429 : 500;
+      return res.status(status).json({
+        error: err?.status === 429
+          ? "تم تجاوز حد الطلبات المؤقت للذكاء الاصطناعي، يرجى الانتظار قليلاً والمحاولة مجدداً."
+          : (err?.message || "تعذر إتمام الترجمة والتدقيق الإملائي حالياً.")
+      });
+    }
+  });
+
+  // 🌟 AI Auto-Pilot: Full Store-Ready Product Generation via Gemini (Admin Only)
+  app.post("/api/ai/full-product-generate", requireAdmin, async (req, res) => {
+    try {
+      const { productName, sku, category, material, currentEbat, currentPrice } = req.body;
+      if (!productName && !sku) {
+        return res.status(400).json({ error: "اسم المنتج أو كود الـ SKU مطلوب للبدء بالتوليد الشامل." });
+      }
+
+      const apiKey = (await getSecret('GEMINI_API_KEY')) || process.env.GEMINI_API_KEY;
+
+      const prompt = `أنت خبير تصنيع وطباعة وإعلانات وتسويق رقمي في شركة Alaa Reklam (ريكلام العلاء - مرسين - تركيا).
+المطلوب هو تجهيز منتج طباعي/إعلاني بالكامل ليصبح "Store-Ready" (جاهزاً للعرض والبيع في المتجر الإلكتروني) بناءً على المعطيات التالية:
+- اسم المنتج أو الصنف المتوفر: ${productName || 'غير محدد'}
+- كود المنتج (SKU): ${sku || 'غير محدد'}
+- التصنيف/القسم: ${category || 'مطبوعات وإعلانات تجارية'}
+- الخامة الحالية (إن وجدت): ${material || 'حسب المواصفات المعيارية للطباعة'}
+- المقاس (إن وجد): ${currentEbat || 'مقاس قياسي للمطبوعة'}
+
+المطلوب إرجاع كائن JSON حصراً (JSON ONLY without any markdown or code blocks) بالحقول التالية بدقة متناهية وفق المعايير المعتمدة في مطابع إسطنبول ومرسين (ملاحظة صارمة: حتى لو كان اسم المنتج المُدخل بالتركية أو بأخطاء إملائية، يجب أن تكون كل الحقول العربية بالعربية الفصيحة التجارية السليمة 100% خالية من الكلمات التركية، وكل الحقول التركية بالتركية التجارية السليمة 100% خالية من العربية، مع الحفاظ على خامة المطبعة الدقيقة في material):
+{
+  "nameAr": "الاسم التجاري العربي الدقيق والمصحح إملائياً للمنتج (عربي 100%)",
+  "nameTr": "الاسم التجاري التركي الاحترافي الدقيق للمنتج (تركي 100% مثال: Lüks Kartvizit 350gr Mat Kuşe)",
+  "descriptionAr": "وصف تسويقي راقٍ ومقنع بالعربية السليمة (60-90 كلمة) يتضمن ميزات المنتج، فخامته، وأهميته للهوية البصرية التجارية",
+  "descriptionTr": "Açıklama Türkçe (60-90 kelime) Alaa Reklam kalitesini vurgulayan kurumsal ve etkili reklam metni",
+  "seoTitle": "عنوان SEO عربي قوي وجذاب لمحركات البحث مع اسم علاء ريكلام ومرسين (أقل من 65 حرف)",
+  "seoKeywords": "8 كلمات مفتاحية دقيقة مفصولة بفواصل للترويج والـ SEO",
+  "material": "نوع الخامة والمادة بالتفصيل حسب معايير المطابع (مثل: 350gr Mat Kuşe + Selefon أو ورق كوشيه 350 غرام + سلوفان مطفي)",
+  "specifications": "المواصفات الفنية التفصيلية بالعربية السليمة (سماكة الورق، نوع الحبر UV/Eco-Solvent، دقة الطباعة 1440 DPI، نوع التشطيب)",
+  "fileInstructions": "تعليمات وتجهيز الملفات للطباعة بالعربية (مقاس الملف مع هوامش القص Bleed 3mm، نظام الألوان CMYK، دقة الصور 300 DPI، تحويل الخطوط إلى Outlines، صيغ PDF/AI/TIFF)",
+  "shippingInfo": "معلومات الإنتاج والشحن بالعربية (مدة التجهيز المعيارية، التغليف المحمي، الشحن السريع لكافة الولايات التركية)",
+  "prepTime": "مدة الإنتاج المعيارية بالعربية (مثال: 2-3 أيام عمل)",
+  "suggestedUnitNote": "ملاحظة وحدة القياس بالعربية (مثال: علبة 1000 كرت، أو متر مربع m²، أو قطعة)"
+}`;
+
+      let aiResult: any = null;
+
+      if (apiKey) {
+        try {
+          const ai = new GoogleGenAI({ 
+            apiKey,
+            httpOptions: { headers: { 'User-Agent': 'aistudio-build' } }
+          });
+
+          const rawResponse = await generateGeminiText(
             ai, 
             prompt, 
-            "أنت كاتب محتوى تسويقي محترف وخبير في الدعاية والإعلان لشركة Alaa Reklam في مرسين."
+            "You are a master print & advertising production expert. Return valid JSON only with NO markdown fences."
           );
-        } catch (apiErr: any) {
-          console.warn("⚠️ [AI Description] Using smart fallback description:", apiErr?.message || apiErr);
+
+          const cleaned = rawResponse.replace(/```json/gi, '').replace(/```/g, '').trim();
+          aiResult = JSON.parse(cleaned);
+        } catch (geminiErr: any) {
+          console.warn("⚠️ Full AI Generation warning:", geminiErr?.message || geminiErr);
         }
       }
 
-      if (!description) {
-        if (lang === 'tr') {
-          description = `${productName}, Alaa Reklam kalitesiyle en yüksek standartlarda üretilmektedir. Canlı baskı kalitesi, dayanıklı malzeme ve profesyonel tasarım anlayışıyla işletmenizin prestijini artırın.`;
-        } else {
-          description = `يتميز ${productName} بجودة طباعة فائقة ودقة عالية تلبي أعلى معايير الاحترافية لدى ريكلام العلاء. خامات متينة ومظهر مميز يعكس هوية علامتك التجارية بأفضل صورة.`;
-        }
+      // If AI failed or offline, synthesize a high-fidelity industry-standard product model
+      if (!aiResult || !aiResult.nameAr) {
+        const baseName = productName || sku || 'منتج إعلاني';
+        aiResult = {
+          nameAr: productName || `طباعة ${sku} الفاخرة`,
+          nameTr: `${productName || sku} - Profesyonel Baskı`,
+          descriptionAr: `يقدم لكم ${baseName} من ريكلام العلاء أفضل جودة طباعة بألوان حية ومطابقة تامة للمواصفات القياسية. تم تصنيعه باستخدام خامات معتمدة عالية المتانة تضمن لعلامتكم التجارية ظهوراً متميزاً وأنيقاً يدوم طويلاً. حل مثالي للمحلات، الشركات، والفعاليات التجارية في مرسين وكافة أنحاء تركيا.`,
+          descriptionTr: `${baseName}, Alaa Reklam güvencesiyle en kaliteli malzemeler ve canlı renk teknolojisiyle üretilmektedir. İşletmenizin kurumsal imajını güçlendiren profesyonel ve dayanıklı çözüm.`,
+          seoTitle: `${baseName} في مرسين | طباعة وإعلان احترافي - Alaa Reklam`,
+          seoKeywords: `${baseName}, طباعة في مرسين, مطابع مرسين, ريكلام العلاء, baskı mersin, reklam ürünleri`,
+          material: material || "ورق كوشيه فاخر 350 غرام مع طبقة سلوفان حماية",
+          specifications: "• نوع الطباعة: طباعة أوفست / رقمية فائقة الدقة 1440 DPI\n• الخامة: معتمدة ومقاومة للعوامل الجوية مع سلوفان حماية\n• الألوان: ألوان CMYK حقيقية ومطابقة 100% للتصميم\n• التشطيب: قص ليزري أو شق آلي بحواف ناعمة ودقيقة",
+          fileInstructions: "• نظام الألوان: CMYK حصراً لتجنب اختلاف درجات الألوان.\n• هوامش الأمان: ترك مسافة أمان 3 مم من كل طرف عن خط القص.\n• دقة الصور: لا تقل عن 300 DPI لضمان عدم حدوث بكسلة أو تشويش.\n• الخطوط: تحويل جميع الخطوط (Fonts) إلى منحنيات Outlines / Curves.\n• الصيغ المقبولة: PDF جاهز للطباعة، AI، أو TIFF عالي الجودة.",
+          shippingInfo: "• مدة التجهيز: 2-3 أيام عمل من تاريخ اعتماد البروفة النهائية.\n• التغليف: تغليف كرتوني مقوى ومحكم مقاوم للرطوبة والصدمات.\n• الشحن: شحن سريع ومضمون لكافة الولايات التركية مع كود تتبع فوري.",
+          prepTime: "2-3 أيام عمل",
+          suggestedUnitNote: "قطعة واحدة"
+        };
       }
 
-      return res.json({ description });
+      return res.json({ success: true, data: aiResult });
     } catch (err: any) {
-      console.error("Error in /api/generate-product-description:", err?.message || err);
-      return res.json({ 
-        description: "منتج عالي الجودة من ريكلام العلاء مع خيارات طباعة مخصصة وتشطيب احترافي." 
-      });
+      console.error("Error in /api/ai/full-product-generate:", err);
+      return res.status(500).json({ error: err.message || "حدث خطأ أثناء التوليد الشامل" });
+    }
+  });
+
+  // 🪄 AI Field Generator / Enhancer (Magic Wand tool) for any product field
+  app.post("/api/ai/enhance-product-field", requireAdmin, async (req, res) => {
+    try {
+      const { field, currentText, productName, category, material, ebat } = req.body;
+      const apiKey = (await getSecret('GEMINI_API_KEY')) || process.env.GEMINI_API_KEY;
+
+      const pName = productName || 'منتج إعلاني مطبوع';
+      const cat = category || 'مطبوعات وإعلانات تجارية';
+      const mat = material || '';
+      const dim = ebat || '';
+      const hasCurrent = Boolean(currentText && String(currentText).trim().length > 0);
+
+      let fieldPrompt = "";
+      if (field === 'specifications') {
+        fieldPrompt = hasCurrent
+          ? `قم بتحسين وإعادة صياغة المواصفات الفنية التالية لمنتج الطباعة (${pName}) الفئة (${cat}) الخامة (${mat}):
+النص الحالي:
+"${currentText}"
+أعد صياغته بنقاط واضحة ومرتبة (•)، احترافية، دقيقة تقنياً (مثل نوع الحبر، سماكة الخامة، دقة الطباعة DPI، نوع القص والتشطيب) دون مقدمات أو حشو.`
+          : `اكتب المواصفات الفنية القياسية المعيارية لمنتج طباعة (${pName}) التابع لفئة (${cat}) المقاس (${dim}) الخامة (${mat}).
+اكتبها كنقاط واضحة ومنظمة تبدأ بـ (•) تغطي: نوع وماكينة الطباعة والدقة (1440 DPI)، مواصفات الخامة وسماكتها، حماية وسلوفان السطح، والتشطيب النهائي. اكتب النقاط مباشرة فقط.`;
+      } else if (field === 'fileInstructions') {
+        fieldPrompt = hasCurrent
+          ? `قم بتحسين وإعادة تنسيق تعليمات تجهيز ملفات الطباعة التالية لمنتج (${pName}):
+النص الحالي:
+"${currentText}"
+نظمها في نقاط واضحة (•) تبدأ بنظام الألوان CMYK، هوامش الأمان والقص Bleed، دقة الصور DPI، وتحويل الخطوط Curves/Outlines، والصيغ المقبولة. اكتب النقاط مباشرة.`
+          : `اكتب تعليمات وإرشادات تجهيز ملفات الطباعة الاحترافية لمنتج (${pName}) التابع لفئة (${cat}).
+نظمها في نقاط محددة (•) تشمل:
+• نظام الألوان (CMYK حصراً لتجنب اختلاف الألوان)
+• هوامش الأمان والقص (Bleed)
+• دقة الصور (300 DPI على الأقل)
+• تحويل الخطوط إلى Outlines / Curves
+• الصيغ المقبولة (PDF, AI, TIFF)
+اكتب النقاط مباشرة بدون أي مقدمة.`;
+      } else if (field === 'shippingInfo') {
+        fieldPrompt = hasCurrent
+          ? `قم بتحسين وصياغة معلومات الإنتاج والشحن التالية لمنتج (${pName}):
+النص الحالي:
+"${currentText}"
+اجعلها واضحة ومقنعة للعميل بنقاط (•) تغطي مدة التجهيز، أمان التغليف، والشحن السريع في تركيا مع التتبع.`
+          : `اكتب معلومات الإنتاج والشحن القياسية لمنتج (${pName}) المطبوع لدى شركة ريكلام العلاء في مرسين.
+نظمها في نقاط (•) تغطي:
+• مدة التجهيز والطباعة النموذجية (مثل 1-3 أيام عمل)
+• طريقة التغليف المحمي المقاوم للرطوبة والصدمات
+• الشحن لكافة الولايات التركية مع كود تتبع مباشر
+اكتب النقاط مباشرة.`;
+      } else if (field === 'material') {
+        fieldPrompt = hasCurrent
+          ? `قم بتحسين وتدقيق اسم الخامة والمادة التالية لمنتج (${pName}): "${currentText}". اكتب فقط اسم الخامة الدقيق والمواصفات الفنية لها بعبارة قصيرة واحدة (مثل: ورق كوشيه ألماني 350غ وجهين مطفي).`
+          : `اقترح أفضل خامة ومادة صناعية معتمدة في المطابع لمنتج (${pName}) التابع لفئة (${cat}). اكتب فقط عبارة واحدة تحدد اسم الخامة وسماكتها وتشطيبها القياسي.`;
+      } else if (field === 'nameAr') {
+        fieldPrompt = hasCurrent
+          ? `قم بتحسين العنوان التجاري للمنتج التالي ليكون جذاباً، واضحاً، ومثالياً للمتجر الإلكتروني: "${currentText}". اكتب فقط الاسم التجاري الجديد المحسن في سطر واحد.`
+          : `اقترح اسماً تجارياً وتسويقياً جذاباً واحترافياً باللغة العربية لمنتج طباعة (${pName}) في فئة (${cat}). اكتب الاسم المحسن فقط في سطر واحد.`;
+      } else if (field === 'descAr') {
+        fieldPrompt = hasCurrent
+          ? `أعد صياغة وتحسين الوصف التسويقي التالي لمنتج (${pName}) لشركة ريكلام العلاء في مرسين ليكون أكثر فخامة وإقناعاً واحترافية:
+"${currentText}"
+اكتب الوصف المحسن مباشرة في فقرة واحدة متناسقة بدون مقدمات.`
+          : `اكتب وصفاً تسويقياً راقياً ومقنعاً للمنتج (${pName}) التابع لفئة (${cat}) في حدود 50-70 كلمة لشركة ريكلام العلاء في مرسين. اكتب الوصف مباشرة.`;
+      } else if (field === 'seoTitle') {
+        fieldPrompt = hasCurrent
+          ? `صغ عنوان SEO احترافي ومحسن لمحركات البحث بناءً على العنوان الحالي: "${currentText}". اكتب فقط عنوان SEO المستهدف في سطر واحد دون أقواس.`
+          : `اكتب عنوان SEO احترافي لمنتج (${pName}) فئة (${cat}) لشركة ريكلام العلاء في مرسين وتركيا. اكتب عنواناً جذاباً ومستهدفاً لمحل تحسين محركات البحث في حدود 50-60 حرفاً فقط.`;
+      } else if (field === 'keywords') {
+        fieldPrompt = hasCurrent
+          ? `حسن ونقّ قائمة الكلمات المفتاحية التالية لمنتج (${pName}): "${currentText}". اكتب الكلمات المفتاحية مفصولة بفواصل مباشرة.`
+          : `اكتب قائمة كلمات مفتاحية SEO عالية البحث ومستهدفة باللغتين العربية والتركية لمنتج (${pName}) فئة (${cat}) مفصولة بفواصل. اكتب الكلمات فقط.`;
+      } else if (field === 'seoMetaDesc') {
+        fieldPrompt = hasCurrent
+          ? `أعد صياغة وصف الميتا محركات البحث التالي ليكون أكثر جذباً لنقر الزوار: "${currentText}". اكتب وصف الميتا في حدود 140-160 حرفاً.`
+          : `اكتب وصف ميتا Meta Description جذاب ومقنع جداً لمحرك البحث Google لمنتج (${pName}) فئة (${cat}) لشركة ريكلام العلاء في حدود 150 حرفاً.`;
+      } else if (field === 'expandedDescAr') {
+        fieldPrompt = hasCurrent
+          ? `قم بتوسيع وتحسين الوصف الشامل التالي لمنتج (${pName}):
+"${currentText}"
+اجعله غنياً بالمعلومات الفنية، مجالات الاستخدام، والمميزات التنافسية لشركة ريكلام العلاء بنقاط وفقرات احترافية.`
+          : `اكتب وصفاً موسّعاً وشاملاً جداً ومفصلاً لمنتج (${pName}) فئة (${cat}) خامة (${mat}) لشركة ريكلام العلاء. يشمل: نظرة عامة، مميزات التصنيع والطباعة، مجالات الاستخدام، الضمان والجودة. اكتب محتوى تسويقياً راقياً.`;
+      } else if (field === 'expandedDescTr') {
+        fieldPrompt = hasCurrent
+          ? `Bu ürün için Türkçe detaylı açıklamayı geliştirin ve profesyonelleştirin: "${currentText}".`
+          : `Alaa Reklam firması için (${pName}) ürününe özel detaylı, kapsamlı ve profesyonel bir Türkçe ürün açıklaması yazın. Özellikler, kullanım alanları ve kalite garantisini içersin.`;
+      } else if (field === 'prepTime') {
+        fieldPrompt = `اكتب مدة الإنتاج والتجهيز المتوقعة والدقيقة لمنتج الطباعة والإعلان (${pName}) فئة (${cat}). اكتب عبارة قصيرة ومحددة فقط (مثل: 2-3 أيام عمل من تاريخ اعتماد البروفة).`;
+      } else if (field === 'weightKg') {
+        fieldPrompt = `قدر الوزن التقريبي والشحن لمنتج (${pName}) فئة (${cat}). اكتب فقط الرقم مع الوحدة (مثال: 0.5 كجم أو 1.2 كجم / 1000 قطعة).`;
+      } else if (field === 'supplier') {
+        fieldPrompt = `اكتب اقتراح اسم المطبعة الشريكة أو الورشة المعتمدة لإنتاج وتصنيع (${pName}) (مثال: مطبعة تورامان أوفست إسطنبول / ورشة أرمات مرسين).`;
+      } else if (field === 'internalNotes') {
+        fieldPrompt = `اكتب ملاحظات إدارية وورشية سرية موجزة ومفيدة لفريق الإنتاج والربحية لمنتج (${pName}). اكتب الملاحظات مباشرة.`;
+      } else if (field === 'printType') {
+        fieldPrompt = `حدد تقنية ونوع الطباعة والتصنيع الفنية المستخدمة لمنتج (${pName}) فئة (${cat}) خامة (${mat}) (مثل: طباعة أوفست 4 ألوان CMYK + سلوفان حراري مطفي / طباعة رقمية ليزرية / UV برجست). اكتب التقنية مباشرة في سطر واحد.`;
+      } else if (field === 'devNotes') {
+        fieldPrompt = `اكتب ملاحظات برمجة وتطوير نظام Dev Notes لمنتج (${pName}) (مثل تعليمات الربط، صياغة المعايير، أو فحص الملفات عبر API).`;
+      } else if (field === 'fullProductPage') {
+        fieldPrompt = `أنت خبير كبار المصممين والإنتاج الإعلاني في مطابع علاء ريكلام Alâ Reklam. المطلوب إنشاء كائن JSON كامل لصفحة المنتج (${pName}) فئة (${cat}) مقاس (${dim}) خامة (${mat}).
+أرجع كائن JSON فقط بالصيغة التالية دون أي أقواس ماركداون:
+{
+  "descAr": "وصف تسويقي جذاب وموجز باللغة العربية",
+  "expandedDescAr": "وصف شامل وتفصيلي موسّع جداً باللغة العربية يشمل الفخامة والأداء والدقة",
+  "expandedDescTr": "Alaa Reklam kalitesiyle hazırlanmış detaylı Türkçe ürün açıklaması ve teknik özellikleri",
+  "specifications": "• دقة الطباعة: 1440 DPI ألوان CMYK حية\\n• الخامة: خامة عالية الجودة مطابقة للمواصفات\\n• التشطيب: قص آلي دقيق مع طبقة سلوفان لحماية المنتج\\n• المقاومة: مقاوم للرطوبة والاستخدام المستمر",
+  "fileInstructions": "• نظام الألوان: CMYK حصراً لتفادي تفاوت الألوان الطباعية\\n• هوامش الأمان: ترك 3 مم من الأطراف عن خط القص\\n• دقة التصميم: 300 DPI بكسل لكل بوصة كحد أدنى\\n• الخطوط: تحويل جميع الخطوط إلى Curves / Outlines\\n• الصيغ المقبولة: PDF أو AI أو TIFF",
+  "careInstructions": "ينصح بالتنظيف بقطعة قماش ناعمة وجافة، والحفظ بعيداً عن السوائل الكيميائية المباشرة",
+  "safetyInfo": "منتجاتنا خالية من المواد الضارة ومطابقة لمعايير السلامة والجودة الأوروبية CE و RoHS",
+  "warrantyPolicy": "تتوفر خدمة الإرجاع واستبدال المنتج في حال وجود خطأ طباعي أو تصنيعي خلال 15 يوماً",
+  "salesInfo": "تتوفر كميات تجارية جاهزة للتسليم مع عروض مميزة للكميات الكبيرة"
+}`;
+      } else if (field === 'allTechnicalSpecs') {
+        fieldPrompt = `أنت خبير طباعة وتصنيع في ريكلام العلاء. المطلوب إنشاء محتوى متكامل للأقسام الفنية الثلاثة لمنتج (${pName}) فئة (${cat}) مقاس (${dim}) خامة (${mat}).
+أرجع كائن JSON فقط بالصيغة التالية دون أي كود ماركداون:
+{
+  "specifications": "المواصفات الفنية كاملة بنقاط •",
+  "fileInstructions": "تعليمات تجهيز الملفات بنقاط •",
+  "shippingInfo": "معلومات الإنتاج والشحن بنقاط •"
+}`;
+      } else {
+        fieldPrompt = `قم بتحسين وإعادة صياغة النص التالي لمنتج (${pName}):
+"${currentText}"
+اكتب النص المحسن مباشرة بدون تعليقات.`;
+      }
+
+      let generatedText = "";
+      let fullSpecsResult: any = null;
+
+      if (apiKey) {
+        try {
+          const ai = new GoogleGenAI({ 
+            apiKey,
+            httpOptions: { headers: { 'User-Agent': 'aistudio-build' } }
+          });
+
+          if (field === 'allTechnicalSpecs' || field === 'fullProductPage') {
+            const rawJson = await generateGeminiText(ai, fieldPrompt, "You are a master print production expert. Return valid JSON only with NO markdown fences.");
+            const cleaned = rawJson.replace(/```json/gi, '').replace(/```/g, '').trim();
+            fullSpecsResult = JSON.parse(cleaned);
+          } else {
+            generatedText = await generateGeminiText(ai, fieldPrompt, "أنت خبير دعاية وطباعة وإنتاج إعلاني في ريكلام العلاء. اكتب المطلوب بشكل مباشر ونقي بدون أي إطالة أو تعليقات خارجية.");
+          }
+        } catch (apiErr: any) {
+          console.warn("⚠️ [AI Enhance Field] API warning:", apiErr?.message || apiErr);
+        }
+      }
+
+      // Safe fallbacks if offline or key unavailable
+      if (field === 'fullProductPage') {
+        if (!fullSpecsResult || !fullSpecsResult.expandedDescAr) {
+          fullSpecsResult = {
+            descAr: `منتج ${pName} راقي ومطبوع بأعلى تقنيات الأوفست والرقمي لدى ريكلام العلاء.`,
+            expandedDescAr: `يتميز منتج ${pName} بتصميم عصري وخامات متينة تم تصنيعها بعناية فائقة في ورشات ومطابع ريكلام العلاء. نضمن لك ألواناً حية CMYK تشبعاً عالي ودقة طباعة تصل إلى 1440 DPI مع تشطيب احترافي يحمي المنتج ويكفله لفترة طويلة.`,
+            expandedDescTr: `${pName} ürünü Alaa Reklam güvencesiyle en yüksek baskı kalitesi ve dayanıklı malzeme kullanılarak üretilmiştir. Canlı renkler ve profesyonel işçilik ile iş yerinize değer katar.`,
+            specifications: `• تقنية الطباعة: طباعة رقمية / أوفست بأعلى دقة 1440 DPI\n• خامة المنتج: ${mat || 'خامة معتمدة ومطابقة للمواصفات القياسية'}\n• الألوان: نظام CMYK عالي التشبع لمطابقة دقيقة بنسبة 100%\n• التشطيب: قص دقيق وتشطيب متين مقاوم للاستخدام اليومي`,
+            fileInstructions: `• نظام الألوان: CMYK حصراً لتفادي تفاوت الألوان الطباعية\n• هوامش الأمان: ترك 3 مم من الأطراف عن خط القص\n• دقة التصميم: 300 DPI بكسل لكل بوصة كحد أدنى\n• النصوص: تحويل كافة الخطوط إلى منحنيات Outlines / Curves\n• الصيغ المعتمدة: PDF جاهز للطباعة أو AI أو TIFF`,
+            careInstructions: `ينصح بتنظيف المنتج بقطعة قماش ناعمة وتجنب الكيماويات المباشرة`,
+            safetyInfo: `خامات معتمدة آمنة ومطابقة لمعايير السلامة والجودة CE و RoHS`,
+            warrantyPolicy: `ضمان الجودة وحق الاستبدال والإرجاع في حال وجود أي ملاحظة خلال 15 يوماً`,
+            salesInfo: `تتوفر أسعار وحملات ترويجية خاصة للطلبات التجارية والكميات الكبيرة`
+          };
+        }
+        return res.json({ success: true, data: fullSpecsResult });
+      }
+
+      if (field === 'allTechnicalSpecs') {
+        if (!fullSpecsResult || !fullSpecsResult.specifications) {
+          fullSpecsResult = {
+            specifications: `• تقنية الطباعة: طباعة رقمية / أوفست بأعلى دقة 1440 DPI\n• خامة المنتج: ${mat || 'خامة معتمدة ومطابقة للمواصفات القياسية'}\n• الألوان: نظام CMYK عالي التشبع لمطابقة دقيقة بنسبة 100%\n• التشطيب: قص دقيق وتشطيب متين مقاوم للاستخدام اليومي`,
+            fileInstructions: `• نظام الألوان: CMYK حصراً لتفادي تفاوت الألوان الطباعية\n• هوامش الأمان: ترك 3 مم من الأطراف عن خط القص\n• دقة التصميم: 300 DPI بكسل لكل بوصة كحد أدنى\n• النصوص: تحويل كافة الخطوط إلى منحنيات Outlines / Curves\n• الصيغ المعتمدة: PDF جاهز للطباعة أو AI أو TIFF`,
+            shippingInfo: `• مدة التجهيز: 1-3 أيام عمل بعد اعتماد البروفة\n• التغليف: تغليف كرتوني مقوى ومحمي بعناية ضد الصدمات\n• الشحن: شحن سريع وآمن لكافة الولايات التركية مع كود تتبع فوري`
+          };
+        }
+        return res.json({ success: true, data: fullSpecsResult });
+      }
+
+      if (!generatedText) {
+        if (field === 'specifications') {
+          generatedText = `• دقة الطباعة: 1440 DPI ألوان CMYK حية\n• الخامة: ${mat || 'ورق كوشيه فاخر أو فينيل متين معالج'}\n• التشطيب: قص آلي دقيق مع طبقة حماية سلوفان\n• مقاومة العوامل الجوية وثبات طويل للألوان`;
+        } else if (field === 'fileInstructions') {
+          generatedText = `• نظام الألوان: CMYK حصراً\n• هوامش الأمان: 3 مم من كل طرف عن خط القص\n• دقة الصور: لا تقل عن 300 DPI\n• الخطوط: تحويل جميع الخطوط إلى Curves / Outlines\n• الصيغ المقبولة: PDF أو AI أو TIFF`;
+        } else if (field === 'shippingInfo') {
+          generatedText = `• مدة التجهيز: 1-3 أيام عمل للطباعة والتجهيز\n• التغليف: تغليف كرتوني متين ومقاوم للرطوبة والصدمات\n• الشحن: شحن سريع لكافة الولايات التركية مع كود تتبع`;
+        } else if (field === 'material') {
+          generatedText = mat || 'ورق كوشيه فاخر 350 غرام مع سلوفان مطفي وجهين';
+        } else {
+          generatedText = currentText || pName;
+        }
+      }
+
+      return res.json({ success: true, text: generatedText.trim() });
+    } catch (err: any) {
+      console.error("Error in /api/ai/enhance-product-field:", err);
+      return res.status(500).json({ error: err.message || "Failed to enhance field" });
     }
   });
 
@@ -3514,7 +5542,7 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
 
           // Attempt image generation models using modern @google/genai standard
           const apiCall = (async () => {
-            const modelsToTry = ['gemini-3.1-flash-lite-image', 'gemini-3.1-flash-image'];
+            const modelsToTry = ['gemini-3.1-flash-lite-image'];
             for (const modelName of modelsToTry) {
               try {
                 const imgRes = await ai.models.generateContent({
@@ -3860,31 +5888,32 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
         }
       }
 
-      // 🔒 2. POS Order Authorization Check (Admin Only)
+      // 🔒 2. POS Order Authorization Check (Staff: super_admin, sales, cashier)
       const isPosOrderRequested = Boolean(orderPayload.isPosOrder);
-      let verifiedIsAdmin = false;
+      let verifiedIsPosStaff = false;
 
       if (isPosOrderRequested) {
         const authHeader = req.headers.authorization || '';
         const idToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : null;
 
         if (!idToken) {
-          return res.status(401).json({ error: "طلبات POS تتطلب تسجيل دخول الأدمن" });
+          return res.status(401).json({ error: "طلبات POS تتطلب تسجيل دخول الموظف أو الأدمن" });
         }
 
         try {
           const decodedToken = await adminAuth.verifyIdToken(idToken);
-          verifiedIsAdmin = decodedToken.admin === true;
+          const callerRole = resolveUserRole(decodedToken);
+          verifiedIsPosStaff = Boolean(callerRole && ['super_admin', 'sales', 'cashier'].includes(callerRole));
         } catch (authErr) {
           return res.status(401).json({ error: "رمز الدخول غير صالح" });
         }
 
-        if (!verifiedIsAdmin) {
-          return res.status(403).json({ error: "هذا الإجراء متاح فقط للأدمن" });
+        if (!verifiedIsPosStaff) {
+          return res.status(403).json({ error: "هذا الإجراء متاح فقط للمدير العام أو قسم المبيعات أو الكاشير" });
         }
       }
 
-      const isPosOrder = isPosOrderRequested && verifiedIsAdmin;
+      const isPosOrder = isPosOrderRequested && verifiedIsPosStaff;
 
       // 🔒 3. User Authentication & Identity Spoofing Protection
       const authHeader = req.headers.authorization || '';
@@ -3976,6 +6005,26 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
         proofDesignName
       } = orderPayload;
 
+      // 🛡️ Validate paymentMethod against active server payment configuration
+      const normalizedPaymentMethod = String(paymentMethod || 'bank').toLowerCase();
+      if (!isPosOrder) {
+        const { activeProvider, providerReady, enabledBankAccounts } = await getServerPaymentConfig();
+
+        if (normalizedPaymentMethod === 'card') {
+          if (activeProvider === 'none' || !providerReady) {
+            return res.status(400).json({
+              error: "الدفع الإلكتروني بالبطاقة غير متاح حالياً. يرجى اختيار الحوالة البنكية أو التواصل معنا على +905360618314. / Kartla online ödeme şu anda kullanılamıyor."
+            });
+          }
+        } else if (normalizedPaymentMethod === 'bank' || normalizedPaymentMethod === 'bank_transfer') {
+          if (enabledBankAccounts.length === 0) {
+            return res.status(400).json({
+              error: "التحويل البنكي غير متاح حالياً لعدم وجود حساب بنكي مفعّل. يرجى التواصل معنا مباشرة على +905360618314. / Aktif banka hesabı bulunmadığından havale ile ödeme şu anda kullanılamıyor."
+            });
+          }
+        }
+      }
+
       // 4. Input Validation
       if (!Array.isArray(items) || items.length === 0) {
         return res.status(400).json({ error: "قائمة المنتجات بالطلب فارغة أو غير صالحة" });
@@ -4046,13 +6095,25 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
         }
       }
 
+      // 6.5. Fetch Admin Master Commercial Settings from Firestore
+      let serverCommercialSettings: any = null;
+      try {
+        const commSnap = await adminDb.collection("settings").doc("commercial_settings").get();
+        if (commSnap.exists) {
+          serverCommercialSettings = commSnap.data();
+        }
+      } catch (commErr) {
+        // Fallback handled
+      }
+
       // 7. Perform strict recalculation of prices (Server-Authoritative)
       let recalc = recalculateOrderSecurity(
         items,
         productCatalog,
         verifiedCoupon,
         Number(deliveryFee) || 0,
-        effectivePointsDiscount
+        effectivePointsDiscount,
+        serverCommercialSettings
       );
 
       // Handle custom POS item exceptions where admin specifies prices
@@ -4167,6 +6228,14 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
           return 'pending';
         })() as any,
         paymentMethod: paymentMethod as any,
+        selectedBankAccountSnapshot: orderPayload.selectedBankAccountSnapshot
+          ? {
+              bankName: String(orderPayload.selectedBankAccountSnapshot.bankName || '').trim(),
+              accountHolder: String(orderPayload.selectedBankAccountSnapshot.accountHolder || '').trim(),
+              iban: String(orderPayload.selectedBankAccountSnapshot.iban || '').trim(),
+              currency: String(orderPayload.selectedBankAccountSnapshot.currency || 'TRY').trim()
+            }
+          : undefined,
         items: processedItems,
         totalAmount: recalc.finalTotal,
         totalPrice: recalc.finalTotal,
@@ -4176,7 +6245,7 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
         couponCode: verifiedCoupon ? verifiedCoupon.code : (couponCode || undefined),
         deliveryFee: recalc.deliveryFee,
         pointsDiscount: recalc.pointsDiscount,
-        note: note || (paymentMethod === 'card' ? 'طلب جديد - بانتظار الدفع الإلكتروني (3D Secure)' : paymentStatus === 'paid' ? 'تم الدفع وتأكيد الطلب بنجاح' : 'بانتظار تأكيد الدفع'),
+        note: note || (paymentMethod === 'card' ? 'طلب جديد - بانتظار إتمام الدفع عبر بوابة الدفع' : paymentStatus === 'paid' ? 'تم الدفع وتأكيد الطلب بنجاح' : 'بانتظار تأكيد الدفع'),
         invoiceId: invoiceId || `INV-${finalOrderId}`,
         proofDesignUrl: proofDesignUrl || (primaryFileItem?.fileUrl ? primaryFileItem.fileUrl : undefined),
         proofDesignName: proofDesignName || (primaryFileItem?.fileUrl ? primaryDesignName : undefined),
@@ -4187,9 +6256,75 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
         (finalOrder as any).guestSessionId = guestSessionId;
       }
 
-      // 12. Write to Firestore via reliable saver
-      await saveDocReliable("orders", finalOrderId, finalOrder);
-      console.log(`✅ [Server Order] Order #${finalOrderId} securely created in Firestore with total: ${finalOrder.totalAmount} TL`);
+      // 12. Write Order + Loyalty Points + Stock Deduction atomically via Firestore Transaction (with fallback)
+      let transactionSucceeded = false;
+      try {
+        await adminDb.runTransaction(async (t) => {
+          const orderRef = adminDb.collection("orders").doc(finalOrderId);
+          let userRef: FirebaseFirestore.DocumentReference | null = null;
+          let userSnap: FirebaseFirestore.DocumentSnapshot | null = null;
+
+          if (finalUserId && !isGuestOrder) {
+            userRef = adminDb.collection("users").doc(String(finalUserId));
+            userSnap = await t.get(userRef);
+          }
+
+          // Read product docs for stock deduction
+          const prodRefs: Array<{ ref: FirebaseFirestore.DocumentReference; snap: FirebaseFirestore.DocumentSnapshot; qty: number }> = [];
+          for (const item of processedItems) {
+            if (item.productId && item.productId !== 'custom_pos') {
+              const pRef = adminDb.collection("products").doc(String(item.productId));
+              const pSnap = await t.get(pRef);
+              if (pSnap.exists) {
+                prodRefs.push({ ref: pRef, snap: pSnap, qty: Math.max(1, Number(item.quantity) || 1) });
+              }
+            }
+          }
+
+          // Write order
+          t.set(orderRef, cleanUndefined(finalOrder));
+
+          // Update loyalty points atomically
+          if (userRef && userSnap && userSnap.exists) {
+            const userData = userSnap.data() || {};
+            const currentPoints = Number(userData.loyaltyPoints) || 0;
+            const pointsEarned = Math.max(10, Math.floor(recalc.finalTotal * 0.05));
+            const ptsUsed = recalc.pointsDiscount > 0 ? recalc.pointsDiscount * 10 : 0;
+            const newPointsBalance = Math.max(0, currentPoints - ptsUsed + pointsEarned);
+            t.set(userRef, { loyaltyPoints: newPointsBalance }, { merge: true });
+          }
+
+          // Update product stock atomically if finite stock is tracked
+          for (const { ref, snap, qty } of prodRefs) {
+            const pData = snap.data() || {};
+            if (typeof pData.stock === 'number' && Number.isFinite(pData.stock)) {
+              t.update(ref, { stock: Math.max(0, pData.stock - qty) });
+            }
+          }
+        });
+        transactionSucceeded = true;
+      } catch (txErr: any) {
+        // Fallback when running in preview without linked Admin service account:
+        // Flag order with needsStockReview=true and log explicitly so it is NEVER swallowed silently
+        finalOrder.needsStockReview = true;
+        const txErrorMessage = String(txErr?.message || txErr);
+        console.warn(`⚠️ [Order Transaction Fallback] Order #${finalOrderId} saved with needsStockReview=true:`, txErrorMessage);
+        await recordSecurityIncident("ORDER_TRANSACTION_FALLBACK", {
+          orderId: finalOrderId,
+          error: txErrorMessage,
+          needsStockReview: true
+        }, req);
+        await saveDocReliable("activity_logs", `TX_WARN_${finalOrderId}`, {
+          id: `TX_WARN_${finalOrderId}`,
+          action: `⚠️ تنبيه مراجعة مخزون/نقاط للطلب #${finalOrderId} (needsStockReview: true)`,
+          user: cleanCustName || "system",
+          timestamp: nowIso,
+          details: `Order #${finalOrderId} transaction fallback triggered: ${txErrorMessage}`
+        }).catch(() => {});
+        await saveDocReliable("orders", finalOrderId, finalOrder);
+      }
+
+      console.log(`✅ [Server Order] Order #${finalOrderId} securely created in Firestore (tx=${transactionSucceeded}) with total: ${finalOrder.totalAmount} TL`);
 
       // 13. Persist Idempotency Key record
       if (idempotencyKey) {
@@ -4203,24 +6338,6 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
           order: finalOrder,
           createdAt: nowIso
         }).catch(() => {});
-      }
-
-      // 14. Update user loyalty points in Firestore ONLY if user is authenticated (never for guests)
-      if (finalUserId && !isGuestOrder) {
-        try {
-          const userRef = adminDb.collection("users").doc(String(finalUserId));
-          const userDoc = await userRef.get();
-          if (userDoc.exists) {
-            const userData = userDoc.data() || {};
-            const currentPoints = Number(userData.loyaltyPoints) || 0;
-            const pointsEarned = Math.max(10, Math.floor(recalc.finalTotal * 0.05));
-            const ptsUsed = recalc.pointsDiscount > 0 ? recalc.pointsDiscount * 10 : 0;
-            const newPointsBalance = Math.max(0, currentPoints - ptsUsed + pointsEarned);
-            await userRef.set({ loyaltyPoints: newPointsBalance }, { merge: true });
-          }
-        } catch (uErr) {
-          console.warn("Could not update user loyalty points:", uErr);
-        }
       }
 
       // 15. Record system activity log
@@ -4356,7 +6473,7 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
           <div style="background-color: #fef3c7; border: 1px solid #f59e0b; border-radius: 8px; padding: 12px; margin-bottom: 20px; font-family: sans-serif; font-size: 13px; color: #92400e; direction: rtl; text-align: right;">
             <b>ℹ️ إشعار بيئة الاختبار (Resend Testing Sandbox):</b><br/>
             هذا الإشعار موجّه للعميل: <code>${initialRecipients.join(', ')}</code>.<br/>
-            نظراً لاستخدام نطاق الاختبار <code>onboarding@resend.dev</code>، تتيح Resend وصول الرسائل إلى البريد المعتمد للمتجر فقط (<code>${verifiedAccountEmail}</code>). لإرسال الرسائل لجميع العملاء مباشرة، يرجى تفعيل نطاقك الخاص على <a href="https://resend.com/domains" target="_blank" style="color: #b45309; text-decoration: underline;">resend.com/domains</a>.
+            نظراً لاستخدام نطاق الاختبار <code>onboarding@resend.dev</code>، تتيح Resend وصول الرسائل إلى البريد المعتمد للمتجر فقط (<code>${verifiedAccountEmail}</code>). لإرسال الرسائل لجميع العملاء مباشرة، يرجى تفعيل نطاقك الخاص على <a href="https://resend.com/domains" target="_blank" rel="noopener noreferrer" style="color: #b45309; text-decoration: underline;">resend.com/domains</a>.
           </div>
         `;
         const sandboxSubject = `[Sandbox - نسخة موجهة إلى ${initialRecipients[0]}] ${subject}`;
@@ -4409,10 +6526,10 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
     return { success: false, error: directResult.data };
   }
 
-  // API Route to send order notifications via Resend
-  app.post("/api/send-email", async (req, res) => {
+  // API Route to send order notifications via Resend (Rate-limited + ownership/freshness verified)
+  app.post("/api/send-email", contactFormRateLimiter, async (req, res) => {
     try {
-      const orderId = String(req.body?.order?.id || req.body?.orderId || req.body?.id || '').trim();
+      const orderId = String(req.body?.order?.id || req.body?.orderId || req.body?.id || '').replace('#', '').trim();
       if (!orderId) {
         return res.status(400).json({ error: "Valid Order ID is required" });
       }
@@ -4435,6 +6552,31 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
       // 🛡️ Prevent duplicate emails
       if (orderData.emailSent === true) {
         return res.status(400).json({ error: "Notification email has already been sent for this order." });
+      }
+
+      // 🛡️ Verify order age (must be created within last 15 minutes unless caller is staff)
+      const authHeader = req.headers.authorization || '';
+      const idToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : null;
+      let callerUid: string | null = null;
+      let isStaffCaller = false;
+      if (idToken) {
+        try {
+          const decoded = await adminAuth.verifyIdToken(idToken);
+          callerUid = decoded.uid;
+          const role = resolveUserRole(decoded);
+          isStaffCaller = Boolean(role && VALID_ROLES.has(role));
+        } catch (_) {}
+      }
+
+      if (!isStaffCaller) {
+        const createdTime = orderData.createdAt ? new Date(orderData.createdAt).getTime() : 0;
+        if (createdTime && Date.now() - createdTime > 15 * 60 * 1000) {
+          return res.status(403).json({ error: "Order confirmation window (15 minutes) has expired." });
+        }
+
+        if (orderData.userId && callerUid && orderData.userId !== callerUid) {
+          return res.status(403).json({ error: "Forbidden: Order belongs to another user." });
+        }
       }
 
       // Strictly use Firestore verified data
@@ -4462,7 +6604,7 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
           const escapedFileUrl = escapeHtml(item.fileUrl);
           uploadLink = `
             <div style="margin-top: 8px; background: #fffbeb; padding: 6px 10px; border-radius: 6px; border: 1px solid #fef3c7; display: inline-block;">
-              <a href="${escapedFileUrl}" target="_blank" style="color: #b45309; text-decoration: none; font-weight: bold; font-size: 12px;">
+              <a href="${escapedFileUrl}" target="_blank" rel="noopener noreferrer" style="color: #b45309; text-decoration: none; font-weight: bold; font-size: 12px;">
                 📂 عرض ملف التصميم المرفق / Design File
               </a>
             </div>
@@ -4484,7 +6626,7 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
                 </td>
                 ` : ''}
                 <td valign="top">
-                  <div style="font-weight: bold; font-size: 14px; color: #1e293b; margin-bottom: 4px;">
+                  <div style="font-weight: bold; font-size: 14px; color: #27272a; margin-bottom: 4px;">
                     ${safeProductName} ${dims}
                   </div>
                   ${safeVariantName ? `<div style="font-size: 12px; color: #64748b; margin-bottom: 2px;">الخيار / Variant: <b>${safeVariantName}</b></div>` : ''}
@@ -4494,7 +6636,7 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
                   </div>
                   ${uploadLink}
                 </td>
-                <td width="100" align="${isAr ? 'left' : 'right'}" valign="top" style="font-weight: bold; color: #1e3a8a; font-size: 14px;">
+                <td width="100" align="${isAr ? 'left' : 'right'}" valign="top" style="font-weight: bold; color: #18181b; font-size: 14px;">
                   ${itemTotal} TL
                 </td>
               </tr>
@@ -4525,17 +6667,17 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
           <style>
             body { font-family: 'Segoe UI', system-ui, sans-serif; background-color: #f1f5f9; margin: 0; padding: 0; -webkit-font-smoothing: antialiased; }
             .card { background: #ffffff; max-width: 650px; margin: 20px auto; border-radius: 16px; overflow: hidden; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.1); border: 1px solid #e2e8f0; }
-            .header { background: linear-gradient(135deg, #1e3a8a, #0f172a); color: #ffffff; padding: 30px; text-align: center; }
+            .header { background: linear-gradient(135deg, #18181b, #18181b); color: #ffffff; padding: 30px; text-align: center; }
             .badge { display: inline-block; padding: 6px 12px; border-radius: 9999px; font-weight: bold; font-size: 12px; text-transform: uppercase; margin-top: 10px; }
             .badge-paid { background-color: #dcfce7; color: #166534; }
             .badge-pending { background-color: #fef3c7; color: #92400e; }
             .content { padding: 30px; }
-            .section-title { font-size: 16px; font-weight: bold; color: #1e3a8a; border-bottom: 2px solid #f1f5f9; padding-bottom: 6px; margin-top: 25px; margin-bottom: 15px; }
+            .section-title { font-size: 16px; font-weight: bold; color: #18181b; border-bottom: 2px solid #f1f5f9; padding-bottom: 6px; margin-top: 25px; margin-bottom: 15px; }
             .info-table { width: 100%; border-collapse: collapse; margin-bottom: 15px; }
             .info-table td { padding: 8px 0; font-size: 13px; color: #334155; }
             .info-table td.label { font-weight: bold; color: #64748b; width: 35%; }
             .total-card { background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 12px; padding: 18px; margin-top: 25px; }
-            .total-row { display: flex; justify-content: space-between; margin-bottom: 8px; font-size: 13px; color: #1e3a8a; }
+            .total-row { display: flex; justify-content: space-between; margin-bottom: 8px; font-size: 13px; color: #18181b; }
             .footer { background: #f8fafc; border-top: 1px solid #e2e8f0; padding: 20px; text-align: center; font-size: 11px; color: #64748b; }
           </style>
         </head>
@@ -4554,7 +6696,7 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
               <table class="info-table" style="direction: ${isAr ? 'rtl' : 'ltr'};">
                 <tr>
                   <td class="label">${isAr ? 'رقم الطلب:' : 'Sipariş Kodu:'}</td>
-                  <td style="font-weight: bold; font-size: 15px; color: #1e3a8a;">${verifiedOrder.id}</td>
+                  <td style="font-weight: bold; font-size: 15px; color: #18181b;">${verifiedOrder.id}</td>
                 </tr>
                 <tr>
                   <td class="label">${isAr ? 'الرقم المرجعي للفاتورة:' : 'Fatura Kodu:'}</td>
@@ -4578,7 +6720,7 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
                 </tr>
                 <tr>
                   <td class="label">${isAr ? 'رقم الهاتف:' : 'Telefon No:'}</td>
-                  <td><a href="tel:${safeCustomerPhone}" style="color: #1e3a8a; text-decoration: none; font-weight: bold;">${safeCustomerPhone}</a></td>
+                  <td><a href="tel:${safeCustomerPhone}" style="color: #18181b; text-decoration: none; font-weight: bold;">${safeCustomerPhone}</a></td>
                 </tr>
                 <tr>
                   <td class="label">${isAr ? 'البريد الإلكتروني:' : 'E-posta Adresi:'}</td>
@@ -4611,7 +6753,7 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
                     <td>${isAr ? 'المجموع الفرعي:' : 'Ara Toplam:'}</td>
                     <td align="${isAr ? 'left' : 'right'}" style="font-weight: bold; padding-bottom: 6px;">${verifiedOrder.subtotal || verifiedOrder.totalAmount} TL</td>
                   </tr>
-                  <tr style="font-size: 18px; color: #1e3a8a; font-weight: bold; border-top: 1px dashed #bfdbfe;">
+                  <tr style="font-size: 18px; color: #18181b; font-weight: bold; border-top: 1px dashed #bfdbfe;">
                     <td style="padding-top: 10px;">${isAr ? 'الإجمالي الكلي:' : 'Genel Toplam:'}</td>
                     <td align="${isAr ? 'left' : 'right'}" style="padding-top: 10px; font-size: 20px; color: #111827;">${verifiedOrder.totalAmount} TL</td>
                   </tr>
@@ -4619,7 +6761,7 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
               </div>
 
               ${safeNote ? `
-                <div style="margin-top: 20px; padding: 12px; background: #f8fafc; border-left: 4px solid #1e3a8a; font-size: 13px; border-radius: 4px;">
+                <div style="margin-top: 20px; padding: 12px; background: #f8fafc; border-left: 4px solid #18181b; font-size: 13px; border-radius: 4px;">
                   <b>${isAr ? 'ملاحظة عامة على الطلب:' : 'Müşteri Notu:'}</b><br/>
                   ${safeNote}
                 </div>
@@ -4696,7 +6838,7 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
         subject: subject,
         html: `
           <div style="font-family: sans-serif; padding: 20px; direction: rtl; text-align: right;">
-            <h2 style="color: #1e3a8a;">📦 إشعار إداري بطلب جديد #${order.id}</h2>
+            <h2 style="color: #18181b;">📦 إشعار إداري بطلب جديد #${order.id}</h2>
             <p><b>اسم العميل:</b> ${order.customerName || 'عميل'}</p>
             <p><b>الهاتف:</b> ${order.customerPhone || 'غير متوفر'}</p>
             <p><b>الإجمالي:</b> ${order.totalAmount} TL</p>
@@ -4765,7 +6907,7 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
 
       const trackingButtonHtml = (carrier !== 'Internal' && trackingUrl) ? `
         <div style="margin-top: 25px; text-align: center;">
-          <a href="${trackingUrl}" target="_blank" style="background-color: #ea580c; color: #ffffff; text-decoration: none; font-weight: bold; font-size: 15px; padding: 12px 30px; border-radius: 9999px; display: inline-block; box-shadow: 0 4px 6px -1px rgba(234, 88, 12, 0.2);">
+          <a href="${trackingUrl}" target="_blank" rel="noopener noreferrer" style="background-color: #ea580c; color: #ffffff; text-decoration: none; font-weight: bold; font-size: 15px; padding: 12px 30px; border-radius: 9999px; display: inline-block; box-shadow: 0 4px 6px -1px rgba(234, 88, 12, 0.2);">
             ${isAr ? 'تتبع شحنتي 🚚' : 'Paketimi Takip Et 🚚'}
           </a>
         </div>
@@ -4781,10 +6923,10 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
           <style>
             body { font-family: 'Segoe UI', system-ui, sans-serif; background-color: #f1f5f9; margin: 0; padding: 0; -webkit-font-smoothing: antialiased; }
             .card { background: #ffffff; max-width: 650px; margin: 20px auto; border-radius: 16px; overflow: hidden; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.1); border: 1px solid #e2e8f0; }
-            .header { background: linear-gradient(135deg, #ea580c, #1e3a8a); color: #ffffff; padding: 30px; text-align: center; }
+            .header { background: linear-gradient(135deg, #ea580c, #18181b); color: #ffffff; padding: 30px; text-align: center; }
             .content { padding: 30px; }
             .section-title { font-size: 16px; font-weight: bold; color: #ea580c; border-bottom: 2px solid #f1f5f9; padding-bottom: 6px; margin-top: 25px; margin-bottom: 15px; }
-            .info-box { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 20px; font-size: 14px; color: #1e293b; text-align: center; line-height: 1.6; }
+            .info-box { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 20px; font-size: 14px; color: #27272a; text-align: center; line-height: 1.6; }
             .footer { background: #f8fafc; border-top: 1px solid #e2e8f0; padding: 20px; text-align: center; font-size: 11px; color: #64748b; }
           </style>
         </head>
@@ -4805,7 +6947,7 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
                     ? `يسعدنا إبلاغك بأنه قد تم تسليم طلبك رقم (${safeOrderId}) لشركة الشحن وبات في طريقه إليك الآن!` 
                     : `Siparişiniz (${safeOrderId}) kargo firmasına teslim edilmiştir ve şu anda size doğru yola çıkmıştır!`}
                 </p>
-                <div style="background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 8px; padding: 12px; margin: 15px 0; font-weight: bold; color: #1e3a8a;">
+                <div style="background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 8px; padding: 12px; margin: 15px 0; font-weight: bold; color: #18181b;">
                   ${isAr ? trackingTextAr : trackingTextTr}
                 </div>
                 ${trackingButtonHtml}
@@ -4906,10 +7048,10 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
           <style>
             body { font-family: 'Segoe UI', system-ui, sans-serif; background-color: #f1f5f9; margin: 0; padding: 0; -webkit-font-smoothing: antialiased; }
             .card { background: #ffffff; max-width: 650px; margin: 20px auto; border-radius: 16px; overflow: hidden; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.1); border: 1px solid #e2e8f0; }
-            .header { background: linear-gradient(135deg, #1e3a8a, #3b82f6); color: #ffffff; padding: 30px; text-align: center; }
+            .header { background: linear-gradient(135deg, #18181b, #3b82f6); color: #ffffff; padding: 30px; text-align: center; }
             .content { padding: 30px; }
-            .section-title { font-size: 16px; font-weight: bold; color: #1e3a8a; border-bottom: 2px solid #f1f5f9; padding-bottom: 6px; margin-top: 25px; margin-bottom: 15px; }
-            .info-box { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 20px; font-size: 14px; color: #1e293b; text-align: center; line-height: 1.6; }
+            .section-title { font-size: 16px; font-weight: bold; color: #18181b; border-bottom: 2px solid #f1f5f9; padding-bottom: 6px; margin-top: 25px; margin-bottom: 15px; }
+            .info-box { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 20px; font-size: 14px; color: #27272a; text-align: center; line-height: 1.6; }
             .footer { background: #f8fafc; border-top: 1px solid #e2e8f0; padding: 20px; text-align: center; font-size: 11px; color: #64748b; }
           </style>
         </head>
@@ -4921,16 +7063,16 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
             </div>
 
             <div class="content">
-              <p style="font-size: 16px; font-weight: bold; color: #1e293b;">
+              <p style="font-size: 16px; font-weight: bold; color: #27272a;">
                 ${isAr ? `عزيزي العميل ${safeCustomerName}، تم تحديث حالة طلبك رقم ${safeOrderId} إلى:` : `Değerli Müşterimiz ${safeCustomerName}, #${safeOrderId} numaralı siparişinizin yeni durumu:`}
               </p>
 
               <div class="info-box" style="margin: 25px 0; border-left: 4px solid #3b82f6; border-right: 4px solid #3b82f6;">
-                <span style="font-size: 18px; font-weight: 900; color: #1e3a8a; display: block; margin-bottom: 5px;">
+                <span style="font-size: 18px; font-weight: 900; color: #18181b; display: block; margin-bottom: 5px;">
                   ${safeStatusName}
                 </span>
                 <span style="font-size: 12px; color: #64748b; font-weight: bold;">
-                  ${isAr ? 'تاريخ التحديث:' : 'Güncelleme Tarihi:'} ${new Date().toLocaleDateString(isAr ? 'ar-EG' : 'tr-TR')}
+                  ${isAr ? 'تاريخ التحديث:' : 'Güncelleme Tarihi:'} ${new Date().toLocaleDateString(isAr ? 'ar-EG-u-nu-latn' : 'tr-TR')}
                 </span>
               </div>
 
@@ -4941,7 +7083,7 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
               </p>
 
               <div style="margin-top: 25px; text-align: center;">
-                <a href="${req.headers.origin || 'https://alaa-reklam.com'}" style="background-color: #1e3a8a; color: #ffffff; text-decoration: none; font-weight: bold; font-size: 14px; padding: 12px 25px; border-radius: 12px; display: inline-block;">
+                <a href="${req.headers.origin || 'https://alaa-reklam.com'}" style="background-color: #18181b; color: #ffffff; text-decoration: none; font-weight: bold; font-size: 14px; padding: 12px 25px; border-radius: 12px; display: inline-block;">
                   ${isAr ? 'الانتقال إلى حسابي ومتابعة الطلب ↗' : 'Profilime Git ve Siparişi Takip Et ↗'}
                 </a>
               </div>
@@ -4956,7 +7098,15 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
         </html>
       `;
 
-      const targetEmail = (order.customerEmail || "fotoalaa21@gmail.com").trim();
+      const targetEmail = String(order.customerEmail || "").trim();
+      if (!targetEmail || !targetEmail.includes("@") || targetEmail.endsWith("@alaa.com")) {
+        return res.json({
+          success: false,
+          skipped: true,
+          message: "لا يوجد بريد إلكتروني مسجل للعميل في هذا الطلب (تم تخطي الإرسال)."
+        });
+      }
+
       const sendResult = await sendResendEmail({
         to: targetEmail,
         subject: subject,
@@ -4980,46 +7130,482 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
     }
   });
 
-  // 🛡️ CRITICAL ADMIN API: Purge all legacy saved payment cards from Firestore (Admin Only)
-  app.post("/api/admin/purge-saved-cards", requireAdmin, async (req, res) => {
-    try {
-      const snapshot = await adminDb.collection("savedCards").get();
-      let deletedCount = 0;
-      const batchSize = 100;
-      let batch = adminDb.batch();
-      let countInBatch = 0;
+  // 🛡️ Helper: Decode Firestore REST API document fields into plain JS object
+  const fromFirestoreRestValue = (val: any): any => {
+    if (!val || typeof val !== 'object') return undefined;
+    if ('nullValue' in val) return null;
+    if ('booleanValue' in val) return Boolean(val.booleanValue);
+    if ('integerValue' in val) return Number(val.integerValue);
+    if ('doubleValue' in val) return Number(val.doubleValue);
+    if ('timestampValue' in val) return val.timestampValue;
+    if ('stringValue' in val) return val.stringValue;
+    if ('bytesValue' in val) return val.bytesValue;
+    if ('referenceValue' in val) return val.referenceValue;
+    if ('geoPointValue' in val) return val.geoPointValue;
+    if ('arrayValue' in val) {
+      return Array.isArray(val.arrayValue?.values)
+        ? val.arrayValue.values.map(fromFirestoreRestValue)
+        : [];
+    }
+    if ('mapValue' in val) {
+      const out: Record<string, any> = {};
+      const fields = val.mapValue?.fields || {};
+      for (const [k, v] of Object.entries(fields)) {
+        out[k] = fromFirestoreRestValue(v);
+      }
+      return out;
+    }
+    return undefined;
+  };
 
-      for (const doc of snapshot.docs) {
-        batch.delete(doc.ref);
-        deletedCount++;
-        countInBatch++;
-        if (countInBatch >= batchSize) {
-          await batch.commit();
-          batch = adminDb.batch();
-          countInBatch = 0;
+  const getFirestoreRestBaseUrl = () => {
+    const dbSegment = encodeURIComponent(adminDatabaseId || '(default)');
+    return `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(adminProjectId)}/databases/${dbSegment}/documents`;
+  };
+
+  const fetchCollectionViaRest = async (
+    colName: string,
+    idToken?: string | null,
+    pageSize = 300
+  ): Promise<Array<{ id: string; resourceName: string; data: Record<string, any> }> | null> => {
+    if (!idToken) return null;
+    try {
+      const url = `${getFirestoreRestBaseUrl()}/${encodeURIComponent(colName)}?pageSize=${pageSize}`;
+      const resp = await fetch(url, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${idToken}` },
+      });
+      if (!resp.ok) return null;
+      const json: any = await resp.json().catch(() => ({}));
+      const docs = Array.isArray(json?.documents) ? json.documents : [];
+      return docs.map((d: any) => {
+        const resourceName = String(d.name || '');
+        const id = resourceName.split('/').pop() || '';
+        const data: Record<string, any> = {};
+        if (d.fields && typeof d.fields === 'object') {
+          for (const [k, v] of Object.entries(d.fields)) {
+            data[k] = fromFirestoreRestValue(v);
+          }
+        }
+        return { id, resourceName, data };
+      });
+    } catch {
+      return null;
+    }
+  };
+
+  const deleteFirestoreResourceViaRest = async (
+    resourceNameOrPath: string,
+    idToken?: string | null
+  ): Promise<boolean> => {
+    if (!idToken) return false;
+    try {
+      const url = resourceNameOrPath.startsWith('projects/')
+        ? `https://firestore.googleapis.com/v1/${resourceNameOrPath}`
+        : `${getFirestoreRestBaseUrl()}/${resourceNameOrPath}`;
+      const resp = await fetch(url, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${idToken}` },
+      });
+      return resp.ok;
+    } catch {
+      return false;
+    }
+  };
+
+  const isAdminDbAvailable = async (): Promise<boolean> => {
+    const probe = await safeAdminDb(() => adminDb.collection('site_config').limit(1).get());
+    return probe !== null;
+  };
+
+  // 🛡️ SUPER ADMIN ONLY: Preview dummy / test data document counts across all target collections
+  app.get("/api/admin/dummy-data-preview", requireSuperAdmin, async (req, res) => {
+    try {
+      const authHeader = req.headers.authorization || '';
+      const callerIdToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : null;
+      const adminOk = await isAdminDbAvailable();
+
+      const standardPurgeCollections = [
+        // Notifications
+        'user_notifications', 'promo_notifications', 'admin_notifications',
+        // Orders & Checkout & Payments
+        'orders', 'order_audit_logs', 'idempotency_keys', 'payment_sessions', 'payment_events', 'designRequests',
+        // Communications & Support
+        'complaints', 'contact_messages', 'support_messages', 'manager_questions', 'chatLogs',
+        // Reviews, Carts, Favorites
+        'productReviews', 'carts', 'favorites',
+        // Logs & Analytics
+        'activity_logs', 'system_logs', 'security_audit_logs', 'search_logs', 'spin_wheel_history',
+        'saas_subscription_logs', 'subscription_requests', 'site_stats', 'products_backups', 'order_counters'
+      ];
+
+      const optionalCollections = ['products', 'coupons', 'curated_bundles', 'portfolio'];
+      const allColsToCheck = [...standardPurgeCollections, ...optionalCollections];
+
+      const counts: Record<string, number> = {};
+      let totalStandardDocs = 0;
+
+      // 1. Get counts for all collections (Admin SDK first if available, else authenticated Firestore REST)
+      for (const colName of allColsToCheck) {
+        let count = 0;
+        if (adminOk) {
+          const countSnap = await safeAdminDb(() => adminDb.collection(colName).count().get());
+          if (countSnap) {
+            count = countSnap.data().count;
+          } else {
+            const listSnap = await safeAdminDb(() => adminDb.collection(colName).select().get());
+            count = listSnap ? listSnap.size : 0;
+          }
+        } else if (callerIdToken) {
+          const restDocs = await fetchCollectionViaRest(colName, callerIdToken, 500);
+          count = restDocs ? restDocs.length : 0;
+        }
+        counts[colName] = count;
+        if (standardPurgeCollections.includes(colName)) {
+          totalStandardDocs += count;
         }
       }
 
-      if (countInBatch > 0) {
-        await batch.commit();
+      // 2. Count dummy customer users strictly (excluding staff & super_admin & fotoalaa21@gmail.com)
+      let dummyCustomersCount = 0;
+      const staffIds = new Set<string>(['fotoalaa21@gmail.com']);
+
+      if (adminOk) {
+        const empSnap = await safeAdminDb(() => adminDb.collection('employees').get());
+        if (empSnap) {
+          empSnap.docs.forEach(d => {
+            const data = d.data();
+            if (data.email) staffIds.add(String(data.email).toLowerCase().trim());
+            if (data.phone) staffIds.add(String(data.phone).trim());
+          });
+        }
+        const userSnap = await safeAdminDb(() => adminDb.collection('users').get());
+        if (userSnap) {
+          for (const doc of userSnap.docs) {
+            const data = doc.data();
+            const email = String(data.email || '').toLowerCase().trim();
+            const phone = String(data.phone || '').trim();
+            const role = data.role;
+            const isAdmin = data.isAdmin === true || data.admin === true || role === 'super_admin' || role === 'admin';
+            const isStaff = ['super_admin', 'admin', 'sales', 'production', 'finance', 'support', 'content_manager', 'warehouse', 'viewer'].includes(role);
+
+            if (!isAdmin && !isStaff && !staffIds.has(email) && (!phone || !staffIds.has(phone)) && email !== 'fotoalaa21@gmail.com') {
+              dummyCustomersCount++;
+            }
+          }
+        }
+      } else if (callerIdToken) {
+        const restEmps = await fetchCollectionViaRest('employees', callerIdToken, 300);
+        if (restEmps) {
+          restEmps.forEach(d => {
+            if (d.data.email) staffIds.add(String(d.data.email).toLowerCase().trim());
+            if (d.data.phone) staffIds.add(String(d.data.phone).trim());
+          });
+        }
+        const restUsers = await fetchCollectionViaRest('users', callerIdToken, 500);
+        if (restUsers) {
+          for (const d of restUsers) {
+            const data = d.data;
+            const email = String(data.email || '').toLowerCase().trim();
+            const phone = String(data.phone || '').trim();
+            const role = data.role;
+            const isAdmin = data.isAdmin === true || data.admin === true || role === 'super_admin' || role === 'admin';
+            const isStaff = ['super_admin', 'admin', 'sales', 'production', 'finance', 'support', 'content_manager', 'warehouse', 'viewer'].includes(role);
+
+            if (!isAdmin && !isStaff && !staffIds.has(email) && (!phone || !staffIds.has(phone)) && email !== 'fotoalaa21@gmail.com') {
+              dummyCustomersCount++;
+            }
+          }
+        }
       }
 
-      console.log(`[Admin Security] Successfully purged ${deletedCount} saved cards from Firestore.`);
+      counts['dummy_customers'] = dummyCustomersCount;
+      totalStandardDocs += dummyCustomersCount;
+
       return res.json({
         success: true,
-        deletedCount,
-        message: `تم حذف وتطهير ${deletedCount} بطاقة دفع قديمة من قاعدة البيانات بنجاح.`
+        counts,
+        totalDocuments: totalStandardDocs,
+        optionalCounts: {
+          products: counts['products'] || 0,
+          coupons: counts['coupons'] || 0,
+          curated_bundles: counts['curated_bundles'] || 0,
+          portfolio: counts['portfolio'] || 0
+        },
+        protectedCollections: [
+          'users (super_admin & employees)',
+          'fotoalaa21@gmail.com',
+          'employees',
+          'settings (including api_vault & bank_accounts)',
+          'site_config',
+          'cms_content'
+        ]
       });
     } catch (err: any) {
-      console.error("Error purging saved cards:", err);
-      return res.status(500).json({ error: err.message || "Failed to purge saved cards" });
+      console.error("Error generating dummy data preview:", err);
+      return res.status(500).json({ error: err.message || "Failed to preview dummy data" });
     }
   });
 
-  // 🛡️ GET /api/admin/secrets-status (requireAdmin: never returns full keys, only { configured, last4 })
-  app.get("/api/admin/secrets-status", async (req, res) => {
-    if (!(await requireAdminAuth(req, res))) return;
+  // 🛡️ SUPER ADMIN ONLY: Full JSON Backup endpoint before purge
+  app.get("/api/admin/purge-backup", requireSuperAdmin, async (req, res) => {
+    try {
+      const authHeader = req.headers.authorization || '';
+      const callerIdToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : null;
+      const adminOk = await isAdminDbAvailable();
 
+      const collectionsToBackup = [
+        'orders', 'order_audit_logs', 'payment_sessions', 'payment_events',
+        'complaints', 'contact_messages', 'support_messages', 'productReviews',
+        'carts', 'favorites', 'activity_logs', 'system_logs', 'site_stats',
+        'products', 'coupons', 'curated_bundles', 'portfolio'
+      ];
+
+      const backupData: Record<string, any[]> = {};
+      for (const colName of collectionsToBackup) {
+        if (adminOk) {
+          const snap = await safeAdminDb(() => adminDb.collection(colName).limit(1000).get());
+          backupData[colName] = snap ? snap.docs.map(d => ({ id: d.id, ...d.data() })) : [];
+        } else if (callerIdToken) {
+          const restDocs = await fetchCollectionViaRest(colName, callerIdToken, 500);
+          backupData[colName] = restDocs ? restDocs.map(d => ({ id: d.id, ...d.data })) : [];
+        } else {
+          backupData[colName] = [];
+        }
+      }
+
+      const today = new Date().toISOString().split('T')[0];
+      res.setHeader('Content-Type', 'application/json');
+      res.setHeader('Content-Disposition', `attachment; filename="alaa-clean-slate-backup-${today}.json"`);
+      return res.json({
+        backupDate: new Date().toISOString(),
+        exportedBy: 'super_admin',
+        data: backupData
+      });
+    } catch (err: any) {
+      console.error("Error creating purge backup:", err);
+      return res.status(500).json({ error: "Failed to generate backup JSON" });
+    }
+  });
+
+  // 🛡️ SUPER ADMIN ONLY: Execute batched purge of dummy test data (max 200 per batch)
+  app.post("/api/admin/purge-dummy-data", requireSuperAdmin, async (req, res) => {
+    try {
+      const confirmationWord = (req.body?.confirmationWord || '').trim();
+      if (confirmationWord !== 'تصفير' && confirmationWord !== 'حذف') {
+        return res.status(400).json({ 
+          error: "كلمة التأكيد غير صحيحة. يجب كتابة كلمة 'تصفير' أو 'حذف' باللغة العربية بدقة لتنفيذ المسح." 
+        });
+      }
+
+      console.log(`[Admin Clean Slate] Starting authorized dummy data purge by super_admin ${(req as any).user?.email}...`);
+
+      const authHeader = req.headers.authorization || '';
+      const callerIdToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : null;
+      const adminOk = await isAdminDbAvailable();
+
+      const deleteProducts = req.body?.deleteProducts === true;
+      const deleteCoupons = req.body?.deleteCoupons === true;
+      const deleteBundles = req.body?.deleteBundles === true;
+      const deletePortfolio = req.body?.deletePortfolio === true;
+
+      const targetCollections = [
+        // 1. Notifications
+        'user_notifications', 'promo_notifications', 'admin_notifications',
+        // 2. Orders & Checkout & Payments
+        'orders', 'order_audit_logs', 'idempotency_keys', 'payment_sessions', 'payment_events', 'designRequests',
+        // 3. Communications & Messages
+        'complaints', 'contact_messages', 'support_messages', 'manager_questions', 'chatLogs',
+        // 4. Reviews & Carts
+        'productReviews', 'carts', 'favorites',
+        // 5. Logs & History & Analytics
+        'activity_logs', 'system_logs', 'security_audit_logs', 'search_logs', 'spin_wheel_history',
+        'saas_subscription_logs', 'subscription_requests', 'site_stats', 'products_backups', 'order_counters',
+        ...(deleteProducts ? ['products'] : []),
+        ...(deleteCoupons ? ['coupons'] : []),
+        ...(deleteBundles ? ['curated_bundles'] : []),
+        ...(deletePortfolio ? ['portfolio'] : [])
+      ];
+
+      // Collections locked from client/REST writes by security rules (only Admin SDK can delete)
+      const serverOnlyLockedCollections = new Set(['payment_events', 'system_logs', 'site_stats']);
+
+      const report: Record<string, number> = {};
+      let totalDeleted = 0;
+      const batchLimit = 200;
+
+      // A. Purge standard dummy collections in batches of up to 200
+      for (const colName of targetCollections) {
+        let colDeleted = 0;
+        if (adminOk) {
+          try {
+            while (true) {
+              const snapshot = await adminDb.collection(colName).limit(batchLimit).get();
+              if (snapshot.empty) break;
+
+              // First delete subcollections safely in dedicated batches (avoids exceeding 500-op Firestore limit)
+              for (const doc of snapshot.docs) {
+                try {
+                  const subcols = await doc.ref.listCollections();
+                  for (const subcol of subcols) {
+                    while (true) {
+                      const subDocs = await subcol.limit(batchLimit).get();
+                      if (subDocs.empty) break;
+                      const subBatch = adminDb.batch();
+                      for (const sDoc of subDocs.docs) {
+                        subBatch.delete(sDoc.ref);
+                      }
+                      await subBatch.commit();
+                      if (subDocs.docs.length < batchLimit) break;
+                    }
+                  }
+                } catch (_) {}
+              }
+
+              const batch = adminDb.batch();
+              for (const doc of snapshot.docs) {
+                batch.delete(doc.ref);
+                colDeleted++;
+              }
+
+              await batch.commit();
+              if (snapshot.docs.length < batchLimit) break;
+            }
+          } catch (_) {}
+        } else if (callerIdToken && !serverOnlyLockedCollections.has(colName)) {
+          while (true) {
+            const restDocs = await fetchCollectionViaRest(colName, callerIdToken, batchLimit);
+            if (!restDocs || restDocs.length === 0) break;
+            let passDeleted = 0;
+            for (const d of restDocs) {
+              const ok = await deleteFirestoreResourceViaRest(d.resourceName, callerIdToken);
+              if (ok) {
+                colDeleted++;
+                passDeleted++;
+              }
+            }
+            if (passDeleted === 0 || restDocs.length < batchLimit) break;
+          }
+        }
+
+        report[colName] = colDeleted;
+        totalDeleted += colDeleted;
+      }
+
+      // B. Purge dummy customer accounts (strictly preserving super_admin, employees, and fotoalaa21@gmail.com)
+      let customersDeleted = 0;
+      const staffIdentifiers = new Set<string>(['fotoalaa21@gmail.com']);
+
+      if (adminOk) {
+        const empSnap = await safeAdminDb(() => adminDb.collection('employees').get());
+        if (empSnap) {
+          empSnap.docs.forEach(d => {
+            const data = d.data();
+            if (data.email) staffIdentifiers.add(String(data.email).toLowerCase().trim());
+            if (data.phone) staffIdentifiers.add(String(data.phone).trim());
+          });
+        }
+
+        const userSnap = await safeAdminDb(() => adminDb.collection('users').get());
+        if (userSnap) {
+          let batch = adminDb.batch();
+          let inBatch = 0;
+
+          for (const doc of userSnap.docs) {
+            const data = doc.data();
+            const email = String(data.email || '').toLowerCase().trim();
+            const phone = String(data.phone || '').trim();
+            const role = data.role;
+            const isAdmin = data.isAdmin === true || data.admin === true || role === 'super_admin' || role === 'admin';
+            const isStaff = ['super_admin', 'admin', 'sales', 'production', 'finance', 'support', 'content_manager', 'warehouse', 'viewer'].includes(role);
+
+            // 🛡️ STRICT WHITELIST GUARD: Never delete super_admin, staff, employees, or applet owner!
+            if (isAdmin || isStaff || staffIdentifiers.has(email) || (phone && staffIdentifiers.has(phone)) || email === 'fotoalaa21@gmail.com') {
+              continue;
+            }
+
+            batch.delete(doc.ref);
+            customersDeleted++;
+            inBatch++;
+
+            const uid = doc.id || data.uid;
+            if (uid && email !== 'fotoalaa21@gmail.com') {
+              adminAuth.deleteUser(uid).catch(() => {});
+            }
+
+            if (inBatch >= batchLimit) {
+              await batch.commit();
+              batch = adminDb.batch();
+              inBatch = 0;
+            }
+          }
+
+          if (inBatch > 0) {
+            await batch.commit();
+          }
+        }
+      } else if (callerIdToken) {
+        const restEmps = await fetchCollectionViaRest('employees', callerIdToken, 300);
+        if (restEmps) {
+          restEmps.forEach(d => {
+            if (d.data.email) staffIdentifiers.add(String(d.data.email).toLowerCase().trim());
+            if (d.data.phone) staffIdentifiers.add(String(d.data.phone).trim());
+          });
+        }
+        const restUsers = await fetchCollectionViaRest('users', callerIdToken, 500);
+        if (restUsers) {
+          for (const d of restUsers) {
+            const data = d.data;
+            const email = String(data.email || '').toLowerCase().trim();
+            const phone = String(data.phone || '').trim();
+            const role = data.role;
+            const isAdmin = data.isAdmin === true || data.admin === true || role === 'super_admin' || role === 'admin';
+            const isStaff = ['super_admin', 'admin', 'sales', 'production', 'finance', 'support', 'content_manager', 'warehouse', 'viewer'].includes(role);
+
+            if (isAdmin || isStaff || staffIdentifiers.has(email) || (phone && staffIdentifiers.has(phone)) || email === 'fotoalaa21@gmail.com') {
+              continue;
+            }
+
+            const ok = await deleteFirestoreResourceViaRest(d.resourceName, callerIdToken);
+            if (ok) {
+              customersDeleted++;
+            }
+          }
+        }
+      }
+
+      report['dummy_customers'] = customersDeleted;
+      totalDeleted += customersDeleted;
+
+      // C. Reset order and invoice counters
+      if (adminOk) {
+        await safeAdminDb(() =>
+          adminDb.collection('site_config').doc('order_counters').set({
+            lastOrderNumber: 1000,
+            lastInvoiceNumber: 1000,
+            resetAt: new Date().toISOString(),
+            resetBy: (req as any).user?.email || 'super_admin'
+          }, { merge: true })
+        );
+      }
+
+      console.log(`[Admin Clean Slate] Completed purge! Total ${totalDeleted} dummy documents removed.`);
+
+      return res.json({
+        success: true,
+        message: "تم مسح كافة البيانات التجريبية بنجاح بدفعات آمنة مع حماية المنتجات والمشرفين والإعدادات.",
+        report,
+        totalDeleted,
+        timestamp: new Date().toISOString()
+      });
+    } catch (err: any) {
+      console.error("Error purging dummy data:", err);
+      return res.status(500).json({ error: err.message || "Failed to purge dummy data" });
+    }
+  });
+
+  // 🛡️ GET /api/admin/secrets-status (Strictly Super Admin: never returns full keys, only { configured, last4 })
+  app.get("/api/admin/secrets-status", requireSuperAdmin, async (req, res) => {
     try {
       const keysToCheck = [
         'GEMINI_API_KEY',
@@ -5027,7 +7613,8 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
         'CLOUDINARY_CLOUD_NAME',
         'CLOUDINARY_API_KEY',
         'CLOUDINARY_API_SECRET',
-        'SAAS_SECRET_KEY'
+        'SAAS_SECRET_KEY',
+        'SHEETS_WEBHOOK_SECRET'
       ];
 
       const result: Record<string, { configured: boolean; last4: string }> = {};
@@ -5051,14 +7638,12 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
       return res.json({ success: true, secrets: result });
     } catch (err: any) {
       console.error("Error in /api/admin/secrets-status:", err);
-      return res.status(500).json({ error: err.message || "Failed to get secrets status" });
+      return res.status(500).json({ error: getFriendlyServerErrorMessage(err, "Failed to get secrets status") });
     }
   });
 
-  // 🛡️ POST /api/admin/secrets (requireAdmin: merges provided non-empty secrets into private_config/api_keys)
-  app.post("/api/admin/secrets", async (req, res) => {
-    if (!(await requireAdminAuth(req, res))) return;
-
+  // 🛡️ POST /api/admin/secrets (Strictly Super Admin: merges provided non-empty secrets into private_config/api_keys)
+  app.post("/api/admin/secrets", requireSuperAdmin, async (req, res) => {
     try {
       const allowed = [
         'GEMINI_API_KEY',
@@ -5066,14 +7651,14 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
         'CLOUDINARY_CLOUD_NAME',
         'CLOUDINARY_API_KEY',
         'CLOUDINARY_API_SECRET',
-        'SAAS_SECRET_KEY'
+        'SAAS_SECRET_KEY',
+        'SHEETS_WEBHOOK_SECRET'
       ];
 
       const toMerge: Record<string, string> = {};
       for (const k of allowed) {
         if (req.body[k] !== undefined && typeof req.body[k] === 'string') {
-          const val = req.body[k].trim();
-          // Empty string means "do not change"
+          const val = req.body[k].trim().slice(0, 500);
           if (val.length > 0) {
             toMerge[k] = val;
           }
@@ -5093,20 +7678,64 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
       });
     } catch (err: any) {
       console.error("Error in /api/admin/secrets:", err);
-      return res.status(500).json({ error: err.message || "Failed to update secrets" });
+      return res.status(500).json({ error: getFriendlyServerErrorMessage(err, "Failed to update secrets") });
     }
   });
 
-  // 🛡️ POST /api/admin/save-api-vault (Saves both secret keys and public settings using Firebase Admin SDK)
-  app.post("/api/admin/save-api-vault", async (req, res) => {
-    if (!(await requireAdminAuth(req, res))) return;
+  // 🛡️ GET /api/admin/api-vault-status (Strictly Super Admin: returns masked status ••••1234 for each secret)
+  app.get("/api/admin/api-vault-status", requireSuperAdmin, async (_req, res) => {
+    try {
+      const keysToCheck = [
+        'GEMINI_API_KEY',
+        'RESEND_API_KEY',
+        'CLOUDINARY_CLOUD_NAME',
+        'CLOUDINARY_API_KEY',
+        'CLOUDINARY_API_SECRET',
+        'SAAS_SECRET_KEY',
+        'SHEETS_WEBHOOK_SECRET',
+        'GOOGLE_MAPS_SERVER_KEY',
+        'EXCHANGE_RATE_API_KEY',
+        'IYZICO_API_KEY',
+        'IYZICO_SECRET_KEY',
+        'PAYTR_MERCHANT_ID',
+        'PAYTR_MERCHANT_KEY',
+        'PAYTR_MERCHANT_SALT',
+        'STRIPE_SECRET_KEY',
+        'STRIPE_WEBHOOK_SECRET'
+      ];
 
+      const status: Record<string, { configured: boolean; maskedLast4: string }> = {};
+      for (const k of keysToCheck) {
+        const val = await getSecret(k);
+        if (val && typeof val === 'string' && val.trim().length > 0) {
+          const trimmed = val.trim();
+          const last4 = trimmed.length > 4 ? trimmed.slice(-4) : trimmed;
+          status[k] = {
+            configured: true,
+            maskedLast4: `••••${last4}`
+          };
+        } else {
+          status[k] = {
+            configured: false,
+            maskedLast4: ''
+          };
+        }
+      }
+
+      return res.json({ success: true, status });
+    } catch (err: any) {
+      return res.status(500).json({ error: getFriendlyServerErrorMessage(err) });
+    }
+  });
+
+  // 🛡️ POST /api/admin/save-api-vault (Strictly Super Admin: Saves secret keys to settings/api_vault ONLY)
+  app.post("/api/admin/save-api-vault", requireSuperAdmin, async (req, res) => {
     try {
       const { secrets, publicKeys } = req.body || {};
       const now = new Date().toISOString();
-      const updatedByEmail = (req as any).user?.email || 'admin';
+      const updatedByEmail = (req as any).user?.email || 'super_admin';
 
-      // 1. Process and save secrets to private_config/api_keys
+      // 1. Process and save secrets strictly to settings/api_vault (and private_config/api_keys)
       if (secrets && typeof secrets === 'object') {
         const allowedSecrets = [
           'GEMINI_API_KEY',
@@ -5115,14 +7744,22 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
           'CLOUDINARY_API_KEY',
           'CLOUDINARY_API_SECRET',
           'SAAS_SECRET_KEY',
+          'SHEETS_WEBHOOK_SECRET',
           'GOOGLE_MAPS_SERVER_KEY',
-          'EXCHANGE_RATE_API_KEY'
+          'EXCHANGE_RATE_API_KEY',
+          'IYZICO_API_KEY',
+          'IYZICO_SECRET_KEY',
+          'PAYTR_MERCHANT_ID',
+          'PAYTR_MERCHANT_KEY',
+          'PAYTR_MERCHANT_SALT',
+          'STRIPE_SECRET_KEY',
+          'STRIPE_WEBHOOK_SECRET'
         ];
 
         const toMergeSecrets: Record<string, string> = {};
         for (const k of allowedSecrets) {
           if (secrets[k] !== undefined && typeof secrets[k] === 'string') {
-            const val = secrets[k].trim();
+            const val = secrets[k].trim().slice(0, 500);
             if (val.length > 0) {
               toMergeSecrets[k] = val;
             }
@@ -5132,15 +7769,38 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
         if (Object.keys(toMergeSecrets).length > 0) {
           toMergeSecrets.lastUpdated = now;
           toMergeSecrets.updatedBy = updatedByEmail;
+          await adminDb.collection("settings").doc("api_vault").set(toMergeSecrets, { merge: true });
           await adminDb.collection("private_config").doc("api_keys").set(toMergeSecrets, { merge: true });
           clearSecretsCache();
         }
       }
 
-      // 2. Process and save public keys to settings/public_keys
+      // 2. Process and save strictly allowlisted public keys to settings/public_keys (NEVER secrets)
       if (publicKeys && typeof publicKeys === 'object') {
+        const allowedPublicKeys = [
+          'VITE_CLOUDINARY_CLOUD_NAME',
+          'VITE_CLOUDINARY_UPLOAD_PRESET',
+          'VITE_GA_MEASUREMENT_ID',
+          'VITE_FB_PIXEL_ID',
+          'VITE_GOOGLE_MAPS_PLATFORM_API_KEY',
+          'VITE_VAPI_PUBLIC_KEY',
+          'VITE_VAPI_ASSISTANT_ID',
+          'googleMapsApiKey',
+          'cloudinaryCloudName',
+          'cloudinaryUploadPreset',
+          'gaMeasurementId',
+          'fbPixelId',
+          'vapiPublicKey',
+          'vapiAssistantId'
+        ];
+        const safePublic: Record<string, string> = {};
+        for (const pk of allowedPublicKeys) {
+          if (publicKeys[pk] !== undefined && typeof publicKeys[pk] === 'string') {
+            safePublic[pk] = publicKeys[pk].trim().slice(0, 500);
+          }
+        }
         const cleanPublic = cleanUndefined({
-          ...publicKeys,
+          ...safePublic,
           lastUpdated: now,
           updatedBy: updatedByEmail
         });
@@ -5149,16 +7809,124 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
 
       return res.json({
         success: true,
-        message: "تم حفظ ومزامنة كافة المفاتيح والإعدادات بنجاح في السيرفر وقاعدة البيانات!"
+        message: "تم حفظ المفاتيح السرية بأمان في الخزنة المحمية (settings/api_vault) على السيرفر فقط!"
       });
     } catch (err: any) {
       console.error("Error in /api/admin/save-api-vault:", err);
-      return res.status(500).json({ error: err.message || "Failed to save API vault settings" });
+      return res.status(500).json({ error: getFriendlyServerErrorMessage(err, "Failed to save API vault settings") });
     }
   });
 
-  // 🔍 Universal Key Verification / Ping API Endpoint (Admin Only)
-  app.post("/api/verify-keys", requireAdmin, async (req, res) => {
+  // 🛡️ POST /api/admin/test-payment-provider (Strictly Super Admin: Verifies provider keys in settings/api_vault)
+  app.post("/api/admin/test-payment-provider", requireSuperAdmin, async (req, res) => {
+    try {
+      const provider = String(req.body?.provider || 'none').toLowerCase() as PaymentProviderName;
+      if (provider === 'none') {
+        return res.json({ success: false, ready: false, message: "يرجى اختيار مزود دفع أولاً (iyzico / PayTR / Stripe)" });
+      }
+
+      if (provider === 'iyzico') {
+        const k = await getSecret('IYZICO_API_KEY');
+        const s = await getSecret('IYZICO_SECRET_KEY');
+        const ready = Boolean(k && s);
+        return res.json({
+          success: ready,
+          ready,
+          message: ready
+            ? "✅ مفاتيح iyzico مضبوطة في الخزنة المحمية وجاهزة للربط."
+            : "⚠️ مفاتيح IYZICO_API_KEY / IYZICO_SECRET_KEY غير مكتملة في الخزنة."
+        });
+      }
+
+      if (provider === 'paytr') {
+        const mId = await getSecret('PAYTR_MERCHANT_ID');
+        const mKey = await getSecret('PAYTR_MERCHANT_KEY');
+        const mSalt = await getSecret('PAYTR_MERCHANT_SALT');
+        const ready = Boolean(mId && mKey && mSalt);
+        return res.json({
+          success: ready,
+          ready,
+          message: ready
+            ? "✅ مفاتيح PayTR مضبوطة في الخزنة المحمية وجاهزة للربط."
+            : "⚠️ مفاتيح PayTR (Merchant ID / Key / Salt) غير مكتملة في الخزنة."
+        });
+      }
+
+      if (provider === 'stripe') {
+        const sk = await getSecret('STRIPE_SECRET_KEY');
+        const wh = await getSecret('STRIPE_WEBHOOK_SECRET');
+        const ready = Boolean(sk && wh);
+        return res.json({
+          success: ready,
+          ready,
+          message: ready
+            ? "✅ مفاتيح Stripe مضبوطة في الخزنة المحمية وجاهزة للربط."
+            : "⚠️ مفاتيح STRIPE_SECRET_KEY / STRIPE_WEBHOOK_SECRET غير مكتملة في الخزنة."
+        });
+      }
+
+      return res.status(400).json({ success: false, ready: false, message: "مزود دفع غير معروف" });
+    } catch (err: any) {
+      return res.status(500).json({ error: getFriendlyServerErrorMessage(err) });
+    }
+  });
+
+  // 🛡️ POST /api/admin/scrub-public-config (Strictly Super Admin: Scrubs any leaked secrets from public Firestore docs)
+  app.post("/api/admin/scrub-public-config", requireSuperAdmin, async (_req, res) => {
+    try {
+      const cleanedPaths: string[] = [];
+      const publicDocsToScan: Array<{ col: string; doc: string }> = [
+        { col: "site_config", doc: "homepage" },
+        { col: "site_config", doc: "main" },
+        { col: "settings", doc: "site_config" },
+        { col: "settings", doc: "public_keys" },
+        { col: "settings", doc: "commercial_settings" }
+      ];
+
+      for (const target of publicDocsToScan) {
+        try {
+          const docRef = adminDb.collection(target.col).doc(target.doc);
+          const snap = await docRef.get();
+          if (!snap.exists) continue;
+          const raw = snap.data() || {};
+
+          if (target.doc === "homepage" || target.doc === "site_config" || target.doc === "main") {
+            const sanitized = sanitizePublicSettings(raw);
+            await docRef.set(sanitized, { merge: false });
+            cleanedPaths.push(`${target.col}/${target.doc}`);
+          } else {
+            const copy = { ...raw };
+            let modified = false;
+            for (const k of Object.keys(copy)) {
+              if (
+                SECRET_KEY_NAMES.has(k) ||
+                /secret|private|api_key|apikey|token|password|webhook|vault/i.test(k)
+              ) {
+                delete copy[k];
+                modified = true;
+              }
+            }
+            if (modified) {
+              await docRef.set(copy, { merge: false });
+              cleanedPaths.push(`${target.col}/${target.doc}`);
+            }
+          }
+        } catch (_) {}
+      }
+
+      return res.json({
+        success: true,
+        cleanedPaths,
+        warning: "إن كنت أدخلتَ أي مفتاح سابقاً فاعتبره مكشوفاً وبدّله لدى المزوّد."
+      });
+    } catch (err: any) {
+      console.error("Error in /api/admin/scrub-public-config:", err);
+      return res.status(500).json({ error: getFriendlyServerErrorMessage(err) });
+    }
+  });
+
+  // 🔍 Universal Key Verification / Ping API Endpoint (Strictly Super Admin Only)
+  app.post("/api/verify-keys", requireSuperAdmin, async (req, res) => {
     const startTime = Date.now();
     try {
       const { service, key, extra } = req.body;
@@ -5550,61 +8318,76 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
     }
   });
 
-  // Serve public static files (manifest.json, icon.svg, PWA assets) directly with proper headers
+  // 🛡️ Explicitly block /assets/aistudio and internal markdown files with HTTP 404 before any static middleware
+  app.use('/assets/aistudio', (_req, res) => {
+    return res.status(404).send('Not Found');
+  });
+  app.use((req, res, next) => {
+    if (req.path.toLowerCase().startsWith('/assets/aistudio') || req.path.toLowerCase().endsWith('.md')) {
+      return res.status(404).send('Not Found');
+    }
+    next();
+  });
+
+  // Serve public static files (manifest.json, icon.svg, PWA assets) directly with proper Cache-Control headers
   app.use(express.static(path.join(process.cwd(), 'public'), {
     setHeaders: (res, filePath) => {
       if (filePath.endsWith('manifest.json')) {
         res.setHeader('Content-Type', 'application/manifest+json');
+        res.setHeader('Cache-Control', 'no-cache');
+      } else if (filePath.endsWith('service-worker.js') || filePath.endsWith('firebase-messaging-sw.js') || filePath.endsWith('.html')) {
+        res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+      } else if (/\.(png|jpg|jpeg|webp|svg|ico|woff2?|ttf|eot)$/i.test(filePath)) {
+        res.setHeader('Cache-Control', 'public, max-age=604800, stale-while-revalidate=86400');
       }
     }
   }));
 
   app.get('/manifest.json', (req, res) => {
     res.setHeader('Content-Type', 'application/manifest+json');
+    res.setHeader('Cache-Control', 'no-cache');
     res.sendFile(path.join(process.cwd(), 'public', 'manifest.json'));
   });
 
-  // XML Sitemap Endpoint for SEO and Search Engine Crawlers
-  app.get('/sitemap.xml', async (req, res) => {
+  // XML Sitemap Endpoint for SEO and Search Engine Crawlers (Unified & Dynamic)
+  app.get('/sitemap.xml', async (_req, res) => {
     try {
-      const host = req.get('host') || 'alaa-reklam.com';
-      const baseUrl = req.protocol + '://' + host;
-      
+      const baseUrl = (process.env.SITE_URL || 'https://alaa-reklam.com').trim().replace(/\/$/, '');
+      const todayIso = new Date().toISOString().split('T')[0];
+
       let xml = `<?xml version="1.0" encoding="UTF-8"?>\n`;
       xml += `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n`;
 
-      // Helper to match client-side slugify
-      const serverSlugify = (text: string): string => {
-        if (!text) return '';
-        return text
-          .toString()
-          .toLowerCase()
-          .trim()
-          .replace(/\s+/g, '-')
-          .replace(/[^\w\u0621-\u064A\u00C0-\u017F-]+/g, '')
-          .replace(/--+/g, '-')
-          .replace(/^-+/, '')
-          .replace(/-+$/, '');
-      };
+      const mainRoutes = [
+        { path: '/', changefreq: 'daily', priority: '1.0' },
+        { path: '/shop', changefreq: 'daily', priority: '0.9' },
+        { path: '/portfolio', changefreq: 'weekly', priority: '0.8' },
+        { path: '/calculator', changefreq: 'weekly', priority: '0.8' },
+        { path: '/about', changefreq: 'monthly', priority: '0.7' },
+        { path: '/contact', changefreq: 'monthly', priority: '0.7' },
+        { path: '/faq', changefreq: 'monthly', priority: '0.6' },
+        { path: '/coupons', changefreq: 'weekly', priority: '0.7' }
+      ];
 
-      const langs = ['ar', 'tr', 'en'];
-
-      // Static routes across all 3 languages
-      const staticPages = ['', 'shop', 'portfolio', 'about', 'contact', 'faq'];
-      
-      langs.forEach(lang => {
-        staticPages.forEach(page => {
-          const path = page ? `${lang}/${page}` : `${lang}/`;
-          xml += `  <url>\n`;
-          xml += `    <loc>${baseUrl}/${path}</loc>\n`;
-          xml += `    <changefreq>daily</changefreq>\n`;
-          xml += `    <priority>${page === '' ? '1.0' : '0.8'}</priority>\n`;
-          xml += `  </url>\n`;
-        });
+      mainRoutes.forEach(r => {
+        xml += `  <url>\n`;
+        xml += `    <loc>${baseUrl}${r.path}</loc>\n`;
+        xml += `    <lastmod>${todayIso}</lastmod>\n`;
+        xml += `    <changefreq>${r.changefreq}</changefreq>\n`;
+        xml += `    <priority>${r.priority}</priority>\n`;
+        xml += `  </url>\n`;
       });
 
-      // Fetch dynamic products from Firestore to ensure automatic sync upon creation/deletion
-      let productsList = PRODUCTS_DB;
+      CATEGORIES.forEach(cat => {
+        xml += `  <url>\n`;
+        xml += `    <loc>${baseUrl}/category/${cat.id}</loc>\n`;
+        xml += `    <lastmod>${todayIso}</lastmod>\n`;
+        xml += `    <changefreq>weekly</changefreq>\n`;
+        xml += `    <priority>0.8</priority>\n`;
+        xml += `  </url>\n`;
+      });
+
+      let productsList: any[] = PRODUCTS_DB;
       try {
         const snap = await adminDb.collection("products").get();
         if (!snap.empty) {
@@ -5613,21 +8396,16 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
             productsList = dbProds;
           }
         }
-      } catch (dbErr) {
-        console.warn("⚠️ Failed to load products from Firestore for sitemap, falling back to PRODUCTS_DB.", dbErr);
-      }
+      } catch (_) {}
 
-      // localized product details pages
       productsList.forEach(prod => {
-        langs.forEach(lang => {
-          const nameStr = lang === 'ar' ? prod.nameAr : prod.nameTr || prod.id;
-          const slug = serverSlugify(nameStr);
-          xml += `  <url>\n`;
-          xml += `    <loc>${baseUrl}/${lang}/product/${slug}-${prod.id}</loc>\n`;
-          xml += `    <changefreq>weekly</changefreq>\n`;
-          xml += `    <priority>0.7</priority>\n`;
-          xml += `  </url>\n`;
-        });
+        const lastMod = prod.updatedAt ? String(prod.updatedAt).split('T')[0] : todayIso;
+        xml += `  <url>\n`;
+        xml += `    <loc>${baseUrl}/product/${encodeURIComponent(String(prod.id))}</loc>\n`;
+        xml += `    <lastmod>${lastMod}</lastmod>\n`;
+        xml += `    <changefreq>weekly</changefreq>\n`;
+        xml += `    <priority>0.7</priority>\n`;
+        xml += `  </url>\n`;
       });
 
       xml += `</urlset>`;
@@ -5641,10 +8419,9 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
   });
 
   // Dynamic robots.txt Endpoint complying with search engine configurations
-  app.get('/robots.txt', (req, res) => {
+  app.get('/robots.txt', (_req, res) => {
     try {
-      const host = req.get('host') || 'alaa-reklam.com';
-      const baseUrl = req.protocol + '://' + host;
+      const baseUrl = (process.env.SITE_URL || 'https://alaa-reklam.com').trim().replace(/\/$/, '');
       const txt = [
         'User-agent: *',
         'Allow: /',
@@ -5652,6 +8429,9 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
         'Disallow: /admin',
         'Disallow: /checkout',
         'Disallow: /profile',
+        'Disallow: /cart',
+        'Disallow: /invoice',
+        'Disallow: /track',
         'Disallow: /api/',
         '',
         `Sitemap: ${baseUrl}/sitemap.xml`
@@ -5669,23 +8449,52 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
-        host: "0.0.0.0",
-        port: 3000,
+        host: HOST,
+        port: PORT,
         allowedHosts: true as const,
+        hmr: false,
+        ws: false as const,
       },
       appType: "spa",
     });
     app.use(vite.middlewares);
   } else {
     const distPath = path.join(process.cwd(), 'dist');
-    app.use(express.static(distPath));
-    app.get('*', (req, res) => {
+    app.use('/assets', express.static(path.join(distPath, 'assets'), {
+      immutable: true,
+      maxAge: '365d',
+      setHeaders: (res) => {
+        res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+      }
+    }));
+    app.use(express.static(distPath, {
+      setHeaders: (res, filePath) => {
+        if (filePath.endsWith('index.html') || filePath.endsWith('service-worker.js')) {
+          res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+        } else if (filePath.includes(`${path.sep}assets${path.sep}`)) {
+          res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+        } else if (/\.(png|jpg|jpeg|webp|svg|ico|woff2?|ttf|eot)$/i.test(filePath)) {
+          res.setHeader('Cache-Control', 'public, max-age=604800, stale-while-revalidate=86400');
+        }
+      }
+    }));
+    app.use((req, res, next) => {
+      if (req.method !== 'GET' && req.method !== 'HEAD') return next();
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
       res.sendFile(path.join(distPath, 'index.html'));
     });
   }
 
-  app.listen(PORT, "0.0.0.0", () => {
-    console.log(`Server running on port ${PORT}`);
+  const server = app.listen(PORT, HOST, () => {
+    console.log(`Server running on http://${HOST}:${PORT}`);
+  });
+
+  server.on('error', (err: any) => {
+    if (err.code === 'EADDRINUSE') {
+      console.error(`⚠️ Port ${PORT} already in use. Please wait or kill conflicting process.`);
+    } else {
+      console.error("⚠️ Server listen error:", err);
+    }
   });
 }
 

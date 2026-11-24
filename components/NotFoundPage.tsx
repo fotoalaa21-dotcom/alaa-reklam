@@ -112,15 +112,20 @@ export const NotFoundPage: React.FC<NotFoundPageProps> = ({ lang, setPage, onSea
         <div className="border-t border-slate-100 pt-4 text-[11px] text-slate-400 flex items-center justify-center gap-2">
           <span>{lang === 'ar' ? 'شركة علاء للطباعة والإعلان' : 'Alaa Reklam & Dijital Baskı'}</span>
           <span>•</span>
-          <a
-            href="https://wa.me/905362981504"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="text-emerald-600 hover:underline font-bold flex items-center gap-1"
+          <button
+            type="button"
+            onClick={() => {
+              try {
+                localStorage.setItem('alaa_active_dashboard_tab', 'support');
+              } catch (_) {}
+              window.dispatchEvent(new CustomEvent('alaa-switch-profile-tab', { detail: 'support' }));
+              setPage('profile');
+            }}
+            className="text-blue-600 hover:underline font-bold flex items-center gap-1 cursor-pointer"
           >
-            <MessageCircle className="w-3.5 h-3.5" />
-            <span>+90 536 298 15 04</span>
-          </a>
+            <Headphones className="w-3.5 h-3.5" />
+            <span>{lang === 'ar' ? 'المحادثة والدعم المباشر' : 'Canlı Destek'}</span>
+          </button>
         </div>
       </div>
     </div>

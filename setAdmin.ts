@@ -18,7 +18,7 @@ async function grantAdminClaim() {
     const user = await auth.getUserByEmail(TARGET_EMAIL);
     
     const claims = {
-      admin: TARGET_ROLE === 'super_admin' || TARGET_ROLE !== 'viewer',
+      admin: TARGET_ROLE === 'super_admin',
       role: TARGET_ROLE
     };
 

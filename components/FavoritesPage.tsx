@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { Product, Lang, CartItem, User } from '../types';
 import { PRODUCTS_DB, CATEGORIES } from '../constants';
 import ProductCard from './ProductCard';
@@ -30,53 +30,20 @@ export const FavoritesPage: React.FC<FavoritesPageProps> = React.memo(({
   const [activeFilter, setActiveFilter] = useState<'all' | 'discounted' | 'fast' | 'freeShipping'>('all');
   const [selectedCatId, setSelectedCatId] = useState<number | 'all'>('all');
   const [priceSort, setPriceSort] = useState<'default' | 'asc' | 'desc'>('default');
+  const [syncTick, setSyncTick] = useState(0);
 
-  // If user is not logged in, show Guest Login Prompt Card
-  if (!currentUser) {
-    return (
-      <div className="container mx-auto max-w-xl px-4 py-12 md:py-20 text-start">
-        <div className="bg-white rounded-3xl p-6 sm:p-8 border border-slate-200/80 shadow-xl space-y-6 text-center">
-          <div className="w-20 h-20 bg-rose-50 text-rose-500 rounded-full flex items-center justify-center text-3xl mx-auto shadow-inner">
-            <i className="fas fa-heart animate-pulse"></i>
-          </div>
-          <div className="space-y-2">
-            <h2 className="text-lg sm:text-xl font-black text-slate-800">
-              {isAr ? 'تسجيل الدخول مطلوب لعرض المفضلة 🔒' : 'Giriş Yapmanız Gerekiyor 🔒'}
-            </h2>
-            <p className="text-xs text-slate-500 leading-relaxed max-w-md mx-auto">
-              {isAr 
-                ? 'قائمة المفضلة مخصصة لحسابك المسجل لتتمكن من حفظ المنتجات والوصول إليها وسرعة طلبها من جميع أجهزتك.' 
-                : 'Favori listenize erişmek ve tüm cihazlarınızdan senkronize etmek için lütfen giriş yapın.'}
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={async () => {
-              try {
-                await signInWithGoogleAuth();
-              } catch (err) {
-                setPage('profile');
-              }
-            }}
-            className="w-full bg-slate-900 hover:bg-slate-800 text-white font-black text-xs sm:text-sm py-3.5 px-6 rounded-2xl shadow-lg transition duration-200 flex items-center justify-center gap-3 cursor-pointer"
-          >
-            <svg className="w-5 h-5 shrink-0" viewBox="0 0 24 24">
-              <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/>
-              <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/>
-              <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"/>
-              <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"/>
-            </svg>
-            <span>{isAr ? 'تسجيل الدخول بواسطة Google' : 'Google ile Giriş Yap'}</span>
-          </button>
-        </div>
-      </div>
-    );
-  }
+  useEffect(() => {
+    const handleSync = () => setSyncTick(t => t + 1);
+    window.addEventListener('alaa-products-synced', handleSync);
+    return () => window.removeEventListener('alaa-products-synced', handleSync);
+  }, []);
 
-  // Find actual product objects for favorites list
+  // Find actual product objects for favorites list (always called before any conditional return)
   const baseProducts = useMemo(() => {
-    return PRODUCTS_DB.filter(p => favorites.some(f => String(f) === String(p.id)));
-  }, [favorites]);
+    return PRODUCTS_DB.filter(p =>
+      favorites.some(f => String(f) === String(p.id) || (p.sku && String(f) === String(p.sku)))
+    );
+  }, [favorites, syncTick]);
 
   // Categories present in favorites
   const presentCategories = useMemo(() => {
@@ -121,6 +88,48 @@ export const FavoritesPage: React.FC<FavoritesPageProps> = React.memo(({
 
     return list;
   }, [baseProducts, searchQuery, activeFilter, selectedCatId, priceSort, isAr]);
+
+  // If user is not logged in, show Guest Login Prompt Card
+  if (!currentUser) {
+    return (
+      <div className="container mx-auto max-w-xl px-4 py-12 md:py-20 text-start">
+        <div className="bg-white rounded-3xl p-6 sm:p-8 border border-slate-200/80 shadow-xl space-y-6 text-center">
+          <div className="w-20 h-20 bg-rose-50 text-rose-500 rounded-full flex items-center justify-center text-3xl mx-auto shadow-inner">
+            <i className="fas fa-heart"></i>
+          </div>
+          <div className="space-y-2">
+            <h2 className="text-lg sm:text-xl font-extrabold text-slate-900">
+              {isAr ? 'تسجيل الدخول مطلوب لعرض المفضلة' : 'Giriş Yapmanız Gerekiyor'}
+            </h2>
+            <p className="text-xs text-slate-500 leading-relaxed max-w-md mx-auto">
+              {isAr 
+                ? 'قائمة المفضلة مخصصة لحسابك المسجل لتتمكن من حفظ المنتجات والوصول إليها وسرعة طلبها من جميع أجهزتك.' 
+                : 'Favori listenize erişmek ve tüm cihazlarınızdan senkronize etmek için lütfen giriş yapın.'}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={async () => {
+              try {
+                await signInWithGoogleAuth();
+              } catch (err) {
+                setPage('profile');
+              }
+            }}
+            className="w-full bg-white hover:bg-orange-50 text-slate-800 border-2 border-slate-200 hover:border-orange-400 font-black text-xs sm:text-sm py-3.5 px-6 rounded-2xl shadow-sm transition duration-200 flex items-center justify-center gap-3 cursor-pointer"
+          >
+            <svg className="w-5 h-5 shrink-0" viewBox="0 0 24 24">
+              <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/>
+              <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/>
+              <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"/>
+              <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"/>
+            </svg>
+            <span>{isAr ? 'تسجيل الدخول بواسطة Google' : 'Google ile Giriş Yap'}</span>
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   const handleAddProductToCart = (product: Product) => {
     addToCart({
@@ -175,8 +184,8 @@ export const FavoritesPage: React.FC<FavoritesPageProps> = React.memo(({
               className="bg-white border border-slate-200 rounded-xl py-2 px-2.5 text-xs font-bold text-slate-700 outline-none focus:border-amber-500 cursor-pointer shadow-2xs"
             >
               <option value="default">{isAr ? 'الافتراضي' : 'Varsayılan'}</option>
-              <option value="asc">{isAr ? 'السعر: من الأقل للأعلى ⬆️' : 'Fiyat: Artan ⬆️'}</option>
-              <option value="desc">{isAr ? 'السعر: من الأعلى للأقل ⬇️' : 'Fiyat: Azalan ⬇️'}</option>
+              <option value="asc">{isAr ? 'السعر: من الأقل للأعلى' : 'Fiyat: Artan'}</option>
+              <option value="desc">{isAr ? 'السعر: من الأعلى للأقل' : 'Fiyat: Azalan'}</option>
             </select>
           </div>
         </div>
@@ -201,11 +210,11 @@ export const FavoritesPage: React.FC<FavoritesPageProps> = React.memo(({
             onClick={() => setActiveFilter('fast')}
             className={`px-3.5 py-1.5 rounded-full border text-xs font-extrabold shrink-0 flex items-center gap-1.5 transition cursor-pointer ${
               activeFilter === 'fast' 
-                ? 'bg-orange-500 text-white border-orange-500 shadow-xs' 
+                ? 'bg-orange-600 text-white border-orange-600 shadow-xs' 
                 : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
             }`}
           >
-            <span className="text-orange-500">⚡</span>
+            <i className={`fas fa-bolt text-[11px] ${activeFilter === 'fast' ? 'text-white' : 'text-orange-600'}`}></i>
             <span>{isAr ? 'منتجات مميزة' : 'Fırsat & Avantajlı'}</span>
           </button>
 
@@ -214,11 +223,11 @@ export const FavoritesPage: React.FC<FavoritesPageProps> = React.memo(({
             onClick={() => setActiveFilter('discounted')}
             className={`px-3.5 py-1.5 rounded-full border text-xs font-extrabold shrink-0 flex items-center gap-1.5 transition cursor-pointer ${
               activeFilter === 'discounted' 
-                ? 'bg-rose-500 text-white border-rose-500 shadow-xs' 
+                ? 'bg-rose-600 text-white border-rose-600 shadow-xs' 
                 : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
             }`}
           >
-            <span className="text-rose-500 bg-rose-100 p-0.5 rounded-full text-[10px]">🏷️</span>
+            <i className={`fas fa-tag text-[10px] ${activeFilter === 'discounted' ? 'text-white' : 'text-rose-600'}`}></i>
             <span>{isAr ? 'كوبونات وخصومات' : 'Kuponlu & İndirimli'}</span>
           </button>
 
@@ -231,7 +240,7 @@ export const FavoritesPage: React.FC<FavoritesPageProps> = React.memo(({
                 : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
             }`}
           >
-            <i className="fas fa-truck text-[10px] text-emerald-500"></i>
+            <i className={`fas fa-truck text-[10px] ${activeFilter === 'freeShipping' ? 'text-white' : 'text-emerald-600'}`}></i>
             <span>{isAr ? 'شحن مجاني' : 'Kargo Bedava'}</span>
           </button>
         </div>
@@ -265,7 +274,7 @@ export const FavoritesPage: React.FC<FavoritesPageProps> = React.memo(({
                     : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
                 }`}
               >
-                <i className={`fas ${cat.icon || 'fa-tag'} text-[9px]`}></i>
+                <i className={`fas ${cat.icon || 'fa-tag'} text-[11px]`}></i>
                 <span>{isAr ? cat.nameAr : cat.nameTr}</span>
               </button>
             ))}
@@ -277,7 +286,7 @@ export const FavoritesPage: React.FC<FavoritesPageProps> = React.memo(({
       {favoriteProducts.length === 0 ? (
         <div className="bg-white rounded-3xl shadow-sm border border-slate-200/80 py-16 px-6 text-center max-w-lg mx-auto my-8 space-y-4">
           <div className="w-20 h-20 bg-rose-50 text-rose-500 rounded-full flex items-center justify-center text-3xl mx-auto shadow-inner">
-            <i className="fas fa-heart animate-pulse"></i>
+            <i className="fas fa-heart"></i>
           </div>
           <h3 className="text-lg font-black text-slate-800">
             {searchQuery 
@@ -293,7 +302,7 @@ export const FavoritesPage: React.FC<FavoritesPageProps> = React.memo(({
           </p>
           <button 
             onClick={() => setPage('shop')} 
-            className="mt-4 bg-[#f27a1a] hover:bg-orange-600 text-white font-black text-xs sm:text-sm px-8 py-3.5 rounded-2xl shadow-md transition-all duration-200 cursor-pointer inline-flex items-center gap-2"
+            className="mt-4 bg-brand hover:bg-orange-600 text-white font-black text-xs sm:text-sm px-8 py-3.5 rounded-2xl shadow-md transition-all duration-200 cursor-pointer inline-flex items-center gap-2"
           >
             <span>{isAr ? 'متابعة التسوّق' : 'Alışverişe Devam Et'}</span>
             <i className={`fas ${isAr ? 'fa-arrow-left' : 'fa-arrow-right'} text-xs`}></i>
@@ -375,18 +384,18 @@ export const FavoritesPage: React.FC<FavoritesPageProps> = React.memo(({
                     </div>
 
                     <div className="flex items-center gap-1 text-slate-500 font-bold text-[10px]">
-                      <i className="fas fa-box text-slate-400 text-[9px]"></i>
+                      <i className="fas fa-box text-slate-400 text-[11px]"></i>
                       <span>{isAr ? 'شحن مجاني' : 'Kargo Bedava'}</span>
                     </div>
 
                     <div className="pt-1 flex items-center gap-2 flex-wrap">
-                      <span className="text-xs text-slate-400 line-through font-mono">
+                      <span dir="ltr" className="text-xs text-slate-400 line-through font-mono inline-block">
                         {formatPrice(originalPrice)}
                       </span>
-                      <span className="text-sm md:text-base font-black text-orange-600 font-mono">
+                      <span dir="ltr" className="text-sm md:text-base font-black text-orange-600 font-mono inline-block">
                         {formatPrice(product.price || 0)}
                       </span>
-                      <span className="bg-red-500 text-white text-[9px] font-black px-1.5 py-0.5 rounded">
+                      <span className="bg-red-500 text-white text-[11px] font-black px-1.5 py-0.5 rounded">
                         -35%
                       </span>
                     </div>
@@ -395,9 +404,10 @@ export const FavoritesPage: React.FC<FavoritesPageProps> = React.memo(({
                       <button
                         type="button"
                         onClick={() => handleAddProductToCart(product)}
-                        className="flex-1 bg-orange-500 hover:bg-orange-600 text-white font-black text-xs py-2 px-4 rounded-xl transition text-center cursor-pointer active:scale-95 shadow-xs"
+                        className="flex-1 bg-orange-600 hover:bg-orange-700 text-white font-extrabold text-xs py-2 px-4 rounded-xl transition text-center cursor-pointer active:scale-95 shadow-xs inline-flex items-center justify-center gap-1.5"
                       >
-                        {isAr ? 'إضافة إلى السلة 🛒' : 'Sepete Ekle 🛒'}
+                        <i className="fas fa-shopping-cart text-[11px]"></i>
+                        <span>{isAr ? 'إضافة إلى السلة' : 'Sepete Ekle'}</span>
                       </button>
                     </div>
                   </div>
@@ -412,7 +422,7 @@ export const FavoritesPage: React.FC<FavoritesPageProps> = React.memo(({
                       alt={isAr ? product.nameAr : product.nameTr} 
                       className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
                       referrerPolicy="no-referrer" loading="lazy" decoding="async" />
-                    <div className="absolute bottom-1 right-1 bg-sky-500 text-white text-[8px] font-black rounded-full px-1.5 py-0.5 shadow-xs flex items-center gap-0.5">
+                    <div className="absolute bottom-1 right-1 bg-white/95 text-orange-700 border border-orange-200 text-[10px] font-bold rounded-md px-1.5 py-0.5 shadow-2xs flex items-center gap-0.5">
                       <span>3 {isAr ? 'سنوات ضمان' : 'Yıl Garanti'}</span>
                     </div>
                   </div>

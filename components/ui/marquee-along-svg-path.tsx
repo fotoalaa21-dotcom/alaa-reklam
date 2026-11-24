@@ -112,7 +112,7 @@ export function MarqueeAlongSvgPath({
                     {isAr ? item.titleAr : item.titleTr}
                   </span>
                   {(item.badgeAr || item.badgeTr) && (
-                    <span className="text-[9px] font-extrabold text-orange-600 dark:text-orange-400 group-hover:text-amber-100 transition-colors">
+                    <span className="text-[11px] font-extrabold text-orange-600 dark:text-orange-400 group-hover:text-amber-100 transition-colors">
                       {isAr ? item.badgeAr : item.badgeTr}
                     </span>
                   )}
@@ -147,7 +147,7 @@ export function MarqueeAlongSvgPath({
                     {isAr ? item.titleAr : item.titleTr}
                   </span>
                   {(item.badgeAr || item.badgeTr) && (
-                    <span className="text-[9px] font-extrabold text-amber-600 dark:text-amber-400 group-hover:text-orange-100 transition-colors">
+                    <span className="text-[11px] font-extrabold text-amber-600 dark:text-amber-400 group-hover:text-orange-100 transition-colors">
                       {isAr ? item.badgeAr : item.badgeTr}
                     </span>
                   )}

@@ -48,7 +48,7 @@ export function analyzePrintFile(file: File | null, fileNameStr?: string): Promi
         titleTr: '🎨 Profesyonel Kaynak Dosyası (PSD)',
         descAr: 'تم استلام الملف بصيغة التصميم الأصلية، سيقوم القسم الفني بفحصه وتجهيزه للطباعة.',
         descTr: 'Kaynak tasarım dosyası alındı. Teknik ekibimiz baskı öncesi kontrol sağlayacaktır.',
-        badgeClass: 'bg-blue-50 border-blue-300 text-blue-900',
+        badgeClass: 'bg-blue-50 border-blue-300 text-slate-900',
         iconClass: 'fas fa-layer-group text-blue-600'
       });
       return;
@@ -75,7 +75,7 @@ export function analyzePrintFile(file: File | null, fileNameStr?: string): Promi
               descAr: 'الصورة تتمتع بدقة عالية جداً (300+ DPI)، ومناسبة تماماً للطباعة الاحترافية بدقة ممتازة.',
               descTr: 'Görsel çözünürlüğü yüksek (300+ DPI). Kaliteli baskı üretimi için uygundur.',
               badgeClass: 'bg-emerald-50 border-emerald-300 text-emerald-900',
-              iconClass: 'fas fa-[#128c7e] text-[#128c7e]'
+              iconClass: 'fas fa-wa-dark text-wa-dark'
             });
           } else if (w >= 1000 || h >= 1000 || mp >= 0.8) {
             resolve({
@@ -113,7 +113,7 @@ export function analyzePrintFile(file: File | null, fileNameStr?: string): Promi
             descAr: 'سيقوم الفنيون بفحص الملف والتأكد من مطابقة الألوان والأبعاد.',
             descTr: 'Teknik ekibimiz dosya ebatlarını kontrol edecektir.',
             badgeClass: 'bg-slate-50 border-slate-200 text-slate-800',
-            iconClass: 'fas fa-[#128c7e] text-[#128c7e]'
+            iconClass: 'fas fa-wa-dark text-wa-dark'
           });
         };
         img.src = e.target?.result as string;

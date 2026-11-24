@@ -169,7 +169,7 @@ export function OrbitingCirclesGlobe({ lang = "ar" }: { lang?: "ar" | "tr" }) {
         <span className="text-xs font-black bg-gradient-to-r from-orange-600 via-amber-600 to-orange-600 bg-clip-text text-transparent">
           {isAr ? "علاء ريكلام 🚀" : "Alaa Reklam 🚀"}
         </span>
-        <span className="text-[9px] font-extrabold text-slate-500 dark:text-slate-400 mt-0.5">
+        <span className="text-[11px] font-extrabold text-slate-500 dark:text-slate-400 mt-0.5">
           {isAr ? "ابتكار الطباعة واللوحات" : "Baskı & Reklam Çözümleri"}
         </span>
       </motion.div>

@@ -11,9 +11,8 @@ export default defineConfig(() => {
       host: '0.0.0.0',
       strictPort: true,
       allowedHosts: true as const,
-      hmr: {
-        host: '0.0.0.0',
-      },
+      hmr: false,
+      ws: false as const,
     },
     plugins: [react()],
     esbuild: {
@@ -30,7 +29,41 @@ export default defineConfig(() => {
         '@': path.resolve(__dirname, '.'),
       },
       dedupe: ['react', 'react-dom', 'react-router-dom', 'motion'],
-    }
+    },
+    build: {
+      target: 'es2020',
+      cssCodeSplit: true,
+      chunkSizeWarningLimit: 900,
+      rollupOptions: {
+        output: {
+          manualChunks(id) {
+            if (id.includes('node_modules')) {
+              if (id.includes('/react/') || id.includes('/react-dom/') || id.includes('/react-router') || id.includes('/scheduler/')) {
+                return 'vendor-react';
+              }
+              if (id.includes('/firebase/') || id.includes('/@firebase/')) {
+                return 'vendor-firebase';
+              }
+              if (id.includes('/recharts/') || id.includes('/d3-')) {
+                return 'vendor-charts';
+              }
+              if (id.includes('/motion/') || id.includes('/framer-motion/')) {
+                return 'vendor-motion';
+              }
+              if (id.includes('/jspdf') || id.includes('/html2canvas') || id.includes('/jsbarcode') || id.includes('/qrcode')) {
+                return 'vendor-pdf';
+              }
+              if (id.includes('/xlsx')) {
+                return 'vendor-xlsx';
+              }
+              if (id.includes('/lucide-react')) {
+                return 'vendor-icons';
+              }
+            }
+          },
+        },
+      },
+    },
   };
 });
 

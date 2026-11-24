@@ -5,6 +5,25 @@ import { auth } from '../firebase';
 import { saveOrderToFirestore } from '../firebaseService';
 import { formatOrderId } from '../utils/orderUtils';
 
+const COMMON_SUGGESTIONS = [
+  { nameAr: "لوحة أكرليك نيون مضيئة", nameTr: "Işıklı Akrilik Neon Tabela", price: 1200, width: 100, height: 50 },
+  { nameAr: "حروف بارزة مضيئة (3D)", nameTr: "Işıklı Kutu Harf Tabela", price: 1500, width: 120, height: 60 },
+  { nameAr: "يافطة فينيل فلكس مضيء", nameTr: "Işıklı Vinil Germe Tabela", price: 800, width: 200, height: 100 },
+  { nameAr: "يافطة فينيل فلكس غير مضيء", nameTr: "Işıksız Vinil Germe Tabela", price: 500, width: 200, height: 100 },
+  { nameAr: "استكر لاصق للمحلات والزجاج", nameTr: "Cam Sticker & Folyo Baskı", price: 350, width: 100, height: 100 },
+  { nameAr: "تغليف واجهات مش (ثقوب)", nameTr: "Mesh Cephe Giydirme", price: 450, width: 300, height: 200 },
+  { nameAr: "بنر إعلاني مسلفن", nameTr: "Afiş & Banner Baskı", price: 200, width: 100, height: 100 },
+  { nameAr: "رول اب ستاند مع الطباعة", nameTr: "Roll-Up Stand Baskılı", price: 650, width: 85, height: 200 },
+  { nameAr: "لوحة لوكس خشب مع حفر CNC", nameTr: "Ahşap CNC Tabela", price: 1100, width: 100, height: 60 },
+  { nameAr: "لوحة لوكس مضاءة دبل", nameTr: "Çift Taraflı Işıklı Tabela", price: 1400, width: 80, height: 80 },
+  { nameAr: "لوحة معدنية ألومنيوم ديبوند", nameTr: "Debond Alüminyum Tabela", price: 950, width: 150, height: 80 },
+  { nameAr: "لوحة فوم (فوركس / ديكوتا)", nameTr: "Foreks Dekota Tabela", price: 400, width: 100, height: 100 },
+  { nameAr: "تصميم لوغو احترافي", nameTr: "Profesyonel Logo Tasarımı", price: 500 },
+  { nameAr: "كروت فيزيت فاخرة", nameTr: "Lüks Kartvizit Baskı", price: 300 },
+  { nameAr: "بروشورات إعلانية دبل", nameTr: "Reklam Broşürü", price: 450 },
+  { nameAr: "خدمة تركيب وتثبيت ميداني", nameTr: "Saha Montaj Hizmeti", price: 250 }
+];
+
 interface PersonalInvoicePOSProps {
   lang: Lang;
   users: User[];
@@ -49,6 +68,7 @@ export const PersonalInvoicePOS: React.FC<PersonalInvoicePOSProps> = ({
   const [customWidth, setCustomWidth] = useState<string>('');
   const [customHeight, setCustomHeight] = useState<string>('');
   const [customNote, setCustomNote] = useState<string>('');
+  const [showCustomSuggestions, setShowCustomSuggestions] = useState<boolean>(false);
 
   // Financial Options
   const [taxMode, setTaxMode] = useState<'none' | 'included' | 'add10'>('none');
@@ -58,6 +78,7 @@ export const PersonalInvoicePOS: React.FC<PersonalInvoicePOSProps> = ({
 
   // Status State
   const [isSaving, setIsSaving] = useState(false);
+  const [posError, setPosError] = useState<string | null>(null);
   const [createdOrder, setCreatedOrder] = useState<Order | null>(null);
   const [isDetectingLoc, setIsDetectingLoc] = useState(false);
 
@@ -170,6 +191,19 @@ export const PersonalInvoicePOS: React.FC<PersonalInvoicePOSProps> = ({
     setCatalogNote('');
   };
 
+  const getCustomItemCalculatedPrice = () => {
+    const priceNum = parseFloat(customPrice) || 0;
+    const qty = Math.max(1, customQty);
+    const w = parseFloat(customWidth);
+    const h = parseFloat(customHeight);
+    
+    if (w && h) {
+      const area = (w * h) / 10000;
+      return Number((priceNum * area * qty).toFixed(2));
+    }
+    return Number((priceNum * qty).toFixed(2));
+  };
+
   // Add Custom Item (For Field Measurements like 120x80cm signs, stickers, etc.)
   const handleAddCustomItem = () => {
     if (!customName.trim()) return;
@@ -184,11 +218,15 @@ export const PersonalInvoicePOS: React.FC<PersonalInvoicePOSProps> = ({
       specsText = `[قياسات ميدانية: ${w}×${h} سم] ${specsText}`.trim();
     }
 
+    const calculatedPrice = (w && h)
+      ? Number((priceNum * ((w * h) / 10000) * qty).toFixed(2))
+      : Number((priceNum * qty).toFixed(2));
+
     const newItem: CartItem = {
       id: `custom-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
       productId: 'custom-field-service',
       productName: customName.trim(),
-      price: priceNum * qty,
+      price: calculatedPrice,
       quantity: qty,
       width: w,
       height: h,
@@ -226,13 +264,14 @@ export const PersonalInvoicePOS: React.FC<PersonalInvoicePOSProps> = ({
 
   // Submit Order / Generate Personal Invoice
   const handleCreateOrder = async () => {
+    setPosError(null);
     if (!customerName.trim()) {
-      alert(isAr ? 'يرجى إدخال اسم الزبون أو الجهة المطلوبة' : 'Lütfen müşteri adını girin');
+      setPosError(isAr ? 'يرجى إدخال اسم الزبون أو الجهة المطلوبة' : 'Lütfen müşteri adını girin');
       return;
     }
 
     if (items.length === 0) {
-      alert(isAr ? 'يرجى إضافة منتج واحد على الأقل للطلب' : 'Lütfen en az bir ürün ekleyin');
+      setPosError(isAr ? 'يرجى إضافة منتج واحد على الأقل للطلب' : 'Lütfen en az bir ürün ekleyin');
       return;
     }
 
@@ -262,7 +301,7 @@ export const PersonalInvoicePOS: React.FC<PersonalInvoicePOSProps> = ({
       const newOrder: Order = {
         id: orderId,
         customerName: customerName.trim(),
-        customerPhone: customerPhone.trim() || '05000000000',
+        customerPhone: customerPhone.trim() || '',
         customerEmail: customerEmail.trim() || 'cash@alaareklam.com',
         detailedAddress: detailedAddress.trim() || 'تسليم مباشر / زيارة ميدانية',
         date: formattedDate,
@@ -304,7 +343,7 @@ export const PersonalInvoicePOS: React.FC<PersonalInvoicePOSProps> = ({
         }
       } catch (saveErr: any) {
         console.error("Error creating POS order:", saveErr);
-        alert(saveErr.message || (isAr ? 'حدث خطأ أثناء حفظ الفاتورة، يرجى التأكد من صلاحيات الأدمن' : 'Fatura kaydedilirken hata oluştu'));
+        setPosError(saveErr.message || (isAr ? 'حدث خطأ أثناء حفظ الفاتورة، يرجى التأكد من صلاحيات الأدمن' : 'Fatura kaydedilirken hata oluştu'));
         setIsSaving(false);
         return;
       }
@@ -316,7 +355,7 @@ export const PersonalInvoicePOS: React.FC<PersonalInvoicePOSProps> = ({
       onOrderCreated(savedPosOrder);
     } catch (err) {
       console.error('Error saving POS order:', err);
-      alert(isAr ? 'حدث خطأ أثناء حفظ الفاتورة، يرجى المحاولة مجدداً' : 'Fatura kaydedilirken hata oluştu');
+      setPosError(isAr ? 'حدث خطأ أثناء حفظ الفاتورة، يرجى المحاولة مجدداً' : 'Fatura kaydedilirken hata oluştu');
       setIsSaving(false);
     }
   };
@@ -324,7 +363,7 @@ export const PersonalInvoicePOS: React.FC<PersonalInvoicePOSProps> = ({
   // WhatsApp Link Generator for Direct Receipt
   const getWhatsAppReceiptLink = (order: Order) => {
     const cleanPhone = order.customerPhone.replace(/\D/g, '');
-    const recipientPhone = cleanPhone.length >= 10 ? cleanPhone : '905388880000';
+    const recipientPhone = cleanPhone.length >= 10 ? cleanPhone : '905360618314';
 
     let msg = `*مطبعة وشركة علاء ريكلام (Alaa Reklam)* 🏢\n`;
     msg += `📄 *فاتورة طلب شخصي - رقم: #${order.id}*\n`;
@@ -399,8 +438,8 @@ export const PersonalInvoicePOS: React.FC<PersonalInvoicePOSProps> = ({
 
         <div className="flex items-center gap-3 shrink-0 self-end sm:self-auto">
           <div className="text-end bg-slate-800/80 px-4 py-2 rounded-2xl border border-slate-700/60">
-            <span className="block text-[9px] text-slate-400 font-bold">{isAr ? 'إجمالي العناصر' : 'Toplam Öğe'}</span>
-            <span className="font-black text-xs text-amber-400 font-mono">{items.length} {isAr ? 'منتجات' : 'ürün'} ({finalTotal} TL)</span>
+            <span className="block text-[11px] text-slate-400 font-bold">{isAr ? 'إجمالي العناصر' : 'Toplam Öğe'}</span>
+            <span className="font-black text-xs text-amber-400 font-mono">{items.length} {isAr ? 'منتجات' : 'ürün'} (<span dir="ltr" className="inline-block">{finalTotal} TL</span>)</span>
           </div>
 
           <button
@@ -522,7 +561,7 @@ export const PersonalInvoicePOS: React.FC<PersonalInvoicePOSProps> = ({
                   type="text"
                   value={detailedAddress}
                   onChange={(e) => setDetailedAddress(e.target.value)}
-                  placeholder={isAr ? 'مثال: إسطنبول - الفاتح - الشارع العام' : 'Örn: İstanbul - Fatih'}
+                  placeholder={isAr ? 'مثال: مرسين - طوروسلار - حي دميرطاش' : 'Örn: Mersin - Toroslar - Demirtaş Mah.'}
                   className="w-full bg-slate-50 border border-slate-200 rounded-2xl px-4 py-2.5 text-xs font-bold text-slate-800 focus:bg-white focus:border-amber-500 outline-none transition"
                 />
               </div>
@@ -643,7 +682,7 @@ export const PersonalInvoicePOS: React.FC<PersonalInvoicePOSProps> = ({
                                     <div className="text-[10px] text-slate-400 font-mono">#{p.id}</div>
                                   </div>
                                 </div>
-                                <span className="text-xs font-black text-amber-600 font-mono shrink-0">{p.price || 150} TL</span>
+                                <span dir="ltr" className="text-xs font-black text-amber-600 font-mono shrink-0">{p.price || 150} TL</span>
                               </div>
                             ))
                           )}
@@ -692,7 +731,7 @@ export const PersonalInvoicePOS: React.FC<PersonalInvoicePOSProps> = ({
                             {isAr ? selectedProd.nameAr : selectedProd.nameTr}
                           </h4>
                           <span className="text-[11px] font-extrabold text-slate-500">
-                            {isAr ? 'السعر الافتراضي:' : 'Birim Fiyat:'} <span className="text-emerald-600 font-mono font-black">{selectedProd.price || 150} TL</span>
+                            {isAr ? 'السعر الافتراضي:' : 'Birim Fiyat:'} <span dir="ltr" className="text-emerald-600 font-mono font-black inline-block">{selectedProd.price || 150} TL</span>
                           </span>
                         </div>
                         <button
@@ -790,7 +829,7 @@ export const PersonalInvoicePOS: React.FC<PersonalInvoicePOSProps> = ({
             {addMode === 'custom' && (
               <div className="bg-amber-50/70 p-4 rounded-2xl border border-amber-200 space-y-3">
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <div className="sm:col-span-2">
+                  <div className="sm:col-span-2 relative">
                     <label className="block text-[11px] font-black text-amber-900 mb-1">
                       {isAr ? 'اسم المنتج / الخدمة الميدانية *' : 'Özel Ürün / Hizmet Adı *'}
                     </label>
@@ -798,14 +837,80 @@ export const PersonalInvoicePOS: React.FC<PersonalInvoicePOSProps> = ({
                       type="text"
                       placeholder={isAr ? 'مثال: لوحة أكرليك نيون مضاءة + تركيب' : 'Örn: Işıklı Pleksi Tabela'}
                       value={customName}
+                      onFocus={() => setShowCustomSuggestions(true)}
+                      onBlur={() => {
+                        // Small timeout to allow clicking a suggestion before closing
+                        setTimeout(() => setShowCustomSuggestions(false), 250);
+                      }}
                       onChange={(e) => setCustomName(e.target.value)}
                       className="w-full bg-white border border-amber-200 rounded-xl px-3 py-2 text-xs font-bold text-slate-800 outline-none focus:border-amber-500"
                     />
+
+                    {/* Autocomplete Suggestions Dropdown */}
+                    {showCustomSuggestions && (
+                      <div className="absolute left-0 right-0 top-full mt-1.5 bg-white border border-amber-300 rounded-2xl shadow-xl z-50 max-h-56 overflow-y-auto p-2 space-y-1 animate-fade-in custom-scrollbar text-start">
+                        <div className="text-[10px] text-slate-400 font-bold px-2 py-1 border-b border-slate-100 flex justify-between items-center">
+                          <span>{isAr ? '💡 مساعد الخيارات السريعة:' : '💡 Akıllı Asistan Önerileri:'}</span>
+                          <span className="text-[11px] bg-amber-50 text-amber-700 px-1.5 py-0.2 rounded font-extrabold">{isAr ? 'مقترحات' : 'Öneriler'}</span>
+                        </div>
+                        {(() => {
+                          const q = customName.toLowerCase().trim();
+                          const filtered = q === '' 
+                            ? COMMON_SUGGESTIONS 
+                            : COMMON_SUGGESTIONS.filter(item => 
+                                item.nameAr.toLowerCase().includes(q) || 
+                                item.nameTr.toLowerCase().includes(q)
+                              );
+
+                          if (filtered.length === 0) {
+                            return (
+                              <div className="p-3 text-center text-[11px] text-slate-500 font-bold">
+                                {isAr ? 'لم يتم العثور على نتائج، تابع الكتابة...' : 'Sonuç bulunamadı'}
+                              </div>
+                            );
+                          }
+
+                          return filtered.map((s, idx) => (
+                            <button
+                              key={idx}
+                              type="button"
+                              onMouseDown={() => {
+                                setCustomName(isAr ? s.nameAr : s.nameTr);
+                                if (s.price) setCustomPrice(String(s.price));
+                                if (s.width) setCustomWidth(String(s.width));
+                                if (s.height) setCustomHeight(String(s.height));
+                                setShowCustomSuggestions(false);
+                              }}
+                              className="w-full text-start p-2 rounded-xl hover:bg-amber-50/70 cursor-pointer flex items-center justify-between transition gap-2 border border-transparent hover:border-amber-100"
+                            >
+                              <div className="min-w-0">
+                                <div className="text-xs font-black text-slate-800 truncate">
+                                  {isAr ? s.nameAr : s.nameTr}
+                                </div>
+                                {s.width && s.height && (
+                                  <div className="text-[11px] text-amber-600 font-bold font-mono">
+                                    📐 {s.width}×{s.height} cm ({(s.width * s.height / 10000).toFixed(2)} m²)
+                                  </div>
+                                )}
+                              </div>
+                              {s.price && (
+                                <span dir="ltr" className="text-[10px] font-black text-emerald-600 font-mono bg-emerald-50 px-2 py-0.5 rounded border border-emerald-100 shrink-0 inline-block">
+                                  {s.price} TL
+                                </span>
+                              )}
+                            </button>
+                          ));
+                        })()}
+                      </div>
+                    )}
                   </div>
 
                   <div>
                     <label className="block text-[11px] font-black text-amber-900 mb-1">
-                      {isAr ? 'السعر الافرادي (TL) *' : 'Birim Fiyat (TL) *'}
+                      {customWidth && customHeight 
+                        ? (isAr ? 'سعر المتر المربع (TL) *' : 'Metrekare Fiyatı (TL) *')
+                        : (isAr ? 'السعر الافرادي (TL) *' : 'Birim Fiyat (TL) *')
+                      }
                     </label>
                     <input
                       type="number"
@@ -865,6 +970,34 @@ export const PersonalInvoicePOS: React.FC<PersonalInvoicePOSProps> = ({
                   </div>
                 </div>
 
+                {/* Real-time Calculation Helper Info Badge */}
+                {customWidth && customHeight && customPrice && (
+                  <div className="bg-amber-100/60 border border-amber-300 rounded-xl p-2.5 text-[11px] text-amber-900 font-bold space-y-1 animate-fade-in text-start">
+                    <div className="flex items-center gap-1.5 text-amber-800">
+                      <i className="fas fa-calculator text-amber-600"></i>
+                      <span>{isAr ? 'تفاصيل الحساب التلقائي بالمتر المربع:' : 'Otomatik Metrekare Hesabı Detayları:'}</span>
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center text-[10px] bg-white/70 p-2 rounded-lg font-mono">
+                      <div>
+                        <span className="block text-slate-400 font-sans text-[11px]">{isAr ? 'المساحة الإجمالية' : 'Toplam Alan'}</span>
+                        <span className="font-extrabold text-slate-800">{(parseFloat(customWidth) * parseFloat(customHeight) / 10000).toFixed(2)} m²</span>
+                      </div>
+                      <div>
+                        <span className="block text-slate-400 font-sans text-[11px]">{isAr ? 'سعر المتر' : 'M² Fiyatı'}</span>
+                        <span dir="ltr" className="font-extrabold text-slate-800">{customPrice} TL</span>
+                      </div>
+                      <div>
+                        <span className="block text-slate-400 font-sans text-[11px]">{isAr ? 'الكمية' : 'Adet'}</span>
+                        <span className="font-extrabold text-slate-800">x{customQty}</span>
+                      </div>
+                      <div className="bg-amber-600/15 rounded px-1.5 py-0.5 border border-amber-600/20">
+                        <span className="block text-amber-700 font-sans text-[11px]">{isAr ? 'السعر الإجمالي' : 'Toplam Tutar'}</span>
+                        <span dir="ltr" className="font-black text-amber-950">{getCustomItemCalculatedPrice()} TL</span>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
                 <div>
                   <label className="block text-[11px] font-black text-amber-900 mb-1">
                     {isAr ? 'تفاصيل ومواصفات إضافية:' : 'Ek Detaylar:'}
@@ -881,10 +1014,15 @@ export const PersonalInvoicePOS: React.FC<PersonalInvoicePOSProps> = ({
                 <button
                   type="button"
                   onClick={handleAddCustomItem}
-                  className="w-full bg-amber-600 hover:bg-amber-700 text-white font-black text-xs py-2.5 rounded-xl shadow-xs transition flex items-center justify-center gap-2 cursor-pointer"
+                  className="w-full bg-amber-600 hover:bg-amber-700 text-white font-black text-xs py-2.5 rounded-xl shadow-xs transition flex items-center justify-center gap-2 cursor-pointer active:scale-95"
                 >
-                  <i className="fas fa-ruler-combined text-white"></i>
-                  <span>{isAr ? 'إضافة الخدمة الميدانية المخصصة' : 'Özel Ölçülü Hizmeti Ekle'}</span>
+                  <i className="fas fa-plus-circle text-white"></i>
+                  <span>
+                    {isAr 
+                      ? `إضافة الخدمة الميدانية بقيمة (${getCustomItemCalculatedPrice()} TL)` 
+                      : `Özel Ölçülü Hizmeti Ekle (${getCustomItemCalculatedPrice()} TL)`
+                    }
+                  </span>
                 </button>
               </div>
             )}
@@ -916,7 +1054,7 @@ export const PersonalInvoicePOS: React.FC<PersonalInvoicePOSProps> = ({
                         <div>
                           <h4 className="font-extrabold text-xs text-slate-800">{item.productName}</h4>
                           <div className="flex items-center gap-2 text-[10px] text-slate-500 font-bold mt-0.5">
-                            <span>{item.quantity} × {Math.round(item.price / item.quantity)} TL</span>
+                            <span dir="ltr">{item.quantity} × {Number((item.price / item.quantity).toFixed(2))} TL</span>
                             {item.width && item.height && (
                               <span className="text-amber-700 bg-amber-50 px-1.5 py-0.2 rounded font-mono">
                                 📐 {item.width}x{item.height}cm
@@ -930,7 +1068,7 @@ export const PersonalInvoicePOS: React.FC<PersonalInvoicePOSProps> = ({
                       </div>
 
                       <div className="flex items-center gap-3">
-                        <span className="font-black text-xs text-slate-900 font-mono">
+                        <span dir="ltr" className="font-black text-xs text-slate-900 font-mono inline-block">
                           {item.price} TL
                         </span>
                         <button
@@ -961,10 +1099,10 @@ export const PersonalInvoicePOS: React.FC<PersonalInvoicePOSProps> = ({
               <span>{isAr ? 'الحساب الإجمالي وطريقة الدفع' : 'Ödeme & Toplam Hesap'}</span>
             </h3>
 
-            {/* Tax Settings */}
+            {/* Service / Price Mode Settings */}
             <div className="space-y-1.5">
               <label className="block text-xs font-black text-slate-700">
-                {isAr ? 'الضريبة المضافة (KDV):' : 'KDV Durumu:'}
+                {isAr ? 'رسوم الخدمة أو النسبة الإضافية:' : 'Ek Ücret Durumu:'}
               </label>
               <div className="grid grid-cols-3 gap-1.5 bg-slate-100 p-1 rounded-xl text-[11px] font-bold">
                 <button
@@ -974,7 +1112,7 @@ export const PersonalInvoicePOS: React.FC<PersonalInvoicePOSProps> = ({
                     taxMode === 'none' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-500'
                   }`}
                 >
-                  {isAr ? 'بدون ضريبة' : 'KDV\'siz'}
+                  {isAr ? 'سعر عادي' : 'Standart'}
                 </button>
                 <button
                   type="button"
@@ -983,7 +1121,7 @@ export const PersonalInvoicePOS: React.FC<PersonalInvoicePOSProps> = ({
                     taxMode === 'included' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-500'
                   }`}
                 >
-                  {isAr ? 'شاملة الضريبة' : 'Dahil'}
+                  {isAr ? 'السعر الصافي' : 'Net'}
                 </button>
                 <button
                   type="button"
@@ -992,7 +1130,7 @@ export const PersonalInvoicePOS: React.FC<PersonalInvoicePOSProps> = ({
                     taxMode === 'add10' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-500'
                   }`}
                 >
-                  {isAr ? '+ 10% ضريبة' : '+ %10 KDV'}
+                  {isAr ? '+ 10% خدمة' : '+ %10 Hizmet'}
                 </button>
               </div>
             </div>
@@ -1061,7 +1199,7 @@ export const PersonalInvoicePOS: React.FC<PersonalInvoicePOSProps> = ({
                 )}
 
                 <label className={`flex items-center justify-between p-2.5 rounded-2xl border text-xs font-bold cursor-pointer transition ${
-                  paymentMethod === 'transfer' ? 'bg-blue-50 border-blue-300 text-blue-900' : 'bg-slate-50 border-slate-200 text-slate-700'
+                  paymentMethod === 'transfer' ? 'bg-blue-50 border-blue-300 text-slate-900' : 'bg-slate-50 border-slate-200 text-slate-700'
                 }`}>
                   <div className="flex items-center gap-2">
                     <input
@@ -1081,28 +1219,35 @@ export const PersonalInvoicePOS: React.FC<PersonalInvoicePOSProps> = ({
             <div className="bg-slate-50 p-4 rounded-2xl space-y-2 text-xs border border-slate-200/80">
               <div className="flex justify-between text-slate-500 font-bold">
                 <span>{isAr ? 'المجموع الفرعي:' : 'Ara Toplam:'}</span>
-                <span className="font-mono text-slate-800">{subtotal} TL</span>
+                <span dir="ltr" className="font-mono text-slate-800">{subtotal} TL</span>
               </div>
 
               {taxAmount > 0 && (
                 <div className="flex justify-between text-slate-500 font-bold">
-                  <span>{isAr ? 'الضريبة (10% KDV):' : 'KDV (%10):'}</span>
-                  <span className="font-mono text-slate-800">+{taxAmount} TL</span>
+                  <span>{isAr ? 'رسوم خدمة (10%):' : 'Hizmet Bedeli (%10):'}</span>
+                  <span dir="ltr" className="font-mono text-slate-800">+{taxAmount} TL</span>
                 </div>
               )}
 
               {discountVal > 0 && (
                 <div className="flex justify-between text-emerald-600 font-bold">
                   <span>{isAr ? 'خصم الكاش:' : 'Nakit İndirimi:'}</span>
-                  <span className="font-mono">-{discountVal} TL</span>
+                  <span dir="ltr" className="font-mono">-{discountVal} TL</span>
                 </div>
               )}
 
               <div className="border-t border-slate-200 pt-2 flex justify-between items-center text-slate-900 font-black">
                 <span className="text-sm">{isAr ? 'المبلغ الإجمالي:' : 'Genel Toplam:'}</span>
-                <span className="text-lg font-mono text-amber-600">{finalTotal} TL</span>
+                <span dir="ltr" className="text-lg font-mono text-amber-600">{finalTotal} TL</span>
               </div>
             </div>
+
+            {posError && (
+              <div className="bg-rose-50 border border-rose-200 text-rose-800 px-3.5 py-2.5 rounded-xl text-xs font-bold flex items-center justify-between gap-2">
+                <span>⚠️ {posError}</span>
+                <button type="button" onClick={() => setPosError(null)} className="text-rose-500 hover:text-rose-700 cursor-pointer">✕</button>
+              </div>
+            )}
 
             {/* Submit Button */}
             <button

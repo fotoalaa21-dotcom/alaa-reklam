@@ -28,7 +28,7 @@ const About: React.FC<AboutProps> = ({ lang, setPage }) => {
             <span>{isAr ? 'منذ عام 1997' : '1997\'den Beri'}</span>
           </div>
           
-          <h1 className="text-3xl md:text-5xl font-black text-slate-900 tracking-tight leading-tight">
+          <h1 className="text-2xl md:text-4xl font-extrabold text-slate-800 tracking-tight leading-tight">
             {isAr ? 'شركة علاء للإعلانات والطباعة الرقمية' : 'Alaa Reklam ve Dijital Baskı Şirketi'}
           </h1>
           
@@ -77,9 +77,9 @@ const About: React.FC<AboutProps> = ({ lang, setPage }) => {
             </div>
 
             <div className="space-y-4 pt-6">
-              <div className="p-5 bg-slate-900 text-white rounded-2xl">
-                <p className="text-2xl font-black text-orange-400">100%</p>
-                <p className="text-xs text-slate-300 font-medium mt-1">
+              <div className="p-5 bg-orange-50/90 text-slate-800 border border-orange-200/80 rounded-2xl">
+                <p className="text-2xl font-extrabold text-orange-600">100%</p>
+                <p className="text-xs text-slate-600 font-semibold mt-1">
                   {isAr ? 'ضمان الجودة والدقة' : 'Kalite Garantisi'}
                 </p>
               </div>
@@ -118,7 +118,7 @@ const About: React.FC<AboutProps> = ({ lang, setPage }) => {
             </div>
 
             <div className="space-y-3">
-              <div className="w-12 h-12 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center text-xl font-bold">
+              <div className="w-12 h-12 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center text-xl font-bold">
                 <i className="fas fa-pen-nib"></i>
               </div>
               <h4 className="text-lg font-bold text-slate-900">
@@ -161,7 +161,7 @@ const About: React.FC<AboutProps> = ({ lang, setPage }) => {
           <button
             type="button"
             onClick={handleContactClick}
-            className="bg-slate-900 hover:bg-slate-800 text-white font-bold text-sm px-6 py-3.5 rounded-xl transition duration-300 shadow-sm cursor-pointer shrink-0"
+            className="bg-orange-600 hover:bg-orange-700 text-white font-bold text-sm px-6 py-3.5 rounded-xl transition duration-300 shadow-sm shadow-orange-600/20 cursor-pointer shrink-0"
           >
             {isAr ? 'التواصل مع قسم المبيعات' : 'İletişime Geçin'}
           </button>

@@ -1,12 +1,17 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Lang, ChatMessage, Product } from '../types';
 import { PRODUCTS_DB, CONTACT_INFO } from '../constants';
+import { useSiteConfig } from '../SiteConfigContext';
+import { getEnabledValidBankAccounts } from '../utils/paymentSecurity';
 import { Button } from './ui/button';
 import { Badge } from './ui/badge';
 import { Card } from './ui/card';
 
 interface AIChatProps {
   lang: Lang;
+  setPage?: (page: string) => void;
+  initialQuery?: string;
+  onConsumedInitialQuery?: () => void;
   onAddToCart?: (product: Product) => void;
   onAddToFavorites?: (productId: string) => void;
   onSelectProduct?: (productId: string) => void;
@@ -14,10 +19,14 @@ interface AIChatProps {
 
 export const AIChat: React.FC<AIChatProps> = ({
   lang,
+  setPage,
+  initialQuery,
+  onConsumedInitialQuery,
   onAddToCart,
   onAddToFavorites,
   onSelectProduct
 }) => {
+  const { siteConfig } = useSiteConfig();
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   const showToast = (msg: string) => {
@@ -63,13 +72,30 @@ export const AIChat: React.FC<AIChatProps> = ({
     scrollToBottom();
   }, [messages, isTyping]);
 
+  const lastHandledInitialRef = useRef<string>('');
+  useEffect(() => {
+    const cleanQ = (initialQuery || '').trim();
+    if (cleanQ && cleanQ !== lastHandledInitialRef.current) {
+      lastHandledInitialRef.current = cleanQ;
+      const userMsg: ChatMessage = {
+        id: `init_${Date.now()}`,
+        text: cleanQ,
+        sender: 'user',
+        timestamp: new Date()
+      };
+      setMessages(prev => [...prev, userMsg]);
+      generateAIResponse(cleanQ);
+      onConsumedInitialQuery?.();
+    }
+  }, [initialQuery]);
+
   const handleAddToCartClick = (prod: Product) => {
     if (onAddToCart) {
       onAddToCart(prod);
     } else {
       window.dispatchEvent(new CustomEvent('alaa-add-to-cart', { detail: { product: prod, quantity: 1 } }));
     }
-    showToast(lang === 'ar' ? `تمت إضافة "${prod.nameAr}" إلى سلة المشتريات 🛒` : `"${prod.nameTr}" sepete eklendi 🛒`);
+    showToast(lang === 'ar' ? `تمت إضافة "${prod.nameAr}" إلى سلة المشتريات` : `"${prod.nameTr}" sepete eklendi`);
   };
 
   const handleAddToFavClick = (prodId: string, prodName: string) => {
@@ -78,7 +104,7 @@ export const AIChat: React.FC<AIChatProps> = ({
     } else {
       window.dispatchEvent(new CustomEvent('alaa-add-to-favorite', { detail: { productId: prodId } }));
     }
-    showToast(lang === 'ar' ? `تمت إضافة "${prodName}" إلى قائمة المفضلة ❤️` : `"${prodName}" favorilere eklendi ❤️`);
+    showToast(lang === 'ar' ? `تمت إضافة "${prodName}" إلى قائمة المفضلة` : `"${prodName}" favorilere eklendi`);
   };
 
   const parseMessageProducts = (text: string): { cleanText: string; products: Product[] } => {
@@ -111,6 +137,16 @@ export const AIChat: React.FC<AIChatProps> = ({
         `ID: ${p.id} | الاسم: ${p.nameAr} / ${p.nameTr} | السعر: ${p.price || 'حسب المقاس'} TL`
       ).join('\n');
 
+      const enabledBankAccounts = getEnabledValidBankAccounts(
+        siteConfig?.paymentPublic?.bankTransfer?.accounts ||
+        (siteConfig?.systemSettings as any)?.paymentGateways?.bankAccounts
+      );
+      const bankAccountsInfoText = enabledBankAccounts.length > 0
+        ? enabledBankAccounts
+            .map(acc => `  * ${acc.bankName} (${acc.currency || 'TRY'}): ${acc.accountHolder} — IBAN: ${acc.iban}`)
+            .join('\n')
+        : `  * يرجى التواصل مباشرة مع خدمة العملاء للدفع على الرقم: ${CONTACT_INFO.phone}`;
+
       const systemContext = `
 أنت "الأستاذ علاء" (صاحب وممثل شركة العلاء المتكاملة للدعاية والإعلان والطباعة في مرسين/تركيا) - مستشار وخبير المبيعات الأول في الشركة.
 
@@ -131,6 +167,13 @@ ${productsCatalog}
 [OPTIONS]
 نص الزر القصير مع إيموجي | الرسالة الكاملة
 [/OPTIONS]
+
+معلومات الدفع والحوالات البنكية والإيصالات:
+${bankAccountsInfoText}
+- عند استفسار العميل عن الدفعات، الحوالة البنكية، الإيصال (Dekont)، أو الفواتير:
+  * زود العميل بمعلومات الدفع المعتمدة أعلاه فقط، ولا تخترع أي رقم آيبان غير موجود.
+  * طمئن العميل بإمكانية رفع صورة إيصال الدفع عند إتمام الطلب في صفحة الدفع.
+  * وجه العميل بأنه يمكنه مراجعة كافة فواتيره وإدارتها في قسم (الملف الشخصي ➔ الفواتير).
 
 معلومات التواصل:
 - المكان: مرسين، تركيا (مع إمكانية الشحن لكافة الولايات والبلدان).
@@ -203,13 +246,13 @@ ${productsCatalog}
       setMessages(prev => [...prev, {
         id: Date.now().toString(),
         text: lang === 'ar' 
-          ? 'حدث خطأ مؤقت أثناء معالجة الطلب. يمكنك إعادة المحاولة أو التواصل معنا مباشرة عبر الواتساب.' 
-          : 'Geçici bir hata oluştu. Lütfen tekrar deneyin veya WhatsApp üzerinden bizimle iletişime geçin.',
+          ? 'حدث خطأ مؤقت أثناء معالجة الطلب. يمكنك إعادة المحاولة أو التواصل مع قسم الدعم الفني المباشر داخل حسابك.' 
+          : 'Geçici bir hata oluştu. Lütfen tekrar deneyin veya müşteri paneli canlı destek üzerinden bizimle iletişime geçin.',
         sender: 'ai',
         timestamp: new Date(),
         options: [
-          { text: lang === 'ar' ? '🔄 إعادة المحاولة' : '🔄 Tekrar Dene', query: userQuery },
-          { text: lang === 'ar' ? '💬 تواصل واتساب' : '💬 WhatsApp İletişim', query: 'أريد التواصل مع خدمة العملاء عبر الواتساب.' }
+          { text: lang === 'ar' ? 'إعادة المحاولة' : 'Tekrar Dene', query: userQuery },
+          { text: lang === 'ar' ? 'الدعم الفني المباشر' : 'Canlı Destek', query: 'أريد التواصل مع خدمة العملاء.' }
         ]
       }]);
     } finally {
@@ -247,7 +290,7 @@ ${productsCatalog}
       
       {/* Toast Notification */}
       {toastMessage && (
-        <div className="fixed top-20 left-1/2 -translate-x-1/2 z-[10000] bg-slate-900/95 text-white px-5 py-3 rounded-2xl shadow-2xl border border-amber-400/40 text-xs font-black flex items-center gap-2.5 animate-bounce">
+        <div className="fixed top-20 left-1/2 -translate-x-1/2 z-[10000] bg-slate-900/95 text-white px-5 py-3 rounded-2xl shadow-2xl border border-orange-500/40 text-xs font-extrabold flex items-center gap-2.5 animate-slide-up">
           <i className="fas fa-check-circle text-emerald-400 text-sm"></i>
           <span>{toastMessage}</span>
         </div>
@@ -256,36 +299,45 @@ ${productsCatalog}
       {/* Agentic UI Agent Header Bar */}
       <div className="bg-gradient-to-r from-slate-900 via-slate-800 to-slate-950 rounded-t-3xl p-4 sm:p-5 text-white flex items-center justify-between shadow-2xl shrink-0 border-b border-orange-500/30">
         <div className="flex items-center gap-3.5">
-          <div className="w-12 h-12 sm:w-14 sm:h-14 bg-gradient-to-tr from-orange-500 to-amber-500 rounded-2xl flex items-center justify-center border-2 border-orange-400/40 relative shrink-0 shadow-lg shadow-orange-500/30 ring-2 ring-orange-500/50">
-            <i className="fas fa-robot text-2xl sm:text-3xl text-white"></i>
-            <span className="absolute -bottom-1 -right-1 w-4 h-4 bg-emerald-500 rounded-full border-2 border-slate-900 animate-pulse"></span>
+          <div className="w-12 h-12 sm:w-14 sm:h-14 bg-gradient-to-tr from-orange-600 to-orange-500 rounded-2xl flex items-center justify-center border-2 border-orange-400/40 relative shrink-0 shadow-lg shadow-orange-500/30 ring-2 ring-orange-500/50">
+            <i className="fas fa-robot text-xl sm:text-2xl text-white"></i>
+            <span className="absolute -bottom-1 -right-1 w-3.5 h-3.5 bg-emerald-500 rounded-full border-2 border-slate-900"></span>
           </div>
           <div>
             <div className="flex items-center gap-2">
-              <h1 className="text-base sm:text-xl font-black tracking-tight text-white">
+              <h1 className="text-base sm:text-lg font-extrabold tracking-tight text-white">
                 {lang === 'ar' ? 'المساعد علاء - Agentic AI' : 'Alaa AI Agent Assistant'}
               </h1>
-              <Badge variant="amber" className="text-[10px] px-2 py-0.5 animate-pulse">
-                ⚡ Agent Active
+              <Badge variant="amber" className="text-[10px] px-2 py-0.5">
+                Agent Active
               </Badge>
             </div>
             <p className="text-orange-200/90 text-[11px] sm:text-xs font-semibold flex items-center gap-1.5 mt-1">
-              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+              <span className="w-2 h-2 rounded-full bg-emerald-400"></span>
               {lang === 'ar' ? 'مستشار المبيعات التفاعلي | شركة العلاء بمرسين' : 'Canlı Etkileşimli Satış Asistanı | Alaa Reklam'}
             </p>
           </div>
         </div>
 
         <div className="flex items-center gap-2">
-          <a
-            href={`https://wa.me/${CONTACT_INFO.whatsapp}`}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white text-xs font-extrabold px-3.5 py-2 rounded-xl flex items-center gap-1.5 transition shadow-sm cursor-pointer"
+          <button
+            type="button"
+            onClick={() => {
+              try {
+                localStorage.setItem('alaa_active_dashboard_tab', 'support');
+              } catch (_) {}
+              window.dispatchEvent(new CustomEvent('alaa-switch-profile-tab', { detail: 'support' }));
+              if (setPage) {
+                setPage('profile');
+              } else {
+                window.location.hash = '#/profile';
+              }
+            }}
+            className="bg-orange-600 hover:bg-orange-700 active:scale-95 text-white text-xs font-extrabold px-3.5 py-2 rounded-xl flex items-center gap-1.5 transition shadow-sm cursor-pointer"
           >
-            <i className="fab fa-whatsapp text-sm"></i>
-            <span className="hidden sm:inline">{lang === 'ar' ? 'واتساب مباشر' : 'WhatsApp'}</span>
-          </a>
+            <i className="fas fa-headset text-sm"></i>
+            <span className="hidden sm:inline">{lang === 'ar' ? 'الدعم الفني' : 'Canlı Destek'}</span>
+          </button>
           <a
             href={`tel:${CONTACT_INFO.phone}`}
             className="bg-slate-800 hover:bg-slate-700 border border-slate-700 active:scale-95 text-white text-xs font-black px-3.5 py-2 rounded-xl flex items-center gap-1.5 transition shadow-sm cursor-pointer"
@@ -322,7 +374,7 @@ ${productsCatalog}
                 {/* Agent Reasoning Badge */}
                 {!isUser && (
                   <div className="text-[10px] font-bold text-orange-600 dark:text-orange-400 bg-orange-50 dark:bg-orange-950/50 px-2 py-0.5 rounded-md inline-flex items-center gap-1.5 mb-2 border border-orange-200/60 dark:border-orange-800/40">
-                    <i className="fas fa-brain text-orange-500 animate-pulse"></i>
+                    <i className="fas fa-brain text-orange-500"></i>
                     <span>{lang === 'ar' ? 'مساعد علاء الذكي - تحليل وتوجيه الطلب' : 'Alaa AI Agent - Catalog Reasoning'}</span>
                   </div>
                 )}
@@ -343,7 +395,11 @@ ${productsCatalog}
                         const prodDesc = lang === 'ar' ? prod.descAr : prod.descTr;
                         return (
                           <div key={prod.id} className="bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/80 rounded-xl p-2.5 flex flex-col sm:flex-row items-center justify-between gap-3 shadow-xs">
-                            <div className="flex items-center gap-2.5 w-full sm:w-auto">
+                            <button
+                              type="button"
+                              onClick={() => onSelectProduct?.(prod.id)}
+                              className="flex items-center gap-2.5 w-full sm:w-auto text-start cursor-pointer hover:opacity-85 transition"
+                            >
                               <img
                                 src={prod.image}
                                 alt={prodName}
@@ -352,10 +408,10 @@ ${productsCatalog}
                                 <h4 className="font-extrabold text-slate-900 dark:text-white text-xs line-clamp-1">{prodName}</h4>
                                 <p className="text-[10px] text-slate-500 dark:text-slate-400 line-clamp-1">{prodDesc}</p>
                                 <span className="text-[10px] font-black text-orange-600 bg-orange-50 dark:bg-orange-950/60 px-1.5 py-0.5 rounded mt-0.5 inline-block border border-orange-200/50">
-                                  {prod.price ? `${prod.price} TL` : (lang === 'ar' ? 'حسب القياس' : 'Ölçüye göre')}
+                                  {prod.price ? <span dir="ltr" className="inline-block">{prod.price} TL</span> : (lang === 'ar' ? 'حسب القياس' : 'Ölçüye göre')}
                                 </span>
                               </div>
-                            </div>
+                            </button>
 
                             {/* Action Buttons */}
                             <div className="flex items-center gap-1.5 w-full sm:w-auto justify-end shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-200 dark:border-slate-700">
@@ -408,7 +464,7 @@ ${productsCatalog}
 
                 {/* Timestamp */}
                 <div className="flex items-center justify-end gap-1 mt-2 text-[10px] opacity-70">
-                  <span>{msg.timestamp.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
+                  <span>{msg.timestamp.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })}</span>
                 </div>
               </div>
             </div>
@@ -441,24 +497,24 @@ ${productsCatalog}
         
         {/* Quick Suggestion Pills above Input */}
         <div className="flex items-center gap-1.5 overflow-x-auto pb-2 mb-2 custom-scrollbar text-[11px] font-bold text-slate-600 dark:text-slate-300">
-          <span className="text-[10px] text-orange-500 uppercase shrink-0 font-extrabold">⚡ {lang === 'ar' ? 'سريع:' : 'Hızlı:'}</span>
+          <span className="text-[10px] text-orange-600 uppercase shrink-0 font-extrabold">{lang === 'ar' ? 'سريع:' : 'Hızlı:'}</span>
           <button
             onClick={() => handleSuggestionClick(lang === 'ar' ? 'أريد أسعار حروف بارزة مضيئة 3D لواجهة المحل' : '3D LED tabela fiyatları')}
             className="bg-orange-50 dark:bg-slate-800 hover:bg-orange-100 text-orange-700 dark:text-orange-300 px-2.5 py-1 rounded-lg shrink-0 border border-orange-200/60 dark:border-slate-700 cursor-pointer"
           >
-            {lang === 'ar' ? '✨ لوحات 3D LED' : '✨ 3D LED Tabela'}
+            {lang === 'ar' ? 'لوحات 3D LED' : '3D LED Tabela'}
           </button>
           <button
             onClick={() => handleSuggestionClick(lang === 'ar' ? 'أحتاج طباعة علب كرتون وأكياس ورقية فاخرة بشعارنا' : 'Özel basım karton çanta')}
             className="bg-orange-50 dark:bg-slate-800 hover:bg-orange-100 text-orange-700 dark:text-orange-300 px-2.5 py-1 rounded-lg shrink-0 border border-orange-200/60 dark:border-slate-700 cursor-pointer"
           >
-            {lang === 'ar' ? '📦 علب وأكياس مخصصة' : '📦 Özel Ambalaj'}
+            {lang === 'ar' ? 'علب وأكياس مخصصة' : 'Özel Ambalaj'}
           </button>
           <button
             onClick={() => handleSuggestionClick(lang === 'ar' ? 'ما هي أسعار كروت الفيزيت والبروشورات؟' : 'Kartvizit ve broşür fiyatları')}
             className="bg-orange-50 dark:bg-slate-800 hover:bg-orange-100 text-orange-700 dark:text-orange-300 px-2.5 py-1 rounded-lg shrink-0 border border-orange-200/60 dark:border-slate-700 cursor-pointer"
           >
-            {lang === 'ar' ? '💳 كروت فيزيت' : '💳 Kartvizit'}
+            {lang === 'ar' ? 'كروت فيزيت' : 'Kartvizit'}
           </button>
         </div>
 

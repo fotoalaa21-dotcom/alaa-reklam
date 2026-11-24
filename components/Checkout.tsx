@@ -1,10 +1,19 @@
 import React, { useState, useEffect } from 'react';
-import { Lang, CartItem, Order, User, PaymentStatus, Coupon, SavedCard } from '../types';
-import { saveUserToFirestore, getCouponByCode, generateUniqueOrderId } from '../firebaseService';
+import { Lang, CartItem, Order, User, PaymentStatus, Coupon, BankAccountConfig, TokenizedPaymentMethod } from '../types';
+import { saveUserToFirestore, getCouponByCode, getCouponsFromFirestore, generateUniqueOrderId } from '../firebaseService';
+import { useSiteConfig } from '../SiteConfigContext';
+import { getEnabledValidBankAccounts, formatTurkishIban, isWesternUnionReady } from '../utils/paymentSecurity';
 import { triggerNewOrderAlerts } from '../utils/adminAlerts';
-import { DEFAULT_COUPONS } from '../src/data/defaultCoupons';
 import { CONTACT_INFO, PRODUCTS_DB } from '../constants';
-import { jsPDF } from 'jspdf';
+import { 
+  calculateCommercialShipping, 
+  calculateBusinessDeliveryDate, 
+  useCommercialSettings,
+  getDesignServiceFeeInfo,
+  isArabDestination,
+  FREE_SHIPPING_THRESHOLD, 
+  STANDARD_SHIPPING_FEE 
+} from '../utils/commercialLogic';
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
 import { storage, auth } from '../firebase';
 import { ALL_COUNTRIES, getCountryByPhoneOrCode, TURKEY_CITIES, CityData, DistrictData, NeighborhoodData, getCountryDisplayName, getCityDisplayName, getDistrictDisplayName, matchLocationHierarchy, buildGoogleFormattedAddress } from '../locations_data';
@@ -13,9 +22,8 @@ import { InternationalPhoneInput } from './InternationalPhoneInput';
 import { parseTurkishAddressString, syncAddressToDOMInputs } from '../utils/smartAddressParser';
 import { reverseGeocodeCoordinates } from '../utils/accurateGeocoding';
 import UnifiedAddressForm, { UnifiedAddressData } from './UnifiedAddressForm';
+import ShippingDeliveryEstimateBox from './ShippingDeliveryEstimateBox';
 import { sanitizeErrorMessage } from '../utils/errorSanitizer';
-
-const CARD_PAYMENTS_ENABLED = false;
 
 interface CheckoutProps {
   lang: Lang;
@@ -57,6 +65,9 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
 }) => {
   const isAr = lang === 'ar';
 
+  // 💎 Master Commercial Settings Dynamic Sync (Admin Controlled in Firestore)
+  const { settings: commercialSettings } = useCommercialSettings();
+
   // Checkout progress step state: 'review' | 'address' | 'payment'
   const [checkoutStep, setCheckoutStep] = useState<'review' | 'address' | 'payment'>('address');
 
@@ -76,8 +87,8 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
   const [fullName, setFullName] = useState('');
   const [phone, setPhone] = useState('');
   const [address, setAddress] = useState('');
-  const [city, setCity] = useState('İstanbul');
-  const [district, setDistrict] = useState('Fatih');
+  const [city, setCity] = useState('');
+  const [district, setDistrict] = useState('');
   const [neighborhood, setNeighborhood] = useState('');
   const [street, setStreet] = useState('');
   const [buildingNo, setBuildingNo] = useState('');
@@ -140,7 +151,7 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
 
   useEffect(() => {
     if (toastMsg) {
-      const timer = setTimeout(() => setToastMsg(""), 2500);
+      const timer = setTimeout(() => setToastMsg(""), 4000);
       return () => clearTimeout(timer);
     }
   }, [toastMsg]);
@@ -157,9 +168,9 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
   const handleWhatsAppClick = (e: React.MouseEvent<HTMLAnchorElement>) => {
     if (!isAddressComplete()) {
       e.preventDefault();
-      alert(isAr 
-        ? '⚠️ عذراً! يجب تعبئة كافة بيانات التوصيل والعنوان أولاً في الأعلى (الاسم، الهاتف، الولاية، المقاطعة، المحلة، الشارع...) لتتمكن من إرسال وتأكيد الطلب بنجاح!' 
-        : '⚠️ Lütfen önce yukarıdaki tüm teslimat ve adres bilgilerini (Ad Soyad, Telefon, İl, İlçe, Mahalle, Sokak...) eksiksiz doldurun!');
+      setToastMsg(isAr 
+        ? '⚠️ عذراً! يجب تعبئة كافة بيانات التوصيل والعنوان أولاً في الأعلى (الاسم، الهاتف، الولاية، المقاطعة...) لتتمكن من إرسال وتأكيد الطلب بنجاح!' 
+        : '⚠️ Lütfen önce yukarıdaki tüm teslimat ve adres bilgilerini (Ad Soyad, Telefon, İl, İlçe...) eksiksiz doldurun!');
     }
   };
 
@@ -552,26 +563,67 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
     );
   };
 
-  // 2. Payment State
-  const [paymentMethod, setPaymentMethod] = useState<'card' | 'bank' | 'western'>('bank');
-  const [use3D, setUse3D] = useState(true);
+  // 2. Payment State (Dynamic from siteConfig.paymentPublic)
+  const { siteConfig } = useSiteConfig();
 
-  // 🛡️ Hosted 3D Secure Gateway states (Zero Card Exposure)
-  const [hostedSession, setHostedSession] = useState<{
-    sessionId: string;
-    orderId: string;
-    amount: number;
-    currency: string;
-    sandbox: boolean;
-  } | null>(null);
-  const [showHostedPaymentModal, setShowHostedPaymentModal] = useState(false);
-  const [isProcessingHostedPay, setIsProcessingHostedPay] = useState(false);
-  const [hostedPaymentStep, setHostedPaymentStep] = useState<'review' | 'processing_3ds' | 'success' | 'failed'>('review');
-  const [hostedPaymentError, setHostedPaymentError] = useState('');
-  const [currentCreatedOrder, setCurrentCreatedOrder] = useState<Order | null>(null);
+  const enabledBankAccounts = React.useMemo<BankAccountConfig[]>(() => {
+    const publicAccounts = siteConfig?.paymentPublic?.bankTransfer?.accounts;
+    const fallbackAccounts = (siteConfig?.systemSettings as any)?.paymentGateways?.bankAccounts;
+    return getEnabledValidBankAccounts(
+      Array.isArray(publicAccounts) && publicAccounts.length > 0 ? publicAccounts : fallbackAccounts
+    );
+  }, [siteConfig]);
+
+  const wuConfig = React.useMemo(() => {
+    return (
+      siteConfig?.paymentPublic?.westernUnion ||
+      (siteConfig?.systemSettings as any)?.paymentGateways?.westernUnion || {
+        enabled: false,
+        recipientName: '',
+        country: '',
+        city: '',
+        notesAr: '',
+        notesTr: ''
+      }
+    );
+  }, [siteConfig]);
+
+  const wuReady = React.useMemo(() => isWesternUnionReady(wuConfig), [wuConfig]);
+
+  const activeProvider = siteConfig?.paymentPublic?.activeProvider || 'none';
+  const paymentMode = siteConfig?.paymentPublic?.mode || siteConfig?.paymentPublic?.providerMode || 'sandbox';
+  const cardGatewayReady = Boolean(
+    activeProvider !== 'none' && siteConfig?.paymentPublic?.providerReady === true
+  );
+  const hasAnyPaymentMethod = enabledBankAccounts.length > 0 || wuReady || cardGatewayReady;
+
+  const [paymentMethod, setPaymentMethod] = useState<'card' | 'bank' | 'western'>('bank');
+  const [selectedBankAccountId, setSelectedBankAccountId] = useState<string>('');
+  const [completedOrderWaLink, setCompletedOrderWaLink] = useState<{ orderId: string; waUrl: string } | null>(null);
+
+  // Sync active payment tab & default selected bank account when settings change
+  useEffect(() => {
+    if (enabledBankAccounts.length > 0) {
+      if (!selectedBankAccountId || !enabledBankAccounts.some(a => a.id === selectedBankAccountId)) {
+        setSelectedBankAccountId(enabledBankAccounts[0].id);
+      }
+      if (paymentMethod === 'card' && !cardGatewayReady) {
+        setPaymentMethod('bank');
+      } else if (paymentMethod === 'western' && !wuReady) {
+        setPaymentMethod('bank');
+      }
+    } else if (wuReady) {
+      if (paymentMethod === 'bank' || (paymentMethod === 'card' && !cardGatewayReady)) {
+        setPaymentMethod('western');
+      }
+    } else if (cardGatewayReady) {
+      if (paymentMethod !== 'card') {
+        setPaymentMethod('card');
+      }
+    }
+  }, [enabledBankAccounts, wuReady, cardGatewayReady, selectedBankAccountId, paymentMethod]);
 
   // Bank Transfer States
-  const [selectedBank, setSelectedBank] = useState<'ziraat' | 'vakif' | 'qnb'>('ziraat');
   const [bankSenderName, setBankSenderName] = useState('');
   const [bankTrNo, setBankTrNo] = useState('');
   const [bankReceiptName, setBankReceiptName] = useState('');
@@ -587,120 +639,74 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
   const [wuReceiptPreview, setWuReceiptPreview] = useState<string | null>(null);
   const [isDragOverWu, setIsDragOverWu] = useState(false);
 
-  // Saved Cards & Interactive Card Payment States
-  const [savedCards, setSavedCards] = useState<SavedCard[]>([]);
-  const [selectedSavedCardId, setSelectedSavedCardId] = useState<string>('');
-  const [cardInputMode, setCardInputMode] = useState<'saved' | 'new'>('new');
-  const [cardHolder, setCardHolder] = useState<string>('');
-  const [cardNumber, setCardNumber] = useState<string>('');
-  const [cardExpiry, setCardExpiry] = useState<string>('');
-  const [cardCvv, setCardCvv] = useState<string>('');
-  const [cardSaveForFuture, setCardSaveForFuture] = useState<boolean>(true);
-  const [cardInstallments, setCardInstallments] = useState<number>(1);
-  const [cardIsFlipped, setCardIsFlipped] = useState<boolean>(false);
-  const [cardOtpInput, setCardOtpInput] = useState<string>('');
-  const [cardOtpTimer, setCardOtpTimer] = useState<number>(180);
+  // Provider-Agnostic Embedded Container & Tokenized Methods States
+  const [tokenizedMethods, setTokenizedMethods] = useState<TokenizedPaymentMethod[]>([]);
+  const [selectedTokenMethodId, setSelectedTokenMethodId] = useState<string>('');
+  const [saveCardForFuture, setSaveCardForFuture] = useState<boolean>(false);
+  const [providerCheckoutEmbed, setProviderCheckoutEmbed] = useState<{
+    orderId: string;
+    provider: string;
+    embedHtml?: string;
+    redirectUrl?: string;
+  } | null>(null);
+  const [paymentResultStatus, setPaymentResultStatus] = useState<{
+    orderId: string;
+    paymentStatus: string;
+    totalAmount?: number;
+  } | null>(null);
 
-  // Helper functions for Credit Card UI
-  const detectCardBrand = (num: string): 'visa' | 'mastercard' | 'troy' | 'amex' | 'generic' => {
-    const clean = num.replace(/\D/g, '');
-    if (/^4/.test(clean)) return 'visa';
-    if (/^(5[1-5]|2[2-7])/.test(clean)) return 'mastercard';
-    if (/^9792/.test(clean)) return 'troy';
-    if (/^3[47]/.test(clean)) return 'amex';
-    return 'generic';
-  };
-
-  const formatCardNumber = (val: string): string => {
-    const clean = val.replace(/\D/g, '').slice(0, 16);
-    return clean.replace(/(\d{4})(?=\d)/g, '$1 ');
-  };
-
-  const formatCardExpiry = (val: string): string => {
-    const clean = val.replace(/\D/g, '').slice(0, 4);
-    if (clean.length >= 3) {
-      return `${clean.slice(0, 2)}/${clean.slice(2)}`;
-    }
-    return clean;
-  };
-
-  const isCardLuhnValid = (num: string): boolean => {
-    const clean = num.replace(/\D/g, '');
-    if (clean.length < 13) return false;
-    let sum = 0;
-    let shouldDouble = false;
-    for (let i = clean.length - 1; i >= 0; i--) {
-      let digit = parseInt(clean.charAt(i), 10);
-      if (shouldDouble) {
-        digit *= 2;
-        if (digit > 9) digit -= 9;
-      }
-      sum += digit;
-      shouldDouble = !shouldDouble;
-    }
-    return sum % 10 === 0;
-  };
-
-  const handleFillTestCard = (type: 'visa' | 'mastercard' | 'troy' | 'fail') => {
-    setCardInputMode('new');
-    setCardHolder(currentUser?.name ? currentUser.name.toUpperCase() : 'ALAA REKLAM VIP');
-    setCardExpiry('12/29');
-    setCardCvv('888');
-    if (type === 'visa') {
-      setCardNumber('4532 0000 0000 1111');
-    } else if (type === 'mastercard') {
-      setCardNumber('5412 7500 0000 2222');
-    } else if (type === 'troy') {
-      setCardNumber('9792 0000 0000 3333');
-    } else if (type === 'fail') {
-      setCardNumber('4000 0000 0000 0002');
-    }
-    setCheckoutError('');
-    setValidationErrors(prev => ({ ...prev, cardHolder: false, cardNumber: false, cardExpiry: false, cardCvv: false }));
-  };
-
-  // Load saved cards securely on mount or when user changes
+  // Fetch user's tokenized payment methods when card gateway is active and user is authenticated
   useEffect(() => {
-    try {
-      // Purge any legacy un-sanitized cards from client cache
-      const stored = localStorage.getItem('alaa_saved_cards_v3');
-      if (stored && (stored.includes('"cardNumber"') || stored.includes('"cvv"'))) {
-        localStorage.removeItem('alaa_saved_cards_v3');
+    let cancelled = false;
+    const loadMethods = async () => {
+      if (!cardGatewayReady || !auth.currentUser) {
+        setTokenizedMethods([]);
+        return;
       }
-
-      if (currentUser?.id) {
-        const storedCards = localStorage.getItem('alaa_saved_cards_v3');
-        if (storedCards) {
-          try {
-            const parsed: SavedCard[] = JSON.parse(storedCards);
-            const userCards = parsed.filter(c => c.userId === currentUser.id);
-            setSavedCards(userCards);
-            if (userCards.length > 0) {
-              setSelectedSavedCardId(userCards[0].id);
-              setCardInputMode('saved');
-            } else {
-              setCardInputMode('new');
-            }
-          } catch (_) {
-            setSavedCards([]);
-            setCardInputMode('new');
-          }
-        } else {
-          setSavedCards([]);
-          setCardInputMode('new');
+      try {
+        const token = await auth.currentUser.getIdToken();
+        const res = await fetch('/api/payments/methods', {
+          headers: { Authorization: `Bearer ${token}` }
+        });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (!cancelled && Array.isArray(data.methods)) {
+          setTokenizedMethods(data.methods);
         }
-      } else {
-        setSavedCards([]);
-        setCardInputMode('new');
-      }
-    } catch (e) {
-      console.error(e);
-    }
-  }, [currentUser?.id]);
+      } catch (_) {}
+    };
+    loadMethods();
+    return () => {
+      cancelled = true;
+    };
+  }, [cardGatewayReady, currentUser?.id]);
 
-  const handleSelectSavedCard = (cardId: string) => {
-    setSelectedSavedCardId(cardId);
-  };
+  // Check if returning to /payment/result
+  useEffect(() => {
+    const hash = window.location.hash || '';
+    const search = window.location.search || '';
+    const params = new URLSearchParams(hash.includes('?') ? hash.split('?')[1] : search);
+    const resultOrderId = params.get('orderId');
+    if ((hash.startsWith('#/payment/result') || params.get('paymentResult') === '1') && resultOrderId) {
+      (async () => {
+        try {
+          const headers: Record<string, string> = {};
+          if (auth.currentUser) {
+            headers.Authorization = `Bearer ${await auth.currentUser.getIdToken()}`;
+          }
+          const res = await fetch(`/api/payments/status/${encodeURIComponent(resultOrderId)}`, { headers });
+          if (res.ok) {
+            const data = await res.json();
+            setPaymentResultStatus({
+              orderId: resultOrderId,
+              paymentStatus: data.paymentStatus || 'pending',
+              totalAmount: data.totalAmount
+            });
+          }
+        } catch (_) {}
+      })();
+    }
+  }, []);
 
   // Helper simulated receipt upload handler
   const handleFileDropSimulated = (file: File, type: 'bank' | 'wu') => {
@@ -724,9 +730,6 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
   // 4. Submission & Loading State
   const [showCartSummary, setShowCartSummary] = useState(true);
   const [isProcessing, setIsProcessing] = useState(false);
-  const [showOtpModal, setShowOtpModal] = useState(false);
-  const [otpCode, setOtpCode] = useState('');
-  const [otpError, setOtpError] = useState('');
   const [checkoutError, setCheckoutError] = useState('');
   const [validationErrors, setValidationErrors] = useState<Record<string, boolean>>({});
   const [showMockPaymentOption, setShowMockPaymentOption] = useState(false);
@@ -1171,7 +1174,9 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
 
     // Check if this product uses area pricing ('area')
     const isArea = matchingProduct ? matchingProduct.pricingMode === 'area' : false;
-    const addedDesignFee = item.designOption === 'request_service' ? (item.designFee || 150) : 0;
+    const addedDesignFee = item.designOption === 'request_service' 
+      ? (typeof item.designFee === 'number' ? item.designFee : commercialSettings.customDesignFee) 
+      : 0;
     if (isArea && item.width && item.height) {
       const area = (item.width * item.height) / 10000;
       return Math.ceil(area * currentUnitPrice * item.quantity) + addedDesignFee;
@@ -1181,8 +1186,27 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
 
   // Totals calculations pulling live Firestore data via PRODUCTS_DB lookup
   const rawSubtotal = (cart || []).reduce((sum, item) => sum + getItemPrice(item), 0);
-  const deliveryFee = calculatedDeliveryFee;
-  const deliveryDiscount = 0; // Dynamic shipping calculated based on distance
+  const checkoutShipping = calculateCommercialShipping(rawSubtotal, commercialSettings);
+  const deliveryFee = (cart && cart.length > 0) ? checkoutShipping.shippingFee : 0;
+  const isFreeShipping = checkoutShipping.isFreeShipping;
+  const freeShippingThreshold = commercialSettings.freeShippingThreshold;
+  const deliveryDiscount = 0;
+
+  // Destination Country & Weekend-Aware Delivery Date Estimation
+  const destinationCountryCode = selectedCountryCode || activeCountry?.code || 'TR';
+  const deliveryEstimation = React.useMemo(() => {
+    const longestPrep = (cart || []).reduce((maxStr, itm) => {
+      const p = PRODUCTS_DB.find(prod => prod.id === itm.productId);
+      return p?.prepTime || p?.productionDuration || maxStr;
+    }, '2 - 3');
+    return calculateBusinessDeliveryDate(longestPrep, city, destinationCountryCode);
+  }, [cart, city, destinationCountryCode]);
+
+  // Tax KDV calculation (Admin defined in Firestore)
+  const kdvTaxPercent = commercialSettings.kdvTaxPercent ?? 20;
+  const includedKdvAmount = kdvTaxPercent > 0 
+    ? Math.round(rawSubtotal - (rawSubtotal / (1 + (kdvTaxPercent / 100))))
+    : 0;
   
   // Helper to calculate exact discount for any coupon object
   const calculateCouponDiscount = (coupon: Coupon, subtotal: number, cartItems: CartItem[]) => {
@@ -1199,12 +1223,17 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
     return Math.min(discount, subtotal);
   };
 
-  // Find best auto-suggested coupon for the current cart subtotal
+  const [liveCoupons, setLiveCoupons] = React.useState<Coupon[]>([]);
+  React.useEffect(() => {
+    getCouponsFromFirestore().then(list => setLiveCoupons(list || [])).catch(() => setLiveCoupons([]));
+  }, []);
+
+  // Find best auto-suggested coupon from real Firestore coupons
   const bestSuggestedCoupon = React.useMemo(() => {
-    if (appliedCoupon || !rawSubtotal || rawSubtotal <= 0) return null;
+    if (appliedCoupon || !rawSubtotal || rawSubtotal <= 0 || liveCoupons.length === 0) return null;
     let best: { coupon: Coupon; discount: number } | null = null;
 
-    for (const c of DEFAULT_COUPONS) {
+    for (const c of liveCoupons) {
       const disc = calculateCouponDiscount(c, rawSubtotal, cart);
       if (disc > 0) {
         if (!best || disc > best.discount) {
@@ -1213,20 +1242,16 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
       }
     }
     return best;
-  }, [appliedCoupon, rawSubtotal, cart]);
+  }, [appliedCoupon, rawSubtotal, cart, liveCoupons]);
 
-  // Apply coupon from Firestore or DEFAULT_COUPONS fallback
+  // Apply coupon strictly from Firestore/Server
   const handleApplyCoupon = async (codeToApply?: string) => {
     setCouponError('');
     const code = (codeToApply || couponInput).trim().toUpperCase();
     if (!code) return;
 
     try {
-      let coupon = await getCouponByCode(code);
-      if (!coupon) {
-        // Fallback to DEFAULT_COUPONS list
-        coupon = DEFAULT_COUPONS.find(c => c.code.toUpperCase() === code) || null;
-      }
+      const coupon = await getCouponByCode(code, rawSubtotal);
 
       if (!coupon) {
         setCouponError(isAr ? '⚠️ كود الكوبون غير صحيح' : '⚠️ Kupon kodu geçersiz');
@@ -1316,11 +1341,35 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
       return;
     }
 
+    if (!hasAnyPaymentMethod) {
+      setCheckoutError(
+        isAr
+          ? '⚠️ لا توجد وسيلة دفع إلكترونية مفعلة حالياً. يرجى التواصل معنا مباشرة لإتمام الطلب: +905360618314'
+          : '⚠️ Şu anda aktif bir ödeme yöntemi bulunmamaktadır. Sipariş için lütfen doğrudan bizimle iletişime geçin: +905360618314'
+      );
+      return;
+    }
+
     if (paymentMethod === 'card') {
-      // 🛡️ Hosted 3D Secure Checkout Flow (Zero Card Exposure):
-      finalizeOrder('pending', isAr ? 'طلب جديد - بانتظار إتمام الدفع الإلكتروني (3D Secure)' : 'Yeni sipariş - 3D Secure ödeme bekleniyor');
+      if (!cardGatewayReady) {
+        setCheckoutError(
+          isAr
+            ? '⚠️ بوابة الدفع بالبطاقة غير مفعلة حالياً.'
+            : '⚠️ Kartla ödeme şu anda aktif değil.'
+        );
+        return;
+      }
+      finalizeOrder('pending', isAr ? 'طلب جديد - بانتظار إتمام الدفع عبر بوابة الدفع' : 'Yeni sipariş - Ödeme ağ geçidi onayı bekleniyor');
       return;
     } else if (paymentMethod === 'bank') {
+      if (enabledBankAccounts.length === 0) {
+        setCheckoutError(
+          isAr
+            ? '⚠️ التحويل البنكي غير متاح حالياً. يرجى التواصل معنا على +905360618314'
+            : '⚠️ Banka havalesi şu anda kullanılamıyor. Lütfen +905360618314 üzerinden iletişime geçin.'
+        );
+        return;
+      }
       if (!bankSenderName.trim()) {
         setValidationErrors(prev => ({ ...prev, bankSenderName: true }));
         setCheckoutError(isAr ? '⚠️ يرجى إدخال اسم المرسل (صاحب الحساب المحول منه) لتأكيد المطابقة' : '⚠️ Lütfen havaleyi gerçekleştiren hesap sahibinin adını giriniz');
@@ -1332,17 +1381,29 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
         }, 50);
         return;
       }
-      setIsProcessing(true);
-      setTimeout(() => {
-        setIsProcessing(false);
-        const bankNames: Record<string, string> = { ziraat: 'Ziraat Bankası', vakif: 'VakıfBank', qnb: 'QNB Finansbank' };
-        const bankNameText = bankNames[selectedBank] || selectedBank;
-        finalizeOrder('pending', isAr 
-          ? `حوالة بنكية محلية قيد المراجعة (صاحب الحساب: ${bankSenderName} | البنك: ${bankNameText} | رقم المعاملة: ${bankTrNo || 'غير مدخل'})` 
-          : `Onay bekleyen yerel havale (Gönderen: ${bankSenderName} | Banka: ${bankNameText} | İşlem No: ${bankTrNo || 'Belirtilmedi'})`
-        );
-      }, 1500);
+      const chosenBank = enabledBankAccounts.find(a => a.id === selectedBankAccountId) || enabledBankAccounts[0];
+      const snapshot = {
+        bankName: chosenBank.bankName,
+        accountHolder: chosenBank.accountHolder,
+        iban: chosenBank.iban,
+        currency: chosenBank.currency
+      };
+      finalizeOrder(
+        'pending',
+        isAr
+          ? `حوالة بنكية قيد المراجعة (صاحب الحساب المرسل: ${bankSenderName} | البنك المستلم: ${chosenBank.bankName} - ${formatTurkishIban(chosenBank.iban)} | رقم المعاملة: ${bankTrNo || 'غير مدخل'})`
+          : `Onay bekleyen banka havalesi (Gönderen: ${bankSenderName} | Alıcı Banka: ${chosenBank.bankName} - ${formatTurkishIban(chosenBank.iban)} | İşlem No: ${bankTrNo || 'Belirtilmedi'})`,
+        snapshot
+      );
     } else if (paymentMethod === 'western') {
+      if (!wuReady) {
+        setCheckoutError(
+          isAr
+            ? '⚠️ الدفع عبر Western Union غير مفعل حالياً.'
+            : '⚠️ Western Union ile ödeme şu anda aktif değil.'
+        );
+        return;
+      }
       const wuErrors: Record<string, boolean> = {};
       if (!wuMtcn.trim() || wuMtcn.replace(/\D/g, '').length < 8) wuErrors.wuMtcn = true;
       if (!wuSenderName.trim()) wuErrors.wuSenderName = true;
@@ -1358,28 +1419,25 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
         }, 50);
         return;
       }
-      setIsProcessing(true);
-      setTimeout(() => {
-        setIsProcessing(false);
-        finalizeOrder('pending', isAr 
-          ? `حوالة Western Union قيد المراجعة (MTCN: ${wuMtcn} | المرسل: ${wuSenderName} | البلد: ${wuCountry} | المبلغ المرسل: ${wuAmount || 'غير محدد'})` 
-          : `Onay bekleyen Western Union (MTCN: ${wuMtcn} | Gönderen: ${wuSenderName} | Üke: ${wuCountry} | Tutar: ${wuAmount || 'Belirtilmedi'})`
-        );
-      }, 1500);
+      finalizeOrder(
+        'pending',
+        isAr
+          ? `حوالة Western Union قيد المراجعة (MTCN: ${wuMtcn} | المرسل: ${wuSenderName} | البلد: ${wuCountry} | المبلغ المرسل: ${wuAmount || 'غير محدد'})`
+          : `Onay bekleyen Western Union (MTCN: ${wuMtcn} | Gönderen: ${wuSenderName} | Ülke: ${wuCountry} | Tutar: ${wuAmount || 'Belirtilmedi'})`
+      );
     }
   };
 
-  const handleVerifyOtp = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (otpCode === '1234' || otpCode.length === 4) {
-      setShowOtpModal(false);
-      finalizeOrder('paid', isAr ? 'تم الدفع وتأكيد الطلب أونلاين عبر بطاقة الائتمان (3D Secure)' : '3D Secure onaylı kredi kartı ödemesi tamamlandı');
-    } else {
-      setOtpError(isAr ? '⚠️ الرمز غير صحيح، يرجى المحاولة مرة أخرى (استخدم أي رمز مكون من 4 أرقام)' : '⚠️ Geçersiz kod, lütfen tekrar deneyin (4 haneli herhangi bir kod kullanabilirsiniz)');
+  const finalizeOrder = async (
+    status: PaymentStatus = 'pending',
+    customNote?: string,
+    selectedBankAccountSnapshot?: {
+      bankName: string;
+      accountHolder: string;
+      iban: string;
+      currency: string;
     }
-  };
-
-  const finalizeOrder = async (status: PaymentStatus = 'pending', customNote?: string) => {
+  ) => {
     let hasResolved = false;
     let timeoutId: any = null;
     setIsProcessing(true);
@@ -1390,13 +1448,12 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
     // Linked session handling
     let loggedInUser = currentUser;
     if (!loggedInUser) {
-      // Auto register/login user
       loggedInUser = {
         id: `USR-${Date.now()}`,
         name: fullName.trim(),
         email: `${phone.trim()}@alaa.com`,
         phone: phone.trim(),
-        address: address.trim(), // Keep raw address clean in profile database
+        address: address.trim(),
         city: city,
         district: district,
         neighborhood: neighborhood.trim(),
@@ -1417,7 +1474,6 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
         setCurrentUser(loggedInUser);
         window.dispatchEvent(new Event('alaa-user-changed'));
         
-        // Save to Firestore in background (non-blocking)
         saveUserToFirestore(loggedInUser).catch(err => {
           console.warn("Background user registration in Firestore failed/offline:", err);
         });
@@ -1425,12 +1481,11 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
         console.error("Error creating/saving automatic user:", err);
       }
     } else {
-      // Update existing user address details if they edited them on checkout page
       const updatedUser = {
         ...loggedInUser,
         name: fullName.trim(),
         phone: phone.trim(),
-        address: address.trim(), // Keep raw address clean in profile database
+        address: address.trim(),
         city: city,
         district: district,
         neighborhood: neighborhood.trim(),
@@ -1444,7 +1499,6 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
       window.dispatchEvent(new Event('alaa-user-changed'));
 
       try {
-        // Update in Firestore in background (non-blocking)
         saveUserToFirestore(updatedUser).catch(err => {
           console.warn("Background user update in Firestore failed/offline:", err);
         });
@@ -1474,12 +1528,10 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
     const primaryFileItem = processedItems.find(i => i.fileUrl);
     const primaryDesignName = primaryFileItem?.fileName || `${cleanOrderId}_${cleanCustomer}_design.pdf`;
 
-    // 🛡️ Generate unique Idempotency Key to prevent duplicate orders
     const idempotencyKey = (typeof crypto !== 'undefined' && crypto.randomUUID)
       ? crypto.randomUUID()
       : `ord_idem_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
 
-    // 🛡️ Authenticate request if user is logged into Firebase
     let idToken: string | null = null;
     let verifiedAuthUid: string | undefined = undefined;
     if (auth.currentUser) {
@@ -1491,7 +1543,7 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
       }
     }
 
-    const orderPayload = {
+    const orderPayload: Record<string, any> = {
       id: orderId,
       idempotencyKey,
       userId: verifiedAuthUid || (currentUser?.id && !currentUser.id.startsWith('USR-') ? currentUser.id : undefined),
@@ -1507,6 +1559,7 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
       detailedAddress: detailedAddressStr,
       paymentStatus: status,
       paymentMethod: paymentMethod,
+      selectedBankAccountSnapshot: selectedBankAccountSnapshot || undefined,
       items: processedItems,
       couponCode: appliedCoupon || undefined,
       appliedCoupon: appliedCoupon || undefined,
@@ -1520,7 +1573,6 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
 
     let newOrder: Order;
     try {
-      // 🛡️ Call exclusively server-authoritative order creation endpoint to prevent price tampering
       const reqHeaders: Record<string, string> = {
         "Content-Type": "application/json",
         "Idempotency-Key": idempotencyKey
@@ -1547,39 +1599,43 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
 
       newOrder = createOrderData.order;
 
-      // 🛡️ Hosted 3D Secure Gateway Initiation
+      // 🛡️ Provider-Agnostic Payment Session Initiation (when activeProvider !== 'none')
       if (paymentMethod === 'card') {
-        try {
-          const sessionRes = await fetch("/api/payments/create-checkout-session", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ orderId: newOrder.id })
+        const startHeaders: Record<string, string> = { "Content-Type": "application/json" };
+        if (idToken) startHeaders["Authorization"] = `Bearer ${idToken}`;
+        const startRes = await fetch("/api/payments/start", {
+          method: "POST",
+          headers: startHeaders,
+          body: JSON.stringify({
+            orderId: newOrder.id,
+            saveCard: Boolean(verifiedAuthUid && saveCardForFuture),
+            paymentMethodTokenId: selectedTokenMethodId || undefined
+          })
+        });
+        const startData = await startRes.json().catch(() => ({}));
+        if (!startRes.ok || !startData.success) {
+          throw new Error(startData.error || (isAr ? 'بوابة الدفع غير مفعلة حالياً' : 'Ödeme ağ geçidi şu anda aktif değil'));
+        }
+        if (startData.redirectUrl) {
+          window.location.href = startData.redirectUrl;
+          return;
+        }
+        if (startData.embedHtml) {
+          setProviderCheckoutEmbed({
+            orderId: newOrder.id,
+            provider: startData.provider || activeProvider,
+            embedHtml: startData.embedHtml,
+            redirectUrl: startData.redirectUrl
           });
-          const sessionData = await sessionRes.json();
-          if (sessionData.success && sessionData.sessionId) {
-            setHostedSession({
-              sessionId: sessionData.sessionId,
-              orderId: newOrder.id,
-              amount: newOrder.totalAmount,
-              currency: 'TRY',
-              sandbox: Boolean(sessionData.sandbox)
-            });
-            setCurrentCreatedOrder(newOrder);
-            setHostedPaymentStep('review');
-            setShowHostedPaymentModal(true);
-            setIsProcessing(false);
-            return; // Pause direct completion until 3D Secure signed webhook confirms payment
-          }
-        } catch (sErr) {
-          console.error("Hosted payment session init failed:", sErr);
+          setIsProcessing(false);
+          return;
         }
       }
 
-      // Save verified order to local storage for instant dashboard sync
-      const stored = localStorage.getItem('alaa_orders');
-      const existing: Order[] = stored ? JSON.parse(stored) : [];
-      const updated = [newOrder, ...existing];
-      localStorage.setItem('alaa_orders', JSON.stringify(updated));
+      // Clear any stale local orders cache so Firestore remains the sole source of truth
+      try {
+        localStorage.removeItem('alaa_orders');
+      } catch (_) {}
 
       // Update user loyalty points in local state
       if (currentUser) {
@@ -1656,10 +1712,9 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
         waMessage += `📱 Lütfen bu siparişi onaylayıp tasarım ve üretime başlayın. Teşekkürler!`;
       }
 
-      const whatsappNum = CONTACT_INFO.whatsapp || '905300000000';
+      const whatsappNum = '905360618314';
       const waUrl = `https://wa.me/${whatsappNum}?text=${encodeURIComponent(waMessage)}`;
-      // Automatic WhatsApp redirection on order placement disabled per user configuration.
-      console.log('Order created successfully. Notification waUrl ready:', waUrl);
+      setCompletedOrderWaLink({ orderId: newOrder.id, waUrl });
     } catch (err: any) {
       if (hasResolved) return;
       clearTimeout(timeoutId);
@@ -1675,7 +1730,6 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
     hasResolved = true;
     setIsProcessing(false);
 
-    // Clear cart and redirect directly to My Orders ("طلباتي") safely
     try {
       clearCart();
     } catch (postErr) {
@@ -1684,40 +1738,58 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
 
     try {
       localStorage.setItem('alaa_active_dashboard_tab', 'orders');
-    } catch (postErr) {
-      console.error('[POST-ORDER NAVIGATION ERROR] Failed updating localStorage:', postErr);
-    }
-
-    try {
       window.dispatchEvent(new Event('order-placed'));
-    } catch (postErr) {
-      console.error('[POST-ORDER NAVIGATION ERROR] Failed dispatching order-placed event:', postErr);
-    }
-
-    try {
       window.dispatchEvent(new Event('alaa-user-changed'));
     } catch (postErr) {
-      console.error('[POST-ORDER NAVIGATION ERROR] Failed dispatching alaa-user-changed event:', postErr);
-    }
-
-    try {
-      window.location.hash = '#/profile/orders';
-    } catch (postErr) {
-      console.error('[POST-ORDER NAVIGATION ERROR] Failed setting window.location.hash:', postErr);
-    }
-
-    try {
-      window.dispatchEvent(new CustomEvent('alaa-switch-profile-tab', { detail: 'orders' }));
-    } catch (postErr) {
-      console.error('[POST-ORDER NAVIGATION ERROR] Failed dispatching alaa-switch-profile-tab custom event:', postErr);
-    }
-
-    try {
-      setPage('profile');
-    } catch (postErr) {
-      console.error('[POST-ORDER NAVIGATION ERROR] Failed setPage("profile"):', postErr);
+      console.error('[POST-ORDER NAVIGATION ERROR] Failed dispatching events:', postErr);
     }
   };
+
+  if (completedOrderWaLink) {
+    return (
+      <div className="container mx-auto max-w-xl py-16 px-4 text-center font-sans">
+        <div className="bg-white rounded-3xl border border-zinc-200 p-8 shadow-xl text-zinc-800 space-y-5">
+          <div className="w-16 h-16 bg-emerald-50 border-2 border-emerald-200 text-emerald-600 rounded-2xl flex items-center justify-center text-3xl mx-auto shadow-xs">
+            <i className="fas fa-check-circle"></i>
+          </div>
+          <div className="space-y-2">
+            <h2 className="text-xl font-black text-zinc-900">
+              {isAr ? `تم استلام طلبك بنجاح (#${completedOrderWaLink.orderId})` : `Siparişiniz Başarıyla Alındı (#${completedOrderWaLink.orderId})`}
+            </h2>
+            <p className="text-xs text-zinc-500 leading-relaxed max-w-md mx-auto">
+              {isAr
+                ? 'يمكنك الآن إرسال تفاصيل طلبك مباشرة إلى قسم الإنتاج والمبيعات عبر واتساب لتسريع تدقيق الملفات والبدء بالطباعة، أو الانتقال لمتابعة حالة الطلب من حسابك.'
+                : 'Dosya kontrolünü ve baskı sürecini hızlandırmak için sipariş detaylarınızı WhatsApp üzerinden doğrudan üretim ekibimize gönderebilir veya siparişlerinizi takip edebilirsiniz.'}
+            </p>
+          </div>
+          <div className="pt-2 flex flex-col gap-3 justify-center">
+            <a
+              href={completedOrderWaLink.waUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs px-6 py-3.5 rounded-xl shadow-lg transition flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <i className="fab fa-whatsapp text-base"></i>
+              <span>{isAr ? 'إرسال تفاصيل الطلب عبر واتساب (+90 536 061 83 14)' : 'Sipariş Detaylarını WhatsApp ile Gönder (+90 536 061 83 14)'}</span>
+            </a>
+            <button
+              type="button"
+              onClick={() => {
+                setCompletedOrderWaLink(null);
+                window.location.hash = '#/profile/orders';
+                window.dispatchEvent(new CustomEvent('alaa-switch-profile-tab', { detail: 'orders' }));
+                setPage('profile');
+              }}
+              className="w-full bg-orange-50 hover:bg-orange-100 text-orange-700 border border-orange-200 font-bold text-xs px-5 py-3.5 rounded-xl transition cursor-pointer flex items-center justify-center gap-2"
+            >
+              <i className="fas fa-box"></i>
+              <span>{isAr ? 'الانتقال إلى طلباتي ومتابعة التنفيذ' : 'Siparişlerime Git ve Takip Et'}</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   if (!currentUser) {
     return (
@@ -1728,7 +1800,7 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
           </div>
           <div className="space-y-2">
             <h2 className="text-xl font-black text-slate-900">
-              {isAr ? 'يتطلب إتمام الشراء تسجيل الدخول 🔒' : 'Siparişi Tamamlamak İçin Giriş Yapın 🔒'}
+              {isAr ? 'يتطلب إتمام الشراء تسجيل الدخول' : 'Siparişi Tamamlamak İçin Giriş Yapın'}
             </h2>
             <p className="text-xs text-slate-500 leading-relaxed max-w-md mx-auto">
               {isAr 
@@ -1739,16 +1811,17 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
           <div className="pt-2 flex flex-col sm:flex-row gap-3 justify-center">
             <button
               onClick={() => setPage('profile')}
-              className="w-full sm:w-auto bg-amber-600 hover:bg-amber-700 text-white font-black text-xs px-6 py-3.5 rounded-xl shadow-lg transition flex items-center justify-center gap-2 cursor-pointer"
+              className="w-full sm:w-auto bg-orange-600 hover:bg-orange-700 text-white font-black text-xs px-6 py-3.5 rounded-xl shadow-lg transition flex items-center justify-center gap-2 cursor-pointer"
             >
               <i className="fas fa-sign-in-alt"></i>
-              {isAr ? 'تسجيل الدخول / حساب جديد 🔑' : 'Giriş Yap / Kaydol 🔑'}
+              {isAr ? 'تسجيل الدخول / حساب جديد' : 'Giriş Yap / Kaydol'}
             </button>
             <button
               onClick={() => setPage('shop')}
-              className="w-full sm:w-auto bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs px-5 py-3.5 rounded-xl transition cursor-pointer"
+              className="w-full sm:w-auto bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs px-5 py-3.5 rounded-xl transition cursor-pointer flex items-center justify-center gap-2"
             >
-              {isAr ? 'العودة لتصفح المنتجات 🛍️' : 'Ürünleri İncelemeye Devam Et 🛍️'}
+              <i className="fas fa-shopping-bag"></i>
+              {isAr ? 'العودة لتصفح المنتجات' : 'Ürünleri İncelemeye Devam Et'}
             </button>
           </div>
         </div>
@@ -1759,7 +1832,7 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
   if (cart.length === 0) {
     return (
       <div className="container mx-auto max-w-2xl py-16 px-4 text-center font-sans">
-        <div className="w-20 h-20 bg-orange-50 text-orange-500 rounded-full flex items-center justify-center text-3xl mx-auto mb-6">
+        <div className="w-20 h-20 bg-orange-50 text-orange-600 rounded-full flex items-center justify-center text-3xl mx-auto mb-6">
           <i className="fas fa-credit-card"></i>
         </div>
         <h2 className="text-xl font-bold text-slate-800 mb-2">
@@ -1773,17 +1846,17 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
         <div className="flex flex-col sm:flex-row gap-3 justify-center items-center">
           <button
             onClick={() => setPage('shop')}
-            className="w-full sm:w-auto bg-gradient-to-r from-orange-500 to-amber-500 hover:from-orange-600 hover:to-amber-600 text-white font-extrabold text-xs px-6 py-3.5 rounded-xl shadow-lg transition flex items-center justify-center gap-2"
+            className="w-full sm:w-auto bg-orange-600 hover:bg-orange-700 text-white font-extrabold text-xs px-6 py-3.5 rounded-xl shadow-lg transition flex items-center justify-center gap-2 cursor-pointer"
           >
             <i className="fas fa-shopping-bag"></i>
-            {isAr ? 'تصفح المتجر والأقسام 🛍️' : 'Mağazayı ve Kategorileri İncele 🛍️'}
+            {isAr ? 'تصفح المتجر والأقسام' : 'Mağazayı ve Kategorileri İncele'}
           </button>
           <button
             onClick={() => setPage('cart-page')}
-            className="w-full sm:w-auto bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs px-6 py-3.5 rounded-xl transition flex items-center justify-center gap-2"
+            className="w-full sm:w-auto bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs px-6 py-3.5 rounded-xl transition flex items-center justify-center gap-2 cursor-pointer"
           >
             <i className="fas fa-shopping-cart"></i>
-            {isAr ? 'عربة التسوق 🛒' : 'Alışveriş Sepetim 🛒'}
+            {isAr ? 'عربة التسوق' : 'Alışveriş Sepetim'}
           </button>
         </div>
       </div>
@@ -1794,13 +1867,13 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
     <div className="bg-slate-50 min-h-screen py-8 px-4 font-sans text-start relative">
       {toastMsg && (
         <div className="fixed bottom-24 left-1/2 -translate-x-1/2 z-[9999] bg-slate-900/95 text-white text-xs font-black px-5 py-3 rounded-2xl shadow-2xl flex items-center gap-2 border border-slate-700/50 backdrop-blur-md animate-slide-up">
-          <i className="fas fa-check-circle text-emerald-400 text-sm animate-pulse"></i>
+          <i className="fas fa-check-circle text-emerald-400 text-sm"></i>
           <span>{toastMsg}</span>
         </div>
       )}
       {checkoutError && (
         <div className="fixed bottom-24 left-1/2 -translate-x-1/2 z-[9999] bg-rose-950/95 text-white text-xs font-black px-5 py-3.5 rounded-2xl shadow-2xl flex items-center gap-2.5 border border-rose-500/30 backdrop-blur-md animate-slide-up w-full max-w-xs ring-4 ring-rose-500/10">
-          <i className="fas fa-exclamation-circle text-rose-400 text-sm animate-pulse shrink-0"></i>
+          <i className="fas fa-exclamation-circle text-rose-400 text-sm shrink-0"></i>
           <span className="flex-1">{checkoutError}</span>
         </div>
       )}
@@ -1810,13 +1883,13 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
         <div className="bg-orange-50/30 rounded-2xl border border-orange-100/60 p-5 mb-6 shadow-xs flex flex-col md:flex-row items-center justify-between gap-4">
           <div className="flex items-center gap-3 text-start">
             <span className="w-9 h-9 bg-orange-100 text-orange-600 rounded-full flex items-center justify-center font-bold text-sm">
-              🛡️
+              <i className="fas fa-shield-alt"></i>
             </span>
             <div>
               <h1 className="font-extrabold text-sm md:text-base text-slate-800 flex items-center gap-2">
                 {isAr ? 'معلومات التوصيل والدفع الآمن' : 'Teslimat ve Güvenli Ödeme'}
-                <span className="bg-emerald-100 text-emerald-800 text-[9px] px-2 py-0.5 rounded-full font-mono font-bold uppercase tracking-wide flex items-center gap-1">
-                  <span className="h-1.5 w-1.5 bg-emerald-500 rounded-full animate-ping"></span>
+                <span className="bg-emerald-100 text-emerald-800 text-[11px] px-2 py-0.5 rounded-full font-mono font-bold uppercase tracking-wide flex items-center gap-1">
+                  <span className="h-1.5 w-1.5 bg-emerald-600 rounded-full"></span>
                   SECURED
                 </span>
               </h1>
@@ -1870,10 +1943,10 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
                         <img src={item.image} alt="" className="w-9 h-9 rounded-xl object-cover border border-slate-200 shrink-0" />
                         <div className="truncate">
                           <span className="font-extrabold text-slate-800 block truncate">{item.nameAr || item.name}</span>
-                          <span className="text-[11px] text-slate-500 font-medium">{item.quantity} × {item.price} ₺</span>
+                          <span dir="ltr" className="text-[11px] text-slate-500 font-medium">{item.quantity} × {item.price} ₺</span>
                         </div>
                       </div>
-                      <span className="font-black text-slate-900 shrink-0">{item.price * item.quantity} ₺</span>
+                      <span dir="ltr" className="font-black text-slate-900 shrink-0">{item.price * item.quantity} ₺</span>
                     </div>
                   ))}
                 </div>
@@ -1941,225 +2014,441 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
             </div>
 
             {/* SECTION 2: PAYMENT METHOD (خيارات الدفع) */}
-            <div className="bg-white rounded-3xl border border-slate-200/80 p-5 md:p-6 shadow-md space-y-6 animate-fade-in">
-              <div className="border-b pb-3 border-slate-100">
-                <h2 className="font-black text-sm md:text-base text-slate-800 flex items-center gap-2">
+            <div className="bg-white rounded-3xl border border-zinc-200/80 p-5 md:p-6 shadow-md space-y-6 animate-fade-in">
+              <div className="border-b pb-3 border-zinc-100">
+                <h2 className="font-black text-sm md:text-base text-zinc-800 flex items-center gap-2">
                   <i className="fas fa-credit-card text-orange-500"></i>
                   {isAr ? 'طريقة وخيارات الدفع الآمنة' : 'Ödeme Seçenekleri'}
                 </h2>
-                <p className="text-[11px] text-slate-400 mt-1">
+                <p className="text-[11px] text-zinc-400 mt-1">
                   {isAr 
                     ? 'اختر طريقة الدفع المناسبة لإتمام وتأكيد طلبك وتسهيل معالجة الطلبات والتصميم.' 
                     : 'Siparişinizi tamamlamak için en uygun ödeme seçeneğini belirtin.'}
                 </p>
               </div>
 
-              {/* PAYMENT METHOD TABS */}
-              <div className={`grid ${CARD_PAYMENTS_ENABLED ? 'grid-cols-2' : 'grid-cols-1'} gap-2 pb-2`}>
-                {/* Bank Transfer Tab */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPaymentMethod('bank');
-                    setCheckoutError('');
-                  }}
-                  className={`p-3.5 rounded-2xl border text-center transition-all flex flex-col items-center justify-center gap-1.5 cursor-pointer ${paymentMethod === 'bank' ? 'border-orange-500 bg-orange-50/10 text-orange-600 font-extrabold shadow-sm' : 'border-slate-100 text-slate-500 hover:bg-slate-50'}`}
-                >
-                  <i className="fas fa-university text-sm md:text-base"></i>
-                  <span className="text-[10px] md:text-xs font-black">{isAr ? 'حوالة بنكية' : 'Banka Havalesi'}</span>
-                </button>
-
-                {/* Credit Card Tab */}
-                {CARD_PAYMENTS_ENABLED && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPaymentMethod('card');
-                      setCheckoutError('');
-                    }}
-                    className={`p-3.5 rounded-2xl border text-center transition-all flex flex-col items-center justify-center gap-1.5 cursor-pointer ${paymentMethod === 'card' ? 'border-orange-500 bg-orange-50/10 text-orange-600 font-extrabold shadow-sm' : 'border-slate-100 text-slate-500 hover:bg-slate-50'}`}
-                  >
-                    <i className="fas fa-credit-card text-sm md:text-base"></i>
-                    <span className="text-[10px] md:text-xs font-black">{isAr ? 'بطاقة الائتمان' : 'Kredi Kartı'}</span>
-                  </button>
-                )}
-              </div>
-
-              {/* TAB 1: HOSTED 3D SECURE PAYMENT GATEWAY (PCI-DSS COMPLIANT) */}
-              {paymentMethod === 'card' && (
-                <div className="space-y-5 animate-fade-in text-start">
-                  <div className="p-5 bg-gradient-to-r from-slate-900 to-blue-950 text-white rounded-3xl border border-slate-800 space-y-4">
-                    <div className="flex items-center gap-3">
-                      <div className="w-10 h-10 rounded-2xl bg-emerald-500/20 border border-emerald-500/30 flex items-center justify-center text-emerald-400 shrink-0">
-                        <i className="fas fa-lock text-lg"></i>
-                      </div>
-                      <div>
-                        <h4 className="text-sm font-black text-white">
-                          {isAr ? '🔒 بوابة دفع آمنة مشفرة بالكامل' : '🔒 %100 Güvenli ve Lisanslı Ödeme Sayfası'}
-                        </h4>
-                        <p className="text-[11px] text-slate-300 mt-0.5 leading-relaxed">
-                          {isAr
-                            ? 'سيتم توجيهك بأمان إلى صفحة الدفع الخارجية المشفرة لإتمام عملية الدفع عبر بروتوكول 3D Secure. نحن لا نجمع أو نخزن أي بيانات بطاقة على موقعنا.'
-                            : 'Ödemenizi güvenle tamamlamanız için lisanslı 3D Secure ödeme sayfasına yönlendirileceksiniz. Kart bilgileriniz asla bizim tarafımızdan kaydedilmez.'}
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className="pt-2 flex justify-between items-center text-[10px] text-slate-400 border-t border-white/10">
-                      <span>✓ PCI-DSS Level 1 Compliant</span>
-                      <span>✓ 256-bit SSL Encryption</span>
-                    </div>
+              {paymentResultStatus && (
+                <div className={`p-4 rounded-2xl border text-xs font-bold flex items-center justify-between ${
+                  paymentResultStatus.paymentStatus === 'paid'
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                    : 'bg-amber-50 border-amber-200 text-amber-800'
+                }`}>
+                  <div>
+                    {paymentResultStatus.paymentStatus === 'paid'
+                      ? (isAr ? `✅ تم تأكيد دفع الطلب #${paymentResultStatus.orderId} بنجاح!` : `✅ #${paymentResultStatus.orderId} siparişi için ödeme onaylandı!`)
+                      : (isAr ? `⏳ حالة الدفع للطلب #${paymentResultStatus.orderId}: ${paymentResultStatus.paymentStatus}` : `⏳ #${paymentResultStatus.orderId} ödeme durumu: ${paymentResultStatus.paymentStatus}`)}
                   </div>
                 </div>
               )}
 
-              {/* TAB 2: LOCAL TURKISH BANK TRANSFER */}
-              {paymentMethod === 'bank' && (
-                <div className="space-y-5 animate-fade-in text-start">
-                  {/* Bank Account Info Card */}
-                  <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 md:p-5 space-y-4">
-                    <div className="flex justify-between items-center border-b pb-2.5 border-slate-200">
-                      <span className="text-xs font-extrabold text-slate-700">
-                        {isAr ? '📋 تفاصيل الحساب البنكي (الحوالة):' : '📋 Banka Hesap Bilgileri (Havale):'}
-                      </span>
-                      <span className="text-[10px] font-bold text-red-600 uppercase font-mono tracking-wide bg-red-50 px-2 py-0.5 rounded border border-red-200">
-                        Ziraat Bankası
-                      </span>
+              {/* When NO payment method is enabled in Admin Settings */}
+              {!hasAnyPaymentMethod ? (
+                <div className="bg-amber-50 border border-amber-200 rounded-2xl p-5 text-start space-y-3">
+                  <div className="flex items-center gap-3">
+                    <div className="w-10 h-10 rounded-xl bg-orange-500 text-white flex items-center justify-center shrink-0 text-base">
+                      <i className="fas fa-phone-alt"></i>
                     </div>
-
-                    <div className="space-y-3 text-xs leading-relaxed">
-                      {/* Holder Name */}
-                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 bg-white p-2.5 rounded-xl border border-slate-100">
-                        <span className="text-slate-400 text-[11px] font-medium">{isAr ? 'اسم صاحب الحساب:' : 'Hesap Sahibi:'}</span>
-                        <div className="flex items-center gap-2">
-                          <span className="font-extrabold text-slate-800 text-[11px] md:text-xs">Alaa Reklam San. Tic. Ltd. Şti.</span>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              navigator.clipboard.writeText("Alaa Reklam San. Tic. Ltd. Şti.");
-                              setToastMsg(isAr ? "✅ تم نسخ اسم صاحب الحساب!" : "✅ Alıcı adı kopyalandı!");
-                            }}
-                            className="text-blue-600 hover:text-blue-800 p-1"
-                            title={isAr ? "نسخ" : "Kopyala"}
-                          >
-                            <i className="far fa-copy text-xs"></i>
-                          </button>
-                        </div>
-                      </div>
-
-                      {/* IBAN */}
-                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 bg-white p-2.5 rounded-xl border border-slate-100">
-                        <span className="text-slate-400 text-[11px] font-medium">IBAN:</span>
-                        <div className="flex items-center gap-2">
-                          <span className="font-bold text-slate-800 font-mono text-xs select-all">
-                            TR92 0001 0009 0123 4567 8901 22
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              navigator.clipboard.writeText("TR92 0001 0009 0123 4567 8901 22");
-                              setToastMsg(isAr ? "✅ تم نسخ رقم الـ IBAN!" : "✅ IBAN kopyalandı!");
-                            }}
-                            className="text-blue-600 hover:text-blue-800 p-1"
-                            title={isAr ? "نسخ" : "Kopyala"}
-                          >
-                            <i className="far fa-copy text-xs"></i>
-                          </button>
-                        </div>
-                      </div>
-
-                      {/* Required description */}
-                      <div className="bg-orange-50 border border-orange-200/50 p-3 rounded-xl text-orange-800 text-[11px] font-medium">
-                        💡 {isAr 
-                          ? 'هام جداً: يرجى كتابة اسم المستلم في وصف الحوالة (Açıklama) لسرعة تدقيق ومطابقة طلبك تلقائياً.' 
-                          : 'Önemli: Havale açıklamasına mutlaka alıcı ismini yazınız.'}
-                      </div>
+                    <div>
+                      <h4 className="text-xs md:text-sm font-black text-zinc-900">
+                        {isAr
+                          ? 'تواصل معنا لإتمام الدفع وتأكيد الطلب مباشرة'
+                          : 'Ödeme ve Sipariş Onayı İçin Bizimle İletişime Geçin'}
+                      </h4>
+                      <p className="text-[11px] text-zinc-600 mt-0.5">
+                        {isAr
+                          ? 'حسابات التحويل البنكي وبوابات الدفع قيد التحديث حالياً. يرجى التواصل مع فريق المبيعات مباشرة لتأكيد طلبك:'
+                          : 'Banka hesaplarımız güncellenmektedir. Siparişinizi doğrudan onaylamak için satış ekibimizle iletişime geçin:'}
+                      </p>
                     </div>
                   </div>
-
-                  {/* Verification Inputs (Moved BEFORE WhatsApp button) */}
-                  <div className="space-y-4">
-                    <div className="grid grid-cols-1 gap-4">
-                      <div className="w-full">
-                        <label className="block text-slate-700 font-extrabold mb-1.5 text-xs">
-                          {isAr ? '👤 اسم مرسل الحوالة الكامل:' : '👤 Gönderen Kişi Adı Soyadı:'}
-                        </label>
-                        <input
-                          type="text"
-                          value={bankSenderName}
-                          onChange={(e) => setBankSenderName(e.target.value)}
-                          placeholder={isAr ? 'اكتب اسمك كما يظهر في الحساب المحول منه' : 'Banka hesabındaki tam adınız'}
-                          className={`w-full bg-slate-50 hover:bg-slate-100/50 focus:bg-white text-xs rounded-xl border p-3 outline-none focus:border-blue-600 transition ${
-                            validationErrors.bankSenderName ? 'border-red-500 ring-2 ring-red-100 bg-red-50/30' : 'border-slate-200'
-                          }`}
-                        />
-                      </div>
-                    </div>
-
-                    {/* Drag and Drop File Upload for Bank Receipt */}
-                    <div className="space-y-2">
-                      <span className="text-xs font-extrabold text-slate-700 block">
-                        {isAr ? '📄 رفع إيصال الدفع أو التحويل (اختياري لتسريع المطابقة):' : '📄 Ödeme Dekontu Yükle (İsteğe Bağlı):'}
-                      </span>
-                      
-                      <div
-                        onDragOver={(e) => { e.preventDefault(); setIsDragOverBank(true); }}
-                        onDragLeave={() => setIsDragOverBank(false)}
-                        onDrop={(e) => {
-                          e.preventDefault();
-                          setIsDragOverBank(false);
-                          const files = e.dataTransfer.files;
-                          if (files && files.length > 0) {
-                            handleFileDropSimulated(files[0], 'bank');
-                          }
-                        }}
-                        className={`border-2 border-dashed rounded-2xl p-6 text-center transition cursor-pointer flex flex-col items-center justify-center gap-2 ${isDragOverBank ? 'border-orange-500 bg-orange-50/10' : 'border-slate-200 bg-slate-50/20 hover:bg-slate-50'}`}
-                        onClick={() => {
-                          const input = document.getElementById('bank_receipt_file') as HTMLInputElement;
-                          if (input) input.click();
-                        }}
-                      >
-                        <input
-                          id="bank_receipt_file"
-                          type="file"
-                          accept="image/*,application/pdf"
-                          className="hidden"
-                          onChange={(e) => {
-                            const files = e.target.files;
-                            if (files && files.length > 0) {
-                              handleFileDropSimulated(files[0], 'bank');
-                            }
-                          }}
-                        />
-                        {bankReceiptPreview ? (
-                          <div className="flex flex-col items-center gap-2">
-                            <span className="text-3xl">✅</span>
-                            <p className="text-xs font-bold text-slate-800">{bankReceiptName}</p>
-                            <p className="text-[10px] text-emerald-600 font-bold bg-emerald-50 px-2.5 py-0.5 rounded-full border border-emerald-100">
-                              {isAr ? 'تم رفع الإيصال بنجاح' : 'Dekont başarıyla yüklendi'}
-                            </p>
-                            {bankReceiptName.match(/\.(jpeg|jpg|gif|png)$/i) && (
-                              <img src={bankReceiptPreview} className="w-16 h-16 rounded object-cover border mt-1" alt="Receipt preview" loading="lazy" decoding="async" />
-                            )}
-                          </div>
-                        ) : (
-                          <>
-                            <i className="fas fa-cloud-upload-alt text-2xl text-slate-400"></i>
-                            <div className="text-xs">
-                              <p className="font-extrabold text-slate-700">
-                                {isAr ? 'قم بسحب وإفلات ملف الإيصال هنا أو انقر للتصفح' : 'Dekont dosyasını sürükleyip bırakın veya seçin'}
-                              </p>
-                              <p className="text-[10px] text-slate-400 mt-1">
-                                {isAr ? 'الخامات المدعومة: PNG, JPG, PDF (بحد أقصى 10 ميغابايت)' : 'Desteklenen formatlar: PNG, JPG, PDF (Maks 10MB)'}
-                              </p>
-                            </div>
-                          </>
-                        )}
-                      </div>
-                    </div>
-
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <a
+                      href="https://wa.me/905360618314"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs px-4 py-2.5 rounded-xl transition flex items-center gap-2"
+                    >
+                      <i className="fab fa-whatsapp"></i>
+                      <span dir="ltr">+90 536 061 83 14</span>
+                    </a>
+                    <a
+                      href="tel:+905360618314"
+                      className="bg-orange-600 hover:bg-orange-700 text-white font-black text-xs px-4 py-2.5 rounded-xl transition flex items-center gap-2"
+                    >
+                      <i className="fas fa-phone"></i>
+                      <span dir="ltr">+90 536 061 83 14</span>
+                    </a>
                   </div>
                 </div>
+              ) : (
+                <>
+                  {/* PAYMENT METHOD TABS (Only enabled methods are shown) */}
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pb-2">
+                    {enabledBankAccounts.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPaymentMethod('bank');
+                          setCheckoutError('');
+                        }}
+                        className={`p-3.5 rounded-2xl border text-center transition-all flex flex-col items-center justify-center gap-1.5 cursor-pointer ${paymentMethod === 'bank' ? 'border-orange-500 bg-orange-50/10 text-orange-600 font-extrabold shadow-sm' : 'border-zinc-100 text-zinc-500 hover:bg-zinc-50'}`}
+                      >
+                        <i className="fas fa-university text-sm md:text-base"></i>
+                        <span className="text-[10px] md:text-xs font-black">{isAr ? 'حوالة بنكية' : 'Banka Havalesi'}</span>
+                      </button>
+                    )}
+
+                    {wuReady && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPaymentMethod('western');
+                          setCheckoutError('');
+                        }}
+                        className={`p-3.5 rounded-2xl border text-center transition-all flex flex-col items-center justify-center gap-1.5 cursor-pointer ${paymentMethod === 'western' ? 'border-orange-500 bg-orange-50/10 text-orange-600 font-extrabold shadow-sm' : 'border-zinc-100 text-zinc-500 hover:bg-zinc-50'}`}
+                      >
+                        <i className="fas fa-globe text-sm md:text-base"></i>
+                        <span className="text-[10px] md:text-xs font-black">Western Union</span>
+                      </button>
+                    )}
+
+                    {cardGatewayReady && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPaymentMethod('card');
+                          setCheckoutError('');
+                        }}
+                        className={`p-3.5 rounded-2xl border text-center transition-all flex flex-col items-center justify-center gap-1.5 cursor-pointer ${paymentMethod === 'card' ? 'border-orange-500 bg-orange-50/10 text-orange-600 font-extrabold shadow-sm' : 'border-zinc-100 text-zinc-500 hover:bg-zinc-50'}`}
+                      >
+                        <i className="fas fa-credit-card text-sm md:text-base"></i>
+                        <span className="text-[10px] md:text-xs font-black">{isAr ? 'بطاقة بنكية' : 'Banka / Kredi Kartı'}</span>
+                      </button>
+                    )}
+                  </div>
+
+                  {/* TAB 1: PROVIDER-AGNOSTIC EMBEDDED CARD CONTAINER (Only when cardGatewayReady) */}
+                  {cardGatewayReady && paymentMethod === 'card' && (
+                    <div className="space-y-4 animate-fade-in text-start">
+                      <div className="p-5 bg-orange-50/60 text-slate-800 rounded-3xl border border-orange-200/80 space-y-4">
+                        <div className="flex items-center justify-between gap-3">
+                          <div className="flex items-center gap-3">
+                            <div className="w-10 h-10 rounded-2xl bg-emerald-100 border border-emerald-200 flex items-center justify-center text-emerald-600 shrink-0">
+                              <i className="fas fa-lock text-lg"></i>
+                            </div>
+                            <div>
+                              <h4 className="text-sm font-black text-slate-800">
+                                {isAr ? `الدفع الإلكتروني الآمن (${activeProvider.toUpperCase()})` : `Güvenli Online Ödeme (${activeProvider.toUpperCase()})`}
+                              </h4>
+                              <p className="text-[11px] text-slate-600 mt-0.5 leading-relaxed">
+                                {isAr
+                                  ? 'تتم معالجة الدفع مباشرة داخل نافذة المزود الرسمية المشفرة دون تخزين أو تمرير بيانات البطاقة على خوادمنا.'
+                                  : 'Ödeme işlemi kart bilgileriniz sunucularımıza iletilmeden doğrudan lisanslı ödeme sağlayıcısı üzerinden gerçekleştirilir.'}
+                              </p>
+                            </div>
+                          </div>
+                          {paymentMode === 'sandbox' && (
+                            <span className="text-[10px] font-mono bg-amber-500/20 text-amber-300 border border-amber-500/40 px-2.5 py-1 rounded-lg">
+                              SANDBOX
+                            </span>
+                          )}
+                        </div>
+
+                        {/* Tokenized Saved Cards Selector (Logged-in users only) */}
+                        {Boolean(auth.currentUser) && tokenizedMethods.length > 0 && (
+                          <div className="space-y-2 pt-2 border-t border-white/10">
+                            <p className="text-[11px] font-bold text-zinc-300">
+                              {isAr ? 'اختر بطاقة محفوظة (مشفرة لدى المزود):' : 'Kayıtlı Kart Seçin:'}
+                            </p>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                              {tokenizedMethods.map((tm) => (
+                                <label
+                                  key={tm.id}
+                                  className={`flex items-center justify-between p-2.5 rounded-xl border cursor-pointer text-xs ${
+                                    selectedTokenMethodId === tm.id
+                                      ? 'border-orange-500 bg-orange-500/10 text-white'
+                                      : 'border-zinc-700 bg-zinc-800/60 text-zinc-300'
+                                  }`}
+                                >
+                                  <div className="flex items-center gap-2">
+                                    <input
+                                      type="radio"
+                                      name="tokenized_card"
+                                      checked={selectedTokenMethodId === tm.id}
+                                      onChange={() => setSelectedTokenMethodId(tm.id)}
+                                      className="accent-orange-500"
+                                    />
+                                    <span className="font-mono font-bold uppercase">{tm.brand} •••• {tm.last4}</span>
+                                  </div>
+                                  <span className="text-[10px] font-mono text-zinc-400">
+                                    {String(tm.expMonth).padStart(2, '0')}/{String(tm.expYear).slice(-2)}
+                                  </span>
+                                </label>
+                              ))}
+                              <label
+                                className={`flex items-center gap-2 p-2.5 rounded-xl border cursor-pointer text-xs ${
+                                  selectedTokenMethodId === ''
+                                    ? 'border-orange-500 bg-orange-500/10 text-white'
+                                    : 'border-zinc-700 bg-zinc-800/60 text-zinc-300'
+                                }`}
+                              >
+                                <input
+                                  type="radio"
+                                  name="tokenized_card"
+                                  checked={selectedTokenMethodId === ''}
+                                  onChange={() => setSelectedTokenMethodId('')}
+                                  className="accent-orange-500"
+                                />
+                                <span>{isAr ? 'استخدام بطاقة جديدة عبر البوابة' : 'Yeni Kart Kullan'}</span>
+                              </label>
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Save Card Option (Only for authenticated users, hidden for guests) */}
+                        {Boolean(auth.currentUser) && !selectedTokenMethodId && (
+                          <label className="flex items-center gap-2 pt-2 border-t border-white/10 text-xs text-zinc-200 cursor-pointer select-none">
+                            <input
+                              type="checkbox"
+                              checked={saveCardForFuture}
+                              onChange={(e) => setSaveCardForFuture(e.target.checked)}
+                              className="h-4 w-4 accent-orange-500 rounded"
+                            />
+                            <span>
+                              {isAr ? 'احفظ بطاقتي للمرات القادمة (عبر رمز مشفر لدى المزود)' : 'Kartımı sonraki alışverişler için güvenle sakla'}
+                            </span>
+                          </label>
+                        )}
+                      </div>
+
+                      {providerCheckoutEmbed?.embedHtml && (
+                        <div className="p-4 bg-white border border-zinc-200 rounded-2xl shadow-sm">
+                          <div dangerouslySetInnerHTML={{ __html: providerCheckoutEmbed.embedHtml }} />
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* TAB 2: DYNAMIC BANK TRANSFER ACCOUNTS */}
+                  {enabledBankAccounts.length > 0 && paymentMethod === 'bank' && (
+                    <div className="space-y-5 animate-fade-in text-start">
+                      <div className="bg-zinc-50 border border-zinc-200 rounded-2xl p-4 md:p-5 space-y-4">
+                        <div className="flex justify-between items-center border-b pb-2.5 border-zinc-200">
+                          <span className="text-xs font-extrabold text-zinc-700 flex items-center gap-1.5">
+                            <i className="fas fa-university text-orange-600"></i>
+                            <span>{isAr ? 'اختر الحساب البنكي الذي قمت بالتحويل إليه:' : 'Havale Yaptığınız Banka Hesabını Seçin:'}</span>
+                          </span>
+                        </div>
+
+                        <div className="space-y-3 text-xs leading-relaxed">
+                          {enabledBankAccounts.map((acc) => {
+                            const formattedIban = formatTurkishIban(acc.iban);
+                            const isSelected = (selectedBankAccountId || enabledBankAccounts[0]?.id) === acc.id;
+                            const noteText = isAr ? acc.notesAr : acc.notesTr;
+                            return (
+                              <div
+                                key={acc.id}
+                                onClick={() => setSelectedBankAccountId(acc.id)}
+                                className={`bg-white p-3.5 rounded-xl border space-y-2 transition cursor-pointer ${
+                                  isSelected ? 'border-orange-500 ring-2 ring-orange-500/15' : 'border-zinc-200 hover:border-zinc-300'
+                                }`}
+                              >
+                                <div className="flex items-center justify-between">
+                                  <label className="font-extrabold text-zinc-800 text-xs flex items-center gap-2 cursor-pointer">
+                                    <input
+                                      type="radio"
+                                      name="selected_bank_account"
+                                      checked={isSelected}
+                                      onChange={() => setSelectedBankAccountId(acc.id)}
+                                      className="accent-orange-500"
+                                    />
+                                    <i className="fas fa-university text-orange-500"></i>
+                                    <span>{acc.bankName}</span>
+                                  </label>
+                                  <span className="text-[10px] bg-orange-100 text-orange-800 font-bold px-2.5 py-0.5 rounded-md font-mono">
+                                    {acc.currency || 'TRY'}
+                                  </span>
+                                </div>
+
+                                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 text-[11px] pt-1 border-t border-zinc-100">
+                                  <span className="text-zinc-500">{isAr ? 'اسم صاحب الحساب:' : 'Hesap Sahibi:'}</span>
+                                  <span className="font-bold text-zinc-900">{acc.accountHolder}</span>
+                                </div>
+
+                                <div className="flex items-center justify-between bg-zinc-50 p-2.5 rounded-lg border border-zinc-100 font-mono font-bold text-xs text-zinc-900">
+                                  <span dir="ltr">{formattedIban}</span>
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      navigator.clipboard.writeText(acc.iban.replace(/\s+/g, ''));
+                                      setToastMsg(isAr ? "✅ تم نسخ رقم الـ IBAN!" : "✅ IBAN kopyalandı!");
+                                    }}
+                                    className="bg-orange-600 hover:bg-orange-700 text-white text-[10px] font-sans font-bold px-2.5 py-1 rounded-md transition cursor-pointer"
+                                  >
+                                    {isAr ? 'نسخ IBAN' : 'Kopyala'}
+                                  </button>
+                                </div>
+
+                                {noteText && (
+                                  <p className="text-[11px] text-zinc-600 bg-amber-50/70 border border-amber-200/60 px-2.5 py-1.5 rounded-lg">
+                                    {noteText}
+                                  </p>
+                                )}
+                              </div>
+                            );
+                          })}
+
+                          <div className="bg-orange-50 border border-orange-200/50 p-3 rounded-xl text-orange-800 text-[11px] font-medium flex items-start gap-2">
+                            <i className="fas fa-lightbulb text-orange-600 mt-0.5 shrink-0"></i>
+                            <span>{isAr 
+                              ? 'هام جداً: يرجى كتابة اسم المستلم في وصف الحوالة (Açıklama) لسرعة تدقيق ومطابقة طلبك.' 
+                              : 'Önemli: Havale açıklamasına mutlaka alıcı ismini yazınız.'}</span>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="space-y-4">
+                        <div className="grid grid-cols-1 gap-4">
+                          <div className="w-full">
+                            <label className="block text-zinc-700 font-extrabold mb-1.5 text-xs">
+                              {isAr ? 'اسم مرسل الحوالة الكامل:' : 'Gönderen Kişi Adı Soyadı:'}
+                            </label>
+                            <input
+                              type="text"
+                              value={bankSenderName}
+                              onChange={(e) => setBankSenderName(e.target.value)}
+                              placeholder={isAr ? 'اكتب اسمك كما يظهر في الحساب المحول منه' : 'Banka hesabındaki tam adınız'}
+                              className={`w-full bg-zinc-50 hover:bg-zinc-100/50 focus:bg-white text-xs rounded-xl border p-3 outline-none focus:border-orange-500 transition ${
+                                validationErrors.bankSenderName ? 'border-red-500 ring-2 ring-red-100 bg-red-50/30' : 'border-zinc-200'
+                              }`}
+                            />
+                          </div>
+                        </div>
+
+                        <div className="space-y-2">
+                          <span className="text-xs font-extrabold text-zinc-700 block">
+                            {isAr ? 'رفع إيصال الدفع أو التحويل (اختياري لتسريع المطابقة):' : 'Ödeme Dekontu Yükle (İsteğe Bağlı):'}
+                          </span>
+                          
+                          <div
+                            onDragOver={(e) => { e.preventDefault(); setIsDragOverBank(true); }}
+                            onDragLeave={() => setIsDragOverBank(false)}
+                            onDrop={(e) => {
+                              e.preventDefault();
+                              setIsDragOverBank(false);
+                              const files = e.dataTransfer.files;
+                              if (files && files.length > 0) {
+                                handleFileDropSimulated(files[0], 'bank');
+                              }
+                            }}
+                            className={`border-2 border-dashed rounded-2xl p-6 text-center transition cursor-pointer flex flex-col items-center justify-center gap-2 ${isDragOverBank ? 'border-orange-500 bg-orange-50/10' : 'border-zinc-200 bg-zinc-50/20 hover:bg-zinc-50'}`}
+                            onClick={() => {
+                              const input = document.getElementById('bank_receipt_file') as HTMLInputElement;
+                              if (input) input.click();
+                            }}
+                          >
+                            <input
+                              id="bank_receipt_file"
+                              type="file"
+                              accept="image/*,application/pdf"
+                              className="hidden"
+                              onChange={(e) => {
+                                const files = e.target.files;
+                                if (files && files.length > 0) {
+                                  handleFileDropSimulated(files[0], 'bank');
+                                }
+                              }}
+                            />
+                            {bankReceiptPreview ? (
+                              <div className="flex flex-col items-center gap-2">
+                                <i className="fas fa-check-circle text-3xl text-emerald-600"></i>
+                                <p className="text-xs font-bold text-zinc-800">{bankReceiptName}</p>
+                                <p className="text-[10px] text-emerald-600 font-bold bg-emerald-50 px-2.5 py-0.5 rounded-md border border-emerald-100">
+                                  {isAr ? 'تم رفع الإيصال بنجاح' : 'Dekont başarıyla yüklendi'}
+                                </p>
+                              </div>
+                            ) : (
+                              <>
+                                <i className="fas fa-cloud-upload-alt text-2xl text-zinc-400"></i>
+                                <div className="text-xs">
+                                  <p className="font-extrabold text-zinc-700">
+                                    {isAr ? 'قم بسحب وإفلات ملف الإيصال هنا أو انقر للتصفح' : 'Dekont dosyasını sürükleyip bırakın veya seçin'}
+                                  </p>
+                                  <p className="text-[10px] text-zinc-400 mt-1">
+                                    {isAr ? 'الصيغ المدعومة: PNG, JPG, PDF (بحد أقصى 10MB)' : 'Desteklenen formatlar: PNG, JPG, PDF (Maks 10MB)'}
+                                  </p>
+                                </div>
+                              </>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* TAB 3: WESTERN UNION (Only when wuReady === true) */}
+                  {wuReady && paymentMethod === 'western' && (
+                    <div className="space-y-4 animate-fade-in text-start">
+                      <div className="bg-amber-50/70 border border-amber-200 rounded-2xl p-4 space-y-2 text-xs">
+                        <div className="font-black text-zinc-900 flex items-center gap-2">
+                          <i className="fas fa-globe text-orange-500"></i>
+                          <span>{isAr ? 'بيانات مستلم حوالة Western Union:' : 'Western Union Alıcı Bilgileri:'}</span>
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
+                          <div className="bg-white p-2.5 rounded-xl border border-amber-200/70">
+                            <span className="text-[10px] text-zinc-400 block">{isAr ? 'اسم المستلم:' : 'Alıcı Adı:'}</span>
+                            <span className="font-black text-zinc-900">{wuConfig.recipientName}</span>
+                          </div>
+                          <div className="bg-white p-2.5 rounded-xl border border-amber-200/70">
+                            <span className="text-[10px] text-zinc-400 block">{isAr ? 'الدولة:' : 'Ülke:'}</span>
+                            <span className="font-black text-zinc-900">{wuConfig.country}</span>
+                          </div>
+                          <div className="bg-white p-2.5 rounded-xl border border-amber-200/70">
+                            <span className="text-[10px] text-zinc-400 block">{isAr ? 'المدينة:' : 'Şehir:'}</span>
+                            <span className="font-black text-zinc-900">{wuConfig.city}</span>
+                          </div>
+                        </div>
+                        {(isAr ? wuConfig.notesAr : wuConfig.notesTr) && (
+                          <p className="text-[11px] text-amber-900 pt-1">
+                            {isAr ? wuConfig.notesAr : wuConfig.notesTr}
+                          </p>
+                        )}
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <label className="block text-zinc-700 font-extrabold mb-1 text-xs">
+                            {isAr ? 'رقم الحوالة (MTCN):' : 'MTCN Numarası:'}
+                          </label>
+                          <input
+                            type="text"
+                            value={wuMtcn}
+                            onChange={(e) => setWuMtcn(e.target.value)}
+                            placeholder="000-000-0000"
+                            dir="ltr"
+                            className={`w-full bg-zinc-50 text-xs rounded-xl border p-3 outline-none font-mono ${
+                              validationErrors.wuMtcn ? 'border-red-500 bg-red-50/30' : 'border-zinc-200'
+                            }`}
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-zinc-700 font-extrabold mb-1 text-xs">
+                            {isAr ? 'اسم المرسل الكامل:' : 'Gönderen Tam Adı:'}
+                          </label>
+                          <input
+                            type="text"
+                            value={wuSenderName}
+                            onChange={(e) => setWuSenderName(e.target.value)}
+                            className={`w-full bg-zinc-50 text-xs rounded-xl border p-3 outline-none ${
+                              validationErrors.wuSenderName ? 'border-red-500 bg-red-50/30' : 'border-zinc-200'
+                            }`}
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </>
               )}
 
               {/* ⚖️ Turkey Legal Compliance Checkboxes */}
@@ -2169,9 +2458,6 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
                     <i className="fas fa-check-circle text-emerald-600 text-xs"></i>
                     {isAr ? 'الموافقات والإقرارات القانونية (مفعلة تلقائياً):' : 'Yasal Onaylar ve Beyanlar (Aktif):'}
                   </p>
-                  <span className="text-[9px] bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-full font-black">
-                    6502 TKHK & KVKK
-                  </span>
                 </div>
 
                 <div className="space-y-2 text-[11px]">
@@ -2189,11 +2475,11 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
                     <span className="font-bold text-slate-800">
                       {isAr ? (
                         <>
-                          أوافق على <a href="#/legal/sales" target="_blank" rel="noopener noreferrer" onClick={(e) => { e.stopPropagation(); }} className="underline font-bold text-blue-600 hover:text-blue-800">عقد البيع عن بعد</a>، <a href="#/legal/pre" target="_blank" rel="noopener noreferrer" onClick={(e) => { e.stopPropagation(); }} className="underline font-bold text-blue-600 hover:text-blue-800">النموذج الأولي</a>، و<a href="#/legal/kvkk" target="_blank" rel="noopener noreferrer" onClick={(e) => { e.stopPropagation(); }} className="underline font-bold text-indigo-600 hover:text-indigo-800">بيان KVKK</a>.
+                          أوافق على <a href="#/legal/sales" target="_blank" rel="noopener noreferrer" onClick={(e) => { e.stopPropagation(); }} className="underline font-bold text-orange-600 hover:text-orange-700">عقد البيع عن بعد</a>، <a href="#/legal/pre" target="_blank" rel="noopener noreferrer" onClick={(e) => { e.stopPropagation(); }} className="underline font-bold text-orange-600 hover:text-orange-700">النموذج الأولي</a>، <a href="#/legal/delivery" target="_blank" rel="noopener noreferrer" onClick={(e) => { e.stopPropagation(); }} className="underline font-bold text-orange-600 hover:text-orange-700">سياسة الشحن</a>، <a href="#/legal/payment" target="_blank" rel="noopener noreferrer" onClick={(e) => { e.stopPropagation(); }} className="underline font-bold text-orange-600 hover:text-orange-700">سياسة الدفع</a>، و<a href="#/legal/kvkk" target="_blank" rel="noopener noreferrer" onClick={(e) => { e.stopPropagation(); }} className="underline font-bold text-orange-600 hover:text-orange-700">بيان KVKK</a>.
                         </>
                       ) : (
                         <>
-                          <a href="#/legal/sales" target="_blank" rel="noopener noreferrer" onClick={(e) => { e.stopPropagation(); }} className="underline font-bold text-blue-600 hover:text-blue-800">Mesafeli Satış Sözleşmesi</a>, <a href="#/legal/pre" target="_blank" rel="noopener noreferrer" onClick={(e) => { e.stopPropagation(); }} className="underline font-bold text-blue-600 hover:text-blue-800">Ön Bilgilendirme Formu</a> ve <a href="#/legal/kvkk" target="_blank" rel="noopener noreferrer" onClick={(e) => { e.stopPropagation(); }} className="underline font-bold text-indigo-600 hover:text-indigo-800">KVKK Aydınlatma Metnini</a> onaylıyorum.
+                          <a href="#/legal/sales" target="_blank" rel="noopener noreferrer" onClick={(e) => { e.stopPropagation(); }} className="underline font-bold text-orange-600 hover:text-orange-700">Mesafeli Satış Sözleşmesi</a>, <a href="#/legal/pre" target="_blank" rel="noopener noreferrer" onClick={(e) => { e.stopPropagation(); }} className="underline font-bold text-orange-600 hover:text-orange-700">Ön Bilgilendirme Formu</a>, <a href="#/legal/delivery" target="_blank" rel="noopener noreferrer" onClick={(e) => { e.stopPropagation(); }} className="underline font-bold text-orange-600 hover:text-orange-700">Teslimat Politikası</a>, <a href="#/legal/payment" target="_blank" rel="noopener noreferrer" onClick={(e) => { e.stopPropagation(); }} className="underline font-bold text-orange-600 hover:text-orange-700">Ödeme Politikası</a> ve <a href="#/legal/kvkk" target="_blank" rel="noopener noreferrer" onClick={(e) => { e.stopPropagation(); }} className="underline font-bold text-orange-600 hover:text-orange-700">KVKK Aydınlatma Metnini</a> onaylıyorum.
                         </>
                       )}
                     </span>
@@ -2246,57 +2532,61 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
                 {isAr ? 'ملخص الطلب والرسوم' : 'Sipariş Özeti'}
               </h3>
 
+              {/* Estimated Delivery Date Banner */}
+              <div className="bg-white border border-slate-200/90 rounded-2xl p-3.5 shadow-2xs text-start">
+                <ShippingDeliveryEstimateBox
+                  isShipping={!(city || '').toLowerCase().includes('mersin') && !(city || '').toLowerCase().includes('مرسين')}
+                  daysCount={deliveryEstimation.totalBusinessDays || 1}
+                  deliveryDateStr={isAr ? deliveryEstimation.formattedDateAr : deliveryEstimation.formattedDateTr}
+                  lang={lang}
+                />
+              </div>
+
               {/* Price Details */}
               <div className="space-y-3.5 text-xs text-slate-600 border-b pb-4 border-slate-100">
                 <div className="flex justify-between items-center">
                   <span>{isAr ? 'المجموع الفرعي للمواد:' : 'Ürünlerin Toplamı:'}</span>
-                  <span className="font-mono font-bold text-slate-800">{rawSubtotal} TL</span>
+                  <span dir="ltr" className="font-mono font-bold text-slate-800">{rawSubtotal} TL</span>
                 </div>
+
+
+
                 <div className="flex justify-between items-center">
                   <span>{isAr ? 'مبلغ الشحن والتوصيل:' : 'Kargo Toplamı:'}</span>
-                  {shippingLoading ? (
-                    <span className="font-mono text-orange-500 font-bold flex items-center gap-1">
-                      <i className="fas fa-spinner fa-spin text-[10px]"></i>
-                      {isAr ? 'جاري الحساب...' : 'Hesaplanıyor...'}
+                  {deliveryFee === 0 ? (
+                    <span className="font-mono font-black text-emerald-600 bg-emerald-50 px-2.5 py-0.5 rounded-lg border border-emerald-200">
+                      {isAr ? 'شحن مجاني (0 TL)' : 'KARGO BEDAVA (0 TL)'}
                     </span>
                   ) : (
-                    <span className="font-mono font-bold text-slate-800">{deliveryFee} TL</span>
+                    <span dir="ltr" className="font-mono font-bold text-slate-800">{deliveryFee} TL</span>
                   )}
                 </div>
 
                 {appliedCoupon && (
                   <div className="flex justify-between items-center text-orange-600 font-bold">
-                    <span className="flex items-center gap-1">
-                      🏷️ {isAr ? `كود خصم (${appliedCoupon}):` : `Kupon İndirimi (${appliedCoupon}):`}
+                    <span className="flex items-center gap-1.5">
+                      <i className="fas fa-tag text-[10px]"></i>
+                      <span>{isAr ? `كود خصم (${appliedCoupon}):` : `Kupon İndirimi (${appliedCoupon}):`}</span>
                     </span>
-                    <span className="font-mono">-{discountValue} TL</span>
+                    <span dir="ltr" className="font-mono">-{discountValue} TL</span>
                   </div>
                 )}
 
                 {useLoyaltyPoints && pointsDiscount > 0 && (
                   <div className="flex justify-between items-center text-amber-600 font-bold">
-                    <span className="flex items-center gap-1">
-                      🎁 {isAr ? 'خصم نقاط الولاء:' : 'Sadakat Puan İndirimi:'}
+                    <span className="flex items-center gap-1.5">
+                      <i className="fas fa-gift text-[10px]"></i>
+                      <span>{isAr ? 'خصم نقاط الولاء:' : 'Sadakat Puan İndirimi:'}</span>
                     </span>
-                    <span className="font-mono">-{pointsDiscount} TL</span>
+                    <span dir="ltr" className="font-mono">-{pointsDiscount} TL</span>
                   </div>
                 )}
               </div>
 
               {/* Total Row */}
-              <div className="flex justify-between items-center text-base font-black text-slate-900 pt-1">
+              <div className="flex justify-between items-center text-base font-black text-slate-900 pt-1 border-t border-slate-100">
                 <span>{isAr ? 'الإجمالي النهائي:' : 'Ödenecek Toplam:'}</span>
-                <span className="text-lg text-orange-500 font-extrabold font-mono">{finalTotal} TL</span>
-              </div>
-
-              {/* Loyalty Earn Cashback Badge */}
-              <div className="bg-amber-500/10 border border-amber-300/60 rounded-xl p-2.5 flex items-center gap-2 text-start">
-                <span className="text-base">🎁</span>
-                <p className="text-[11px] font-bold text-amber-800">
-                  {isAr 
-                    ? `ستحصل على +${Math.max(10, Math.floor(finalTotal * 0.05))} نقاط مجانية عند إتمام هذا الطلب!` 
-                    : `Bu siparişi tamamladığınızda +${Math.max(10, Math.floor(finalTotal * 0.05))} puan kazanacaksınız!`}
-                </p>
+                <span dir="ltr" className="text-lg text-orange-600 font-extrabold font-mono">{finalTotal} TL</span>
               </div>
 
               {/* Coupon input (Collapsible) */}
@@ -2310,9 +2600,10 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
                     <button
                       type="button"
                       onClick={handleRemoveCoupon}
-                      className="text-red-500 hover:text-red-700 font-bold text-xs cursor-pointer"
+                      className="text-red-500 hover:text-red-700 font-bold text-xs cursor-pointer flex items-center gap-1"
                     >
-                      {isAr ? 'إلغاء ❌' : 'İptal Et ❌'}
+                      <i className="fas fa-times text-[10px]"></i>
+                      <span>{isAr ? 'إلغاء' : 'İptal Et'}</span>
                     </button>
                   </div>
                 ) : !showCouponInput ? (
@@ -2350,7 +2641,7 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
                       <button
                         type="button"
                         onClick={() => handleApplyCoupon()}
-                        className="bg-slate-800 hover:bg-slate-900 text-white font-black text-xs px-4 py-2.5 rounded-xl transition shrink-0 cursor-pointer"
+                        className="bg-orange-600 hover:bg-orange-700 text-white font-black text-xs px-4 py-2.5 rounded-xl transition shrink-0 cursor-pointer"
                       >
                         {isAr ? 'قدم' : 'Uygula'}
                       </button>
@@ -2365,7 +2656,9 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
                 <div className="bg-gradient-to-r from-amber-500/10 via-orange-500/10 to-amber-500/10 border border-amber-300/80 rounded-2xl p-3.5 space-y-2 text-start">
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-2.5">
-                      <span className="text-xl">🎁</span>
+                      <span className="w-8 h-8 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center text-sm shrink-0">
+                        <i className="fas fa-gift"></i>
+                      </span>
                       <div>
                         <h4 className="font-extrabold text-slate-800 text-xs">
                           {isAr ? 'خصم النقاط' : 'Puan İndirimi Kullan'}
@@ -2390,22 +2683,13 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
                   {useLoyaltyPoints && pointsDiscount > 0 && (
                     <div className="text-xs font-extrabold text-amber-800 bg-amber-100/90 px-3 py-1.5 rounded-xl flex items-center justify-between">
                       <span>{isAr ? 'تم تطبيق خصم النقاط على الفاتورة:' : 'Faturaya Puan İndirimi Uygulandı:'}</span>
-                      <span className="font-mono text-sm text-amber-900">-{pointsDiscount} TL</span>
+                      <span dir="ltr" className="font-mono text-sm text-amber-900">-{pointsDiscount} TL</span>
                     </div>
                   )}
                 </div>
               )}
 
-              {/* Simulated Delivery Speed Indicator */}
-              <div className="bg-emerald-50 border border-emerald-100 rounded-xl p-3 flex gap-2.5 items-center text-emerald-800 text-[11px] leading-snug">
-                <span className="text-lg">📦</span>
-                <div>
-                  <p className="font-bold">{isAr ? 'تسليم سريع ومضمون!' : 'Hızlı ve Güvenli Teslimat!'}</p>
-                  <p className="text-slate-500 text-[10px]">
-                    {isAr ? 'اطلب خلال ساعتين لتجهيز طلبك ومباشرة التصميم غداً صباحاً.' : '2 saat içinde sipariş verin, tasarımınız yarın sabah başlasın.'}
-                  </p>
-                </div>
-              </div>
+
 
               {/* Submit Pay Button */}
               <button
@@ -2416,22 +2700,23 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
                     form.requestSubmit();
                   }
                 }}
-                disabled={isProcessing || !allLegalAccepted}
-                className="w-full bg-orange-500 hover:bg-orange-600 active:bg-orange-700 disabled:opacity-50 disabled:bg-slate-300 disabled:text-slate-500 disabled:cursor-not-allowed disabled:shadow-none text-white font-black py-4 px-6 rounded-2xl flex items-center justify-center gap-2.5 shadow-lg shadow-orange-600/10 hover:scale-[1.01] transform duration-150 text-sm cursor-pointer"
+                disabled={isProcessing || !allLegalAccepted || !hasAnyPaymentMethod}
+                className="w-full bg-orange-600 hover:bg-orange-700 active:bg-orange-800 disabled:opacity-50 disabled:bg-zinc-300 disabled:text-zinc-500 disabled:cursor-not-allowed disabled:shadow-none text-white font-black py-4 px-6 rounded-2xl flex items-center justify-center gap-2.5 shadow-lg shadow-orange-600/10 hover:scale-[1.01] transform duration-150 text-sm cursor-pointer"
               >
                 <i className="fas fa-shopping-basket text-base"></i>
                 <span>
                   {isProcessing 
                     ? (isAr ? 'جاري معالجة الطلب...' : 'Sipariş İşleniyor...')
-                    : (isAr ? 'تأكيد عربة المشتريات 🛍️' : 'Siparişi Onayla 🛍️')}
+                    : (isAr ? 'تأكيد عربة المشتريات' : 'Siparişi Onayla')}
                 </span>
               </button>
 
               {!allLegalAccepted && (
-                <p className="text-[10px] text-center text-slate-400 font-medium">
-                  {isAr 
-                    ? '⚠️ يرجى تفعيل جميع الموافقة والإقرارات القانونية الإلزامية أعلاه لتأكيد الطلب.' 
-                    : '⚠️ Siparişi onaylamak için yukarıdaki tüm yasal onayları ve beyanları işaretlemelisiniz.'}
+                <p className="text-[10px] text-center text-zinc-400 font-medium flex items-center justify-center gap-1">
+                  <i className="fas fa-exclamation-triangle text-amber-500"></i>
+                  <span>{isAr 
+                    ? 'يرجى تفعيل جميع الموافقات والإقرارات القانونية الإلزامية أعلاه لتأكيد الطلب.' 
+                    : 'Siparişi onaylamak için yukarıdaki tüm yasal onayları ve beyanları işaretlemelisiniz.'}</span>
                 </p>
               )}
             </div>
@@ -2442,353 +2727,14 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
 
       </div>
 
-      {/* LOADER SPINNER OVERLAY FOR SIMULATION */}
+      {/* LOADER SPINNER OVERLAY */}
       {isProcessing && (
-        <div className="fixed inset-0 z-[999999] bg-slate-900/40 backdrop-blur-xs flex items-center justify-center">
-          <div className="bg-white rounded-2xl p-6 shadow-2xl flex flex-col items-center gap-3 border border-slate-100">
+        <div className="fixed inset-0 z-[999999] bg-zinc-900/40 backdrop-blur-xs flex items-center justify-center">
+          <div className="bg-white rounded-2xl p-6 shadow-2xl flex flex-col items-center gap-3 border border-zinc-100">
             <div className="w-10 h-10 border-4 border-orange-500 border-t-transparent rounded-full animate-spin"></div>
-            <p className="text-xs font-bold text-slate-700">
-              {isAr ? 'جاري التحقق من بيانات بطاقة الدفع آمنة...' : 'Ödeme verileri güvenli olarak doğrulanıyor...'}
+            <p className="text-xs font-bold text-zinc-700">
+              {isAr ? 'جاري معالجة وتأكيد الطلب بأمان...' : 'Siparişiniz güvenle işleniyor...'}
             </p>
-          </div>
-        </div>
-      )}
-
-      {/* 🛡️ HOSTED 3D SECURE PAYMENT GATEWAY MODAL (PCI-DSS COMPLIANT) */}
-      {showHostedPaymentModal && hostedSession && (
-        <div className="fixed inset-0 z-[9999999] bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4 animate-fade-in text-start">
-          <div className="bg-white rounded-3xl max-w-lg w-full shadow-2xl overflow-hidden border border-slate-200">
-            {/* Modal Header */}
-            <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 p-5 text-white flex items-center justify-between border-b border-slate-800">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-amber-400 to-orange-500 flex items-center justify-center text-slate-950 font-black text-lg shadow-md">
-                  <i className="fas fa-shield-alt"></i>
-                </div>
-                <div>
-                  <h3 className="text-sm font-black flex items-center gap-2">
-                    {isAr ? 'بوابة الدفع الآمنة (3D Secure)' : '3D Secure Ödeme Ağ Geçidi'}
-                    <span className="bg-emerald-500/20 text-emerald-400 border border-emerald-500/40 text-[9px] px-2 py-0.5 rounded-full font-bold">
-                      PCI-DSS Level 1
-                    </span>
-                  </h3>
-                  <p className="text-[11px] text-slate-400 font-mono">
-                    {isAr ? 'جلسة دفع مستضافة ومشفرة' : 'Şifreli Barındırılan Ödeme Oturumu'}
-                  </p>
-                </div>
-              </div>
-
-              {hostedPaymentStep !== 'processing_3ds' && (
-                <button
-                  type="button"
-                  onClick={() => setShowHostedPaymentModal(false)}
-                  className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 text-slate-300 hover:text-white flex items-center justify-center text-xs transition cursor-pointer"
-                >
-                  <i className="fas fa-times"></i>
-                </button>
-              )}
-            </div>
-
-            {/* Modal Body */}
-            <div className="p-6 space-y-5">
-              {/* Order & Session Summary */}
-              <div className="bg-slate-50 border border-slate-200/80 rounded-2xl p-4 space-y-2.5">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="text-slate-500 font-bold">{isAr ? 'رقم الطلب:' : 'Sipariş Kodu:'}</span>
-                  <span className="font-mono font-black text-slate-900 bg-white px-2.5 py-0.5 rounded-lg border border-slate-200">
-                    #{hostedSession.orderId}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between text-xs">
-                  <span className="text-slate-500 font-bold">{isAr ? 'المبلغ الإجمالي المستحق:' : 'Ödenecek Tutar:'}</span>
-                  <span className="font-mono text-base font-black text-emerald-600">
-                    {hostedSession.amount} {hostedSession.currency}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between text-xs pt-1 border-t border-slate-200/60">
-                  <span className="text-slate-500 font-bold">{isAr ? 'بيئة المعالجة:' : 'Ortam:'}</span>
-                  {hostedSession.sandbox ? (
-                    <span className="bg-blue-100 text-blue-800 border border-blue-200 text-[10px] font-black px-2 py-0.5 rounded-full flex items-center gap-1">
-                      <span>🧪</span>
-                      <span>{isAr ? 'وضع الاختبار الآمن (Sandbox Gateway)' : 'Sandbox Test Geçidi'}</span>
-                    </span>
-                  ) : (
-                    <span className="bg-emerald-100 text-emerald-800 border border-emerald-200 text-[10px] font-black px-2.5 py-0.5 rounded-full flex items-center gap-1">
-                      <i className="fas fa-shield-alt text-emerald-600"></i>
-                      <span>{isAr ? 'بوابة الدفع الرسمية المعتمدة (Production 3D Secure)' : 'Resmi 3D Secure Geçidi (Production)'}</span>
-                    </span>
-                  )}
-                </div>
-              </div>
-
-              {/* Status Display */}
-              {hostedPaymentStep === 'review' && (
-                <div className="space-y-4">
-                  {/* Bank 3D Secure Official Header */}
-                  <div className="p-4 bg-slate-900 text-white rounded-2xl space-y-3 border border-slate-800">
-                    <div className="flex items-center justify-between pb-2 border-b border-slate-800 text-xs">
-                      <span className="text-slate-400 font-bold">{isAr ? 'التاجر المعتمد:' : 'Üye İşyeri:'}</span>
-                      <span className="font-extrabold text-amber-400">Alaa Reklam San. Tic. Ltd. Şti.</span>
-                    </div>
-
-                    <div className="flex items-center justify-between text-xs font-mono">
-                      <span className="text-slate-400 font-bold">{isAr ? 'البطاقة المستخدمة:' : 'Kullanılan Kart:'}</span>
-                      <span className="text-slate-200 font-bold">
-                        {detectCardBrand(cardNumber).toUpperCase()} •••• {cardNumber.replace(/\D/g, '').slice(-4) || '1111'}
-                      </span>
-                    </div>
-
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="text-slate-400 font-bold">{isAr ? 'رقم الهاتف للتحقق:' : 'Doğrulama Telefonu:'}</span>
-                      <span className="font-mono text-emerald-400 font-bold">
-                        +90 53* *** **{phone.replace(/\D/g, '').slice(-2) || '14'}
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* SMS OTP Code Input Box */}
-                  <div className="p-4 bg-orange-50/60 border border-orange-200/80 rounded-2xl space-y-3">
-                    <div className="flex items-center justify-between">
-                      <label className="text-xs font-black text-slate-800 flex items-center gap-1.5">
-                        <i className="fas fa-sms text-orange-500"></i>
-                        <span>{isAr ? 'رمز التحقق المرسل عبر الرسائل القصيرة (SMS OTP):' : 'SMS Doğrulama Kodu:'}</span>
-                      </label>
-                      <span className="text-[11px] font-mono font-bold text-orange-600 bg-white px-2 py-0.5 rounded border border-orange-200">
-                        ⏱️ 02:45
-                      </span>
-                    </div>
-
-                    <div className="flex gap-2">
-                      <input
-                        type="text"
-                        maxLength={6}
-                        value={cardOtpInput}
-                        onChange={(e) => setCardOtpInput(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                        placeholder="123456"
-                        dir="ltr"
-                        className="flex-1 bg-white border border-slate-300 rounded-xl px-4 py-2.5 text-center text-sm font-mono font-black tracking-[0.3em] outline-none focus:border-orange-500 focus:ring-2 focus:ring-orange-500/20 shadow-xs"
-                      />
-                      {Boolean(hostedSession.sandbox) && (
-                        <button
-                          type="button"
-                          onClick={() => setCardOtpInput('123456')}
-                          className="bg-orange-100 hover:bg-orange-200 text-orange-800 font-black text-[11px] px-3 py-2 rounded-xl transition shrink-0 cursor-pointer flex items-center gap-1"
-                          title={isAr ? 'تعبئة كود الاختبار التلقائي' : 'Test kodunu otomatik doldur'}
-                        >
-                          <span>⚡ 123456</span>
-                        </button>
-                      )}
-                    </div>
-
-                    <p className="text-[10px] text-slate-500 leading-relaxed">
-                      {isAr
-                        ? '🔒 تم إرسال رمز التحقق الأمني المكون من 6 أرقام إلى هاتفك لتأكيد خصم المبلغ من بطاقتك.'
-                        : '🔒 Güvenliğiniz için telefonunuza gönderilen 6 haneli onay kodunu giriniz.'}
-                    </p>
-                  </div>
-
-                  {hostedPaymentError && (
-                    <div className="p-3.5 bg-rose-50 border border-rose-200 rounded-2xl text-xs text-rose-800 flex items-start gap-2 animate-fade-in font-bold">
-                      <i className="fas fa-exclamation-triangle text-rose-600 mt-0.5 shrink-0"></i>
-                      <span>{hostedPaymentError}</span>
-                    </div>
-                  )}
-
-                  {/* Action Buttons */}
-                  <div className="space-y-2.5 pt-2">
-                    <button
-                      type="button"
-                      disabled={isProcessingHostedPay}
-                      onClick={async () => {
-                        setIsProcessingHostedPay(true);
-                        setHostedPaymentStep('processing_3ds');
-                        setHostedPaymentError('');
-                        try {
-                          const res = await fetch("/api/payments/process-hosted-payment", {
-                            method: "POST",
-                            headers: { "Content-Type": "application/json" },
-                            body: JSON.stringify({
-                              sessionId: hostedSession.sessionId,
-                              orderId: hostedSession.orderId,
-                              simulateFailure: false
-                            })
-                          });
-                          const data = await res.json();
-                          if (data.success && data.status === 'paid') {
-                            // Save card to savedCards in localStorage if cardSaveForFuture is true
-                            if (cardSaveForFuture && currentUser?.id && cardInputMode === 'new') {
-                              try {
-                                const cleanLast4 = cardNumber.replace(/\D/g, '').slice(-4) || '1111';
-                                const newSavedCard: SavedCard = {
-                                  id: `tok_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-                                  userId: currentUser.id,
-                                  cardHolder: cardHolder.trim().toUpperCase() || 'ALAA VIP',
-                                  last4: cleanLast4,
-                                  expiry: cardExpiry.trim() || '12/29',
-                                  cardType: detectCardBrand(cardNumber) as any,
-                                  nickname: `${detectCardBrand(cardNumber).toUpperCase()} •••• ${cleanLast4}`,
-                                  nicknameAr: `بطاقة ${detectCardBrand(cardNumber).toUpperCase()} المحفوظة`,
-                                  nicknameTr: `Kayıtlı ${detectCardBrand(cardNumber).toUpperCase()} Kartı`,
-                                  is3DSecureVerified: true
-                                };
-                                const existingStored = localStorage.getItem('alaa_saved_cards_v3');
-                                const parsedCards: SavedCard[] = existingStored ? JSON.parse(existingStored) : [];
-                                const updatedCards = [...parsedCards.filter(c => c.id !== newSavedCard.id), newSavedCard];
-                                localStorage.setItem('alaa_saved_cards_v3', JSON.stringify(updatedCards));
-                                setSavedCards(updatedCards.filter(c => c.userId === currentUser.id));
-                              } catch (saveErr) {
-                                console.warn("Failed to auto-save card token:", saveErr);
-                              }
-                            }
-
-                            // Poll status check
-                            const statusRes = await fetch(`/api/payments/order-status/${hostedSession.orderId}`);
-                            const statusData = await statusRes.json();
-                            if (statusData.paymentStatus === 'paid') {
-                              setHostedPaymentStep('success');
-                              setTimeout(() => {
-                                setShowHostedPaymentModal(false);
-                                clearCart();
-                                try {
-                                  localStorage.setItem('alaa_active_dashboard_tab', 'orders');
-                                } catch (_) {}
-                                window.dispatchEvent(new Event('order-placed'));
-                                setPage('profile');
-                              }, 1800);
-                            } else {
-                              throw new Error("لم يتم تأكيد الدفع عبر Webhook السيرفر");
-                            }
-                          } else {
-                            throw new Error(data.error || "فشل معالجة الدفع");
-                          }
-                        } catch (pErr: any) {
-                          setHostedPaymentError(pErr.message || "حدث خطأ أثناء معالجة الدفع");
-                          setHostedPaymentStep('review');
-                          setIsProcessingHostedPay(false);
-                        }
-                      }}
-                      className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-black py-3.5 px-4 rounded-2xl text-xs flex items-center justify-center gap-2 shadow-lg shadow-emerald-600/20 transition cursor-pointer"
-                    >
-                      <i className="fas fa-check-circle text-sm"></i>
-                      <span>
-                        {hostedSession.sandbox
-                          ? (isAr ? 'تأكيد ودفع الطلب عبر 3D Secure (Sandbox)' : '3D Secure ile Ödemeyi Onayla (Sandbox)')
-                          : (isAr ? 'تأكيد ودفع الطلب عبر 3D Secure المالي المعتمد' : '3D Secure ile Resmi Ödemeyi Onayla')}
-                      </span>
-                    </button>
-
-                    {Boolean(hostedSession.sandbox) && (
-                      <button
-                        type="button"
-                        disabled={isProcessingHostedPay}
-                        onClick={async () => {
-                          setIsProcessingHostedPay(true);
-                          setHostedPaymentStep('processing_3ds');
-                          setHostedPaymentError('');
-                          try {
-                            const res = await fetch("/api/payments/process-hosted-payment", {
-                              method: "POST",
-                              headers: { "Content-Type": "application/json" },
-                              body: JSON.stringify({
-                                sessionId: hostedSession.sessionId,
-                                orderId: hostedSession.orderId,
-                                simulateFailure: true,
-                                failureReason: 'Card Declined / Insufficient Balance (بطاقة مرفوضة - رصيد غير كافٍ)'
-                              })
-                            });
-                            const data = await res.json();
-                            setHostedPaymentError(data.error || "تم رفض عملية الدفع من البنك (Failed Payment)");
-                            setHostedPaymentStep('failed');
-                            setIsProcessingHostedPay(false);
-                          } catch (pErr: any) {
-                            setHostedPaymentError(pErr.message || "فشلت العملية");
-                            setHostedPaymentStep('failed');
-                            setIsProcessingHostedPay(false);
-                          }
-                        }}
-                        className="w-full bg-slate-100 hover:bg-rose-50 hover:text-rose-700 text-slate-600 border border-slate-200 font-bold py-2.5 px-4 rounded-2xl text-[11px] flex items-center justify-center gap-2 transition cursor-pointer"
-                      >
-                        <i className="fas fa-times-circle"></i>
-                        <span>{isAr ? 'محاكاة فشل الدفع / بطاقة مرفوضة (اختبار Failed Payment)' : 'Ödeme Reddi Simülasyonu (Test Failed Payment)'}</span>
-                      </button>
-                    )}
-                  </div>
-                </div>
-              )}
-
-              {hostedPaymentStep === 'processing_3ds' && (
-                <div className="py-8 flex flex-col items-center justify-center text-center space-y-4">
-                  <div className="w-14 h-14 border-4 border-indigo-600 border-t-transparent rounded-full animate-spin"></div>
-                  <div className="space-y-1">
-                    <h4 className="text-sm font-black text-slate-900">
-                      {isAr ? 'جاري التحقق الثلاثي 3D Secure ومعالجة الـ Webhook...' : '3D Secure Doğrulanıyor ve Webhook İşleniyor...'}
-                    </h4>
-                    <p className="text-xs text-slate-500 font-medium">
-                      {isAr ? 'يرجى الانتظار، لا تغلق هذه النافذة...' : 'Lütfen bekleyin, bu pencereyi kapatmayın...'}
-                    </p>
-                  </div>
-                </div>
-              )}
-
-              {hostedPaymentStep === 'success' && (
-                <div className="py-6 flex flex-col items-center justify-center text-center space-y-3 animate-fade-in">
-                  <div className="w-16 h-16 bg-emerald-100 text-emerald-600 rounded-full flex items-center justify-center text-2xl shadow-inner animate-bounce">
-                    <i className="fas fa-check"></i>
-                  </div>
-                  <h4 className="text-base font-black text-slate-900">
-                    {isAr ? '🎉 تم تأكيد الدفع بنجاح عبر Webhook!' : '🎉 Webhook ile Ödeme Başarıyla Doğrulandı!'}
-                  </h4>
-                  <p className="text-xs text-slate-600 font-medium max-w-sm">
-                    {isAr ? 'تم تحديث حالة الطلب إلى (Paid) رسمياً على السيرفر، جاري نقلك إلى صفحة طلباتك...' : 'Sipariş durumu sunucuda (Paid) olarak güncellendi, siparişlerinize yönlendiriliyorsunuz...'}
-                  </p>
-                </div>
-              )}
-
-              {hostedPaymentStep === 'failed' && (
-                <div className="space-y-4 animate-fade-in">
-                  <div className="p-4 bg-rose-50 border border-rose-200 rounded-2xl text-start space-y-2">
-                    <div className="flex items-center gap-2 text-rose-800 font-black text-xs">
-                      <i className="fas fa-exclamation-circle text-rose-600 text-base"></i>
-                      <span>{isAr ? 'فشلت عملية الدفع بالبطاقة' : 'Kart Ödemesi Başarısız Oldu'}</span>
-                    </div>
-                    <p className="text-[11px] text-rose-700 font-medium">
-                      {hostedPaymentError || (isAr ? 'رُفضت العملية من البنك أو تم إلغاء التحقق 3D Secure.' : 'İşlem banka tarafından reddedildi veya 3D Secure iptal edildi.')}
-                    </p>
-                    <p className="text-[10px] text-slate-500 font-mono">
-                      {isAr ? 'حالة الطلب الحالية: failed / pending_payment (لم يتم خصم أي مبلغ)' : 'Sipariş durumu: failed / pending_payment'}
-                    </p>
-                  </div>
-
-                  <div className="flex gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setHostedPaymentStep('review')}
-                      className="flex-1 bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-3 px-4 rounded-xl text-xs transition cursor-pointer"
-                    >
-                      {isAr ? 'إعادة المحاولة' : 'Tekrar Dene'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setShowHostedPaymentModal(false);
-                        setPaymentMethod('bank');
-                      }}
-                      className="px-4 py-3 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl text-xs transition cursor-pointer"
-                    >
-                      {isAr ? 'الدفع بحوالة بنكية' : 'Havale ile Öde'}
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {/* Security Footer */}
-              <div className="pt-3 border-t border-slate-100 flex items-center justify-between text-[10px] text-slate-400 font-medium">
-                <span className="flex items-center gap-1">
-                  <i className="fas fa-lock text-emerald-500"></i>
-                  <span>256-Bit SSL Encrypted</span>
-                </span>
-                <span>PCI-DSS Certified Gateway</span>
-              </div>
-            </div>
           </div>
         </div>
       )}

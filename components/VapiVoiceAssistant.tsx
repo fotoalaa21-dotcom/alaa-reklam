@@ -51,6 +51,7 @@ export const VapiVoiceAssistant: React.FC<VapiVoiceAssistantProps> = ({ lang }) 
   // Temporary inputs in modal if keys are missing
   const [inputKey, setInputKey] = useState<string>('');
   const [inputId, setInputId] = useState<string>('');
+  const [settingsError, setSettingsError] = useState<string | null>(null);
 
   const vapiRef = useRef<Vapi | null>(null);
   const synthRef = useRef<SpeechSynthesisUtterance | null>(null);
@@ -291,9 +292,10 @@ export const VapiVoiceAssistant: React.FC<VapiVoiceAssistantProps> = ({ lang }) 
     const cleanId = inputId.trim();
 
     if (!cleanKey || !cleanId) {
-      alert(isAr ? 'يرجى إدخال Public Key و Assistant ID' : 'Lütfen Public Key ve Assistant ID girin');
+      setSettingsError(isAr ? 'يرجى إدخال Public Key و Assistant ID' : 'Lütfen Public Key ve Assistant ID girin');
       return;
     }
+    setSettingsError(null);
 
     localStorage.setItem('VITE_VAPI_PUBLIC_KEY', cleanKey);
     localStorage.setItem('alaa_vapi_public_key', cleanKey);
@@ -354,7 +356,7 @@ export const VapiVoiceAssistant: React.FC<VapiVoiceAssistantProps> = ({ lang }) 
                   <div className="text-xs font-black text-white flex items-center gap-1.5">
                     <span>{isAr ? 'مستشار علاء الصوتي الذكي 🎙️' : 'Alaa Sesli Danışman 🎙️'}</span>
                     {isDemoMode && (
-                      <span className="px-1.5 py-0.2 bg-amber-500/20 text-amber-400 border border-amber-500/30 text-[9px] rounded-full font-bold">
+                      <span className="px-1.5 py-0.2 bg-amber-500/20 text-amber-400 border border-amber-500/30 text-[11px] rounded-full font-bold">
                         {isAr ? 'تجربة حية' : 'Demo'}
                       </span>
                     )}
@@ -655,6 +657,12 @@ export const VapiVoiceAssistant: React.FC<VapiVoiceAssistantProps> = ({ lang }) 
               <span className="text-xs font-black text-slate-300 block">
                 {isAr ? 'أو ربط حساب Vapi.ai السحابي الخاص بك:' : 'Vapi.ai API Anahtarları:'}
               </span>
+              {settingsError && (
+                <div className="bg-rose-500/15 border border-rose-500/40 text-rose-200 px-3 py-2 rounded-xl text-[11px] font-bold flex items-center justify-between gap-2">
+                  <span>{settingsError}</span>
+                  <button type="button" onClick={() => setSettingsError(null)} className="text-rose-300 hover:text-white cursor-pointer">✕</button>
+                </div>
+              )}
 
               <div>
                 <label className="block text-[11px] font-bold text-slate-400 mb-1">

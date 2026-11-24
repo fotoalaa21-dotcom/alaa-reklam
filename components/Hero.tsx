@@ -56,23 +56,35 @@ const Hero: React.FC<HeroProps> = ({ lang, setPage, onOpenQuoteModal, siteConfig
     ? t('hero.titleGradient', lang) 
     : (hero.titleGradientTr || t('hero.titleGradient', lang));
 
+  const isLegacySubtitle = !hero.subtitleAr || 
+    hero.subtitleAr.includes("نقدم حلولاً طباعية متكاملة") || 
+    hero.subtitleAr.includes("Fabrika fiyatlarıyla eksiksiz baskı çözümleri");
+    
+  const isLegacyPrimaryBtn = !hero.primaryButtonTextAr || 
+    hero.primaryButtonTextAr.includes("تصفح المتجر والمطبوعات") || 
+    hero.primaryButtonTextAr.includes("Ürün Kataloğunu İncele");
+
+  const isLegacySecondaryBtn = !hero.secondaryButtonTextAr || 
+    hero.secondaryButtonTextAr.includes("عروض الأسعار") || 
+    hero.secondaryButtonTextAr.includes("Fiyat Teklifleri");
+
   const subtitle = isAr
-    ? (hero.subtitleAr || t('hero.subtitle', lang))
+    ? (!isLegacySubtitle ? hero.subtitleAr : t('hero.subtitle', lang))
     : isEn
     ? t('hero.subtitle', lang)
-    : (hero.subtitleTr || t('hero.subtitle', lang));
+    : (!isLegacySubtitle && hero.subtitleTr ? hero.subtitleTr : t('hero.subtitle', lang));
 
   const primaryBtnText = isAr 
-    ? (hero.primaryButtonTextAr || t('hero.primaryBtn', lang)) 
+    ? (!isLegacyPrimaryBtn ? hero.primaryButtonTextAr : t('hero.primaryBtn', lang)) 
     : isEn 
     ? t('hero.primaryBtn', lang) 
-    : (hero.primaryButtonTextTr || t('hero.primaryBtn', lang));
+    : (!isLegacyPrimaryBtn && hero.primaryButtonTextTr ? hero.primaryButtonTextTr : t('hero.primaryBtn', lang));
 
   const secondaryBtnText = isAr 
-    ? (hero.secondaryButtonTextAr || t('hero.secondaryBtn', lang)) 
+    ? (!isLegacySecondaryBtn ? hero.secondaryButtonTextAr : t('hero.secondaryBtn', lang)) 
     : isEn 
     ? t('hero.secondaryBtn', lang) 
-    : (hero.secondaryButtonTextTr || t('hero.secondaryBtn', lang));
+    : (!isLegacySecondaryBtn && hero.secondaryButtonTextTr ? hero.secondaryButtonTextTr : t('hero.secondaryBtn', lang));
 
   const stat1Val = hero.stat1Value || '27+';
   const stat1Lbl = isAr 
@@ -124,13 +136,13 @@ const Hero: React.FC<HeroProps> = ({ lang, setPage, onOpenQuoteModal, siteConfig
         </div>
       </div>
 
-      {/* Hero Body Section */}
+      {/* Hero Body Section - Clean Minimalist White & Trendyol Orange */}
       <div
-        className="bg-slate-900 text-white py-12 md:py-20 relative overflow-hidden"
+        className="bg-gradient-to-b from-orange-50/50 via-white to-slate-50/60 text-slate-900 py-12 md:py-20 relative overflow-hidden border-b border-slate-200/80"
         style={
           hero.bgImageUrl
             ? {
-                backgroundImage: `linear-gradient(to bottom, rgba(15, 23, 42, 0.92), rgba(15, 23, 42, 0.96)), url(${hero.bgImageUrl})`,
+                backgroundImage: `linear-gradient(to bottom, rgba(255, 255, 255, 0.94), rgba(255, 255, 255, 0.98)), url(${hero.bgImageUrl})`,
                 backgroundSize: 'cover',
                 backgroundPosition: 'center'
               }
@@ -138,26 +150,25 @@ const Hero: React.FC<HeroProps> = ({ lang, setPage, onOpenQuoteModal, siteConfig
         }
       >
         {/* Background Subtle Gradient Blobs */}
-        <div className="absolute top-0 right-0 w-96 h-96 bg-orange-500/10 rounded-full filter blur-3xl pointer-events-none" />
-        <div className="absolute bottom-0 left-0 w-96 h-96 bg-amber-500/10 rounded-full filter blur-3xl pointer-events-none" />
+        <div className="absolute top-0 right-0 w-96 h-96 bg-orange-500/5 rounded-full filter blur-3xl pointer-events-none" />
+        <div className="absolute bottom-0 left-0 w-96 h-96 bg-amber-500/5 rounded-full filter blur-3xl pointer-events-none" />
 
         <div className="container mx-auto max-w-7xl px-4 flex flex-col lg:flex-row items-center gap-10 md:gap-14 relative z-10">
           {/* Left Column: Heading, Value Prop, CTAs */}
           <div className="lg:w-1/2 text-center lg:text-start space-y-6">
-            <div className="inline-flex items-center gap-2 bg-orange-500/10 border border-orange-500/30 px-3.5 py-1.5 rounded-full text-orange-300 text-xs font-bold backdrop-blur-md">
-              <span className="w-2 h-2 rounded-full bg-orange-400 animate-ping" />
+            <div className="inline-flex items-center gap-2 bg-orange-100/80 border border-orange-200/90 px-3.5 py-1.5 rounded-full text-orange-800 text-xs font-bold backdrop-blur-md">
+              <span className="w-1.5 h-1.5 rounded-full bg-orange-600" />
               <span>{tagline}</span>
             </div>
 
-            <h1 className="text-3xl sm:text-4xl lg:text-5xl font-black leading-tight tracking-tight text-white">
-              {titleMain}{' '}
-              <br className="hidden sm:inline" />
-              <span className="bg-gradient-to-r from-orange-400 via-amber-300 to-orange-200 bg-clip-text text-transparent">
+            <h1 className="text-2xl sm:text-3xl lg:text-[2.35rem] font-extrabold leading-[1.55] sm:leading-[1.5] tracking-normal text-slate-900">
+              <span className="block">{titleMain}</span>
+              <span className="block mt-1.5 sm:mt-2 pb-1 bg-gradient-to-r from-orange-600 via-amber-600 to-orange-500 bg-clip-text text-transparent">
                 {titleGradient}
               </span>
             </h1>
 
-            <p className="text-sm sm:text-base text-slate-300 max-w-xl mx-auto lg:mx-0 leading-relaxed font-normal">
+            <p className="text-sm sm:text-base text-slate-600 max-w-xl mx-auto lg:mx-0 leading-relaxed font-normal">
               {subtitle}
             </p>
 
@@ -166,14 +177,13 @@ const Hero: React.FC<HeroProps> = ({ lang, setPage, onOpenQuoteModal, siteConfig
               <Button
                 size="lg"
                 onClick={() => setPage('shop')}
-                className="shadow-lg shadow-orange-500/25 hover:shadow-orange-500/40 cursor-pointer"
+                className="bg-orange-600 hover:bg-orange-700 text-white font-extrabold shadow-md shadow-orange-600/20 cursor-pointer rounded-2xl px-6 py-3 text-sm flex items-center justify-center gap-2"
               >
-                <i className="fas fa-shopping-bag text-base" />
+                <i className="fas fa-shopping-bag text-sm text-white" />
                 <span>{primaryBtnText}</span>
               </Button>
 
               <Button
-                variant="dark"
                 size="lg"
                 type="button"
                 onClick={() => {
@@ -187,172 +197,152 @@ const Hero: React.FC<HeroProps> = ({ lang, setPage, onOpenQuoteModal, siteConfig
                     );
                   }
                 }}
-                className="hover:border-orange-500/50 cursor-pointer"
+                className="bg-white hover:bg-orange-50 text-orange-600 font-extrabold border-2 border-orange-500/80 cursor-pointer shadow-xs rounded-2xl px-6 py-3 text-sm flex items-center justify-center gap-2 transition"
               >
-                <i className="fas fa-calculator text-orange-400 text-base" />
                 <span>{secondaryBtnText}</span>
               </Button>
             </div>
 
             {/* Quick Metrics */}
-            <div className="grid grid-cols-3 gap-3 pt-4 border-t border-slate-800 text-center lg:text-start max-w-lg mx-auto lg:mx-0">
+            <div className="grid grid-cols-3 gap-3 pt-4 border-t border-slate-200/80 text-center lg:text-start max-w-lg mx-auto lg:mx-0">
               <div>
-                <div className="text-lg sm:text-xl font-black text-white">{stat1Val}</div>
-                <div className="text-[11px] font-medium text-slate-400">{stat1Lbl}</div>
+                <div className="text-lg sm:text-xl font-black text-slate-900">{stat1Val}</div>
+                <div className="text-[11px] font-medium text-slate-500">{stat1Lbl}</div>
               </div>
               <div>
-                <div className="text-lg sm:text-xl font-black text-orange-400">{stat2Val}</div>
-                <div className="text-[11px] font-medium text-slate-400">{stat2Lbl}</div>
+                <div className="text-lg sm:text-xl font-black text-orange-600">{stat2Val}</div>
+                <div className="text-[11px] font-medium text-slate-500">{stat2Lbl}</div>
               </div>
               <div>
-                <div className="text-lg sm:text-xl font-black text-amber-400">{stat3Val}</div>
-                <div className="text-[11px] font-medium text-slate-400">{stat3Lbl}</div>
+                <div className="text-lg sm:text-xl font-black text-amber-600">{stat3Val}</div>
+                <div className="text-[11px] font-medium text-slate-500">{stat3Lbl}</div>
               </div>
             </div>
           </div>
 
-          {/* Right Column: High-End Visual Image Showcase Cards (Display Only - Static Magical Cards) */}
+          {/* Right Column: High-End Visual Image Showcase Cards */}
           <div className="lg:w-1/2 w-full">
             <div className="grid grid-cols-2 gap-3 sm:gap-4 max-w-lg mx-auto">
-              {/* Feature 1: Commercial & Corporate Printing (بروشورات ومطبوعات ورقية) */}
+              {/* Feature 1: Commercial & Corporate Printing */}
               <div 
-                className="group relative bg-slate-800/90 border border-slate-700/80 hover:border-orange-500/60 shadow-2xl overflow-hidden rounded-2xl flex flex-col justify-between select-none cursor-default transition-all duration-500 hover:-translate-y-1 hover:shadow-orange-500/20"
+                className="group relative bg-white border border-slate-200/90 hover:border-orange-500/70 shadow-sm hover:shadow-md overflow-hidden rounded-2xl flex flex-col justify-between select-none cursor-default transition-all duration-300 hover:-translate-y-1"
               >
-                {/* Magical Light Shimmer Beam */}
-                <div className="absolute inset-0 -translate-x-full group-hover:translate-x-full transition-transform duration-1000 ease-in-out bg-gradient-to-r from-transparent via-white/15 to-transparent pointer-events-none z-20" />
-
-                <div className="relative h-24 sm:h-28 md:h-32 w-full overflow-hidden bg-slate-950 flex items-center justify-center">
+                <div className="relative h-24 sm:h-28 md:h-32 w-full overflow-hidden bg-slate-100 flex items-center justify-center">
                   <img
                     src="https://images.unsplash.com/photo-1562654501-a0ccc0fc3fb1?auto=format&fit=crop&w=800&q=80"
                     alt={t('hero.feature1Title', lang)}
-                    className="w-full h-full object-cover transition-transform duration-700 ease-out group-hover:scale-110"
+                    width={800}
+                    height={512}
+                    fetchPriority="high"
+                    className="w-full h-full object-cover transition-transform duration-700 ease-out group-hover:scale-105"
                     loading="eager"
                     decoding="async"
                     referrerPolicy="no-referrer"
                   />
-                  <div className="absolute inset-0 bg-gradient-to-t from-slate-900 via-slate-900/30 to-transparent pointer-events-none" />
-                  <span className="absolute top-2 rtl:right-2 ltr:left-2 w-7 h-7 sm:w-9 sm:h-9 rounded-lg sm:rounded-xl bg-slate-900/90 border border-orange-500/40 text-orange-400 flex items-center justify-center text-xs sm:text-sm shadow-md backdrop-blur-md z-10 transition-transform duration-500 group-hover:scale-110 group-hover:rotate-3">
+                  <div className="absolute inset-0 bg-gradient-to-t from-slate-950/60 via-slate-900/10 to-transparent pointer-events-none" />
+                  <span className="absolute top-2 rtl:right-2 ltr:left-2 w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-white/95 border border-slate-200/80 text-orange-600 flex items-center justify-center text-xs sm:text-sm shadow-sm z-10">
                     <i className="fas fa-newspaper" />
                   </span>
-                  {/* Subtle Sparkle Badge */}
-                  <div className="absolute bottom-2 ltr:right-2 rtl:left-2 opacity-0 group-hover:opacity-100 transition-opacity duration-300 bg-slate-950/85 backdrop-blur-md px-2 py-0.5 rounded-full border border-orange-500/30 text-[9px] font-bold text-orange-300 flex items-center gap-1 pointer-events-none z-10">
-                    <i className="fas fa-sparkles text-[8px]" />
-                    <span>{lang === 'ar' ? 'طباعة أوفست' : 'Ofset Baskı'}</span>
-                  </div>
                 </div>
-                <CardContent className="p-2.5 sm:p-3.5 bg-slate-900/95 border-t border-slate-800 transition-colors duration-300 group-hover:bg-slate-900">
-                  <h3 className="font-extrabold text-white text-xs sm:text-sm mb-1 line-clamp-1 group-hover:text-orange-300 transition-colors duration-300">
+                <CardContent className="p-2.5 sm:p-3.5 bg-white border-t border-slate-100">
+                  <h3 className="font-extrabold text-slate-900 text-xs sm:text-sm mb-1 line-clamp-1 group-hover:text-orange-600 transition-colors duration-300">
                     {t('hero.feature1Title', lang)}
                   </h3>
-                  <p className="text-[11px] sm:text-xs text-slate-300 leading-snug sm:leading-relaxed line-clamp-2">
+                  <p className="text-[11px] sm:text-xs text-slate-600 leading-snug line-clamp-2">
                     {t('hero.feature1Desc', lang)}
                   </p>
                 </CardContent>
               </div>
 
-              {/* Feature 2: Business Cards (كروت فيزيت وبطاقات أعمال) */}
+              {/* Feature 2: Business Cards */}
               <div 
-                className="group relative bg-slate-800/90 border border-slate-700/80 hover:border-amber-500/60 shadow-2xl overflow-hidden rounded-2xl flex flex-col justify-between select-none cursor-default transition-all duration-500 hover:-translate-y-1 hover:shadow-amber-500/20"
+                className="group relative bg-white border border-slate-200/90 hover:border-orange-500/70 shadow-sm hover:shadow-md overflow-hidden rounded-2xl flex flex-col justify-between select-none cursor-default transition-all duration-300 hover:-translate-y-1"
               >
-                {/* Magical Light Shimmer Beam */}
-                <div className="absolute inset-0 -translate-x-full group-hover:translate-x-full transition-transform duration-1000 ease-in-out bg-gradient-to-r from-transparent via-white/15 to-transparent pointer-events-none z-20" />
-
-                <div className="relative h-24 sm:h-28 md:h-32 w-full overflow-hidden bg-slate-950 flex items-center justify-center">
+                <div className="relative h-24 sm:h-28 md:h-32 w-full overflow-hidden bg-slate-100 flex items-center justify-center">
                   <img
-                    src="https://images.unsplash.com/photo-1589073860477-94e8a8b13972?auto=format&fit=crop&w=800&q=80"
+                    src="https://images.unsplash.com/photo-1606857521015-7f9fcf423740?auto=format&fit=crop&w=800&q=80"
                     alt={t('hero.feature2Title', lang)}
-                    className="w-full h-full object-cover transition-transform duration-700 ease-out group-hover:scale-110"
+                    width={800}
+                    height={512}
+                    onError={(e) => {
+                      e.currentTarget.onerror = null;
+                      e.currentTarget.src = 'https://images.unsplash.com/photo-1586281380349-632531db7ed4?auto=format&fit=crop&w=800&q=80';
+                    }}
+                    className="w-full h-full object-cover transition-transform duration-700 ease-out group-hover:scale-105"
                     loading="eager"
                     decoding="async"
                     referrerPolicy="no-referrer"
                   />
-                  <div className="absolute inset-0 bg-gradient-to-t from-slate-900 via-slate-900/30 to-transparent pointer-events-none" />
-                  <span className="absolute top-2 rtl:right-2 ltr:left-2 w-7 h-7 sm:w-9 sm:h-9 rounded-lg sm:rounded-xl bg-slate-900/90 border border-amber-500/40 text-amber-400 flex items-center justify-center text-xs sm:text-sm shadow-md backdrop-blur-md z-10 transition-transform duration-500 group-hover:scale-110 group-hover:rotate-3">
+                  <div className="absolute inset-0 bg-gradient-to-t from-slate-950/60 via-slate-900/10 to-transparent pointer-events-none" />
+                  <span className="absolute top-2 rtl:right-2 ltr:left-2 w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-white/95 border border-slate-200/80 text-orange-600 flex items-center justify-center text-xs sm:text-sm shadow-sm z-10">
                     <i className="fas fa-id-card" />
                   </span>
-                  {/* Subtle Sparkle Badge */}
-                  <div className="absolute bottom-2 ltr:right-2 rtl:left-2 opacity-0 group-hover:opacity-100 transition-opacity duration-300 bg-slate-950/85 backdrop-blur-md px-2 py-0.5 rounded-full border border-amber-500/30 text-[9px] font-bold text-amber-300 flex items-center gap-1 pointer-events-none z-10">
-                    <i className="fas fa-sparkles text-[8px]" />
-                    <span>{lang === 'ar' ? 'سلوفان فاخر' : 'Lüks Selefon'}</span>
-                  </div>
                 </div>
-                <CardContent className="p-2.5 sm:p-3.5 bg-slate-900/95 border-t border-slate-800 transition-colors duration-300 group-hover:bg-slate-900">
-                  <h3 className="font-extrabold text-white text-xs sm:text-sm mb-1 line-clamp-1 group-hover:text-amber-300 transition-colors duration-300">
+                <CardContent className="p-2.5 sm:p-3.5 bg-white border-t border-slate-100">
+                  <h3 className="font-extrabold text-slate-900 text-xs sm:text-sm mb-1 line-clamp-1 group-hover:text-orange-600 transition-colors duration-300">
                     {t('hero.feature2Title', lang)}
                   </h3>
-                  <p className="text-[11px] sm:text-xs text-slate-300 leading-snug sm:leading-relaxed line-clamp-2">
+                  <p className="text-[11px] sm:text-xs text-slate-600 leading-snug line-clamp-2">
                     {t('hero.feature2Desc', lang)}
                   </p>
                 </CardContent>
               </div>
 
-              {/* Feature 3: Posters, Stickers & Vinyl (ملصقات وستيكرات ورول أب) */}
+              {/* Feature 3: Posters, Stickers & Vinyl */}
               <div 
-                className="group relative bg-slate-800/90 border border-slate-700/80 hover:border-emerald-500/60 shadow-2xl overflow-hidden rounded-2xl flex flex-col justify-between select-none cursor-default transition-all duration-500 hover:-translate-y-1 hover:shadow-emerald-500/20"
+                className="group relative bg-white border border-slate-200/90 hover:border-orange-500/70 shadow-sm hover:shadow-md overflow-hidden rounded-2xl flex flex-col justify-between select-none cursor-default transition-all duration-300 hover:-translate-y-1"
               >
-                {/* Magical Light Shimmer Beam */}
-                <div className="absolute inset-0 -translate-x-full group-hover:translate-x-full transition-transform duration-1000 ease-in-out bg-gradient-to-r from-transparent via-white/15 to-transparent pointer-events-none z-20" />
-
-                <div className="relative h-24 sm:h-28 md:h-32 w-full overflow-hidden bg-slate-950 flex items-center justify-center">
+                <div className="relative h-24 sm:h-28 md:h-32 w-full overflow-hidden bg-slate-100 flex items-center justify-center">
                   <img
                     src="https://images.unsplash.com/photo-1572044162444-ad60f128bdea?auto=format&fit=crop&w=800&q=80"
                     alt={t('hero.feature3Title', lang)}
-                    className="w-full h-full object-cover transition-transform duration-700 ease-out group-hover:scale-110"
-                    loading="eager"
+                    width={800}
+                    height={512}
+                    className="w-full h-full object-cover transition-transform duration-700 ease-out group-hover:scale-105"
+                    loading="lazy"
                     decoding="async"
                     referrerPolicy="no-referrer"
                   />
-                  <div className="absolute inset-0 bg-gradient-to-t from-slate-900 via-slate-900/30 to-transparent pointer-events-none" />
-                  <span className="absolute top-2 rtl:right-2 ltr:left-2 w-7 h-7 sm:w-9 sm:h-9 rounded-lg sm:rounded-xl bg-slate-900/90 border border-emerald-500/40 text-emerald-400 flex items-center justify-center text-xs sm:text-sm shadow-md backdrop-blur-md z-10 transition-transform duration-500 group-hover:scale-110 group-hover:rotate-3">
+                  <div className="absolute inset-0 bg-gradient-to-t from-slate-950/60 via-slate-900/10 to-transparent pointer-events-none" />
+                  <span className="absolute top-2 rtl:right-2 ltr:left-2 w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-white/95 border border-slate-200/80 text-orange-600 flex items-center justify-center text-xs sm:text-sm shadow-sm z-10">
                     <i className="fas fa-tags" />
                   </span>
-                  {/* Subtle Sparkle Badge */}
-                  <div className="absolute bottom-2 ltr:right-2 rtl:left-2 opacity-0 group-hover:opacity-100 transition-opacity duration-300 bg-slate-950/85 backdrop-blur-md px-2 py-0.5 rounded-full border border-emerald-500/30 text-[9px] font-bold text-emerald-300 flex items-center gap-1 pointer-events-none z-10">
-                    <i className="fas fa-sparkles text-[8px]" />
-                    <span>{lang === 'ar' ? 'قص ليزري' : 'Lazer Kesim'}</span>
-                  </div>
                 </div>
-                <CardContent className="p-2.5 sm:p-3.5 bg-slate-900/95 border-t border-slate-800 transition-colors duration-300 group-hover:bg-slate-900">
-                  <h3 className="font-extrabold text-white text-xs sm:text-sm mb-1 line-clamp-1 group-hover:text-emerald-300 transition-colors duration-300">
+                <CardContent className="p-2.5 sm:p-3.5 bg-white border-t border-slate-100">
+                  <h3 className="font-extrabold text-slate-900 text-xs sm:text-sm mb-1 line-clamp-1 group-hover:text-orange-600 transition-colors duration-300">
                     {t('hero.feature3Title', lang)}
                   </h3>
-                  <p className="text-[11px] sm:text-xs text-slate-300 leading-snug sm:leading-relaxed line-clamp-2">
+                  <p className="text-[11px] sm:text-xs text-slate-600 leading-snug line-clamp-2">
                     {t('hero.feature3Desc', lang)}
                   </p>
                 </CardContent>
               </div>
 
-              {/* Feature 4: Packaging & Luxury Boxes (علب وتغليف منتجات) */}
+              {/* Feature 4: Packaging & Luxury Boxes */}
               <div 
-                className="group relative bg-slate-800/90 border border-slate-700/80 hover:border-cyan-500/60 shadow-2xl overflow-hidden rounded-2xl flex flex-col justify-between select-none cursor-default transition-all duration-500 hover:-translate-y-1 hover:shadow-cyan-500/20"
+                className="group relative bg-white border border-slate-200/90 hover:border-orange-500/70 shadow-sm hover:shadow-md overflow-hidden rounded-2xl flex flex-col justify-between select-none cursor-default transition-all duration-300 hover:-translate-y-1"
               >
-                {/* Magical Light Shimmer Beam */}
-                <div className="absolute inset-0 -translate-x-full group-hover:translate-x-full transition-transform duration-1000 ease-in-out bg-gradient-to-r from-transparent via-white/15 to-transparent pointer-events-none z-20" />
-
-                <div className="relative h-24 sm:h-28 md:h-32 w-full overflow-hidden bg-slate-950 flex items-center justify-center">
+                <div className="relative h-24 sm:h-28 md:h-32 w-full overflow-hidden bg-slate-100 flex items-center justify-center">
                   <img
                     src="https://images.unsplash.com/photo-1549465220-1a8b9238cd48?auto=format&fit=crop&w=800&q=80"
                     alt={t('hero.feature4Title', lang)}
-                    className="w-full h-full object-cover transition-transform duration-700 ease-out group-hover:scale-110"
-                    loading="eager"
+                    width={800}
+                    height={512}
+                    className="w-full h-full object-cover transition-transform duration-700 ease-out group-hover:scale-105"
+                    loading="lazy"
                     decoding="async"
                     referrerPolicy="no-referrer"
                   />
-                  <div className="absolute inset-0 bg-gradient-to-t from-slate-900 via-slate-900/30 to-transparent pointer-events-none" />
-                  <span className="absolute top-2 rtl:right-2 ltr:left-2 w-7 h-7 sm:w-9 sm:h-9 rounded-lg sm:rounded-xl bg-slate-900/90 border border-cyan-500/40 text-cyan-400 flex items-center justify-center text-xs sm:text-sm shadow-md backdrop-blur-md z-10 transition-transform duration-500 group-hover:scale-110 group-hover:rotate-3">
+                  <div className="absolute inset-0 bg-gradient-to-t from-slate-950/60 via-slate-900/10 to-transparent pointer-events-none" />
+                  <span className="absolute top-2 rtl:right-2 ltr:left-2 w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-white/95 border border-slate-200/80 text-orange-600 flex items-center justify-center text-xs sm:text-sm shadow-sm z-10">
                     <i className="fas fa-box-open" />
                   </span>
-                  {/* Subtle Sparkle Badge */}
-                  <div className="absolute bottom-2 ltr:right-2 rtl:left-2 opacity-0 group-hover:opacity-100 transition-opacity duration-300 bg-slate-950/85 backdrop-blur-md px-2 py-0.5 rounded-full border border-cyan-500/30 text-[9px] font-bold text-cyan-300 flex items-center gap-1 pointer-events-none z-10">
-                    <i className="fas fa-sparkles text-[8px]" />
-                    <span>{lang === 'ar' ? 'علب وأكياس فاخرة' : 'Özel Ambalaj'}</span>
-                  </div>
                 </div>
-                <CardContent className="p-2.5 sm:p-3.5 bg-slate-900/95 border-t border-slate-800 transition-colors duration-300 group-hover:bg-slate-900">
-                  <h3 className="font-extrabold text-white text-xs sm:text-sm mb-1 line-clamp-1 group-hover:text-cyan-300 transition-colors duration-300">
+                <CardContent className="p-2.5 sm:p-3.5 bg-white border-t border-slate-100">
+                  <h3 className="font-extrabold text-slate-900 text-xs sm:text-sm mb-1 line-clamp-1 group-hover:text-orange-600 transition-colors duration-300">
                     {t('hero.feature4Title', lang)}
                   </h3>
-                  <p className="text-[11px] sm:text-xs text-slate-300 leading-snug sm:leading-relaxed line-clamp-2">
+                  <p className="text-[11px] sm:text-xs text-slate-600 leading-snug line-clamp-2">
                     {t('hero.feature4Desc', lang)}
                   </p>
                 </CardContent>

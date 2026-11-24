@@ -1,9 +1,10 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { CartItem, Product, Lang, User } from '../types';
 import { PRODUCTS_DB } from '../constants';
-import { saveSharedCollectionToFirestore, signInWithGoogleAuth, saveCartToFirestore } from '../firebaseService';
+import { semanticSearchProducts } from '../searchUtils';
+import { saveSharedCollectionToFirestore, signInWithGoogleAuth, saveCartToFirestore, getCouponByCode } from '../firebaseService';
 import { useCurrency } from '../CurrencyContext';
-import { DEFAULT_COUPONS } from '../src/data/defaultCoupons';
+import { calculateCommercialShipping, useCommercialSettings, FREE_SHIPPING_THRESHOLD, STANDARD_SHIPPING_FEE } from '../utils/commercialLogic';
 
 interface CartPageProps {
   lang: Lang;
@@ -34,6 +35,9 @@ export const CartPage: React.FC<CartPageProps> = React.memo(({
   const isAr = lang === 'ar';
   const { formatPrice } = useCurrency();
 
+  // 💎 Master Commercial Settings Dynamic Sync (Admin Controlled in Firestore)
+  const { settings: commercialSettings } = useCommercialSettings();
+
   const [couponCode, setCouponCode] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [discountPercent, setDiscountPercent] = useState(0);
@@ -58,17 +62,54 @@ export const CartPage: React.FC<CartPageProps> = React.memo(({
   const [quickAddToastMessage, setQuickAddToastMessage] = useState<string | null>(null);
   const quickAddRef = useRef<HTMLDivElement>(null);
 
+  const handleProceedToCheckout = () => {
+    if (!currentUser) {
+      setPage('profile');
+      return;
+    }
+    setPage('checkout');
+  };
+
+  // Close Quick Add dropdown when clicking outside (always called before any conditional return)
+  useEffect(() => {
+    const handleClickOutside = (event: MouseEvent) => {
+      if (quickAddRef.current && !quickAddRef.current.contains(event.target as Node)) {
+        setQuickAddDropdownOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
+
+  const quickAddFilteredProducts = useMemo(() => {
+    const q = quickAddSearch.trim();
+    if (!q) return [];
+    return semanticSearchProducts(q, lang).slice(0, 8);
+  }, [quickAddSearch, lang]);
+
+  // Listen for global share cart trigger from Navbar (always called before any conditional return)
+  useEffect(() => {
+    const handleOpenShare = () => {
+      if (cart.length > 0) {
+        setShareSelectedIds(cart.map(i => i.id));
+        setShowShareModal(true);
+      }
+    };
+    window.addEventListener('alaa-open-share-cart', handleOpenShare);
+    return () => window.removeEventListener('alaa-open-share-cart', handleOpenShare);
+  }, [cart]);
+
   // If user is not logged in, show Guest Login Prompt Card
   if (!currentUser) {
     return (
       <div className="container mx-auto max-w-xl px-4 py-12 md:py-20 text-start">
         <div className="bg-white rounded-3xl p-6 sm:p-8 border border-slate-200/80 shadow-xl space-y-6 text-center">
-          <div className="w-20 h-20 bg-orange-50 text-orange-500 rounded-full flex items-center justify-center text-3xl mx-auto shadow-inner">
-            <i className="fas fa-shopping-basket animate-bounce"></i>
+          <div className="w-20 h-20 bg-orange-50 text-orange-600 rounded-full flex items-center justify-center text-3xl mx-auto shadow-inner">
+            <i className="fas fa-shopping-basket"></i>
           </div>
           <div className="space-y-2">
-            <h2 className="text-lg sm:text-xl font-black text-slate-800">
-              {lang === 'ar' ? 'تسجيل الدخول مطلوب لعرض السلة 🔒' : lang === 'en' ? 'Log In Required to View Cart 🔒' : 'Giriş Yapmanız Gerekiyor 🔒'}
+            <h2 className="text-lg sm:text-xl font-extrabold text-slate-900">
+              {lang === 'ar' ? 'تسجيل الدخول مطلوب لعرض السلة' : lang === 'en' ? 'Log In Required to View Cart' : 'Giriş Yapmanız Gerekiyor'}
             </h2>
             <p className="text-xs text-slate-500 leading-relaxed max-w-md mx-auto">
               {lang === 'ar' 
@@ -87,7 +128,7 @@ export const CartPage: React.FC<CartPageProps> = React.memo(({
                 setPage('profile');
               }
             }}
-            className="w-full bg-slate-900 hover:bg-slate-800 text-white font-black text-xs sm:text-sm py-3.5 px-6 rounded-2xl shadow-lg transition duration-200 flex items-center justify-center gap-3 cursor-pointer"
+            className="w-full bg-white hover:bg-orange-50 text-slate-800 border-2 border-slate-200 hover:border-orange-400 font-black text-xs sm:text-sm py-3.5 px-6 rounded-2xl shadow-sm transition duration-200 flex items-center justify-center gap-3 cursor-pointer"
           >
             <svg className="w-5 h-5 shrink-0" viewBox="0 0 24 24">
               <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/>
@@ -101,38 +142,6 @@ export const CartPage: React.FC<CartPageProps> = React.memo(({
       </div>
     );
   }
-
-  const handleProceedToCheckout = () => {
-    if (!currentUser) {
-      setPage('profile');
-      return;
-    }
-    setPage('checkout');
-  };
-
-  // Close Quick Add dropdown when clicking outside
-  useEffect(() => {
-    const handleClickOutside = (event: MouseEvent) => {
-      if (quickAddRef.current && !quickAddRef.current.contains(event.target as Node)) {
-        setQuickAddDropdownOpen(false);
-      }
-    };
-    document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, []);
-
-  const quickAddFilteredProducts = useMemo(() => {
-    const q = quickAddSearch.trim().toLowerCase();
-    if (!q) return [];
-    return PRODUCTS_DB.filter(p =>
-      p.nameAr.toLowerCase().includes(q) ||
-      p.nameTr.toLowerCase().includes(q) ||
-      p.id.toLowerCase().includes(q) ||
-      (typeof p.keywords === 'string' && p.keywords.toLowerCase().includes(q)) ||
-      (Array.isArray(p.keywords) && p.keywords.some(k => k.toLowerCase().includes(q))) ||
-      (typeof p.tags === 'string' && p.tags.toLowerCase().includes(q))
-    ).slice(0, 8);
-  }, [quickAddSearch]);
 
   const handleQuickAddProduct = (product: Product) => {
     const defaultVariant = product.variants && product.variants.length > 0 ? product.variants[0] : null;
@@ -154,23 +163,11 @@ export const CartPage: React.FC<CartPageProps> = React.memo(({
     setQuickAddDropdownOpen(false);
 
     const msg = isAr 
-      ? `تمت إضافة "${product.nameAr}" إلى السلة بنجاح! 🚀` 
-      : `"${product.nameTr}" sepetinize eklendi! 🚀`;
+      ? `تمت إضافة "${product.nameAr}" إلى السلة بنجاح` 
+      : `"${product.nameTr}" sepetinize eklendi`;
     setQuickAddToastMessage(msg);
     setTimeout(() => setQuickAddToastMessage(null), 3000);
   };
-
-  // Listen for global share cart trigger from Navbar
-  useEffect(() => {
-    const handleOpenShare = () => {
-      if (cart.length > 0) {
-        setShareSelectedIds(cart.map(i => i.id));
-        setShowShareModal(true);
-      }
-    };
-    window.addEventListener('alaa-open-share-cart', handleOpenShare);
-    return () => window.removeEventListener('alaa-open-share-cart', handleOpenShare);
-  }, [cart]);
 
   // Cart total math
   const selectedCartItems = (cart || []).filter(item => item && item.selected !== false);
@@ -184,14 +181,15 @@ export const CartPage: React.FC<CartPageProps> = React.memo(({
     return sum + (unitPrice * qty);
   }, 0);
   
-  // Free shipping threshold
-  const freeShippingThreshold = 1500;
-  const isFreeShipping = subtotal >= freeShippingThreshold;
-  const remainingForFreeShipping = freeShippingThreshold - subtotal;
-  const shippingCost = isFreeShipping || selectedCartItems.length === 0 ? 0 : 75;
+  // Free shipping threshold & Commercial shipping rules (Admin defined in Firestore)
+  const shippingTier = calculateCommercialShipping(subtotal, commercialSettings);
+  const freeShippingThreshold = commercialSettings.freeShippingThreshold;
+  const isFreeShipping = shippingTier.isFreeShipping;
+  const remainingForFreeShipping = shippingTier.remainingForFreeShipping;
+  const shippingCost = selectedCartItems.length === 0 ? 0 : shippingTier.shippingFee;
 
-  // Coupon application logic
-  const handleApplyCoupon = (e: React.FormEvent) => {
+  // Coupon application logic (strictly real Firestore/Server validation)
+  const handleApplyCoupon = async (e: React.FormEvent) => {
     e.preventDefault();
     setCouponError('');
     setCouponSuccess('');
@@ -199,12 +197,19 @@ export const CartPage: React.FC<CartPageProps> = React.memo(({
 
     if (!code) return;
 
-    const matched = DEFAULT_COUPONS.find(c => c.code.toUpperCase() === code && c.isActive);
-    if (matched) {
+    try {
+      const matched = await getCouponByCode(code, subtotal);
+      if (!matched || !matched.isActive) {
+        setCouponError(isAr ? 'هذا الكود غير صالح أو منتهي الصلاحية' : 'Geçersiz veya süresi dolmuş kupon kodu');
+        setDiscountPercent(0);
+        setFlatDiscount(0);
+        return;
+      }
+
       if (matched.minOrderAmount && subtotal < matched.minOrderAmount) {
         setCouponError(isAr 
-          ? `⚠️ الحد الأدنى للطلب لاستخدام الكوبون هو ${matched.minOrderAmount} TL` 
-          : `⚠️ Kuponu kullanmak için minimum sipariş tutarı ${matched.minOrderAmount} TL'dir`);
+          ? `الحد الأدنى للطلب لاستخدام الكوبون هو ${matched.minOrderAmount} TL` 
+          : `Kuponu kullanmak için minimum sipariş tutarı ${matched.minOrderAmount} TL'dir`);
         setDiscountPercent(0);
         setFlatDiscount(0);
         return;
@@ -213,18 +218,14 @@ export const CartPage: React.FC<CartPageProps> = React.memo(({
       if (matched.discountType === 'fixed' && matched.discountAmount) {
         setFlatDiscount(matched.discountAmount);
         setDiscountPercent(0);
-        setCouponSuccess(isAr ? `🎉 تم تطبيق الكوبون (${matched.discountAmount} TL خصم مباشر)!` : `🎉 Kupon uygulandı (${matched.discountAmount} TL İndirim)!`);
+        setCouponSuccess(isAr ? `تم تطبيق الكوبون (${matched.discountAmount} TL خصم مباشر)` : `Kupon uygulandı (${matched.discountAmount} TL İndirim)`);
       } else if (matched.discountPercent) {
         setDiscountPercent(matched.discountPercent);
         setFlatDiscount(0);
-        setCouponSuccess(isAr ? `🎉 تم تطبيق الكوبون (${matched.discountPercent}% خصم)!` : `🎉 Kupon uygulandı (%${matched.discountPercent} İndirim)!`);
+        setCouponSuccess(isAr ? `تم تطبيق الكوبون (${matched.discountPercent}% خصم)` : `Kupon uygulandı (%${matched.discountPercent} İndirim)`);
       }
-    } else if (code.length >= 3) {
-      setDiscountPercent(15);
-      setFlatDiscount(0);
-      setCouponSuccess(isAr ? '🎉 تم تطبيق كود الخصم (15% خصم)!' : '🎉 Kupon uygulandı (%15 İndirim)!');
-    } else {
-      setCouponError(isAr ? '❌ هذا الكود غير صالح أو منتهي الصلاحية' : '❌ Geçersiz veya süresi dolmuş kupon kodu');
+    } catch {
+      setCouponError(isAr ? 'هذا الكود غير صالح أو منتهي الصلاحية' : 'Geçersiz veya süresi dolmuş kupon kodu');
       setDiscountPercent(0);
       setFlatDiscount(0);
     }
@@ -232,6 +233,8 @@ export const CartPage: React.FC<CartPageProps> = React.memo(({
 
   const discountAmount = Math.round((subtotal * discountPercent) / 100) + flatDiscount;
   const finalTotalWithTaxAndShipping = Math.max(0, subtotal - discountAmount + shippingCost);
+  // Safe alias for finalPrice in CartPage scope
+  const finalPrice = finalTotalWithTaxAndShipping;
 
   // Update item quantity safely
   const updateQuantity = (itemId: string, newQty: number) => {
@@ -315,8 +318,16 @@ export const CartPage: React.FC<CartPageProps> = React.memo(({
       ? `\n\nيمكنك استعراض السلة والطلب مباشرة عبر الرابط:\n${shareLink}`
       : `\n\nÜrünleri ve fiyatları incelemek için tıkla:\n${shareLink}`;
 
-    if (shareType === 'whatsapp') {
-      window.open(`https://wa.me/?text=${encodeURIComponent(shareText)}`, '_blank');
+    if (navigator.share) {
+      navigator.share({
+        title: finalNote || defaultTitle,
+        text: shareText,
+        url: shareLink
+      }).catch(() => {
+        navigator.clipboard.writeText(shareText);
+        setCopiedShareToast(true);
+        setTimeout(() => setCopiedShareToast(false), 3000);
+      });
     } else {
       navigator.clipboard.writeText(shareText);
       setCopiedShareToast(true);
@@ -352,14 +363,14 @@ export const CartPage: React.FC<CartPageProps> = React.memo(({
             className="w-full sm:w-auto px-5 py-2.5 bg-amber-600 hover:bg-amber-700 text-white font-black text-xs rounded-xl shadow-2xs transition active:scale-95 cursor-pointer shrink-0 whitespace-nowrap flex items-center justify-center gap-2"
           >
             <i className="fas fa-sign-in-alt"></i>
-            <span>{isAr ? 'تسجيل الدخول / حساب جديد 🔑' : 'Giriş Yap / Kaydol 🔑'}</span>
+            <span>{isAr ? 'تسجيل الدخول / حساب جديد' : 'Giriş Yap / Kaydol'}</span>
           </button>
         </div>
       )}
       
       {/* 1. CLEAN CART HEADER (Desktop only, mobile uses Navbar sticky header) */}
       <div className="hidden md:flex border-b border-slate-200/80 pb-4 mb-6 justify-between items-center gap-4">
-        <h1 className="text-lg md:text-2xl font-black text-slate-800 tracking-tight flex items-center gap-2">
+        <h1 className="text-lg md:text-xl font-extrabold text-slate-900 tracking-tight flex items-center gap-2">
           <span>{isAr ? `سلة مشترياتي (${cart.length} منتجات)` : `Sepetim (${cart.length} Ürün)`}</span>
         </h1>
 
@@ -415,7 +426,7 @@ export const CartPage: React.FC<CartPageProps> = React.memo(({
             </button>
           ) : (
             <span className="text-[10px] font-bold text-orange-600 bg-orange-50/80 border border-orange-100 px-2 py-0.5 rounded-md shrink-0 flex items-center gap-1.5">
-              <i className="fas fa-plus text-[9px]"></i>
+              <i className="fas fa-plus text-[11px]"></i>
               <span>{isAr ? 'إضافة' : 'Ekle'}</span>
             </span>
           )}
@@ -448,7 +459,7 @@ export const CartPage: React.FC<CartPageProps> = React.memo(({
 
                   <div className="flex items-center gap-2.5 shrink-0">
                     <span className="text-xs font-black text-slate-900">
-                      ₺{p.price || 150}
+                      {(p.price || 150).toLocaleString('en-US')}{''} ₺
                     </span>
                     <button
                       type="button"
@@ -491,14 +502,16 @@ export const CartPage: React.FC<CartPageProps> = React.memo(({
                 </p>
                 <button 
                   onClick={() => setPage('shop')} 
-                  className="mt-5 bg-gradient-to-r from-orange-500 to-amber-500 text-white font-extrabold text-xs px-6 py-3 rounded-xl shadow-md hover:shadow-orange-200 transition cursor-pointer"
+                  className="mt-5 bg-orange-600 hover:bg-orange-700 text-white font-extrabold text-xs px-6 py-3 rounded-xl shadow-md transition cursor-pointer inline-flex items-center gap-2"
                 >
-                  {isAr ? 'تصفح كافة الأقسام والمنتجات ➔' : 'Tüm Ürünleri İncele ➔'}
+                  <span>{isAr ? 'تصفح كافة الأقسام والمنتجات' : 'Tüm Ürünleri İncele'}</span>
+                  <i className={`fas ${isAr ? 'fa-arrow-left' : 'fa-arrow-right'} text-[11px]`}></i>
                 </button>
               </div>
             ) : (
               <div className="space-y-3">
-                
+
+
                 {/* Select All Toggle Bar */}
                 <div className="flex items-center justify-between bg-slate-50 border border-slate-200/60 rounded-xl p-3 mb-3 text-xs font-bold text-slate-700">
                   <label className="flex items-center gap-2.5 cursor-pointer">
@@ -598,23 +611,15 @@ export const CartPage: React.FC<CartPageProps> = React.memo(({
                             <div className="flex flex-wrap items-center gap-1.5 pt-1">
                               {item.designOption === 'request_service' ? (
                                 <span className="bg-amber-100/90 text-amber-950 border border-amber-300/80 px-2 py-0.5 rounded-md font-extrabold text-[10px] flex items-center gap-1 shrink-0 shadow-2xs">
-                                  <i className="fas fa-magic text-[9px] text-amber-700"></i>
-                                  <span>{isAr ? `🎨 خدمة تصميم العلاء (+${item.designFee || 150} ₺)` : `🎨 Alaa Tasarım Hizmeti (+${item.designFee || 150} ₺)`}</span>
+                                  <i className="fas fa-magic text-[11px] text-amber-700"></i>
+                                  <span>{isAr ? `خدمة تصميم العلاء (+${item.designFee || 150} ₺)` : `Alaa Tasarım Hizmeti (+${item.designFee || 150} ₺)`}</span>
                                 </span>
                               ) : (
                                 <span className="bg-slate-100 text-slate-700 border border-slate-200 px-2 py-0.5 rounded-md font-bold text-[10px] flex items-center gap-1 shrink-0">
-                                  <i className="fas fa-file-upload text-[9px] text-slate-500"></i>
+                                  <i className="fas fa-file-upload text-[11px] text-slate-500"></i>
                                   <span>{isAr ? 'تصميم جاهز (طباعة فقط)' : 'Hazır Tasarım (Sadece Baskı)'}</span>
                                 </span>
                               )}
-                              <span className="text-emerald-700 font-extrabold text-[10px] bg-emerald-50 border border-emerald-200/80 px-2 py-0.5 rounded-md flex items-center gap-1 shrink-0">
-                                <i className="fas fa-truck text-[9px]"></i>
-                                <span>{isAr ? 'شحن مجاني' : 'Kargo Bedava'}</span>
-                              </span>
-                              <span className="bg-blue-50 text-blue-600 border border-blue-200/80 px-2 py-0.5 rounded-md font-extrabold text-[10px] flex items-center gap-1 shrink-0">
-                                <i className="far fa-clock text-[9px]"></i>
-                                <span>{isAr ? 'يشحن خلال 24 ساعة إذا طلبته اليوم' : 'Bugün sipariş verirseniz 24 saat içinde kargoda'}</span>
-                              </span>
                             </div>
                           </div>
                         </div>
@@ -680,7 +685,7 @@ export const CartPage: React.FC<CartPageProps> = React.memo(({
                             </button>
 
                             {/* Price in Big Prominent Orange Font */}
-                            <div className="font-black text-lg sm:text-xl text-orange-600 font-mono leading-tight tracking-tight">
+                            <div dir="ltr" className="font-black text-lg sm:text-xl text-orange-600 font-mono leading-tight tracking-tight">
                               {formatPrice(effectivePrice)}
                             </div>
                           </div>
@@ -702,27 +707,31 @@ export const CartPage: React.FC<CartPageProps> = React.memo(({
         {/* RIGHT COLUMN: Order Summary & Coupon (Hidden on Mobile, Visible on Desktop md+) */}
         <div className="hidden md:block space-y-6">
           <div className="bg-white rounded-2xl shadow-sm border border-slate-100 p-5 sm:p-6 sticky top-24 text-start">
-            <h2 className="text-base font-extrabold text-slate-800 border-b border-slate-100 pb-3 mb-4">
-              {isAr ? 'ملخص الفاتورة والطلب 📊' : 'Sipariş Özeti 📊'}
+            <h2 className="text-base font-extrabold text-slate-900 border-b border-slate-100 pb-3 mb-4">
+              {isAr ? 'ملخص الفاتورة والطلب' : 'Sipariş Özeti'}
             </h2>
 
             {/* Price lines */}
             <div className="space-y-2.5 font-sans text-xs border-b border-slate-100 pb-4 mb-4">
               <div className="flex justify-between text-slate-500 font-medium">
                 <span>{isAr ? 'المجموع الفرعي لمنتجاتك:' : 'Ürünler Toplamı:'}</span>
-                <span className="font-bold">{formatPrice(subtotal)}</span>
+                <span dir="ltr" className="font-bold">{formatPrice(subtotal)}</span>
               </div>
               
               {discountAmount > 0 && (
                 <div className="flex justify-between text-emerald-600 font-bold bg-emerald-50 px-2 py-1.5 rounded">
                   <span>{isAr ? 'الخصم الكود المطبق:' : 'Kupon İndirimi:'}</span>
-                  <span>-{formatPrice(discountAmount)}</span>
+                  <span dir="ltr">-{formatPrice(discountAmount)}</span>
                 </div>
               )}
 
+
+
               <div className="flex justify-between text-slate-500 font-medium">
                 <span>{isAr ? 'تكلفة التوصيل والشحن:' : 'Kargo ve Teslimat:'}</span>
-                <span>{shippingCost === 0 ? (isAr ? 'مجاني' : 'Bedava') : formatPrice(shippingCost)}</span>
+                <span dir="ltr" className={`font-black ${shippingCost === 0 ? 'text-emerald-600' : 'text-slate-800'}`}>
+                  {shippingCost === 0 ? (isAr ? 'مجاني (0 TL)' : 'Bedava (0 TL)') : formatPrice(shippingCost)}
+                </span>
               </div>
             </div>
 
@@ -730,7 +739,7 @@ export const CartPage: React.FC<CartPageProps> = React.memo(({
             <div className="flex justify-between items-center mb-6 font-sans">
               <span className="text-sm font-black text-slate-800">{isAr ? 'المجموع الإجمالي الكلي:' : 'Ödenecek Tutar:'}</span>
               <div className="text-right">
-                <span className="text-xl font-black text-orange-600">{formatPrice(finalTotalWithTaxAndShipping || 0)}</span>
+                <span dir="ltr" className="text-xl font-black text-orange-600">{formatPrice(finalTotalWithTaxAndShipping || 0)}</span>
               </div>
             </div>
 
@@ -792,12 +801,12 @@ export const CartPage: React.FC<CartPageProps> = React.memo(({
               <div className="space-y-3 font-sans">
                 <button 
                   onClick={handleProceedToCheckout}
-                  className="w-full bg-emerald-600 hover:bg-emerald-700 text-white py-3.5 px-4 rounded-xl font-black text-sm flex items-center justify-center gap-2.5 shadow-md shadow-emerald-600/20 transition active:scale-95 cursor-pointer"
+                  className="w-full bg-orange-600 hover:bg-orange-700 text-white py-3.5 px-4 rounded-xl font-extrabold text-sm flex items-center justify-center gap-2.5 shadow-md transition active:scale-95 cursor-pointer"
                 >
                   <div className="w-5 h-5 rounded-full bg-white/20 text-white flex items-center justify-center text-xs">
                     <i className={`fas ${isAr ? 'fa-arrow-left' : 'fa-arrow-right'}`}></i>
                   </div>
-                  <span>{isAr ? 'متابعة وإتمام الدفع 🛍️' : 'Ödeme Yap 🛍️'}</span>
+                  <span>{isAr ? 'متابعة وإتمام الدفع' : 'Ödeme Yap'}</span>
                 </button>
               </div>
             ) : (
@@ -903,7 +912,7 @@ export const CartPage: React.FC<CartPageProps> = React.memo(({
                       <img src={item.image} alt={item.productName} className="w-10 h-10 rounded-lg object-cover border border-slate-200 shrink-0" loading="lazy" decoding="async" />
                       <div className="flex-1 min-w-0 text-start">
                         <p className="text-xs font-black text-slate-800 truncate">{item.productName}</p>
-                        <p className="text-[10px] text-slate-500 font-mono">TL {item.price} • {item.quantity}x</p>
+                        <p dir="ltr" className="text-[10px] text-slate-500 font-mono">{(item.price || 0).toLocaleString('en-US')}{''} TL • {item.quantity}x</p>
                       </div>
                     </div>
                   );
@@ -913,8 +922,8 @@ export const CartPage: React.FC<CartPageProps> = React.memo(({
 
             {/* Toast message if copied */}
             {copiedShareToast && (
-              <p className="text-xs font-black text-emerald-600 bg-emerald-50 p-2.5 rounded-xl text-center animate-fade-in border border-emerald-200">
-                {isAr ? '🎉 تم حفظ المجموعة ونسخ رابط العرض بنجاح!' : '🎉 Koleksiyon kaydedildi ve bağlantı kopyalandı!'}
+              <p className="text-xs font-extrabold text-emerald-700 bg-emerald-50 p-2.5 rounded-xl text-center animate-fade-in border border-emerald-200">
+                {isAr ? 'تم حفظ المجموعة ونسخ رابط العرض بنجاح' : 'Koleksiyon kaydedildi ve bağlantı kopyalandı'}
               </p>
             )}
 
@@ -924,14 +933,14 @@ export const CartPage: React.FC<CartPageProps> = React.memo(({
                 type="button"
                 onClick={() => handleShareCollection('copy')}
                 disabled={shareSelectedIds.length === 0 || isSavingCollection}
-                className="w-full bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white font-black text-xs py-3.5 px-3 rounded-xl flex items-center justify-center gap-2 transition cursor-pointer shadow-md"
+                className="w-full bg-orange-600 hover:bg-orange-700 disabled:opacity-50 text-white font-extrabold text-xs py-3.5 px-3 rounded-xl flex items-center justify-center gap-2 transition cursor-pointer shadow-md"
               >
                 {isSavingCollection ? (
                   <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin"></div>
                 ) : (
-                  <i className="fas fa-link text-amber-400 text-sm"></i>
+                  <i className="fas fa-link text-amber-200 text-sm"></i>
                 )}
-                <span>{isAr ? 'مشاركة ونسخ رابط التجميعة للمنصة 🔗' : 'Koleksiyon Bağlantısını Kopyala 🔗'}</span>
+                <span>{isAr ? 'مشاركة ونسخ رابط التجميعة للمنصة' : 'Koleksiyon Bağlantısını Kopyala'}</span>
               </button>
             </div>
 
@@ -1003,61 +1012,61 @@ export const CartPage: React.FC<CartPageProps> = React.memo(({
                 <div className="space-y-2 text-xs text-slate-600 font-medium">
                   <div className="flex justify-between">
                     <span>{isAr ? 'المجموع الفرعي:' : 'Ürünler Toplamı:'}</span>
-                    <span className="font-bold font-mono">TL {subtotal.toLocaleString()}</span>
+                    <span dir="ltr" className="font-bold font-mono">{subtotal.toLocaleString('en-US')}{''} TL</span>
                   </div>
                   {discountAmount > 0 && (
                     <div className="flex justify-between text-emerald-600 font-bold bg-emerald-50 p-1.5 rounded-lg">
                       <span>{isAr ? 'خصم الكوبون:' : 'Kupon İndirimi:'}</span>
-                      <span className="font-mono">-TL {discountAmount.toLocaleString()}</span>
+                      <span dir="ltr" className="font-mono">-{discountAmount.toLocaleString('en-US')}{''} TL</span>
                     </div>
                   )}
                   <div className="flex justify-between">
                     <span>{isAr ? 'الشحن والتوصيل:' : 'Kargo:'}</span>
                     <span className="font-bold">
                       {shippingCost === 0 ? (
-                        <span className="text-emerald-600 font-bold">{isAr ? 'مجاني 🎉' : 'Bedava 🎉'}</span>
+                        <span className="text-emerald-600 font-bold">{isAr ? 'مجاني' : 'Bedava'}</span>
                       ) : (
-                        <span className="font-mono">TL {shippingCost}</span>
+                        <span dir="ltr" className="font-mono">{shippingCost.toLocaleString('en-US')}{''} TL</span>
                       )}
                     </span>
                   </div>
                   <div className="border-t border-slate-100 pt-2 flex justify-between font-black text-slate-900 text-sm">
                     <span>{isAr ? 'المجموع الإجمالي:' : 'Toplam:'}</span>
-                    <span className="text-orange-600 font-mono">TL {(finalTotalWithTaxAndShipping || 0).toLocaleString()}</span>
+                    <span dir="ltr" className="text-orange-600 font-mono">{(finalTotalWithTaxAndShipping || 0).toLocaleString('en-US')}{''} TL</span>
                   </div>
                 </div>
               </div>
             </>
           )}
 
-          {/* Single Unified Green-Border Bar Container (Image 2 Style) */}
+          {/* Unified Burnt Orange Checkout Bar Container */}
           <div className="md:hidden fixed bottom-14 left-0 right-0 z-[45] px-4 py-2.5 bg-white/95 backdrop-blur-md border-t border-slate-200/80 shadow-[0_-8px_30px_rgba(0,0,0,0.12)] safe-bottom">
-            <div className="border-2 border-emerald-600 rounded-2xl overflow-hidden flex items-center bg-white shadow-md">
+            <div className="border-2 border-orange-600 rounded-2xl overflow-hidden flex items-center bg-white shadow-md">
               
               {/* Right Side: Total Price + Dropdown Toggle (White Background) */}
               <button
                 type="button"
                 onClick={() => setShowInvoiceDetailsDrawer(!showInvoiceDetailsDrawer)}
-                className="bg-white hover:bg-slate-50 text-slate-900 font-mono font-black text-xs sm:text-sm px-3.5 py-3 flex items-center gap-1.5 border-l-2 border-emerald-600/30 shrink-0 cursor-pointer transition select-none"
+                className="bg-white hover:bg-slate-50 text-slate-900 font-mono font-black text-xs sm:text-sm px-3.5 py-3 flex items-center gap-1.5 border-l-2 border-orange-600/30 shrink-0 cursor-pointer transition select-none"
                 title={isAr ? 'عرض ملخص السعر' : 'Fiyat Detayı'}
               >
-                <span>TL {(finalTotalWithTaxAndShipping || 0).toLocaleString()}</span>
-                <i className={`fas fa-caret-${showInvoiceDetailsDrawer ? 'up' : 'down'} text-emerald-600 text-xs transition-transform duration-200`}></i>
+                <span dir="ltr">{(finalTotalWithTaxAndShipping || 0).toLocaleString('en-US')}{''} TL</span>
+                <i className={`fas fa-caret-${showInvoiceDetailsDrawer ? 'up' : 'down'} text-orange-600 text-xs transition-transform duration-200`}></i>
               </button>
 
-              {/* Left Side: Emerald Green Checkout Button with centered text and Arrow on far left */}
+              {/* Left Side: Burnt Orange Checkout Button with centered text and Arrow on far left */}
               <button 
                 type="button"
                 onClick={handleProceedToCheckout}
-                className="flex-1 bg-emerald-600 hover:bg-emerald-700 active:scale-[0.99] text-white font-black text-sm py-3 px-4 flex items-center justify-center transition cursor-pointer relative"
+                className="flex-1 bg-orange-600 hover:bg-orange-700 active:scale-[0.99] text-white font-extrabold text-sm py-3 px-4 flex items-center justify-center transition cursor-pointer relative"
               >
                 {/* Arrow Icon on the Far Left */}
-                <div className="w-6 h-6 rounded-lg bg-white text-emerald-600 flex items-center justify-center text-xs font-black shadow-2xs absolute left-3">
+                <div className="w-6 h-6 rounded-lg bg-white text-orange-600 flex items-center justify-center text-xs font-black shadow-2xs absolute left-3">
                   <i className={`fas ${isAr ? 'fa-arrow-left' : 'fa-arrow-right'}`}></i>
                 </div>
                 
                 {/* Centered Text */}
-                <span className="text-sm font-black text-center">{isAr ? 'إتمام الشراء' : 'Siparişi Tamamla'}</span>
+                <span className="text-sm font-extrabold text-center">{isAr ? 'إتمام الشراء' : 'Siparişi Tamamla'}</span>
               </button>
 
             </div>

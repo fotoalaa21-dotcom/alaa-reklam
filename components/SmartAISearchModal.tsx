@@ -199,39 +199,39 @@ ${JSON.stringify(categoriesSummary)}
   };
 
   const popularPrompts = isAr ? [
-    '✨ كروت فيزيت فاخرة 1000 حبة مع لمنيشن مطفي',
-    '✨ لوحة أكرليك مضيئة LED للواجهات والمحلات',
-    '✨ علب كرتون مقوى للتغليف والحلويات والملابس',
-    '✨ بروشور طويتين وفلاير إعلاني ملون',
-    '✨ ستيكر شفاف ولاصق محلات للواجهات الزجاجية',
-    '✨ رول أب معرض مع ستاند ألومنيوم حقيبة'
+    'كروت فيزيت فاخرة 1000 حبة مع لمنيشن مطفي',
+    'لوحة أكرليك مضيئة LED للواجهات والمحلات',
+    'علب كرتون مقوى للتغليف والحلويات والملابس',
+    'بروشور طويتين وفلاير إعلاني ملون',
+    'ستيكر شفاف ولاصق محلات للواجهات الزجاجية',
+    'رول أب معرض مع ستاند ألومنيوم حقيبة'
   ] : [
-    '✨ 1000 Adet Mat Selefonlu Kartvizit',
-    '✨ Işıklı LED Akrilik Tabela',
-    '✨ Özel Tasarım Karton Ambalaj Kutusu',
-    '✨ A4 Kırımlı Broşür ve El İlanı',
-    '✨ Şeffaf Vitrin Çıkartması ve Sticker',
-    '✨ Çantalı Standlı Roll-up Banner'
+    '1000 Adet Mat Selefonlu Kartvizit',
+    'Işıklı LED Akrilik Tabela',
+    'Özel Tasarım Karton Ambalaj Kutusu',
+    'A4 Kırımlı Broşür ve El İlanı',
+    'Şeffaf Vitrin Çıkartması ve Sticker',
+    'Çantalı Standlı Roll-up Banner'
   ];
 
   return (
-    <div className="fixed inset-0 z-[999999] bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-3 md:p-6 animate-fade-in font-sans">
+    <div className="fixed inset-0 z-[999999] bg-black/60 backdrop-blur-md flex items-center justify-center p-3 md:p-6 animate-fade-in font-sans">
       <div className="bg-white w-full max-w-3xl max-h-[90vh] rounded-3xl shadow-2xl border border-slate-200 flex flex-col overflow-hidden text-start">
         
         {/* Header */}
-        <div className="bg-gradient-to-r from-slate-900 via-blue-950 to-slate-900 text-white p-4 md:p-6 flex items-center justify-between border-b border-slate-800 shrink-0">
+        <div className="bg-orange-50/90 text-slate-800 p-4 md:p-6 flex items-center justify-between border-b border-orange-200/80 shrink-0">
           <div className="flex items-center gap-3">
-            <div className="w-11 h-11 rounded-2xl bg-gradient-to-tr from-orange-500 to-amber-400 flex items-center justify-center text-white font-black text-xl shadow-lg shadow-orange-500/30 shrink-0">
-              <i className="fas fa-sparkles animate-pulse"></i>
+            <div className="w-11 h-11 rounded-2xl bg-gradient-to-tr from-orange-600 to-amber-500 flex items-center justify-center text-white font-black text-xl shadow-md shadow-orange-500/20 shrink-0">
+              <i className="fas fa-search"></i>
             </div>
             <div>
-              <h3 className="text-base md:text-lg font-black text-white flex items-center gap-2">
+              <h3 className="text-base md:text-lg font-extrabold text-slate-800 flex items-center gap-2">
                 <span>{isAr ? 'البحث بالصور والمواصفات' : 'Görsel ve Detaylı Arama'}</span>
-                <span className="px-2 py-0.5 rounded-md bg-orange-500/30 text-orange-300 font-bold text-[10px] border border-orange-500/40">
+                <span className="px-2 py-0.5 rounded-md bg-orange-100 text-orange-700 font-bold text-[10px] border border-orange-200">
                   {isAr ? 'فوري' : 'Hızlı'}
                 </span>
               </h3>
-              <p className="text-xs text-slate-300 font-medium mt-0.5">
+              <p className="text-xs text-slate-600 font-medium mt-0.5">
                 {isAr ? 'ابحث بلغة طبيعية، اذكر المقاسات أو ارفع صورة لمطابقة المنتجات المطلوبة فوراً' : 'Doğal dilde arayın, görsel yükleyin veya malzeme detaylarını yazın'}
               </p>
             </div>
@@ -239,7 +239,7 @@ ${JSON.stringify(categoriesSummary)}
 
           <button
             onClick={onClose}
-            className="w-9 h-9 rounded-full bg-slate-800/80 hover:bg-slate-700 text-slate-300 flex items-center justify-center transition cursor-pointer shrink-0"
+            className="w-9 h-9 rounded-full bg-white hover:bg-orange-100 border border-orange-200 text-slate-600 flex items-center justify-center transition cursor-pointer shrink-0"
           >
             <i className="fas fa-times text-sm"></i>
           </button>
@@ -250,13 +250,13 @@ ${JSON.stringify(categoriesSummary)}
           
           {/* Search Bar Input & Image Upload */}
           <div className="space-y-3">
-            <div className="relative flex items-center bg-slate-100 hover:bg-slate-200/60 focus-within:bg-white focus-within:ring-2 focus-within:ring-orange-500/40 border-2 border-slate-200/80 rounded-2xl p-2 transition-all shadow-xs">
+            <div className="relative flex items-center bg-slate-50 hover:bg-slate-100/80 focus-within:bg-white focus-within:ring-2 focus-within:ring-orange-500/30 border-2 border-slate-200/80 focus-within:border-orange-500 rounded-2xl p-2 transition-all shadow-2xs">
               
               {/* Photo Upload Icon */}
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                className="w-10 h-10 rounded-xl bg-slate-200/80 hover:bg-orange-500 hover:text-white text-slate-600 flex items-center justify-center transition cursor-pointer shrink-0"
+                className="w-10 h-10 rounded-xl bg-orange-50 hover:bg-orange-600 hover:text-white text-orange-600 border border-orange-200/80 flex items-center justify-center transition cursor-pointer shrink-0"
                 title={isAr ? 'البحث بالصورة (رفع صورة منتج أو نموذج)' : 'Görsel Yükle ve Ara'}
               >
                 <i className="fas fa-camera text-base"></i>
@@ -280,7 +280,7 @@ ${JSON.stringify(categoriesSummary)}
                   }
                 }}
                 placeholder={isAr ? "مثال: أريد 1000 كرت مع لمنيشن مطفي، أو لوحة مضيئة للمطعم..." : "Örn: 1000 adet mat kuşe broşür veya ışıklı restoran tabelası..."}
-                className="w-full bg-transparent border-none outline-none text-xs md:text-sm font-bold text-slate-900 placeholder-slate-400 px-3"
+                className="w-full bg-transparent border-none outline-none text-xs md:text-sm font-bold text-slate-800 placeholder-slate-400 px-3"
               />
 
               {/* Run AI Button */}
@@ -288,7 +288,7 @@ ${JSON.stringify(categoriesSummary)}
                 type="button"
                 onClick={() => runAISearch(query, selectedImage)}
                 disabled={isAnalyzing}
-                className="px-5 py-2.5 bg-gradient-to-r from-orange-500 to-amber-500 hover:from-orange-600 hover:to-amber-600 text-white font-black text-xs rounded-xl shadow-md transition active:scale-95 cursor-pointer shrink-0 flex items-center gap-2"
+                className="px-5 py-2.5 bg-orange-600 hover:bg-orange-700 text-white font-black text-xs rounded-xl shadow-sm shadow-orange-600/20 transition active:scale-95 cursor-pointer shrink-0 flex items-center gap-2"
               >
                 {isAnalyzing ? (
                   <>
@@ -297,8 +297,8 @@ ${JSON.stringify(categoriesSummary)}
                   </>
                 ) : (
                   <>
-                    <i className="fas fa-sparkles"></i>
-                    <span>{isAr ? 'تحليل ذكي ✨' : 'Akıllı Ara ✨'}</span>
+                    <i className="fas fa-search"></i>
+                    <span>{isAr ? 'بحث ذكي' : 'Akıllı Ara'}</span>
                   </>
                 )}
               </button>
@@ -306,16 +306,16 @@ ${JSON.stringify(categoriesSummary)}
 
             {/* Selected Image Preview */}
             {selectedImage && (
-              <div className="flex items-center gap-3 bg-slate-50 border border-slate-200 rounded-2xl p-2.5">
-                <img src={selectedImage} alt="Uploaded" className="w-12 h-12 rounded-xl object-cover border border-slate-300" loading="lazy" decoding="async" />
+              <div className="flex items-center gap-3 bg-orange-50/60 border border-orange-200 rounded-2xl p-2.5">
+                <img src={selectedImage} alt="Uploaded" className="w-12 h-12 rounded-xl object-cover border border-orange-200" loading="lazy" decoding="async" />
                 <div className="flex-1 min-w-0">
-                  <p className="text-xs font-bold text-slate-800 truncate">{isAr ? 'صورة مرفقة للبحث الذكي 📷' : 'Yüklenen Arama Görseli 📷'}</p>
-                  <p className="text-[10px] text-slate-500">{isAr ? 'سيقوم الذكاء الاصطناعي بمطابقة أشكال وألوان الصورة بالمنتجات' : 'Yapay zeka görseli ürünlerle eşleştirecektir'}</p>
+                  <p className="text-xs font-bold text-slate-800 truncate">{isAr ? 'صورة مرفقة للبحث الذكي' : 'Yüklenen Arama Görseli'}</p>
+                  <p className="text-[10px] text-slate-500">{isAr ? 'سيقوم النظام بمطابقة أشكال وألوان الصورة بالمنتجات' : 'Görsel ürünlerle eşleştirilecektir'}</p>
                 </div>
                 <button
                   type="button"
                   onClick={() => setSelectedImage(null)}
-                  className="w-7 h-7 rounded-full bg-slate-200 hover:bg-red-500 hover:text-white text-slate-600 text-xs flex items-center justify-center transition cursor-pointer"
+                  className="w-7 h-7 rounded-full bg-white hover:bg-red-500 hover:text-white text-slate-600 border border-slate-200 text-xs flex items-center justify-center transition cursor-pointer"
                 >
                   <i className="fas fa-times"></i>
                 </button>
@@ -329,11 +329,10 @@ ${JSON.stringify(categoriesSummary)}
                   key={idx}
                   type="button"
                   onClick={() => {
-                    const cleanText = p.replace('✨ ', '');
-                    setQuery(cleanText);
-                    runAISearch(cleanText, selectedImage);
+                    setQuery(p);
+                    runAISearch(p, selectedImage);
                   }}
-                  className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-orange-50 hover:text-orange-700 hover:border-orange-300 text-slate-700 text-[11px] font-bold border border-slate-200/80 transition cursor-pointer"
+                  className="px-3 py-1.5 rounded-xl bg-slate-50 hover:bg-orange-50 hover:text-orange-700 hover:border-orange-300 text-slate-700 text-[11px] font-bold border border-slate-200/80 transition cursor-pointer"
                 >
                   {p}
                 </button>
@@ -343,16 +342,16 @@ ${JSON.stringify(categoriesSummary)}
 
           {/* AI Analysis Result Card */}
           {analysisResult && (
-            <div className="bg-gradient-to-br from-blue-50/90 via-slate-50 to-orange-50/50 border-2 border-blue-200/80 rounded-2xl p-4 md:p-5 text-slate-900 space-y-4 shadow-sm animate-fade-in">
+            <div className="bg-orange-50/40 border border-orange-200/80 rounded-2xl p-4 md:p-5 text-slate-800 space-y-4 shadow-2xs animate-fade-in">
               
               {/* Understanding Header */}
-              <div className="flex items-start justify-between gap-3 border-b border-blue-200/60 pb-3">
+              <div className="flex items-start justify-between gap-3 border-b border-orange-200/60 pb-3">
                 <div>
-                  <span className="px-2.5 py-1 rounded-lg bg-blue-600 text-white font-black text-[10px] tracking-wide inline-flex items-center gap-1 mb-1.5">
-                    <i className="fas fa-brain"></i>
-                    <span>{isAr ? 'فهم طلبك الذكي' : 'Anlaşılan İstek'}</span>
+                  <span className="px-2.5 py-1 rounded-lg bg-orange-600 text-white font-black text-[10px] tracking-wide inline-flex items-center gap-1 mb-1.5">
+                    <i className="fas fa-check-circle"></i>
+                    <span>{isAr ? 'نتيجة المطابقة' : 'Anlaşılan İstek'}</span>
                   </span>
-                  <h4 className="text-sm md:text-base font-black text-slate-900">
+                  <h4 className="text-sm md:text-base font-extrabold text-slate-800">
                     "{analysisResult.understoodIntent}"
                   </h4>
                 </div>
@@ -364,7 +363,7 @@ ${JSON.stringify(categoriesSummary)}
                       setPage('shop');
                       setSelectedCategory(analysisResult.recommendedCatId);
                     }}
-                    className="px-3 py-1.5 rounded-xl bg-orange-500 hover:bg-orange-600 text-white font-black text-xs transition shadow-2xs cursor-pointer shrink-0 flex items-center gap-1.5"
+                    className="px-3 py-1.5 rounded-xl bg-orange-600 hover:bg-orange-700 text-white font-black text-xs transition shadow-2xs cursor-pointer shrink-0 flex items-center gap-1.5"
                   >
                     <i className="fas fa-th-large"></i>
                     <span>{isAr ? 'فتح القسم ' : 'Kategoriye Git '} ({analysisResult.recommendedCategory})</span>
@@ -374,23 +373,23 @@ ${JSON.stringify(categoriesSummary)}
 
               {/* Recommended Specs Grid */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div className="bg-white/80 p-3 rounded-xl border border-slate-200">
+                <div className="bg-white p-3 rounded-xl border border-slate-200/80">
                   <span className="text-[10px] font-bold text-slate-500 block mb-0.5">{isAr ? 'المادة والورق الموصى به' : 'Önerilen Malzeme'}</span>
                   <span className="text-xs font-black text-slate-800 flex items-center gap-1.5">
-                    <i className="fas fa-scroll text-blue-500"></i>
+                    <i className="fas fa-scroll text-orange-600"></i>
                     {analysisResult.suggestedSpecs.material}
                   </span>
                 </div>
 
-                <div className="bg-white/80 p-3 rounded-xl border border-slate-200">
-                  <span className="text-[10px] font-bold text-slate-500 block mb-0.5">{isAr ? 'المقاس الاستStandard' : 'Önerilen Ölçü'}</span>
+                <div className="bg-white p-3 rounded-xl border border-slate-200/80">
+                  <span className="text-[10px] font-bold text-slate-500 block mb-0.5">{isAr ? 'المقاس القياسي' : 'Önerilen Ölçü'}</span>
                   <span className="text-xs font-black text-slate-800 flex items-center gap-1.5">
-                    <i className="fas fa-[#203a54] text-orange-500"></i>
+                    <i className="fas fa-ruler-combined text-orange-500"></i>
                     {analysisResult.suggestedSpecs.dimensions}
                   </span>
                 </div>
 
-                <div className="bg-white/80 p-3 rounded-xl border border-slate-200">
+                <div className="bg-white p-3 rounded-xl border border-slate-200/80">
                   <span className="text-[10px] font-bold text-slate-500 block mb-0.5">{isAr ? 'مدة الإنتاج المتوقعة' : 'Tahmini Üretim'}</span>
                   <span className="text-xs font-black text-emerald-700 flex items-center gap-1.5">
                     <i className="fas fa-clock text-emerald-500"></i>
@@ -401,7 +400,7 @@ ${JSON.stringify(categoriesSummary)}
 
               {/* Printing Advice */}
               {analysisResult.printingAdvice && (
-                <div className="bg-amber-500/10 border border-amber-300/80 rounded-xl p-3 text-xs text-amber-950 font-semibold flex items-start gap-2.5">
+                <div className="bg-amber-50 border border-amber-200/80 rounded-xl p-3 text-xs text-amber-950 font-semibold flex items-start gap-2.5">
                   <i className="fas fa-lightbulb text-amber-600 text-sm mt-0.5 shrink-0"></i>
                   <span>{analysisResult.printingAdvice}</span>
                 </div>
@@ -427,10 +426,10 @@ ${JSON.stringify(categoriesSummary)}
                           alt={prodName} 
                           className="w-16 h-16 rounded-xl object-cover border border-slate-100 group-hover:scale-105 transition-transform" loading="lazy" decoding="async" />
                         <div className="flex-1 min-w-0">
-                          <h6 className="text-xs font-extrabold text-slate-900 truncate group-hover:text-orange-600 transition">
+                          <h6 className="text-xs font-extrabold text-slate-800 truncate group-hover:text-orange-600 transition">
                             {prodName}
                           </h6>
-                          <p className="text-[11px] font-black text-emerald-600 mt-1">
+                          <p dir="ltr" className="text-[11px] font-black text-emerald-600 mt-1 font-mono inline-block">
                             {product.price} TL
                           </p>
                           <div className="flex items-center gap-2 mt-2">
@@ -442,9 +441,9 @@ ${JSON.stringify(categoriesSummary)}
                                 setPage('shop');
                                 setSelectedCategory(product.catId);
                               }}
-                              className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-800 text-[10px] font-bold rounded-lg transition cursor-pointer"
+                              className="px-2.5 py-1 bg-orange-50 hover:bg-orange-100 text-orange-700 border border-orange-200/70 text-[10px] font-bold rounded-lg transition cursor-pointer"
                             >
-                              {isAr ? 'معاينة خيارات المنتج 👁️' : 'Detayları Gör 👁️'}
+                              {isAr ? 'معاينة خيارات المنتج' : 'Detayları Gör'}
                             </button>
                           </div>
                         </div>

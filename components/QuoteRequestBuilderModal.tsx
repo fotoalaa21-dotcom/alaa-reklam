@@ -1,6 +1,7 @@
 import React, { useState, useRef, useMemo, useEffect } from 'react';
 import { Lang, Product, User } from '../types';
 import { PRODUCTS_DB, CONTACT_INFO } from '../constants';
+import { semanticSearchProducts } from '../searchUtils';
 import {
   Dialog,
   DialogContent,
@@ -91,19 +92,13 @@ export const QuoteRequestBuilderModal: React.FC<QuoteRequestBuilderModalProps> =
 
   // Success / Feedback State
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
 
-  // Filter products by search query
+  // Filter products by search query using central smart search engine
   const searchResults = useMemo(() => {
     if (!searchQuery.trim()) return [];
-    const query = searchQuery.toLowerCase().trim();
-    return PRODUCTS_DB.filter(
-      (p) =>
-        p.nameAr.toLowerCase().includes(query) ||
-        p.nameTr.toLowerCase().includes(query) ||
-        (p.descAr && p.descAr.toLowerCase().includes(query)) ||
-        (p.descTr && p.descTr.toLowerCase().includes(query))
-    ).slice(0, 6);
-  }, [searchQuery]);
+    return semanticSearchProducts(searchQuery, lang).slice(0, 6);
+  }, [searchQuery, lang]);
 
   // Handle image upload from file or camera
   const handleImageFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -159,9 +154,10 @@ export const QuoteRequestBuilderModal: React.FC<QuoteRequestBuilderModalProps> =
       : searchQuery.trim();
 
     if (!nameToUse) {
-      alert(isAr ? 'يرجى كتابة اسم المنتج أو اختياره من البحث' : 'Lütfen ürün adını yazın veya aramadan seçin');
+      setFormError(isAr ? 'يرجى كتابة اسم المنتج أو اختياره من البحث' : 'Lütfen ürün adını yazın veya aramadan seçin');
       return;
     }
+    setFormError(null);
 
     const newItem: QuoteItem = {
       id: `qi-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`,
@@ -247,18 +243,21 @@ export const QuoteRequestBuilderModal: React.FC<QuoteRequestBuilderModalProps> =
     if (quoteItems.length === 0) return;
 
     if (!currentUser) {
-      alert(isAr ? 'عذراً، يجب تسجيل الدخول أولاً لتثبيت وإرسال طلب عرض السعر ومتابعته.' : 'Lütfen teklif talebini göndermek ve takip etmek için önce giriş yapınız.');
-      onClose();
-      if (onOpenAuth) onOpenAuth();
+      setFormError(isAr ? 'عذراً، يجب تسجيل الدخول أولاً لتثبيت وإرسال طلب عرض السعر ومتابعته.' : 'Lütfen teklif talebini göndermek ve takip etmek için önce giriş yapınız.');
+      if (onOpenAuth) {
+        onClose();
+        onOpenAuth();
+      }
       return;
     }
 
     // 🛡️ Client-Side Anti-Spam Rate Limit Check
     const rateCheck = checkRateLimit(customerPhone || customerName || 'quote_user', CONTACT_RATE_LIMIT_CONFIG, lang);
     if (!rateCheck.allowed) {
-      alert(rateCheck.errorMessage);
+      setFormError(rateCheck.errorMessage || (isAr ? 'يرجى الانتظار قليلاً قبل إعادة المحاولة' : 'Lütfen biraz bekleyin'));
       return;
     }
+    setFormError(null);
 
     setIsSubmitting(true);
 
@@ -362,6 +361,15 @@ export const QuoteRequestBuilderModal: React.FC<QuoteRequestBuilderModalProps> =
           <>
             {/* Scrollable Modal Content Body */}
             <div className="p-5 md:p-6 space-y-5 overflow-y-auto custom-scrollbar flex-1 text-start" dir={isAr ? 'rtl' : 'ltr'}>
+              {formError && (
+                <div className="bg-rose-50 border border-rose-200 text-rose-800 px-3.5 py-2.5 rounded-xl text-xs font-bold flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <i className="fas fa-exclamation-circle text-rose-600"></i>
+                    <span>{formError}</span>
+                  </div>
+                  <button type="button" onClick={() => setFormError(null)} className="text-rose-500 hover:text-rose-700 cursor-pointer">✕</button>
+                </div>
+              )}
               {/* User Verified Status Bar */}
               <div className="bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/50 p-3 rounded-2xl flex items-center justify-between gap-2 text-start">
                 <div className="flex items-center gap-2 text-emerald-800 dark:text-emerald-300 text-xs font-bold">
@@ -513,7 +521,7 @@ export const QuoteRequestBuilderModal: React.FC<QuoteRequestBuilderModalProps> =
                             {isAr ? prod.descAr : prod.descTr}
                           </p>
                         </div>
-                        <span className="text-xs font-extrabold text-amber-600 shrink-0 font-mono">
+                        <span dir="ltr" className="text-xs font-extrabold text-amber-600 shrink-0 font-mono inline-block">
                           {prod.price} TL
                         </span>
                       </div>
@@ -627,7 +635,7 @@ export const QuoteRequestBuilderModal: React.FC<QuoteRequestBuilderModalProps> =
                       className="w-14 h-14 rounded-lg border-2 border-dashed border-slate-300 dark:border-slate-600 hover:border-amber-500 bg-white dark:bg-slate-900 text-slate-500 hover:text-amber-600 flex flex-col items-center justify-center gap-0.5 transition cursor-pointer"
                     >
                       <i className="fas fa-plus text-xs"></i>
-                      <span className="text-[9px] font-bold">{isAr ? 'رفع صورة' : 'Görsel'}</span>
+                      <span className="text-[11px] font-bold">{isAr ? 'رفع صورة' : 'Görsel'}</span>
                     </button>
                   )}
                 </div>
@@ -690,11 +698,11 @@ export const QuoteRequestBuilderModal: React.FC<QuoteRequestBuilderModalProps> =
                             {item.name}
                           </h5>
                           {item.isCustom ? (
-                            <Badge variant="outline" className="bg-purple-50 text-purple-700 border-purple-200 text-[9px] py-0">
+                            <Badge variant="outline" className="bg-orange-50 text-orange-700 border-orange-200 text-[11px] py-0">
                               {isAr ? 'طلب مخصص' : 'Özel'}
                             </Badge>
                           ) : (
-                            <Badge variant="outline" className="bg-emerald-50 text-emerald-700 border-emerald-200 text-[9px] py-0">
+                            <Badge variant="outline" className="bg-emerald-50 text-emerald-700 border-emerald-200 text-[11px] py-0">
                               {isAr ? 'متجر' : 'Mağaza'}
                             </Badge>
                           )}

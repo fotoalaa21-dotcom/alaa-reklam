@@ -29,6 +29,16 @@ export const SiteConfigProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }
   });
 
+  // Clean up any stale legacy cached site_config
+  useEffect(() => {
+    try {
+      const cached = localStorage.getItem('alaa_site_config');
+      if (cached && (cached.includes('نقدم حلولاً طباعية متكاملة') || cached.includes('تصفح المتجر والمطبوعات'))) {
+        localStorage.removeItem('alaa_site_config');
+      }
+    } catch (_) {}
+  }, []);
+
   // Listen to Firestore site config real-time updates
   useEffect(() => {
     const unsubscribe = listenToSiteConfig((cfg) => {

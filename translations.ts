@@ -282,9 +282,9 @@ export const TRANSLATIONS: any = {
       en: "All Categories & Catalog"
     },
     exploreAllCategories: {
-      ar: "تصفح الـ 26 قسماً بالكامل ➔",
-      tr: "Tüm 26 Kategoriyi İncele ➔",
-      en: "Explore All 26 Categories ➔"
+      ar: "تصفح جميع الأقسام والخدمات بالكامل ➔",
+      tr: "Tüm Kategorileri İncele ➔",
+      en: "Explore All Categories ➔"
     },
     viewEntireCategory: {
       ar: "عرض القسم بالكامل ➔",
@@ -375,19 +375,19 @@ export const TRANSLATIONS: any = {
       en: "Digital Printing & Signage"
     },
     subtitle: {
-      ar: "نقدم حلولاً طباعية متكاملة بأسعار المصنع المباشرة. تصاميم احترافية، أرمات نيون وCNC، كروت فيزيت فاخرة، وشحن سريع لجميع المدن.",
-      tr: "Fabrika fiyatlarıyla eksiksiz baskı çözümleri. Profesyonel tasarım, neon ve CNC tabelalar, lüks kartvizitler ve hızlı kargo.",
-      en: "Complete printing and advertising solutions at direct factory prices. Professional custom design, neon & CNC signage, luxury business cards, and fast delivery."
+      ar: "من الفكرة إلى الواقع، نقدم لك خدمات طباعة متكاملة، لوحات إعلانية، وتجهيزات معارض بأعلى جودة وأسرع وقت للتنفيذ.",
+      tr: "Fikirden gerçeğe; eksiksiz baskı hizmetleri, reklam tabelaları ve fuar stantlarını en yüksek kalite ve en hızlı sürede sunuyoruz.",
+      en: "From idea to reality, we provide complete printing services, advertising signs, and exhibition setups with top quality and fastest delivery."
     },
     primaryBtn: {
-      ar: "تصفح المتجر والمطبوعات",
-      tr: "Ürün Kataloğunu İncele",
-      en: "Explore Products & Catalog"
+      ar: "تصفح خدماتنا",
+      tr: "Hizmetlerimizi İnceleyin",
+      en: "Browse Our Services"
     },
     secondaryBtn: {
-      ar: "عروض الأسعار",
-      tr: "Fiyat Teklifleri",
-      en: "Request a Quote"
+      ar: "اطلب تسعير خاص",
+      tr: "Özel Fiyat Teklifi Al",
+      en: "Request Custom Quote"
     },
     stat1Label: {
       ar: "عاماً من الخبرة",
@@ -855,49 +855,78 @@ export const TRANSLATIONS: any = {
 } as const;
 
 /**
- * 27 Official Print & Signage Categories Multilingual Dictionary
+ * 41 Official Sub-Categories under the 7 Master Umbrellas Multilingual Dictionary
  */
 export const CATEGORIES_DICTIONARY: Record<number, { ar: string; tr: string; en: string }> = {
-  1: { ar: "خدمات التصميم", tr: "Tasarım Hizmetleri", en: "Design Services" },
-  2: { ar: "اللوحات والآرمات", tr: "Tabela & Kutu Harf", en: "Signage & Box Letters" },
-  3: { ar: "ستيكر وفينيل الواجهات", tr: "Cam Giydirme & Folyo", en: "Glass Sticker & Vinyl" },
-  4: { ar: "طباعة UV مسطحة", tr: "UV Düz Baskı", en: "Rigid Surface UV Printing" },
-  5: { ar: "الأعلام والرايات", tr: "Bayrak & Flama", en: "Flag Products" },
-  6: { ar: "الرول اب والستاندات", tr: "Display & Stand", en: "Display & Exhibition" },
-  7: { ar: "ورق الجدران واللوحات الجدارية", tr: "Duvar Kağıdı & Tablo", en: "Wallpaper & Billboard" },
-  8: { ar: "الديكور الداخلي والتركيب", tr: "Dekorasyon & Montaj", en: "Decoration & Installation" },
-  9: { ar: "كروت الفيزيت وبطاقات الأعمال", tr: "Kartvizit Baskı", en: "Business Cards" },
-  10: { ar: "المغناطيس الإعلاني", tr: "Magnet Baskı", en: "Magnet Printing" },
-  11: { ar: "الملصقات والستيكرات", tr: "Sticker & Etiket", en: "Sticker & Label Printing" },
-  12: { ar: "البروشورات والفلايرات", tr: "Broşür & El İlanı", en: "Brochure & Flyer" },
-  13: { ar: "المطبوعات الورقية والأختام", tr: "Kurumsal Evrak & Kaşe", en: "Corporate Printing & Stamps" },
-  14: { ar: "العلب والتغليف والكرتون", tr: "Ambalaj & Kutu", en: "Packaging & Box" },
-  15: { ar: "مستلزمات المطاعم والكافيهات", tr: "Restoran & Kafe", en: "Restaurant & Cafe" },
-  16: { ar: "مستلزمات وتغليف السيارات", tr: "Araç Giydirme & Plaka", en: "Vehicle Products" },
-  17: { ar: "الملابس والمنسوجات واليونيفورم", tr: "Tekstil & Baskılı Tişört", en: "Textile & Clothing" },
-  18: { ar: "الهدايا الدعائية والترويجية", tr: "Promosyon Ürünleri", en: "Promotional Gifts" },
-  19: { ar: "الطباعة الشخصية والصور", tr: "Kişiye Özel Baskı", en: "Personalized Printing" },
-  20: { ar: "الخشب والقص الليزري", tr: "Ahşap & Lazer Kesim", en: "Wood & Laser" },
-  21: { ar: "مستلزمات الأعراس والمناسبات", tr: "Düğün & Davetiye", en: "Engagement & Weddings" },
-  22: { ar: "الريزن والإيبوكسي", tr: "Epoksi & Reçine", en: "Resin & Epoxy" },
-  23: { ar: "التسويق الرقمي وإدارة الحملات", tr: "Dijital Pazarlama & Sosyal Medya", en: "Digital Marketing" },
-  24: { ar: "التصوير الفوتوغرافي والإنتاج", tr: "Fotoğraf & Prodüksiyon", en: "Photography & Production" },
-  25: { ar: "معدات ومستلزمات التصوير", tr: "Fotoğraf Ekipmanları", en: "Photography Equipment" },
-  26: { ar: "خدمات التركيب والصيانة", tr: "Montaj & Bakım Servisi", en: "Installation Services" },
-  27: { ar: "البرمجيات والحلول الرقمية", tr: "Yazılım & Dijital Çözümler", en: "Software & Digital Services" }
+  // المظلة 1: اللوحات الإعلانية والطباعة الكبرى (Tabela ve Dış Mekan)
+  2: { ar: "آرمات خارجية", tr: "Dış Mekan Tabela ve Kutu Harf", en: "Outdoor Signage & 3D Box Letters" },
+  8: { ar: "لوغو وديكور داخلي", tr: "İç Mekan Logo ve Dekorasyon", en: "Indoor 3D Logo & Office Decor" },
+  28: { ar: "طباعة الفلكس والشوادر والعقارات", tr: "Vinil Branda ve Emlak Afişi Baskı", en: "Flex Banner, Tarpaulin & Real Estate Signs" },
+  3: { ar: "لواصق البلور والفينيل والـ Bas-Kes", tr: "Cam Folyo, Sticker ve Bas-Kes", en: "Window Graphics, Vinyl & Die-Cut Stickers" },
+  4: { ar: "طباعة الألواح الصلبة ديكوتا وبليكسي وكومبوزيت وماغنيت", tr: "Dekota, Pleksi, Kompozit ve Magnet UV Baskı", en: "Rigid Board UV Print (Forex, Acrylic, Composite, Magnet)" },
+  7: { ar: "البوسترات الطرقية وورق الجدران والكانفاس", tr: "Billboard, Duvar Kağıdı ve Kanvas Tablo", en: "Billboards, Custom Wallpaper & Canvas Prints" },
+
+  // المظلة 2: ستاندات العرض والرايات الإعلانية (Display ve Bayrak)
+  5: { ar: "أعلام الريشة والشاطئ", tr: "Yelken ve Plaj Bayrağı (Olta Bayrak)", en: "Feather & Beach Sail Flags" },
+  29: { ar: "أعلام المقام الرسمية", tr: "Makam Bayrağı ve Direği", en: "Official Executive Office Flags" },
+  30: { ar: "أعلام الطاولات", tr: "Masa Bayrağı", en: "Custom Desk Flags" },
+  31: { ar: "أعلام السواري والسنونو والزينة وطباعة الأقمشة", tr: "Gönder, Kırlangıç, Süsleme Bayrak ve Kumaş Baskı", en: "Flagpole, Swallowtail, Bunting & Fabric Printing" },
+  6: { ar: "ستاندات الرول أب والإكس بنر والمسرح", tr: "Roll-Up, X-Banner ve Örümcek Stand", en: "Roll-Up, X-Banner & Pop-Up Spider Backdrops" },
+  32: { ar: "طاولات الترويج وستاندات المنيو والبروشور", tr: "Tanıtım Standı, Menü Panosu ve Broşürlük", en: "Promo Counters, Menu Stands & Brochure Holders" },
+  33: { ar: "ستاندات الرصيف والدوبا وإطارات البوستر", tr: "Kaldırım Panosu, Reklam Dubası ve Çerçeveler", en: "Pavement A-Boards, Parking Bollards & Snap Frames" },
+  34: { ar: "المجسمات الإعلانية والبالونات الهوائية", tr: "Şişme Reklam Balonu ve Maskot Ürünleri", en: "Inflatable Advertising Balloons & Air Dancers" },
+
+  // المظلة 3: المطبوعات الورقية والشركات (Matbaa ve Kurumsal)
+  9: { ar: "بطاقات العمل والكروت", tr: "Kartvizit Baskı", en: "Business Cards Printing" },
+  35: { ar: "كروت تعليق الأبواب", tr: "Kapı Askı Kartı", en: "Door Hanger Cards" },
+  12: { ar: "البروشورات والإعلانات الورقية والكتالوجات", tr: "Broşür, El İlanı ve Katalog Baskı", en: "Brochures, Flyers & Catalogs" },
+  10: { ar: "مغناطيس البراد", tr: "Buzdolabı Magneti Baskı", en: "Fridge Magnets Printing" },
+  11: { ar: "الملصقات والستيكرات الورقية", tr: "Kağıt ve Kuşe Etiket / Sticker Baskı", en: "Paper & Roll Labels / Stickers" },
+  36: { ar: "الفولدرات وحافظات العقود", tr: "Cepli Sunum Dosyası ve Klasör", en: "Presentation Folders & Document Holders" },
+  37: { ar: "أوراق المراسلات والترويسة", tr: "Antetli Kağıt Baskı", en: "Corporate Letterheads" },
+  38: { ar: "الأظرف الرسمية", tr: "Kurumsal Diplomat ve Torba Zarf", en: "Official Corporate Envelopes" },
+  39: { ar: "دفاتر الفواتير المكرنبنة", tr: "Otokopili Fatura, İrsaliye ve Makbuz", en: "NCR Carbonless Invoice & Receipt Books" },
+  40: { ar: "مكعبات ودفاتر الملاحظات", tr: "Küp Bloknot ve Spiralli Defter", en: "Cube Notepads & Spiral Notebooks" },
+  13: { ar: "الأختام والشهادات والتقاويم", tr: "Otomatik Kaşe, Sertifika ve Takvim", en: "Stamps, Certificates & Calendars" },
+  16: { ar: "منتجات وخدمات السيارات", tr: "Araç Ürünleri, Plakalık ve Oto Kokusu", en: "Automotive Products, Plate Holders & Air Fresheners" },
+
+  // المظلة 4: التغليف والعلب وحلول المطاعم (Ambalaj ve Kutu)
+  41: { ar: "أكياس وحقائب الكرتون", tr: "Karton, Kraft ve Bez Çanta", en: "Paper, Kraft & Tote Shopping Bags" },
+  14: { ar: "علب المنتجات وصناديق الشحن والوجبات والأحذية", tr: "Ürün, Kargo, Gıda ve Ayakkabı Kutusu", en: "Product, Shipping, Food & Shoe Boxes" },
+  42: { ar: "مستلزمات تغليف وأكياس المتجر والقهوة", tr: "Mağaza Poşeti, Kahve Ambalajı ve Paketleme", en: "Store Bags, Coffee Pouches & Wrapping Supplies" },
+  15: { ar: "حلول ومستلزمات المطاعم من أكواب وسكر ومفارش ومناديل معطرة", tr: "Karton Bardak, Stick Şeker, Amerikan Servis ve Islak Mendil", en: "HoReCa Cups, Stick Sugar, Placemats & Wet Wipes" },
+
+  // المظلة 5: الهدايا الدعائية والملابس والحراري (Promosyon ve Tekstil)
+  18: { ar: "هدايا ترويجية ومكتبية", tr: "Kurumsal ve Ofis Promosyon Ürünleri", en: "Corporate & Office Promotional Gifts" },
+  43: { ar: "دروع وجوائز", tr: "Plaket, Kristal ve Ödül Ürünleri", en: "Plaques, Crystal Awards & Trophies" },
+  17: { ar: "زي العمل والملابس الموحدة", tr: "İş Elbisesi, Tişört ve Kurumsal Tekstil", en: "Workwear, Uniforms & Custom Apparel" },
+  19: { ar: "الطباعة الحرارية والهدايا الشخصية", tr: "Süblimasyon ve Kişiye Özel Hediyelik Baskı", en: "Sublimation & Personalized Photo Gifts" },
+
+  // المظلة 6: منتجات الليزر والمناسبات والإيبوكسي (Özel Tasarım ve El Sanatları)
+  20: { ar: "منتجات الخشب والليزر", tr: "Ahşap ve Lazer Kesim Ürünleri", en: "Wood & Laser Cut Products" },
+  21: { ar: "تجهيزات الأفراح والمناسبات", tr: "Söz, Nişan, Düğün ve Organizasyon Ürünleri", en: "Wedding, Engagement & Event Supplies" },
+  22: { ar: "فنون الريزين والإيبوكسي", tr: "Epoksi ve Reçine Özel Tasarımlar", en: "Epoxy & Resin Art Designs" },
+
+  // المظلة 7: الوكالة الرقمية والإنتاج والتطبيق (Dijital, Prodüksiyon & Montaj)
+  27: { ar: "الخدمات البرمجية والمواقع", tr: "Web Tasarım ve Yazılım Hizmetleri", en: "Software, E-Commerce & Web Development" },
+  1: { ar: "خدمات التصميم والتسويق الرقمي", tr: "Grafik Tasarım ve Dijital Pazarlama", en: "Graphic Design & Digital Marketing" },
+  23: { ar: "خدمات التصميم والتسويق الرقمي", tr: "Grafik Tasarım ve Dijital Pazarlama", en: "Graphic Design & Digital Marketing" },
+  24: { ar: "خدمات التصوير والإنتاج المرئي ومعداته", tr: "Fotoğraf, Video Prodüksiyon ve Ekipman", en: "Photography, Video Production & Equipment" },
+  25: { ar: "خدمات التصوير والإنتاج المرئي ومعداته", tr: "Fotoğraf, Video Prodüksiyon ve Ekipman", en: "Photography, Video Production & Equipment" },
+  26: { ar: "خدمات التركيب والصيانة", tr: "Montaj, Uygulama ve Bakım Hizmetleri", en: "Signage Installation & Maintenance Services" }
 };
 
 /**
- * 7 Primary Industry Sectors Multilingual Dictionary
+ * 7 Official Master Umbrellas Multilingual Dictionary
  */
 export const SECTORS_DICTIONARY = [
-  { id: 27, icon: 'fa-laptop-code', ar: 'البرمجيات والحلول الرقمية', tr: 'Yazılım & Dijital Çözümler', en: 'Software & Digital Services' },
-  { id: 1, icon: 'fa-pencil-ruler', ar: 'خدمات التصميم الاحترافي', tr: 'Tasarım Hizmetleri', en: 'Design Services' },
-  { id: 2, icon: 'fa-store', ar: 'اللوحات والآرمات والنيون', tr: 'Tabela & Kutu Harf', en: 'Signage & Box Letters' },
-  { id: 9, icon: 'fa-id-card', ar: 'كروت الفيزيت والمطبوعات الورقية', tr: 'Kartvizit & Matbaa', en: 'Business Cards & Printing' },
-  { id: 14, icon: 'fa-box', ar: 'العلب والتغليف والكرتون', tr: 'Ambalaj & Kutu', en: 'Packaging & Box' },
-  { id: 17, icon: 'fa-tshirt', ar: 'الملابس واليونيفورم والمنسوجات', tr: 'Tekstil & İş Kıyafeti', en: 'Textile & Clothing' },
-  { id: 18, icon: 'fa-gift', ar: 'الهدايا الدعائية والترويجية', tr: 'Promosyon & Hediyelik', en: 'Promotional Gifts' }
+  { id: 2, umbrellaId: 1, icon: 'fa-sign-hanging', ar: 'اللوحات الإعلانية والطباعة الكبرى', tr: 'Tabela ve Dış Mekan', en: 'Signage & Large Format' },
+  { id: 5, umbrellaId: 2, icon: 'fa-flag', ar: 'ستاندات العرض والرايات الإعلانية', tr: 'Display ve Bayrak', en: 'Display Stands & Flags' },
+  { id: 9, umbrellaId: 3, icon: 'fa-id-card', ar: 'المطبوعات الورقية والشركات', tr: 'Matbaa ve Kurumsal', en: 'Paper & Corporate Printing' },
+  { id: 14, umbrellaId: 4, icon: 'fa-box-open', ar: 'التغليف والعلب وحلول المطاعم', tr: 'Ambalaj ve Kutu', en: 'Packaging, Boxes & HoReCa' },
+  { id: 18, umbrellaId: 5, icon: 'fa-gift', ar: 'الهدايا الدعائية والملابس والحراري', tr: 'Promosyon ve Tekstil', en: 'Promotional Gifts & Apparel' },
+  { id: 20, umbrellaId: 6, icon: 'fa-tree', ar: 'منتجات الليزر والمناسبات والإيبوكسي', tr: 'Özel Tasarım ve El Sanatları', en: 'Laser, Events & Epoxy' },
+  { id: 27, umbrellaId: 7, icon: 'fa-laptop-code', ar: 'الوكالة الرقمية والإنتاج والتطبيق', tr: 'Dijital, Prodüksiyon & Montaj', en: 'Digital Agency & Installation' }
 ];
 
 /**
@@ -1287,19 +1316,31 @@ export function tr(ar: string, trVal: string, en: string, lang: Lang): string {
   return trVal;
 }
 
+function stripInternalCustomerPrefixes(text: string): string {
+  if (!text) return '';
+  return text
+    .replace(/^⬅️?\s*/g, '')
+    .replace(/^المظلة\s*\d+\s*[:\-–]\s*/i, '')
+    .replace(/^\d+\s*[.\-–]\s*/, '')
+    .trim();
+}
+
 /**
  * Get category name in user language
  */
-export function getCategoryName(cat: Category | { id: number; nameAr?: string; nameTr?: string; name?: string }, lang: Lang): string {
+export function getCategoryName(cat: Category | { id: number; nameAr?: string; nameTr?: string; nameEn?: string; name?: string }, lang: Lang): string {
+  if (lang === 'ar' && (cat as any).nameAr) return stripInternalCustomerPrefixes((cat as any).nameAr);
+  if (lang === 'tr' && (cat as any).nameTr) return stripInternalCustomerPrefixes((cat as any).nameTr);
+  if (lang === 'en' && (cat as any).nameEn) return stripInternalCustomerPrefixes((cat as any).nameEn);
   const dict = CATEGORIES_DICTIONARY[cat.id];
   if (dict) {
-    if (lang === 'ar') return dict.ar;
-    if (lang === 'en') return dict.en;
-    return dict.tr;
+    if (lang === 'ar') return stripInternalCustomerPrefixes(dict.ar);
+    if (lang === 'en') return stripInternalCustomerPrefixes(dict.en);
+    return stripInternalCustomerPrefixes(dict.tr);
   }
-  if (lang === 'ar') return (cat as any).nameAr || (cat as any).name || '';
-  if (lang === 'en') return (cat as any).nameTr || (cat as any).name || '';
-  return (cat as any).nameTr || (cat as any).name || '';
+  if (lang === 'ar') return stripInternalCustomerPrefixes((cat as any).nameAr || (cat as any).name || '');
+  if (lang === 'en') return stripInternalCustomerPrefixes((cat as any).nameEn || (cat as any).nameTr || (cat as any).name || '');
+  return stripInternalCustomerPrefixes((cat as any).nameTr || (cat as any).name || '');
 }
 
 /**
@@ -1307,16 +1348,16 @@ export function getCategoryName(cat: Category | { id: number; nameAr?: string; n
  */
 export function getProductName(prod: Product | { id: string; nameAr: string; nameTr: string }, lang: Lang): string {
   if (!prod) return '';
-  if (lang === 'ar') return prod.nameAr;
-  if (lang === 'tr') return prod.nameTr;
+  if (lang === 'ar') return stripInternalCustomerPrefixes(prod.nameAr);
+  if (lang === 'tr') return stripInternalCustomerPrefixes(prod.nameTr);
 
   // Check overrides first
   if (PRODUCTS_EN_OVERRIDES[prod.id]) {
-    return PRODUCTS_EN_OVERRIDES[prod.id].name;
+    return stripInternalCustomerPrefixes(PRODUCTS_EN_OVERRIDES[prod.id].name);
   }
 
   // Intelligent translation from Turkish
-  let name = prod.nameTr;
+  let name = stripInternalCustomerPrefixes(prod.nameTr);
   name = name
     .replace(/Işıklı Tabela/gi, "Illuminated Signboard")
     .replace(/Kutu Harf Tabela/gi, "3D Box Letter Sign")

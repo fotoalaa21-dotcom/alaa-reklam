@@ -23,6 +23,8 @@ import {
   Check
 } from 'lucide-react';
 import { motion } from 'motion/react';
+import ShippingDeliveryEstimateBox from './ShippingDeliveryEstimateBox';
+import { calculateBusinessDeliveryDate } from '../utils/commercialLogic';
 
 interface TrackingHubProps {
   lang: Lang;
@@ -78,18 +80,18 @@ export const TrackingHub: React.FC<TrackingHubProps> = ({ lang, setPage }) => {
   // Quick auto-fill helper for user convenience
   const handleQuickFill = (code: string) => {
     setTrackingId(code);
+    performTrack(code);
   };
 
-  const handleTrackSubmit = async (e?: React.FormEvent) => {
-    if (e) e.preventDefault();
-    if (!trackingId.trim()) return;
+  const performTrack = async (targetId: string) => {
+    if (!targetId || !targetId.trim()) return;
 
     setSearchLoading(true);
     setSearchError('');
     setOrderResult(null);
     setExternalCargo(null);
 
-    const cleanId = trackingId.trim().toUpperCase();
+    const cleanId = targetId.trim().toUpperCase();
 
     // 1. Try to load local order from Firestore if it looks like an Alaa order
     const isAlaaOrder = cleanId.startsWith('ALAA') || cleanId.startsWith('#ALAA') || /^\d{4}$/.test(cleanId);
@@ -216,6 +218,33 @@ export const TrackingHub: React.FC<TrackingHubProps> = ({ lang, setPage }) => {
     }, 1000);
   };
 
+  const handleTrackSubmit = (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    performTrack(trackingId);
+  };
+
+  // Auto-detect ?order=ID or ?tracking=ID from URL search or hash
+  useEffect(() => {
+    try {
+      const searchParams = new URLSearchParams(window.location.search);
+      let targetId = searchParams.get('order') || searchParams.get('tracking');
+
+      if (!targetId && window.location.hash.includes('?')) {
+        const hashQuery = window.location.hash.split('?')[1];
+        const hashParams = new URLSearchParams(hashQuery);
+        targetId = hashParams.get('order') || hashParams.get('tracking');
+      }
+
+      if (targetId && targetId.trim()) {
+        const clean = targetId.trim();
+        setTrackingId(clean);
+        performTrack(clean);
+      }
+    } catch (err) {
+      console.warn('Error reading order parameter from URL:', err);
+    }
+  }, []);
+
   const handleCalculateRate = (e: React.FormEvent) => {
     e.preventDefault();
     const city = TURKEY_CITIES.find(c => c.id === selectedCity);
@@ -271,11 +300,11 @@ export const TrackingHub: React.FC<TrackingHubProps> = ({ lang, setPage }) => {
         
         {/* Title and Badge */}
         <div className="text-center mb-10">
-          <div className="inline-flex items-center gap-1.5 bg-blue-50 text-blue-700 text-xs font-bold px-3 py-1 rounded-full border border-blue-100 mb-3">
-            <Truck className="w-3.5 h-3.5" />
+          <div className="inline-flex items-center gap-1.5 bg-orange-50 text-orange-700 text-xs font-bold px-3 py-1 rounded-full border border-orange-200 mb-3">
+            <Truck className="w-3.5 h-3.5 text-orange-600" />
             <span>{isAr ? 'الخدمات اللوجستية والشحن' : 'Lojistik & Kargo Hizmetleri'}</span>
           </div>
-          <h2 className="text-3xl font-extrabold text-slate-900 tracking-tight">
+          <h2 className="text-2xl md:text-3xl font-extrabold text-slate-800 tracking-tight">
             {isAr ? 'مركز التتبع وحساب الشحن المتكامل' : 'Entegre Kargo Takip & Hesaplama Merkezi'}
           </h2>
           <p className="text-sm text-slate-500 mt-2 max-w-2xl mx-auto">
@@ -286,9 +315,9 @@ export const TrackingHub: React.FC<TrackingHubProps> = ({ lang, setPage }) => {
         </div>
 
         {/* Outer Hub Card */}
-        <div className="bg-white rounded-3xl border border-slate-200/80 shadow-xl overflow-hidden">
+        <div className="bg-white rounded-3xl border border-slate-200/80 shadow-lg overflow-hidden">
           
-          {/* Tabs Menu (FedEx Style) */}
+          {/* Tabs Menu */}
           <div className="grid grid-cols-3 border-b border-slate-200 bg-slate-50/50">
             
             {/* Tab 1: TRACK */}
@@ -296,7 +325,7 @@ export const TrackingHub: React.FC<TrackingHubProps> = ({ lang, setPage }) => {
               onClick={() => setActiveTab('track')}
               className={`py-4 md:py-5 flex flex-col md:flex-row items-center justify-center gap-2 font-bold text-xs md:text-sm border-b-2 transition-all duration-300 ${
                 activeTab === 'track'
-                  ? 'border-blue-600 bg-white text-blue-600 shadow-xs'
+                  ? 'border-orange-600 bg-white text-orange-600 shadow-2xs'
                   : 'border-transparent text-slate-500 hover:text-slate-800 hover:bg-slate-50'
               }`}
             >
@@ -309,7 +338,7 @@ export const TrackingHub: React.FC<TrackingHubProps> = ({ lang, setPage }) => {
               onClick={() => setActiveTab('rate')}
               className={`py-4 md:py-5 flex flex-col md:flex-row items-center justify-center gap-2 font-bold text-xs md:text-sm border-b-2 transition-all duration-300 ${
                 activeTab === 'rate'
-                  ? 'border-blue-600 bg-white text-blue-600 shadow-xs'
+                  ? 'border-orange-600 bg-white text-orange-600 shadow-2xs'
                   : 'border-transparent text-slate-500 hover:text-slate-800 hover:bg-slate-50'
               }`}
             >
@@ -322,7 +351,7 @@ export const TrackingHub: React.FC<TrackingHubProps> = ({ lang, setPage }) => {
               onClick={() => setActiveTab('ship')}
               className={`py-4 md:py-5 flex flex-col md:flex-row items-center justify-center gap-2 font-bold text-xs md:text-sm border-b-2 transition-all duration-300 ${
                 activeTab === 'ship'
-                  ? 'border-blue-600 bg-white text-blue-600 shadow-xs'
+                  ? 'border-orange-600 bg-white text-orange-600 shadow-2xs'
                   : 'border-transparent text-slate-500 hover:text-slate-800 hover:bg-slate-50'
               }`}
             >
@@ -358,13 +387,13 @@ export const TrackingHub: React.FC<TrackingHubProps> = ({ lang, setPage }) => {
                       <span className="text-[10px] text-slate-500 font-bold">{isAr ? 'أمثلة توضيحية:' : 'Örnek Kargo No:'}</span>
                       <button 
                         onClick={() => handleQuickFill('489210')}
-                        className="bg-white border border-slate-200 hover:border-blue-500 hover:bg-blue-50/50 text-[10px] text-slate-600 font-bold px-2 py-1 rounded-md transition"
+                        className="bg-white border border-slate-200 hover:border-orange-500 hover:bg-orange-50 text-[10px] text-slate-600 font-bold px-2 py-1 rounded-md transition"
                       >
                         489210
                       </button>
                       <button 
                         onClick={() => handleQuickFill('230948293029')}
-                        className="bg-white border border-slate-200 hover:border-blue-500 hover:bg-blue-50/50 text-[10px] text-slate-600 font-bold px-2 py-1 rounded-md transition"
+                        className="bg-white border border-slate-200 hover:border-orange-500 hover:bg-orange-50 text-[10px] text-slate-600 font-bold px-2 py-1 rounded-md transition"
                       >
                         Yurtiçi (12 hane)
                       </button>
@@ -379,7 +408,7 @@ export const TrackingHub: React.FC<TrackingHubProps> = ({ lang, setPage }) => {
                         placeholder={isAr ? 'أدخل رقم التتبع أو رقم الطلب هنا...' : 'Sipariş No veya Kargo Takip No girin...'}
                         value={trackingId}
                         onChange={(e) => setTrackingId(e.target.value)}
-                        className="w-full bg-slate-50 border border-slate-200 focus:border-blue-500 rounded-xl px-4 py-3.5 text-slate-800 text-sm font-bold placeholder-slate-400 transition"
+                        className="w-full bg-slate-50 border border-slate-200 focus:border-orange-500 rounded-xl px-4 py-3.5 text-slate-800 text-sm font-bold placeholder-slate-400 transition outline-none"
                       />
                       {trackingId && (
                         <button
@@ -398,7 +427,7 @@ export const TrackingHub: React.FC<TrackingHubProps> = ({ lang, setPage }) => {
                     <button
                       type="submit"
                       disabled={searchLoading || !trackingId.trim()}
-                      className="bg-[#ff6600] hover:bg-[#e65c00] text-white px-8 py-3.5 rounded-xl font-bold text-sm shadow-md hover:shadow-lg transition-all flex items-center justify-center gap-2 shrink-0 disabled:opacity-60 disabled:cursor-not-allowed"
+                      className="bg-orange-600 hover:bg-orange-700 text-white px-8 py-3.5 rounded-xl font-bold text-sm shadow-md shadow-orange-600/20 transition-all flex items-center justify-center gap-2 shrink-0 disabled:opacity-60 disabled:cursor-not-allowed"
                     >
                       {searchLoading ? (
                         <span className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin"></span>
@@ -411,7 +440,7 @@ export const TrackingHub: React.FC<TrackingHubProps> = ({ lang, setPage }) => {
                     </button>
                   </form>
 
-                  {/* 🌐 Quick External and Internal Tracking Links Section */}
+                  {/* Quick External and Internal Tracking Links Section */}
                   <div className="bg-slate-50 rounded-2xl border border-slate-100 p-4 space-y-3 text-start">
                     <h5 className="text-xs font-extrabold text-slate-700 flex items-center gap-1.5">
                       <Truck className="w-4 h-4 text-orange-500" />
@@ -421,49 +450,49 @@ export const TrackingHub: React.FC<TrackingHubProps> = ({ lang, setPage }) => {
                       <a 
                         href="https://www.yurticikargo.com/tr/online-servisler/gonderi-sorgula" 
                         target="_blank" 
-                        rel="noreferrer" 
-                        className="bg-white hover:bg-orange-50 border border-slate-200 hover:border-orange-500 rounded-xl p-2.5 text-center transition hover:-translate-y-0.5 active:scale-95 shadow-xs flex flex-col items-center gap-1"
+                        rel="noopener noreferrer" 
+                        className="bg-white hover:bg-orange-50 border border-slate-200 hover:border-orange-500 rounded-xl p-2.5 text-center transition hover:-translate-y-0.5 active:scale-95 shadow-2xs flex flex-col items-center gap-1"
                       >
-                        <span className="font-extrabold text-[11px] text-[#002f6c] uppercase">Yurtiçi Kargo</span>
-                        <span className="text-[9px] text-slate-400 font-bold">{isAr ? 'تتبع رسمي 🔗' : 'Resmi Takip 🔗'}</span>
+                        <span className="font-extrabold text-[11px] text-slate-800 uppercase">Yurtiçi Kargo</span>
+                        <span className="text-[11px] text-orange-600 font-bold">{isAr ? 'تتبع رسمي' : 'Resmi Takip'}</span>
                       </a>
                       <a 
                         href="https://www.mngkargo.com.tr/gonderitakip" 
                         target="_blank" 
-                        rel="noreferrer" 
-                        className="bg-white hover:bg-orange-50 border border-slate-200 hover:border-orange-500 rounded-xl p-2.5 text-center transition hover:-translate-y-0.5 active:scale-95 shadow-xs flex flex-col items-center gap-1"
+                        rel="noopener noreferrer" 
+                        className="bg-white hover:bg-orange-50 border border-slate-200 hover:border-orange-500 rounded-xl p-2.5 text-center transition hover:-translate-y-0.5 active:scale-95 shadow-2xs flex flex-col items-center gap-1"
                       >
-                        <span className="font-extrabold text-[11px] text-[#ff6600] uppercase">MNG Kargo</span>
-                        <span className="text-[9px] text-slate-400 font-bold">{isAr ? 'تتبع رسمي 🔗' : 'Resmi Takip 🔗'}</span>
+                        <span className="font-extrabold text-[11px] text-slate-800 uppercase">MNG Kargo</span>
+                        <span className="text-[11px] text-orange-600 font-bold">{isAr ? 'تتبع رسمي' : 'Resmi Takip'}</span>
                       </a>
                       <a 
                         href="https://www.araskargo.com.tr/" 
                         target="_blank" 
-                        rel="noreferrer" 
-                        className="bg-white hover:bg-orange-50 border border-slate-200 hover:border-orange-500 rounded-xl p-2.5 text-center transition hover:-translate-y-0.5 active:scale-95 shadow-xs flex flex-col items-center gap-1"
+                        rel="noopener noreferrer" 
+                        className="bg-white hover:bg-orange-50 border border-slate-200 hover:border-orange-500 rounded-xl p-2.5 text-center transition hover:-translate-y-0.5 active:scale-95 shadow-2xs flex flex-col items-center gap-1"
                       >
-                        <span className="font-extrabold text-[11px] text-[#e30613] uppercase">Aras Kargo</span>
-                        <span className="text-[9px] text-slate-400 font-bold">{isAr ? 'تتبع رسمي 🔗' : 'Resmi Takip 🔗'}</span>
+                        <span className="font-extrabold text-[11px] text-slate-800 uppercase">Aras Kargo</span>
+                        <span className="text-[11px] text-orange-600 font-bold">{isAr ? 'تتبع رسمي' : 'Resmi Takip'}</span>
                       </a>
                       <a 
                         href="https://gonderitakip.ptt.gov.tr/" 
                         target="_blank" 
-                        rel="noreferrer" 
-                        className="bg-white hover:bg-orange-50 border border-slate-200 hover:border-orange-500 rounded-xl p-2.5 text-center transition hover:-translate-y-0.5 active:scale-95 shadow-xs flex flex-col items-center gap-1"
+                        rel="noopener noreferrer" 
+                        className="bg-white hover:bg-orange-50 border border-slate-200 hover:border-orange-500 rounded-xl p-2.5 text-center transition hover:-translate-y-0.5 active:scale-95 shadow-2xs flex flex-col items-center gap-1"
                       >
                         <span className="font-extrabold text-[11px] text-slate-800 uppercase">PTT Kargo</span>
-                        <span className="text-[9px] text-slate-400 font-bold">{isAr ? 'تتبع رسمي 🔗' : 'Resmi Takip 🔗'}</span>
+                        <span className="text-[11px] text-orange-600 font-bold">{isAr ? 'تتبع رسمي' : 'Resmi Takip'}</span>
                       </a>
                     </div>
                   </div>
 
                   {/* Results Display */}
-                  <div className="pt-4 border-t border-slate-150 mt-6">
+                  <div className="pt-4 border-t border-slate-100 mt-6">
                     {/* Search Loading Screen */}
                     {searchLoading && (
                       <div className="py-12 flex flex-col items-center justify-center gap-3">
-                        <div className="w-8 h-8 border-3 border-blue-600 border-t-transparent rounded-full animate-spin"></div>
-                        <p className="text-xs text-slate-500 font-bold animate-pulse">
+                        <div className="w-8 h-8 border-3 border-orange-600 border-t-transparent rounded-full animate-spin"></div>
+                        <p className="text-xs text-slate-500 font-bold">
                           {isAr ? 'جاري البحث في قاعدة البيانات والربط مع شركات الشحن...' : 'Kargo veri tabanı sorgulanıyor...'}
                         </p>
                       </div>
@@ -472,10 +501,10 @@ export const TrackingHub: React.FC<TrackingHubProps> = ({ lang, setPage }) => {
                     {/* 1. INTERNAL ORDER TRACKING */}
                     {orderResult && !searchLoading && (
                       <div className="space-y-6 animate-fade-in text-start">
-                        <div className="bg-blue-50/50 border border-blue-100/60 rounded-2xl p-5 flex flex-col sm:flex-row justify-between gap-4">
+                        <div className="bg-orange-50/50 border border-orange-200/70 rounded-2xl p-5 flex flex-col sm:flex-row justify-between gap-4">
                           <div className="space-y-1">
                             <div className="flex items-center gap-2">
-                              <span className="font-extrabold text-blue-600 text-sm">{orderResult.id}</span>
+                              <span className="font-extrabold text-orange-600 text-sm">{orderResult.id}</span>
                               <span className="bg-emerald-100 text-emerald-800 text-[10px] font-bold px-2 py-0.5 rounded-full uppercase">
                                 {isAr ? 'طلب داخلي معتمد' : 'Onaylı Alaa Siparişi'}
                               </span>
@@ -486,11 +515,26 @@ export const TrackingHub: React.FC<TrackingHubProps> = ({ lang, setPage }) => {
                             <p className="text-xs text-slate-500 leading-tight">
                               {isAr ? 'العنوان:' : 'Adres:'} <span className="font-bold text-slate-600">{orderResult.detailedAddress || orderResult.city}</span>
                             </p>
+                            <div className="pt-2 border-t border-orange-200/60 mt-2">
+                              {(() => {
+                                const isMersin = (orderResult.city || '').toLowerCase().includes('mersin') || (orderResult.city || '').toLowerCase().includes('مرسين');
+                                const est = calculateBusinessDeliveryDate('1-2 أيام', orderResult.city || 'Mersin');
+                                return (
+                                  <ShippingDeliveryEstimateBox
+                                    isShipping={!isMersin}
+                                    daysCount={isMersin ? est.productionDays : est.transitDays}
+                                    deliveryDateStr={isAr ? est.formattedDateAr : est.formattedDateTr}
+                                    lang={lang}
+                                    isCompact={true}
+                                  />
+                                );
+                              })()}
+                            </div>
                           </div>
                           
                           {/* Total and Invoice trigger */}
                           <div className="sm:text-end flex flex-col justify-between items-start sm:items-end">
-                            <span className="text-slate-800 font-extrabold text-lg">{orderResult.totalAmount} TL</span>
+                            <span dir="ltr" className="text-slate-800 font-extrabold text-lg">{orderResult.totalAmount} TL</span>
                             <button
                               onClick={() => {
                                 setPage('profile');
@@ -499,7 +543,7 @@ export const TrackingHub: React.FC<TrackingHubProps> = ({ lang, setPage }) => {
                                   localStorage.setItem('alaa_auto_open_invoice', orderResult.id);
                                 }, 100);
                               }}
-                              className="text-xs text-blue-600 hover:text-blue-800 font-bold underline inline-flex items-center gap-1"
+                              className="text-xs text-orange-600 hover:text-orange-700 font-bold underline inline-flex items-center gap-1"
                             >
                               <FileText className="w-3.5 h-3.5" />
                               {isAr ? 'عرض الفاتورة والملفات المرفقة' : 'Faturayı ve Detayları Gör'}
@@ -530,7 +574,7 @@ export const TrackingHub: React.FC<TrackingHubProps> = ({ lang, setPage }) => {
                               <div className="flex-1 order-3 md:text-start md:order-3">
                                 <h5 className="font-bold text-slate-800 text-xs md:hidden">{isAr ? 'تم استلام الطلب بنجاح' : 'Sipariş Alındı'}</h5>
                                 <span className="text-[10px] bg-emerald-50 text-emerald-700 border border-emerald-100 px-2 py-0.5 rounded-md font-bold">
-                                  {isAr ? 'مكتمل ✅' : 'Tamamlandı ✅'}
+                                  {isAr ? 'مكتمل' : 'Tamamlandı'}
                                 </span>
                               </div>
                             </div>
@@ -553,9 +597,9 @@ export const TrackingHub: React.FC<TrackingHubProps> = ({ lang, setPage }) => {
                                 <span className={`text-[10px] border px-2 py-0.5 rounded-md font-bold ${
                                   ['review', 'production', 'packaging', 'delivery', 'delivered'].includes(orderResult.status)
                                     ? 'bg-emerald-50 text-emerald-700 border-emerald-100'
-                                    : 'bg-slate-50 text-slate-400 border-slate-100 animate-pulse'
+                                    : 'bg-slate-50 text-slate-500 border-slate-200'
                                 }`}>
-                                  {['review', 'production', 'packaging', 'delivery', 'delivered'].includes(orderResult.status) ? (isAr ? 'مكتمل ✅' : 'Tamamlandı ✅') : (isAr ? 'قيد التدقيق والتحقق' : 'Kontrol Ediliyor')}
+                                  {['review', 'production', 'packaging', 'delivery', 'delivered'].includes(orderResult.status) ? (isAr ? 'مكتمل' : 'Tamamlandı') : (isAr ? 'قيد التدقيق والتحقق' : 'Kontrol Ediliyor')}
                                 </span>
                               </div>
                             </div>
@@ -568,7 +612,7 @@ export const TrackingHub: React.FC<TrackingHubProps> = ({ lang, setPage }) => {
                               </div>
                               <div className={`w-10 h-10 rounded-full flex items-center justify-center font-bold text-sm shrink-0 order-1 md:order-2 ${
                                 ['production', 'packaging', 'delivery', 'delivered'].includes(orderResult.status)
-                                  ? 'bg-blue-600 text-white shadow-md shadow-blue-100 animate-pulse'
+                                  ? 'bg-orange-600 text-white shadow-md shadow-orange-100'
                                   : 'bg-slate-100 text-slate-400'
                               }`}>
                                 {['packaging', 'delivery', 'delivered'].includes(orderResult.status) ? <Check className="w-5 h-5" /> : <TrendingUp className="w-5 h-5" />}
@@ -579,10 +623,10 @@ export const TrackingHub: React.FC<TrackingHubProps> = ({ lang, setPage }) => {
                                   ['packaging', 'delivery', 'delivered'].includes(orderResult.status)
                                     ? 'bg-emerald-50 text-emerald-700 border-emerald-100'
                                     : orderResult.status === 'production'
-                                      ? 'bg-blue-50 text-blue-700 border-blue-100 animate-pulse'
+                                      ? 'bg-orange-50 text-orange-700 border-orange-200'
                                       : 'bg-slate-50 text-slate-400 border-slate-100'
                                 }`}>
-                                  {['packaging', 'delivery', 'delivered'].includes(orderResult.status) ? (isAr ? 'مكتمل ✅' : 'Tamamlandı ✅') : orderResult.status === 'production' ? (isAr ? 'قيد الطباعة الآن 🖨️' : 'Baskıda 🖨️') : (isAr ? 'بانتظار دور الطباعة' : 'Sırada')}
+                                  {['packaging', 'delivery', 'delivered'].includes(orderResult.status) ? (isAr ? 'مكتمل' : 'Tamamlandı') : orderResult.status === 'production' ? (isAr ? 'قيد الطباعة الآن' : 'Baskıda') : (isAr ? 'بانتظار دور الطباعة' : 'Sırada')}
                                 </span>
                               </div>
                             </div>
@@ -596,7 +640,7 @@ export const TrackingHub: React.FC<TrackingHubProps> = ({ lang, setPage }) => {
                               <div className={`w-10 h-10 rounded-full flex items-center justify-center font-bold text-sm shrink-0 order-1 md:order-2 ${
                                 ['packaging', 'delivery', 'delivered'].includes(orderResult.status)
                                   ? orderResult.status === 'packaging'
-                                    ? 'bg-blue-600 text-white shadow-md animate-pulse'
+                                    ? 'bg-orange-600 text-white shadow-md'
                                     : 'bg-emerald-500 text-white'
                                   : 'bg-slate-100 text-slate-400'
                               }`}>
@@ -608,10 +652,10 @@ export const TrackingHub: React.FC<TrackingHubProps> = ({ lang, setPage }) => {
                                   ['delivery', 'delivered'].includes(orderResult.status)
                                     ? 'bg-emerald-50 text-emerald-700 border-emerald-100'
                                     : orderResult.status === 'packaging'
-                                      ? 'bg-blue-50 text-blue-700 border-blue-100'
+                                      ? 'bg-orange-50 text-orange-700 border-orange-200'
                                       : 'bg-slate-50 text-slate-400 border-slate-100'
                                 }`}>
-                                  {['delivery', 'delivered'].includes(orderResult.status) ? (isAr ? 'مكتمل ✅' : 'Tamamlandı ✅') : orderResult.status === 'packaging' ? (isAr ? 'جاري التغليف 📦' : 'Paketleniyor 📦') : (isAr ? 'بانتظار اكتمال الطباعة' : 'Baskı Bekliyor')}
+                                  {['delivery', 'delivered'].includes(orderResult.status) ? (isAr ? 'مكتمل' : 'Tamamlandı') : orderResult.status === 'packaging' ? (isAr ? 'جاري التغليف' : 'Paketleniyor') : (isAr ? 'بانتظار اكتمال الطباعة' : 'Baskı Bekliyor')}
                                 </span>
                               </div>
                             </div>
@@ -621,15 +665,15 @@ export const TrackingHub: React.FC<TrackingHubProps> = ({ lang, setPage }) => {
                               <div className="flex-1 md:text-end order-2 md:order-1 hidden md:block">
                                 <h5 className="font-bold text-slate-800 text-xs">{isAr ? 'خرج للتسليم / الشحن السريع' : 'Kurye Dağıtım / Kargo'}</h5>
                                 <p className="text-[11px] text-slate-400 mt-0.5">
-                                  {orderResult.shippingCarrier === 'Internal' 
-                                    ? (isAr ? 'طلبك مع مندوب العلاء السريع (Alaa Express) في مرسين.' : 'Siparişiniz Alaa Mersin özel kurye dağıtımında.')
+                                  {orderResult.shippingCarrier === 'Internal/Driver' || String(orderResult.shippingCarrier) === 'Internal' || String(orderResult.shippingCarrier) === 'Driver' || String(orderResult.shippingCarrier) === 'Özel Dağıtım'
+                                    ? (isAr ? 'طلبك مع مندوب التوصيل المباشر في مرسين.' : 'Siparişiniz Mersin yerel dağıtım kuryesinde.')
                                     : (isAr ? `تم الشحن مع ${orderResult.shippingCarrier} برقم تتبع ${orderResult.trackingNumber || 'غير متوفر'}` : `${orderResult.shippingCarrier} Kargo ile sevk edildi. Takip: ${orderResult.trackingNumber || '-'}`)}
                                 </p>
                               </div>
                               <div className={`w-10 h-10 rounded-full flex items-center justify-center font-bold text-sm shrink-0 order-1 md:order-2 ${
                                 ['delivery', 'delivered'].includes(orderResult.status)
                                   ? orderResult.status === 'delivery'
-                                    ? 'bg-blue-600 text-white shadow-md animate-pulse'
+                                    ? 'bg-orange-600 text-white shadow-md'
                                     : 'bg-emerald-500 text-white'
                                   : 'bg-slate-100 text-slate-400'
                               }`}>
@@ -641,10 +685,10 @@ export const TrackingHub: React.FC<TrackingHubProps> = ({ lang, setPage }) => {
                                   orderResult.status === 'delivered'
                                     ? 'bg-emerald-50 text-emerald-700 border-emerald-100'
                                     : orderResult.status === 'delivery'
-                                      ? 'bg-blue-50 text-blue-700 border-blue-100 animate-pulse'
+                                      ? 'bg-orange-50 text-orange-700 border-orange-200'
                                       : 'bg-slate-50 text-slate-400 border-slate-100'
                                 }`}>
-                                  {orderResult.status === 'delivered' ? (isAr ? 'مكتمل ✅' : 'Tamamlandı ✅') : orderResult.status === 'delivery' ? (isAr ? 'خارج للتوصيل 🚚' : 'Dağıtımda 🚚') : (isAr ? 'بانتظار الشحن' : 'Hazırlanıyor')}
+                                  {orderResult.status === 'delivered' ? (isAr ? 'مكتمل' : 'Tamamlandı') : orderResult.status === 'delivery' ? (isAr ? 'خارج للتوصيل' : 'Dağıtımda') : (isAr ? 'بانتظار الشحن' : 'Hazırlanıyor')}
                                 </span>
                               </div>
                             </div>
@@ -657,20 +701,20 @@ export const TrackingHub: React.FC<TrackingHubProps> = ({ lang, setPage }) => {
                     {/* 2. EXTERNAL COURIER MOVEMENT TRACKING */}
                     {externalCargo && !searchLoading && (
                       <div className="space-y-6 animate-fade-in text-start">
-                        <div className="bg-slate-950 text-slate-100 rounded-2xl p-5 flex flex-col md:flex-row justify-between gap-4">
+                        <div className="bg-orange-50/80 text-slate-800 border border-orange-200 rounded-2xl p-5 flex flex-col md:flex-row justify-between gap-4">
                           <div className="space-y-1">
                             <div className="flex items-center gap-2">
-                              <span className="font-black text-orange-500 text-xs tracking-wider uppercase">{externalCargo.carrier}</span>
-                              <span className="bg-white/15 text-white text-[10px] font-bold px-2 py-0.5 rounded-md">
+                              <span className="font-black text-orange-600 text-xs tracking-wider uppercase">{externalCargo.carrier}</span>
+                              <span className="bg-white border border-orange-200 text-slate-700 text-[10px] font-bold px-2 py-0.5 rounded-md">
                                 {externalCargo.trackingNo}
                               </span>
                             </div>
-                            <h4 className="font-bold text-base mt-2 flex items-center gap-2">
-                              <span className="w-2.5 h-2.5 bg-orange-500 rounded-full animate-ping"></span>
+                            <h4 className="font-bold text-base mt-2 flex items-center gap-2 text-slate-800">
+                              <span className="w-2.5 h-2.5 bg-orange-600 rounded-full"></span>
                               {externalCargo.statusText}
                             </h4>
-                            <p className="text-xs text-slate-400">
-                              {isAr ? 'تاريخ التوصيل المتوقع:' : 'Tahmini Teslimat:'} <span className="text-white font-bold">{externalCargo.estimatedDelivery}</span>
+                            <p className="text-xs text-slate-500">
+                              {isAr ? 'تاريخ التوصيل المتوقع:' : 'Tahmini Teslimat:'} <span className="text-slate-800 font-bold">{externalCargo.estimatedDelivery}</span>
                             </p>
                           </div>
                           
@@ -679,8 +723,8 @@ export const TrackingHub: React.FC<TrackingHubProps> = ({ lang, setPage }) => {
                             <a
                               href={getCarrierUrl(externalCargo.carrier, externalCargo.trackingNo)}
                               target="_blank"
-                              rel="noreferrer"
-                              className="bg-orange-500 hover:bg-orange-600 text-white text-xs font-bold px-4 py-2.5 rounded-xl transition flex items-center gap-1.5"
+                              rel="noopener noreferrer"
+                              className="bg-orange-600 hover:bg-orange-700 text-white text-xs font-bold px-4 py-2.5 rounded-xl transition flex items-center gap-1.5 shadow-xs"
                             >
                               <span>{isAr ? 'الذهاب لصفحة التتبع الرسمية' : 'Resmi Takip Sayfası'}</span>
                               <ExternalLink className="w-3.5 h-3.5" />
@@ -691,18 +735,18 @@ export const TrackingHub: React.FC<TrackingHubProps> = ({ lang, setPage }) => {
                         {/* Real-time cargo movement step records */}
                         <div className="space-y-4">
                           <h4 className="font-extrabold text-slate-800 text-sm">{isAr ? 'حركة وسجل الشحنة' : 'Gönderi Hareketleri'}</h4>
-                          <div className="border border-slate-150 rounded-2xl overflow-hidden bg-slate-50/30">
+                          <div className="border border-slate-200 rounded-2xl overflow-hidden bg-slate-50/30">
                             {externalCargo.history.map((hist, index) => (
                               <div 
                                 key={index} 
-                                className={`p-4 flex items-start gap-4 border-b border-slate-150 last:border-none ${index === externalCargo.history.length - 1 ? 'bg-orange-50/20' : ''}`}
+                                className={`p-4 flex items-start gap-4 border-b border-slate-100 last:border-none ${index === externalCargo.history.length - 1 ? 'bg-orange-50/40' : ''}`}
                               >
                                 <div className="text-center shrink-0 w-20">
                                   <span className="block font-bold text-slate-700 text-xs">{hist.date}</span>
                                   <span className="block text-[10px] text-slate-400 mt-0.5">{hist.time}</span>
                                 </div>
                                 <div className="w-0.5 bg-slate-200 self-stretch relative">
-                                  <div className={`absolute -left-1 top-1.5 w-2.5 h-2.5 rounded-full ${index === externalCargo.history.length - 1 ? 'bg-orange-500 border border-orange-200 animate-pulse' : 'bg-slate-300'}`}></div>
+                                  <div className={`absolute -left-1 top-1.5 w-2.5 h-2.5 rounded-full ${index === externalCargo.history.length - 1 ? 'bg-orange-600 border border-orange-200' : 'bg-slate-300'}`}></div>
                                 </div>
                                 <div className="flex-grow">
                                   <span className="block font-bold text-slate-800 text-xs">{hist.location}</span>
@@ -734,7 +778,7 @@ export const TrackingHub: React.FC<TrackingHubProps> = ({ lang, setPage }) => {
                       <select
                         value={selectedCity}
                         onChange={(e) => setSelectedCity(e.target.value)}
-                        className="w-full bg-slate-50 border border-slate-200 focus:border-blue-500 rounded-xl px-4 py-3 text-sm font-bold text-slate-800 outline-none transition"
+                        className="w-full bg-slate-50 border border-slate-200 focus:border-orange-500 rounded-xl px-4 py-3 text-sm font-bold text-slate-800 outline-none transition"
                       >
                         {TURKEY_CITIES.map(city => (
                           <option key={city.id} value={city.id}>
@@ -756,9 +800,9 @@ export const TrackingHub: React.FC<TrackingHubProps> = ({ lang, setPage }) => {
                           max="100"
                           value={packageWeight}
                           onChange={(e) => setPackageWeight(parseInt(e.target.value, 10) || 1)}
-                          className="w-full h-1.5 bg-slate-150 rounded-lg appearance-none cursor-pointer accent-blue-600"
+                          className="w-full h-1.5 bg-slate-200 rounded-lg appearance-none cursor-pointer accent-orange-600"
                         />
-                        <span className="text-xs font-black bg-slate-100 px-2.5 py-1 rounded-md text-slate-700 border shrink-0">
+                        <span className="text-xs font-black bg-orange-50 px-2.5 py-1 rounded-md text-orange-700 border border-orange-200 shrink-0">
                           {packageWeight} kg
                         </span>
                       </div>
@@ -772,7 +816,7 @@ export const TrackingHub: React.FC<TrackingHubProps> = ({ lang, setPage }) => {
                       <select
                         value={packageType}
                         onChange={(e) => setPackageType(e.target.value as any)}
-                        className="w-full bg-slate-50 border border-slate-200 focus:border-blue-500 rounded-xl px-4 py-3 text-sm font-bold text-slate-800 outline-none transition"
+                        className="w-full bg-slate-50 border border-slate-200 focus:border-orange-500 rounded-xl px-4 py-3 text-sm font-bold text-slate-800 outline-none transition"
                       >
                         <option value="box">{isAr ? 'صندوق كرتوني (Koli)' : 'Koli / Standart Kutu'}</option>
                         <option value="tube">{isAr ? 'أنبوب رول أب (Rulo Tüp)' : 'Rulo / Silindir Tüp'}</option>
@@ -784,7 +828,7 @@ export const TrackingHub: React.FC<TrackingHubProps> = ({ lang, setPage }) => {
                     <div className="md:col-span-3">
                       <button
                         type="submit"
-                        className="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-3.5 px-6 rounded-xl text-sm shadow-md transition flex items-center justify-center gap-2"
+                        className="w-full bg-orange-600 hover:bg-orange-700 text-white font-bold py-3.5 px-6 rounded-xl text-sm shadow-md shadow-orange-600/20 transition flex items-center justify-center gap-2"
                       >
                         <Calculator className="w-4.5 h-4.5" />
                         <span>{isAr ? 'احسب كلفة الشحن والمدة المتوقعة' : 'Kargo Ücreti ve Süresini Hesapla'}</span>
@@ -795,7 +839,7 @@ export const TrackingHub: React.FC<TrackingHubProps> = ({ lang, setPage }) => {
 
                   {/* Calculator Results */}
                   {rateResult && (
-                    <div className="animate-fade-in text-start border-t border-slate-150 pt-6">
+                    <div className="animate-fade-in text-start border-t border-slate-100 pt-6">
                       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                         
                         {/* Result Cost Card */}
@@ -806,14 +850,14 @@ export const TrackingHub: React.FC<TrackingHubProps> = ({ lang, setPage }) => {
                           <div>
                             <span className="text-[10px] text-slate-400 font-bold block uppercase tracking-wider">{isAr ? 'تكلفة الشحن المقدرة' : 'Tahmini Kargo Bedeli'}</span>
                             <span className="text-xl font-extrabold text-slate-800 block mt-0.5">
-                              {rateResult.cost === 0 ? (isAr ? 'شحن مجاني 🎁' : 'Ücretsiz Kargo 🎁') : `${rateResult.cost} TL`}
+                              {rateResult.cost === 0 ? (isAr ? 'شحن مجاني' : 'Ücretsiz Kargo') : `${rateResult.cost} TL`}
                             </span>
                           </div>
                         </div>
 
                         {/* Result Days Card */}
                         <div className="bg-slate-50 border border-slate-200/80 p-5 rounded-2xl flex items-center gap-4">
-                          <div className="w-11 h-11 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center shrink-0">
+                          <div className="w-11 h-11 rounded-xl bg-orange-50 text-orange-600 flex items-center justify-center shrink-0">
                             <Clock className="w-6 h-6" />
                           </div>
                           <div>
@@ -826,7 +870,7 @@ export const TrackingHub: React.FC<TrackingHubProps> = ({ lang, setPage }) => {
 
                         {/* Result Carrier Card */}
                         <div className="bg-slate-50 border border-slate-200/80 p-5 rounded-2xl flex items-center gap-4">
-                          <div className="w-11 h-11 rounded-xl bg-orange-50 text-orange-600 flex items-center justify-center shrink-0">
+                          <div className="w-11 h-11 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center shrink-0">
                             <Truck className="w-6 h-6" />
                           </div>
                           <div>
@@ -844,8 +888,8 @@ export const TrackingHub: React.FC<TrackingHubProps> = ({ lang, setPage }) => {
                         <AlertCircle className="w-5 h-5 text-orange-600 shrink-0 mt-0.5" />
                         <p className="text-[11px] text-orange-950 leading-relaxed">
                           {isAr 
-                            ? '💡 يرجى الملاحظة أن هذه الأسعار والمدد تقريبية بناءً على وزن وحجم الطرد. تدعم شركتنا "الشحن المجاني" بشكل تلقائي لمعظم الطلبات الورقية أو الدعائية الكبيرة فوق قيم محددة في سلة التسوق!'
-                            : '💡 Önemli: Bu fiyatlar ve süreler paket boyutuna göre tahmini olarak hesaplanmıştır. Alaa Reklam, sepet tutarına bağlı olarak büyük ölçekli matbaa siparişlerinde otomatik "Ücretsiz Kargo" desteği sunmaktadır!'}
+                            ? 'يرجى الملاحظة أن هذه الأسعار والمدد تقريبية بناءً على وزن وحجم الطرد. تدعم شركتنا الشحن المجاني بشكل تلقائي لمعظم الطلبات الورقية أو الدعائية الكبيرة فوق قيم محددة في سلة التسوق.'
+                            : 'Önemli: Bu fiyatlar ve süreler paket boyutuna göre tahmini olarak hesaplanmıştır. Alaa Reklam, sepet tutarına bağlı olarak büyük ölçekli matbaa siparişlerinde otomatik Ücretsiz Kargo desteği sunmaktadır.'}
                         </p>
                       </div>
                     </div>
@@ -863,8 +907,8 @@ export const TrackingHub: React.FC<TrackingHubProps> = ({ lang, setPage }) => {
                     
                     {/* Left text column */}
                     <div className="space-y-4">
-                      <h4 className="text-xl font-extrabold text-slate-950">
-                        {isAr ? 'حلول شحن احترافية ومؤمنة بالكامل 📦' : 'Hasarsız ve Sigortalı Kargo Güvencesi'}
+                      <h4 className="text-xl font-extrabold text-slate-800">
+                        {isAr ? 'حلول شحن احترافية ومؤمنة بالكامل' : 'Hasarsız ve Sigortalı Kargo Güvencesi'}
                       </h4>
                       <p className="text-xs text-slate-600 leading-relaxed">
                         {isAr 
@@ -902,14 +946,14 @@ export const TrackingHub: React.FC<TrackingHubProps> = ({ lang, setPage }) => {
                       <div className="flex flex-col sm:flex-row gap-3 pt-4 font-sans">
                         <button
                           onClick={() => setPage('shop')}
-                          className="bg-blue-600 hover:bg-blue-700 text-white px-6 py-3 rounded-xl font-bold text-xs transition shadow-md hover:shadow-lg flex items-center justify-center gap-1.5"
+                          className="bg-orange-600 hover:bg-orange-700 text-white px-6 py-3 rounded-xl font-bold text-xs transition shadow-md shadow-orange-600/20 flex items-center justify-center gap-1.5"
                         >
                           <Boxes className="w-4 h-4" />
                           {isAr ? 'تصفح المتجر واطلب الآن' : 'Mağazaya Git & Sipariş Ver'}
                         </button>
                         <a
                           href={`tel:${CONTACT_INFO.phone}`}
-                          className="bg-amber-500 hover:bg-amber-600 text-slate-950 px-6 py-3 rounded-xl font-bold text-xs transition flex items-center justify-center gap-1.5 shadow-xs"
+                          className="bg-orange-50 hover:bg-orange-100 text-orange-700 border border-orange-200 px-6 py-3 rounded-xl font-bold text-xs transition flex items-center justify-center gap-1.5 shadow-2xs"
                         >
                           <Send className="w-4 h-4" />
                           {isAr ? 'تنسيق شحنة خاصة هاتفياً' : 'Özel Gönderi İletişim'}
@@ -918,15 +962,15 @@ export const TrackingHub: React.FC<TrackingHubProps> = ({ lang, setPage }) => {
                     </div>
 
                     {/* Right image/illustration column */}
-                    <div className="relative rounded-2xl overflow-hidden h-60 bg-slate-100 border border-slate-150 shadow-md">
+                    <div className="relative rounded-2xl overflow-hidden h-60 bg-slate-100 border border-slate-200 shadow-md">
                       <img 
                         src="https://images.unsplash.com/photo-1566576912321-d58def7a6088?auto=format&fit=crop&w=600&q=80" 
                         alt="Alaa Logistics" 
                         referrerPolicy="no-referrer"
                         className="w-full h-full object-cover" loading="lazy" decoding="async" />
-                      <div className="absolute inset-0 bg-gradient-to-t from-slate-950/70 via-transparent to-transparent flex items-end p-5">
+                      <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-transparent to-transparent flex items-end p-5">
                         <p className="text-xs text-white font-bold">
-                          {isAr ? '🚚 الشريك اللوجستي الموثوق لنمو علامتك التجارية في تركيا.' : '🚚 Türkiye genelinde kurumsal büyümeniz için güvenilir lojistik ortağınız.'}
+                          {isAr ? 'الشريك اللوجستي الموثوق لنمو علامتك التجارية في تركيا.' : 'Türkiye genelinde kurumsal büyümeniz için güvenilir lojistik ortağınız.'}
                         </p>
                       </div>
                     </div>

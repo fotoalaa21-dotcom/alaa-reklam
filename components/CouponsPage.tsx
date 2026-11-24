@@ -79,7 +79,7 @@ export const CouponsPage: React.FC<CouponsPageProps> = ({
       case 'purple':
         return 'from-purple-600 to-indigo-600 border-purple-200 text-purple-900 bg-purple-50/50';
       case 'blue':
-        return 'from-blue-600 to-cyan-600 border-blue-200 text-blue-900 bg-blue-50/50';
+        return 'from-blue-600 to-cyan-600 border-blue-200 text-slate-900 bg-blue-50/50';
       case 'emerald':
         return 'from-emerald-600 to-teal-600 border-emerald-200 text-emerald-900 bg-emerald-50/50';
       default:
@@ -250,7 +250,7 @@ export const CouponsPage: React.FC<CouponsPageProps> = ({
                   <div className="flex items-center justify-between gap-2 mb-3">
                     <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-100 text-amber-900 border border-amber-300 text-xs font-black">
                       <i className="fas fa-bolt text-amber-600 text-[10px]"></i>
-                      <span>{isAr ? (coupon.titleAr || 'كوبون خصم') : (coupon.titleTr || 'İndirim Kuponu')}</span>
+                      <span>{isAr ? (coupon.titleAr || 'كوبون خصم').replace(/(\d+)\s*(TL|₺|€|\$)/g, '$1 $2') : (coupon.titleTr || 'İndirim Kuponu')}</span>
                     </span>
 
                     <button
@@ -269,7 +269,7 @@ export const CouponsPage: React.FC<CouponsPageProps> = ({
                     <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block">
                       {isAr ? 'قيمة الخصم المميزة' : 'İndirim Tutarı'}
                     </span>
-                    <div className="text-3xl md:text-4xl font-black text-amber-600 tracking-tight leading-none mt-1">
+                    <div dir="ltr" className="text-3xl md:text-4xl font-black text-amber-600 tracking-tight leading-none mt-1 inline-block">
                       {discountDisplay}
                     </div>
                   </div>
@@ -277,7 +277,7 @@ export const CouponsPage: React.FC<CouponsPageProps> = ({
                   {/* Description / Scope */}
                   <p className="text-xs text-slate-600 font-medium leading-relaxed my-3 line-clamp-2">
                     {isAr 
-                      ? (coupon.descriptionAr || 'خصم مميز يطبق عند استيفاء شروط الحد الأدنى للشراء.') 
+                      ? (coupon.descriptionAr || 'خصم مميز يطبق عند استيفاء شروط الحد الأدنى للشراء.').replace(/(\d+)\s*(TL|₺|€|\$)/g, '$1 $2')
                       : (coupon.descriptionTr || 'Minimum sipariş tutarı sağlandığında geçerlidir.')}
                   </p>
                 </div>
@@ -289,7 +289,7 @@ export const CouponsPage: React.FC<CouponsPageProps> = ({
                       <i className="fas fa-shopping-bag text-amber-500 text-[11px]"></i>
                       <span>{isAr ? 'الحد الأدنى للشراء:' : 'Minimum Sipariş:'}</span>
                     </span>
-                    <span className="font-extrabold text-slate-900">
+                    <span dir="ltr" className="font-extrabold text-slate-900">
                       {coupon.minOrderAmount ? `${coupon.minOrderAmount} TL` : (isAr ? 'بدون حد أدنى' : 'Alt Limit Yok')}
                     </span>
                   </div>

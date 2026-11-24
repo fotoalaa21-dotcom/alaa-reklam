@@ -146,7 +146,7 @@ export const SpinWheelModal: React.FC<SpinWheelModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-[99999] bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-3 sm:p-4 font-sans">
-      <div className="bg-gradient-to-b from-slate-900 via-indigo-950 to-slate-950 text-white rounded-3xl max-w-[350px] sm:max-w-md w-full p-4 sm:p-6 my-auto shadow-2xl border border-indigo-500/30 text-center relative overflow-hidden space-y-4 max-h-[92vh] overflow-y-auto">
+      <div className="bg-gradient-to-b from-slate-900 via-slate-950 to-slate-950 text-white rounded-3xl max-w-[350px] sm:max-w-md w-full p-4 sm:p-6 my-auto shadow-2xl border border-indigo-500/30 text-center relative overflow-hidden space-y-4 max-h-[92vh] overflow-y-auto">
         
         {/* Background decorative glow */}
         <div className="absolute -top-20 -left-20 w-48 h-48 bg-purple-500/20 rounded-full blur-3xl pointer-events-none"></div>
@@ -254,7 +254,7 @@ export const SpinWheelModal: React.FC<SpinWheelModalProps> = ({
           </div>
         ) : (
           /* Won Coupon Prize View - Compact for mobile */
-          <div className="bg-indigo-900/40 border border-amber-400/30 rounded-2xl p-4 space-y-3 animate-fade-in relative">
+          <div className="bg-slate-900/40 border border-amber-400/30 rounded-2xl p-4 space-y-3 animate-fade-in relative">
             <div className="text-3xl animate-bounce">🎉</div>
             <div className="space-y-1">
               <span className="text-xs text-amber-300 font-extrabold block">
@@ -287,7 +287,7 @@ export const SpinWheelModal: React.FC<SpinWheelModalProps> = ({
               </button>
             </div>
 
-            <p className="text-[9px] text-indigo-200/70">
+            <p className="text-[11px] text-indigo-200/70">
               {lang === 'ar' ? '⏳ تم حفظ الكوبون تلقائياً في حسابك لاستخدامه عند الشراء' : '⏳ Kupon hesabınıza kaydedildi'}
             </p>
 

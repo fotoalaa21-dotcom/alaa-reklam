@@ -1,27 +1,46 @@
 import React, { useState, useEffect } from 'react';
-import { Lang, SiteConfig, MasterSystemSettings, SubSiteConnection, Order, Product, User } from '../types';
+import { Lang, SiteConfig, MasterSystemSettings, SubSiteConnection, Order, Product, User, BankAccountConfig, WesternUnionConfig } from '../types';
 import { 
   getSiteConfigFromFirestore, 
   saveSiteConfigToFirestore, 
   listenToSiteConfig, 
   fetchFullFirestoreBackup,
   getSheetsAccessToken,
-  syncOrdersToGoogleSheets
+  syncOrdersToGoogleSheets,
+  fetchDummyDataPreview,
+  executeBatchedDummyDataPurge,
+  downloadPurgeBackup,
+  reauthenticateSuperAdmin,
+  DummyDataPreviewResult,
+  DummyDataPurgeResult
 } from '../firebaseService';
 import { auth } from '../firebase';
 import { playOrderAlertSound } from '../utils/sound';
 import { downloadFile } from '../utils/downloadHelper';
-import { exportMasterBusinessBackupToXlsxFile, DEFAULT_GOOGLE_SHEET_ID } from '../utils/excelProductSync';
-import { CATEGORIES } from '../constants';
+import { exportMasterBusinessBackupToXlsxFile } from '../utils/excelProductSync';
+import { CATEGORIES, CONTACT_INFO } from '../constants';
 import { SubsiteSyncSettings } from './SubsiteSyncSettings';
+import {
+  DEFAULT_EMPTY_BANK_ACCOUNT,
+  DEFAULT_PAYMENT_PUBLIC_CONFIG,
+  DEFAULT_WESTERN_UNION_CONFIG,
+  sanitizePublicSettings,
+  validateTurkishIban,
+} from '../utils/paymentSecurity';
+
+import type { MasterSettingsSubTabId } from '../utils/adminSearchIndex';
 
 interface AdminMasterSystemSettingsProps {
   lang: Lang;
   orders?: Order[];
   products?: Product[];
   users?: User[];
+  currentUser?: User | null;
   showToast?: (msg: string, type?: 'success' | 'error' | 'info') => void;
   onRefreshData?: () => void;
+  requestedSubTab?: MasterSettingsSubTabId | null;
+  requestedSubTabTick?: number;
+  requestedPurgeOpenTick?: number;
 }
 
 const DEFAULT_SYSTEM_SETTINGS: MasterSystemSettings = {
@@ -29,11 +48,14 @@ const DEFAULT_SYSTEM_SETTINGS: MasterSystemSettings = {
   siteNameTr: 'Alaa Reklam ve Dijital Baskı Şirketi',
   siteSloganAr: 'مصنعك الإبداعي المباشر للطباعة الرقمية والأرمات في مرسين وتركيا',
   siteSloganTr: 'Mersin ve Tüm Türkiye İçin Doğrudan Baskı ve Tabela İmalatı',
-  contactPhone: '+90 536 298 15 04',
-  contactWhatsapp: '905362981504',
-  contactEmail: 'info@alaareklam.com',
-  addressAr: 'شارع الاستقلال رقم 45، منطقة أكدنيز، مرسين، تركيا',
-  addressTr: 'İstiklal Cad. No:45, Akdeniz / Mersin, Türkiye',
+  contactPhone: CONTACT_INFO.phone,
+  contactWhatsapp: CONTACT_INFO.whatsapp,
+  contactEmail: CONTACT_INFO.email,
+  addressAr: CONTACT_INFO.address,
+  addressTr: CONTACT_INFO.address,
+  taxOffice: 'Mersin Uray Vergi Dairesi',
+  taxNumber: '981722594325',
+  legalName: 'ALAA REKLAM VE MATBAA SAN. TİC. LTD. ŞTİ.',
   currency: 'TRY',
   taxRatePercent: 20,
   flatShippingFee: 50,
@@ -41,66 +63,26 @@ const DEFAULT_SYSTEM_SETTINGS: MasterSystemSettings = {
   maintenanceMode: false,
   maintenanceMessageAr: 'الموقع قيد التحديث والصيانة الدورية لتحسين الخدمات. سنعود للعمل قريباً جداً!',
   maintenanceMessageTr: 'Sitemiz periyodik bakım ve iyileştirme nedeniyle geçici olarak kapalıdır. Kısa süre içinde döneceğiz!',
-  subSites: [
-    {
-      id: 'sub_1',
-      name: 'منصة القائمة الرقمية (Alaa QR Menu SaaS)',
-      url: 'https://menu.alaareklam.com',
-      type: 'qr_menu',
-      apiKey: 'sec_menu_saas_8971f2',
-      status: 'active',
-      lastSyncAt: new Date().toISOString(),
-      syncProducts: true,
-      syncOrders: true,
-      syncPricing: true,
-      notes: 'الربط السحابي المباشر لمطاعم وكافيهات مرسين وإسطنبول'
-    },
-    {
-      id: 'sub_2',
-      name: 'بوابة الشركات والطلبات الكبرى (Alaa B2B Portal)',
-      url: 'https://b2b.alaareklam.com',
-      type: 'b2b_portal',
-      apiKey: 'sec_b2b_corp_9941a8',
-      status: 'active',
-      lastSyncAt: new Date().toISOString(),
-      syncProducts: true,
-      syncOrders: true,
-      syncPricing: false,
-      notes: 'عروض أسعار خاصة لشركات المقاولات والوكالات'
-    },
-    {
-      id: 'sub_3',
-      name: 'متجر فرع إسطنبول السريع (Istanbul Branch)',
-      url: 'https://istanbul.alaareklam.com',
-      type: 'sub_store',
-      apiKey: 'sec_branch_ist_3321d5',
-      status: 'active',
-      lastSyncAt: new Date().toISOString(),
-      syncProducts: true,
-      syncOrders: true,
-      syncPricing: true,
-      notes: 'ربط مباشر للمستودع وتوزيع الشحنات في إسطنبول'
-    }
-  ],
+  subSites: [],
   saasSecretKey: '',
   webhookEndpoint: '/api/saas/webhook',
   autoSyncOrdersAcrossSites: true,
   autoSyncStockAcrossSites: true,
   googleSheets: {
-    enabled: true,
-    sheetId: DEFAULT_GOOGLE_SHEET_ID,
-    autoSyncOnNewOrder: true,
+    enabled: false,
+    sheetId: '',
+    autoSyncOnNewOrder: false,
     lastSyncTime: new Date().toISOString()
   },
   vapiVoice: {
-    enabled: true,
-    publicKey: (import.meta as any).env?.VITE_VAPI_PUBLIC_KEY || localStorage.getItem('alaa_vapi_public_key') || '',
-    assistantId: (import.meta as any).env?.VITE_VAPI_ASSISTANT_ID || localStorage.getItem('alaa_vapi_assistant_id') || '',
+    enabled: false,
+    publicKey: (import.meta as any).env?.VITE_VAPI_PUBLIC_KEY || '',
+    assistantId: (import.meta as any).env?.VITE_VAPI_ASSISTANT_ID || '',
     language: 'ar'
   },
   analytics: {
-    gaMeasurementId: (import.meta as any).env?.VITE_GA_MEASUREMENT_ID || 'G-XXXXXXXXXX',
-    fbPixelId: (import.meta as any).env?.VITE_FB_PIXEL_ID || '747737368239632'
+    gaMeasurementId: (import.meta as any).env?.VITE_GA_MEASUREMENT_ID || '',
+    fbPixelId: (import.meta as any).env?.VITE_FB_PIXEL_ID || ''
   },
   aiConfig: {
     enabled: true,
@@ -112,90 +94,58 @@ const DEFAULT_SYSTEM_SETTINGS: MasterSystemSettings = {
     soundEnabled: true,
     soundVolume: 0.8,
     emailAlertsEnabled: true,
-    whatsappAlertsEnabled: true,
+    whatsappAlertsEnabled: false,
     pushAlertsEnabled: true
   },
   paymentGateways: {
     iyzico: {
-      enabled: true,
-      apiKey: (import.meta as any).env?.VITE_IYZICO_API_KEY || '',
-      baseUrl: 'https://api.iyzipay.com',
-      sandboxMode: false
+      enabled: false,
+      apiKey: '',
+      baseUrl: 'https://sandbox-api.iyzipay.com',
+      sandboxMode: true
     },
     stripe: {
       enabled: false,
-      publishableKey: (import.meta as any).env?.VITE_STRIPE_PUBLISHABLE_KEY || '',
+      publishableKey: '',
       webhookSecret: '',
-      testMode: false
+      testMode: true
     },
     paytr: {
       enabled: false,
       merchantId: '',
       merchantKey: '',
       merchantSalt: '',
-      testMode: false
+      testMode: true
     },
     bankTransfer: {
       enabled: true,
-      bankName: 'Türkiye İş Bankası / Kuveyt Türk',
-      accountHolder: 'ALAA REKLAM VE BASKI TIC. LTD. STI.',
-      iban: 'TR12 0006 4000 0011 2345 6789 01',
-      notesAr: 'يرجى كتابة رقم الطلب في خانة الشرح عند إجراء الحوالة، وسيتم تأكيد الطلب فوراً.',
-      notesTr: 'Havale / EFT yaparken lütfen açıklama kısmına sipariş numaranızı yazınız.'
+      bankName: '',
+      accountHolder: '',
+      iban: '',
+      notesAr: DEFAULT_PAYMENT_PUBLIC_CONFIG.bankTransfer.instructionsAr,
+      notesTr: DEFAULT_PAYMENT_PUBLIC_CONFIG.bankTransfer.instructionsTr,
+      bankAccounts: [
+        { ...DEFAULT_EMPTY_BANK_ACCOUNT }
+      ]
     },
     cashOnDelivery: {
-      enabled: true,
-      additionalFee: 25
+      enabled: false,
+      additionalFee: 50
     }
   },
-  customApiKeys: [
-    {
-      id: 'key_gemini',
-      name: 'Google Gemini AI Key',
-      serviceName: 'Gemini AI API',
-      keyValue: (import.meta as any).env?.VITE_GEMINI_API_KEY || '',
-      description: 'مفتاح الذكاء الاصطناعي لتوليد المقترحات والرد الآلي في الموقع',
-      status: 'active',
-      createdAt: new Date().toISOString()
-    },
-    {
-      id: 'key_gmaps',
-      name: 'Google Maps JavaScript API',
-      serviceName: 'Google Cloud Platform',
-      keyValue: (import.meta as any).env?.VITE_GOOGLE_MAPS_API_KEY || '',
-      description: 'مفتاح خرائط جوجل لتحديد مواقع التوصيل ومقر المعمل في مرسين',
-      status: 'active',
-      createdAt: new Date().toISOString()
-    },
-    {
-      id: 'GOOGLE_MAPS_SERVER_KEY',
-      name: 'Google Maps Server Key',
-      serviceName: 'Google Maps Server-Side reverse-geocode',
-      keyValue: '',
-      description: 'مفتاح خرائط جوجل المخصص للسيرفر لترجمة خطوط الطول والعرض إلى عناوين مقروءة',
-      status: 'active',
-      createdAt: new Date().toISOString()
-    },
-    {
-      id: 'EXCHANGE_RATE_API_KEY',
-      name: 'Exchange Rate API Key',
-      serviceName: 'ExchangeRate-API',
-      keyValue: '',
-      description: 'مفتاح أسعار الصرف للحصول على أسعار تحويل العملات الليرة التركية والدولار واليورو تلقائياً',
-      status: 'active',
-      createdAt: new Date().toISOString()
-    },
-    {
-      id: 'key_whatsapp',
-      name: 'WhatsApp Business Cloud Token',
-      serviceName: 'Meta Graph API',
-      keyValue: '',
-      secretValue: '',
-      description: 'توكن إرسال إشعارات وتحديثات الطلبات الفورية عبر واتساب للعملاء',
-      status: 'inactive',
-      createdAt: new Date().toISOString()
-    }
-  ]
+  printerSettings: {
+    thermalWidth: '80mm',
+    autoPrintOnPosSale: true,
+    autoPrintOnOrderReady: false,
+    showQrCodeOnReceipt: true,
+    showTaxDetailsOnReceipt: true,
+    showDepositAndBalanceOnReceipt: true,
+    receiptHeaderTitleAr: 'مطبعة ومصنع شركة العلاء للإعلان - مرسين',
+    receiptHeaderTitleTr: 'ALAA REKLAM & MATBAA FABRİKASI - MERSİN',
+    receiptFooterTextAr: 'شكراً لزيارتكم! البضاعة المطبوعة حسب الطلب لا ترجع وتستبدل في حال وجود عيب مصنعي خلال 3 أيام.',
+    receiptFooterTextTr: 'Bizi tercih ettiğiniz için teşekkür ederiz! Özel baskılı ürünlerde iade yapılmaz.'
+  },
+  customApiKeys: []
 };
 
 export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps> = ({
@@ -203,17 +153,191 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
   orders = [],
   products = [],
   users = [],
+  currentUser,
   showToast,
-  onRefreshData
+  onRefreshData,
+  requestedSubTab,
+  requestedSubTabTick,
+  requestedPurgeOpenTick,
 }) => {
   const isAr = lang === 'ar';
 
-  const [activeSubTab, setActiveSubTab] = useState<'general' | 'payments' | 'apikeys' | 'subsites' | 'sync' | 'alerts' | 'backup'>('general');
+  const isSuperAdmin = currentUser?.role === 'super_admin' || 
+    currentUser?.role === 'admin' || 
+    Boolean(currentUser?.isAdmin);
+
+  const [activeSubTab, setActiveSubTab] = useState<MasterSettingsSubTabId>(requestedSubTab || 'general');
+
+  useEffect(() => {
+    if (requestedSubTab) {
+      setActiveSubTab(requestedSubTab);
+    }
+  }, [requestedSubTab, requestedSubTabTick]);
+
+  const handleTestPrintReceipt = () => {
+    const printWidth = settings.printerSettings?.thermalWidth || '80mm';
+    const headerTitle = isAr 
+      ? (settings.printerSettings?.receiptHeaderTitleAr || 'مطبعة ومصنع شركة العلاء للإعلان - مرسين') 
+      : (settings.printerSettings?.receiptHeaderTitleTr || 'ALAA REKLAM & MATBAA FABRİKASI - MERSİN');
+    const footerText = isAr 
+      ? (settings.printerSettings?.receiptFooterTextAr || 'شكراً لزيارتكم! البضاعة المطبوعة حسب الطلب لا ترجع وتستبدل في حال وجود عيب مصنعي خلال 3 أيام.') 
+      : (settings.printerSettings?.receiptFooterTextTr || 'Bizi tercih ettiğiniz için teşekkür ederiz!');
+
+    const printWin = window.open('', '_blank', 'width=450,height=600');
+    if (!printWin) return;
+
+    printWin.document.write(`
+      <!DOCTYPE html>
+      <html dir="${isAr ? 'rtl' : 'ltr'}">
+      <head>
+        <meta charset="utf-8">
+        <title>اختبار إيصال الطابعة - Alaa Reklam</title>
+        <style>
+          @page { margin: 0; size: ${printWidth === '80mm' ? '80mm auto' : printWidth === '58mm' ? '58mm auto' : 'A4'}; }
+          body {
+            font-family: 'Cairo', 'Segoe UI', Tahoma, sans-serif;
+            width: ${printWidth === '80mm' ? '72mm' : printWidth === '58mm' ? '48mm' : '100%'};
+            margin: 0 auto;
+            padding: 8px;
+            font-size: 11px;
+            color: #000;
+          }
+          .text-center { text-align: center; }
+          .font-bold { font-weight: bold; }
+          .border-b { border-bottom: 1px dashed #000; padding-bottom: 4px; margin-bottom: 4px; }
+          .flex-between { display: flex; justify-content: space-between; margin: 2px 0; }
+        </style>
+      </head>
+      <body>
+        <div class="text-center border-b">
+          <h2 style="margin: 0; font-size: 13px;">${headerTitle}</h2>
+          <p style="margin: 2px 0; font-size: 9px;">هاتف / واتساب: ${settings.contactWhatsapp || '0536 061 8314'}</p>
+          <p style="margin: 2px 0; font-size: 9px;">العنوان: مرسين - طوروسلار - توركمان كوي</p>
+        </div>
+        <div class="border-b">
+          <div class="flex-between"><span>رقم الفاتورة/الطلب:</span><span class="font-bold">#TEST-9812</span></div>
+          <div class="flex-between"><span>التاريخ والوقت:</span><span>${new Date().toLocaleString('ar-EG-u-nu-latn')}</span></div>
+          <div class="flex-between"><span>العميل:</span><span class="font-bold">تجربة ورشة الطباعة</span></div>
+        </div>
+        <div class="border-b">
+          <div class="flex-between font-bold"><span>الصنف</span><span>المبلغ</span></div>
+          <div class="flex-between"><span>1x أرمة مضيئة لكزس (120x80)</span><span>1,200 TL</span></div>
+          <div class="flex-between"><span>1x طباعة كروت فيزيت يوفي</span><span>300 TL</span></div>
+        </div>
+        <div class="border-b">
+          <div class="flex-between"><span>الإجمالي:</span><span class="font-bold">1,500 TL</span></div>
+          <div class="flex-between"><span>العربون المدفوع (كاش/IBAN):</span><span class="font-bold">500 TL</span></div>
+          <div class="flex-between font-bold" style="font-size: 12px; color: #000;"><span>المتبقي عند التسليم:</span><span>1,000 TL</span></div>
+        </div>
+        <div class="text-center" style="font-size: 9px; margin-top: 8px;">
+          <p>${footerText}</p>
+          <p class="font-bold">*** تجربة طباعة ناجحة 🖨️ ***</p>
+        </div>
+        <script>
+          window.onload = function() { window.print(); window.close(); }
+        </script>
+      </body>
+      </html>
+    `);
+    printWin.document.close();
+  };
   const [settings, setSettings] = useState<MasterSystemSettings>(DEFAULT_SYSTEM_SETTINGS);
   const [loading, setLoading] = useState<boolean>(true);
   const [isSaving, setIsSaving] = useState<boolean>(false);
   const [isSyncingSheets, setIsSyncingSheets] = useState<boolean>(false);
   const [isExportingBackup, setIsExportingBackup] = useState<boolean>(false);
+
+  // 🛡️ SUPER ADMIN ONLY: Dummy Test Data Purge State
+  const [showPurgeDummyModal, setShowPurgeDummyModal] = useState<boolean>(false);
+  const [dummyPreview, setDummyPreview] = useState<DummyDataPreviewResult | null>(null);
+  const [isLoadingDummyPreview, setIsLoadingDummyPreview] = useState<boolean>(false);
+  const [isPurgingDummyData, setIsPurgingDummyData] = useState<boolean>(false);
+  const [dummyConfirmationWord, setDummyConfirmationWord] = useState<string>('');
+  const [dummyPurgeReport, setDummyPurgeReport] = useState<DummyDataPurgeResult | null>(null);
+  const [purgeError, setPurgeError] = useState<string | null>(null);
+  const [purgeDeleteProducts, setPurgeDeleteProducts] = useState<boolean>(false);
+  const [purgeDeleteCoupons, setPurgeDeleteCoupons] = useState<boolean>(false);
+  const [purgeDeleteBundles, setPurgeDeleteBundles] = useState<boolean>(false);
+  const [purgeDeletePortfolio, setPurgeDeletePortfolio] = useState<boolean>(false);
+  const [adminPasswordConfirm, setAdminPasswordConfirm] = useState<string>('');
+
+  const handleOpenPurgeModal = async () => {
+    setShowPurgeDummyModal(true);
+    setIsLoadingDummyPreview(true);
+    setDummyConfirmationWord('');
+    setDummyPurgeReport(null);
+    setPurgeError(null);
+    setPurgeDeleteProducts(false);
+    setPurgeDeleteCoupons(false);
+    setPurgeDeleteBundles(false);
+    setPurgeDeletePortfolio(false);
+    setAdminPasswordConfirm('');
+    try {
+      const data = await fetchDummyDataPreview();
+      setDummyPreview(data);
+    } catch (err: any) {
+      console.error("Failed to load dummy data counts:", err);
+      setPurgeError(err.message || (isAr ? 'فشل جلب أعداد المستندات من الخادم' : 'Sunucudan belge sayıları alınamadı'));
+    } finally {
+      setIsLoadingDummyPreview(false);
+    }
+  };
+
+  useEffect(() => {
+    if (requestedPurgeOpenTick && requestedPurgeOpenTick > 0 && isSuperAdmin) {
+      setActiveSubTab('backup');
+      handleOpenPurgeModal();
+    }
+  }, [requestedPurgeOpenTick, isSuperAdmin]);
+
+  const handleExecutePurgeDummyData = async () => {
+    const cleanWord = dummyConfirmationWord.trim();
+    if (cleanWord !== 'حذف' && cleanWord !== 'تصفير') return;
+    setIsPurgingDummyData(true);
+    setPurgeError(null);
+    try {
+      // 1. Re-authenticate active Super Admin (Email/Password or Google OAuth)
+      await reauthenticateSuperAdmin(adminPasswordConfirm);
+
+      // 2. Automatic backup download before purging
+      if (showToast) {
+        showToast(
+          isAr 
+            ? '💾 جاري تنزيل نسخة احتياطية كاملة JSON تلقائياً قبل المسح...' 
+            : '💾 Silme öncesi tam JSON yedeği otomatik indiriliyor...', 
+          'info'
+        );
+      }
+      try {
+        await downloadPurgeBackup();
+      } catch (backupErr) {
+        console.warn('Backup auto-download warning:', backupErr);
+      }
+
+      // 3. Execute batched purge
+      const res = await executeBatchedDummyDataPurge(cleanWord, {
+        deleteProducts: purgeDeleteProducts,
+        deleteCoupons: purgeDeleteCoupons,
+        deleteBundles: purgeDeleteBundles,
+        deletePortfolio: purgeDeletePortfolio,
+      });
+      setDummyPurgeReport(res);
+      if (showToast) {
+        showToast(
+          isAr 
+            ? `✅ تم مسح ${res.totalDeleted} مستند وتصفير كافة السجلات بنجاح!` 
+            : `✅ ${res.totalDeleted} deneme verisi başarıyla temizlendi ve sıfırlandı!`, 
+          'success'
+        );
+      }
+      onRefreshData?.();
+    } catch (err: any) {
+      console.error("Purge execution error:", err);
+      setPurgeError(err.message || (isAr ? 'حدث خطأ أثناء تنفيذ عملية المسح' : 'Temizleme sırasında hata oluştu'));
+    } finally {
+      setIsPurgingDummyData(false);
+    }
+  };
 
   // Password / Secret visibility toggle map
   const [showSecrets, setShowSecrets] = useState<{ [key: string]: boolean }>({});
@@ -237,36 +361,96 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
     notes: ''
   });
 
-  // Load configuration from Firestore and localStorage
+  // Load configuration from Firestore (sanitized public config) and vault status from server
+  const [bankAccounts, setBankAccounts] = useState<BankAccountConfig[]>([{ ...DEFAULT_EMPTY_BANK_ACCOUNT }]);
+  const [westernUnion, setWesternUnion] = useState<WesternUnionConfig>({ ...DEFAULT_WESTERN_UNION_CONFIG });
+  const [activeProvider, setActiveProvider] = useState<'none' | 'iyzico' | 'paytr' | 'stripe'>('none');
+  const [providerReady, setProviderReady] = useState<boolean>(false);
+  const [providerMode, setProviderMode] = useState<'sandbox' | 'live'>('sandbox');
+  const [ibanErrors, setIbanErrors] = useState<Record<string, string>>({});
+
+  // Server-only API Vault inputs (never persisted to public Firestore or localStorage)
+  const [vaultInputs, setVaultInputs] = useState<{
+    iyzicoApiKey: string;
+    iyzicoSecretKey: string;
+    iyzicoBaseUrl: string;
+    paytrMerchantId: string;
+    paytrMerchantKey: string;
+    paytrMerchantSalt: string;
+    stripeSecretKey: string;
+    stripeWebhookSecret: string;
+    stripePublishableKey: string;
+    geminiApiKey: string;
+    googleMapsServerKey: string;
+    resendApiKey: string;
+    saasSecretKey: string;
+  }>({
+    iyzicoApiKey: '',
+    iyzicoSecretKey: '',
+    iyzicoBaseUrl: 'https://sandbox-api.iyzipay.com',
+    paytrMerchantId: '',
+    paytrMerchantKey: '',
+    paytrMerchantSalt: '',
+    stripeSecretKey: '',
+    stripeWebhookSecret: '',
+    stripePublishableKey: '',
+    geminiApiKey: '',
+    googleMapsServerKey: '',
+    resendApiKey: '',
+    saasSecretKey: '',
+  });
+
+  const [vaultStatus, setVaultStatus] = useState<Record<string, { configured: boolean; masked: string }>>({});
+  const [isSavingVault, setIsSavingVault] = useState<boolean>(false);
+  const [isTestingProvider, setIsTestingProvider] = useState<boolean>(false);
+  const [isScrubbingPublicConfig, setIsScrubbingPublicConfig] = useState<boolean>(false);
+  const [scrubReport, setScrubReport] = useState<string[] | null>(null);
+
+  const fetchVaultStatus = async () => {
+    try {
+      const token = await auth.currentUser?.getIdToken();
+      if (!token) return;
+      const resp = await fetch('/api/admin/api-vault-status', {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (resp.ok) {
+        const data = await resp.json();
+        if (data?.status) {
+          setVaultStatus(data.status);
+        }
+      }
+    } catch (_) {}
+  };
+
   useEffect(() => {
     let unsubscribe: () => void;
     try {
       unsubscribe = listenToSiteConfig((siteConf) => {
-        if (siteConf && siteConf.systemSettings) {
-          setSettings(prev => ({
-            ...DEFAULT_SYSTEM_SETTINGS,
-            ...siteConf.systemSettings,
-            paymentGateways: {
-              ...DEFAULT_SYSTEM_SETTINGS.paymentGateways,
-              ...(siteConf.systemSettings.paymentGateways || {})
-            },
-            customApiKeys: siteConf.systemSettings.customApiKeys || DEFAULT_SYSTEM_SETTINGS.customApiKeys,
-            subSites: siteConf.systemSettings.subSites || DEFAULT_SYSTEM_SETTINGS.subSites
-          }));
-        } else {
-          const cached = localStorage.getItem('alaa_master_system_settings');
-          if (cached) {
-            try {
-              const parsed = JSON.parse(cached);
-              setSettings(prev => ({
-                ...DEFAULT_SYSTEM_SETTINGS,
-                ...parsed,
-                paymentGateways: {
-                  ...DEFAULT_SYSTEM_SETTINGS.paymentGateways,
-                  ...(parsed.paymentGateways || {})
-                }
-              }));
-            } catch (_) {}
+        if (siteConf) {
+          const pub = siteConf.paymentPublic || (siteConf.systemSettings as any)?.paymentPublic || DEFAULT_PAYMENT_PUBLIC_CONFIG;
+          const loadedAccounts = Array.isArray(pub?.bankTransfer?.accounts) && pub.bankTransfer.accounts.length > 0
+            ? pub.bankTransfer.accounts
+            : [{ ...DEFAULT_EMPTY_BANK_ACCOUNT }];
+          setBankAccounts(loadedAccounts);
+          setWesternUnion({
+            ...DEFAULT_WESTERN_UNION_CONFIG,
+            ...(pub?.westernUnion || {}),
+          });
+          setActiveProvider(pub?.activeProvider || 'none');
+          setProviderReady(Boolean(pub?.providerReady));
+          setProviderMode(pub?.providerMode || 'sandbox');
+
+          if (siteConf.systemSettings) {
+            setSettings(prev => ({
+              ...DEFAULT_SYSTEM_SETTINGS,
+              ...siteConf.systemSettings,
+              paymentGateways: {
+                ...DEFAULT_SYSTEM_SETTINGS.paymentGateways,
+                ...(siteConf.systemSettings.paymentGateways || {}),
+                cashOnDelivery: pub?.cashOnDelivery || siteConf.systemSettings.paymentGateways?.cashOnDelivery || DEFAULT_PAYMENT_PUBLIC_CONFIG.cashOnDelivery,
+              },
+              subSites: siteConf.systemSettings.subSites || []
+            }));
           }
         }
         setLoading(false);
@@ -274,43 +458,94 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
     } catch (e) {
       setLoading(false);
     }
+    fetchVaultStatus();
     return () => {
       if (unsubscribe) unsubscribe();
     };
   }, []);
 
-  // Save All Settings
+  // Validate all enabled bank accounts before saving public settings
   const handleSaveAllSettings = async () => {
+    const newErrors: Record<string, string> = {};
+    const validatedAccounts: BankAccountConfig[] = bankAccounts.map((acc, idx) => {
+      const isEnabled = Boolean(acc.enabled);
+      const trimmedIban = String(acc.iban || '').trim();
+      if (isEnabled || trimmedIban.length > 0) {
+        const check = validateTurkishIban(trimmedIban);
+        if (!check.valid) {
+          newErrors[acc.id || String(idx)] = isAr ? (check.reasonAr || 'رقم الآيبان غير صالح') : (check.reasonTr || 'Geçersiz IBAN');
+        }
+        if (isEnabled && (!String(acc.bankName || '').trim() || !String(acc.accountHolder || '').trim())) {
+          newErrors[acc.id || String(idx)] = isAr
+            ? 'يرجى إدخال اسم البنك واسم صاحب الحساب للحساب المفعل.'
+            : 'Aktif hesap için banka adı ve hesap sahibi zorunludur.';
+        }
+        return {
+          ...acc,
+          iban: check.valid ? check.formatted : trimmedIban,
+          sortOrder: typeof acc.sortOrder === 'number' ? acc.sortOrder : idx + 1,
+        };
+      }
+      return {
+        ...acc,
+        enabled: false,
+        isActive: false,
+        sortOrder: typeof acc.sortOrder === 'number' ? acc.sortOrder : idx + 1,
+      };
+    });
+
+    setIbanErrors(newErrors);
+    if (Object.keys(newErrors).length > 0) {
+      if (showToast) {
+        showToast(
+          isAr
+            ? '❌ يوجد خطأ في رقم الآيبان (IBAN) أو بيانات الحساب البنكي. يرجى تصحيحه قبل الحفظ.'
+            : '❌ IBAN numarası veya banka hesap bilgilerinde hata var. Lütfen düzeltin.',
+          'error'
+        );
+      }
+      return;
+    }
+
     setIsSaving(true);
     try {
       const currentConfig = await getSiteConfigFromFirestore();
+      const rawToSanitize = {
+        ...settings,
+        paymentPublic: {
+          bankTransfer: {
+            enabled: settings.paymentGateways.bankTransfer.enabled,
+            accounts: validatedAccounts,
+            instructionsAr: settings.paymentGateways.bankTransfer.notesAr || DEFAULT_PAYMENT_PUBLIC_CONFIG.bankTransfer.instructionsAr,
+            instructionsTr: settings.paymentGateways.bankTransfer.notesTr || DEFAULT_PAYMENT_PUBLIC_CONFIG.bankTransfer.instructionsTr,
+          },
+          westernUnion,
+          cashOnDelivery: settings.paymentGateways.cashOnDelivery,
+          activeProvider,
+          providerReady: activeProvider === 'none' ? false : providerReady,
+          providerMode,
+        },
+      };
+
+      const sanitizedSystem = sanitizePublicSettings(rawToSanitize);
+
       const updatedConfig: SiteConfig = {
         ...currentConfig,
-        systemSettings: settings,
+        paymentPublic: sanitizedSystem.paymentPublic,
+        systemSettings: sanitizedSystem,
         lastUpdated: new Date().toISOString()
       };
 
       await saveSiteConfigToFirestore(updatedConfig);
+      setBankAccounts(sanitizedSystem.paymentPublic.bankTransfer.accounts);
 
-      localStorage.setItem('alaa_master_system_settings', JSON.stringify(settings));
-      
-      // Save specific keys for direct local app compatibility
-      if (settings.vapiVoice.publicKey) {
-        localStorage.setItem('VITE_VAPI_PUBLIC_KEY', settings.vapiVoice.publicKey);
-        localStorage.setItem('alaa_vapi_public_key', settings.vapiVoice.publicKey);
-      }
-      if (settings.vapiVoice.assistantId) {
-        localStorage.setItem('VITE_VAPI_ASSISTANT_ID', settings.vapiVoice.assistantId);
-        localStorage.setItem('alaa_vapi_assistant_id', settings.vapiVoice.assistantId);
-      }
-
-      window.dispatchEvent(new CustomEvent('alaa-system-settings-updated', { detail: settings }));
+      window.dispatchEvent(new CustomEvent('alaa-system-settings-updated', { detail: sanitizedSystem }));
 
       if (showToast) {
         showToast(
           isAr
-            ? 'تم حفظ ومزامنة كافة إعدادات المنظومة ومفاتيح الدفع والـ API سحابياً بنجاح! 💾'
-            : 'Tüm sistem, ödeme ve API ayarları başarıyla kaydedildi! 💾',
+            ? 'تم حفظ ومزامنة الإعدادات العامة والحسابات البنكية بأمان تام! 💾'
+            : 'Genel ayarlar ve banka hesapları güvenle kaydedildi! 💾',
           'success'
         );
       }
@@ -325,6 +560,159 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
       }
     } finally {
       setIsSaving(false);
+    }
+  };
+
+  // Save Secrets Strictly to Server API Vault (POST /api/admin/save-api-vault)
+  const handleSaveVaultSecretsToServer = async () => {
+    setIsSavingVault(true);
+    try {
+      const token = await auth.currentUser?.getIdToken();
+      if (!token) {
+        throw new Error(isAr ? 'يرجى تسجيل الدخول كمدير عام (Super Admin).' : 'Lütfen Süper Yönetici olarak giriş yapın.');
+      }
+
+      const payload: Record<string, any> = {
+        activeProvider,
+        mode: providerMode,
+        iyzico: {
+          ...(vaultInputs.iyzicoApiKey.trim() ? { apiKey: vaultInputs.iyzicoApiKey.trim() } : {}),
+          ...(vaultInputs.iyzicoSecretKey.trim() ? { secretKey: vaultInputs.iyzicoSecretKey.trim() } : {}),
+          baseUrl: vaultInputs.iyzicoBaseUrl.trim() || (providerMode === 'live' ? 'https://api.iyzipay.com' : 'https://sandbox-api.iyzipay.com'),
+        },
+        paytr: {
+          ...(vaultInputs.paytrMerchantId.trim() ? { merchantId: vaultInputs.paytrMerchantId.trim() } : {}),
+          ...(vaultInputs.paytrMerchantKey.trim() ? { merchantKey: vaultInputs.paytrMerchantKey.trim() } : {}),
+          ...(vaultInputs.paytrMerchantSalt.trim() ? { merchantSalt: vaultInputs.paytrMerchantSalt.trim() } : {}),
+        },
+        stripe: {
+          ...(vaultInputs.stripeSecretKey.trim() ? { secretKey: vaultInputs.stripeSecretKey.trim() } : {}),
+          ...(vaultInputs.stripeWebhookSecret.trim() ? { webhookSecret: vaultInputs.stripeWebhookSecret.trim() } : {}),
+          ...(vaultInputs.stripePublishableKey.trim() ? { publishableKey: vaultInputs.stripePublishableKey.trim() } : {}),
+        },
+        ...(vaultInputs.geminiApiKey.trim() ? { gemini: { apiKey: vaultInputs.geminiApiKey.trim(), enabled: true } } : {}),
+        ...(vaultInputs.googleMapsServerKey.trim() ? { googleMaps: { apiKey: vaultInputs.googleMapsServerKey.trim(), enabled: true } } : {}),
+        ...(vaultInputs.resendApiKey.trim() ? { resend: { apiKey: vaultInputs.resendApiKey.trim(), enabled: true } } : {}),
+        ...(vaultInputs.saasSecretKey.trim() ? { saasMaster: { secretKey: vaultInputs.saasSecretKey.trim(), enabled: true } } : {}),
+      };
+
+      const resp = await fetch('/api/admin/save-api-vault', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify(payload),
+      });
+
+      const data = await resp.json();
+      if (!resp.ok) {
+        throw new Error(data.error || 'Failed to save API vault');
+      }
+
+      // Clear sensitive inputs from browser memory immediately after server vault storage
+      setVaultInputs(prev => ({
+        ...prev,
+        iyzicoApiKey: '',
+        iyzicoSecretKey: '',
+        paytrMerchantKey: '',
+        paytrMerchantSalt: '',
+        stripeSecretKey: '',
+        stripeWebhookSecret: '',
+        geminiApiKey: '',
+        googleMapsServerKey: '',
+        resendApiKey: '',
+        saasSecretKey: '',
+      }));
+
+      await fetchVaultStatus();
+      if (showToast) {
+        showToast(
+          isAr
+            ? '🔒 تم حفظ المفاتيح السرية في خزنة الخادم (settings/api_vault) بنجاح!'
+            : '🔒 Gizli anahtarlar sunucu kasasına (settings/api_vault) başarıyla kaydedildi!',
+          'success'
+        );
+      }
+    } catch (err: any) {
+      if (showToast) {
+        showToast(err.message || (isAr ? 'فشل حفظ المفاتيح السرية' : 'Anahtarlar kaydedilemedi'), 'error');
+      }
+    } finally {
+      setIsSavingVault(false);
+    }
+  };
+
+  // Test Active Payment Provider Connection (POST /api/admin/test-payment-provider)
+  const handleTestPaymentProvider = async () => {
+    setIsTestingProvider(true);
+    try {
+      const token = await auth.currentUser?.getIdToken();
+      const resp = await fetch('/api/admin/test-payment-provider', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({ provider: activeProvider, mode: providerMode }),
+      });
+      const data = await resp.json();
+      if (resp.ok && data.ok) {
+        setProviderReady(true);
+        if (showToast) {
+          showToast(isAr ? data.messageAr : data.messageTr, 'success');
+        }
+      } else {
+        setProviderReady(false);
+        if (showToast) {
+          showToast(
+            (isAr ? data.messageAr : data.messageTr) || data.error || (isAr ? 'فشل اختبار الاتصال بالمزوّد' : 'Bağlantı testi başarısız'),
+            'error'
+          );
+        }
+      }
+    } catch (err: any) {
+      setProviderReady(false);
+      if (showToast) {
+        showToast(err.message || (isAr ? 'تعذر الاتصال بالخادم' : 'Sunucuya bağlanılamadı'), 'error');
+      }
+    } finally {
+      setIsTestingProvider(false);
+    }
+  };
+
+  // Scrub Public Config of Any Legacy Secrets (POST /api/admin/scrub-public-config)
+  const handleScrubPublicConfig = async () => {
+    setIsScrubbingPublicConfig(true);
+    setScrubReport(null);
+    try {
+      const token = await auth.currentUser?.getIdToken();
+      const resp = await fetch('/api/admin/scrub-public-config', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+      });
+      const data = await resp.json();
+      if (!resp.ok) {
+        throw new Error(data.error || 'Failed to scrub public config');
+      }
+      setScrubReport(Array.isArray(data.cleanedPaths) ? data.cleanedPaths : []);
+      if (showToast) {
+        showToast(
+          isAr
+            ? `🧹 تم فحص وتنظيف الوثائق العامة بنجاح (${(data.cleanedPaths || []).length} مسار تم تطهيره).`
+            : `🧹 Genel yapılandırma belgeleri temizlendi (${(data.cleanedPaths || []).length} alan).`,
+          'success'
+        );
+      }
+    } catch (err: any) {
+      if (showToast) {
+        showToast(err.message || (isAr ? 'فشل تنظيف الإعدادات العامة' : 'Temizleme başarısız'), 'error');
+      }
+    } finally {
+      setIsScrubbingPublicConfig(false);
     }
   };
 
@@ -412,69 +800,11 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
     }
   };
 
-  const [isPurgingCards, setIsPurgingCards] = useState<boolean>(false);
-
-  const handlePurgeSavedCards = async () => {
-    const confirmMsg = isAr
-      ? '⚠️ إجراء أمني حرج:\nهل أنت متأكد من حذف كافة مستندات بطاقات الدفع القديمة (savedCards) نهائياً من قاعدة البيانات والذاكرة المحلية؟'
-      : '⚠️ Kritik Güvenlik İşlemi:\nTüm eski kayıtlı kartları kalıcı olarak silmek istediğinizden emin misiniz?';
-
-    if (!window.confirm(confirmMsg)) return;
-
-    try {
-      setIsPurgingCards(true);
-      if (showToast) showToast(isAr ? '⏳ جاري حذف وتطهير بطاقات الدفع القديمة...' : '⏳ Eski kartlar siliniyor...', 'info');
-
-      const token = await auth.currentUser?.getIdToken();
-      let serverSuccess = false;
-      let count = 0;
-
-      try {
-        const resp = await fetch('/api/admin/purge-saved-cards', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            ...(token ? { 'Authorization': `Bearer ${token}` } : {})
-          }
-        });
-        if (resp.ok) {
-          const data = await resp.json();
-          serverSuccess = true;
-          count = data.deletedCount || 0;
-        }
-      } catch (e) {
-        console.warn('Server purge endpoint failed, falling back to client firestore purge:', e);
-      }
-
-      if (!serverSuccess) {
-        count = 0;
-      }
-
-      localStorage.removeItem('alaa_saved_cards_v3');
-
-      if (showToast) {
-        showToast(
-          isAr 
-            ? `✅ تم حذف وتطهير (${count}) بطاقة قديمة بنجاح من قاعدة البيانات والذاكرة المحلية!` 
-            : `✅ (${count}) eski kart başarıyla silindi ve temizlendi!`,
-          'success'
-        );
-      }
-    } catch (err: any) {
-      console.error('Failed to purge saved cards:', err);
-      if (showToast) {
-        showToast(isAr ? '❌ فشل حذف البطاقات: ' + (err.message || '') : '❌ Kartlar silinemedi', 'error');
-      }
-    } finally {
-      setIsPurgingCards(false);
-    }
-  };
-
   // Sub-site Management Handlers
   const handleAddSubSite = (e: React.FormEvent) => {
     e.preventDefault();
     if (!newSubSite.name || !newSubSite.url) {
-      alert(isAr ? 'يرجى إدخال اسم الموقع ورابط الدومين' : 'Lütfen site adı ve URL girin');
+      showToast?.(isAr ? 'يرجى إدخال اسم الموقع ورابط الدومين' : 'Lütfen site adı ve URL girin', 'error');
       return;
     }
 
@@ -609,7 +939,7 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
               <i className="fas fa-credit-card"></i>
             </div>
             <div className="truncate">
-              <div className="text-[9px] text-slate-400 font-bold leading-tight">{isAr ? 'بوابات الدفع' : 'Ödeme Ağ Geçitleri'}</div>
+              <div className="text-[11px] text-slate-400 font-bold leading-tight">{isAr ? 'بوابات الدفع' : 'Ödeme Ağ Geçitleri'}</div>
               <div className="text-[11px] font-black text-slate-800 truncate">
                 {settings.paymentGateways.iyzico.enabled ? 'Iyzico ' : ''}
                 {settings.paymentGateways.bankTransfer.enabled ? '• Havale' : ''}
@@ -622,7 +952,7 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
               <i className="fas fa-key"></i>
             </div>
             <div className="truncate">
-              <div className="text-[9px] text-slate-400 font-bold leading-tight">{isAr ? 'مفاتيح API المسجلة' : 'API Anahtarları'}</div>
+              <div className="text-[11px] text-slate-400 font-bold leading-tight">{isAr ? 'مفاتيح API المسجلة' : 'API Anahtarları'}</div>
               <div className="text-[11px] font-black text-slate-800 truncate">
                 {(settings.customApiKeys?.length || 0) + 4} {isAr ? 'خدمات' : 'Servis'}
               </div>
@@ -634,7 +964,7 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
               <i className="fas fa-network-wired"></i>
             </div>
             <div className="truncate">
-              <div className="text-[9px] text-slate-400 font-bold leading-tight">{isAr ? 'المواقع الفرعية' : 'Alt Siteler'}</div>
+              <div className="text-[11px] text-slate-400 font-bold leading-tight">{isAr ? 'المواقع الفرعية' : 'Alt Siteler'}</div>
               <div className="text-[11px] font-black text-slate-800 truncate">{settings.subSites.length} {isAr ? 'فروع' : 'Şube'}</div>
             </div>
           </div>
@@ -644,7 +974,7 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
               <i className="fas fa-microphone"></i>
             </div>
             <div className="truncate">
-              <div className="text-[9px] text-slate-400 font-bold leading-tight">{isAr ? 'المساعد الصوتي Vapi' : 'Vapi Asistan'}</div>
+              <div className="text-[11px] text-slate-400 font-bold leading-tight">{isAr ? 'المساعد الصوتي Vapi' : 'Vapi Asistan'}</div>
               <div className="text-[11px] font-black text-slate-800 truncate">{settings.vapiVoice.enabled ? (isAr ? 'جاهز ومتصل' : 'Hazır & Aktif') : (isAr ? 'معطل' : 'Devre Dışı')}</div>
             </div>
           </div>
@@ -690,7 +1020,7 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
         >
           <i className="fas fa-network-wired text-blue-600 text-xs"></i>
           <span>{isAr ? '3. المواقع الفرعية والفروع' : '3. Alt Siteler & Şubeler'}</span>
-          <span className="bg-blue-100 text-blue-900 text-[9px] px-1.5 py-0.2 rounded-full font-mono">
+          <span className="bg-blue-100 text-slate-900 text-[11px] px-1.5 py-0.2 rounded-full font-mono">
             {settings.subSites.length}
           </span>
         </button>
@@ -736,6 +1066,19 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
 
         <button
           type="button"
+          onClick={() => setActiveSubTab('printer')}
+          className={`flex items-center gap-1.5 py-1.5 px-3 rounded-lg font-black text-xs transition cursor-pointer whitespace-nowrap ${
+            activeSubTab === 'printer'
+              ? 'bg-white text-slate-900 shadow-2xs border border-slate-200/60'
+              : 'text-slate-600 hover:text-slate-900 hover:bg-white/50'
+          }`}
+        >
+          <i className="fas fa-print text-amber-500 text-xs"></i>
+          <span>{isAr ? '7. إعدادات الطابعة والطباعة الحرارية' : '7. Yazıcı & Baskı Ayarları'}</span>
+        </button>
+
+        <button
+          type="button"
           onClick={() => setActiveSubTab('backup')}
           className={`flex items-center gap-1.5 py-1.5 px-3 rounded-lg font-black text-xs transition cursor-pointer whitespace-nowrap ${
             activeSubTab === 'backup'
@@ -744,7 +1087,7 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
           }`}
         >
           <i className="fas fa-database text-slate-600 text-xs"></i>
-          <span>{isAr ? '7. النسخ الاحتياطي' : '7. Yedekleme'}</span>
+          <span>{isAr ? '8. النسخ الاحتياطي وتصفير التجارب' : '8. Yedekleme & Sıfırlama'}</span>
         </button>
       </div>
 
@@ -838,6 +1181,45 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
                 <option value="EUR">€ اليورو (EUR)</option>
                 <option value="SAR">ر.س الريال السعودي (SAR)</option>
               </select>
+            </div>
+
+            <div>
+              <label className="block text-[10px] font-bold text-slate-600 mb-1">
+                {isAr ? 'الاسم التجاري القانوني:' : 'Resmi Şirket Unvanı:'}
+              </label>
+              <input
+                type="text"
+                value={settings.legalName || ''}
+                onChange={(e) => setSettings({ ...settings, legalName: e.target.value })}
+                placeholder="ALAA REKLAM VE MATBAA SAN. TİC. LTD. ŞTİ."
+                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 text-xs text-slate-800 focus:bg-white focus:border-amber-500 focus:outline-none transition"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[10px] font-bold text-slate-600 mb-1">
+                {isAr ? 'الدائرة الضريبية (Vergi Dairesi):' : 'Vergi Dairesi:'}
+              </label>
+              <input
+                type="text"
+                value={settings.taxOffice || ''}
+                onChange={(e) => setSettings({ ...settings, taxOffice: e.target.value })}
+                placeholder="Mersin Uray Vergi Dairesi"
+                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 text-xs text-slate-800 focus:bg-white focus:border-amber-500 focus:outline-none transition"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[10px] font-bold text-slate-600 mb-1">
+                {isAr ? 'الرقم الضريبي الرسمي (Vergi No):' : 'Vergi Kimlik No:'}
+              </label>
+              <input
+                type="text"
+                value={settings.taxNumber || ''}
+                onChange={(e) => setSettings({ ...settings, taxNumber: e.target.value })}
+                placeholder="981722594325"
+                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 text-xs text-slate-800 focus:bg-white focus:border-amber-500 focus:outline-none transition font-mono"
+              />
             </div>
           </div>
 
@@ -938,352 +1320,633 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
       {/* ============================================================== */}
       {/* 💳 TAB 2: PAYMENT GATEWAYS & SETTINGS (Compact 2x2 Grid) */}
       {/* ============================================================== */}
+      {/* ============================================================== */}
+      {/* 💳 TAB 2: PAYMENT GATEWAYS, BANK ACCOUNTS & WESTERN UNION */}
+      {/* ============================================================== */}
       {activeSubTab === 'payments' && (
-        <div className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200/80 shadow-2xs space-y-3.5">
-          <div className="border-b border-slate-100 pb-2.5 flex items-center justify-between">
-            <h2 className="text-sm font-black text-slate-900 flex items-center gap-2">
-              <i className="fas fa-credit-card text-emerald-600"></i>
-              <span>{isAr ? 'بوابات وطرق الدفع الإلكتروني والبنكي' : 'Ödeme Ağ Geçitleri ve Yöntemleri'}</span>
-            </h2>
-            <span className="text-[11px] text-slate-400">
-              {isAr ? 'إدارة بوابات الدفع والتحويل البنكي' : 'Canlı ödeme altyapısı'}
-            </span>
+        <div className="bg-white rounded-2xl p-4 sm:p-5 border border-zinc-200/80 shadow-2xs space-y-5">
+          <div className="border-b border-zinc-100 pb-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-black text-zinc-900 flex items-center gap-2">
+                <i className="fas fa-university text-orange-500"></i>
+                <span>{isAr ? 'إدارة الحسابات البنكية، Western Union، وبوابة الدفع الإلكتروني' : 'Banka Hesapları, Western Union ve Ödeme Ağ Geçidi'}</span>
+              </h2>
+              <p className="text-[11px] text-zinc-500 mt-0.5">
+                {isAr
+                  ? 'أي تعديل في الحسابات البنكية أو Western Union يظهر فوراً للعملاء في صفحة الدفع بعد الضغط على حفظ الإعدادات.'
+                  : 'Banka hesapları veya Western Union değişiklikleri kaydedildiğinde ödeme sayfasında anında güncellenir.'}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={handleSaveAllSettings}
+              disabled={isSaving}
+              className="px-4 py-2 bg-orange-500 hover:bg-orange-600 text-white font-black text-xs rounded-xl transition cursor-pointer flex items-center gap-1.5 shrink-0 disabled:opacity-50"
+            >
+              <i className={`fas ${isSaving ? 'fa-spinner fa-spin' : 'fa-save'}`}></i>
+              <span>{isAr ? 'حفظ إعدادات الدفع العامة' : 'Ödeme Ayarlarını Kaydet'}</span>
+            </button>
           </div>
 
-          {/* 🛡️ Compact Production Configuration & Webhook Monitor Card */}
-          <div className="bg-slate-900 text-white rounded-xl p-3 border border-slate-800 space-y-2.5">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-800 pb-2">
-              <div className="flex items-center gap-2">
-                <div className="w-7 h-7 rounded-lg bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 flex items-center justify-center font-black text-xs shrink-0">
-                  <i className="fas fa-shield-alt"></i>
+          {/* 1. Bank Transfer / Multi-IBAN Accounts Manager (Section 1.2 & 1.5) */}
+          <div className="bg-zinc-50/80 rounded-2xl p-4 border border-zinc-200/90 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-zinc-200/70 pb-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center font-black text-sm shrink-0">
+                  <i className="fas fa-university"></i>
                 </div>
                 <div>
-                  <h3 className="text-xs font-black text-white flex items-center gap-2">
-                    <span>{isAr ? 'بيئة الإنتاج المالي (Live Production)' : 'Canlı Finans Ortamı'}</span>
-                    <span className="bg-emerald-500/20 text-emerald-400 text-[9px] font-black px-1.5 py-0.2 rounded-md border border-emerald-500/30">
-                      LIVE
-                    </span>
+                  <h3 className="text-xs sm:text-sm font-black text-zinc-900">
+                    {isAr ? 'التحويل البنكي (Havale / EFT) — الحسابات البنكية الرسمية' : 'Banka Havalesi / EFT — Resmi Banka Hesapları'}
                   </h3>
+                  <p className="text-[11px] text-zinc-500">
+                    {isAr
+                      ? 'يتم التحقق من صحة كل IBAN تركي (TR + 24 رقماً + خوارزمية ISO 7064 Mod-97) قبل الحفظ. الحسابات المفعلة فقط تظهر للعملاء.'
+                      : 'Her Türk IBAN numarası (TR + 24 rakam + ISO 7064 Mod-97) kaydedilmeden önce doğrulanır. Sadece aktif hesaplar müşterilere gösterilir.'}
+                  </p>
                 </div>
               </div>
-              
-              {/* Official Webhook URL Bar */}
-              <div className="flex items-center gap-2">
-                <code className="text-[10px] font-mono font-bold text-amber-300 bg-slate-950 px-2 py-1 rounded-md border border-slate-800 truncate max-w-xs">
-                  https://reklam-alaa.web.app/api/webhooks/payment
-                </code>
-                <button
-                  type="button"
-                  onClick={() => {
-                    navigator.clipboard.writeText('https://reklam-alaa.web.app/api/webhooks/payment');
-                    if (showToast) {
-                      showToast(isAr ? '📋 تم نسخ رابط الـ Webhook' : '📋 Webhook kopyalandı', 'success');
-                    }
-                  }}
-                  className="px-2 py-1 bg-slate-800 hover:bg-slate-700 text-white rounded-lg text-[10px] font-bold shrink-0 flex items-center gap-1 transition cursor-pointer"
-                >
-                  <i className="fas fa-copy text-[9px]"></i>
-                  <span>{isAr ? 'نسخ' : 'Kopyala'}</span>
-                </button>
-              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  const nextOrder = bankAccounts.length + 1;
+                  setBankAccounts([
+                    ...bankAccounts,
+                    {
+                      ...DEFAULT_EMPTY_BANK_ACCOUNT,
+                      id: `bank_${Date.now()}`,
+                      sortOrder: nextOrder,
+                    },
+                  ]);
+                }}
+                className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-black transition cursor-pointer flex items-center gap-1.5 shrink-0"
+              >
+                <i className="fas fa-plus"></i>
+                <span>{isAr ? 'إضافة حساب بنكي جديد' : 'Yeni Banka Hesabı Ekle'}</span>
+              </button>
             </div>
 
-            <div className="grid grid-cols-3 gap-2 text-center text-xs">
-              <div className="p-1.5 bg-slate-800/80 rounded-lg border border-slate-700/60">
-                <span className="text-[9px] text-slate-400 block font-bold truncate">{isAr ? 'النمط:' : 'Mod:'}</span>
-                <span className="font-mono font-black text-emerald-400 text-[11px]">production</span>
-              </div>
-              <div className="p-1.5 bg-slate-800/80 rounded-lg border border-slate-700/60">
-                <span className="text-[9px] text-slate-400 block font-bold truncate">{isAr ? 'التوقيع:' : 'İmza:'}</span>
-                <span className="font-mono font-black text-blue-400 text-[11px]">HMAC-SHA256</span>
-              </div>
-              <div className="p-1.5 bg-slate-800/80 rounded-lg border border-slate-700/60">
-                <span className="text-[9px] text-slate-400 block font-bold truncate">{isAr ? 'البيانات:' : 'Veri:'}</span>
-                <span className="font-mono font-black text-amber-400 text-[11px]">Real 100%</span>
-              </div>
+            <div className="space-y-3">
+              {bankAccounts.map((acc, idx) => {
+                const errText = ibanErrors[acc.id || String(idx)];
+                return (
+                  <div
+                    key={acc.id || idx}
+                    className={`p-3.5 bg-white rounded-xl border ${
+                      errText ? 'border-rose-400 bg-rose-50/20' : acc.enabled ? 'border-emerald-300' : 'border-zinc-200'
+                    } space-y-3`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-100 pb-2">
+                      <div className="flex items-center gap-2">
+                        <span className="px-2 py-0.5 rounded-md bg-zinc-100 text-zinc-700 font-mono text-[11px] font-black">
+                          #{idx + 1}
+                        </span>
+                        <label className="flex items-center gap-2 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(acc.enabled)}
+                            onChange={(e) => {
+                              const next = [...bankAccounts];
+                              next[idx] = { ...acc, enabled: e.target.checked, isActive: e.target.checked };
+                              setBankAccounts(next);
+                            }}
+                            className="w-4 h-4 accent-emerald-600 rounded cursor-pointer"
+                          />
+                          <span className={`text-xs font-black ${acc.enabled ? 'text-emerald-700' : 'text-zinc-500'}`}>
+                            {acc.enabled
+                              ? (isAr ? '✅ مفعّل (يظهر للعملاء في الدفع)' : '✅ Aktif (Ödeme sayfasında görünür)')
+                              : (isAr ? '⚪ معطّل (مخفي عن العملاء)' : '⚪ Pasif (Müşterilerden gizli)')}
+                          </span>
+                        </label>
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        <label className="text-[10px] font-bold text-zinc-500">
+                          {isAr ? 'الترتيب:' : 'Sıra:'}
+                        </label>
+                        <input
+                          type="number"
+                          min="1"
+                          value={acc.sortOrder ?? idx + 1}
+                          onChange={(e) => {
+                            const next = [...bankAccounts];
+                            next[idx] = { ...acc, sortOrder: Number(e.target.value) || 1 };
+                            setBankAccounts(next);
+                          }}
+                          className="w-14 bg-zinc-50 border border-zinc-200 rounded-lg px-2 py-1 text-xs font-mono font-bold text-center"
+                        />
+                        {bankAccounts.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setBankAccounts(bankAccounts.filter((_, i) => i !== idx));
+                            }}
+                            className="px-2.5 py-1 bg-rose-50 hover:bg-rose-100 text-rose-600 rounded-lg text-xs font-bold transition cursor-pointer"
+                          >
+                            <i className="fas fa-trash-alt"></i>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div>
+                        <label className="block text-[10px] font-bold text-zinc-600 mb-1">
+                          {isAr ? 'اسم البنك (Bank Name):' : 'Banka Adı:'}
+                        </label>
+                        <input
+                          type="text"
+                          value={acc.bankName}
+                          placeholder={isAr ? 'أدخل اسم البنك الرسمي' : 'Banka adını giriniz'}
+                          onChange={(e) => {
+                            const next = [...bankAccounts];
+                            next[idx] = { ...acc, bankName: e.target.value };
+                            setBankAccounts(next);
+                          }}
+                          className="w-full bg-zinc-50 border border-zinc-200 rounded-lg px-2.5 py-1.5 text-xs font-bold text-zinc-900"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-[10px] font-bold text-zinc-600 mb-1">
+                          {isAr ? 'اسم صاحب الحساب (Account Holder):' : 'Hesap Sahibi:'}
+                        </label>
+                        <input
+                          type="text"
+                          value={acc.accountHolder}
+                          placeholder={isAr ? 'الاسم الرسمي لصاحب الحساب' : 'Resmi hesap sahibi adı'}
+                          onChange={(e) => {
+                            const next = [...bankAccounts];
+                            next[idx] = { ...acc, accountHolder: e.target.value };
+                            setBankAccounts(next);
+                          }}
+                          className="w-full bg-zinc-50 border border-zinc-200 rounded-lg px-2.5 py-1.5 text-xs font-bold text-zinc-900"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-[10px] font-bold text-zinc-600 mb-1">
+                          {isAr ? 'العملة (Currency):' : 'Para Birimi:'}
+                        </label>
+                        <select
+                          value={acc.currency || 'TRY'}
+                          onChange={(e) => {
+                            const next = [...bankAccounts];
+                            next[idx] = { ...acc, currency: e.target.value as 'TRY' | 'USD' | 'EUR' };
+                            setBankAccounts(next);
+                          }}
+                          className="w-full bg-zinc-50 border border-zinc-200 rounded-lg px-2.5 py-1.5 text-xs font-bold text-zinc-900"
+                        >
+                          <option value="TRY">TRY (TL)</option>
+                          <option value="USD">USD ($)</option>
+                          <option value="EUR">EUR (€)</option>
+                        </select>
+                      </div>
+
+                      <div className="sm:col-span-2">
+                        <label className="block text-[10px] font-bold text-zinc-600 mb-1">
+                          {isAr ? 'رقم الآيبان التركي (IBAN — 26 خانة):' : 'Türk IBAN Numarası (26 Karakter):'}
+                        </label>
+                        <input
+                          type="text"
+                          dir="ltr"
+                          value={acc.iban}
+                          placeholder="TR.."
+                          onChange={(e) => {
+                            const next = [...bankAccounts];
+                            next[idx] = { ...acc, iban: e.target.value };
+                            setBankAccounts(next);
+                            if (ibanErrors[acc.id || String(idx)]) {
+                              const copy = { ...ibanErrors };
+                              delete copy[acc.id || String(idx)];
+                              setIbanErrors(copy);
+                            }
+                          }}
+                          className="w-full bg-zinc-50 border border-zinc-200 rounded-lg px-2.5 py-1.5 text-xs font-mono font-bold text-zinc-900"
+                        />
+                        {errText && (
+                          <p className="text-[11px] font-bold text-rose-600 mt-1 flex items-center gap-1">
+                            <i className="fas fa-exclamation-circle"></i>
+                            <span>{errText}</span>
+                          </p>
+                        )}
+                      </div>
+
+                      <div>
+                        <label className="block text-[10px] font-bold text-zinc-600 mb-1">
+                          {isAr ? 'معلومات الفرع / السويفت (اختياري):' : 'Şube / SWIFT (İsteğe Bağlı):'}
+                        </label>
+                        <input
+                          type="text"
+                          value={acc.branchInfo || ''}
+                          placeholder={isAr ? 'مثال: فرع مرسين' : 'Örn: Mersin Şubesi'}
+                          onChange={(e) => {
+                            const next = [...bankAccounts];
+                            next[idx] = { ...acc, branchInfo: e.target.value };
+                            setBankAccounts(next);
+                          }}
+                          className="w-full bg-zinc-50 border border-zinc-200 rounded-lg px-2.5 py-1.5 text-xs text-zinc-800"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-[10px] font-bold text-zinc-600 mb-1">
+                          {isAr ? 'ملاحظة للعميل (عربي):' : 'Müşteri Notu (Arapça):'}
+                        </label>
+                        <input
+                          type="text"
+                          value={acc.notesAr || ''}
+                          placeholder={isAr ? 'يرجى كتابة رقم الطلب في الشرح' : 'Açıklama notu (AR)'}
+                          onChange={(e) => {
+                            const next = [...bankAccounts];
+                            next[idx] = { ...acc, notesAr: e.target.value };
+                            setBankAccounts(next);
+                          }}
+                          className="w-full bg-zinc-50 border border-zinc-200 rounded-lg px-2.5 py-1.5 text-xs text-zinc-800"
+                        />
+                      </div>
+
+                      <div className="sm:col-span-2">
+                        <label className="block text-[10px] font-bold text-zinc-600 mb-1">
+                          {isAr ? 'ملاحظة للعميل (تركي):' : 'Müşteri Notu (Türkçe):'}
+                        </label>
+                        <input
+                          type="text"
+                          value={acc.notesTr || ''}
+                          placeholder="Lütfen açıklama kısmına sipariş numaranızı yazınız"
+                          onChange={(e) => {
+                            const next = [...bankAccounts];
+                            next[idx] = { ...acc, notesTr: e.target.value };
+                            setBankAccounts(next);
+                          }}
+                          className="w-full bg-zinc-50 border border-zinc-200 rounded-lg px-2.5 py-1.5 text-xs text-zinc-800"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           </div>
 
-          {/* 4 Gateways Compact 2x2 Grid */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
-            {/* 1. Iyzico Gateway Card */}
-            <div className="bg-slate-50/80 rounded-xl p-3.5 border border-slate-200/90 space-y-2.5">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <div className="w-8 h-8 rounded-lg bg-blue-600 text-white flex items-center justify-center font-black text-xs shrink-0">
-                    iyz
-                  </div>
-                  <div>
-                    <h3 className="text-xs font-black text-slate-900">Iyzico Gateway (تركيا)</h3>
-                    <p className="text-[10px] text-slate-500 leading-tight">{isAr ? 'بطاقات ائتمانية وتقسيط في تركيا' : 'Kredi kartı ve taksit altyapısı'}</p>
-                  </div>
+          {/* 2. Western Union Settings (Section 1.6) */}
+          <div className="bg-zinc-50/80 rounded-2xl p-4 border border-zinc-200/90 space-y-3">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-amber-500 text-zinc-950 flex items-center justify-center font-black text-xs shrink-0">
+                  WU
                 </div>
-
-                <div className="flex items-center gap-2">
-                  <span className="text-[10px] font-bold text-slate-600">{settings.paymentGateways.iyzico.enabled ? (isAr ? 'مفعلة' : 'Aktif') : (isAr ? 'معطلة' : 'Pasif')}</span>
-                  <label className="relative inline-flex items-center cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={settings.paymentGateways.iyzico.enabled}
-                      onChange={(e) => setSettings({
-                        ...settings,
-                        paymentGateways: {
-                          ...settings.paymentGateways,
-                          iyzico: { ...settings.paymentGateways.iyzico, enabled: e.target.checked }
-                        }
-                      })}
-                      className="sr-only peer"
-                    />
-                    <div className="w-9 h-5 bg-slate-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-emerald-600"></div>
-                  </label>
+                <div>
+                  <h3 className="text-xs sm:text-sm font-black text-zinc-900">
+                    {isAr ? 'تحويل ويسترن يونيون (Western Union)' : 'Western Union ile Ödeme'}
+                  </h3>
+                  <p className="text-[11px] text-zinc-500">
+                    {isAr
+                      ? 'يبقى مخفياً في صفحة الدفع حتى يتم تفعيله وتعبئة اسم المستلم والدولة والمدينة.'
+                      : 'Aktif edilip alıcı adı, ülke ve şehir doldurulana kadar ödeme sayfasında gizli kalır.'}
+                  </p>
                 </div>
               </div>
 
-              {settings.paymentGateways.iyzico.enabled && (
-                <div className="space-y-2 pt-2 border-t border-slate-200/70">
-                  <div>
-                    <label className="block text-[10px] font-bold text-slate-600 mb-0.5">
-                      Iyzico API Key:
-                    </label>
-                    <input
-                      type="text"
-                      placeholder="sandbox-..."
-                      value={settings.paymentGateways.iyzico.apiKey}
-                      onChange={(e) => setSettings({
-                        ...settings,
-                        paymentGateways: {
-                          ...settings.paymentGateways,
-                          iyzico: { ...settings.paymentGateways.iyzico, apiKey: e.target.value }
-                        }
-                      })}
-                      className="w-full bg-white border border-slate-200 rounded-lg px-2.5 py-1 text-xs font-mono text-slate-800"
-                    />
-                  </div>
-
-                  <label className="flex items-center gap-1.5 cursor-pointer text-[11px] font-bold text-slate-700 pt-0.5">
-                    <input
-                      type="checkbox"
-                      checked={settings.paymentGateways.iyzico.sandboxMode}
-                      onChange={(e) => setSettings({
-                        ...settings,
-                        paymentGateways: {
-                          ...settings.paymentGateways,
-                          iyzico: {
-                            ...settings.paymentGateways.iyzico,
-                            sandboxMode: e.target.checked,
-                            baseUrl: e.target.checked ? 'https://sandbox-api.iyzipay.com' : 'https://api.iyzipay.com'
-                          }
-                        }
-                      })}
-                      className="rounded"
-                    />
-                    <span>{isAr ? 'وضع التجربة (Sandbox Mode)' : 'Sandbox Modu'}</span>
-                  </label>
-                </div>
-              )}
+              <label className="flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={westernUnion.enabled}
+                  onChange={(e) => setWesternUnion({ ...westernUnion, enabled: e.target.checked })}
+                  className="w-4 h-4 accent-amber-500 rounded cursor-pointer"
+                />
+                <span className="text-xs font-black text-zinc-700">
+                  {westernUnion.enabled ? (isAr ? 'مفعّل' : 'Aktif') : (isAr ? 'معطّل' : 'Pasif')}
+                </span>
+              </label>
             </div>
 
-            {/* 2. Stripe Gateway Card */}
-            <div className="bg-slate-50/80 rounded-xl p-3.5 border border-slate-200/90 space-y-2.5">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <div className="w-8 h-8 rounded-lg bg-indigo-600 text-white flex items-center justify-center font-black text-xs shrink-0">
-                    <i className="fab fa-stripe-s"></i>
-                  </div>
-                  <div>
-                    <h3 className="text-xs font-black text-slate-900">Stripe Global Payments</h3>
-                    <p className="text-[10px] text-slate-500 leading-tight">{isAr ? 'المدفوعات الدولية والعملات الأجنبية' : 'Uluslararası ödemeler'}</p>
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-2">
-                  <span className="text-[10px] font-bold text-slate-600">{settings.paymentGateways.stripe.enabled ? (isAr ? 'مفعلة' : 'Aktif') : (isAr ? 'معطلة' : 'Pasif')}</span>
-                  <label className="relative inline-flex items-center cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={settings.paymentGateways.stripe.enabled}
-                      onChange={(e) => setSettings({
-                        ...settings,
-                        paymentGateways: {
-                          ...settings.paymentGateways,
-                          stripe: { ...settings.paymentGateways.stripe, enabled: e.target.checked }
-                        }
-                      })}
-                      className="sr-only peer"
-                    />
-                    <div className="w-9 h-5 bg-slate-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-emerald-600"></div>
-                  </label>
-                </div>
-              </div>
-
-              {settings.paymentGateways.stripe.enabled && (
-                <div className="pt-2 border-t border-slate-200/70">
-                  <label className="block text-[10px] font-bold text-slate-600 mb-0.5">
-                    Stripe Publishable Key:
+            {westernUnion.enabled && (
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-zinc-200/70">
+                <div>
+                  <label className="block text-[10px] font-bold text-zinc-600 mb-1">
+                    {isAr ? 'اسم المستلم الكامل (بالحروف اللاتينية):' : 'Alıcı Tam Adı:'}
                   </label>
                   <input
                     type="text"
-                    placeholder="pk_live_..."
-                    value={settings.paymentGateways.stripe.publishableKey}
-                    onChange={(e) => setSettings({
-                      ...settings,
-                      paymentGateways: {
-                        ...settings.paymentGateways,
-                        stripe: { ...settings.paymentGateways.stripe, publishableKey: e.target.value }
-                      }
-                    })}
-                    className="w-full bg-white border border-slate-200 rounded-lg px-2.5 py-1 text-xs font-mono text-slate-800"
+                    value={westernUnion.recipientName}
+                    onChange={(e) => setWesternUnion({ ...westernUnion, recipientName: e.target.value })}
+                    className="w-full bg-white border border-zinc-200 rounded-lg px-2.5 py-1.5 text-xs font-bold text-zinc-900"
                   />
                 </div>
-              )}
-            </div>
-
-            {/* 3. Bank Transfer / Havale Card */}
-            <div className="bg-slate-50/80 rounded-xl p-3.5 border border-slate-200/90 space-y-2.5">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <div className="w-8 h-8 rounded-lg bg-emerald-600 text-white flex items-center justify-center font-black text-xs shrink-0">
-                    <i className="fas fa-university"></i>
-                  </div>
-                  <div>
-                    <h3 className="text-xs font-black text-slate-900">{isAr ? 'التحويل البنكي (Havale / EFT)' : 'Havale / EFT'}</h3>
-                    <p className="text-[10px] text-slate-500 leading-tight">{isAr ? 'عرض الحساب البنكي والآيبان (IBAN)' : 'IBAN ve hesap bilgileri'}</p>
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-2">
-                  <span className="text-[10px] font-bold text-slate-600">{settings.paymentGateways.bankTransfer.enabled ? (isAr ? 'مفعلة' : 'Aktif') : (isAr ? 'معطلة' : 'Pasif')}</span>
-                  <label className="relative inline-flex items-center cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={settings.paymentGateways.bankTransfer.enabled}
-                      onChange={(e) => setSettings({
-                        ...settings,
-                        paymentGateways: {
-                          ...settings.paymentGateways,
-                          bankTransfer: { ...settings.paymentGateways.bankTransfer, enabled: e.target.checked }
-                        }
-                      })}
-                      className="sr-only peer"
-                    />
-                    <div className="w-9 h-5 bg-slate-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-emerald-600"></div>
-                  </label>
-                </div>
-              </div>
-
-              {settings.paymentGateways.bankTransfer.enabled && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2 border-t border-slate-200/70">
-                  <div>
-                    <label className="block text-[10px] font-bold text-slate-600 mb-0.5">
-                      {isAr ? 'اسم البنك:' : 'Banka Adı:'}
-                    </label>
-                    <input
-                      type="text"
-                      value={settings.paymentGateways.bankTransfer.bankName}
-                      onChange={(e) => setSettings({
-                        ...settings,
-                        paymentGateways: {
-                          ...settings.paymentGateways,
-                          bankTransfer: { ...settings.paymentGateways.bankTransfer, bankName: e.target.value }
-                        }
-                      })}
-                      className="w-full bg-white border border-slate-200 rounded-lg px-2 py-1 text-xs font-bold text-slate-800"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-[10px] font-bold text-slate-600 mb-0.5">
-                      {isAr ? 'اسم صاحب الحساب:' : 'Hesap Sahibi:'}
-                    </label>
-                    <input
-                      type="text"
-                      value={settings.paymentGateways.bankTransfer.accountHolder}
-                      onChange={(e) => setSettings({
-                        ...settings,
-                        paymentGateways: {
-                          ...settings.paymentGateways,
-                          bankTransfer: { ...settings.paymentGateways.bankTransfer, accountHolder: e.target.value }
-                        }
-                      })}
-                      className="w-full bg-white border border-slate-200 rounded-lg px-2 py-1 text-xs font-bold text-slate-800"
-                    />
-                  </div>
-
-                  <div className="sm:col-span-2">
-                    <label className="block text-[10px] font-bold text-slate-600 mb-0.5">
-                      {isAr ? 'رقم الآيبان (IBAN):' : 'IBAN Numarası:'}
-                    </label>
-                    <input
-                      type="text"
-                      value={settings.paymentGateways.bankTransfer.iban}
-                      onChange={(e) => setSettings({
-                        ...settings,
-                        paymentGateways: {
-                          ...settings.paymentGateways,
-                          bankTransfer: { ...settings.paymentGateways.bankTransfer, iban: e.target.value }
-                        }
-                      })}
-                      className="w-full bg-white border border-slate-200 rounded-lg px-2 py-1 text-xs font-mono font-bold text-slate-800"
-                    />
-                  </div>
-                </div>
-              )}
-            </div>
-
-            {/* 4. Cash on Delivery Card */}
-            <div className="bg-slate-50/80 rounded-xl p-3.5 border border-slate-200/90 space-y-2.5">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <div className="w-8 h-8 rounded-lg bg-amber-500 text-slate-950 flex items-center justify-center font-black text-xs shrink-0">
-                    <i className="fas fa-hand-holding-usd"></i>
-                  </div>
-                  <div>
-                    <h3 className="text-xs font-black text-slate-900">{isAr ? 'الدفع عند الاستلام (Kapıda Ödeme)' : 'Kapıda Ödeme'}</h3>
-                    <p className="text-[10px] text-slate-500 leading-tight">{isAr ? 'الدفع نقداً عند استلام الشحنة' : 'Teslimatta nakit ödeme'}</p>
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-2">
-                  <span className="text-[10px] font-bold text-slate-600">{settings.paymentGateways.cashOnDelivery.enabled ? (isAr ? 'مفعل' : 'Aktif') : (isAr ? 'معطل' : 'Pasif')}</span>
-                  <label className="relative inline-flex items-center cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={settings.paymentGateways.cashOnDelivery.enabled}
-                      onChange={(e) => setSettings({
-                        ...settings,
-                        paymentGateways: {
-                          ...settings.paymentGateways,
-                          cashOnDelivery: { ...settings.paymentGateways.cashOnDelivery, enabled: e.target.checked }
-                        }
-                      })}
-                      className="sr-only peer"
-                    />
-                    <div className="w-9 h-5 bg-slate-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-amber-500"></div>
-                  </label>
-                </div>
-              </div>
-
-              {settings.paymentGateways.cashOnDelivery.enabled && (
-                <div className="pt-2 border-t border-slate-200/70">
-                  <label className="block text-[10px] font-bold text-slate-600 mb-0.5">
-                    {isAr ? 'رسوم الدفع عند الاستلام (TRY):' : 'Ek Hizmet Bedeli (TRY):'}
+                <div>
+                  <label className="block text-[10px] font-bold text-zinc-600 mb-1">
+                    {isAr ? 'الدولة (Country):' : 'Ülke:'}
                   </label>
                   <input
-                    type="number"
-                    min="0"
-                    value={settings.paymentGateways.cashOnDelivery.additionalFee}
-                    onChange={(e) => setSettings({
-                      ...settings,
-                      paymentGateways: {
-                        ...settings.paymentGateways,
-                        cashOnDelivery: { ...settings.paymentGateways.cashOnDelivery, additionalFee: Number(e.target.value) || 0 }
-                      }
-                    })}
-                    className="w-full bg-white border border-slate-200 rounded-lg px-2.5 py-1 text-xs font-mono font-bold"
+                    type="text"
+                    value={westernUnion.country}
+                    onChange={(e) => setWesternUnion({ ...westernUnion, country: e.target.value })}
+                    className="w-full bg-white border border-zinc-200 rounded-lg px-2.5 py-1.5 text-xs font-bold text-zinc-900"
                   />
                 </div>
-              )}
+                <div>
+                  <label className="block text-[10px] font-bold text-zinc-600 mb-1">
+                    {isAr ? 'المدينة (City):' : 'Şehir:'}
+                  </label>
+                  <input
+                    type="text"
+                    value={westernUnion.city}
+                    onChange={(e) => setWesternUnion({ ...westernUnion, city: e.target.value })}
+                    className="w-full bg-white border border-zinc-200 rounded-lg px-2.5 py-1.5 text-xs font-bold text-zinc-900"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold text-zinc-600 mb-1">
+                    {isAr ? 'ملاحظات التحويل (عربي):' : 'Notlar (Arapça):'}
+                  </label>
+                  <input
+                    type="text"
+                    value={westernUnion.notesAr || ''}
+                    onChange={(e) => setWesternUnion({ ...westernUnion, notesAr: e.target.value })}
+                    className="w-full bg-white border border-zinc-200 rounded-lg px-2.5 py-1.5 text-xs text-zinc-800"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block text-[10px] font-bold text-zinc-600 mb-1">
+                    {isAr ? 'ملاحظات التحويل (تركي):' : 'Notlar (Türkçe):'}
+                  </label>
+                  <input
+                    type="text"
+                    value={westernUnion.notesTr || ''}
+                    onChange={(e) => setWesternUnion({ ...westernUnion, notesTr: e.target.value })}
+                    className="w-full bg-white border border-zinc-200 rounded-lg px-2.5 py-1.5 text-xs text-zinc-800"
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* 3. Cash on Delivery Card */}
+          <div className="bg-zinc-50/80 rounded-2xl p-4 border border-zinc-200/90 space-y-2.5">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-zinc-800 text-white flex items-center justify-center font-black text-xs shrink-0">
+                  <i className="fas fa-hand-holding-usd"></i>
+                </div>
+                <div>
+                  <h3 className="text-xs sm:text-sm font-black text-zinc-900">
+                    {isAr ? 'الدفع عند الاستلام (Kapıda Ödeme)' : 'Kapıda Ödeme'}
+                  </h3>
+                  <p className="text-[11px] text-zinc-500">
+                    {isAr ? 'الدفع نقداً عند استلام الشحنة' : 'Teslimatta nakit ödeme'}
+                  </p>
+                </div>
+              </div>
+
+              <label className="flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={settings.paymentGateways.cashOnDelivery.enabled}
+                  onChange={(e) => setSettings({
+                    ...settings,
+                    paymentGateways: {
+                      ...settings.paymentGateways,
+                      cashOnDelivery: { ...settings.paymentGateways.cashOnDelivery, enabled: e.target.checked }
+                    }
+                  })}
+                  className="w-4 h-4 accent-orange-500 rounded cursor-pointer"
+                />
+                <span className="text-xs font-black text-zinc-700">
+                  {settings.paymentGateways.cashOnDelivery.enabled ? (isAr ? 'مفعّل' : 'Aktif') : (isAr ? 'معطّل' : 'Pasif')}
+                </span>
+              </label>
             </div>
+
+            {settings.paymentGateways.cashOnDelivery.enabled && (
+              <div className="pt-2 border-t border-zinc-200/70 max-w-xs">
+                <label className="block text-[10px] font-bold text-zinc-600 mb-1">
+                  {isAr ? 'رسوم الدفع عند الاستلام (TL):' : 'Ek Hizmet Bedeli (TL):'}
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  value={settings.paymentGateways.cashOnDelivery.additionalFee}
+                  onChange={(e) => setSettings({
+                    ...settings,
+                    paymentGateways: {
+                      ...settings.paymentGateways,
+                      cashOnDelivery: { ...settings.paymentGateways.cashOnDelivery, additionalFee: Number(e.target.value) || 0 }
+                    }
+                  })}
+                  className="w-full bg-white border border-zinc-200 rounded-lg px-2.5 py-1.5 text-xs font-mono font-bold"
+                />
+              </div>
+            )}
+          </div>
+
+          {/* 4. Provider-Agnostic Card Payment Gateway (Section 4.5) */}
+          <div className="bg-zinc-50/80 rounded-2xl p-4 border border-zinc-200/90 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-zinc-200/70 pb-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-orange-500 text-white flex items-center justify-center font-black text-xs shrink-0">
+                  <i className="fas fa-credit-card"></i>
+                </div>
+                <div>
+                  <h3 className="text-xs sm:text-sm font-black text-zinc-900 flex items-center gap-2">
+                    <span>{isAr ? 'بوابة الدفع بالبطاقة (Ready-to-Connect Gateway)' : 'Kart Ödeme Ağ Geçidi'}</span>
+                    <span className={`px-2 py-0.5 rounded-md text-[10px] font-black ${
+                      activeProvider !== 'none' && providerReady
+                        ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                        : 'bg-zinc-200 text-zinc-700'
+                    }`}>
+                      {activeProvider !== 'none' && providerReady
+                        ? (isAr ? '✅ متصل ومفعّل' : '✅ Bağlı ve Aktif')
+                        : (isAr ? '⚪ معطّل للعملاء حالياً' : '⚪ Şu An Kapalı')}
+                    </span>
+                  </h3>
+                  <p className="text-[11px] text-zinc-500">
+                    {isAr
+                      ? 'المفاتيح السرية تُحفظ حصرياً في خزنة الخادم (settings/api_vault) ولا تُكتب أبداً في الوثائق العامة.'
+                      : 'Gizli anahtarlar yalnızca sunucu kasasına (settings/api_vault) kaydedilir.'}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={activeProvider}
+                  onChange={(e) => {
+                    const nextProv = e.target.value as 'none' | 'iyzico' | 'paytr' | 'stripe';
+                    setActiveProvider(nextProv);
+                    if (nextProv === 'none') setProviderReady(false);
+                  }}
+                  className="bg-white border border-zinc-300 rounded-xl px-3 py-1.5 text-xs font-black text-zinc-900"
+                >
+                  <option value="none">{isAr ? 'بدون مزوّد بطاقة (معطّل — none)' : 'Devre Dışı (none)'}</option>
+                  <option value="iyzico">iyzico (Türkiye)</option>
+                  <option value="paytr">PayTR Sanal POS</option>
+                  <option value="stripe">Stripe Global</option>
+                </select>
+
+                <select
+                  value={providerMode}
+                  onChange={(e) => setProviderMode(e.target.value as 'sandbox' | 'live')}
+                  className="bg-white border border-zinc-300 rounded-xl px-3 py-1.5 text-xs font-bold text-zinc-800"
+                >
+                  <option value="sandbox">{isAr ? 'وضع الاختبار (Sandbox)' : 'Test Modu (Sandbox)'}</option>
+                  <option value="live">{isAr ? 'الوضع الفعلي (Live)' : 'Canlı Mod (Live)'}</option>
+                </select>
+              </div>
+            </div>
+
+            {activeProvider !== 'none' && (
+              <div className="space-y-3 pt-1">
+                {activeProvider === 'iyzico' && (
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-white p-3.5 rounded-xl border border-zinc-200">
+                    <div>
+                      <label className="block text-[10px] font-bold text-zinc-600 mb-1">
+                        iyzico API Key ({vaultStatus.iyzicoApiKey?.configured ? `✅ مضبوط ${vaultStatus.iyzicoApiKey.masked}` : 'غير مضبوط'}):
+                      </label>
+                      <input
+                        type="password"
+                        value={vaultInputs.iyzicoApiKey}
+                        placeholder={vaultStatus.iyzicoApiKey?.masked || 'أدخل API Key جديد...'}
+                        onChange={(e) => setVaultInputs({ ...vaultInputs, iyzicoApiKey: e.target.value })}
+                        className="w-full bg-zinc-50 border border-zinc-200 rounded-lg px-2.5 py-1.5 text-xs font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-zinc-600 mb-1">
+                        iyzico Secret Key ({vaultStatus.iyzicoSecretKey?.configured ? `✅ مضبوط ${vaultStatus.iyzicoSecretKey.masked}` : 'غير مضبوط'}):
+                      </label>
+                      <input
+                        type="password"
+                        value={vaultInputs.iyzicoSecretKey}
+                        placeholder={vaultStatus.iyzicoSecretKey?.masked || 'أدخل Secret Key جديد...'}
+                        onChange={(e) => setVaultInputs({ ...vaultInputs, iyzicoSecretKey: e.target.value })}
+                        className="w-full bg-zinc-50 border border-zinc-200 rounded-lg px-2.5 py-1.5 text-xs font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-zinc-600 mb-1">
+                        Base URL:
+                      </label>
+                      <input
+                        type="text"
+                        value={vaultInputs.iyzicoBaseUrl}
+                        onChange={(e) => setVaultInputs({ ...vaultInputs, iyzicoBaseUrl: e.target.value })}
+                        className="w-full bg-zinc-50 border border-zinc-200 rounded-lg px-2.5 py-1.5 text-xs font-mono"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {activeProvider === 'paytr' && (
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-white p-3.5 rounded-xl border border-zinc-200">
+                    <div>
+                      <label className="block text-[10px] font-bold text-zinc-600 mb-1">
+                        Merchant ID ({vaultStatus.paytrMerchantId?.configured ? `✅ مضبوط ${vaultStatus.paytrMerchantId.masked}` : 'غير مضبوط'}):
+                      </label>
+                      <input
+                        type="text"
+                        value={vaultInputs.paytrMerchantId}
+                        placeholder={vaultStatus.paytrMerchantId?.masked || 'Merchant ID'}
+                        onChange={(e) => setVaultInputs({ ...vaultInputs, paytrMerchantId: e.target.value })}
+                        className="w-full bg-zinc-50 border border-zinc-200 rounded-lg px-2.5 py-1.5 text-xs font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-zinc-600 mb-1">
+                        Merchant Key ({vaultStatus.paytrMerchantKey?.configured ? `✅ مضبوط ${vaultStatus.paytrMerchantKey.masked}` : 'غير مضبوط'}):
+                      </label>
+                      <input
+                        type="password"
+                        value={vaultInputs.paytrMerchantKey}
+                        placeholder={vaultStatus.paytrMerchantKey?.masked || 'Merchant Key'}
+                        onChange={(e) => setVaultInputs({ ...vaultInputs, paytrMerchantKey: e.target.value })}
+                        className="w-full bg-zinc-50 border border-zinc-200 rounded-lg px-2.5 py-1.5 text-xs font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-zinc-600 mb-1">
+                        Merchant Salt ({vaultStatus.paytrMerchantSalt?.configured ? `✅ مضبوط ${vaultStatus.paytrMerchantSalt.masked}` : 'غير مضبوط'}):
+                      </label>
+                      <input
+                        type="password"
+                        value={vaultInputs.paytrMerchantSalt}
+                        placeholder={vaultStatus.paytrMerchantSalt?.masked || 'Merchant Salt'}
+                        onChange={(e) => setVaultInputs({ ...vaultInputs, paytrMerchantSalt: e.target.value })}
+                        className="w-full bg-zinc-50 border border-zinc-200 rounded-lg px-2.5 py-1.5 text-xs font-mono"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {activeProvider === 'stripe' && (
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-white p-3.5 rounded-xl border border-zinc-200">
+                    <div>
+                      <label className="block text-[10px] font-bold text-zinc-600 mb-1">
+                        Stripe Secret Key ({vaultStatus.stripeSecretKey?.configured ? `✅ مضبوط ${vaultStatus.stripeSecretKey.masked}` : 'غير مضبوط'}):
+                      </label>
+                      <input
+                        type="password"
+                        value={vaultInputs.stripeSecretKey}
+                        placeholder={vaultStatus.stripeSecretKey?.masked || 'sk_...'}
+                        onChange={(e) => setVaultInputs({ ...vaultInputs, stripeSecretKey: e.target.value })}
+                        className="w-full bg-zinc-50 border border-zinc-200 rounded-lg px-2.5 py-1.5 text-xs font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-zinc-600 mb-1">
+                        Webhook Secret ({vaultStatus.stripeWebhookSecret?.configured ? `✅ مضبوط ${vaultStatus.stripeWebhookSecret.masked}` : 'غير مضبوط'}):
+                      </label>
+                      <input
+                        type="password"
+                        value={vaultInputs.stripeWebhookSecret}
+                        placeholder={vaultStatus.stripeWebhookSecret?.masked || 'whsec_...'}
+                        onChange={(e) => setVaultInputs({ ...vaultInputs, stripeWebhookSecret: e.target.value })}
+                        className="w-full bg-zinc-50 border border-zinc-200 rounded-lg px-2.5 py-1.5 text-xs font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-zinc-600 mb-1">
+                        Publishable Key:
+                      </label>
+                      <input
+                        type="text"
+                        value={vaultInputs.stripePublishableKey}
+                        placeholder={vaultStatus.stripePublishableKey?.masked || 'pk_...'}
+                        onChange={(e) => setVaultInputs({ ...vaultInputs, stripePublishableKey: e.target.value })}
+                        className="w-full bg-zinc-50 border border-zinc-200 rounded-lg px-2.5 py-1.5 text-xs font-mono"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={handleSaveVaultSecretsToServer}
+                    disabled={isSavingVault}
+                    className="px-4 py-2 bg-zinc-900 hover:bg-zinc-800 text-white font-black text-xs rounded-xl transition cursor-pointer flex items-center gap-1.5 disabled:opacity-50"
+                  >
+                    <i className={`fas ${isSavingVault ? 'fa-spinner fa-spin' : 'fa-lock'}`}></i>
+                    <span>{isAr ? '1. حفظ مفاتيح المزوّد في خزنة الخادم (api_vault)' : '1. Anahtarları Sunucu Kasasına Kaydet'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleTestPaymentProvider}
+                    disabled={isTestingProvider}
+                    className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs rounded-xl transition cursor-pointer flex items-center gap-1.5 disabled:opacity-50"
+                  >
+                    <i className={`fas ${isTestingProvider ? 'fa-spinner fa-spin' : 'fa-plug'}`}></i>
+                    <span>{isAr ? '2. اختبار الاتصال بالمزوّد' : '2. Bağlantıyı Test Et'}</span>
+                  </button>
+
+                  <span className="text-[11px] font-mono text-zinc-500">
+                    Webhook: <code>{window.location.origin}/api/webhooks/payment/{activeProvider}</code>
+                  </span>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -1486,14 +2149,14 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
           )}
 
           {/* SaaS Secret Key & Webhook Endpoint Bar */}
-          <div className="bg-slate-950 text-white rounded-xl p-3.5 border border-slate-800 space-y-2.5">
+          <div className="bg-white text-slate-900 rounded-xl p-3.5 border border-slate-200/90 shadow-2xs space-y-2.5">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div>
-                <span className="text-amber-400 text-xs font-black flex items-center gap-1.5">
+                <span className="text-orange-600 text-xs font-black flex items-center gap-1.5">
                   <i className="fas fa-key"></i>
                   <span>{isAr ? 'مفتاح الأمان السحابي (SaaS Master Secret Key)' : 'Merkezi SaaS Anahtarı'}</span>
                 </span>
-                <p className="text-[10px] text-slate-400 mt-0.5 font-mono">
+                <p className="text-[10px] text-slate-600 mt-0.5 font-mono">
                   {settings.saasSecretKey}
                 </p>
               </div>
@@ -1505,7 +2168,7 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
                     navigator.clipboard.writeText(settings.saasSecretKey);
                     if (showToast) showToast(isAr ? 'تم نسخ المفتاح 📋' : 'Kopyalandı 📋', 'info');
                   }}
-                  className="bg-slate-800 hover:bg-slate-700 text-slate-200 px-2.5 py-1 rounded-lg text-[11px] font-bold transition flex items-center gap-1 cursor-pointer"
+                  className="bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-200 px-2.5 py-1 rounded-lg text-[11px] font-bold transition flex items-center gap-1 cursor-pointer"
                 >
                   <i className="fas fa-copy text-[10px]"></i>
                   <span>{isAr ? 'نسخ' : 'Kopyala'}</span>
@@ -1518,7 +2181,7 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
                     setSettings({ ...settings, saasSecretKey: freshKey });
                     if (showToast) showToast(isAr ? 'تم توليد مفتاح جديد!' : 'Yeni anahtar üretildi!', 'info');
                   }}
-                  className="bg-slate-800 hover:bg-slate-700 text-amber-400 px-2.5 py-1 rounded-lg text-[11px] font-bold transition flex items-center gap-1 cursor-pointer"
+                  className="bg-orange-50 hover:bg-orange-100 text-orange-700 border border-orange-200/80 px-2.5 py-1 rounded-lg text-[11px] font-bold transition flex items-center gap-1 cursor-pointer"
                 >
                   <i className="fas fa-sync text-[10px]"></i>
                   <span>{isAr ? 'توليد' : 'Yenile'}</span>
@@ -1526,10 +2189,10 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
               </div>
             </div>
 
-            <div className="pt-2 border-t border-slate-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+            <div className="pt-2 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
               <div className="flex items-center gap-2">
-                <span className="text-slate-400 font-bold text-[11px]">{isAr ? 'Webhook لتلقي الطلبات:' : 'Webhook Uç Noktası:'}</span>
-                <code className="bg-slate-900 px-2 py-0.5 rounded text-emerald-400 font-mono text-[10px]">
+                <span className="text-slate-500 font-bold text-[11px]">{isAr ? 'Webhook لتلقي الطلبات:' : 'Webhook Uç Noktası:'}</span>
+                <code className="bg-slate-100 px-2 py-0.5 rounded text-emerald-700 font-mono text-[10px] border border-slate-200">
                   {window.location.origin}/api/saas/webhook
                 </code>
               </div>
@@ -1540,7 +2203,7 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
                   navigator.clipboard.writeText(`${window.location.origin}/api/saas/webhook`);
                   if (showToast) showToast(isAr ? 'تم نسخ رابط الـ Webhook 📋' : 'Webhook URL kopyalandı 📋', 'info');
                 }}
-                className="text-slate-400 hover:text-white text-[11px] underline cursor-pointer self-start sm:self-auto"
+                className="text-slate-600 hover:text-slate-900 text-[11px] underline cursor-pointer self-start sm:self-auto font-bold"
               >
                 {isAr ? 'نسخ الرابط' : 'URL Kopyala'}
               </button>
@@ -1572,12 +2235,12 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
                     <tr key={site.id} className="hover:bg-slate-50/60 transition">
                       <td className="p-2.5">
                         <div className="font-extrabold text-slate-900">{site.name}</div>
-                        <a href={site.url} target="_blank" rel="noreferrer" className="text-[10px] text-blue-600 hover:underline font-mono">
+                        <a href={site.url} target="_blank" rel="noopener noreferrer" className="text-[10px] text-blue-600 hover:underline font-mono">
                           {site.url}
                         </a>
                       </td>
                       <td className="p-2.5">
-                        <span className="px-2 py-0.5 rounded-full text-[9px] font-bold bg-slate-100 text-slate-700">
+                        <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-slate-100 text-slate-700">
                           {site.type === 'qr_menu' ? '🍽️ QR Menu' : site.type === 'b2b_portal' ? '🏢 B2B' : '🛍️ متجر'}
                         </span>
                       </td>
@@ -1618,7 +2281,7 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
                         </button>
                       </td>
                       <td className="p-2.5 text-center">
-                        <span className="px-2 py-0.5 rounded-full text-[9px] font-black bg-emerald-50 text-emerald-700 border border-emerald-200">
+                        <span className="px-2 py-0.5 rounded-full text-[11px] font-black bg-emerald-50 text-emerald-700 border border-emerald-200">
                           ● {isAr ? 'متصل' : 'Aktif'}
                         </span>
                       </td>
@@ -1805,7 +2468,7 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
             <div className="p-3 bg-slate-50/80 rounded-xl border border-slate-200/80 flex items-center justify-between gap-3">
               <div className="min-w-0">
-                <h4 className="text-[11px] font-black text-slate-900 flex items-center gap-1.5 truncate">
+                <h4 className="text-[11px] font-black text-slate-900 flex items-center gap-1.5 truncate min-w-0">
                   <i className="fas fa-volume-up text-amber-500 text-xs"></i>
                   <span>{isAr ? 'رنين الطلب الجديد الفوري' : 'Yeni Sipariş Uyarısı'}</span>
                 </h4>
@@ -1820,7 +2483,7 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
                   onClick={handleTestSound}
                   className="bg-amber-100 hover:bg-amber-200 text-amber-900 font-black text-[10px] py-1.5 px-2.5 rounded-lg transition cursor-pointer flex items-center gap-1"
                 >
-                  <i className="fas fa-play text-[9px]"></i>
+                  <i className="fas fa-play text-[11px]"></i>
                   <span>{isAr ? 'تجربة 🔔' : 'Test'}</span>
                 </button>
 
@@ -1841,7 +2504,7 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
 
             <div className="p-3 bg-slate-50/80 rounded-xl border border-slate-200/80 flex items-center justify-between gap-3">
               <div className="min-w-0">
-                <h4 className="text-[11px] font-black text-slate-900 flex items-center gap-1.5 truncate">
+                <h4 className="text-[11px] font-black text-slate-900 flex items-center gap-1.5 truncate min-w-0">
                   <i className="fas fa-paper-plane text-rose-500 text-xs"></i>
                   <span>{isAr ? 'إشعارات المتصفح المنبثقة (Web Push)' : 'Tarayıcı Anlık Bildirimleri'}</span>
                 </h4>
@@ -1868,104 +2531,311 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
       )}
 
       {/* ============================================================== */}
-      {/* 🛡️ TAB 5: SECURE API KEYS & SECRETS VAULT (Compact) */}
+      {/* 🖨️ TAB 7: PRINTER & THERMAL RECEIPT SETTINGS */}
       {/* ============================================================== */}
-      {activeSubTab === 'apikeys' && (
-        <div className="bg-white rounded-2xl p-3.5 sm:p-4 border border-slate-200/90 shadow-2xs space-y-3">
-          <div className="border-b border-slate-100 pb-2.5">
-            <h2 className="text-xs sm:text-sm font-black text-slate-900 flex items-center gap-2">
-              <i className="fas fa-vault text-indigo-600 text-xs"></i>
-              <span>{isAr ? 'خزنة مفاتيح الـ API السرية' : 'Güvenli API Anahtarları ve Sır Kasası'}</span>
-            </h2>
-            <p className="text-[10px] text-slate-500 mt-0.5">
-              {isAr
-                ? 'إدارة مفاتيح التكامل السري للخدمات الخارجية والخرائط والذكاء الاصطناعي بكل أمان (تُعرض آخر 4 خانات افتراضياً).'
-                : 'Harici servisler, haritalar ve yapay zeka entegrasyon anahtarlarını güvenle yönetin.'}
-            </p>
+      {activeSubTab === 'printer' && (
+        <div className="bg-white rounded-2xl p-3.5 sm:p-4 border border-slate-200/90 shadow-2xs space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-3">
+            <div>
+              <h2 className="text-xs sm:text-sm font-black text-slate-900 flex items-center gap-2">
+                <i className="fas fa-print text-amber-500 text-xs"></i>
+                <span>{isAr ? 'إعدادات ورشة الطباعة وإيصالات الفواتير الحرارية' : 'Yazıcı & Termal Fiş Ayarları'}</span>
+              </h2>
+              <p className="text-[10px] text-slate-500 mt-0.5">
+                {isAr 
+                  ? 'ضبط عرض طابعة الفواتير (80mm / 58mm / A4)، خيارات الطباعة التلقائية، ورويسة وخاتمة الفاتورة مع زر اختبار حقيقي.'
+                  : 'Termal yazıcı genişliği, otomatik yazdırma ve fiş başlık ayarları.'}
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={handleTestPrintReceipt}
+              className="bg-amber-500 hover:bg-amber-600 text-slate-950 font-black text-xs py-2 px-3.5 rounded-xl transition shadow-xs flex items-center gap-1.5 cursor-pointer shrink-0"
+            >
+              <i className="fas fa-print"></i>
+              <span>{isAr ? 'طباعة إيصال تجريبي 🖨️' : 'Test Fişi Yazdır'}</span>
+            </button>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-            {settings.customApiKeys && settings.customApiKeys.map((keyItem, index) => {
-              const isVisible = showSecrets[keyItem.id] || false;
-              const displayVal = keyItem.keyValue || '';
-              // Mask the value: show last 4 chars if not visible
-              const maskedValue = displayVal.length > 4 
-                ? `•••• •••• •••• ${displayVal.slice(-4)}` 
-                : '•••• •••• ••••';
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {/* 1. Printer Type & Paper Width */}
+            <div className="bg-slate-50/80 rounded-xl p-3.5 border border-slate-200/90 space-y-3">
+              <h3 className="text-xs font-black text-slate-900 flex items-center gap-1.5">
+                <i className="fas fa-sliders-h text-amber-600"></i>
+                <span>{isAr ? 'نوع ومقاس ورق الطابعة الافتراضي' : 'Varsayılan Kağıt Boyutu'}</span>
+              </h3>
 
+              <div>
+                <label className="block text-[10px] font-bold text-slate-600 mb-1">
+                  {isAr ? 'مقاس إيصال الطابعة الحرارية:' : 'Yazıcı Fiş Genişliği:'}
+                </label>
+                <select
+                  value={settings.printerSettings?.thermalWidth || '80mm'}
+                  onChange={(e) => setSettings({
+                    ...settings,
+                    printerSettings: {
+                      ...settings.printerSettings,
+                      thermalWidth: e.target.value as any
+                    }
+                  })}
+                  className="w-full bg-white border border-slate-200 rounded-lg p-2 text-xs font-bold text-slate-800"
+                >
+                  <option value="80mm">🖨️ 80mm Standard POS (المقاس المعياري للمطابع)</option>
+                  <option value="58mm">📠 58mm Mini POS (طابعة الجيب / الإيصالات الصغيرة)</option>
+                  <option value="A4">📄 A4 Sheet Invoice (صفحة A4 طباعة مكتبية كاملة)</option>
+                  <option value="A5">📝 A5 Half Sheet (نصف صفحة A5)</option>
+                </select>
+              </div>
+
+              <div className="space-y-2 pt-1 border-t border-slate-200/70">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-slate-700">
+                    {isAr ? 'طباعة إيصال كاشير فورية عند بيع POS' : 'POS satışında otomatik yazdır'}
+                  </span>
+                  <label className="relative inline-flex items-center cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={settings.printerSettings?.autoPrintOnPosSale ?? true}
+                      onChange={(e) => setSettings({
+                        ...settings,
+                        printerSettings: {
+                          ...settings.printerSettings,
+                          autoPrintOnPosSale: e.target.checked
+                        }
+                      })}
+                      className="sr-only peer"
+                    />
+                    <div className="w-8 h-4.5 bg-slate-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-3.5 after:w-3.5 after:transition-all peer-checked:bg-amber-500"></div>
+                  </label>
+                </div>
+
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-slate-700">
+                    {isAr ? 'طباعة كود QR على الإيصال لرابط المتابعة' : 'Fiş üzerine Takip QR Kodu ekle'}
+                  </span>
+                  <label className="relative inline-flex items-center cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={settings.printerSettings?.showQrCodeOnReceipt ?? true}
+                      onChange={(e) => setSettings({
+                        ...settings,
+                        printerSettings: {
+                          ...settings.printerSettings,
+                          showQrCodeOnReceipt: e.target.checked
+                        }
+                      })}
+                      className="sr-only peer"
+                    />
+                    <div className="w-8 h-4.5 bg-slate-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-3.5 after:w-3.5 after:transition-all peer-checked:bg-amber-500"></div>
+                  </label>
+                </div>
+
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-slate-700">
+                    {isAr ? 'إظهار تفاصيل العربون والمتبقي على الإيصال' : 'Fişte kapora ve kalan bakiyeyi göster'}
+                  </span>
+                  <label className="relative inline-flex items-center cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={settings.printerSettings?.showDepositAndBalanceOnReceipt ?? true}
+                      onChange={(e) => setSettings({
+                        ...settings,
+                        printerSettings: {
+                          ...settings.printerSettings,
+                          showDepositAndBalanceOnReceipt: e.target.checked
+                        }
+                      })}
+                      className="sr-only peer"
+                    />
+                    <div className="w-8 h-4.5 bg-slate-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-3.5 after:w-3.5 after:transition-all peer-checked:bg-amber-500"></div>
+                  </label>
+                </div>
+              </div>
+            </div>
+
+            {/* 2. Receipt Header & Footer Custom Copy */}
+            <div className="bg-slate-50/80 rounded-xl p-3.5 border border-slate-200/90 space-y-3">
+              <h3 className="text-xs font-black text-slate-900 flex items-center gap-1.5">
+                <i className="fas fa-file-alt text-amber-600"></i>
+                <span>{isAr ? 'نصوص رويسة وخاتمة إيصال الطباعة' : 'Fiş Başlık ve Alt Notları'}</span>
+              </h3>
+
+              <div>
+                <label className="block text-[10px] font-bold text-slate-600 mb-0.5">
+                  {isAr ? 'عنوان ورويسة الإيصال (بالعربية):' : 'Fiş Başlığı (Arapça):'}
+                </label>
+                <input
+                  type="text"
+                  value={settings.printerSettings?.receiptHeaderTitleAr || ''}
+                  onChange={(e) => setSettings({
+                    ...settings,
+                    printerSettings: {
+                      ...settings.printerSettings,
+                      receiptHeaderTitleAr: e.target.value
+                    }
+                  })}
+                  className="w-full bg-white border border-slate-200 rounded-lg px-2.5 py-1 text-xs font-bold text-slate-800"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-bold text-slate-600 mb-0.5">
+                  {isAr ? 'ملاحظات الخاتمة والشروط (بالعربية):' : 'Fiş Alt Notu (Arapça):'}
+                </label>
+                <textarea
+                  rows={2}
+                  value={settings.printerSettings?.receiptFooterTextAr || ''}
+                  onChange={(e) => setSettings({
+                    ...settings,
+                    printerSettings: {
+                      ...settings.printerSettings,
+                      receiptFooterTextAr: e.target.value
+                    }
+                  })}
+                  className="w-full bg-white border border-slate-200 rounded-lg px-2.5 py-1 text-xs font-medium text-slate-800"
+                />
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ============================================================== */}
+      {/* 🛡️ TAB 5: SECURE SERVER API VAULT & PUBLIC CONFIG SCRUBBER */}
+      {/* ============================================================== */}
+      {activeSubTab === 'apikeys' && (
+        <div className="bg-white rounded-2xl p-4 sm:p-5 border border-zinc-200/90 shadow-2xs space-y-4">
+          <div className="border-b border-zinc-100 pb-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-black text-zinc-900 flex items-center gap-2">
+                <i className="fas fa-vault text-orange-500 text-xs"></i>
+                <span>{isAr ? 'خزنة مفاتيح الـ API السرية (Server-Only API Vault)' : 'Güvenli Sunucu API Kasası (settings/api_vault)'}</span>
+              </h2>
+              <p className="text-[11px] text-zinc-500 mt-0.5">
+                {isAr
+                  ? 'لا يتم إرسال أو حفظ أي مفتاح سري في وثائق Firestore العامة. تُرسل الأسرار حصراً إلى الخادم وتُعرض حالة الضبط وآخر 4 خانات فقط.'
+                  : 'Gizli anahtarlar asla genel Firestore belgelerine yazılmaz; yalnızca sunucu kasasına kaydedilir.'}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={handleSaveVaultSecretsToServer}
+              disabled={isSavingVault}
+              className="px-4 py-2 bg-zinc-900 hover:bg-zinc-800 text-white font-black text-xs rounded-xl transition cursor-pointer flex items-center gap-1.5 shrink-0 disabled:opacity-50"
+            >
+              <i className={`fas ${isSavingVault ? 'fa-spinner fa-spin' : 'fa-lock'}`}></i>
+              <span>{isAr ? 'حفظ الأسرار في خزنة الخادم' : 'Sırları Sunucu Kasasına Kaydet'}</span>
+            </button>
+          </div>
+
+          {/* Warning Banner (Section 2.4) */}
+          <div className="p-3.5 bg-amber-50 border border-amber-300 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-start gap-2.5 text-amber-950 text-xs">
+              <i className="fas fa-exclamation-triangle text-amber-600 text-sm mt-0.5 shrink-0"></i>
+              <div>
+                <p className="font-black">
+                  {isAr
+                    ? 'إن كنت أدخلتَ أي مفتاح سابقاً فاعتبره مكشوفاً وبدّله لدى المزوّد'
+                    : 'Daha önce genel ayarlara herhangi bir anahtar girdiyseniz ifşa olmuş sayın ve sağlayıcı panelinden yenileyin.'}
+                </p>
+                <p className="text-[11px] text-amber-800 mt-0.5">
+                  {isAr
+                    ? 'استخدم زر التنظيف لفحص ومسح أي مفاتيح أو أسرار قديمة من وثائق الإعدادات العامة (site_config / settings).'
+                    : 'Genel yapılandırma belgelerindeki eski anahtarları temizlemek için aşağıdaki aracı kullanın.'}
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={handleScrubPublicConfig}
+              disabled={isScrubbingPublicConfig}
+              className="px-3.5 py-2 bg-amber-600 hover:bg-amber-700 text-white font-black text-xs rounded-xl transition cursor-pointer flex items-center gap-1.5 shrink-0 disabled:opacity-50"
+            >
+              <i className={`fas ${isScrubbingPublicConfig ? 'fa-spinner fa-spin' : 'fa-broom'}`}></i>
+              <span>{isAr ? 'تنظيف الإعدادات العامة من أي مفاتيح قديمة' : 'Genel Ayarlardaki Eski Anahtarları Temizle'}</span>
+            </button>
+          </div>
+
+          {scrubReport && (
+            <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-xs text-emerald-950 space-y-1">
+              <div className="font-black flex items-center gap-1.5">
+                <i className="fas fa-check-circle text-emerald-600"></i>
+                <span>
+                  {scrubReport.length === 0
+                    ? (isAr ? 'الوثائق العامة نظيفة تماماً (0 مفاتيح سرية مكشوفة).' : 'Genel belgeler tamamen temiz (0 açık anahtar).')
+                    : (isAr ? `تم تطهير وحذف المسارات التالية (${scrubReport.length}):` : `Temizlenen alanlar (${scrubReport.length}):`)}
+                </span>
+              </div>
+              {scrubReport.length > 0 && (
+                <ul className="list-disc list-inside font-mono text-[11px] text-emerald-800">
+                  {scrubReport.map((p) => (
+                    <li key={p}>{p}</li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {[
+              {
+                key: 'geminiApiKey',
+                statusKey: 'geminiApiKey',
+                title: 'Google Gemini API Key',
+                service: 'AI Studio / Gemini',
+                desc: isAr ? 'مفتاح الذكاء الاصطناعي على الخادم (GEMINI_API_KEY)' : 'Sunucu tarafı Gemini AI anahtarı',
+              },
+              {
+                key: 'googleMapsServerKey',
+                statusKey: 'googleMapsApiKey',
+                title: 'Google Maps Server Key',
+                service: 'Google Cloud Platform',
+                desc: isAr ? 'مفتاح خرائط جوجل على الخادم' : 'Sunucu tarafı Google Maps anahtarı',
+              },
+              {
+                key: 'resendApiKey',
+                statusKey: 'resendApiKey',
+                title: 'Resend Email API Key',
+                service: 'Resend Transactional Email',
+                desc: isAr ? 'مفتاح إرسال إشعارات البريد الإلكتروني الرسمية' : 'Resend e-posta bildirim anahtarı',
+              },
+              {
+                key: 'saasSecretKey',
+                statusKey: 'saasSecretKey',
+                title: 'SaaS Master Webhook Secret',
+                service: 'Subsite Sync HMAC',
+                desc: isAr ? 'المفتاح السري لتوقيع ومصادقة طلبات المواقع الفرعية' : 'Alt site senkronizasyon gizli anahtarı',
+              },
+            ].map((item) => {
+              const st = vaultStatus[item.statusKey];
               return (
-                <div key={keyItem.id || index} className="p-3 bg-slate-50/80 rounded-xl border border-slate-200/80 flex flex-col justify-between gap-2.5">
+                <div key={item.key} className="p-3.5 bg-zinc-50/80 rounded-xl border border-zinc-200 flex flex-col justify-between gap-2.5">
                   <div className="space-y-1">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="bg-indigo-100 text-indigo-800 text-[9px] font-black px-2 py-0.5 rounded-md uppercase">
-                        {keyItem.serviceName}
+                      <span className="bg-zinc-200 text-zinc-800 text-[10px] font-black px-2 py-0.5 rounded-md uppercase">
+                        {item.service}
                       </span>
-                      {keyItem.status === 'active' ? (
-                        <span className="bg-emerald-100 text-emerald-800 text-[9px] font-black px-2 py-0.5 rounded-full">
-                          {isAr ? 'نشط' : 'Aktif'}
-                        </span>
-                      ) : (
-                        <span className="bg-slate-200 text-slate-600 text-[9px] font-black px-2 py-0.5 rounded-full">
-                          {isAr ? 'غير مفعل' : 'Pasif'}
-                        </span>
-                      )}
+                      <span className={`text-[11px] font-black px-2 py-0.5 rounded-full ${
+                        st?.configured ? 'bg-emerald-100 text-emerald-800' : 'bg-zinc-200 text-zinc-600'
+                      }`}>
+                        {st?.configured
+                          ? (isAr ? `✅ مضبوط (${st.masked})` : `✅ Ayarlı (${st.masked})`)
+                          : (isAr ? 'غير مضبوط' : 'Ayarlanmadı')}
+                      </span>
                     </div>
-                    <h3 className="text-xs font-black text-slate-900">{keyItem.name}</h3>
-                    <p className="text-[9.5px] text-slate-500 line-clamp-1">{keyItem.description}</p>
+                    <h3 className="text-xs font-black text-zinc-900">{item.title}</h3>
+                    <p className="text-[10px] text-zinc-500">{item.desc}</p>
                   </div>
 
-                  <div className="flex items-center gap-1.5 pt-1">
-                    <div className="relative flex-1">
-                      <input
-                        type="text"
-                        readOnly={!isVisible}
-                        value={isVisible ? displayVal : maskedValue}
-                        onChange={(e) => {
-                          if (isVisible) {
-                            const updatedKeys = [...(settings.customApiKeys || [])];
-                            updatedKeys[index] = { ...keyItem, keyValue: e.target.value };
-                            setSettings({ ...settings, customApiKeys: updatedKeys });
-                          }
-                        }}
-                        placeholder="•••• •••• ••••"
-                        className={`w-full bg-white border border-slate-300 rounded-lg pl-2 pr-7 py-1.5 text-[11px] font-mono tracking-wider ${
-                          isVisible ? 'text-slate-800 focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500/20' : 'text-slate-400 select-none bg-slate-100/50'
-                        }`}
-                      />
-                      <button
-                        type="button"
-                        onClick={() => toggleSecretVisibility(keyItem.id)}
-                        className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
-                        title={isAr ? 'إظهار / إخفاء المفتاح' : 'Göster / Gizle'}
-                      >
-                        <i className={`fas ${isVisible ? 'fa-eye-slash' : 'fa-eye'} text-[10px]`}></i>
-                      </button>
-                    </div>
-
-                    {!isVisible ? (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          toggleSecretVisibility(keyItem.id);
-                        }}
-                        className="bg-indigo-600 hover:bg-indigo-700 text-white font-black text-[10px] px-2.5 py-1.5 rounded-lg transition cursor-pointer flex items-center gap-1 shrink-0"
-                      >
-                        <i className="fas fa-edit text-[9px]"></i>
-                        <span>{isAr ? 'تعديل' : 'Düzenle'}</span>
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          toggleSecretVisibility(keyItem.id);
-                        }}
-                        className="bg-emerald-600 hover:bg-emerald-700 text-white font-black text-[10px] px-2.5 py-1.5 rounded-lg transition cursor-pointer flex items-center gap-1 shrink-0"
-                      >
-                        <i className="fas fa-check text-[9px]"></i>
-                        <span>{isAr ? 'حفظ' : 'Tamam'}</span>
-                      </button>
-                    )}
-                  </div>
+                  <input
+                    type="password"
+                    value={(vaultInputs as any)[item.key] || ''}
+                    placeholder={st?.masked || (isAr ? 'أدخل المفتاح الجديد لإرساله للخزنة...' : 'Yeni anahtarı girin...')}
+                    onChange={(e) => setVaultInputs({ ...vaultInputs, [item.key]: e.target.value })}
+                    className="w-full bg-white border border-zinc-300 rounded-lg px-2.5 py-1.5 text-xs font-mono text-zinc-900"
+                  />
                 </div>
               );
             })}
@@ -1977,46 +2847,46 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
       {/* 🛡️ TAB 7: BACKUP & SYSTEM STABILITY (Compact) */}
       {/* ============================================================== */}
       {activeSubTab === 'backup' && (
-        <div className="bg-white rounded-2xl p-3.5 sm:p-4 border border-slate-200/90 shadow-2xs space-y-3">
-          <div className="border-b border-slate-100 pb-2.5">
-            <h2 className="text-xs sm:text-sm font-black text-slate-900 flex items-center gap-2">
-              <i className="fas fa-database text-slate-900 text-xs"></i>
+        <div className="bg-white rounded-2xl p-3.5 sm:p-4 border border-zinc-200/90 shadow-2xs space-y-3">
+          <div className="border-b border-zinc-100 pb-2.5">
+            <h2 className="text-xs sm:text-sm font-black text-zinc-900 flex items-center gap-2">
+              <i className="fas fa-database text-zinc-900 text-xs"></i>
               <span>{isAr ? 'النسخ الاحتياطي واستقرار المنظومة' : 'Yedekleme ve Sistem Kararlılığı'}</span>
             </h2>
-            <p className="text-[10px] text-slate-500 mt-0.5">
+            <p className="text-[10px] text-zinc-500 mt-0.5">
               {isAr ? 'تصدير كامل بيانات المتجر، تفريغ الذاكرة المؤقتة، وحماية بيانات العملاء' : 'Tüm mağaza verilerini dışa aktar ve önbelleği temizle'}
             </p>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-            <div className="p-3 bg-slate-50/80 rounded-xl border border-slate-200/80 flex flex-col justify-between gap-2.5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <div className="p-3 bg-zinc-50/80 rounded-xl border border-zinc-200/80 flex flex-col justify-between gap-2.5">
               <div>
-                <h3 className="text-xs font-black text-slate-900 flex items-center gap-1.5">
+                <h3 className="text-xs font-black text-zinc-900 flex items-center gap-1.5">
                   <i className="fas fa-file-export text-blue-600 text-xs"></i>
                   <span>{isAr ? 'نسخة شاملة (JSON+Excel)' : 'Tam Sistem Yedeği'}</span>
                 </h3>
-                <p className="text-[9.5px] text-slate-500 mt-1 leading-relaxed">
-                  {isAr ? 'تنزيل ملفات مشفرة للمنتجات والطلبات والعملاء ومفاتيح المنظومة' : 'Tüm ürünler ve verilerin tam yedeği'}
+                <p className="text-[9.5px] text-zinc-500 mt-1 leading-relaxed">
+                  {isAr ? 'تنزيل ملفات للمنتجات والطلبات والعملاء وإعدادات المنظومة' : 'Tüm ürünler ve verilerin tam yedeği'}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={handleExportFullBackup}
                 disabled={isExportingBackup}
-                className="w-full py-2 bg-slate-900 hover:bg-slate-800 text-white font-black text-[11px] rounded-lg transition cursor-pointer flex items-center justify-center gap-1.5 disabled:opacity-50"
+                className="w-full py-2 bg-zinc-900 hover:bg-zinc-800 text-white font-black text-[11px] rounded-lg transition cursor-pointer flex items-center justify-center gap-1.5 disabled:opacity-50"
               >
                 <i className={`fas ${isExportingBackup ? 'fa-spinner fa-spin' : 'fa-download'} text-[10px]`}></i>
                 <span>{isAr ? 'تحميل النسخة الآن' : 'İndir'}</span>
               </button>
             </div>
 
-            <div className="p-3 bg-slate-50/80 rounded-xl border border-slate-200/80 flex flex-col justify-between gap-2.5">
+            <div className="p-3 bg-zinc-50/80 rounded-xl border border-zinc-200/80 flex flex-col justify-between gap-2.5">
               <div>
-                <h3 className="text-xs font-black text-slate-900 flex items-center gap-1.5">
+                <h3 className="text-xs font-black text-zinc-900 flex items-center gap-1.5">
                   <i className="fas fa-broom text-amber-500 text-xs"></i>
                   <span>{isAr ? 'تفريغ الكاش والذاكرة' : 'Önbelleği Temizle'}</span>
                 </h3>
-                <p className="text-[9.5px] text-slate-500 mt-1 leading-relaxed">
+                <p className="text-[9.5px] text-zinc-500 mt-1 leading-relaxed">
                   {isAr ? 'إعادة مزامنة الذاكرة المحلية مع قاعدة البيانات السحابية الحية' : 'Yerel önbelleği bulut veritabanı ile senkronize et'}
                 </p>
               </div>
@@ -2027,36 +2897,451 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
                   if (showToast) showToast(isAr ? 'تم تفريغ الذاكرة المؤقتة بنجاح 🧹' : 'Önbellek temizlendi 🧹', 'success');
                   setTimeout(() => window.location.reload(), 600);
                 }}
-                className="w-full py-2 bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-[11px] rounded-lg transition cursor-pointer flex items-center justify-center gap-1.5"
+                className="w-full py-2 bg-amber-500 hover:bg-amber-400 text-zinc-950 font-black text-[11px] rounded-lg transition cursor-pointer flex items-center justify-center gap-1.5"
               >
                 <i className="fas fa-sync text-[10px]"></i>
                 <span>{isAr ? 'تحديث وتفريغ الكاش' : 'Önbelleği Yenile'}</span>
               </button>
             </div>
 
-            {/* 🛡️ PCI-DSS Payment Cards Security Purge */}
-            <div className="p-3 bg-rose-50/60 rounded-xl border border-rose-200 flex flex-col justify-between gap-2.5">
-              <div>
-                <h3 className="text-xs font-black text-rose-900 flex items-center gap-1.5">
-                  <i className="fas fa-shield-alt text-rose-600 text-xs"></i>
-                  <span>{isAr ? 'تطهير البطاقات (PCI-DSS)' : 'Kartları Temizle'}</span>
-                </h3>
-                <p className="text-[9.5px] text-rose-700 leading-relaxed font-medium mt-1">
-                  {isAr 
-                    ? 'حذف كافة مستندات البطاقات القديمة المخزنة لحماية بيانات العملاء' 
-                    : 'Müşteri veri güvenliği için eski kayıtlı kartları kalıcı olarak temizler'}
-                </p>
+            {/* 🛡️ SUPER ADMIN ONLY: Master Dummy Data Clean Slate Purge */}
+            {isSuperAdmin && (
+              <div className="sm:col-span-3 p-4 bg-gradient-to-br from-rose-50 via-white to-amber-50/40 rounded-2xl border-2 border-rose-200 shadow-xs flex flex-col justify-between gap-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-rose-100">
+                  <div className="flex items-center gap-3">
+                    <span className="w-10 h-10 rounded-xl bg-gradient-to-tr from-rose-600 to-red-500 text-white flex items-center justify-center text-lg shadow-sm shrink-0">
+                      <i className="fas fa-broom"></i>
+                    </span>
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <h3 className="text-sm font-black text-slate-900">
+                          {isAr ? 'مسح البيانات التجريبية (تهيئة المتجر للإطلاق الحقيقي)' : 'Deneme Verilerini Temizle (Canlıya Hazırlık)'}
+                        </h3>
+                        <span className="px-2.5 py-0.5 text-[11px] font-black rounded-full bg-rose-600 text-white shadow-2xs">
+                          {isAr ? 'Super Admin فقط' : 'Süper Yönetici'}
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-600 mt-1 leading-relaxed">
+                        {isAr 
+                          ? 'يعرض أولاً عدد مستندات كل مجموعة، يطلب كتابة كلمة "حذف"، ثم يمسح الطلبات والإشعارات والشكاوى وسجلات التجارب بدفعات (200 كحد أقصى) مع حماية المنتجات والمشرفين.'
+                          : 'Her tablodaki deneme belgelerini listeler, onay ister ve ürünleri koruyarak 200\'lük partiler halinde temizler.'}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleOpenPurgeModal}
+                    className="py-2.5 px-5 bg-rose-600 hover:bg-rose-700 text-white font-black text-xs rounded-xl transition cursor-pointer flex items-center justify-center gap-2 shadow-sm shrink-0 active:scale-95"
+                  >
+                    <i className="fas fa-trash-alt text-xs"></i>
+                    <span>{isAr ? 'مسح البيانات التجريبية' : 'Deneme Verilerini Temizle'}</span>
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                  <div className="p-2 bg-rose-50/70 rounded-lg border border-rose-100 flex items-center gap-2 text-rose-800">
+                    <i className="fas fa-times-circle text-rose-500"></i>
+                    <span>{isAr ? 'مسح الطلبات والشكاوى' : 'Siparişler & Şikayetler'}</span>
+                  </div>
+                  <div className="p-2 bg-rose-50/70 rounded-lg border border-rose-100 flex items-center gap-2 text-rose-800">
+                    <i className="fas fa-times-circle text-rose-500"></i>
+                    <span>{isAr ? 'مسح الإشعارات والسجلات' : 'Bildirimler & Loglar'}</span>
+                  </div>
+                  <div className="p-2 bg-emerald-50 rounded-lg border border-emerald-200 flex items-center gap-2 text-emerald-800 font-bold">
+                    <i className="fas fa-shield-check text-emerald-600"></i>
+                    <span>{isAr ? 'حماية المنتجات بالكامل' : 'Ürünler Koruma Altında'}</span>
+                  </div>
+                  <div className="p-2 bg-emerald-50 rounded-lg border border-emerald-200 flex items-center gap-2 text-emerald-800 font-bold">
+                    <i className="fas fa-shield-check text-emerald-600"></i>
+                    <span>{isAr ? 'حماية المشرفين والإعدادات' : 'Yöneticiler & Ayarlar'}</span>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* ============================================================== */}
+      {/* 🛡️ MODAL: SUPER ADMIN DUMMY DATA CLEAN SLATE PURGE */}
+      {/* ============================================================== */}
+      {showPurgeDummyModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/70 backdrop-blur-xs animate-fade-in">
+          <div className="bg-white rounded-3xl max-w-2xl w-full max-h-[92vh] overflow-y-auto shadow-2xl border border-slate-200/90 flex flex-col">
+            
+            {/* Modal Header */}
+            <div className="sticky top-0 bg-white/95 backdrop-blur-md px-5 py-4 border-b border-slate-100 flex items-center justify-between z-10">
+              <div className="flex items-center gap-2.5">
+                <span className="w-8 h-8 rounded-xl bg-rose-600 text-white flex items-center justify-center text-sm shadow-xs">
+                  <i className="fas fa-broom"></i>
+                </span>
+                <div>
+                  <h3 className="text-sm sm:text-base font-black text-slate-900">
+                    {isAr ? 'أداة مسح البيانات التجريبية (إعداد الإطلاق)' : 'Deneme Verilerini Temizleme Aracı'}
+                  </h3>
+                  <p className="text-[10px] text-slate-500">
+                    {isAr ? 'صلاحية حصرية للمدير العام (Super Admin) - فحص وتأكيد ومسح دفعات' : 'Sadece Süper Yönetici için özel araç'}
+                  </p>
+                </div>
               </div>
               <button
                 type="button"
-                onClick={handlePurgeSavedCards}
-                disabled={isPurgingCards}
-                className="w-full py-2 bg-rose-600 hover:bg-rose-700 text-white font-black text-[11px] rounded-lg transition cursor-pointer flex items-center justify-center gap-1.5 disabled:opacity-50 shadow-2xs"
+                onClick={() => {
+                  if (!isPurgingDummyData) setShowPurgeDummyModal(false);
+                }}
+                disabled={isPurgingDummyData}
+                className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 flex items-center justify-center transition cursor-pointer disabled:opacity-40"
               >
-                <i className={`fas ${isPurgingCards ? 'fa-spinner fa-spin' : 'fa-trash-alt'} text-[10px]`}></i>
-                <span>{isAr ? 'حذف البطاقات القديمة' : 'Kartları Sil'}</span>
+                <i className="fas fa-times text-xs"></i>
               </button>
             </div>
+
+            {/* Modal Body */}
+            <div className="p-5 space-y-4">
+
+              {/* Error Alert */}
+              {purgeError && (
+                <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-rose-700 text-xs flex items-center gap-2">
+                  <i className="fas fa-exclamation-triangle text-rose-500 text-sm shrink-0"></i>
+                  <span>{purgeError}</span>
+                </div>
+              )}
+
+              {/* State A: Loading Preview */}
+              {isLoadingDummyPreview && (
+                <div className="py-12 flex flex-col items-center justify-center gap-3">
+                  <i className="fas fa-circle-notch fa-spin text-3xl text-rose-600"></i>
+                  <p className="text-xs font-bold text-slate-700">
+                    {isAr ? 'جاري فحص قاعدة البيانات وعدّ المستندات التجريبية...' : 'Veritabanı taranıyor ve kayıtlar sayılıyor...'}
+                  </p>
+                  <p className="text-[10px] text-slate-500">
+                    {isAr ? 'يتم الاستعلام عن كافة المجموعات المستهدفة بدقة...' : 'Tüm hedef tablolar sorgulanıyor...'}
+                  </p>
+                </div>
+              )}
+
+              {/* State B: Completion Report */}
+              {!isLoadingDummyPreview && dummyPurgeReport && (
+                <div className="space-y-4">
+                  <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-2xl flex items-center gap-3">
+                    <span className="w-10 h-10 rounded-xl bg-emerald-600 text-white flex items-center justify-center text-lg shrink-0">
+                      <i className="fas fa-check"></i>
+                    </span>
+                    <div>
+                      <h4 className="text-sm font-black text-emerald-950">
+                        {isAr ? 'اكتملت عملية المسح بنجاح تام! 🎉' : 'Temizleme İşlemi Başarıyla Tamamlandı! 🎉'}
+                      </h4>
+                      <p className="text-xs text-emerald-800 mt-0.5">
+                        {isAr 
+                          ? `تم حذف إجمالي (${dummyPurgeReport.totalDeleted}) مستنداً تجريبياً، وتصفير الذاكرة المؤقتة والعدادات.`
+                          : `Toplam (${dummyPurgeReport.totalDeleted}) kayıt silindi ve sayaçlar sıfırlandı.`}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="border border-slate-200 rounded-2xl overflow-hidden">
+                    <div className="bg-slate-50 px-3.5 py-2 border-b border-slate-200 text-xs font-black text-slate-800">
+                      {isAr ? 'تقرير الحذف التفصيلي حسب المجموعة:' : 'Tablo Başına Silinen Kayıtlar:'}
+                    </div>
+                    <div className="divide-y divide-slate-100 max-h-56 overflow-y-auto text-xs">
+                      {Object.entries(dummyPurgeReport.report || {}).map(([col, cnt]) => (
+                        <div key={col} className="px-3.5 py-2 flex items-center justify-between">
+                          <span className="font-mono text-slate-700 text-[11px]">{col}</span>
+                          <span className="font-black px-2 py-0.5 rounded-md bg-slate-100 text-slate-800 text-[11px]">
+                            {cnt} {isAr ? 'مستند' : 'belge'}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="p-3 bg-blue-50 border border-blue-200 rounded-xl text-slate-900 text-xs leading-relaxed">
+                    <i className="fas fa-info-circle text-blue-600 mr-1.5 ml-1.5"></i>
+                    {isAr 
+                      ? 'تم تنظيف ذاكرة المتصفح (localStorage) للإشعارات والسلة والمفضلة والطلبات، وإعادة ضبط عدادات الفواتير. يمكنك الآن بدء استقبال طلبات حقيقية على متجر نظيف.'
+                      : 'Tarayıcı önbelleği ve sayaçlar sıfırlandı. Artık mağazanızı sıfırdan kullanabilirsiniz.'}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowPurgeDummyModal(false);
+                      onRefreshData?.();
+                    }}
+                    className="w-full py-2.5 bg-slate-900 hover:bg-slate-800 text-white font-black text-xs rounded-xl transition cursor-pointer"
+                  >
+                    {isAr ? 'إغلاق وتحديث الصفحة' : 'Kapat ve Sayfayı Yenile'}
+                  </button>
+                </div>
+              )}
+
+              {/* State C: Document Counts Preview & Confirmation Step */}
+              {!isLoadingDummyPreview && !dummyPurgeReport && dummyPreview && (
+                <div className="space-y-4">
+                  
+                  {/* Summary Header */}
+                  <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-2xl flex items-center justify-between">
+                    <div>
+                      <span className="text-[10px] text-slate-500 block font-bold">
+                        {isAr ? 'إجمالي المستندات التجريبية المكتشفة:' : 'Toplam Bulunan Deneme Kaydı:'}
+                      </span>
+                      <span className="text-xl font-black text-rose-600 font-mono">
+                        {dummyPreview.totalDocuments} {isAr ? 'مستند' : 'Kayıt'}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleOpenPurgeModal}
+                      className="px-3 py-1.5 bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 rounded-lg text-xs font-bold transition cursor-pointer flex items-center gap-1.5"
+                    >
+                      <i className="fas fa-sync text-[10px]"></i>
+                      <span>{isAr ? 'إعادة فحص الأعداد' : 'Yeniden Tara'}</span>
+                    </button>
+                  </div>
+
+                  {/* Targeted Collections Breakdown */}
+                  <div className="border border-slate-200 rounded-2xl overflow-hidden">
+                    <div className="bg-slate-100/70 px-3.5 py-2 border-b border-slate-200 text-xs font-black text-slate-900 flex items-center justify-between">
+                      <span>{isAr ? 'المجموعات المستهدفة بالمسح الكامل:' : 'Temizlenecek Tablolar:'}</span>
+                      <span className="text-[10px] text-slate-500 font-normal">
+                        {isAr ? 'دفعات writeBatch أقصاها 200' : 'Parti limiti 200'}
+                      </span>
+                    </div>
+
+                    <div className="p-3 grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs max-h-52 overflow-y-auto">
+                      {/* Notifications */}
+                      <div className="p-2.5 bg-slate-50/80 rounded-xl border border-slate-200/70 flex items-center justify-between">
+                        <div className="flex items-center gap-2">
+                          <i className="fas fa-bell text-amber-500 text-xs"></i>
+                          <div>
+                            <span className="font-bold text-slate-900 block text-[11px]">{isAr ? 'الإشعارات والتنبيهات' : 'Bildirimler'}</span>
+                            <span className="text-[11px] text-slate-500 font-mono">user/promo/admin_notifications</span>
+                          </div>
+                        </div>
+                        <span className="font-black font-mono px-2 py-0.5 rounded bg-white border border-slate-200 text-slate-800 text-[11px]">
+                          {(dummyPreview.counts['user_notifications'] || 0) + (dummyPreview.counts['promo_notifications'] || 0) + (dummyPreview.counts['admin_notifications'] || 0)}
+                        </span>
+                      </div>
+
+                      {/* Orders & Checkout */}
+                      <div className="p-2.5 bg-slate-50/80 rounded-xl border border-slate-200/70 flex items-center justify-between">
+                        <div className="flex items-center gap-2">
+                          <i className="fas fa-shopping-bag text-rose-500 text-xs"></i>
+                          <div>
+                            <span className="font-bold text-slate-900 block text-[11px]">{isAr ? 'الطلبات والمدفوعات والفواتير' : 'Siparişler & Ödemeler'}</span>
+                            <span className="text-[11px] text-slate-500 font-mono">orders, audits, payments, sessions</span>
+                          </div>
+                        </div>
+                        <span className="font-black font-mono px-2 py-0.5 rounded bg-white border border-slate-200 text-slate-800 text-[11px]">
+                          {(dummyPreview.counts['orders'] || 0) + (dummyPreview.counts['order_audit_logs'] || 0) + (dummyPreview.counts['payment_events'] || 0) + (dummyPreview.counts['payment_sessions'] || 0)}
+                        </span>
+                      </div>
+
+                      {/* Communications */}
+                      <div className="p-2.5 bg-slate-50/80 rounded-xl border border-slate-200/70 flex items-center justify-between">
+                        <div className="flex items-center gap-2">
+                          <i className="fas fa-comments text-blue-500 text-xs"></i>
+                          <div>
+                            <span className="font-bold text-slate-900 block text-[11px]">{isAr ? 'الشكاوى والرسائل والدعم' : 'Mesajlar & Şikayetler'}</span>
+                            <span className="text-[11px] text-slate-500 font-mono">complaints, support, chat</span>
+                          </div>
+                        </div>
+                        <span className="font-black font-mono px-2 py-0.5 rounded bg-white border border-slate-200 text-slate-800 text-[11px]">
+                          {(dummyPreview.counts['complaints'] || 0) + (dummyPreview.counts['contact_messages'] || 0) + (dummyPreview.counts['support_messages'] || 0) + (dummyPreview.counts['chatLogs'] || 0)}
+                        </span>
+                      </div>
+
+                      {/* Reviews & Carts */}
+                      <div className="p-2.5 bg-slate-50/80 rounded-xl border border-slate-200/70 flex items-center justify-between">
+                        <div className="flex items-center gap-2">
+                          <i className="fas fa-star text-amber-500 text-xs"></i>
+                          <div>
+                            <span className="font-bold text-slate-900 block text-[11px]">{isAr ? 'التقييمات والسلات والمفضلة' : 'Yorumlar & Sepetler'}</span>
+                            <span className="text-[11px] text-slate-500 font-mono">productReviews, carts, favs</span>
+                          </div>
+                        </div>
+                        <span className="font-black font-mono px-2 py-0.5 rounded bg-white border border-slate-200 text-slate-800 text-[11px]">
+                          {(dummyPreview.counts['productReviews'] || 0) + (dummyPreview.counts['carts'] || 0) + (dummyPreview.counts['favorites'] || 0)}
+                        </span>
+                      </div>
+
+                      {/* System & Stats Logs */}
+                      <div className="p-2.5 bg-slate-50/80 rounded-xl border border-slate-200/70 flex items-center justify-between">
+                        <div className="flex items-center gap-2">
+                          <i className="fas fa-history text-slate-500 text-xs"></i>
+                          <div>
+                            <span className="font-bold text-slate-900 block text-[11px]">{isAr ? 'السجلات والإحصائيات القديمة' : 'Sistem & İstatistik Logları'}</span>
+                            <span className="text-[11px] text-slate-500 font-mono">logs, site_stats, backups</span>
+                          </div>
+                        </div>
+                        <span className="font-black font-mono px-2 py-0.5 rounded bg-white border border-slate-200 text-slate-800 text-[11px]">
+                          {(dummyPreview.counts['activity_logs'] || 0) + (dummyPreview.counts['system_logs'] || 0) + (dummyPreview.counts['security_audit_logs'] || 0) + (dummyPreview.counts['search_logs'] || 0) + (dummyPreview.counts['site_stats'] || 0) + (dummyPreview.counts['products_backups'] || 0)}
+                        </span>
+                      </div>
+
+                      {/* Counters Reset */}
+                      <div className="p-2.5 bg-slate-50/80 rounded-xl border border-slate-200/70 flex items-center justify-between">
+                        <div className="flex items-center gap-2">
+                          <i className="fas fa-hashtag text-emerald-500 text-xs"></i>
+                          <div>
+                            <span className="font-bold text-slate-900 block text-[11px]">{isAr ? 'عداد أرقام الطلبات (إعادة ضبط إلى 1000)' : 'Sipariş Sayacı (1000 sıfırlama)'}</span>
+                            <span className="text-[11px] text-slate-500 font-mono">order_counters (reset)</span>
+                          </div>
+                        </div>
+                        <span className="font-black font-mono px-2 py-0.5 rounded bg-white border border-slate-200 text-emerald-700 text-[11px]">
+                          {dummyPreview.counts['order_counters'] || 0}
+                        </span>
+                      </div>
+
+                      {/* Dummy Customers */}
+                      <div className="p-2.5 bg-slate-50/80 rounded-xl border border-slate-200/70 flex items-center justify-between">
+                        <div className="flex items-center gap-2">
+                          <i className="fas fa-user-times text-indigo-500 text-xs"></i>
+                          <div>
+                            <span className="font-bold text-slate-900 block text-[11px]">{isAr ? 'العملاء التجريبيون فقط' : 'Sadece Deneme Müşterileri'}</span>
+                            <span className="text-[11px] text-slate-500 font-mono">users (customer role only)</span>
+                          </div>
+                        </div>
+                        <span className="font-black font-mono px-2 py-0.5 rounded bg-white border border-slate-200 text-slate-800 text-[11px]">
+                          {dummyPreview.counts['dummy_customers'] || 0}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Optional Deletions (Default unchecked) */}
+                  <div className="p-3.5 bg-amber-50/80 border border-amber-200 rounded-2xl space-y-2">
+                    <div className="flex items-center gap-2 text-amber-900 font-black text-xs">
+                      <i className="fas fa-sliders-h text-amber-600"></i>
+                      <span>{isAr ? 'خيارات إضافية اختيارية (غير محددة افتراضياً للحماية):' : 'İsteğe Bağlı Ek Temizleme Seçenekleri:'}</span>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                      <label className="flex items-center gap-2 p-2 bg-white/90 rounded-lg border border-amber-200/80 cursor-pointer hover:bg-white transition">
+                        <input
+                          type="checkbox"
+                          checked={purgeDeleteProducts}
+                          onChange={(e) => setPurgeDeleteProducts(e.target.checked)}
+                          className="w-4 h-4 text-rose-600 rounded"
+                        />
+                        <span className="text-[11px] font-bold text-slate-800">
+                          {isAr ? 'حذف كافة المنتجات والتكاليف (products)' : 'Ürünleri ve maliyetleri sil'}
+                        </span>
+                      </label>
+
+                      <label className="flex items-center gap-2 p-2 bg-white/90 rounded-lg border border-amber-200/80 cursor-pointer hover:bg-white transition">
+                        <input
+                          type="checkbox"
+                          checked={purgeDeleteCoupons}
+                          onChange={(e) => setPurgeDeleteCoupons(e.target.checked)}
+                          className="w-4 h-4 text-rose-600 rounded"
+                        />
+                        <span className="text-[11px] font-bold text-slate-800">
+                          {isAr ? 'حذف كوبونات الخصم (coupons)' : 'Kuponları sil'}
+                        </span>
+                      </label>
+
+                      <label className="flex items-center gap-2 p-2 bg-white/90 rounded-lg border border-amber-200/80 cursor-pointer hover:bg-white transition">
+                        <input
+                          type="checkbox"
+                          checked={purgeDeleteBundles}
+                          onChange={(e) => setPurgeDeleteBundles(e.target.checked)}
+                          className="w-4 h-4 text-rose-600 rounded"
+                        />
+                        <span className="text-[11px] font-bold text-slate-800">
+                          {isAr ? 'حذف الباقات المجمعة (curated_bundles)' : 'Paketleri sil'}
+                        </span>
+                      </label>
+
+                      <label className="flex items-center gap-2 p-2 bg-white/90 rounded-lg border border-amber-200/80 cursor-pointer hover:bg-white transition">
+                        <input
+                          type="checkbox"
+                          checked={purgeDeletePortfolio}
+                          onChange={(e) => setPurgeDeletePortfolio(e.target.checked)}
+                          className="w-4 h-4 text-rose-600 rounded"
+                        />
+                        <span className="text-[11px] font-bold text-slate-800">
+                          {isAr ? 'حذف معرض الأعمال (portfolio)' : 'Portföyü sil'}
+                        </span>
+                      </label>
+                    </div>
+                  </div>
+
+                  {/* Strict Protection Whitelist Guarantee */}
+                  <div className="p-3.5 bg-emerald-50/90 border border-emerald-200 rounded-2xl">
+                    <div className="flex items-center gap-2 text-emerald-900 font-black text-xs mb-1.5">
+                      <i className="fas fa-shield-alt text-emerald-600 text-sm"></i>
+                      <span>{isAr ? '🛡️ القائمة المحمية نهائياً (لن تُمس أو تُحذف أبداً):' : '🛡️ Kesinlikle Korunan Tablolar (Asla Silinmez):'}</span>
+                    </div>
+                    <p className="text-[11px] text-emerald-800 leading-relaxed">
+                      {isAr 
+                        ? 'حساب المدير العام (fotoalaa21@gmail.com)، الموظفون، الصلاحيات، إعدادات المتجر وبوابات الدفع والحسابات البنكية (site_config / settings / api_vault)، والصفحات الثابتة CMS لن تُمس أو تُحذف أبداً.'
+                        : 'Yönetici hesabı (fotoalaa21@gmail.com), çalışanlar, mağaza ayarları, banka hesapları ve CMS içerikleri asla silinmez.'}
+                    </p>
+                  </div>
+
+                  {/* Confirmation Input Box */}
+                  <div className="p-4 bg-rose-50/80 border-2 border-rose-200 rounded-2xl space-y-3">
+                    <div className="flex items-center gap-2 text-rose-900 font-black text-xs">
+                      <i className="fas fa-lock text-rose-600"></i>
+                      <span>
+                        {isAr 
+                          ? 'تأكيد الحماية: اكتب كلمة "تصفير" أو "حذف" لتفعيل زر المسح' 
+                          : 'Güvenlik Onayı: Butonu açmak için "تصفير" veya "حذف" yazınız'}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-rose-700 leading-relaxed font-medium">
+                      {isAr 
+                        ? 'سيقوم النظام تلقائياً بتنزيل نسخة احتياطية كاملة JSON قبل المسح. للتأكيد، اكتب كلمة "تصفير" أو "حذف" في الحقل أدناه:' 
+                        : 'Sistem silme öncesinde otomatik olarak tam JSON yedeği indirecektir. Onaylamak için lütfen "تصفير" veya "حذف" yazın:'}
+                    </p>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {auth.currentUser?.providerData?.some((p) => p.providerId === 'password') ? (
+                        <input
+                          type="password"
+                          value={adminPasswordConfirm}
+                          onChange={(e) => setAdminPasswordConfirm(e.target.value)}
+                          placeholder={isAr ? 'كلمة مرور المشرف للتأكيد' : 'Yönetici Şifresi'}
+                          disabled={isPurgingDummyData}
+                          className="w-full px-3.5 py-2.5 bg-white border-2 border-rose-200 rounded-xl text-center text-xs text-rose-900 placeholder-slate-400 focus:outline-hidden focus:border-rose-500 transition"
+                        />
+                      ) : (
+                        <div className="w-full px-3.5 py-2.5 bg-emerald-50 border border-emerald-200 rounded-xl text-center text-xs font-bold text-emerald-800 flex items-center justify-center gap-1.5">
+                          <i className="fas fa-check-circle text-emerald-600"></i>
+                          <span>{isAr ? `موثق: ${auth.currentUser?.email || 'Super Admin'}` : `Doğrulandı: ${auth.currentUser?.email || 'Super Admin'}`}</span>
+                        </div>
+                      )}
+                      <input
+                        type="text"
+                        value={dummyConfirmationWord}
+                        onChange={(e) => setDummyConfirmationWord(e.target.value)}
+                        placeholder={isAr ? 'اكتب كلمة: تصفير أو حذف' : 'تصفير veya حذف'}
+                        disabled={isPurgingDummyData}
+                        className="w-full px-3.5 py-2.5 bg-white border-2 border-rose-300 rounded-xl text-center font-black text-sm text-rose-900 placeholder-rose-300 focus:outline-hidden focus:border-rose-600 transition"
+                      />
+                    </div>
+
+                    {/* Action Execution Button */}
+                    <button
+                      type="button"
+                      onClick={handleExecutePurgeDummyData}
+                      disabled={(dummyConfirmationWord.trim() !== 'حذف' && dummyConfirmationWord.trim() !== 'تصفير') || isPurgingDummyData}
+                      className="w-full py-3 bg-rose-600 hover:bg-rose-700 disabled:bg-slate-300 disabled:cursor-not-allowed text-white font-black text-xs sm:text-sm rounded-xl transition cursor-pointer flex items-center justify-center gap-2 shadow-sm"
+                    >
+                      <i className={`fas ${isPurgingDummyData ? 'fa-spinner fa-spin' : 'fa-trash-alt'} text-xs`}></i>
+                      <span>
+                        {isPurgingDummyData 
+                          ? (isAr ? '⏳ جاري تنزيل النسخة الاحتياطية والمسح بدفعات 200 مستند...' : '⏳ Yedekleniyor ve partiler halinde siliniyor...') 
+                          : (isAr ? 'تنزيل نسخة احتياطية وتنفيذ مسح وتصفير المتجر الآن' : 'Yedekle ve Deneme Verilerini Kalıcı Olarak Temizle')}
+                      </span>
+                    </button>
+                  </div>
+
+                </div>
+              )}
+
+            </div>
+
           </div>
         </div>
       )}
@@ -2065,3 +3350,4 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
 };
 
 export default AdminMasterSystemSettings;
+

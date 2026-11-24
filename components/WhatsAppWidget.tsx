@@ -28,12 +28,12 @@ const WhatsAppWidget: React.FC<WhatsAppWidgetProps> = ({ lang }) => {
       {isOpen && (
         <div className="bg-white rounded-2xl shadow-2xl w-80 overflow-hidden border border-gray-100 animate-fade-in mb-2 text-start">
           {/* Header */}
-          <div className="bg-[#075e54] p-4 text-white flex items-center gap-3">
+          <div className="bg-wa-darker p-4 text-white flex items-center gap-3">
             <div className="relative">
-                <div className="w-10 h-10 bg-white rounded-full flex items-center justify-center text-[#075e54] font-extrabold text-xl shadow-xs">
-                    <i className="fab fa-whatsapp text-2xl text-[#25d366]"></i>
+                <div className="w-10 h-10 bg-white rounded-full flex items-center justify-center text-wa-darker font-extrabold text-xl shadow-xs">
+                    <i className="fab fa-whatsapp text-2xl text-wa"></i>
                 </div>
-                <div className="absolute bottom-0 right-0 w-3 h-3 bg-green-400 rounded-full border-2 border-[#075e54]"></div>
+                <div className="absolute bottom-0 right-0 w-3 h-3 bg-green-400 rounded-full border-2 border-wa-darker"></div>
             </div>
             <div>
               <h3 className="font-bold text-sm text-white">
@@ -55,7 +55,7 @@ const WhatsAppWidget: React.FC<WhatsAppWidgetProps> = ({ lang }) => {
                 ? 'مرحباً بك في شركة العلاء! 👋 يمكنك التواصل المباشر معنا الآن عبر الواتساب لأي استفسار أو طلب خاص.' 
                 : 'Alaa Company\'ye hoş geldiniz! 👋 WhatsApp üzerinden bizimle iletişime geçebilirsiniz.'}
               <span className="block text-[10px] text-gray-400 text-end mt-1 font-mono">
-                {new Date().toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})}
+                {new Date().toLocaleTimeString('en-US', {hour: '2-digit', minute:'2-digit'})}
               </span>
             </div>
           </div>
@@ -68,11 +68,11 @@ const WhatsAppWidget: React.FC<WhatsAppWidgetProps> = ({ lang }) => {
               onChange={(e) => setMessage(e.target.value)}
               onKeyDown={(e) => e.key === 'Enter' && handleSend()}
               placeholder={lang === 'ar' ? 'اكتب رسالتك للواتساب...' : 'WhatsApp mesajınız...'}
-              className="flex-1 bg-gray-100 border-0 rounded-full px-4 py-2 text-xs focus:ring-2 focus:ring-[#128c7e] outline-none text-gray-800 font-bold"
+              className="flex-1 bg-gray-100 border-0 rounded-full px-4 py-2 text-xs focus:ring-2 focus:ring-wa-dark outline-none text-gray-800 font-bold"
             />
             <button 
               onClick={handleSend}
-              className="w-9 h-9 bg-[#128c7e] text-white rounded-full flex items-center justify-center hover:bg-[#075e54] transition shadow-xs shrink-0 cursor-pointer"
+              className="w-9 h-9 bg-wa-dark text-white rounded-full flex items-center justify-center hover:bg-wa-darker transition shadow-xs shrink-0 cursor-pointer"
             >
               <i className={`fas fa-paper-plane text-xs ${lang === 'ar' ? 'rotate-180' : ''}`}></i>
             </button>
@@ -83,7 +83,7 @@ const WhatsAppWidget: React.FC<WhatsAppWidgetProps> = ({ lang }) => {
       {/* Floating Button */}
       <button 
         onClick={toggleOpen}
-        className={`${isOpen ? 'w-12 h-12 bg-gray-600' : 'w-14 h-14 bg-[#25d366] shadow-xl shadow-emerald-500/30 animate-bounce-slow'} text-white rounded-full flex items-center justify-center text-3xl hover:scale-110 transition duration-300 z-50 cursor-pointer border-2 border-white`}
+        className={`${isOpen ? 'w-12 h-12 bg-gray-600' : 'w-14 h-14 bg-wa shadow-xl shadow-emerald-500/30 animate-bounce-slow'} text-white rounded-full flex items-center justify-center text-3xl hover:scale-110 transition duration-300 z-50 cursor-pointer border-2 border-white`}
         title={lang === 'ar' ? 'تواصل مباشر عبر الواتساب' : 'WhatsApp Destek'}
       >
         <i className={`fab ${isOpen ? 'fa-times' : 'fa-whatsapp'}`}></i>

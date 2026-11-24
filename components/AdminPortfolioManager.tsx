@@ -7,6 +7,7 @@ import {
   DEFAULT_PORTFOLIO_ITEMS 
 } from '../firebaseService';
 import { uploadToCloudinary } from '../utils/cloudinary';
+import { authFetch } from '../utils/authFetch';
 
 interface AdminPortfolioManagerProps {
   lang: Lang;
@@ -45,6 +46,13 @@ export const AdminPortfolioManager: React.FC<AdminPortfolioManagerProps> = ({
   // Uploading state
   const [isUploadingImage, setIsUploadingImage] = useState<boolean>(false);
   const [isSaving, setIsSaving] = useState<boolean>(false);
+
+  // AI Portfolio Writer State
+  const [aiBrief, setAiBrief] = useState<string>('');
+  const [aiImageBase64, setAiImageBase64] = useState<string>('');
+  const [aiImageMimeType, setAiImageMimeType] = useState<string>('');
+  const [isGeneratingAI, setIsGeneratingAI] = useState<boolean>(false);
+  const [aiGeneratedOnce, setAiGeneratedOnce] = useState<boolean>(false);
 
   // Real-time listener
   useEffect(() => {
@@ -91,6 +99,10 @@ export const AdminPortfolioManager: React.FC<AdminPortfolioManagerProps> = ({
     setTagsStr('');
     setClientName('');
     setFeatured(false);
+    setAiBrief('');
+    setAiImageBase64('');
+    setAiImageMimeType('');
+    setAiGeneratedOnce(false);
     setShowModal(true);
   };
 
@@ -105,12 +117,62 @@ export const AdminPortfolioManager: React.FC<AdminPortfolioManagerProps> = ({
     setTagsStr(item.tags ? item.tags.join(', ') : '');
     setClientName(item.clientName || '');
     setFeatured(!!item.featured);
+    setAiBrief('');
+    setAiImageBase64('');
+    setAiImageMimeType('');
+    setAiGeneratedOnce(false);
     setShowModal(true);
+  };
+
+  const compressImageForAI = (file: File): Promise<{ base64: string; mimeType: string }> => {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const img = new Image();
+        img.onload = () => {
+          const maxDim = 768;
+          let width = img.width;
+          let height = img.height;
+          if (width > maxDim || height > maxDim) {
+            if (width >= height) {
+              height = Math.round((height * maxDim) / width);
+              width = maxDim;
+            } else {
+              width = Math.round((width * maxDim) / height);
+              height = maxDim;
+            }
+          }
+          const canvas = document.createElement('canvas');
+          canvas.width = width;
+          canvas.height = height;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) {
+            reject(new Error('Canvas context unavailable'));
+            return;
+          }
+          ctx.drawImage(img, 0, 0, width, height);
+          const dataUrl = canvas.toDataURL('image/jpeg', 0.8);
+          resolve({ base64: dataUrl, mimeType: 'image/jpeg' });
+        };
+        img.onerror = () => reject(new Error('Image decode failed'));
+        img.src = String(reader.result || '');
+      };
+      reader.onerror = () => reject(new Error('File read failed'));
+      reader.readAsDataURL(file);
+    });
   };
 
   const handleImageFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+
+    // Prepare lightweight base64 snapshot for Gemini Vision in parallel
+    compressImageForAI(file)
+      .then(({ base64, mimeType }) => {
+        setAiImageBase64(base64);
+        setAiImageMimeType(mimeType);
+      })
+      .catch(() => {});
 
     try {
       setIsUploadingImage(true);
@@ -127,6 +189,65 @@ export const AdminPortfolioManager: React.FC<AdminPortfolioManagerProps> = ({
       showToast(isAr ? 'فشل رفع الصورة، يرجى المحاولة مرة أخرى' : 'Görsel yüklenemedi', 'error');
     } finally {
       setIsUploadingImage(false);
+    }
+  };
+
+  const handleGenerateAIPortfolioCopy = async () => {
+    const noteToUse = aiBrief.trim() || titleAr.trim() || descAr.trim();
+    if (!noteToUse && !aiImageBase64 && !imageUrl.trim()) {
+      showToast(
+        isAr
+          ? 'اكتب باختصار شو عملت بالمشروع أو ارفع صورة العمل أولاً ليجهز لك الذكاء الاصطناعي الوصف'
+          : 'Lütfen ne yaptığınızı kısaca yazın veya önce bir görsel yükleyin',
+        'info'
+      );
+      return;
+    }
+
+    setIsGeneratingAI(true);
+    try {
+      const resp = await authFetch('/api/ai/generate-portfolio-copy', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          userNote: noteToUse,
+          imageBase64: aiImageBase64 || undefined,
+          imageMimeType: aiImageMimeType || undefined,
+          imageUrl: imageUrl.trim() || undefined,
+          clientName: clientName.trim() || undefined,
+          category
+        })
+      });
+
+      const data = await resp.json();
+      if (!resp.ok) {
+        throw new Error(data?.error || 'AI generation failed');
+      }
+
+      if (data.titleAr) setTitleAr(data.titleAr);
+      if (data.titleTr) setTitleTr(data.titleTr);
+      if (data.descAr) setDescAr(data.descAr);
+      if (data.descTr) setDescTr(data.descTr);
+      if (data.category) setCategory(data.category);
+      if (Array.isArray(data.tags) && data.tags.length > 0) {
+        setTagsStr(data.tags.join(', '));
+      }
+
+      setAiGeneratedOnce(true);
+      showToast(
+        isAr
+          ? 'تم تجهيز العنوان والوصف بالعربية والتركية والوسوم بالذكاء الاصطناعي بنجاح!'
+          : 'Başlık, açıklamalar ve etiketler yapay zeka ile oluşturuldu!',
+        'success'
+      );
+    } catch (err: any) {
+      console.error('AI portfolio copy error:', err);
+      showToast(
+        err?.message || (isAr ? 'تعذر توليد الوصف بالذكاء الاصطناعي حالياً' : 'Yapay zeka açıklaması oluşturulamadı'),
+        'error'
+      );
+    } finally {
+      setIsGeneratingAI(false);
     }
   };
 
@@ -228,7 +349,7 @@ export const AdminPortfolioManager: React.FC<AdminPortfolioManagerProps> = ({
   return (
     <div className="space-y-6 font-sans text-start">
       {/* Top Banner & Quick Stats */}
-      <div className="bg-gradient-to-br from-slate-900 via-slate-800 to-indigo-950 rounded-3xl p-6 md:p-8 text-white shadow-xl relative overflow-hidden">
+      <div className="bg-gradient-to-br from-slate-900 via-slate-800 to-slate-950 rounded-3xl p-6 md:p-8 text-white shadow-xl relative overflow-hidden">
         <div className="absolute top-0 right-0 w-96 h-96 bg-amber-500/10 rounded-full blur-3xl pointer-events-none"></div>
         <div className="absolute bottom-0 left-0 w-96 h-96 bg-indigo-500/10 rounded-full blur-3xl pointer-events-none"></div>
 
@@ -423,7 +544,7 @@ export const AdminPortfolioManager: React.FC<AdminPortfolioManagerProps> = ({
                     {/* Category pill */}
                     <div className="absolute top-3 right-3 rtl:right-3 rtl:left-auto ltr:left-3 ltr:right-auto">
                       <span className="px-2.5 py-1 rounded-full bg-slate-900/80 backdrop-blur-md text-white text-[10px] font-bold border border-white/10 flex items-center gap-1.5 shadow-sm">
-                        <i className={`fas ${catObj?.icon || 'fa-tag'} text-amber-400 text-[9px]`}></i>
+                        <i className={`fas ${catObj?.icon || 'fa-tag'} text-amber-400 text-[11px]`}></i>
                         <span>{isAr ? catObj?.nameAr : catObj?.nameTr}</span>
                       </span>
                     </div>
@@ -451,7 +572,7 @@ export const AdminPortfolioManager: React.FC<AdminPortfolioManagerProps> = ({
                     {item.clientName && (
                       <div className="absolute bottom-3 right-3 rtl:right-3 rtl:left-auto ltr:left-3 ltr:right-auto max-w-[80%]">
                         <span className="px-2.5 py-1 rounded-lg bg-slate-950/80 backdrop-blur-md text-amber-300 text-[10px] font-black truncate block">
-                          <i className="fas fa-user-tie text-[9px] mr-1 rtl:ml-1 rtl:mr-0"></i>
+                          <i className="fas fa-user-tie text-[11px] mr-1 rtl:ml-1 rtl:mr-0"></i>
                           {item.clientName}
                         </span>
                       </div>
@@ -472,12 +593,12 @@ export const AdminPortfolioManager: React.FC<AdminPortfolioManagerProps> = ({
                     {item.tags && item.tags.length > 0 && (
                       <div className="flex flex-wrap gap-1 pt-1">
                         {item.tags.slice(0, 3).map((tag, idx) => (
-                          <span key={idx} className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 text-[9px] font-medium">
+                          <span key={idx} className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 text-[11px] font-medium">
                             #{tag}
                           </span>
                         ))}
                         {item.tags.length > 3 && (
-                          <span className="text-[9px] text-slate-400 font-bold">+{item.tags.length - 3}</span>
+                          <span className="text-[11px] text-slate-400 font-bold">+{item.tags.length - 3}</span>
                         )}
                       </div>
                     )}
@@ -555,6 +676,75 @@ export const AdminPortfolioManager: React.FC<AdminPortfolioManagerProps> = ({
             </div>
 
             <form onSubmit={handleSaveItem} className="space-y-4">
+              {/* 🤖 AI Portfolio Writer Assistant */}
+              <div className="bg-gradient-to-br from-orange-50 via-amber-50/70 to-white border border-orange-200 rounded-2xl p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <div className="w-8 h-8 rounded-xl bg-orange-600 text-white flex items-center justify-center text-xs shadow-xs shrink-0">
+                      <i className="fas fa-wand-magic-sparkles"></i>
+                    </div>
+                    <div>
+                      <h4 className="text-xs font-black text-slate-900">
+                        {isAr ? 'مساعد الذكاء الاصطناعي لكتابة وصف العمل' : 'Yapay Zeka Portföy Açıklama Asistanı'}
+                      </h4>
+                      <p className="text-[11px] text-slate-500 font-medium">
+                        {isAr
+                          ? 'اكتب باختصار شو عملت بالمشروع (وإذا رفعت الصورة بيحلّلها مع كلامك) وبيجهّزلك العنوان والوصف بالعربي والتركي والوسوم فوراً'
+                          : 'Ne yaptığınızı kısaca yazın (veya görsel yükleyin); yapay zeka Arapça ve Türkçe başlık, açıklama ve etiketleri hazırlasın'}
+                      </p>
+                    </div>
+                  </div>
+                  {(aiImageBase64 || imageUrl) && (
+                    <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md">
+                      <i className="fas fa-eye mr-1 rtl:ml-1 rtl:mr-0"></i>
+                      {isAr ? 'سيتم تحليل الصورة أيضاً' : 'Görsel de analiz edilecek'}
+                    </span>
+                  )}
+                </div>
+
+                <textarea
+                  rows={2}
+                  value={aiBrief}
+                  onChange={(e) => setAiBrief(e.target.value)}
+                  placeholder={
+                    isAr
+                      ? 'اكتب هنا شو عامل بالصورة... مثال: عملنا أرمة حروف بارزة كروم ذهبي مع إضاءة ليد مخفية لمطعم السلطان في مرسين'
+                      : 'Örn: Mersin Sultan Restoran için arkadan LED ışıklı altın krom 3D kutu harf tabela yaptık...'
+                  }
+                  className="w-full text-xs bg-white border border-orange-200/90 rounded-xl p-3 font-medium text-slate-800 placeholder-slate-400 focus:outline-hidden focus:border-orange-500 resize-none"
+                />
+
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[10px] text-slate-500 font-medium">
+                    {isAr
+                      ? 'تلميح: ارفع الصورة من الأسفل أولاً أو اكتب سطر واحد واضغط التوليد'
+                      : 'İpucu: Önce görseli yükleyebilir veya kısa bir not yazıp oluşturabilirsiniz'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleGenerateAIPortfolioCopy}
+                    disabled={isGeneratingAI}
+                    className="px-4 py-2 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-xs font-black transition flex items-center gap-2 shadow-sm disabled:opacity-60 cursor-pointer"
+                  >
+                    {isGeneratingAI ? (
+                      <>
+                        <i className="fas fa-spinner fa-spin"></i>
+                        <span>{isAr ? 'جاري صياغة الوصف...' : 'Oluşturuluyor...'}</span>
+                      </>
+                    ) : (
+                      <>
+                        <i className="fas fa-wand-magic-sparkles"></i>
+                        <span>
+                          {aiGeneratedOnce
+                            ? (isAr ? 'إعادة صياغة الوصف بالذكاء' : 'Yeniden Oluştur')
+                            : (isAr ? 'تجهيز العنوان والوصف بالذكاء الاصطناعي' : 'Yapay Zeka ile Hazırla')}
+                        </span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+
               {/* Titles in Arabic & Turkish */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div className="space-y-1">

@@ -1,20 +1,259 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { Product, Variant, Category, Lang, ActivityLog } from '../types';
-import { CATEGORIES, PRODUCTS_DB } from '../constants';
+import { CATEGORIES, OFFICIAL_UMBRELLAS, PRODUCTS_DB } from '../constants';
+import { semanticSearchProducts } from '../searchUtils';
+import { useCurrency } from '../CurrencyContext';
 import {
   saveProductToFirestore,
+  saveProductsBatchToFirestore,
   deleteProductFromFirestore,
-  saveActivityLogToFirestore
+  deleteProductsBatchFromFirestore,
+  saveActivityLogToFirestore,
+  purgeProductsAndSetupMasterTemplate,
+  saveCategoryOverridesToFirestore,
+  listenToCategoryOverrides
 } from '../firebaseService';
 import {
   generateProductsXlsxBlob,
   generateProductsCsv,
-  syncAndApplyGoogleSheet,
-  DEFAULT_GOOGLE_SHEET_ID,
-  DEFAULT_GOOGLE_SHEET_URL
+  syncAndApplyGoogleSheet
 } from '../utils/excelProductSync';
 import { uploadToCloudinary, getOptimizedImageUrl } from '../utils/cloudinary';
 import { authFetch } from '../utils/authFetch';
+import {
+  detectNeedsLocalization,
+  isTextMissingArabicOrTurkish,
+  localizeAndProofreadBatch,
+  LocalizableProductPayload
+} from '../utils/productLocalizationAI';
+import { AdminCuratedBundlesManager } from './AdminCuratedBundlesManager';
+import { ProductPage } from './ProductPage';
+import { SimplifiedContentManagerModal } from './SimplifiedContentManagerModal';
+
+export interface ProductFinancialAnalysis {
+  sellingPrice: number; // Column J
+  toramanCost?: number;
+  turmatsanCost?: number;
+  sentezCost?: number;
+  vinilturkCostTRY?: number;
+  vinilturkCostUSD?: number;
+  prestijCostTRY?: number;
+  prestijCostUSD?: number;
+  teknobaskiCostTRY?: number;
+  teknobaskiCostUSD?: number;
+  customSuppliers: { name: string; costTRY?: number; costUSD?: number; effectiveCostTRY: number }[];
+  otherSuppliers: { name: string; cost: number }[];
+  cheapestCost?: number;
+  cheapestSupplierKey?: string;
+  cheapestSupplierName?: string;
+  netProfit?: number; // Selling Price - Cheapest Cost
+  profitMarginPercent?: number; // (Net Profit / Selling Price) * 100
+  isLoss?: boolean;
+}
+
+export function getProductFinancialAnalysis(prod: Product, usdRate: number = 34.50): ProductFinancialAnalysis {
+  const sellingPrice = Number(prod.price) || 0;
+
+  let toramanCost: number | undefined = 
+    prod.supplierToramanCostTRY !== undefined && prod.supplierToramanCostTRY !== null && Number(prod.supplierToramanCostTRY) > 0
+      ? Number(prod.supplierToramanCostTRY)
+      : undefined;
+
+  let turmatsanCost: number | undefined = 
+    prod.supplierTurmatsanCostTRY !== undefined && prod.supplierTurmatsanCostTRY !== null && Number(prod.supplierTurmatsanCostTRY) > 0
+      ? Number(prod.supplierTurmatsanCostTRY)
+      : undefined;
+
+  let sentezCost: number | undefined = 
+    prod.supplierSentezCostTRY !== undefined && prod.supplierSentezCostTRY !== null && Number(prod.supplierSentezCostTRY) > 0
+      ? Number(prod.supplierSentezCostTRY)
+      : undefined;
+
+  let vinilturkCostTRY: number | undefined =
+    prod.supplierVinilturkCostTRY !== undefined && prod.supplierVinilturkCostTRY !== null && Number(prod.supplierVinilturkCostTRY) > 0
+      ? Number(prod.supplierVinilturkCostTRY)
+      : undefined;
+
+  let vinilturkCostUSD: number | undefined =
+    prod.supplierVinilturkCostUSD !== undefined && prod.supplierVinilturkCostUSD !== null && Number(prod.supplierVinilturkCostUSD) > 0
+      ? Number(prod.supplierVinilturkCostUSD)
+      : undefined;
+
+  let prestijCostTRY: number | undefined =
+    prod.supplierPrestijCostTRY !== undefined && prod.supplierPrestijCostTRY !== null && Number(prod.supplierPrestijCostTRY) > 0
+      ? Number(prod.supplierPrestijCostTRY)
+      : undefined;
+
+  let prestijCostUSD: number | undefined =
+    prod.supplierPrestijCostUSD !== undefined && prod.supplierPrestijCostUSD !== null && Number(prod.supplierPrestijCostUSD) > 0
+      ? Number(prod.supplierPrestijCostUSD)
+      : undefined;
+
+  let teknobaskiCostTRY: number | undefined =
+    prod.supplierTeknobaskiCostTRY !== undefined && prod.supplierTeknobaskiCostTRY !== null && Number(prod.supplierTeknobaskiCostTRY) > 0
+      ? Number(prod.supplierTeknobaskiCostTRY)
+      : undefined;
+
+  let teknobaskiCostUSD: number | undefined =
+    prod.supplierTeknobaskiCostUSD !== undefined && prod.supplierTeknobaskiCostUSD !== null && Number(prod.supplierTeknobaskiCostUSD) > 0
+      ? Number(prod.supplierTeknobaskiCostUSD)
+      : undefined;
+
+  const customSuppliersProcessed: { name: string; costTRY?: number; costUSD?: number; effectiveCostTRY: number }[] = [];
+  if (prod.customSuppliers && Array.isArray(prod.customSuppliers)) {
+    prod.customSuppliers.forEach(cs => {
+      const name = cs.name?.trim();
+      const costTRY = cs.costTRY && Number(cs.costTRY) > 0 ? Number(cs.costTRY) : undefined;
+      const costUSD = cs.costUSD && Number(cs.costUSD) > 0 ? Number(cs.costUSD) : undefined;
+      let eff = costTRY;
+      if (eff === undefined && costUSD !== undefined) {
+        eff = costUSD * usdRate;
+      }
+      if (name && eff !== undefined && eff > 0) {
+        customSuppliersProcessed.push({ name, costTRY, costUSD, effectiveCostTRY: eff });
+      }
+    });
+  }
+
+  const otherSuppliers: { name: string; cost: number }[] = [];
+
+  const checkSupplier = (name?: string, cost?: number) => {
+    if (cost === undefined || cost === null || Number(cost) <= 0) return;
+    const cleanName = (name || '').trim();
+    const lower = cleanName.toLowerCase();
+    const numCost = Number(cost);
+
+    if (lower.includes('toraman') || lower.includes('تورامان')) {
+      if (toramanCost === undefined || numCost < toramanCost) toramanCost = numCost;
+    } else if (lower.includes('turmat') || lower.includes('türmat') || lower.includes('تورماتسان')) {
+      if (turmatsanCost === undefined || numCost < turmatsanCost) turmatsanCost = numCost;
+    } else if (lower.includes('sentez') || lower.includes('سنتيز')) {
+      if (sentezCost === undefined || numCost < sentezCost) sentezCost = numCost;
+    } else if (lower.includes('vinil') || lower.includes('فينيل')) {
+      if (vinilturkCostTRY === undefined || numCost < vinilturkCostTRY) vinilturkCostTRY = numCost;
+    } else if (lower.includes('prestij') || lower.includes('برستيج')) {
+      if (prestijCostTRY === undefined || numCost < prestijCostTRY) prestijCostTRY = numCost;
+    } else if (lower.includes('teknobaski') || lower.includes('تكنوباسكي')) {
+      if (teknobaskiCostTRY === undefined || numCost < teknobaskiCostTRY) teknobaskiCostTRY = numCost;
+    } else if (cleanName) {
+      otherSuppliers.push({ name: cleanName, cost: numCost });
+    }
+  };
+
+  checkSupplier(prod.supplier1Name, prod.supplier1CostTRY);
+  checkSupplier(prod.supplier2Name, prod.supplier2CostTRY);
+  checkSupplier(prod.supplier3Name, prod.supplier3CostTRY);
+
+  if (
+    toramanCost === undefined &&
+    turmatsanCost === undefined &&
+    sentezCost === undefined &&
+    vinilturkCostTRY === undefined &&
+    vinilturkCostUSD === undefined &&
+    prestijCostTRY === undefined &&
+    prestijCostUSD === undefined &&
+    teknobaskiCostTRY === undefined &&
+    teknobaskiCostUSD === undefined &&
+    customSuppliersProcessed.length === 0 &&
+    otherSuppliers.length === 0
+  ) {
+    if (prod.costPriceTRY !== undefined && prod.costPriceTRY !== null && Number(prod.costPriceTRY) > 0) {
+      const sup = prod.supplier?.trim() || 'المورد المسجل';
+      otherSuppliers.push({ name: sup, cost: Number(prod.costPriceTRY) });
+    } else if (prod.costPriceUSD !== undefined && prod.costPriceUSD !== null && Number(prod.costPriceUSD) > 0) {
+      const sup = prod.supplier?.trim() || 'المورد المسجل ($)';
+      otherSuppliers.push({ name: sup, cost: Number(prod.costPriceUSD) * usdRate });
+    }
+  }
+
+  const candidates: { key: string; name: string; cost: number }[] = [];
+  if (toramanCost !== undefined) candidates.push({ key: 'toraman', name: 'تورامان (Toraman)', cost: toramanCost });
+  if (turmatsanCost !== undefined) candidates.push({ key: 'turmatsan', name: 'تورماتسان (Turmatsan)', cost: turmatsanCost });
+  if (sentezCost !== undefined) candidates.push({ key: 'sentez', name: 'سنتيز (SENTEZ)', cost: sentezCost });
+
+  // Vinilturk TRY vs USD
+  let effectiveVinilturkCost: number | undefined = vinilturkCostTRY;
+  if (vinilturkCostUSD !== undefined) {
+    const converted = vinilturkCostUSD * usdRate;
+    if (effectiveVinilturkCost === undefined || converted < effectiveVinilturkCost) {
+      effectiveVinilturkCost = converted;
+    }
+  }
+  if (effectiveVinilturkCost !== undefined) {
+    candidates.push({ key: 'vinilturk', name: 'فينيل تورك (Vinilturk)', cost: effectiveVinilturkCost });
+  }
+
+  // Prestij TRY vs USD
+  let effectivePrestijCost: number | undefined = prestijCostTRY;
+  if (prestijCostUSD !== undefined) {
+    const converted = prestijCostUSD * usdRate;
+    if (effectivePrestijCost === undefined || converted < effectivePrestijCost) {
+      effectivePrestijCost = converted;
+    }
+  }
+  if (effectivePrestijCost !== undefined) {
+    candidates.push({ key: 'prestij', name: 'برستيج (Prestij)', cost: effectivePrestijCost });
+  }
+
+  // Teknobaski TRY vs USD
+  let effectiveTeknobaskiCost: number | undefined = teknobaskiCostTRY;
+  if (teknobaskiCostUSD !== undefined) {
+    const converted = teknobaskiCostUSD * usdRate;
+    if (effectiveTeknobaskiCost === undefined || converted < effectiveTeknobaskiCost) {
+      effectiveTeknobaskiCost = converted;
+    }
+  }
+  if (effectiveTeknobaskiCost !== undefined) {
+    candidates.push({ key: 'teknobaski', name: 'تكنوباسكي (Teknobaski)', cost: effectiveTeknobaskiCost });
+  }
+
+  // Custom Suppliers
+  customSuppliersProcessed.forEach(cs => {
+    candidates.push({ key: `custom_${cs.name}`, name: cs.name, cost: cs.effectiveCostTRY });
+  });
+
+  // Other Suppliers
+  otherSuppliers.forEach(s => candidates.push({ key: 'other', name: s.name, cost: s.cost }));
+
+  let cheapestCost: number | undefined = undefined;
+  let cheapestSupplierKey: string | undefined = undefined;
+  let cheapestSupplierName: string | undefined = undefined;
+
+  if (candidates.length > 0) {
+    candidates.sort((a, b) => a.cost - b.cost);
+    cheapestCost = candidates[0].cost;
+    cheapestSupplierKey = candidates[0].key;
+    cheapestSupplierName = candidates[0].name;
+  }
+
+  const netProfit = cheapestCost !== undefined ? sellingPrice - cheapestCost : undefined;
+  const profitMarginPercent = (cheapestCost !== undefined && sellingPrice > 0)
+    ? Math.round((netProfit! / sellingPrice) * 100)
+    : undefined;
+
+  const isLoss = netProfit !== undefined && netProfit < 0;
+
+  return {
+    sellingPrice,
+    toramanCost,
+    turmatsanCost,
+    sentezCost,
+    vinilturkCostTRY,
+    vinilturkCostUSD,
+    prestijCostTRY,
+    prestijCostUSD,
+    teknobaskiCostTRY,
+    teknobaskiCostUSD,
+    customSuppliers: customSuppliersProcessed,
+    otherSuppliers,
+    cheapestCost,
+    cheapestSupplierKey,
+    cheapestSupplierName,
+    netProfit,
+    profitMarginPercent,
+    isLoss
+  };
+}
 
 interface AdminProductManagerProps {
   lang: Lang;
@@ -23,9 +262,10 @@ interface AdminProductManagerProps {
   showToast: (message: string, type: 'success' | 'error' | 'info') => void;
   currentUser?: any;
   onOpenExcelSyncModal: () => void;
-  subView?: 'catalog' | 'categories';
-  setSubView?: (view: 'catalog' | 'categories') => void;
+  subView?: 'catalog' | 'categories' | 'financial' | 'bundles' | 'excel_sync';
+  setSubView?: (view: 'catalog' | 'categories' | 'financial' | 'bundles' | 'excel_sync') => void;
   openAddProductTrigger?: number;
+  resetEditorTrigger?: number;
 }
 
 export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
@@ -37,13 +277,16 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
   onOpenExcelSyncModal,
   subView = 'catalog',
   setSubView,
-  openAddProductTrigger
+  openAddProductTrigger,
+  resetEditorTrigger
 }) => {
   // Active View Mode synced with prop
-  const [activeViewMode, setActiveViewMode] = useState<'catalog' | 'categories'>(subView || 'catalog');
+  const [activeViewMode, setActiveViewMode] = useState<'catalog' | 'categories' | 'financial' | 'bundles'>(
+    subView === 'financial' ? 'financial' : (subView === 'categories' ? 'categories' : (subView === 'bundles' ? 'bundles' : 'catalog'))
+  );
   
   useEffect(() => {
-    if (subView) {
+    if (subView && (subView === 'catalog' || subView === 'categories' || subView === 'financial' || subView === 'bundles')) {
       setActiveViewMode(subView);
     }
   }, [subView]);
@@ -57,9 +300,37 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
   const [typeFilter, setTypeFilter] = useState<'all' | 'single' | 'parent' | 'has_variants'>('all');
   const [stockFilter, setStockFilter] = useState<'all' | 'in_stock' | 'low_stock' | 'out_of_stock'>('all');
 
+  // Financial Analysis Exchange Rate & Currency View Toggle (Live Synced)
+  const { rates } = useCurrency();
+  const liveUsdRate = rates?.usdToTry || 34.50;
+  const [usdRate, setUsdRate] = useState<number>(liveUsdRate);
+  const [financialCurrency, setFinancialCurrency] = useState<'TRY' | 'USD'>('TRY');
+
+  useEffect(() => {
+    if (rates?.usdToTry && rates.usdToTry > 0) {
+      setUsdRate(rates.usdToTry);
+    }
+  }, [rates?.usdToTry]);
+
+  const formatMoney = (tryAmount?: number, usdAmount?: number, decimals: number = 2) => {
+    if (tryAmount === undefined || tryAmount === null || isNaN(tryAmount)) return '-';
+    if (financialCurrency === 'USD') {
+      const valUSD = usdAmount !== undefined && usdAmount > 0 ? usdAmount : (tryAmount / (usdRate || liveUsdRate));
+      return `${valUSD.toLocaleString('en-US', { minimumFractionDigits: decimals, maximumFractionDigits: decimals })} $`;
+    }
+    return `${Math.round(tryAmount).toLocaleString('en-US')} TL`;
+  };
+
   // Category Folders Collapsed / Expanded Map
   const [collapsedCategories, setCollapsedCategories] = useState<Record<number, boolean>>({});
   const [isAllCollapsed, setIsAllCollapsed] = useState(false);
+  const [catUpdateVersion, setCatUpdateVersion] = useState(0);
+
+  useEffect(() => {
+    const handleCatUpdated = () => setCatUpdateVersion(v => v + 1);
+    window.addEventListener('alaa-categories-updated', handleCatUpdated);
+    return () => window.removeEventListener('alaa-categories-updated', handleCatUpdated);
+  }, []);
 
   // Count products for each category
   const categoryCounts = useMemo(() => {
@@ -73,10 +344,19 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
 
   // Sync state
   const [isSyncingSheets, setIsSyncingSheets] = useState(false);
+  const [sheetsUrl, setSheetsUrl] = useState(() => {
+    const saved = localStorage.getItem('alaa_last_google_sheet_url') || '';
+    if (saved.includes('1bQvsUq_bCHiv1hv8Oks5DbTt13vjLkKVaIjJQ1Rkg0s')) {
+      try { localStorage.removeItem('alaa_last_google_sheet_url'); } catch (_) {}
+      return '';
+    }
+    return saved;
+  });
 
-  // In-Window Product Editor (Modal / Drawer)
+  // In-Window Product Editor (Modal / Drawer) & Live Customer Store Page View
   const [isEditorOpen, setIsEditorOpen] = useState(false);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
+  const [livePreviewProduct, setLivePreviewProduct] = useState<Product | null>(null);
 
   // Form Fields
   const [formSku, setFormSku] = useState('');
@@ -93,6 +373,16 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
   const [formPrice, setFormPrice] = useState<number | string>(0);
   const [formCostPriceTRY, setFormCostPriceTRY] = useState<number | string>('');
   const [formCostPriceUSD, setFormCostPriceUSD] = useState<number | string>('');
+  const [formSupplierToramanCostTRY, setFormSupplierToramanCostTRY] = useState<number | string>('');
+  const [formSupplierTurmatsanCostTRY, setFormSupplierTurmatsanCostTRY] = useState<number | string>('');
+  const [formSupplierSentezCostTRY, setFormSupplierSentezCostTRY] = useState<number | string>('');
+  const [formSupplierVinilturkCostTRY, setFormSupplierVinilturkCostTRY] = useState<number | string>('');
+  const [formSupplierVinilturkCostUSD, setFormSupplierVinilturkCostUSD] = useState<number | string>('');
+  const [formSupplierPrestijCostTRY, setFormSupplierPrestijCostTRY] = useState<number | string>('');
+  const [formSupplierPrestijCostUSD, setFormSupplierPrestijCostUSD] = useState<number | string>('');
+  const [formSupplierTeknobaskiCostTRY, setFormSupplierTeknobaskiCostTRY] = useState<number | string>('');
+  const [formSupplierTeknobaskiCostUSD, setFormSupplierTeknobaskiCostUSD] = useState<number | string>('');
+  const [formCustomSuppliers, setFormCustomSuppliers] = useState<{ id: string; name: string; costTRY: number | string; costUSD: number | string }[]>([]);
   const [formSupplier1Name, setFormSupplier1Name] = useState('');
   const [formSupplier1CostTRY, setFormSupplier1CostTRY] = useState<number | string>('');
   const [formSupplier2Name, setFormSupplier2Name] = useState('');
@@ -105,30 +395,75 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
   const [formPrepTime, setFormPrepTime] = useState('');
   const [formWeightKg, setFormWeightKg] = useState('');
   const [formSeoTitle, setFormSeoTitle] = useState('');
+  const [formSeoMetaDesc, setFormSeoMetaDesc] = useState('');
+  const [formExpandedDescAr, setFormExpandedDescAr] = useState('');
+  const [formExpandedDescTr, setFormExpandedDescTr] = useState('');
+  const [formPrintType, setFormPrintType] = useState('');
+  const [formDevNotes, setFormDevNotes] = useState('');
   const [formSupplier, setFormSupplier] = useState('');
   const [formInternalNotes, setFormInternalNotes] = useState('');
   const [formStock, setFormStock] = useState<number | string>(100);
   const [formKeywords, setFormKeywords] = useState('');
   const [formNote, setFormNote] = useState('');
+  const [formAvailabilityStatus, setFormAvailabilityStatus] = useState<'available' | 'in_production' | 'out_of_stock'>('available');
+  const [formSpecifications, setFormSpecifications] = useState('');
+  const [formFileInstructions, setFormFileInstructions] = useState('');
+  const [formShippingInfo, setFormShippingInfo] = useState('');
+  const [isFullAiGenerating, setIsFullAiGenerating] = useState(false);
+  const [isProofreadingForm, setIsProofreadingForm] = useState(false);
+  const [isBatchLocalizingCatalog, setIsBatchLocalizingCatalog] = useState(false);
+  const [catalogLocalizeProgress, setCatalogLocalizeProgress] = useState<{ done: number; total: number } | null>(null);
+  const [filterCompleteness, setFilterCompleteness] = useState<'all' | 'incomplete' | 'complete'>('all');
   const [formVariants, setFormVariants] = useState<Variant[]>([]);
 
-  // Trendyol / Marketing Badges States
+  // Trendyol / Marketing Badges & Feature States
   const [formFreeShipping, setFormFreeShipping] = useState(false);
   const [formHasCoupon, setFormHasCoupon] = useState(false);
   const [formIsAdvantageous, setFormIsAdvantageous] = useState(false);
+  const [formFastDelivery, setFormFastDelivery] = useState(false);
+  const [formBestSeller, setFormBestSeller] = useState(false);
+  const [formLocalProduction, setFormLocalProduction] = useState(true);
+  const [formHasDesignTemplate, setFormHasDesignTemplate] = useState(false);
+  const [formDesignTemplateUrl, setFormDesignTemplateUrl] = useState('');
+
+  // 🏛️ Product Page Concept Pillars & Detailed Breakdown
+  const [formConceptSummary, setFormConceptSummary] = useState('');
+  const [formMaterialAndLetterType, setFormMaterialAndLetterType] = useState('');
+  const [formLightingAndPower, setFormLightingAndPower] = useState('');
+  const [formMountingAndInstallation, setFormMountingAndInstallation] = useState('');
+  const [formPackagingAndTransit, setFormPackagingAndTransit] = useState('');
+
+  // 📋 Product Page Extra Details (Warranty, Limit, Origin, Care, Safety)
+  const [formSalesInfo, setFormSalesInfo] = useState('');
+  const [formMaxOrderLimit, setFormMaxOrderLimit] = useState<number | string>('20');
+  const [formWarrantyPolicy, setFormWarrantyPolicy] = useState('');
+  const [formOriginCountry, setFormOriginCountry] = useState('TR 🇹🇷 (تركيا)');
+  const [formCareInstructions, setFormCareInstructions] = useState('');
+  const [formSafetyInfo, setFormSafetyInfo] = useState('');
+  const [formPackagingOptions, setFormPackagingOptions] = useState('');
+  const [formFinishOptions, setFormFinishOptions] = useState('');
+  const [formRelatedProductSkus, setFormRelatedProductSkus] = useState('');
 
   // Image Upload & AI States
   const [isUploadingImage, setIsUploadingImage] = useState(false);
   const [isGeneratingAiDescAr, setIsGeneratingAiDescAr] = useState(false);
   const [isGeneratingAiDescTr, setIsGeneratingAiDescTr] = useState(false);
+  const [isGeneratingBothAi, setIsGeneratingBothAi] = useState(false);
+  const [isTranslatingDesc, setIsTranslatingDesc] = useState(false);
+  const [retryCountAr, setRetryCountAr] = useState(0);
+  const [retryCountTr, setRetryCountTr] = useState(0);
   const [isGeneratingAiImage, setIsGeneratingAiImage] = useState(false);
   const [aiDraftImage, setAiDraftImage] = useState('');
   const [aiImageStatus, setAiImageStatus] = useState<'pending' | 'approved' | 'rejected' | undefined>(undefined);
+  const [enhancingFields, setEnhancingFields] = useState<Record<string, boolean>>({});
 
   // Variant sub-form state
   const [editingVariantIndex, setEditingVariantIndex] = useState<number | null>(null);
   const [newVarNameAr, setNewVarNameAr] = useState('');
   const [newVarNameTr, setNewVarNameTr] = useState('');
+  const [newVarDescAr, setNewVarDescAr] = useState('');
+  const [newVarDescTr, setNewVarDescTr] = useState('');
+  const [newVarImage, setNewVarImage] = useState('');
   const [newVarSku, setNewVarSku] = useState('');
   const [newVarPrice, setNewVarPrice] = useState<number | string>(0);
   const [newVarCostTRY, setNewVarCostTRY] = useState<number | string>('');
@@ -137,6 +472,30 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
   const [newVarStock, setNewVarStock] = useState<number | string>(100);
   const [newVarPricingMode, setNewVarPricingMode] = useState<'unit' | 'area'>('unit');
   const [showVariantForm, setShowVariantForm] = useState(false);
+  const [expandedProductVariants, setExpandedProductVariants] = useState<Record<string, boolean>>({});
+
+  // 🔲 Multi-Select & Batch Delete State
+  const [selectedProductIds, setSelectedProductIds] = useState<Set<string>>(new Set());
+  const [isBatchDeleting, setIsBatchDeleting] = useState(false);
+
+  // ✏️ Edit Category Name State
+  const [isCatEditorOpen, setIsCatEditorOpen] = useState(false);
+  const [editingCategory, setEditingCategory] = useState<Category | null>(null);
+  const [catEditNameAr, setCatEditNameAr] = useState('');
+  const [catEditNameTr, setCatEditNameTr] = useState('');
+  const [catEditIcon, setCatEditIcon] = useState('fa-folder');
+
+  // ✏️ Inline Category Edit State
+  const [inlineEditingCatId, setInlineEditingCatId] = useState<number | null>(null);
+  const [inlineCatNameAr, setInlineCatNameAr] = useState('');
+  const [inlineCatNameTr, setInlineCatNameTr] = useState('');
+
+  // 📁 Batch Category Change State
+  const [isBatchCategoryModalOpen, setIsBatchCategoryModalOpen] = useState(false);
+  const [batchTargetCatId, setBatchTargetCatId] = useState<number>(1);
+
+  // 📝 Simplified Content Manager Input Modal State
+  const [isSimplifiedContentManagerOpen, setIsSimplifiedContentManagerOpen] = useState(false);
 
   // Expand / Collapse Category
   const toggleCategoryCollapse = (catId: number) => {
@@ -171,10 +530,15 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
     return list;
   }, [products]);
 
+  // Central Smart Semantic Search Matched IDs
+  const searchMatchedProductIds = useMemo(() => {
+    if (!searchQuery.trim()) return null;
+    const matched = semanticSearchProducts(searchQuery, lang);
+    return new Set(matched.map(p => p.id));
+  }, [searchQuery, lang]);
+
   // Filtered Products
   const filteredProducts = useMemo(() => {
-    const q = searchQuery.toLowerCase().trim();
-
     return safeUniqueProducts.filter(p => {
       // Category filter
       if (selectedCategoryFilter !== 'all' && String(p.catId) !== selectedCategoryFilter) {
@@ -198,22 +562,146 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
       if (stockFilter === 'low_stock' && (currentStock > 10 || currentStock <= 0)) return false;
       if (stockFilter === 'in_stock' && currentStock <= 10) return false;
 
-      // Text search
-      if (!q) return true;
+      // Data Completeness Guard filter (Missing Subcategory or Material)
+      if (filterCompleteness === 'incomplete') {
+        const isMissing = !p.subCatName?.trim() || !p.material?.trim();
+        if (!isMissing) return false;
+      } else if (filterCompleteness === 'complete') {
+        const isComplete = Boolean(p.subCatName?.trim() && p.material?.trim());
+        if (!isComplete) return false;
+      }
 
-      const nameArMatch = (p.nameAr || '').toLowerCase().includes(q);
-      const nameTrMatch = (p.nameTr || '').toLowerCase().includes(q);
-      const skuMatch = (p.sku || p.id || '').toLowerCase().includes(q);
-      const subCatMatch = (p.subCatName || '').toLowerCase().includes(q);
-      const materialMatch = (p.material || '').toLowerCase().includes(q);
-      const ebatMatch = (p.ebat || '').toLowerCase().includes(q);
-      const keywordsMatch = Array.isArray(p.keywords)
-        ? p.keywords.some(k => k.toLowerCase().includes(q))
-        : typeof p.keywords === 'string' && p.keywords.toLowerCase().includes(q);
+      // Central Smart Semantic Search
+      if (searchQuery.trim()) {
+        const isMatchedBySemantic = searchMatchedProductIds ? searchMatchedProductIds.has(p.id) : false;
+        if (isMatchedBySemantic) return true;
 
-      return nameArMatch || nameTrMatch || skuMatch || subCatMatch || materialMatch || ebatMatch || keywordsMatch;
+        // Extra fallback for SKU, subCatName, material, or ebat
+        const q = searchQuery.toLowerCase().trim();
+        const skuMatch = (p.sku || p.id || '').toLowerCase().includes(q);
+        const subCatMatch = (p.subCatName || '').toLowerCase().includes(q);
+        const materialMatch = (p.material || '').toLowerCase().includes(q);
+        const ebatMatch = (p.ebat || '').toLowerCase().includes(q);
+        return skuMatch || subCatMatch || materialMatch || ebatMatch;
+      }
+
+      return true;
     });
-  }, [safeUniqueProducts, searchQuery, selectedCategoryFilter, typeFilter, stockFilter]);
+  }, [safeUniqueProducts, searchQuery, searchMatchedProductIds, selectedCategoryFilter, typeFilter, stockFilter, filterCompleteness, lang]);
+
+  // Real-time calculation of supplier pricing & profit inside product editor
+  const liveSupplierCosts = useMemo(() => {
+    const list: { key: string; name: string; cost: number; originalText: string }[] = [];
+    
+    if (formSupplierToramanCostTRY !== '' && Number(formSupplierToramanCostTRY) > 0) {
+      list.push({ key: 'toraman', name: 'Toraman (₺)', cost: Number(formSupplierToramanCostTRY), originalText: `${formSupplierToramanCostTRY} ₺` });
+    }
+    if (formSupplierTurmatsanCostTRY !== '' && Number(formSupplierTurmatsanCostTRY) > 0) {
+      list.push({ key: 'turmatsan', name: 'Turmatsan (₺)', cost: Number(formSupplierTurmatsanCostTRY), originalText: `${formSupplierTurmatsanCostTRY} ₺` });
+    }
+    if (formSupplierSentezCostTRY !== '' && Number(formSupplierSentezCostTRY) > 0) {
+      list.push({ key: 'sentez', name: 'SENTEZ (₺)', cost: Number(formSupplierSentezCostTRY), originalText: `${formSupplierSentezCostTRY} ₺` });
+    }
+    
+    // Vinilturk
+    const vtTry = formSupplierVinilturkCostTRY !== '' && Number(formSupplierVinilturkCostTRY) > 0 ? Number(formSupplierVinilturkCostTRY) : undefined;
+    const vtUsd = formSupplierVinilturkCostUSD !== '' && Number(formSupplierVinilturkCostUSD) > 0 ? Number(formSupplierVinilturkCostUSD) : undefined;
+    if (vtTry !== undefined || vtUsd !== undefined) {
+      let eff = vtTry;
+      let label = `${vtTry} ₺`;
+      if (eff === undefined && vtUsd !== undefined) {
+        eff = vtUsd * usdRate;
+        label = `${vtUsd} $ (~${eff.toFixed(1)} ₺)`;
+      } else if (vtTry !== undefined && vtUsd !== undefined) {
+        const usdInTry = vtUsd * usdRate;
+        if (usdInTry < vtTry) {
+          eff = usdInTry;
+          label = `${vtUsd} $ (~${usdInTry.toFixed(1)} ₺)`;
+        }
+      }
+      if (eff !== undefined) list.push({ key: 'vinilturk', name: 'Vinilturk', cost: eff, originalText: label });
+    }
+
+    // Prestij
+    const prTry = formSupplierPrestijCostTRY !== '' && Number(formSupplierPrestijCostTRY) > 0 ? Number(formSupplierPrestijCostTRY) : undefined;
+    const prUsd = formSupplierPrestijCostUSD !== '' && Number(formSupplierPrestijCostUSD) > 0 ? Number(formSupplierPrestijCostUSD) : undefined;
+    if (prTry !== undefined || prUsd !== undefined) {
+      let eff = prTry;
+      let label = `${prTry} ₺`;
+      if (eff === undefined && prUsd !== undefined) {
+        eff = prUsd * usdRate;
+        label = `${prUsd} $ (~${eff.toFixed(1)} ₺)`;
+      } else if (prTry !== undefined && prUsd !== undefined) {
+        const usdInTry = prUsd * usdRate;
+        if (usdInTry < prTry) {
+          eff = usdInTry;
+          label = `${prUsd} $ (~${usdInTry.toFixed(1)} ₺)`;
+        }
+      }
+      if (eff !== undefined) list.push({ key: 'prestij', name: 'Prestij', cost: eff, originalText: label });
+    }
+
+    // Teknobaski
+    const tkTry = formSupplierTeknobaskiCostTRY !== '' && Number(formSupplierTeknobaskiCostTRY) > 0 ? Number(formSupplierTeknobaskiCostTRY) : undefined;
+    const tkUsd = formSupplierTeknobaskiCostUSD !== '' && Number(formSupplierTeknobaskiCostUSD) > 0 ? Number(formSupplierTeknobaskiCostUSD) : undefined;
+    if (tkTry !== undefined || tkUsd !== undefined) {
+      let eff = tkTry;
+      let label = `${tkTry} ₺`;
+      if (eff === undefined && tkUsd !== undefined) {
+        eff = tkUsd * usdRate;
+        label = `${tkUsd} $ (~${eff.toFixed(1)} ₺)`;
+      } else if (tkTry !== undefined && tkUsd !== undefined) {
+        const usdInTry = tkUsd * usdRate;
+        if (usdInTry < tkTry) {
+          eff = usdInTry;
+          label = `${tkUsd} $ (~${usdInTry.toFixed(1)} ₺)`;
+        }
+      }
+      if (eff !== undefined) list.push({ key: 'teknobaski', name: 'teknobaski', cost: eff, originalText: label });
+    }
+
+    // Custom suppliers
+    formCustomSuppliers.forEach(cs => {
+      const name = cs.name?.trim();
+      const cTry = cs.costTRY !== '' && Number(cs.costTRY) > 0 ? Number(cs.costTRY) : undefined;
+      const cUsd = cs.costUSD !== '' && Number(cs.costUSD) > 0 ? Number(cs.costUSD) : undefined;
+      let eff = cTry;
+      let label = `${cTry} ₺`;
+      if (eff === undefined && cUsd !== undefined) {
+        eff = cUsd * usdRate;
+        label = `${cUsd} $ (~${eff.toFixed(1)} ₺)`;
+      } else if (cTry !== undefined && cUsd !== undefined) {
+        const usdInTry = cUsd * usdRate;
+        if (usdInTry < cTry) {
+          eff = usdInTry;
+          label = `${cUsd} $ (~${usdInTry.toFixed(1)} ₺)`;
+        }
+      }
+      if (name && eff !== undefined) {
+        list.push({ key: cs.id, name, cost: eff, originalText: label });
+      }
+    });
+
+    list.sort((a, b) => a.cost - b.cost);
+    return list;
+  }, [
+    formSupplierToramanCostTRY,
+    formSupplierTurmatsanCostTRY,
+    formSupplierSentezCostTRY,
+    formSupplierVinilturkCostTRY,
+    formSupplierVinilturkCostUSD,
+    formSupplierPrestijCostTRY,
+    formSupplierPrestijCostUSD,
+    formSupplierTeknobaskiCostTRY,
+    formSupplierTeknobaskiCostUSD,
+    formCustomSuppliers,
+    usdRate
+  ]);
+
+  const bestSupplierItem = liveSupplierCosts[0];
+  const liveSellingPrice = Number(formPrice) || 0;
+  const liveNetProfit = bestSupplierItem ? (liveSellingPrice - bestSupplierItem.cost) : undefined;
+  const liveProfitMargin = (bestSupplierItem && liveSellingPrice > 0) ? ((liveNetProfit! / liveSellingPrice) * 100) : undefined;
 
   // Group filtered products by Category Folder
   const categoryGroups = useMemo(() => {
@@ -246,7 +734,7 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
     }
 
     return groups;
-  }, [filteredProducts, selectedCategoryFilter, searchQuery]);
+  }, [filteredProducts, selectedCategoryFilter, searchQuery, catUpdateVersion]);
 
   // Export to Desktop (Excel XLSX)
   const handleExportXlsx = () => {
@@ -273,18 +761,34 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
     }
   };
 
-  // Direct 1-Click Sync with Google Sheets Primary Source
+  // Manual Sync with Admin's Configured Google Sheets
   const handleSyncWithGoogleSheets = async () => {
+    const targetUrl = sheetsUrl.trim();
+    if (!targetUrl) {
+      showToast(
+        lang === 'ar'
+          ? '⚠️ يرجى إدخال رابط جدول Google Sheets أولاً في خانة الرابط قبل المزامنة'
+          : '⚠️ Lütfen önce Google Sheets bağlantı linkini girin',
+        'error'
+      );
+      return;
+    }
+
+    const confirmMsg = lang === 'ar'
+      ? 'هل أنت متأكد من بدء مزامنة وتحديث المنتجات من جدول Google Sheets المدخل؟'
+      : 'Girilen Google Sheets tablosundan ürünleri eşitlemek istediğinizden emin misiniz?';
+    if (!window.confirm(confirmMsg)) return;
+
     setIsSyncingSheets(true);
     try {
       showToast(
         lang === 'ar'
-          ? '⏳ جاري المزامنة مع جدول Google Sheets الرئيسي (ID: 1bQvsUq_bCHiv1hv8Oks5DbTt13vjLkKVaIjJQ1Rkg0s)...'
-          : '⏳ Google Sheets tablosundan ana ürün verileri eşitleniyor...',
+          ? '⏳ جاري المزامنة مع جدول Google Sheets وحفظ التعديلات في السحابة...'
+          : '⏳ Google Sheets tablosundan ürün verileri eşitleniyor...',
         'info'
       );
 
-      const result = await syncAndApplyGoogleSheet(DEFAULT_GOOGLE_SHEET_ID, PRODUCTS_DB, true);
+      const result = await syncAndApplyGoogleSheet(targetUrl, PRODUCTS_DB, true);
 
       if (result.success) {
         setProducts([...PRODUCTS_DB]);
@@ -334,6 +838,25 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
       setFormPrice(prod.price ?? 0);
       setFormCostPriceTRY(prod.costPriceTRY !== undefined ? prod.costPriceTRY : '');
       setFormCostPriceUSD(prod.costPriceUSD !== undefined ? prod.costPriceUSD : '');
+      setFormSupplierToramanCostTRY(prod.supplierToramanCostTRY !== undefined ? prod.supplierToramanCostTRY : '');
+      setFormSupplierTurmatsanCostTRY(prod.supplierTurmatsanCostTRY !== undefined ? prod.supplierTurmatsanCostTRY : '');
+      setFormSupplierSentezCostTRY(prod.supplierSentezCostTRY !== undefined ? prod.supplierSentezCostTRY : '');
+      setFormSupplierVinilturkCostTRY(prod.supplierVinilturkCostTRY !== undefined ? prod.supplierVinilturkCostTRY : '');
+      setFormSupplierVinilturkCostUSD(prod.supplierVinilturkCostUSD !== undefined ? prod.supplierVinilturkCostUSD : '');
+      setFormSupplierPrestijCostTRY(prod.supplierPrestijCostTRY !== undefined ? prod.supplierPrestijCostTRY : '');
+      setFormSupplierPrestijCostUSD(prod.supplierPrestijCostUSD !== undefined ? prod.supplierPrestijCostUSD : '');
+      setFormSupplierTeknobaskiCostTRY(prod.supplierTeknobaskiCostTRY !== undefined ? prod.supplierTeknobaskiCostTRY : '');
+      setFormSupplierTeknobaskiCostUSD(prod.supplierTeknobaskiCostUSD !== undefined ? prod.supplierTeknobaskiCostUSD : '');
+      setFormCustomSuppliers(
+        prod.customSuppliers && Array.isArray(prod.customSuppliers)
+          ? prod.customSuppliers.map((cs, idx) => ({
+              id: cs.id || `cs_${idx}_${Date.now()}`,
+              name: cs.name || '',
+              costTRY: cs.costTRY !== undefined ? cs.costTRY : '',
+              costUSD: cs.costUSD !== undefined ? cs.costUSD : ''
+            }))
+          : []
+      );
       setFormSupplier1Name(prod.supplier1Name || '');
       setFormSupplier1CostTRY(prod.supplier1CostTRY !== undefined ? prod.supplier1CostTRY : '');
       setFormSupplier2Name(prod.supplier2Name || '');
@@ -343,20 +866,71 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
       setFormEbat(prod.ebat || '');
       setFormUnitNote(prod.unitNote || '');
       setFormMaterial(prod.material || '');
-      setFormPrepTime(prod.prepTime || '');
+      setFormPrepTime(prod.productionDuration || prod.prepTime || '');
       setFormWeightKg(prod.weightKg !== undefined ? String(prod.weightKg) : '');
       setFormSeoTitle(prod.seoTitle || '');
+      setFormSeoMetaDesc(prod.seoMetaDesc || '');
+      setFormExpandedDescAr(prod.expandedDescAr || '');
+      setFormExpandedDescTr(prod.expandedDescTr || '');
+      setFormPrintType(prod.printType || '');
+      setFormDevNotes(prod.devNotes || '');
       setFormSupplier(prod.supplier || '');
       setFormInternalNotes(prod.internalNotes || '');
       setFormStock(prod.stock !== undefined ? prod.stock : 100);
       setFormKeywords(Array.isArray(prod.keywords) ? prod.keywords.join(', ') : (prod.keywords || ''));
       setFormNote(prod.note || '');
-      setFormVariants(prod.variants ? [...prod.variants] : []);
       setFormFreeShipping(Boolean(prod.freeShipping));
       setFormHasCoupon(Boolean(prod.hasCoupon));
       setFormIsAdvantageous(Boolean(prod.isAdvantageous));
+      setFormFastDelivery(Boolean(prod.fastDelivery));
+      setFormBestSeller(Boolean(prod.bestSeller));
+      setFormLocalProduction(prod.localProduction !== undefined ? Boolean(prod.localProduction) : true);
+      setFormHasDesignTemplate(Boolean(prod.hasDesignTemplate || prod.enableTemplateDownload));
+      setFormDesignTemplateUrl(prod.designTemplateUrl || '');
+      setFormAvailabilityStatus(prod.availabilityStatus || 'available');
+      setFormSpecifications(Array.isArray(prod.specifications) ? prod.specifications.join('\n') : (prod.specifications || ''));
+      setFormFileInstructions(Array.isArray(prod.fileInstructions) ? prod.fileInstructions.join('\n') : (prod.fileInstructions || ''));
+      setFormShippingInfo(Array.isArray(prod.shippingInfo) ? prod.shippingInfo.join('\n') : (prod.shippingInfo || ''));
+      
+      // Concept pillars
+      setFormConceptSummary(prod.conceptSummary || '');
+      setFormMaterialAndLetterType(prod.materialAndLetterType || '');
+      setFormLightingAndPower(prod.lightingAndPower || '');
+      setFormMountingAndInstallation(prod.mountingAndInstallation || '');
+      setFormPackagingAndTransit(prod.packagingAndTransit || '');
+
+      // Extra details
+      setFormSalesInfo(prod.salesInfo || '');
+      setFormMaxOrderLimit(prod.maxOrderLimit !== undefined ? String(prod.maxOrderLimit) : '20');
+      setFormWarrantyPolicy(prod.warrantyPolicy || '');
+      setFormOriginCountry(prod.originCountry || 'TR 🇹🇷 (تركيا)');
+      setFormCareInstructions(prod.careInstructions || '');
+      setFormSafetyInfo(prod.safetyInfo || '');
+      setFormPackagingOptions(Array.isArray(prod.packagingOptions) ? prod.packagingOptions.join(', ') : (prod.packagingOptions || ''));
+      setFormFinishOptions(Array.isArray(prod.finishOptions) ? prod.finishOptions.join(', ') : (prod.finishOptions || ''));
+      setFormRelatedProductSkus(Array.isArray(prod.relatedProductSkus) ? prod.relatedProductSkus.join(', ') : (prod.relatedProductSkus || ''));
+
       setAiDraftImage(prod.aiDraftImage || '');
       setAiImageStatus(prod.aiImageStatus);
+
+      // Populate existing variants if available or look up matching child variants
+      const existingVariants = (prod.variants && Array.isArray(prod.variants) && prod.variants.length > 0)
+        ? prod.variants
+        : products.filter(p => p.parentSku && (p.parentSku === prod.sku || p.parentSku === prod.id)).map(p => ({
+            id: p.id || p.sku || '',
+            sku: p.sku || p.id,
+            nameAr: p.nameAr,
+            nameTr: p.nameTr,
+            descAr: p.descAr,
+            descTr: p.descTr,
+            price: p.price,
+            costPriceTRY: p.costPriceTRY,
+            pricingMode: p.pricingMode || 'unit',
+            ebat: p.ebat,
+            material: p.material,
+            stock: p.stock
+          }));
+      setFormVariants(existingVariants);
     } else {
       setEditingProduct(null);
       setFormSku(`SKU-${defaultCatId || 1}-${Date.now().toString().slice(-4)}`);
@@ -368,11 +942,23 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
       setFormNameTr('');
       setFormDescAr('');
       setFormDescTr('');
+      setFormExpandedDescAr('');
+      setFormExpandedDescTr('');
       setFormImage('https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?q=80&w=600&auto=format&fit=crop');
       setFormPricingMode('unit');
       setFormPrice(100);
       setFormCostPriceTRY('');
       setFormCostPriceUSD('');
+      setFormSupplierToramanCostTRY('');
+      setFormSupplierTurmatsanCostTRY('');
+      setFormSupplierSentezCostTRY('');
+      setFormSupplierVinilturkCostTRY('');
+      setFormSupplierVinilturkCostUSD('');
+      setFormSupplierPrestijCostTRY('');
+      setFormSupplierPrestijCostUSD('');
+      setFormSupplierTeknobaskiCostTRY('');
+      setFormSupplierTeknobaskiCostUSD('');
+      setFormCustomSuppliers([]);
       setFormSupplier1Name('');
       setFormSupplier1CostTRY('');
       setFormSupplier2Name('');
@@ -385,6 +971,9 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
       setFormPrepTime('1-2 يوم عمل');
       setFormWeightKg('');
       setFormSeoTitle('');
+      setFormSeoMetaDesc('');
+      setFormPrintType('');
+      setFormDevNotes('');
       setFormSupplier('');
       setFormInternalNotes('');
       setFormStock(100);
@@ -394,6 +983,25 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
       setFormFreeShipping(false);
       setFormHasCoupon(false);
       setFormIsAdvantageous(false);
+      setFormFastDelivery(false);
+      setFormBestSeller(false);
+      setFormLocalProduction(true);
+      setFormHasDesignTemplate(false);
+      setFormDesignTemplateUrl('');
+      setFormConceptSummary('');
+      setFormMaterialAndLetterType('');
+      setFormLightingAndPower('');
+      setFormMountingAndInstallation('');
+      setFormPackagingAndTransit('');
+      setFormSalesInfo('');
+      setFormMaxOrderLimit('20');
+      setFormWarrantyPolicy('');
+      setFormOriginCountry('TR 🇹🇷 (تركيا)');
+      setFormCareInstructions('');
+      setFormSafetyInfo('');
+      setFormPackagingOptions('');
+      setFormFinishOptions('');
+      setFormRelatedProductSkus('');
       setAiDraftImage('');
       setAiImageStatus(undefined);
     }
@@ -407,6 +1015,20 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
       handleOpenEditor();
     }
   }, [openAddProductTrigger]);
+
+  useEffect(() => {
+    if (resetEditorTrigger && resetEditorTrigger > 0) {
+      setIsEditorOpen(false);
+      setEditingProduct(null);
+      setLivePreviewProduct(null);
+    }
+  }, [resetEditorTrigger]);
+
+  useEffect(() => {
+    setIsEditorOpen(false);
+    setEditingProduct(null);
+    setLivePreviewProduct(null);
+  }, [subView]);
 
   // Upload Product Image to Cloudinary
   const handleUploadImageFile = async (file: File) => {
@@ -439,6 +1061,10 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
     if (targetLang === 'ar') setIsGeneratingAiDescAr(true);
     else setIsGeneratingAiDescTr(true);
 
+    const currentRetry = targetLang === 'ar' ? retryCountAr + 1 : retryCountTr + 1;
+    if (targetLang === 'ar') setRetryCountAr(currentRetry);
+    else setRetryCountTr(currentRetry);
+
     try {
       const selectedCat = CATEGORIES.find(c => c.id === Number(formCatId));
       const catLabel = selectedCat ? (lang === 'ar' ? selectedCat.nameAr : selectedCat.nameTr) : '';
@@ -450,7 +1076,8 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
           productName: prodName,
           category: catLabel,
           keywords: formKeywords,
-          lang: targetLang
+          lang: targetLang,
+          retryCount: currentRetry
         })
       });
 
@@ -466,7 +1093,9 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
       }
 
       showToast(
-        lang === 'ar' ? '✨ تم توليد الوصف الذكي بنجاح!' : '✨ AI açıklaması oluşturuldu!',
+        lang === 'ar' 
+          ? `✨ تم توليد نموذج وصف جديد (#${data.variationIndex || currentRetry}) بنجاح!` 
+          : `✨ Yeni açıklama varyasyonu (#${data.variationIndex || currentRetry}) oluşturuldu!`,
         'success'
       );
     } catch (err: any) {
@@ -475,6 +1104,500 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
     } finally {
       if (targetLang === 'ar') setIsGeneratingAiDescAr(false);
       else setIsGeneratingAiDescTr(false);
+    }
+  };
+
+  const handleGenerateBothAiDescriptions = async () => {
+    const prodName = formNameAr || formNameTr;
+    if (!prodName || !prodName.trim()) {
+      showToast(lang === 'ar' ? '⚠️ يرجى كتابة اسم المنتج أولاً.' : '⚠️ Lütfen ürün adını girin.', 'error');
+      return;
+    }
+
+    setIsGeneratingBothAi(true);
+    const nextRetry = Math.max(retryCountAr, retryCountTr) + 1;
+    setRetryCountAr(nextRetry);
+    setRetryCountTr(nextRetry);
+
+    try {
+      const selectedCat = CATEGORIES.find(c => c.id === Number(formCatId));
+      const catLabel = selectedCat ? (lang === 'ar' ? selectedCat.nameAr : selectedCat.nameTr) : '';
+
+      const res = await authFetch('/api/generate-product-description', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          productName: prodName,
+          category: catLabel,
+          keywords: formKeywords,
+          generateBoth: true,
+          retryCount: nextRetry
+        })
+      });
+
+      const data = await res.json();
+      if (!res.ok || (!data.descriptionAr && !data.descriptionTr)) {
+        throw new Error(data.error || 'فشل توليد الوصفين');
+      }
+
+      if (data.descriptionAr) setFormDescAr(data.descriptionAr);
+      if (data.descriptionTr) setFormDescTr(data.descriptionTr);
+
+      showToast(
+        lang === 'ar' 
+          ? `✨ تم توليد الوصفين (العربي والتركي) بنموذج رقم (#${data.variationIndex || nextRetry}) بنجاح!` 
+          : `✨ Arapça ve Türkçe açıklamalar başarıyla oluşturuldu!`,
+        'success'
+      );
+    } catch (err: any) {
+      showToast(lang === 'ar' ? `❌ خطأ في التوليد: ${err.message}` : `❌ Hata: ${err.message}`, 'error');
+    } finally {
+      setIsGeneratingBothAi(false);
+    }
+  };
+
+  const handleTranslateDescription = async (sourceLang: 'ar' | 'tr') => {
+    const sourceText = sourceLang === 'ar' ? formDescAr : formDescTr;
+    if (!sourceText || !sourceText.trim()) {
+      showToast(lang === 'ar' ? '⚠️ لا يوجد نص للترجمة.' : '⚠️ Çevrilecek metin yok.', 'error');
+      return;
+    }
+
+    setIsTranslatingDesc(true);
+    try {
+      const targetLang = sourceLang === 'ar' ? 'tr' : 'ar';
+      const res = await authFetch('/api/translate-product-description', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          text: sourceText,
+          sourceLang,
+          targetLang
+        })
+      });
+
+      const data = await res.json();
+      if (!res.ok || !data.translatedText) {
+        throw new Error(data.error || 'فشلت الترجمة');
+      }
+
+      if (targetLang === 'tr') {
+        setFormDescTr(data.translatedText);
+      } else {
+        setFormDescAr(data.translatedText);
+      }
+
+      showToast(
+        lang === 'ar' ? '🌐 تم ترجمة الوصف بدقة عالية بين اللغتين!' : '🌐 Açıklama başarıyla çevrildi!',
+        'success'
+      );
+    } catch (err: any) {
+      showToast(lang === 'ar' ? `❌ خطأ في الترجمة: ${err.message}` : `❌ Çeviri hatası: ${err.message}`, 'error');
+    } finally {
+      setIsTranslatingDesc(false);
+    }
+  };
+
+  // 🪄 Magic Wand AI Enhancer / Generator for any product field
+  const handleAiEnhanceField = async (fieldName: string) => {
+    const prodName = formNameAr || formNameTr;
+    if (!prodName || !prodName.trim()) {
+      showToast(
+        lang === 'ar' 
+          ? '⚠️ يرجى كتابة اسم المنتج أولاً لتتمكن العصا السحرية من صياغة وتوليد المحتوى بدقة.' 
+          : '⚠️ Lütfen önce ürün adını girin.', 
+        'error'
+      );
+      return;
+    }
+
+    setEnhancingFields(prev => ({ ...prev, [fieldName]: true }));
+    try {
+      const selectedCat = CATEGORIES.find(c => c.id === Number(formCatId));
+      const catLabel = selectedCat ? (lang === 'ar' ? selectedCat.nameAr : selectedCat.nameTr) : '';
+
+      let currentText = '';
+      if (fieldName === 'specifications') currentText = formSpecifications;
+      else if (fieldName === 'fileInstructions') currentText = formFileInstructions;
+      else if (fieldName === 'shippingInfo') currentText = formShippingInfo;
+      else if (fieldName === 'material') currentText = formMaterial;
+      else if (fieldName === 'nameAr') currentText = formNameAr;
+      else if (fieldName === 'descAr') currentText = formDescAr;
+
+      const res = await authFetch('/api/ai/enhance-product-field', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          field: fieldName,
+          currentText,
+          productName: prodName,
+          category: catLabel,
+          material: formMaterial,
+          ebat: formEbat
+        })
+      });
+
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'فشلت معالجة الحقل بالذكاء الاصطناعي');
+
+      if (fieldName === 'allTechnicalSpecs') {
+        if (data.data) {
+          if (data.data.specifications) setFormSpecifications(data.data.specifications);
+          if (data.data.fileInstructions) setFormFileInstructions(data.data.fileInstructions);
+          if (data.data.shippingInfo) setFormShippingInfo(data.data.shippingInfo);
+          showToast(
+            lang === 'ar' 
+              ? '🪄 تم توليد وتنسيق كافة المواصفات والتعليمات الفنية بنجاح!' 
+              : '🪄 Teknik özellikler başarıyla oluşturuldu!', 
+            'success'
+          );
+        }
+      } else if (data.text) {
+        if (fieldName === 'specifications') setFormSpecifications(data.text);
+        else if (fieldName === 'fileInstructions') setFormFileInstructions(data.text);
+        else if (fieldName === 'shippingInfo') setFormShippingInfo(data.text);
+        else if (fieldName === 'material') setFormMaterial(data.text);
+        else if (fieldName === 'nameAr') setFormNameAr(data.text);
+        else if (fieldName === 'descAr') setFormDescAr(data.text);
+        else if (fieldName === 'seoTitle') setFormSeoTitle(data.text);
+        else if (fieldName === 'keywords') setFormKeywords(data.text);
+        else if (fieldName === 'seoMetaDesc') setFormSeoMetaDesc(data.text);
+        else if (fieldName === 'expandedDescAr') setFormExpandedDescAr(data.text);
+        else if (fieldName === 'expandedDescTr') setFormExpandedDescTr(data.text);
+        else if (fieldName === 'prepTime') setFormPrepTime(data.text);
+        else if (fieldName === 'weightKg') setFormWeightKg(data.text);
+        else if (fieldName === 'supplier') setFormSupplier(data.text);
+        else if (fieldName === 'internalNotes') setFormInternalNotes(data.text);
+        else if (fieldName === 'printType') setFormPrintType(data.text);
+        else if (fieldName === 'devNotes') setFormDevNotes(data.text);
+        showToast(
+          lang === 'ar' 
+            ? '🪄 تم تحسين وصياغة النص بنجاح!' 
+            : '🪄 Metin başarıyla iyileştirildi!', 
+            'success'
+        );
+      }
+    } catch (err: any) {
+      console.error('Error enhancing field:', err);
+      showToast(lang === 'ar' ? `❌ خطأ في المعالجة: ${err.message}` : `❌ Hata: ${err.message}`, 'error');
+    } finally {
+      setEnhancingFields(prev => ({ ...prev, [fieldName]: false }));
+    }
+  };
+
+  // 🌟 AI Auto-Pilot: Full Store-Ready Product Generation via Gemini
+  const handleFullAiProductGeneration = async () => {
+    const prodName = formNameAr || formNameTr;
+    const sku = formSku;
+    if (!prodName?.trim() && !sku?.trim()) {
+      showToast(
+        lang === 'ar' 
+          ? '⚠️ يرجى كتابة اسم المنتج أو كود الـ SKU أولاً للبدء بالتوليد الشامل.' 
+          : '⚠️ Lütfen ürün adı veya SKU kodunu girin.', 
+        'error'
+      );
+      return;
+    }
+
+    setIsFullAiGenerating(true);
+    try {
+      const selectedCat = CATEGORIES.find(c => c.id === Number(formCatId));
+      const catLabel = selectedCat ? (lang === 'ar' ? selectedCat.nameAr : selectedCat.nameTr) : '';
+
+      const res = await authFetch('/api/ai/full-product-generate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          productName: prodName,
+          sku: sku,
+          category: catLabel,
+          material: formMaterial,
+          currentEbat: formEbat,
+          currentPrice: formPrice
+        })
+      });
+
+      const resData = await res.json();
+      if (!res.ok || !resData.success || !resData.data) {
+        throw new Error(resData.error || 'فشل التوليد الذكي للمنتج');
+      }
+
+      const d = resData.data;
+      if (d.nameAr && (!formNameAr.trim() || isTextMissingArabicOrTurkish(formNameAr))) setFormNameAr(d.nameAr);
+      if (d.nameTr && (!formNameTr.trim() || formNameTr === formNameAr)) setFormNameTr(d.nameTr);
+      if (d.descriptionAr) setFormDescAr(d.descriptionAr);
+      if (d.descriptionTr) setFormDescTr(d.descriptionTr);
+      if (d.seoTitle) setFormSeoTitle(d.seoTitle);
+      if (d.seoKeywords) setFormKeywords(d.seoKeywords);
+      if (d.material && !formMaterial) setFormMaterial(d.material);
+      if (d.specifications) setFormSpecifications(d.specifications);
+      if (d.fileInstructions) setFormFileInstructions(d.fileInstructions);
+      if (d.shippingInfo) setFormShippingInfo(d.shippingInfo);
+      if (d.prepTime) setFormPrepTime(d.prepTime);
+      if (d.suggestedUnitNote && !formUnitNote) setFormUnitNote(d.suggestedUnitNote);
+
+      showToast(
+        lang === 'ar' 
+          ? '✨ تم توليد كافة بيانات ومواصفات المنتج الإعلانية والتقنية بنجاح وأصبح جاهزاً للمتجر (Store-Ready)!' 
+          : '✨ Ürün verileri ve teknik özellikleri yapay zeka ile başarıyla oluşturuldu!',
+        'success'
+      );
+    } catch (err: any) {
+      console.error('Error in handleFullAiProductGeneration:', err);
+      showToast(lang === 'ar' ? `❌ خطأ في التوليد الذكي: ${err.message}` : `❌ Hata: ${err.message}`, 'error');
+    } finally {
+      setIsFullAiGenerating(false);
+    }
+  };
+
+  // 🌐✨ AI Translator & Proofreader for Single Product Form (Arabic ⇄ Turkish)
+  const handleProofreadAndTranslateForm = async () => {
+    if (!formNameAr.trim() && !formNameTr.trim()) {
+      showToast(
+        lang === 'ar'
+          ? '⚠️ اكتب اسم المنتج (بالعربية أو بالتركية) أولاً ليقوم المترجم والمصحح بضبط الحقول.'
+          : '⚠️ Önce ürün adını (Arapça veya Türkçe) girin.',
+        'error'
+      );
+      return;
+    }
+
+    setIsProofreadingForm(true);
+    try {
+      const payloads: LocalizableProductPayload[] = [
+        {
+          key: 'main',
+          nameAr: formNameAr,
+          nameTr: formNameTr,
+          subCatName: formSubCatName,
+          descAr: formDescAr,
+          descTr: formDescTr,
+          expandedDescAr: formExpandedDescAr,
+          expandedDescTr: formExpandedDescTr,
+          material: formMaterial,
+          specifications: formSpecifications,
+          fileInstructions: formFileInstructions,
+          shippingInfo: formShippingInfo,
+          prepTime: formPrepTime,
+          unitNote: formUnitNote,
+          seoTitle: formSeoTitle,
+          seoMetaDesc: formSeoMetaDesc,
+        }
+      ];
+
+      formVariants.forEach((v, idx) => {
+        if (v.nameAr?.trim() || v.nameTr?.trim()) {
+          payloads.push({
+            key: `var:${idx}`,
+            nameAr: v.nameAr || '',
+            nameTr: v.nameTr || '',
+            descAr: v.descAr || '',
+            descTr: v.descTr || '',
+            material: v.material || '',
+            prepTime: v.prepTime || '',
+            unitNote: v.unitNote || '',
+          });
+        }
+      });
+
+      const localizedMap = await localizeAndProofreadBatch(payloads);
+      const mainLoc = localizedMap.get('main');
+      if (mainLoc) {
+        if (mainLoc.nameAr?.trim()) setFormNameAr(mainLoc.nameAr.trim());
+        if (mainLoc.nameTr?.trim()) setFormNameTr(mainLoc.nameTr.trim());
+        if (mainLoc.subCatName?.trim()) setFormSubCatName(mainLoc.subCatName.trim());
+        if (mainLoc.descAr?.trim()) setFormDescAr(mainLoc.descAr.trim());
+        if (mainLoc.descTr?.trim()) setFormDescTr(mainLoc.descTr.trim());
+        if (mainLoc.expandedDescAr?.trim()) setFormExpandedDescAr(mainLoc.expandedDescAr.trim());
+        if (mainLoc.expandedDescTr?.trim()) setFormExpandedDescTr(mainLoc.expandedDescTr.trim());
+        if (mainLoc.material?.trim()) setFormMaterial(mainLoc.material.trim());
+        if (mainLoc.specifications?.trim()) setFormSpecifications(mainLoc.specifications.trim());
+        if (mainLoc.fileInstructions?.trim()) setFormFileInstructions(mainLoc.fileInstructions.trim());
+        if (mainLoc.shippingInfo?.trim()) setFormShippingInfo(mainLoc.shippingInfo.trim());
+        if (mainLoc.prepTime?.trim()) setFormPrepTime(mainLoc.prepTime.trim());
+        if (mainLoc.unitNote?.trim()) setFormUnitNote(mainLoc.unitNote.trim());
+        if (mainLoc.seoTitle?.trim()) setFormSeoTitle(mainLoc.seoTitle.trim());
+        if (mainLoc.seoMetaDesc?.trim()) setFormSeoMetaDesc(mainLoc.seoMetaDesc.trim());
+      }
+
+      if (formVariants.length > 0) {
+        setFormVariants((prev) =>
+          prev.map((v, idx) => {
+            const vLoc = localizedMap.get(`var:${idx}`);
+            if (!vLoc) return v;
+            return {
+              ...v,
+              nameAr: vLoc.nameAr?.trim() || v.nameAr,
+              nameTr: vLoc.nameTr?.trim() || v.nameTr,
+              descAr: vLoc.descAr?.trim() || v.descAr,
+              descTr: vLoc.descTr?.trim() || v.descTr,
+              material: vLoc.material?.trim() || v.material,
+              prepTime: vLoc.prepTime?.trim() || v.prepTime,
+              unitNote: vLoc.unitNote?.trim() || v.unitNote,
+            };
+          })
+        );
+      }
+
+      showToast(
+        lang === 'ar'
+          ? '✨ تم تدقيق العربية إملائياً وترجمة كافة الحقول (والخيارات) بين العربية والتركية بنجاح!'
+          : '✨ Tüm alanlar başarıyla çevrildi ve imla kontrolü yapıldı!',
+        'success'
+      );
+    } catch (err: any) {
+      showToast(
+        lang === 'ar'
+          ? `⚠️ تعذر الترجمة والتدقيق: ${err?.message || 'خطأ غير معروف'}`
+          : `⚠️ Çeviri hatası: ${err?.message || 'Bilinmeyen hata'}`,
+        'error'
+      );
+    } finally {
+      setIsProofreadingForm(false);
+    }
+  };
+
+  // Count products currently needing Arabic/Turkish translation cleanup
+  const catalogProductsNeedingLocalization = useMemo(() => {
+    return products.filter((p) => {
+      if (detectNeedsLocalization(p)) return true;
+      if (Array.isArray(p.variants) && p.variants.some((v) => detectNeedsLocalization(v))) return true;
+      return false;
+    });
+  }, [products]);
+
+  // 🌐✨ Batch Translator & Proofreader for Existing Catalog Products
+  const handleBatchLocalizeCatalog = async () => {
+    const targetProducts =
+      selectedProductIds.size > 0
+        ? products.filter((p) => selectedProductIds.has(p.id))
+        : catalogProductsNeedingLocalization;
+
+    if (targetProducts.length === 0) {
+      showToast(
+        lang === 'ar'
+          ? '✅ جميع منتجات الكتالوج الحالي مضبوطة بالعربية والتركية! يمكنك تحديد منتجات معينة بالصح لتدقيقها إملائياً.'
+          : '✅ Katalogdaki tüm ürünler zaten Arapça ve Türkçe olarak eksiksiz!',
+        'info'
+      );
+      return;
+    }
+
+    setIsBatchLocalizingCatalog(true);
+    const payloads: LocalizableProductPayload[] = [];
+    targetProducts.forEach((p) => {
+      payloads.push({
+        key: `p:${p.id}`,
+        nameAr: p.nameAr,
+        nameTr: p.nameTr,
+        subCatName: p.subCatName,
+        descAr: p.descAr,
+        descTr: p.descTr,
+        expandedDescAr: p.expandedDescAr,
+        expandedDescTr: p.expandedDescTr,
+        material: p.material,
+        specifications: Array.isArray(p.specifications) ? p.specifications.join('\n') : p.specifications,
+        fileInstructions: Array.isArray(p.fileInstructions) ? p.fileInstructions.join('\n') : p.fileInstructions,
+        shippingInfo: Array.isArray(p.shippingInfo) ? p.shippingInfo.join('\n') : p.shippingInfo,
+        prepTime: p.prepTime,
+        unitNote: p.unitNote,
+        seoTitle: p.seoTitle,
+        seoMetaDesc: p.seoMetaDesc,
+      });
+      if (Array.isArray(p.variants)) {
+        p.variants.forEach((v, vIdx) => {
+          if (selectedProductIds.size > 0 || detectNeedsLocalization(v)) {
+            payloads.push({
+              key: `v:${p.id}:${vIdx}`,
+              nameAr: v.nameAr,
+              nameTr: v.nameTr,
+              descAr: v.descAr,
+              descTr: v.descTr,
+              material: v.material,
+              prepTime: v.prepTime,
+              unitNote: v.unitNote,
+            });
+          }
+        });
+      }
+    });
+
+    setCatalogLocalizeProgress({ done: 0, total: payloads.length });
+    try {
+      const localizedMap = await localizeAndProofreadBatch(payloads, (done, total) => {
+        setCatalogLocalizeProgress({ done, total });
+      });
+
+      const updatedProducts: Product[] = targetProducts.map((p) => {
+        const pLoc = localizedMap.get(`p:${p.id}`);
+        const updatedVariants = Array.isArray(p.variants)
+          ? p.variants.map((v, vIdx) => {
+              const vLoc = localizedMap.get(`v:${p.id}:${vIdx}`);
+              if (!vLoc) return v;
+              return {
+                ...v,
+                nameAr: vLoc.nameAr?.trim() || v.nameAr,
+                nameTr: vLoc.nameTr?.trim() || v.nameTr,
+                descAr: vLoc.descAr?.trim() || v.descAr,
+                descTr: vLoc.descTr?.trim() || v.descTr,
+                material: vLoc.material?.trim() || v.material,
+                prepTime: vLoc.prepTime?.trim() || v.prepTime,
+                unitNote: vLoc.unitNote?.trim() || v.unitNote,
+              };
+            })
+          : p.variants;
+
+        return {
+          ...p,
+          nameAr: pLoc?.nameAr?.trim() || p.nameAr,
+          nameTr: pLoc?.nameTr?.trim() || p.nameTr,
+          subCatName: pLoc?.subCatName?.trim() || p.subCatName,
+          descAr: pLoc?.descAr?.trim() || p.descAr,
+          descTr: pLoc?.descTr?.trim() || p.descTr,
+          expandedDescAr: pLoc?.expandedDescAr?.trim() || p.expandedDescAr,
+          expandedDescTr: pLoc?.expandedDescTr?.trim() || p.expandedDescTr,
+          material: pLoc?.material?.trim() || p.material,
+          specifications: pLoc?.specifications?.trim() || p.specifications,
+          fileInstructions: pLoc?.fileInstructions?.trim() || p.fileInstructions,
+          shippingInfo: pLoc?.shippingInfo?.trim() || p.shippingInfo,
+          prepTime: pLoc?.prepTime?.trim() || p.prepTime,
+          unitNote: pLoc?.unitNote?.trim() || p.unitNote,
+          seoTitle: pLoc?.seoTitle?.trim() || p.seoTitle,
+          seoMetaDesc: pLoc?.seoMetaDesc?.trim() || p.seoMetaDesc,
+          variants: updatedVariants,
+        };
+      });
+
+      await saveProductsBatchToFirestore(updatedProducts);
+
+      // Update in-memory PRODUCTS_DB, React state, and local cache
+      const prodMap = new Map<string, Product>();
+      products.forEach((p) => prodMap.set(p.id, p));
+      updatedProducts.forEach((p) => prodMap.set(p.id, p));
+      const merged = Array.from(prodMap.values());
+      PRODUCTS_DB.length = 0;
+      PRODUCTS_DB.push(...merged);
+      setProducts(merged);
+      try {
+        localStorage.setItem('alaa_cached_products', JSON.stringify(PRODUCTS_DB));
+      } catch (_) {}
+
+      showToast(
+        lang === 'ar'
+          ? `✨ تم ترجمة وتدقيق ${updatedProducts.length} منتج إملائياً وحفظها في المتجر بنجاح!`
+          : `✨ ${updatedProducts.length} ürün başarıyla çevrildi, düzeltildi ve kaydedildi!`,
+        'success'
+      );
+    } catch (err: any) {
+      showToast(
+        lang === 'ar'
+          ? `⚠️ تعذر تدقيق وترجمة الكتالوج: ${err?.message || 'خطأ غير معروف'}`
+          : `⚠️ Toplu çeviri hatası: ${err?.message || 'Bilinmeyen hata'}`,
+        'error'
+      );
+    } finally {
+      setIsBatchLocalizingCatalog(false);
+      setCatalogLocalizeProgress(null);
     }
   };
 
@@ -491,11 +1614,40 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
       const finalSku = formSku.trim() || `SKU-${formCatId}-${Date.now().toString().slice(-4)}`;
       const prodId = isNew ? finalSku : editingProduct.id;
 
+      // Dedicated Print House Costs
+      const toramanCost = formSupplierToramanCostTRY !== '' && !isNaN(Number(formSupplierToramanCostTRY)) ? Number(formSupplierToramanCostTRY) : undefined;
+      const turmatsanCost = formSupplierTurmatsanCostTRY !== '' && !isNaN(Number(formSupplierTurmatsanCostTRY)) ? Number(formSupplierTurmatsanCostTRY) : undefined;
+      const sentezCost = formSupplierSentezCostTRY !== '' && !isNaN(Number(formSupplierSentezCostTRY)) ? Number(formSupplierSentezCostTRY) : undefined;
+      const vinilturkTRY = formSupplierVinilturkCostTRY !== '' && !isNaN(Number(formSupplierVinilturkCostTRY)) ? Number(formSupplierVinilturkCostTRY) : undefined;
+      const vinilturkUSD = formSupplierVinilturkCostUSD !== '' && !isNaN(Number(formSupplierVinilturkCostUSD)) ? Number(formSupplierVinilturkCostUSD) : undefined;
+      const prestijTRY = formSupplierPrestijCostTRY !== '' && !isNaN(Number(formSupplierPrestijCostTRY)) ? Number(formSupplierPrestijCostTRY) : undefined;
+      const prestijUSD = formSupplierPrestijCostUSD !== '' && !isNaN(Number(formSupplierPrestijCostUSD)) ? Number(formSupplierPrestijCostUSD) : undefined;
+      const teknobaskiTRY = formSupplierTeknobaskiCostTRY !== '' && !isNaN(Number(formSupplierTeknobaskiCostTRY)) ? Number(formSupplierTeknobaskiCostTRY) : undefined;
+      const teknobaskiUSD = formSupplierTeknobaskiCostUSD !== '' && !isNaN(Number(formSupplierTeknobaskiCostUSD)) ? Number(formSupplierTeknobaskiCostUSD) : undefined;
+
+      const processedCustomSuppliers = formCustomSuppliers
+        .filter(cs => cs.name && cs.name.trim())
+        .map(cs => ({
+          id: cs.id,
+          name: cs.name.trim(),
+          costTRY: cs.costTRY !== '' && !isNaN(Number(cs.costTRY)) ? Number(cs.costTRY) : undefined,
+          costUSD: cs.costUSD !== '' && !isNaN(Number(cs.costUSD)) ? Number(cs.costUSD) : undefined
+        }));
+
       // Effective lowest cost calculation
       const s1 = formSupplier1CostTRY !== '' && !isNaN(Number(formSupplier1CostTRY)) ? Number(formSupplier1CostTRY) : undefined;
       const s2 = formSupplier2CostTRY !== '' && !isNaN(Number(formSupplier2CostTRY)) ? Number(formSupplier2CostTRY) : undefined;
       const s3 = formSupplier3CostTRY !== '' && !isNaN(Number(formSupplier3CostTRY)) ? Number(formSupplier3CostTRY) : undefined;
-      const supplierCosts = [s1, s2, s3].filter((c): c is number => c !== undefined && c > 0);
+      const supplierCosts = [
+        s1, s2, s3, toramanCost, turmatsanCost, sentezCost, vinilturkTRY,
+        vinilturkUSD ? vinilturkUSD * usdRate : undefined,
+        prestijTRY,
+        prestijUSD ? prestijUSD * usdRate : undefined,
+        teknobaskiTRY,
+        teknobaskiUSD ? teknobaskiUSD * usdRate : undefined,
+        ...processedCustomSuppliers.map(cs => cs.costTRY !== undefined ? cs.costTRY : (cs.costUSD ? cs.costUSD * usdRate : undefined))
+      ].filter((c): c is number => c !== undefined && c > 0);
+
       const effectiveCostTRY = supplierCosts.length > 0
         ? Math.min(...supplierCosts)
         : (formCostPriceTRY !== '' && !isNaN(Number(formCostPriceTRY)) ? Number(formCostPriceTRY) : undefined);
@@ -519,23 +1671,63 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
         freeShipping: formFreeShipping,
         hasCoupon: formHasCoupon,
         isAdvantageous: formIsAdvantageous,
+        fastDelivery: formFastDelivery,
+        bestSeller: formBestSeller,
+        localProduction: formLocalProduction,
+        hasDesignTemplate: formHasDesignTemplate,
+        enableTemplateDownload: formHasDesignTemplate,
+        designTemplateUrl: formDesignTemplateUrl.trim() || undefined,
+        conceptSummary: formConceptSummary.trim() || undefined,
+        materialAndLetterType: formMaterialAndLetterType.trim() || undefined,
+        lightingAndPower: formLightingAndPower.trim() || undefined,
+        mountingAndInstallation: formMountingAndInstallation.trim() || undefined,
+        packagingAndTransit: formPackagingAndTransit.trim() || undefined,
+        salesInfo: formSalesInfo.trim() || undefined,
+        maxOrderLimit: formMaxOrderLimit !== '' ? Number(formMaxOrderLimit) : undefined,
+        warrantyPolicy: formWarrantyPolicy.trim() || undefined,
+        originCountry: formOriginCountry.trim() || undefined,
+        careInstructions: formCareInstructions.trim() || undefined,
+        safetyInfo: formSafetyInfo.trim() || undefined,
+        packagingOptions: formPackagingOptions ? formPackagingOptions.split(',').map(s => s.trim()).filter(Boolean) : undefined,
+        finishOptions: formFinishOptions ? formFinishOptions.split(',').map(s => s.trim()).filter(Boolean) : undefined,
+        relatedProductSkus: formRelatedProductSkus ? formRelatedProductSkus.split(',').map(s => s.trim()).filter(Boolean) : undefined,
         supplier1Name: formSupplier1Name.trim() || undefined,
         supplier1CostTRY: s1,
         supplier2Name: formSupplier2Name.trim() || undefined,
         supplier2CostTRY: s2,
         supplier3Name: formSupplier3Name.trim() || undefined,
         supplier3CostTRY: s3,
+        supplierToramanCostTRY: toramanCost,
+        supplierTurmatsanCostTRY: turmatsanCost,
+        supplierSentezCostTRY: sentezCost,
+        supplierVinilturkCostTRY: vinilturkTRY,
+        supplierVinilturkCostUSD: vinilturkUSD,
+        supplierPrestijCostTRY: prestijTRY,
+        supplierPrestijCostUSD: prestijUSD,
+        supplierTeknobaskiCostTRY: teknobaskiTRY,
+        supplierTeknobaskiCostUSD: teknobaskiUSD,
+        customSuppliers: processedCustomSuppliers,
         costPriceTRY: effectiveCostTRY,
         costPriceUSD: formCostPriceUSD !== '' && !isNaN(Number(formCostPriceUSD)) ? Number(formCostPriceUSD) : undefined,
         ebat: formEbat.trim() || undefined,
         unitNote: formUnitNote.trim() || undefined,
         material: formMaterial.trim() || undefined,
         prepTime: formPrepTime.trim() || undefined,
+        productionDuration: formPrepTime.trim() || undefined,
         weightKg: formWeightKg.trim() || undefined,
         seoTitle: formSeoTitle.trim() || undefined,
+        seoMetaDesc: formSeoMetaDesc.trim() || undefined,
+        expandedDescAr: formExpandedDescAr.trim() || undefined,
+        expandedDescTr: formExpandedDescTr.trim() || undefined,
+        printType: formPrintType.trim() || undefined,
+        devNotes: formDevNotes.trim() || undefined,
         supplier: formSupplier.trim() || undefined,
         internalNotes: formInternalNotes.trim() || undefined,
         stock: Number(formStock) || 0,
+        availabilityStatus: formAvailabilityStatus,
+        specifications: formSpecifications.trim() || undefined,
+        fileInstructions: formFileInstructions.trim() || undefined,
+        shippingInfo: formShippingInfo.trim() || undefined,
         note: formNote.trim() || undefined,
         keywords: formKeywords ? formKeywords.split(',').map(k => k.trim()).filter(Boolean) : [],
         variants: formVariants
@@ -556,7 +1748,7 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
 
       // Save Activity Log
       try {
-        const adminEmail = currentUser?.email || 'fotoalaa21@gmail.com';
+        const adminEmail = currentUser?.email || '';
         const logId = `log-prod-${prodId}-${Date.now()}`;
         const activityLog: ActivityLog = {
           id: logId,
@@ -607,6 +1799,310 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
     }
   };
 
+  // Multi-Select Toggle for Single Product
+  const toggleSelectProduct = (productId: string) => {
+    setSelectedProductIds(prev => {
+      const next = new Set(prev);
+      if (next.has(productId)) {
+        next.delete(productId);
+      } else {
+        next.add(productId);
+      }
+      return next;
+    });
+  };
+
+  // Multi-Select Toggle for All Products in a Group/Category
+  const toggleSelectGroupProducts = (groupProds: Product[]) => {
+    const groupIds = groupProds.map(p => p.id);
+    const allSelected = groupIds.length > 0 && groupIds.every(id => selectedProductIds.has(id));
+
+    setSelectedProductIds(prev => {
+      const next = new Set(prev);
+      if (allSelected) {
+        groupIds.forEach(id => next.delete(id));
+      } else {
+        groupIds.forEach(id => next.add(id));
+      }
+      return next;
+    });
+  };
+
+  // Clear All Selected
+  const clearSelectedProducts = () => {
+    setSelectedProductIds(new Set());
+  };
+
+  // Batch Delete Selected Products
+  const handleBatchDeleteSelected = async () => {
+    const selectedList = Array.from(selectedProductIds);
+    if (selectedList.length === 0) return;
+
+    const confirmMsg = lang === 'ar'
+      ? `⚠️ هل أنت متأكد من حذف (${selectedList.length}) منتج محدد نهائياً من قاعدة البيانات؟`
+      : `⚠️ Seçilen (${selectedList.length}) ürünü kalıcı olarak silmek istediğinizden emin misiniz?`;
+
+    if (!window.confirm(confirmMsg)) return;
+
+    try {
+      setIsBatchDeleting(true);
+      const deletedCount = await deleteProductsBatchFromFirestore(selectedList);
+
+      setProducts(prev => prev.filter(p => !selectedProductIds.has(p.id)));
+      setSelectedProductIds(new Set());
+
+      showToast(
+        lang === 'ar'
+          ? `🗑️ تم حذف (${deletedCount}) منتج بنجاح!`
+          : `🗑️ (${deletedCount}) ürün başarıyla silindi!`,
+        'success'
+      );
+    } catch (err: any) {
+      console.error('Batch delete error:', err);
+      showToast(
+        lang === 'ar'
+          ? `⚠️ حدث خطأ أثناء حذف المنتجات المحددة: ${err?.message || err}`
+          : `Hata: ${err?.message || err}`,
+        'error'
+      );
+    } finally {
+      setIsBatchDeleting(false);
+    }
+  };
+
+  // Category Editor Handlers
+  const handleOpenCategoryEditor = (category: Category) => {
+    setEditingCategory(category);
+    setCatEditNameAr(category.nameAr || '');
+    setCatEditNameTr(category.nameTr || '');
+    setCatEditIcon(category.icon || 'fa-folder');
+    setIsCatEditorOpen(true);
+  };
+
+  const handleSaveCategoryEditor = async () => {
+    if (!editingCategory) return;
+    if (!catEditNameAr.trim() || !catEditNameTr.trim()) {
+      showToast(lang === 'ar' ? '⚠️ يرجى كتابة اسم الفئة باللغتين العربية والتركية' : 'Lütfen kategori adlarını girin', 'error');
+      return;
+    }
+
+    try {
+      const catId = editingCategory.id;
+      const cleanAr = catEditNameAr.trim();
+      const cleanTr = catEditNameTr.trim();
+      const cleanIcon = catEditIcon.trim() || 'fa-folder';
+
+      // 1. Mutate memory array CATEGORIES
+      const targetCat = CATEGORIES.find(c => c.id === catId);
+      if (targetCat) {
+        targetCat.nameAr = cleanAr;
+        targetCat.nameTr = cleanTr;
+        targetCat.icon = cleanIcon;
+      }
+
+      // 2. Persist to Firestore and localStorage
+      const mapRaw = localStorage.getItem('alaa_custom_categories_v7_map') || '{}';
+      const map = JSON.parse(mapRaw);
+      map[catId] = { nameAr: cleanAr, nameTr: cleanTr, icon: cleanIcon };
+
+      await saveCategoryOverridesToFirestore(map);
+
+      showToast(
+        lang === 'ar'
+          ? `✏️ تم تعديل اسم الفئة إلى "${cleanAr}" بنجاح!`
+          : `✏️ Kategori adı "${cleanTr}" olarak güncellendi!`,
+        'success'
+      );
+
+      setIsCatEditorOpen(false);
+      setEditingCategory(null);
+
+      // Trigger re-render
+      window.dispatchEvent(new Event('alaa-categories-updated'));
+    } catch (err: any) {
+      console.error('Error saving category edit:', err);
+      showToast(lang === 'ar' ? '⚠️ فشل في تعديل الفئة' : 'Kategori güncellenemedi', 'error');
+    }
+  };
+
+  // Start Inline Editing for Category Name
+  const startInlineEditingCat = (cat: Category) => {
+    setInlineEditingCatId(cat.id);
+    setInlineCatNameAr(cat.nameAr || '');
+    setInlineCatNameTr(cat.nameTr || '');
+  };
+
+  // Save Inline Category Name Edit directly to Firestore
+  const handleSaveInlineCategory = async (catId: number) => {
+    if (!inlineCatNameAr.trim()) {
+      showToast(lang === 'ar' ? '⚠️ يرجى كتابة اسم الفئة' : 'Kategori adını girin', 'error');
+      return;
+    }
+
+    try {
+      const cleanAr = inlineCatNameAr.trim();
+      const cleanTr = inlineCatNameTr.trim() || cleanAr;
+
+      // Update in-memory CATEGORIES
+      const targetCat = CATEGORIES.find(c => c.id === catId);
+      if (targetCat) {
+        targetCat.nameAr = cleanAr;
+        targetCat.nameTr = cleanTr;
+      }
+
+      // Persist to Firestore and localStorage
+      const mapRaw = localStorage.getItem('alaa_custom_categories_v7_map') || '{}';
+      const map = JSON.parse(mapRaw);
+      map[catId] = {
+        ...(map[catId] || {}),
+        nameAr: cleanAr,
+        nameTr: cleanTr,
+        icon: targetCat?.icon || 'fa-folder'
+      };
+
+      await saveCategoryOverridesToFirestore(map);
+
+      showToast(
+        lang === 'ar'
+          ? `✏️ تم تحديث اسم الفئة إلى "${cleanAr}" بنجاح!`
+          : `✏️ Kategori adı güncellendi!`,
+        'success'
+      );
+
+      setInlineEditingCatId(null);
+      window.dispatchEvent(new Event('alaa-categories-updated'));
+    } catch (err) {
+      console.error('Error saving inline category:', err);
+      showToast(lang === 'ar' ? '⚠️ فشل في تعديل اسم الفئة' : 'Hata oluştu', 'error');
+    }
+  };
+
+  // Category Reordering (Move Up / Move Down ⬆️ ⬇️)
+  const moveCategoryUp = async (catId: number) => {
+    const index = CATEGORIES.findIndex(c => c.id === catId);
+    if (index <= 0) return;
+
+    const temp = CATEGORIES[index];
+    CATEGORIES[index] = CATEGORIES[index - 1];
+    CATEGORIES[index - 1] = temp;
+
+    const mapRaw = localStorage.getItem('alaa_custom_categories_v7_map') || '{}';
+    const map = JSON.parse(mapRaw);
+
+    CATEGORIES.forEach((cat, idx) => {
+      map[cat.id] = {
+        ...(map[cat.id] || {}),
+        nameAr: cat.nameAr,
+        nameTr: cat.nameTr,
+        icon: cat.icon,
+        order: idx
+      };
+    });
+
+    await saveCategoryOverridesToFirestore(map);
+    window.dispatchEvent(new Event('alaa-categories-updated'));
+    showToast(lang === 'ar' ? '⬆️ تم تقديم الفئة للأعلى' : 'Kategori yukarı taşındı', 'success');
+  };
+
+  const moveCategoryDown = async (catId: number) => {
+    const index = CATEGORIES.findIndex(c => c.id === catId);
+    if (index === -1 || index >= CATEGORIES.length - 1) return;
+
+    const temp = CATEGORIES[index];
+    CATEGORIES[index] = CATEGORIES[index + 1];
+    CATEGORIES[index + 1] = temp;
+
+    const mapRaw = localStorage.getItem('alaa_custom_categories_v7_map') || '{}';
+    const map = JSON.parse(mapRaw);
+
+    CATEGORIES.forEach((cat, idx) => {
+      map[cat.id] = {
+        ...(map[cat.id] || {}),
+        nameAr: cat.nameAr,
+        nameTr: cat.nameTr,
+        icon: cat.icon,
+        order: idx
+      };
+    });
+
+    await saveCategoryOverridesToFirestore(map);
+    window.dispatchEvent(new Event('alaa-categories-updated'));
+    showToast(lang === 'ar' ? '⬇️ تم إنزال الفئة للأسفل' : 'Kategori aşağı taşındı', 'success');
+  };
+
+  // Product Reordering (Move Up / Move Down ⬆️ ⬇️)
+  const moveProductUp = (product: Product, groupProds: Product[]) => {
+    const idx = groupProds.findIndex(p => p.id === product.id);
+    if (idx <= 0) return;
+
+    const prevProd = groupProds[idx - 1];
+
+    setProducts(prev => {
+      const list = [...prev];
+      const i1 = list.findIndex(p => p.id === product.id);
+      const i2 = list.findIndex(p => p.id === prevProd.id);
+      if (i1 !== -1 && i2 !== -1) {
+        const temp = list[i1];
+        list[i1] = list[i2];
+        list[i2] = temp;
+      }
+      return list;
+    });
+
+    showToast(lang === 'ar' ? '⬆️ تم رفع ترتيب المنتج' : 'Ürün yukarı taşındı', 'success');
+  };
+
+  const moveProductDown = (product: Product, groupProds: Product[]) => {
+    const idx = groupProds.findIndex(p => p.id === product.id);
+    if (idx === -1 || idx >= groupProds.length - 1) return;
+
+    const nextProd = groupProds[idx + 1];
+
+    setProducts(prev => {
+      const list = [...prev];
+      const i1 = list.findIndex(p => p.id === product.id);
+      const i2 = list.findIndex(p => p.id === nextProd.id);
+      if (i1 !== -1 && i2 !== -1) {
+        const temp = list[i1];
+        list[i1] = list[i2];
+        list[i2] = temp;
+      }
+      return list;
+    });
+
+    showToast(lang === 'ar' ? '⬇️ تم تنزيل ترتيب المنتج' : 'Ürün aşağı taşındı', 'success');
+  };
+
+  // Batch Category Change Handler
+  const handleBatchChangeCategory = async (newCatId: number) => {
+    const selectedList = Array.from(selectedProductIds);
+    if (selectedList.length === 0) return;
+
+    try {
+      setProducts(prev => prev.map(p => {
+        if (selectedProductIds.has(p.id)) {
+          const updated = { ...p, catId: newCatId };
+          saveProductToFirestore(updated).catch(() => {});
+          return updated;
+        }
+        return p;
+      }));
+
+      const catObj = CATEGORIES.find(c => c.id === newCatId);
+      showToast(
+        lang === 'ar'
+          ? `📁 تم تغيير قسم (${selectedList.length}) منتج إلى "${catObj?.nameAr || newCatId}" بنجاح!`
+          : `📁 (${selectedList.length}) ürün yeni kategoriye taşındı!`,
+        'success'
+      );
+
+      setIsBatchCategoryModalOpen(false);
+      setSelectedProductIds(new Set());
+    } catch (err) {
+      showToast(lang === 'ar' ? '⚠️ فشل في نقل المنتجات' : 'Taşıma başarısız', 'error');
+    }
+  };
+
   // Quick Duplicate Product
   const handleDuplicateProduct = async (product: Product) => {
     const newSku = `SKU-${product.catId}-${Date.now().toString().slice(-4)}`;
@@ -644,6 +2140,9 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
       sku: newVarSku.trim() || varId,
       nameAr: newVarNameAr.trim(),
       nameTr: newVarNameTr.trim(),
+      descAr: newVarDescAr.trim() || undefined,
+      descTr: newVarDescTr.trim() || undefined,
+      image: newVarImage.trim() || undefined,
       price: Number(newVarPrice) || 0,
       costPriceTRY: newVarCostTRY !== '' ? Number(newVarCostTRY) : undefined,
       ebat: newVarEbat.trim() || undefined,
@@ -664,6 +2163,9 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
     setEditingVariantIndex(null);
     setNewVarNameAr('');
     setNewVarNameTr('');
+    setNewVarDescAr('');
+    setNewVarDescTr('');
+    setNewVarImage('');
     setNewVarSku('');
     setNewVarPrice(0);
     setNewVarCostTRY('');
@@ -677,6 +2179,9 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
     setEditingVariantIndex(index);
     setNewVarNameAr(v.nameAr || '');
     setNewVarNameTr(v.nameTr || '');
+    setNewVarDescAr(v.descAr || '');
+    setNewVarDescTr(v.descTr || '');
+    setNewVarImage(v.image || '');
     setNewVarSku(v.sku || v.id || '');
     setNewVarPrice(v.price ?? 0);
     setNewVarCostTRY(v.costPriceTRY ?? '');
@@ -690,6 +2195,48 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
   const handleDeleteVariant = (index: number) => {
     setFormVariants(prev => prev.filter((_, i) => i !== index));
   };
+
+  // 👁️ Dedicated Live Store Product Page View (Exact Customer ProductPage with Live In-Page Admin Editing)
+  if (livePreviewProduct) {
+    return (
+      <div className="animate-fade-in pb-16">
+        <ProductPage
+          product={livePreviewProduct}
+          lang={lang}
+          addToCart={() => {
+            showToast(
+              lang === 'ar'
+                ? '🛒 تمت تجربة الإضافة للسلة بنجاح (وضع معاينة المدير)'
+                : '🛒 Sepete ekleme testi başarılı (Yönetici Önizleme)',
+              'info'
+            );
+          }}
+          setPage={() => setLivePreviewProduct(null)}
+          onOpenProductModal={(p) => {
+            if (p) setLivePreviewProduct(p);
+          }}
+          currentUser={currentUser || ({ id: 'admin', name: 'المدير', email: '', role: 'admin' } as any)}
+          setCurrentUser={() => {}}
+          isAdminLiveView={true}
+          onCloseAdminLiveView={() => setLivePreviewProduct(null)}
+          onOpenFullAdminEditor={(prod) => {
+            setLivePreviewProduct(null);
+            handleOpenEditor(prod);
+          }}
+          onAdminProductUpdated={(updatedProd) => {
+            setLivePreviewProduct(updatedProd);
+            setProducts(prev => prev.map(p => p.id === updatedProd.id ? updatedProd : p));
+            showToast(
+              lang === 'ar'
+                ? `✅ تم حفظ تعديلات "${updatedProd.nameAr}" من صفحة العرض المباشر!`
+                : `✅ "${updatedProd.nameTr}" değişiklikleri kaydedildi!`,
+              'success'
+            );
+          }}
+        />
+      </div>
+    );
+  }
 
   // Dedicated Full Page Editor View when isEditorOpen is true
   if (isEditorOpen) {
@@ -726,7 +2273,20 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2.5 flex-wrap">
+            {editingProduct && (
+              <button
+                type="button"
+                onClick={() => {
+                  setIsEditorOpen(false);
+                  setLivePreviewProduct(editingProduct);
+                }}
+                className="px-4 py-2.5 bg-orange-50 hover:bg-orange-100 text-orange-700 border border-orange-200 rounded-2xl text-xs font-black transition cursor-pointer flex items-center gap-1.5"
+              >
+                <i className="fas fa-eye text-xs text-orange-600"></i>
+                <span>{lang === 'ar' ? 'عرض وتعديل على صفحة الزبون' : 'Müşteri Sayfasında Gör & Düzenle'}</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setIsEditorOpen(false)}
@@ -755,6 +2315,57 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
         {/* Main Full Page Form Container */}
         <div className="bg-white rounded-3xl p-6 sm:p-10 border border-slate-200 shadow-sm space-y-8">
           <form id="full-page-product-form" onSubmit={handleSaveProductForm} className="space-y-8 text-xs">
+            {/* 🌟 AI Auto-Pilot: Smart One-Click Store-Ready Generation */}
+            <div className="bg-gradient-to-r from-purple-50 via-indigo-50 to-amber-50 p-4 sm:p-5 rounded-2xl border border-purple-200/80 shadow-xs flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-purple-600 to-indigo-600 flex items-center justify-center text-white text-lg shadow-md shadow-purple-500/20 shrink-0">
+                  <i className="fas fa-wand-magic-sparkles"></i>
+                </div>
+                <div>
+                  <h4 className="text-xs sm:text-sm font-black text-slate-900 flex items-center gap-1.5">
+                    <span>{lang === 'ar' ? 'الطيار الآلي للذكاء الاصطناعي (AI Auto-Pilot)' : 'Yapay Zeka Otomatik Pilot'}</span>
+                    <span className="text-[10px] bg-purple-600 text-white font-extrabold px-2 py-0.5 rounded-full shadow-2xs">Store-Ready</span>
+                  </h4>
+                  <p className="text-[11px] text-slate-600 font-medium">
+                    {lang === 'ar' 
+                      ? 'أدخل اسم المنتج أو الـ SKU فقط، وسيتكفل الذكاء الاصطناعي بتوليد الاسم التركي، الوصف التسويقي، الـ SEO، والمواصفات الفنية الصناعية بضغطة زر واحدة.' 
+                      : 'Sadece ürün adı veya SKU girin, yapay zeka Türkçe isim, pazarlama açıklaması, SEO ve teknik detayları tek tıkla tamamlasın.'}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 w-full md:w-auto shrink-0">
+                <button
+                  type="button"
+                  onClick={handleProofreadAndTranslateForm}
+                  disabled={isProofreadingForm || isFullAiGenerating}
+                  className="flex-1 md:flex-none px-4 py-2.5 bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-300 font-black text-xs rounded-xl shadow-xs transition-all flex items-center justify-center gap-2 cursor-pointer active:scale-95 disabled:opacity-60"
+                  title={lang === 'ar' ? 'يصحح الإملاء العربي ويترجم أي نص تركي للعربية في الواجهة العربية ويضبط التركية للغات الأخرى مع إبقاء الخامة' : 'Arapça & Türkçe çevir ve imla düzelt'}
+                >
+                  <i className={`fas ${isProofreadingForm ? 'fa-spinner fa-spin' : 'fa-language'} text-indigo-600 text-sm`}></i>
+                  <span>
+                    {isProofreadingForm
+                      ? (lang === 'ar' ? 'جاري الترجمة والتدقيق...' : 'Çevriliyor...')
+                      : (lang === 'ar' ? 'مترجم ومصحح (عربي ⇄ تركي)' : 'Çevir & Düzelt (AR ⇄ TR)')}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleFullAiProductGeneration}
+                  disabled={isFullAiGenerating || isProofreadingForm}
+                  className="flex-1 md:flex-none px-5 py-2.5 bg-gradient-to-r from-purple-600 via-indigo-600 to-purple-700 hover:from-purple-700 hover:to-indigo-700 text-white font-black text-xs rounded-xl shadow-md shadow-purple-600/30 transition-all flex items-center justify-center gap-2 cursor-pointer active:scale-95 disabled:opacity-60"
+                >
+                  <i className={`fas ${isFullAiGenerating ? 'fa-spinner fa-spin' : 'fa-wand-magic-sparkles'} text-amber-300 text-xs`}></i>
+                  <span>
+                    {isFullAiGenerating
+                      ? (lang === 'ar' ? 'جاري العمل...' : 'Hazırlanıyor...')
+                      : (lang === 'ar' ? 'توليد شامل 🪄' : 'Tam Oluştur 🪄')}
+                  </span>
+                </button>
+              </div>
+            </div>
+
             {/* Section 1: Basic Details */}
             <div className="space-y-4">
               <h4 className="font-black text-slate-900 text-sm flex items-center gap-2 border-b border-slate-100 pb-3">
@@ -764,9 +2375,21 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
 
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                 <div>
-                  <label className="block font-bold text-slate-700 mb-1.5">
-                    {lang === 'ar' ? 'اسم المنتج (العربي) *' : 'Ürün Adı (Arapça) *'}
-                  </label>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label className="block font-bold text-slate-700">
+                      {lang === 'ar' ? 'اسم المنتج (العربي) *' : 'Ürün Adı (Arapça) *'}
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => handleAiEnhanceField('nameAr')}
+                      disabled={Boolean(enhancingFields['nameAr'])}
+                      className="text-[10px] font-black text-indigo-700 hover:text-slate-900 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200/80 px-2 py-0.5 rounded-lg flex items-center gap-1 transition cursor-pointer"
+                      title={lang === 'ar' ? 'عصا سحرية: صياغة عنوان تجاري جذاب' : 'AI ile İyileştir'}
+                    >
+                      <i className={`fas ${enhancingFields['nameAr'] ? 'fa-spinner fa-spin' : 'fa-wand-magic-sparkles'} text-indigo-600`}></i>
+                      <span>🪄</span>
+                    </button>
+                  </div>
                   <input
                     type="text"
                     required
@@ -822,16 +2445,22 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
                 </div>
 
                 <div>
-                  <label className="block font-bold text-slate-700 mb-1.5">
-                    {lang === 'ar' ? 'القسم الفرعي (Sub-Category)' : 'Alt Kategori'}
+                  <label className="block font-bold text-slate-700 mb-1.5 flex items-center justify-between">
+                    <span>{lang === 'ar' ? 'القسم الفرعي الهرمي (Sub-Category)' : 'Alt Kategori'}</span>
+                    <span className="text-[10px] font-normal text-emerald-600 font-mono">الأب &gt; الابن</span>
                   </label>
                   <input
                     type="text"
                     value={formSubCatName}
                     onChange={(e) => setFormSubCatName(e.target.value)}
-                    placeholder="مثال: كروت سلفان مطفي، أرمات مضيئة..."
+                    placeholder={lang === 'ar' ? 'مثال: مطبوعات ورقية > كروت فيزيت > كروت فاخرة' : 'Örn: Matbaa > Kartvizit > Lüks'}
                     className="w-full border border-slate-300 rounded-lg p-2.5 text-xs font-bold text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-600 transition shadow-2xs"
                   />
+                  <p className="text-[10px] text-slate-400 mt-1">
+                    {lang === 'ar' 
+                      ? '💡 اكتب المسار الهرمي كاملاً بنظام الأب والابن باستخدام إشارة (>) للفصل بين المظلة الكبرى والقسم الفرعي.' 
+                      : '💡 Hiyerarşik yolu (>) işareti ile yazabilirsiniz (Örn: Ana Kategori > Alt Kategori).'}
+                  </p>
                 </div>
 
                 <div>
@@ -901,89 +2530,345 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
                   />
                 </div>
 
-                {/* Print Shop Availability Dropdown replacing traditional Stock */}
+                {/* Availability Dropdown with Clean Icons */}
                 <div>
                   <label className="block font-bold text-slate-700 mb-1.5 flex items-center justify-between">
-                    <span>{lang === 'ar' ? 'حالة التوفر والإنتاج' : 'Baskı & Tedarik Durumu'}</span>
-                    <span className="text-[10px] text-emerald-600 font-bold bg-emerald-50 px-1.5 py-0.5 rounded">
-                      {lang === 'ar' ? 'خدمة طباعة' : 'Baskı'}
-                    </span>
+                    <span>{lang === 'ar' ? 'حالة التوفر والإنتاج *' : 'Ürün Durumu & Üretim *'}</span>
+                    <span className="text-[10px] text-slate-400 font-normal">Availability</span>
                   </label>
                   <select
-                    value={
-                      Number(formStock) === 0 ? 'out_of_stock' : Number(formStock) < 9000 ? 'in_stock' : 'on_demand'
-                    }
+                    value={formAvailabilityStatus}
                     onChange={(e) => {
-                      const val = e.target.value;
-                      if (val === 'on_demand') setFormStock(9999);
-                      else if (val === 'in_stock') setFormStock(100);
-                      else if (val === 'out_of_stock') setFormStock(0);
+                      const val = e.target.value as any;
+                      setFormAvailabilityStatus(val);
+                      if (val === 'out_of_stock') setFormStock(0);
+                      else if (val === 'in_production') setFormStock(9999);
+                      else if (Number(formStock) <= 0) setFormStock(100);
                     }}
-                    className="w-full border border-slate-300 rounded-lg p-2.5 text-xs font-bold bg-emerald-50/60 text-emerald-950 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-600 transition shadow-2xs"
+                    className="w-full border border-slate-300 rounded-lg p-2.5 text-xs font-bold bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-600 transition shadow-2xs cursor-pointer"
                   >
-                    <option value="on_demand">{lang === 'ar' ? '🖨️ طباعة وتصنيع حسب الطلب (غير محدود)' : '🖨️ İsteğe Bağlı Baskı (Sınırsız)'}</option>
-                    <option value="in_stock">{lang === 'ar' ? '⚡ جاهز للتسليم الفوري' : '⚡ Hemen Teslime Hazır'}</option>
-                    <option value="out_of_stock">{lang === 'ar' ? '⛔ متوقف موقتاً عن الطباعة' : '⛔ Geçici Olarak Durduruldu'}</option>
+                    <option value="available">⚡ {lang === 'ar' ? 'متوفر وجاهز للطلب (Available)' : 'Mevcut (Available)'}</option>
+                    <option value="in_production">🖨️ {lang === 'ar' ? 'قيد الإنتاج والتفصيل (In Production)' : 'Üretimde (In Production)'}</option>
+                    <option value="out_of_stock">❌ {lang === 'ar' ? 'غير متوفر حالياً / نفد (Out of Stock)' : 'Tükendi (Out of Stock)'}</option>
                   </select>
                 </div>
               </div>
 
-              {/* Supplier Comparison Mini Table */}
-              <div className="bg-slate-50 p-4 rounded-2xl border border-slate-200 space-y-3">
-                <span className="font-bold text-slate-700 text-xs block">
-                  {lang === 'ar' ? 'مقارنة أسعار الموردين والمطابع الخارجية (سري للمدير):' : 'Tedarikçi Fiyat Karşılaştırması:'}
-                </span>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              {/* 🏭 Multi-Supplier Pricing Hub (The Engine) */}
+              <div className="bg-slate-50/80 p-4 sm:p-5 rounded-2xl border border-slate-200 space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-200 pb-3">
                   <div>
-                    <input
-                      type="text"
-                      placeholder="اسم المورد 1"
-                      value={formSupplier1Name}
-                      onChange={(e) => setFormSupplier1Name(e.target.value)}
-                      className="w-full bg-white border border-slate-200 rounded-lg p-2.5 text-xs mb-1.5 font-bold"
-                    />
+                    <span className="font-black text-slate-900 text-xs flex items-center gap-2">
+                      <i className="fas fa-industry text-orange-600"></i>
+                      <span>{lang === 'ar' ? 'محرك مقارنة تكاليف الموردين (Multi-Supplier Pricing Hub):' : 'Tedarikçi Maliyet Karşılaştırma Merkezi:'}</span>
+                    </span>
+                    <p className="text-[11px] text-slate-500 font-medium">
+                      {lang === 'ar'
+                        ? 'مقارنة أسعار المطابع المعتمدة واحتساب أقل تكلفة تلقائياً لحساب صافي الربح الحقيقي'
+                        : 'En düşük tedarikçi maliyetini ve net kârı otomatik hesaplayın'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFormCustomSuppliers(prev => [
+                        ...prev,
+                        { id: `cs_${Date.now()}`, name: '', costTRY: '', costUSD: '' }
+                      ]);
+                    }}
+                    className="px-3 py-1.5 bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 rounded-xl text-[11px] font-bold transition flex items-center gap-1.5 cursor-pointer shadow-2xs shrink-0"
+                  >
+                    <i className="fas fa-plus text-emerald-600 text-[10px]"></i>
+                    <span>{lang === 'ar' ? '+ إضافة مطبعة/مورد إضافي' : '+ Özel Matbaa Ekle'}</span>
+                  </button>
+                </div>
+
+                {/* 6 Default Pre-configured Suppliers Grid */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                  {/* Toraman (₺) */}
+                  <div className={`p-3 rounded-xl border transition-all ${
+                    bestSupplierItem?.key === 'toraman'
+                      ? 'bg-emerald-50/70 border-emerald-500 ring-2 ring-emerald-400/30 shadow-xs'
+                      : 'bg-white border-slate-200'
+                  }`}>
+                    <div className="flex items-center justify-between mb-1.5">
+                      <label className="text-[11px] font-black text-slate-800 flex items-center gap-1">
+                        <span>Toraman (₺)</span>
+                      </label>
+                      {bestSupplierItem?.key === 'toraman' && (
+                        <span className="text-[11px] font-black bg-emerald-600 text-white px-1.5 py-0.5 rounded shadow-2xs">
+                          {lang === 'ar' ? '🟢 أقل تكلفة' : '🟢 En Ucuz'}
+                        </span>
+                      )}
+                    </div>
                     <input
                       type="number"
-                      placeholder="السعر (₺TRY)"
-                      value={formSupplier1CostTRY}
-                      onChange={(e) => setFormSupplier1CostTRY(e.target.value)}
-                      className="w-full bg-white border border-slate-200 rounded-lg p-2.5 text-xs font-mono"
+                      placeholder="سعر Toraman (₺)"
+                      value={formSupplierToramanCostTRY}
+                      onChange={(e) => setFormSupplierToramanCostTRY(e.target.value)}
+                      className="w-full bg-slate-50 border border-slate-200 rounded-lg p-2 text-xs font-mono font-bold text-slate-900 focus:bg-white focus:border-emerald-500 transition"
                     />
                   </div>
 
-                  <div>
-                    <input
-                      type="text"
-                      placeholder="اسم المورد 2"
-                      value={formSupplier2Name}
-                      onChange={(e) => setFormSupplier2Name(e.target.value)}
-                      className="w-full bg-white border border-slate-200 rounded-lg p-2.5 text-xs mb-1.5 font-bold"
-                    />
+                  {/* Turmatsan (₺) */}
+                  <div className={`p-3 rounded-xl border transition-all ${
+                    bestSupplierItem?.key === 'turmatsan'
+                      ? 'bg-emerald-50/70 border-emerald-500 ring-2 ring-emerald-400/30 shadow-xs'
+                      : 'bg-white border-slate-200'
+                  }`}>
+                    <div className="flex items-center justify-between mb-1.5">
+                      <label className="text-[11px] font-black text-slate-800 flex items-center gap-1">
+                        <span>Turmatsan (₺)</span>
+                      </label>
+                      {bestSupplierItem?.key === 'turmatsan' && (
+                        <span className="text-[11px] font-black bg-emerald-600 text-white px-1.5 py-0.5 rounded shadow-2xs">
+                          {lang === 'ar' ? '🟢 أقل تكلفة' : '🟢 En Ucuz'}
+                        </span>
+                      )}
+                    </div>
                     <input
                       type="number"
-                      placeholder="السعر (₺TRY)"
-                      value={formSupplier2CostTRY}
-                      onChange={(e) => setFormSupplier2CostTRY(e.target.value)}
-                      className="w-full bg-white border border-slate-200 rounded-lg p-2.5 text-xs font-mono"
+                      placeholder="سعر Turmatsan (₺)"
+                      value={formSupplierTurmatsanCostTRY}
+                      onChange={(e) => setFormSupplierTurmatsanCostTRY(e.target.value)}
+                      className="w-full bg-slate-50 border border-slate-200 rounded-lg p-2 text-xs font-mono font-bold text-slate-900 focus:bg-white focus:border-emerald-500 transition"
                     />
                   </div>
 
-                  <div>
-                    <input
-                      type="text"
-                      placeholder="اسم المورد 3"
-                      value={formSupplier3Name}
-                      onChange={(e) => setFormSupplier3Name(e.target.value)}
-                      className="w-full bg-white border border-slate-200 rounded-lg p-2.5 text-xs mb-1.5 font-bold"
-                    />
+                  {/* SENTEZ (₺) */}
+                  <div className={`p-3 rounded-xl border transition-all ${
+                    bestSupplierItem?.key === 'sentez'
+                      ? 'bg-emerald-50/70 border-emerald-500 ring-2 ring-emerald-400/30 shadow-xs'
+                      : 'bg-white border-slate-200'
+                  }`}>
+                    <div className="flex items-center justify-between mb-1.5">
+                      <label className="text-[11px] font-black text-slate-800 flex items-center gap-1">
+                        <span>SENTEZ (₺)</span>
+                      </label>
+                      {bestSupplierItem?.key === 'sentez' && (
+                        <span className="text-[11px] font-black bg-emerald-600 text-white px-1.5 py-0.5 rounded shadow-2xs">
+                          {lang === 'ar' ? '🟢 أقل تكلفة' : '🟢 En Ucuz'}
+                        </span>
+                      )}
+                    </div>
                     <input
                       type="number"
-                      placeholder="السعر (₺TRY)"
-                      value={formSupplier3CostTRY}
-                      onChange={(e) => setFormSupplier3CostTRY(e.target.value)}
-                      className="w-full bg-white border border-slate-200 rounded-lg p-2.5 text-xs font-mono"
+                      placeholder="سعر SENTEZ (₺)"
+                      value={formSupplierSentezCostTRY}
+                      onChange={(e) => setFormSupplierSentezCostTRY(e.target.value)}
+                      className="w-full bg-slate-50 border border-slate-200 rounded-lg p-2 text-xs font-mono font-bold text-slate-900 focus:bg-white focus:border-emerald-500 transition"
                     />
                   </div>
+
+                  {/* Vinilturk (₺ / $) */}
+                  <div className={`p-3 rounded-xl border transition-all ${
+                    bestSupplierItem?.key === 'vinilturk'
+                      ? 'bg-emerald-50/70 border-emerald-500 ring-2 ring-emerald-400/30 shadow-xs'
+                      : 'bg-white border-slate-200'
+                  }`}>
+                    <div className="flex items-center justify-between mb-1.5">
+                      <label className="text-[11px] font-black text-slate-800 flex items-center gap-1">
+                        <span>Vinilturk (₺ / $)</span>
+                      </label>
+                      {bestSupplierItem?.key === 'vinilturk' && (
+                        <span className="text-[11px] font-black bg-emerald-600 text-white px-1.5 py-0.5 rounded shadow-2xs">
+                          {lang === 'ar' ? '🟢 أقل تكلفة' : '🟢 En Ucuz'}
+                        </span>
+                      )}
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <input
+                        type="number"
+                        placeholder="₺ TRY"
+                        value={formSupplierVinilturkCostTRY}
+                        onChange={(e) => setFormSupplierVinilturkCostTRY(e.target.value)}
+                        className="w-full bg-slate-50 border border-slate-200 rounded-lg p-1.5 text-xs font-mono font-bold text-slate-900 focus:bg-white focus:border-emerald-500 transition"
+                      />
+                      <input
+                        type="number"
+                        placeholder="$ USD"
+                        value={formSupplierVinilturkCostUSD}
+                        onChange={(e) => setFormSupplierVinilturkCostUSD(e.target.value)}
+                        className="w-full bg-slate-50 border border-slate-200 rounded-lg p-1.5 text-xs font-mono font-bold text-slate-900 focus:bg-white focus:border-emerald-500 transition"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Prestij (₺ / $) */}
+                  <div className={`p-3 rounded-xl border transition-all ${
+                    bestSupplierItem?.key === 'prestij'
+                      ? 'bg-emerald-50/70 border-emerald-500 ring-2 ring-emerald-400/30 shadow-xs'
+                      : 'bg-white border-slate-200'
+                  }`}>
+                    <div className="flex items-center justify-between mb-1.5">
+                      <label className="text-[11px] font-black text-slate-800 flex items-center gap-1">
+                        <span>Prestij (₺ / $)</span>
+                      </label>
+                      {bestSupplierItem?.key === 'prestij' && (
+                        <span className="text-[11px] font-black bg-emerald-600 text-white px-1.5 py-0.5 rounded shadow-2xs">
+                          {lang === 'ar' ? '🟢 أقل تكلفة' : '🟢 En Ucuz'}
+                        </span>
+                      )}
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <input
+                        type="number"
+                        placeholder="₺ TRY"
+                        value={formSupplierPrestijCostTRY}
+                        onChange={(e) => setFormSupplierPrestijCostTRY(e.target.value)}
+                        className="w-full bg-slate-50 border border-slate-200 rounded-lg p-1.5 text-xs font-mono font-bold text-slate-900 focus:bg-white focus:border-emerald-500 transition"
+                      />
+                      <input
+                        type="number"
+                        placeholder="$ USD"
+                        value={formSupplierPrestijCostUSD}
+                        onChange={(e) => setFormSupplierPrestijCostUSD(e.target.value)}
+                        className="w-full bg-slate-50 border border-slate-200 rounded-lg p-1.5 text-xs font-mono font-bold text-slate-900 focus:bg-white focus:border-emerald-500 transition"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Teknobaski (₺ / $) */}
+                  <div className={`p-3 rounded-xl border transition-all ${
+                    bestSupplierItem?.key === 'teknobaski'
+                      ? 'bg-emerald-50/70 border-emerald-500 ring-2 ring-emerald-400/30 shadow-xs'
+                      : 'bg-white border-slate-200'
+                  }`}>
+                    <div className="flex items-center justify-between mb-1.5">
+                      <label className="text-[11px] font-black text-slate-800 flex items-center gap-1">
+                        <span>teknobaski (₺ / $)</span>
+                      </label>
+                      {bestSupplierItem?.key === 'teknobaski' && (
+                        <span className="text-[11px] font-black bg-emerald-600 text-white px-1.5 py-0.5 rounded shadow-2xs">
+                          {lang === 'ar' ? '🟢 أقل تكلفة' : '🟢 En Ucuz'}
+                        </span>
+                      )}
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <input
+                        type="number"
+                        placeholder="₺ TRY"
+                        value={formSupplierTeknobaskiCostTRY}
+                        onChange={(e) => setFormSupplierTeknobaskiCostTRY(e.target.value)}
+                        className="w-full bg-slate-50 border border-slate-200 rounded-lg p-1.5 text-xs font-mono font-bold text-slate-900 focus:bg-white focus:border-emerald-500 transition"
+                      />
+                      <input
+                        type="number"
+                        placeholder="$ USD"
+                        value={formSupplierTeknobaskiCostUSD}
+                        onChange={(e) => setFormSupplierTeknobaskiCostUSD(e.target.value)}
+                        className="w-full bg-slate-50 border border-slate-200 rounded-lg p-1.5 text-xs font-mono font-bold text-slate-900 focus:bg-white focus:border-emerald-500 transition"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* Dynamic Custom Suppliers */}
+                {formCustomSuppliers.length > 0 && (
+                  <div className="space-y-2 pt-2 border-t border-slate-200">
+                    <span className="text-[11px] font-black text-slate-700 block">
+                      {lang === 'ar' ? 'المطابع الإضافية المخصصة:' : 'Ekstra Özel Matbaalar:'}
+                    </span>
+                    <div className="space-y-2">
+                      {formCustomSuppliers.map((cs, idx) => (
+                        <div key={cs.id} className="flex items-center gap-2 bg-white p-2.5 rounded-xl border border-slate-200 shadow-2xs">
+                          <input
+                            type="text"
+                            placeholder="اسم المطبعة (مثال: مطبعة إسطنبول الرقمية)"
+                            value={cs.name}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setFormCustomSuppliers(prev => {
+                                const next = [...prev];
+                                next[idx].name = val;
+                                return next;
+                              });
+                            }}
+                            className="flex-1 bg-slate-50 border border-slate-200 rounded-lg p-1.5 text-xs font-bold"
+                          />
+                          <input
+                            type="number"
+                            placeholder="التكلفة (₺TRY)"
+                            value={cs.costTRY}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setFormCustomSuppliers(prev => {
+                                const next = [...prev];
+                                next[idx].costTRY = val;
+                                return next;
+                              });
+                            }}
+                            className="w-28 bg-slate-50 border border-slate-200 rounded-lg p-1.5 text-xs font-mono font-bold"
+                          />
+                          <input
+                            type="number"
+                            placeholder="التكلفة ($USD)"
+                            value={cs.costUSD}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setFormCustomSuppliers(prev => {
+                                const next = [...prev];
+                                next[idx].costUSD = val;
+                                return next;
+                              });
+                            }}
+                            className="w-28 bg-slate-50 border border-slate-200 rounded-lg p-1.5 text-xs font-mono font-bold"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setFormCustomSuppliers(prev => prev.filter((_, i) => i !== idx));
+                            }}
+                            className="text-rose-500 hover:text-rose-700 p-1.5 transition cursor-pointer"
+                            title="حذف"
+                          >
+                            <i className="fas fa-trash text-xs"></i>
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* 📊 Real-Time Profit Logic Banner */}
+                <div className="bg-gradient-to-r from-slate-900 to-slate-800 text-white rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-3 shadow-md">
+                  <div className="flex items-center gap-4 flex-wrap">
+                    <div>
+                      <span className="text-[10px] text-slate-400 block font-bold">{lang === 'ar' ? 'سعر البيع الخاص بي' : 'Satış Fiyatım'}</span>
+                      <span dir="ltr" className="text-sm font-black font-mono text-amber-400">{liveSellingPrice} ₺</span>
+                    </div>
+
+                    <div className="h-6 w-px bg-slate-700"></div>
+
+                    <div>
+                      <span className="text-[10px] text-slate-400 block font-bold">{lang === 'ar' ? 'أقل تكلفة مورد' : 'En Düşük Maliyet'}</span>
+                      <span className="text-sm font-black font-mono text-emerald-400">
+                        {bestSupplierItem ? `${bestSupplierItem.cost.toFixed(1)} ₺ (${bestSupplierItem.name})` : (formCostPriceTRY ? `${formCostPriceTRY} ₺` : 'غير محدد')}
+                      </span>
+                    </div>
+
+                    <div className="h-6 w-px bg-slate-700"></div>
+
+                    <div>
+                      <span className="text-[10px] text-slate-400 block font-bold">{lang === 'ar' ? 'صافي الربح المتوقع' : 'Net Kâr'}</span>
+                      <span className={`text-sm font-black font-mono ${
+                        liveNetProfit !== undefined && liveNetProfit >= 0 ? 'text-emerald-300' : 'text-rose-400'
+                      }`}>
+                        {liveNetProfit !== undefined ? `${liveNetProfit.toFixed(1)} ₺` : '-'}
+                      </span>
+                    </div>
+                  </div>
+
+                  {liveProfitMargin !== undefined && (
+                    <div className="bg-slate-800 border border-slate-700 px-3 py-1.5 rounded-lg text-center shrink-0">
+                      <span className="text-[11px] text-slate-400 block font-bold">{lang === 'ar' ? 'هامش الربح' : 'Kâr Marjı'}</span>
+                      <span className={`text-xs font-black font-mono ${
+                        liveProfitMargin >= 30 ? 'text-emerald-400' : (liveProfitMargin >= 10 ? 'text-amber-400' : 'text-rose-400')
+                      }`}>
+                        %{liveProfitMargin.toFixed(1)}
+                      </span>
+                    </div>
+                  )}
                 </div>
               </div>
             </div>
@@ -995,7 +2880,7 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
                 <span>{lang === 'ar' ? '3. المواصفات الفنية والقياسات' : '3. Teknik Özellikler & Ölçüler'}</span>
               </h4>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                 <div>
                   <label className="block font-bold text-slate-700 mb-1.5">
                     {lang === 'ar' ? 'المقاس / الأبعاد (Ebat)' : 'Ölçü / Ebat'}
@@ -1010,9 +2895,21 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
                 </div>
 
                 <div>
-                  <label className="block font-bold text-slate-700 mb-1.5">
-                    {lang === 'ar' ? 'المادة والخامة (Material)' : 'Materyal & Malzeme'}
-                  </label>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label className="block font-bold text-slate-700">
+                      {lang === 'ar' ? 'المادة والخامة (Material)' : 'Materyal & Malzeme'}
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => handleAiEnhanceField('material')}
+                      disabled={Boolean(enhancingFields['material'])}
+                      className="text-[10px] font-black text-indigo-700 hover:text-slate-900 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200/80 px-2 py-0.5 rounded-lg flex items-center gap-1 transition cursor-pointer"
+                      title={lang === 'ar' ? 'عصا سحرية: اقتراح أو تدقيق الخامة' : 'AI ile Öner'}
+                    >
+                      <i className={`fas ${enhancingFields['material'] ? 'fa-spinner fa-spin' : 'fa-wand-magic-sparkles'} text-indigo-600`}></i>
+                      <span>🪄</span>
+                    </button>
+                  </div>
                   <input
                     type="text"
                     value={formMaterial}
@@ -1047,6 +2944,105 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
                     className="w-full border border-slate-300 rounded-lg p-2.5 text-xs font-bold text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-600 transition shadow-2xs"
                   />
                 </div>
+
+                {/* 3 Technical Industry Knowledge Hub Fields */}
+                <div className="col-span-1 sm:col-span-2 lg:col-span-4 space-y-3 pt-3 border-t border-slate-100">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                    <span className="text-xs font-black text-slate-800 flex items-center gap-1.5">
+                      <i className="fas fa-file-invoice text-indigo-600"></i>
+                      <span>{lang === 'ar' ? 'تبويبات المواصفات الفنية وتعليمات الطباعة:' : 'Teknik & Dosya Özellikleri:'}</span>
+                    </span>
+
+                    {/* Master Magic Wand Button for all 3 technical tabs */}
+                    <button
+                      type="button"
+                      onClick={() => handleAiEnhanceField('allTechnicalSpecs')}
+                      disabled={Boolean(enhancingFields['allTechnicalSpecs'])}
+                      className="px-3 py-1.5 bg-gradient-to-r from-indigo-600 via-purple-600 to-indigo-700 hover:from-indigo-700 hover:to-purple-700 text-white rounded-xl text-xs font-black shadow-xs flex items-center gap-1.5 transition active:scale-95 disabled:opacity-50 cursor-pointer shrink-0"
+                      title={lang === 'ar' ? 'عصا سحرية: توليد كافة التبويبات الفنية' : 'Tümünü AI ile Doldur'}
+                    >
+                      <i className={`fas ${enhancingFields['allTechnicalSpecs'] ? 'fa-spinner fa-spin' : 'fa-wand-magic-sparkles'} text-amber-300 text-xs`}></i>
+                      <span>🪄</span>
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                    <div>
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="block font-bold text-slate-700 text-[11px]">
+                          {lang === 'ar' ? 'المواصفات الفنية (Technical Specs)' : 'Teknik Özellikler'}
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => handleAiEnhanceField('specifications')}
+                          disabled={Boolean(enhancingFields['specifications'])}
+                          className="text-[10px] font-black text-indigo-700 hover:text-slate-900 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200/80 px-2 py-0.5 rounded-lg flex items-center gap-1 transition cursor-pointer"
+                          title={lang === 'ar' ? 'عصا سحرية: تحسين أو توليد المواصفات الفنية' : 'AI ile İyileştir'}
+                        >
+                          <i className={`fas ${enhancingFields['specifications'] ? 'fa-spinner fa-spin' : 'fa-wand-magic-sparkles'} text-indigo-600`}></i>
+                          <span>🪄</span>
+                        </button>
+                      </div>
+                      <textarea
+                        rows={3}
+                        value={formSpecifications}
+                        onChange={(e) => setFormSpecifications(e.target.value)}
+                        placeholder={lang === 'ar' ? 'سماكة الورق، دقة الطباعة 1440 DPI، سلوفان حراري...' : 'Gramaj, baskı çözünürlüğü...'}
+                        className="w-full border border-slate-300 rounded-lg p-2 text-xs font-medium text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-600 transition shadow-2xs leading-relaxed"
+                      />
+                    </div>
+
+                    <div>
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="block font-bold text-slate-700 text-[11px]">
+                          {lang === 'ar' ? 'تعليمات وتجهيز الملفات للطباعة (File Prep)' : 'Dosya Hazırlama Rehberi'}
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => handleAiEnhanceField('fileInstructions')}
+                          disabled={Boolean(enhancingFields['fileInstructions'])}
+                          className="text-[10px] font-black text-indigo-700 hover:text-slate-900 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200/80 px-2 py-0.5 rounded-lg flex items-center gap-1 transition cursor-pointer"
+                          title={lang === 'ar' ? 'عصا سحرية: تحسين أو توليد تعليمات الملفات' : 'AI ile İyileştir'}
+                        >
+                          <i className={`fas ${enhancingFields['fileInstructions'] ? 'fa-spinner fa-spin' : 'fa-wand-magic-sparkles'} text-indigo-600`}></i>
+                          <span>🪄</span>
+                        </button>
+                      </div>
+                      <textarea
+                        rows={3}
+                        value={formFileInstructions}
+                        onChange={(e) => setFormFileInstructions(e.target.value)}
+                        placeholder={lang === 'ar' ? 'هوامش الأمان 3 مم، نظام CMYK، تحويل الخطوط Curves...' : 'Taşma payı, CMYK, fontlar...'}
+                        className="w-full border border-slate-300 rounded-lg p-2 text-xs font-medium text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-600 transition shadow-2xs leading-relaxed"
+                      />
+                    </div>
+
+                    <div>
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="block font-bold text-slate-700 text-[11px]">
+                          {lang === 'ar' ? 'معلومات الإنتاج والشحن (Shipping Info)' : 'Üretim ve Kargo Bilgisi'}
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => handleAiEnhanceField('shippingInfo')}
+                          disabled={Boolean(enhancingFields['shippingInfo'])}
+                          className="text-[10px] font-black text-indigo-700 hover:text-slate-900 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200/80 px-2 py-0.5 rounded-lg flex items-center gap-1 transition cursor-pointer"
+                          title={lang === 'ar' ? 'عصا سحرية: تحسين أو توليد معلومات الشحن' : 'AI ile İyileştir'}
+                        >
+                          <i className={`fas ${enhancingFields['shippingInfo'] ? 'fa-spinner fa-spin' : 'fa-wand-magic-sparkles'} text-indigo-600`}></i>
+                          <span>🪄</span>
+                        </button>
+                      </div>
+                      <textarea
+                        rows={3}
+                        value={formShippingInfo}
+                        onChange={(e) => setFormShippingInfo(e.target.value)}
+                        placeholder={lang === 'ar' ? 'مدة التجهيز 2-3 أيام، تغليف كرتوني مقوى، شحن سريع...' : 'Hazırlık süresi, paketleme...'}
+                        className="w-full border border-slate-300 rounded-lg p-2 text-xs font-medium text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-600 transition shadow-2xs leading-relaxed"
+                      />
+                    </div>
+                  </div>
+                </div>
               </div>
             </div>
 
@@ -1058,7 +3054,7 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
                     <i className="fas fa-layer-group"></i>
                   </div>
                   <div>
-                    <h4 className="font-black text-indigo-950 text-sm">
+                    <h4 className="font-black text-slate-950 text-sm">
                       {lang === 'ar' ? '4. خيارات ومقاسات المنتج (Product Variants & Options)' : '4. Ürün Varyantları'}
                     </h4>
                     <p className="text-xs text-indigo-600 font-medium">
@@ -1075,6 +3071,9 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
                     setEditingVariantIndex(null);
                     setNewVarNameAr('');
                     setNewVarNameTr('');
+                    setNewVarDescAr('');
+                    setNewVarDescTr('');
+                    setNewVarImage('');
                     setNewVarSku(`${formSku || 'VAR'}-${formVariants.length + 1}`);
                     setNewVarPrice(formPrice);
                     setNewVarCostTRY('');
@@ -1095,7 +3094,7 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
                 <div className="bg-white rounded-2xl border border-indigo-100 overflow-hidden shadow-2xs">
                   <table className="w-full text-xs">
                     <thead>
-                      <tr className="bg-indigo-50/80 border-b border-indigo-100 text-xs font-black text-indigo-950">
+                      <tr className="bg-indigo-50/80 border-b border-indigo-100 text-xs font-black text-slate-950">
                         <th className="p-3 text-start">{lang === 'ar' ? 'اسم الخيار (عربي / تركي)' : 'Varyant Adı'}</th>
                         <th className="p-3 text-start">{lang === 'ar' ? 'كود SKU' : 'SKU'}</th>
                         <th className="p-3 text-start">{lang === 'ar' ? 'المقاس / الخامة' : 'Ölçü / Materyal'}</th>
@@ -1111,11 +3110,16 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
                           <td className="p-3 font-bold text-slate-800">
                             <div>{v.nameAr}</div>
                             <div className="text-[11px] text-slate-400 font-normal">{v.nameTr}</div>
+                            {v.descAr && (
+                              <div className="text-[10px] text-indigo-700 bg-indigo-50/70 p-1.5 rounded-lg mt-1 border border-indigo-150 font-medium whitespace-pre-line line-clamp-2">
+                                📝 {v.descAr}
+                              </div>
+                            )}
                           </td>
                           <td className="p-3 font-mono font-bold text-slate-600">{v.sku || v.id}</td>
                           <td className="p-3 text-slate-600">{v.ebat || v.material || '-'}</td>
-                          <td className="p-3 font-mono font-black text-emerald-600">{v.price} ₺</td>
-                          <td className="p-3 font-mono text-slate-500">{v.costPriceTRY ? `${v.costPriceTRY} ₺` : '-'}</td>
+                          <td dir="ltr" className="p-3 font-mono font-black text-emerald-600">{v.price} ₺</td>
+                          <td dir="ltr" className="p-3 font-mono text-slate-500">{v.costPriceTRY ? `${v.costPriceTRY} ₺` : '-'}</td>
                           <td className="p-3 font-mono">
                             <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-100">
                               <i className="fas fa-print text-[10px]"></i>
@@ -1229,6 +3233,79 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
                         className="w-full border border-slate-200 rounded-xl p-2.5 text-xs"
                       />
                     </div>
+                    <div>
+                      <label className="block font-bold text-slate-700 text-xs mb-1">{lang === 'ar' ? 'المادة والخامة' : 'Materyal'}</label>
+                      <input
+                        type="text"
+                        value={newVarMaterial}
+                        onChange={(e) => setNewVarMaterial(e.target.value)}
+                        placeholder="مثال: قماش كانفاس فاخر"
+                        className="w-full border border-slate-200 rounded-xl p-2.5 text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-bold text-slate-700 text-xs mb-1">{lang === 'ar' ? 'رابط صورة الخيار (اختياري)' : 'Görsel URL'}</label>
+                      <input
+                        type="text"
+                        value={newVarImage}
+                        onChange={(e) => setNewVarImage(e.target.value)}
+                        placeholder="https://..."
+                        className="w-full border border-slate-200 rounded-xl p-2.5 text-xs font-mono"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Variant Description with AI Magic Wand */}
+                  <div className="space-y-1.5 pt-1">
+                    <div className="flex items-center justify-between">
+                      <label className="block font-bold text-slate-800 text-xs flex items-center gap-1.5">
+                        <i className="fas fa-file-alt text-indigo-600"></i>
+                        <span>{lang === 'ar' ? 'وصف وشرح هذا الخيار (بالعربي) *' : 'Varyant Açıklaması (Arapça)'}</span>
+                      </label>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const varName = newVarNameAr || newVarNameTr || formNameAr;
+                          if (!varName) {
+                            showToast(lang === 'ar' ? '⚠️ اكتب اسم الخيار أو اسم المنتج أولاً.' : '⚠️ Önce varyant adını yazın.', 'error');
+                            return;
+                          }
+                          try {
+                            const res = await authFetch('/api/ai/enhance-product-field', {
+                              method: 'POST',
+                              headers: { 'Content-Type': 'application/json' },
+                              body: JSON.stringify({
+                                field: 'descAr',
+                                currentText: newVarDescAr,
+                                productName: `${formNameAr} - ${varName}`,
+                                category: '',
+                                ebat: newVarEbat,
+                                material: newVarMaterial
+                              })
+                            });
+                            const data = await res.json();
+                            if (data.text) {
+                              setNewVarDescAr(data.text);
+                              showToast(lang === 'ar' ? '✨ تم كتابة وصف الخيار بالذكاء الاصطناعي!' : '✨ Varyant açıklaması oluşturuldu!', 'success');
+                            }
+                          } catch (e: any) {
+                            showToast(e.message || 'خطأ في التوليد', 'error');
+                          }
+                        }}
+                        className="inline-flex items-center gap-1 text-[11px] font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 px-2 py-0.5 rounded-lg transition cursor-pointer"
+                        title={lang === 'ar' ? 'توليد أو تحسين وصف الخيار بالذكاء الاصطناعي' : 'AI ile Açıklama Oluştur'}
+                      >
+                        <i className="fas fa-magic text-amber-500"></i>
+                        <span>🪄</span>
+                      </button>
+                    </div>
+                    <textarea
+                      rows={2}
+                      value={newVarDescAr}
+                      onChange={(e) => setNewVarDescAr(e.target.value)}
+                      placeholder={lang === 'ar' ? 'اكتب وصفاً مميزاً لهذا المقاس أو الخيار المحدد...' : 'Bu varyant için özel açıklama yazın...'}
+                      className="w-full border border-slate-200 rounded-xl p-2.5 text-xs text-slate-700 leading-relaxed focus:border-indigo-500 focus:outline-hidden"
+                    />
                   </div>
 
                   <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
@@ -1302,54 +3379,389 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
             </div>
 
             {/* Section 6: Descriptions & AI Translation */}
-            <div className="space-y-4">
-              <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-                <h4 className="font-black text-slate-900 text-sm flex items-center gap-2">
-                  <i className="fas fa-pen-nib text-emerald-600 text-base"></i>
-                  <span>{lang === 'ar' ? '6. الوصف والشرح التسويقي' : '6. Ürün Açıklaması'}</span>
-                </h4>
-                <div className="flex items-center gap-2">
+            <div className="space-y-4 bg-slate-50/50 border border-slate-200/90 rounded-2xl p-4 sm:p-5">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200/80 pb-3">
+                <div>
+                  <h4 className="font-black text-slate-900 text-sm flex items-center gap-2">
+                    <i className="fas fa-pen-nib text-emerald-600 text-base"></i>
+                    <span>{lang === 'ar' ? '6. الوصف والشرح التسويقي الاحترافي' : '6. Ürün Açıklaması'}</span>
+                  </h4>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    {lang === 'ar' ? 'توليد نصوص إعلانية وشرح تسويقي متكامل باللغة العربية بالذكاء الاصطناعي.' : 'AI destekli ürün açıklaması.'}
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {/* Arabic Generation / Retry */}
                   <button
                     type="button"
                     onClick={() => handleGenerateAiDescription('ar')}
                     disabled={isGeneratingAiDescAr}
-                    className="px-3 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 rounded-xl text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
+                    className="px-3 py-1.5 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white rounded-xl text-xs font-black shadow-xs flex items-center gap-1.5 transition cursor-pointer active:scale-95 disabled:opacity-50"
+                    title={lang === 'ar' ? 'عصا سحرية: توليد الوصف' : 'Açıklama Üret'}
                   >
-                    <i className={`fas ${isGeneratingAiDescAr ? 'fa-spinner fa-spin' : 'fa-sparkles'}`}></i>
-                    <span>{lang === 'ar' ? 'توليد عربي (AI)' : 'Arapça AI'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleGenerateAiDescription('tr')}
-                    disabled={isGeneratingAiDescTr}
-                    className="px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-200 rounded-xl text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
-                  >
-                    <i className={`fas ${isGeneratingAiDescTr ? 'fa-spinner fa-spin' : 'fa-sparkles'}`}></i>
-                    <span>{lang === 'ar' ? 'توليد تركي (AI)' : 'Türkçe AI'}</span>
+                    <i className={`fas ${isGeneratingAiDescAr ? 'fa-spinner fa-spin' : (retryCountAr > 0 ? 'fa-rotate' : 'fa-wand-magic-sparkles')}`}></i>
+                    <span>🪄</span>
                   </button>
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block font-bold text-slate-700 mb-1.5">{lang === 'ar' ? 'الوصف (باللغة العربية)' : 'Açıklama (Arapça)'}</label>
-                  <textarea
-                    rows={5}
-                    value={formDescAr}
-                    onChange={(e) => setFormDescAr(e.target.value)}
-                    placeholder="اكتب مواصفات المنتج ومميزاته بالتفصيل..."
-                    className="w-full border border-slate-200 rounded-xl p-3 text-xs font-medium focus:border-emerald-500 focus:outline-hidden"
+              {/* Only Arabic Description Field */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <label className="block font-black text-slate-800 text-xs flex items-center gap-1.5">
+                    <span className="w-2.5 h-2.5 rounded-full bg-emerald-500"></span>
+                    <span>{lang === 'ar' ? 'الوصف (باللغة العربية)' : 'Açıklama (Arapça)'}</span>
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => handleAiEnhanceField('descAr')}
+                    disabled={Boolean(enhancingFields['descAr'])}
+                    className="text-[10px] font-black text-indigo-700 hover:text-slate-900 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200/80 px-2.5 py-0.5 rounded-lg flex items-center gap-1 transition cursor-pointer"
+                    title={lang === 'ar' ? 'عصا سحرية: تحسين وصياغة النص الحالي بالذكاء الاصطناعي' : 'Metni İyileştir'}
+                  >
+                    <i className={`fas ${enhancingFields['descAr'] ? 'fa-spinner fa-spin' : 'fa-wand-magic-sparkles'} text-indigo-600`}></i>
+                    <span>🪄</span>
+                  </button>
+                </div>
+                <textarea
+                  rows={6}
+                  value={formDescAr}
+                  onChange={(e) => setFormDescAr(e.target.value)}
+                  placeholder={lang === 'ar' ? 'اكتب مواصفات المنتج ومميزاته بالتفصيل بالعربي...' : 'Ürün özelliklerini detaylı yazın...'}
+                  className="w-full border border-slate-200/90 bg-white rounded-xl p-3.5 text-xs font-medium focus:border-emerald-500 focus:ring-2 focus:ring-emerald-200 focus:outline-hidden leading-relaxed shadow-2xs"
+                />
+              </div>
+            </div>
+
+            {/* Section 6B: Expanded Product Description (Arabic Only) */}
+            <div className="space-y-4 bg-slate-50/70 border border-slate-200/90 rounded-2xl p-4 sm:p-5">
+              <div className="flex items-center justify-between border-b border-slate-200/80 pb-3">
+                <h4 className="font-black text-slate-900 text-sm flex items-center gap-2">
+                  <i className="fas fa-file-alt text-indigo-600 text-base"></i>
+                  <span>{lang === 'ar' ? 'الوصف الموسّع والشامل للمنتج (باللغة العربية)' : 'Detaylı Ürün Açıklaması (Arapça)'}</span>
+                </h4>
+              </div>
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <label className="block font-bold text-slate-700 text-xs">
+                    {lang === 'ar' ? 'الوصف الموسّع' : 'Genişletilmiş Açıklama'}
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => handleAiEnhanceField('expandedDescAr')}
+                    disabled={Boolean(enhancingFields['expandedDescAr'])}
+                    className="text-[10px] font-black text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200/80 px-2 py-0.5 rounded-lg flex items-center gap-1 transition cursor-pointer"
+                    title={lang === 'ar' ? 'عصا سحرية: صياغة الوصف الموسّع' : 'Sihirli Değnek'}
+                  >
+                    <i className={`fas ${enhancingFields['expandedDescAr'] ? 'fa-spinner fa-spin' : 'fa-wand-magic-sparkles'} text-indigo-600`}></i>
+                    <span>🪄</span>
+                  </button>
+                </div>
+                <textarea
+                  rows={4}
+                  value={formExpandedDescAr}
+                  onChange={(e) => setFormExpandedDescAr(e.target.value)}
+                  placeholder="وصف تفصيلي شامل يشمل المميزات، مجالات الاستخدام، الضمان ورضا العملاء..."
+                  className="w-full border border-slate-300 rounded-xl p-3 text-xs font-medium bg-white focus:outline-hidden focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 transition shadow-2xs leading-relaxed"
+                />
+              </div>
+            </div>
+
+            {/* Section 6C: SEO Optimization Fields */}
+            <div className="space-y-4 bg-purple-50/40 border border-purple-100 rounded-2xl p-4 sm:p-5">
+              <div className="flex items-center justify-between border-b border-purple-100 pb-3">
+                <h4 className="font-black text-slate-900 text-sm flex items-center gap-2">
+                  <i className="fas fa-search text-purple-600 text-base"></i>
+                  <span>{lang === 'ar' ? 'تحسين محركات البحث والـ SEO' : 'SEO & Arama Motoru Ayarları'}</span>
+                </h4>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {/* SEO Title */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <label className="block font-bold text-slate-700 text-xs">
+                      {lang === 'ar' ? 'عنوان الـ SEO (SEO Title)' : 'SEO Başlığı'}
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => handleAiEnhanceField('seoTitle')}
+                      disabled={Boolean(enhancingFields['seoTitle'])}
+                      className="text-[10px] font-black text-purple-700 bg-purple-100/70 hover:bg-purple-200/80 border border-purple-200 px-2 py-0.5 rounded-lg flex items-center gap-1 transition cursor-pointer"
+                      title={lang === 'ar' ? 'عصا سحرية: صياغة عنوان SEO' : 'SEO Başlığı Oluştur'}
+                    >
+                      <i className={`fas ${enhancingFields['seoTitle'] ? 'fa-spinner fa-spin' : 'fa-wand-magic-sparkles'} text-purple-600`}></i>
+                      <span>🪄</span>
+                    </button>
+                  </div>
+                  <input
+                    type="text"
+                    value={formSeoTitle}
+                    onChange={(e) => setFormSeoTitle(e.target.value)}
+                    placeholder="عنوان جذاب ومستهدف لمحركات البحث..."
+                    className="w-full border border-slate-300 rounded-xl p-2.5 text-xs font-bold bg-white focus:outline-hidden focus:ring-2 focus:ring-purple-500/20 focus:border-purple-600 transition shadow-2xs"
                   />
                 </div>
 
-                <div>
-                  <label className="block font-bold text-slate-700 mb-1.5">{lang === 'ar' ? 'الوصف (باللغة التركية)' : 'Açıklama (Türkçe)'}</label>
+                {/* SEO Keywords */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <label className="block font-bold text-slate-700 text-xs">
+                      {lang === 'ar' ? 'الكلمات المفتاحية (SEO Keywords)' : 'Anahtar Kelimeler'}
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => handleAiEnhanceField('keywords')}
+                      disabled={Boolean(enhancingFields['keywords'])}
+                      className="text-[10px] font-black text-purple-700 bg-purple-100/70 hover:bg-purple-200/80 border border-purple-200 px-2 py-0.5 rounded-lg flex items-center gap-1 transition cursor-pointer"
+                      title={lang === 'ar' ? 'عصا سحرية: توليد كلمات مفتاحية' : 'Anahtar Kelime Oluştur'}
+                    >
+                      <i className={`fas ${enhancingFields['keywords'] ? 'fa-spinner fa-spin' : 'fa-wand-magic-sparkles'} text-purple-600`}></i>
+                      <span>🪄</span>
+                    </button>
+                  </div>
+                  <input
+                    type="text"
+                    value={formKeywords}
+                    onChange={(e) => setFormKeywords(e.target.value)}
+                    placeholder="كلمة1, كلمة2, كلمة3..."
+                    className="w-full border border-slate-300 rounded-xl p-2.5 text-xs font-bold bg-white focus:outline-hidden focus:ring-2 focus:ring-purple-500/20 focus:border-purple-600 transition shadow-2xs"
+                  />
+                </div>
+
+                {/* SEO Meta Description */}
+                <div className="col-span-1 md:col-span-2 space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <label className="block font-bold text-slate-700 text-xs">
+                      {lang === 'ar' ? 'وصف الميتا لمحركات البحث (SEO Meta Description)' : 'Meta Açıklaması'}
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => handleAiEnhanceField('seoMetaDesc')}
+                      disabled={Boolean(enhancingFields['seoMetaDesc'])}
+                      className="text-[10px] font-black text-purple-700 bg-purple-100/70 hover:bg-purple-200/80 border border-purple-200 px-2 py-0.5 rounded-lg flex items-center gap-1 transition cursor-pointer"
+                      title={lang === 'ar' ? 'عصا سحرية: صياغة وصف الميتا' : 'Meta Açıklaması Oluştur'}
+                    >
+                      <i className={`fas ${enhancingFields['seoMetaDesc'] ? 'fa-spinner fa-spin' : 'fa-wand-magic-sparkles'} text-purple-600`}></i>
+                      <span>🪄</span>
+                    </button>
+                  </div>
                   <textarea
-                    rows={5}
-                    value={formDescTr}
-                    onChange={(e) => setFormDescTr(e.target.value)}
-                    placeholder="Ürün özelliklerini detaylı yazın..."
-                    className="w-full border border-slate-200 rounded-xl p-3 text-xs font-medium focus:border-emerald-500 focus:outline-hidden"
+                    rows={2}
+                    value={formSeoMetaDesc}
+                    onChange={(e) => setFormSeoMetaDesc(e.target.value)}
+                    placeholder="وصف مختصر ومحفز لنقر الزوار في نتائج البحث (150 حرف تقريباً)..."
+                    className="w-full border border-slate-300 rounded-xl p-2.5 text-xs bg-white focus:outline-hidden focus:ring-2 focus:ring-purple-500/20 focus:border-purple-600 transition shadow-2xs"
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Section 6D: Logistics Fields Section */}
+            <div className="space-y-4 bg-amber-50/40 border border-amber-100 rounded-2xl p-4 sm:p-5">
+              <div className="flex items-center justify-between border-b border-amber-100 pb-3">
+                <h4 className="font-black text-slate-900 text-sm flex items-center gap-2">
+                  <i className="fas fa-truck text-amber-600 text-base"></i>
+                  <span>{lang === 'ar' ? 'الحقول اللوجستية ومعلومات الإنتاج والشحن' : 'Lojistik & Kargo Bilgileri'}</span>
+                </h4>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {/* Prep Time */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <label className="block font-bold text-slate-700 text-xs">
+                      {lang === 'ar' ? 'وقت التحضير والتنفيذ (Prep Time)' : 'Hazırlık Süresi'}
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => handleAiEnhanceField('prepTime')}
+                      disabled={Boolean(enhancingFields['prepTime'])}
+                      className="text-[10px] font-black text-amber-800 bg-amber-100/70 hover:bg-amber-200/80 border border-amber-200 px-2 py-0.5 rounded-lg flex items-center gap-1 transition cursor-pointer"
+                      title={lang === 'ar' ? 'عصا سحرية: اقتراح وقت التحضير' : 'Hazırlık Süresi Öner'}
+                    >
+                      <i className={`fas ${enhancingFields['prepTime'] ? 'fa-spinner fa-spin' : 'fa-wand-magic-sparkles'} text-amber-600`}></i>
+                      <span>🪄</span>
+                    </button>
+                  </div>
+                  <input
+                    type="text"
+                    value={formPrepTime}
+                    onChange={(e) => setFormPrepTime(e.target.value)}
+                    placeholder="مثال: 1-2 يوم عمل / جاهز للشحن الفوري"
+                    className="w-full border border-slate-300 rounded-xl p-2.5 text-xs font-bold bg-white focus:outline-hidden focus:ring-2 focus:ring-amber-500/20 focus:border-amber-600 transition shadow-2xs"
+                  />
+                </div>
+
+                {/* Weight in kg */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <label className="block font-bold text-slate-700 text-xs">
+                      {lang === 'ar' ? 'الوزن التقريبي للشحن (كجم)' : 'Ağırlık (Kg)'}
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => handleAiEnhanceField('weightKg')}
+                      disabled={Boolean(enhancingFields['weightKg'])}
+                      className="text-[10px] font-black text-amber-800 bg-amber-100/70 hover:bg-amber-200/80 border border-amber-200 px-2 py-0.5 rounded-lg flex items-center gap-1 transition cursor-pointer"
+                      title={lang === 'ar' ? 'عصا سحرية: تقدير الوزن' : 'Ağırlık Öner'}
+                    >
+                      <i className={`fas ${enhancingFields['weightKg'] ? 'fa-spinner fa-spin' : 'fa-wand-magic-sparkles'} text-amber-600`}></i>
+                      <span>🪄</span>
+                    </button>
+                  </div>
+                  <input
+                    type="text"
+                    value={formWeightKg}
+                    onChange={(e) => setFormWeightKg(e.target.value)}
+                    placeholder="مثال: 0.5 كجم"
+                    className="w-full border border-slate-300 rounded-xl p-2.5 text-xs font-bold bg-white focus:outline-hidden focus:ring-2 focus:ring-amber-500/20 focus:border-amber-600 transition shadow-2xs"
+                  />
+                </div>
+
+                {/* Shipping & Production Info */}
+                <div className="col-span-1 md:col-span-2 space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <label className="block font-bold text-slate-700 text-xs">
+                      {lang === 'ar' ? 'معلومات وتفاصيل الشحن والتغليف والإنتاج' : 'Kargo & Üretim Bilgisi'}
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => handleAiEnhanceField('shippingInfo')}
+                      disabled={Boolean(enhancingFields['shippingInfo'])}
+                      className="text-[10px] font-black text-amber-800 bg-amber-100/70 hover:bg-amber-200/80 border border-amber-200 px-2 py-0.5 rounded-lg flex items-center gap-1 transition cursor-pointer"
+                      title={lang === 'ar' ? 'عصا سحرية: معلومات الشحن والإنتاج' : 'Kargo Bilgisi Oluştur'}
+                    >
+                      <i className={`fas ${enhancingFields['shippingInfo'] ? 'fa-spinner fa-spin' : 'fa-wand-magic-sparkles'} text-amber-600`}></i>
+                      <span>🪄</span>
+                    </button>
+                  </div>
+                  <textarea
+                    rows={3}
+                    value={formShippingInfo}
+                    onChange={(e) => setFormShippingInfo(e.target.value)}
+                    placeholder="معلومات التغليف الكرتوني المحمي وتفاصيل الشحن لكافة الولايات..."
+                    className="w-full border border-slate-300 rounded-xl p-2.5 text-xs bg-white focus:outline-hidden focus:ring-2 focus:ring-amber-500/20 focus:border-amber-600 transition shadow-2xs"
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Section 6E: Internal Workshop & Operations */}
+            <div className="space-y-4 bg-slate-100/80 border border-slate-200 rounded-2xl p-4 sm:p-5">
+              <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+                <h4 className="font-black text-slate-900 text-sm flex items-center gap-2">
+                  <i className="fas fa-user-shield text-slate-700 text-base"></i>
+                  <span>{lang === 'ar' ? 'الحقول الإدارية والعمليات الداخلية' : 'İç Notlar & Operasyon'}</span>
+                </h4>
+                <span className="text-[10px] bg-slate-200 text-slate-700 font-bold px-2 py-0.5 rounded">
+                  {lang === 'ar' ? 'سري للمشرف فقط' : 'Sadece Admin'}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {/* Supplier */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <label className="block font-bold text-slate-700 text-xs">
+                      {lang === 'ar' ? 'المورد / اسم المطبعة المعتمدة' : 'Tedarikçi / Matbaa Adı'}
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => handleAiEnhanceField('supplier')}
+                      disabled={Boolean(enhancingFields['supplier'])}
+                      className="text-[10px] font-black text-slate-700 bg-slate-200/80 hover:bg-slate-300 border border-slate-300 px-2 py-0.5 rounded-lg flex items-center gap-1 transition cursor-pointer"
+                      title={lang === 'ar' ? 'عصا سحرية: اقتراح المورد' : 'Tedarikçi Öner'}
+                    >
+                      <i className={`fas ${enhancingFields['supplier'] ? 'fa-spinner fa-spin' : 'fa-wand-magic-sparkles'} text-slate-600`}></i>
+                      <span>🪄</span>
+                    </button>
+                  </div>
+                  <input
+                    type="text"
+                    value={formSupplier}
+                    onChange={(e) => setFormSupplier(e.target.value)}
+                    placeholder="مثال: مطبعة تورامان - إسطنبول"
+                    className="w-full border border-slate-300 rounded-xl p-2.5 text-xs font-bold bg-white focus:outline-hidden focus:ring-2 focus:ring-slate-500/20 focus:border-slate-600 transition shadow-2xs"
+                  />
+                </div>
+
+                {/* Print Type */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <label className="block font-bold text-slate-700 text-xs">
+                      {lang === 'ar' ? 'نوع المطبوعات والتقنية (Print Type)' : 'Baskı Türü & Teknolojisi'}
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => handleAiEnhanceField('printType')}
+                      disabled={Boolean(enhancingFields['printType'])}
+                      className="text-[10px] font-black text-slate-700 bg-slate-200/80 hover:bg-slate-300 border border-slate-300 px-2 py-0.5 rounded-lg flex items-center gap-1 transition cursor-pointer"
+                      title={lang === 'ar' ? 'عصا سحرية: نوع التقنية والطباعة' : 'Baskı Türü Öner'}
+                    >
+                      <i className={`fas ${enhancingFields['printType'] ? 'fa-spinner fa-spin' : 'fa-wand-magic-sparkles'} text-slate-600`}></i>
+                      <span>🪄</span>
+                    </button>
+                  </div>
+                  <input
+                    type="text"
+                    value={formPrintType}
+                    onChange={(e) => setFormPrintType(e.target.value)}
+                    placeholder="مثال: أوفست 4 ألوان CMYK + سلوفان حراري"
+                    className="w-full border border-slate-300 rounded-xl p-2.5 text-xs font-bold bg-white focus:outline-hidden focus:ring-2 focus:ring-slate-500/20 focus:border-slate-600 transition shadow-2xs"
+                  />
+                </div>
+
+                {/* Internal Notes */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <label className="block font-bold text-slate-700 text-xs">
+                      {lang === 'ar' ? 'ملاحظات الورشة والربحية الداخلية' : 'Atölye & İç Notlar'}
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => handleAiEnhanceField('internalNotes')}
+                      disabled={Boolean(enhancingFields['internalNotes'])}
+                      className="text-[10px] font-black text-slate-700 bg-slate-200/80 hover:bg-slate-300 border border-slate-300 px-2 py-0.5 rounded-lg flex items-center gap-1 transition cursor-pointer"
+                      title={lang === 'ar' ? 'عصا سحرية: صياغة الملاحظات' : 'Not Oluştur'}
+                    >
+                      <i className={`fas ${enhancingFields['internalNotes'] ? 'fa-spinner fa-spin' : 'fa-wand-magic-sparkles'} text-slate-600`}></i>
+                      <span>🪄</span>
+                    </button>
+                  </div>
+                  <textarea
+                    rows={2}
+                    value={formInternalNotes}
+                    onChange={(e) => setFormInternalNotes(e.target.value)}
+                    placeholder="ملاحظات سرية حول شروط التنفيذ والربحية..."
+                    className="w-full border border-slate-300 rounded-xl p-2.5 text-xs bg-white focus:outline-hidden focus:ring-2 focus:ring-slate-500/20 focus:border-slate-600 transition shadow-2xs"
+                  />
+                </div>
+
+                {/* Dev Notes */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <label className="block font-bold text-slate-700 text-xs">
+                      {lang === 'ar' ? 'ملاحظات برمجة وتطوير (Dev Notes)' : 'Yazılım & Dev Notları'}
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => handleAiEnhanceField('devNotes')}
+                      disabled={Boolean(enhancingFields['devNotes'])}
+                      className="text-[10px] font-black text-slate-700 bg-slate-200/80 hover:bg-slate-300 border border-slate-300 px-2 py-0.5 rounded-lg flex items-center gap-1 transition cursor-pointer"
+                      title={lang === 'ar' ? 'عصا سحرية: ملاحظات Dev' : 'Dev Notu Oluştur'}
+                    >
+                      <i className={`fas ${enhancingFields['devNotes'] ? 'fa-spinner fa-spin' : 'fa-wand-magic-sparkles'} text-slate-600`}></i>
+                      <span>🪄</span>
+                    </button>
+                  </div>
+                  <textarea
+                    rows={2}
+                    value={formDevNotes}
+                    onChange={(e) => setFormDevNotes(e.target.value)}
+                    placeholder="ملاحظات تقنية وبرمجية خاصة بالسيستم أو الربط..."
+                    className="w-full border border-slate-300 rounded-xl p-2.5 text-xs font-mono bg-white focus:outline-hidden focus:ring-2 focus:ring-slate-500/20 focus:border-slate-600 transition shadow-2xs"
                   />
                 </div>
               </div>
@@ -1367,28 +3779,28 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
                 </span>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-1">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 pt-1">
                 {/* Badge 1: Kargo Bedava */}
                 <div 
                   onClick={() => setFormFreeShipping(!formFreeShipping)}
-                  className={`border-2 rounded-2xl p-4 cursor-pointer transition flex items-center justify-between ${
+                  className={`border-2 rounded-2xl p-3.5 cursor-pointer transition flex items-center justify-between ${
                     formFreeShipping ? 'bg-slate-900 border-slate-900 text-white shadow-sm' : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300'
                   }`}
                 >
-                  <div className="flex items-center gap-3">
-                    <div className={`w-9 h-9 rounded-xl flex items-center justify-center text-sm ${formFreeShipping ? 'bg-slate-800 text-white' : 'bg-slate-100 text-slate-600'}`}>
+                  <div className="flex items-center gap-2.5">
+                    <div className={`w-8 h-8 rounded-xl flex items-center justify-center text-xs ${formFreeShipping ? 'bg-slate-800 text-white' : 'bg-slate-100 text-slate-600'}`}>
                       <i className="fas fa-box-open"></i>
                     </div>
                     <div>
                       <p className="font-black text-xs leading-tight">
                         {lang === 'ar' ? 'شحن مجاني' : 'Kargo Bedava'}
                       </p>
-                      <p className={`text-[10px] ${formFreeShipping ? 'text-slate-300' : 'text-slate-400'}`}>
+                      <p className={`text-[11px] ${formFreeShipping ? 'text-slate-300' : 'text-slate-400'}`}>
                         [ 📦 KARGO BEDAVA ]
                       </p>
                     </div>
                   </div>
-                  <div className={`w-6 h-6 rounded-full flex items-center justify-center text-xs ${formFreeShipping ? 'bg-emerald-500 text-white' : 'border border-slate-300'}`}>
+                  <div className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] ${formFreeShipping ? 'bg-emerald-500 text-white' : 'border border-slate-300'}`}>
                     {formFreeShipping && <i className="fas fa-check"></i>}
                   </div>
                 </div>
@@ -1396,24 +3808,24 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
                 {/* Badge 2: Kuponlu Ürün */}
                 <div 
                   onClick={() => setFormHasCoupon(!formHasCoupon)}
-                  className={`border-2 rounded-2xl p-4 cursor-pointer transition flex items-center justify-between ${
+                  className={`border-2 rounded-2xl p-3.5 cursor-pointer transition flex items-center justify-between ${
                     formHasCoupon ? 'bg-rose-500 border-rose-500 text-white shadow-sm' : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300'
                   }`}
                 >
-                  <div className="flex items-center gap-3">
-                    <div className={`w-9 h-9 rounded-xl flex items-center justify-center text-sm ${formHasCoupon ? 'bg-rose-600 text-white' : 'bg-rose-50 text-rose-600'}`}>
+                  <div className="flex items-center gap-2.5">
+                    <div className={`w-8 h-8 rounded-xl flex items-center justify-center text-xs ${formHasCoupon ? 'bg-rose-600 text-white' : 'bg-rose-50 text-rose-600'}`}>
                       <i className="fas fa-ticket-alt"></i>
                     </div>
                     <div>
                       <p className="font-black text-xs leading-tight">
                         {lang === 'ar' ? 'منتج بكوبون' : 'Kuponlu Ürün'}
                       </p>
-                      <p className={`text-[10px] ${formHasCoupon ? 'text-rose-100' : 'text-slate-400'}`}>
+                      <p className={`text-[11px] ${formHasCoupon ? 'text-rose-100' : 'text-slate-400'}`}>
                         [ 🏷️ KUPONLU ÜRÜN ]
                       </p>
                     </div>
                   </div>
-                  <div className={`w-6 h-6 rounded-full flex items-center justify-center text-xs ${formHasCoupon ? 'bg-white text-rose-600 font-bold' : 'border border-slate-300'}`}>
+                  <div className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] ${formHasCoupon ? 'bg-white text-rose-600 font-bold' : 'border border-slate-300'}`}>
                     {formHasCoupon && <i className="fas fa-check"></i>}
                   </div>
                 </div>
@@ -1421,28 +3833,145 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
                 {/* Badge 3: Avantajlı Ürün */}
                 <div 
                   onClick={() => setFormIsAdvantageous(!formIsAdvantageous)}
-                  className={`border-2 rounded-2xl p-4 cursor-pointer transition flex items-center justify-between ${
+                  className={`border-2 rounded-2xl p-3.5 cursor-pointer transition flex items-center justify-between ${
                     formIsAdvantageous ? 'bg-purple-700 border-purple-700 text-white shadow-sm' : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300'
                   }`}
                 >
-                  <div className="flex items-center gap-3">
-                    <div className={`w-9 h-9 rounded-xl flex items-center justify-center text-sm ${formIsAdvantageous ? 'bg-purple-800 text-amber-300' : 'bg-purple-50 text-purple-600'}`}>
+                  <div className="flex items-center gap-2.5">
+                    <div className={`w-8 h-8 rounded-xl flex items-center justify-center text-xs ${formIsAdvantageous ? 'bg-purple-800 text-amber-300' : 'bg-purple-50 text-purple-600'}`}>
                       <i className="fas fa-star"></i>
                     </div>
                     <div>
                       <p className="font-black text-xs leading-tight">
                         {lang === 'ar' ? 'منتج مميز واقتصادي' : 'Avantajlı Ürün'}
                       </p>
-                      <p className={`text-[10px] ${formIsAdvantageous ? 'text-purple-200' : 'text-slate-400'}`}>
+                      <p className={`text-[11px] ${formIsAdvantageous ? 'text-purple-200' : 'text-slate-400'}`}>
                         [ ⭐⭐ AVANTAJLI ]
                       </p>
                     </div>
                   </div>
-                  <div className={`w-6 h-6 rounded-full flex items-center justify-center text-xs ${formIsAdvantageous ? 'bg-amber-400 text-purple-950 font-bold' : 'border border-slate-300'}`}>
+                  <div className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] ${formIsAdvantageous ? 'bg-amber-400 text-purple-950 font-bold' : 'border border-slate-300'}`}>
                     {formIsAdvantageous && <i className="fas fa-check"></i>}
                   </div>
                 </div>
+
+                {/* Badge 4: Download Design Template (تحميل قالب التصميم لبعض المنتجات) */}
+                <div 
+                  onClick={() => setFormHasDesignTemplate(!formHasDesignTemplate)}
+                  className={`border-2 rounded-2xl p-3.5 cursor-pointer transition flex items-center justify-between ${
+                    formHasDesignTemplate ? 'bg-blue-600 border-blue-600 text-white shadow-sm' : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300'
+                  }`}
+                >
+                  <div className="flex items-center gap-2.5">
+                    <div className={`w-8 h-8 rounded-xl flex items-center justify-center text-xs ${formHasDesignTemplate ? 'bg-blue-700 text-white' : 'bg-blue-50 text-blue-600'}`}>
+                      <i className="fas fa-file-download"></i>
+                    </div>
+                    <div>
+                      <p className="font-black text-xs leading-tight">
+                        {lang === 'ar' ? 'تحميل قالب التصميم' : 'Tasarım Şablonu'}
+                      </p>
+                      <p className={`text-[11px] ${formHasDesignTemplate ? 'text-blue-100' : 'text-slate-400'}`}>
+                        [ 📥 PDF / AI / PSD ]
+                      </p>
+                    </div>
+                  </div>
+                  <div className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] ${formHasDesignTemplate ? 'bg-white text-blue-600 font-bold' : 'border border-slate-300'}`}>
+                    {formHasDesignTemplate && <i className="fas fa-check"></i>}
+                  </div>
+                </div>
+
+                {/* Badge 5: Fast Delivery (توصيل سريع) */}
+                <div 
+                  onClick={() => setFormFastDelivery(!formFastDelivery)}
+                  className={`border-2 rounded-2xl p-3.5 cursor-pointer transition flex items-center justify-between ${
+                    formFastDelivery ? 'bg-emerald-600 border-emerald-600 text-white shadow-sm' : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300'
+                  }`}
+                >
+                  <div className="flex items-center gap-2.5">
+                    <div className={`w-8 h-8 rounded-xl flex items-center justify-center text-xs ${formFastDelivery ? 'bg-emerald-700 text-white' : 'bg-emerald-50 text-emerald-600'}`}>
+                      <i className="fas fa-bolt"></i>
+                    </div>
+                    <div>
+                      <p className="font-black text-xs leading-tight">
+                        {lang === 'ar' ? 'توصيل سريع' : 'Hızlı Teslimat'}
+                      </p>
+                      <p className={`text-[11px] ${formFastDelivery ? 'text-emerald-100' : 'text-slate-400'}`}>
+                        [ ⚡ HIZLI TESLİMAT ]
+                      </p>
+                    </div>
+                  </div>
+                  <div className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] ${formFastDelivery ? 'bg-white text-emerald-600 font-bold' : 'border border-slate-300'}`}>
+                    {formFastDelivery && <i className="fas fa-check"></i>}
+                  </div>
+                </div>
+
+                {/* Badge 6: Best Seller (الأكثر مبيعاً) */}
+                <div 
+                  onClick={() => setFormBestSeller(!formBestSeller)}
+                  className={`border-2 rounded-2xl p-3.5 cursor-pointer transition flex items-center justify-between ${
+                    formBestSeller ? 'bg-amber-500 border-amber-500 text-white shadow-sm' : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300'
+                  }`}
+                >
+                  <div className="flex items-center gap-2.5">
+                    <div className={`w-8 h-8 rounded-xl flex items-center justify-center text-xs ${formBestSeller ? 'bg-amber-600 text-white' : 'bg-amber-50 text-amber-600'}`}>
+                      <i className="fas fa-fire"></i>
+                    </div>
+                    <div>
+                      <p className="font-black text-xs leading-tight">
+                        {lang === 'ar' ? 'الأكثر مبيعاً' : 'Çok Satan'}
+                      </p>
+                      <p className={`text-[11px] ${formBestSeller ? 'text-amber-100' : 'text-slate-400'}`}>
+                        [ 🔥 EN ÇOK SATAN ]
+                      </p>
+                    </div>
+                  </div>
+                  <div className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] ${formBestSeller ? 'bg-white text-amber-600 font-bold' : 'border border-slate-300'}`}>
+                    {formBestSeller && <i className="fas fa-check"></i>}
+                  </div>
+                </div>
+
+                {/* Badge 7: Local Turkish Production (إنتاج تركي 100%) */}
+                <div 
+                  onClick={() => setFormLocalProduction(!formLocalProduction)}
+                  className={`border-2 rounded-2xl p-3.5 cursor-pointer transition flex items-center justify-between ${
+                    formLocalProduction ? 'bg-red-600 border-red-600 text-white shadow-sm' : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300'
+                  }`}
+                >
+                  <div className="flex items-center gap-2.5">
+                    <div className={`w-8 h-8 rounded-xl flex items-center justify-center text-xs ${formLocalProduction ? 'bg-red-700 text-white' : 'bg-red-50 text-red-600'}`}>
+                      <i className="fas fa-flag"></i>
+                    </div>
+                    <div>
+                      <p className="font-black text-xs leading-tight">
+                        {lang === 'ar' ? 'إنتاج محلي 100%' : 'Yerli Üretim'}
+                      </p>
+                      <p className={`text-[11px] ${formLocalProduction ? 'text-red-100' : 'text-slate-400'}`}>
+                        [ 🇹🇷 %100 YERLİ ]
+                      </p>
+                    </div>
+                  </div>
+                  <div className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] ${formLocalProduction ? 'bg-white text-red-600 font-bold' : 'border border-slate-300'}`}>
+                    {formLocalProduction && <i className="fas fa-check"></i>}
+                  </div>
+                </div>
               </div>
+
+              {/* Optional custom URL for design template when enabled */}
+              {formHasDesignTemplate && (
+                <div className="mt-2.5 bg-blue-50/70 border border-blue-200 rounded-xl p-3 flex flex-col sm:flex-row items-center gap-2 text-start animate-fade-in">
+                  <div className="flex items-center gap-1.5 text-blue-800 text-xs font-bold shrink-0">
+                    <i className="fas fa-link text-blue-600"></i>
+                    <span>{lang === 'ar' ? 'رابط تحميل القالب (اختياري):' : 'Şablon İndirme Linki (İsteğe bağlı):'}</span>
+                  </div>
+                  <input
+                    type="url"
+                    value={formDesignTemplateUrl}
+                    onChange={(e) => setFormDesignTemplateUrl(e.target.value)}
+                    placeholder="https://... أو اتركه فارغاً لاستخدام قوالب النظام الافتراضية"
+                    className="flex-1 w-full bg-white border border-blue-300 rounded-lg px-3 py-1.5 text-xs text-slate-800 font-mono outline-none focus:ring-1 focus:ring-blue-500"
+                  />
+                </div>
+              )}
             </div>
 
             {/* Bottom Action Bar */}
@@ -1496,39 +4025,122 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
 
           {/* Action Buttons Toolbar */}
           <div className="flex flex-wrap items-center gap-2.5">
+            {/* Dynamic Google Sheet URL Input */}
+            <div className="flex items-center gap-1.5 bg-emerald-50 border border-emerald-300 rounded-xl px-2.5 py-1.5 max-w-full sm:max-w-md">
+              <i className="fas fa-file-spreadsheet text-emerald-600 text-xs shrink-0"></i>
+              <input
+                type="url"
+                value={sheetsUrl}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setSheetsUrl(val);
+                  try {
+                    localStorage.setItem('alaa_last_google_sheet_url', val.trim());
+                  } catch (_) {}
+                }}
+                placeholder={lang === 'ar' ? 'الصق رابط جدول Google Sheets هنا...' : 'Google Sheets linkini buraya yapıştırın...'}
+                className="text-[11px] font-mono bg-white border border-emerald-200 rounded-lg px-2.5 py-1 w-44 sm:w-60 focus:outline-hidden focus:ring-1 focus:ring-emerald-500 text-slate-800"
+                title={lang === 'ar' ? 'رابط جدول Google Sheets الخاص بك للمزامنة' : 'Eşitleme için Google Sheets linkiniz'}
+              />
+              {sheetsUrl.trim() && (
+                <a
+                  href={sheetsUrl.trim()}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="p-1 text-emerald-700 hover:text-emerald-900 transition shrink-0"
+                  title={lang === 'ar' ? 'فتح الجدول في علامة تبويب جديدة' : 'Tabloyu yeni sekmede aç'}
+                >
+                  <i className="fas fa-external-link-alt text-xs"></i>
+                </a>
+              )}
+            </div>
+
             {/* Export to Desktop (Excel XLSX) */}
             <button
               onClick={handleExportXlsx}
-              className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-black transition flex items-center gap-2 cursor-pointer shadow-xs shadow-emerald-600/20"
+              className="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-black transition flex items-center gap-1.5 cursor-pointer border border-slate-200"
               title={lang === 'ar' ? 'تصدير كافة المنتجات إلى سطح المكتب بصيغة Excel XLSX' : 'Masaüstüne Excel (.xlsx) Olarak İndir'}
             >
-              <i className="fas fa-file-excel text-emerald-200 text-sm"></i>
-              <span>{lang === 'ar' ? 'تصدير إلى سطح المكتب (Excel)' : 'Excel İndir (.xlsx)'}</span>
+              <i className="fas fa-file-excel text-emerald-600 text-sm"></i>
+              <span>{lang === 'ar' ? 'تصدير XLSX' : 'Excel İndir'}</span>
             </button>
 
-            {/* Google Sheets Primary Source Sync */}
+            {/* Google Sheets Sync Button with Confirmation */}
             <button
               onClick={handleSyncWithGoogleSheets}
               disabled={isSyncingSheets}
               className="px-3.5 py-2 bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white rounded-xl text-xs font-black transition flex items-center gap-2 cursor-pointer shadow-xs"
-              title={lang === 'ar' ? 'مزامنة مباشرة مع جدول Google Sheets الرئيسي المعتمد' : 'Google Sheets Ana Kaynak ile Eşitle'}
+              title={lang === 'ar' ? 'سحب التعديلات من جدول Google Sheets المحدد بعد التأكيد' : 'Google Sheets Değişikliklerini Onay ile Eşitle'}
             >
               <i className={`fas fa-sync-alt ${isSyncingSheets ? 'fa-spin text-amber-400' : 'text-amber-400'}`}></i>
               <span>
                 {isSyncingSheets
-                  ? (lang === 'ar' ? 'جاري المزامنة...' : 'Eşitleniyor...')
-                  : (lang === 'ar' ? 'مزامنة مع Google Sheets' : 'Google Sheets Eşitle')}
+                  ? (lang === 'ar' ? 'جاري سحب التحديثات...' : 'Güncelleniyor...')
+                  : (lang === 'ar' ? 'مزامنة من Google Sheets' : 'Google Sheets Eşitle')}
               </span>
             </button>
 
-            {/* Advanced Excel Modal Button */}
+            {/* Advanced Excel & Webhook Modal Button */}
             <button
               onClick={onOpenExcelSyncModal}
-              className="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-black transition flex items-center gap-1.5 cursor-pointer border border-slate-200"
-              title={lang === 'ar' ? 'لوحة المزامنة المتقدمة وإدارة الأعمدة' : 'Gelişmiş Excel Paneli'}
+              className="px-3 py-2 bg-amber-500 hover:bg-amber-600 text-white rounded-xl text-xs font-black transition flex items-center gap-1.5 cursor-pointer shadow-xs shadow-amber-500/20"
+              title={lang === 'ar' ? 'إعدادات المزامنة الآلية Webhook وكود Apps Script وخيارات المزامنة المتقدمة' : 'Gelişmiş Webhook ve Eşitleme Ayarları'}
             >
-              <i className="fas fa-gear text-slate-500"></i>
-              <span>{lang === 'ar' ? 'خيارات متقدمة' : 'Gelişmiş'}</span>
+              <i className="fas fa-gear text-amber-100"></i>
+              <span>{lang === 'ar' ? 'خيارات متقدمة & Webhook' : 'Gelişmiş & Webhook'}</span>
+            </button>
+
+            {/* 🌐 AI Catalog Translator & Proofreader Button */}
+            <button
+              type="button"
+              onClick={handleBatchLocalizeCatalog}
+              disabled={isBatchLocalizingCatalog}
+              className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white rounded-xl text-xs font-black transition flex items-center gap-1.5 cursor-pointer shadow-xs shadow-indigo-600/20"
+              title={
+                lang === 'ar'
+                  ? 'يصحح الإملاء العربي ويترجم أي منتج تركي/مختلط ليكون عربياً صافياً في الواجهة العربية وتركياً في اللغات الأخرى'
+                  : 'Katalogdaki ürünleri Arapça & Türkçe olarak otomatik çevir ve imla düzelt'
+              }
+            >
+              <i className={`fas ${isBatchLocalizingCatalog ? 'fa-spinner fa-spin' : 'fa-language'} text-indigo-100`}></i>
+              <span>
+                {isBatchLocalizingCatalog && catalogLocalizeProgress
+                  ? (lang === 'ar'
+                      ? `جاري الترجمة والتدقيق (${catalogLocalizeProgress.done}/${catalogLocalizeProgress.total})...`
+                      : `Çevriliyor (${catalogLocalizeProgress.done}/${catalogLocalizeProgress.total})...`)
+                  : selectedProductIds.size > 0
+                  ? (lang === 'ar'
+                      ? `ترجمة وتدقيق المحدد (${selectedProductIds.size})`
+                      : `Seçilenleri Çevir (${selectedProductIds.size})`)
+                  : catalogProductsNeedingLocalization.length > 0
+                  ? (lang === 'ar'
+                      ? `تعريب وتدقيق الكتالوج (${catalogProductsNeedingLocalization.length})`
+                      : `Kataloğu Çevir (${catalogProductsNeedingLocalization.length})`)
+                  : (lang === 'ar' ? 'المترجم والمصحح ✓' : 'Çevirmen & İmla ✓')}
+              </span>
+            </button>
+
+            {/* Delete Selected Batch Button */}
+            {selectedProductIds.size > 0 && (
+              <button
+                onClick={handleBatchDeleteSelected}
+                disabled={isBatchDeleting}
+                className="px-4 py-2 bg-rose-600 hover:bg-rose-700 active:scale-95 text-white rounded-xl text-xs font-black transition flex items-center gap-2 shadow-md shadow-rose-600/30 cursor-pointer disabled:opacity-50"
+                title={lang === 'ar' ? 'مسح كافة المنتجات المحددة بخانة الاختيار' : 'Seçilen Ürünleri Sil'}
+              >
+                <i className={`fas ${isBatchDeleting ? 'fa-spinner fa-spin' : 'fa-trash-alt'} text-xs`}></i>
+                <span>{lang === 'ar' ? `حذف المحدد (${selectedProductIds.size}) 🗑️` : `Seçilenleri Sil (${selectedProductIds.size})`}</span>
+              </button>
+            )}
+
+            {/* 📝 Simplified Content Manager Input Trigger Button */}
+            <button
+              type="button"
+              onClick={() => setIsSimplifiedContentManagerOpen(true)}
+              className="px-4 py-2 bg-gradient-to-r from-indigo-900 via-slate-900 to-indigo-950 hover:from-indigo-800 hover:to-slate-800 text-white rounded-xl text-xs font-black transition flex items-center gap-2 shadow-sm border border-indigo-700/40 cursor-pointer"
+            >
+              <i className="fas fa-magic text-xs text-indigo-400"></i>
+              <span>{lang === 'ar' ? 'واجهة إدخال مدير المحتوى (إدخال سريع ⚡)' : 'İçerik Yöneticisi Girişi'}</span>
             </button>
 
             {/* Add New Product Button */}
@@ -1589,6 +4201,25 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
             <button
               type="button"
               onClick={() => {
+                setActiveViewMode('financial');
+                if (setSubView) setSubView('financial');
+              }}
+              className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-black transition cursor-pointer ${
+                activeViewMode === 'financial'
+                  ? 'bg-emerald-600 text-white shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <i className={`fas fa-chart-line ${activeViewMode === 'financial' ? 'text-white' : 'text-emerald-600'}`}></i>
+              <span>{lang === 'ar' ? 'العرض المالي ومقارنة الموردين' : 'Maliyet & Finans'}</span>
+              <span className={`text-[10px] px-2 py-0.5 rounded-full font-mono font-bold ${activeViewMode === 'financial' ? 'bg-emerald-800 text-emerald-100' : 'bg-emerald-100 text-emerald-800'}`}>
+                {lang === 'ar' ? 'الأرخص' : 'Finans'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
                 setActiveViewMode('categories');
                 if (setSubView) setSubView('categories');
               }}
@@ -1602,6 +4233,25 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
               <span>{lang === 'ar' ? 'تصفح وإدارة التصنيفات والأقسام' : 'Kategoriler & Bölümler'}</span>
               <span className={`text-[10px] px-2 py-0.5 rounded-full font-mono ${activeViewMode === 'categories' ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-600'}`}>
                 {CATEGORIES.length}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setActiveViewMode('bundles');
+                if (setSubView) setSubView('bundles');
+              }}
+              className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-black transition cursor-pointer ${
+                activeViewMode === 'bundles'
+                  ? 'bg-orange-600 text-white shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <i className={`fas fa-layer-group ${activeViewMode === 'bundles' ? 'text-white' : 'text-orange-600'}`}></i>
+              <span>{lang === 'ar' ? 'باقات ومجموعات المتجر (Bundles)' : 'Özel Paketler'}</span>
+              <span className={`text-[10px] px-2 py-0.5 rounded-full font-mono font-bold ${activeViewMode === 'bundles' ? 'bg-orange-800 text-orange-100' : 'bg-orange-100 text-orange-800'}`}>
+                {lang === 'ar' ? 'شريط الباقات' : 'Koleksiyon'}
               </span>
             </button>
           </div>
@@ -1646,17 +4296,21 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
 
           {/* Filters */}
           <div className="flex flex-wrap items-center gap-2">
-            {/* Category Filter */}
+            {/* Category Filter Grouped by 7 Official Umbrellas */}
             <select
               value={selectedCategoryFilter}
               onChange={(e) => setSelectedCategoryFilter(e.target.value)}
-              className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 focus:outline-hidden focus:border-emerald-500"
+              className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 focus:outline-hidden focus:border-emerald-500 max-w-xs"
             >
-              <option value="all">{lang === 'ar' ? '📁 كل الأقسام والمجلدات' : 'Tüm Kategoriler'}</option>
-              {CATEGORIES.map(c => (
-                <option key={c.id} value={String(c.id)}>
-                  {lang === 'ar' ? c.nameAr : c.nameTr}
-                </option>
+              <option value="all">{lang === 'ar' ? '📁 كل المظلات والأقسام الفرعية (41)' : 'Tüm 7 Ana Kategori & Bölümler'}</option>
+              {OFFICIAL_UMBRELLAS.map(umb => (
+                <optgroup key={umb.id} label={lang === 'ar' ? umb.nameAr : umb.nameTr}>
+                  {CATEGORIES.filter(c => umb.catIds.includes(c.id)).map(c => (
+                    <option key={c.id} value={String(c.id)}>
+                      {lang === 'ar' ? c.nameAr : c.nameTr}
+                    </option>
+                  ))}
+                </optgroup>
               ))}
             </select>
 
@@ -1684,6 +4338,17 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
               <option value="out_of_stock">{lang === 'ar' ? '⛔ متوقف موقتاً عن الطباعة' : 'Durduruldu'}</option>
             </select>
 
+            {/* Data Completeness Guard Filter */}
+            <select
+              value={filterCompleteness}
+              onChange={(e) => setFilterCompleteness(e.target.value as any)}
+              className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 focus:outline-hidden focus:border-emerald-500 cursor-pointer"
+            >
+              <option value="all">{lang === 'ar' ? '🛡️ اكتمال البيانات (الكل)' : '🛡️ Veri Tamlığı (Tümü)'}</option>
+              <option value="incomplete">{lang === 'ar' ? '⚠️ بيانات ناقصة فقط' : '⚠️ Sadece Eksik Veriler'}</option>
+              <option value="complete">{lang === 'ar' ? '✅ بيانات مكتملة بالكامل' : '✅ Tamamlanmış Ürünler'}</option>
+            </select>
+
             {/* Expand / Collapse All Folders */}
             <button
               onClick={toggleAllCategories}
@@ -1695,25 +4360,93 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
             </button>
           </div>
         </div>
+
+        {/* Batch Selection Banner */}
+        {selectedProductIds.size > 0 && (
+          <div className="bg-rose-50 border-2 border-rose-200/90 rounded-2xl p-3.5 flex flex-wrap items-center justify-between gap-3 animate-fade-in text-start shadow-xs">
+            <div className="flex items-center gap-3">
+              <div className="w-9 h-9 rounded-xl bg-rose-600 text-white flex items-center justify-center font-black shadow-xs shrink-0">
+                <i className="fas fa-check-double text-sm"></i>
+              </div>
+              <div>
+                <div className="flex items-center gap-2">
+                  <span className="font-extrabold text-slate-900 text-xs sm:text-sm">
+                    {lang === 'ar' ? `تم تحديد (${selectedProductIds.size}) منتج` : `(${selectedProductIds.size}) Ürün Seçildi`}
+                  </span>
+                  <span className="bg-rose-100 text-rose-800 text-[10px] font-black px-2 py-0.5 rounded-full border border-rose-200">
+                    {lang === 'ar' ? 'جاهز للحذف' : 'Toplu Silme'}
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-500 font-medium">
+                  {lang === 'ar' ? 'انقر على "حذف المحدد" لمسح كافة المنتجات المحددة بخانة الاختيار دفعة واحدة' : 'Seçili tüm ürünleri silmek için "Seçilenleri Sil" butonuna tıklayın'}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 flex-wrap">
+              <button
+                type="button"
+                onClick={() => {
+                  const allFilteredIds = filteredProducts.map(p => p.id);
+                  const isAllFilteredSelected = allFilteredIds.length > 0 && allFilteredIds.every(id => selectedProductIds.has(id));
+                  if (isAllFilteredSelected) {
+                    clearSelectedProducts();
+                  } else {
+                    setSelectedProductIds(new Set(allFilteredIds));
+                  }
+                }}
+                className="px-3 py-1.5 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 font-black text-xs rounded-xl transition cursor-pointer"
+              >
+                {filteredProducts.length > 0 && filteredProducts.every(p => selectedProductIds.has(p.id))
+                  ? (lang === 'ar' ? 'إلغاء تحديد الكل' : 'Seçimi Kaldır')
+                  : (lang === 'ar' ? `تحديد الكل المعروض (${filteredProducts.length})` : `Tümünü Seç (${filteredProducts.length})`)}
+              </button>
+
+              <button
+                type="button"
+                onClick={clearSelectedProducts}
+                className="px-3 py-1.5 bg-slate-200 hover:bg-slate-300 text-slate-800 font-bold text-xs rounded-xl transition cursor-pointer"
+              >
+                {lang === 'ar' ? 'إلغاء التحديد' : 'Temizle'}
+              </button>
+
+              <button
+                type="button"
+                onClick={handleBatchDeleteSelected}
+                disabled={isBatchDeleting}
+                className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white font-black text-xs rounded-xl shadow-md transition flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              >
+                <i className={`fas ${isBatchDeleting ? 'fa-spinner fa-spin' : 'fa-trash-alt'} text-xs`}></i>
+                <span>{lang === 'ar' ? `حذف المحدد (${selectedProductIds.size}) 🗑️` : `Seçilenleri Sil (${selectedProductIds.size})`}</span>
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
-      {/* Categories Grid View or Collapsible Folders */}
-      {(activeViewMode === 'categories' || subView === 'categories') ? (
+      {/* Curated Bundles Manager View */}
+      {activeViewMode === 'bundles' ? (
+        <AdminCuratedBundlesManager
+          lang={lang}
+          products={products}
+          showToast={showToast}
+        />
+      ) : (activeViewMode === 'categories' || subView === 'categories') ? (
         <div className="space-y-6 animate-fade-in">
           {/* Header Banner for Categories Hub */}
           <div className="bg-gradient-to-r from-emerald-900 to-teal-950 text-white rounded-3xl p-6 sm:p-7 border border-emerald-800/80 shadow-md flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="space-y-1">
               <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/20 text-emerald-300 text-xs font-black">
-                <i className="fas fa-tags"></i>
-                <span>{lang === 'ar' ? 'دليل وأقسام متجر شركة علاء' : 'Kategori Kataloğu'}</span>
+                <i className="fas fa-sitemap"></i>
+                <span>{lang === 'ar' ? 'شجرة المظلات السبع المعتمدة (41 قسماً فرعياً)' : '7 Ana Kategori & 41 Alt Bölüm'}</span>
               </div>
               <h2 className="text-xl font-black text-white">
-                {lang === 'ar' ? 'تصفح وإدارة كافة الأقسام والتصنيفات' : 'Tüm Kategorileri Yönet ve Filtrele'}
+                {lang === 'ar' ? 'إدارة المظلات السبع والأقسام الفرعية المعتمدة' : 'Tüm Ana Kategorileri ve Alt Bölümleri Yönet'}
               </h2>
               <p className="text-xs text-emerald-200/80 max-w-xl">
                 {lang === 'ar'
-                  ? 'يمكنك استعراض منتجات كل قسم بشكل مباشر، تصفية المنتجات في الكتالوج، أو إضافة منتج جديد مباشرة داخل أي قسم.'
-                  : 'Kategorilerdeki ürünleri doğrudan inceleyin veya belirli bir kategoriye yeni ürün ekleyin.'}
+                  ? 'مقسمة وفق دستور المتجر الرسمي إلى 7 مظلات رئيسية تضم 41 قسماً فرعياً مطابقاً لعمود (القسم الفرعي) في ملفات Excel/TSV.'
+                  : 'Mağazanın 7 ana şemsiye kategorisi ve Excel/TSV dosyalarındaki 41 alt bölümü.'}
               </p>
             </div>
 
@@ -1732,124 +4465,663 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
             </div>
           </div>
 
-          {/* Categories Grid */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-            {CATEGORIES.map(category => {
-              const prodCount = categoryCounts[category.id] || 0;
-              const isExpanded = expandedCatId === category.id;
-              const catProds = products.filter(p => p.catId === category.id);
+          {/* 7 Official Umbrellas & their 41 Sub-Categories */}
+          <div className="space-y-8">
+            {OFFICIAL_UMBRELLAS.map((umb) => {
+              const umbrellaCategories = CATEGORIES.filter(c => umb.catIds.includes(c.id));
+              const umbrellaProdCount = umbrellaCategories.reduce((sum, c) => sum + (categoryCounts[c.id] || 0), 0);
 
               return (
-                <div 
-                  key={category.id}
-                  className={`bg-white border rounded-3xl p-5 shadow-xs transition-all flex flex-col justify-between group space-y-4 text-start relative overflow-hidden ${
-                    isExpanded ? 'border-emerald-500 ring-2 ring-emerald-500/20 shadow-md' : 'border-slate-200 hover:border-emerald-400'
-                  }`}
-                >
-                  {/* Accent Background Decoration */}
-                  <div className="absolute -right-6 -bottom-6 w-20 h-20 bg-emerald-50/40 rounded-full group-hover:scale-125 transition-transform pointer-events-none"></div>
-
-                  <div className="flex items-start justify-between">
-                    <div className="w-12 h-12 rounded-2xl bg-emerald-50 border border-emerald-100 flex items-center justify-center text-emerald-600 text-lg shadow-xs group-hover:bg-emerald-600 group-hover:text-white transition-all">
-                      <i className={`fas ${category.icon || 'fa-folder'}`}></i>
-                    </div>
-                    <span className="px-2.5 py-0.5 bg-slate-100 text-slate-700 text-[10px] font-black rounded-full font-mono">
-                      ID: {category.id}
-                    </span>
-                  </div>
-
-                  <div className="space-y-1">
-                    <h3 className="text-sm font-black text-slate-900 leading-snug group-hover:text-emerald-700 transition-colors">
-                      {lang === 'ar' ? category.nameAr : category.nameTr}
-                    </h3>
-                    <p className="text-[11px] text-slate-500 font-bold">
-                      {lang === 'ar' ? `${prodCount} منتج معتمد داخل القسم` : `${prodCount} Onaylı Ürün`}
-                    </p>
-                  </div>
-
-                  {/* Quick Action Buttons */}
-                  <div className="pt-2 border-t border-slate-100 flex flex-col gap-2">
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSelectedCategoryFilter(String(category.id));
-                          setActiveViewMode('catalog');
-                          if (setSubView) setSubView('catalog');
-                        }}
-                        className="flex-1 py-2 px-2.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 font-black text-[11px] rounded-xl transition flex items-center justify-center gap-1.5 cursor-pointer"
-                        title={lang === 'ar' ? 'عرض في جدول الكتالوج' : 'Katalogda Gör'}
-                      >
-                        <i className="fas fa-list text-[10px]"></i>
-                        <span>{lang === 'ar' ? 'عرض بالكتالوج' : 'Katalog'}</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => setExpandedCatId(isExpanded ? null : category.id)}
-                        className={`py-2 px-3 font-black text-[11px] rounded-xl transition flex items-center justify-center gap-1.5 cursor-pointer ${
-                          isExpanded ? 'bg-slate-900 text-white' : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
-                        }`}
-                        title={lang === 'ar' ? 'استعراض سريع للمنتجات' : 'Hızlı İncele'}
-                      >
-                        <i className={`fas ${isExpanded ? 'fa-chevron-up' : 'fa-eye'} text-[10px]`}></i>
-                        <span>{isExpanded ? (lang === 'ar' ? 'إغلاق' : 'Kapat') : (lang === 'ar' ? 'معاينة' : 'İncele')}</span>
-                      </button>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() => handleOpenEditor(undefined, category.id)}
-                      className="w-full py-1.5 text-center text-[10px] text-slate-500 hover:text-emerald-700 font-black hover:underline flex items-center justify-center gap-1 cursor-pointer"
-                    >
-                      <i className="fas fa-plus text-[9px]"></i>
-                      <span>{lang === 'ar' ? '+ إضافة منتج داخل هذا القسم' : '+ Bu Kategoriye Ürün Ekle'}</span>
-                    </button>
-                  </div>
-
-                  {/* Inline Expanded Product Preview */}
-                  {isExpanded && (
-                    <div className="mt-2 pt-3 border-t border-slate-200 space-y-2 max-h-56 overflow-y-auto custom-scrollbar animate-fade-in bg-slate-50 p-2.5 rounded-2xl">
-                      <div className="text-[10px] font-black text-slate-700 flex items-center justify-between">
-                        <span>{lang === 'ar' ? 'منتجات هذا القسم:' : 'Kategori Ürünleri:'}</span>
-                        <span className="font-mono text-emerald-700 font-bold">{catProds.length}</span>
+                <div key={umb.id} className="bg-slate-50/90 border border-slate-200/90 rounded-3xl p-5 sm:p-6 space-y-4 shadow-xs">
+                  {/* Umbrella Master Header */}
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-200">
+                    <div className="flex items-center gap-3.5 text-start">
+                      <div className="w-12 h-12 rounded-2xl bg-emerald-600 text-white flex items-center justify-center text-lg shadow-sm shrink-0">
+                        <i className={`fas ${umb.icon}`}></i>
                       </div>
-                      {catProds.length === 0 ? (
-                        <p className="text-[10px] text-slate-400 py-2 text-center">
-                          {lang === 'ar' ? 'لا توجد منتجات مسجلة في هذا القسم حالياً' : 'Bu kategoride ürün yok'}
+                      <div>
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <h3 className="text-base sm:text-lg font-black text-slate-900">
+                            {lang === 'ar' ? umb.nameAr : umb.nameTr}
+                          </h3>
+                          <span className="px-2.5 py-0.5 bg-emerald-100 text-emerald-800 text-[11px] font-black rounded-full">
+                            {lang === 'ar' ? `${umbrellaCategories.length} أقسام فرعية` : `${umbrellaCategories.length} Alt Bölüm`}
+                          </span>
+                        </div>
+                        <p className="text-xs font-bold text-slate-500 mt-0.5">
+                          {lang === 'ar' ? umb.nameTr : umb.nameAr}
                         </p>
-                      ) : (
-                        catProds.map(p => (
-                          <div 
-                            key={p.id}
-                            className="flex items-center justify-between gap-2 p-1.5 bg-white rounded-xl border border-slate-200/80 hover:border-emerald-300 transition"
-                          >
-                            <div className="flex items-center gap-2 overflow-hidden">
-                              {p.image ? (
-                                <img src={p.image} alt={p.nameAr} className="w-7 h-7 object-cover rounded-lg shrink-0 border border-slate-200" referrerPolicy="no-referrer" />
-                              ) : (
-                                <div className="w-7 h-7 bg-slate-100 rounded-lg flex items-center justify-center text-slate-400 text-xs shrink-0"><i className="fas fa-box"></i></div>
-                              )}
-                              <div className="overflow-hidden">
-                                <p className="text-[11px] font-black text-slate-800 truncate">{lang === 'ar' ? p.nameAr : p.nameTr}</p>
-                                <p className="text-[9px] text-slate-500 font-mono">{p.price} TL</p>
-                              </div>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 self-start sm:self-center">
+                      <span className="px-3 py-1.5 bg-white border border-slate-200 rounded-xl text-xs font-black text-slate-700 font-mono">
+                        {lang === 'ar' ? `إجمالي المنتجات: ${umbrellaProdCount}` : `Toplam Ürün: ${umbrellaProdCount}`}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Sub-Categories Grid inside this Umbrella */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+                    {umbrellaCategories.map(category => {
+                      const prodCount = categoryCounts[category.id] || 0;
+                      const isExpanded = expandedCatId === category.id;
+                      const catProds = products.filter(p => p.catId === category.id);
+
+                      return (
+                        <div 
+                          key={category.id}
+                          className={`bg-white border rounded-2xl p-4 shadow-2xs transition-all flex flex-col justify-between group space-y-3.5 text-start relative overflow-hidden ${
+                            isExpanded ? 'border-emerald-500 ring-2 ring-emerald-500/20 shadow-md' : 'border-slate-200 hover:border-emerald-400'
+                          }`}
+                        >
+                          <div className="flex items-start justify-between">
+                            <div className="w-10 h-10 rounded-xl bg-emerald-50 border border-emerald-100 flex items-center justify-center text-emerald-600 text-base shadow-2xs group-hover:bg-emerald-600 group-hover:text-white transition-all">
+                              <i className={`fas ${category.icon || 'fa-folder'}`}></i>
                             </div>
+                            <span className="px-2 py-0.5 bg-slate-100 text-slate-600 text-[10px] font-black rounded-full font-mono">
+                              #{category.id}
+                            </span>
+                          </div>
+
+                          <div className="space-y-1">
+                            <div className="flex items-start justify-between gap-1">
+                              <h4 className="text-xs sm:text-sm font-black text-slate-900 leading-snug group-hover:text-emerald-700 transition-colors">
+                                {lang === 'ar' ? category.nameAr : category.nameTr}
+                              </h4>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleOpenCategoryEditor(category);
+                                }}
+                                className="p-1 text-slate-400 hover:text-emerald-700 hover:bg-emerald-50 rounded-lg transition cursor-pointer shrink-0"
+                                title={lang === 'ar' ? 'تعديل اسم القسم الفرعي ✏️' : 'Alt Bölüm Adını Düzenle'}
+                              >
+                                <i className="fas fa-pen text-[10px]"></i>
+                              </button>
+                            </div>
+                            <p className="text-[10px] text-slate-400 font-bold truncate">
+                              {lang === 'ar' ? category.nameTr : category.nameAr}
+                            </p>
+                            <p className="text-[11px] text-emerald-700 font-black pt-0.5">
+                              {lang === 'ar' ? `${prodCount} منتج في هذا القسم الفرعي` : `${prodCount} Onaylı Ürün`}
+                            </p>
+                          </div>
+
+                          {/* Quick Action Buttons */}
+                          <div className="pt-2 border-t border-slate-100 flex flex-col gap-1.5">
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSelectedCategoryFilter(String(category.id));
+                                  setActiveViewMode('catalog');
+                                  if (setSubView) setSubView('catalog');
+                                }}
+                                className="flex-1 py-1.5 px-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 font-black text-[11px] rounded-xl transition flex items-center justify-center gap-1.5 cursor-pointer"
+                              >
+                                <i className="fas fa-list text-[10px]"></i>
+                                <span>{lang === 'ar' ? 'عرض بالكتالوج' : 'Katalog'}</span>
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => setExpandedCatId(isExpanded ? null : category.id)}
+                                className={`py-1.5 px-2.5 font-black text-[11px] rounded-xl transition flex items-center justify-center gap-1 cursor-pointer ${
+                                  isExpanded ? 'bg-slate-900 text-white' : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+                                }`}
+                              >
+                                <i className={`fas ${isExpanded ? 'fa-chevron-up' : 'fa-eye'} text-[10px]`}></i>
+                                <span>{isExpanded ? (lang === 'ar' ? 'إغلاق' : 'Kapat') : (lang === 'ar' ? 'معاينة' : 'İncele')}</span>
+                              </button>
+                            </div>
+
                             <button
                               type="button"
-                              onClick={() => handleOpenEditor(p)}
-                              className="px-2 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-[10px] font-bold shrink-0 cursor-pointer"
+                              onClick={() => handleOpenEditor(undefined, category.id)}
+                              className="w-full py-1 text-center text-[10px] text-slate-500 hover:text-emerald-700 font-black hover:underline flex items-center justify-center gap-1 cursor-pointer"
                             >
-                              <i className="fas fa-edit"></i>
+                              <i className="fas fa-plus text-[10px]"></i>
+                              <span>{lang === 'ar' ? '+ إضافة منتج في هذا القسم' : '+ Ürün Ekle'}</span>
                             </button>
                           </div>
-                        ))
-                      )}
-                    </div>
-                  )}
+
+                          {/* Inline Expanded Product Preview */}
+                          {isExpanded && (
+                            <div className="mt-2 pt-2.5 border-t border-slate-200 space-y-1.5 max-h-52 overflow-y-auto custom-scrollbar animate-fade-in bg-slate-50 p-2 rounded-xl">
+                              {catProds.length === 0 ? (
+                                <p className="text-[10px] text-slate-400 py-2 text-center">
+                                  {lang === 'ar' ? 'لا توجد منتجات مسجلة في هذا القسم الفرعي حالياً' : 'Bu bölümde ürün yok'}
+                                </p>
+                              ) : (
+                                catProds.map(p => (
+                                  <div 
+                                    key={p.id}
+                                    className="flex items-center justify-between gap-2 p-1.5 bg-white rounded-lg border border-slate-200/80 hover:border-emerald-300 transition"
+                                  >
+                                    <div className="flex items-center gap-2 overflow-hidden">
+                                      {p.image ? (
+                                        <img src={p.image} alt={p.nameAr} className="w-7 h-7 object-cover rounded-md shrink-0 border border-slate-200" referrerPolicy="no-referrer" />
+                                      ) : (
+                                        <div className="w-7 h-7 bg-slate-100 rounded-md flex items-center justify-center text-slate-400 text-xs shrink-0"><i className="fas fa-box"></i></div>
+                                      )}
+                                      <div className="overflow-hidden">
+                                        <p className="text-[11px] font-black text-slate-800 truncate">{lang === 'ar' ? p.nameAr : p.nameTr}</p>
+                                        <p dir="ltr" className="text-[10px] text-slate-500 font-mono">{p.price} TL</p>
+                                      </div>
+                                    </div>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleOpenEditor(p)}
+                                      className="px-2 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-md text-[10px] font-bold shrink-0 cursor-pointer"
+                                    >
+                                      <i className="fas fa-edit"></i>
+                                    </button>
+                                  </div>
+                                ))
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
                 </div>
               );
             })}
+          </div>
+        </div>
+      ) : activeViewMode === 'financial' ? (
+        /* ------------------------------------------------------------- */
+        /* 📊 FINANCIAL VIEW & SUPPLIER COMPARISON HUB                   */
+        /* ------------------------------------------------------------- */
+        <div className="space-y-6 animate-fade-in">
+          {/* Banner */}
+          <div className="bg-gradient-to-r from-slate-900 via-emerald-950 to-slate-900 text-white rounded-3xl p-6 border border-emerald-800/80 shadow-lg flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div className="space-y-1 text-start">
+              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/20 text-emerald-300 text-xs font-black border border-emerald-400/30">
+                <i className="fas fa-coins"></i>
+                <span>{lang === 'ar' ? 'منظومة مقارنة أسعار الموردين وهامش الربح' : 'Tedarikçi Maliyet Karşılaştırması'}</span>
+              </div>
+              <h2 className="text-xl font-black text-white">
+                {lang === 'ar' ? 'العرض المالي الشامل: مقارنة أسعار الموردين والربح الصافي' : 'Tüm Tedarikçi Fiyatları ve Net Kâr Analizi'}
+              </h2>
+              <p className="text-xs text-emerald-200/80 max-w-2xl">
+                {lang === 'ar'
+                  ? 'تستعرض هذه الشاشة أسعار كافة الموردين المعتمدين جنباً إلى جنب مع تمييز المورد الأرخص باللون الأخضر وتلقائياً تحديد صافي الربح = سعر البيع (العمود J) - [أقل تكلفة مورد].'
+                  : 'Bu görünüm tüm tedarikçi fiyatlarını yan yana karşılaştırır, en ucuz tedarikçiyi yeşil ile vurgular ve net kârı hesaplar.'}
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3">
+              {/* Currency View Toggle */}
+              <div className="bg-white border border-slate-200/90 shadow-xs rounded-2xl p-1 flex items-center gap-1 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setFinancialCurrency('TRY')}
+                  className={`px-3 py-1.5 rounded-xl font-black transition flex items-center gap-1 cursor-pointer ${
+                    financialCurrency === 'TRY'
+                      ? 'bg-emerald-600 text-white shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+                  }`}
+                  title={lang === 'ar' ? 'عرض التكاليف بالليرة التركية ₺' : 'Türk Lirası Görünümü'}
+                >
+                  <i className="fas fa-turkish-lira-sign text-[10px]"></i>
+                  <span>TRY (₺)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFinancialCurrency('USD')}
+                  className={`px-3 py-1.5 rounded-xl font-black transition flex items-center gap-1 cursor-pointer ${
+                    financialCurrency === 'USD'
+                      ? 'bg-emerald-600 text-white shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+                  }`}
+                  title={lang === 'ar' ? 'عرض التكاليف بالدولار الأمريكي $' : 'Amerikan Doları Görünümü'}
+                >
+                  <i className="fas fa-dollar-sign text-[10px]"></i>
+                  <span>USD ($)</span>
+                </button>
+              </div>
+
+              {/* Dollar Exchange Rate Input (Synced with Live Rates) */}
+              <div className="bg-white border border-slate-200/90 shadow-xs rounded-2xl px-3.5 py-1.5 flex items-center gap-2 text-xs">
+                <span className="text-emerald-700 font-extrabold whitespace-nowrap flex items-center gap-1">
+                  💵 {lang === 'ar' ? 'سعر الصرف (1$ =)' : 'Dolar Kuru ($1 =)'}
+                  {rates?.isLive && (
+                    <span className="bg-emerald-100 text-emerald-800 text-[11px] px-1.5 py-0.5 rounded-md font-bold" title={lang === 'ar' ? 'سعر مباشر ملموس من البنك المركز/السوق' : 'Canlı Piyasa Kuru'}>
+                      ⚡ {lang === 'ar' ? 'مباشر' : 'Canlı'}
+                    </span>
+                  )}
+                </span>
+                <input
+                  type="number"
+                  step="0.05"
+                  value={usdRate}
+                  onChange={(e) => setUsdRate(Math.max(1, parseFloat(e.target.value) || liveUsdRate))}
+                  className="w-20 bg-emerald-50/50 border border-emerald-300/80 rounded-lg px-2 py-1 text-center font-mono font-black text-slate-800 text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500/30"
+                />
+                <span className="text-emerald-700 font-black">₺</span>
+
+                {Math.abs(usdRate - liveUsdRate) > 0.01 && (
+                  <button
+                    type="button"
+                    onClick={() => setUsdRate(liveUsdRate)}
+                    className="text-[10px] bg-slate-100 hover:bg-slate-200 text-slate-600 px-2 py-0.5 rounded-md font-bold transition cursor-pointer"
+                    title={lang === 'ar' ? `إعادة التعيين إلى سعر السوق المباشر (${liveUsdRate} ₺)` : `Canlı Kura Sıfırla (${liveUsdRate} TL)`}
+                  >
+                    🔄 {liveUsdRate} ₺
+                  </button>
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={onOpenExcelSyncModal}
+                className="px-4 py-2.5 bg-emerald-500 hover:bg-emerald-600 text-white rounded-xl text-xs font-black transition shadow-md flex items-center gap-2 cursor-pointer"
+              >
+                <i className="fas fa-file-excel"></i>
+                <span>{lang === 'ar' ? 'تحديث الأسعار عبر Excel / الشيت' : 'Excel Fiyat Güncelle'}</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Financial Comparison Summary Cards */}
+          {(() => {
+            let totalProductsAnalyzed = 0;
+            let totalSellingSum = 0;
+            let totalCostSum = 0;
+
+            safeUniqueProducts.forEach(prod => {
+              const fin = getProductFinancialAnalysis(prod, usdRate);
+              totalProductsAnalyzed++;
+              totalSellingSum += fin.sellingPrice;
+              if (fin.cheapestCost !== undefined) {
+                totalCostSum += fin.cheapestCost;
+              }
+            });
+
+            const avgSelling = totalProductsAnalyzed > 0 ? (totalSellingSum / totalProductsAnalyzed) : 0;
+            const avgCost = totalProductsAnalyzed > 0 ? (totalCostSum / totalProductsAnalyzed) : 0;
+            const avgProfit = avgSelling - avgCost;
+            const avgMargin = avgSelling > 0 ? Math.round((avgProfit / avgSelling) * 100) : 0;
+
+            return (
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+                <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-2xs space-y-1 text-start">
+                  <span className="text-[10px] text-slate-400 font-bold uppercase">{lang === 'ar' ? 'إجمالي المنتجات المشمولة' : 'Toplam Ürün'}</span>
+                  <div className="text-xl font-black text-slate-900 font-mono">{totalProductsAnalyzed}</div>
+                  <span className="text-[10px] text-slate-500">{lang === 'ar' ? 'منتج مفرد وأب بأسعار مخصصة' : 'Ürün kataloğu'}</span>
+                </div>
+
+                <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-2xs space-y-1 text-start">
+                  <span className="text-[10px] text-slate-400 font-bold uppercase">
+                    {lang === 'ar' ? `متوسط سعر البيع (${financialCurrency === 'USD' ? '$' : '₺'})` : 'Ortalama Satış Fiyatı'}
+                  </span>
+                  <div className="text-xl font-black text-emerald-600 font-mono">
+                    {formatMoney(avgSelling)}
+                  </div>
+                  <span className="text-[10px] text-slate-500">{lang === 'ar' ? 'متوسط السعر للعميل النهائي' : 'Müşteri satış ortalaması'}</span>
+                </div>
+
+                <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-2xs space-y-1 text-start">
+                  <span className="text-[10px] text-slate-400 font-bold uppercase">
+                    {lang === 'ar' ? `متوسط أقل تكلفة (${financialCurrency === 'USD' ? '$' : '₺'})` : 'Ortalama En Düşük Maliyet'}
+                  </span>
+                  <div className="text-xl font-black text-slate-700 font-mono">
+                    {formatMoney(avgCost)}
+                  </div>
+                  <span className="text-[10px] text-slate-500">{lang === 'ar' ? 'حسب المورد الأرخص لكل طلب' : 'En uygun tedarikçi maliyeti'}</span>
+                </div>
+
+                <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-4 shadow-2xs space-y-1 text-start">
+                  <span className="text-[10px] text-emerald-800 font-bold uppercase">
+                    {lang === 'ar' ? `متوسط الربح الصافي (${financialCurrency === 'USD' ? '$' : '₺'})` : 'Ortalama Net Kâr'}
+                  </span>
+                  <div className="text-xl font-black text-emerald-800 font-mono flex items-center gap-2">
+                    <span>{avgProfit >= 0 ? '+' : ''}{formatMoney(avgProfit)}</span>
+                    <span className="text-xs bg-emerald-200/80 px-2 py-0.5 rounded-full text-emerald-900 font-bold">{avgMargin}%</span>
+                  </div>
+                  <span className="text-[10px] text-emerald-700">{lang === 'ar' ? 'نسبة هامش أرباح ممتاز' : 'Kâr marjı ortalaması'}</span>
+                </div>
+              </div>
+            );
+          })()}
+
+          {/* Financial Table */}
+          <div className="bg-white border border-slate-200 rounded-3xl shadow-xs overflow-hidden">
+            <div className="p-4 bg-slate-50/80 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 text-start">
+              <div className="space-y-0.5">
+                <h3 className="text-xs font-black text-slate-900 flex items-center gap-2">
+                  <i className="fas fa-scale-balanced text-emerald-600"></i>
+                  <span>{lang === 'ar' ? 'جدول المقارنة المالية جنبًا إلى جنب' : 'Tedarikçi Fiyat Yan Yana Karşılaştırma'}</span>
+                </h3>
+                <p className="text-[10px] text-slate-500">
+                  {lang === 'ar' ? 'يتم تمييز المورد الأرخص لكل منتج باللون الأخضر مع حساب صافي الربح الفوري' : 'En uygun fiyatlı tedarikçi yeşil renk ile vurgulanmaktadır'}
+                </p>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <span className="text-[10px] bg-emerald-100 text-emerald-800 font-extrabold px-2.5 py-1 rounded-lg border border-emerald-300">
+                  🟢 {lang === 'ar' ? 'الأخضر = السعر الأقل (المورد الأرخص)' : 'Yeşil = En Düşük Fiyat'}
+                </span>
+              </div>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs text-start">
+                <thead>
+                  <tr className="bg-slate-100/70 border-b border-slate-200/80 text-[10px] font-black text-slate-600 uppercase tracking-wider">
+                    <th className="px-3 py-3 text-center w-10">
+                      <input
+                        type="checkbox"
+                        checked={filteredProducts.length > 0 && filteredProducts.every(p => selectedProductIds.has(p.id))}
+                        onChange={() => {
+                          const allFilteredIds = filteredProducts.map(p => p.id);
+                          const isAllSelected = allFilteredIds.length > 0 && allFilteredIds.every(id => selectedProductIds.has(id));
+                          if (isAllSelected) {
+                            clearSelectedProducts();
+                          } else {
+                            setSelectedProductIds(new Set(allFilteredIds));
+                          }
+                        }}
+                        className="w-4 h-4 rounded text-emerald-600 focus:ring-emerald-500 border-slate-300 cursor-pointer"
+                        title={lang === 'ar' ? 'تحديد كافة منتجات القائمة المالية' : 'Tümünü Seç'}
+                      />
+                    </th>
+                    <th className="px-3 py-3 text-start w-12">{lang === 'ar' ? 'صورة' : 'Görsel'}</th>
+                    <th className="px-4 py-3 text-start min-w-[150px]">{lang === 'ar' ? 'اسم المنتج & SKU' : 'Ürün Adı & SKU'}</th>
+                    <th className="px-3 py-3 text-start w-24 bg-blue-50/50 text-slate-900 font-extrabold border-x border-blue-100">
+                      {lang === 'ar' ? `سعر البيع (${financialCurrency === 'USD' ? '$' : '₺'})` : `Satış (${financialCurrency === 'USD' ? '$' : '₺'})`}
+                    </th>
+                    <th className="px-3 py-3 text-start w-24">{lang === 'ar' ? `تورامان (${financialCurrency === 'USD' ? '$' : '₺'})` : `Toraman (${financialCurrency === 'USD' ? '$' : '₺'})`}</th>
+                    <th className="px-3 py-3 text-start w-24">{lang === 'ar' ? `تورماتسان (${financialCurrency === 'USD' ? '$' : '₺'})` : `Turmatsan (${financialCurrency === 'USD' ? '$' : '₺'})`}</th>
+                    <th className="px-3 py-3 text-start w-24">{lang === 'ar' ? `سنتيز (${financialCurrency === 'USD' ? '$' : '₺'})` : `SENTEZ (${financialCurrency === 'USD' ? '$' : '₺'})`}</th>
+                    <th className="px-3 py-3 text-start w-28">{lang === 'ar' ? `فينيل تورك (${financialCurrency === 'USD' ? '$' : '₺'})` : `Vinilturk (${financialCurrency === 'USD' ? '$' : '₺'})`}</th>
+                    <th className="px-3 py-3 text-start w-28">{lang === 'ar' ? `برستيج (${financialCurrency === 'USD' ? '$' : '₺'})` : `Prestij (${financialCurrency === 'USD' ? '$' : '₺'})`}</th>
+                    <th className="px-3 py-3 text-start w-28">{lang === 'ar' ? `تكنوباسكي (${financialCurrency === 'USD' ? '$' : '₺'})` : `Teknobaski (${financialCurrency === 'USD' ? '$' : '₺'})`}</th>
+                    <th className="px-3 py-3 text-start w-28">{lang === 'ar' ? `مطابع إضافية` : 'Diğer Matbaalar'}</th>
+                    <th className="px-3.5 py-3 text-start w-36 bg-emerald-50/80 text-emerald-900 font-extrabold border-x border-emerald-200">
+                      {lang === 'ar' ? `🏆 الأرخص (${financialCurrency === 'USD' ? '$' : '₺'})` : `🏆 En Ucuz (${financialCurrency === 'USD' ? '$' : '₺'})`}
+                    </th>
+                    <th className="px-3.5 py-3 text-start w-32 bg-emerald-100/50 text-emerald-950 font-extrabold">
+                      {lang === 'ar' ? `صافي الربح (${financialCurrency === 'USD' ? '$' : '₺'})` : `Net Kâr (${financialCurrency === 'USD' ? '$' : '₺'})`}
+                    </th>
+                    <th className="px-3 py-3 text-end w-20">{lang === 'ar' ? 'إجراء' : 'İşlem'}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {filteredProducts.length === 0 ? (
+                    <tr>
+                      <td colSpan={14} className="px-4 py-8 text-center text-slate-400 font-bold">
+                        {lang === 'ar' ? 'لا توجد منتجات مطابقة لفلترة الأسعار الحالية' : 'Eşleşen ürün bulunamadı'}
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredProducts.map((prod) => {
+                      const fin = getProductFinancialAnalysis(prod, usdRate);
+
+                      return (
+                        <tr key={prod.id} className={`hover:bg-slate-50/80 transition-colors ${selectedProductIds.has(prod.id) ? 'bg-emerald-50/40' : ''}`}>
+                          {/* Checkbox */}
+                          <td className="px-3 py-2.5 align-middle text-center w-10" onClick={(e) => e.stopPropagation()}>
+                            <input
+                              type="checkbox"
+                              checked={selectedProductIds.has(prod.id)}
+                              onChange={() => toggleSelectProduct(prod.id)}
+                              className="w-4 h-4 rounded text-emerald-600 focus:ring-emerald-500 border-slate-300 cursor-pointer"
+                            />
+                          </td>
+                          {/* Image */}
+                          <td className="px-3 py-2.5 align-middle">
+                            <div className="w-10 h-10 rounded-xl bg-slate-100 border border-slate-200 overflow-hidden shrink-0">
+                              <img
+                                src={getOptimizedImageUrl(prod.image, { width: 70, height: 70, quality: 'auto' })}
+                                alt={prod.nameAr}
+                                className="w-full h-full object-cover"
+                                loading="lazy"
+                              />
+                            </div>
+                          </td>
+
+                          {/* Name & SKU */}
+                          <td className="px-4 py-2.5 align-middle">
+                            <div className="space-y-1">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span className="font-black text-slate-900 text-xs block truncate max-w-[170px]" title={prod.nameAr}>
+                                  {lang === 'ar' ? prod.nameAr : prod.nameTr}
+                                </span>
+
+                                {/* ⚠️ Data Completeness Guard: Visual Alert */}
+                                {(!prod.subCatName?.trim() || !prod.material?.trim()) && (
+                                  <span 
+                                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[11px] font-black bg-amber-100 text-amber-800 border border-amber-300 shadow-2xs cursor-help shrink-0"
+                                    title={
+                                      lang === 'ar' 
+                                        ? `⚠️ بيانات ناقصة: ${!prod.subCatName?.trim() ? 'القسم الفرعي غير محدد' : ''} ${!prod.material?.trim() ? (!prod.subCatName?.trim() ? ' • ' : '') + 'الخامة غير محددة' : ''}` 
+                                        : `⚠️ Eksik Bilgi: ${!prod.subCatName?.trim() ? 'Alt Kategori Yok' : ''} ${!prod.material?.trim() ? 'Malzeme Yok' : ''}`
+                                    }
+                                  >
+                                    <i className="fas fa-exclamation-triangle text-amber-600 text-[11px]"></i>
+                                    <span>{lang === 'ar' ? 'بيانات ناقصة' : 'Eksik Veri'}</span>
+                                  </span>
+                                )}
+                              </div>
+
+                              <div className="flex items-center gap-1.5 font-mono text-[10px] text-slate-400 flex-wrap">
+                                <span className="bg-slate-100 px-1.5 py-0.5 rounded font-bold text-slate-600">{prod.sku || prod.id}</span>
+                                {prod.subCatName && <span className="truncate max-w-[80px] bg-indigo-50 text-indigo-700 px-1 rounded font-sans font-medium">{prod.subCatName}</span>}
+                                {prod.material && <span className="truncate max-w-[90px] text-slate-500 font-sans text-[10px]">({prod.material})</span>}
+                                {prod.availabilityStatus && (
+                                  <span className={`text-[11px] font-bold px-1.5 py-0.5 rounded font-sans ${
+                                    prod.availabilityStatus === 'available'
+                                      ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                      : prod.availabilityStatus === 'in_production'
+                                      ? 'bg-blue-50 text-blue-700 border border-blue-200'
+                                      : 'bg-rose-50 text-rose-700 border border-rose-200'
+                                  }`}>
+                                    {prod.availabilityStatus === 'available' && '⚡ متوفر'}
+                                    {prod.availabilityStatus === 'in_production' && '🖨️ قيد الإنتاج'}
+                                    {prod.availabilityStatus === 'out_of_stock' && '❌ نفد'}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          </td>
+
+                          {/* Selling Price (Column J) */}
+                          <td className="px-3 py-2.5 align-middle font-mono font-black text-blue-700 text-xs bg-blue-50/20 border-x border-blue-100/60">
+                            {formatMoney(fin.sellingPrice)}
+                          </td>
+
+                          {/* Toraman Cost */}
+                          <td className="px-3 py-2.5 align-middle font-mono text-xs">
+                            {fin.toramanCost !== undefined ? (
+                              <span className={`px-2 py-1 rounded-md font-bold ${
+                                fin.cheapestSupplierKey === 'toraman'
+                                  ? 'bg-emerald-100 text-emerald-800 border border-emerald-300 ring-1 ring-emerald-400 font-extrabold shadow-2xs'
+                                  : 'text-slate-700 bg-slate-100/80'
+                              }`}>
+                                {formatMoney(fin.toramanCost)}
+                              </span>
+                            ) : (
+                              <span className="text-slate-300 font-mono text-[10px]">-</span>
+                            )}
+                          </td>
+
+                          {/* Turmatsan Cost */}
+                          <td className="px-3 py-2.5 align-middle font-mono text-xs">
+                            {fin.turmatsanCost !== undefined ? (
+                              <span className={`px-2 py-1 rounded-md font-bold ${
+                                fin.cheapestSupplierKey === 'turmatsan'
+                                  ? 'bg-emerald-100 text-emerald-800 border border-emerald-300 ring-1 ring-emerald-400 font-extrabold shadow-2xs'
+                                  : 'text-slate-700 bg-slate-100/80'
+                              }`}>
+                                {formatMoney(fin.turmatsanCost)}
+                              </span>
+                            ) : (
+                              <span className="text-slate-300 font-mono text-[10px]">-</span>
+                            )}
+                          </td>
+
+                          {/* Sentez Cost */}
+                          <td className="px-3 py-2.5 align-middle font-mono text-xs">
+                            {fin.sentezCost !== undefined ? (
+                              <span className={`px-2 py-1 rounded-md font-bold ${
+                                fin.cheapestSupplierKey === 'sentez'
+                                  ? 'bg-emerald-100 text-emerald-800 border border-emerald-300 ring-1 ring-emerald-400 font-extrabold shadow-2xs'
+                                  : 'text-slate-700 bg-slate-100/80'
+                              }`}>
+                                {formatMoney(fin.sentezCost)}
+                              </span>
+                            ) : (
+                              <span className="text-slate-300 font-mono text-[10px]">-</span>
+                            )}
+                          </td>
+
+                          {/* Vinilturk Cost */}
+                          <td className="px-3 py-2.5 align-middle font-mono text-xs">
+                            {(fin.vinilturkCostTRY !== undefined || fin.vinilturkCostUSD !== undefined) ? (
+                              <span className={`px-2 py-1 rounded-md font-bold block ${
+                                fin.cheapestSupplierKey === 'vinilturk'
+                                  ? 'bg-emerald-100 text-emerald-800 border border-emerald-300 ring-1 ring-emerald-400 font-extrabold shadow-2xs'
+                                  : 'text-slate-700 bg-slate-100/80'
+                              }`}>
+                                {formatMoney(
+                                  fin.vinilturkCostTRY !== undefined ? fin.vinilturkCostTRY : (fin.vinilturkCostUSD ? fin.vinilturkCostUSD * usdRate : undefined),
+                                  fin.vinilturkCostUSD
+                                )}
+                              </span>
+                            ) : (
+                              <span className="text-slate-300 font-mono text-[10px]">-</span>
+                            )}
+                          </td>
+
+                          {/* Prestij Cost */}
+                          <td className="px-3 py-2.5 align-middle font-mono text-xs">
+                            {(fin.prestijCostTRY !== undefined || fin.prestijCostUSD !== undefined) ? (
+                              <span className={`px-2 py-1 rounded-md font-bold block ${
+                                fin.cheapestSupplierKey === 'prestij'
+                                  ? 'bg-emerald-100 text-emerald-800 border border-emerald-300 ring-1 ring-emerald-400 font-extrabold shadow-2xs'
+                                  : 'text-slate-700 bg-slate-100/80'
+                              }`}>
+                                {formatMoney(
+                                  fin.prestijCostTRY !== undefined ? fin.prestijCostTRY : (fin.prestijCostUSD ? fin.prestijCostUSD * usdRate : undefined),
+                                  fin.prestijCostUSD
+                                )}
+                              </span>
+                            ) : (
+                              <span className="text-slate-300 font-mono text-[10px]">-</span>
+                            )}
+                          </td>
+
+                          {/* Teknobaski Cost */}
+                          <td className="px-3 py-2.5 align-middle font-mono text-xs">
+                            {(fin.teknobaskiCostTRY !== undefined || fin.teknobaskiCostUSD !== undefined) ? (
+                              <span className={`px-2 py-1 rounded-md font-bold block ${
+                                fin.cheapestSupplierKey === 'teknobaski'
+                                  ? 'bg-emerald-100 text-emerald-800 border border-emerald-300 ring-1 ring-emerald-400 font-extrabold shadow-2xs'
+                                  : 'text-slate-700 bg-slate-100/80'
+                              }`}>
+                                {formatMoney(
+                                  fin.teknobaskiCostTRY !== undefined ? fin.teknobaskiCostTRY : (fin.teknobaskiCostUSD ? fin.teknobaskiCostUSD * usdRate : undefined),
+                                  fin.teknobaskiCostUSD
+                                )}
+                              </span>
+                            ) : (
+                              <span className="text-slate-300 font-mono text-[10px]">-</span>
+                            )}
+                          </td>
+
+                          {/* Custom Printers */}
+                          <td className="px-3 py-2.5 align-middle font-mono text-xs">
+                            {fin.customSuppliers.length > 0 ? (
+                              <div className="space-y-1">
+                                {fin.customSuppliers.map((s, idx) => (
+                                  <span key={idx} className={`block text-[11px] px-1.5 py-0.5 rounded font-bold ${
+                                    fin.cheapestSupplierKey === `custom_${s.name}`
+                                      ? 'bg-emerald-100 text-emerald-800 border border-emerald-300 font-black'
+                                      : 'text-slate-600 bg-slate-50'
+                                  }`}>
+                                    {s.name}: {formatMoney(s.effectiveCostTRY, s.costUSD)}
+                                  </span>
+                                ))}
+                              </div>
+                            ) : fin.otherSuppliers.length > 0 ? (
+                              <div className="space-y-1">
+                                {fin.otherSuppliers.map((s, idx) => (
+                                  <span key={idx} className="block text-[11px] px-1.5 py-0.5 rounded font-bold text-slate-600 bg-slate-50">
+                                    {s.name}: {formatMoney(s.cost)}
+                                  </span>
+                                ))}
+                              </div>
+                            ) : (
+                              <span className="text-slate-300 font-mono text-[10px]">-</span>
+                            )}
+                          </td>
+
+                          {/* Winning / Cheapest Supplier Highlight */}
+                          <td className="px-3.5 py-2.5 align-middle bg-emerald-50/50 border-x border-emerald-100/80">
+                            {fin.cheapestCost !== undefined ? (
+                              <div className="space-y-0.5">
+                                <span className="inline-flex items-center gap-1 bg-emerald-600 text-white font-black text-[11px] px-2.5 py-1 rounded-lg shadow-2xs">
+                                  <i className="fas fa-check-circle text-[10px]"></i>
+                                  <span>{formatMoney(fin.cheapestCost)}</span>
+                                </span>
+                                <p className="text-[10px] font-bold text-emerald-900 truncate max-w-[130px]" title={fin.cheapestSupplierName}>
+                                  🏆 {fin.cheapestSupplierName}
+                                </p>
+                              </div>
+                            ) : (
+                              <span className="text-[10px] text-amber-700 font-bold bg-amber-50 border border-amber-200 px-2 py-1 rounded-md inline-block">
+                                ⚠️ {lang === 'ar' ? 'يحتاج تسجيل أسعار الموردين' : 'Maliyet Girilmeyen'}
+                              </span>
+                            )}
+                          </td>
+
+                          {/* Net Profit Calculation */}
+                          <td className="px-3.5 py-2.5 align-middle bg-emerald-100/30 font-mono">
+                            {fin.netProfit !== undefined ? (
+                              <div className="space-y-0.5">
+                                <div className={`font-black text-xs ${fin.isLoss ? 'text-rose-600' : 'text-emerald-800'}`}>
+                                  {fin.netProfit >= 0 ? `+${formatMoney(fin.netProfit)}` : formatMoney(fin.netProfit)}
+                                </div>
+                                {fin.profitMarginPercent !== undefined && (
+                                  <span className={`inline-block text-[11px] font-extrabold px-1.5 py-0.5 rounded ${
+                                    fin.isLoss
+                                      ? 'bg-rose-100 text-rose-800 border border-rose-300'
+                                      : fin.profitMarginPercent >= 35
+                                      ? 'bg-emerald-200 text-emerald-900 font-black'
+                                      : 'bg-amber-100 text-amber-900'
+                                  }`}>
+                                    {fin.profitMarginPercent}% {lang === 'ar' ? 'هامش ربح' : 'kâr'}
+                                  </span>
+                                )}
+                              </div>
+                            ) : (
+                              <span className="text-[10px] text-slate-400 font-medium">-</span>
+                            )}
+                          </td>
+
+                          {/* Actions */}
+                          <td className="px-3 py-2.5 align-middle text-end">
+                            <button
+                              type="button"
+                              onClick={() => handleOpenEditor(prod)}
+                              className="p-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition cursor-pointer"
+                              title={lang === 'ar' ? 'تعديل أسعار الموردين والبيع' : 'Fiyatları Düzenle'}
+                            >
+                              <i className="fas fa-edit text-slate-600"></i>
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
       ) : (
@@ -1899,9 +5171,65 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
                     </div>
                     <div>
                       <div className="flex items-center gap-2.5">
-                        <h3 className="text-sm font-black text-slate-900">
-                          {lang === 'ar' ? category.nameAr : category.nameTr}
-                        </h3>
+                        {inlineEditingCatId === category.id ? (
+                          <div className="flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
+                            <input
+                              type="text"
+                              value={inlineCatNameAr}
+                              onChange={(e) => setInlineCatNameAr(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') handleSaveInlineCategory(category.id);
+                                if (e.key === 'Escape') setInlineEditingCatId(null);
+                              }}
+                              placeholder="اسم الفئة بالعربية"
+                              className="bg-white border-2 border-emerald-500 rounded-xl px-3 py-1 text-xs font-black text-slate-900 outline-none shadow-xs"
+                              autoFocus
+                            />
+                            <button
+                              type="button"
+                              onClick={() => handleSaveInlineCategory(category.id)}
+                              className="p-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-black transition cursor-pointer shadow-xs"
+                              title={lang === 'ar' ? 'حفظ التغيير' : 'Kaydet'}
+                            >
+                              <i className="fas fa-check text-[11px]"></i>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setInlineEditingCatId(null)}
+                              className="p-1.5 bg-slate-200 hover:bg-slate-300 text-slate-700 rounded-xl text-xs font-bold transition cursor-pointer"
+                              title={lang === 'ar' ? 'إلغاء' : 'İptal'}
+                            >
+                              <i className="fas fa-times text-[11px]"></i>
+                            </button>
+                          </div>
+                        ) : (
+                          <div
+                            className="flex items-center gap-1.5 group/catTitle cursor-pointer"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              startInlineEditingCat(category);
+                            }}
+                          >
+                            <h3
+                              className="text-sm font-black text-slate-900 group-hover/catTitle:text-emerald-700 transition-colors"
+                              title={lang === 'ar' ? 'اضغط للتحرير السريع المباشر ✏️' : 'Düzenlemek için tıklayın'}
+                            >
+                              {lang === 'ar' ? category.nameAr : category.nameTr}
+                            </h3>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                startInlineEditingCat(category);
+                              }}
+                              className="p-1 hover:bg-emerald-100 text-slate-400 hover:text-emerald-700 rounded-md transition cursor-pointer"
+                              title={lang === 'ar' ? 'تعديل اسم الفئة والمجموعة مباشرة ✏️' : 'Kategori Adını Düzenle'}
+                            >
+                              <i className="fas fa-pen text-[11px]"></i>
+                            </button>
+                          </div>
+                        )}
+
                         <span className="px-2 py-0.5 bg-slate-200/80 text-slate-700 text-[10px] font-black rounded-lg font-mono">
                           {groupProds.length} {lang === 'ar' ? 'منتج' : 'ürün'}
                         </span>
@@ -1918,9 +5246,30 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
                   </div>
 
                   <div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
+                    {/* Move Up / Move Down Buttons for Category Order */}
+                    <div className="inline-flex items-center bg-white border border-slate-200 rounded-xl overflow-hidden shadow-2xs">
+                      <button
+                        type="button"
+                        onClick={() => moveCategoryUp(category.id)}
+                        className="p-1.5 hover:bg-emerald-50 text-slate-500 hover:text-emerald-700 transition cursor-pointer text-xs"
+                        title={lang === 'ar' ? 'تمرين الفئة للأعلى ⬆️' : 'Yukarı Taşımak'}
+                      >
+                        <i className="fas fa-arrow-up text-[10px]"></i>
+                      </button>
+                      <div className="w-[1px] h-3.5 bg-slate-200"></div>
+                      <button
+                        type="button"
+                        onClick={() => moveCategoryDown(category.id)}
+                        className="p-1.5 hover:bg-emerald-50 text-slate-500 hover:text-emerald-700 transition cursor-pointer text-xs"
+                        title={lang === 'ar' ? 'تمرين الفئة للأسفل ⬇️' : 'Aşağı Taşımak'}
+                      >
+                        <i className="fas fa-arrow-down text-[10px]"></i>
+                      </button>
+                    </div>
+
                     <button
                       onClick={() => handleOpenEditor(undefined, category.id)}
-                      className="px-3 py-1.5 bg-white hover:bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-xl text-xs font-bold transition flex items-center gap-1 shadow-2xs"
+                      className="px-3 py-1.5 bg-white hover:bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-xl text-xs font-bold transition flex items-center gap-1 shadow-2xs cursor-pointer"
                       title={lang === 'ar' ? 'إضافة منتج داخل هذا القسم' : 'Bu kategoriye ürün ekle'}
                     >
                       <i className="fas fa-plus text-[10px]"></i>
@@ -1929,7 +5278,7 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
 
                     <button
                       onClick={() => toggleCategoryCollapse(category.id)}
-                      className="w-8 h-8 rounded-xl bg-white border border-slate-200 hover:bg-slate-100 text-slate-500 flex items-center justify-center transition shadow-2xs"
+                      className="w-8 h-8 rounded-xl bg-white border border-slate-200 hover:bg-slate-100 text-slate-500 flex items-center justify-center transition shadow-2xs cursor-pointer"
                     >
                       <i className={`fas ${isCollapsed ? 'fa-chevron-down' : 'fa-chevron-up'} text-xs`}></i>
                     </button>
@@ -1942,6 +5291,18 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
                     <table className="w-full text-xs text-start">
                       <thead>
                         <tr className="bg-slate-50/50 border-b border-slate-200/60 text-[11px] font-black text-slate-500 uppercase tracking-wider">
+                          <th className="px-3 py-3 text-center w-10">
+                            <input
+                              type="checkbox"
+                              checked={groupProds.length > 0 && groupProds.every(p => selectedProductIds.has(p.id))}
+                              onChange={(e) => {
+                                e.stopPropagation();
+                                toggleSelectGroupProducts(groupProds);
+                              }}
+                              className="w-4 h-4 rounded text-emerald-600 focus:ring-emerald-500 border-slate-300 cursor-pointer"
+                              title={lang === 'ar' ? 'تحديد كافة منتجات هذا القسم' : 'Tümünü Seç'}
+                            />
+                          </th>
                           <th className="px-4 py-3 text-start w-16">{lang === 'ar' ? 'الصورة' : 'Görsel'}</th>
                           <th className="px-4 py-3 text-start">{lang === 'ar' ? 'اسم المنتج & القسم الفرعي' : 'Ürün Adı & Alt Kategori'}</th>
                           <th className="px-4 py-3 text-start w-32">{lang === 'ar' ? 'كود SKU' : 'SKU'}</th>
@@ -1955,7 +5316,7 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
                       <tbody className="divide-y divide-slate-100">
                         {groupProds.length === 0 ? (
                           <tr>
-                            <td colSpan={8} className="px-4 py-8 text-center text-slate-400 font-bold">
+                            <td colSpan={9} className="px-4 py-8 text-center text-slate-400 font-bold">
                               {lang === 'ar' ? 'لا توجد منتجات في هذا المجلد بعد' : 'Bu kategoride henüz ürün yok'}
                             </td>
                           </tr>
@@ -1966,10 +5327,21 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
                             const stockCount = prod.stock ?? 100;
 
                             return (
-                              <tr
-                                key={prod.id}
-                                className="hover:bg-slate-50/80 transition-colors group"
-                              >
+                              <React.Fragment key={prod.id}>
+                                <tr
+                                  className={`hover:bg-slate-50/80 transition-colors group ${
+                                    selectedProductIds.has(prod.id) ? 'bg-emerald-50/40' : ''
+                                  }`}
+                                >
+                                {/* Select Checkbox */}
+                                <td className="px-3 py-3 align-middle text-center w-10" onClick={(e) => e.stopPropagation()}>
+                                  <input
+                                    type="checkbox"
+                                    checked={selectedProductIds.has(prod.id)}
+                                    onChange={() => toggleSelectProduct(prod.id)}
+                                    className="w-4 h-4 rounded text-emerald-600 focus:ring-emerald-500 border-slate-300 cursor-pointer"
+                                  />
+                                </td>
                                 {/* Thumbnail Image */}
                                 <td className="px-4 py-3 align-middle">
                                   <div className="w-12 h-12 rounded-xl bg-slate-100 border border-slate-200 overflow-hidden relative group/img">
@@ -1980,7 +5352,7 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
                                       loading="lazy"
                                     />
                                     {prod.aiImageStatus === 'approved' && (
-                                      <span className="absolute bottom-0.5 right-0.5 bg-emerald-500 text-white text-[8px] px-1 rounded-sm font-bold">
+                                      <span className="absolute bottom-0.5 right-0.5 bg-emerald-500 text-white text-[11px] px-1 rounded-sm font-bold">
                                         AI
                                       </span>
                                     )}
@@ -1995,7 +5367,7 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
                                         {lang === 'ar' ? prod.nameAr : prod.nameTr}
                                       </span>
                                       {prod.productType === 'parent' && (
-                                        <span className="px-1.5 py-0.5 bg-amber-50 text-amber-700 border border-amber-200 text-[9px] font-bold rounded">
+                                        <span className="px-1.5 py-0.5 bg-amber-50 text-amber-700 border border-amber-200 text-[11px] font-bold rounded">
                                           {lang === 'ar' ? 'منتج أب' : 'Ana Ürün'}
                                         </span>
                                       )}
@@ -2037,10 +5409,10 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
 
                                 {/* Selling Price */}
                                 <td className="px-4 py-3 align-middle">
-                                  <div className="font-mono font-black text-emerald-600 text-xs">
-                                    {(Number(prod.price) || 0).toLocaleString()} ₺
+                                  <div dir="ltr" className="font-mono font-black text-emerald-600 text-xs inline-block">
+                                    {(Number(prod.price) || 0).toLocaleString('en-US')} ₺
                                   </div>
-                                  <span className="text-[10px] text-slate-400">
+                                  <span className="block text-[10px] text-slate-400">
                                     {prod.pricingMode === 'area' ? 'لكل م²' : (prod.unitNote || 'لكل قطعة')}
                                   </span>
                                 </td>
@@ -2049,8 +5421,8 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
                                 <td className="px-4 py-3 align-middle">
                                   {prod.costPriceTRY ? (
                                     <div>
-                                      <span className="font-mono font-bold text-slate-700 text-xs">
-                                        {prod.costPriceTRY.toLocaleString()} ₺
+                                      <span dir="ltr" className="font-mono font-bold text-slate-700 text-xs inline-block">
+                                        {prod.costPriceTRY.toLocaleString('en-US')} ₺
                                       </span>
                                       {prod.supplier1Name && (
                                         <p className="text-[10px] text-slate-400 truncate max-w-[100px]" title={prod.supplier1Name}>
@@ -2091,12 +5463,14 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
                                 <td className="px-4 py-3 align-middle">
                                   {hasVariants ? (
                                     <button
-                                      onClick={() => handleOpenEditor(prod)}
-                                      className="inline-flex items-center gap-1.5 px-2 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-lg text-[10px] font-black transition cursor-pointer"
-                                      title={lang === 'ar' ? 'عرض وتعديل الخيارات' : 'Varyantları Düzenle'}
+                                      type="button"
+                                      onClick={() => setExpandedProductVariants(prev => ({ ...prev, [prod.id]: !prev[prod.id] }))}
+                                      className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-lg text-[10px] font-black transition cursor-pointer shadow-2xs"
+                                      title={lang === 'ar' ? 'عرض خيارات وأوصاف هذا المنتج' : 'Varyantları ve Açıklamaları Göster'}
                                     >
                                       <i className="fas fa-layer-group text-[10px]"></i>
                                       <span>{variantsCount} {lang === 'ar' ? 'خيارات' : 'seçenek'}</span>
+                                      <i className={`fas fa-chevron-${expandedProductVariants[prod.id] ? 'up' : 'down'} text-[11px]`}></i>
                                     </button>
                                   ) : (
                                     <button
@@ -2111,6 +5485,33 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
                                 {/* Action Buttons */}
                                 <td className="px-4 py-3 align-middle text-end">
                                   <div className="flex items-center justify-end gap-1.5">
+                                    {/* Move Up / Move Down Product Order */}
+                                    <div className="inline-flex items-center bg-slate-100 border border-slate-200 rounded-xl overflow-hidden shadow-2xs">
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          moveProductUp(prod, groupProds);
+                                        }}
+                                        className="p-1.5 hover:bg-emerald-50 text-slate-500 hover:text-emerald-700 transition cursor-pointer text-[10px]"
+                                        title={lang === 'ar' ? 'رفع المنتج للأعلى ⬆️' : 'Yukarı Taşı'}
+                                      >
+                                        <i className="fas fa-chevron-up"></i>
+                                      </button>
+                                      <div className="w-[1px] h-3 bg-slate-200"></div>
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          moveProductDown(prod, groupProds);
+                                        }}
+                                        className="p-1.5 hover:bg-emerald-50 text-slate-500 hover:text-emerald-700 transition cursor-pointer text-[10px]"
+                                        title={lang === 'ar' ? 'تنزيل المنتج للأسفل ⬇️' : 'Aşağı Taşı'}
+                                      >
+                                        <i className="fas fa-chevron-down"></i>
+                                      </button>
+                                    </div>
+
                                     {/* Edit Button */}
                                     <button
                                       onClick={() => handleOpenEditor(prod)}
@@ -2120,13 +5521,13 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
                                       <i className="fas fa-pen-to-square"></i>
                                     </button>
 
-                                    {/* Duplicate Button */}
+                                    {/* View & Edit on Customer Store Page Button (Replaces Duplicate Button) */}
                                     <button
-                                      onClick={() => handleDuplicateProduct(prod)}
-                                      className="p-2 bg-slate-100 hover:bg-emerald-50 text-slate-600 hover:text-emerald-600 rounded-xl text-xs transition cursor-pointer"
-                                      title={lang === 'ar' ? 'تكرار المنتج' : 'Kopyala'}
+                                      onClick={() => setLivePreviewProduct(prod)}
+                                      className="p-2 bg-orange-50 hover:bg-orange-500 text-orange-600 hover:text-white border border-orange-200/80 rounded-xl text-xs transition cursor-pointer shadow-2xs"
+                                      title={lang === 'ar' ? 'عرض المنتج كما يراه الزبون في المتجر مع التعديل المباشر' : 'Müşteri Görünümünde Aç ve Canlı Düzenle'}
                                     >
-                                      <i className="fas fa-copy"></i>
+                                      <i className="fas fa-eye"></i>
                                     </button>
 
                                     {/* Delete Button */}
@@ -2140,7 +5541,52 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
                                   </div>
                                 </td>
                               </tr>
-                            );
+                              {hasVariants && expandedProductVariants[prod.id] && (
+                                <tr className="bg-indigo-50/20 border-b border-indigo-150 animate-fade-in">
+                                  <td colSpan={8} className="p-3">
+                                    <div className="bg-white rounded-xl border border-indigo-100 p-3.5 space-y-2.5 shadow-2xs">
+                                      <div className="flex items-center justify-between border-b border-indigo-100 pb-2">
+                                        <h5 className="font-bold text-xs text-slate-950 flex items-center gap-2">
+                                          <i className="fas fa-layer-group text-indigo-600"></i>
+                                          <span>{lang === 'ar' ? `تفاصيل وأوصاف خيارات المنتج (${prod.variants?.length} خيارات متاحة):` : `Ürün Seçenekleri ve Açıklamaları (${prod.variants?.length}):`}</span>
+                                        </h5>
+                                        <button
+                                          type="button"
+                                          onClick={() => handleOpenEditor(prod)}
+                                          className="text-[10px] text-indigo-600 hover:underline font-bold flex items-center gap-1 cursor-pointer"
+                                        >
+                                          <i className="fas fa-pen-to-square"></i>
+                                          <span>{lang === 'ar' ? 'تعديل الخيارات' : 'Varyantları Düzenle'}</span>
+                                        </button>
+                                      </div>
+                                      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5 text-start">
+                                        {prod.variants?.map((v, vIdx) => (
+                                          <div key={v.id || vIdx} className="p-2.5 rounded-lg border border-slate-200 bg-slate-50/60 text-xs space-y-1.5">
+                                            <div className="flex items-center justify-between font-bold text-slate-800">
+                                              <span>{v.nameAr}</span>
+                                              <span dir="ltr" className="font-mono text-emerald-600 font-black">{v.price} ₺</span>
+                                            </div>
+                                            <div className="text-[10px] text-slate-500 font-mono">
+                                              SKU: {v.sku || v.id} {v.ebat ? `| 📐 ${v.ebat}` : ''} {v.material ? `| 🧵 ${v.material}` : ''}
+                                            </div>
+                                            {v.descAr ? (
+                                              <p className="text-[11px] text-slate-600 bg-white p-2 rounded border border-slate-100 leading-relaxed whitespace-pre-line">
+                                                📝 {v.descAr}
+                                              </p>
+                                            ) : (
+                                              <p className="text-[10px] text-slate-400 italic">
+                                                {lang === 'ar' ? 'لا يوجد وصف منفصل (يتبع الوصف العام)' : 'Özel açıklama yok'}
+                                              </p>
+                                            )}
+                                          </div>
+                                        ))}
+                                      </div>
+                                    </div>
+                                  </td>
+                                </tr>
+                              )}
+                            </React.Fragment>
+                          );
                           })
                         )}
                       </tbody>
@@ -2347,63 +5793,195 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
                   </div>
                 </div>
 
-                {/* Supplier Comparison Mini Table */}
-                <div className="bg-slate-50 p-3 rounded-2xl border border-slate-200 space-y-2">
-                  <span className="font-bold text-slate-700 text-[11px] block">
-                    {lang === 'ar' ? 'مقارنة أسعار الموردين والمطابع الخارجية (سري للمدير):' : 'Tedarikçi Fiyat Karşılaştırması:'}
-                  </span>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                    <div>
-                      <input
-                        type="text"
-                        placeholder="اسم المورد 1"
-                        value={formSupplier1Name}
-                        onChange={(e) => setFormSupplier1Name(e.target.value)}
-                        className="w-full bg-white border border-slate-200 rounded-lg p-2 text-[11px] mb-1 font-bold"
-                      />
+                {/* Supplier Comparison Section */}
+                <div className="bg-slate-50 p-4 rounded-2xl border border-slate-200 space-y-4">
+                  <div className="flex items-center justify-between">
+                    <span className="font-black text-slate-800 text-xs flex items-center gap-2">
+                      <i className="fas fa-print text-emerald-600"></i>
+                      <span>{lang === 'ar' ? 'أسعار التكلفة لدى المطابع والموردين المعتمدين (سري للأدمن):' : 'Tedarikçi & Matbaa Maliyet Fiyatları:'}</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFormCustomSuppliers(prev => [
+                          ...prev,
+                          { id: `cs_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`, name: '', costTRY: '', costUSD: '' }
+                        ]);
+                      }}
+                      className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-[11px] font-black transition flex items-center gap-1 cursor-pointer shadow-2xs"
+                    >
+                      <i className="fas fa-plus text-[10px]"></i>
+                      <span>{lang === 'ar' ? 'إضافة مطبعة إضافية' : 'Ek Matbaa Ekle'}</span>
+                    </button>
+                  </div>
+
+                  {/* Named Print Houses Grid */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                    {/* Toraman */}
+                    <div className="bg-white p-2.5 rounded-xl border border-slate-200 space-y-1">
+                      <label className="text-[11px] font-extrabold text-slate-800 block">Toraman (₺)</label>
                       <input
                         type="number"
-                        placeholder="السعر (₺TRY)"
-                        value={formSupplier1CostTRY}
-                        onChange={(e) => setFormSupplier1CostTRY(e.target.value)}
-                        className="w-full bg-white border border-slate-200 rounded-lg p-2 text-[11px] font-mono"
+                        placeholder="سعر Toraman (₺)"
+                        value={formSupplierToramanCostTRY}
+                        onChange={(e) => setFormSupplierToramanCostTRY(e.target.value)}
+                        className="w-full bg-slate-50 border border-slate-200 rounded-lg p-2 text-xs font-mono font-bold"
                       />
                     </div>
 
-                    <div>
-                      <input
-                        type="text"
-                        placeholder="اسم المورد 2"
-                        value={formSupplier2Name}
-                        onChange={(e) => setFormSupplier2Name(e.target.value)}
-                        className="w-full bg-white border border-slate-200 rounded-lg p-2 text-[11px] mb-1 font-bold"
-                      />
+                    {/* Turmatsan */}
+                    <div className="bg-white p-2.5 rounded-xl border border-slate-200 space-y-1">
+                      <label className="text-[11px] font-extrabold text-slate-800 block">Turmatsan (₺)</label>
                       <input
                         type="number"
-                        placeholder="السعر (₺TRY)"
-                        value={formSupplier2CostTRY}
-                        onChange={(e) => setFormSupplier2CostTRY(e.target.value)}
-                        className="w-full bg-white border border-slate-200 rounded-lg p-2 text-[11px] font-mono"
+                        placeholder="سعر Turmatsan (₺)"
+                        value={formSupplierTurmatsanCostTRY}
+                        onChange={(e) => setFormSupplierTurmatsanCostTRY(e.target.value)}
+                        className="w-full bg-slate-50 border border-slate-200 rounded-lg p-2 text-xs font-mono font-bold"
                       />
                     </div>
 
-                    <div>
-                      <input
-                        type="text"
-                        placeholder="اسم المورد 3"
-                        value={formSupplier3Name}
-                        onChange={(e) => setFormSupplier3Name(e.target.value)}
-                        className="w-full bg-white border border-slate-200 rounded-lg p-2 text-[11px] mb-1 font-bold"
-                      />
+                    {/* SENTEZ */}
+                    <div className="bg-white p-2.5 rounded-xl border border-slate-200 space-y-1">
+                      <label className="text-[11px] font-extrabold text-slate-800 block">SENTEZ (₺)</label>
                       <input
                         type="number"
-                        placeholder="السعر (₺TRY)"
-                        value={formSupplier3CostTRY}
-                        onChange={(e) => setFormSupplier3CostTRY(e.target.value)}
-                        className="w-full bg-white border border-slate-200 rounded-lg p-2 text-[11px] font-mono"
+                        placeholder="سعر SENTEZ (₺)"
+                        value={formSupplierSentezCostTRY}
+                        onChange={(e) => setFormSupplierSentezCostTRY(e.target.value)}
+                        className="w-full bg-slate-50 border border-slate-200 rounded-lg p-2 text-xs font-mono font-bold"
                       />
+                    </div>
+
+                    {/* Vinilturk */}
+                    <div className="bg-white p-2.5 rounded-xl border border-slate-200 space-y-1.5">
+                      <label className="text-[11px] font-extrabold text-slate-800 block">Vinilturk (₺ / $)</label>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <input
+                          type="number"
+                          placeholder="₺ TRY"
+                          value={formSupplierVinilturkCostTRY}
+                          onChange={(e) => setFormSupplierVinilturkCostTRY(e.target.value)}
+                          className="w-full bg-slate-50 border border-slate-200 rounded-lg p-1.5 text-xs font-mono font-bold"
+                        />
+                        <input
+                          type="number"
+                          placeholder="$ USD"
+                          value={formSupplierVinilturkCostUSD}
+                          onChange={(e) => setFormSupplierVinilturkCostUSD(e.target.value)}
+                          className="w-full bg-slate-50 border border-slate-200 rounded-lg p-1.5 text-xs font-mono font-bold"
+                        />
+                      </div>
+                    </div>
+
+                    {/* Prestij */}
+                    <div className="bg-white p-2.5 rounded-xl border border-slate-200 space-y-1.5">
+                      <label className="text-[11px] font-extrabold text-slate-800 block">Prestij (₺ / $)</label>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <input
+                          type="number"
+                          placeholder="₺ TRY"
+                          value={formSupplierPrestijCostTRY}
+                          onChange={(e) => setFormSupplierPrestijCostTRY(e.target.value)}
+                          className="w-full bg-slate-50 border border-slate-200 rounded-lg p-1.5 text-xs font-mono font-bold"
+                        />
+                        <input
+                          type="number"
+                          placeholder="$ USD"
+                          value={formSupplierPrestijCostUSD}
+                          onChange={(e) => setFormSupplierPrestijCostUSD(e.target.value)}
+                          className="w-full bg-slate-50 border border-slate-200 rounded-lg p-1.5 text-xs font-mono font-bold"
+                        />
+                      </div>
+                    </div>
+
+                    {/* Teknobaski */}
+                    <div className="bg-white p-2.5 rounded-xl border border-slate-200 space-y-1.5">
+                      <label className="text-[11px] font-extrabold text-slate-800 block">Teknobaski (₺ / $)</label>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <input
+                          type="number"
+                          placeholder="₺ TRY"
+                          value={formSupplierTeknobaskiCostTRY}
+                          onChange={(e) => setFormSupplierTeknobaskiCostTRY(e.target.value)}
+                          className="w-full bg-slate-50 border border-slate-200 rounded-lg p-1.5 text-xs font-mono font-bold"
+                        />
+                        <input
+                          type="number"
+                          placeholder="$ USD"
+                          value={formSupplierTeknobaskiCostUSD}
+                          onChange={(e) => setFormSupplierTeknobaskiCostUSD(e.target.value)}
+                          className="w-full bg-slate-50 border border-slate-200 rounded-lg p-1.5 text-xs font-mono font-bold"
+                        />
+                      </div>
                     </div>
                   </div>
+
+                  {/* Dynamic Custom Suppliers */}
+                  {formCustomSuppliers.length > 0 && (
+                    <div className="space-y-2 pt-2 border-t border-slate-200">
+                      <span className="text-[11px] font-extrabold text-slate-700 block">
+                        {lang === 'ar' ? 'المطابع الإضافية المخصصة لهذا المنتج:' : 'Ekstra Özel Matbaalar:'}
+                      </span>
+                      <div className="space-y-2">
+                        {formCustomSuppliers.map((cs, idx) => (
+                          <div key={cs.id} className="flex items-center gap-2 bg-white p-2 rounded-xl border border-slate-200 shadow-2xs">
+                            <input
+                              type="text"
+                              placeholder="اسم المطبعة (مثال: مطبعة القدس)"
+                              value={cs.name}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setFormCustomSuppliers(prev => {
+                                  const next = [...prev];
+                                  next[idx].name = val;
+                                  return next;
+                                });
+                              }}
+                              className="flex-1 bg-slate-50 border border-slate-200 rounded-lg p-1.5 text-xs font-bold"
+                            />
+                            <input
+                              type="number"
+                              placeholder="التكلفة (₺TRY)"
+                              value={cs.costTRY}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setFormCustomSuppliers(prev => {
+                                  const next = [...prev];
+                                  next[idx].costTRY = val;
+                                  return next;
+                                });
+                              }}
+                              className="w-28 bg-slate-50 border border-slate-200 rounded-lg p-1.5 text-xs font-mono font-bold"
+                            />
+                            <input
+                              type="number"
+                              placeholder="التكلفة ($USD)"
+                              value={cs.costUSD}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setFormCustomSuppliers(prev => {
+                                  const next = [...prev];
+                                  next[idx].costUSD = val;
+                                  return next;
+                                });
+                              }}
+                              className="w-28 bg-slate-50 border border-slate-200 rounded-lg p-1.5 text-xs font-mono font-bold"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setFormCustomSuppliers(prev => prev.filter((_, i) => i !== idx));
+                              }}
+                              className="p-1.5 text-rose-500 hover:bg-rose-50 rounded-lg"
+                            >
+                              <i className="fas fa-trash text-xs"></i>
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -2475,7 +6053,7 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
                   <div className="flex items-center gap-2">
                     <i className="fas fa-layer-group text-indigo-600"></i>
                     <div>
-                      <h4 className="font-black text-indigo-950 text-xs">
+                      <h4 className="font-black text-slate-950 text-xs">
                         {lang === 'ar' ? '4. خيارات ومقاسات المنتج (Product Variants & Options)' : '4. Ürün Varyantları'}
                       </h4>
                       <p className="text-[11px] text-indigo-600 font-medium">
@@ -2512,7 +6090,7 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
                   <div className="bg-white rounded-xl border border-indigo-100 overflow-hidden">
                     <table className="w-full text-xs">
                       <thead>
-                        <tr className="bg-indigo-50/70 border-b border-indigo-100 text-[10px] font-black text-indigo-900">
+                        <tr className="bg-indigo-50/70 border-b border-indigo-100 text-[10px] font-black text-slate-900">
                           <th className="p-2.5 text-start">{lang === 'ar' ? 'اسم الخيار (عربي / تركي)' : 'Varyant Adı'}</th>
                           <th className="p-2.5 text-start">{lang === 'ar' ? 'كود SKU' : 'SKU'}</th>
                           <th className="p-2.5 text-start">{lang === 'ar' ? 'المقاس / الخامة' : 'Ölçü / Materyal'}</th>
@@ -2531,8 +6109,8 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
                             </td>
                             <td className="p-2.5 font-mono font-bold text-slate-600">{v.sku || v.id}</td>
                             <td className="p-2.5 text-slate-600">{v.ebat || v.material || '-'}</td>
-                            <td className="p-2.5 font-mono font-black text-emerald-600">{v.price} ₺</td>
-                            <td className="p-2.5 font-mono text-slate-500">{v.costPriceTRY ? `${v.costPriceTRY} ₺` : '-'}</td>
+                            <td dir="ltr" className="p-2.5 font-mono font-black text-emerald-600">{v.price} ₺</td>
+                            <td dir="ltr" className="p-2.5 font-mono text-slate-500">{v.costPriceTRY ? `${v.costPriceTRY} ₺` : '-'}</td>
                             <td className="p-2.5 font-mono">{v.stock ?? 100}</td>
                             <td className="p-2.5 text-end">
                               <div className="flex items-center justify-end gap-1">
@@ -2713,54 +6291,458 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
               </div>
 
               {/* Section 6: Descriptions & AI Translation */}
-              <div className="space-y-3">
-                <div className="flex items-center justify-between border-b border-slate-100 pb-2">
-                  <h4 className="font-black text-slate-900 text-xs flex items-center gap-2">
-                    <i className="fas fa-pen-nib text-emerald-600"></i>
-                    <span>{lang === 'ar' ? '6. الوصف والشرح التسويقي' : '6. Ürün Açıklaması'}</span>
-                  </h4>
-                  <div className="flex items-center gap-2">
+              <div className="space-y-4 bg-slate-50/50 border border-slate-200/90 rounded-2xl p-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200/80 pb-3">
+                  <div>
+                    <h4 className="font-black text-slate-900 text-xs sm:text-sm flex items-center gap-2">
+                      <i className="fas fa-pen-nib text-emerald-600"></i>
+                      <span>{lang === 'ar' ? '6. الوصف والشرح التسويقي الاحترافي' : '6. Ürün Açıklaması'}</span>
+                    </h4>
+                    <p className="text-[10px] text-slate-500 mt-0.5">
+                      {lang === 'ar' ? 'توليد نصوص إعلانية بتصاميم متعددة مع إمكانية إعادة التوليد والترجمة التلقائية.' : 'AI destekli açıklama oluşturma ve çift dilli çeviri.'}
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                    {/* Both Languages Button */}
+                    <button
+                      type="button"
+                      onClick={handleGenerateBothAiDescriptions}
+                      disabled={isGeneratingBothAi || isGeneratingAiDescAr || isGeneratingAiDescTr}
+                      className="px-2.5 py-1 bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700 text-white rounded-lg text-[10px] font-black shadow-2xs flex items-center gap-1 transition cursor-pointer active:scale-95 disabled:opacity-50"
+                      title={lang === 'ar' ? 'توليد الوصفين معاً (عربي + تركي)' : 'İki dilde açıklama üret'}
+                    >
+                      <i className={`fas ${isGeneratingBothAi ? 'fa-spinner fa-spin' : 'fa-wand-magic-sparkles'}`}></i>
+                      <span>{lang === 'ar' ? 'توليد الوصفين معاً ✨' : 'İki Dilde Üret ✨'}</span>
+                    </button>
+
+                    {/* Arabic Generation / Retry */}
                     <button
                       type="button"
                       onClick={() => handleGenerateAiDescription('ar')}
-                      disabled={isGeneratingAiDescAr}
-                      className="px-2.5 py-1 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 rounded-lg text-[10px] font-bold flex items-center gap-1 transition cursor-pointer"
+                      disabled={isGeneratingAiDescAr || isGeneratingBothAi}
+                      className="px-2 py-1 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300/80 rounded-lg text-[10px] font-bold flex items-center gap-1 transition cursor-pointer active:scale-95 disabled:opacity-50"
                     >
-                      <i className={`fas ${isGeneratingAiDescAr ? 'fa-spinner fa-spin' : 'fa-sparkles'}`}></i>
-                      <span>{lang === 'ar' ? 'توليد عربي (AI)' : 'Arapça AI'}</span>
+                      <i className={`fas ${isGeneratingAiDescAr ? 'fa-spinner fa-spin' : 'fa-rotate'}`}></i>
+                      <span>{lang === 'ar' ? (retryCountAr > 0 ? `إعادة العربي (#${retryCountAr + 1})` : 'توليد عربي (AI)') : 'Arapça Üret'}</span>
                     </button>
+
+                    {/* Turkish Generation / Retry */}
                     <button
                       type="button"
                       onClick={() => handleGenerateAiDescription('tr')}
-                      disabled={isGeneratingAiDescTr}
-                      className="px-2.5 py-1 bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-200 rounded-lg text-[10px] font-bold flex items-center gap-1 transition cursor-pointer"
+                      disabled={isGeneratingAiDescTr || isGeneratingBothAi}
+                      className="px-2 py-1 bg-blue-50 hover:bg-blue-100 text-slate-900 border border-blue-300/80 rounded-lg text-[10px] font-bold flex items-center gap-1 transition cursor-pointer active:scale-95 disabled:opacity-50"
                     >
-                      <i className={`fas ${isGeneratingAiDescTr ? 'fa-spinner fa-spin' : 'fa-sparkles'}`}></i>
-                      <span>{lang === 'ar' ? 'توليد تركي (AI)' : 'Türkçe AI'}</span>
+                      <i className={`fas ${isGeneratingAiDescTr ? 'fa-spinner fa-spin' : 'fa-rotate'}`}></i>
+                      <span>{lang === 'ar' ? (retryCountTr > 0 ? `إعادة التركي (#${retryCountTr + 1})` : 'توليد تركي (AI)') : 'Türkçe Üret'}</span>
                     </button>
                   </div>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block font-bold text-slate-700 mb-1">{lang === 'ar' ? 'الوصف (باللغة العربية)' : 'Açıklama (Arapça)'}</label>
+                  {/* Arabic Box */}
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between">
+                      <label className="block font-black text-slate-800 text-xs flex items-center gap-1">
+                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+                        <span>{lang === 'ar' ? 'الوصف (باللغة العربية)' : 'Açıklama (Arapça)'}</span>
+                      </label>
+
+                      {formDescTr?.trim() && (
+                        <button
+                          type="button"
+                          onClick={() => handleTranslateDescription('tr')}
+                          disabled={isTranslatingDesc}
+                          className="text-[11px] font-bold text-teal-700 bg-teal-50 hover:bg-teal-100 border border-teal-200/80 px-1.5 py-0.5 rounded-md transition flex items-center gap-1 cursor-pointer"
+                        >
+                          <i className={`fas ${isTranslatingDesc ? 'fa-spinner fa-spin' : 'fa-language'}`}></i>
+                          <span>{lang === 'ar' ? 'ترجمة من التركية 🌐' : 'Türkçeden Çevir'}</span>
+                        </button>
+                      )}
+                    </div>
                     <textarea
                       rows={4}
                       value={formDescAr}
                       onChange={(e) => setFormDescAr(e.target.value)}
                       placeholder="اكتب مواصفات المنتج ومميزاته بالتفصيل..."
-                      className="w-full border border-slate-200 rounded-xl p-2.5 text-xs font-medium focus:border-emerald-500 focus:outline-hidden"
+                      className="w-full border border-slate-200/90 bg-white rounded-xl p-2.5 text-xs font-medium focus:border-emerald-500 focus:ring-2 focus:ring-emerald-200 focus:outline-hidden leading-relaxed shadow-2xs"
                     />
                   </div>
 
-                  <div>
-                    <label className="block font-bold text-slate-700 mb-1">{lang === 'ar' ? 'الوصف (باللغة التركية)' : 'Açıklama (Türkçe)'}</label>
+                  {/* Turkish Box */}
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between">
+                      <label className="block font-black text-slate-800 text-xs flex items-center gap-1">
+                        <span className="w-1.5 h-1.5 rounded-full bg-blue-500"></span>
+                        <span>{lang === 'ar' ? 'الوصف (باللغة التركية)' : 'Açıklama (Türkçe)'}</span>
+                      </label>
+
+                      {formDescAr?.trim() && (
+                        <button
+                          type="button"
+                          onClick={() => handleTranslateDescription('ar')}
+                          disabled={isTranslatingDesc}
+                          className="text-[11px] font-bold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200/80 px-1.5 py-0.5 rounded-md transition flex items-center gap-1 cursor-pointer"
+                        >
+                          <i className={`fas ${isTranslatingDesc ? 'fa-spinner fa-spin' : 'fa-language'}`}></i>
+                          <span>{lang === 'ar' ? 'ترجمة من العربية 🌐' : 'Arapçadan Çevir'}</span>
+                        </button>
+                      )}
+                    </div>
                     <textarea
                       rows={4}
                       value={formDescTr}
                       onChange={(e) => setFormDescTr(e.target.value)}
                       placeholder="Ürün özelliklerini detaylı yazın..."
-                      className="w-full border border-slate-200 rounded-xl p-2.5 text-xs font-medium focus:border-emerald-500 focus:outline-hidden"
+                      className="w-full border border-slate-200/90 bg-white rounded-xl p-2.5 text-xs font-medium focus:border-blue-500 focus:ring-2 focus:ring-blue-200 focus:outline-hidden leading-relaxed shadow-2xs"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Section 6B: Expanded Product Description */}
+              <div className="space-y-3 bg-slate-50/70 border border-slate-200/90 rounded-2xl p-4">
+                <div className="flex items-center justify-between border-b border-slate-200/80 pb-2">
+                  <h4 className="font-black text-slate-900 text-xs sm:text-sm flex items-center gap-2">
+                    <i className="fas fa-file-alt text-indigo-600"></i>
+                    <span>{lang === 'ar' ? 'الوصف الموسّع والشامل للمنتج' : 'Detaylı & Genişletilmiş Ürün Açıklaması'}</span>
+                  </h4>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {/* Arabic Expanded Description */}
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between">
+                      <label className="block font-bold text-slate-700 text-xs">
+                        {lang === 'ar' ? 'الوصف الموسّع (عربي)' : 'Genişletilmiş Açıklama (Arapça)'}
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => handleAiEnhanceField('expandedDescAr')}
+                        disabled={Boolean(enhancingFields['expandedDescAr'])}
+                        className="text-[11px] font-black text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200/80 px-1.5 py-0.5 rounded flex items-center gap-1 transition cursor-pointer"
+                      >
+                        <i className={`fas ${enhancingFields['expandedDescAr'] ? 'fa-spinner fa-spin' : 'fa-wand-magic-sparkles'} text-indigo-600`}></i>
+                        <span>{lang === 'ar' ? 'عصا سحرية 🪄' : 'Sihirli Değnek 🪄'}</span>
+                      </button>
+                    </div>
+                    <textarea
+                      rows={3}
+                      value={formExpandedDescAr}
+                      onChange={(e) => setFormExpandedDescAr(e.target.value)}
+                      placeholder="وصف تفصيلي شامل..."
+                      className="w-full border border-slate-300 rounded-xl p-2.5 text-xs bg-white focus:outline-hidden leading-relaxed shadow-2xs"
+                    />
+                  </div>
+
+                  {/* Turkish Expanded Description */}
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between">
+                      <label className="block font-bold text-slate-700 text-xs">
+                        {lang === 'ar' ? 'الوصف الموسّع (تركي)' : 'Genişletilmiş Açıklama (Türkçe)'}
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => handleAiEnhanceField('expandedDescTr')}
+                        disabled={Boolean(enhancingFields['expandedDescTr'])}
+                        className="text-[11px] font-black text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200/80 px-1.5 py-0.5 rounded flex items-center gap-1 transition cursor-pointer"
+                      >
+                        <i className={`fas ${enhancingFields['expandedDescTr'] ? 'fa-spinner fa-spin' : 'fa-wand-magic-sparkles'} text-indigo-600`}></i>
+                        <span>{lang === 'ar' ? 'عصا سحرية 🪄' : 'Sihirli Değnek 🪄'}</span>
+                      </button>
+                    </div>
+                    <textarea
+                      rows={3}
+                      value={formExpandedDescTr}
+                      onChange={(e) => setFormExpandedDescTr(e.target.value)}
+                      placeholder="Genişletilmiş ürün açıklaması..."
+                      className="w-full border border-slate-300 rounded-xl p-2.5 text-xs bg-white focus:outline-hidden leading-relaxed shadow-2xs"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Section 6C: SEO Fields */}
+              <div className="space-y-3 bg-purple-50/40 border border-purple-100 rounded-2xl p-4">
+                <div className="flex items-center justify-between border-b border-purple-100 pb-2">
+                  <h4 className="font-black text-slate-900 text-xs flex items-center gap-2">
+                    <i className="fas fa-search text-purple-600"></i>
+                    <span>{lang === 'ar' ? 'تحسين محركات البحث والـ SEO' : 'SEO Ayarları'}</span>
+                  </h4>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {/* SEO Title */}
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between">
+                      <label className="block font-bold text-slate-700 text-xs">
+                        {lang === 'ar' ? 'عنوان SEO Title' : 'SEO Başlığı'}
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => handleAiEnhanceField('seoTitle')}
+                        disabled={Boolean(enhancingFields['seoTitle'])}
+                        className="text-[11px] font-black text-purple-700 bg-purple-100 hover:bg-purple-200 border border-purple-200 px-1.5 py-0.5 rounded flex items-center gap-1 transition cursor-pointer"
+                      >
+                        <i className={`fas ${enhancingFields['seoTitle'] ? 'fa-spinner fa-spin' : 'fa-wand-magic-sparkles'} text-purple-600`}></i>
+                        <span>{lang === 'ar' ? 'عصا سحرية 🪄' : 'Sihirli Değnek 🪄'}</span>
+                      </button>
+                    </div>
+                    <input
+                      type="text"
+                      value={formSeoTitle}
+                      onChange={(e) => setFormSeoTitle(e.target.value)}
+                      placeholder="عنوان SEO..."
+                      className="w-full border border-slate-300 rounded-xl p-2 text-xs font-bold bg-white focus:outline-hidden shadow-2xs"
+                    />
+                  </div>
+
+                  {/* SEO Keywords */}
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between">
+                      <label className="block font-bold text-slate-700 text-xs">
+                        {lang === 'ar' ? 'الكلمات المفتاحية Keywords' : 'Anahtar Kelimeler'}
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => handleAiEnhanceField('keywords')}
+                        disabled={Boolean(enhancingFields['keywords'])}
+                        className="text-[11px] font-black text-purple-700 bg-purple-100 hover:bg-purple-200 border border-purple-200 px-1.5 py-0.5 rounded flex items-center gap-1 transition cursor-pointer"
+                      >
+                        <i className={`fas ${enhancingFields['keywords'] ? 'fa-spinner fa-spin' : 'fa-wand-magic-sparkles'} text-purple-600`}></i>
+                        <span>{lang === 'ar' ? 'عصا سحرية 🪄' : 'Sihirli Değnek 🪄'}</span>
+                      </button>
+                    </div>
+                    <input
+                      type="text"
+                      value={formKeywords}
+                      onChange={(e) => setFormKeywords(e.target.value)}
+                      placeholder="كلمات مفتاحية..."
+                      className="w-full border border-slate-300 rounded-xl p-2 text-xs font-bold bg-white focus:outline-hidden shadow-2xs"
+                    />
+                  </div>
+
+                  {/* SEO Meta Description */}
+                  <div className="col-span-1 sm:col-span-2 space-y-1">
+                    <div className="flex items-center justify-between">
+                      <label className="block font-bold text-slate-700 text-xs">
+                        {lang === 'ar' ? 'وصف الميتا SEO Meta Description' : 'Meta Açıklaması'}
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => handleAiEnhanceField('seoMetaDesc')}
+                        disabled={Boolean(enhancingFields['seoMetaDesc'])}
+                        className="text-[11px] font-black text-purple-700 bg-purple-100 hover:bg-purple-200 border border-purple-200 px-1.5 py-0.5 rounded flex items-center gap-1 transition cursor-pointer"
+                      >
+                        <i className={`fas ${enhancingFields['seoMetaDesc'] ? 'fa-spinner fa-spin' : 'fa-wand-magic-sparkles'} text-purple-600`}></i>
+                        <span>{lang === 'ar' ? 'عصا سحرية 🪄' : 'Sihirli Değnek 🪄'}</span>
+                      </button>
+                    </div>
+                    <textarea
+                      rows={2}
+                      value={formSeoMetaDesc}
+                      onChange={(e) => setFormSeoMetaDesc(e.target.value)}
+                      placeholder="وصف ميتا..."
+                      className="w-full border border-slate-300 rounded-xl p-2 text-xs bg-white focus:outline-hidden shadow-2xs"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Section 6D: Logistics Fields */}
+              <div className="space-y-3 bg-amber-50/40 border border-amber-100 rounded-2xl p-4">
+                <div className="flex items-center justify-between border-b border-amber-100 pb-2">
+                  <h4 className="font-black text-slate-900 text-xs flex items-center gap-2">
+                    <i className="fas fa-truck text-amber-600"></i>
+                    <span>{lang === 'ar' ? 'الحقول اللوجستية ومعلومات الشحن والوزن' : 'Lojistik & Kargo'}</span>
+                  </h4>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {/* Prep Time */}
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between">
+                      <label className="block font-bold text-slate-700 text-xs">
+                        {lang === 'ar' ? 'وقت التحضير Prep Time' : 'Hazırlık Süresi'}
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => handleAiEnhanceField('prepTime')}
+                        disabled={Boolean(enhancingFields['prepTime'])}
+                        className="text-[11px] font-black text-amber-800 bg-amber-100 hover:bg-amber-200 border border-amber-200 px-1.5 py-0.5 rounded flex items-center gap-1 transition cursor-pointer"
+                      >
+                        <i className={`fas ${enhancingFields['prepTime'] ? 'fa-spinner fa-spin' : 'fa-wand-magic-sparkles'} text-amber-600`}></i>
+                        <span>{lang === 'ar' ? 'عصا سحرية 🪄' : 'Sihirli Değnek 🪄'}</span>
+                      </button>
+                    </div>
+                    <input
+                      type="text"
+                      value={formPrepTime}
+                      onChange={(e) => setFormPrepTime(e.target.value)}
+                      placeholder="1-2 يوم عمل"
+                      className="w-full border border-slate-300 rounded-xl p-2 text-xs font-bold bg-white focus:outline-hidden shadow-2xs"
+                    />
+                  </div>
+
+                  {/* Weight in kg */}
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between">
+                      <label className="block font-bold text-slate-700 text-xs">
+                        {lang === 'ar' ? 'الوزن (كجم)' : 'Ağırlık (Kg)'}
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => handleAiEnhanceField('weightKg')}
+                        disabled={Boolean(enhancingFields['weightKg'])}
+                        className="text-[11px] font-black text-amber-800 bg-amber-100 hover:bg-amber-200 border border-amber-200 px-1.5 py-0.5 rounded flex items-center gap-1 transition cursor-pointer"
+                      >
+                        <i className={`fas ${enhancingFields['weightKg'] ? 'fa-spinner fa-spin' : 'fa-wand-magic-sparkles'} text-amber-600`}></i>
+                        <span>{lang === 'ar' ? 'عصا سحرية 🪄' : 'Sihirli Değnek 🪄'}</span>
+                      </button>
+                    </div>
+                    <input
+                      type="text"
+                      value={formWeightKg}
+                      onChange={(e) => setFormWeightKg(e.target.value)}
+                      placeholder="0.5 كجم"
+                      className="w-full border border-slate-300 rounded-xl p-2 text-xs font-bold bg-white focus:outline-hidden shadow-2xs"
+                    />
+                  </div>
+
+                  {/* Shipping Info */}
+                  <div className="col-span-1 sm:col-span-2 space-y-1">
+                    <div className="flex items-center justify-between">
+                      <label className="block font-bold text-slate-700 text-xs">
+                        {lang === 'ar' ? 'معلومات الإنتاج والشحن' : 'Kargo Bilgisi'}
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => handleAiEnhanceField('shippingInfo')}
+                        disabled={Boolean(enhancingFields['shippingInfo'])}
+                        className="text-[11px] font-black text-amber-800 bg-amber-100 hover:bg-amber-200 border border-amber-200 px-1.5 py-0.5 rounded flex items-center gap-1 transition cursor-pointer"
+                      >
+                        <i className={`fas ${enhancingFields['shippingInfo'] ? 'fa-spinner fa-spin' : 'fa-wand-magic-sparkles'} text-amber-600`}></i>
+                        <span>{lang === 'ar' ? 'عصا سحرية 🪄' : 'Sihirli Değnek 🪄'}</span>
+                      </button>
+                    </div>
+                    <textarea
+                      rows={2}
+                      value={formShippingInfo}
+                      onChange={(e) => setFormShippingInfo(e.target.value)}
+                      placeholder="معلومات الشحن والإنتاج..."
+                      className="w-full border border-slate-300 rounded-xl p-2 text-xs bg-white focus:outline-hidden shadow-2xs"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Section 6E: Internal Operations */}
+              <div className="space-y-3 bg-slate-100/80 border border-slate-200 rounded-2xl p-4">
+                <div className="flex items-center justify-between border-b border-slate-200 pb-2">
+                  <h4 className="font-black text-slate-900 text-xs flex items-center gap-2">
+                    <i className="fas fa-user-shield text-slate-700"></i>
+                    <span>{lang === 'ar' ? 'الحقول الإدارية والعمليات الداخلية' : 'İç Operasyon'}</span>
+                  </h4>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {/* Supplier */}
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between">
+                      <label className="block font-bold text-slate-700 text-xs">
+                        {lang === 'ar' ? 'المورد / المطبعة' : 'Tedarikçi'}
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => handleAiEnhanceField('supplier')}
+                        disabled={Boolean(enhancingFields['supplier'])}
+                        className="text-[11px] font-black text-slate-700 bg-slate-200 hover:bg-slate-300 border border-slate-300 px-1.5 py-0.5 rounded flex items-center gap-1 transition cursor-pointer"
+                      >
+                        <i className={`fas ${enhancingFields['supplier'] ? 'fa-spinner fa-spin' : 'fa-wand-magic-sparkles'} text-slate-600`}></i>
+                        <span>{lang === 'ar' ? 'عصا سحرية 🪄' : 'Sihirli Değnek 🪄'}</span>
+                      </button>
+                    </div>
+                    <input
+                      type="text"
+                      value={formSupplier}
+                      onChange={(e) => setFormSupplier(e.target.value)}
+                      placeholder="المورد..."
+                      className="w-full border border-slate-300 rounded-xl p-2 text-xs font-bold bg-white focus:outline-hidden shadow-2xs"
+                    />
+                  </div>
+
+                  {/* Print Type */}
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between">
+                      <label className="block font-bold text-slate-700 text-xs">
+                        {lang === 'ar' ? 'نوع المطبوعات' : 'Baskı Türü'}
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => handleAiEnhanceField('printType')}
+                        disabled={Boolean(enhancingFields['printType'])}
+                        className="text-[11px] font-black text-slate-700 bg-slate-200 hover:bg-slate-300 border border-slate-300 px-1.5 py-0.5 rounded flex items-center gap-1 transition cursor-pointer"
+                      >
+                        <i className={`fas ${enhancingFields['printType'] ? 'fa-spinner fa-spin' : 'fa-wand-magic-sparkles'} text-slate-600`}></i>
+                        <span>{lang === 'ar' ? 'عصا سحرية 🪄' : 'Sihirli Değnek 🪄'}</span>
+                      </button>
+                    </div>
+                    <input
+                      type="text"
+                      value={formPrintType}
+                      onChange={(e) => setFormPrintType(e.target.value)}
+                      placeholder="أوفست CMYK..."
+                      className="w-full border border-slate-300 rounded-xl p-2 text-xs font-bold bg-white focus:outline-hidden shadow-2xs"
+                    />
+                  </div>
+
+                  {/* Internal Notes */}
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between">
+                      <label className="block font-bold text-slate-700 text-xs">
+                        {lang === 'ar' ? 'ملاحظات داخلية' : 'İç Notlar'}
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => handleAiEnhanceField('internalNotes')}
+                        disabled={Boolean(enhancingFields['internalNotes'])}
+                        className="text-[11px] font-black text-slate-700 bg-slate-200 hover:bg-slate-300 border border-slate-300 px-1.5 py-0.5 rounded flex items-center gap-1 transition cursor-pointer"
+                      >
+                        <i className={`fas ${enhancingFields['internalNotes'] ? 'fa-spinner fa-spin' : 'fa-wand-magic-sparkles'} text-slate-600`}></i>
+                        <span>{lang === 'ar' ? 'عصا سحرية 🪄' : 'Sihirli Değnek 🪄'}</span>
+                      </button>
+                    </div>
+                    <textarea
+                      rows={2}
+                      value={formInternalNotes}
+                      onChange={(e) => setFormInternalNotes(e.target.value)}
+                      placeholder="ملاحظات ورشة وربحية..."
+                      className="w-full border border-slate-300 rounded-xl p-2 text-xs bg-white focus:outline-hidden shadow-2xs"
+                    />
+                  </div>
+
+                  {/* Dev Notes */}
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between">
+                      <label className="block font-bold text-slate-700 text-xs">
+                        {lang === 'ar' ? 'ملاحظات برمجة' : 'Dev Notları'}
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => handleAiEnhanceField('devNotes')}
+                        disabled={Boolean(enhancingFields['devNotes'])}
+                        className="text-[11px] font-black text-slate-700 bg-slate-200 hover:bg-slate-300 border border-slate-300 px-1.5 py-0.5 rounded flex items-center gap-1 transition cursor-pointer"
+                      >
+                        <i className={`fas ${enhancingFields['devNotes'] ? 'fa-spinner fa-spin' : 'fa-wand-magic-sparkles'} text-slate-600`}></i>
+                        <span>{lang === 'ar' ? 'عصا سحرية 🪄' : 'Sihirli Değnek 🪄'}</span>
+                      </button>
+                    </div>
+                    <textarea
+                      rows={2}
+                      value={formDevNotes}
+                      onChange={(e) => setFormDevNotes(e.target.value)}
+                      placeholder="ملاحظات برمجية..."
+                      className="w-full border border-slate-300 rounded-xl p-2 text-xs font-mono bg-white focus:outline-hidden shadow-2xs"
                     />
                   </div>
                 </div>
@@ -2877,6 +6859,218 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
           </div>
         </div>
       )}
+      {/* 🔲 Floating Multi-Select Batch Delete Bar */}
+      {selectedProductIds.size > 0 && (
+        <div className="fixed bottom-6 right-6 left-6 sm:right-12 sm:left-12 z-50 bg-slate-900 text-white rounded-2xl p-4 shadow-2xl border border-slate-700 flex flex-wrap items-center justify-between gap-3 animate-slide-up">
+          <div className="flex items-center gap-3 text-start">
+            <div className="w-10 h-10 rounded-xl bg-rose-500/20 text-rose-400 flex items-center justify-center font-black text-lg border border-rose-500/30 shrink-0">
+              <i className="fas fa-check-double"></i>
+            </div>
+            <div>
+              <p className="text-xs font-black text-white flex items-center gap-2">
+                <span>{lang === 'ar' ? `تم تحديد (${selectedProductIds.size}) منتج` : `(${selectedProductIds.size}) ürün seçildi`}</span>
+              </p>
+              <p className="text-[11px] text-slate-400">
+                {lang === 'ar' ? 'يمكنك حذف كافة المنتجات المحددة بنقرة واحدة دفعة واحدة.' : 'Seçili tüm ürünleri topluca silebilirsiniz.'}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => setIsBatchCategoryModalOpen(true)}
+              className="px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-black shadow-md transition flex items-center gap-2 cursor-pointer"
+            >
+              <i className="fas fa-folder-tree"></i>
+              <span>{lang === 'ar' ? 'تغيير قسم المحدد 📁' : 'Kategori Değiştir'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleBatchDeleteSelected}
+              disabled={isBatchDeleting}
+              className="px-5 py-2.5 bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white rounded-xl text-xs font-black shadow-md transition flex items-center gap-2 cursor-pointer"
+            >
+              <i className={`fas ${isBatchDeleting ? 'fa-spinner fa-spin' : 'fa-trash-alt'}`}></i>
+              <span>{lang === 'ar' ? `حذف المحدد (${selectedProductIds.size})` : `Seçilenleri Sil (${selectedProductIds.size})`}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={clearSelectedProducts}
+              className="px-4 py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl text-xs font-bold transition cursor-pointer"
+            >
+              {lang === 'ar' ? 'إلغاء التحديد' : 'Seçimi Temizle'}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* ✏️ Category Name Edit Modal */}
+      {isCatEditorOpen && editingCategory && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 animate-fade-in">
+          <div className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-slate-200 text-start space-y-5">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-4">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-2xl bg-emerald-50 border border-emerald-100 flex items-center justify-center text-emerald-600 text-base font-bold shrink-0">
+                  <i className={`fas ${catEditIcon || 'fa-folder'}`}></i>
+                </div>
+                <div>
+                  <h3 className="text-sm font-black text-slate-900">
+                    {lang === 'ar' ? 'تعديل اسم الفئة / المجموعة ✏️' : 'Kategori Adını Düzenle ✏️'}
+                  </h3>
+                  <p className="text-[11px] text-slate-400 font-mono">
+                    Folder ID: {editingCategory.id}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsCatEditorOpen(false)}
+                className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-500 flex items-center justify-center transition cursor-pointer"
+              >
+                <i className="fas fa-times text-xs"></i>
+              </button>
+            </div>
+
+            <div className="space-y-4">
+              <div>
+                <label className="block text-xs font-black text-slate-700 mb-1.5">
+                  {lang === 'ar' ? 'اسم الفئة (بالعربية) *' : 'Kategori Adı (Arapça) *'}
+                </label>
+                <input
+                  type="text"
+                  value={catEditNameAr}
+                  onChange={(e) => setCatEditNameAr(e.target.value)}
+                  placeholder="مثال: الخدمات البرمجية والحلول الرقمية"
+                  className="w-full border border-slate-300 rounded-xl p-3 text-xs font-bold text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-600 transition"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-black text-slate-700 mb-1.5">
+                  {lang === 'ar' ? 'اسم الفئة (بالتركية) *' : 'Kategori Adı (Türkçe) *'}
+                </label>
+                <input
+                  type="text"
+                  value={catEditNameTr}
+                  onChange={(e) => setCatEditNameTr(e.target.value)}
+                  placeholder="Örn: Yazılım ve Dijital Hizmetler"
+                  className="w-full border border-slate-300 rounded-xl p-3 text-xs font-bold text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-600 transition"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-black text-slate-700 mb-1.5">
+                  {lang === 'ar' ? 'أيقونة الفئة (FontAwesome Icon)' : 'Kategori İkonu'}
+                </label>
+                <input
+                  type="text"
+                  value={catEditIcon}
+                  onChange={(e) => setCatEditIcon(e.target.value)}
+                  placeholder="fa-laptop-code"
+                  className="w-full border border-slate-300 rounded-xl p-3 text-xs font-mono font-bold text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-600 transition"
+                />
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-3 border-t border-slate-100 pt-4">
+              <button
+                type="button"
+                onClick={() => setIsCatEditorOpen(false)}
+                className="px-5 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition cursor-pointer"
+              >
+                {lang === 'ar' ? 'إلغاء' : 'İptal'}
+              </button>
+              <button
+                type="button"
+                onClick={handleSaveCategoryEditor}
+                className="px-6 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-black shadow-md shadow-emerald-600/20 transition cursor-pointer flex items-center gap-1.5"
+              >
+                <i className="fas fa-check"></i>
+                <span>{lang === 'ar' ? 'حفظ الاسم الجديد' : 'Kaydet'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 📁 Batch Change Category Modal */}
+      {isBatchCategoryModalOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 animate-fade-in text-start">
+          <div className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-slate-200 space-y-5">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-4">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-2xl bg-indigo-50 border border-indigo-100 flex items-center justify-center text-indigo-600 text-base font-bold shrink-0">
+                  <i className="fas fa-folder-tree"></i>
+                </div>
+                <div>
+                  <h3 className="text-sm font-black text-slate-900">
+                    {lang === 'ar' ? 'نقل المنتجات المحددة إلى قسم آخر 📁' : 'Seçili Ürünlerin Kategorisini Değiştir 📁'}
+                  </h3>
+                  <p className="text-[11px] text-slate-500">
+                    {lang === 'ar' ? `سيتم نقل عدد (${selectedProductIds.size}) منتج محدد` : `(${selectedProductIds.size}) ürün taşınacak`}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsBatchCategoryModalOpen(false)}
+                className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-500 flex items-center justify-center transition cursor-pointer"
+              >
+                <i className="fas fa-times text-xs"></i>
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              <label className="block text-xs font-black text-slate-700">
+                {lang === 'ar' ? 'اختر القسم والفرع المستهدف الجديد:' : 'Yeni Hedef Kategori:'}
+              </label>
+              <select
+                value={batchTargetCatId}
+                onChange={(e) => setBatchTargetCatId(Number(e.target.value))}
+                className="w-full border border-slate-300 rounded-xl p-3 text-xs font-bold text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 transition cursor-pointer"
+              >
+                {CATEGORIES.map(c => (
+                  <option key={c.id} value={c.id}>
+                    {lang === 'ar' ? c.nameAr : c.nameTr} (ID: {c.id})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="flex items-center justify-end gap-3 border-t border-slate-100 pt-4">
+              <button
+                type="button"
+                onClick={() => setIsBatchCategoryModalOpen(false)}
+                className="px-5 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition cursor-pointer"
+              >
+                {lang === 'ar' ? 'إلغاء' : 'İptal'}
+              </button>
+              <button
+                type="button"
+                onClick={() => handleBatchChangeCategory(batchTargetCatId)}
+                className="px-6 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-black shadow-md shadow-indigo-600/20 transition cursor-pointer flex items-center gap-1.5"
+              >
+                <i className="fas fa-check"></i>
+                <span>{lang === 'ar' ? 'تأكيد ونقل المنتجات' : 'Taşı'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 📝 Simplified Content Manager Input Modal */}
+      <SimplifiedContentManagerModal
+        isOpen={isSimplifiedContentManagerOpen}
+        onClose={() => setIsSimplifiedContentManagerOpen(false)}
+        lang={lang}
+        currentUser={currentUser}
+        onSuccess={() => {
+          // Keep modal open or ready for next input
+        }}
+      />
     </div>
   );
 };

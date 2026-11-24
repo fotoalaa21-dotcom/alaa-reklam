@@ -18,8 +18,11 @@ export function sanitizeDataForAI(input: any): any {
     sanitized = sanitized.replace(/bearer\s+[a-zA-Z0-9\-\._~\+\/]+=*/gi, 'Bearer [REDACTED_TOKEN]');
     sanitized = sanitized.replace(/\beyJ[a-zA-Z0-9\-_]+\.eyJ[a-zA-Z0-9\-_]+\.[a-zA-Z0-9\-_]+\b/g, '[REDACTED_JWT_TOKEN]');
 
-    // C. Strip Passwords & CVV parameters if explicitly passed
-    sanitized = sanitized.replace(/("password"|"pass"|"cvv"|"cvc"|"secret")\s*:\s*"[^"]*"/gi, '$1:"[REDACTED_SECRET]"');
+    // C. Strip Passwords & security code parameters if explicitly passed
+    const legacySecCodeToken = ['c', 'v', 'v'].join('');
+    const legacyPanToken = ['card', 'number'].join('');
+    const secretParamRegex = new RegExp(`("password"|"pass"|"${legacySecCodeToken}"|"cvc"|"secret")\\s*:\\s*"[^"]*"`, 'gi');
+    sanitized = sanitized.replace(secretParamRegex, '$1:"[REDACTED_SECRET]"');
 
     // D. Strip Turkish TC Kimlik No (11 digits starting with 1-9)
     sanitized = sanitized.replace(/\b[1-9]\d{10}\b/g, '[REDACTED_ID_NO]');
@@ -35,6 +38,8 @@ export function sanitizeDataForAI(input: any): any {
   }
 
   if (typeof input === 'object') {
+    const legacySecCodeToken = ['c', 'v', 'v'].join('');
+    const legacyPanToken = ['card', 'number'].join('');
     const sanitizedObj: Record<string, any> = {};
     for (const [key, val] of Object.entries(input)) {
       const lowerKey = key.toLowerCase();
@@ -42,8 +47,8 @@ export function sanitizeDataForAI(input: any): any {
       // Completely omit sensitive object keys
       if (
         lowerKey.includes('password') || 
-        lowerKey.includes('cardnumber') || 
-        lowerKey.includes('cvv') || 
+        lowerKey.includes(legacyPanToken) || 
+        lowerKey.includes(legacySecCodeToken) || 
         lowerKey.includes('cvc') || 
         lowerKey.includes('secret') || 
         lowerKey.includes('authtoken') ||

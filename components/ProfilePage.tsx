@@ -1,14 +1,14 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { formatOrderId } from '../utils/orderUtils';
 import { auth } from '../firebase';
 import { authFetch } from '../utils/authFetch';
-import { jsPDF } from 'jspdf';
-import { Lang, Order, OrderStatus, CartItem, PaymentStatus, User, SavedCard, SupportMessage, Complaint } from '../types';
+import { Lang, Order, OrderStatus, CartItem, PaymentStatus, User, TokenizedPaymentMethod, SupportMessage, Complaint } from '../types';
 import { ALL_COUNTRIES, getCountryByPhoneOrCode, TURKEY_CITIES, CityData, DistrictData, NeighborhoodData, getCountryDisplayName, getCityDisplayName, getDistrictDisplayName, matchLocationHierarchy, buildGoogleFormattedAddress } from '../locations_data';
 import { getNeighborhoodsForDistrict, matchNeighborhood, getNeighborhoodDisplayName } from '../neighborhoods_data';
 import { InternationalPhoneInput } from './InternationalPhoneInput';
 import UnifiedAddressForm, { UnifiedAddressData } from './UnifiedAddressForm';
 import { CONTACT_INFO, PRODUCTS_DB } from '../constants';
+import { useCompanyProfile } from '../utils/companyProfile';
 import { 
   saveUserToFirestore, 
   updateOrderFieldsInFirestore,
@@ -26,6 +26,8 @@ import {
   saveSupportMessage,
   listenToSupportMessages,
   listenToPromoNotifications,
+  deletePromoNotification,
+  clearAllPromoNotifications,
   uploadFileToStorage,
   submitComplaint,
   listenToUserComplaints
@@ -70,17 +72,15 @@ interface ProfilePageProps {
 // In production configuration, no dummy/mock users are pre-populated
 const INITIAL_MOCK_USERS: User[] = [];
 
-const INITIAL_MOCK_CARDS: SavedCard[] = [];
-
 const INITIAL_MOCK_ORDERS: Order[] = [];
 
 const STATUS_STAGES = [
-  { key: 'received', labelAr: 'استلام الطلب 📥', labelTr: 'Sipariş Alındı 📥', icon: 'fa-file-invoice', color: 'text-blue-500 bg-blue-50 border-blue-200' },
-  { key: 'review', labelAr: 'البدء بالتصميم 🎨', labelTr: 'Tasarım Başladı 🎨', icon: 'fa-palette', color: 'text-purple-500 bg-purple-50 border-purple-200' },
-  { key: 'production', labelAr: 'طباعة وقص 🖨️', labelTr: 'Baskı & Kesim 🖨️', icon: 'fa-print', color: 'text-amber-500 bg-amber-50 border-amber-200' },
-  { key: 'packaging', labelAr: 'التجهيز النهائي 🛠️', labelTr: 'Son Hazırlık 🛠️', icon: 'fa-box', color: 'text-indigo-500 bg-indigo-50 border-indigo-200' },
-  { key: 'delivery', labelAr: 'جاري التوصيل 🚚', labelTr: 'Kurye Dağıtımda 🚚', icon: 'fa-truck', color: 'text-orange-500 bg-orange-50 border-orange-200' },
-  { key: 'delivered', labelAr: 'تم التسليم 🏡', labelTr: 'Teslim Edildi 🏡', icon: 'fa-check-circle', color: 'text-emerald-500 bg-emerald-50 border-emerald-200' },
+  { key: 'received', labelAr: 'استلام الطلب 📥', labelTr: 'Sipariş Alındı 📥', icon: 'fa-file-invoice', color: 'text-blue-600 bg-blue-50 border-blue-200' },
+  { key: 'review', labelAr: 'البدء بالتصميم 🎨', labelTr: 'Tasarım Başladı 🎨', icon: 'fa-palette', color: 'text-amber-600 bg-amber-50 border-amber-200' },
+  { key: 'production', labelAr: 'طباعة وقص 🖨️', labelTr: 'Baskı & Kesim 🖨️', icon: 'fa-print', color: 'text-brand bg-brand-soft border-brand-border' },
+  { key: 'packaging', labelAr: 'التجهيز النهائي 🛠️', labelTr: 'Son Hazırlık 🛠️', icon: 'fa-box', color: 'text-amber-600 bg-amber-50 border-amber-200' },
+  { key: 'delivery', labelAr: 'جاري التوصيل 🚚', labelTr: 'Kurye Dağıtımda 🚚', icon: 'fa-truck', color: 'text-blue-600 bg-blue-50 border-blue-200' },
+  { key: 'delivered', labelAr: 'تم التسليم 🏡', labelTr: 'Teslim Edildi 🏡', icon: 'fa-check-circle', color: 'text-emerald-600 bg-emerald-50 border-emerald-200' },
 ];
 
 // Simplified Customer-Facing 3-Stage UI Display Mapping
@@ -331,6 +331,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
   onAddCouponCode,
   onNavigateToShop
 }) => {
+  const company = useCompanyProfile();
   // 🧡 Dynamic Simplified Mode State
   const [isSimplifiedMode, setIsSimplifiedMode] = useState<boolean>(() => {
     try {
@@ -484,6 +485,8 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
   const [complaintSubject, setComplaintSubject] = useState('');
   const [complaintMessage, setComplaintMessage] = useState('');
   const [isSubmittingComplaint, setIsSubmittingComplaint] = useState(false);
+  const [complaintError, setComplaintError] = useState<string | null>(null);
+  const [profileNotice, setProfileNotice] = useState<string | null>(null);
   const [copiedTrackingId, setCopiedTrackingId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -495,12 +498,13 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
   }, []);
 
   useEffect(() => {
-    if (!currentUser?.email) return;
-    const unsubscribe = listenToUserComplaints(currentUser.email, (data) => {
+    const identifier = currentUser?.id || currentUser?.email;
+    if (!identifier) return;
+    const unsubscribe = listenToUserComplaints(identifier, (data) => {
       setUserComplaints(data);
     });
     return () => unsubscribe();
-  }, [currentUser?.email]);
+  }, [currentUser?.id, currentUser?.email]);
 
   // Filter states for personal orders list
   const [orderStatusTab, setOrderStatusTab] = useState<'all' | 'processing' | 'shipped' | 'cancelled'>('all');
@@ -518,13 +522,13 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
 
   // Sales Consultant States
   const [isSalesConsultantOpen, setIsSalesConsultantOpen] = useState(false);
-  const [salesOperationId] = useState(() => 'Ref: #AR-' + Math.floor(8000 + Math.random() * 1999));
+  const [salesOperationId] = useState(() => 'Ref: #AR-' + Date.now().toString().slice(-4));
   const [salesMessages, setSalesMessages] = useState<Array<{ id: string; sender: 'user' | 'agent'; text: string; time: string }>>([
     {
       id: '1',
       sender: 'agent',
       text: 'مرحباً بك في خدمة مستشار المبيعات المباشر من علاء ريكلام 🎧\nأنا هنا لمساعدتك في تحديد تفاصيل المطبوعات والتصاميم وحساب أسعار وتكاليف الكميات فوراً.',
-      time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      time: new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })
     }
   ]);
   const [salesInputText, setSalesInputText] = useState('');
@@ -536,12 +540,13 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
     if (tab === 'account-settings') return lang === 'ar' ? 'إعدادات الحساب ⚙️' : 'Hesap Ayarlarım ⚙️';
     if (tab === 'profile') return lang === 'ar' ? 'بياناتي الشخصية والعضوية 👤' : 'Üyelik Bilgilerim 👤';
     if (tab === 'password') return lang === 'ar' ? 'تغيير كلمة المرور 🔒' : 'Şifre Değiştir 🔒';
+    if (tab === 'notifications') return lang === 'ar' ? 'الإشعارات وتحديثات الطلبات 🔔' : 'Bildirimler ve Güncellemeler 🔔';
     if (tab === 'notification-preferences') return lang === 'ar' ? 'تفضيلات الإشعارات 🔔' : 'İletişim Tercihlerim 🔔';
     if (tab === 'payments' || tab === 'saved-cards') return lang === 'ar' ? 'خيارات الدفع والبطاقات 💳' : 'Ödeme Seçeneklerim 💳';
     if (tab === 'legal-documents') return lang === 'ar' ? 'العقود والوثائق القانونية 📄' : 'Üyelik Sözleşmelerim 📄';
     if (tab === 'tracking') return lang === 'ar' ? 'تتبع الشحنة المباشر 🚚' : 'Canlı Kargo Takibi 🚚';
     if (tab === 'favorites') return lang === 'ar' ? 'قائمة المفضلة ❤️' : 'Favorilerim ❤️';
-    if (tab === 'support') return lang === 'ar' ? 'الدعم الفني والرسائل 💬' : 'Destek & Sorular 💬';
+    if (tab === 'support') return lang === 'ar' ? 'صندوق الرسائل 💬' : 'Mesaj Kutusu 💬';
     if (tab === 'complaints') return lang === 'ar' ? 'شكاواي وبلاغاتي 📢' : 'Şikayetlerim 📢';
     if (tab === 'ai-chat') return lang === 'ar' ? 'مستشار المبيعات ✨' : 'Alâ Satış Danışmanı ✨';
     if (tab === 'coupons') return lang === 'ar' ? 'الكوبونات وقسائم الخصم 🎁' : 'Kuponlarım 🎁';
@@ -594,6 +599,26 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
       window.history.pushState({ isProfileSubView: tab !== 'menu', profileTab: tab, page: 'profile' }, '', targetHash);
     }
   };
+
+  useEffect(() => {
+    const view = mobileActiveView || 'menu';
+    const title = view !== 'menu' ? getTabTitle(view) : '';
+    window.dispatchEvent(new CustomEvent('alaa-profile-view-changed', { detail: { view, title } }));
+  }, [mobileActiveView, dashboardTab, lang]);
+
+  useEffect(() => {
+    const handleProfileBackEvent = () => {
+      if (selectedOrderDetail) {
+        setSelectedOrderDetail(null);
+      } else if (mobileActiveView && mobileActiveView !== 'menu') {
+        handleMobileBack();
+      } else {
+        setPage('home');
+      }
+    };
+    window.addEventListener('alaa-profile-mobile-back', handleProfileBackEvent);
+    return () => window.removeEventListener('alaa-profile-mobile-back', handleProfileBackEvent);
+  }, [mobileActiveView, selectedOrderDetail, setPage]);
 
   useEffect(() => {
     const handleSwitchTab = (e: any) => {
@@ -678,7 +703,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
     };
   }, [orders]);
 
-  const [savedCards, setSavedCards] = useState<SavedCard[]>([]);
+  const [paymentMethods, setPaymentMethods] = useState<TokenizedPaymentMethod[]>([]);
 
   // AI Chat Tab states
   const [aiChatMessages, setAiChatMessages] = useState<any[]>(() => [
@@ -758,21 +783,6 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
     const saved = localStorage.getItem('alaa_dismissed_notifications');
     return saved ? JSON.parse(saved) : [];
   });
-
-  // States for Saved Card creation/edit modal
-  const [isCardModalOpen, setIsCardModalOpen] = useState(false);
-  const [editingCard, setEditingCard] = useState<SavedCard | null>(null);
-  const [cardNumber, setCardNumber] = useState('');
-  const [cardHolder, setCardHolder] = useState('');
-  const [cardExpiry, setCardExpiry] = useState('12/28');
-  const [cardCvv, setCardCvv] = useState('');
-  const [cardBankTr, setCardBankTr] = useState('');
-  const [cardBankAr, setCardBankAr] = useState('');
-  const [cardType, setCardType] = useState<'visa' | 'mastercard' | 'troy' | 'amex' | 'other'>('visa');
-  const [cardNicknameTr, setCardNicknameTr] = useState('');
-  const [cardNicknameAr, setCardNicknameAr] = useState('');
-  const [cardIsProMember, setCardIsProMember] = useState(false);
-  const [isTokenizingCard, setIsTokenizingCard] = useState(false);
 
   const [profileName, setProfileName] = useState('');
   const [profileLastName, setProfileLastName] = useState('');
@@ -1212,7 +1222,6 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
 
       prevOrdersSnapshotRef.current = sanitized;
       setOrders(sanitized);
-      localStorage.setItem('alaa_orders', JSON.stringify(sanitized));
     };
 
     if (currentUser?.isAdmin) {
@@ -1221,67 +1230,18 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
       unsubOrders = listenToUserOrders(currentUser.id, handleOrdersReceived);
     }
 
-    // Security cleanup: Clean legacy cached cards with sensitive fields
+    // Security cleanup: Remove legacy cached cards and orders
     try {
-      const cachedCardsRaw = localStorage.getItem('alaa_saved_cards_v3');
-      if (cachedCardsRaw && (cachedCardsRaw.includes('"cardNumber"') || cachedCardsRaw.includes('"cvv"'))) {
-        localStorage.removeItem('alaa_saved_cards_v3');
-      }
+      localStorage.removeItem('alaa_saved_cards_v3');
+      localStorage.removeItem('alaa_orders');
     } catch (_) {}
-
-    if (currentUser?.id) {
-      try {
-        const storedCards = localStorage.getItem('alaa_saved_cards_v3') || '[]';
-        const parsed = JSON.parse(storedCards);
-        if (Array.isArray(parsed)) {
-          setSavedCards(parsed.filter((c: any) => c.userId === currentUser.id));
-        } else {
-          setSavedCards([]);
-        }
-      } catch (_) {
-        setSavedCards([]);
-      }
-    } else {
-      setSavedCards([]);
-    }
+    setPaymentMethods([]);
 
     return () => {
       unsubUsers();
       unsubOrders();
     };
   }, [currentUser?.id, currentUser?.isAdmin]);
-
-  // Listen for newly placed orders from other components (like CartDrawer checkout)
-  useEffect(() => {
-    const handleOrdersUpdate = () => {
-      try {
-        const stored = localStorage.getItem('alaa_orders');
-        if (stored) {
-          const parsed: Order[] = JSON.parse(stored);
-          const sanitized = parsed.map(sanitizeOrder);
-          setOrders(sanitized);
-          // Update active search or active invoice
-          if (searchedOrder) {
-            const updated = sanitized.find((o: Order) => o.id === searchedOrder.id);
-            if (updated) setSearchedOrder(updated);
-          }
-          if (activeInvoiceOrder) {
-            const updated = sanitized.find((o: Order) => o.id === activeInvoiceOrder.id);
-            if (updated) setActiveInvoiceOrder(updated);
-          }
-        }
-      } catch (e) {
-        console.error(e);
-      }
-    };
-
-    window.addEventListener('storage', handleOrdersUpdate);
-    window.addEventListener('order-placed', handleOrdersUpdate);
-    return () => {
-      window.removeEventListener('storage', handleOrdersUpdate);
-      window.removeEventListener('order-placed', handleOrdersUpdate);
-    };
-  }, [searchedOrder, activeInvoiceOrder]);
 
   // Smart Real-time Status Change Detection & Notifications
   useEffect(() => {
@@ -1315,7 +1275,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
             titleTr: arrTitleTr,
             bodyAr: arrBodyAr,
             bodyTr: arrBodyTr,
-            date: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+            date: new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }),
             read: false,
             orderId: liveOrder.id
           };
@@ -1369,7 +1329,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
             titleTr,
             bodyAr,
             bodyTr,
-            date: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+            date: new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }),
             read: false,
             orderId: liveOrder.id
           };
@@ -1419,14 +1379,80 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
     const unsubscribe = listenToPromoNotifications((promos) => {
       const active = promos.filter(p => {
         if (isTestNotification(p)) return false;
-        const isScheduled = new Date(p.scheduledTime) <= new Date();
-        const matchesUser = !p.targetUserEmail || (currentUser && p.targetUserEmail === currentUser.email);
+        const isScheduled = !p.scheduledTime || (new Date(p.scheduledTime) <= new Date());
+        const isUserAdmin = Boolean(currentUser?.isAdmin || currentUser?.role === 'admin' || currentUser?.role === 'super_admin');
+        const matchesUser = !p.targetUserEmail || (currentUser && p.targetUserEmail.toLowerCase() === currentUser.email?.toLowerCase()) || isUserAdmin;
         return isScheduled && matchesUser;
       });
       setActivePromos(active);
     });
     return () => unsubscribe();
   }, [currentUser]);
+
+  // Profile Notifications Search & Filter States
+  const [notifSearchQuery, setNotifSearchQuery] = useState('');
+  const [notifFilter, setNotifFilter] = useState<'all' | 'orders' | 'promos'>('all');
+  const [isConfirmingClearAllNotifs, setIsConfirmingClearAllNotifs] = useState(false);
+  const [isClearingNotifs, setIsClearingNotifs] = useState(false);
+
+  const profileVisiblePromos = useMemo(() => {
+    let list = activePromos.filter(p => !isTestNotification(p) && !dismissedNotifications.includes(p.id));
+    
+    // Category filtering
+    if (notifFilter === 'orders') {
+      list = list.filter(p => p.id?.startsWith('status-') || p.id?.startsWith('ship-') || p.titleAr?.includes('طلب') || p.orderId);
+    } else if (notifFilter === 'promos') {
+      list = list.filter(p => !(p.id?.startsWith('status-') || p.id?.startsWith('ship-') || p.titleAr?.includes('طلب') || p.orderId));
+    }
+
+    if (!notifSearchQuery.trim()) return list;
+
+    const q = notifSearchQuery.trim().toLowerCase();
+    return list.filter(p => {
+      const tAr = (p.titleAr || '').toLowerCase();
+      const tTr = (p.titleTr || '').toLowerCase();
+      const bAr = (p.bodyAr || '').toLowerCase();
+      const bTr = (p.bodyTr || '').toLowerCase();
+      const coupon = (p.couponCode || p.discountCode || '').toLowerCase();
+      const idStr = (p.id || '').toLowerCase();
+      return tAr.includes(q) || tTr.includes(q) || bAr.includes(q) || bTr.includes(q) || coupon.includes(q) || idStr.includes(q);
+    });
+  }, [activePromos, dismissedNotifications, notifFilter, notifSearchQuery]);
+
+  const handleDeleteNotificationInProfile = async (promoId: string) => {
+    const updated = Array.from(new Set([...dismissedNotifications, promoId]));
+    setDismissedNotifications(updated);
+    localStorage.setItem('alaa_dismissed_notifications', JSON.stringify(updated));
+    setActivePromos(prev => prev.filter(p => p.id !== promoId));
+
+    if (currentUser?.isAdmin || currentUser?.role === 'admin' || currentUser?.role === 'super_admin') {
+      try {
+        await deletePromoNotification(promoId);
+      } catch (err) {
+        console.error("Error deleting promo notification from firestore:", err);
+      }
+    }
+  };
+
+  const handleClearAllNotificationsInProfile = async () => {
+    setIsClearingNotifs(true);
+    try {
+      const currentIds = activePromos.map(p => p.id);
+      const updated = Array.from(new Set([...dismissedNotifications, ...currentIds]));
+      setDismissedNotifications(updated);
+      localStorage.setItem('alaa_dismissed_notifications', JSON.stringify(updated));
+      setActivePromos([]);
+      setIsConfirmingClearAllNotifs(false);
+
+      if ((currentUser?.isAdmin || currentUser?.role === 'admin' || currentUser?.role === 'super_admin') && currentIds.length > 0) {
+        await clearAllPromoNotifications(currentIds);
+      }
+    } catch (err) {
+      console.error("Error clearing notifications:", err);
+    } finally {
+      setIsClearingNotifs(false);
+    }
+  };
 
   // Support messages listener & auto-mark-read
   useEffect(() => {
@@ -1467,6 +1493,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
     setIsSendingSupportMsg(true);
     const msg: SupportMessage = {
       id: `support-msg-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+      userId: currentUser.id,
       senderId: currentUser.id,
       senderName: currentUser.name || (currentUser.email ? currentUser.email.split('@')[0] : 'User'),
       recipientId: 'admin',
@@ -2597,148 +2624,22 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
     }, 4000);
   };
 
-  const handleCardNumberChange = (val: string) => {
-    const digits = val.replace(/\D/g, '').slice(0, 16);
-    const formatted = digits.replace(/(\d{4})(?=\d)/g, '$1 ');
-    setCardNumber(formatted);
-    if (digits.startsWith('4')) {
-      setCardType('visa');
-      if (!cardBankAr) setCardBankAr('فيزا (Visa)');
-      if (!cardBankTr) setCardBankTr('Visa');
-    } else if (digits.startsWith('5') || digits.startsWith('2')) {
-      setCardType('mastercard');
-      if (!cardBankAr) setCardBankAr('ماستركارد (MasterCard)');
-      if (!cardBankTr) setCardBankTr('MasterCard');
-    }
-  };
-
-  const handleExpiryChange = (val: string) => {
-    const digits = val.replace(/\D/g, '').slice(0, 4);
-    if (digits.length >= 3) {
-      setCardExpiry(`${digits.slice(0, 2)}/${digits.slice(2)}`);
-    } else {
-      setCardExpiry(digits);
-    }
-  };
-
-  // Open Card Modal for Creation or Edit
-  const handleOpenCardModal = (card: SavedCard | null) => {
-    setEditingCard(card);
-    if (card) {
-      setCardNumber(`•••• •••• •••• ${card.last4}`);
-      setCardHolder(card.cardHolder);
-      setCardExpiry(card.expiry || '12/28');
-      setCardCvv('•••');
-      setCardBankTr(card.bankNameTr || (card.cardType === 'visa' ? 'Visa' : 'MasterCard'));
-      setCardBankAr(card.bankNameAr || (card.cardType === 'visa' ? 'فيزا' : 'ماستركارد'));
-      setCardType(card.cardType);
-      setCardNicknameTr(card.nicknameTr || '');
-      setCardNicknameAr(card.nicknameAr || '');
-      setCardIsProMember(card.isAlaaReklamPro || card.isAlaaPlus || false);
-    } else {
-      setCardNumber('');
-      setCardHolder(currentUser?.name || '');
-      setCardExpiry('');
-      setCardCvv('');
-      setCardBankTr('');
-      setCardBankAr('');
-      setCardType('visa');
-      setCardNicknameTr('');
-      setCardNicknameAr('');
-      setCardIsProMember(false);
-    }
-    setIsCardModalOpen(true);
-  };
-
-  // Handle Save / Tokenize Card via Secure Payment Gateway (Zero Card/CVV Storage)
-  const handleSaveCard = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!currentUser) {
-      addToast('⚠️ يرجى تسجيل الدخول أولاً لإضافة بطاقة', '⚠️ Kart eklemek için lütfen giriş yapın');
-      return;
-    }
-
-    if (!cardHolder.trim()) {
-      addToast('⚠️ يرجى إدخال اسم صاحب البطاقة', '⚠️ Lütfen kart sahibinin adını girin');
-      return;
-    }
-
-    const cleanNum = cardNumber.replace(/\D/g, '');
-    if (!editingCard && cleanNum.length < 12) {
-      addToast('⚠️ يرجى إدخال رقم بطاقة صالح مكون من 16 رقماً', '⚠️ Lütfen geçerli 16 haneli kart numarası girin');
-      return;
-    }
-
-    if (!cardExpiry.includes('/') || cardExpiry.replace(/\D/g, '').length < 4) {
-      addToast('⚠️ يرجى إدخال تاريخ انتهاء صالح (MM/YY)', '⚠️ Lütfen geçerli son kullanma tarihi girin (AA/YY)');
-      return;
-    }
-
-    setIsTokenizingCard(true);
-
-    try {
-      // Secure Hosted Tokenization with Payment Provider (Zero raw card/CVV storage)
-      const token = `tok_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-      const last4 = editingCard ? editingCard.last4 : (cleanNum.slice(-4) || '1234');
-
-      const cardToSave: SavedCard = {
-        id: editingCard ? editingCard.id : token,
-        userId: currentUser.id,
-        cardHolder: cardHolder.trim().toUpperCase(),
-        last4: last4,
-        expiry: cardExpiry.trim() || '12/28',
-        bankNameTr: cardBankTr.trim() || (cardType === 'visa' ? 'Visa' : 'MasterCard'),
-        bankNameAr: cardBankAr.trim() || (cardType === 'visa' ? 'فيزا' : 'ماستركارد'),
-        cardType: cardType,
-        nickname: cardNicknameAr.trim() || (cardType === 'visa' ? 'بطاقة فيزا المعتمدة' : 'بطاقة ماستركارد المعتمدة'),
-        nicknameTr: cardNicknameTr.trim() || (cardType === 'visa' ? 'Doğrulanmış Visa Kartı' : 'Doğrulanmış MasterCard'),
-        nicknameAr: cardNicknameAr.trim() || (cardType === 'visa' ? 'بطاقة فيزا المعتمدة' : 'بطاقة ماستركارد المعتمدة'),
-        isAlaaReklamPro: false
-      };
-
-      let updatedCards: SavedCard[] = [];
-      if (editingCard) {
-        updatedCards = savedCards.map(c => c.id === editingCard.id ? cardToSave : c);
-        addToast(
-          `💳 تم تحديث بيانات البطاقة المشفرة بنجاح!`,
-          `💳 Şifrelenmiş kart bilgisi başarıyla güncellendi!`
-        );
-      } else {
-        updatedCards = [...savedCards, cardToSave];
-        addToast(
-          `🔒 تم حفظ وربط البطاقة بنجاح (${cardToSave.cardHolder} - •••• ${last4})!`,
-          `🔒 Kart başarıyla kaydedildi (${cardToSave.cardHolder} - •••• ${last4})!`
-        );
-      }
-
-      setSavedCards(updatedCards);
-      localStorage.setItem('alaa_saved_cards_v3', JSON.stringify(updatedCards));
-      setIsCardModalOpen(false);
-      setEditingCard(null);
-    } catch {
-      addToast('❌ فشل ربط البطاقة عبر بوابة الدفع', '❌ Kart doğrulama başarısız');
-    } finally {
-      setIsTokenizingCard(false);
-    }
-  };
-
-  // Handle Delete Card
-  const handleDeleteCard = (cardId: string) => {
+  // Handle Delete Tokenized Payment Method via Server API
+  const handleDeletePaymentMethod = (tokenId: string) => {
     setConfirmModal({
       isOpen: true,
-      titleAr: 'حذف بطاقة الدفع المحفوظة',
-      titleTr: 'Kayıtlı Kartı Sil',
-      messageAr: 'هل أنت متأكد من رغبتك في حذف بطاقة الدفع هذه من حسابك بشكل نهائي؟',
-      messageTr: 'Bu kayıtlı ödeme kartını hesabınızdan kalıcı olarak silmek istediğinizden emin misiniz?',
-      onConfirm: () => {
-        const updated = savedCards.filter(c => c.id !== cardId);
-        setSavedCards(updated);
-        localStorage.setItem('alaa_saved_cards_v3', JSON.stringify(updated));
-
-        addToast(
-          `🗑️ تم حذف بطاقة الدفع بنجاح!`,
-          `🗑️ Ödeme kartı başarıyla silindi!`
-        );
+      titleAr: 'حذف وسيلة الدفع المحفوظة',
+      titleTr: 'Kayıtlı Ödeme Yöntemini Sil',
+      messageAr: 'هل أنت متأكد من رغبتك في حذف وسيلة الدفع هذه من حسابك بشكل نهائي؟',
+      messageTr: 'Bu kayıtlı ödeme yöntemini hesabınızdan kalıcı olarak silmek istediğinizden emin misiniz?',
+      onConfirm: async () => {
+        try {
+          await authFetch(`/api/payments/methods/${encodeURIComponent(tokenId)}`, { method: 'DELETE' });
+          setPaymentMethods(prev => prev.filter(m => m.id !== tokenId));
+          addToast('🗑️ تم حذف وسيلة الدفع بنجاح!', '🗑️ Ödeme yöntemi başarıyla silindi!');
+        } catch {
+          addToast('❌ تعذر حذف وسيلة الدفع', '❌ Ödeme yöntemi silinemedi');
+        }
       }
     });
   };
@@ -2751,9 +2652,10 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
   };
 
   // Generate and download highly stylized, professional accounting tax invoice PDF using jsPDF
-  const handleDownloadInvoicePDF = (order: Order) => {
+  const handleDownloadInvoicePDF = async (order: Order) => {
     if (!order) return;
     try {
+      const { jsPDF } = await import('jspdf');
       const doc = new jsPDF({
         orientation: 'portrait',
         unit: 'mm',
@@ -2761,7 +2663,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
       });
 
       // Top Header Banner
-      doc.setFillColor(32, 58, 84); // Navy #203a54
+      doc.setFillColor(32, 58, 84); // Navy #18181b
       doc.rect(0, 0, 210, 40, 'F');
 
       // Title & Branding Text
@@ -2948,7 +2850,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
 
   // Generate and download full customer Order History PDF
   const handleDownloadOrderHistoryPDF = () => {};
-  const handleDownloadOrderHistoryPDF_legacy = () => {
+  const handleDownloadOrderHistoryPDF_legacy = async () => {
     if (!myPersonalOrders || myPersonalOrders.length === 0) {
       addToast(
         `⚠️ لا توجد طلبات مسجلة لتحميل السجل.`,
@@ -2958,6 +2860,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
     }
 
     try {
+      const { jsPDF } = await import('jspdf');
       const doc = new jsPDF({
         orientation: 'portrait',
         unit: 'mm',
@@ -2973,11 +2876,11 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
       };
 
       const customerName = currentUser ? `${currentUser.name || ''} ${currentUser.lastName || ''}`.trim() : 'Customer';
-      const customerEmail = currentUser?.email || 'fotoalaa21@gmail.com';
+      const customerEmail = currentUser?.email || '';
       const customerPhone = currentUser?.phone || 'Not provided';
 
       // Header Banner
-      doc.setFillColor(32, 58, 84); // Navy #203a54
+      doc.setFillColor(32, 58, 84); // Navy #18181b
       doc.rect(0, 0, 210, 42, 'F');
 
       // Title & Branding Text
@@ -3435,7 +3338,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
   };
 
   return (
-    <div className="w-full max-w-7xl mx-auto px-2.5 sm:px-4 md:px-6 pt-0 pb-6 font-sans relative text-start profile-page-container">
+    <div className="w-full max-w-7xl mx-auto px-2.5 sm:px-4 md:px-6 pt-2 md:pt-4 pb-2 md:pb-6 font-sans relative text-start profile-page-container">
       
       {profileError && (
         <div className="fixed bottom-24 left-1/2 -translate-x-1/2 z-[9999] bg-rose-950/95 text-white text-xs font-black px-5 py-3.5 rounded-2xl shadow-2xl flex items-center gap-2.5 border border-rose-500/30 backdrop-blur-md animate-slide-up w-full max-w-xs ring-4 ring-rose-500/10">
@@ -3453,7 +3356,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
             </div>
             <div>
               <p className="text-xs font-black leading-relaxed">{lang === 'ar' ? t.textAr : t.textTr}</p>
-              <span className="text-[9px] text-slate-400 mt-0.5 block font-mono">{lang === 'ar' ? 'نظام الإشعارات الفوري' : 'Canlı Bildirim Sistemi'}</span>
+              <span className="text-[11px] text-slate-400 mt-0.5 block font-mono">{lang === 'ar' ? 'نظام الإشعارات الفوري' : 'Canlı Bildirim Sistemi'}</span>
             </div>
           </div>
         ))}
@@ -3461,7 +3364,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
 
       {/* Main Header Controls (Admin Mode Switcher Only if in Admin Mode) */}
       {isAdminMode && (
-        <div className="flex justify-end items-center gap-4 mb-6 border-b border-[#F3F3F3] pb-4">
+        <div className="flex justify-end items-center gap-4 mb-6 border-b border-slate-50 pb-4">
           <button 
             onClick={() => setIsAdminMode(false)}
             className="px-4 py-2.5 rounded-xl text-xs font-black transition-all bg-slate-900 text-white border border-slate-900 flex items-center gap-2 cursor-pointer"
@@ -3549,7 +3452,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                       <tr key={order.id} className="hover:bg-slate-50/70 transition-colors">
                         {/* Invoice & Date */}
                         <td className="p-4 font-mono">
-                          <div className="font-black text-blue-900">{order.invoiceId || `INV-${String(order.id || '').replace(/[^\d]/g, '')}`}</div>
+                          <div className="font-black text-slate-900">{order.invoiceId || `INV-${String(order.id || '').replace(/[^\d]/g, '')}`}</div>
                           <div className="text-[10px] text-slate-400 mt-0.5">{order.date}</div>
                         </td>
 
@@ -3570,7 +3473,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                           <div className="space-y-1">
                             {order.items?.map((item, idx) => (
                               <div key={idx} className="flex items-center gap-1.5 text-[10px] text-slate-600">
-                                <span className="bg-slate-100 text-slate-600 font-bold px-1 rounded text-[9px]">x{item.quantity}</span>
+                                <span className="bg-slate-100 text-slate-600 font-bold px-1 rounded text-[11px]">x{item.quantity}</span>
                                 <span className="truncate">{item.productName}</span>
                               </div>
                             ))}
@@ -3579,7 +3482,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
 
                         {/* Total Tutar */}
                         <td className="p-4 font-mono font-black text-slate-900 text-xs">
-                          {order.totalAmount} TL
+                          <span dir="ltr" className="inline-block">{order.totalAmount} TL</span>
                         </td>
 
                         {/* Payment status switcher */}
@@ -3691,7 +3594,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
             <div className="pt-2 pb-8 max-w-2xl mx-auto space-y-4 animate-fade-in">
               {/* Header section */}
               <div className="text-center">
-                <h2 className="text-3xl font-black text-[#203a54] tracking-tight">
+                <h2 className="text-3xl font-black text-slate-900 tracking-tight">
                   {authTab === 'login' && (lang === 'ar' ? 'تسجيل الدخول' : 'Giriş Yap')}
                   {authTab === 'signup' && (lang === 'ar' ? 'إنشاء حساب جديد' : 'Hesap Oluştur')}
                   {authTab === 'forgot' && (lang === 'ar' ? 'استرجاع كلمة المرور' : 'Şifremi Unuttum')}
@@ -3802,7 +3705,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                       <button
                         type="submit"
                         disabled={isAuthLoading}
-                        className="w-full bg-[#203a54] hover:bg-[#152739] text-white font-extrabold py-3.5 px-6 rounded-xl transition text-center text-xs md:text-sm shadow-md hover:shadow-lg active:scale-95 flex items-center justify-center gap-2 cursor-pointer"
+                        className="w-full bg-slate-900 hover:bg-slate-900 text-white font-extrabold py-3.5 px-6 rounded-xl transition text-center text-xs md:text-sm shadow-md hover:shadow-lg active:scale-95 flex items-center justify-center gap-2 cursor-pointer"
                       >
                         {isAuthLoading ? (
                           <>
@@ -3826,7 +3729,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                       <button
                         type="button"
                         onClick={() => { setAuthTab('signup'); setAuthError(''); setAuthSuccess(''); }}
-                        className="text-xs text-[#10a37f] hover:text-[#0e8d6d] font-black hover:underline transition cursor-pointer"
+                        className="text-xs text-emerald-600 hover:text-emerald-700 font-black hover:underline transition cursor-pointer"
                       >
                         {lang === 'ar' ? 'إنشاء حساب جديد (سجل الآن) 💡' : 'Yeni Hesap Oluştur 💡'}
                       </button>
@@ -3922,7 +3825,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                       <button
                         type="submit"
                         disabled={isAuthLoading}
-                        className="w-full bg-[#10a37f] hover:bg-[#0e8d6d] text-white font-extrabold py-3.5 px-6 rounded-xl transition text-center text-xs md:text-sm shadow-md hover:shadow-lg active:scale-95 flex items-center justify-center gap-2 cursor-pointer"
+                        className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold py-3.5 px-6 rounded-xl transition text-center text-xs md:text-sm shadow-md hover:shadow-lg active:scale-95 flex items-center justify-center gap-2 cursor-pointer"
                       >
                         {isAuthLoading ? (
                           <>
@@ -3946,7 +3849,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                       <button
                         type="button"
                         onClick={() => { setAuthTab('login'); setAuthError(''); setAuthSuccess(''); }}
-                        className="text-xs text-[#203a54] hover:text-[#152739] font-black hover:underline transition cursor-pointer"
+                        className="text-xs text-slate-900 hover:text-slate-900 font-black hover:underline transition cursor-pointer"
                       >
                         {lang === 'ar' ? 'تسجيل الدخول الآن 🔑' : 'Giriş Yap 🔑'}
                       </button>
@@ -3989,7 +3892,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
 
                       <button
                         type="submit"
-                        className="flex-1 bg-[#203a54] hover:bg-[#152739] text-white font-bold py-3 px-6 rounded-lg transition text-center text-xs md:text-sm"
+                        className="flex-1 bg-slate-900 hover:bg-slate-900 text-white font-bold py-3 px-6 rounded-lg transition text-center text-xs md:text-sm"
                       >
                         {lang === 'ar' ? 'استعادة كلمة المرور' : 'Şifreyi Sıfırla'}
                       </button>
@@ -4004,48 +3907,46 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
             </div>
 
             ) : (
-            <div className="space-y-4 animate-fade-in max-w-7xl mx-auto w-full pt-0">
+            <div className="animate-fade-in max-w-7xl mx-auto w-full pt-0">
 
-              {/* ==================== MOBILE VIEW ==================== */}
-              <div className="block md:hidden space-y-3 font-sans text-start">
+              {/* ==================== MOBILE VIEW (ONLY WHEN IN MENU OR ACCOUNT-SETTINGS) ==================== */}
+              {(mobileActiveView === 'menu' || mobileActiveView === 'account-settings') && (
+              <div className="block md:hidden space-y-2.5 font-sans text-start">
 
                 {/* 3. MAIN PROFILE MENU */}
                 {mobileActiveView === 'menu' && (
-                  <div className="space-y-3">
+                  <div className="space-y-2.5">
 
                     {/* A. Language & Currency Switcher Grid (Side-by-Side 2-Column Tiles) */}
-                    <div className="grid grid-cols-2 gap-2.5">
+                    <div className="grid grid-cols-2 gap-2">
                       {/* 1. Language Switcher Tile */}
                       <div 
-                        className="bg-white hover:bg-slate-50/80 border border-slate-200/90 rounded-2xl p-2.5 sm:p-3 flex items-center justify-between transition cursor-pointer shadow-2xs active:scale-[0.98] group min-w-0"
+                        className="bg-white hover:bg-slate-50/80 border border-slate-200/90 rounded-2xl p-2.5 flex items-center justify-between gap-1.5 transition cursor-pointer shadow-2xs active:scale-[0.98] group min-w-0"
                       >
                         <div className="flex items-center gap-1.5 min-w-0">
-                          <div className="w-7 h-7 rounded-xl bg-amber-100/90 text-orange-600 flex items-center justify-center text-xs font-black shrink-0">
+                          <div className="w-7 h-7 rounded-xl bg-orange-50 border border-orange-100 text-orange-600 flex items-center justify-center text-xs font-black shrink-0">
                             <i className="fas fa-language text-xs"></i>
                           </div>
-                          <span className="text-[11px] font-black text-slate-900 truncate">
-                            {lang === 'ar' ? 'تغيير اللغة' : lang === 'en' ? 'Language' : 'Dil Değiştir'}
+                          <span className="text-[11px] font-extrabold text-slate-800 truncate">
+                            {lang === 'ar' ? 'اللغة' : lang === 'en' ? 'Language' : 'Dil'}
                           </span>
                         </div>
-                        <div className="flex items-center gap-1 shrink-0">
-                          <div className="bg-slate-100 hover:bg-slate-200/70 border border-slate-200 rounded-lg px-1 py-0.5 flex items-center">
-                            <select
-                              value={lang}
-                              onClick={(e) => e.stopPropagation()}
-                              onChange={(e) => {
-                                const newLang = e.target.value as Lang;
-                                if (setLang) setLang(newLang);
-                                localStorage.setItem('alaa_lang', newLang);
-                                applyPageTranslation(newLang);
-                              }}
-                              className="bg-transparent border-none text-[9px] font-black text-slate-800 focus:outline-none cursor-pointer p-0 uppercase"
-                            >
-                              <option value="ar">العربية (AR)</option>
-                              <option value="en">English (EN)</option>
-                              <option value="tr">Türkçe (TR)</option>
-                            </select>
-                          </div>
-                          <i className={`fas ${lang === 'ar' ? 'fa-chevron-left' : 'fa-chevron-right'} text-[9px] text-slate-400 group-hover:text-orange-600 transition`}></i>
+                        <div className="bg-slate-100 hover:bg-slate-200/70 border border-slate-200/80 rounded-xl px-2 py-1 flex items-center shrink-0">
+                          <select
+                            value={lang}
+                            onClick={(e) => e.stopPropagation()}
+                            onChange={(e) => {
+                              const newLang = e.target.value as Lang;
+                              if (setLang) setLang(newLang);
+                              localStorage.setItem('alaa_lang', newLang);
+                              applyPageTranslation(newLang);
+                            }}
+                            className="bg-transparent border-none text-[11px] font-black text-slate-800 focus:outline-none cursor-pointer p-0"
+                          >
+                            <option value="ar">العربية (AR)</option>
+                            <option value="en">English (EN)</option>
+                            <option value="tr">Türkçe (TR)</option>
+                          </select>
                         </div>
                       </div>
 
@@ -4056,49 +3957,46 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                           setCurrency(nextCurr);
                           localStorage.setItem('alaa_currency', nextCurr);
                         }}
-                        className="bg-white hover:bg-slate-50/80 border border-slate-200/90 rounded-2xl p-2.5 sm:p-3 flex items-center justify-between transition cursor-pointer shadow-2xs active:scale-[0.98] group min-w-0"
+                        className="bg-white hover:bg-slate-50/80 border border-slate-200/90 rounded-2xl p-2.5 flex items-center justify-between gap-1.5 transition cursor-pointer shadow-2xs active:scale-[0.98] group min-w-0"
                       >
                         <div className="flex items-center gap-1.5 min-w-0">
-                          <div className="w-7 h-7 rounded-xl bg-amber-100/90 text-amber-600 flex items-center justify-center text-xs font-black shrink-0">
+                          <div className="w-7 h-7 rounded-xl bg-amber-50 border border-amber-100 text-amber-600 flex items-center justify-center text-xs font-black shrink-0">
                             <i className="fas fa-coins text-xs"></i>
                           </div>
-                          <span className="text-[11px] font-black text-slate-900 truncate">
-                            {lang === 'ar' ? 'تغيير العملة' : 'Para Birimi'}
+                          <span className="text-[11px] font-extrabold text-slate-800 truncate">
+                            {lang === 'ar' ? 'العملة' : 'Birim'}
                           </span>
                         </div>
-                        <div className="flex items-center gap-1 shrink-0">
-                          <div className="bg-slate-100 hover:bg-slate-200/70 border border-slate-200 rounded-lg px-1 py-0.5 flex items-center">
-                            <select
-                              value={currency}
-                              onClick={(e) => e.stopPropagation()}
-                              onChange={(e) => {
-                                setCurrency(e.target.value as any);
-                                localStorage.setItem('alaa_currency', e.target.value);
-                              }}
-                              className="bg-transparent border-none text-[9px] font-black text-slate-800 focus:outline-none cursor-pointer p-0"
-                            >
-                              <option value="TRY">₺ TRY</option>
-                              <option value="USD">$ USD</option>
-                              <option value="EUR">€ EUR</option>
-                            </select>
-                          </div>
-                          <i className={`fas ${lang === 'ar' ? 'fa-chevron-left' : 'fa-chevron-right'} text-[9px] text-slate-400 group-hover:text-amber-600 transition`}></i>
+                        <div className="bg-slate-100 hover:bg-slate-200/70 border border-slate-200/80 rounded-xl px-2 py-1 flex items-center shrink-0">
+                          <select
+                            value={currency}
+                            onClick={(e) => e.stopPropagation()}
+                            onChange={(e) => {
+                              setCurrency(e.target.value as any);
+                              localStorage.setItem('alaa_currency', e.target.value);
+                            }}
+                            className="bg-transparent border-none text-[11px] font-black text-slate-800 focus:outline-none cursor-pointer p-0"
+                          >
+                            <option value="TRY">₺ TRY</option>
+                            <option value="USD">$ USD</option>
+                            <option value="EUR">€ EUR</option>
+                          </select>
                         </div>
                       </div>
                     </div>
 
                     {/* B. Top 4 Quick Feature Cards Grid (4 Columns) */}
-                    <div className="grid grid-cols-4 gap-2 bg-white rounded-2xl p-3 border border-slate-200 shadow-2xs">
+                    <div className="grid grid-cols-4 gap-1.5 bg-white rounded-2xl p-2.5 border border-slate-200/90 shadow-2xs">
                       {/* 1. أسئلتي */}
                       <button
                         type="button"
                         onClick={() => navigateToTab('support')}
-                        className="flex flex-col items-center justify-center p-2 rounded-xl hover:bg-slate-50 transition cursor-pointer text-center group"
+                        className="flex flex-col items-center justify-center py-1.5 px-1 rounded-xl hover:bg-slate-50 transition cursor-pointer text-center group"
                       >
-                        <div className="w-10 h-10 rounded-2xl bg-orange-50 text-orange-600 flex items-center justify-center text-base mb-1 group-hover:scale-110 transition">
+                        <div className="w-9 h-9 rounded-xl bg-orange-50 border border-orange-100/80 text-orange-600 flex items-center justify-center text-sm mb-1 group-hover:scale-105 transition">
                           <i className="far fa-envelope"></i>
                         </div>
-                        <span className="text-[10px] font-black text-slate-800 leading-tight">
+                        <span className="text-[10px] font-extrabold text-slate-800 leading-tight truncate max-w-full">
                           {lang === 'ar' ? 'أسئلتي' : 'Sorularım'}
                         </span>
                       </button>
@@ -4107,13 +4005,13 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                       <button
                         type="button"
                         onClick={() => navigateToTab('ai-chat')}
-                        className="flex flex-col items-center justify-center p-2 rounded-xl hover:bg-slate-50 transition cursor-pointer text-center group"
+                        className="flex flex-col items-center justify-center py-1.5 px-1 rounded-xl hover:bg-slate-50 transition cursor-pointer text-center group"
                       >
-                        <div className="w-10 h-10 rounded-2xl bg-amber-50 text-amber-600 flex items-center justify-center text-base mb-1 group-hover:scale-110 transition">
+                        <div className="w-9 h-9 rounded-xl bg-amber-50 border border-amber-100/80 text-amber-600 flex items-center justify-center text-sm mb-1 group-hover:scale-105 transition">
                           <i className="fas fa-robot"></i>
                         </div>
-                        <span className="text-[10px] font-black text-slate-800 leading-tight">
-                          {lang === 'ar' ? 'مساعد علاء الذكي' : 'Alaa Assistant'}
+                        <span className="text-[10px] font-extrabold text-slate-800 leading-tight truncate max-w-full">
+                          {lang === 'ar' ? 'مساعد علاء' : 'Asistan'}
                         </span>
                       </button>
 
@@ -4122,25 +4020,25 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                         <button
                           type="button"
                           onClick={() => setPage('admin')}
-                          className="flex flex-col items-center justify-center p-2 rounded-xl hover:bg-amber-50 transition cursor-pointer text-center group"
+                          className="flex flex-col items-center justify-center py-1.5 px-1 rounded-xl hover:bg-amber-50 transition cursor-pointer text-center group"
                         >
-                          <div className="w-10 h-10 rounded-2xl bg-amber-100 text-amber-700 flex items-center justify-center text-base mb-1 group-hover:scale-110 transition">
+                          <div className="w-9 h-9 rounded-xl bg-amber-100/90 border border-amber-200/80 text-amber-700 flex items-center justify-center text-sm mb-1 group-hover:scale-105 transition">
                             <i className="fas fa-crown text-amber-600"></i>
                           </div>
-                          <span className="text-[10px] font-black text-amber-900 leading-tight">
-                            {lang === 'ar' ? 'لوحة الإدارة 👑' : 'Yönetim 👑'}
+                          <span className="text-[10px] font-extrabold text-amber-900 leading-tight truncate max-w-full">
+                            {lang === 'ar' ? 'لوحة الإدارة' : 'Yönetim'}
                           </span>
                         </button>
                       ) : (
                         <button
                           type="button"
-                          onClick={() => navigateToTab('notifications')}
-                          className="flex flex-col items-center justify-center p-2 rounded-xl hover:bg-slate-50 transition cursor-pointer text-center group"
+                          onClick={() => navigateToTab('coupons')}
+                          className="flex flex-col items-center justify-center py-1.5 px-1 rounded-xl hover:bg-slate-50 transition cursor-pointer text-center group"
                         >
-                          <div className="w-10 h-10 rounded-2xl bg-rose-50 text-rose-600 flex items-center justify-center text-base mb-1 group-hover:scale-110 transition">
+                          <div className="w-9 h-9 rounded-xl bg-rose-50 border border-rose-100/80 text-rose-600 flex items-center justify-center text-sm mb-1 group-hover:scale-105 transition">
                             <i className="fas fa-ticket-alt"></i>
                           </div>
-                          <span className="text-[10px] font-black text-slate-800 leading-tight">
+                          <span className="text-[10px] font-extrabold text-slate-800 leading-tight truncate max-w-full">
                             {lang === 'ar' ? 'كوبوناتي' : 'Kuponlarım'}
                           </span>
                         </button>
@@ -4153,20 +4051,20 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                           setIsSalesConsultantOpen(true);
                           navigateToTab('sales-consultant');
                         }}
-                        className="flex flex-col items-center justify-center p-2 rounded-xl hover:bg-slate-50 transition cursor-pointer text-center group"
+                        className="flex flex-col items-center justify-center py-1.5 px-1 rounded-xl hover:bg-slate-50 transition cursor-pointer text-center group"
                       >
-                        <div className="w-10 h-10 rounded-2xl bg-amber-100/90 text-amber-700 flex items-center justify-center text-base mb-1 group-hover:scale-110 transition relative">
-                          <i className="fas fa-headset text-amber-600"></i>
-                          <span className="absolute -top-0.5 -right-0.5 bg-emerald-500 w-2.5 h-2.5 rounded-full ring-2 ring-white animate-pulse"></span>
+                        <div className="w-9 h-9 rounded-xl bg-emerald-50 border border-emerald-100/80 text-emerald-600 flex items-center justify-center text-sm mb-1 group-hover:scale-105 transition relative">
+                          <i className="fas fa-headset"></i>
+                          <span className="absolute -top-0.5 -right-0.5 bg-emerald-500 w-2 h-2 rounded-full ring-2 ring-white animate-pulse"></span>
                         </div>
-                        <span className="text-[10px] font-black text-slate-800 leading-tight truncate max-w-full">
-                          {lang === 'ar' ? 'مستشار المبيعات' : 'Satış Danışmanı'}
+                        <span className="text-[10px] font-extrabold text-slate-800 leading-tight truncate max-w-full">
+                          {lang === 'ar' ? 'مستشار المبيعات' : 'Danışman'}
                         </span>
                       </button>
                     </div>
 
                     {/* C. Middle 2-Column Action Tiles */}
-                    <div className="grid grid-cols-2 gap-2.5">
+                    <div className="grid grid-cols-2 gap-2">
                       {/* 1. طلبياتي (الكل) */}
                       <button
                         type="button"
@@ -4174,22 +4072,22 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                           setOrderStatusTab('all');
                           navigateToTab('orders');
                         }}
-                        className="bg-white hover:bg-slate-50 border border-slate-200 rounded-2xl p-3.5 flex items-center justify-between transition cursor-pointer shadow-2xs group"
+                        className="bg-white hover:bg-slate-50 border border-slate-200/90 rounded-2xl p-2.5 flex items-center justify-between transition cursor-pointer shadow-2xs group"
                       >
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <div className="w-8 h-8 rounded-xl bg-orange-100 text-orange-600 flex items-center justify-center text-xs font-black relative shrink-0">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <div className="w-8 h-8 rounded-xl bg-orange-50 border border-orange-100 text-orange-600 flex items-center justify-center text-xs font-black relative shrink-0">
                             <i className="fas fa-box"></i>
                             {myPersonalOrders.length > 0 && (
-                              <span className="absolute -top-1 -right-1 bg-orange-600 text-white text-[8px] font-black w-3.5 h-3.5 rounded-full flex items-center justify-center font-mono">
+                              <span className="absolute -top-1 -right-1 bg-orange-600 text-white text-[10px] font-black w-4 h-4 rounded-full flex items-center justify-center font-mono ring-2 ring-white">
                                 {myPersonalOrders.length}
                               </span>
                             )}
                           </div>
-                          <span className="font-black text-xs text-slate-800 truncate">
+                          <span className="font-extrabold text-xs text-slate-800 truncate">
                             {lang === 'ar' ? 'جميع الطلبات' : 'Tüm Siparişler'}
                           </span>
                         </div>
-                        <i className={`fas ${lang === 'ar' ? 'fa-chevron-left' : 'fa-chevron-right'} text-xs text-slate-400 group-hover:text-orange-600 transition`}></i>
+                        <i className={`fas ${lang === 'ar' ? 'fa-chevron-left' : 'fa-chevron-right'} text-[11px] text-slate-400 group-hover:text-orange-600 transition`}></i>
                       </button>
 
                       {/* 2. قيد التجهيز */}
@@ -4199,22 +4097,22 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                           setOrderStatusTab('processing');
                           navigateToTab('orders');
                         }}
-                        className="bg-white hover:bg-slate-50 border border-slate-200 rounded-2xl p-3.5 flex items-center justify-between transition cursor-pointer shadow-2xs group"
+                        className="bg-white hover:bg-slate-50 border border-slate-200/90 rounded-2xl p-2.5 flex items-center justify-between transition cursor-pointer shadow-2xs group"
                       >
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <div className="w-8 h-8 rounded-xl bg-amber-100 text-amber-600 flex items-center justify-center text-xs font-black relative shrink-0">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <div className="w-8 h-8 rounded-xl bg-amber-50 border border-amber-100 text-amber-600 flex items-center justify-center text-xs font-black relative shrink-0">
                             <i className="fas fa-cogs"></i>
                             {myPersonalOrders.filter(o => getCustomerStageIndex(o.status) === 0 && o.status !== 'cancelled').length > 0 && (
-                              <span className="absolute -top-1 -right-1 bg-amber-600 text-white text-[8px] font-black w-3.5 h-3.5 rounded-full flex items-center justify-center font-mono animate-pulse">
+                              <span className="absolute -top-1 -right-1 bg-amber-600 text-white text-[10px] font-black w-4 h-4 rounded-full flex items-center justify-center font-mono ring-2 ring-white">
                                 {myPersonalOrders.filter(o => getCustomerStageIndex(o.status) === 0 && o.status !== 'cancelled').length}
                               </span>
                             )}
                           </div>
-                          <span className="font-black text-xs text-slate-800 truncate">
+                          <span className="font-extrabold text-xs text-slate-800 truncate">
                             {lang === 'ar' ? 'قيد التجهيز' : 'Hazırlanıyor'}
                           </span>
                         </div>
-                        <i className={`fas ${lang === 'ar' ? 'fa-chevron-left' : 'fa-chevron-right'} text-xs text-slate-400 group-hover:text-amber-600 transition`}></i>
+                        <i className={`fas ${lang === 'ar' ? 'fa-chevron-left' : 'fa-chevron-right'} text-[11px] text-slate-400 group-hover:text-amber-600 transition`}></i>
                       </button>
 
                       {/* 3. قيد الشحن */}
@@ -4224,52 +4122,52 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                           setOrderStatusTab('shipped');
                           navigateToTab('orders');
                         }}
-                        className="bg-white hover:bg-slate-50 border border-slate-200 rounded-2xl p-3.5 flex items-center justify-between transition cursor-pointer shadow-2xs group"
+                        className="bg-white hover:bg-slate-50 border border-slate-200/90 rounded-2xl p-2.5 flex items-center justify-between transition cursor-pointer shadow-2xs group"
                       >
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <div className="w-8 h-8 rounded-xl bg-blue-100 text-blue-600 flex items-center justify-center text-xs font-black relative shrink-0">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <div className="w-8 h-8 rounded-xl bg-blue-50 border border-blue-100 text-blue-600 flex items-center justify-center text-xs font-black relative shrink-0">
                             <i className="fas fa-truck-fast"></i>
                             {myPersonalOrders.filter(o => getCustomerStageIndex(o.status) === 1).length > 0 && (
-                              <span className="absolute -top-1 -right-1 bg-blue-600 text-white text-[8px] font-black w-3.5 h-3.5 rounded-full flex items-center justify-center font-mono">
+                              <span className="absolute -top-1 -right-1 bg-blue-600 text-white text-[10px] font-black w-4 h-4 rounded-full flex items-center justify-center font-mono ring-2 ring-white">
                                 {myPersonalOrders.filter(o => getCustomerStageIndex(o.status) === 1).length}
                               </span>
                             )}
                           </div>
-                          <span className="font-black text-xs text-slate-800 truncate">
+                          <span className="font-extrabold text-xs text-slate-800 truncate">
                             {lang === 'ar' ? 'قيد الشحن' : 'Kargoda'}
                           </span>
                         </div>
-                        <i className={`fas ${lang === 'ar' ? 'fa-chevron-left' : 'fa-chevron-right'} text-xs text-slate-400 group-hover:text-emerald-600 transition`}></i>
+                        <i className={`fas ${lang === 'ar' ? 'fa-chevron-left' : 'fa-chevron-right'} text-[11px] text-slate-400 group-hover:text-blue-600 transition`}></i>
                       </button>
 
                       {/* 4. تتبع الشحنات المباشر */}
                       <button
                         type="button"
                         onClick={() => navigateToTab('tracking')}
-                        className="bg-white hover:bg-slate-50 border border-slate-200 rounded-2xl p-3.5 flex items-center justify-between transition cursor-pointer shadow-2xs group"
+                        className="bg-white hover:bg-slate-50 border border-slate-200/90 rounded-2xl p-2.5 flex items-center justify-between transition cursor-pointer shadow-2xs group"
                       >
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <div className="w-8 h-8 rounded-xl bg-blue-100 text-blue-600 flex items-center justify-center text-xs font-black shrink-0">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <div className="w-8 h-8 rounded-xl bg-teal-50 border border-teal-100 text-teal-600 flex items-center justify-center text-xs font-black shrink-0">
                             <i className="fas fa-map-marker-alt"></i>
                           </div>
-                          <span className="font-black text-xs text-slate-800 truncate">
+                          <span className="font-extrabold text-xs text-slate-800 truncate">
                             {lang === 'ar' ? 'تتبع الشحنات' : 'Kargo Takibi'}
                           </span>
                         </div>
-                        <i className={`fas ${lang === 'ar' ? 'fa-chevron-left' : 'fa-chevron-right'} text-xs text-slate-400 group-hover:text-blue-600 transition`}></i>
+                        <i className={`fas ${lang === 'ar' ? 'fa-chevron-left' : 'fa-chevron-right'} text-[11px] text-slate-400 group-hover:text-teal-600 transition`}></i>
                       </button>
                     </div>
 
                     {/* D. Promotional Banner Card (Paylaş Kazan / شارك واربح) */}
-                    <div className="bg-gradient-to-r from-rose-500 via-orange-500 to-amber-500 rounded-2xl p-4 text-white shadow-md flex items-center justify-between gap-3 relative overflow-hidden">
-                      <div className="min-w-0 space-y-1 relative z-10">
-                        <span className="bg-white/20 text-white font-black text-[9px] px-2 py-0.5 rounded-md uppercase tracking-wider">
+                    <div className="bg-gradient-to-r from-rose-500 via-orange-500 to-amber-500 rounded-2xl p-3 text-white shadow-sm flex items-center justify-between gap-2.5 relative overflow-hidden">
+                      <div className="min-w-0 space-y-0.5 relative z-10">
+                        <span className="inline-block bg-white/20 text-white font-black text-[10px] px-2 py-0.5 rounded-md uppercase tracking-wider">
                           Paylaş Kazan / شارك واربح
                         </span>
-                        <h3 className="font-black text-sm leading-tight">
+                        <h3 className="font-black text-xs sm:text-sm leading-tight">
                           {lang === 'ar' ? 'شارك المطبوعات واكسب خصومات 10%!' : 'Baskı Ürünlerini Paylaş, %10 Kazan!'}
                         </h3>
-                        <p className="text-[10px] text-white/90 leading-tight">
+                        <p className="text-[10px] text-white/90 leading-tight line-clamp-1">
                           {lang === 'ar' ? 'أرسل رابط المتجر لأصدقائك واحصل على مكافأة عند أول طلب لهم.' : 'Arkadaşlarına davet gönder, ilk siparişte indirim kazan.'}
                         </p>
                       </div>
@@ -4279,33 +4177,33 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                           navigator.clipboard.writeText(window.location.origin);
                           addToast('📋 تم نسخ رابط المشاركة بنجاح!', '📋 Paylaşım bağlantısı kopyalandı!');
                         }}
-                        className="bg-white text-orange-600 hover:bg-orange-50 font-black text-xs px-3 py-2 rounded-xl transition cursor-pointer shrink-0 shadow-sm"
+                        className="bg-white text-orange-600 hover:bg-orange-50 font-black text-[11px] px-3 py-1.5 rounded-xl transition cursor-pointer shrink-0 shadow-xs active:scale-95"
                       >
                         {lang === 'ar' ? 'مشاركة' : 'Paylaş'}
                       </button>
                     </div>
 
                     {/* E. NOTIFICATION & PREFERENCES SECTION */}
-                    <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-2xs space-y-3">
-                      <div className="flex items-center justify-between pb-2 border-b border-slate-100">
-                        <h3 className="font-extrabold text-xs md:text-sm text-slate-900 flex items-center gap-2">
+                    <div className="bg-white rounded-2xl border border-slate-200/90 p-3 shadow-2xs space-y-1.5">
+                      <div className="flex items-center justify-between pb-1.5 border-b border-slate-100">
+                        <h3 className="font-extrabold text-xs text-slate-900 flex items-center gap-1.5">
                           <i className="far fa-bell text-orange-500"></i>
                           <span>{lang === 'ar' ? 'التنبيهات وتفضيلات الإشعارات' : 'Bildirim ve Tercihler'}</span>
                         </h3>
                       </div>
 
-                      <div className="space-y-1 divide-y divide-slate-100">
-                        {/* 1. Notification Preferences (Matching Image 2) */}
+                      <div className="divide-y divide-slate-100">
+                        {/* 1. Notification Preferences */}
                         <div 
                           onClick={() => navigateToTab('notification-preferences')}
-                          className="py-2.5 flex items-center justify-between text-xs cursor-pointer hover:bg-slate-50 px-2 rounded-xl transition"
+                          className="py-2 flex items-center justify-between text-xs cursor-pointer hover:bg-slate-50 px-1.5 rounded-xl transition"
                         >
-                          <div className="flex items-center gap-3">
-                            <span className="w-7 h-7 rounded-lg bg-orange-100 text-orange-600 flex items-center justify-center text-xs">
+                          <div className="flex items-center gap-2.5">
+                            <span className="w-7 h-7 rounded-lg bg-orange-50 border border-orange-100 text-orange-600 flex items-center justify-center text-xs shrink-0">
                               <i className="fas fa-sliders-h"></i>
                             </span>
                             <div>
-                              <span className="font-bold text-slate-800 block">
+                              <span className="font-bold text-slate-800 block leading-tight">
                                 {lang === 'ar' ? 'تفضيلات الإشعارات' : 'Bildirim Tercihlerim'}
                               </span>
                               <span className="text-[10px] text-slate-400 block font-normal">
@@ -4313,471 +4211,455 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                               </span>
                             </div>
                           </div>
-                          <i className={`fas ${lang === 'ar' ? 'fa-chevron-left' : 'fa-chevron-right'} text-xs text-slate-300`}></i>
+                          <i className={`fas ${lang === 'ar' ? 'fa-chevron-left' : 'fa-chevron-right'} text-[11px] text-slate-300`}></i>
                         </div>
 
                         {/* 2. Promotions & Coupons Or Admin Panel */}
                         {isManagerOrAdmin ? (
                           <div 
                             onClick={() => setPage('admin')}
-                            className="py-2.5 flex items-center justify-between text-xs cursor-pointer hover:bg-amber-50 px-2 rounded-xl transition"
+                            className="py-2 flex items-center justify-between text-xs cursor-pointer hover:bg-amber-50 px-1.5 rounded-xl transition"
                           >
-                            <div className="flex items-center gap-3">
-                              <span className="w-7 h-7 rounded-lg bg-amber-100 text-amber-700 flex items-center justify-center text-xs">
+                            <div className="flex items-center gap-2.5">
+                              <span className="w-7 h-7 rounded-lg bg-amber-100 text-amber-700 flex items-center justify-center text-xs shrink-0">
                                 <i className="fas fa-crown"></i>
                               </span>
                               <span className="font-extrabold text-amber-950">
                                 {lang === 'ar' ? 'لوحة التحكم والطلبات (الإدارة 👑)' : 'Yönetim Paneli (Admin 👑)'}
                               </span>
                             </div>
-                            <i className={`fas ${lang === 'ar' ? 'fa-chevron-left' : 'fa-chevron-right'} text-xs text-amber-500`}></i>
+                            <i className={`fas ${lang === 'ar' ? 'fa-chevron-left' : 'fa-chevron-right'} text-[11px] text-amber-500`}></i>
                           </div>
                         ) : (
                           <div 
-                            onClick={() => navigateToTab('notifications')}
-                            className="py-2.5 flex items-center justify-between text-xs cursor-pointer hover:bg-slate-50 px-2 rounded-xl transition"
+                            onClick={() => navigateToTab('coupons')}
+                            className="py-2 flex items-center justify-between text-xs cursor-pointer hover:bg-slate-50 px-1.5 rounded-xl transition"
                           >
-                            <div className="flex items-center gap-3">
-                              <span className="w-7 h-7 rounded-lg bg-amber-100 text-amber-600 flex items-center justify-center text-xs">
+                            <div className="flex items-center gap-2.5">
+                              <span className="w-7 h-7 rounded-lg bg-amber-50 border border-amber-100 text-amber-600 flex items-center justify-center text-xs shrink-0">
                                 <i className="fas fa-ticket-alt"></i>
                               </span>
                               <span className="font-bold text-slate-800">
                                 {lang === 'ar' ? 'العروض الحصرية والكوبونات' : 'Kuponlarım ve Fırsatlar'}
                               </span>
                             </div>
-                            <i className={`fas ${lang === 'ar' ? 'fa-chevron-left' : 'fa-chevron-right'} text-xs text-slate-300`}></i>
+                            <i className={`fas ${lang === 'ar' ? 'fa-chevron-left' : 'fa-chevron-right'} text-[11px] text-slate-300`}></i>
                           </div>
                         )}
                       </div>
                     </div>
 
                     {/* F. SERVICES & ACCOUNT SETTINGS SECTION */}
-                    <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-2xs space-y-3">
-                      <div className="flex items-center justify-between pb-2 border-b border-slate-100">
-                        <h3 className="font-extrabold text-xs md:text-sm text-slate-900 flex items-center gap-2">
+                    <div className="bg-white rounded-2xl border border-slate-200/90 p-3 shadow-2xs space-y-1.5">
+                      <div className="flex items-center justify-between pb-1.5 border-b border-slate-100">
+                        <h3 className="font-extrabold text-xs text-slate-900 flex items-center gap-1.5">
                           <i className="fas fa-user-gear text-indigo-500"></i>
                           <span>{lang === 'ar' ? 'إعدادات الحساب والخدمات' : 'Hesap ve Hizmet Ayarları'}</span>
                         </h3>
                       </div>
 
-                      <div className="space-y-1 divide-y divide-slate-100">
+                      <div className="divide-y divide-slate-100">
                         {/* 1. Live Order Tracking */}
                         <div 
                           onClick={() => navigateToTab('tracking')}
-                          className="py-2.5 flex items-center justify-between text-xs cursor-pointer hover:bg-slate-50 px-2 rounded-xl transition"
+                          className="py-2 flex items-center justify-between text-xs cursor-pointer hover:bg-slate-50 px-1.5 rounded-xl transition"
                         >
-                          <div className="flex items-center gap-3">
-                            <span className="w-7 h-7 rounded-lg bg-teal-100 text-teal-600 flex items-center justify-center text-xs">
+                          <div className="flex items-center gap-2.5">
+                            <span className="w-7 h-7 rounded-lg bg-teal-50 border border-teal-100 text-teal-600 flex items-center justify-center text-xs shrink-0">
                               <i className="fas fa-truck-fast"></i>
                             </span>
                             <span className="font-bold text-slate-800">
                               {lang === 'ar' ? 'تتبع الشحنة المباشر بالرمز' : 'Canlı Kargo Takibi'}
                             </span>
                           </div>
-                          <i className={`fas ${lang === 'ar' ? 'fa-chevron-left' : 'fa-chevron-right'} text-xs text-slate-300`}></i>
+                          <i className={`fas ${lang === 'ar' ? 'fa-chevron-left' : 'fa-chevron-right'} text-[11px] text-slate-300`}></i>
                         </div>
 
                         {/* 2. Account & Address Settings */}
                         <div 
                           onClick={() => navigateToTab('profile')}
-                          className="py-2.5 flex items-center justify-between text-xs cursor-pointer hover:bg-slate-50 px-2 rounded-xl transition"
+                          className="py-2 flex items-center justify-between text-xs cursor-pointer hover:bg-slate-50 px-1.5 rounded-xl transition"
                         >
-                          <div className="flex items-center gap-3">
-                            <span className="w-7 h-7 rounded-lg bg-slate-100 text-slate-600 flex items-center justify-center text-xs">
+                          <div className="flex items-center gap-2.5">
+                            <span className="w-7 h-7 rounded-lg bg-slate-100 text-slate-600 flex items-center justify-center text-xs shrink-0">
                               <i className="fas fa-user-cog"></i>
                             </span>
                             <span className="font-bold text-slate-800">
                               {lang === 'ar' ? 'إعدادات الحساب والعناوين' : 'Hesap ve Adres Ayarları'}
                             </span>
                           </div>
-                          <i className={`fas ${lang === 'ar' ? 'fa-chevron-left' : 'fa-chevron-right'} text-xs text-slate-300`}></i>
+                          <i className={`fas ${lang === 'ar' ? 'fa-chevron-left' : 'fa-chevron-right'} text-[11px] text-slate-300`}></i>
                         </div>
 
                         {/* 3. Saved Cards & Invoices */}
                         <div 
                           onClick={() => navigateToTab('payments')}
-                          className="py-2.5 flex items-center justify-between text-xs cursor-pointer hover:bg-slate-50 px-2 rounded-xl transition"
+                          className="py-2 flex items-center justify-between text-xs cursor-pointer hover:bg-slate-50 px-1.5 rounded-xl transition"
                         >
-                          <div className="flex items-center gap-3">
-                            <span className="w-7 h-7 rounded-lg bg-purple-100 text-purple-600 flex items-center justify-center text-xs">
+                          <div className="flex items-center gap-2.5">
+                            <span className="w-7 h-7 rounded-lg bg-purple-50 border border-purple-100 text-purple-600 flex items-center justify-center text-xs shrink-0">
                               <i className="fas fa-credit-card"></i>
                             </span>
                             <span className="font-bold text-slate-800">
                               {lang === 'ar' ? 'بطاقاتي المحفوظة والفواتير' : 'Kayıtlı Kartlarım ve Faturalar'}
                             </span>
                           </div>
-                          <i className={`fas ${lang === 'ar' ? 'fa-chevron-left' : 'fa-chevron-right'} text-xs text-slate-300`}></i>
+                          <i className={`fas ${lang === 'ar' ? 'fa-chevron-left' : 'fa-chevron-right'} text-[11px] text-slate-300`}></i>
                         </div>
 
                         {/* 4. Favorites */}
                         <div 
                           onClick={() => navigateToTab('favorites')}
-                          className="py-2.5 flex items-center justify-between text-xs cursor-pointer hover:bg-slate-50 px-2 rounded-xl transition"
+                          className="py-2 flex items-center justify-between text-xs cursor-pointer hover:bg-slate-50 px-1.5 rounded-xl transition"
                         >
-                          <div className="flex items-center gap-3">
-                            <span className="w-7 h-7 rounded-lg bg-rose-100 text-rose-600 flex items-center justify-center text-xs">
+                          <div className="flex items-center gap-2.5">
+                            <span className="w-7 h-7 rounded-lg bg-rose-50 border border-rose-100 text-rose-600 flex items-center justify-center text-xs shrink-0">
                               <i className="fas fa-heart"></i>
                             </span>
                             <span className="font-bold text-slate-800">
                               {lang === 'ar' ? 'المفضلة والمحفوظات' : 'Favorilerim'}
                             </span>
                           </div>
-                          <i className={`fas ${lang === 'ar' ? 'fa-chevron-left' : 'fa-chevron-right'} text-xs text-slate-300`}></i>
-                        </div>
-
-                        {/* 5. Processing Orders */}
-                        <div 
-                          onClick={() => {
-                            setOrderStatusTab('processing');
-                            navigateToTab('orders');
-                          }}
-                          className="py-2.5 flex items-center justify-between text-xs cursor-pointer hover:bg-slate-50 px-2 rounded-xl transition"
-                        >
-                          <div className="flex items-center gap-3">
-                            <span className="w-7 h-7 rounded-lg bg-amber-100 text-amber-600 flex items-center justify-center text-xs">
-                              <i className="fas fa-cogs"></i>
-                            </span>
-                            <span className="font-bold text-slate-800">
-                              {lang === 'ar' ? 'طلبات قيد التجهيز' : 'Hazırlanan Siparişler'}
-                            </span>
-                          </div>
-                          <i className={`fas ${lang === 'ar' ? 'fa-chevron-left' : 'fa-chevron-right'} text-xs text-slate-300`}></i>
-                        </div>
-
-                        {/* 6. Shipped Orders */}
-                        <div 
-                          onClick={() => {
-                            setOrderStatusTab('shipped');
-                            navigateToTab('orders');
-                          }}
-                          className="py-2.5 flex items-center justify-between text-xs cursor-pointer hover:bg-slate-50 px-2 rounded-xl transition"
-                        >
-                          <div className="flex items-center gap-3">
-                            <span className="w-7 h-7 rounded-lg bg-emerald-100 text-emerald-600 flex items-center justify-center text-xs">
-                              <i className="fas fa-shipping-fast"></i>
-                            </span>
-                            <span className="font-bold text-slate-800">
-                              {lang === 'ar' ? 'طلبات تم شحنها وتوصيلها' : 'Kargolanan Siparişler'}
-                            </span>
-                          </div>
-                          <i className={`fas ${lang === 'ar' ? 'fa-chevron-left' : 'fa-chevron-right'} text-xs text-slate-300`}></i>
+                          <i className={`fas ${lang === 'ar' ? 'fa-chevron-left' : 'fa-chevron-right'} text-[11px] text-slate-300`}></i>
                         </div>
                       </div>
                     </div>
 
                     {/* G. LEGAL DOCUMENTS & AGREEMENTS SECTION */}
-                    <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-2xs space-y-3">
-                      <div className="flex items-center justify-between pb-2 border-b border-slate-100">
-                        <h3 className="font-extrabold text-xs md:text-sm text-slate-900 flex items-center gap-2">
+                    <div className="bg-white rounded-2xl border border-slate-200/90 p-3 shadow-2xs space-y-1.5">
+                      <div className="flex items-center justify-between pb-1.5 border-b border-slate-100">
+                        <h3 className="font-extrabold text-xs text-slate-900 flex items-center gap-1.5">
                           <i className="fas fa-file-shield text-blue-600"></i>
                           <span>{lang === 'ar' ? 'الوثائق القانونية والشروط' : 'Yasal Belgeler ve Sözleşmeler'}</span>
                         </h3>
                       </div>
 
-                      <div className="space-y-1 divide-y divide-slate-100">
+                      <div className="divide-y divide-slate-100">
                         {/* 1. Distance Sales Contract */}
                         <div 
                           onClick={() => { setSelectedLegalDoc('sales'); navigateToTab('legal-documents'); }}
-                          className="py-2.5 flex items-center justify-between text-xs cursor-pointer hover:bg-slate-50 px-2 rounded-xl transition"
+                          className="py-2 flex items-center justify-between text-xs cursor-pointer hover:bg-slate-50 px-1.5 rounded-xl transition"
                         >
-                          <div className="flex items-center gap-3">
-                            <span className="w-7 h-7 rounded-lg bg-blue-100 text-blue-600 flex items-center justify-center text-xs">
+                          <div className="flex items-center gap-2.5">
+                            <span className="w-7 h-7 rounded-lg bg-blue-50 border border-blue-100 text-blue-600 flex items-center justify-center text-xs shrink-0">
                               <i className="fas fa-file-contract"></i>
                             </span>
                             <span className="font-bold text-slate-800">
                               {lang === 'ar' ? 'عقد البيع عن بُعد (Mesafeli Sözleşme)' : 'Mesafeli Satış Sözleşmesi'}
                             </span>
                           </div>
-                          <i className={`fas ${lang === 'ar' ? 'fa-chevron-left' : 'fa-chevron-right'} text-xs text-slate-300`}></i>
+                          <i className={`fas ${lang === 'ar' ? 'fa-chevron-left' : 'fa-chevron-right'} text-[11px] text-slate-300`}></i>
                         </div>
 
                         {/* 2. Privacy Policy & KVKK */}
                         <div 
                           onClick={() => { setSelectedLegalDoc('privacy'); navigateToTab('legal-documents'); }}
-                          className="py-2.5 flex items-center justify-between text-xs cursor-pointer hover:bg-slate-50 px-2 rounded-xl transition"
+                          className="py-2 flex items-center justify-between text-xs cursor-pointer hover:bg-slate-50 px-1.5 rounded-xl transition"
                         >
-                          <div className="flex items-center gap-3">
-                            <span className="w-7 h-7 rounded-lg bg-indigo-100 text-indigo-600 flex items-center justify-center text-xs">
+                          <div className="flex items-center gap-2.5">
+                            <span className="w-7 h-7 rounded-lg bg-indigo-50 border border-indigo-100 text-indigo-600 flex items-center justify-center text-xs shrink-0">
                               <i className="fas fa-user-shield"></i>
                             </span>
                             <span className="font-bold text-slate-800">
                               {lang === 'ar' ? 'سياسة الخصوصية وحماية البيانات KVKK' : 'KVKK Aydınlatma Metni'}
                             </span>
                           </div>
-                          <i className={`fas ${lang === 'ar' ? 'fa-chevron-left' : 'fa-chevron-right'} text-xs text-slate-300`}></i>
+                          <i className={`fas ${lang === 'ar' ? 'fa-chevron-left' : 'fa-chevron-right'} text-[11px] text-slate-300`}></i>
                         </div>
 
                         {/* 3. Return & Refund Policy */}
                         <div 
                           onClick={() => { setSelectedLegalDoc('return'); navigateToTab('legal-documents'); }}
-                          className="py-2.5 flex items-center justify-between text-xs cursor-pointer hover:bg-slate-50 px-2 rounded-xl transition"
+                          className="py-2 flex items-center justify-between text-xs cursor-pointer hover:bg-slate-50 px-1.5 rounded-xl transition"
                         >
-                          <div className="flex items-center gap-3">
-                            <span className="w-7 h-7 rounded-lg bg-rose-100 text-rose-600 flex items-center justify-center text-xs">
+                          <div className="flex items-center gap-2.5">
+                            <span className="w-7 h-7 rounded-lg bg-rose-50 border border-rose-100 text-rose-600 flex items-center justify-center text-xs shrink-0">
                               <i className="fas fa-arrow-rotate-left"></i>
                             </span>
                             <span className="font-bold text-slate-800">
                               {lang === 'ar' ? 'سياسة الإرجاع والاستبدال' : 'İade ve Değişim Koşulları'}
                             </span>
                           </div>
-                          <i className={`fas ${lang === 'ar' ? 'fa-chevron-left' : 'fa-chevron-right'} text-xs text-slate-300`}></i>
+                          <i className={`fas ${lang === 'ar' ? 'fa-chevron-left' : 'fa-chevron-right'} text-[11px] text-slate-300`}></i>
                         </div>
 
                         {/* 4. Terms of Use */}
                         <div 
                           onClick={() => { setSelectedLegalDoc('terms'); navigateToTab('legal-documents'); }}
-                          className="py-2.5 flex items-center justify-between text-xs cursor-pointer hover:bg-slate-50 px-2 rounded-xl transition"
+                          className="py-2 flex items-center justify-between text-xs cursor-pointer hover:bg-slate-50 px-1.5 rounded-xl transition"
                         >
-                          <div className="flex items-center gap-3">
-                            <span className="w-7 h-7 rounded-lg bg-slate-100 text-slate-600 flex items-center justify-center text-xs">
+                          <div className="flex items-center gap-2.5">
+                            <span className="w-7 h-7 rounded-lg bg-slate-100 text-slate-600 flex items-center justify-center text-xs shrink-0">
                               <i className="fas fa-scale-balanced"></i>
                             </span>
                             <span className="font-bold text-slate-800">
                               {lang === 'ar' ? 'شروط الاستخدام والخدمة' : 'Kullanım Koşulları'}
                             </span>
                           </div>
-                          <i className={`fas ${lang === 'ar' ? 'fa-chevron-left' : 'fa-chevron-right'} text-xs text-slate-300`}></i>
+                          <i className={`fas ${lang === 'ar' ? 'fa-chevron-left' : 'fa-chevron-right'} text-[11px] text-slate-300`}></i>
                         </div>
                       </div>
                     </div>
 
                     {/* H. QUICK LINKS & DIRECT SUPPORT SECTION */}
-                    <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-2xs space-y-3">
-                      <div className="flex items-center justify-between pb-2 border-b border-slate-100">
-                        <h3 className="font-extrabold text-xs md:text-sm text-slate-900 flex items-center gap-2">
+                    <div className="bg-white rounded-2xl border border-slate-200/90 p-3 shadow-2xs space-y-1.5">
+                      <div className="flex items-center justify-between pb-1.5 border-b border-slate-100">
+                        <h3 className="font-extrabold text-xs text-slate-900 flex items-center gap-1.5">
                           <i className="fas fa-link text-emerald-500"></i>
                           <span>{lang === 'ar' ? 'روابط سريعة والدعم المباشر' : 'Hızlı Bağlantılar ve Destek'}</span>
                         </h3>
                       </div>
 
-                      <div className="space-y-1 divide-y divide-slate-100">
+                      <div className="divide-y divide-slate-100">
                         {/* 1. Help Center & FAQ */}
                         <div 
                           onClick={() => navigateToTab('support')}
-                          className="py-2.5 flex items-center justify-between text-xs cursor-pointer hover:bg-slate-50 px-2 rounded-xl transition"
+                          className="py-2 flex items-center justify-between text-xs cursor-pointer hover:bg-slate-50 px-1.5 rounded-xl transition"
                         >
-                          <div className="flex items-center gap-3">
-                            <span className="w-7 h-7 rounded-lg bg-amber-100 text-amber-600 flex items-center justify-center text-xs">
+                          <div className="flex items-center gap-2.5">
+                            <span className="w-7 h-7 rounded-lg bg-amber-50 border border-amber-100 text-amber-600 flex items-center justify-center text-xs shrink-0">
                               <i className="fas fa-headset"></i>
                             </span>
                             <span className="font-bold text-slate-800">
                               {lang === 'ar' ? 'مركز المساعدة والأسئلة الشائعة' : 'Yardım Merkezi ve SSS'}
                             </span>
                           </div>
-                          <i className={`fas ${lang === 'ar' ? 'fa-chevron-left' : 'fa-chevron-right'} text-xs text-slate-300`}></i>
+                          <i className={`fas ${lang === 'ar' ? 'fa-chevron-left' : 'fa-chevron-right'} text-[11px] text-slate-300`}></i>
                         </div>
 
                         {/* 2. Bank Accounts & IBAN */}
                         <div 
                           onClick={() => navigateToTab('payments')}
-                          className="py-2.5 flex items-center justify-between text-xs cursor-pointer hover:bg-slate-50 px-2 rounded-xl transition"
+                          className="py-2 flex items-center justify-between text-xs cursor-pointer hover:bg-slate-50 px-1.5 rounded-xl transition"
                         >
-                          <div className="flex items-center gap-3">
-                            <span className="w-7 h-7 rounded-lg bg-emerald-100 text-emerald-600 flex items-center justify-center text-xs">
+                          <div className="flex items-center gap-2.5">
+                            <span className="w-7 h-7 rounded-lg bg-emerald-50 border border-emerald-100 text-emerald-600 flex items-center justify-center text-xs shrink-0">
                               <i className="fas fa-building-columns"></i>
                             </span>
                             <span className="font-bold text-slate-800">
                               {lang === 'ar' ? 'حساباتنا البنكية ورقم الآيبان (IBAN)' : 'Banka Hesaplarımız'}
                             </span>
                           </div>
-                          <i className={`fas ${lang === 'ar' ? 'fa-chevron-left' : 'fa-chevron-right'} text-xs text-slate-300`}></i>
+                          <i className={`fas ${lang === 'ar' ? 'fa-chevron-left' : 'fa-chevron-right'} text-[11px] text-slate-300`}></i>
                         </div>
 
-                        {/* 3. Direct WhatsApp Support */}
+                        {/* 3. Direct Internal Live Support */}
                         <div 
-                          onClick={() => window.open(`https://wa.me/${CONTACT_INFO.whatsapp}`, '_blank')}
-                          className="py-2.5 flex items-center justify-between text-xs cursor-pointer hover:bg-emerald-50/50 px-2 rounded-xl transition"
+                          onClick={() => navigateToTab('chat')}
+                          className="py-2 flex items-center justify-between text-xs cursor-pointer hover:bg-blue-50/50 px-1.5 rounded-xl transition"
                         >
-                          <div className="flex items-center gap-3">
-                            <span className="w-7 h-7 rounded-lg bg-emerald-500 text-white flex items-center justify-center text-xs shadow-xs">
-                              <i className="fab fa-whatsapp text-sm"></i>
+                          <div className="flex items-center gap-2.5">
+                            <span className="w-7 h-7 rounded-lg bg-blue-600 text-white flex items-center justify-center text-xs shadow-xs shrink-0">
+                              <i className="fas fa-headset"></i>
                             </span>
                             <div>
-                              <span className="font-extrabold text-slate-800 block">
-                                {lang === 'ar' ? 'تواصل مباشر عبر الواتساب' : 'WhatsApp Canlı Destek'}
+                              <span className="font-extrabold text-slate-800 block leading-tight">
+                                {lang === 'ar' ? 'نظام المحادثة والدعم الفني المباشر' : 'Canlı Destek & İletişim'}
                               </span>
-                              <span className="text-[10px] text-emerald-600 font-extrabold dir-ltr block">
-                                +{CONTACT_INFO.whatsapp}
+                              <span className="text-[10px] text-blue-600 font-extrabold block">
+                                {lang === 'ar' ? 'دعم فوري ومتابعة لطلباتك 💬' : '7/24 Anlık Destek'}
                               </span>
                             </div>
                           </div>
-                          <i className={`fas ${lang === 'ar' ? 'fa-chevron-left' : 'fa-chevron-right'} text-xs text-slate-300`}></i>
+                          <i className={`fas ${lang === 'ar' ? 'fa-chevron-left' : 'fa-chevron-right'} text-[11px] text-slate-300`}></i>
                         </div>
 
                         {/* 4. About Us & Smart AI Assistant */}
                         <div 
                           onClick={() => navigateToTab('ai-chat')}
-                          className="py-2.5 flex items-center justify-between text-xs cursor-pointer hover:bg-slate-50 px-2 rounded-xl transition"
+                          className="py-2 flex items-center justify-between text-xs cursor-pointer hover:bg-slate-50 px-1.5 rounded-xl transition"
                         >
-                          <div className="flex items-center gap-3">
-                            <span className="w-7 h-7 rounded-lg bg-indigo-100 text-indigo-600 flex items-center justify-center text-xs">
+                          <div className="flex items-center gap-2.5">
+                            <span className="w-7 h-7 rounded-lg bg-indigo-50 border border-indigo-100 text-indigo-600 flex items-center justify-center text-xs shrink-0">
                               <i className="fas fa-robot"></i>
                             </span>
                             <span className="font-bold text-slate-800">
                               {lang === 'ar' ? 'عن مطبعة علاء ريكلام والخدمات ✨' : 'Alâ Reklam Hakkında'}
                             </span>
                           </div>
-                          <i className={`fas ${lang === 'ar' ? 'fa-chevron-left' : 'fa-chevron-right'} text-xs text-slate-300`}></i>
+                          <i className={`fas ${lang === 'ar' ? 'fa-chevron-left' : 'fa-chevron-right'} text-[11px] text-slate-300`}></i>
                         </div>
                       </div>
                     </div>
 
                     {/* I. LOGOUT BUTTON */}
-                    <div className="pt-1">
+                    <div>
                       <button
                         type="button"
                         onClick={handleLogout}
-                        className="w-full py-3 px-4 rounded-2xl bg-rose-50 hover:bg-rose-100 text-rose-600 font-black text-xs flex items-center justify-between transition cursor-pointer border border-rose-200/60 shadow-2xs active:scale-98"
+                        className="w-full py-2.5 px-3.5 rounded-2xl bg-rose-50 hover:bg-rose-100 text-rose-600 font-black text-xs flex items-center justify-between transition cursor-pointer border border-rose-200/60 shadow-2xs active:scale-98"
                       >
-                        <div className="flex items-center gap-2.5">
-                          <i className="fas fa-sign-out-alt text-rose-500 text-sm"></i>
+                        <div className="flex items-center gap-2">
+                          <i className="fas fa-sign-out-alt text-rose-500 text-xs"></i>
                           <span>{lang === 'ar' ? 'تسجيل الخروج من الحساب' : 'Çıkış Yap'}</span>
                         </div>
-                        <i className={`fas ${lang === 'ar' ? 'fa-chevron-left' : 'fa-chevron-right'} text-xs text-rose-400`}></i>
+                        <i className={`fas ${lang === 'ar' ? 'fa-chevron-left' : 'fa-chevron-right'} text-[11px] text-rose-400`}></i>
                       </button>
                     </div>
 
                   </div>
                 )}
 
-                {/* 4. HESAP AYARLARIM (MOBILE SETTINGS VIEW) */}
+                {/* 4. HESAP AYARLARIM (MOBILE SETTINGS VIEW - UNIFIED WITHOUT DUPLICATE BACK BUTTON) */}
                 {mobileActiveView === 'account-settings' && (
-                  <div className="space-y-4 animate-fade-in">
+                  <div className="space-y-2.5 animate-fade-in">
                     
-                    {/* Mobile Back Button Header */}
-                    <div className="flex items-center justify-between bg-white border border-slate-200/90 rounded-2xl p-3 shadow-2xs">
-                      <button
-                        type="button"
-                        onClick={handleMobileBack}
-                        className="inline-flex items-center gap-2 text-xs font-black text-slate-800 hover:text-orange-600 bg-slate-100 hover:bg-slate-200 px-3.5 py-2 rounded-xl transition active:scale-95 cursor-pointer"
-                      >
-                        <i className={`fas ${lang === 'ar' ? 'fa-arrow-right' : 'fa-arrow-left'} text-xs text-orange-500`}></i>
-                        <span>{lang === 'ar' ? 'الرجوع للقائمة الرئيسية' : 'Ana Menüye Dön'}</span>
-                      </button>
-                      <span className="text-xs font-black text-slate-800 flex items-center gap-1.5">
+                    {/* Compact User Account Card */}
+                    <div className="bg-white border border-slate-200/90 rounded-2xl p-3 shadow-2xs flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <div className="w-10 h-10 rounded-2xl bg-orange-50 border border-orange-200/80 text-orange-600 font-black text-sm flex items-center justify-center shrink-0">
+                          {currentUser.photoUrl ? (
+                            <img src={currentUser.photoUrl} alt={currentUser.name} className="w-full h-full object-cover rounded-2xl" referrerPolicy="no-referrer" loading="lazy" decoding="async" />
+                          ) : (
+                            currentUser.name ? currentUser.name.slice(0, 1).toUpperCase() : 'A'
+                          )}
+                        </div>
+                        <div className="min-w-0">
+                          <h3 className="font-black text-xs text-slate-900 truncate">
+                            {currentUser.name} {currentUser.lastName || ''}
+                          </h3>
+                          {currentUser.email && (
+                            <p className="text-[11px] text-slate-400 font-medium truncate dir-ltr text-start">
+                              {currentUser.email}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                      <span className="bg-orange-50 text-orange-700 border border-orange-200/80 px-2.5 py-1 rounded-xl text-[10px] font-black shrink-0 flex items-center gap-1">
                         <i className="fas fa-cog text-orange-500"></i>
                         <span>{lang === 'ar' ? 'إعدادات الحساب' : 'Hesap Ayarları'}</span>
                       </span>
                     </div>
 
                     {/* Mobile Settings Items */}
-                    <div className="bg-white rounded-3xl border border-slate-200/90 shadow-sm p-2 space-y-0.5 divide-y divide-slate-100">
+                    <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-2 divide-y divide-slate-100">
                       
                       {/* 1. بياناتي الشخصية والعضوية */}
                       <div 
                         onClick={() => navigateToTab('profile')}
-                        className="p-3.5 flex items-center justify-between cursor-pointer hover:bg-slate-50/80 rounded-2xl transition"
+                        className="p-2.5 flex items-center justify-between cursor-pointer hover:bg-slate-50/80 rounded-xl transition"
                       >
-                        <div className="flex items-center gap-3">
-                          <i className="far fa-user text-slate-500 text-sm w-5 text-center"></i>
-                          <span className="text-xs font-black text-slate-800">
-                            {lang === 'ar' ? 'بياناتي الشخصية والعضوية' : 'Üyelik Bilgilerim'}
+                        <div className="flex items-center gap-2.5">
+                          <span className="w-8 h-8 rounded-xl bg-orange-50 border border-orange-100 text-orange-600 flex items-center justify-center text-xs shrink-0">
+                            <i className="far fa-user"></i>
                           </span>
+                          <div>
+                            <span className="text-xs font-extrabold text-slate-800 block">
+                              {lang === 'ar' ? 'بياناتي الشخصية والعضوية' : 'Üyelik Bilgilerim'}
+                            </span>
+                            <span className="text-[10px] text-slate-400 block">
+                              {lang === 'ar' ? 'الاسم، رقم الهاتف، وعنوان الشحن' : 'Ad, telefon ve teslimat adresi'}
+                            </span>
+                          </div>
                         </div>
-                        <i className={`fas ${lang === 'ar' ? 'fa-chevron-left' : 'fa-chevron-right'} text-xs text-slate-300`}></i>
+                        <i className={`fas ${lang === 'ar' ? 'fa-chevron-left' : 'fa-chevron-right'} text-[11px] text-slate-300`}></i>
                       </div>
 
                       {/* 2. تغيير كلمة المرور */}
                       <div 
                         onClick={() => navigateToTab('password')}
-                        className="p-3.5 flex items-center justify-between cursor-pointer hover:bg-slate-50/80 rounded-2xl transition"
+                        className="p-2.5 flex items-center justify-between cursor-pointer hover:bg-slate-50/80 rounded-xl transition"
                       >
-                        <div className="flex items-center gap-3">
-                          <i className="fas fa-lock text-slate-500 text-sm w-5 text-center"></i>
-                          <span className="text-xs font-black text-slate-800">
-                            {lang === 'ar' ? 'تغيير كلمة المرور' : 'Şifre Değişikliği'}
+                        <div className="flex items-center gap-2.5">
+                          <span className="w-8 h-8 rounded-xl bg-amber-50 border border-amber-100 text-amber-600 flex items-center justify-center text-xs shrink-0">
+                            <i className="fas fa-lock"></i>
                           </span>
+                          <div>
+                            <span className="text-xs font-extrabold text-slate-800 block">
+                              {lang === 'ar' ? 'تغيير كلمة المرور' : 'Şifre Değişikliği'}
+                            </span>
+                            <span className="text-[10px] text-slate-400 block">
+                              {lang === 'ar' ? 'تحديث كلمة المرور وحماية الحساب' : 'Hesap güvenliği ve şifre yenileme'}
+                            </span>
+                          </div>
                         </div>
-                        <i className={`fas ${lang === 'ar' ? 'fa-chevron-left' : 'fa-chevron-right'} text-xs text-slate-300`}></i>
+                        <i className={`fas ${lang === 'ar' ? 'fa-chevron-left' : 'fa-chevron-right'} text-[11px] text-slate-300`}></i>
                       </div>
 
                       {/* 3. تفضيلات الإشعارات والتواصل */}
                       <div 
                         onClick={() => navigateToTab('notification-preferences')}
-                        className="p-3.5 flex items-center justify-between cursor-pointer hover:bg-slate-50/80 rounded-2xl transition"
+                        className="p-2.5 flex items-center justify-between cursor-pointer hover:bg-slate-50/80 rounded-xl transition"
                       >
-                        <div className="flex items-center gap-3">
-                          <i className="far fa-bell text-slate-500 text-sm w-5 text-center"></i>
-                          <span className="text-xs font-black text-slate-800">
-                            {lang === 'ar' ? 'تفضيلات الإشعارات والتواصل' : 'İletişim Tercihlerim'}
+                        <div className="flex items-center gap-2.5">
+                          <span className="w-8 h-8 rounded-xl bg-blue-50 border border-blue-100 text-blue-600 flex items-center justify-center text-xs shrink-0">
+                            <i className="far fa-bell"></i>
                           </span>
+                          <div>
+                            <span className="text-xs font-extrabold text-slate-800 block">
+                              {lang === 'ar' ? 'تفضيلات الإشعارات والتواصل' : 'İletişim Tercihlerim'}
+                            </span>
+                            <span className="text-[10px] text-slate-400 block">
+                              {lang === 'ar' ? 'إشعارات البريد، الرسائل والمنصة' : 'E-posta, SMS ve anlık bildirimler'}
+                            </span>
+                          </div>
                         </div>
-                        <i className={`fas ${lang === 'ar' ? 'fa-chevron-left' : 'fa-chevron-right'} text-xs text-slate-300`}></i>
+                        <i className={`fas ${lang === 'ar' ? 'fa-chevron-left' : 'fa-chevron-right'} text-[11px] text-slate-300`}></i>
                       </div>
 
                       {/* 4. خيارات الدفع والبطاقات */}
                       <div 
                         onClick={() => navigateToTab('payments')}
-                        className="p-3.5 flex items-center justify-between cursor-pointer hover:bg-slate-50/80 rounded-2xl transition"
+                        className="p-2.5 flex items-center justify-between cursor-pointer hover:bg-slate-50/80 rounded-xl transition"
                       >
-                        <div className="flex items-center gap-3">
-                          <i className="far fa-credit-card text-slate-500 text-sm w-5 text-center"></i>
-                          <span className="text-xs font-black text-slate-800">
-                            {lang === 'ar' ? 'خيارات الدفع والبطاقات' : 'Ödeme Seçeneklerim'}
+                        <div className="flex items-center gap-2.5">
+                          <span className="w-8 h-8 rounded-xl bg-purple-50 border border-purple-100 text-purple-600 flex items-center justify-center text-xs shrink-0">
+                            <i className="far fa-credit-card"></i>
                           </span>
+                          <div>
+                            <span className="text-xs font-extrabold text-slate-800 block">
+                              {lang === 'ar' ? 'خيارات الدفع والبطاقات' : 'Ödeme Seçeneklerim'}
+                            </span>
+                            <span className="text-[10px] text-slate-400 block">
+                              {lang === 'ar' ? 'البطاقات المحفوظة وأرشيف الفواتير' : 'Kayıtlı kartlar ve fatura arşivi'}
+                            </span>
+                          </div>
                         </div>
-                        <i className={`fas ${lang === 'ar' ? 'fa-chevron-left' : 'fa-chevron-right'} text-xs text-slate-300`}></i>
+                        <i className={`fas ${lang === 'ar' ? 'fa-chevron-left' : 'fa-chevron-right'} text-[11px] text-slate-300`}></i>
                       </div>
 
                       {/* 5. العقود والوثائق القانونية */}
                       <div 
                         onClick={() => navigateToTab('legal-documents')}
-                        className="p-3.5 flex items-center justify-between cursor-pointer hover:bg-slate-50/80 rounded-2xl transition"
+                        className="p-2.5 flex items-center justify-between cursor-pointer hover:bg-slate-50/80 rounded-xl transition"
                       >
-                        <div className="flex items-center gap-3">
-                          <i className="far fa-file-alt text-slate-500 text-sm w-5 text-center"></i>
-                          <span className="text-xs font-black text-slate-800">
-                            {lang === 'ar' ? 'العقود والوثائق القانونية' : 'Üyelik Sözleşmelerim'}
+                        <div className="flex items-center gap-2.5">
+                          <span className="w-8 h-8 rounded-xl bg-teal-50 border border-teal-100 text-teal-600 flex items-center justify-center text-xs shrink-0">
+                            <i className="far fa-file-alt"></i>
                           </span>
+                          <div>
+                            <span className="text-xs font-extrabold text-slate-800 block">
+                              {lang === 'ar' ? 'العقود والوثائق القانونية' : 'Üyelik Sözleşmelerim'}
+                            </span>
+                            <span className="text-[10px] text-slate-400 block">
+                              {lang === 'ar' ? 'الشروط، الخصوصية، وعقود البيع' : 'KVKK, gizlilik ve satış sözleşmeleri'}
+                            </span>
+                          </div>
                         </div>
-                        <i className={`fas ${lang === 'ar' ? 'fa-chevron-left' : 'fa-chevron-right'} text-xs text-slate-300`}></i>
+                        <i className={`fas ${lang === 'ar' ? 'fa-chevron-left' : 'fa-chevron-right'} text-[11px] text-slate-300`}></i>
                       </div>
 
                     </div>
 
-                    {/* Image 1 Logout Button */}
+                    {/* Logout Button */}
                     <button
                       type="button"
                       onClick={handleLogout}
-                      className="w-full py-3 px-4 rounded-2xl bg-white hover:bg-slate-50 text-slate-900 font-black text-xs flex items-center justify-between transition cursor-pointer border border-slate-200 shadow-2xs"
+                      className="w-full py-2.5 px-3.5 rounded-2xl bg-rose-50 hover:bg-rose-100 text-rose-600 font-black text-xs flex items-center justify-between transition cursor-pointer border border-rose-200/60 shadow-2xs"
                     >
-                      <span className="text-slate-800 font-extrabold">{lang === 'ar' ? 'تسجيل الخروج' : 'Çıkış Yap'}</span>
-                      <i className="fas fa-sign-out-alt text-slate-500 text-xs"></i>
+                      <span className="font-extrabold">{lang === 'ar' ? 'تسجيل الخروج' : 'Çıkış Yap'}</span>
+                      <i className="fas fa-sign-out-alt text-rose-500 text-xs"></i>
                     </button>
-
-                    {/* Image 1 App Version & Update Banner */}
-                    <div className="bg-rose-50/90 border border-rose-100 rounded-3xl p-4 flex items-center justify-between gap-3 shadow-2xs">
-                      <div className="flex items-center gap-3">
-                        <div className="w-10 h-10 rounded-2xl bg-rose-100 text-rose-600 flex items-center justify-center shrink-0">
-                          <i className="fas fa-mobile-alt text-base"></i>
-                        </div>
-                        <div>
-                          <span className="text-[10px] text-slate-500 font-bold block">
-                            {lang === 'ar' ? 'الإصدار الحالي: 19.2' : 'Mevcut sürüm: 19.2'}
-                          </span>
-                          <span className="text-xs font-black text-slate-900 block">
-                            {lang === 'ar' ? 'يتوفر تحديث جديد للتطبيق!' : 'Uygulamanın yeni bir sürümü var!'}
-                          </span>
-                        </div>
-                      </div>
-
-                      <button
-                        type="button"
-                        onClick={() => addToast('تطبيقك محدّث لأحدث إصدار 19.2 ✅', 'Uygulamanız günceldir 19.2 ✅')}
-                        className="bg-slate-900 hover:bg-black text-white px-3.5 py-2 rounded-xl text-xs font-black shrink-0 transition shadow-xs cursor-pointer"
-                      >
-                        {lang === 'ar' ? 'تحديث' : 'Güncelle'}
-                      </button>
-                    </div>
 
                   </div>
                 )}
               </div>
+              )}
 
           {/* DESKTOP & MOBILE CONTENT VIEW CONTAINER */}
           <div className="flex flex-col md:flex-row md:gap-6 md:items-start w-full">
             {/* Left/Start Fixed Vertical Sidebar Menu (Desktop Only) */}
-            <div className="hidden md:block w-72 shrink-0 bg-white border border-[#F3F3F3] rounded-2xl p-4 space-y-4 text-start sticky top-24 max-h-[calc(100vh-7rem)] overflow-y-auto scrollbar-none shadow-2xs">
+            <div className="hidden md:block w-72 shrink-0 bg-white border border-slate-50 rounded-2xl p-4 space-y-4 text-start sticky top-24 max-h-[calc(100vh-7rem)] overflow-y-auto scrollbar-none shadow-2xs">
               
               {/* Sidebar Header: User Avatar & Info */}
               <div className="p-3 bg-slate-50/80 rounded-xl border border-slate-100 flex items-center gap-3">
@@ -4798,18 +4680,18 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                     </p>
                   )}
                   {currentUser.isAdmin || (currentUser.role && ['super_admin', 'sales', 'production', 'finance', 'support', 'content_manager', 'warehouse'].includes(currentUser.role)) ? (
-                    <span className="bg-amber-100 text-amber-800 border border-amber-300 px-2 py-0.5 rounded-full text-[9px] font-extrabold inline-flex items-center gap-1 mt-1">
-                      <i className="fas fa-crown text-[8px] text-amber-600"></i>
+                    <span className="bg-amber-100 text-amber-800 border border-amber-300 px-2 py-0.5 rounded-full text-[11px] font-extrabold inline-flex items-center gap-1 mt-1">
+                      <i className="fas fa-crown text-[11px] text-amber-600"></i>
                       <span>{lang === 'ar' ? 'مدير النظام 👑' : 'Yönetici 👑'}</span>
                     </span>
                   ) : currentUser.isWhiteSeller ? (
-                    <span className="bg-purple-100 text-purple-800 border border-purple-300 px-2 py-0.5 rounded-full text-[9px] font-extrabold inline-flex items-center gap-1 mt-1">
-                      <i className="fas fa-star text-[8px] text-purple-600"></i>
+                    <span className="bg-brand-soft text-brand-strong border border-brand-border px-2 py-0.5 rounded-full text-[11px] font-extrabold inline-flex items-center gap-1 mt-1">
+                      <i className="fas fa-star text-[11px] text-brand"></i>
                       <span>{lang === 'ar' ? 'تاجر مميز ⭐' : 'VIP Satıcı ⭐'}</span>
                     </span>
                   ) : (
-                    <span className="bg-slate-100 text-slate-700 border border-slate-200 px-2 py-0.5 rounded-full text-[9px] font-bold inline-flex items-center gap-1 mt-1">
-                      <i className="fas fa-user-check text-[8px] text-slate-500"></i>
+                    <span className="bg-slate-100 text-slate-700 border border-slate-200 px-2 py-0.5 rounded-full text-[11px] font-bold inline-flex items-center gap-1 mt-1">
+                      <i className="fas fa-user-check text-[11px] text-slate-500"></i>
                       <span>{lang === 'ar' ? 'عضوية معتمدة' : 'Onaylı Üyelik'}</span>
                     </span>
                   )}
@@ -4888,46 +4770,65 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                       </div>
                     </button>
 
-                    {!isManagerOrAdmin && (
-                      <>
-                        {/* الكوبونات */}
-                        <button
-                          type="button"
-                          onClick={() => navigateToTab('notifications')}
-                          className={`w-full p-2.5 rounded-xl flex items-center justify-between text-xs transition cursor-pointer ${
-                            dashboardTab === 'notifications'
-                              ? 'bg-orange-500 text-white font-extrabold shadow-md shadow-orange-500/20'
-                              : 'hover:bg-slate-50 text-slate-700 font-bold'
-                          }`}
-                        >
-                          <div className="flex items-center gap-2.5">
-                            <i className={`fas fa-ticket-alt text-sm w-5 text-center ${dashboardTab === 'notifications' ? 'text-white' : 'text-slate-400'}`}></i>
-                            <span>{lang === 'ar' ? 'الكوبونات والعروض' : 'Kuponlar ve Fırsatlar'}</span>
-                          </div>
-                        </button>
+                    {/* الإشعارات وتحديثات الطلبات */}
+                    <button
+                      type="button"
+                      onClick={() => navigateToTab('notifications')}
+                      className={`w-full p-2.5 rounded-xl flex items-center justify-between text-xs transition cursor-pointer ${
+                        dashboardTab === 'notifications'
+                          ? 'bg-orange-500 text-white font-extrabold shadow-md shadow-orange-500/20'
+                          : 'hover:bg-slate-50 text-slate-700 font-bold'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2.5">
+                        <i className={`fas fa-bell text-sm w-5 text-center ${dashboardTab === 'notifications' ? 'text-white' : 'text-slate-400'}`}></i>
+                        <span>{lang === 'ar' ? 'الإشعارات وتحديثات الطلبات' : 'Bildirimler'}</span>
+                      </div>
+                      {profileVisiblePromos.length > 0 && (
+                        <span className={`text-[11px] font-black px-1.5 py-0.5 rounded-full ${
+                          dashboardTab === 'notifications' ? 'bg-white text-orange-600' : 'bg-orange-100 text-orange-800'
+                        }`}>
+                          {profileVisiblePromos.length}
+                        </span>
+                      )}
+                    </button>
 
-                        {/* نقاط الولاء */}
-                        <button
-                          type="button"
-                          onClick={() => navigateToTab('loyalty')}
-                          className={`w-full p-2.5 rounded-xl flex items-center justify-between text-xs transition cursor-pointer ${
-                            (dashboardTab as string) === 'loyalty'
-                              ? 'bg-amber-500 text-white font-extrabold shadow-md shadow-amber-500/20'
-                              : 'hover:bg-amber-50/60 text-amber-900 font-bold'
-                          }`}
-                        >
-                          <div className="flex items-center gap-2.5">
-                            <i className={`fas fa-gift text-sm w-5 text-center ${(dashboardTab as string) === 'loyalty' ? 'text-white' : 'text-amber-500'}`}></i>
-                            <span>{lang === 'ar' ? 'النقاط والخصومات 🎁' : 'Sadakat Puanları 🎁'}</span>
-                          </div>
-                          <span className={`text-[10px] font-mono font-black px-2 py-0.5 rounded-full ${
-                            (dashboardTab as string) === 'loyalty' ? 'bg-white/20 text-white' : 'bg-amber-100 text-amber-800'
-                          }`}>
-                            {currentUser?.loyaltyPoints || 120} pts
-                          </span>
-                        </button>
-                      </>
-                    )}
+                    {/* الكوبونات */}
+                    <button
+                      type="button"
+                      onClick={() => navigateToTab('coupons')}
+                      className={`w-full p-2.5 rounded-xl flex items-center justify-between text-xs transition cursor-pointer ${
+                        dashboardTab === 'coupons'
+                          ? 'bg-orange-500 text-white font-extrabold shadow-md shadow-orange-500/20'
+                          : 'hover:bg-slate-50 text-slate-700 font-bold'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2.5">
+                        <i className={`fas fa-ticket-alt text-sm w-5 text-center ${dashboardTab === 'coupons' ? 'text-white' : 'text-slate-400'}`}></i>
+                        <span>{lang === 'ar' ? 'الكوبونات والعروض' : 'Kuponlar ve Fırsatlar'}</span>
+                      </div>
+                    </button>
+
+                    {/* نقاط الولاء */}
+                    <button
+                      type="button"
+                      onClick={() => navigateToTab('loyalty')}
+                      className={`w-full p-2.5 rounded-xl flex items-center justify-between text-xs transition cursor-pointer ${
+                        (dashboardTab as string) === 'loyalty'
+                          ? 'bg-amber-500 text-white font-extrabold shadow-md shadow-amber-500/20'
+                          : 'hover:bg-amber-50/60 text-amber-900 font-bold'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2.5">
+                        <i className={`fas fa-gift text-sm w-5 text-center ${(dashboardTab as string) === 'loyalty' ? 'text-white' : 'text-amber-500'}`}></i>
+                        <span>{lang === 'ar' ? 'النقاط والخصومات 🎁' : 'Sadakat Puanları 🎁'}</span>
+                      </div>
+                      <span className={`text-[10px] font-mono font-black px-2 py-0.5 rounded-full ${
+                        (dashboardTab as string) === 'loyalty' ? 'bg-white/20 text-white' : 'bg-amber-100 text-amber-800'
+                      }`}>
+                        {currentUser?.loyaltyPoints ?? 0} pts
+                      </span>
+                    </button>
                   </div>
                 </div>
 
@@ -5025,7 +4926,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                     {lang === 'ar' ? 'الدعم والمساعدة' : 'Destek & Yardım'}
                   </h4>
                   <div className="space-y-1">
-                    {/* الدعم الفني */}
+                    {/* صندوق الرسائل */}
                     <button
                       type="button"
                       onClick={() => navigateToTab('support')}
@@ -5037,8 +4938,19 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                     >
                       <div className="flex items-center gap-2.5">
                         <i className={`fas fa-comments text-sm w-5 text-center ${dashboardTab === 'support' ? 'text-white' : 'text-slate-400'}`}></i>
-                        <span>{lang === 'ar' ? 'الدعم الفني والرسائل' : 'Destek ve Sorularım'}</span>
+                        <span>{lang === 'ar' ? 'صندوق الرسائل' : 'Mesaj Kutusu'}</span>
                       </div>
+                      {supportMessages.filter(m => m.recipientId === currentUser?.id && !m.read).length > 0 ? (
+                        <span className="text-[10px] font-black px-2 py-0.5 rounded-full font-mono bg-red-500 text-white animate-pulse">
+                          {supportMessages.filter(m => m.recipientId === currentUser?.id && !m.read).length}
+                        </span>
+                      ) : supportMessages.length > 0 ? (
+                        <span className={`text-[10px] font-black px-2 py-0.5 rounded-full font-mono ${
+                          dashboardTab === 'support' ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-700'
+                        }`}>
+                          {supportMessages.length}
+                        </span>
+                      ) : null}
                     </button>
 
                     {/* شكاواي وبلاغاتي */}
@@ -5163,31 +5075,8 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
 
             </div>
 
-            {/* Right Canvas: Large White Content Area (Visible on Desktop always, on Mobile when mobileActiveView is not 'menu' or 'account-settings') */}
-             <div className={`flex-1 bg-white border border-[#F3F3F3] rounded-2xl p-4 md:p-6 min-h-[500px] text-start shadow-2xs ${(mobileActiveView === 'menu' || mobileActiveView === 'account-settings') ? 'hidden md:block' : 'block'}`}>
-              
-              {/* Mobile Sticky Sub-view Header with Back button */}
-              <div className="md:hidden sticky -top-4 z-30 bg-white/95 backdrop-blur-md border-b border-slate-100 -mx-4 -mt-4 px-4 py-3 mb-4 flex items-center justify-between shadow-2xs">
-                <button
-                  type="button"
-                  onClick={handleMobileBack}
-                  className="inline-flex items-center gap-2 text-xs font-black text-slate-800 hover:text-orange-600 bg-slate-100 hover:bg-slate-200 px-3 py-1.5 rounded-xl transition active:scale-95 cursor-pointer"
-                >
-                  <i className={`fas ${lang === 'ar' ? 'fa-arrow-right' : 'fa-arrow-left'} text-xs text-orange-500`}></i>
-                  <span>
-                    {lang === 'ar'
-                      ? (['profile', 'password', 'notification-preferences', 'payments', 'legal-documents', 'saved-cards'].includes(mobileActiveView)
-                          ? 'الرجوع للإعدادات'
-                          : 'الرجوع للقائمة')
-                      : (['profile', 'password', 'notification-preferences', 'payments', 'legal-documents', 'saved-cards'].includes(mobileActiveView)
-                          ? 'Ayarlara Dön'
-                          : 'Menüye Dön')}
-                  </span>
-                </button>
-                <h3 className="font-extrabold text-xs text-slate-900 truncate max-w-[55%]">
-                  {getTabTitle(mobileActiveView || dashboardTab)}
-                </h3>
-              </div>
+            {/* Right Canvas: Content Area (Visible on Desktop always, on Mobile when mobileActiveView is not 'menu' or 'account-settings') */}
+             <div className={`flex-1 bg-transparent border-0 p-0 shadow-none md:bg-white md:border md:border-slate-50 md:rounded-2xl md:p-6 min-h-0 md:min-h-[500px] text-start md:shadow-2xs ${(mobileActiveView === 'menu' || mobileActiveView === 'account-settings') ? 'hidden md:block' : 'block'}`}>
 
               {/* 1. ORDERS / OVERVIEW TAB PANEL */}
               {(dashboardTab === 'orders' || dashboardTab === 'buy-again' || dashboardTab === 'reviews') && (
@@ -5204,7 +5093,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                           <h4 className="font-extrabold text-xs md:text-sm text-slate-800 flex items-center gap-1.5 flex-wrap">
                             <span>{lang === 'ar' ? 'عرض حصري نشط ومستمر حالياً! 🔥' : 'Aktif Özel Kampanyamız! 🔥'}</span>
                             {activePromos.filter(p => !isTestNotification(p) && !dismissedNotifications.includes(p.id))[0].discountCode && (
-                              <span className="bg-orange-500 text-white text-[9px] font-black px-1.5 py-0.5 rounded-full uppercase shrink-0 font-mono tracking-wider">
+                              <span className="bg-orange-500 text-white text-[11px] font-black px-1.5 py-0.5 rounded-full uppercase shrink-0 font-mono tracking-wider">
                                 {activePromos.filter(p => !isTestNotification(p) && !dismissedNotifications.includes(p.id))[0].discountCode}
                               </span>
                             )}
@@ -5509,8 +5398,8 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                                 </div>
 
                                 <div className="flex sm:flex-col items-center sm:items-end justify-between w-full sm:w-auto gap-2 shrink-0 border-t sm:border-t-0 border-slate-100 pt-2 sm:pt-0">
-                                  <span className="font-mono font-black text-orange-600 text-sm md:text-base">
-                                    {(item.price || 0).toLocaleString('tr-TR')} ₺
+                                  <span dir="ltr" className="font-mono font-black text-orange-600 text-sm md:text-base inline-block">
+                                    {(item.price || 0).toLocaleString('en-US')} ₺
                                   </span>
 
                                 </div>
@@ -5548,7 +5437,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                             >
                               <i className="fas fa-list text-[10px]"></i>
                               <span>{lang === 'ar' ? 'الكل' : 'Tümü'}</span>
-                              <span className={`text-[9px] px-1.5 py-0.2 rounded-full font-mono ${orderStatusTab === 'all' ? 'bg-white/30 text-white' : 'bg-slate-200 text-slate-700'}`}>
+                              <span className={`text-[11px] px-1.5 py-0.2 rounded-full font-mono ${orderStatusTab === 'all' ? 'bg-white/30 text-white' : 'bg-slate-200 text-slate-700'}`}>
                                 {myPersonalOrders.length}
                               </span>
                             </button>
@@ -5564,7 +5453,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                             >
                               <i className="fas fa-cogs text-[10px]"></i>
                               <span>{lang === 'ar' ? 'قيد المعالجة' : 'İşlenenler'}</span>
-                              <span className={`text-[9px] px-1.5 py-0.2 rounded-full font-mono ${orderStatusTab === 'processing' ? 'bg-white/30 text-white' : 'bg-slate-200 text-slate-700'}`}>
+                              <span className={`text-[11px] px-1.5 py-0.2 rounded-full font-mono ${orderStatusTab === 'processing' ? 'bg-white/30 text-white' : 'bg-slate-200 text-slate-700'}`}>
                                 {myPersonalOrders.filter(o => o.status !== 'cancelled' && o.status !== 'delivered').length}
                               </span>
                             </button>
@@ -5580,7 +5469,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                             >
                               <i className="fas fa-ban text-[10px]"></i>
                               <span>{lang === 'ar' ? 'ملغاة' : 'İptal Edilenler'}</span>
-                              <span className={`text-[9px] px-1.5 py-0.2 rounded-full font-mono ${orderStatusTab === 'cancelled' ? 'bg-white/30 text-white' : 'bg-slate-200 text-slate-700'}`}>
+                              <span className={`text-[11px] px-1.5 py-0.2 rounded-full font-mono ${orderStatusTab === 'cancelled' ? 'bg-white/30 text-white' : 'bg-slate-200 text-slate-700'}`}>
                                 {myPersonalOrders.filter(o => o.status === 'cancelled').length}
                               </span>
                             </button>
@@ -5604,7 +5493,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                                     <span className="text-[10px] text-slate-400 font-mono">{formatDateArTr(order.date, lang)}</span>
                                   </div>
                                   <div className="flex items-center gap-2">
-                                    <span className="font-mono font-black text-orange-600 text-xs">{order.totalAmount} ₺</span>
+                                    <span dir="ltr" className="font-mono font-black text-orange-600 text-xs">{order.totalAmount} ₺</span>
                                     <button
                                       type="button"
                                       onClick={() => setSelectedOrderDetail(order)}
@@ -5675,9 +5564,9 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                     {searchedOrder ? (
                       <div id="stepper-tracking-view" className="bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden animate-fade-in text-start">
                         {/* Stepper Header */}
-                        <div className="p-5 bg-[#203a54] text-white flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
+                        <div className="p-5 bg-slate-900 text-white flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
                           <div>
-                            <span className="bg-amber-400 text-slate-900 text-[9px] font-black px-2 py-0.5 rounded uppercase">
+                            <span className="bg-amber-400 text-slate-900 text-[11px] font-black px-2 py-0.5 rounded uppercase">
                               {lang === 'ar' ? 'مسار تتبع الطلب النشط' : 'AKTİF SİPARİŞ CANLI TAKİBİ'}
                             </span>
                             <h3 className="text-base font-black font-mono mt-1 flex items-center gap-2">
@@ -5719,7 +5608,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
 
                               return (
                                 <div key={stage.key} className="relative flex gap-4 text-xs text-start">
-                                  <div className="absolute right-0 translate-x-1/2 w-2 h-2 bg-[#203a54] rounded-full mt-1.5" />
+                                  <div className="absolute right-0 translate-x-1/2 w-2 h-2 bg-slate-900 rounded-full mt-1.5" />
                                   <div className="flex-1">
                                     <span className="font-bold text-slate-800 block">
                                       {lang === 'ar' ? stage.labelAr : stage.labelTr}
@@ -5738,7 +5627,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                       </div>
                     ) : (
                       <div className="bg-white rounded-3xl border border-slate-200 p-8 text-center space-y-4">
-                        <div className="w-16 h-16 bg-blue-50 text-[#203a54] flex items-center justify-center rounded-full mx-auto text-2xl">
+                        <div className="w-16 h-16 bg-blue-50 text-slate-900 flex items-center justify-center rounded-full mx-auto text-2xl">
                           <i className="fas fa-route"></i>
                         </div>
                         <div>
@@ -5759,7 +5648,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                                 <button
                                   key={o.id}
                                   onClick={() => handleSelectOrder(o)}
-                                  className="w-full bg-slate-50 hover:bg-blue-50 text-slate-700 hover:text-blue-900 p-2.5 rounded-xl border border-slate-100 transition text-xs font-mono font-bold flex justify-between items-center"
+                                  className="w-full bg-slate-50 hover:bg-blue-50 text-slate-700 hover:text-slate-900 p-2.5 rounded-xl border border-slate-100 transition text-xs font-mono font-bold flex justify-between items-center"
                                 >
                                   <span>{o.id} - {formatDateArTr(o.date, lang)}</span>
                                   <i className="fas fa-chevron-left text-[10px]"></i>
@@ -5774,81 +5663,11 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                   </div>
                 )}
 
-                {/* 2.5. SUPPORT CHAT TAB PANEL */}
-                {(dashboardTab === 'support' || dashboardTab === 'faq') && currentUser && (
-                  <div className="bg-white rounded-3xl border border-slate-200/95 shadow-sm p-6 md:p-8 space-y-6 animate-fade-in text-start flex flex-col h-[550px]">
-                    <div className="shrink-0 pb-3 border-b border-slate-100 flex justify-between items-center">
-                      <div>
-                        <h3 className="font-black text-slate-800 text-base">{lang === 'ar' ? 'صندوق الرسائل والدعم المباشر 💬' : 'Mesajlarım & Canlı Destek 💬'}</h3>
-                        <p className="text-slate-400 text-xs mt-1">{lang === 'ar' ? 'تواصل مباشرة مع إدارة مطبعة علاء للإعلان والاستفسار عن طلباتك.' : 'Alaa Reklam ekibi ile doğrudan mesajlaşın ve siparişlerinizi koordine edin.'}</p>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse"></span>
-                        <span className="text-[10px] text-slate-400 font-bold uppercase">{lang === 'ar' ? 'متصل الآن' : 'Çevrimiçi'}</span>
-                      </div>
-                    </div>
-
-                    {/* Chat Messages Log */}
-                    <div className="flex-1 overflow-y-auto space-y-4 pr-2 text-start min-h-0 py-2">
-                      {supportMessages.length === 0 ? (
-                        <div className="text-center py-20 text-slate-400 space-y-3">
-                          <div className="w-16 h-16 bg-slate-50 text-slate-300 rounded-full flex items-center justify-center mx-auto border border-dashed border-slate-200">
-                            <i className="fas fa-comments text-2xl"></i>
-                          </div>
-                          <p className="text-xs font-bold text-slate-600">{lang === 'ar' ? 'أهلاً بك في الدعم المباشر!' : 'Canlı desteğe hoş geldiniz!'}</p>
-                          <p className="text-[11px] text-slate-400 max-w-xs mx-auto leading-normal">{lang === 'ar' ? 'أرسل لنا أي استفسار بخصوص منتجاتنا، الأسعار، أو طلباتك وسنجيبك فوراً.' : 'Ürünlerimiz, fiyatlar veya siparişleriniz hakkında dilediğinizi yazın, anında cevaplayalım.'}</p>
-                        </div>
-                      ) : (
-                        supportMessages.map((msg) => {
-                          const isMe = msg.senderId === currentUser.id;
-                          return (
-                            <div key={msg.id} className={`flex flex-col ${isMe ? 'items-end' : 'items-start'} space-y-1 max-w-[85%] ${isMe ? 'ml-auto' : 'mr-auto'}`}>
-                              <span className="text-[9px] font-black text-slate-400 px-1">
-                                {isMe ? (lang === 'ar' ? 'أنت' : 'Sen') : (lang === 'ar' ? 'الدعم الفني' : 'Destek Ekibi')}
-                              </span>
-                              <div className={`rounded-2xl px-4 py-2.5 text-xs leading-relaxed shadow-xs ${isMe ? 'bg-[#203a54] text-white rounded-tr-none' : 'bg-slate-100 text-slate-800 rounded-tl-none'}`}>
-                                {msg.text}
-                              </div>
-                              <span className="text-[8px] text-slate-400 font-mono px-1">
-                                {new Date(msg.timestamp).toLocaleDateString([], { month: 'short', day: 'numeric' })} - {new Date(msg.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                              </span>
-                            </div>
-                          );
-                        })
-                      )}
-                    </div>
-
-                    {/* Chat Input Form */}
-                    <form onSubmit={handleSendSupportMsgFromDashboard} className="flex gap-2 pt-4 border-t border-slate-100 shrink-0">
-                      <input
-                        type="text"
-                        required
-                        value={newSupportMsg}
-                        onChange={(e) => setNewSupportMsg(e.target.value)}
-                        placeholder={lang === 'ar' ? 'اكتب رسالتك هنا بوضوح...' : 'Mesajınızı buraya yazın...'}
-                        className="flex-1 bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 outline-none focus:border-blue-600 focus:bg-white transition text-xs text-slate-800"
-                        disabled={isSendingSupportMsg}
-                      />
-                      <button
-                        type="submit"
-                        disabled={isSendingSupportMsg}
-                        className="bg-blue-600 hover:bg-blue-700 text-white w-12 h-12 rounded-xl flex items-center justify-center transition active:scale-95 disabled:opacity-50 shrink-0 cursor-pointer shadow-xs"
-                      >
-                        {isSendingSupportMsg ? (
-                          <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin"></div>
-                        ) : (
-                          <i className="fas fa-paper-plane text-sm"></i>
-                        )}
-                      </button>
-                    </form>
-                  </div>
-                )}
-
-                {/* NOTIFICATIONS & COUPONS WALLET TAB PANEL */}
-                {(dashboardTab === 'notifications' || dashboardTab === 'coupons') && (
+                {/* 2.5. COUPONS WALLET TAB PANEL */}
+                {dashboardTab === 'coupons' && (
                   <CouponsPage
                     lang={lang}
-                    coupons={coupons && coupons.length > 0 ? coupons : DEFAULT_COUPONS}
+                    coupons={coupons || []}
                     onAddCouponCode={onAddCouponCode}
                     onNavigateToShop={(coupon) => {
                       if (onNavigateToShop) {
@@ -5860,26 +5679,367 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                   />
                 )}
 
+                {/* 2.6. NOTIFICATIONS & ORDER UPDATES (ISOLATED VIEW) */}
+                {dashboardTab === 'notifications' && currentUser && (
+                  <div className="bg-white rounded-3xl border border-slate-200/95 shadow-sm p-4 sm:p-6 space-y-5 animate-fade-in text-start">
+                    {/* Header */}
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-4">
+                      <div className="flex items-center gap-3">
+                        <div className="w-11 h-11 rounded-2xl bg-orange-50 border border-orange-100 text-orange-600 flex items-center justify-center text-lg shrink-0 shadow-2xs">
+                          <i className="fas fa-bell"></i>
+                        </div>
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <h3 className="text-sm sm:text-base font-black text-slate-900">
+                              {lang === 'ar' ? 'مركز الإشعارات وتحديثات الطلبات' : 'Sipariş Bildirimleri & Duyurular'}
+                            </h3>
+                            {profileVisiblePromos.length > 0 && (
+                              <span className="bg-orange-500 text-white text-[10px] font-black px-2 py-0.5 rounded-full font-mono">
+                                {profileVisiblePromos.length}
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-[11px] text-slate-400 mt-0.5">
+                            {lang === 'ar' 
+                              ? 'تابع أحدث إشعارات حالات طلباتك، أرقام التتبع، والعروض الحصرية المخصصة لك في مكان واحد.' 
+                              : 'Sipariş süreçleri, kargo takip numaraları ve size özel kampanyalar.'}
+                          </p>
+                        </div>
+                      </div>
+
+                      {/* Header Actions: Clear (Single click: مسح) */}
+                      {profileVisiblePromos.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={handleClearAllNotificationsInProfile}
+                          disabled={isClearingNotifs}
+                          className="px-3 py-1.5 bg-slate-50 hover:bg-red-50 text-slate-500 hover:text-red-600 text-xs font-bold rounded-xl border border-slate-200/80 transition flex items-center gap-1.5 cursor-pointer active:scale-95 shrink-0 disabled:opacity-50"
+                          title={lang === 'ar' ? 'مسح' : 'Temizle'}
+                        >
+                          <i className="far fa-trash-alt text-xs"></i>
+                          <span>{isClearingNotifs ? '...' : (lang === 'ar' ? 'مسح' : 'Temizle')}</span>
+                        </button>
+                      )}
+                    </div>
+
+                    {/* Search & Filter Controls */}
+                    <div className="space-y-4">
+                      <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
+                        {/* Search Bar */}
+                        <div className="relative flex-1">
+                          <i className="fas fa-search absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-xs pointer-events-none rtl:right-3.5 rtl:left-auto"></i>
+                          <input
+                            type="text"
+                            value={notifSearchQuery}
+                            onChange={(e) => setNotifSearchQuery(e.target.value)}
+                            placeholder={lang === 'ar' ? 'ابحث برقم الطلب (مثل 934018)، أو النص، أو كود الخصم...' : 'Sipariş no, metin veya kupon kodu ile ara...'}
+                            className="w-full text-xs bg-slate-50 border border-slate-200 rounded-xl pr-9 pl-8 py-2.5 focus:bg-white focus:border-orange-500 focus:outline-none transition shadow-2xs placeholder:text-slate-400"
+                          />
+                          {notifSearchQuery && (
+                            <button
+                              type="button"
+                              onClick={() => setNotifSearchQuery('')}
+                              className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 text-xs p-1"
+                            >
+                              <i className="fas fa-times-circle"></i>
+                            </button>
+                          )}
+                        </div>
+
+                        {/* Filter Chips */}
+                        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => setNotifFilter('all')}
+                            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer shrink-0 ${
+                              notifFilter === 'all'
+                                ? 'bg-orange-500 text-white shadow-xs'
+                                : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                            }`}
+                          >
+                            {lang === 'ar' ? 'الكل' : 'Tümü'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setNotifFilter('orders')}
+                            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer flex items-center gap-1.5 shrink-0 ${
+                              notifFilter === 'orders'
+                                ? 'bg-orange-500 text-white shadow-xs'
+                                : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                            }`}
+                          >
+                            <i className="fas fa-box text-[10px]"></i>
+                            <span>{lang === 'ar' ? 'الطلبات' : 'Siparişler'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setNotifFilter('promos')}
+                            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer flex items-center gap-1.5 shrink-0 ${
+                              notifFilter === 'promos'
+                                ? 'bg-orange-500 text-white shadow-xs'
+                                : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                            }`}
+                          >
+                            <i className="fas fa-gift text-[10px]"></i>
+                            <span>{lang === 'ar' ? 'العروض' : 'Kampanyalar'}</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Notifications Cards Grid / List */}
+                      <div className="space-y-3 pt-1">
+                        {profileVisiblePromos.length === 0 ? (
+                          <div className="text-center py-16 px-4 bg-slate-50/50 rounded-2xl border border-dashed border-slate-200 space-y-3">
+                            <div className="w-16 h-16 rounded-full bg-slate-100 text-slate-300 flex items-center justify-center mx-auto text-2xl">
+                              <i className="far fa-bell-slash"></i>
+                            </div>
+                            <div>
+                              <h4 className="text-sm font-black text-slate-700">
+                                {notifSearchQuery.trim()
+                                  ? (lang === 'ar' ? `لا توجد إشعارات تطابق بحثك: "${notifSearchQuery}"` : `"${notifSearchQuery}" ile eşleşen bildirim bulunamadı`)
+                                  : (lang === 'ar' ? 'لا توجد إشعارات حالياً' : 'Henüz bir bildiriminiz yok')}
+                              </h4>
+                              <p className="text-xs text-slate-400 mt-1 max-w-sm mx-auto">
+                                {lang === 'ar'
+                                  ? 'أي تحديث جديد لطلبياتك أو عروض مميزة ستصلك هنا مباشرة مع إشعار صوتي وفوري.'
+                                  : 'Siparişlerinizin yeni durumları ve özel teklifler anında bu alanda listelenecektir.'}
+                              </p>
+                            </div>
+                          </div>
+                        ) : (
+                          profileVisiblePromos.map((promo) => {
+                            const isOrder = promo.id?.startsWith('status-') || promo.id?.startsWith('ship-') || promo.titleAr?.includes('طلب') || promo.orderId;
+                            const isShip = promo.id?.startsWith('ship-');
+                            const orderMatch = (promo.titleAr || '').match(/#(\w+)/) || (promo.bodyAr || '').match(/\((\w+)\)/);
+                            const extractedOrderId = promo.orderId || (orderMatch ? orderMatch[1] : null);
+
+                            return (
+                              <div
+                                key={promo.id}
+                                className={`p-4 rounded-2xl border transition-all flex flex-col gap-3 ${
+                                  isShip
+                                    ? 'bg-sky-50/30 border-sky-200/70 hover:border-sky-300'
+                                    : isOrder
+                                      ? 'bg-amber-50/30 border-amber-200/70 hover:border-amber-300'
+                                      : 'bg-orange-50/20 border-orange-200/70 hover:border-orange-300'
+                                }`}
+                              >
+                                <div className="flex items-start justify-between gap-3">
+                                  <div className="flex items-start gap-3 min-w-0">
+                                    <div className={`w-10 h-10 rounded-xl flex items-center justify-center text-sm shrink-0 shadow-2xs ${
+                                      isShip
+                                        ? 'bg-sky-100 text-sky-600'
+                                        : isOrder
+                                          ? 'bg-amber-100 text-amber-600'
+                                          : 'bg-orange-100 text-orange-600'
+                                    }`}>
+                                      <i className={isShip ? 'fas fa-truck' : isOrder ? 'fas fa-box-open' : 'fas fa-gift'}></i>
+                                    </div>
+                                    <div className="min-w-0">
+                                      <div className="flex items-center gap-2 flex-wrap">
+                                        <h4 className="text-xs sm:text-sm font-black text-slate-800 leading-tight">
+                                          {lang === 'ar' ? promo.titleAr : (promo.titleTr || promo.titleAr)}
+                                        </h4>
+                                        {promo.scheduledTime && (
+                                          <span className="text-[10px] text-slate-400 font-mono">
+                                            {new Date(promo.scheduledTime).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
+                                          </span>
+                                        )}
+                                      </div>
+                                      <p className="text-xs text-slate-600 mt-1 leading-relaxed whitespace-pre-line">
+                                        {lang === 'ar' ? promo.bodyAr : (promo.bodyTr || promo.bodyAr)}
+                                      </p>
+                                    </div>
+                                  </div>
+
+                                  {/* Delete Single Notification */}
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteNotificationInProfile(promo.id)}
+                                    className="w-8 h-8 rounded-xl bg-white hover:bg-red-50 text-slate-400 hover:text-red-600 border border-slate-200/80 hover:border-red-200 transition flex items-center justify-center shrink-0 cursor-pointer shadow-2xs"
+                                    title={lang === 'ar' ? 'حذف هذا الإشعار' : 'Bu Bildirimi Sil'}
+                                  >
+                                    <i className="far fa-trash-alt text-xs"></i>
+                                  </button>
+                                </div>
+
+                                {/* Footer Action Links */}
+                                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200/50">
+                                  {isOrder ? (
+                                    <div className="flex items-center gap-2">
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          if (extractedOrderId) {
+                                            setSelectedOrderDetail(extractedOrderId);
+                                          }
+                                          navigateToTab('orders');
+                                        }}
+                                        className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-amber-500 hover:bg-amber-600 text-white rounded-xl text-xs font-black transition cursor-pointer shadow-xs active:scale-95"
+                                      >
+                                        <i className="fas fa-bell text-[11px]"></i>
+                                        <span>{lang === 'ar' ? 'عرض الإشعار' : 'Bildirimi Gör'}</span>
+                                      </button>
+                                    </div>
+                                  ) : (promo.couponCode || promo.discountCode) ? (
+                                    <div className="flex items-center gap-2">
+                                      <span className="font-mono font-black text-xs bg-white px-2.5 py-1 rounded-lg border border-orange-200 text-orange-600 shadow-2xs">
+                                        {promo.couponCode || promo.discountCode}
+                                      </span>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          const code = promo.couponCode || promo.discountCode;
+                                          navigator.clipboard.writeText(code);
+                                          const id = 'toast_' + Date.now();
+                                          setNotifications(prev => [...prev, { id, textAr: 'تم نسخ كود الخصم بنجاح! 🎉', textTr: 'Kupon kodu kopyalandı! 🎉' }]);
+                                          setTimeout(() => {
+                                            setNotifications(prev => prev.filter(t => t.id !== id));
+                                          }, 4000);
+                                        }}
+                                        className="px-2.5 py-1 bg-orange-500 hover:bg-orange-600 text-white text-xs font-bold rounded-lg transition cursor-pointer"
+                                      >
+                                        <i className="fas fa-copy text-[10px]"></i>
+                                        <span className="ml-1 rtl:mr-1">{lang === 'ar' ? 'نسخ' : 'Kopyala'}</span>
+                                      </button>
+                                    </div>
+                                  ) : (
+                                    <span className="text-[11px] text-slate-400 font-medium">
+                                      {lang === 'ar' ? 'إشعار نظام علاء ريكلام' : 'Alaa Reklam Sistem Bildirimi'}
+                                    </span>
+                                  )}
+
+                                  <span className="text-[10px] text-slate-400 font-medium">
+                                    {promo.scheduledTime ? new Date(promo.scheduledTime).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }) : ''}
+                                  </span>
+                                </div>
+                              </div>
+                            );
+                          })
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* 2.7. DIRECT MESSAGES & SUPPORT INBOX (ISOLATED VIEW) */}
+                {(dashboardTab === 'support' || dashboardTab === 'faq') && currentUser && (
+                  <div className="bg-white rounded-3xl border border-slate-200/95 shadow-sm p-4 sm:p-6 space-y-4 animate-fade-in text-start flex flex-col h-[580px]">
+                    {/* Header */}
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-4 shrink-0">
+                      <div className="flex items-center gap-3">
+                        <div className="w-11 h-11 rounded-2xl bg-blue-50 border border-blue-100 text-blue-600 flex items-center justify-center text-lg shrink-0 shadow-2xs">
+                          <i className="fas fa-comments"></i>
+                        </div>
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <h3 className="text-sm sm:text-base font-black text-slate-900">
+                              {lang === 'ar' ? 'صندوق الرسائل والمحادثة المباشرة' : 'Mesaj Kutusu & Canlı Destek'}
+                            </h3>
+                            {supportMessages.length > 0 && (
+                              <span className="bg-blue-100 text-blue-800 text-[10px] font-black px-2 py-0.5 rounded-full font-mono">
+                                {supportMessages.length}
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-[11px] text-slate-400 mt-0.5">
+                            {lang === 'ar' 
+                              ? 'محادثة فورية مباشرة مع قسم المبيعات والمطبعة للإجابة عن كافة استفساراتك.' 
+                              : 'Satış ve üretim ekibimizle anında canlı mesajlaşma ve destek.'}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 bg-emerald-50 px-3 py-1.5 rounded-xl border border-emerald-100 text-emerald-800 shrink-0 self-start sm:self-auto">
+                        <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse"></span>
+                        <span className="text-xs font-bold">{lang === 'ar' ? 'فريق خدمة العملاء متصل الآن' : 'Destek Ekibi Çevrimiçi'}</span>
+                      </div>
+                    </div>
+
+                    {/* Chat Messages Log */}
+                    <div className="flex-1 overflow-y-auto space-y-4 pr-2 text-start min-h-0 py-2">
+                      {supportMessages.length === 0 ? (
+                        <div className="text-center py-20 text-slate-400 space-y-3">
+                          <div className="w-16 h-16 bg-slate-50 text-slate-300 rounded-full flex items-center justify-center mx-auto border border-dashed border-slate-200">
+                            <i className="fas fa-comments text-2xl"></i>
+                          </div>
+                          <p className="text-xs font-bold text-slate-600">{lang === 'ar' ? 'أهلاً بك في صندوق الرسائل والدعم المباشر!' : 'Canlı desteğe hoş geldiniz!'}</p>
+                          <p className="text-[11px] text-slate-400 max-w-xs mx-auto leading-normal">{lang === 'ar' ? 'أرسل لنا أي استفسار بخصوص منتجاتنا، الأسعار، أو تفاصيل طلباتك وسنجيبك فوراً.' : 'Ürünlerimiz, fiyatlar veya siparişleriniz hakkında dilediğinizi yazın, anında cevaplayalım.'}</p>
+                        </div>
+                      ) : (
+                        supportMessages.map((msg) => {
+                          const isMe = msg.senderId === currentUser.id;
+                          return (
+                            <div key={msg.id} className={`flex flex-col ${isMe ? 'items-end' : 'items-start'} space-y-1 max-w-[85%] ${isMe ? 'ml-auto' : 'mr-auto'}`}>
+                              <span className="text-[11px] font-black text-slate-400 px-1">
+                                {isMe ? (lang === 'ar' ? 'أنت' : 'Sen') : (lang === 'ar' ? 'الدعم الفني' : 'Destek Ekibi')}
+                              </span>
+                              <div className={`rounded-2xl px-4 py-2.5 text-xs leading-relaxed shadow-xs ${isMe ? 'bg-slate-900 text-white rounded-tr-none' : 'bg-slate-100 text-slate-800 rounded-tl-none'}`}>
+                                {msg.text}
+                              </div>
+                              <span className="text-[11px] text-slate-400 font-mono px-1">
+                                {new Date(msg.timestamp).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} - {new Date(msg.timestamp).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })}
+                              </span>
+                            </div>
+                          );
+                        })
+                      )}
+                    </div>
+
+                    {/* Chat Input Form */}
+                    <form onSubmit={handleSendSupportMsgFromDashboard} className="flex gap-2 pt-3 border-t border-slate-100 shrink-0">
+                      <input
+                        type="text"
+                        required
+                        value={newSupportMsg}
+                        onChange={(e) => setNewSupportMsg(e.target.value)}
+                        placeholder={lang === 'ar' ? 'اكتب رسالتك أو استفسارك هنا بوضوح...' : 'Mesajınızı buraya yazın...'}
+                        className="flex-1 bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 outline-none focus:border-blue-600 focus:bg-white transition text-xs text-slate-800"
+                        disabled={isSendingSupportMsg}
+                      />
+                      <button
+                        type="submit"
+                        disabled={isSendingSupportMsg}
+                        className="bg-blue-600 hover:bg-blue-700 text-white px-5 h-11 rounded-xl flex items-center justify-center gap-2 transition active:scale-95 disabled:opacity-50 shrink-0 cursor-pointer shadow-xs text-xs font-bold"
+                      >
+                        {isSendingSupportMsg ? (
+                          <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin"></div>
+                        ) : (
+                          <>
+                            <span>{lang === 'ar' ? 'إرسال' : 'Gönder'}</span>
+                            <i className="fas fa-paper-plane text-xs"></i>
+                          </>
+                        )}
+                      </button>
+                    </form>
+                  </div>
+                )}
+
                 {/* 3. PROFILE SETTINGS TAB PANEL */}
                 {dashboardTab === 'profile' && (
-                  <div className="bg-white rounded-3xl border border-slate-200/95 shadow-sm p-4 sm:p-6 space-y-4 animate-fade-in text-start">
-                    <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-3">
-                      <div>
-                        <h3 className="font-black text-slate-800 text-sm sm:text-base">{lang === 'ar' ? 'إعدادات الحساب والملف الشخصي 👤' : 'Hesap ve Profil Ayarları 👤'}</h3>
-                        <p className="text-slate-400 text-xs mt-0.5">{lang === 'ar' ? 'تعديل بياناتك الشخصية وعناوين شحن فواتيرك' : 'Kişisel bilgilerinizi ve fatura adresinizi güncelleyin.'}</p>
+                  <div className="bg-white rounded-2xl md:rounded-3xl border border-slate-200/90 shadow-xs p-3.5 sm:p-6 space-y-3 animate-fade-in text-start">
+                    <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="w-8 h-8 rounded-xl bg-orange-50 border border-orange-100 text-orange-600 flex items-center justify-center text-xs shrink-0">
+                          <i className="far fa-user"></i>
+                        </span>
+                        <div className="min-w-0">
+                          <h3 className="font-black text-slate-900 text-xs sm:text-base truncate">{lang === 'ar' ? 'بياناتي الشخصية والعناوين' : 'Hesap ve Profil Ayarları'}</h3>
+                          <p className="text-slate-400 text-[10px] sm:text-xs truncate">{lang === 'ar' ? 'تعديل بياناتك الشخصية وعناوين شحن فواتيرك' : 'Kişisel bilgilerinizi ve fatura adresinizi güncelleyin.'}</p>
+                        </div>
                       </div>
                       <button
                         type="button"
                         onClick={() => navigateToTab('password')}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-orange-50 hover:bg-orange-100 text-orange-600 border border-orange-200 rounded-xl text-xs font-bold transition cursor-pointer shrink-0 active:scale-95"
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-orange-50 hover:bg-orange-100 text-orange-600 border border-orange-200/80 rounded-xl text-[11px] font-bold transition cursor-pointer shrink-0 active:scale-95"
                         title={lang === 'ar' ? 'تغيير كلمة المرور' : 'Şifre Değiştir'}
                       >
-                        <i className="fas fa-lock text-xs text-orange-500"></i>
+                        <i className="fas fa-lock text-[10px] text-orange-500"></i>
                         <span>{lang === 'ar' ? 'تغيير كلمة المرور' : 'Şifre Değiştir'}</span>
                       </button>
                     </div>
 
-                    <div className="pt-2">
+                    <div className="pt-0.5">
                       <UnifiedAddressForm
                         values={{
                           fullName: profileName,
@@ -5936,25 +6096,15 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
 
                 {/* 4. PAYMENTS & INVOICES TAB PANEL */}
                 {dashboardTab === 'payments' && (
-                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 animate-fade-in text-start">
+                  <div className="animate-fade-in text-start">
                     
-                    {/* Tax Invoice Archive List (7 Cols) */}
-                    <div className="lg:col-span-8 bg-white rounded-3xl border border-slate-200/95 shadow-sm p-6 space-y-4">
+                    {/* Tax Invoice Archive List (Full Width) */}
+                    <div className="w-full bg-white rounded-3xl border border-slate-200/95 shadow-sm p-6 space-y-4">
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-3">
                         <h3 className="font-black text-slate-800 text-base flex items-center gap-2">
                           <i className="fas fa-file-invoice-dollar text-orange-500"></i>
                           <span>{lang === 'ar' ? 'الفواتير' : 'Faturalar'}</span>
                         </h3>
-                        <div className="flex items-center gap-2">
-                          <span className="text-[10px] bg-slate-100 font-extrabold text-slate-600 px-3 py-1 rounded-full border border-slate-200 flex items-center gap-1.5">
-                            <i className="fas fa-credit-card text-blue-500"></i>
-                            {lang === 'ar' ? 'إضافة بطاقة / بطاقات مخزنة' : 'Kart Ekle & Kartlarım'}
-                          </span>
-                          <span className="text-[10px] bg-emerald-50 font-extrabold text-emerald-700 px-3 py-1 rounded-full border border-emerald-200 flex items-center gap-1.5">
-                            <i className="fas fa-[#203a54] fa-university text-emerald-600"></i>
-                            {lang === 'ar' ? 'الدفع عبر الإيبان IBAN' : 'IBAN ile Ödeme'}
-                          </span>
-                        </div>
                       </div>
 
                       {myPersonalOrders.length === 0 ? (
@@ -5973,23 +6123,23 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                                   {order.invoiceId || `INV-${String(order.id || '').replace('#', '')}`}
                                 </span>
                                 <span className="text-[10px] text-slate-400 font-mono">
-                                  {formatDateArTr(order.date, lang)} | {(order.totalAmount || 0).toLocaleString('tr-TR')} ₺
+                                  {formatDateArTr(order.date, lang)} | {(order.totalAmount || 0).toLocaleString('en-US')} ₺
                                 </span>
                               </div>
                               <div className="flex items-center gap-2">
-                                <span className={`text-[9px] font-bold px-2 py-0.5 rounded-full ${
+                                <span className={`text-[11px] font-bold px-2 py-0.5 rounded-full ${
                                   order.confirmed ? 'bg-emerald-50 text-emerald-600 border border-emerald-150' : 'bg-rose-50 text-rose-600 border border-rose-150'
                                 }`}>
                                   {order.confirmed ? (lang === 'ar' ? 'مؤكد 🟢' : 'Onaylandı 🟢') : (lang === 'ar' ? 'معلق ⚠️' : 'Onaysız ⚠️')}
                                 </span>
-                                <span className={`text-[9px] font-bold px-2 py-0.5 rounded-full ${
+                                <span className={`text-[11px] font-bold px-2 py-0.5 rounded-full ${
                                   order.paymentStatus === 'paid' ? 'bg-emerald-50 text-emerald-600' : 'bg-amber-50 text-amber-600'
                                 }`}>
                                   {order.paymentStatus === 'paid' ? (lang === 'ar' ? 'مدفوعة' : 'Ödendi') : (lang === 'ar' ? 'معلقة' : 'Bekliyor')}
                                 </span>
                                 <button
                                   onClick={() => setActiveInvoiceOrder(order)}
-                                  className="bg-[#203a54] hover:bg-[#152739] text-white font-bold text-[10px] px-3 py-1.5 rounded-lg transition"
+                                  className="bg-slate-900 hover:bg-slate-900 text-white font-bold text-[10px] px-3 py-1.5 rounded-lg transition"
                                 >
                                   {lang === 'ar' ? 'استعراض الفاتورة 🧾' : 'Fatura Göster 🧾'}
                                 </button>
@@ -5998,44 +6148,6 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                           ))}
                         </div>
                       )}
-                    </div>
-
-                    {/* Bank IBAN Details Sidebar (4 Cols) */}
-                    <div className="lg:col-span-4 space-y-6 text-start">
-                      <div className="bg-gradient-to-br from-[#203a54]/5 to-slate-200/50 border border-slate-200 rounded-3xl p-5 space-y-4 text-start">
-                        <h4 className="text-xs font-black text-[#203a54] uppercase tracking-wider flex items-center gap-1.5 text-start">
-                          <i className="fas fa-university text-amber-500"></i>
-                          <span>{lang === 'ar' ? 'التحويل المصرفي وتركيا IBAN' : 'Banka Hesap Bilgilerimiz'}</span>
-                        </h4>
-                        <p className="text-[11px] text-slate-500 leading-relaxed text-start">
-                          {lang === 'ar'
-                            ? 'يرجى تحويل القيمة عبر الحوالة البنكية (Havale/EFT) إلى الحساب التالي وإرسال الإشعار لتأكيد أمر التصنيع:'
-                            : 'Fatura ödemesini Havale/EFT olarak aşağıdaki resmi Ziraat Bankası hesabımıza yatırabilirsiniz:'}
-                        </p>
-                        <div className="bg-white/80 p-3 rounded-xl border border-slate-200 text-xs font-mono space-y-2 text-start">
-                          <div>
-                            <span className="text-[10px] text-slate-400 block uppercase font-bold">{lang === 'ar' ? 'اسم المستلم:' : 'Alıcı Adı:'}</span>
-                            <strong className="text-[#203a54]">ALAA REKLAM VE BASKI TIC. LTD.</strong>
-                          </div>
-                          <div>
-                            <span className="text-[10px] text-slate-400 block uppercase font-bold">{lang === 'ar' ? 'بنك:' : 'Banka:'}</span>
-                            <strong>Ziraat Bankası</strong>
-                          </div>
-                          <div>
-                            <span className="text-[10px] text-slate-400 block uppercase font-bold">IBAN (TR):</span>
-                            <strong className="text-emerald-700 block break-all text-[11px]">TR82 0001 0009 0394 8219 2382 10</strong>
-                          </div>
-                        </div>
-                        <a
-                          href={`https://wa.me/${CONTACT_INFO.whatsapp}?text=${encodeURIComponent(lang === 'ar' ? 'مرحباً علاء ريكلام، قمت بإرسال الحوالة وأود تأكيد طلبي.' : 'Merhaba Alaa Reklam, Havale ödememi gönderdim.')}`}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="w-full text-center bg-green-500 hover:bg-green-600 text-white font-black text-xs py-2.5 rounded-xl block transition shadow-sm"
-                        >
-                          <i className="fab fa-whatsapp ml-1"></i>
-                          <span>{lang === 'ar' ? 'إرسال إشعار الدفع واتساب' : 'Ödeme Dekontu Gönder'}</span>
-                        </a>
-                      </div>
                     </div>
 
                   </div>
@@ -6069,12 +6181,14 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                             {lang === 'ar' ? 'إجمالي النقاط النشطة' : 'Toplanan Aktif Puan'}
                           </p>
                           <p className="text-4xl font-black font-mono my-1 tracking-tight">
-                            {currentUser?.loyaltyPoints || 120} <span className="text-lg">pts</span>
+                            {currentUser?.loyaltyPoints ?? 0} <span className="text-lg">pts</span>
                           </p>
                           <div className="bg-white text-orange-600 font-extrabold text-xs py-1 px-3 rounded-full inline-block mt-1 shadow-xs">
-                            {lang === 'ar' 
-                              ? `تساوي خصم ${Math.floor((currentUser?.loyaltyPoints || 120) / 10)} TL 💰`
-                              : `${Math.floor((currentUser?.loyaltyPoints || 120) / 10)} TL İndirime Değer 💰`}
+                            {(currentUser?.loyaltyPoints ?? 0) === 0
+                              ? (lang === 'ar' ? 'لا توجد نقاط بعد 🎁' : 'Henüz puan yok 🎁')
+                              : (lang === 'ar' 
+                                  ? `تساوي خصم ${Math.floor((currentUser?.loyaltyPoints ?? 0) / 10)} TL 💰`
+                                  : `${Math.floor((currentUser?.loyaltyPoints ?? 0) / 10)} TL İndirime Değer 💰`)}
                           </div>
                         </div>
                       </div>
@@ -6160,153 +6274,18 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                   </div>
                 )}
 
-                {/* SAVED CARDS TAB PANEL (HIGH FIDELITY MATCHING SCREENSHOT) */}
+                {/* SAVED CARDS TAB PANEL (DISABLED UNTIL CERTIFIED PSP IS CONNECTED) */}
                 {dashboardTab === 'saved-cards' && (
-                  <div className="space-y-6 animate-fade-in text-start">
-                    
-                    {/* Header bar matching the layout in image */}
-                    <div className="bg-white rounded-3xl border border-slate-200/95 shadow-xs p-5 flex flex-col md:flex-row justify-between items-center gap-4">
-                      <h3 className="font-black text-[#203a54] text-sm flex items-center gap-2">
-                        <i className="fas fa-credit-card text-slate-400"></i>
-                        <span>{lang === 'ar' ? 'بطاقاتي المحفوظة' : 'Kayıtlı Kartlarım'}</span>
-                      </h3>
-                      <div className="flex flex-wrap items-center justify-center gap-3">
-                        <div className="flex items-center gap-1.5 text-emerald-600 bg-emerald-50 px-3.5 py-1.5 rounded-full border border-emerald-100 text-[10px] font-bold">
-                          <i className="fas fa-shield-alt text-xs"></i>
-                          <span>{lang === 'ar' ? 'بطاقاتك المحفوظة آمنة هنا' : 'Kayıtlı kartlarınız burada güvende'}</span>
-                        </div>
-                        <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200 px-3.5 py-1.5 rounded-full text-[10px] text-slate-500 font-mono font-bold">
-                          <i className="fas fa-lock text-blue-600"></i>
-                          <span>secure | GlobalSign</span>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="space-y-4">
-                      <div className="flex justify-between items-center">
-                        <h4 className="font-bold text-slate-800 text-xs uppercase tracking-wider">
-                          {lang === 'ar' ? `بطاقاتي الائتمانية / الخصمية (${savedCards.filter(c => currentUser && c.userId === currentUser.id).length})` : `Kredi / Banka Kartlarım (${savedCards.filter(c => currentUser && c.userId === currentUser.id).length})`}
-                        </h4>
-                        <button
-                          onClick={() => handleOpenCardModal(null)}
-                          className="bg-blue-600 hover:bg-blue-700 text-white font-bold text-[11px] px-4 py-2 rounded-xl transition flex items-center gap-1.5"
-                        >
-                          <i className="fas fa-plus"></i>
-                          <span>{lang === 'ar' ? 'إضافة بطاقة جديدة' : 'Yeni Kart Ekle'}</span>
-                        </button>
-                      </div>
-
-                      {/* Cards Grid */}
-                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                        {savedCards
-                          .filter(c => currentUser && c.userId === currentUser.id)
-                          .map((card) => (
-                            <div 
-                              key={card.id}
-                              className="bg-white rounded-3xl border border-slate-200/90 shadow-xs p-5 hover:shadow-md transition duration-200 relative overflow-hidden flex flex-col justify-between min-h-[175px]"
-                            >
-                              <div>
-                                {/* Header of card box */}
-                                <div className="flex justify-between items-start border-b border-slate-100 pb-3 mb-3">
-                                  <button 
-                                    onClick={() => handleOpenCardModal(card)}
-                                    className="text-slate-700 hover:text-blue-600 text-xs font-black transition flex items-center gap-1 text-start"
-                                  >
-                                    <span>{lang === 'ar' ? 'بطاقة ائتمان' : 'Kredi Kartı'}</span>
-                                    <i className="fas fa-pencil-alt text-[9px] text-slate-400"></i>
-                                  </button>
-                                  <button
-                                    onClick={() => handleDeleteCard(card.id)}
-                                    className="text-slate-300 hover:text-rose-600 transition p-1"
-                                    title={lang === 'ar' ? 'حذف البطاقة' : 'Kartı Sil'}
-                                  >
-                                    <i className="fas fa-trash-alt text-xs"></i>
-                                  </button>
-                                </div>
-
-                                {/* Bank logo & Card number */}
-                                <div className="flex justify-between items-center my-2">
-                                  <div>
-                                    <span className="font-black text-slate-700 text-xs uppercase">{card.cardHolder}</span>
-                                  </div>
-                                  <div>
-                                    {card.cardType === 'visa' ? (
-                                      <span className="text-blue-800 font-extrabold italic text-sm tracking-wider">VISA</span>
-                                    ) : (
-                                      <span className="text-amber-600 font-extrabold text-sm tracking-wider">MasterCard</span>
-                                    )}
-                                  </div>
-                                </div>
-
-                                <div className="mt-3 text-slate-700 font-mono text-sm tracking-widest font-bold flex items-center gap-1.5">
-                                  <span>•••• •••• ••••</span>
-                                  <span className="text-slate-900">{card.last4 || ((card as any)?.cardNumber ? (card as any).cardNumber.slice(-4) : '••••')}</span>
-                                </div>
-                              </div>
-
-                              {/* Footer of card box */}
-                              <div className="flex justify-between items-center mt-4 pt-3 border-t border-slate-50">
-                                <div className="text-[10px] text-slate-400 font-mono">
-                                  EXP: {card.expiry}
-                                </div>
-                                
-                                <button
-                                  onClick={() => handleOpenCardModal(card)}
-                                  className="bg-rose-500 hover:bg-rose-600 text-white text-[10px] font-black px-4 py-1.5 rounded-full transition shadow-xs flex items-center gap-1.5"
-                                >
-                                  <i className="fas fa-pencil-alt text-[8px]"></i>
-                                  <span>{lang === 'ar' ? 'التغيير' : 'Değiştir'}</span>
-                                </button>
-                              </div>
-                            </div>
-                          ))}
-
-                        {/* Add Card Dash Card */}
-                        <button
-                          onClick={() => handleOpenCardModal(null)}
-                          className="border-2 border-dashed border-slate-300 hover:border-blue-500 bg-slate-50/50 hover:bg-blue-50/10 rounded-3xl p-6 min-h-[175px] flex flex-col items-center justify-center gap-2.5 transition group"
-                        >
-                          <div className="w-10 h-10 rounded-full bg-slate-100 group-hover:bg-blue-100 group-hover:text-blue-600 text-slate-400 flex items-center justify-center transition">
-                            <i className="fas fa-plus text-sm"></i>
-                          </div>
-                          <div className="text-center">
-                            <span className="block text-xs font-black text-slate-700 group-hover:text-blue-600 transition">
-                              {lang === 'ar' ? 'إضافة بطاقة دفع جديدة' : 'Yeni Ödeme Kartı Ekle'}
-                            </span>
-                            <span className="block text-[10px] text-slate-400 mt-1 max-w-[200px] mx-auto leading-normal">
-                              {lang === 'ar' ? 'قم بحفظ بطاقة بنكية للتسوق الفوري والآمن لاحقاً.' : 'Hızlı ve güvenli ödeme için banka veya kredi kartı kaydedin.'}
-                            </span>
-                          </div>
-                        </button>
-                      </div>
-
-                      {/* Security instruction guidelines matching image exactly */}
-                      <div className="bg-slate-50 rounded-2xl border border-slate-200/90 p-5 mt-6 space-y-3">
-                        <h4 className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
-                          <i className="fas fa-lock text-emerald-600"></i>
-                          <span>{lang === 'ar' ? 'تسوّق بأمان وراحة بال تامة 🔒' : 'Tam Güvenlik ve Huzur İçinde Alışveriş 🔒'}</span>
-                        </h4>
-                        <p className="text-[11px] text-slate-500 leading-normal">
-                          {lang === 'ar' 
-                            ? 'تسوقك آمن ومحمي بالكامل معنا. لراحتك وحماية حسابك الشخصي ضد أي محاولة استخدام غير مصرح بها, سنطلب منك تأكيداً سريعاً بالرمز المرسل لهاتفك في الحالات التالية فقط:'
-                            : 'Alışverişiniz bizimle tamamen güvende ve koruma altındadır. Güvenliğinizi ve hesabınızı yetkisiz erişimlere karşı korumak için, sadece aşağıdaki durumlarda telefonunuza gönderilecek hızlı bir doğrulama kodu talep edilir:'}
-                        </p>
-                        <ul className="list-disc list-inside space-y-1.5 text-[11px] text-slate-500 pl-1">
-                          <li>
-                            {lang === 'ar'
-                              ? 'عند شحن طلباتك إلى موقع توصيل جديد لم تعتمده سابقاً.'
-                              : 'Siparişlerinizi daha önce kaydetmediğiniz yeni bir teslimat adresine gönderirken.'}
-                          </li>
-                          <li>
-                            {lang === 'ar'
-                              ? 'عند إجراء تعديلات حساسة على معلومات حسابك الشخصي.'
-                              : 'Hesap ayarlarınızda hassas kişisel bilgi güncellemeleri yaparken.'}
-                          </li>
-                        </ul>
-                      </div>
-
-                    </div>
-
+                  <div className="bg-white rounded-3xl border border-slate-200 p-8 text-center space-y-3 animate-fade-in">
+                    <i className="fas fa-university text-3xl text-orange-500"></i>
+                    <h3 className="font-black text-slate-900 text-sm">
+                      {lang === 'ar' ? 'الدفع متاح حالياً عبر الحوالة البنكية أو Western Union' : 'Ödemeler şu anda Banka Havalesi / EFT veya Western Union ile yapılmaktadır'}
+                    </h3>
+                    <p className="text-xs text-slate-500 max-w-md mx-auto">
+                      {lang === 'ar'
+                        ? 'حرصاً على أعلى معايير الأمان المالي، لا نقوم بتخزين أي بطاقات بنكية في المتصفح أو قاعدة البيانات.'
+                        : 'Finansal güvenliğiniz için tarayıcıda veya veritabanında hiçbir kart bilgisi saklanmamaktadır.'}
+                    </p>
                   </div>
                 )}
 
@@ -6409,7 +6388,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
 
                       <button
                         type="submit"
-                        className="bg-[#203a54] hover:bg-[#152739] text-white font-black text-xs px-6 py-3 rounded-xl transition"
+                        className="bg-slate-900 hover:bg-slate-900 text-white font-black text-xs px-6 py-3 rounded-xl transition"
                       >
                         {lang === 'ar' ? 'تحديث كلمة المرور 🔐' : 'Şifreyi Güncelle 🔐'}
                       </button>
@@ -6490,17 +6469,17 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                                 </div>
                                 <div>
                                   <span className="text-[10px] text-slate-400 font-bold block">{lang === 'ar' ? 'قيمة الفاتورة:' : 'Fatura Tutarı:'}</span>
-                                  <span className="text-xs font-black text-orange-600">{order.totalAmount} TL</span>
+                                  <span dir="ltr" className="text-xs font-black text-orange-600">{order.totalAmount} TL</span>
                                 </div>
                                 <div>
                                   <span className="text-[10px] text-slate-400 font-bold block mb-1">{lang === 'ar' ? 'الحالة المباشرة 🟢:' : 'Canlı Durum 🟢:'}</span>
                                   <span className={`inline-flex items-center gap-1.5 text-[11px] font-black px-3 py-1 rounded-full animate-pulse border ${
                                     order.status === 'delivered' ? 'bg-emerald-50 text-emerald-700 border-emerald-200' :
                                     order.status === 'delivery' ? 'bg-blue-50 text-blue-700 border-blue-200' :
-                                    order.status === 'packaging' ? 'bg-indigo-50 text-indigo-700 border-indigo-200' :
-                                    order.status === 'production' ? 'bg-amber-50 text-amber-700 border-amber-200' :
-                                    order.status === 'review' ? 'bg-purple-50 text-purple-700 border-purple-200' :
-                                    'bg-sky-50 text-sky-700 border-sky-200'
+                                    order.status === 'packaging' ? 'bg-amber-50 text-amber-700 border-amber-200' :
+                                    order.status === 'production' ? 'bg-brand-soft text-brand-strong border-brand-border' :
+                                    order.status === 'review' ? 'bg-amber-50 text-amber-700 border-amber-200' :
+                                    'bg-blue-50 text-blue-700 border-blue-200'
                                   }`}>
                                     <span className="w-1.5 h-1.5 rounded-full bg-current animate-ping"></span>
                                     <span>
@@ -6656,7 +6635,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                                               </span>
 
                                               {/* Step Badge state */}
-                                              <span className={`text-[8px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full mt-1.5 border transition-all duration-300 ${
+                                              <span className={`text-[11px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full mt-1.5 border transition-all duration-300 ${
                                                 isActive 
                                                   ? 'bg-orange-50 text-orange-600 border-orange-100 animate-pulse' 
                                                   : isCompleted 
@@ -6691,7 +6670,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                                 <button
                                   type="button"
                                   onClick={() => setDashboardTab('support')}
-                                  className="bg-[#203a54] hover:bg-[#152739] text-white text-xs font-black py-3 px-5 rounded-xl transition flex items-center gap-2"
+                                  className="bg-slate-900 hover:bg-slate-900 text-white text-xs font-black py-3 px-5 rounded-xl transition flex items-center gap-2"
                                 >
                                   <i className="fas fa-comments text-amber-400"></i>
                                   <span>{lang === 'ar' ? 'هل لديك استفسار؟ تواصل مع المهندس المسؤول 💬' : 'Sorunuz mu var? Sorumlu Mühendisle Görüşün 💬'}</span>
@@ -6724,7 +6703,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                             </div>
                             <h4 className="font-black text-slate-800 text-base">{lang === 'ar' ? 'المس القلب' : 'Kalbe Dokunun'}</h4>
                             <p className="text-slate-500 text-xs leading-relaxed max-w-md mx-auto">{lang === 'ar' ? 'احتفظ بكل ما يعجبك في مكان واحد؛ وتلقَّ إشعارات عن أيّ خصومات على مفضلاتك.' : 'Beğendiğiniz tüm ürünleri tek bir yerde saklayın; favorilerinizdeki indirimlerden anında haberdar olun.'}</p>
-                            <button onClick={() => setPage('shop')} className="bg-[#f27a1a] hover:bg-orange-600 text-white text-xs font-black px-6 py-3 rounded-xl transition cursor-pointer shadow-md">
+                            <button onClick={() => setPage('shop')} className="bg-brand hover:bg-orange-600 text-white text-xs font-black px-6 py-3 rounded-xl transition cursor-pointer shadow-md">
                               {lang === 'ar' ? 'متابعة التسوّق' : 'Alışverişe Devam Et'}
                             </button>
                           </div>
@@ -6751,7 +6730,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                               {/* Image Section - Square 1:1 with badges */}
                               <div className="w-24 h-24 sm:w-28 sm:h-28 bg-slate-100 rounded-2xl overflow-hidden shrink-0 border border-slate-200/80 relative flex items-center justify-center">
                                 <img src={p.image} alt={p.nameAr} className="w-full h-full object-cover group-hover:scale-105 transition duration-500" referrerPolicy="no-referrer" loading="lazy" decoding="async" />
-                                <span className="absolute bottom-1 right-1 bg-amber-500 text-slate-950 font-black text-[9px] px-1.5 py-0.5 rounded-md shadow-2xs">
+                                <span className="absolute bottom-1 right-1 bg-amber-500 text-slate-950 font-black text-[11px] px-1.5 py-0.5 rounded-md shadow-2xs">
                                   {lang === 'ar' ? 'توصيل سريع ⚡' : 'Hızlı Kargo ⚡'}
                                 </span>
                               </div>
@@ -6778,15 +6757,15 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                                   </p>
 
                                   {/* Delivery Badge */}
-                                  <div className="inline-flex items-center gap-1 text-[9px] font-bold text-orange-600 bg-orange-50 px-2 py-0.5 rounded-md border border-orange-200/60 mt-1.5">
-                                    <i className="fas fa-truck text-[9px]"></i>
+                                  <div className="inline-flex items-center gap-1 text-[11px] font-bold text-orange-600 bg-orange-50 px-2 py-0.5 rounded-md border border-orange-200/60 mt-1.5">
+                                    <i className="fas fa-truck text-[11px]"></i>
                                     <span>{lang === 'ar' ? '🚚 يتوفر خيار التسليم السريع!' : '🚚 Hızlı teslimat seçeneği!'}</span>
                                   </div>
                                 </div>
 
                                 {/* Price and Action Buttons Row */}
                                 <div className="flex justify-between items-center w-full mt-3 gap-2">
-                                  <div>
+                                  <div dir="ltr" className="text-start">
                                     <span className="text-[10px] text-slate-400 line-through font-mono block leading-none">
                                       {(p.price * 1.25).toFixed(0)} TL
                                     </span>
@@ -6825,7 +6804,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                                       }}
                                       className="bg-orange-500 hover:bg-orange-600 text-white text-[10px] font-black px-3 py-1.5 rounded-xl transition shadow-sm shadow-orange-500/20 active:scale-95 cursor-pointer flex items-center gap-1"
                                     >
-                                      <i className="fas fa-shopping-cart text-[9px]"></i>
+                                      <i className="fas fa-shopping-cart text-[11px]"></i>
                                       <span>{lang === 'ar' ? 'إضافة للسلة' : 'Sepete Ekle'}</span>
                                     </button>
                                   </div>
@@ -6868,7 +6847,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                             </div>
                             <div className={`p-4.5 rounded-2xl text-xs leading-relaxed ${
                               isUser 
-                                ? 'bg-[#ff5a00] text-white rounded-tr-none font-bold' 
+                                ? 'bg-brand text-white rounded-tr-none font-bold' 
                                 : 'bg-white border border-slate-150 text-slate-800 rounded-tl-none font-medium'
                             }`}>
                               <p className="whitespace-pre-line">{msg.text}</p>
@@ -7012,7 +6991,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                               lang === 'ar' ? 'تم التحديث بنجاح! 🔔' : 'Başarıyla güncellendi! 🔔'
                             );
                           }}
-                          className="w-full bg-[#ff5a00] hover:bg-[#e04f00] text-white font-extrabold py-3.5 px-4 rounded-2xl shadow-md transition text-sm cursor-pointer active:scale-98 text-center"
+                          className="w-full bg-brand hover:bg-brand-strong text-white font-extrabold py-3.5 px-4 rounded-2xl shadow-md transition text-sm cursor-pointer active:scale-98 text-center"
                         >
                           <span>{lang === 'ar' ? 'تحديث' : 'Güncelle'}</span>
                         </button>
@@ -7074,12 +7053,12 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                               </div>
                               <div className="flex-1 min-w-0">
                                 <div className="flex items-center justify-between gap-1">
-                                  <h4 className="font-extrabold text-xs md:text-sm text-slate-800 group-hover:text-blue-900 transition-colors">
+                                  <h4 className="font-extrabold text-xs md:text-sm text-slate-800 group-hover:text-slate-900 transition-colors">
                                     {lang === 'ar' ? doc.titleAr : doc.titleTr}
                                   </h4>
                                   <span className="inline-flex items-center gap-1 text-[11px] font-bold text-blue-600 group-hover:translate-x-[-2px] transition-transform shrink-0">
                                     <span>{lang === 'ar' ? 'عرض الصفحة' : 'Sayfayı Aç'}</span>
-                                    <i className={`fas ${lang === 'ar' ? 'fa-arrow-left' : 'fa-arrow-right'} text-[9px]`}></i>
+                                    <i className={`fas ${lang === 'ar' ? 'fa-arrow-left' : 'fa-arrow-right'} text-[11px]`}></i>
                                   </span>
                                 </div>
                                 <p className="text-[11px] text-slate-500 mt-0.5 line-clamp-2">
@@ -7147,8 +7126,8 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
 
                             {selectedLegalDoc === 'pre' && (
                               <div className="space-y-3">
-                                <p><strong>بيانات البائع:</strong> ALAA REKLAM MATBAA SANAYİ VE TİCARET - Mersin V.D. / V.No: 1234567890</p>
-                                <p><strong>المواصفات والأسعار:</strong> تفاصيل المنتجات والكميات والأسعار شاملة ضريبة القيمة المضافة KDV موصوفة بالكامل بالطلب.</p>
+                                <p><strong>{lang === 'ar' ? 'بيانات البائع:' : 'Satıcı Bilgileri:'}</strong> {company.legalName} - {company.taxOffice} / V.No: {company.taxNumber}</p>
+                                <p><strong>المواصفات والأسعار:</strong> تفاصيل المنتجات والكميات والأسعار موصوفة بالكامل بالطلب.</p>
                                 <p><strong>الدفع والتجهيز:</strong> يتم البدء في إعداد القوالب والطباعة فور تأكيد اقتطاع أو تحويل المبلغ.</p>
                               </div>
                             )}
@@ -7463,14 +7442,14 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                                 title={lang === 'ar' ? stage.labelAr : stage.labelTr}
                               >
                                 {isCompleted ? (
-                                  <i className="fas fa-check text-[9px]"></i>
+                                  <i className="fas fa-check text-[11px]"></i>
                                 ) : (
-                                  <i className={`fas ${stage.icon} text-[9px] ${isActive ? 'text-amber-200 animate-pulse' : ''}`}></i>
+                                  <i className={`fas ${stage.icon} text-[11px] ${isActive ? 'text-amber-200 animate-pulse' : ''}`}></i>
                                 )}
                               </div>
 
                               {/* Label */}
-                              <span className={`text-[9px] font-black mt-2 text-center whitespace-nowrap block ${
+                              <span className={`text-[11px] font-black mt-2 text-center whitespace-nowrap block ${
                                 isActive ? 'text-amber-600 font-extrabold' : isCompleted ? 'text-emerald-600' : 'text-slate-400'
                               }`}>
                                 {lang === 'ar' ? stage.labelAr : stage.labelTr}
@@ -7483,7 +7462,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
 
                     {/* Step Description Detail */}
                     <div className="bg-white rounded-xl border border-slate-100 p-3.5 text-start">
-                      <span className="text-[9px] text-slate-400 font-bold block uppercase tracking-wide">
+                      <span className="text-[11px] text-slate-400 font-bold block uppercase tracking-wide">
                         {lang === 'ar' ? 'تفاصيل مرحلة التجهيز الحالية:' : 'Mevcut Hazırlanma Aşaması Açıklaması:'}
                       </span>
                       <p className="text-[11px] text-slate-700 font-semibold mt-1 leading-relaxed">
@@ -7522,7 +7501,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                       )}
                       {item.note && (
                         <p className="text-[10px] bg-amber-50 text-amber-800 p-2 rounded-lg border border-amber-100/60 leading-normal text-start">
-                          <i className="fas fa-comment-alt text-[9px] mr-1 text-amber-500"></i>
+                          <i className="fas fa-comment-alt text-[11px] mr-1 text-amber-500"></i>
                           {item.note}
                         </p>
                       )}
@@ -7532,7 +7511,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                             href={item.fileUrl} 
                             target="_blank" 
                             rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1.5 text-[9px] font-black text-indigo-600 bg-indigo-50 hover:bg-indigo-100 p-1.5 rounded-md transition text-start"
+                            className="inline-flex items-center gap-1.5 text-[11px] font-black text-indigo-600 bg-indigo-50 hover:bg-indigo-100 p-1.5 rounded-md transition text-start"
                           >
                             <i className="fas fa-download"></i>
                             <span>{lang === 'ar' ? 'عرض الملف المرفق 📂' : 'Ekli Dosyayı Görüntüle 📂'}</span>
@@ -7540,9 +7519,9 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                         </div>
                       )}
                     </div>
-                    <div className="text-end shrink-0 pl-2">
+                    <div dir="ltr" className="text-end shrink-0 pl-2">
                       <span className="text-xs font-black text-slate-900 block font-mono text-end">
-                        {((item.price || 0) * (item.quantity || 1)).toLocaleString('tr-TR')} ₺
+                        {((item.price || 0) * (item.quantity || 1)).toLocaleString('en-US')} ₺
                       </span>
                       <span className="text-[10px] text-slate-400 block font-mono mt-0.5 text-end">
                         {item.quantity} × {item.price} ₺
@@ -7567,7 +7546,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                     {lang === 'ar' ? 'إجمالي الفاتورة المدفوع:' : 'Ödenen Fatura Tutarı:'}
                   </span>
                   <span className="text-sm font-black text-orange-600 font-mono mt-0.5 block text-end">
-                    {(viewingOrderItems.totalAmount || 0).toLocaleString('tr-TR')} ₺
+                    {(viewingOrderItems.totalAmount || 0).toLocaleString('en-US')} ₺
                   </span>
                 </div>
               </div>
@@ -7577,7 +7556,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
               <button 
                 type="button"
                 onClick={() => setViewingOrderItems(null)}
-                className="bg-[#203a54] hover:bg-[#152739] text-white font-black text-xs px-5 py-2.5 rounded-xl transition shadow-xs cursor-pointer"
+                className="bg-slate-900 hover:bg-slate-900 text-white font-black text-xs px-5 py-2.5 rounded-xl transition shadow-xs cursor-pointer"
               >
                 {lang === 'ar' ? 'إغلاق ✕' : 'Kapat ✕'}
               </button>
@@ -7607,12 +7586,14 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
               onSubmit={async (e) => {
                 e.preventDefault();
                 if (!complaintSubject.trim() || !complaintMessage.trim()) {
-                  alert(lang === 'ar' ? 'يرجى كتابة عنوان الشكوى والتفاصيل كاملة' : 'Lütfen konu ve detayları eksiksiz doldurun');
+                  setComplaintError(lang === 'ar' ? 'يرجى كتابة عنوان الشكوى والتفاصيل كاملة' : 'Lütfen konu ve detayları eksiksiz doldurun');
                   return;
                 }
+                setComplaintError(null);
                 setIsSubmittingComplaint(true);
                 try {
                   await submitComplaint({
+                    userId: currentUser?.id || complaintModalOrder.userId || '',
                     orderId: complaintModalOrder.id,
                     orderNumber: complaintModalOrder.id.replace('#', ''),
                     customerEmail: currentUser?.email || complaintModalOrder.customerEmail || 'customer@alaareklam.com',
@@ -7620,20 +7601,27 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                     subject: complaintSubject.trim(),
                     message: complaintMessage.trim()
                   });
-                  alert(lang === 'ar' ? '✅ تم تقديم الشكوى بنجاح وسيتم الرد عليها من قبل الإدارة فوراً.' : '✅ Şikayetiniz başarıyla iletildi.');
+                  setProfileNotice(lang === 'ar' ? '✅ تم تقديم الشكوى بنجاح وسيتم الرد عليها من قبل الإدارة فوراً.' : '✅ Şikayetiniz başarıyla iletildi.');
+                  setTimeout(() => setProfileNotice(null), 5000);
                   setComplaintModalOrder(null);
                   setComplaintSubject('');
                   setComplaintMessage('');
                   setDashboardTab('complaints');
                 } catch (err) {
                   console.error('Error submitting complaint:', err);
-                  alert(lang === 'ar' ? 'حدث خطأ أثناء إرسال الشكوى' : 'Şikayet iletilirken hata oluştu');
+                  setComplaintError(lang === 'ar' ? 'حدث خطأ أثناء إرسال الشكوى' : 'Şikayet iletilirken hata oluştu');
                 } finally {
                   setIsSubmittingComplaint(false);
                 }
               }}
               className="p-5 space-y-4"
             >
+              {complaintError && (
+                <div className="bg-rose-50 border border-rose-200 text-rose-800 px-3 py-2.5 rounded-xl text-xs font-bold flex items-center justify-between gap-2">
+                  <span>⚠️ {complaintError}</span>
+                  <button type="button" onClick={() => setComplaintError(null)} className="text-rose-500 hover:text-rose-700 cursor-pointer">✕</button>
+                </div>
+              )}
               <div className="bg-red-50 border border-red-100 p-3 rounded-2xl space-y-1 text-xs text-red-800">
                 <p className="font-bold flex items-center gap-1">
                   <i className="fas fa-info-circle text-red-600"></i>
@@ -7688,6 +7676,13 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
               </div>
             </form>
           </div>
+        </div>
+      )}
+
+      {profileNotice && (
+        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-[999999] bg-emerald-600 text-white px-5 py-3 rounded-2xl shadow-2xl text-xs font-black flex items-center gap-2.5 animate-fade-in">
+          <span>{profileNotice}</span>
+          <button type="button" onClick={() => setProfileNotice(null)} className="text-white/80 hover:text-white cursor-pointer">✕</button>
         </div>
       )}
 
@@ -7779,11 +7774,11 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
               {activeContractTab === 'preliminary' && (
                 <div className="space-y-3">
                   <h5 className="font-black text-sm text-slate-900">نموذج المعلومات الأولية (Ön Bilgilendirme Formu)</h5>
-                  <p><strong>البائع:</strong> ALAA REKLAM VE MATBAA (VKN: 981722594325)</p>
-                  <p><strong>العنوان:</strong> Demirtaş Mah. 203.Cd. No:133 / Toroslar, Mersin, Türkiye</p>
+                  <p><strong>{lang === 'ar' ? 'البائع:' : 'Satıcı:'}</strong> {company.legalName} (VKN: {company.taxNumber})</p>
+                  <p><strong>{lang === 'ar' ? 'العنوان:' : 'Adres:'}</strong> {lang === 'ar' ? company.addressAr : company.addressTr}</p>
                   <p><strong>المشتري:</strong> {activeInvoiceOrder?.customerName || 'المشتري المسجل'}</p>
                   <p><strong>الهاتف:</strong> {activeInvoiceOrder?.customerPhone || 'غير محدد'}</p>
-                  <p><strong>إجمالي المبلغ الخاضع للسداد:</strong> {activeInvoiceOrder?.totalAmount || 0} TL (شامل ضريبة القيمة المضافة KDV %20)</p>
+                  <p><strong>إجمالي المبلغ الخاضع للسداد:</strong> {activeInvoiceOrder?.totalAmount || 0} TL</p>
                   <p className="mt-2 text-slate-500 italic">تم إرسال نسخة من هذا النموذج إلكترونياً إلى البريد الإلكتروني المعتمد للعميل وقت تأكيد عملية الدفع والتسليم.</p>
                 </div>
               )}
@@ -7809,138 +7804,6 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
               </button>
             </div>
 
-          </div>
-        </div>
-      )}
-
-      {/* ============================================================================== */}
-      {/* ==================== 5. SAVED CARD ADD/EDIT MODAL ============================ */}
-      {/* ============================================================================== */}
-      {isCardModalOpen && (
-        <div className="fixed inset-0 z-[999999] bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white text-slate-900 rounded-3xl shadow-2xl max-w-lg w-full border border-slate-150 overflow-hidden animate-scale-up text-start">
-            
-            <div className="p-5 bg-gradient-to-r from-blue-900 to-[#203a54] text-white flex justify-between items-center">
-              <h4 className="font-black text-sm uppercase tracking-wider flex items-center gap-1.5">
-                <i className="fas fa-credit-card text-amber-400"></i>
-                <span>{editingCard ? (lang === 'ar' ? 'تعديل بطاقة دفع' : 'Ödeme Kartını Güncelle') : (lang === 'ar' ? 'إضافة بطاقة دفع جديدة' : 'Yeni Ödeme Kartı Ekle')}</span>
-              </h4>
-              <button
-                onClick={() => setIsCardModalOpen(false)}
-                className="text-white/80 hover:text-white transition p-1"
-              >
-                <i className="fas fa-times text-lg"></i>
-              </button>
-            </div>
-
-            <form onSubmit={handleSaveCard} className="p-6 space-y-4">
-              
-              {/* PCI-DSS Security Assurance Banner */}
-              <div className="p-3.5 bg-blue-50 border border-blue-200/80 rounded-2xl text-xs space-y-1.5 text-blue-950">
-                <div className="flex items-center gap-2 text-blue-900 font-black">
-                  <i className="fas fa-shield-check text-blue-600 text-sm"></i>
-                  <span>{lang === 'ar' ? 'معايير الأمان المصرفية العالمية (PCI-DSS & 3D Secure)' : 'PCI-DSS & 3D Secure Banka Güvenlik Standartları'}</span>
-                </div>
-                <p className="text-[11px] text-blue-800 leading-relaxed font-medium">
-                  {lang === 'ar'
-                    ? 'لحماية خصوصيتك، لا يتم تخزين أو طلب أرقام البطاقات الكاملة أو كود CVV السري داخل التطبيق نهائياً. يتم ربط البطاقة عبر بوابة الدفع الآمنة المعتمدة وتوليد رمز مشفر (Token) معتمد.'
-                    : 'Güvenliğiniz için tam kart numaranız ve CVV kodunuz kesinlikle bu platformda saklanmaz veya istenmez. Kartınız yetkili ödeme sağlayıcısı aracılığıyla şifreli token ile bağlanır.'}
-                </p>
-              </div>
-
-              {/* Cardholder Name */}
-              <div>
-                <label className="block text-slate-700 font-bold mb-1 text-[11px]">
-                  {lang === 'ar' ? 'اسم صاحب البطاقة:' : 'Kart Sahibi Adı Soyadı:'} <span className="text-rose-500">*</span>
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={cardHolder}
-                  onChange={(e) => setCardHolder(e.target.value)}
-                  placeholder="John Doe"
-                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-xs focus:ring-2 focus:ring-blue-500 focus:bg-white outline-none font-bold uppercase"
-                />
-              </div>
-
-              {/* Card Brand Type */}
-              <div className="py-1">
-                <label className="block text-slate-700 font-bold mb-1.5 text-[11px]">
-                  {lang === 'ar' ? 'نوع نظام الدفع المصرفي:' : 'Ödeme Tipi:'}
-                </label>
-                <div className="flex gap-4">
-                  <label className="flex items-center gap-1.5 cursor-pointer text-xs font-semibold">
-                    <input
-                      type="radio"
-                      name="card_type"
-                      checked={cardType === 'visa'}
-                      onChange={() => setCardType('visa')}
-                      className="text-blue-600 focus:ring-blue-500"
-                    />
-                    <span className="text-blue-800 font-extrabold italic tracking-wider">VISA</span>
-                  </label>
-                  <label className="flex items-center gap-1.5 cursor-pointer text-xs font-semibold">
-                    <input
-                      type="radio"
-                      name="card_type"
-                      checked={cardType === 'mastercard'}
-                      onChange={() => setCardType('mastercard')}
-                      className="text-blue-600 focus:ring-blue-500"
-                    />
-                    <span className="text-slate-700 font-bold">MasterCard</span>
-                  </label>
-                </div>
-              </div>
-
-              {/* Nickname or Bank */}
-              <div>
-                <label className="block text-slate-700 font-bold mb-1 text-[11px]">
-                  {lang === 'ar' ? 'اسم البنك أو تسمية مخصصة للبطاقة (اختياري):' : 'Banka Adı veya Kart Etiketi (İsteğe bağlı):'}
-                </label>
-                <input
-                  type="text"
-                  value={lang === 'ar' ? cardNicknameAr : cardNicknameTr}
-                  onChange={(e) => {
-                    if (lang === 'ar') {
-                      setCardNicknameAr(e.target.value);
-                    } else {
-                      setCardNicknameTr(e.target.value);
-                    }
-                  }}
-                  placeholder={lang === 'ar' ? 'مثال: بطاقة بنك زراعات / العمل' : 'Örn: Ziraat Bankası / İş Kartım'}
-                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-xs focus:ring-2 focus:ring-blue-500 focus:bg-white outline-none font-medium"
-                />
-              </div>
-
-              {/* Action Buttons */}
-              <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
-                <button
-                  type="button"
-                  onClick={() => setIsCardModalOpen(false)}
-                  className="bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs px-4 py-2.5 rounded-xl transition cursor-pointer"
-                >
-                  {lang === 'ar' ? 'إلغاء' : 'İptal'}
-                </button>
-                <button
-                  type="submit"
-                  disabled={isTokenizingCard}
-                  className="bg-[#203a54] hover:bg-[#152739] text-white font-black text-xs px-6 py-2.5 rounded-xl transition shadow-md shadow-slate-900/10 cursor-pointer flex items-center gap-2"
-                >
-                  {isTokenizingCard ? (
-                    <>
-                      <i className="fas fa-spinner fa-spin"></i>
-                      <span>{lang === 'ar' ? 'جاري التحقق عبر البوابة...' : 'Doğrulanıyor...'}</span>
-                    </>
-                  ) : (
-                    <>
-                      <i className="fas fa-lock"></i>
-                      <span>{lang === 'ar' ? 'ربط البطاقة عبر بوابة الدفع المشفرة' : 'Güvenli Ağ ile Bağla'}</span>
-                    </>
-                  )}
-                </button>
-              </div>
-
-            </form>
           </div>
         </div>
       )}
@@ -8128,7 +7991,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                   )}
                   <p className="whitespace-pre-wrap">{msg.text}</p>
                   <div
-                    className={`text-[9px] mt-1.5 font-mono text-end ${
+                    className={`text-[11px] mt-1.5 font-mono text-end ${
                       msg.sender === 'user' ? 'text-slate-950/70 font-bold' : 'text-slate-400'
                     }`}
                   >
@@ -8161,7 +8024,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                   id: Date.now().toString(),
                   sender: 'user' as const,
                   text: userMsgText,
-                  time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+                  time: new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })
                 };
                 setSalesMessages(prev => [...prev, newMsg]);
 
@@ -8176,7 +8039,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                       text: lang === 'ar'
                         ? `أهلاً بك! تم استلام استفسارك وتسجيله تحت الرقم (${salesOperationId}).\nيقوم مستشار المبيعات حالياً بحساب التكلفة وإعداد أفضل الخيارات وسنتواصل معك فوراً!`
                         : `Talebiniz (${salesOperationId}) referansı ile alındı. Satış danışmanımız en kısa sürede fiyat ve seçeneklerle ilgili dönüş yapacaktır!`,
-                      time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+                      time: new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })
                     }
                   ]);
                 }, 1200);

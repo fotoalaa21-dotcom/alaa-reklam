@@ -2,8 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { doc, getDoc } from 'firebase/firestore';
 import { db } from '../firebase';
 import { Order, Lang, User } from '../types';
-import { jsPDF } from 'jspdf';
-import html2canvas from 'html2canvas';
+import { useCompanyProfile } from '../utils/companyProfile';
 
 interface InvoicePageProps {
   orderId?: string | null;
@@ -21,9 +20,11 @@ export const InvoicePage: React.FC<InvoicePageProps> = ({
   onBack
 }) => {
   const isAr = lang === 'ar';
+  const company = useCompanyProfile();
   const [order, setOrder] = useState<Order | null>(initialOrder || null);
   const [loading, setLoading] = useState<boolean>(!initialOrder && !!orderId);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [pdfError, setPdfError] = useState<string | null>(null);
   const [isExportingPDF, setIsExportingPDF] = useState<boolean>(false);
   const [copiedTracking, setCopiedTracking] = useState<boolean>(false);
   const invoiceRef = useRef<HTMLDivElement>(null);
@@ -46,39 +47,24 @@ export const InvoicePage: React.FC<InvoicePageProps> = ({
       setErrorMsg(null);
 
       try {
-        // 1. Check local storage first
-        const localOrdersStr = localStorage.getItem('alaa_orders') || localStorage.getItem('alaa_admin_orders');
-        if (localOrdersStr) {
-          try {
-            const parsed: Order[] = JSON.parse(localOrdersStr);
-            const found = parsed.find(
-              o => o.id === orderId || o.id === `#${orderId}` || o.invoiceId === orderId
-            );
-            if (found) {
-              setOrder(found);
-              setLoading(false);
-              return;
-            }
-          } catch (_) {}
-        }
-
-        // 2. Fetch from Firestore doc
+        // 1. Fetch from Firestore doc first (Single Source of Truth)
         const cleanId = orderId.replace(/^#/, '');
         const orderRef = doc(db, 'orders', cleanId);
         const docSnap = await getDoc(orderRef);
 
         if (docSnap.exists()) {
           setOrder({ id: docSnap.id, ...docSnap.data() } as Order);
-        } else {
-          // Try with # prefix if cleanId was short
-          const altRef = doc(db, 'orders', `#${cleanId}`);
-          const altSnap = await getDoc(altRef);
-          if (altSnap.exists()) {
-            setOrder({ id: altSnap.id, ...altSnap.data() } as Order);
-          } else {
-            setErrorMsg(isAr ? 'عذراً، لم يتم العثور على الفاتورة المطلوبة.' : 'Üzgünüz, aranan fatura bulunamadı.');
-          }
+          return;
         }
+
+        const altRef = doc(db, 'orders', `#${cleanId}`);
+        const altSnap = await getDoc(altRef);
+        if (altSnap.exists()) {
+          setOrder({ id: altSnap.id, ...altSnap.data() } as Order);
+          return;
+        }
+
+        setErrorMsg(isAr ? 'عذراً، لم يتم العثور على الفاتورة المطلوبة.' : 'Üzgünüz, aranan fatura bulunamadı.');
       } catch (err) {
         console.error('Error fetching invoice order:', err);
         setErrorMsg(isAr ? 'حدث خطأ أثناء تحميل الفاتورة.' : 'Fatura yüklenirken hata oluştu.');
@@ -99,6 +85,10 @@ export const InvoicePage: React.FC<InvoicePageProps> = ({
     setIsExportingPDF(true);
 
     try {
+      const [{ default: html2canvas }, { jsPDF }] = await Promise.all([
+        import('html2canvas'),
+        import('jspdf'),
+      ]);
       const element = invoiceRef.current;
       
       const canvas = await html2canvas(element, {
@@ -137,7 +127,7 @@ export const InvoicePage: React.FC<InvoicePageProps> = ({
       pdf.save(`Invoice-${cleanInvoiceNum}.pdf`);
     } catch (err) {
       console.error('Error generating PDF:', err);
-      alert(isAr ? 'حدث خطأ أثناء استخراج PDF، يمكنك استخدام زر الطباعة.' : 'PDF oluşturulurken hata oluştu.');
+      setPdfError(isAr ? 'حدث خطأ أثناء استخراج PDF، يمكنك استخدام زر الطباعة.' : 'PDF oluşturulurken hata oluştu.');
     } finally {
       setIsExportingPDF(false);
     }
@@ -237,6 +227,12 @@ export const InvoicePage: React.FC<InvoicePageProps> = ({
 
       {/* Main Document Content Area */}
       <main className="w-full max-w-4xl mx-auto p-2 sm:p-6 md:p-8 print:p-0">
+        {pdfError && (
+          <div className="mb-4 bg-rose-950/80 border border-rose-500/40 text-rose-100 px-4 py-3 rounded-2xl text-xs font-bold flex items-center justify-between gap-2 print:hidden">
+            <span>⚠️ {pdfError}</span>
+            <button type="button" onClick={() => setPdfError(null)} className="text-rose-300 hover:text-white cursor-pointer">✕</button>
+          </div>
+        )}
         <div
           ref={invoiceRef}
           id="printable-invoice"
@@ -250,18 +246,18 @@ export const InvoicePage: React.FC<InvoicePageProps> = ({
                 <span className="text-xs font-bold bg-slate-900 text-white px-2 py-0.5 rounded-md">REKLAM & MATBAA</span>
               </div>
               <p className="text-[11px] font-black text-slate-900 mt-1">
-                ALAA REKLAM VE MATBAA SAN. TİC. LTD. ŞTİ.
+                {company.legalName}
               </p>
               <p className="text-[10px] text-slate-600 leading-relaxed font-mono">
-                Mersin V.D. | VKN: 981722594325<br />
-                İsmet İnönü Blv. No:45/A, Akdeniz / Mersin<br />
-                Tel: +90 534 838 52 32 | Web: alaareklam.com
+                {company.taxOffice} | VKN: {company.taxNumber}<br />
+                {isAr ? company.addressAr : company.addressTr}<br />
+                Tel: {company.phone} | Web: alaareklam.com
               </p>
             </div>
 
             <div className="text-start sm:text-end space-y-1">
               <div className="inline-block bg-amber-100 text-amber-900 border border-amber-300 text-[10px] font-black px-3 py-1 rounded-full uppercase tracking-wider">
-                {isAr ? 'فاتورة مبيعات ضريبية رسمية' : 'E-ARŞİV SATIŞ FATURASI'}
+                {isAr ? 'نسخة معلوماتية للطلب / بيان مبيعات' : 'SİPARİŞ ÖZETİ / BİLGİ FİŞİ'}
               </div>
               <h4 className="text-base font-mono font-black text-slate-900 pt-1">{invoiceNum}</h4>
               <p className="text-[10px] text-slate-500 font-mono">
@@ -323,14 +319,24 @@ export const InvoicePage: React.FC<InvoicePageProps> = ({
 
             <div className="space-y-1">
               <span className="text-[10px] text-slate-500 font-black uppercase tracking-wider block">
-                {isAr ? 'نوع الفاتورة والضريبة:' : 'Fatura Tipi ve Ödeme:'}
+                {isAr ? 'نوع الفاتورة والضريبة والسداد:' : 'Fatura Tipi ve Ödeme:'}
               </span>
               <p className="text-[11px] text-slate-700 leading-relaxed">
                 <strong>{isAr ? 'نوع الفاتورة:' : 'Fatura Tipi:'}</strong> {isAr ? 'شركة / تجارية' : 'Kurumsal / Bireysel'}<br />
-                <strong>{isAr ? 'طريقة الدفع:' : 'Ödeme Yöntemi:'}</strong> {order.paymentMethod === 'bank_transfer' ? (isAr ? 'حوالة بنكية' : 'Banka Havalesi') : (isAr ? 'بطاقة ائتمان / كاش' : 'Kredi Kartı / Nakit')}<br />
+                <strong>{isAr ? 'طريقة الدفع:' : 'Ödeme Yöntemi:'}</strong> {order.paymentMethod === 'bank_transfer' ? (isAr ? 'حوالة بنكية IBAN' : 'Banka Havalesi') : (isAr ? 'بطاقة ائتمان / كاش' : 'Kredi Kartı / Nakit')}<br />
                 <strong>{isAr ? 'حالة السداد:' : 'Ödeme Durumu:'}</strong>{' '}
-                <span className={`font-bold px-2 py-0.5 rounded text-[10px] ${order.paymentStatus === 'paid' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>
-                  {order.paymentStatus === 'paid' ? (isAr ? 'مدفوعة بالكامل ✔️' : 'Ödendi ✔️') : (isAr ? 'الدفع عند الاستلام 📦' : 'Kapıda Ödeme 📦')}
+                <span className={`font-bold px-2 py-0.5 rounded text-[10px] ${
+                  order.paymentStatus === 'paid' 
+                    ? 'bg-emerald-100 text-emerald-800' 
+                    : order.paymentStatus === 'deposit_paid' || order.paymentStatus === 'partially_paid'
+                    ? 'bg-amber-100 text-amber-900 border border-amber-300'
+                    : 'bg-slate-100 text-slate-700'
+                }`}>
+                  {order.paymentStatus === 'paid' 
+                    ? (isAr ? 'مدفوعة بالكامل ✔️' : 'Ödendi ✔️') 
+                    : order.paymentStatus === 'deposit_paid' || order.paymentStatus === 'partially_paid'
+                    ? (isAr ? `مدفوع عربون / دفعة جزئية 💵` : 'Kısmi Ödeme Yapıldı 💵')
+                    : (isAr ? 'بانتظار السداد 📦' : 'Ödeme Bekliyor 📦')}
                 </span>
               </p>
             </div>
@@ -349,17 +355,14 @@ export const InvoicePage: React.FC<InvoicePageProps> = ({
                   <tr className="bg-slate-900 text-white font-black text-[11px]">
                     <th className="p-3 text-start">{isAr ? 'المنتج / خدمة الطباعة' : 'Ürün / Baskı Hizmeti'}</th>
                     <th className="p-3 text-center">{isAr ? 'الكمية' : 'Miktar'}</th>
-                    <th className="p-3 text-end">{isAr ? 'السعر (بدون ضريبة)' : 'Birim (KDV Hariç)'}</th>
-                    <th className="p-3 text-end">{isAr ? 'الضريبة (KDV %20)' : 'KDV (%20)'}</th>
-                    <th className="p-3 text-end">{isAr ? 'المجموع الشامل' : 'Toplam (KDV Dahil)'}</th>
+                    <th className="p-3 text-end">{isAr ? 'سعر الوحدة' : 'Birim Fiyat'}</th>
+                    <th className="p-3 text-end">{isAr ? 'المجموع' : 'Toplam'}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200 font-mono">
                   {order.items?.map((item, idx) => {
                     const itemTotal = item.price;
-                    const itemExcl = Math.round(itemTotal / 1.20);
-                    const itemKdv = itemTotal - itemExcl;
-                    const unitPrice = (itemExcl / (item.quantity || 1)).toFixed(2);
+                    const unitPrice = ((item.price || 0) / (item.quantity || 1)).toFixed(2);
                     return (
                       <tr key={idx} className="hover:bg-slate-50">
                         <td className="p-3 font-sans">
@@ -370,12 +373,11 @@ export const InvoicePage: React.FC<InvoicePageProps> = ({
                               📐 القياس: {item.width}cm × {item.height}cm
                             </span>
                           )}
-                          {item.note && <span className="text-[9px] text-amber-700 block italic">ملاحظة: {item.note}</span>}
+                          {item.note && <span className="text-[11px] text-amber-700 block italic">ملاحظة: {item.note}</span>}
                         </td>
                         <td className="p-3 text-center font-bold">x{item.quantity || 1}</td>
-                        <td className="p-3 text-end text-slate-600">{unitPrice} TL</td>
-                        <td className="p-3 text-end text-slate-600">{itemKdv} TL</td>
-                        <td className="p-3 text-end font-black text-slate-900">{itemTotal} TL</td>
+                        <td dir="ltr" className="p-3 text-end text-slate-600">{unitPrice} TL</td>
+                        <td dir="ltr" className="p-3 text-end font-black text-slate-900">{itemTotal} TL</td>
                       </tr>
                     );
                   })}
@@ -387,8 +389,6 @@ export const InvoicePage: React.FC<InvoicePageProps> = ({
             <div className="block sm:hidden space-y-2.5">
               {order.items?.map((item, idx) => {
                 const itemTotal = item.price;
-                const itemExcl = Math.round(itemTotal / 1.20);
-                const itemKdv = itemTotal - itemExcl;
                 return (
                   <div key={idx} className="bg-slate-50 p-3 rounded-2xl border border-slate-200 space-y-1.5">
                     <div className="flex justify-between items-start gap-2">
@@ -408,8 +408,8 @@ export const InvoicePage: React.FC<InvoicePageProps> = ({
                     </div>
 
                     <div className="flex justify-between items-center text-[11px] border-t border-slate-200/80 pt-1.5 text-slate-600 font-mono">
-                      <span>{isAr ? 'الضريبة:' : 'KDV:'} {itemKdv} TL</span>
-                      <span className="font-black text-slate-900 text-xs">{itemTotal} TL</span>
+                      <span>{isAr ? 'المجموع:' : 'Toplam:'}</span>
+                      <span dir="ltr" className="font-black text-slate-900 text-xs">{itemTotal} TL</span>
                     </div>
                   </div>
                 );
@@ -426,36 +426,42 @@ export const InvoicePage: React.FC<InvoicePageProps> = ({
                   <path d="M2 2h8v8H2V2zm2 2v4h4V4H4zm10-2h8v8h-8V2zm2 2v4h4V4h-4zM2 14h8v8H2v-8zm2 2v4h4v-4H4zm14 3h2v2h-2v-2zm-4-3h2v2h-2v-2zm2 2h2v2h-2v-2zm0-4h2v2h-2v-2zm-2 0h2v2h-2v-2z" />
                 </svg>
               </div>
-              <div className="text-[9px] text-slate-500 space-y-0.5">
-                <p className="font-bold text-slate-800">{isAr ? 'ختم الاعتماد الرقمي' : 'Mali Onaylı Karekod'}</p>
-                <p>Mersin V.D. VKN: 981722594325</p>
-                <p className="text-emerald-700 font-bold">E-Fatura kütüğüne işlenmiştir.</p>
+              <div className="text-[11px] text-slate-500 space-y-0.5">
+                <p className="font-bold text-slate-800">{isAr ? 'ختم الاعتماد الرقمي' : 'Dijital Sipariş Onayı'}</p>
+                <p>{company.taxOffice} | VKN: {company.taxNumber}</p>
+                <p className="text-emerald-700 font-bold">{isAr ? 'مُوثّق في سجل طلبات المنصة' : 'Sistem sipariş kaydına işlenmiştir.'}</p>
               </div>
             </div>
 
-            {/* Price Calculations */}
-            <div className="w-full sm:w-72 space-y-2 border-t-2 border-slate-900 pt-3 text-xs">
-              <div className="flex justify-between text-slate-600 font-mono">
-                <span>{isAr ? 'المجموع الصافي (KDV Hariç):' : 'Ara Toplam (KDV Hariç):'}</span>
-                <span>{kdvHaric} TL</span>
+            {/* Price & Deposit Calculations */}
+            <div className="w-full sm:w-80 space-y-1.5 border-t-2 border-slate-900 pt-3 text-xs font-mono">
+              <div className="flex justify-between text-slate-700">
+                <span>{isAr ? 'الإجمالي المطلوب:' : 'Toplam Tutar:'}</span>
+                <span dir="ltr" className="font-bold">{totalAmount} TL</span>
               </div>
-              <div className="flex justify-between text-slate-600 font-mono">
-                <span>{isAr ? 'ضريبة القيمة المضافة (KDV %20):' : 'KDV (%20):'}</span>
-                <span>{kdvTutar} TL</span>
-              </div>
-              <div className="flex justify-between text-slate-900 font-black text-sm border-t border-slate-300 pt-2 font-mono">
-                <span>{isAr ? 'المجموع النهائي شامل الضريبة:' : 'Genel Toplam (KDV Dahil):'}</span>
-                <span className="text-emerald-700">{totalAmount} TL</span>
+              
+              {(order.paidAmount ?? 0) > 0 && (
+                <div className="flex justify-between text-emerald-700 font-bold bg-emerald-50 p-1.5 rounded-lg border border-emerald-200">
+                  <span>{isAr ? '💵 العربون / الدفعات المسبقة:' : '💵 Ödenen Kapora:'}</span>
+                  <span dir="ltr">-{(order.paidAmount || 0)} TL</span>
+                </div>
+              )}
+
+              <div className="flex justify-between text-slate-900 font-black text-sm border-t border-slate-300 pt-2 bg-slate-50 p-2 rounded-xl">
+                <span>{isAr ? 'المتبقي عند التسليم:' : 'Kalan Tutar:'}</span>
+                <span dir="ltr" className={((order.remainingBalance ?? (totalAmount - (order.paidAmount || 0))) > 0) ? "text-amber-600 font-black" : "text-emerald-700 font-black"}>
+                  {order.remainingBalance ?? Math.max(0, totalAmount - (order.paidAmount || 0))} TL
+                </span>
               </div>
             </div>
           </div>
 
           {/* Footer Legal Terms */}
-          <div className="border-t border-slate-200 pt-4 text-[9px] text-slate-400 text-center space-y-1">
+          <div className="border-t border-slate-200 pt-4 text-[11px] text-slate-400 text-center space-y-1">
             <p>
               {isAr
-                ? 'تعتبر هذه الفاتورة رسمية ومعتمدة وفق قوانين مصلحة الضرائب التركية (GİB) كفاتورة إلكترونية e-Arşiv.'
-                : 'Bu belge 213 sayılı VUK hükümlerine göre e-Arşiv Fatura olarak düzenlenmiştir.'}
+                ? 'هذه الوثيقة هي نسخة معلوماتية وملخص رسمي للطلب صادرة عن منصة شركة علاء للدعاية والإعلان.'
+                : 'Bu belge sipariş özeti ve bilgilendirme fişi niteliğindedir.'}
             </p>
             <p className="font-mono">ALAA REKLAM VE MATBAA © 2026 — All Rights Reserved</p>
           </div>

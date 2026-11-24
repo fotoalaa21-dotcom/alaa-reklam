@@ -97,17 +97,17 @@ export const SubscriptionRenewPage: React.FC<SubscriptionRenewPageProps> = ({
 
   const currentPlan = PLANS[selectedPlan];
 
-  // Price conversion display
+  // Price conversion display (symbol always after the number)
   const displayPrice = () => {
     if (currency === 'USD') {
       const rate = 38.0;
-      return `$${(currentPlan.priceTry / rate).toFixed(0)}`;
+      return `${(currentPlan.priceTry / rate).toFixed(2)} $`;
     }
     if (currency === 'EUR') {
       const rate = 41.0;
-      return `€${(currentPlan.priceTry / rate).toFixed(0)}`;
+      return `${(currentPlan.priceTry / rate).toFixed(2)} €`;
     }
-    return `${currentPlan.priceTry.toLocaleString('tr-TR')} ₺`;
+    return `${currentPlan.priceTry.toLocaleString('en-US')} TL`;
   };
 
   const handleSubmitRequest = async (e: React.FormEvent) => {
@@ -230,7 +230,7 @@ export const SubscriptionRenewPage: React.FC<SubscriptionRenewPageProps> = ({
                   onClick={() => setSelectedPlan('yearly')}
                   className={`p-4 rounded-2xl border-2 transition-all cursor-pointer select-none relative overflow-hidden ${
                     selectedPlan === 'yearly' 
-                      ? 'bg-blue-900/30 border-blue-500 shadow-lg shadow-blue-500/10' 
+                      ? 'bg-slate-900/30 border-blue-500 shadow-lg shadow-blue-500/10' 
                       : 'bg-slate-800/60 border-slate-700/80 hover:border-slate-600'
                   }`}
                 >
@@ -249,7 +249,7 @@ export const SubscriptionRenewPage: React.FC<SubscriptionRenewPageProps> = ({
                     </div>
                     <div className="text-end">
                       <span className="text-lg sm:text-xl font-black text-blue-400">
-                        {PLANS.yearly.priceTry.toLocaleString('tr-TR')} ₺
+                        {PLANS.yearly.priceTry.toLocaleString('en-US')} ₺
                       </span>
                       <span className="text-[10px] text-slate-400 block font-normal">
                         {isAr ? '/ سنوياً' : '/ Yıllık'}
@@ -272,7 +272,7 @@ export const SubscriptionRenewPage: React.FC<SubscriptionRenewPageProps> = ({
                   onClick={() => setSelectedPlan('monthly')}
                   className={`p-4 rounded-2xl border-2 transition-all cursor-pointer select-none ${
                     selectedPlan === 'monthly' 
-                      ? 'bg-blue-900/30 border-blue-500 shadow-lg shadow-blue-500/10' 
+                      ? 'bg-slate-900/30 border-blue-500 shadow-lg shadow-blue-500/10' 
                       : 'bg-slate-800/60 border-slate-700/80 hover:border-slate-600'
                   }`}
                 >
@@ -287,7 +287,7 @@ export const SubscriptionRenewPage: React.FC<SubscriptionRenewPageProps> = ({
                     </div>
                     <div className="text-end">
                       <span className="text-lg sm:text-xl font-black text-slate-200">
-                        {PLANS.monthly.priceTry.toLocaleString('tr-TR')} ₺
+                        {PLANS.monthly.priceTry.toLocaleString('en-US')} ₺
                       </span>
                       <span className="text-[10px] text-slate-400 block font-normal">
                         {isAr ? '/ شهرياً' : '/ Aylık'}

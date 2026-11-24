@@ -463,7 +463,7 @@ export const CameraMeasurer: React.FC<CameraMeasurerProps> = ({ lang, onClose, o
                     <span className="font-bold text-[10.5px] leading-tight mt-1">
                       {lang === 'ar' ? preset.nameAr.split('(')[0] : preset.nameTr.split('(')[0]}
                     </span>
-                    <span className="text-[9px] opacity-80 font-mono">
+                    <span className="text-[11px] opacity-80 font-mono">
                       {preset.id === 'custom' ? `${customPresetVal}cm` : `${preset.widthCm}cm`}
                     </span>
                   </button>
@@ -527,11 +527,11 @@ export const CameraMeasurer: React.FC<CameraMeasurerProps> = ({ lang, onClose, o
                   onTouchStart={(e) => handleStartDrag(e, 'ref', 'move')}
                 >
                   {/* Badge Text inside */}
-                  <span className="absolute top-1 left-1 bg-amber-500 text-white text-[9px] font-bold px-1.5 py-0.5 rounded shadow">
+                  <span className="absolute top-1 left-1 bg-amber-500 text-white text-[11px] font-bold px-1.5 py-0.5 rounded shadow">
                     {lang === 'ar' ? 'المرجع 📏' : 'Referans'}
                   </span>
                   {/* Top-Right drag to reposition indicator */}
-                  <div className="absolute top-1 right-1 w-3.5 h-3.5 bg-amber-650 rounded-full flex items-center justify-center text-[8px] text-white font-black cursor-move">
+                  <div className="absolute top-1 right-1 w-3.5 h-3.5 bg-amber-650 rounded-full flex items-center justify-center text-[11px] text-white font-black cursor-move">
                     ☩
                   </div>
                   {/* Bottom-Right resize corner handle */}
@@ -557,10 +557,10 @@ export const CameraMeasurer: React.FC<CameraMeasurerProps> = ({ lang, onClose, o
                   onMouseDown={(e) => handleStartDrag(e, 'target', 'move')}
                   onTouchStart={(e) => handleStartDrag(e, 'target', 'move')}
                 >
-                  <span className="absolute top-1 left-1 bg-green-650 text-white text-[9px] font-bold px-1.5 py-0.5 rounded shadow">
+                  <span className="absolute top-1 left-1 bg-green-650 text-white text-[11px] font-bold px-1.5 py-0.5 rounded shadow">
                     {lang === 'ar' ? 'مساحة التصنيع 📐' : 'İmalat Alanı'}
                   </span>
-                  <div className="absolute top-1 right-1 w-3.5 h-3.5 bg-green-700 rounded-full flex items-center justify-center text-[8px] text-white font-black cursor-move">
+                  <div className="absolute top-1 right-1 w-3.5 h-3.5 bg-green-700 rounded-full flex items-center justify-center text-[11px] text-white font-black cursor-move">
                     ☩
                   </div>
                   {/* Dimension overlay badge inside box */}

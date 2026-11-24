@@ -4,7 +4,9 @@ import {
   initializeFirestore, 
   persistentLocalCache, 
   persistentMultipleTabManager, 
-  setLogLevel 
+  setLogLevel,
+  doc,
+  getDocFromServer
 } from "firebase/firestore";
 import { getAuth, setPersistence, browserLocalPersistence } from "firebase/auth";
 import { getStorage } from "firebase/storage";
@@ -33,38 +35,35 @@ const app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApp();
 
 console.log("Firebase initialized with project:", firebaseConfig.projectId);
 
-// Helper to get or initialize Firestore safely
+// Helper to get or initialize Firestore safely with custom database ID
 function getOrCreateFirestore() {
-  let customDbId = metaEnv.VITE_FIREBASE_DATABASE_ID || (config as any).firestoreDatabaseId;
-  if (customDbId === "alaa-reklam.firebasestorage.app") {
-    customDbId = (config as any).firestoreDatabaseId;
-  }
+  const customDbId = config.firestoreDatabaseId || "ai-studio-alaacompany-f0eaaa0b-31d4-4643-9e86-314de25de0ae";
   try {
-    if (customDbId) {
-      return initializeFirestore(app, {
-        experimentalAutoDetectLongPolling: true,
-        localCache: persistentLocalCache({
-          tabManager: persistentMultipleTabManager()
-        })
-      }, customDbId);
-    } else {
-      return initializeFirestore(app, {
-        experimentalAutoDetectLongPolling: true,
-        localCache: persistentLocalCache({
-          tabManager: persistentMultipleTabManager()
-        })
-      });
-    }
+    return initializeFirestore(app, {
+      experimentalAutoDetectLongPolling: true,
+      localCache: persistentLocalCache({
+        tabManager: persistentMultipleTabManager()
+      })
+    }, customDbId);
   } catch (err) {
     try {
-      return customDbId ? getFirestore(app, customDbId) : getFirestore(app);
+      return getFirestore(app, customDbId);
     } catch (_) {
-      return getFirestore(app);
+      return getFirestore(app, customDbId);
     }
   }
 }
 
 export const db = getOrCreateFirestore();
+
+// Validate Firestore connection on initial browser boot without interrupting UX
+if (typeof window !== 'undefined') {
+  getDocFromServer(doc(db, 'test', 'connection')).catch((error) => {
+    if (error instanceof Error && error.message.includes('the client is offline')) {
+      console.error("Please check your Firebase configuration.");
+    }
+  });
+}
 
 export const auth = getAuth(app);
 setPersistence(auth, browserLocalPersistence).catch(() => {});

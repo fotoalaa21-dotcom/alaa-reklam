@@ -1,9 +1,9 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { Lang, Product, CartItem, User } from '../types';
 import { PRODUCTS_DB, CATEGORIES, INITIAL_STATIC_PRODUCTS } from '../constants';
 import { LogoVisualizer } from './LogoVisualizer';
 import { getProductRatingData, addProductReview } from '../ratings';
-import { saveUserToFirestore, saveDesignRequestToFirestore } from '../firebaseService';
+import { saveUserToFirestore, saveDesignRequestToFirestore, saveProductToFirestore } from '../firebaseService';
 import { ref, uploadBytes, getDownloadURL } from "firebase/storage";
 import { collection, addDoc } from "firebase/firestore";
 import { db, storage } from "../firebase";
@@ -11,6 +11,34 @@ import { useCurrency } from '../CurrencyContext';
 import DpiCheckerBadge from './DpiCheckerBadge';
 import SEOHelmet from './SEOHelmet';
 import { uploadToCloudinary } from '../utils/cloudinary';
+import { authFetch } from '../utils/authFetch';
+import { 
+  getProductMaterial, 
+  getProductProductionDuration, 
+  getProductQuantityRule, 
+  isMeterBasedProduct, 
+  getProductEbat, 
+  getProductFileInstructions, 
+  getProductShippingInfo,
+  isDigitalProduct,
+  getProductSpecificationsList,
+  formatDurationWithShipping
+} from '../utils/productSpecs';
+import { getProductExtraDetails, getProductConceptBreakdown } from '../utils/productDetailsHelper';
+import { CuratedBundlesSection } from './CuratedBundlesSection';
+import { TrendyolProductCarousel } from './TrendyolProductCarousel';
+import { TrendyolProductDetailsSection } from './TrendyolProductDetailsSection';
+import ShippingDeliveryEstimateBox from './ShippingDeliveryEstimateBox';
+import { 
+  calculateBusinessDeliveryDate, 
+  calculateCommercialShipping, 
+  useCommercialSettings,
+  getDesignServiceFeeInfo,
+  FREE_SHIPPING_THRESHOLD, 
+  STANDARD_SHIPPING_FEE, 
+  PROFESSIONAL_DESIGN_FEE, 
+  KDV_EXPLANATION 
+} from '../utils/commercialLogic';
 
 const getProductSpecs = (productId: string, catId: number, isAr: boolean): string[] => {
   const specsMap: Record<string, { ar: string[]; tr: string[] }> = {
@@ -230,10 +258,14 @@ interface ProductPageProps {
   cart?: CartItem[];
   removeFromCart?: (id: string) => void;
   updateCartQuantity?: (id: string, qty: number) => void;
+  isAdminLiveView?: boolean;
+  onAdminProductUpdated?: (updatedProduct: Product) => void;
+  onCloseAdminLiveView?: () => void;
+  onOpenFullAdminEditor?: (product: Product) => void;
 }
 
 export const ProductPage: React.FC<ProductPageProps> = React.memo(({
-  product,
+  product: initialProductProp,
   lang,
   addToCart,
   setPage,
@@ -249,9 +281,236 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
   cart,
   removeFromCart,
   updateCartQuantity,
+  isAdminLiveView = false,
+  onAdminProductUpdated,
+  onCloseAdminLiveView,
+  onOpenFullAdminEditor,
 }) => {
-  const { formatPrice } = useCurrency();
+  const { formatPrice, currency } = useCurrency();
   const isAr = lang === 'ar';
+
+  // 👑 Admin Live In-Page Edit State (reactive source of truth on the customer page itself)
+  const isAdminUser = Boolean(isAdminLiveView || currentUser?.role === 'admin');
+  const [liveProduct, setLiveProduct] = useState<Product>(initialProductProp);
+  const [isAdminEditMode, setIsAdminEditMode] = useState<boolean>(Boolean(isAdminLiveView));
+  const [hasUnsavedAdminChanges, setHasUnsavedAdminChanges] = useState<boolean>(false);
+  const [isSavingAdminChanges, setIsSavingAdminChanges] = useState<boolean>(false);
+  const [adminSaveSuccessMsg, setAdminSaveSuccessMsg] = useState<string>('');
+  const [isUploadingAdminMainImage, setIsUploadingAdminMainImage] = useState<boolean>(false);
+  const [isBottomSpecsAdminOpen, setIsBottomSpecsAdminOpen] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (initialProductProp) {
+      setLiveProduct(initialProductProp);
+      setHasUnsavedAdminChanges(false);
+    }
+  }, [initialProductProp]);
+
+  useEffect(() => {
+    if (isAdminLiveView) {
+      setIsAdminEditMode(true);
+    }
+  }, [isAdminLiveView]);
+
+  const product = liveProduct || initialProductProp;
+
+  const updateLiveField = <K extends keyof Product>(field: K, value: Product[K]) => {
+    setLiveProduct(prev => ({
+      ...(prev || initialProductProp),
+      [field]: value
+    }));
+    setHasUnsavedAdminChanges(true);
+  };
+
+  const handleSaveAdminLiveProduct = async () => {
+    if (!product) return;
+    setIsSavingAdminChanges(true);
+    setAdminSaveSuccessMsg('');
+    try {
+      const cleanedProduct: Product = {
+        ...product,
+        nameAr: (product.nameAr || '').trim() || 'منتج بدون اسم',
+        nameTr: (product.nameTr || '').trim() || (product.nameAr || '').trim() || 'Ürünsüz',
+        price: Number(product.price) || 0,
+        prepTime: product.prepTime || product.productionDuration || undefined,
+        productionDuration: product.prepTime || product.productionDuration || undefined,
+      };
+      await saveProductToFirestore(cleanedProduct);
+      const dbIdx = PRODUCTS_DB.findIndex(p => p.id === cleanedProduct.id);
+      if (dbIdx !== -1) {
+        PRODUCTS_DB[dbIdx] = cleanedProduct;
+      } else {
+        PRODUCTS_DB.unshift(cleanedProduct);
+      }
+      setLiveProduct(cleanedProduct);
+      setHasUnsavedAdminChanges(false);
+      onAdminProductUpdated?.(cleanedProduct);
+      window.dispatchEvent(new Event('alaa-products-updated'));
+      setAdminSaveSuccessMsg(isAr ? 'تم حفظ التعديلات وتحديث المتجر فوراً بنجاح!' : 'Değişiklikler mağazada anında kaydedildi!');
+      setTimeout(() => setAdminSaveSuccessMsg(''), 4000);
+    } catch (err) {
+      console.error('Failed to save live product changes:', err);
+      setActionError(isAr ? '⚠️ حدث خطأ أثناء حفظ تعديلات المنتج.' : '⚠️ Ürün kaydedilirken hata oluştu.');
+    } finally {
+      setIsSavingAdminChanges(false);
+    }
+  };
+
+  const [aiLoadingField, setAiLoadingField] = useState<string | null>(null);
+
+  const handleAiEnhanceField = async (fieldKey: string, currentVal?: string) => {
+    if (!isAdminUser) return;
+    setAiLoadingField(fieldKey);
+    setAdminSaveSuccessMsg('');
+    try {
+      const res = await authFetch('/api/ai/enhance-product-field', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          field: fieldKey,
+          currentText: currentVal || '',
+          productName: product?.nameAr || product?.nameTr || '',
+          category: (product as any)?.category || product?.subCatName || '',
+          material: product?.material || '',
+          ebat: product?.ebat || ''
+        })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'فشلت معالجة الحقل بالذكاء الاصطناعي');
+
+      if (fieldKey === 'fullProductPage') {
+        if (data.data) {
+          const d = data.data;
+          if (d.descAr) updateLiveField('descAr', d.descAr);
+          if (d.expandedDescAr) updateLiveField('expandedDescAr', d.expandedDescAr);
+          if (d.expandedDescTr) updateLiveField('expandedDescTr', d.expandedDescTr);
+          if (d.specifications) updateLiveField('specifications', d.specifications);
+          if (d.fileInstructions) updateLiveField('fileInstructions', d.fileInstructions);
+          if (d.careInstructions) updateLiveField('careInstructions', d.careInstructions);
+          if (d.safetyInfo) updateLiveField('safetyInfo', d.safetyInfo);
+          if (d.warrantyPolicy) updateLiveField('warrantyPolicy', d.warrantyPolicy);
+          if (d.salesInfo) updateLiveField('salesInfo', d.salesInfo);
+        }
+      } else if (fieldKey === 'allTechnicalSpecs') {
+        if (data.data) {
+          if (data.data.specifications) updateLiveField('specifications', data.data.specifications);
+          if (data.data.fileInstructions) updateLiveField('fileInstructions', data.data.fileInstructions);
+          if (data.data.shippingInfo) updateLiveField('shippingInfo', data.data.shippingInfo);
+        }
+      } else if (data.text) {
+        updateLiveField(fieldKey as keyof Product, data.text);
+      }
+      setAdminSaveSuccessMsg(isAr ? `✨ تم توليد وتدقيق محتوى (${fieldKey === 'fullProductPage' ? 'كافة معلومات الصفحة' : fieldKey}) بالذكاء الاصطناعي بنجاح!` : `✨ AI metni üretildi!`);
+      setTimeout(() => setAdminSaveSuccessMsg(''), 4000);
+    } catch (err: any) {
+      console.error('[AI Enhance Error]', err);
+      setActionError(err.message || (isAr ? 'فشل توليد النص بالذكاء الاصطناعي' : 'AI oluşturma başarısız'));
+      setTimeout(() => setActionError(''), 4000);
+    } finally {
+      setAiLoadingField(null);
+    }
+  };
+
+  // Safe product fallback to prevent any crash if product or Firestore document is empty/malformed
+  const safeProduct: Product = product || {
+    id: 'DEFAULT-PRODUCT',
+    catId: 1,
+    nameAr: 'منتج طباعة مخصص',
+    nameTr: 'Özel Baskı Ürünü',
+    descAr: 'منتج طباعة مخصص عالي الجودة',
+    descTr: 'Özel yüksek kaliteli baskı ürünü',
+    price: 150,
+    image: 'https://images.unsplash.com/photo-1592322306352-78d122e11893?auto=format&fit=crop&w=600&q=80',
+    pricingMode: 'unit',
+    variants: []
+  };
+
+  // Image Gallery & Video & Template Modal States
+  const [activeImageIndex, setActiveImageIndex] = useState(0);
+  const [isVideoModalOpen, setIsVideoModalOpen] = useState(false);
+  const [isDownloadModalOpen, setIsDownloadModalOpen] = useState(false);
+  const [isDesignSectionOpen, setIsDesignSectionOpen] = useState(false);
+  const [isUploadImageModalOpen, setIsUploadImageModalOpen] = useState(false);
+  const [extraImageUrl, setExtraImageUrl] = useState('');
+  const [customGalleryImages, setCustomGalleryImages] = useState<string[]>([]);
+  const [selectedPackagingType, setSelectedPackagingType] = useState<string>('كرتين ملصوقين');
+  const [selectedMaterialType, setSelectedMaterialType] = useState<string>('');
+  const [selectedDimensionType, setSelectedDimensionType] = useState<string>('');
+  const [selectedPackQty, setSelectedPackQty] = useState<string>('');
+  const [selectedFinishType, setSelectedFinishType] = useState<string>('سلفان مطفي فاخر');
+  const [isOptionsDropdownOpen, setIsOptionsDropdownOpen] = useState(false);
+  const [addedCrossSellId, setAddedCrossSellId] = useState<string | null>(null);
+  const [downloadStatus, setDownloadStatus] = useState<string>('');
+
+  // Mobile touch swipe handlers for product image gallery
+  const touchStartX = useRef<number | null>(null);
+  const touchEndX = useRef<number | null>(null);
+
+  const handleTouchStart = (e: React.TouchEvent) => {
+    touchStartX.current = e.targetTouches[0].clientX;
+  };
+
+  const handleTouchMove = (e: React.TouchEvent) => {
+    touchEndX.current = e.targetTouches[0].clientX;
+  };
+
+  const handleTouchEnd = () => {
+    if (touchStartX.current === null || touchEndX.current === null) return;
+    const distance = touchStartX.current - touchEndX.current;
+    if (Math.abs(distance) > 40 && imagesList.length > 1) {
+      if (distance > 0) {
+        // Swipe left -> Next image
+        setActiveImageIndex((prev) => (prev + 1) % imagesList.length);
+      } else {
+        // Swipe right -> Previous image
+        setActiveImageIndex((prev) => (prev - 1 + imagesList.length) % imagesList.length);
+      }
+    }
+    touchStartX.current = null;
+    touchEndX.current = null;
+  };
+
+  // Dynamic Image List for product gallery
+  const imagesList = React.useMemo(() => {
+    const list: string[] = [];
+    if (safeProduct.images && safeProduct.images.length > 0) {
+      list.push(...safeProduct.images);
+    } else if (safeProduct.image) {
+      list.push(safeProduct.image);
+    }
+    if (customGalleryImages.length > 0) {
+      list.push(...customGalleryImages);
+    }
+    // High-resolution realistic photography mockups matching the category
+    if (list.length < 4) {
+      if (safeProduct.id === "LOGO" || safeProduct.catId === 1) {
+        list.push(
+          "https://images.unsplash.com/photo-1611162617213-7d7a39e9b1d7?auto=format&fit=crop&w=800&q=80",
+          "https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?auto=format&fit=crop&w=800&q=80",
+          "https://images.unsplash.com/photo-1542744094-3a31f272c490?auto=format&fit=crop&w=800&q=80"
+        );
+      } else if (safeProduct.catId === 14 || safeProduct.id === 'PAPER-BAG' || safeProduct.id === 'BOX-CARTON' || safeProduct.id === 'BOX-CUSTOM') {
+        list.push(
+          "https://images.unsplash.com/photo-1512909006721-3d6018887383?auto=format&fit=crop&w=800&q=80",
+          "https://images.unsplash.com/photo-1541256996761-85df2ea3154e?auto=format&fit=crop&w=800&q=80",
+          "https://images.unsplash.com/photo-1530587191325-3db32d826c18?auto=format&fit=crop&w=800&q=80"
+        );
+      } else if (safeProduct.catId === 2 || (safeProduct.id || '').toLowerCase().includes('tabela') || (safeProduct.id || '').toLowerCase().includes('neon')) {
+        list.push(
+          "https://images.unsplash.com/photo-1563245372-f21724e3856d?auto=format&fit=crop&w=800&q=80",
+          "https://images.unsplash.com/photo-1513519245088-0e12902e5a38?auto=format&fit=crop&w=800&q=80",
+          "https://images.unsplash.com/photo-1567446537708-ac4aa75c9c28?auto=format&fit=crop&w=800&q=80"
+        );
+      } else {
+        list.push(
+          "https://images.unsplash.com/photo-1588075592446-245ef79787f4?auto=format&fit=crop&w=800&q=80",
+          "https://images.unsplash.com/photo-1533750516457-a7f992034fec?auto=format&fit=crop&w=800&q=80",
+          "https://images.unsplash.com/photo-1586075010923-2dd4570fb338?auto=format&fit=crop&w=800&q=80"
+        );
+      }
+    }
+    return list.filter(Boolean);
+  }, [safeProduct, customGalleryImages]);
 
   // Area Dimensions Popup Modal State
   const [isDimensionsModalOpen, setIsDimensionsModalOpen] = useState(false);
@@ -267,7 +526,7 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
   }, [isDimensionsModalOpen]);
   
   // Rating states
-  const [ratingData, setRatingData] = useState(() => getProductRatingData(product.id, lang));
+  const [ratingData, setRatingData] = useState(() => getProductRatingData(safeProduct.id, lang));
   const [userRating, setUserRating] = useState(5);
   const [userComment, setUserComment] = useState("");
   const [userName, setUserName] = useState("");
@@ -280,8 +539,15 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
   const [managerQuestionText, setManagerQuestionText] = useState("");
   const [managerQuestionSent, setManagerQuestionSent] = useState(false);
 
-  // Layout tabs: specifications vs instructions vs reviews
-  const [activeTab, setActiveTab] = useState<'specs' | 'instructions' | 'reviews'>('specs');
+  // Trendyol UI Interactive Modals
+  const [isReviewFormOpen, setIsReviewFormOpen] = useState(false);
+  const [isSafetyModalOpen, setIsSafetyModalOpen] = useState(false);
+  const [isFeedbackModalOpen, setIsFeedbackModalOpen] = useState(false);
+  const [feedbackText, setFeedbackText] = useState("");
+  const [feedbackSent, setFeedbackSent] = useState(false);
+
+  // Layout tabs: specifications vs details vs description vs instructions vs reviews
+  const [activeTab, setActiveTab] = useState<'specs' | 'details' | 'description' | 'instructions' | 'reviews'>('specs');
 
   // Sticky bottom bar always visible on product page
   const [showStickyHeader, setShowStickyHeader] = useState(true);
@@ -302,11 +568,38 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
   })();
   const totalCartAmount = cartItems.reduce((sum: number, item: any) => sum + (Number(item.price) || 0), 0);
 
-  // Quantity and Customization states
-  const [quantity, setQuantity] = useState(1);
+  // Variant selection
   const [selectedVariant, setSelectedVariant] = useState<any>(
-    product.variants && product.variants.length > 0 ? product.variants[0] : null
+    safeProduct.variants && safeProduct.variants.length > 0 ? safeProduct.variants[0] : null
   );
+  const [isAllVariantsExpanded, setIsAllVariantsExpanded] = useState(false);
+
+  // Extra Details (sales info, max order, warranty, origin TR, care, safety) & Rich Concept Breakdown
+  const productExtraDetails = useMemo(() => getProductExtraDetails(safeProduct, selectedVariant, lang), [safeProduct, selectedVariant, lang]);
+  const productConceptBreakdown = useMemo(() => getProductConceptBreakdown(safeProduct, selectedVariant, lang), [safeProduct, selectedVariant, lang]);
+
+  // 🌟 Universal Smart Product Logic & Adaptable UI Values
+  const isDigital = isDigitalProduct(safeProduct);
+  const displayMaterial = isDigital ? '' : getProductMaterial(safeProduct, selectedVariant, lang);
+  const displayEbat = isDigital ? '' : getProductEbat(safeProduct, selectedVariant);
+  const displayProductionDuration = getProductProductionDuration(safeProduct, selectedVariant, lang);
+  const activeUnitNote = selectedVariant?.unitNote || safeProduct.unitNote || safeProduct.note || '';
+  const qtyRule = getProductQuantityRule(activeUnitNote);
+  const effectivePricingMode = isMeterBasedProduct(safeProduct, selectedVariant) ? 'area' : 'unit';
+
+  const technicalSpecifications = getProductSpecificationsList(safeProduct, selectedVariant, isAr);
+  const fileInstructions = getProductFileInstructions(safeProduct, selectedVariant, isAr);
+  const shippingInfo = isDigital ? null : getProductShippingInfo(safeProduct, selectedVariant, isAr);
+
+  // Quantity always starts at 1 (1 pack = 1000 pieces for fixed packs, or 1 unit)
+  const [quantity, setQuantity] = useState(1);
+
+  // Keep quantity >= 1 when variant/product changes
+  useEffect(() => {
+    if (quantity < 1) {
+      setQuantity(1);
+    }
+  }, [safeProduct.id, selectedVariant?.id]);
 
   // Area Calculator states (if pricing mode is area)
   const [width, setWidth] = useState(prefilledWidth || "100");
@@ -319,6 +612,122 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
   const [designRequestNotes, setDesignRequestNotes] = useState("");
   const [isCustomDesignOpen, setIsCustomDesignOpen] = useState(false);
   const [customFileName, setCustomFileName] = useState("");
+
+  // Delivery destination address state (reads from user profile if filled, no hardcoded Mersin/Toroslar)
+  const [destinationCity, setDestinationCity] = useState<string>(() => {
+    if (currentUser?.city) return currentUser.city;
+    try {
+      const storedUser = localStorage.getItem('alaa_logged_in_user');
+      if (storedUser) {
+        const parsed = JSON.parse(storedUser);
+        if (parsed?.city) return parsed.city;
+      }
+    } catch (_) {}
+    return '';
+  });
+  const [destinationDistrict, setDestinationDistrict] = useState<string>(() => {
+    if (currentUser?.district) return currentUser.district;
+    try {
+      const storedUser = localStorage.getItem('alaa_logged_in_user');
+      if (storedUser) {
+        const parsed = JSON.parse(storedUser);
+        if (parsed?.district) return parsed.district;
+      }
+    } catch (_) {}
+    return '';
+  });
+
+  useEffect(() => {
+    setDestinationCity(currentUser?.city || '');
+    setDestinationDistrict(currentUser?.district || '');
+  }, [currentUser?.city, currentUser?.district]);
+
+  const [isCitySelectorOpen, setIsCitySelectorOpen] = useState(false);
+  const [isKdvModalOpen, setIsKdvModalOpen] = useState(false);
+
+  // 💎 Master Commercial Settings Dynamic Sync (Admin Controlled in Firestore)
+  const { settings: commercialSettings } = useCommercialSettings();
+  const designFeeInfo = getDesignServiceFeeInfo(commercialSettings, isAr);
+
+  // Dynamic destination country from user profile or saved preference
+  const destinationCountry = useMemo(() => {
+    try {
+      const savedCountry = localStorage.getItem('alaa_selected_country');
+      if (savedCountry) return savedCountry;
+      if (currentUser?.phone) {
+        if (currentUser.phone.startsWith('+966') || currentUser.phone.startsWith('00966')) return 'SA';
+        if (currentUser.phone.startsWith('+971') || currentUser.phone.startsWith('00971')) return 'AE';
+        if (currentUser.phone.startsWith('+974') || currentUser.phone.startsWith('00974')) return 'QA';
+        if (currentUser.phone.startsWith('+965') || currentUser.phone.startsWith('00965')) return 'KW';
+        if (currentUser.phone.startsWith('+20') || currentUser.phone.startsWith('0020')) return 'EG';
+      }
+    } catch (_) {}
+    return 'TR';
+  }, [currentUser]);
+
+  // Unit label and Price per single unit calculation
+  const unitLabel = useMemo(() => {
+    if (effectivePricingMode === 'area') {
+      return isAr ? '/ م²' : '/ m²';
+    }
+    return '';
+  }, [effectivePricingMode, isAr]);
+
+  const pricePerPiece = useMemo(() => {
+    const baseP = selectedVariant?.price || safeProduct.price || 150;
+    if (effectivePricingMode === 'area') {
+      return baseP;
+    }
+    if (qtyRule.isFixedPack && qtyRule.minQuantity > 0) {
+      return baseP / qtyRule.minQuantity;
+    }
+    return baseP;
+  }, [effectivePricingMode, qtyRule, selectedVariant, safeProduct.price]);
+
+  const pricePerUnitSubtext = useMemo(() => {
+    if (effectivePricingMode === 'area') {
+      const baseP = selectedVariant?.price || safeProduct.price || 150;
+      return isAr
+        ? `(سعر المتر المربع: ${baseP} TL / m²)`
+        : `(m² birim fiyatı: ${baseP} TL / m²)`;
+    }
+    return null;
+  }, [effectivePricingMode, selectedVariant, safeProduct.price, isAr]);
+
+  // Dynamic calculation: Total delivery time = Production Days + Transit Days (Weekend-Aware: Arab skips Fridays, TR/Western skips Saturdays & Sundays)
+  const shippingCalculation = useMemo(() => {
+    const rawDuration = displayProductionDuration || safeProduct.productionDuration || safeProduct.prepTime || '';
+    const res = calculateBusinessDeliveryDate(rawDuration, destinationCity || 'Mersin', destinationCountry);
+    const city = (destinationCity || 'Mersin').toLowerCase();
+    const isMersin = city.includes('mersin') || city.includes('مرسين') || city.includes('ميرسين');
+
+    const prodDaysText = isAr 
+      ? `${res.productionDays} أيام عمل` 
+      : `${res.productionDays} iş günü`;
+
+    const transitDaysText = isMersin
+      ? (isAr ? '1 يوم عمل (داخل مرسين)' : '1 iş günü (Mersin içi)')
+      : (res.isArabCountry || destinationCountry !== 'TR')
+        ? (isAr ? '3 أيام عمل (شحن دولي)' : '3 iş günü (Uluslararası)')
+        : (isAr ? '2 أيام عمل (خارج مرسين)' : '2 iş günü (Mersin dışı)');
+
+    const totalDeliveryText = isAr 
+      ? `${res.totalBusinessDays} أيام عمل`
+      : `${res.totalBusinessDays} iş günü`;
+
+    return {
+      prodDaysText,
+      transitDaysText,
+      totalDeliveryText,
+      productionDays: res.productionDays,
+      transitDays: res.transitDays,
+      totalBusinessDays: res.totalBusinessDays,
+      deliveryDateText: isAr ? res.formattedDateAr : res.formattedDateTr,
+      isMersin,
+      isArabCountry: res.isArabCountry,
+      skippedDayName: isAr ? res.skippedDayNameAr : res.skippedDayNameTr
+    };
+  }, [destinationCity, destinationCountry, displayProductionDuration, safeProduct.productionDuration, safeProduct.prepTime, isAr]);
   const [customFileData, setCustomFileData] = useState("");
   const [uploadedFileObj, setUploadedFileObj] = useState<File | null>(null);
   const [customNote, setCustomNote] = useState("");
@@ -416,19 +825,19 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
 
   // Auto select first variant if available
   useEffect(() => {
-    if (product?.variants && product.variants.length > 0 && !selectedVariant) {
-      setSelectedVariant(product.variants[0]);
+    if (safeProduct.variants && safeProduct.variants.length > 0 && !selectedVariant) {
+      setSelectedVariant(safeProduct.variants[0]);
     }
-  }, [product]);
+  }, [safeProduct]);
 
   // Calculate price with reliable fallback
   const getBasePrice = () => {
     if (selectedVariant && selectedVariant.price && selectedVariant.price > 0) return selectedVariant.price;
-    if (product?.variants && product.variants.length > 0) {
-      const vWithPrice = product.variants.find(v => v.price && v.price > 0);
+    if (safeProduct.variants && safeProduct.variants.length > 0) {
+      const vWithPrice = safeProduct.variants.find((v: any) => v.price && v.price > 0);
       if (vWithPrice) return vWithPrice.price;
     }
-    if (product?.price && product.price > 0) return product.price;
+    if (safeProduct.price && safeProduct.price > 0) return safeProduct.price;
     return 150; // Fallback to avoid 0 TL bug
   };
 
@@ -436,25 +845,47 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
   let finalItemPrice = basePrice;
   let computedArea = 0;
 
-  if (product.pricingMode === 'area') {
-    const wNum = parseFloat(width) || 0;
-    const hNum = parseFloat(height) || 0;
-    computedArea = (wNum * hNum) / 10000; // convert cm2 to m2
-    // Minimum 1 square meter pricing rule commonly used in Turkey
-    const areaForBilling = Math.max(1, computedArea);
+  if (effectivePricingMode === 'area') {
+    const rawW = parseFloat(width) || 0;
+    const rawH = parseFloat(height) || 0;
+    // Input in cm -> convert to m2: (w * h) / 10000 (minimum 1 m2 standard billing)
+    computedArea = (rawW * rawH) / 10000;
+    const areaForBilling = computedArea > 0 ? computedArea : 1;
     finalItemPrice = Math.round(basePrice * areaForBilling);
   }
 
-  const totalCost = finalItemPrice * quantity;
+  // Safe alias for finalPrice to prevent any ReferenceError in child components or extensions
+  const finalPrice = finalItemPrice;
 
-  // Handle Add to Cart (Triggers measurement modal if area product)
+  // Universal Smart Pricing Rules:
+  // 1. Meter-Based: (Width x Height) x Meter Price x Quantity
+  // 2. Fixed Package (e.g. 1000 Adet): (Quantity / 1000) x Package Price
+  // 3. Single Items: Base Price x Quantity
+  // 4. Commercial Rule: Custom Design Service Fee (Admin defined in Firestore. If 0 or empty = FREE)
+  const isRequestingCustomDesign = designOption === 'request_service';
+  const designServiceFee = isRequestingCustomDesign ? designFeeInfo.fee : 0;
+
+  let baseTotalCost = 0;
+  const effectiveQty = Math.max(1, quantity || 1);
+  if (effectivePricingMode === 'area') {
+    baseTotalCost = finalItemPrice * effectiveQty;
+  } else {
+    baseTotalCost = Math.round(basePrice * effectiveQty);
+  }
+
+  const totalCost = baseTotalCost + designServiceFee;
+
+  // Handle Add to Cart
   const handleAddToCartClick = () => {
     setActionError("");
 
-    // If product is measurement/area based, trigger dimensions popup modal first
-    if (product.pricingMode === 'area') {
-      setIsDimensionsModalOpen(true);
-      return;
+    if (effectivePricingMode === 'area') {
+      const wNum = parseFloat(width) || 0;
+      const hNum = parseFloat(height) || 0;
+      if (!wNum || !hNum || wNum <= 0 || hNum <= 0) {
+        setIsDimensionsModalOpen(true);
+        return;
+      }
     }
 
     executeAddToCart();
@@ -463,26 +894,42 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
   const executeAddToCart = () => {
     let combinedNote = calcNote.trim();
     if (designOption === 'request_service') {
-      const designMsg = isAr
-        ? `🎨 [طلب خدمة تصميم مخصص من المنصة]: ${designRequestNotes.trim() || 'يرجى التواصل عبر المنصة للتصميم'}`
-        : `🎨 [Alâ Reklam Özel Tasarım Talebi]: ${designRequestNotes.trim() || 'Platform üzerinden tasarım detayı alınacak'}`;
-      combinedNote = combinedNote ? `${designMsg} | ${combinedNote}` : designMsg;
+      const designFeeNote = designFeeInfo.isFree
+        ? (isAr ? '🎨 [طلب خدمة تصميم احترافي - مجاناً 🎁]' : '🎨 [Alâ Reklam Profesyonel Tasarım - ÜCRETSİZ 🎁]')
+        : (isAr ? `🎨 [طلب خدمة تصميم احترافي +${designFeeInfo.fee} TL]` : `🎨 [Alâ Reklam Profesyonel Tasarım +${designFeeInfo.fee} TL]`);
+      const fullNote = `${designFeeNote}: ${designRequestNotes.trim() || (isAr ? 'يرجى التواصل عبر المنصة أو الواتساب للتصميم' : 'Platform üzerinden tasarım detayı alınacak')}`;
+      combinedNote = combinedNote ? `${fullNote} | ${combinedNote}` : fullNote;
     }
+
+    const safeQty = Math.max(1, quantity || 1);
+    const effectiveUnitPrice = safeQty > 0
+      ? totalCost / safeQty
+      : finalItemPrice;
+
+    const totalPackPieces = safeQty * qtyRule.step;
+    const packNote = qtyRule.isFixedPack
+      ? (isAr ? `📦 باقة (${totalPackPieces} قطعة)` : `📦 Paket (${totalPackPieces} Adet)`)
+      : '';
+    const finalNote = [packNote, combinedNote].filter(Boolean).join(' | ');
 
     const item: CartItem = {
       id: `CART-${Date.now()}`,
       productId: product.id,
       productName: isAr ? product.nameAr : product.nameTr,
       variantName: selectedVariant ? (isAr ? selectedVariant.nameAr : selectedVariant.nameTr) : undefined,
-      price: finalItemPrice,
+      price: effectiveUnitPrice,
+      unitPrice: effectiveUnitPrice,
+      totalPrice: totalCost,
+      designFee: designServiceFee,
+      designOption: designOption,
       quantity: quantity,
-      width: product.pricingMode === 'area' ? parseFloat(width) : undefined,
-      height: product.pricingMode === 'area' ? parseFloat(height) : undefined,
-      area: product.pricingMode === 'area' ? computedArea : undefined,
-      hasBleed: product.pricingMode === 'area' ? hasBleed : undefined,
-      note: combinedNote || undefined,
+      width: effectivePricingMode === 'area' ? parseFloat(width) : undefined,
+      height: effectivePricingMode === 'area' ? parseFloat(height) : undefined,
+      area: effectivePricingMode === 'area' ? computedArea : undefined,
+      hasBleed: effectivePricingMode === 'area' ? hasBleed : undefined,
+      note: finalNote || undefined,
       image: customFileData || product.image,
-      fileName: customFileName || (designOption === 'request_service' ? (isAr ? '✨ طلب تصميم خاص من فريق علاء ريكلام' : '✨ Alâ Reklam Özel Tasarım') : undefined),
+      fileName: customFileName || (designOption === 'request_service' ? (isAr ? (designFeeInfo.isFree ? '✨ طلب تصميم احترافي (مجاناً 🎁)' : `✨ طلب تصميم احترافي (+${designFeeInfo.fee} TL)`) : (designFeeInfo.isFree ? '✨ Profesyonel Tasarım (ÜCRETSİZ 🎁)' : `✨ Profesyonel Tasarım (+${designFeeInfo.fee} TL)`)) : undefined),
       fileUrl: customFileData || undefined
     };
     addToCart(item);
@@ -568,48 +1015,60 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
   const cat = CATEGORIES.find(c => c.id === product.catId);
   const categoryName = cat ? (isAr ? cat.nameAr : cat.nameTr) : '';
 
-  // Related / cross-selling smart recommendations (ذكاء بقلب ذكاء)
-  const relatedProducts = (() => {
-    const complementaryMap: Record<string, string[]> = {
-      'NFC-CARD': ['STAMP', 'PVC', 'SEFFAF', 'CYP'],
-      'PVC': ['STAMP', 'NFC-CARD', 'CYP'],
-      'CYP': ['STAMP', 'CVM', 'NFC-CARD'],
-      'CVM': ['STAMP', 'CYP', 'PVC'],
-      'SEFFAF': ['STAMP', 'PVC', 'CYP'],
-      'NEON-CUST': ['VINIL-SERIES', 'FOLYO-SERIES', 'YELKEN-SERIES'],
-      'VINIL-SERIES': ['ROLLUP', 'YELKEN-SERIES', 'FOLYO-SERIES'],
-      'ROLLUP': ['X-BANNER', 'YELKEN-SERIES', 'VINIL-SERIES'],
-      'X-BANNER': ['ROLLUP', 'PROMO', 'YELKEN-SERIES'],
-      'WIPES': ['WAX-PAPER', 'CUP', 'PAPER-BAG'],
-      'WAX-PAPER': ['WIPES', 'CUP', 'PAPER-BAG'],
-      'CUP': ['WIPES', 'WAX-PAPER', 'PAPER-BAG'],
-      'DTF-UV': ['STAMP', 'LBL-PAPER', 'FOLYO-SERIES'],
-      'PAPER-BAG': ['BOX-CARTON', 'WIPES', 'STAMP'],
-      'STAMP': ['RECEIPT', 'NFC-CARD', 'LETTERHEAD']
-    };
+  // 🌟 Trendyol 3-Tiers Smart Recommendations (Similar, Inspired, Shoppers Also Viewed)
+  const complementaryMap: Record<string, string[]> = {
+    'NFC-CARD': ['STAMP', 'PVC', 'SEFFAF', 'CYP'],
+    'PVC': ['STAMP', 'NFC-CARD', 'CYP'],
+    'CYP': ['STAMP', 'CVM', 'NFC-CARD'],
+    'CVM': ['STAMP', 'CYP', 'PVC'],
+    'SEFFAF': ['STAMP', 'PVC', 'CYP'],
+    'NEON-CUST': ['VINIL-SERIES', 'FOLYO-SERIES', 'YELKEN-SERIES'],
+    'VINIL-SERIES': ['ROLLUP', 'YELKEN-SERIES', 'FOLYO-SERIES'],
+    'ROLLUP': ['X-BANNER', 'YELKEN-SERIES', 'VINIL-SERIES'],
+    'X-BANNER': ['ROLLUP', 'PROMO', 'YELKEN-SERIES'],
+    'WIPES': ['WAX-PAPER', 'CUP', 'PAPER-BAG'],
+    'WAX-PAPER': ['WIPES', 'CUP', 'PAPER-BAG'],
+    'CUP': ['WIPES', 'WAX-PAPER', 'PAPER-BAG'],
+    'DTF-UV': ['STAMP', 'LBL-PAPER', 'FOLYO-SERIES'],
+    'PAPER-BAG': ['BOX-CARTON', 'WIPES', 'STAMP'],
+    'STAMP': ['RECEIPT', 'NFC-CARD', 'LETTERHEAD']
+  };
 
-    const recommendedIds = complementaryMap[product.id] || [];
-    let recommendations = PRODUCTS_DB.filter(p => recommendedIds.includes(p.id) && p.id !== product.id);
-    
-    if (recommendations.length < 4) {
-      const sameCat = PRODUCTS_DB.filter(p => p.catId === product.catId && p.id !== product.id && !recommendations.some(r => r.id === p.id));
-      recommendations = [...recommendations, ...sameCat];
-    }
-    
-    if (recommendations.length < 4) {
-      const fallback = PRODUCTS_DB.filter(p => p.id !== product.id && !recommendations.some(r => r.id === p.id));
-      recommendations = [...recommendations, ...fallback];
-    }
-    
-    return recommendations.slice(0, 4);
-  })();
+  // 1. منتجات مشابهة (Similar Products: Same Category or Parallel Category)
+  const similarProducts = useMemo(() => {
+    const sameCat = PRODUCTS_DB.filter(p => p.catId === product.catId && p.id !== product.id);
+    if (sameCat.length >= 6) return sameCat.slice(0, 10);
+    const fallback = PRODUCTS_DB.filter(p => p.id !== product.id && !sameCat.some(s => s.id === p.id));
+    return [...sameCat, ...fallback].slice(0, 10);
+  }, [product.catId, product.id]);
 
-  // Robust bilingual description resolution: Never display Arabic text when Turkish is chosen
+  // 2. قطع من وحي اهتماماتك (Inspired by your interests: Complementary + Cross-Category)
+  const inspiredProducts = useMemo(() => {
+    const recommendedIds = complementaryMap[product.id] || ['PAPER-BAG', 'STAMP', 'VINIL-SERIES', 'NEON-CUST'];
+    const matched = PRODUCTS_DB.filter(p => recommendedIds.includes(p.id) && p.id !== product.id);
+    const otherProducts = PRODUCTS_DB.filter(p => p.id !== product.id && !matched.some(m => m.id === p.id));
+    return [...matched, ...otherProducts].slice(0, 10);
+  }, [product.id]);
+
+  // 3. ما شاهده المتسوقون أيضاً (What Shoppers Also Viewed: Top trending catalog items)
+  const shoppersAlsoViewedProducts = useMemo(() => {
+    const shuffled = PRODUCTS_DB.filter(p => p.id !== product.id);
+    return shuffled.slice(0, 10);
+  }, [product.id]);
+
+  // Legacy reference compatibility
+  const relatedProducts = similarProducts;
+
+  // Robust bilingual description resolution: Prioritize selected variant's description if available!
   const resolvedDesc = (() => {
+    const targetObj = (selectedVariant && (selectedVariant.descAr || selectedVariant.descTr)) ? selectedVariant : product;
     if (isAr) {
-      return product.descAr || product.descTr || '';
+      return targetObj.descAr || targetObj.descTr || product.descAr || product.descTr || '';
     }
     const arabicRegex = /[\u0600-\u06FF]/;
+    if (targetObj.descTr && !arabicRegex.test(targetObj.descTr)) {
+      return targetObj.descTr;
+    }
     if (product.descTr && !arabicRegex.test(product.descTr)) {
       return product.descTr;
     }
@@ -617,12 +1076,11 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
     if (staticItem?.descTr && !arabicRegex.test(staticItem.descTr)) {
       return staticItem.descTr;
     }
-    // Clean Turkish default if description contains Arabic
-    return 'Yüksek kaliteli malzeme ve profesyonel baskı standartları ile işletmenize özel üretilmektedir.';
+    return targetObj.descAr || product.descTr || 'Yüksek kaliteli malzeme ve profesyonel baskı standartları ile işletmenize özel üretilmektedir.';
   })();
 
-  // Marketing Badges flags (with defaults if not explicitly set)
-  const isFreeShipping = product.freeShipping !== false; // Default true or as configured in admin
+  // Marketing Badges flags (controlled manually by merchant in Admin panel)
+  const isFreeShipping = Boolean(product.freeShipping);
   const hasCoupon = Boolean(product.hasCoupon);
   const isAdvantageous = Boolean(product.isAdvantageous);
 
@@ -641,8 +1099,8 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
         currency="TRY"
       />
       
-      {/* STICKY TOP HEADER ON SCROLL (Desktop only) */}
-      {showStickyHeader && (
+      {/* STICKY TOP HEADER ON SCROLL (Desktop only - hidden when inside Admin Live Preview Modal to avoid overlapping top bar) */}
+      {showStickyHeader && !isAdminLiveView && (
         <div className="hidden md:block fixed top-[60px] sm:top-[68px] md:top-[76px] left-0 right-0 z-[90] bg-white/95 backdrop-blur-md border-b border-slate-200 shadow-md py-2 px-3 md:px-6 transition-all duration-300 animate-fade-in">
           <div className="max-w-7xl mx-auto flex items-center justify-between gap-2.5">
             
@@ -656,7 +1114,7 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
                 <h4 className="text-xs md:text-sm font-black text-slate-800 truncate max-w-[110px] sm:max-w-[200px] md:max-w-xs">
                   {isAr ? product.nameAr : product.nameTr}
                 </h4>
-                <span className="text-xs font-black font-mono text-orange-600">
+                <span dir="ltr" className="text-xs font-black font-mono text-orange-600 inline-block">
                   {formatPrice(totalCost)}
                 </span>
               </div>
@@ -762,6 +1220,134 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
         </div>
       )}
       
+      {/* 👑 ADMIN LIVE STORE VIEW & DIRECT EDIT TOOLBAR (Shown to Admin right on the real Customer ProductPage) */}
+      {isAdminUser && (
+        <div className="mb-4 bg-gradient-to-r from-slate-900 via-slate-800 to-slate-900 text-white rounded-2xl p-3 sm:p-4 border border-emerald-500/40 shadow-lg sticky top-2 z-[95] animate-fade-in">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 flex-wrap">
+              {onCloseAdminLiveView && (
+                <button
+                  type="button"
+                  onClick={onCloseAdminLiveView}
+                  className="px-3.5 py-2 bg-white/10 hover:bg-white/20 text-white rounded-xl text-xs font-black transition flex items-center gap-1.5 cursor-pointer border border-white/15"
+                >
+                  <i className={`fas fa-arrow-${isAr ? 'right' : 'left'} text-xs text-amber-400`}></i>
+                  <span>{isAr ? 'العودة لجدول الكتالوج' : 'Kataloğa Dön'}</span>
+                </button>
+              )}
+
+              <div className="flex items-center gap-2">
+                <div className="w-8 h-8 rounded-xl bg-emerald-500/20 border border-emerald-400/40 text-emerald-400 flex items-center justify-center text-sm shrink-0">
+                  <i className="fas fa-store"></i>
+                </div>
+                <div className="text-start">
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs sm:text-sm font-black text-white">
+                      {isAr ? 'عرض المنتج كما يراه الزبون في المتجر' : 'Müşteri Mağaza Görünümü'}
+                    </span>
+                    <span className={`text-[10px] px-2 py-0.5 rounded-full font-black ${
+                      isAdminEditMode ? 'bg-amber-400 text-slate-950' : 'bg-slate-700 text-slate-300'
+                    }`}>
+                      {isAdminEditMode
+                        ? (isAr ? 'التعديل المباشر مفعّل' : 'Canlı Düzenleme Açık')
+                        : (isAr ? 'وضع المشاهدة فقط' : 'Sadece Önizleme')}
+                    </span>
+                    {hasUnsavedAdminChanges && (
+                      <span className="text-[10px] bg-rose-600 text-white px-2 py-0.5 rounded-full font-black">
+                        {isAr ? 'تعديلات غير محفوظة' : 'Kaydedilmemiş değişiklik'}
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-[11px] text-slate-300 hidden sm:block">
+                    {isAr
+                      ? 'هذه هي نفس صفحة المنتج الحقيقية للزبون — يمكنك تعديل الأسعار، الأسماء، الصور، الشارات والخيارات مباشرة من مكانها.'
+                      : 'Müşterinin gördüğü gerçek ürün sayfası üzerinden tüm bilgileri doğrudan düzenleyebilirsiniz.'}
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 flex-wrap">
+              {/* Toggle Live Edit vs Customer Preview */}
+              <button
+                type="button"
+                onClick={() => setIsAdminEditMode(!isAdminEditMode)}
+                className={`px-3.5 py-2 rounded-xl text-xs font-black transition flex items-center gap-1.5 cursor-pointer border ${
+                  isAdminEditMode
+                    ? 'bg-amber-500/20 border-amber-400 text-amber-300 hover:bg-amber-500/30'
+                    : 'bg-white/10 border-white/20 text-white hover:bg-white/20'
+                }`}
+              >
+                <i className={`fas ${isAdminEditMode ? 'fa-eye' : 'fa-pen-to-square'} text-xs`}></i>
+                <span>
+                  {isAdminEditMode
+                    ? (isAr ? 'إخفاء الحقول (معاينة كزبون)' : 'Müşteri Gibi Gör')
+                    : (isAr ? 'تفعيل التعديل المباشر على الصفحة' : 'Sayfada Düzenle')}
+                </span>
+              </button>
+
+              {/* Master AI Button: Generate Entire Product Page with AI */}
+              {isAdminEditMode && (
+                <button
+                  type="button"
+                  onClick={() => handleAiEnhanceField('fullProductPage')}
+                  disabled={aiLoadingField === 'fullProductPage'}
+                  className="px-3.5 py-2 bg-orange-600 hover:bg-orange-700 text-white font-black rounded-xl text-xs flex items-center gap-1.5 shadow-md hover:shadow-lg transition cursor-pointer disabled:opacity-60"
+                  title={isAr ? 'توليد وتعبئة كافة نصوص ومواصفات المنتج بالذكاء الاصطناعي بنقرة واحدة' : 'Tüm Sayfayı Yapay Zeka ile Doldur'}
+                >
+                  {aiLoadingField === 'fullProductPage' ? (
+                    <>
+                      <i className="fas fa-spinner fa-spin text-xs"></i>
+                      <span>{isAr ? 'جاري توليد كافة محتويات الصفحة...' : 'Tüm Sayfa Üretiliyor...'}</span>
+                    </>
+                  ) : (
+                    <>
+                      <i className="fas fa-wand-magic-sparkles text-amber-200 text-xs"></i>
+                      <span>{isAr ? 'توليد كامل معلومات الصفحة بالذكاء الاصطناعي' : 'Tüm Sayfayı AI ile Doldur'}</span>
+                    </>
+                  )}
+                </button>
+              )}
+
+              {/* Open Full Advanced Editor (Suppliers, Costs, SEO) */}
+              {onOpenFullAdminEditor && (
+                <button
+                  type="button"
+                  onClick={() => onOpenFullAdminEditor(product)}
+                  className="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-600 rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer"
+                  title={isAr ? 'فتح نافذة بيانات الموردين والتكاليف والـ SEO المتقدمة' : 'Gelişmiş Ayarlar & Tedarikçi Maliyetleri'}
+                >
+                  <i className="fas fa-sliders text-xs text-indigo-400"></i>
+                  <span className="hidden md:inline">{isAr ? 'بيانات الموردين والـ SEO' : 'Maliyet & SEO'}</span>
+                </button>
+              )}
+
+              {/* Save Live Edits to Store */}
+              <button
+                type="button"
+                onClick={handleSaveAdminLiveProduct}
+                disabled={isSavingAdminChanges}
+                className="px-4 py-2 bg-emerald-500 hover:bg-emerald-600 disabled:opacity-60 text-slate-950 rounded-xl text-xs font-black transition flex items-center gap-1.5 shadow-md shadow-emerald-500/20 cursor-pointer active:scale-95"
+              >
+                <i className={`fas ${isSavingAdminChanges ? 'fa-spinner fa-spin' : 'fa-floppy-disk'} text-xs`}></i>
+                <span>
+                  {isSavingAdminChanges
+                    ? (isAr ? 'جاري الحفظ...' : 'Kaydediliyor...')
+                    : (isAr ? 'حفظ التعديلات في المتجر 💾' : 'Değişiklikleri Kaydet 💾')}
+                </span>
+              </button>
+            </div>
+          </div>
+
+          {adminSaveSuccessMsg && (
+            <div className="mt-2.5 bg-emerald-500/20 border border-emerald-400/50 text-emerald-200 px-3 py-1.5 rounded-xl text-xs font-black flex items-center gap-2 animate-fade-in">
+              <i className="fas fa-check-circle text-emerald-400"></i>
+              <span>{adminSaveSuccessMsg}</span>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* 1. Breadcrumbs */}
       <nav className="hidden md:flex items-center gap-2 text-xs text-slate-500 mb-4 bg-white p-3 rounded-xl border border-slate-200 shadow-2xs flex-wrap">
         <button onClick={() => setPage('home')} className="hover:text-orange-600 transition">
@@ -793,52 +1379,195 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
       {/* 2. Main Product Hero - Seamless iOS / Trendyol Layout */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 lg:gap-6 bg-white rounded-2xl md:border md:border-slate-200 p-2 sm:p-4 md:p-6 md:shadow-2xs mt-0">
         
-        {/* Left Column: Product Image */}
+        {/* Left Column: Product Image & Rich Multi-image Gallery */}
         <div className="lg:col-span-5 space-y-3">
-          <div className="aspect-square bg-slate-50 border border-slate-100 rounded-2xl overflow-hidden relative group shadow-2xs">
-            <img 
-              src={product.image} 
-              alt={isAr ? product.nameAr : product.nameTr} 
-              className="w-full h-full object-cover group-hover:scale-105 transition duration-300" loading="lazy" decoding="async" />
+          {/* 👑 Admin Live Badge Toggles & Image Control Strip */}
+          {isAdminUser && isAdminEditMode && (
+            <div className="bg-amber-50/90 border border-amber-200 rounded-2xl p-3 space-y-2.5 text-start shadow-2xs">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-black text-amber-950 flex items-center gap-1.5">
+                  <i className="fas fa-tags text-amber-600"></i>
+                  <span>{isAr ? 'شارات المنتج على الصورة (اضغط للتفعيل/الإلغاء):' : 'Görsel Üzerindeki Rozetler:'}</span>
+                </span>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {[
+                  { key: 'bestSeller' as const, labelAr: '🔥 الأكثر طلباً', labelTr: '🔥 Çok Satan', active: product.bestSeller !== false },
+                  { key: 'fastDelivery' as const, labelAr: '⚡ توصيل سريع', labelTr: '⚡ Hızlı Teslimat', active: Boolean(product.fastDelivery) },
+                  { key: 'freeShipping' as const, labelAr: '📦 شحن مجاني', labelTr: '📦 Kargo Bedava', active: Boolean(product.freeShipping) },
+                  { key: 'localProduction' as const, labelAr: '🇹🇷 إنتاج محلي', labelTr: '🇹🇷 Yerli Üretim', active: Boolean(product.localProduction) },
+                  { key: 'hasCoupon' as const, labelAr: '🏷️ منتج بكوبون', labelTr: '🏷️ Kuponlu', active: Boolean(product.hasCoupon) },
+                  { key: 'isAdvantageous' as const, labelAr: '⭐ منتج مميز', labelTr: '⭐ Avantajlı', active: Boolean(product.isAdvantageous) },
+                ].map((badge) => (
+                  <button
+                    key={badge.key}
+                    type="button"
+                    onClick={() => updateLiveField(badge.key, !badge.active)}
+                    className={`px-2.5 py-1 rounded-lg text-[10px] font-black transition cursor-pointer border flex items-center gap-1 ${
+                      badge.active
+                        ? 'bg-slate-900 text-white border-slate-900 shadow-2xs'
+                        : 'bg-white text-slate-500 border-slate-200 hover:border-slate-300'
+                    }`}
+                  >
+                    <span>{isAr ? badge.labelAr : badge.labelTr}</span>
+                    <i className={`fas ${badge.active ? 'fa-check text-emerald-400' : 'fa-plus text-slate-300'} text-[9px]`}></i>
+                  </button>
+                ))}
+              </div>
 
-            {/* Top-Start Badges (Authentic Trendyol Badges Layout) */}
+              {/* Direct Main & Multi-Image URL & Upload */}
+              <div className="pt-2 border-t border-amber-200/70 space-y-2">
+                <div className="flex items-center justify-between">
+                  <label className="block text-[10px] font-black text-amber-950">
+                    {isAr ? '🖼️ رفع وإدارة صور المنتج (يمكنك رفع أكثر من صورة دفعة واحدة):' : '🖼️ Ürün Görselleri Yükleme ve Yönetimi:'}
+                  </label>
+                  <span className="text-[10px] text-amber-800 font-bold">
+                    {isAr ? `${imagesList.length} صور في المعرض` : `${imagesList.length} Görsel`}
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="url"
+                    value={product.image || ''}
+                    onChange={(e) => {
+                      updateLiveField('image', e.target.value);
+                      setActiveImageIndex(0);
+                    }}
+                    placeholder={isAr ? 'ضع رابط صورة أو ارفع صورك..' : 'Görsel URL veya Yükle...'}
+                    className="flex-1 bg-white border border-amber-300 rounded-xl px-2.5 py-1.5 text-[11px] font-mono text-slate-800 focus:outline-none focus:border-orange-500"
+                  />
+                  <label className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-[11px] font-black flex items-center gap-1.5 cursor-pointer shrink-0 transition shadow-2xs">
+                    <i className={`fas ${isUploadingAdminMainImage ? 'fa-spinner fa-spin text-amber-400' : 'fa-images text-amber-400'}`}></i>
+                    <span>{isAr ? 'رفع عدة صور 📷' : 'Çoklu Yükle 📷'}</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      multiple
+                      className="hidden"
+                      disabled={isUploadingAdminMainImage}
+                      onChange={async (e) => {
+                        const files = Array.from(e.target.files || []);
+                        if (files.length === 0) return;
+                        setIsUploadingAdminMainImage(true);
+                        try {
+                          const uploadedUrls: string[] = [];
+                          for (const file of files) {
+                            try {
+                              const url = await uploadToCloudinary(file, { folder: 'products' });
+                              uploadedUrls.push(url);
+                            } catch (_) {
+                              // Local preview fallback
+                              const url = await new Promise<string>((resolve) => {
+                                const reader = new FileReader();
+                                reader.onload = (ev) => resolve(ev.target?.result as string || '');
+                                reader.readAsDataURL(file);
+                              });
+                              if (url) uploadedUrls.push(url);
+                            }
+                          }
+                          const existingImages = product.images && product.images.length > 0 ? product.images : (product.image ? [product.image] : []);
+                          const combined = Array.from(new Set([...existingImages, ...uploadedUrls]));
+                          updateLiveField('images', combined);
+                          if (!product.image && combined[0]) {
+                            updateLiveField('image', combined[0]);
+                          }
+                          setActiveImageIndex(0);
+                        } finally {
+                          setIsUploadingAdminMainImage(false);
+                        }
+                      }}
+                    />
+                  </label>
+                </div>
+
+                {/* Multi-Image Gallery Thumbnails & Quick Delete */}
+                {imagesList.length > 0 && (
+                  <div className="flex items-center gap-1.5 overflow-x-auto pt-1 pb-1 scrollbar-thin">
+                    {imagesList.map((imgUrl, idx) => (
+                      <div key={idx} className="relative group shrink-0">
+                        <img
+                          src={imgUrl}
+                          alt={`Gallery ${idx + 1}`}
+                          onClick={() => {
+                            updateLiveField('image', imgUrl);
+                            setActiveImageIndex(idx);
+                          }}
+                          className={`w-11 h-11 rounded-lg object-cover border-2 cursor-pointer transition ${
+                            (activeImageIndex === idx || product.image === imgUrl)
+                              ? 'border-orange-500 ring-2 ring-orange-300'
+                              : 'border-slate-200 hover:border-slate-400'
+                          }`}
+                        />
+                        {imagesList.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={(ev) => {
+                              ev.stopPropagation();
+                              const filtered = imagesList.filter((_, i) => i !== idx);
+                              updateLiveField('images', filtered);
+                              if (product.image === imgUrl && filtered[0]) {
+                                updateLiveField('image', filtered[0]);
+                              }
+                              setActiveImageIndex(0);
+                            }}
+                            className="absolute -top-1 -end-1 w-4 h-4 bg-rose-600 hover:bg-rose-700 text-white rounded-full flex items-center justify-center text-[9px] font-black shadow-xs cursor-pointer"
+                            title={isAr ? 'حذف هذه الصورة' : 'Görseli Sil'}
+                          >
+                            ✕
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+          <div 
+            className="aspect-square bg-slate-50 border border-slate-100 rounded-2xl overflow-hidden relative group shadow-2xs touch-pan-y select-none"
+            onTouchStart={handleTouchStart}
+            onTouchMove={handleTouchMove}
+            onTouchEnd={handleTouchEnd}
+          >
+            <img 
+              src={imagesList[activeImageIndex] || selectedVariant?.image || product.image} 
+              alt={isAr ? (selectedVariant?.nameAr ? `${product.nameAr} - ${selectedVariant.nameAr}` : product.nameAr) : product.nameTr} 
+              className="w-full h-full object-cover group-hover:scale-105 transition duration-300 pointer-events-none" loading="lazy" decoding="async" />
+
+            {/* Top-Start Badges (Controlled by Admin: الأكثر طلباً, توصيل سريع, شحن مجاني, إنتاج محلي) */}
             <div className="absolute top-2.5 start-2.5 flex flex-col gap-1.5 items-start z-10 pointer-events-none">
-              {/* Optional Category Specialized Badge */}
-              {(product.catId === 23 || product.id === 'WEB-DEV' || product.id === 'WEB-DESIGN') && (
-                <div className="bg-emerald-700 text-white text-[10px] font-black px-2.5 py-1 rounded-full shadow-sm flex items-center gap-1 backdrop-blur-xs border border-emerald-300/30">
-                  <i className="fas fa-laptop-code text-emerald-200 text-[10px]"></i>
-                  <span>{isAr ? 'تصميم وتطوير مواقع 💻' : 'Web Tasarım & Yazılım 💻'}</span>
+              {(product.bestSeller || product.bestSeller === undefined) && (
+                <div className="bg-orange-600/95 text-white text-[10px] font-black px-2.5 py-1 rounded-md flex items-center gap-1.5 shadow-md tracking-wider">
+                  <i className="fas fa-fire text-[10px]"></i>
+                  <span>{isAr ? 'الأكثر طلباً' : 'ÇOK SATAN'}</span>
                 </div>
               )}
 
-              {/* 1. Kargo Bedava Badge (Dark Slate/Charcoal Box Badge like Trendyol) */}
+              {(product.fastDelivery || product.prepTime?.includes('1')) && (
+                <div className="bg-amber-600/95 text-white text-[10px] font-black px-2.5 py-1 rounded-md flex items-center gap-1.5 shadow-md tracking-wider border border-amber-500/50">
+                  <i className="fas fa-bolt text-[10px]"></i>
+                  <span>{isAr ? 'توصيل سريع' : 'HIZLI TESLİMAT'}</span>
+                </div>
+              )}
+
               {isFreeShipping && (
-                <div className="bg-slate-900/95 text-white text-[10px] font-black px-2.5 py-1 rounded-md flex items-center gap-1.5 shadow-md tracking-wider">
+                <div className="bg-emerald-600/95 text-white text-[10px] font-black px-2.5 py-1 rounded-md flex items-center gap-1.5 shadow-md tracking-wider">
                   <i className="fas fa-box-open text-[10px] text-white"></i>
                   <span>{isAr ? 'شحن مجاني' : 'KARGO BEDAVA'}</span>
                 </div>
               )}
 
-              {/* 2. Kuponlu Ürün Badge (Trendyol Vibrant Rose Badge) */}
-              {hasCoupon && (
-                <div className="bg-rose-500 text-white text-[10px] font-black px-2.5 py-1 rounded-md flex items-center gap-1.5 shadow-md tracking-wider">
-                  <i className="fas fa-ticket-alt text-[10px]"></i>
-                  <span>{isAr ? 'منتج بكوبون' : 'KUPONLU ÜRÜN'}</span>
-                </div>
-              )}
-
-              {/* 3. Avantajlı Ürün Badge (Trendyol Deep Purple Pill with 2 Golden Stars on Top) */}
-              {isAdvantageous && (
-                <div className="bg-purple-900 text-white text-[10px] font-black px-2.5 py-1 rounded-md flex items-center gap-1.5 shadow-md tracking-wider border border-purple-700/50">
-                  <span className="text-amber-300 text-[11px] leading-none">★★</span>
-                  <span>{isAr ? 'منتج مميز واقتصادي' : 'AVANTAJLI ÜRÜN'}</span>
+              {product.localProduction && (
+                <div className="bg-red-600/95 text-white text-[10px] font-black px-2.5 py-1 rounded-md flex items-center gap-1.5 shadow-md tracking-wider border border-red-500/50">
+                  <i className="fas fa-award text-[10px]"></i>
+                  <span>{isAr ? 'إنتاج محلي' : 'YERLİ ÜRETİM'}</span>
                 </div>
               )}
             </div>
 
-            {/* Top-End Floating Circular Action Buttons (Matching Trendyol: Stacked Heart & Share) */}
+            {/* Top-End Floating Circular Action Buttons */}
             <div className="absolute top-2.5 end-2.5 flex flex-col gap-2 z-10">
-              {/* Wishlist Heart Top Button */}
               {toggleFavorite && (
                 <button
                   type="button"
@@ -850,7 +1579,6 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
                 </button>
               )}
 
-              {/* Direct Share Overlay Button (Right below heart) */}
               <button
                 type="button"
                 onClick={handleShareClick}
@@ -862,6 +1590,87 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
                 <i className={`fas ${shareCopied ? 'fa-check text-emerald-600' : 'fa-share-alt'} text-xs`}></i>
               </button>
             </div>
+
+            {/* 📱 Gallery Dots Pagination Indicator (Overlaid inside the bottom-center of the image) */}
+            {imagesList.length > 1 && (
+              <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-10 flex items-center justify-center gap-1.5 bg-white/90 backdrop-blur-xs px-2.5 py-1 rounded-full shadow-xs border border-slate-200/60">
+                {imagesList.map((_, idx) => (
+                  <button
+                    key={idx}
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setActiveImageIndex(idx);
+                    }}
+                    aria-label={`Go to slide ${idx + 1}`}
+                    className={`transition-all duration-300 rounded-full cursor-pointer ${
+                      activeImageIndex === idx
+                        ? 'w-2 h-2 bg-orange-500 scale-110'
+                        : 'w-1.5 h-1.5 bg-slate-400/80 hover:bg-slate-500'
+                    }`}
+                  />
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Download Design Template Button - only displayed if enabled in Admin Product Manager */}
+          {Boolean(product.hasDesignTemplate || (product as any).enableTemplateDownload) && (
+            <button
+              type="button"
+              onClick={() => setIsDownloadModalOpen(true)}
+              className="w-full py-2.5 px-4 bg-slate-100 hover:bg-slate-200 border border-slate-200/90 rounded-xl text-xs font-black text-slate-800 flex items-center justify-center gap-2 transition active:scale-98 shadow-2xs cursor-pointer animate-fade-in"
+            >
+              <i className="fas fa-file-download text-slate-600 text-sm"></i>
+              <span>{isAr ? 'تحميل قالب التصميم (PDF / AI / PSD)' : 'Tasarım Şablonunu İndir (PDF / AI / PSD)'}</span>
+            </button>
+          )}
+
+          {/* Thumbnail row matching image_0d31c698.png with video thumbnail (Desktop only) */}
+          <div className="hidden md:flex items-center gap-2 overflow-x-auto py-1 scrollbar-none">
+            {imagesList.slice(0, 5).map((imgUrl, idx) => {
+              const isActive = activeImageIndex === idx;
+              return (
+                <button
+                  key={idx}
+                  type="button"
+                  onClick={() => setActiveImageIndex(idx)}
+                  className={`w-14 h-14 sm:w-16 sm:h-16 rounded-xl overflow-hidden border-2 transition-all shrink-0 cursor-pointer ${
+                    isActive ? 'border-orange-500 ring-2 ring-orange-200 scale-102 shadow-xs' : 'border-slate-200 hover:border-slate-300 opacity-80 hover:opacity-100'
+                  }`}
+                >
+                  <img src={imgUrl} alt={`Thumbnail ${idx + 1}`} className="w-full h-full object-cover" />
+                </button>
+              );
+            })}
+
+            {/* Video Showcase Thumbnail with Play icon */}
+            <button
+              type="button"
+              onClick={() => setIsVideoModalOpen(true)}
+              className="w-14 h-14 sm:w-16 sm:h-16 rounded-xl overflow-hidden border-2 border-slate-800 bg-slate-950 text-white relative flex items-center justify-center shrink-0 cursor-pointer group shadow-xs hover:border-orange-500 transition"
+              title={isAr ? 'فيديو توضيحي للمنتج' : 'Ürün Tanıtım Videosu'}
+            >
+              <img src={imagesList[0] || product.image} alt="Video Thumbnail" className="w-full h-full object-cover opacity-40 group-hover:opacity-30 transition" />
+              <div className="absolute inset-0 flex items-center justify-center">
+                <div className="w-7 h-7 rounded-lg bg-white/95 text-slate-900 flex items-center justify-center shadow-md group-hover:scale-110 transition">
+                  <i className="fas fa-play text-[10px] text-slate-900 ml-0.5"></i>
+                </div>
+              </div>
+            </button>
+
+            {/* Add Image Button - Restricted to Admin strictly */}
+            {currentUser?.role === 'admin' && (
+              <button
+                type="button"
+                onClick={() => setIsUploadImageModalOpen(true)}
+                className="w-14 h-14 sm:w-16 sm:h-16 rounded-xl border-2 border-dashed border-slate-300 hover:border-orange-500 hover:bg-orange-50/50 text-slate-500 hover:text-orange-600 flex flex-col items-center justify-center gap-0.5 shrink-0 transition cursor-pointer text-[11px] font-bold"
+                title={isAr ? 'إضافة صورة للمنتج (خاص بالمدير)' : 'Görsel Ekle (Yönetici)'}
+              >
+                <i className="fas fa-plus text-xs"></i>
+                <span>{isAr ? 'إضافة صورة' : 'Foto Ekle'}</span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -869,78 +1678,219 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
         <div className="lg:col-span-7 flex flex-col justify-between space-y-3.5 text-start">
           <div className="space-y-2.5">
 
-            {/* Title */}
-            <h1 className="text-base sm:text-lg md:text-xl font-bold text-slate-900 leading-snug tracking-tight">
-              {isAr ? product.nameAr : product.nameTr}
-            </h1>
+            {/* Title & Description (With Live In-Place Admin Editing when isAdminEditMode is active) */}
+            {isAdminUser && isAdminEditMode ? (
+              <div className="bg-amber-50/70 border-2 border-amber-300/90 rounded-2xl p-3.5 space-y-3 shadow-2xs">
+                <div className="flex items-center justify-between border-b border-amber-200/80 pb-2">
+                  <span className="text-[11px] font-black text-amber-950 flex items-center gap-1.5">
+                    <i className="fas fa-pen-to-square text-amber-600"></i>
+                    <span>{isAr ? 'تعديل مباشر: اسم المنتج، القسم، والوصف الظاهر للزبون' : 'Canlı Düzenleme: Ürün Adı, Kategori ve Açıklama'}</span>
+                  </span>
+                  <span className="text-[10px] font-mono bg-white px-2 py-0.5 rounded border border-amber-200 text-slate-600">
+                    ID: {product.id}
+                  </span>
+                </div>
 
-            {/* Product Description (Bilingual clean typography, strictly respecting selected language) */}
-            {resolvedDesc && (
-              <div className="text-slate-600 text-xs sm:text-sm leading-relaxed text-start space-y-2 pt-0.5">
-                <p>{resolvedDesc}</p>
-                {product.note && (
-                  <div className="text-xs text-amber-900 bg-amber-50/80 p-2.5 rounded-xl border border-amber-200/70 flex items-center gap-2">
-                    <i className="fas fa-info-circle text-amber-600 shrink-0"></i>
-                    <span>{product.note}</span>
+                {/* Product Name Ar & Tr */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-[10px] font-black text-slate-700 mb-1">
+                      {isAr ? 'اسم المنتج (عربي):' : 'Ürün Adı (Arapça):'}
+                    </label>
+                    <input
+                      type="text"
+                      value={product.nameAr || ''}
+                      onChange={(e) => updateLiveField('nameAr', e.target.value)}
+                      className="w-full bg-white border border-slate-300 focus:border-orange-500 rounded-xl px-3 py-2 text-xs sm:text-sm font-black text-slate-900 outline-none shadow-2xs"
+                    />
                   </div>
-                )}
+                  <div>
+                    <label className="block text-[10px] font-black text-slate-700 mb-1">
+                      {isAr ? 'اسم المنتج (تركي):' : 'Ürün Adı (Türkçe):'}
+                    </label>
+                    <input
+                      type="text"
+                      value={product.nameTr || ''}
+                      onChange={(e) => updateLiveField('nameTr', e.target.value)}
+                      className="w-full bg-white border border-slate-300 focus:border-orange-500 rounded-xl px-3 py-2 text-xs sm:text-sm font-black text-slate-900 outline-none shadow-2xs"
+                    />
+                  </div>
+                </div>
+
+                {/* Category, Subcategory & SKU */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-600 mb-1">
+                      {isAr ? 'القسم الرئيسي:' : 'Ana Kategori:'}
+                    </label>
+                    <select
+                      value={product.catId || 1}
+                      onChange={(e) => updateLiveField('catId', Number(e.target.value))}
+                      className="w-full bg-white border border-slate-300 rounded-xl px-2.5 py-1.5 text-xs font-bold text-slate-800 outline-none"
+                    >
+                      {CATEGORIES.map(c => (
+                        <option key={c.id} value={c.id}>
+                          {isAr ? c.nameAr : c.nameTr}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-600 mb-1">
+                      {isAr ? 'القسم الفرعي (اختياري):' : 'Alt Kategori:'}
+                    </label>
+                    <input
+                      type="text"
+                      value={product.subCatName || ''}
+                      onChange={(e) => updateLiveField('subCatName', e.target.value)}
+                      placeholder={isAr ? 'مثال: مطبوعات ورقية > كروت فيزيت > كروت فاخرة' : 'Örn: Matbaa > Kartvizit'}
+                      className="w-full bg-white border border-slate-300 rounded-xl px-2.5 py-1.5 text-xs font-bold text-slate-800 outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-600 mb-1">
+                      {isAr ? 'كود SKU:' : 'SKU Kodu:'}
+                    </label>
+                    <input
+                      type="text"
+                      value={product.sku || product.id || ''}
+                      onChange={(e) => updateLiveField('sku', e.target.value)}
+                      className="w-full bg-white border border-slate-300 rounded-xl px-2.5 py-1.5 text-xs font-mono font-bold text-slate-800 outline-none"
+                    />
+                  </div>
+                </div>
+
+                {/* Short Description Ar with AI Button */}
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="block text-[10px] font-black text-slate-700">
+                      {isAr ? 'الوصف المختصر تحت العنوان (عربي):' : 'Kısa Açıklama (Arapça):'}
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => handleAiEnhanceField('descAr', product.descAr)}
+                      disabled={aiLoadingField === 'descAr'}
+                      className="px-2.5 py-0.5 bg-slate-900 hover:bg-slate-800 text-white font-black text-[10px] rounded-lg flex items-center gap-1 shadow-2xs transition cursor-pointer disabled:opacity-50"
+                    >
+                      {aiLoadingField === 'descAr' ? (
+                        <i className="fas fa-spinner fa-spin text-[9px]"></i>
+                      ) : (
+                        <i className="fas fa-wand-magic-sparkles text-amber-300 text-[9px]"></i>
+                      )}
+                      <span>{isAr ? 'AI توليد/تحسين' : 'AI Üret'}</span>
+                    </button>
+                  </div>
+                  <textarea
+                    rows={2}
+                    value={product.descAr || ''}
+                    onChange={(e) => updateLiveField('descAr', e.target.value)}
+                    className="w-full bg-white border border-slate-300 focus:border-orange-500 rounded-xl p-2.5 text-xs font-medium text-slate-800 leading-relaxed outline-none resize-y"
+                  />
+                </div>
               </div>
+            ) : (
+              <>
+                {/* Title */}
+                <h1 className="text-base sm:text-lg md:text-xl font-bold text-slate-900 leading-snug tracking-tight">
+                  {(isAr ? product.nameAr : product.nameTr)?.replace(/^⬅️?\s*/g, '').replace(/^\d+\s*[.\-–]\s*/, '')}
+                </h1>
+
+                {/* Clean Product Description (No yellow or grey boxed frames under the title) */}
+                {resolvedDesc && (
+                  <p className="text-slate-600 text-xs sm:text-sm leading-relaxed text-start pt-0.5">
+                    {resolvedDesc}
+                  </p>
+                )}
+              </>
             )}
 
-            {/* Ratings Line */}
-            <button 
-              type="button"
-              onClick={() => {
-                setActiveTab('reviews');
-                setTimeout(() => {
-                  const element = document.getElementById('product-tabs-section');
-                  if (element) {
-                    element.scrollIntoView({ behavior: 'smooth' });
-                  }
-                }, 100);
-              }}
-              className="flex items-center gap-1.5 justify-start hover:opacity-80 transition cursor-pointer"
-            >
-              <span className="text-xs font-bold text-amber-500 font-mono">{ratingData.average.toFixed(1)}</span>
-              <div className="flex text-yellow-400 text-[10px] gap-0.5">
-                {[1, 2, 3, 4, 5].map((star) => (
-                  <i 
-                    key={star} 
-                    className={ratingData.average >= star ? 'fas fa-star' : ratingData.average >= star - 0.5 ? 'fas fa-star-half-alt' : 'far fa-star'}
-                  ></i>
-                ))}
-              </div>
-              <span className="text-xs text-slate-400 font-medium hover:text-orange-600">
-                ({ratingData.count} {isAr ? 'تقييم' : 'Değerlendirme'})
-              </span>
-            </button>
+            {/* Ratings Line with Stars, Review Count, and "طرح سؤال للمسؤول" at the end (No fake customer photos badge) */}
+            <div className="flex items-center justify-between flex-wrap gap-2 pt-1 border-t border-slate-100/80">
+              <button 
+                type="button"
+                onClick={() => {
+                  setActiveTab('reviews');
+                  setTimeout(() => {
+                    const element = document.getElementById('product-tabs-section');
+                    if (element) {
+                      element.scrollIntoView({ behavior: 'smooth' });
+                    }
+                  }, 100);
+                }}
+                className="flex items-center gap-1.5 justify-start hover:opacity-80 transition cursor-pointer"
+              >
+                <span className="text-xs font-bold text-amber-500 font-mono">{ratingData.average.toFixed(1)}</span>
+                <div className="flex text-yellow-400 text-[10px] gap-0.5">
+                  {[1, 2, 3, 4, 5].map((star) => (
+                    <i 
+                      key={star} 
+                      className={ratingData.average >= star ? 'fas fa-star' : ratingData.average >= star - 0.5 ? 'fas fa-star-half-alt' : 'far fa-star'}
+                    ></i>
+                  ))}
+                </div>
+                <span className="text-xs text-slate-400 font-medium hover:text-orange-600">
+                  ({ratingData.count} {isAr ? 'تقييم' : 'Değerlendirme'})
+                </span>
+              </button>
 
-            {/* Ask Manager Quick Link */}
-            <div>
+              {/* طرح سؤال للمسؤول next to the rating stars at the end of the line */}
               <button
                 type="button"
                 onClick={() => setIsAskManagerOpen(true)}
-                className="inline-flex items-center gap-1.5 text-xs text-slate-500 hover:text-orange-600 underline decoration-dotted transition cursor-pointer"
+                className="inline-flex items-center gap-1.5 text-xs text-slate-600 hover:text-orange-600 underline decoration-dotted transition cursor-pointer font-bold bg-slate-50 hover:bg-orange-50 px-2.5 py-1 rounded-lg border border-slate-200"
               >
                 <i className="fas fa-comments text-orange-500"></i>
-                <span>{isAr ? 'طرح سؤال للمسؤول 💬' : 'Yöneticiye Soru Sor 💬'}</span>
+                <span>{isAr ? 'طرح سؤال للمسؤول' : 'Yöneticiye Soru Sor'}</span>
               </button>
             </div>
+
+            {/* 1. Smart UI Badges & Specs Grid with selectable types */}
+            {isDigital ? (
+              <div className="grid grid-cols-2 gap-2 pt-1.5 pb-1">
+                {/* Digital Service Badge */}
+                <div className="bg-slate-50/90 border border-slate-200/80 rounded-2xl p-2.5 flex items-center gap-2.5 shadow-2xs">
+                  <div className="w-8 h-8 rounded-xl bg-orange-50 text-orange-600 flex items-center justify-center text-xs shrink-0 border border-orange-100">
+                    <i className="fas fa-laptop-code"></i>
+                  </div>
+                  <div className="min-w-0">
+                    <span className="text-[10px] text-slate-400 block font-bold leading-none">{isAr ? 'نوع الخدمة' : 'Hizmet Türü'}</span>
+                    <span className="text-xs font-black text-slate-800 truncate block mt-0.5">
+                      {isAr ? 'حلول برمجية ورقمية متكاملة' : 'Yazılım ve Dijital Çözüm'}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Digital Prep / Execution Time Badge */}
+                {displayProductionDuration && (
+                  <div className="bg-emerald-50/90 border border-emerald-200/80 rounded-2xl p-2.5 flex items-center gap-2.5 shadow-2xs">
+                    <div className="w-8 h-8 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center text-xs shrink-0 border border-emerald-200">
+                      <i className="fas fa-bolt"></i>
+                    </div>
+                    <div className="min-w-0">
+                      <span className="text-[10px] text-emerald-700/80 block font-bold leading-none">{isAr ? 'مدة الإنجاز والتنفيذ' : 'Geliştirme Süresi'}</span>
+                      <span className="text-xs font-black text-emerald-800 truncate block mt-0.5">
+                        {isAr ? `إنجاز خلال ${formatDurationWithShipping(displayProductionDuration, 'ar')}` : formatDurationWithShipping(displayProductionDuration, 'tr')}
+                      </span>
+                    </div>
+                  </div>
+                )}
+              </div>
+            ) : null}
 
             {/* Interactive Options Panel */}
             <div className="bg-slate-50/80 border border-slate-200/60 p-4 md:p-5 rounded-3xl space-y-5 shadow-xs text-start">
               
               {/* 4. Area Customizer Calculator (If pricingMode is area) - ORDERED FIRST AS REQUESTED FOR ALL MEASUREMENT PRODUCTS */}
-              {product.pricingMode === 'area' && (
+              {effectivePricingMode === 'area' && (
                 <div className="space-y-4 text-start">
-                  <div className="bg-blue-50/50 border border-blue-100 p-4 rounded-2xl space-y-3">
-                    <div className="flex justify-between items-center border-b pb-1.5 border-blue-200/50">
-                      <span className="text-xs font-extrabold text-blue-900 flex items-center gap-1.5">
-                        <i className="fas fa-ruler-combined text-blue-600"></i>
-                        {isAr ? 'الأبعاد والقياسات (سم):' : 'Ölçüler (cm):'}
+                  <div className="bg-orange-50/60 border border-orange-200/80 p-4 rounded-2xl space-y-3">
+                    <div className="flex justify-between items-center border-b pb-1.5 border-orange-200/50">
+                      <span className="text-xs font-extrabold text-slate-900 flex items-center gap-1.5">
+                        <i className="fas fa-ruler-combined text-orange-600"></i>
+                        {isAr ? 'تحديد المقاس المطلوب:' : 'İstediğiniz Ölçüler:'}
                       </span>
-                      <span className="text-[10px] bg-blue-100 text-blue-800 font-bold px-2 py-0.5 rounded-md uppercase">
-                        m² Pricing
+                      <span className="text-[10px] bg-orange-100 text-orange-800 font-extrabold px-2 py-0.5 rounded-md">
+                        {isAr ? 'حسب القياس (سم)' : 'Özel Ölçü (cm)'}
                       </span>
                     </div>
 
@@ -956,7 +1906,7 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
                           value={width}
                           onChange={(e) => setWidth(e.target.value)}
                           placeholder="100"
-                          className="w-full bg-white text-xs rounded-xl border border-slate-200 p-2.5 outline-none focus:border-blue-600 font-mono"
+                          className="w-full bg-white text-xs rounded-xl border border-slate-200 p-2.5 outline-none focus:border-orange-600 font-mono"
                         />
                       </div>
                       <div>
@@ -970,227 +1920,413 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
                           value={height}
                           onChange={(e) => setHeight(e.target.value)}
                           placeholder="100"
-                          className="w-full bg-white text-xs rounded-xl border border-slate-200 p-2.5 outline-none focus:border-blue-600 font-mono"
+                          className="w-full bg-white text-xs rounded-xl border border-slate-200 p-2.5 outline-none focus:border-orange-600 font-mono"
                         />
                       </div>
                     </div>
 
                     <div className="flex items-center justify-end gap-4 pt-1.5">
                       <div className="text-right text-[11px] text-slate-500 font-bold">
-                        {isAr ? 'المساحة المحسوبة:' : 'Hesaplanan Alan:'} <span className="font-mono text-blue-700">{computedArea.toFixed(2)} m²</span>
+                        {isAr ? 'المساحة المحسوبة:' : 'Hesaplanan Alan:'} <span className="font-mono text-orange-700">{computedArea.toFixed(2)} m²</span>
                       </div>
                     </div>
 
                     {/* Pricing alert rule description */}
-                    <p className="text-[10px] text-slate-400">
-                      💡 {isAr 
-                        ? 'ملاحظة: أقل كمية للحساب هي 1 متر مربع وفقاً لمعايير المطابع التركية.' 
-                        : 'Not: Matbaa standartları gereği faturalandırılan minimum alan 1 m²\'dir.'}
+                    <p className="text-[10px] text-slate-500 flex items-center gap-1.5">
+                      <i className="fas fa-lightbulb text-amber-500 text-[11px] shrink-0"></i>
+                      <span>
+                        {isAr 
+                          ? 'ملاحظة: أقل كمية للحساب هي 1 متر مربع وفقاً لمعايير المطابع التركية.' 
+                          : 'Not: Matbaa standartları gereği faturalandırılan minimum alan 1 m²\'dir.'}
+                      </span>
                     </p>
                   </div>
                 </div>
               )}
 
-              {/* 3. Variant Selector - ORDERED SECOND AS REQUESTED */}
-              {product.variants && product.variants.length > 0 && (
-                <div className="space-y-2.5 text-start">
-                  <span className="text-xs font-extrabold text-slate-700 block">
-                    {isAr ? 'الخيارات المتاحة:' : 'Seçenekler:'}
-                  </span>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    {product.variants.map((v) => (
-                      <button
-                        key={v.id}
-                        type="button"
-                        onClick={() => setSelectedVariant(v)}
-                        className={`p-3.5 rounded-2xl border text-start transition flex flex-col justify-center gap-1 ${selectedVariant?.id === v.id ? 'border-orange-500 bg-orange-50/20 ring-2 ring-orange-500/10' : 'border-slate-200 bg-white hover:bg-slate-50'}`}
-                      >
-                        <span className="text-xs font-extrabold text-slate-800">{isAr ? v.nameAr : v.nameTr}</span>
-                        {v.descAr && (
-                          <span className="text-[10px] text-slate-400 leading-normal">
-                            {isAr ? v.descAr : v.descTr}
-                          </span>
-                        )}
-                        {v.price && (
-                          <span className="text-xs font-bold text-blue-600 font-mono mt-1">
-                            {formatPrice(v.price)}
-                          </span>
-                        )}
-                      </button>
-                    ))}
+              {/* 3. Variant Selector - Clean Options Grid */}
+              {((product.variants && product.variants.length > 0) || (isAdminUser && isAdminEditMode)) && (
+                <div className="space-y-3 text-start bg-slate-50/80 p-3.5 sm:p-4.5 rounded-2xl border border-slate-200/90 shadow-2xs">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div className="flex items-center gap-2">
+                      {selectedVariant && (
+                        <span className="text-xs font-bold text-orange-600 bg-orange-50 px-2 py-0.5 rounded-md border border-orange-200 truncate max-w-[180px]">
+                          {(isAr ? selectedVariant.nameAr : selectedVariant.nameTr)?.replace(/^⬅️?\s*/g, '')}
+                        </span>
+                      )}
+                      {isAdminUser && isAdminEditMode && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const nextIdx = (product.variants?.length || 0) + 1;
+                            const newVarId = `${product.sku || product.id}-V${nextIdx}-${Date.now().toString().slice(-3)}`;
+                            const newVar = {
+                              id: newVarId,
+                              sku: newVarId,
+                              nameAr: `خيار جديد ${nextIdx}`,
+                              nameTr: `Yeni Seçenek ${nextIdx}`,
+                              price: product.price || 100,
+                              pricingMode: (product.pricingMode || 'unit') as 'unit' | 'area',
+                              ebat: '',
+                              material: product.material || '',
+                              descAr: '',
+                              descTr: ''
+                            };
+                            const nextVariants = [...(product.variants || []), newVar];
+                            updateLiveField('variants', nextVariants);
+                            setSelectedVariant(newVar);
+                          }}
+                          className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[11px] font-black flex items-center gap-1 transition cursor-pointer shadow-2xs"
+                        >
+                          <i className="fas fa-plus text-[10px]"></i>
+                          <span>{isAr ? 'إضافة خيار جديد' : 'Yeni Seçenek Ekle'}</span>
+                        </button>
+                      )}
+                    </div>
                   </div>
+
+                  {/* Grid of variant buttons */}
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 sm:gap-2.5">
+                    {(product.variants || []).map((v) => {
+                      const isSelected = selectedVariant?.id === v.id;
+                      return (
+                        <button
+                          key={v.id}
+                          type="button"
+                          onClick={() => setSelectedVariant(v)}
+                          className={`p-3 rounded-xl border text-start transition-all duration-200 flex flex-col justify-between gap-1.5 cursor-pointer relative group ${
+                            isSelected 
+                              ? 'border-orange-500 bg-orange-500 text-white shadow-md ring-2 ring-orange-200' 
+                              : 'border-slate-200 bg-white text-slate-800 hover:bg-orange-50/50 hover:border-orange-300'
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-1 w-full">
+                            <span className="text-xs font-bold leading-tight">
+                              {(isAr ? v.nameAr : v.nameTr)?.replace(/^⬅️?\s*/g, '')}
+                            </span>
+                            {isSelected ? (
+                              <i className="fas fa-check-circle text-xs shrink-0 text-white"></i>
+                            ) : (
+                              <span className="w-2 h-2 rounded-full bg-slate-200 group-hover:bg-orange-300 shrink-0 mt-1"></span>
+                            )}
+                          </div>
+
+                          <div className="flex items-center justify-between gap-1 w-full pt-1 border-t border-current/10">
+                            {v.price ? (
+                              <span dir="ltr" className={`text-[11px] font-mono font-black inline-block ${isSelected ? 'text-white' : 'text-orange-600'}`}>
+                                {formatPrice(v.price)}
+                              </span>
+                            ) : (
+                              <span className="text-[10px] opacity-70">{isAr ? 'السعر حسب الطلب' : 'İsteğe Bağlı'}</span>
+                            )}
+                            {v.ebat && (
+                              <span className={`text-[11px] font-bold px-1.5 py-0.2 rounded ${isSelected ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-600'}`}>
+                                {v.ebat}
+                              </span>
+                            )}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* 👑 Admin Inline Selected Variant Editor (only when Admin Edit mode is active) */}
+                  {isAdminUser && isAdminEditMode && selectedVariant && (
+                    <div className="mt-3 pt-3 border-t border-amber-200 bg-amber-50/70 p-3 rounded-xl space-y-2.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] font-black text-amber-950 flex items-center gap-1.5">
+                          <i className="fas fa-pen text-amber-600 text-[10px]"></i>
+                          <span>{isAr ? `تعديل بيانات هذا الخيار (${selectedVariant.nameAr}):` : `Seçeneği Düzenle:`}</span>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const filtered = (product.variants || []).filter(item => item.id !== selectedVariant.id);
+                            updateLiveField('variants', filtered);
+                            setSelectedVariant(filtered[0] || null);
+                          }}
+                          className="px-2 py-1 bg-rose-100 hover:bg-rose-200 text-rose-700 rounded-lg text-[10px] font-black flex items-center gap-1 transition cursor-pointer"
+                        >
+                          <i className="fas fa-trash-can text-[10px]"></i>
+                          <span>{isAr ? 'حذف هذا الخيار' : 'Seçeneği Sil'}</span>
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                        <div>
+                          <label className="block text-[10px] font-bold text-slate-700 mb-0.5">{isAr ? 'اسم الخيار (عربي):' : 'Seçenek Adı (AR):'}</label>
+                          <input
+                            type="text"
+                            value={selectedVariant.nameAr || ''}
+                            onChange={(e) => {
+                              const updatedVar = { ...selectedVariant, nameAr: e.target.value };
+                              setSelectedVariant(updatedVar);
+                              updateLiveField('variants', (product.variants || []).map(item => item.id === selectedVariant.id ? updatedVar : item));
+                            }}
+                            className="w-full bg-white border border-slate-300 rounded-lg px-2 py-1 text-xs font-bold text-slate-900"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[10px] font-bold text-slate-700 mb-0.5">{isAr ? 'اسم الخيار (تركي):' : 'Seçenek Adı (TR):'}</label>
+                          <input
+                            type="text"
+                            value={selectedVariant.nameTr || ''}
+                            onChange={(e) => {
+                              const updatedVar = { ...selectedVariant, nameTr: e.target.value };
+                              setSelectedVariant(updatedVar);
+                              updateLiveField('variants', (product.variants || []).map(item => item.id === selectedVariant.id ? updatedVar : item));
+                            }}
+                            className="w-full bg-white border border-slate-300 rounded-lg px-2 py-1 text-xs font-bold text-slate-900"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[10px] font-bold text-slate-700 mb-0.5">{isAr ? 'سعر الخيار (₺):' : 'Seçenek Fiyatı (₺):'}</label>
+                          <input
+                            type="number"
+                            value={selectedVariant.price ?? 0}
+                            onChange={(e) => {
+                              const updatedVar = { ...selectedVariant, price: Number(e.target.value) || 0 };
+                              setSelectedVariant(updatedVar);
+                              updateLiveField('variants', (product.variants || []).map(item => item.id === selectedVariant.id ? updatedVar : item));
+                            }}
+                            className="w-full bg-white border border-emerald-400 rounded-lg px-2 py-1 text-xs font-mono font-black text-emerald-700"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <div>
+                          <label className="block text-[10px] font-bold text-slate-700 mb-0.5">{isAr ? 'المقاس (Ebat):' : 'Ebat:'}</label>
+                          <input
+                            type="text"
+                            value={selectedVariant.ebat || ''}
+                            onChange={(e) => {
+                              const updatedVar = { ...selectedVariant, ebat: e.target.value };
+                              setSelectedVariant(updatedVar);
+                              updateLiveField('variants', (product.variants || []).map(item => item.id === selectedVariant.id ? updatedVar : item));
+                            }}
+                            className="w-full bg-white border border-slate-300 rounded-lg px-2 py-1 text-xs font-bold text-slate-800"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[10px] font-bold text-slate-700 mb-0.5">{isAr ? 'الخامة (Material):' : 'Malzeme:'}</label>
+                          <input
+                            type="text"
+                            value={selectedVariant.material || ''}
+                            onChange={(e) => {
+                              const updatedVar = { ...selectedVariant, material: e.target.value };
+                              setSelectedVariant(updatedVar);
+                              updateLiveField('variants', (product.variants || []).map(item => item.id === selectedVariant.id ? updatedVar : item));
+                            }}
+                            className="w-full bg-white border border-slate-300 rounded-lg px-2 py-1 text-xs font-bold text-slate-800"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
 
-            {/* 🎨 Design Option Selector (Ready File vs Request Custom Design) */}
-            <div className="space-y-3 text-start bg-slate-50/80 p-4 rounded-2xl border border-slate-200">
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => setDesignOption('upload')}
-                  className={`p-3 rounded-xl border text-xs font-black transition flex flex-col items-center justify-center gap-1.5 text-center cursor-pointer ${
-                    designOption === 'upload'
-                      ? 'bg-blue-600 text-white border-blue-600 shadow-md ring-2 ring-blue-300'
-                      : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
-                  }`}
-                >
-                  <i className="fas fa-file-upload text-base"></i>
-                  <span>{isAr ? 'لدي تصميم جاهز' : 'Hazır Tasarımım Var'}</span>
-                  <span className="text-[9px] opacity-80 font-normal">{isAr ? 'رفع ملف PDF, AI, PSD, CDR' : 'Dosya Yükle (PDF, AI, PSD, CDR)'}</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setDesignOption('request_service')}
-                  className={`p-3 rounded-xl border text-xs font-black transition flex flex-col items-center justify-center gap-1.5 text-center cursor-pointer ${
-                    designOption === 'request_service'
-                      ? 'bg-amber-500 text-slate-950 border-amber-500 shadow-md ring-2 ring-amber-300'
-                      : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
-                  }`}
-                >
-                  <i className="fas fa-magic text-base text-amber-950"></i>
-                  <span>{isAr ? 'أريد تصميم خاص (نحن نصممه لك) ✨' : 'Özel Tasarım İstiyorum ✨'}</span>
-                  <span className="text-[9px] opacity-90 font-bold">{isAr ? 'فريقنا يصممه لك + بروفا للواتساب' : 'Tasarım Ekibimiz Hazırlasın'}</span>
-                </button>
-              </div>
-
-              {/* Tab 1 Content: Upload Ready File */}
-              {designOption === 'upload' ? (
-                <div className="space-y-2 pt-1 animate-fade-in">
-                  <div 
-                    onDragOver={handleDragOver}
-                    onDragLeave={handleDragLeave}
-                    onDrop={handleDrop}
-                    onClick={() => fileInputRef.current?.click()}
-                    className={`border-2 border-dashed rounded-xl p-3.5 text-center cursor-pointer transition duration-300 flex flex-col items-center justify-center gap-1.5 group bg-white ${
-                      isDragging ? 'border-blue-500 bg-blue-50/50' : 'border-slate-300 hover:border-blue-500 hover:bg-slate-50'
-                    }`}
-                  >
-                    <input 
-                      type="file"
-                      ref={fileInputRef}
-                      className="hidden"
-                      onChange={handleCustomFileChange}
-                      accept="image/*,.pdf,.ai,.psd,.cdr,.eps"
-                    />
-                    
-                    {isUploading ? (
-                      <div className="flex flex-col items-center gap-1">
-                        <i className="fas fa-spinner fa-spin text-blue-600 text-lg"></i>
-                        <span className="text-[10px] font-bold text-slate-600">
-                          {isAr ? 'جاري الرفع إلى Firebase Storage...' : 'Firebase Storage\'a yükleniyor...'}
-                        </span>
-                      </div>
-                    ) : customFileName ? (
-                      <div className="flex items-center justify-between w-full px-2" onClick={(e) => e.stopPropagation()}>
-                        <div className="flex items-center gap-2 truncate text-start">
-                          <i className="fas fa-check-circle text-emerald-500 text-base shrink-0"></i>
-                          <span className="text-[11px] font-bold text-slate-700 truncate max-w-[200px] sm:max-w-[300px]">
-                            {customFileName}
-                          </span>
-                        </div>
-                        <button 
-                          type="button" 
-                          onClick={() => {
-                            setCustomFileName("");
-                            setCustomFileData("");
-                            setUploadedFileObj(null);
-                          }}
-                          className="text-[10px] text-red-500 hover:text-red-700 font-bold bg-red-50 hover:bg-red-100 px-2 py-1 rounded-md transition"
-                        >
-                          {isAr ? 'إزالة' : 'Kaldır'}
-                        </button>
-                      </div>
-                    ) : (
-                      <>
-                        <i className="fas fa-cloud-upload-alt text-slate-400 group-hover:text-blue-500 text-xl transition duration-300"></i>
-                        <div>
-                          <span className="block text-xs font-bold text-slate-700">
-                            {isAr ? 'اضغط لاختيار ملف التصميم أو اسحبه هنا' : 'Dosyayı buraya sürükleyin veya seçin'}
-                          </span>
-                          <span className="block text-[9px] text-slate-400 mt-0.5">
-                            {isAr ? 'يدعم رفع ملفات PDF, AI, PSD, CDR والصور (JPG/PNG)' : 'PDF, AI, PSD, CDR ve Görsel dosyaları desteklenir'}
-                          </span>
-                        </div>
-                      </>
+            {/* 🎨 Collapsible Design Option Selector (Ready File vs Request Custom Design) */}
+            <div className="rounded-2xl border border-slate-200 bg-white overflow-hidden shadow-2xs">
+              <button
+                type="button"
+                onClick={() => setIsDesignSectionOpen(!isDesignSectionOpen)}
+                className="w-full p-3.5 sm:p-4 bg-slate-50/90 hover:bg-slate-100 flex items-center justify-between text-start transition cursor-pointer select-none"
+              >
+                <div className="flex items-center gap-2.5">
+                  <div className="w-8 h-8 rounded-xl bg-orange-50 text-orange-600 flex items-center justify-center text-sm font-bold border border-orange-200 shrink-0">
+                    <i className="fas fa-palette"></i>
+                  </div>
+                  <div>
+                    <span className="text-xs sm:text-sm font-black text-slate-900 block">
+                      {isAr ? 'ملف التصميم والطباعة' : 'Tasarım Dosyası ve Baskı'}
+                    </span>
+                    {customFileName && (
+                      <span className="text-[10px] text-emerald-600 font-bold block">
+                        {isAr ? `تم اختيار ملف: ${customFileName}` : `Dosya seçildi: ${customFileName}`}
+                      </span>
                     )}
                   </div>
-
-                  {/* Direct DPI & Vector Print File Quality Check Badge */}
-                  {customFileName && (
-                    <DpiCheckerBadge file={uploadedFileObj} fileName={customFileName} lang={lang} />
-                  )}
                 </div>
-              ) : (
-                /* Tab 2 Content: Request Custom Design from Alâ Reklam */
-                <div className="bg-amber-50/80 border border-amber-200 rounded-2xl p-4 space-y-3 animate-fade-in text-start">
-                  <div className="flex items-start gap-2.5 border-b border-amber-200/60 pb-2.5">
-                    <div className="w-8 h-8 rounded-full bg-amber-400 text-slate-950 font-black flex items-center justify-center shrink-0 shadow-xs">
-                      <i className="fas fa-user-tie text-xs"></i>
-                    </div>
-                    <div>
-                      <strong className="text-xs font-black text-slate-900 block">
-                        {isAr ? 'خدمة التصميم المخصص من فريق علاء ريكلام ✨' : 'Alâ Reklam Özel Tasarım Hizmeti ✨'}
-                      </strong>
-                      <p className="text-[11px] text-slate-700 mt-0.5 leading-relaxed font-bold">
-                        {isAr
-                          ? 'فريق المصممين المحترفين لدينا سيقوم بإعداد تصميمك الخاص بالكامل وإرسال المسودة المبدئية مباشرة داخل المنصة لمراجعتها وتعديلها حتى اعتمادك النهائي قبل الطباعة!'
-                          : 'Tasarım ekibimiz istediğiniz tasarımı hazırlayıp platform üzerinden onayınıza sunacaktır.'}
-                      </p>
-                    </div>
-                  </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <i className={`fas fa-chevron-${isDesignSectionOpen ? 'up' : 'down'} text-xs text-slate-400 transition-transform duration-200`}></i>
+                </div>
+              </button>
 
-                  {/* Input for design instruction details */}
-                  <div className="space-y-1">
-                    <label className="block text-[11px] font-black text-slate-800">
-                      {isAr ? 'اكتب تفاصيل الفكرة، الألوان والنصوص المطلوبة للتصميم:' : 'Tasarımda Yazılacak Metinler & Detaylar:'}
-                    </label>
-                    <textarea
-                      rows={3}
-                      value={designRequestNotes}
-                      onChange={(e) => setDesignRequestNotes(e.target.value)}
-                      placeholder={isAr ? 'مثال: اكتب اسم المحل "مطعم العلاء"، ألوان فضية وذهبية، أرقام الهاتف والشعار...' : 'Tasarım metinleri, renkler, telefon numarası vb...'}
-                      className="w-full text-xs p-3 bg-white border border-amber-300 rounded-xl outline-none focus:ring-2 focus:ring-amber-500 font-bold text-slate-800 resize-none"
-                    />
-                  </div>
-
-                  {/* Optional Reference Upload for Logo or Sample image */}
-                  <div className="space-y-1">
-                    <label className="block text-[10px] font-bold text-slate-600">
-                      {isAr ? 'ارفق شعارك أو نموذج للتصميم إن وجد (اختياري):' : 'Logo veya Örnek Görsel Yükleyin (İsteğe Bağlı):'}
-                    </label>
-                    <div 
-                      onClick={() => fileInputRef.current?.click()}
-                      className="bg-white border border-amber-300/80 hover:border-amber-400 rounded-xl p-2.5 text-center cursor-pointer transition flex items-center justify-center gap-2"
+              {isDesignSectionOpen && (
+                <div className="p-4 border-t border-slate-200 space-y-3 bg-slate-50/40 animate-fade-in text-start">
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setDesignOption('upload')}
+                      className={`p-3 rounded-xl border text-xs font-black transition flex flex-col items-center justify-center gap-1.5 text-center cursor-pointer ${
+                        designOption === 'upload'
+                          ? 'bg-orange-600 text-white border-orange-600 shadow-md ring-2 ring-orange-200'
+                          : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                      }`}
                     >
-                      <input 
-                        type="file" 
-                        ref={fileInputRef} 
-                        className="hidden" 
-                        onChange={handleCustomFileChange} 
-                        accept="image/*,.pdf,.ai,.psd" 
-                      />
-                      <i className={`fas ${customFileName ? 'fa-check-circle text-emerald-500' : 'fa-image text-amber-600'} text-sm`}></i>
-                      <span className="text-[11px] font-bold text-slate-700 truncate max-w-[250px]">
-                        {customFileName || (isAr ? '📷 اضغط لإرفاق شعار أو نموذج إرشادي' : '📷 Logo veya Örnek Dosya Ekle')}
+                      <i className="fas fa-file-upload text-base"></i>
+                      <span>{isAr ? 'لدي تصميم جاهز' : 'Hazır Tasarımım Var'}</span>
+                      <span className="text-[11px] opacity-80 font-normal">{isAr ? 'رفع ملف PDF, AI, PSD, CDR' : 'Dosya Yükle (PDF, AI, PSD, CDR)'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setDesignOption('request_service')}
+                      className={`p-3 rounded-xl border text-xs font-black transition flex flex-col items-center justify-center gap-1.5 text-center cursor-pointer ${
+                        designOption === 'request_service'
+                          ? 'bg-amber-500 text-slate-950 border-amber-500 shadow-md ring-2 ring-amber-300'
+                          : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                      }`}
+                    >
+                      <i className="fas fa-magic text-base text-amber-950"></i>
+                      <span>{designFeeInfo.actionTitle}</span>
+                      <span className="text-[11px] opacity-90 font-bold">
+                        {designFeeInfo.isFree 
+                          ? (isAr ? 'عرض خاص مجاني بالكامل لفترة محدودة' : 'Sınırlı süreye özel tamamen ücretsiz')
+                          : (isAr ? 'فريقنا يصممه لك + بروفا للواتساب' : 'Tasarım Ekibimiz Hazırlasın')}
                       </span>
-                    </div>
+                    </button>
                   </div>
+
+                  {/* Tab 1 Content: Upload Ready File */}
+                  {designOption === 'upload' ? (
+                    <div className="space-y-2 pt-1 animate-fade-in">
+                      <div 
+                        onDragOver={handleDragOver}
+                        onDragLeave={handleDragLeave}
+                        onDrop={handleDrop}
+                        onClick={() => fileInputRef.current?.click()}
+                        className={`border-2 border-dashed rounded-xl p-3.5 text-center cursor-pointer transition duration-300 flex flex-col items-center justify-center gap-1.5 group bg-white ${
+                          isDragging ? 'border-orange-500 bg-orange-50/50' : 'border-slate-300 hover:border-orange-500 hover:bg-slate-50'
+                        }`}
+                      >
+                        <input 
+                          type="file" 
+                          ref={fileInputRef} 
+                          className="hidden" 
+                          onChange={handleCustomFileChange} 
+                          accept="image/*,.pdf,.ai,.psd,.cdr,.eps" 
+                        />
+                        
+                        {isUploading ? (
+                          <div className="flex flex-col items-center gap-1">
+                            <i className="fas fa-spinner fa-spin text-orange-600 text-lg"></i>
+                            <span className="text-[10px] font-bold text-slate-600">
+                              {isAr ? 'جاري الرفع إلى Firebase Storage...' : 'Firebase Storage\'a yükleniyor...'}
+                            </span>
+                          </div>
+                        ) : customFileName ? (
+                          <div className="flex items-center justify-between w-full px-2" onClick={(e) => e.stopPropagation()}>
+                            <div className="flex items-center gap-2 truncate text-start min-w-0">
+                              <i className="fas fa-check-circle text-emerald-500 text-base shrink-0"></i>
+                              <span className="text-[11px] font-bold text-slate-700 truncate max-w-[200px] sm:max-w-[300px]">
+                                {customFileName}
+                              </span>
+                            </div>
+                            <button 
+                              type="button" 
+                              onClick={() => {
+                                setCustomFileName("");
+                                setCustomFileData("");
+                                setUploadedFileObj(null);
+                              }}
+                              className="text-[10px] text-red-500 hover:text-red-700 font-bold bg-red-50 hover:bg-red-100 px-2 py-1 rounded-md transition cursor-pointer"
+                            >
+                              {isAr ? 'إزالة' : 'Kaldır'}
+                            </button>
+                          </div>
+                        ) : (
+                          <>
+                            <i className="fas fa-cloud-upload-alt text-slate-400 group-hover:text-orange-500 text-xl transition duration-300"></i>
+                            <div>
+                              <span className="block text-xs font-bold text-slate-700">
+                                {isAr ? 'اضغط لاختيار ملف التصميم أو اسحبه هنا' : 'Dosyayı buraya sürükleyin veya seçin'}
+                              </span>
+                            </div>
+                          </>
+                        )}
+                      </div>
+
+                      {customFileName && (
+                        <DpiCheckerBadge file={uploadedFileObj} fileName={customFileName} lang={lang} />
+                      )}
+                    </div>
+                  ) : (
+                    /* Tab 2 Content: Request Custom Design from Alâ Reklam */
+                    <div className="bg-amber-50/80 border border-amber-200 rounded-2xl p-4 space-y-3 animate-fade-in text-start">
+                      <div className="flex items-start gap-2.5 border-b border-amber-200/60 pb-2.5">
+                        <div className="w-8 h-8 rounded-full bg-amber-400 text-slate-950 font-black flex items-center justify-center shrink-0 shadow-xs">
+                          <i className="fas fa-user-tie text-xs"></i>
+                        </div>
+                        <div>
+                          <strong className="text-xs font-black text-slate-900 block">
+                            {isAr ? 'خدمة التصميم المخصص من فريق علاء ريكلام' : 'Alâ Reklam Özel Tasarım Hizmeti'}
+                          </strong>
+                          <p className="text-[11px] text-slate-700 mt-0.5 leading-relaxed font-bold">
+                            {isAr
+                              ? 'فريق المصممين المحترفين لدينا سيقوم بإعداد تصميمك الخاص بالكامل وإرسال المسودة المبدئية مباشرة داخل المنصة لمراجعتها وتعديلها حتى اعتمادك النهائي قبل الطباعة!'
+                              : 'Tasarım ekibimiz istediğiniz tasarımı hazırlayıp platform üzerinden onayınıza sunacaktır.'}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="space-y-1">
+                        <label className="block text-[11px] font-black text-slate-800">
+                          {isAr ? 'اكتب تفاصيل الفكرة، الألوان والنصوص المطلوبة للتصميم:' : 'Tasarımda Yazılacak Metinler & Detaylar:'}
+                        </label>
+                        <textarea
+                          rows={3}
+                          value={designRequestNotes}
+                          onChange={(e) => setDesignRequestNotes(e.target.value)}
+                          placeholder={isAr ? 'مثال: اكتب اسم المحل "مطعم العلاء"، ألوان فضية وذهبية، أرقام الهاتف والشعار...' : 'Tasarım metinleri, renkler, telefon numarası vb...'}
+                          className="w-full text-xs p-3 bg-white border border-amber-300 rounded-xl outline-none focus:ring-2 focus:ring-amber-500 font-bold text-slate-800 resize-none"
+                        />
+                      </div>
+
+                      <div className="space-y-1">
+                        <label className="block text-[10px] font-bold text-slate-600">
+                          {isAr ? 'ارفق شعارك أو نموذج للتصميم إن وجد (اختياري):' : 'Logo veya Örnek Görsel Yükleyin (İsteğe Bağlı):'}
+                        </label>
+                        <div 
+                          onClick={() => fileInputRef.current?.click()}
+                          className="bg-white border border-amber-300/80 hover:border-amber-400 rounded-xl p-2.5 text-center cursor-pointer transition flex items-center justify-center gap-2"
+                        >
+                          <input 
+                            type="file" 
+                            ref={fileInputRef} 
+                            className="hidden" 
+                            onChange={handleCustomFileChange} 
+                            accept="image/*,.pdf,.ai,.psd" 
+                          />
+                          <i className={`fas ${customFileName ? 'fa-check-circle text-emerald-500' : 'fa-image text-amber-600'} text-sm`}></i>
+                          <span className="text-[11px] font-bold text-slate-700 truncate max-w-[250px]">
+                            {customFileName || (isAr ? 'اضغط لإرفاق شعار أو نموذج إرشادي' : 'Logo veya Örnek Dosya Ekle')}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
             </div>
 
-            {/* Custom Notes / Instructions for Print */}
+            {/* Custom Notes / Instructions directly underneath the collapsible design section (Can write without uploading) */}
             <div className="space-y-1.5 text-start">
-              <label className="block text-slate-700 font-extrabold text-xs">
-                {isAr ? '📝 ملاحظات خاصة بالتنفيذ أو روابط إضافية:' : '📝 Sipariş Notu veya Tasarım Linki:'}
+              <label className="block text-slate-700 font-extrabold text-xs flex items-center justify-between">
+                <span className="flex items-center gap-1.5">
+                  <i className="far fa-edit text-slate-400"></i>
+                  <span>{isAr ? 'ملاحظات خاصة بالتنفيذ أو تفاصيل التصميم (بدون الحاجة لرفع ملف):' : 'Sipariş Notu & Detaylar (Dosya yüklemeden yazabilirsiniz):'}</span>
+                </span>
+                <span className="text-[10px] text-slate-400 font-normal">{isAr ? 'اختياري' : 'Opsiyonel'}</span>
               </label>
               <textarea
                 rows={2}
                 value={calcNote}
                 onChange={(e) => setCalcNote(e.target.value)}
-                placeholder={isAr ? 'مثال: تفاصيل الألوان، رابط ملف Google Drive أو WeTransfer...' : 'Örn: Dosya indirme linki, özel renk tercihleri...'}
-                className="w-full bg-slate-50 hover:bg-slate-100/50 focus:bg-white text-xs rounded-xl border border-slate-200 p-3 outline-none focus:border-blue-600 transition resize-none"
+                placeholder={isAr ? 'مثال: اكتب النصوص المراد طباعتها، تفاصيل الألوان، روابط Google Drive أو WeTransfer...' : 'Örn: Dosya indirme linki, özel renk tercihleri, yazılacak metinler...'}
+                className="w-full bg-white hover:bg-slate-50/50 focus:bg-white text-xs rounded-xl border border-slate-200 p-3 outline-none focus:border-orange-600 transition resize-none shadow-2xs font-medium"
               />
             </div>
             </div>
@@ -1203,489 +2339,555 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
             </div>
           )}
 
-          {/* 5. Cost & Add to Cart Action Bottom Strip (Desktop only - on mobile price & buy are housed in the sticky bottom bar) */}
-          <div className="hidden md:block bg-slate-50/80 rounded-xl p-3.5 md:p-4 border border-slate-200/80 shadow-2xs space-y-3">
-            {/* Top row: Price and Quantity */}
-            <div className="flex items-center justify-between gap-3 flex-wrap">
-              <div className="text-start">
-                <p className="text-[10px] text-slate-400 font-medium uppercase">{isAr ? 'التكلفة الإجمالية' : 'Toplam Tutar'}</p>
-                <div className="flex items-baseline gap-1 mt-0.5">
-                  <span className="text-2xl md:text-3xl font-black text-orange-600 font-mono tracking-tight">{formatPrice(totalCost)}</span>
-                  <span className="text-[10px] text-slate-400 font-bold ml-1">({isAr ? 'شامل الضريبة' : 'KDV Dahil'})</span>
+          {/* 👑 Admin Live Price, Unit, Material, Ebat & Availability Editor Strip (Visible on both Mobile & Desktop when Admin Edit Mode is on) */}
+          {isAdminUser && isAdminEditMode && (
+            <div className="bg-emerald-50/90 border-2 border-emerald-300 rounded-2xl p-3.5 sm:p-4 space-y-3 shadow-xs text-start">
+              <div className="flex items-center justify-between border-b border-emerald-200 pb-2">
+                <span className="text-xs font-black text-emerald-950 flex items-center gap-1.5">
+                  <i className="fas fa-coins text-emerald-600"></i>
+                  <span>{isAr ? 'تعديل مباشر: السعر، نظام الحساب، الوحدة، المقاس ومدة التجهيز' : 'Canlı Düzenleme: Fiyat, Birim, Ölçü ve Üretim Süresi'}</span>
+                </span>
+                <span dir="ltr" className="text-xs font-mono font-black bg-white text-emerald-700 px-2.5 py-0.5 rounded-lg border border-emerald-200">
+                  {formatPrice(totalCost)}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                <div>
+                  <label className="block text-[10px] font-black text-emerald-950 mb-1">
+                    {isAr ? 'سعر البيع الأساسي (₺):' : 'Temel Satış Fiyatı (₺):'}
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.5"
+                    value={product.price ?? 0}
+                    onChange={(e) => updateLiveField('price', Number(e.target.value) || 0)}
+                    className="w-full bg-white border-2 border-emerald-500 rounded-xl px-2.5 py-1.5 text-sm font-mono font-black text-emerald-700 outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[10px] font-black text-emerald-950 mb-1">
+                    {isAr ? 'نظام التسعير:' : 'Fiyatlandırma Modu:'}
+                  </label>
+                  <select
+                    value={product.pricingMode || 'unit'}
+                    onChange={(e) => updateLiveField('pricingMode', e.target.value as 'unit' | 'area')}
+                    className="w-full bg-white border border-emerald-300 rounded-xl px-2.5 py-1.5 text-xs font-bold text-slate-800 outline-none"
+                  >
+                    <option value="unit">{isAr ? 'بالقطعة / الباقة (Unit)' : 'Adet / Paket (Unit)'}</option>
+                    <option value="area">{isAr ? 'بالمتر المربع (Area m²)' : 'Metrekare (Area m²)'}</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[10px] font-black text-emerald-950 mb-1">
+                    {isAr ? 'ملاحظة الوحدة / الباقة:' : 'Birim / Paket Notu:'}
+                  </label>
+                  <input
+                    type="text"
+                    value={product.unitNote || ''}
+                    onChange={(e) => updateLiveField('unitNote', e.target.value)}
+                    placeholder={isAr ? 'مثال: 1000 Adet أو بالمشروع' : 'Örn: 1000 Adet'}
+                    className="w-full bg-white border border-emerald-300 rounded-xl px-2.5 py-1.5 text-xs font-bold text-slate-800 outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[10px] font-black text-emerald-950 mb-1">
+                    {isAr ? 'حالة التوفر بالمخزون:' : 'Stok Durumu:'}
+                  </label>
+                  <select
+                    value={product.availabilityStatus || 'available'}
+                    onChange={(e) => updateLiveField('availabilityStatus', e.target.value as any)}
+                    className="w-full bg-white border border-emerald-300 rounded-xl px-2.5 py-1.5 text-xs font-bold text-slate-800 outline-none"
+                  >
+                    <option value="available">{isAr ? '✅ متوفر وجاهز' : '✅ Stokta Var'}</option>
+                    <option value="in_production">{isAr ? '🖨️ طباعة حسب الطلب' : '🖨️ Üretimde'}</option>
+                    <option value="out_of_stock">{isAr ? '⛔ نفد مؤقتاً' : '⛔ Tükendi'}</option>
+                  </select>
                 </div>
               </div>
 
-              {/* Quantity Select Buttons */}
-              <div className="flex items-center gap-2">
-                <span className="text-xs text-slate-500 font-medium">{isAr ? 'الكمية:' : 'Adet:'}</span>
-                <div dir="ltr" className="flex items-center bg-white border border-slate-200 rounded-lg overflow-hidden h-9 shadow-2xs">
-                  <button
-                    type="button"
-                    onClick={() => setQuantity(Math.max(1, quantity - 1))}
-                    className="px-2.5 hover:bg-slate-50 text-slate-500 font-bold text-sm border-r h-full transition"
-                  >
-                    -
-                  </button>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-700 mb-1">
+                    {isAr ? 'المقاس العام (Ebat):' : 'Genel Ölçü (Ebat):'}
+                  </label>
                   <input
-                    type="number"
-                    min="1"
-                    max="99999"
-                    value={quantity || ''}
-                    onFocus={(e) => e.target.select()}
-                    onChange={(e) => {
-                      const raw = e.target.value;
-                      if (raw === '') {
-                        setQuantity(0);
-                        return;
-                      }
-                      const val = parseInt(raw, 10);
-                      if (!isNaN(val)) {
-                        setQuantity(Math.max(0, val));
-                      }
-                    }}
-                    onBlur={(e) => {
-                      if (!quantity || quantity < 1) {
-                        setQuantity(1);
-                      }
-                    }}
-                    className="w-16 sm:w-20 text-center font-bold font-mono text-xs text-slate-800 bg-transparent focus:outline-none focus:ring-1 focus:ring-orange-500 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none cursor-text select-all"
+                    type="text"
+                    value={product.ebat || ''}
+                    onChange={(e) => updateLiveField('ebat', e.target.value)}
+                    placeholder={isAr ? 'مثال: 8.5x5.4 سم' : 'Örn: 8.5x5.4 cm'}
+                    className="w-full bg-white border border-slate-300 rounded-xl px-2.5 py-1.5 text-xs font-bold text-slate-800 outline-none"
                   />
-                  <button
-                    type="button"
-                    onClick={() => setQuantity(quantity + 1)}
-                    className="px-2.5 hover:bg-slate-50 text-slate-500 font-bold text-sm border-l h-full transition"
-                  >
-                    +
-                  </button>
+                </div>
+
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-700 mb-1">
+                    {isAr ? 'الخامة المعتمدة (Material):' : 'Malzeme:'}
+                  </label>
+                  <input
+                    type="text"
+                    value={product.material || ''}
+                    onChange={(e) => updateLiveField('material', e.target.value)}
+                    placeholder={isAr ? 'مثال: كوشيه 350 غرام سلفان مطفي' : 'Örn: 350gr Mat Kuşe'}
+                    className="w-full bg-white border border-slate-300 rounded-xl px-2.5 py-1.5 text-xs font-bold text-slate-800 outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-700 mb-1">
+                    {isAr ? 'مدة الإنتاج والتجهيز:' : 'Üretim Süresi:'}
+                  </label>
+                  <input
+                    type="text"
+                    value={product.prepTime || product.productionDuration || ''}
+                    onChange={(e) => {
+                      updateLiveField('prepTime', e.target.value);
+                      updateLiveField('productionDuration', e.target.value);
+                    }}
+                    placeholder={isAr ? 'مثال: 3-5 أيام عمل' : 'Örn: 3-5 iş günü'}
+                    className="w-full bg-white border border-slate-300 rounded-xl px-2.5 py-1.5 text-xs font-bold text-slate-800 outline-none"
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* 5. Cost & Add to Cart Action Bottom Strip (Sleek, proportional design) */}
+          <div className="bg-slate-50/80 rounded-2xl p-3 sm:p-3.5 border border-slate-200/80 shadow-2xs space-y-2.5">
+            {/* Top row: Price, Options Dropdown, and Quantity */}
+            <div className="flex items-center justify-between gap-2.5 flex-wrap">
+              {/* Price Block: strictly LTR to display [Price] TL cleanly without per-piece subtext */}
+              <div className="text-start">
+                <div dir="ltr" className="inline-flex items-baseline gap-1.5 flex-wrap">
+                  <span className="text-xl sm:text-2xl font-extrabold text-orange-600 font-mono tracking-tight">{formatPrice(totalCost)}</span>
+                  {unitLabel && <span className="text-[11px] font-bold text-slate-500 font-sans">{unitLabel}</span>}
+
+                  {isRequestingCustomDesign && (
+                    <span className="text-[10px] font-bold text-amber-800 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-lg flex items-center gap-1 font-sans">
+                      <i className="fas fa-magic text-[9px] text-amber-600"></i>
+                      <span>{designFeeInfo.badgeText}</span>
+                    </span>
+                  )}
+                </div>
+                {pricePerUnitSubtext && (
+                  <div className="text-[10.5px] font-semibold text-slate-500 mt-0.5">
+                    {pricePerUnitSubtext}
+                  </div>
+                )}
+              </div>
+
+              {/* Right side: Clean Options Dropdown Menu + Quantity Selector */}
+              <div className="flex items-center gap-2 flex-wrap">
+                {safeProduct.variants && safeProduct.variants.length > 0 && (
+                  <div className="relative">
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[11px] font-bold text-slate-600">{isAr ? 'الخيارات:' : 'Seçenek:'}</span>
+                      <select
+                        value={selectedVariant?.id || ''}
+                        onChange={(e) => {
+                          const v = safeProduct.variants?.find(x => x.id === e.target.value);
+                          if (v) setSelectedVariant(v);
+                        }}
+                        className="bg-white border border-slate-300 hover:border-orange-500 rounded-xl px-2.5 py-1 text-[11px] font-bold text-slate-800 outline-none transition cursor-pointer shadow-2xs"
+                      >
+                        {safeProduct.variants.map((v) => (
+                          <option key={v.id} value={v.id}>
+                            {isAr ? v.nameAr : v.nameTr} {v.price ? `(${formatPrice(v.price)})` : ''}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                )}
+
+                {/* Quantity Select Buttons (Clarifies that 1 = 1000 كرت, 2 = 2000 كرت...) */}
+                <div className="flex items-center gap-2">
+                  <div className="flex flex-col items-end">
+                    <span className="text-[11px] text-slate-700 font-bold leading-tight">{isAr ? 'الكمية المطلوبة:' : 'Sipariş Adedi:'}</span>
+                    {qtyRule.isFixedPack && (() => {
+                      const isCardItem = /(كرت|كروت|بطاق|kartvizit)/i.test(`${safeProduct.nameAr || ''} ${safeProduct.nameTr || ''} ${safeProduct.printType || ''}`);
+                      const unitWord = isAr ? (isCardItem ? 'كرت' : 'قطعة') : 'Adet';
+                      const currentQty = Math.max(1, quantity || 1);
+                      const totalPackCount = currentQty * qtyRule.step;
+                      return (
+                        <span className="text-[10px] font-bold text-amber-800 bg-amber-100/90 px-2 py-0.5 rounded-md border border-amber-200/90 whitespace-nowrap mt-0.5">
+                          {isAr
+                            ? `(${currentQty} = ${totalPackCount} ${unitWord})`
+                            : `(${currentQty} = ${totalPackCount} ${unitWord})`}
+                        </span>
+                      );
+                    })()}
+                  </div>
+                  <div dir="ltr" className="flex items-center bg-white border border-slate-200 rounded-lg overflow-hidden h-8 shadow-2xs">
+                    <button
+                      type="button"
+                      onClick={() => setQuantity(Math.max(1, (quantity || 1) - 1))}
+                      disabled={(quantity || 1) <= 1}
+                      className="w-7 hover:bg-slate-50 text-slate-500 font-bold text-xs border-r h-full transition disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer flex items-center justify-center"
+                    >
+                      -
+                    </button>
+                    <input
+                      type="number"
+                      min={1}
+                      step={1}
+                      max="999999"
+                      value={quantity || ''}
+                      onFocus={(e) => e.target.select()}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        if (raw === '') {
+                          setQuantity(0);
+                          return;
+                        }
+                        const val = parseInt(raw, 10);
+                        if (!isNaN(val)) {
+                          setQuantity(Math.max(0, val));
+                        }
+                      }}
+                      onBlur={() => {
+                        if (!quantity || quantity < 1) {
+                          setQuantity(1);
+                        }
+                      }}
+                      className="w-12 sm:w-14 text-center font-bold font-mono text-xs text-slate-800 bg-transparent focus:outline-none focus:ring-1 focus:ring-orange-500 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none cursor-text select-all"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setQuantity((quantity || 1) + 1)}
+                      className="w-7 hover:bg-slate-50 text-slate-500 font-bold text-xs border-l h-full transition cursor-pointer flex items-center justify-center"
+                    >
+                      +
+                    </button>
+                  </div>
                 </div>
               </div>
             </div>
 
-            {/* Desktop Action Buttons */}
-            <div className="flex items-center gap-2.5 w-full pt-2.5 border-t border-slate-200/60">
+            {/* Urgency Badge: Production Time / Duration */}
+            {displayProductionDuration && (
+              <div className="flex items-center gap-2 bg-emerald-50/90 border border-emerald-200/80 rounded-xl px-2.5 py-1.5 text-[11px] font-bold text-emerald-900 shadow-2xs">
+                <i className="fas fa-box text-emerald-700 text-xs shrink-0"></i>
+                <div className="flex flex-wrap items-center gap-1.5 leading-tight">
+                  <span className="font-bold text-emerald-800">
+                    {isAr 
+                      ? `جاهز خلال ${formatDurationWithShipping(displayProductionDuration, 'ar')}`
+                      : formatDurationWithShipping(displayProductionDuration, 'tr')}
+                  </span>
+                  <span className="text-[10px] text-emerald-700/80 font-normal">
+                    {isAr ? '• إنتاج وتسليم سريع' : '• Hızlı üretim ve kargo'}
+                  </span>
+                </div>
+              </div>
+            )}
+
+            {/* Action Buttons */}
+            <div className="hidden md:flex items-center gap-2 w-full pt-2 border-t border-slate-200/60">
               {/* Favorite Heart Button */}
               {toggleFavorite && (
                 <button
                   type="button"
                   onClick={() => toggleFavorite(product.id)}
-                  className="h-10 w-10 rounded-lg border border-slate-200 bg-white hover:bg-rose-50 hover:border-rose-200 text-slate-400 hover:text-rose-500 flex items-center justify-center transition shrink-0 cursor-pointer"
+                  className="h-10 w-10 rounded-xl border border-slate-200 bg-white hover:bg-rose-50 hover:border-rose-200 text-slate-400 hover:text-rose-500 flex items-center justify-center transition shrink-0 cursor-pointer shadow-2xs active:scale-95"
                   title={isAr ? 'إضافة للمفضلة' : 'Favorilere Ekle'}
                 >
-                  <i className={`${favorites?.some(f => String(f) === String(product.id)) ? 'fas text-rose-500 scale-110' : 'far text-slate-400'} fa-heart text-base transition-transform`}></i>
+                  <i className={`${favorites?.some(f => String(f) === String(product.id)) ? 'fas text-rose-500 scale-110' : 'far text-slate-400'} fa-heart text-sm transition-transform`}></i>
                 </button>
               )}
 
-              {/* Add to Cart (Primary Orange) */}
+              {/* Add to Cart (Primary Solid Burnt Orange) */}
               <button
                 type="button"
                 onClick={handleAddToCartClick}
-                className="flex-1 h-10 bg-orange-500 hover:bg-orange-600 text-white font-bold text-xs rounded-lg flex items-center justify-center gap-1.5 transition cursor-pointer"
+                className="flex-1 h-10 bg-orange-600 hover:bg-orange-700 text-white font-bold text-xs sm:text-sm rounded-xl flex items-center justify-center gap-1.5 transition cursor-pointer shadow-sm active:scale-98"
               >
                 <i className="fas fa-shopping-cart text-xs"></i>
                 <span>{isAr ? 'إضافة إلى السلة' : 'Sepete Ekle'}</span>
               </button>
 
-              {/* Elegant iOS-Style Design Service Option Button */}
+              {/* Buy Now (White with Burnt Orange Outline) */}
               <button
                 type="button"
-                onClick={() => setDesignOption(designOption === 'request_service' ? 'upload' : 'request_service')}
-                className={`flex-1 h-10 px-3 rounded-lg border flex items-center justify-center gap-2 cursor-pointer select-none text-xs font-bold transition-all active:scale-98 ${
-                  designOption === 'request_service'
-                    ? 'bg-amber-50 border-amber-500 text-amber-950 ring-1 ring-amber-400'
-                    : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100 hover:border-slate-300'
-                }`}
+                onClick={(e) => {
+                  e.preventDefault();
+                  handleAddToCartClick();
+                  if (setPage) setPage('checkout');
+                }}
+                className="flex-1 h-10 bg-white hover:bg-orange-50/50 text-orange-600 border border-orange-600 font-bold text-xs sm:text-sm rounded-xl flex items-center justify-center gap-1.5 transition cursor-pointer shadow-2xs active:scale-98"
               >
-                <div className={`w-4 h-4 rounded-full border flex items-center justify-center text-[9px] transition-colors ${
-                  designOption === 'request_service'
-                    ? 'bg-amber-500 border-amber-500 text-white'
-                    : 'border-slate-300 bg-white'
-                }`}>
-                  {designOption === 'request_service' && <i className="fas fa-check"></i>}
-                </div>
-                <span className="flex items-center gap-1.5">
-                  <span className="text-sm">🎨</span>
-                  <span>{isAr ? 'طلب تصميم احترافي' : 'Tasarım Desteği İste'}</span>
-                </span>
+                <i className="fas fa-bolt text-xs"></i>
+                <span>{isAr ? 'اشترِ الآن' : 'Hemen Satın Al'}</span>
               </button>
             </div>
-          </div>
 
-        </div>
-      </div>
-
-      {/* 3. Detailed Tabs Area: Technical Specs, Guidelines, and Reviews */}
-      <div id="product-tabs-section" className="bg-white rounded-3xl border border-slate-200/80 p-4 md:p-6 shadow-xs mt-8">
-        
-        {/* Tab Headers */}
-        <div className="flex border-b border-slate-100 pb-3 gap-4 md:gap-8 text-xs md:text-sm font-bold overflow-x-auto scrollbar-none whitespace-nowrap">
-          <button
-            type="button"
-            onClick={() => setActiveTab('specs')}
-            className={`pb-3 transition relative shrink-0 ${activeTab === 'specs' ? 'text-blue-600 font-extrabold after:absolute after:bottom-[-12px] after:left-0 after:w-full after:h-0.5 after:bg-blue-600' : 'text-slate-500 hover:text-slate-800'}`}
-          >
-            {isAr ? '📋 المواصفات الفنية' : '📋 Teknik Özellikler'}
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('instructions')}
-            className={`pb-3 transition relative shrink-0 ${activeTab === 'instructions' ? 'text-blue-600 font-extrabold after:absolute after:bottom-[-12px] after:left-0 after:w-full after:h-0.5 after:bg-blue-600' : 'text-slate-500 hover:text-slate-800'}`}
-          >
-            {isAr ? '💡 تعليمات تجهيز الملفات' : '💡 Dosya Hazırlama Rehberi'}
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('reviews')}
-            className={`pb-3 transition relative shrink-0 ${activeTab === 'reviews' ? 'text-blue-600 font-extrabold after:absolute after:bottom-[-12px] after:left-0 after:w-full after:h-0.5 after:bg-blue-600' : 'text-slate-500 hover:text-slate-800'}`}
-          >
-            {isAr ? `⭐ تقييمات العملاء (${ratingData.count})` : `⭐ Değerlendirmeler (${ratingData.count})`}
-          </button>
-        </div>
-
-        {/* Tab Contents */}
-        <div className="pt-6 text-start text-xs md:text-sm text-slate-600 leading-relaxed">
-          {activeTab === 'specs' && (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-              <div className="space-y-3">
-                <h4 className="font-extrabold text-slate-800 text-sm">{isAr ? '📋 المواصفات الفنية الخاصة بالمنتج:' : '📋 Ürüne Özel Teknik Özellikler:'}</h4>
-                <ul className="list-disc list-inside space-y-1.5 text-slate-500">
-                  {getProductSpecs(product.id, product.catId, isAr).map((spec, i) => (
-                    <li key={i}>{spec}</li>
-                  ))}
-                </ul>
-              </div>
-              <div className="bg-slate-50 rounded-2xl p-4 border border-slate-100 space-y-2">
-                <h4 className="font-extrabold text-slate-800 text-xs flex items-center gap-1.5">
-                  <i className="fas fa-shipping-fast text-orange-500"></i>
-                  {isAr ? 'معلومات التوصيل والإنتاج السريع:' : 'Üretim ve Teslimat Süreci:'}
-                </h4>
-                <p className="text-[11px] text-slate-400">
-                  {isAr 
-                    ? 'يستغرق العمل الإنتاجي وتدقيق التصاميم من 24 إلى 48 ساعة كحد أقصى، ويتم شحن البضائع عبر كبرى شركات الشحن المحلية (Aras, MNG, Yurtiçi) لتصلكم لباب المكتب في كافة المدن التركية.'
-                    : 'Baskı onayının ardından 24-48 saat içinde üretim tamamlanır. MNG, Aras ve Yurtiçi kargo ile kapınıza teslim edilir.'}
-                </p>
-              </div>
-            </div>
-          )}
-
-          {activeTab === 'instructions' && (
-            <div className="bg-amber-50/30 border border-amber-200/50 rounded-2xl p-4 md:p-5 space-y-3">
-              <h4 className="font-extrabold text-amber-900 text-sm flex items-center gap-1.5">
-                <i className="fas fa-exclamation-triangle text-amber-500"></i>
-                {isAr ? 'كيف تجهز تصميمك للطباعة؟' : 'Baskı Dosyanızı Nasıl Hazırlamalısınız?'}
-              </h4>
-              <p className="text-slate-700 text-xs">
-                {isAr 
-                  ? 'يرجى رفع الملفات بصيغة (PDF, AI, PSD, SVG) أو صور عالية الدقة (JPG, PNG). تأكد من تحويل نظام الألوان في برنامج التصميم إلى CMYK لضمان تطابق الألوان المطبوعة مع الشاشة بالكامل.'
-                  : 'Lütfen dosyalarınızı PDF, AI, PSD veya SVG formatında yükleyin. Renk uyumsuzluğunu önlemek için tasarım programında renk profilini CMYK yapmayı unutmayın.'}
-              </p>
-              <div className="flex gap-4 text-[11px] font-bold text-amber-800 pt-1.5">
-                <span>📏 {isAr ? 'تأكد من ترك 3 ملم أمان قص' : '3 mm taşma payı bırakın'}</span>
-                <span>🎨 {isAr ? 'الدقة المفضلة: 300 DPI' : 'Önerilen Çözünürlük: 300 DPI'}</span>
-              </div>
-            </div>
-          )}
-
-          {activeTab === 'reviews' && (
-            <div className="space-y-6">
-              
-              {/* Review input Form */}
-              <form onSubmit={handleSubmitReview} className="bg-slate-50 border border-slate-200 rounded-2xl p-4 md:p-5 space-y-4">
-                <h4 className="font-extrabold text-slate-800 text-xs md:text-sm">
-                  {isAr ? '✍️ شاركنا رأيك وتقييمك للمنتج:' : '✍️ Ürünü Değerlendirin:'}
-                </h4>
-
-                {ratingSuccess && (
-                  <div className="bg-emerald-50 border border-emerald-200 p-3 rounded-xl text-emerald-800 text-xs font-bold">
-                    🎉 {isAr ? 'نشكرك على تقييمك! تم حفظ التقييم بنجاح وعرضه على الصفحة.' : 'Değerlendirmeniz başarıyla kaydedildi! Teşekkür ederiz.'}
-                  </div>
-                )}
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  {currentUser ? (
-                    <div className="flex flex-col justify-center text-start">
-                      <span className="text-[11px] font-bold text-slate-500 block mb-1">
-                        {isAr ? '👤 كاتب التقييم:' : '👤 Değerlendiren:'}
+            {/* Delivery & Shipping Estimation Box */}
+            {!isDigital && (
+              <div className="bg-white border border-slate-200/90 rounded-2xl p-3.5 sm:p-4 space-y-2.5 shadow-2xs mt-3 text-start">
+                {/* 1. Destination address selector row */}
+                <div className="relative">
+                  <div 
+                    onClick={() => setIsCitySelectorOpen(!isCitySelectorOpen)}
+                    className="flex items-center justify-between cursor-pointer hover:bg-slate-50 p-2 rounded-xl border border-slate-100 transition select-none"
+                    title={isAr ? 'اضغط لتغيير عنوان ومدينة التسليم' : 'Teslimat şehrini değiştirmek için tıklayın'}
+                  >
+                    <span className="text-slate-600 text-xs font-black flex items-center gap-1.5">
+                      <i className="fas fa-truck text-orange-500 text-xs"></i>
+                      <span>{isAr ? 'عنوان التسليم:' : 'Teslimat Adresi:'}</span>
+                    </span>
+                    
+                    <div className="flex items-center gap-1.5 text-xs font-extrabold text-orange-600 bg-orange-50 px-2.5 py-1 rounded-lg border border-orange-200 shadow-2xs">
+                      <i className="fas fa-map-marker-alt text-orange-500 text-xs"></i>
+                      <span>
+                        {destinationCity
+                          ? (destinationDistrict ? `${destinationDistrict}, ${destinationCity}` : destinationCity)
+                          : (isAr ? 'اختر المدينة / العنوان' : 'Şehir / Adres Seçin')}
                       </span>
-                      <span className="text-xs font-black text-slate-800 bg-slate-100/80 px-3 py-2.5 rounded-xl border border-slate-200/40 inline-flex items-center gap-1.5">
-                        <i className="fas fa-user-check text-emerald-600"></i>
-                        {currentUser.name}
-                      </span>
+                      <i className={`fas fa-chevron-${isAr ? 'left' : 'right'} text-[10px] text-orange-400`}></i>
                     </div>
-                  ) : (
-                    <div className="text-start">
-                      <label className="block text-slate-600 font-bold mb-1 text-[11px]">
-                        {isAr ? 'الاسم بالكامل:' : 'Adınız Soyadınız:'}
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        value={userName}
-                        onChange={(e) => setUserName(e.target.value)}
-                        placeholder={isAr ? 'علاء الديري' : 'Alaa'}
-                        className="w-full bg-white text-xs rounded-xl border border-slate-200 p-2.5 outline-none focus:border-blue-600"
-                      />
+                  </div>
+
+                  {/* Interactive Dropdown to switch Turkish provinces & districts */}
+                  {isCitySelectorOpen && (
+                    <div className="absolute end-0 top-full mt-2 w-80 bg-white border border-slate-200 rounded-2xl p-3 shadow-2xl z-50 animate-scale-in space-y-2">
+                      <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+                        <span className="text-xs font-black text-slate-900 flex items-center gap-1.5">
+                          <i className="fas fa-map-marker-alt text-orange-600 text-xs"></i>
+                          <span>{isAr ? 'اختر مدينة وعنوان التسليم:' : 'Teslimat Şehrini Seçin:'}</span>
+                        </span>
+                        <button 
+                          type="button"
+                          onClick={() => setIsCitySelectorOpen(false)}
+                          className="text-slate-400 hover:text-slate-600 text-xs font-bold w-6 h-6 rounded-full hover:bg-slate-100 flex items-center justify-center cursor-pointer"
+                        >
+                          ✕
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-1.5 max-h-56 overflow-y-auto scrollbar-thin">
+                        {[
+                          { city: 'Mersin', district: 'Toroslar', ar: 'مرسين (طوروسلار)' },
+                          { city: 'Mersin', district: 'Akdeniz', ar: 'مرسين (أكدنيز)' },
+                          { city: 'Mersin', district: 'Mezitli', ar: 'مرسين (مزتلي)' },
+                          { city: 'Mersin', district: 'Yenişehir', ar: 'مرسين (ينيشهير)' },
+                          { city: 'Mersin', district: 'Tarsus', ar: 'مرسين (طرسوس)' },
+                          { city: 'Adana', district: 'Seyhan', ar: 'أضنة (سيهان)' },
+                          { city: 'İstanbul', district: 'Fatih', ar: 'إسطنبول (الفاتح)' },
+                          { city: 'İstanbul', district: 'Esenyurt', ar: 'إسطنبول (إيسنيورت)' },
+                          { city: 'İstanbul', district: 'Başakşehir', ar: 'إسطنبول (باشاك شهير)' },
+                          { city: 'İstanbul', district: 'Şişli', ar: 'إسطنبول (شيشلي)' },
+                          { city: 'Ankara', district: 'Çankaya', ar: 'أنقرة (شانكايا)' },
+                          { city: 'İzmir', district: 'Konak', ar: 'إزمير (كوناك)' },
+                          { city: 'Gaziantep', district: 'Şahinbey', ar: 'غازي عنتاب' },
+                          { city: 'Antalya', district: 'Muratpaşa', ar: 'أنطاليا' },
+                          { city: 'Bursa', district: 'Osmangazi', ar: 'بورصة' },
+                          { city: 'Hatay', district: 'Antakya', ar: 'هاتاي (أنطاكيا)' },
+                          { city: 'Konya', district: 'Selçuklu', ar: 'قونية' },
+                          { city: 'Kayseri', district: 'Melikgazi', ar: 'قيصري' },
+                          { city: 'KSA', district: 'Riyadh', ar: 'المملكة العربية السعودية' },
+                          { city: 'UAE', district: 'Dubai', ar: 'الإمارات العربية المتحدة' },
+                          { city: 'Qatar', district: 'Doha', ar: 'دولة قطر' },
+                        ].map((loc, idx) => (
+                          <button
+                            key={idx}
+                            type="button"
+                            onClick={() => {
+                              setDestinationCity(loc.city);
+                              setDestinationDistrict(loc.district);
+                              try {
+                                localStorage.setItem('alaa_selected_city', loc.city);
+                                localStorage.setItem('alaa_selected_district', loc.district);
+                                localStorage.setItem('alaa_selected_country', (loc.city === 'KSA' || loc.city === 'UAE' || loc.city === 'Qatar') ? loc.city : 'TR');
+                              } catch (_) {}
+                              setIsCitySelectorOpen(false);
+                            }}
+                            className={`px-2.5 py-2 rounded-xl text-start text-[11px] font-extrabold transition flex items-center justify-between cursor-pointer ${
+                              destinationCity === loc.city && destinationDistrict === loc.district
+                                ? 'bg-orange-50 text-orange-600 border border-orange-200 shadow-2xs'
+                                : 'hover:bg-slate-50 text-slate-700 border border-transparent'
+                            }`}
+                          >
+                            <span className="truncate">{isAr ? loc.ar : `${loc.city} (${loc.district})`}</span>
+                            {destinationCity === loc.city && destinationDistrict === loc.district && (
+                              <i className="fas fa-check text-[10px] text-orange-600 shrink-0"></i>
+                            )}
+                          </button>
+                        ))}
+                      </div>
                     </div>
                   )}
-                  <div className="text-start">
-                    <label className="block text-slate-600 font-bold mb-1 text-[11px]">
-                      {isAr ? 'التقييم بالنجوم:' : 'Yıldız Puanı:'}
-                    </label>
-                    <div className="flex items-center gap-1.5 pt-1.5">
-                      {[1, 2, 3, 4, 5].map((star) => (
-                        <button
-                          key={star}
-                          type="button"
-                          onClick={() => setUserRating(star)}
-                          className="text-lg focus:outline-none transition transform hover:scale-110"
-                        >
-                          <i className={`${userRating >= star ? 'fas' : 'far'} fa-star text-yellow-400`}></i>
-                        </button>
-                      ))}
-                    </div>
-                  </div>
                 </div>
 
-                <div className="text-start">
-                  <label className="block text-slate-600 font-bold mb-1 text-[11px]">
-                    {isAr ? 'ملاحظاتك أو تعليقك:' : 'Yorumunuz:'}
-                  </label>
-                  <textarea
-                    rows={2}
-                    value={userComment}
-                    onChange={(e) => setUserComment(e.target.value)}
-                    placeholder={isAr ? 'اكتب رأيك الصادق في جودة المنتج ووضوح الطباعة والتوصيل...' : 'Ürün kalitesi, teslimat hızı ve deneyiminiz hakkında yazın...'}
-                    className="w-full bg-white text-xs rounded-xl border border-slate-200 p-2.5 outline-none focus:border-blue-600 resize-none"
+                {/* 2. Textual Mathematical Duration Summary & Exact Layout */}
+                <div className="pt-2 border-t border-slate-100">
+                  <ShippingDeliveryEstimateBox
+                    isShipping={!shippingCalculation.isMersin}
+                    daysCount={shippingCalculation.isMersin ? shippingCalculation.productionDays : shippingCalculation.transitDays}
+                    deliveryDateStr={shippingCalculation.deliveryDateText}
+                    lang={lang}
                   />
                 </div>
-
-                {/* 📸 Image Upload in Reviews */}
-                <div className="space-y-1.5 text-start">
-                  <label className="block text-slate-600 font-bold text-[11px]">
-                    {isAr ? '📸 إرفاق صورة مع التقييم (اختياري):' : '📸 Değerlendirmeye Fotoğraf Ekle (Opsiyonel):'}
-                  </label>
-                  <div className="flex flex-wrap items-center gap-3">
-                    <label className="bg-white hover:bg-slate-100 border border-slate-200 hover:border-blue-600 rounded-xl px-4 py-2.5 text-xs font-bold transition flex items-center gap-2 cursor-pointer shadow-xs select-none">
-                      <i className={`fas ${isUploadingReviewImage ? 'fa-spinner fa-spin text-orange-500' : 'fa-camera text-blue-600'}`}></i>
-                      <span>{isUploadingReviewImage ? (isAr ? 'جاري الرفع...' : 'Yükleniyor...') : (isAr ? 'اختر صورة...' : 'Fotoğraf Seç...')}</span>
-                      <input 
-                        type="file" 
-                        accept="image/*" 
-                        className="hidden" 
-                        onChange={handleReviewImageChange} 
-                        disabled={isUploadingReviewImage}
-                      />
-                    </label>
-                    {reviewImageName && (
-                      <div className="flex items-center gap-1.5 bg-slate-100 px-3 py-1.5 rounded-lg border border-slate-200/50">
-                        {reviewImage && (
-                          <img 
-                            src={reviewImage} 
-                            alt="review thumbnail" 
-                            className="w-6 h-6 rounded-md object-cover border border-slate-300"
-                            referrerPolicy="no-referrer" loading="lazy" decoding="async" />
-                        )}
-                        <span className="text-[10px] font-bold text-slate-600 truncate max-w-[120px]">{reviewImageName}</span>
-                        <button 
-                          type="button" 
-                          onClick={() => { setReviewImage(""); setReviewImageName(""); }} 
-                          className="text-red-500 hover:text-red-700 font-bold text-xs"
-                        >
-                          <i className="fas fa-times-circle"></i>
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                <div className="text-start">
-                  <button
-                    type="submit"
-                    className="bg-blue-600 hover:bg-blue-700 text-white font-extrabold text-xs px-4 py-2.5 rounded-xl transition cursor-pointer shadow-xs hover:shadow-md"
-                  >
-                    {isAr ? 'إرسال التقييم' : 'Değerlendirmeyi Gönder'}
-                  </button>
-                </div>
-              </form>
-
-              {/* Reviews List */}
-              <div className="space-y-4 pt-2">
-                <span className="text-xs font-extrabold text-slate-700 block">
-                  {isAr ? '💬 آراء وتجارب المشترين السابقة:' : '💬 Diğer Müşteri Değerlendirmeleri:'}
-                </span>
-
-                {!ratingData?.reviews || ratingData.reviews.length === 0 ? (
-                  <p className="text-xs text-slate-400 italic">
-                    {isAr ? 'لا توجد تعليقات مكتوبة لهذا المنتج حتى الآن. كن أول من يكتب رأيه!' : 'Henüz yazılı yorum bulunmuyor. İlk yorumu siz yazın!'}
-                  </p>
-                ) : (
-                  <div className="space-y-3">
-                    {ratingData.reviews.map((rev, index) => (
-                      <div key={index} className="bg-slate-50 border border-slate-100 rounded-2xl p-3.5 space-y-1.5 text-start">
-                        <div className="flex justify-between items-center">
-                          <span className="font-extrabold text-slate-800 text-xs flex items-center gap-1">
-                            <i className="far fa-user text-[10px] text-slate-400"></i>
-                            {rev.name}
-                          </span>
-                          <div className="flex text-yellow-400 text-[10px] gap-0.5">
-                            {[1, 2, 3, 4, 5].map((s) => (
-                              <i key={s} className={`${rev.rating >= s ? 'fas' : 'far'} fa-star`}></i>
-                            ))}
-                          </div>
-                        </div>
-                        {rev.comment && (
-                          <p className="text-[11px] md:text-xs text-slate-600 italic">
-                            "{rev.comment}"
-                          </p>
-                        )}
-                        {rev.image && (
-                          <div className="mt-2.5">
-                            <img 
-                              src={rev.image} 
-                              alt="Customer uploaded review" 
-                              className="max-w-[150px] max-h-[150px] rounded-xl object-cover border border-slate-200 shadow-xs hover:shadow-md transition duration-300"
-                              referrerPolicy="no-referrer" loading="lazy" decoding="async" />
-                          </div>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                )}
               </div>
+            )}
+          </div>
 
-            </div>
-          )}
         </div>
-
       </div>
 
-      {/* 4. Cross-Selling Carousel ("منتجات قد تعجبك" - Clean Horizontal Slider) */}
-      {relatedProducts.length > 0 && (
-        <div className="mt-8 space-y-4 text-start">
-          <h3 className="text-sm md:text-base font-black text-slate-800 flex items-center gap-2">
-            <i className="fas fa-shopping-bag text-orange-500"></i>
-            <span>{isAr ? 'منتجات قد تعجبك' : 'Beğenebileceğiniz Ürünler'}</span>
-          </h3>
+      {/* 👑 Admin Live Bottom Details & Technical Specs Inline Editor */}
+      {isAdminUser && isAdminEditMode && (
+        <div className="mt-4 bg-slate-100/90 border-2 border-slate-300 rounded-2xl p-4 text-start shadow-2xs">
+          <button
+            type="button"
+            onClick={() => setIsBottomSpecsAdminOpen(!isBottomSpecsAdminOpen)}
+            className="w-full flex items-center justify-between text-xs sm:text-sm font-black text-slate-950 cursor-pointer"
+          >
+            <span className="flex items-center gap-2">
+              <i className="fas fa-sliders text-orange-600"></i>
+              <span>{isAr ? 'تعديل المواصفات الفنية، تعليمات الملفات، والوصف الموسّع (القسم السفلي للصفحة)' : 'Alt Bölüm Teknik Özellikler ve Genişletilmiş Açıklamayı Düzenle'}</span>
+            </span>
+            <i className={`fas fa-chevron-${isBottomSpecsAdminOpen ? 'up' : 'down'} text-xs text-slate-700`}></i>
+          </button>
 
-          <div className="flex gap-3.5 overflow-x-auto pb-4 pt-1 snap-x scrollbar-none no-scrollbar -mx-2 px-2">
-            {relatedProducts.map((p) => {
-              const itemPrice = p.price || (p.variants && p.variants[0]?.price) || 275;
-              return (
-                <div
-                  key={p.id}
-                  className="w-[160px] sm:w-[200px] shrink-0 bg-white border border-slate-200/80 rounded-2xl p-3 shadow-2xs hover:shadow-md transition duration-300 flex flex-col justify-between snap-start relative group"
-                >
-                  {/* Heart button */}
-                  {toggleFavorite && (
-                    <button 
-                      type="button"
-                      onClick={(e) => { e.stopPropagation(); toggleFavorite(p.id); }}
-                      className="absolute top-4 left-4 w-7 h-7 bg-white/90 backdrop-blur-xs rounded-full shadow-xs flex items-center justify-center text-rose-500 z-10"
-                    >
-                      <i className={`${favorites?.some(f => String(f) === String(p.id)) ? 'fas text-rose-500 scale-110' : 'far text-slate-400'} fa-heart text-xs transition-transform`}></i>
-                    </button>
-                  )}
-
-                  {/* Thumbnail */}
-                  <div 
-                    onClick={() => onOpenProductModal(p)}
-                    className="aspect-square rounded-xl bg-slate-50 overflow-hidden mb-2.5 cursor-pointer"
-                  >
-                    <img 
-                      src={p.image} 
-                      alt={isAr ? p.nameAr : p.nameTr} 
-                      className="w-full h-full object-cover group-hover:scale-105 transition duration-500" loading="lazy" decoding="async" />
-                  </div>
-
-                  <div className="space-y-1.5 flex-1 flex flex-col justify-between">
-                    <h4 
-                      onClick={() => onOpenProductModal(p)}
-                      className="font-bold text-slate-800 text-xs line-clamp-2 leading-snug cursor-pointer hover:text-orange-600 transition"
-                    >
-                      {isAr ? p.nameAr : p.nameTr}
-                    </h4>
-
-                    {/* Low price badge indicator */}
-                    <p className="text-[9px] font-black text-rose-600 bg-rose-50 px-1.5 py-0.5 rounded w-max">
-                      {isAr ? 'الأقل سعراً خلال 10 أيام' : 'Son 10 Günün En Düşük Fiyatı'}
-                    </p>
-
-                    <div className="pt-1">
-                      <div className="flex items-baseline gap-1">
-                        <span className="text-xs font-bold text-slate-400 line-through">
-                          TL {Math.ceil(itemPrice * 1.15)}
-                        </span>
-                        <span className="text-sm font-black text-orange-600 font-mono">
-                          TL {itemPrice}
-                        </span>
-                      </div>
-                    </div>
-
-                    {/* Quick Add to Cart Button */}
+          {isBottomSpecsAdminOpen && (
+            <div className="mt-3 pt-3 border-t border-slate-200 space-y-3 animate-fade-in">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="sm:col-span-2">
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="block text-[11px] font-black text-slate-800">
+                      {isAr ? 'الوصف الموسّع الشامل (عربي):' : 'Genişletilmiş Açıklama (Arapça):'}
+                    </label>
                     <button
                       type="button"
-                      onClick={() => {
-                        addToCart({
-                          id: Date.now().toString(),
-                          productId: p.id,
-                          productName: isAr ? p.nameAr : p.nameTr,
-                          price: itemPrice,
-                          quantity: 1,
-                          image: p.image
-                        });
-                        alert(isAr ? 'تمت إضافة المنتج إلى السلة! 🛒' : 'Ürün sepete eklendi! 🛒');
-                      }}
-                      className="w-full mt-2 bg-white hover:bg-orange-500 hover:text-white text-orange-600 border border-orange-500 font-black text-[11px] py-1.5 px-2 rounded-xl transition cursor-pointer active:scale-95 shadow-2xs"
+                      onClick={() => handleAiEnhanceField('expandedDescAr', product.expandedDescAr || product.descAr)}
+                      disabled={aiLoadingField === 'expandedDescAr'}
+                      className="px-2.5 py-1 bg-slate-900 hover:bg-slate-800 text-white font-black text-[11px] rounded-lg flex items-center gap-1 shadow-2xs transition cursor-pointer disabled:opacity-50"
                     >
-                      {isAr ? 'إضافة إلى السلة' : 'İlave Et / Sepete Ekle'}
+                      {aiLoadingField === 'expandedDescAr' ? (
+                        <i className="fas fa-spinner fa-spin text-[10px]"></i>
+                      ) : (
+                        <i className="fas fa-wand-magic-sparkles text-amber-300 text-[10px]"></i>
+                      )}
+                      <span>{isAr ? 'AI توليد/تحسين الوصف' : 'AI Açıklama Üret'}</span>
                     </button>
                   </div>
+                  <textarea
+                    rows={3}
+                    value={product.expandedDescAr || ''}
+                    onChange={(e) => updateLiveField('expandedDescAr', e.target.value)}
+                    placeholder={isAr ? 'شرح تفصيلي موسّع يظهر في قسم تفاصيل المنتج...' : 'Detaylı açıklama...'}
+                    className="w-full bg-white border border-slate-300 rounded-xl p-2.5 text-xs text-slate-800 outline-none"
+                  />
                 </div>
-              );
-            })}
-          </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="block text-[11px] font-black text-slate-800">
+                      {isAr ? 'المواصفات الفنية (كل ميزة في سطر):' : 'Teknik Özellikler (Her satıra bir özellik):'}
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => handleAiEnhanceField('specifications', Array.isArray(product.specifications) ? product.specifications.join('\n') : product.specifications)}
+                      disabled={aiLoadingField === 'specifications'}
+                      className="px-2.5 py-1 bg-slate-900 hover:bg-slate-800 text-white font-black text-[11px] rounded-lg flex items-center gap-1 shadow-2xs transition cursor-pointer disabled:opacity-50"
+                    >
+                      {aiLoadingField === 'specifications' ? (
+                        <i className="fas fa-spinner fa-spin text-[10px]"></i>
+                      ) : (
+                        <i className="fas fa-wand-magic-sparkles text-amber-300 text-[10px]"></i>
+                      )}
+                      <span>{isAr ? 'AI توليد المواصفات' : 'AI Özellikler'}</span>
+                    </button>
+                  </div>
+                  <textarea
+                    rows={3}
+                    value={product.specifications || ''}
+                    onChange={(e) => updateLiveField('specifications', e.target.value)}
+                    placeholder={isAr ? 'دقة طباعة عالية...\nمقاومة للماء والعوامل الجوية...' : 'Teknik özellikler...'}
+                    className="w-full bg-white border border-slate-300 rounded-xl p-2.5 text-xs text-slate-800 outline-none"
+                  />
+                </div>
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="block text-[11px] font-black text-slate-800">
+                      {isAr ? 'تعليمات تجهيز ملف الطباعة:' : 'Baskı Dosyası Talimatları:'}
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => handleAiEnhanceField('fileInstructions', Array.isArray(product.fileInstructions) ? product.fileInstructions.join('\n') : (product.fileInstructions || ''))}
+                      disabled={aiLoadingField === 'fileInstructions'}
+                      className="px-2.5 py-1 bg-slate-900 hover:bg-slate-800 text-white font-black text-[11px] rounded-lg flex items-center gap-1 shadow-2xs transition cursor-pointer disabled:opacity-50"
+                    >
+                      {aiLoadingField === 'fileInstructions' ? (
+                        <i className="fas fa-spinner fa-spin text-[10px]"></i>
+                      ) : (
+                        <i className="fas fa-wand-magic-sparkles text-amber-300 text-[10px]"></i>
+                      )}
+                      <span>{isAr ? 'AI توليد التعليمات' : 'AI Talimatlar'}</span>
+                    </button>
+                  </div>
+                  <textarea
+                    rows={3}
+                    value={product.fileInstructions || ''}
+                    onChange={(e) => updateLiveField('fileInstructions', e.target.value)}
+                    placeholder={isAr ? 'يرجى إرسال الملف بصيغة PDF أو AI بدقة 300 DPI...' : 'Dosya hazırlama talimatları...'}
+                    className="w-full bg-white border border-slate-300 rounded-xl p-2.5 text-xs text-slate-800 outline-none"
+                  />
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
-      {/* 5. Contracts & Legal Agreements Accordion */}
-      <div className="mt-4 mb-1 bg-white border border-slate-200/80 rounded-2xl overflow-hidden shadow-2xs text-start">
-        <details className="group border-b border-slate-100">
-          <summary className="px-4 py-3 font-bold text-xs text-slate-800 flex justify-between items-center cursor-pointer select-none hover:bg-slate-50 transition">
-            <span className="flex items-center gap-2">
-              <i className="fas fa-file-contract text-slate-400"></i>
-              <span>{isAr ? 'العقود والشروط الفنية' : 'Sözleşmeler ve Şartlar'}</span>
-            </span>
-            <i className="fas fa-chevron-down text-xs text-slate-400 group-open:rotate-180 transition-transform"></i>
-          </summary>
-          <div className="px-4 py-3 bg-slate-50/50 text-[11px] text-slate-500 space-y-1.5 border-t border-slate-100">
-            <p>• {isAr ? 'تخضع كافة الطلبات لشروط مطابع علاء ريكلام المعتمدة في تركيا.' : 'Tüm siparişler Alâ Reklam onaylı matbaa şartlarına tabidir.'}</p>
-            <p>• {isAr ? 'يتم التدقيق الفني للأبعاد والقص قبل المباشرة بالطباعة.' : 'Ölçü ve kesim payları baskı öncesi kontrol edilir.'}</p>
-          </div>
-        </details>
-
-        <details className="group border-b border-slate-100">
-          <summary className="px-4 py-3 font-bold text-xs text-slate-800 flex justify-between items-center cursor-pointer select-none hover:bg-slate-50 transition">
-            <span>{isAr ? 'عقد البيع عن بعد' : 'Mesafeli Satış Sözleşmesi'}</span>
-            <i className="fas fa-chevron-down text-xs text-slate-400 group-open:rotate-180 transition-transform"></i>
-          </summary>
-          <div className="px-4 py-3 bg-slate-50/50 text-[11px] text-slate-500 border-t border-slate-100">
-            {isAr 
-              ? 'وفقاً لقانون حماية المستهلك التركي رقم 6502، يخضع هذا المنتج لعقد البيع والتوريد الإلكتروني.' 
-              : '6502 sayılı Tüketicinin Korunması Hakkında Kanun uyarınca mesafeli satış sözleşmesine tabidir.'}
-          </div>
-        </details>
-
-        <details className="group">
-          <summary className="px-4 py-3 font-bold text-xs text-slate-800 flex justify-between items-center cursor-pointer select-none hover:bg-slate-50 transition">
-            <span>{isAr ? 'نموذج المعلومات الأولية' : 'Ön Bilgilendirme Formu'}</span>
-            <i className="fas fa-chevron-down text-xs text-slate-400 group-open:rotate-180 transition-transform"></i>
-          </summary>
-          <div className="px-4 py-3 bg-slate-50/50 text-[11px] text-slate-500 border-t border-slate-100">
-            {isAr 
-              ? 'يتضمن تفاصيل البائع، مواصفات المنتج المختارة، شروط الشحن، وآلية المراجعة.' 
-              : 'Satıcı bilgileri, ürün özellikleri, teslimat koşulları ve iade şartlarını içerir.'}
-          </div>
-        </details>
-      </div>
+      {/* 🌟 Complete Trendyol Product Page Flow (Matching Screenshot) */}
+      <TrendyolProductDetailsSection
+        product={safeProduct}
+        selectedVariant={selectedVariant}
+        lang={lang}
+        productExtraDetails={productExtraDetails}
+        productConceptBreakdown={productConceptBreakdown}
+        technicalSpecifications={technicalSpecifications}
+        fileInstructions={fileInstructions}
+        displayMaterial={displayMaterial}
+        displayEbat={displayEbat}
+        displayProductionDuration={displayProductionDuration}
+        resolvedDesc={resolvedDesc}
+        ratingData={ratingData}
+        userRating={userRating}
+        setUserRating={setUserRating}
+        userComment={userComment}
+        setUserComment={setUserComment}
+        userName={userName}
+        setUserName={setUserName}
+        currentUser={currentUser}
+        ratingSuccess={ratingSuccess}
+        handleSubmitReview={handleSubmitReview}
+        onOpenAskManager={() => setIsAskManagerOpen(true)}
+        onOpenSafetyModal={() => setIsSafetyModalOpen(true)}
+        onOpenFeedbackModal={() => setIsFeedbackModalOpen(true)}
+        similarProducts={similarProducts}
+        inspiredProducts={inspiredProducts}
+        shoppersAlsoViewedProducts={shoppersAlsoViewedProducts}
+        onOpenProductModal={onOpenProductModal}
+        addToCart={addToCart}
+        toggleFavorite={toggleFavorite}
+        favorites={favorites}
+        onCouponClaimed={(msg) => {
+          setActionError(msg);
+          setTimeout(() => setActionError(""), 3000);
+        }}
+        isAdminUser={isAdminUser}
+        isAdminEditMode={isAdminEditMode}
+        updateLiveField={updateLiveField}
+        onAiEnhanceField={handleAiEnhanceField}
+        aiLoadingField={aiLoadingField}
+      />
 
       {/* 6. Sticky Bottom Mobile Purchase Bar (Fixed at bottom-0, iOS & Trendyol Style) */}
       <div className="md:hidden fixed bottom-0 left-0 right-0 bg-white border-t border-slate-200 px-3.5 py-2.5 shadow-[0_-6px_25px_rgba(0,0,0,0.09)] z-[100] flex items-center justify-between gap-3">
@@ -1695,58 +2897,90 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
             {/* Trendyol Lowest 10-Days Price Highlight in Red */}
             <div className="flex items-center gap-1 text-[10px] font-black text-rose-600 leading-none mb-1">
               <span>{isAr ? 'أقل سعر لآخر 10 أيام!' : 'Son 10 Günün En Düşük Fiyatı!'}</span>
-              <i className="fas fa-info-circle text-[9px] text-rose-400"></i>
+              <i className="fas fa-info-circle text-[11px] text-rose-400"></i>
             </div>
 
-            {/* Price Line: Old Slashed Price + Current Bold Price + Currency */}
-            <div className="flex items-baseline gap-1 leading-none">
+            {/* Price Line: Old Slashed Price + Current Bold Price + Currency + KDV */}
+            <div dir="ltr" className="inline-flex items-baseline gap-1.5 leading-none flex-wrap">
               <span className="text-[11px] text-slate-400 line-through font-semibold font-mono">
                 {Math.round(totalCost * 1.15)} TL
               </span>
-              <span className="text-2xl sm:text-3xl font-black text-rose-600 font-mono tracking-tight">
-                {totalCost}
+              <span className="text-xl sm:text-2xl font-extrabold text-rose-600 font-mono tracking-tight">
+                {totalCost.toLocaleString('tr-TR')}
               </span>
-              <span className="text-base font-black text-rose-600 font-sans">
-                TL
+              <span className="text-sm font-black text-rose-600 font-sans">
+                TL <span dir="auto" className="text-[10px] font-bold text-slate-500">{unitLabel}</span>
               </span>
             </div>
-
-            {/* Free Shipping Badge */}
-            {isFreeShipping && (
-              <div className="flex items-center gap-1 text-[10px] font-black text-emerald-600 mt-0.5 leading-none">
-                <i className="fas fa-truck text-[9px]"></i>
-                <span>{isAr ? 'شحن مجاني' : 'Kargo Bedava'}</span>
+            {pricePerUnitSubtext && (
+              <div className="text-[9.5px] font-extrabold text-slate-500 leading-none mt-0.5">
+                {pricePerUnitSubtext}
               </div>
             )}
+
+            {/* Free Shipping & Production Urgency Badges */}
+            <div className="flex flex-col gap-0.5 mt-0.5">
+              {isFreeShipping && (
+                <div className="flex items-center gap-1 text-[10px] font-black text-emerald-600 leading-none">
+                  <i className="fas fa-truck text-[11px]"></i>
+                  <span>{isAr ? 'شحن مجاني' : 'Kargo Bedava'}</span>
+                </div>
+              )}
+              {displayProductionDuration && (
+                <div className="flex items-center gap-1 text-[9.5px] font-black text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded leading-none w-max">
+                  <i className="fas fa-box text-emerald-700 text-[10px]"></i>
+                  <span>
+                    {isAr 
+                      ? `خلال ${formatDurationWithShipping(displayProductionDuration, 'ar')}`
+                      : formatDurationWithShipping(displayProductionDuration, 'tr')}
+                  </span>
+                </div>
+              )}
+            </div>
           </div>
         </div>
 
-        {/* Action Buttons: Design Service Pill + Trendyol Style Add to Cart */}
-        <div className="flex-1 flex items-center gap-2">
-          {/* Elegant iOS-Style Design Option Toggle Button */}
+        {/* Action Buttons: Design Service Pill + Buy Now + Burnt Orange Add to Cart */}
+        <div className="flex-1 flex items-center gap-1.5 sm:gap-2">
+          {/* Design Option Toggle Button (Clean without hardcoded fee text) */}
           <button
             type="button"
             onClick={() => setDesignOption(designOption === 'request_service' ? 'upload' : 'request_service')}
-            className={`py-2.5 px-2.5 rounded-xl border flex items-center justify-center gap-1.5 cursor-pointer select-none text-[11px] font-bold transition active:scale-95 shrink-0 ${
+            className={`py-2 px-2.5 rounded-xl border flex items-center justify-center gap-1 cursor-pointer select-none text-[10.5px] font-bold transition active:scale-95 shrink-0 ${
               designOption === 'request_service'
-                ? 'bg-amber-500 text-slate-950 border-amber-500 shadow-2xs font-black'
+                ? 'bg-amber-500 text-slate-950 border-amber-500 shadow-2xs font-black ring-2 ring-amber-300'
                 : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
             }`}
-            title={isAr ? 'طلب تصميم احترافي' : 'Tasarım Desteği İste'}
+            title={isAr ? 'طلب خدمة تصميم احترافي' : 'Özel Tasarım İste'}
           >
-            <span className="text-xs">🎨</span>
-            <span className="whitespace-nowrap">{isAr ? 'تصميم' : 'Tasarım'}</span>
-            <i className={`fas text-[9px] ${designOption === 'request_service' ? 'fa-check text-slate-950' : 'fa-plus text-slate-400'}`}></i>
+            <i className={`fas fa-palette text-xs ${designOption === 'request_service' ? 'text-slate-950' : 'text-orange-600'}`}></i>
+            <span className="whitespace-nowrap hidden sm:inline">{isAr ? 'خدمة تصميم' : 'Özel Tasarım'}</span>
+            <span className="whitespace-nowrap sm:hidden">{isAr ? 'تصميم' : 'Tasarım'}</span>
+            <i className={`fas text-[11px] ${designOption === 'request_service' ? 'fa-check text-slate-950' : 'fa-plus text-slate-400'}`}></i>
           </button>
 
-          {/* Primary Add to Cart Button (Trendyol Vibrant Orange & Large) */}
+          {/* Buy Now (Direct Checkout) */}
+          <button
+            type="button"
+            onClick={(e) => {
+              e.preventDefault();
+              handleAddToCartClick();
+              if (setPage) setPage('checkout');
+            }}
+            className="bg-white hover:bg-orange-50 active:bg-orange-100 text-orange-600 border-2 border-orange-600 font-extrabold text-xs py-2.5 px-3 rounded-xl flex items-center justify-center gap-1 shadow-2xs transition active:scale-95 cursor-pointer shrink-0"
+          >
+            <i className="fas fa-bolt text-xs text-orange-600"></i>
+            <span className="whitespace-nowrap">{isAr ? 'اشترِ الآن' : 'Hemen Al'}</span>
+          </button>
+
+          {/* Primary Add to Cart Button */}
           <button
             type="button"
             onClick={handleAddToCartClick}
-            className="flex-1 bg-orange-500 hover:bg-orange-600 active:bg-orange-700 text-white font-black text-sm py-3 px-3 rounded-xl flex items-center justify-center gap-2 shadow-md shadow-orange-500/25 transition active:scale-95 cursor-pointer"
+            className="flex-1 bg-orange-600 hover:bg-orange-700 active:bg-orange-800 text-white font-extrabold text-xs sm:text-sm py-2.5 sm:py-3 px-2 sm:px-3 rounded-xl flex items-center justify-center gap-1.5 shadow-md shadow-orange-600/20 transition active:scale-95 cursor-pointer"
           >
-            <i className="fas fa-shopping-cart text-sm"></i>
-            <span className="whitespace-nowrap font-extrabold tracking-wide">{isAr ? 'إضافة إلى السلة' : 'Sepete Ekle'}</span>
+            <i className="fas fa-shopping-cart text-xs sm:text-sm"></i>
+            <span className="whitespace-nowrap font-extrabold tracking-wide">{isAr ? 'إضافة للسلة' : 'Sepete Ekle'}</span>
           </button>
         </div>
       </div>
@@ -1786,7 +3020,7 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
             {/* Content Body */}
             {managerQuestionSent ? (
               <div className="py-6 text-center space-y-3">
-                <div className="w-14 h-14 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center text-2xl mx-auto shadow-inner animate-bounce">
+                <div className="w-14 h-14 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center text-2xl mx-auto shadow-inner">
                   <i className="fas fa-check-circle"></i>
                 </div>
                 <h4 className="font-black text-base text-slate-800">
@@ -1961,7 +3195,7 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
               </div>
               <div className="text-end">
                 <span className="text-slate-500 font-medium block">{isAr ? 'المبلغ الإجمالي:' : 'Toplam Tutar:'}</span>
-                <span className="font-black text-orange-600 font-mono text-base">{totalCost} TL</span>
+                <span dir="ltr" className="font-black text-orange-600 font-mono text-base">{totalCost} TL</span>
               </div>
             </div>
 
@@ -1988,6 +3222,396 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
         </div>
       )}
 
+      {/* 📥 Modal: Download Design Templates (تحميل قوالب التصميم جاهزة بالمليمتر) */}
+      {isDownloadModalOpen && (
+        <div className="fixed inset-0 z-[999999] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 animate-fade-in text-start">
+          <div className="bg-white rounded-3xl max-w-lg w-full p-6 shadow-2xl border border-slate-100 space-y-4 relative">
+            <div className="flex items-center justify-between border-b border-slate-150 pb-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-10 h-10 rounded-2xl bg-orange-50 text-orange-600 flex items-center justify-center text-lg border border-orange-200">
+                  <i className="fas fa-file-download"></i>
+                </div>
+                <div>
+                  <h3 className="font-black text-sm text-slate-900">
+                    {isAr ? 'تحميل قوالب التصميم الجاهزة للطباعة' : 'Baskı Tasarım Şablonları İndir'}
+                  </h3>
+                  <p className="text-[11px] text-slate-400 font-bold truncate max-w-[260px]">
+                    {isAr ? `قوالب مقاسات وهوامش قص معتمدة: ${product.nameAr}` : `Ölçü ve kesim payı onaylı şablonlar: ${product.nameTr}`}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsDownloadModalOpen(false)}
+                className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-500 flex items-center justify-center transition cursor-pointer"
+              >
+                <i className="fas fa-times text-xs"></i>
+              </button>
+            </div>
+
+            <p className="text-xs text-slate-600 leading-relaxed">
+              {isAr
+                ? 'تحتوي هذه القوالب على خطوط القص الآمنة (Safety Margin) وهوامش التسييل (Bleed) ودقة 300 DPI ونظام ألوان CMYK الجاهز للماكينات مباشرة.'
+                : 'Şablonlar CMYK renk formatı, 300 DPI çözünürlük ve kesim taşma paylarını içerir.'}
+            </p>
+
+            {downloadStatus && (
+              <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold p-2.5 rounded-xl flex items-center gap-2 animate-fade-in">
+                <i className="fas fa-check-circle text-emerald-600"></i>
+                <span>{downloadStatus}</span>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
+              {/* Illustrator Template */}
+              <a
+                href={product.templateUrl || product.image}
+                download={`${product.id}-template.ai`}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => {
+                  setDownloadStatus(isAr ? 'جارٍ تنزيل قالب Adobe Illustrator (.AI)' : 'Adobe Illustrator (.AI) şablonu indiriliyor');
+                  setTimeout(() => setDownloadStatus(''), 4000);
+                }}
+                className="p-3.5 rounded-2xl border border-orange-200 bg-orange-50/60 hover:bg-orange-100/70 transition flex flex-col items-center justify-center gap-1.5 text-center group cursor-pointer shadow-2xs"
+              >
+                <div className="w-10 h-10 rounded-xl bg-amber-500 text-slate-950 font-black flex items-center justify-center text-sm shadow-xs">
+                  AI
+                </div>
+                <span className="text-xs font-black text-slate-800">Adobe Illustrator</span>
+                <span className="text-[10px] text-orange-700 font-bold">.AI Vector</span>
+              </a>
+
+              {/* Photoshop Template */}
+              <a
+                href={product.templateUrl || product.image}
+                download={`${product.id}-template.psd`}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => {
+                  setDownloadStatus(isAr ? 'جارٍ تنزيل قالب Photoshop (.PSD)' : 'Photoshop (.PSD) şablonu indiriliyor');
+                  setTimeout(() => setDownloadStatus(''), 4000);
+                }}
+                className="p-3.5 rounded-2xl border border-slate-200 bg-slate-50 hover:bg-slate-100 transition flex flex-col items-center justify-center gap-1.5 text-center group cursor-pointer shadow-2xs"
+              >
+                <div className="w-10 h-10 rounded-xl bg-slate-900 text-white font-black flex items-center justify-center text-sm shadow-xs">
+                  Ps
+                </div>
+                <span className="text-xs font-black text-slate-800">Adobe Photoshop</span>
+                <span className="text-[10px] text-slate-700 font-bold">.PSD 300 DPI</span>
+              </a>
+
+              {/* PDF Vector Template */}
+              <a
+                href={product.templateUrl || product.image}
+                download={`${product.id}-template.pdf`}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => {
+                  setDownloadStatus(isAr ? 'جارٍ تنزيل قالب PDF فيكتور للطباعة' : 'Baskıya hazır PDF şablonu indiriliyor');
+                  setTimeout(() => setDownloadStatus(''), 4000);
+                }}
+                className="p-3.5 rounded-2xl border border-rose-200 bg-rose-50/60 hover:bg-rose-100/70 transition flex flex-col items-center justify-center gap-1.5 text-center group cursor-pointer shadow-2xs"
+              >
+                <div className="w-10 h-10 rounded-xl bg-rose-600 text-white font-black flex items-center justify-center text-sm shadow-xs">
+                  PDF
+                </div>
+                <span className="text-xs font-black text-slate-800">Print Ready PDF</span>
+                <span className="text-[10px] text-rose-700 font-bold">.PDF Vector</span>
+              </a>
+            </div>
+
+            <div className="bg-slate-50 p-3 rounded-xl border border-slate-200 text-[11px] text-slate-600 space-y-1">
+              <span className="font-bold text-slate-800 flex items-center gap-1.5">
+                <i className="fas fa-ruler-combined text-orange-600 text-xs"></i>
+                <span>مواصفات تجهيز الملف:</span>
+              </span>
+              <p>• دقة الصورة لا تقل عن 300 DPI.</p>
+              <p>• ترك هامش أمان داخلي 3 مم من كافة الجهات لتفادي القص.</p>
+              <p>• تحويل كافة الخطوط إلى منحنيات Outlines / Curves.</p>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Video Showcase of Product */}
+      {isVideoModalOpen && (
+        <div className="fixed inset-0 z-[999999] bg-black/80 backdrop-blur-md flex items-center justify-center p-4 animate-fade-in text-start">
+          <div className="bg-slate-900 rounded-3xl max-w-2xl w-full p-5 shadow-2xl border border-slate-800 text-white space-y-3 relative">
+            <div className="flex items-center justify-between border-b border-slate-800 pb-2.5">
+              <div className="flex items-center gap-2">
+                <i className="fas fa-play-circle text-orange-500 text-base"></i>
+                <h3 className="font-black text-sm">{isAr ? `فيديو توضيحي: ${product.nameAr}` : `Ürün Videosu: ${product.nameTr}`}</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsVideoModalOpen(false)}
+                className="w-8 h-8 rounded-full bg-slate-800 text-slate-300 hover:text-white flex items-center justify-center transition cursor-pointer"
+              >
+                <i className="fas fa-times text-xs"></i>
+              </button>
+            </div>
+
+            <div className="relative aspect-video rounded-2xl overflow-hidden bg-black flex items-center justify-center border border-slate-800">
+              <img
+                src={imagesList[0] || product.image}
+                alt={product.nameAr}
+                className="w-full h-full object-cover opacity-80"
+              />
+              <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-black/30 flex flex-col justify-between p-4">
+                <div className="bg-black/60 backdrop-blur-md px-3 py-1 rounded-full text-xs font-bold text-amber-300 w-fit">
+                  استعراض زوايا الإضاءة وسماكة الورنيش البارز 700 gr
+                </div>
+                <div className="flex items-center justify-center">
+                  <div className="w-16 h-16 rounded-full bg-orange-500/90 hover:bg-orange-600 text-white flex items-center justify-center text-xl shadow-2xl cursor-pointer hover:scale-110 transition active:scale-95">
+                    <i className="fas fa-play ml-1"></i>
+                  </div>
+                </div>
+                <div className="text-center text-xs text-slate-300 font-medium">
+                  {isAr ? 'جودة وتفاصيل فاخرة مطابقة للمعايير الأوروبية والتركية' : 'Alâ Reklam Üretim Kalitesi'}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 🖼️ Modal: Upload / Add extra image to gallery */}
+      {isUploadImageModalOpen && (
+        <div className="fixed inset-0 z-[999999] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 animate-fade-in text-start">
+          <div className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-slate-100 space-y-4 relative">
+            <div className="flex items-center justify-between border-b border-slate-150 pb-3">
+              <div className="flex items-center gap-2">
+                <i className="fas fa-camera text-orange-500 text-base"></i>
+                <h3 className="font-black text-sm text-slate-900">
+                  {isAr ? 'إضافة صورة جديدة لمعرض المنتج' : 'Ürün Galerisine Görsel Ekle'}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsUploadImageModalOpen(false)}
+                className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-500 flex items-center justify-center transition cursor-pointer"
+              >
+                <i className="fas fa-times text-xs"></i>
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  {isAr ? 'رابط الصورة المباشر (URL):' : 'Görsel Bağlantısı (URL):'}
+                </label>
+                <input
+                  type="url"
+                  value={extraImageUrl}
+                  onChange={(e) => setExtraImageUrl(e.target.value)}
+                  placeholder="https://images.unsplash.com/..."
+                  className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono outline-none focus:border-orange-500"
+                />
+              </div>
+
+              <div className="text-center text-xs text-slate-400 font-bold">— {isAr ? 'أو ارفع من جهازك' : 'veya Dosya Seç'} —</div>
+
+              <label className="border-2 border-dashed border-slate-300 hover:border-orange-500 rounded-xl p-4 text-center cursor-pointer flex flex-col items-center justify-center gap-1 transition bg-slate-50/50 hover:bg-orange-50/30">
+                <i className="fas fa-cloud-upload-alt text-2xl text-slate-400"></i>
+                <span className="text-xs font-bold text-slate-700">{isAr ? 'اختر صورة من جهازك' : 'Cihazdan Fotoğraf Seç'}</span>
+                <span className="text-[10px] text-slate-400">PNG, JPG, WebP</span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    if (file) {
+                      try {
+                        const uploadedUrl = await uploadToCloudinary(file, { folder: 'products' });
+                        setCustomGalleryImages(prev => [uploadedUrl, ...prev]);
+                        const nextImages = [uploadedUrl, ...(product.images || (product.image ? [product.image] : []))];
+                        updateLiveField('images', nextImages);
+                        if (!product.image) updateLiveField('image', uploadedUrl);
+                        setActiveImageIndex(0);
+                        setIsUploadImageModalOpen(false);
+                      } catch (_) {
+                        const reader = new FileReader();
+                        reader.onload = (ev) => {
+                          const url = ev.target?.result as string;
+                          if (url) {
+                            setCustomGalleryImages(prev => [url, ...prev]);
+                            const nextImages = [url, ...(product.images || (product.image ? [product.image] : []))];
+                            updateLiveField('images', nextImages);
+                            setActiveImageIndex(0);
+                            setIsUploadImageModalOpen(false);
+                          }
+                        };
+                        reader.readAsDataURL(file);
+                      }
+                    }
+                  }}
+                />
+              </label>
+
+              {extraImageUrl.trim() && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (extraImageUrl.trim()) {
+                      const cleanUrl = extraImageUrl.trim();
+                      setCustomGalleryImages(prev => [cleanUrl, ...prev]);
+                      const nextImages = [cleanUrl, ...(product.images || (product.image ? [product.image] : []))];
+                      updateLiveField('images', nextImages);
+                      setExtraImageUrl('');
+                      setActiveImageIndex(0);
+                      setIsUploadImageModalOpen(false);
+                    }
+                  }}
+                  className="w-full py-2.5 bg-orange-500 hover:bg-orange-600 text-white rounded-xl text-xs font-black transition cursor-pointer shadow-sm"
+                >
+                  {isAr ? 'إضافة إلى المعرض' : 'Galeriye Ekle'}
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ⭐ Feedback / Share Feedback Modal (شارك ملاحظاتك) */}
+      {isFeedbackModalOpen && (
+        <div className="fixed inset-0 z-[999999] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 animate-fade-in">
+          <div className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-slate-100 text-start relative overflow-hidden space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div className="flex items-center gap-2">
+                <div className="w-9 h-9 rounded-full bg-orange-100 text-orange-600 flex items-center justify-center text-base font-black shadow-xs">
+                  ⭐
+                </div>
+                <div>
+                  <h3 className="font-black text-sm text-slate-900">
+                    {isAr ? 'شارك ملاحظاتك واقتراحاتك' : 'Geri Bildiriminizi Paylaşın'}
+                  </h3>
+                  <p className="text-[10px] text-slate-400 font-bold">
+                    {isAr ? 'رأيك يساعدنا في تحسين تجربة التسوق وجودة المنتجات' : 'Fikirleriniz ürünlerimizi geliştirmemize yardımcı olur'}
+                  </p>
+                </div>
+              </div>
+              <button 
+                type="button"
+                onClick={() => {
+                  setIsFeedbackModalOpen(false);
+                  setFeedbackSent(false);
+                  setFeedbackText("");
+                }}
+                className="w-8 h-8 rounded-full bg-slate-100 text-slate-400 hover:text-slate-700 flex items-center justify-center transition cursor-pointer"
+              >
+                <i className="fas fa-times"></i>
+              </button>
+            </div>
+
+            {feedbackSent ? (
+              <div className="py-6 text-center space-y-2">
+                <div className="w-12 h-12 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center text-xl mx-auto">
+                  <i className="fas fa-check"></i>
+                </div>
+                <h4 className="font-black text-sm text-slate-800">
+                  {isAr ? 'شكراً لك! تم استلام ملاحظاتك بنجاح.' : 'Teşekkürler! Geri bildiriminiz alındı.'}
+                </h4>
+                <p className="text-xs text-slate-500">
+                  {isAr ? 'نقدّر وقتك ومشاركتك القيّمة لتطوير خدمات علاء ريكلام.' : 'Değerli katkınız için teşekkür ederiz.'}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsFeedbackModalOpen(false);
+                    setFeedbackSent(false);
+                    setFeedbackText("");
+                  }}
+                  className="mt-3 px-5 py-2 bg-orange-500 text-white font-bold text-xs rounded-xl cursor-pointer"
+                >
+                  {isAr ? 'تم' : 'Tamam'}
+                </button>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                <textarea
+                  rows={4}
+                  value={feedbackText}
+                  onChange={(e) => setFeedbackText(e.target.value)}
+                  placeholder={isAr ? 'اكتب ملاحظاتك، اقتراحاتك، أو أي تفاصيل ترغب بتحسينها في هذا المنتج...' : 'Bu ürün hakkında öneri ve düşüncelerinizi yazın...'}
+                  className="w-full text-xs p-3 bg-slate-50 border border-slate-200 rounded-xl outline-none focus:border-orange-500 resize-none font-medium"
+                />
+
+                <div className="flex items-center justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setIsFeedbackModalOpen(false)}
+                    className="px-4 py-2 bg-slate-100 text-slate-600 text-xs font-bold rounded-xl hover:bg-slate-200 cursor-pointer"
+                  >
+                    {isAr ? 'إلغاء' : 'İptal'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!feedbackText.trim()}
+                    onClick={() => {
+                      if (!feedbackText.trim()) return;
+                      setFeedbackSent(true);
+                    }}
+                    className="px-5 py-2 bg-orange-500 hover:bg-orange-600 disabled:opacity-50 text-white text-xs font-black rounded-xl transition cursor-pointer shadow-xs"
+                  >
+                    {isAr ? 'إرسال الملاحظات' : 'Gönder'}
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* 🧾 Interactive KDV / VAT Explanation Modal */}
+      {isKdvModalOpen && (
+        <div className="fixed inset-0 z-[999999] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 animate-fade-in">
+          <div className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-slate-100 text-start relative overflow-hidden space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-10 h-10 rounded-2xl bg-orange-50 text-orange-600 flex items-center justify-center text-lg font-black border border-orange-200">
+                  <i className="fas fa-receipt"></i>
+                </div>
+                <div>
+                  <h3 className="font-black text-sm text-slate-900">
+                    {isAr ? KDV_EXPLANATION.ar.title : KDV_EXPLANATION.tr.title}
+                  </h3>
+                  <span className="text-[10px] text-slate-400 font-bold block">
+                    {isAr ? 'الشفافية الضريبية والمالية' : 'Vergi & Mali Şeffaflık'}
+                  </span>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsKdvModalOpen(false)}
+                className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-500 flex items-center justify-center text-xs transition cursor-pointer"
+              >
+                <i className="fas fa-times"></i>
+              </button>
+            </div>
+
+            <div className="bg-orange-50/60 border border-orange-100 rounded-2xl p-4 text-xs font-bold text-slate-700 leading-relaxed space-y-2">
+              <p>{isAr ? KDV_EXPLANATION.ar.desc : KDV_EXPLANATION.tr.desc}</p>
+              <div className="pt-2 border-t border-orange-200/60 flex items-center justify-between text-[11px] text-slate-900 font-mono">
+                <span>{isAr ? 'نسبة الضريبة الرسمية في تركيا:' : 'Türkiye Resmi KDV Oranı:'}</span>
+                <span className="font-black bg-orange-100 px-2 py-0.5 rounded">%20 KDV</span>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setIsKdvModalOpen(false)}
+              className="w-full bg-slate-900 hover:bg-slate-800 text-white font-black text-xs py-3 rounded-xl transition cursor-pointer"
+            >
+              {isAr ? 'فهمت ذلك' : 'Anladım'}
+            </button>
+          </div>
+        </div>
+      )}
+
     </div>
   );
 });
+
+export default ProductPage;

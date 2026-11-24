@@ -13,7 +13,7 @@ export const OrderAuditLogViewer: React.FC<OrderAuditLogViewerProps> = ({
   lang
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
-  const [filterType, setFilterType] = useState<'all' | 'webhook' | 'admin'>('all');
+  const [filterType, setFilterType] = useState<'all' | 'webhook' | 'admin' | 'whatsapp'>('all');
 
   const filteredAuditLogs = orderAuditLogs.filter(log => {
     const matchesSearch = 
@@ -28,7 +28,10 @@ export const OrderAuditLogViewer: React.FC<OrderAuditLogViewerProps> = ({
       return log.changedBy.toLowerCase().includes('webhook') || log.changedBy.toLowerCase().includes('gateway');
     }
     if (filterType === 'admin') {
-      return !log.changedBy.toLowerCase().includes('webhook');
+      return !log.changedBy.toLowerCase().includes('webhook') && !log.action.toLowerCase().includes('whatsapp');
+    }
+    if (filterType === 'whatsapp') {
+      return log.action.toLowerCase().includes('whatsapp') || log.changedBy.toLowerCase().includes('whatsapp');
     }
 
     return true;
@@ -115,6 +118,15 @@ export const OrderAuditLogViewer: React.FC<OrderAuditLogViewerProps> = ({
             <i className="fas fa-user-shield text-[10px] ml-1"></i>
             {lang === 'ar' ? 'تعديلات الفريق الإداري' : 'Yönetici Değişiklikleri'}
           </button>
+
+          <button
+            type="button"
+            onClick={() => setFilterType('whatsapp')}
+            className={`py-1.5 px-3 rounded-lg text-xs font-black transition cursor-pointer ${filterType === 'whatsapp' ? 'bg-emerald-600 text-white font-black shadow-xs' : 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100'}`}
+          >
+            <i className="fab fa-whatsapp text-xs ml-1"></i>
+            {lang === 'ar' ? 'إشعارات واتساب' : 'WhatsApp Bildirimleri'}
+          </button>
         </div>
       </div>
 
@@ -142,8 +154,9 @@ export const OrderAuditLogViewer: React.FC<OrderAuditLogViewerProps> = ({
             <tbody className="divide-y divide-slate-100 text-xs">
               {filteredAuditLogs.map((log) => {
                 const isWebhook = log.changedBy.toLowerCase().includes('webhook') || log.changedBy.toLowerCase().includes('gateway');
+                const isWhatsApp = log.action.toLowerCase().includes('whatsapp') || log.changedBy.toLowerCase().includes('whatsapp');
                 return (
-                  <tr key={log.id} className="hover:bg-amber-50/20 transition-colors">
+                  <tr key={log.id} className={`transition-colors ${isWhatsApp ? 'hover:bg-emerald-50/30 bg-emerald-50/10' : 'hover:bg-amber-50/20'}`}>
                     {/* Order ID */}
                     <td className="py-3.5 px-4 font-mono font-black text-amber-700">
                       #{log.orderId.replace('#', '')}
@@ -152,14 +165,17 @@ export const OrderAuditLogViewer: React.FC<OrderAuditLogViewerProps> = ({
                     {/* Who Changed It */}
                     <td className="py-3.5 px-4 font-bold text-slate-800">
                       <div className="flex items-center gap-1.5">
-                        <span className={`w-2 h-2 rounded-full ${isWebhook ? 'bg-purple-500' : 'bg-blue-500'}`}></span>
+                        <span className={`w-2 h-2 rounded-full ${isWhatsApp ? 'bg-emerald-500' : isWebhook ? 'bg-brand' : 'bg-blue-500'}`}></span>
                         <span>{log.changedBy}</span>
                       </div>
                     </td>
 
                     {/* What Action */}
                     <td className="py-3.5 px-4 font-extrabold text-slate-900">
-                      {log.action}
+                      <div className="flex items-center gap-1.5">
+                        {isWhatsApp && <i className="fab fa-whatsapp text-emerald-600 text-sm"></i>}
+                        <span>{log.action}</span>
+                      </div>
                     </td>
 
                     {/* Old Value vs New Value */}
@@ -177,7 +193,7 @@ export const OrderAuditLogViewer: React.FC<OrderAuditLogViewerProps> = ({
 
                     {/* When (Time) */}
                     <td className="py-3.5 px-4 font-mono text-[11px] text-slate-500 whitespace-nowrap">
-                      {new Date(log.timestamp).toLocaleString(lang === 'ar' ? 'ar-EG' : 'tr-TR', {
+                      {new Date(log.timestamp).toLocaleString(lang === 'ar' ? 'ar-EG-u-nu-latn' : 'tr-TR', {
                         year: 'numeric',
                         month: 'short',
                         day: 'numeric',

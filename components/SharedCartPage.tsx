@@ -177,7 +177,7 @@ export const SharedCartPage: React.FC<SharedCartPageProps> = ({
             </span>
             <span className="flex items-center gap-1.5 font-mono text-orange-400 font-black text-sm">
               <i className="fas fa-tag"></i>
-              TL {totalAmount.toLocaleString()}
+              {totalAmount.toLocaleString('en-US')}{''} TL
             </span>
             <span className="text-[10px] text-slate-400 ms-auto">
               {new Date(collectionData.createdAt).toLocaleDateString(isAr ? 'ar-EG-u-nu-latn' : 'tr-TR')}
@@ -222,7 +222,7 @@ export const SharedCartPage: React.FC<SharedCartPageProps> = ({
                     {isAr ? `الكمية: ${item.quantity}` : `Adet: ${item.quantity}`}
                   </span>
                   <span className="font-black text-orange-600 font-mono text-sm">
-                    TL {(item.price || 0).toLocaleString()}
+                    {(item.price || 0).toLocaleString('en-US')}{''} TL
                   </span>
                 </div>
               </div>
@@ -234,17 +234,17 @@ export const SharedCartPage: React.FC<SharedCartPageProps> = ({
         <div className="bg-slate-100/80 rounded-2xl p-4 flex items-center justify-between border border-slate-200/80 font-sans">
           <div>
             <p className="text-[10px] text-slate-400 font-medium uppercase">{isAr ? 'إجمالي قيمة العرض' : 'Toplam Teklif Tutarı'}</p>
-            <p className="text-lg font-black text-slate-900 font-mono">TL {totalAmount.toLocaleString()}</p>
+            <p dir="ltr" className="text-lg font-black text-slate-900 font-mono">{totalAmount.toLocaleString('en-US')}{''} TL</p>
           </div>
 
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={handleWhatsAppInquiry}
-              className="w-10 h-10 rounded-xl bg-emerald-500 text-white flex items-center justify-center text-lg hover:bg-emerald-600 transition cursor-pointer shadow-xs"
-              title={isAr ? 'استفسار عبر واتساب' : 'WhatsApp ile Sor'}
+              onClick={() => setPage('contact')}
+              className="w-10 h-10 rounded-xl bg-blue-600 text-white flex items-center justify-center text-base hover:bg-blue-700 transition cursor-pointer shadow-xs"
+              title={isAr ? 'استفسار والدعم المباشر' : 'Canlı Destek'}
             >
-              <i className="fab fa-whatsapp"></i>
+              <i className="fas fa-headset"></i>
             </button>
           </div>
         </div>

@@ -1,6 +1,8 @@
 # Environment and Secrets
 .env
 .env.local
+/subsites_registry.json
+/subscription_requests.json
 .env.*.local
 *.pem
 *.key
@@ -30,3 +32,8 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Temporary dev assets
+.aistudio/
+public/assets/aistudio/
+

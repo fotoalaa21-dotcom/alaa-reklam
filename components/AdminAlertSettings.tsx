@@ -9,6 +9,7 @@ import {
   sendResendEmailAlert
 } from '../utils/adminAlerts';
 import { playOrderAlertSound, unlockAudioContext } from '../utils/sound';
+import { useCompanyProfile } from '../utils/companyProfile';
 
 interface AdminAlertSettingsProps {
   lang: Lang;
@@ -16,6 +17,7 @@ interface AdminAlertSettingsProps {
 }
 
 export const AdminAlertSettings: React.FC<AdminAlertSettingsProps> = ({ lang, showToast }) => {
+  const company = useCompanyProfile();
   const isAr = lang === 'ar';
   const [settings, setSettings] = useState<AdminNotificationSettings>(getAdminNotifSettings);
   const [isSaving, setIsSaving] = useState(false);
@@ -194,7 +196,7 @@ export const AdminAlertSettings: React.FC<AdminAlertSettingsProps> = ({ lang, sh
   return (
     <div className="space-y-6 text-start animate-fade-in font-sans">
       {/* Top Banner Card */}
-      <div className="bg-gradient-to-r from-slate-900 via-slate-800 to-indigo-950 text-white rounded-3xl p-6 md:p-8 shadow-xl relative overflow-hidden">
+      <div className="bg-gradient-to-r from-slate-900 via-slate-800 to-slate-950 text-white rounded-3xl p-6 md:p-8 shadow-xl relative overflow-hidden">
         <div className="absolute top-0 right-0 w-64 h-64 bg-amber-500/10 rounded-full blur-3xl pointer-events-none"></div>
         <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-6">
           <div className="space-y-2">
@@ -508,7 +510,7 @@ export const AdminAlertSettings: React.FC<AdminAlertSettingsProps> = ({ lang, sh
                 <p className="font-bold text-amber-400">📦 طلب جديد!</p>
                 <p><b>الرقم:</b> #8274</p>
                 <p><b>الزبون:</b> علاء عراج</p>
-                <p><b>الهاتف:</b> 05360618314</p>
+                <p><b>الهاتف:</b> {company.phone}</p>
                 <p><b>القيمة:</b> <span className="text-emerald-400 font-bold">1,450 TL</span></p>
                 <p><b>المنتجات:</b> 2 عنصر</p>
               </div>
@@ -611,7 +613,7 @@ export const AdminAlertSettings: React.FC<AdminAlertSettingsProps> = ({ lang, sh
             </div>
 
             {/* Live Preview Box */}
-            <div className="bg-radial from-slate-800 via-slate-900 to-[#090d16] border border-slate-800 rounded-2xl p-6 flex flex-col items-center justify-center space-y-3 relative overflow-hidden shadow-inner">
+            <div className="bg-radial from-slate-800 via-slate-900 to-slate-950 border border-slate-800 rounded-2xl p-6 flex flex-col items-center justify-center space-y-3 relative overflow-hidden shadow-inner">
               <span className="text-[11px] text-amber-400 font-bold uppercase tracking-wider">
                 {isAr ? 'معاينة شاشة الإقلاع الحالية' : 'Açılış Ekranı Canlı Önizleme'}
               </span>

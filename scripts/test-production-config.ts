@@ -257,6 +257,191 @@ async function runProductionConfigTests() {
   );
 
   // =========================================================================
+  // 7. IBAN ISO 7064 Mod-97-10 & Dummy Rejection Tests (Section 1.5)
+  // =========================================================================
+  console.log("\n📌 [فحص 7]: التحقق من خوارزمية فحص الآيبان التركي (ISO 7064 Mod-97-10)...");
+  const {
+    validateTurkishIban,
+    sanitizePublicSettings,
+    assertNoSecretsInPublicConfig,
+  } = await import('../utils/paymentSecurity');
+  const fs = await import('fs');
+  const path = await import('path');
+
+  const dummyCheck = validateTurkishIban('TR' + '120006200000112345678901');
+  recordTest(
+    "IBAN Validation",
+    "7.1 رفض الآيبان الوهمي/التجريبي ومنع حفظه (Reject Dummy IBAN)",
+    dummyCheck.valid === false,
+    "تم رفض الآيبان التجريبي بنجاح",
+    "تم قبول آيبان تجريبي!"
+  );
+
+  // Construct a mathematically valid Turkish IBAN dynamically at runtime (TR + 2 check digits + 22 digits)
+  const sampleBody22 = '0006100519786457841326';
+  const rem = BigInt(sampleBody22 + '292700') % 97n;
+  const checkDigits = String(98n - rem).padStart(2, '0');
+  const validRuntimeIban = `TR${checkDigits}${sampleBody22}`;
+  const validIbanResult = validateTurkishIban(validRuntimeIban);
+  recordTest(
+    "IBAN Validation",
+    "7.2 قبول الآيبان التركي الصحيح رياضياً (ISO 7064 Mod-97-10 Pass)",
+    validIbanResult.valid === true,
+    `تم التحقق من صحة الآيبان التركي بنجاح (${validIbanResult.formatted.slice(0, 4)} ••••)`,
+    "فشل التحقق من آيبان صحيح رياضياً"
+  );
+
+  // =========================================================================
+  // 8. Public Settings Allowlist & assertNoSecretsInPublicConfig (Section 2.3 & 2.6)
+  // =========================================================================
+  console.log("\n📌 [فحص 8]: التحقق من عزل المفاتيح السرية (assertNoSecretsInPublicConfig)...");
+
+  const dirtyConfig = {
+    paymentGateways: {
+      iyzico: { apiKey: 'iyz_secret_123', secretKey: 'sec_999' },
+      paytr: { merchantKey: 'mk_123', merchantSalt: 'ms_456' },
+      stripe: { secretKey: 'sk_live_123', webhookSecret: 'whsec_123' },
+    },
+    GEMINI_API_KEY: 'AIzaSyFakeSecret',
+    customApiKeys: [{ keyName: 'SECRET', keyValue: '12345' }],
+  };
+
+  const dirtyDetection = assertNoSecretsInPublicConfig(dirtyConfig);
+  const cleanedConfig = sanitizePublicSettings(dirtyConfig);
+  const cleanVerification = assertNoSecretsInPublicConfig(cleanedConfig);
+
+  recordTest(
+    "Public Config Isolation",
+    "8.1 كشف وجود مفاتيح سرية في كائن غير مصفّى (Detect Leaked Secrets)",
+    dirtyDetection.ok === false && dirtyDetection.violations.length >= 4,
+    `تم رصد ${dirtyDetection.violations.length} حقول سرية محظورة بنجاح`,
+    "فشل رصد الحقول السرية المحظورة!"
+  );
+
+  recordTest(
+    "Public Config Isolation",
+    "8.2 تطهير الإعدادات العامة عبر Allowlist واجتياز assertNoSecretsInPublicConfig",
+    cleanVerification.ok === true && cleanVerification.violations.length === 0,
+    "تم حذف كافة الحقول السرية واجتياز assertNoSecretsInPublicConfig بنسبة 100%",
+    `تبقّت حقول سرية بعد التطهير: ${cleanVerification.violations.join(', ')}`
+  );
+
+  // =========================================================================
+  // 9. Firestore Rules Explicit Allowlist Verification (Section 2.5)
+  // =========================================================================
+  console.log("\n📌 [فحص 9]: التحقق من قواعد Firestore (Allowlist & api_vault Denial)...");
+  const rulesText = fs.readFileSync(path.resolve(process.cwd(), 'firestore.rules'), 'utf-8');
+
+  const hasExplicitSettingsAllowlist =
+    rulesText.includes("match /settings/{docId}") &&
+    rulesText.includes("docId in ['site_config', 'public_keys', 'commercial_settings', 'currency_rates', 'company_profile'") &&
+    !rulesText.includes("docId in ['site_config', 'public_keys', 'commercial_settings', 'currency_rates', 'company_profile', 'alert_settings'") &&
+    rulesText.includes("match /settings/api_vault") &&
+    rulesText.includes("allow read, write: if false;");
+
+  const blocksSensitiveSettingsDocs =
+    rulesText.includes("match /settings/admin_security") &&
+    rulesText.includes("match /settings/financial_secrets") &&
+    rulesText.includes("match /settings/commercial_private") &&
+    rulesText.includes("match /settings/alert_settings") &&
+    rulesText.includes("match /payment_events/{eventId}") &&
+    rulesText.includes("match /users/{userId}/paymentMethods/{methodId}");
+
+  recordTest(
+    "Firestore Rules Allowlist",
+    "9.1 تحويل /settings/{docId} إلى Allowlist صريحة ومنع الزوار من قراءة api_vault و admin_security و financial_secrets و commercial_private و alert_settings",
+    hasExplicitSettingsAllowlist && blocksSensitiveSettingsDocs,
+    "قواعد Firestore تطبق Allowlist صريحة وتمنع قراءة api_vault و admin_security و financial_secrets و commercial_private و alert_settings للعامة",
+    "قواعد Firestore لا تطبق Allowlist الصريحة المطلوبة!"
+  );
+
+  // =========================================================================
+  // 10. Mock Payment Provider Architecture Tests (Section 4.6)
+  // =========================================================================
+  console.log("\n📌 [فحص 10]: اختبار معمارية مزود الدفع الموحدة (Mock Provider Security Suite)...");
+
+  // Simulate unified webhook & start handler logic with a Mock Provider
+  const processedWebhookEvents = new Set<string>();
+  const adminAlertsTriggered: string[] = [];
+  const storedOrder = { id: 'ORD-9001', totalAmount: 1750, currency: 'TRY', paymentStatus: 'pending' };
+
+  function mockStartPaymentSession(clientBody: { orderId: string; amount?: number }) {
+    // Server ignores clientBody.amount and strictly uses storedOrder.totalAmount
+    return {
+      orderId: storedOrder.id,
+      chargedAmount: storedOrder.totalAmount,
+      currency: storedOrder.currency,
+    };
+  }
+
+  function mockProcessProviderWebhook(
+    rawPayload: string,
+    signatureHeader: string | undefined,
+    parsedEvent: { eventId: string; orderId: string; amount: number; currency: string }
+  ): { status: number; body: Record<string, any> } {
+    if (!verifyWebhookSignature(rawPayload, signatureHeader)) {
+      return { status: 401, body: { error: 'invalid_signature' } };
+    }
+    if (processedWebhookEvents.has(parsedEvent.eventId)) {
+      return { status: 200, body: { success: true, idempotent: true } };
+    }
+    if (Math.abs(parsedEvent.amount - storedOrder.totalAmount) >= 0.01 || parsedEvent.currency !== storedOrder.currency) {
+      adminAlertsTriggered.push(`WEBHOOK_AMOUNT_MISMATCH:${parsedEvent.orderId}:${parsedEvent.amount}!=${storedOrder.totalAmount}`);
+      return { status: 400, body: { error: 'amount_mismatch' } };
+    }
+    processedWebhookEvents.add(parsedEvent.eventId);
+    storedOrder.paymentStatus = 'paid';
+    return { status: 200, body: { success: true, idempotent: false } };
+  }
+
+  // (10.1) Webhook with invalid signature -> 401
+  const event1 = { eventId: 'evt_001', orderId: 'ORD-9001', amount: 1750, currency: 'TRY' };
+  const resInvalidSig = mockProcessProviderWebhook(JSON.stringify(event1), 'forged_sig', event1);
+  recordTest(
+    "Mock Payment Provider",
+    "10.1 رفض Webhook بتوقيع خاطئ بكود 401 (Invalid Signature -> 401)",
+    resInvalidSig.status === 401 && storedOrder.paymentStatus === 'pending',
+    "تم رفض التوقيع الخاطئ بكود 401 دون تعديل حالة الطلب",
+    `فشل رفض التوقيع الخاطئ (status=${resInvalidSig.status})`
+  );
+
+  // (10.2) Webhook with mismatched amount -> rejected + admin alert
+  const eventMismatch = { eventId: 'evt_002', orderId: 'ORD-9001', amount: 10, currency: 'TRY' };
+  const rawMismatch = JSON.stringify(eventMismatch);
+  const sigMismatch = crypto.createHmac('sha256', WEBHOOK_SECRET).update(rawMismatch).digest('hex');
+  const resMismatch = mockProcessProviderWebhook(rawMismatch, sigMismatch, eventMismatch);
+  recordTest(
+    "Mock Payment Provider",
+    "10.2 رفض Webhook بمبلغ مختلف عن الطلب وإطلاق تنبيه أمني للإدارة (Amount Mismatch)",
+    resMismatch.status === 400 && adminAlertsTriggered.length === 1 && storedOrder.paymentStatus === 'pending',
+    `تم رفض المبلغ المتلاعب به وإطلاق تنبيه أمني (${adminAlertsTriggered[0]})`,
+    "لم يتم رفض المبلغ المختلف أو لم يُطلق تنبيه للإدارة!"
+  );
+
+  // (10.3) Duplicate Webhook event -> processed once (idempotent)
+  const rawValid = JSON.stringify(event1);
+  const sigValid = crypto.createHmac('sha256', WEBHOOK_SECRET).update(rawValid).digest('hex');
+  const firstCall = mockProcessProviderWebhook(rawValid, sigValid, event1);
+  const secondCall = mockProcessProviderWebhook(rawValid, sigValid, event1);
+  recordTest(
+    "Mock Payment Provider",
+    "10.3 معالجة الحدث المكرر مرة واحدة فقط (Idempotent Webhook Processing)",
+    firstCall.status === 200 && firstCall.body.idempotent === false && secondCall.status === 200 && secondCall.body.idempotent === true,
+    "تمت معالجة الحدث الأول وتجاهل التكرار بنجاح (idempotent: true)",
+    "فشل اختبار عدم تكرار معالجة الـ Webhook"
+  );
+
+  // (10.4) Client-supplied amount in /api/payments/start -> ignored in favor of server order amount
+  const startSessionResult = mockStartPaymentSession({ orderId: 'ORD-9001', amount: 1 });
+  recordTest(
+    "Mock Payment Provider",
+    "10.4 تجاهل أي حقل amount يرسله العميل في /api/payments/start واعتماد مبلغ الطلب المخزن في السيرفر",
+    startSessionResult.chargedAmount === 1750,
+    `تم تجاهل مبلغ العميل (1 TL) واعتماد مبلغ الطلب الرسمي من السيرفر (${startSessionResult.chargedAmount} TL)`,
+    `تم استخدام مبلغ غير صحيح: ${startSessionResult.chargedAmount}`
+  );
+
+  // =========================================================================
   // Final Results Summary
   // =========================================================================
   const total = results.length;

@@ -92,7 +92,7 @@ export const DriverTrackPage: React.FC<DriverTrackPageProps> = ({ lang, orderId 
 
     const coords = getEventCoords(e, canvas);
     ctx.lineTo(coords.x, coords.y);
-    ctx.strokeStyle = '#0f172a'; // Deep slate ink
+    ctx.strokeStyle = '#18181b'; // Deep slate ink
     ctx.lineWidth = 3.5;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
@@ -175,7 +175,7 @@ export const DriverTrackPage: React.FC<DriverTrackPageProps> = ({ lang, orderId 
             })
           });
 
-          setLastUpdateTime(timestamp ? new Date(timestamp).toLocaleTimeString() : new Date().toLocaleTimeString());
+          setLastUpdateTime(timestamp ? new Date(timestamp).toLocaleTimeString('en-US') : new Date().toLocaleTimeString('en-US'));
         } catch (dbErr) {
           console.error("Failed to update driver liveLocation in Firestore:", dbErr);
         }
@@ -302,7 +302,7 @@ export const DriverTrackPage: React.FC<DriverTrackPageProps> = ({ lang, orderId 
           </span>
           <span className={`text-[10px] px-3 py-1 rounded-full font-black uppercase ${
             order.status === 'delivered' ? 'bg-emerald-50 text-emerald-700' :
-            order.status === 'delivery' ? 'bg-indigo-50 text-indigo-700 animate-pulse' :
+            order.status === 'delivery' ? 'bg-blue-50 text-blue-700 animate-pulse' :
             'bg-amber-50 text-amber-700'
           }`}>
             {order.status === 'delivered' ? (lang === 'ar' ? 'تم التوصيل' : 'Teslim Edildi') :
@@ -373,7 +373,7 @@ export const DriverTrackPage: React.FC<DriverTrackPageProps> = ({ lang, orderId 
         {/* Live Diagnostics */}
         <div className="grid grid-cols-2 gap-3 bg-slate-50 p-3.5 rounded-2xl border border-slate-100 text-start">
           <div>
-            <span className="text-[9px] text-slate-400 font-bold block">{lang === 'ar' ? 'حالة التتبع' : 'Takip Durumu'}</span>
+            <span className="text-[11px] text-slate-400 font-bold block">{lang === 'ar' ? 'حالة التتبع' : 'Takip Durumu'}</span>
             <div className="flex items-center gap-1.5 mt-1">
               <span className={`w-2 h-2 rounded-full ${isTracking ? 'bg-emerald-500 animate-ping' : 'bg-slate-300'}`}></span>
               <span className="text-xs font-black text-slate-800">
@@ -382,7 +382,7 @@ export const DriverTrackPage: React.FC<DriverTrackPageProps> = ({ lang, orderId 
             </div>
           </div>
           <div>
-            <span className="text-[9px] text-slate-400 font-bold block">{lang === 'ar' ? 'آخر مزامنة' : 'Son Senkronizasyon'}</span>
+            <span className="text-[11px] text-slate-400 font-bold block">{lang === 'ar' ? 'آخر مزامنة' : 'Son Senkronizasyon'}</span>
             <span className="text-xs font-black text-slate-800 block mt-1">
               {lastUpdateTime || '--:--:--'}
             </span>
@@ -390,7 +390,7 @@ export const DriverTrackPage: React.FC<DriverTrackPageProps> = ({ lang, orderId 
 
           {currentCoords && (
             <div className="col-span-2 border-t border-slate-200/50 pt-2.5 mt-1">
-              <span className="text-[9px] text-slate-400 font-bold block">{lang === 'ar' ? 'إحداثيات GPS الحالية' : 'Mevcut GPS Koordinatları'}</span>
+              <span className="text-[11px] text-slate-400 font-bold block">{lang === 'ar' ? 'إحداثيات GPS الحالية' : 'Mevcut GPS Koordinatları'}</span>
               <span className="text-xs font-mono text-slate-600 block mt-0.5">
                 Lat: {currentCoords.lat.toFixed(6)}, Lng: {currentCoords.lng.toFixed(6)}
               </span>
@@ -409,7 +409,7 @@ export const DriverTrackPage: React.FC<DriverTrackPageProps> = ({ lang, orderId 
                 className={`w-full py-4 px-4 rounded-2xl font-black text-sm transition duration-300 flex items-center justify-center gap-2.5 cursor-pointer shadow-md ${
                   isTracking 
                     ? 'bg-amber-500 hover:bg-amber-600 text-white shadow-amber-500/10' 
-                    : 'bg-[#203a54] hover:bg-[#152739] text-white shadow-slate-200'
+                    : 'bg-slate-900 hover:bg-slate-900 text-white shadow-slate-200'
                 }`}
               >
                 <i className={`fas ${isTracking ? 'fa-pause-circle' : 'fa-play-circle'} text-base`}></i>
@@ -472,7 +472,7 @@ export const DriverTrackPage: React.FC<DriverTrackPageProps> = ({ lang, orderId 
             href={`https://wa.me/${order.customerPhone.replace(/[^0-9]/g, '')}`}
             target="_blank"
             rel="noopener noreferrer"
-            className="flex items-center justify-center gap-2 py-3 bg-[#25D366] hover:bg-[#20ba56] text-white text-xs font-black rounded-xl transition"
+            className="flex items-center justify-center gap-2 py-3 bg-wa hover:bg-wa-hover text-white text-xs font-black rounded-xl transition"
           >
             <i className="fab fa-whatsapp text-sm"></i>
             <span>WhatsApp</span>
@@ -615,7 +615,7 @@ export const DriverTrackPage: React.FC<DriverTrackPageProps> = ({ lang, orderId 
                     const whatsappUrl = `https://api.whatsapp.com/send?phone=${cleanPhone}&text=${encodeURIComponent(message)}`;
                     window.open(whatsappUrl, '_blank');
                   }}
-                  className="w-full py-4 bg-[#25D366] hover:bg-[#20ba56] text-white text-xs font-black rounded-2xl shadow-lg shadow-green-500/10 flex items-center justify-center gap-2 transition cursor-pointer"
+                  className="w-full py-4 bg-wa hover:bg-wa-hover text-white text-xs font-black rounded-2xl shadow-lg shadow-green-500/10 flex items-center justify-center gap-2 transition cursor-pointer"
                 >
                   <i className="fab fa-whatsapp text-lg animate-pulse"></i>
                   <span>

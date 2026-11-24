@@ -1,52 +1,126 @@
-@import url('https://fonts.googleapis.com/css2?family=Cairo:wght@300;400;600;700;800&family=Roboto:wght@300;400;500;700&display=swap');
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
-/* Custom Styles for Alaa Company - Neumorphism (Soft UI) Light Theme */
+/* Design System Tokens: Crisp 60-30-10 Global Print-House Standard */
 
 :root, [data-theme="default"] {
-  --neu-bg: #ffffff;
+  --neu-bg: #fafafa;
   --neu-surface: #ffffff;
-  --neu-shadow-dark: rgba(0, 0, 0, 0.04);
+  --neu-shadow-dark: rgba(24, 24, 27, 0.05);
   --neu-shadow-light: #ffffff;
-  --neu-border: #eeeeee;
-  --brand-orange: #f27a1a;
-  --brand-primary: #f27a1a;
-  --brand-primary-hover: #ea580c;
-  --bg-soft-grey: #f3f3f4;
+  --neu-border: #e4e4e7;
+  --brand-orange: #ea580c;
+  --brand-primary: #ea580c;
+  --brand-primary-hover: #c2410c;
+  --bg-soft-grey: #f4f4f5;
+
+  --bg-page: #fafafa;
+  --bg-card: #ffffff;
+  --border-card: #e2e8f0;
+  --text-strong: #1e293b;
+  --text-muted: #64748b;
+  --brand: #ea580c;
+  --brand-strong: #c2410c;
+  --brand-soft: #fff7ed;
+  --brand-border: #fed7aa;
+  --ok: #16a34a;
+  --ok-soft: #dcfce7;
+  --info: #ea580c;
+  --info-soft: #fff7ed;
+  --warn: #d97706;
+  --warn-soft: #fef3c7;
+  --danger: #dc2626;
+  --danger-soft: #fee2e2;
+  --danger-border: #fecaca;
+  --radius-card: 20px;
+  --radius-control: 12px;
+  --shadow-card: 0 2px 12px -2px rgba(30, 41, 59, 0.05);
 }
 
-body {
-  background-color: #ffffff !important;
-  color: #1e293b;
-  font-family: 'Cairo', 'Roboto', sans-serif;
+@layer base {
+  html {
+    font-size: 14px;
+  }
+
+  @media (min-width: 640px) {
+    html {
+      font-size: 14.5px;
+    }
+  }
+
+  @media (min-width: 1024px) {
+    html {
+      font-size: 15px;
+    }
+  }
+
+  body {
+    background-color: #fafafa;
+    color: #334155;
+    font-family: 'Cairo', 'Inter', system-ui, sans-serif;
+    line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  [dir="ltr"] body {
+    font-family: 'Inter', 'Cairo', system-ui, sans-serif;
+  }
+
+  h1, h2, h3, h4 {
+    text-wrap: balance;
+  }
 }
 
-/* Deep contrasted layouts with Neumorphism touch */
+/* Cap heavy synthetic bolding (900) on Arabic Cairo to crisp 800 */
+@layer utilities {
+  .font-black {
+    font-weight: 800;
+  }
+}
+
+.bg-erp-page { background-color: var(--bg-page); }
+.bg-erp-card { background-color: var(--bg-card); }
+.border-erp-card { border-color: var(--border-card); }
+.text-erp-strong { color: var(--text-strong); }
+.text-erp-muted { color: var(--text-muted); }
+.text-erp-brand { color: var(--brand); }
+.bg-erp-brand { background-color: var(--brand); }
+.bg-erp-brand-strong { background-color: var(--brand-strong); }
+.bg-erp-brand-soft { background-color: var(--brand-soft); }
+.border-erp-brand { border-color: var(--brand-border); }
+.rounded-erp-card { border-radius: var(--radius-card); }
+.rounded-erp-control { border-radius: var(--radius-control); }
+.shadow-erp-card { box-shadow: var(--shadow-card); }
+
+.font-mono {
+  font-family: 'Inter', ui-monospace, SFMono-Regular, monospace;
+  font-variant-numeric: tabular-nums lining-nums;
+}
+
 .bg-section-contrasted {
-  background-color: #eef2f6;
+  background-color: #f4f4f5;
 }
 
 .bg-section-accent {
-  background-color: #f0f4f8;
+  background-color: #f4f4f5;
 }
 
-/* Beautiful Neumorphic floating cards */
 .depth-card,
 .neumorphic-card {
-  background: #f0f4f8;
+  background: #ffffff;
   border-radius: 1.25rem;
-  border: 1px solid rgba(255, 255, 255, 0.8);
-  box-shadow: 8px 8px 18px var(--neu-shadow-dark), -8px -8px 18px var(--neu-shadow-light);
-  transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+  border: 1px solid #e4e4e7;
+  box-shadow: 0 2px 10px -2px rgba(24, 24, 27, 0.04);
+  transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
 }
 
 .depth-card:hover,
 .neumorphic-card:hover,
 .product-card:hover {
-  transform: translateY(-4px);
-  box-shadow: 12px 12px 24px rgba(163, 177, 198, 0.55), -12px -12px 24px #ffffff;
+  transform: translateY(-3px);
+  box-shadow: 0 12px 24px -8px rgba(24, 24, 27, 0.08);
 }
 
 /* Neumorphic Inset / Depressed Input Boxes */
@@ -110,15 +184,11 @@ body {
 
 html.dark body,
 .dark body {
-  background-color: #0f172a !important;
+  background-color: #18181b !important;
 }
 
 .font-cairo {
   font-family: 'Cairo', sans-serif;
-}
-
-.font-sans {
-  font-family: 'Roboto', sans-serif;
 }
 
 /* Scrollbar Hide Utility & Sleek Custom Scrollbars */
@@ -159,7 +229,7 @@ html.dark body,
 
 /* Custom layout / animations */
 .hero-gradient {
-  background: linear-gradient(135deg, #1e3a8a 0%, #2563eb 50%, #3b82f6 100%);
+  background: linear-gradient(135deg, #18181b 0%, #27272a 50%, #f97316 100%);
 }
 
 .animate-fade-in {
@@ -325,6 +395,22 @@ select {
   background: linear-gradient(90deg, #f1f5f9 25%, #e2e8f0 50%, #f1f5f9 75%);
   background-size: 200% 100%;
   animation: shimmerWave 1.5s infinite ease-in-out;
+}
+
+/* 🙈 Global Hide Scrollbars for Smooth Horizontal Drag Scrolling */
+.no-scrollbar::-webkit-scrollbar,
+.scrollbar-none::-webkit-scrollbar,
+.custom-no-scrollbar::-webkit-scrollbar {
+  display: none !important;
+  width: 0 !important;
+  height: 0 !important;
+}
+
+.no-scrollbar,
+.scrollbar-none,
+.custom-no-scrollbar {
+  -ms-overflow-style: none !important;
+  scrollbar-width: none !important;
 }
 
 

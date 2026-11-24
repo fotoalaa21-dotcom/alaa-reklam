@@ -82,7 +82,7 @@ const SmartCalculator: React.FC<SmartCalculatorProps> = ({ lang, onAddToCart, on
   const productInfo = CALC_PRODUCTS[category];
 
   // Helper Functions
-  const formatPrice = (p: number) => (p || 0).toLocaleString() + ' TL';
+  const formatPrice = (p: number) => (p || 0).toLocaleString('en-US') + ' TL';
 
   const getScaledAddonPrice = (size: any, qty: number, addonKeyBase: string) => {
     if (!size.hasOwnProperty(addonKeyBase)) return 0;
@@ -342,15 +342,15 @@ const SmartCalculator: React.FC<SmartCalculatorProps> = ({ lang, onAddToCart, on
      : productInfo.sizes;
  
    return (
-     <div className="bg-gray-50 rounded-xl p-4 border border-blue-200/50 shadow-inner animate-fade-in">
+     <div className="bg-orange-50/30 rounded-xl p-4 border border-orange-200/80 shadow-inner animate-fade-in">
         {!hideHeader && (
-          <div className="flex justify-between items-center mb-4 border-b pb-2">
-              <h3 className="font-bold text-blue-800 flex items-center gap-2">
-                  <i className="fas fa-calculator"></i>
+          <div className="flex justify-between items-center mb-4 border-b border-orange-200/60 pb-2">
+              <h3 className="font-bold text-slate-800 flex items-center gap-2">
+                  <i className="fas fa-calculator text-orange-600"></i>
                   {lang === 'ar' ? 'حاسبة المقاسات الذكية' : 'Akıllı Ölçü Hesaplayıcı'}
               </h3>
               {onClose && (
-                <button onClick={onClose} className="text-gray-400 hover:text-red-500 text-sm">
+                <button onClick={onClose} className="text-slate-400 hover:text-red-500 text-sm">
                     {lang === 'ar' ? 'إلغاء' : 'İptal'}
                 </button>
               )}
@@ -359,16 +359,16 @@ const SmartCalculator: React.FC<SmartCalculatorProps> = ({ lang, onAddToCart, on
  
          {/* Category Toggle - Hidden if preselected category is provided */}
          {!initialCategory && (
-            <div className="flex gap-2 mb-4 bg-white p-1 rounded-lg border">
+            <div className="flex gap-2 mb-4 bg-white p-1 rounded-lg border border-slate-200">
                 <button 
                     onClick={() => setCategory('bags')} 
-                    className={`flex-1 py-2 rounded-md font-bold text-sm transition ${category === 'bags' ? 'bg-blue-600 text-white' : 'text-gray-600 hover:bg-gray-100'}`}
+                    className={`flex-1 py-2 rounded-md font-bold text-sm transition ${category === 'bags' ? 'bg-orange-600 text-white' : 'text-slate-600 hover:bg-orange-50'}`}
                 >
                     {lang === 'ar' ? 'حقائب ورقية' : 'Karton Çanta'}
                 </button>
                 <button 
                     onClick={() => setCategory('boxes')} 
-                    className={`flex-1 py-2 rounded-md font-bold text-sm transition ${category === 'boxes' ? 'bg-blue-600 text-white' : 'text-gray-600 hover:bg-gray-100'}`}
+                    className={`flex-1 py-2 rounded-md font-bold text-sm transition ${category === 'boxes' ? 'bg-orange-600 text-white' : 'text-slate-600 hover:bg-orange-50'}`}
                 >
                     {lang === 'ar' ? 'علب كرتون' : 'Kutu'}
                 </button>
@@ -377,13 +377,13 @@ const SmartCalculator: React.FC<SmartCalculatorProps> = ({ lang, onAddToCart, on
 
         {/* Standard Selection */}
         <div className="mb-4">
-             <label className="block text-xs font-bold text-gray-700 mb-1">
+             <label className="block text-xs font-bold text-slate-700 mb-1">
                  {lang === 'ar' ? 'اختر مقاس قياسي:' : 'Standart Ölçü Seçin:'}
              </label>
              {category === 'bags' && (
                  <div className="mb-2">
-                     <label className="inline-flex items-center text-xs text-blue-700 cursor-pointer">
-                         <input type="checkbox" checked={filterAddonSizes} onChange={e => setFilterAddonSizes(e.target.checked)} className="mr-1" />
+                     <label className="inline-flex items-center text-xs text-orange-700 cursor-pointer">
+                         <input type="checkbox" checked={filterAddonSizes} onChange={e => setFilterAddonSizes(e.target.checked)} className="mr-1 accent-orange-600" />
                          {lang === 'ar' ? 'إظهار المقاسات التي تدعم الإضافات فقط' : 'Sadece ekstralı ölçüleri göster'}
                      </label>
                  </div>
@@ -392,26 +392,26 @@ const SmartCalculator: React.FC<SmartCalculatorProps> = ({ lang, onAddToCart, on
                 <select 
                     value={selectedSizeId} 
                     onChange={(e) => { setSelectedSizeId(e.target.value); setCustomOptionData(null); setSearchMessage(null); }}
-                    className="w-full p-2.5 bg-white border border-gray-300 rounded-lg text-sm font-medium appearance-none focus:ring-2 focus:ring-blue-500 outline-none"
+                    className="w-full p-2.5 bg-white border border-slate-300 rounded-lg text-sm font-medium appearance-none focus:ring-2 focus:ring-orange-500 outline-none"
                 >
                     {filteredSizes.map((s: any) => (
                         <option key={s.id} value={s.id}>{lang === 'ar' ? s.ar : s.id} ({s.size} cm)</option>
                     ))}
                     {customOptionData && (
                         <option value={CUSTOM_OPTION_ID}>
-                            ✨ {lang === 'ar' ? 'خيار مخصص:' : 'Özel:'} {customOptionData.sizeString} cm
+                            {lang === 'ar' ? 'خيار مخصص:' : 'Özel:'} {customOptionData.sizeString} cm
                         </option>
                     )}
                 </select>
-                <div className={`absolute top-1/2 transform -translate-y-1/2 pointer-events-none text-gray-500 ${lang === 'ar' ? 'left-3' : 'right-3'}`}>
+                <div className={`absolute top-1/2 transform -translate-y-1/2 pointer-events-none text-slate-500 ${lang === 'ar' ? 'left-3' : 'right-3'}`}>
                     <i className="fas fa-chevron-down"></i>
                 </div>
              </div>
         </div>
 
         {/* Custom Search Box */}
-        <div className="mb-6 bg-white p-3 rounded-lg border border-dashed border-blue-300">
-            <h4 className="text-xs font-bold text-blue-700 mb-2">
+        <div className="mb-6 bg-white p-3 rounded-lg border border-dashed border-orange-300">
+            <h4 className="text-xs font-bold text-orange-700 mb-2">
                 <i className="fas fa-ruler-combined mr-1"></i>
                 {lang === 'ar' ? 'أو ابحث عن مقاس خاص:' : 'Veya Özel Ölçü Ara:'}
             </h4>
@@ -422,7 +422,7 @@ const SmartCalculator: React.FC<SmartCalculatorProps> = ({ lang, onAddToCart, on
                     <input type="number" value={customD} onChange={e => setCustomD(parseFloat(e.target.value))} className="w-full p-1.5 border rounded text-center text-sm" placeholder="D" />
                 )}
             </div>
-            <button onClick={handleSearchBestOption} className="w-full bg-blue-100 text-blue-700 py-1.5 rounded-lg text-xs font-bold hover:bg-blue-200 transition">
+            <button onClick={handleSearchBestOption} className="w-full bg-orange-50 text-orange-700 border border-orange-200 py-1.5 rounded-lg text-xs font-bold hover:bg-orange-100 transition">
                 {lang === 'ar' ? 'بحث عن أفضل سعر' : 'En İyi Fiyatı Bul'}
             </button>
             {searchMessage && (
@@ -434,7 +434,7 @@ const SmartCalculator: React.FC<SmartCalculatorProps> = ({ lang, onAddToCart, on
 
         {/* Quantity */}
         <div className="mb-4">
-            <label className="block text-xs font-bold text-gray-700 mb-1">{lang === 'ar' ? 'الكمية:' : 'Adet:'}</label>
+            <label className="block text-xs font-bold text-slate-700 mb-1">{lang === 'ar' ? 'الكمية:' : 'Adet:'}</label>
             <div className="flex flex-wrap gap-2">
                 {productInfo.quantityOptions.map((q: number) => {
                     // Check if current size allows this quantity (mostly for TU-CNT bags)
@@ -449,8 +449,8 @@ const SmartCalculator: React.FC<SmartCalculatorProps> = ({ lang, onAddToCart, on
                             disabled={disabled}
                             className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition ${
                                 quantity === q 
-                                ? 'bg-blue-600 text-white border-blue-600' 
-                                : disabled ? 'bg-gray-100 text-gray-300 cursor-not-allowed' : 'bg-white text-gray-600 hover:bg-gray-50'
+                                ? 'bg-orange-600 text-white border-orange-600' 
+                                : disabled ? 'bg-slate-100 text-slate-300 cursor-not-allowed' : 'bg-white text-slate-600 hover:bg-orange-50'
                             }`}
                         >
                             {q}
@@ -462,7 +462,7 @@ const SmartCalculator: React.FC<SmartCalculatorProps> = ({ lang, onAddToCart, on
 
         {/* Addons */}
         <div className="mb-4 space-y-2">
-            <label className="block text-xs font-bold text-gray-700">{lang === 'ar' ? 'الإضافات:' : 'Ekstralar:'}</label>
+            <label className="block text-xs font-bold text-slate-700">{lang === 'ar' ? 'الإضافات:' : 'Ekstralar:'}</label>
             {productInfo.baseAddons.map((addon: any) => {
                  let price = 0;
                  if (selectedSizeId === CUSTOM_OPTION_ID && customOptionData) {
@@ -483,15 +483,15 @@ const SmartCalculator: React.FC<SmartCalculatorProps> = ({ lang, onAddToCart, on
                  if (price === 0) return null;
 
                  return (
-                    <label key={addon.id} className="flex items-center gap-2 p-2 bg-white border rounded-lg cursor-pointer hover:bg-gray-50">
+                    <label key={addon.id} className="flex items-center gap-2 p-2 bg-white border rounded-lg cursor-pointer hover:bg-orange-50/40">
                         <input 
                             type="checkbox" 
                             checked={!!checkedAddons[addon.id]}
                             onChange={e => setCheckedAddons(prev => ({ ...prev, [addon.id]: e.target.checked }))}
-                            className="text-blue-600 rounded focus:ring-blue-500"
+                            className="text-orange-600 accent-orange-600 rounded focus:ring-orange-500"
                         />
-                        <span className="text-xs text-gray-700 flex-1">{lang === 'ar' ? addon.ar : addon.tr}</span>
-                        <span className="text-xs font-bold text-gray-900">+{formatPrice(price)}</span>
+                        <span className="text-xs text-slate-700 flex-1">{lang === 'ar' ? addon.ar : addon.tr}</span>
+                        <span dir="ltr" className="text-xs font-bold text-slate-900 font-mono inline-block">+{formatPrice(price)}</span>
                     </label>
                  )
             })}
@@ -509,7 +509,7 @@ const SmartCalculator: React.FC<SmartCalculatorProps> = ({ lang, onAddToCart, on
         <div className="border-t pt-3 mt-3">
              <div className="flex justify-between items-end mb-3">
                  <span className="text-sm font-bold text-gray-600">{lang === 'ar' ? 'الإجمالي:' : 'Toplam:'}</span>
-                 <span className="text-2xl font-bold text-green-600">{formatPrice(totalPrice)}</span>
+                 <span dir="ltr" className="text-2xl font-bold text-green-600 font-mono inline-block">{formatPrice(totalPrice)}</span>
              </div>
              <button 
                 onClick={handleConfirm}

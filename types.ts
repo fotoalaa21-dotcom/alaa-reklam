@@ -12,24 +12,49 @@ export interface Variant {
   price?: number; // Price per unit or per m2 (Selling price)
   costPriceTRY?: number; // Internal secret cost price in TRY (Cheapest / effective)
   costPriceUSD?: number; // Internal secret cost price in USD
-  supplier1Name?: string; // Supplier 1 Name (e.g. مطبعة الشمال)
+  supplier1Name?: string; // Supplier 1 Name (e.g. Toraman / مطبعة الشمال)
   supplier1CostTRY?: number; // Supplier 1 Cost in TRY
-  supplier2Name?: string; // Supplier 2 Name
+  supplier2Name?: string; // Supplier 2 Name (e.g. Turmatsan / مطبعة الجنوب)
   supplier2CostTRY?: number; // Supplier 2 Cost in TRY
-  supplier3Name?: string; // Supplier 3 Name
+  supplier3Name?: string; // Supplier 3 Name (e.g. SENTEZ / مصنع إسطنبول)
   supplier3CostTRY?: number; // Supplier 3 Cost in TRY
+  supplierToramanCostTRY?: number; // Specific Cost Toraman
+  supplierTurmatsanCostTRY?: number; // Specific Cost Turmatsan
+  supplierSentezCostTRY?: number; // Specific Cost Sentez
+  supplierVinilturkCostTRY?: number; // Cost Vinilturk TRY
+  supplierVinilturkCostUSD?: number; // Cost Vinilturk USD
+  supplierPrestijCostTRY?: number; // Cost Prestij TRY
+  supplierPrestijCostUSD?: number; // Cost Prestij USD
+  supplierTeknobaskiCostTRY?: number; // Cost Teknobaski TRY
+  supplierTeknobaskiCostUSD?: number; // Cost Teknobaski USD
+  supplierRifCostTRY?: number; // Cost rif (₺)
+  supplierRifCostUSD?: number; // Cost rif ($)
+  customSuppliers?: { id?: string; name: string; costTRY?: number; costUSD?: number }[]; // Custom added print houses
   ebat?: string; // Size / Dimensions (e.g. 35x50 cm, A4)
   unitNote?: string;
   material?: string; // Material specs (e.g. كروم ذهبي + LED)
   prepTime?: string;
+  productionDuration?: string; // Production duration (e.g. 2-3 أيام عمل)
+  specifications?: string | string[]; // Technical specifications (المواصفات الفنية الخاصة بالمنتج)
+  fileInstructions?: string | string[]; // File preparation instructions (تعليمات وتجهيز الملفات)
+  shippingInfo?: string | string[]; // Production & Shipping information (معلومات الإنتاج والشحن)
   weightKg?: number | string;
   seoTitle?: string;
+  seoMetaDesc?: string;
+  expandedDescAr?: string;
+  expandedDescTr?: string;
+  printType?: string;
+  devNotes?: string;
   supplier?: string; // Printing partner / supplier
   internalNotes?: string; // Internal shop notes
   designFee?: number; // Custom design fee in TRY
   stock?: number; // Stock count for this variant
+  availabilityStatus?: 'available' | 'in_production' | 'out_of_stock'; // ⚡ Available | 🖨️ In Production | ❌ Out of Stock
   pricingTiers?: { minQty?: number; minQuantity?: number; minArea?: number; price: number }[];
   minPrice?: number;
+  hasDesignTemplate?: boolean; // تفعيل تحميل قالب التصميم
+  enableTemplateDownload?: boolean; // Synchronized toggle for template download
+  designTemplateUrl?: string; // رابط قالب التصميم
 }
 
 export interface Product {
@@ -43,6 +68,8 @@ export interface Product {
   nameTr: string;
   descAr: string;
   descTr?: string;
+  expandedDescAr?: string; // الوصف الموسّع والشامل - عربي
+  expandedDescTr?: string; // Detailed Product Description - Turkish
   image: string;
   images?: string[]; // Optional array of images for carousel
   aiDraftImage?: string;
@@ -52,15 +79,27 @@ export interface Product {
   keywords?: string | string[];
   tags?: string | string[];
   variants?: Variant[];
-  price?: number; // Base selling price in TRY
+  price?: number; // Base selling price in TRY (Column J)
   costPriceTRY?: number; // Wholesale / Cost price in TRY (Admin-only confidential - Effective lowest cost)
   costPriceUSD?: number; // Wholesale / Cost price in USD (Admin-only confidential)
-  supplier1Name?: string; // Supplier 1 Name (e.g. مطبعة الشمال)
+  supplier1Name?: string; // Supplier 1 Name (e.g. Toraman)
   supplier1CostTRY?: number; // Supplier 1 Cost in TRY
-  supplier2Name?: string; // Supplier 2 Name (e.g. مطبعة الجنوب)
+  supplier2Name?: string; // Supplier 2 Name (e.g. Turmatsan)
   supplier2CostTRY?: number; // Supplier 2 Cost in TRY
-  supplier3Name?: string; // Supplier 3 Name (e.g. مصنع إسطنبول)
+  supplier3Name?: string; // Supplier 3 Name (e.g. SENTEZ)
   supplier3CostTRY?: number; // Supplier 3 Cost in TRY
+  supplierToramanCostTRY?: number; // Specific Cost Toraman
+  supplierTurmatsanCostTRY?: number; // Specific Cost Turmatsan
+  supplierSentezCostTRY?: number; // Specific Cost Sentez
+  supplierVinilturkCostTRY?: number; // Cost Vinilturk TRY
+  supplierVinilturkCostUSD?: number; // Cost Vinilturk USD
+  supplierPrestijCostTRY?: number; // Cost Prestij TRY
+  supplierPrestijCostUSD?: number; // Cost Prestij USD
+  supplierTeknobaskiCostTRY?: number; // Cost Teknobaski TRY
+  supplierTeknobaskiCostUSD?: number; // Cost Teknobaski USD
+  supplierRifCostTRY?: number; // Cost rif (₺)
+  supplierRifCostUSD?: number; // Cost rif ($)
+  customSuppliers?: { id?: string; name: string; costTRY?: number; costUSD?: number }[]; // Custom added print houses
   designFee?: number; // Design service fee in TRY (اختيار مع تصميم / بدون تصميم)
   pricingTiers?: { minQty?: number; minQuantity?: number; minArea?: number; price: number }[];
   minPrice?: number;
@@ -68,22 +107,89 @@ export interface Product {
   unitNote?: string; // Unit note (m², Adet, بالمشروع, باقة شهرية, إلخ)
   material?: string; // Material specifications (المادة والخامة)
   prepTime?: string; // Production / preparation lead time (e.g. 5 أيام, 2 يوم)
+  productionDuration?: string; // Explicit Production Duration (مدة الإنتاج - e.g. 2-3 أيام عمل)
+  specifications?: string | string[]; // Technical Specifications (المواصفات الفنية)
+  fileInstructions?: string | string[]; // File preparation instructions (تعليمات الملفات)
+  shippingInfo?: string | string[]; // Production & Shipping information (الإنتاج والشحن)
   weightKg?: number | string; // Weight in kg
   seoTitle?: string; // SEO meta title
+  seoMetaDesc?: string; // SEO meta description
   supplier?: string; // Confidential supplier / printing house name (المورد / اسم المطبعة)
   internalNotes?: string; // Confidential workshop notes & profit margins (ملاحظات داخلية)
+  printType?: string; // Print technology type (نوع المطبوعات)
+  devNotes?: string; // Developer & API integration notes (ملاحظات برمجة)
   stock?: number; // Stock count if no variants, or total stock
   freeShipping?: boolean; // 📦 Kargo Bedava / شحن مجاني
   hasCoupon?: boolean; // 🏷️ Kuponlu Ürün / منتج عليه كوبون
   isAdvantageous?: boolean; // ⭐⭐ Avantajlı Ürün / منتج مميز واقتصادي
+  marketingBadges?: string; // 🏷️ Trendyol / Marketing Badges (منتج ترويجي, تنزيلات خاطفة, خصم سلة)
   isSensitive?: boolean; // 🔒 منتج حساس استراتيجي (محمي من تعديل مدير المحتوى)
+  availabilityStatus?: 'available' | 'in_production' | 'out_of_stock'; // ⚡ Available | 🖨️ In Production | ❌ Out of Stock
+  hasDesignTemplate?: boolean; // 📄 تفعيل زر تحميل قالب التصميم (PDF / AI / PSD)
+  enableTemplateDownload?: boolean; // 📄 اسم حقل مرادف لتفعيل تحميل القالب
+  designTemplateUrl?: string; // رابط القالب المخصص للتحميل
+  templateUrl?: string; // اختياري: رابط بديل للقالب
+  salesInfo?: string; // معلومات البيع والحد الأقصى للطلب
+  maxOrderLimit?: string | number; // الحد الأقصى للطلب الفوري
+  warrantyPolicy?: string; // سياسة الضمان والجودة
+  originCountry?: string; // بلد المنشأ (مثال: TR 🇹🇷)
+  careInstructions?: string; // تعليمات العناية والمحافظة على المنتج
+  safetyInfo?: string; // معلومات السلامة ومواصفات الخامات المعتمدة
+  conceptSummary?: string; // ملخص المفهوم والفكرة التسويقية
+  materialAndLetterType?: string; // نوع الحروف والخامات المعتمدة
+  lightingAndPower?: string; // نوع الإضاءة والتغذية
+  mountingAndInstallation?: string; // آلية التركيب والتثبيت
+  packagingAndTransit?: string; // آلية التغليف والحماية والشحن
+  packagingOptions?: string[]; // خيارات التغليف (كرتين ملصوقين، إلخ)
+  finishOptions?: string[]; // خيارات السلفان والتشطيب
+  relatedProductSkus?: string[]; // منتجات مقترحة ومرتبطة مختارة
+  customFaqs?: { question: string; answer: string }[]; // أسئلة وأجوبة مخصصة للمنتج
+  fastDelivery?: boolean; // تسليم سريع خلال 24 ساعة ⚡
+  bestSeller?: boolean; // الأكثر مبيعاً 🔥
+  localProduction?: boolean; // إنتاج محلي تركي 100% 🇹🇷
+}
+
+export interface CuratedBundle {
+  id: string;
+  titleAr: string;
+  titleTr: string;
+  descAr: string;
+  descTr: string;
+  badgeAr?: string;
+  badgeTr?: string;
+  itemsSummaryAr?: string; // مثل (لوحة + أكياس + كروت + فواتير)
+  itemsSummaryTr?: string;
+  discountPercent?: number; // نسبة الخصم للباقة مثلاً 15%
+  bundlePrice?: number; // سعر محدد إجمالي للباقة اختياري
+  productsCount: number;
+  productSkus: string[]; // المعرفات/الرموز للمنتجات المتضمنة في الباقة
+  previewImages: string[]; // 4 صور مصغرة للمنتجات
+  isActive: boolean;
+  order?: number;
+  featured?: boolean;
+}
+
+export interface UmbrellaGroup {
+  id: string;
+  umbrellaId: number;
+  nameAr: string;
+  nameTr: string;
+  nameEn: string;
+  shortNameAr: string;
+  shortNameTr: string;
+  icon: string;
+  catIds: number[];
 }
 
 export interface Category {
   id: number;
   nameAr: string;
   nameTr: string;
+  nameEn?: string;
   icon: string;
+  umbrellaId?: number;
+  umbrellaNameAr?: string;
+  umbrellaNameTr?: string;
 }
 
 export interface ContactInfo {
@@ -146,6 +252,9 @@ export interface CartItem {
   designRequestNotes?: string;
   shopPhotoName?: string;
   shopPhotoUrl?: string;
+  pricingMode?: 'unit' | 'area';
+  material?: string;
+  productionDuration?: string;
   selected?: boolean;
 }
 
@@ -176,6 +285,8 @@ export type PaymentStatus =
   | 'processing'
   | 'authorized'
   | 'paid'
+  | 'deposit_paid'
+  | 'partially_paid'
   | 'failed'
   | 'cancelled'
   | 'refunded'
@@ -216,6 +327,12 @@ export interface User {
   whiteSellerLogoUrl?: string;
   whiteSellerDiscountRate?: number;
   whiteSellerBlindShipping?: boolean;
+  detectedIp?: string;
+  detectedCity?: string;
+  detectedRegion?: string;
+  detectedCountry?: string;
+  detectedPostal?: string;
+  locationLastDetectedAt?: string;
 }
 
 export interface Invoice {
@@ -296,34 +413,88 @@ export interface Order {
   unreadStatusChangeNotification?: boolean;
   isGuest?: boolean;
   idempotencyKey?: string;
+  paidAmount?: number;
+  remainingBalance?: number;
+  paymentHistory?: Array<{
+    id: string;
+    amount: number;
+    paymentMethod: string;
+    refNumber?: string;
+    notes?: string;
+    date: string;
+    recordedBy?: string;
+  }>;
+  needsStockReview?: boolean;
+  selectedBankAccountSnapshot?: {
+    id?: string;
+    bankName: string;
+    accountHolder: string;
+    iban: string;
+    currency: string;
+    enabled?: boolean;
+    sortOrder?: number;
+  };
+  paymentProviderRef?: string;
 }
 
-export interface SavedCard {
+export interface BankAccountConfig {
   id: string;
-  userId: string;
-  cardHolder: string;
+  bankName: string;
+  accountHolder: string;
+  iban: string;
+  swiftCode?: string;
+  branchInfo?: string;
+  currency: 'TRY' | 'USD' | 'EUR';
+  enabled: boolean;
+  isActive?: boolean;
+  sortOrder: number;
+  notesAr?: string;
+  notesTr?: string;
+}
+
+export interface WesternUnionConfig {
+  enabled: boolean;
+  recipientName: string;
+  country: string;
+  city: string;
+  idNumber?: string;
+  phone?: string;
+  notesAr?: string;
+  notesTr?: string;
+}
+
+export interface PaymentPublicConfig {
+  bankTransfer: {
+    enabled: boolean;
+    accounts: BankAccountConfig[];
+    instructionsAr?: string;
+    instructionsTr?: string;
+  };
+  westernUnion: WesternUnionConfig;
+  cashOnDelivery: {
+    enabled: boolean;
+    additionalFee: number;
+  };
+  activeProvider: 'none' | 'iyzico' | 'paytr' | 'stripe';
+  providerReady: boolean;
+  providerMode: 'sandbox' | 'live';
+  mode?: 'sandbox' | 'live';
+  lastTestedAt?: string;
+}
+
+export interface TokenizedPaymentMethod {
+  id: string;
+  provider: 'iyzico' | 'paytr' | 'stripe';
+  brand: string;
   last4: string;
-  expiry: string;
-  cardType: 'visa' | 'mastercard' | 'troy' | 'amex' | 'other';
-  nickname?: string;
-  nicknameAr?: string;
-  nicknameTr?: string;
-  bankNameAr?: string;
-  bankNameTr?: string;
-  isAlaaPlus?: boolean;
-  isAlaaReklamPro?: boolean;
-  paymentTransactionId?: string;
-  paymentProvider?: string;
-  paymentSessionId?: string;
-  is3DSecureVerified?: boolean;
-  refundAmount?: number;
-  refundReason?: string;
-  refundedAt?: string;
-  paymentFailureReason?: string;
+  expMonth: number;
+  expYear: number;
+  createdAt: string;
 }
 
 export interface SupportMessage {
   id: string;
+  userId: string;
   senderId: string;
   senderName: string;
   userName?: string;
@@ -444,6 +615,7 @@ export interface UserProfileInterest {
 
 export interface Complaint {
   id: string;
+  userId: string;
   orderId: string;
   orderNumber: string;
   customerEmail: string;
@@ -658,7 +830,7 @@ export interface SubsiteConnectionItem {
   domain: string;
   type: 'qr_menu' | 'b2b_portal' | 'sub_store' | 'agency' | 'custom';
   apiKey: string;
-  status: 'active' | 'paused' | 'testing';
+  status: 'active' | 'paused' | 'testing' | 'disabled';
   allowLoginSync: boolean;
   allowOrderSync: boolean;
   allowStockSync: boolean;
@@ -710,6 +882,9 @@ export interface MasterSystemSettings {
   contactEmail: string;
   addressAr: string;
   addressTr: string;
+  taxOffice?: string;
+  taxNumber?: string;
+  legalName?: string;
   currency: string;
   taxRatePercent: number;
   flatShippingFee: number;
@@ -780,11 +955,34 @@ export interface MasterSystemSettings {
       iban: string;
       notesAr?: string;
       notesTr?: string;
+      bankAccounts?: Array<{
+        id: string;
+        bankName: string;
+        accountHolder: string;
+        iban: string;
+        currency?: string;
+        branchCode?: string;
+        notesAr?: string;
+        notesTr?: string;
+        isPrimary?: boolean;
+      }>;
     };
     cashOnDelivery: {
       enabled: boolean;
       additionalFee: number;
     };
+  };
+  printerSettings?: {
+    thermalWidth?: '80mm' | '58mm' | 'A4' | 'A5';
+    autoPrintOnPosSale?: boolean;
+    autoPrintOnOrderReady?: boolean;
+    showQrCodeOnReceipt?: boolean;
+    showTaxDetailsOnReceipt?: boolean;
+    showDepositAndBalanceOnReceipt?: boolean;
+    receiptHeaderTitleAr?: string;
+    receiptHeaderTitleTr?: string;
+    receiptFooterTextAr?: string;
+    receiptFooterTextTr?: string;
   };
   customApiKeys: Array<{
     id: string;
@@ -798,11 +996,32 @@ export interface MasterSystemSettings {
   }>;
 }
 
+export interface RecommendationWidgetConfig {
+  id: string; // 'most_requested' | 'similar_products' | 'inspired_by_interests' | 'shoppers_also_viewed' | 'curated_bundles'
+  enabled: boolean;
+  titleAr: string;
+  titleTr: string;
+  subtitleAr?: string;
+  subtitleTr?: string;
+  maxDisplayCount?: number;
+  selectionMode?: 'auto' | 'custom_skus';
+  customSkus?: string[];
+}
+
+export interface RecommendationsControlConfig {
+  mostRequested: RecommendationWidgetConfig;
+  similarProducts: RecommendationWidgetConfig;
+  inspiredByInterests: RecommendationWidgetConfig;
+  shoppersAlsoViewed: RecommendationWidgetConfig;
+  curatedBundles: RecommendationWidgetConfig;
+}
+
 export interface SiteConfig {
   hero: SiteHeroConfig;
   promos: SitePromoConfig;
   stats: SiteStatisticsConfig;
   partners?: SitePartnerItem[] | any;
+  recommendationsControl?: RecommendationsControlConfig;
   mostRequested?: {
     titleAr?: string;
     titleTr?: string;
@@ -847,7 +1066,8 @@ export interface SiteConfig {
   footer?: any;
   contactInfo?: any;
   footerSocial?: SiteFooterSocialConfig;
-  systemSettings?: MasterSystemSettings;
+  paymentPublic?: PaymentPublicConfig;
+  systemSettings?: MasterSystemSettings | any;
   subsiteSyncSettings?: SubsiteSyncConfig;
   lastUpdated?: string;
   updatedBy?: string;

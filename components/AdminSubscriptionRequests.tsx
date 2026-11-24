@@ -177,7 +177,7 @@ export const AdminSubscriptionRequests: React.FC<AdminSubscriptionRequestsProps>
                       {req.status === 'approved' ? (isAr ? 'مقبول ومفعّل' : 'Onaylandı') : (isAr ? 'قيد الانتظار' : 'Beklemede')}
                     </Badge>
                   </td>
-                  <td className="px-4 py-3.5 text-slate-500 font-mono">{new Date(req.createdAt).toLocaleDateString()}</td>
+                  <td className="px-4 py-3.5 text-slate-500 font-mono">{new Date(req.createdAt).toLocaleDateString('en-US')}</td>
                   <td className="px-4 py-3.5 text-center">
                     {req.status === 'pending' ? (
                       <Button
@@ -201,7 +201,7 @@ export const AdminSubscriptionRequests: React.FC<AdminSubscriptionRequestsProps>
                     ) : (
                       <span className="text-slate-400 text-[11px] font-bold">
                         <i className="fas fa-check-circle text-emerald-500 mr-1"></i>
-                        {isAr ? `فُعّل بـ ${req.approvedAt ? new Date(req.approvedAt).toLocaleDateString() : ''}` : 'Tamamlandı'}
+                        {isAr ? `فُعّل بـ ${req.approvedAt ? new Date(req.approvedAt).toLocaleDateString('en-US') : ''}` : 'Tamamlandı'}
                       </span>
                     )}
                   </td>

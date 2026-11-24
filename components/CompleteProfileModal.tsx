@@ -102,11 +102,8 @@ export const CompleteProfileModal: React.FC<CompleteProfileModalProps> = ({
         {/* Top Header */}
         <div className="flex items-start justify-between border-b border-slate-100 pb-3">
           <div className="space-y-1">
-            <span className="text-[10px] font-black uppercase tracking-wider text-blue-600 bg-blue-50 px-2.5 py-1 rounded-lg border border-blue-100/80 inline-block">
-              {isAr ? 'إكمال بيانات الحساب والعنوان' : isTr ? 'Hesap ve Adres Tamamlama' : 'Complete Account & Address'}
-            </span>
             <h2 className="text-lg sm:text-xl font-black text-slate-900 tracking-tight">
-              {isAr ? 'استكمال الملف الشخصي وعنوان التوصيل' : isTr ? 'Profil ve Teslimat Adresi Tamamlama' : 'Complete Profile & Shipping Address'}
+              {isAr ? 'الملف الشخصي وعنوان التوصيل' : isTr ? 'Profil ve Teslimat Adresi' : 'Profile & Shipping Address'}
             </h2>
             <p className="text-[11px] sm:text-xs text-slate-500 font-medium">
               {isAr ? 'يرجى التأكد من ملء بياناتك وعنوانك بدقة لضمان سرعة توصيل طلباتك' : isTr ? 'Siparişlerinizin hızlı teslimatı için lütfen adresinizi doldurun' : 'Please fill your address to ensure prompt order delivery'}
@@ -165,7 +162,7 @@ export const CompleteProfileModal: React.FC<CompleteProfileModalProps> = ({
             <button
               type="submit"
               disabled={loading}
-              className="flex-1 bg-gradient-to-r from-blue-600 to-indigo-700 hover:from-blue-700 hover:to-indigo-800 text-white font-black text-xs sm:text-sm py-3 px-5 rounded-xl shadow-md transition flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+              className="flex-1 bg-orange-600 hover:bg-orange-700 text-white font-black text-xs sm:text-sm py-3 px-5 rounded-xl shadow-md shadow-orange-600/20 transition flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
             >
               {loading ? (
                 <>

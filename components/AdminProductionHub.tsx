@@ -28,6 +28,79 @@ export const AdminProductionHub: React.FC<AdminProductionHubProps> = ({
     (o.items && o.items.some(i => i.uploadedFile || i.designNote || i.logoUrl))
   );
 
+  const handlePrintWorkOrder = (order: Order) => {
+    const printWindow = window.open('', '_blank');
+    if (!printWindow) return;
+    const itemsHtml = order.items?.map((item, idx) => `
+      <tr style="border-bottom: 1px solid #e2e8f0;">
+        <td style="padding: 12px; font-weight: bold; text-align: center;">${idx + 1}</td>
+        <td style="padding: 12px;">
+          <strong style="display: block; font-size: 14px; color: #18181b;">${item.name}</strong>
+          ${item.variantName ? `<span style="font-size: 12px; color: #475569;">المواصفات/الخيار: ${item.variantName}</span>` : ''}
+          ${item.width && item.height ? `<div style="font-size: 12px; color: #2563eb; font-weight: bold; margin-top: 4px;">المقاس المخصص: ${item.width} x ${item.height} cm</div>` : ''}
+        </td>
+        <td style="padding: 12px; text-align: center; font-weight: bold; font-size: 15px; color: #0284c7;">${item.quantity}</td>
+        <td style="padding: 12px; font-size: 12px; color: #334155;">${item.note || '-'}</td>
+      </tr>
+    `).join('') || '';
+
+    printWindow.document.write(`
+      <!DOCTYPE html>
+      <html dir="${isAr ? 'rtl' : 'ltr'}" lang="${lang}">
+      <head>
+        <title>أمر تصنيع وطباعة - ${formatOrderId(order.id)}</title>
+        <style>
+          body { font-family: 'Cairo', 'Inter', sans-serif; margin: 25px; color: #18181b; }
+          .header { display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid #18181b; padding-bottom: 12px; margin-bottom: 20px; }
+          .title { font-size: 20px; font-weight: 900; }
+          .badge { background: #f1f5f9; padding: 6px 12px; border-radius: 8px; font-weight: bold; font-size: 13px; border: 1px solid #cbd5e1; }
+          table { width: 100%; border-collapse: collapse; margin-top: 15px; }
+          th { background: #f8fafc; padding: 10px; text-align: ${isAr ? 'right' : 'left'}; font-size: 12px; border-bottom: 2px solid #cbd5e1; }
+          .footer { margin-top: 40px; font-size: 11px; color: #64748b; border-top: 1px solid #e2e8f0; padding-top: 12px; text-align: center; }
+        </style>
+      </head>
+      <body>
+        <div class="header">
+          <div>
+            <div class="title">مطبعة علاء ريكلام - أمر تشغيل ورشة الطباعة 🖨️</div>
+            <div style="font-size: 12px; color: #64748b; margin-top: 4px;">تاريخ الطلب: ${formatOrderDate(order.createdAt)}</div>
+          </div>
+          <div class="badge">رقم أمر التشغيل: ${formatOrderId(order.id)}</div>
+        </div>
+
+        <table>
+          <thead>
+            <tr>
+              <th style="width: 40px; text-align: center;">#</th>
+              <th>تفاصيل المطبوعات والمواصفات</th>
+              <th style="text-align: center; width: 100px;">الكمية</th>
+              <th>تعليمات وملاحظات التنفيذ</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${itemsHtml}
+          </tbody>
+        </table>
+
+        ${order.designFile ? `
+          <div style="margin-top: 25px; padding: 14px; background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 10px; font-size: 12px;">
+            <strong>📁 رابط ملف التصميم الفكتور المرفق للطباعة:</strong><br/>
+            <a href="${order.designFile}" target="_blank" rel="noopener noreferrer" style="color: #2563eb; font-weight: bold; word-break: break-all;">${order.designFile}</a>
+          </div>
+        ` : ''}
+
+        <div class="footer">
+          أمر تشغيل داخلي مخصص لورشة الطباعة والإنتاج فقط - Alâ Reklam Production Slip
+        </div>
+        <script>
+          window.onload = function() { window.print(); };
+        </script>
+      </body>
+      </html>
+    `);
+    printWindow.document.close();
+  };
+
   return (
     <div className="space-y-6 font-sans text-start pb-12">
       {/* Header */}
@@ -50,7 +123,7 @@ export const AdminProductionHub: React.FC<AdminProductionHubProps> = ({
 
         {/* Live Counters */}
         <div className="flex items-center gap-2">
-          <div className="bg-blue-50 border border-blue-200/60 px-3.5 py-1.5 rounded-xl text-xs font-bold text-blue-900 flex items-center gap-2">
+          <div className="bg-blue-50 border border-blue-200/60 px-3.5 py-1.5 rounded-xl text-xs font-bold text-slate-900 flex items-center gap-2">
             <span className="w-2 h-2 rounded-full bg-blue-600 animate-pulse"></span>
             <span>{isAr ? `قيد الإنتاج: ${productionOrders.length} طلب` : `Üretimde: ${productionOrders.length}`}</span>
           </div>
@@ -135,8 +208,18 @@ export const AdminProductionHub: React.FC<AdminProductionHubProps> = ({
                     </p>
                   </div>
 
-                  {/* Actions & Status Changer */}
-                  <div className="flex items-center gap-2">
+                  {/* Actions & Status Changer & Work Order Print */}
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <button
+                      type="button"
+                      onClick={() => handlePrintWorkOrder(order)}
+                      className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer shadow-2xs"
+                      title={isAr ? 'طباعة أمر تشغيل الورشة' : 'Üretim Fişi Yazdır'}
+                    >
+                      <i className="fas fa-print text-xs"></i>
+                      <span>{isAr ? 'أمر طباعة للمطبعة' : 'Yazdır'}</span>
+                    </button>
+
                     <span className="px-2.5 py-1 rounded-xl text-xs font-black bg-amber-100 text-amber-800 border border-amber-200">
                       {order.status === 'review' ? (isAr ? 'التصميم والتدقيق' : 'Kontrol') :
                        order.status === 'production' ? (isAr ? 'جاري الطباعة والقص' : 'Üretimde') : (isAr ? 'التغليف والتجهيز' : 'Paketleme')}
@@ -212,7 +295,7 @@ export const AdminProductionHub: React.FC<AdminProductionHubProps> = ({
                       <a
                         href={fileUrl}
                         target="_blank"
-                        rel="noreferrer"
+                        rel="noopener noreferrer"
                         className="w-full py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition"
                       >
                         <i className="fas fa-download text-xs"></i>

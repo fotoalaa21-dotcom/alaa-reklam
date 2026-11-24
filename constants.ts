@@ -1,43 +1,151 @@
 
-import { Category, ContactInfo, Product } from './types';
+import { Category, ContactInfo, Product, UmbrellaGroup } from './types';
 
 export const CONTACT_INFO: ContactInfo = {
-  phone: "+905360618314",
+  phone: "905360618314",
   whatsapp: "905360618314",
   email: "info@alaareklam.com",
   address: "Demirtaş, 203. Cad. NO: 133, 33090 Toroslar/Mersin",
   instagram: "@alaareklam"
 };
 
-export const CATEGORIES: Category[] = [
-  { id: 27, nameAr: "الخدمات البرمجية والحلول الرقمية", nameTr: "Yazılım ve Dijital Hizmetler", icon: "fa-laptop-code" },
-  { id: 1, nameAr: "خدمات التصميم", nameTr: "Tasarım Hizmetleri", icon: "fa-pen-nib" },
-  { id: 2, nameAr: "اللوحات والأرمات", nameTr: "Tabela ve Kutu Harf", icon: "fa-sign-hanging" },
-  { id: 3, nameAr: "لواصق وفينيل", nameTr: "Cam Sticker ve Folyo", icon: "fa-sticky-note" },
-  { id: 4, nameAr: "طباعة مواد صلبة", nameTr: "Sert Zemin UV Baskı", icon: "fa-layer-group" },
-  { id: 5, nameAr: "الأعلام", nameTr: "Bayrak Ürünleri", icon: "fa-flag" },
-  { id: 6, nameAr: "ستاندات ومعارض", nameTr: "Display ve Fuar", icon: "fa-bullhorn" },
-  { id: 7, nameAr: "ورق جدران وبيلبورد", nameTr: "Duvar Kağıdı ve Billboard", icon: "fa-scroll" },
-  { id: 8, nameAr: "ديكور وإكساء", nameTr: "Dekorasyon ve Montaj", icon: "fa-hammer" },
-  { id: 9, nameAr: "بطاقات العمل (كروت)", nameTr: "Kartvizit", icon: "fa-id-card" },
-  { id: 10, nameAr: "طباعة المغناطيس", nameTr: "Magnet Baskı", icon: "fa-magnet" },
-  { id: 11, nameAr: "الملصقات والستيكرات", nameTr: "Etiket Baskı", icon: "fa-tags" },
-  { id: 12, nameAr: "بروشورات ونشرات", nameTr: "Broşür ve El İlanı", icon: "fa-newspaper" },
-  { id: 13, nameAr: "مطبوعات ورقية وأختام", nameTr: "Kurumsal Baskı ve Kaşe", icon: "fa-file-invoice" },
-  { id: 14, nameAr: "التغليف والعلب", nameTr: "Ambalaj ve Kutu", icon: "fa-box-open" },
-  { id: 15, nameAr: "مطاعم ومقاهي", nameTr: "Restoran ve Kafe", icon: "fa-utensils" },
-  { id: 16, nameAr: "منتجات السيارات", nameTr: "Araç Ürünleri", icon: "fa-car" },
-  { id: 17, nameAr: "ملابس وزي موحد", nameTr: "Tekstil ve Kıyafet", icon: "fa-tshirt" },
-  { id: 18, nameAr: "هدايا ترويجية", nameTr: "Promosyon ve Hediyelik", icon: "fa-gift" },
-  { id: 19, nameAr: "طباعة شخصية", nameTr: "Kişiye Özel Baskı", icon: "fa-user-tag" },
-  { id: 20, nameAr: "خشب وليزر", nameTr: "Ahşap ve Lazer", icon: "fa-tree" },
-  { id: 21, nameAr: "أفراح ومناسبات", nameTr: "Söz, Nişan ve Düğün", icon: "fa-heart" },
-  { id: 22, nameAr: "ريزين وإيبوكسي", nameTr: "Epoksi Tasarım", icon: "fa-fill-drip" },
-  { id: 23, nameAr: "تسويق رقمي", nameTr: "Dijital Pazarlama", icon: "fa-chart-line" },
-  { id: 24, nameAr: "تصوير وإنتاج", nameTr: "Fotoğraf ve Prodüksiyon", icon: "fa-camera" },
-  { id: 25, nameAr: "معدات تصوير", nameTr: "Fotoğraf Ekipmanları", icon: "fa-video" },
-  { id: 26, nameAr: "خدمات التركيب", nameTr: "Montaj Hizmetleri", icon: "fa-tools" }
+export const OFFICIAL_UMBRELLAS: UmbrellaGroup[] = [
+  {
+    id: 'umbrella1',
+    umbrellaId: 1,
+    nameAr: 'اللوحات الإعلانية والطباعة الكبرى',
+    nameTr: 'Tabela ve Dış Mekan Baskı',
+    nameEn: 'Signage & Large Format Printing',
+    shortNameAr: 'اللوحات الإعلانية والطباعة الكبرى',
+    shortNameTr: 'Tabela ve Dış Mekan',
+    icon: 'fa-sign-hanging',
+    catIds: [2, 8, 28, 3, 4, 7]
+  },
+  {
+    id: 'umbrella2',
+    umbrellaId: 2,
+    nameAr: 'ستاندات العرض والرايات الإعلانية',
+    nameTr: 'Display ve Bayrak Ürünleri',
+    nameEn: 'Display Stands & Promotional Flags',
+    shortNameAr: 'ستاندات العرض والرايات الإعلانية',
+    shortNameTr: 'Display ve Bayrak',
+    icon: 'fa-flag',
+    catIds: [5, 29, 30, 31, 6, 32, 33, 34]
+  },
+  {
+    id: 'umbrella3',
+    umbrellaId: 3,
+    nameAr: 'المطبوعات الورقية والشركات',
+    nameTr: 'Matbaa ve Kurumsal Baskı',
+    nameEn: 'Paper & Corporate Printing',
+    shortNameAr: 'المطبوعات الورقية والشركات',
+    shortNameTr: 'Matbaa ve Kurumsal',
+    icon: 'fa-id-card',
+    catIds: [9, 35, 12, 10, 11, 36, 37, 38, 39, 40, 13, 16]
+  },
+  {
+    id: 'umbrella4',
+    umbrellaId: 4,
+    nameAr: 'التغليف والعلب وحلول المطاعم',
+    nameTr: 'Ambalaj, Kutu ve Restoran Çözümleri',
+    nameEn: 'Packaging, Boxes & Restaurant Solutions',
+    shortNameAr: 'التغليف والعلب وحلول المطاعم',
+    shortNameTr: 'Ambalaj ve Kutu',
+    icon: 'fa-box-open',
+    catIds: [41, 14, 42, 15]
+  },
+  {
+    id: 'umbrella5',
+    umbrellaId: 5,
+    nameAr: 'الهدايا الدعائية والملابس والحراري',
+    nameTr: 'Promosyon, Tekstil ve Süblimasyon',
+    nameEn: 'Promotional Gifts, Apparel & Sublimation',
+    shortNameAr: 'الهدايا الدعائية والملابس والحراري',
+    shortNameTr: 'Promosyon ve Tekstil',
+    icon: 'fa-gift',
+    catIds: [18, 43, 17, 19]
+  },
+  {
+    id: 'umbrella6',
+    umbrellaId: 6,
+    nameAr: 'منتجات الليزر والمناسبات والإيبوكسي',
+    nameTr: 'Özel Tasarım, Lazer ve Epoksi',
+    nameEn: 'Laser, Events & Epoxy Crafts',
+    shortNameAr: 'منتجات الليزر والمناسبات والإيبوكسي',
+    shortNameTr: 'Özel Tasarım ve El Sanatları',
+    icon: 'fa-tree',
+    catIds: [20, 21, 22]
+  },
+  {
+    id: 'umbrella7',
+    umbrellaId: 7,
+    nameAr: 'الوكالة الرقمية والإنتاج والتطبيق',
+    nameTr: 'Dijital Ajans, Prodüksiyon ve Montaj',
+    nameEn: 'Digital Agency, Production & Installation',
+    shortNameAr: 'الوكالة الرقمية والإنتاج والتطبيق',
+    shortNameTr: 'Dijital, Prodüksiyon & Montaj',
+    icon: 'fa-laptop-code',
+    catIds: [27, 1, 24, 26]
+  }
 ];
+
+export const CATEGORIES: Category[] = [
+  // --- المظلة 1: اللوحات الإعلانية والطباعة الكبرى (Tabela ve Dış Mekan) ---
+  { id: 2, umbrellaId: 1, umbrellaNameAr: "اللوحات الإعلانية والطباعة الكبرى", umbrellaNameTr: "Tabela ve Dış Mekan", nameAr: "آرمات خارجية", nameTr: "Dış Mekan Tabela ve Kutu Harf", nameEn: "Outdoor Signage & 3D Box Letters", icon: "fa-sign-hanging" },
+  { id: 8, umbrellaId: 1, umbrellaNameAr: "اللوحات الإعلانية والطباعة الكبرى", umbrellaNameTr: "Tabela ve Dış Mekan", nameAr: "لوغو وديكور داخلي", nameTr: "İç Mekan Logo ve Dekorasyon", nameEn: "Indoor 3D Logo & Office Decor", icon: "fa-gem" },
+  { id: 28, umbrellaId: 1, umbrellaNameAr: "اللوحات الإعلانية والطباعة الكبرى", umbrellaNameTr: "Tabela ve Dış Mekan", nameAr: "طباعة الفلكس والشوادر والعقارات", nameTr: "Vinil Branda ve Emlak Afişi Baskı", nameEn: "Flex Banner, Tarpaulin & Real Estate Signs", icon: "fa-scroll" },
+  { id: 3, umbrellaId: 1, umbrellaNameAr: "اللوحات الإعلانية والطباعة الكبرى", umbrellaNameTr: "Tabela ve Dış Mekan", nameAr: "لواصق البلور والفينيل والـ Bas-Kes", nameTr: "Cam Folyo, Sticker ve Bas-Kes", nameEn: "Window Graphics, Vinyl & Die-Cut Stickers", icon: "fa-sticky-note" },
+  { id: 4, umbrellaId: 1, umbrellaNameAr: "اللوحات الإعلانية والطباعة الكبرى", umbrellaNameTr: "Tabela ve Dış Mekan", nameAr: "طباعة الألواح الصلبة ديكوتا وبليكسي وكومبوزيت وماغنيت", nameTr: "Dekota, Pleksi, Kompozit ve Magnet UV Baskı", nameEn: "Rigid Board UV Print (Forex, Acrylic, Composite, Magnet)", icon: "fa-layer-group" },
+  { id: 7, umbrellaId: 1, umbrellaNameAr: "اللوحات الإعلانية والطباعة الكبرى", umbrellaNameTr: "Tabela ve Dış Mekan", nameAr: "البوسترات الطرقية وورق الجدران والكانفاس", nameTr: "Billboard, Duvar Kağıdı ve Kanvas Tablo", nameEn: "Billboards, Custom Wallpaper & Canvas Prints", icon: "fa-image" },
+
+  // --- المظلة 2: ستاندات العرض والرايات الإعلانية (Display ve Bayrak) ---
+  { id: 5, umbrellaId: 2, umbrellaNameAr: "ستاندات العرض والرايات الإعلانية", umbrellaNameTr: "Display ve Bayrak", nameAr: "أعلام الريشة والشاطئ", nameTr: "Yelken ve Plaj Bayrağı (Olta Bayrak)", nameEn: "Feather & Beach Sail Flags", icon: "fa-flag" },
+  { id: 29, umbrellaId: 2, umbrellaNameAr: "ستاندات العرض والرايات الإعلانية", umbrellaNameTr: "Display ve Bayrak", nameAr: "أعلام المقام الرسمية", nameTr: "Makam Bayrağı ve Direği", nameEn: "Official Executive Office Flags", icon: "fa-landmark" },
+  { id: 30, umbrellaId: 2, umbrellaNameAr: "ستاندات العرض والرايات الإعلانية", umbrellaNameTr: "Display ve Bayrak", nameAr: "أعلام الطاولات", nameTr: "Masa Bayrağı", nameEn: "Custom Desk Flags", icon: "fa-flag-checkered" },
+  { id: 31, umbrellaId: 2, umbrellaNameAr: "ستاندات العرض والرايات الإعلانية", umbrellaNameTr: "Display ve Bayrak", nameAr: "أعلام السواري والسنونو والزينة وطباعة الأقمشة", nameTr: "Gönder, Kırlangıç, Süsleme Bayrak ve Kumaş Baskı", nameEn: "Flagpole, Swallowtail, Bunting & Fabric Printing", icon: "fa-wind" },
+  { id: 6, umbrellaId: 2, umbrellaNameAr: "ستاندات العرض والرايات الإعلانية", umbrellaNameTr: "Display ve Bayrak", nameAr: "ستاندات الرول أب والإكس بنر والمسرح", nameTr: "Roll-Up, X-Banner ve Örümcek Stand", nameEn: "Roll-Up, X-Banner & Pop-Up Spider Backdrops", icon: "fa-chalkboard" },
+  { id: 32, umbrellaId: 2, umbrellaNameAr: "ستاندات العرض والرايات الإعلانية", umbrellaNameTr: "Display ve Bayrak", nameAr: "طاولات الترويج وستاندات المنيو والبروشور", nameTr: "Tanıtım Standı, Menü Panosu ve Broşürlük", nameEn: "Promo Counters, Menu Stands & Brochure Holders", icon: "fa-bullhorn" },
+  { id: 33, umbrellaId: 2, umbrellaNameAr: "ستاندات العرض والرايات الإعلانية", umbrellaNameTr: "Display ve Bayrak", nameAr: "ستاندات الرصيف والدوبا وإطارات البوستر", nameTr: "Kaldırım Panosu, Reklam Dubası ve Çerçeveler", nameEn: "Pavement A-Boards, Parking Bollards & Snap Frames", icon: "fa-road" },
+  { id: 34, umbrellaId: 2, umbrellaNameAr: "ستاندات العرض والرايات الإعلانية", umbrellaNameTr: "Display ve Bayrak", nameAr: "المجسمات الإعلانية والبالونات الهوائية", nameTr: "Şişme Reklam Balonu ve Maskot Ürünleri", nameEn: "Inflatable Advertising Balloons & Air Dancers", icon: "fa-parachute-box" },
+
+  // --- المظلة 3: المطبوعات الورقية والشركات (Matbaa ve Kurumsal) ---
+  { id: 9, umbrellaId: 3, umbrellaNameAr: "المطبوعات الورقية والشركات", umbrellaNameTr: "Matbaa ve Kurumsal", nameAr: "بطاقات العمل والكروت", nameTr: "Kartvizit Baskı", nameEn: "Business Cards Printing", icon: "fa-id-card" },
+  { id: 35, umbrellaId: 3, umbrellaNameAr: "المطبوعات الورقية والشركات", umbrellaNameTr: "Matbaa ve Kurumsal", nameAr: "كروت تعليق الأبواب", nameTr: "Kapı Askı Kartı", nameEn: "Door Hanger Cards", icon: "fa-door-open" },
+  { id: 12, umbrellaId: 3, umbrellaNameAr: "المطبوعات الورقية والشركات", umbrellaNameTr: "Matbaa ve Kurumsal", nameAr: "البروشورات والإعلانات الورقية والكتالوجات", nameTr: "Broşür, El İlanı ve Katalog Baskı", nameEn: "Brochures, Flyers & Catalogs", icon: "fa-newspaper" },
+  { id: 10, umbrellaId: 3, umbrellaNameAr: "المطبوعات الورقية والشركات", umbrellaNameTr: "Matbaa ve Kurumsal", nameAr: "مغناطيس البراد", nameTr: "Buzdolabı Magneti Baskı", nameEn: "Fridge Magnets Printing", icon: "fa-magnet" },
+  { id: 11, umbrellaId: 3, umbrellaNameAr: "المطبوعات الورقية والشركات", umbrellaNameTr: "Matbaa ve Kurumsal", nameAr: "الملصقات والستيكرات الورقية", nameTr: "Kağıt ve Kuşe Etiket / Sticker Baskı", nameEn: "Paper & Roll Labels / Stickers", icon: "fa-tags" },
+  { id: 36, umbrellaId: 3, umbrellaNameAr: "المطبوعات الورقية والشركات", umbrellaNameTr: "Matbaa ve Kurumsal", nameAr: "الفولدرات وحافظات العقود", nameTr: "Cepli Sunum Dosyası ve Klasör", nameEn: "Presentation Folders & Document Holders", icon: "fa-folder-open" },
+  { id: 37, umbrellaId: 3, umbrellaNameAr: "المطبوعات الورقية والشركات", umbrellaNameTr: "Matbaa ve Kurumsal", nameAr: "أوراق المراسلات والترويسة", nameTr: "Antetli Kağıt Baskı", nameEn: "Corporate Letterheads", icon: "fa-file-alt" },
+  { id: 38, umbrellaId: 3, umbrellaNameAr: "المطبوعات الورقية والشركات", umbrellaNameTr: "Matbaa ve Kurumsal", nameAr: "الأظرف الرسمية", nameTr: "Kurumsal Diplomat ve Torba Zarf", nameEn: "Official Corporate Envelopes", icon: "fa-envelope-open-text" },
+  { id: 39, umbrellaId: 3, umbrellaNameAr: "المطبوعات الورقية والشركات", umbrellaNameTr: "Matbaa ve Kurumsal", nameAr: "دفاتر الفواتير المكرنبنة", nameTr: "Otokopili Fatura, İrsaliye ve Makbuz", nameEn: "NCR Carbonless Invoice & Receipt Books", icon: "fa-file-invoice" },
+  { id: 40, umbrellaId: 3, umbrellaNameAr: "المطبوعات الورقية والشركات", umbrellaNameTr: "Matbaa ve Kurumsal", nameAr: "مكعبات ودفاتر الملاحظات", nameTr: "Küp Bloknot ve Spiralli Defter", nameEn: "Cube Notepads & Spiral Notebooks", icon: "fa-book" },
+  { id: 13, umbrellaId: 3, umbrellaNameAr: "المطبوعات الورقية والشركات", umbrellaNameTr: "Matbaa ve Kurumsal", nameAr: "الأختام والشهادات والتقاويم", nameTr: "Otomatik Kaşe, Sertifika ve Takvim", nameEn: "Stamps, Certificates & Calendars", icon: "fa-stamp" },
+  { id: 16, umbrellaId: 3, umbrellaNameAr: "المطبوعات الورقية والشركات", umbrellaNameTr: "Matbaa ve Kurumsal", nameAr: "منتجات وخدمات السيارات", nameTr: "Araç Ürünleri, Plakalık ve Oto Kokusu", nameEn: "Automotive Products, Plate Holders & Air Fresheners", icon: "fa-car" },
+
+  // --- المظلة 4: التغليف والعلب وحلول المطاعم (Ambalaj ve Kutu) ---
+  { id: 41, umbrellaId: 4, umbrellaNameAr: "التغليف والعلب وحلول المطاعم", umbrellaNameTr: "Ambalaj ve Kutu", nameAr: "أكياس وحقائب الكرتون", nameTr: "Karton, Kraft ve Bez Çanta", nameEn: "Paper, Kraft & Tote Shopping Bags", icon: "fa-shopping-bag" },
+  { id: 14, umbrellaId: 4, umbrellaNameAr: "التغليف والعلب وحلول المطاعم", umbrellaNameTr: "Ambalaj ve Kutu", nameAr: "علب المنتجات وصناديق الشحن والوجبات والأحذية", nameTr: "Ürün, Kargo, Gıda ve Ayakkabı Kutusu", nameEn: "Product, Shipping, Food & Shoe Boxes", icon: "fa-box-open" },
+  { id: 42, umbrellaId: 4, umbrellaNameAr: "التغليف والعلب وحلول المطاعم", umbrellaNameTr: "Ambalaj ve Kutu", nameAr: "مستلزمات تغليف وأكياس المتجر والقهوة", nameTr: "Mağaza Poşeti, Kahve Ambalajı ve Paketleme", nameEn: "Store Bags, Coffee Pouches & Wrapping Supplies", icon: "fa-boxes-packing" },
+  { id: 15, umbrellaId: 4, umbrellaNameAr: "التغليف والعلب وحلول المطاعم", umbrellaNameTr: "Ambalaj ve Kutu", nameAr: "حلول ومستلزمات المطاعم من أكواب وسكر ومفارش ومناديل معطرة", nameTr: "Karton Bardak, Stick Şeker, Amerikan Servis ve Islak Mendil", nameEn: "HoReCa Cups, Stick Sugar, Placemats & Wet Wipes", icon: "fa-utensils" },
+
+  // --- المظلة 5: الهدايا الدعائية والملابس والحراري (Promosyon ve Tekstil) ---
+  { id: 18, umbrellaId: 5, umbrellaNameAr: "الهدايا الدعائية والملابس والحراري", umbrellaNameTr: "Promosyon ve Tekstil", nameAr: "هدايا ترويجية ومكتبية", nameTr: "Kurumsal ve Ofis Promosyon Ürünleri", nameEn: "Corporate & Office Promotional Gifts", icon: "fa-gift" },
+  { id: 43, umbrellaId: 5, umbrellaNameAr: "الهدايا الدعائية والملابس والحراري", umbrellaNameTr: "Promosyon ve Tekstil", nameAr: "دروع وجوائز", nameTr: "Plaket, Kristal ve Ödül Ürünleri", nameEn: "Plaques, Crystal Awards & Trophies", icon: "fa-trophy" },
+  { id: 17, umbrellaId: 5, umbrellaNameAr: "الهدايا الدعائية والملابس والحراري", umbrellaNameTr: "Promosyon ve Tekstil", nameAr: "زي العمل والملابس الموحدة", nameTr: "İş Elbisesi, Tişört ve Kurumsal Tekstil", nameEn: "Workwear, Uniforms & Custom Apparel", icon: "fa-tshirt" },
+  { id: 19, umbrellaId: 5, umbrellaNameAr: "الهدايا الدعائية والملابس والحراري", umbrellaNameTr: "Promosyon ve Tekstil", nameAr: "الطباعة الحرارية والهدايا الشخصية", nameTr: "Süblimasyon ve Kişiye Özel Hediyelik Baskı", nameEn: "Sublimation & Personalized Photo Gifts", icon: "fa-mug-hot" },
+
+  // --- المظلة 6: منتجات الليزر والمناسبات والإيبوكسي (Özel Tasarım ve El Sanatları) ---
+  { id: 20, umbrellaId: 6, umbrellaNameAr: "منتجات الليزر والمناسبات والإيبوكسي", umbrellaNameTr: "Özel Tasarım ve El Sanatları", nameAr: "منتجات الخشب والليزر", nameTr: "Ahşap ve Lazer Kesim Ürünleri", nameEn: "Wood & Laser Cut Products", icon: "fa-tree" },
+  { id: 21, umbrellaId: 6, umbrellaNameAr: "منتجات الليزر والمناسبات والإيبوكسي", umbrellaNameTr: "Özel Tasarım ve El Sanatları", nameAr: "تجهيزات الأفراح والمناسبات", nameTr: "Söz, Nişan, Düğün ve Organizasyon Ürünleri", nameEn: "Wedding, Engagement & Event Supplies", icon: "fa-heart" },
+  { id: 22, umbrellaId: 6, umbrellaNameAr: "منتجات الليزر والمناسبات والإيبوكسي", umbrellaNameTr: "Özel Tasarım ve El Sanatları", nameAr: "فنون الريزين والإيبوكسي", nameTr: "Epoksi ve Reçine Özel Tasarımlar", nameEn: "Epoxy & Resin Art Designs", icon: "fa-fill-drip" },
+
+  // --- المظلة 7: الوكالة الرقمية والإنتاج والتطبيق (Dijital, Prodüksiyon & Montaj) ---
+  { id: 27, umbrellaId: 7, umbrellaNameAr: "الوكالة الرقمية والإنتاج والتطبيق", umbrellaNameTr: "Dijital, Prodüksiyon & Montaj", nameAr: "الخدمات البرمجية والمواقع", nameTr: "Web Tasarım ve Yazılım Hizmetleri", nameEn: "Software, E-Commerce & Web Development", icon: "fa-laptop-code" },
+  { id: 1, umbrellaId: 7, umbrellaNameAr: "الوكالة الرقمية والإنتاج والتطبيق", umbrellaNameTr: "Dijital, Prodüksiyon & Montaj", nameAr: "خدمات التصميم والتسويق الرقمي", nameTr: "Grafik Tasarım ve Dijital Pazarlama", nameEn: "Graphic Design & Digital Marketing", icon: "fa-pen-nib" },
+  { id: 24, umbrellaId: 7, umbrellaNameAr: "الوكالة الرقمية والإنتاج والتطبيق", umbrellaNameTr: "Dijital, Prodüksiyon & Montaj", nameAr: "خدمات التصوير والإنتاج المرئي ومعداته", nameTr: "Fotoğraf, Video Prodüksiyon ve Ekipman", nameEn: "Photography, Video Production & Equipment", icon: "fa-camera" },
+  { id: 26, umbrellaId: 7, umbrellaNameAr: "الوكالة الرقمية والإنتاج والتطبيق", umbrellaNameTr: "Dijital, Prodüksiyon & Montaj", nameAr: "خدمات التركيب والصيانة", nameTr: "Montaj, Uygulama ve Bakım Hizmetleri", nameEn: "Signage Installation & Maintenance Services", icon: "fa-tools" }
+];
+
 
 // --- Data for Corporate Look (Authentic Testimonials & Clients) ---
 export const TESTIMONIALS = [
@@ -102,16 +210,9 @@ export const CLIENTS_LOGOS = [
   "https://upload.wikimedia.org/wikipedia/commons/thumb/4/41/Visa_2021.svg/1200px-Visa_2021.svg.png"
 ];
 
-// Keep PRODUCTS_DB exactly as it was, but let it be mutable for Firestore syncing
-export let PRODUCTS_DB: Product[] = [
-  // --- 1. Tasarım Hizmetleri ---
-  { 
-    id: "LOGO", catId: 1, 
-    nameAr: "تصميم الشعارات (اللوجو)", nameTr: "Logo Tasarımı", 
-    descAr: "اصنع انطباعاً أول يدوم! تصميم شعار احترافي ومبتكر يعكس هوية مشروعك ويميزك عن المنافسين. نسلمك كافة الملفات الأصلية (AI, PDF) بدقة عالية.", 
-    descTr: "Markanız için unutulmaz bir ilk izlenim! İşinizin kimliğini yansıtan profesyonel ve özgün logo tasarımı. Tüm kaynak dosyaları (AI, PDF) ile teslim.",
-    image: "https://images.unsplash.com/photo-1626785774573-4b7993143a26?auto=format&fit=crop&w=600&q=80", pricingMode: 'unit', note: "السعر يشمل 3 نماذج", keywords: "لوغو, شعار, هوية" 
-  },
+// Legacy static products backup (kept empty)
+export const LEGACY_PRODUCTS_BACKUP: Product[] = [];
+/*
   { 
     id: "DSG-ID", catId: 1, 
     nameAr: "هوية بصرية كاملة", nameTr: "Kurumsal Kimlik", 
@@ -376,7 +477,43 @@ export let PRODUCTS_DB: Product[] = [
   { id: "CYML4", catId: 9, nameAr: "كرت فيزيت نافر (Spot UV) 400 gr", nameTr: "Laklı (Spot UV) 400 gr Kartvizit", descAr: "كرت عمل فاخر بوزن 400 غرام، مع تغليف مطفي وطبقة ورنيش لامعة وبارزة (Spot UV) على أجزاء محددة من التصميم (كاللوجو) لإبرازها بشكل جذاب.", descTr: "Kabartma Laklı Kartvizit, Kısmi Laklı, طباعة نافر, Spot UV", image: "https://images.unsplash.com/photo-1613243555988-441166d4d6fd?auto=format&fit=crop&w=600&q=80", pricingMode: 'unit', note: "فخامة واحترافية", keywords: "Kısmi Laklı, طباعة نافر, Spot UV" },
   { id: "O-COK", catId: 9, nameAr: "كرت فيزيت قص بيضاوي نافر 350 gr", nameTr: "Oval Kesim Laklı 350 gr Kartvizit", descAr: "كرت عمل بتصميم مميز، يتميز بقص بيضاوي للحواف، تغليف مطفي، وطبقة ورنيش بارزة لإضفاء لمسة فنية وملفتة. (طبقتين من ورق 350 غرام).", descTr: "Oval Kartvizit, Oval Kesim, كرت قص خاص, Laklı", image: "https://images.unsplash.com/photo-1628260412297-a3377e45006f?auto=format&fit=crop&w=600&q=80", pricingMode: 'unit', note: "شكل مميز", keywords: "Oval Kesim, كرت قص خاص, Laklı" },
   { id: "S-COK", catId: 9, nameAr: "كرت فيزيت قص خاص نافر 350 gr", nameTr: "Özel Kesim Laklı 350 gr Kartvizit", descAr: "كرت عمل إبداعي يتيح قص الكرت بأي شكل مخصص، مع تغليف مطفي وورنيش بارز لإبراز التفاصيل. (طبقتين من ورق 350 غرام).", descTr: "Özel Kesim Kartvizit, Fantazi Kesim, كرت شكل خاص", image: "https://images.unsplash.com/photo-1615467971714-d0e51571d88a?auto=format&fit=crop&w=600&q=80", pricingMode: 'unit', note: "قص ليزر للقالب", keywords: "Fantazi Kesim, كرت شكل خاص" },
-  { id: "O-SEK", catId: 9, nameAr: "كرت سميك نافر 700 gr قص بيضاوي", nameTr: "700 gr Oval Kesim Kartvizit", descAr: "كرت عمل فائق السماكة (700 غرام)، يتميز بمتانته ومظهره الفاخر، مع قص بيضاوي للحواف وورنيش بارز.", descTr: "Kalın Kartvizit Oval, Sıvama Kartvizit, كرت سميك, كرت مقوى", image: "https://images.unsplash.com/photo-1554224155-1696413565d3?auto=format&fit=crop&w=600&q=80", pricingMode: 'unit', note: "كرتين ملصوقين", keywords: "Sıvama Kartvizit, كرت سميك, كرت مقوى" },
+  {
+    id: "O-SEK",
+    sku: "O-SEK / SVKBLK",
+    catId: 9,
+    subCatName: "المطبوعات الورقية والشركات > بطاقات العمل والكروت > كروت فيزيت سميكة 700gr و VIP",
+    productType: "single",
+    nameAr: "كرت فيزيت القوة والصلابة السميك 700gr Bristol كتابة بارزة نافر وقص بيضاوي ومات وجهين (1000 كرت)",
+    nameTr: "700gr Bristol Sıvama Çift Yön Mat Selefonlu Kabartma Laklı Oval Kesim Kartvizit (1000 Adet)",
+    ebat: "8.2x5.2 cm",
+    unitNote: "1000 Adet",
+    material: "700gr Amerikan Bristol Sıvama",
+    price: 1290,
+    costPriceTRY: 610,
+    supplierTurmatsanCostTRY: 650,
+    supplierToramanCostTRY: 610,
+    supplierSentezCostTRY: 775,
+    prepTime: "7-10 İş Günü",
+    productionDuration: "7-10 İş Günü",
+    weightKg: "1.2",
+    descAr: "بطاقة عمل فائقة الصلابة والمتانة بسماكة 700gr Bristol غير قابلة للطي مع قص بيضاوي وكتابة بارزة نافر ومات وجهين.",
+    descTr: "700gr Bristol Sıvama Çift Yön Mat Selefonlu Kabartma Laklı Oval Kesim Kartvizit (1000 Adet)",
+    seoTitle: "Kalın Sıvama Oval Kartvizit 700gr | كرت صلب سميك 700gr",
+    keywords: ["Sıvama Kartvizit", "O-SEK Kartvizit", "كرت سميك 700gr", "كرت مقوى", "Oval Sıvama"],
+    seoMetaDesc: "كروت فيزيت فائقة الصلابة 700gr Bristol مضادة للثني بزوايا بيضاوية ولمسات كتابة بارزة نافر فاخرة.",
+    image: "https://images.unsplash.com/photo-1554224155-1696413565d3?auto=format&fit=crop&w=600&q=80",
+    supplier: "Toraman / Turmatsan / Sentez",
+    internalNotes: "كود O-SEK في تورامان (610₺) وتورماتسان (650₺) / كود SVKBLK في سنتيز (775₺)",
+    printType: "مطبوعات تجارية",
+    expandedDescAr: "البطاقة الأقوى حضوراً في يد العميل؛ كرتون سميك بوزن 700gr يمنح صلابة تامة تشبه البطاقات البنكية، مع زوايا بيضاوية وتغليف مات وكتابة بارزة نافر.",
+    specifications: "كرتون سميك 700gr Amerikan Bristol Sıvama، مقاس 8.2x5.2 cm، طباعة ملونة وجهين (Çift Yön CMYK)، تغليف مات (Mat Selefon)، كتابة بارزة نافر (Kabartma Lak)، قص زوايا بيضاوي (Oval Kesim).",
+    fileInstructions: "الملف بصيغة PDF بدقة 300 DPI، مع طبقة النافر المستقلة بأسود K100، وأبعاد 8.2x5.2 cm.",
+    shippingInfo: "يستغرق التجهيز والإنتاج من 7 إلى 10 İş Günü، وتسليم محمي وزن 3 kg.",
+    devNotes: "باقة 1000 قطعة ثابتة",
+    marketingBadges: "سميك 700gr + نافر",
+    pricingMode: "unit",
+    note: "سميك 700gr + نافر"
+  },
   { id: "S-SEK", catId: 9, nameAr: "كرت سميك نافر 700 gr قص خاص", nameTr: "700 gr Özel Kesim Kartvizit", descAr: "كرت عمل فائق السماكة (700 غرام) بقص مخصص حسب التصميم، مع تغليف مطفي وورنيش بارز لأقصى درجات التميز.", descTr: "Kalın Özel Kesim Kartvizit, Sıvama Özel Kesim, كرت فيزيت فخم", image: "https://images.unsplash.com/photo-1606166325683-e6deb697d301?auto=format&fit=crop&w=600&q=80", pricingMode: 'unit', note: "كرتين ملصوقين", keywords: "Sıvama Özel Kesim, كرت فيزيت فخم" },
   { id: "TANK", catId: 9, nameAr: "كرت نافر فائق السماكة 800 gr (Tank)", nameTr: "800 gr Bristol \"Tank\" Kartvizit", descAr: "كرت عمل استثنائي بسماكة 800 غرام (Tank)، يمنح شعوراً بالقوة والفخامة، مع تغليف مطفي، ورنيش بارز، وقص مخصص.", descTr: "Tank Kartvizit Baskı, Çok Kalın Kartvizit, Bristol Kart", image: "https://images.unsplash.com/photo-1589307357839-2b0e4399b9bc?auto=format&fit=crop&w=600&q=80", pricingMode: 'unit', note: "سماكة عالية جداً", keywords: "Çok Kalın Kartvizit, Bristol Kart" },
   { id: "A-SEK", catId: 9, nameAr: "كرت ختم فويل (وجه) 700 gr", nameTr: "Tek Yön Varaklı 700 gr Kartvizit", descAr: "كرت سميك (700 غرام) يتميز بختم حراري لامع (فويل ذهبي أو فضي) على وجه واحد، مع ورنيش بارز وقص مخصص لإطلالة فاخرة.", descTr: "Varaklı Kartvizit, Altın Varak, Gümüş Varak, كرت ذهبي", image: "https://images.unsplash.com/photo-1620606772719-74d6c4217117?auto=format&fit=crop&w=600&q=80", pricingMode: 'unit', note: "فخامة كلاسيكية", keywords: "Altın Varak, Gümüş Varak, كرت ذهبي" },
@@ -861,7 +998,7 @@ export let PRODUCTS_DB: Product[] = [
       keywords: "qr menü, مينو مطاعم, باركود مطعم, منيو إلكتروني",
       supplier: "تطوير داخلي",
       internalNotes: "خدمة برمجية رقمية - خدمة رقمية لا تحسب شحن",
-      freeShipping: true,
+      freeShipping: false,
       productType: 'منتج'
   },
   {
@@ -886,7 +1023,7 @@ export let PRODUCTS_DB: Product[] = [
       keywords: "e-ticaret, متجر إلكتروني, إنشاء متجر, بيع أونلاين",
       supplier: "تطوير داخلي",
       internalNotes: "خدمة برمجية رقمية - تسليم الموقع مع التدريب",
-      freeShipping: true,
+      freeShipping: false,
       productType: 'منتج'
   },
   {
@@ -911,7 +1048,7 @@ export let PRODUCTS_DB: Product[] = [
       keywords: "sosyal medya, إدارة تواصل, جدولة منشورات, سوشيال ميديا",
       supplier: "تطوير داخلي",
       internalNotes: "خدمة برمجية رقمية - اشتراك سحابي بدون تثبيت",
-      freeShipping: true,
+      freeShipping: false,
       productType: 'متغير'
   },
   {
@@ -936,7 +1073,7 @@ export let PRODUCTS_DB: Product[] = [
       keywords: "kurumsal web sitesi, موقع تعريفي, تصميم موقع, موقع شركة",
       supplier: "تطوير داخلي",
       internalNotes: "خدمة برمجية رقمية - تسليم الموقع وتدريب الإدارة",
-      freeShipping: true,
+      freeShipping: false,
       productType: 'منتج'
   },
   {
@@ -961,7 +1098,7 @@ export let PRODUCTS_DB: Product[] = [
       keywords: "randevu sistemi, موقع حجز, نظام مواعيد, حجز عيادة",
       supplier: "تطوير داخلي",
       internalNotes: "خدمة برمجية رقمية - ربط مع تقويم جوجل والواتساب",
-      freeShipping: true,
+      freeShipping: false,
       productType: 'منتج'
   },
   {
@@ -986,11 +1123,52 @@ export let PRODUCTS_DB: Product[] = [
       keywords: "domain, alan adı, حجز دومين, اسم تجاري, نطاق موقع",
       supplier: "شركات الدومينات العالمية",
       internalNotes: "خدمة برمجية رقمية - حجز النطاق باسم الزبون",
-      freeShipping: true,
+      freeShipping: false,
       productType: 'منتج'
   }
 ];
+*/
 
-// Snapshot copy of static initial products to protect clean Turkish/Arabic descriptions
-export const INITIAL_STATIC_PRODUCTS: ReadonlyArray<Product> = JSON.parse(JSON.stringify(PRODUCTS_DB));
+export const INITIAL_STATIC_PRODUCTS: ReadonlyArray<Product> = [
+  {
+    id: "O-SEK",
+    sku: "O-SEK / SVKBLK",
+    catId: 9,
+    subCatName: "المطبوعات الورقية والشركات > بطاقات العمل والكروت > كروت فيزيت سميكة 700gr و VIP",
+    productType: "single",
+    nameAr: "كرت فيزيت القوة والصلابة السميك 700gr Bristol كتابة بارزة نافر وقص بيضاوي ومات وجهين (1000 كرت)",
+    nameTr: "700gr Bristol Sıvama Çift Yön Mat Selefonlu Kabartma Laklı Oval Kesim Kartvizit (1000 Adet)",
+    ebat: "8.2x5.2 cm",
+    unitNote: "1000 Adet",
+    material: "700gr Amerikan Bristol Sıvama",
+    price: 1290,
+    costPriceTRY: 610,
+    supplierTurmatsanCostTRY: 650,
+    supplierToramanCostTRY: 610,
+    supplierSentezCostTRY: 775,
+    prepTime: "7-10 İş Günü",
+    productionDuration: "7-10 İş Günü",
+    weightKg: "1.2",
+    descAr: "بطاقة عمل فائقة الصلابة والمتانة بسماكة 700gr Bristol غير قابلة للطي مع قص بيضاوي وكتابة بارزة نافر ومات وجهين.",
+    descTr: "700gr Bristol Sıvama Çift Yön Mat Selefonlu Kabartma Laklı Oval Kesim Kartvizit (1000 Adet)",
+    seoTitle: "Kalın Sıvama Oval Kartvizit 700gr | كرت صلب سميك 700gr",
+    keywords: "Sıvama Kartvizit, O-SEK Kartvizit, كرت سميك 700gr, كرت مقوى, Oval Sıvama",
+    seoMetaDesc: "كروت فيزيت فائقة الصلابة 700gr Bristol مضادة للثني بزوايا بيضاوية ولمسات كتابة بارزة نافر فاخرة.",
+    image: "https://images.unsplash.com/photo-1554224155-1696413565d3?auto=format&fit=crop&w=600&q=80",
+    supplier: "Toraman / Turmatsan / Sentez",
+    internalNotes: "كود O-SEK في تورامان (610₺) وتورماتسان (650₺) / كود SVKBLK في سنتيز (775₺)",
+    printType: "مطبوعات تجارية",
+    expandedDescAr: "البطاقة الأقوى حضوراً في يد العميل؛ كرتون سميك بوزن 700gr يمنح صلابة تامة تشبه البطاقات البنكية، مع زوايا بيضاوية وتغليف مات وكتابة بارزة نافر.",
+    specifications: "كرتون سميك 700gr Amerikan Bristol Sıvama، مقاس 8.2x5.2 cm، طباعة ملونة وجهين (Çift Yön CMYK)، تغليف مات (Mat Selefon)، كتابة بارزة نافر (Kabartma Lak)، قص زوايا بيضاوي (Oval Kesim).",
+    fileInstructions: "الملف بصيغة PDF بدقة 300 DPI، مع طبقة النافر المستقلة بأسود K100، وأبعاد 8.2x5.2 cm.",
+    shippingInfo: "يستغرق التجهيز والإنتاج من 7 إلى 10 İş Günü، وتسليم محمي وزن 3 kg.",
+    devNotes: "باقة 1000 قطعة ثابتة",
+    marketingBadges: "سميك 700gr + نافر",
+    pricingMode: "unit",
+    note: "سميك 700gr + نافر"
+  }
+];
+
+export let PRODUCTS_DB: Product[] = [...INITIAL_STATIC_PRODUCTS];
+
 

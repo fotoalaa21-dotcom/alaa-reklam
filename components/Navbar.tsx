@@ -1,8 +1,8 @@
 
-import React, { useState, useEffect, useRef } from 'react';
-import { CATEGORIES, CONTACT_INFO, PRODUCTS_DB } from '../constants';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
+import { CATEGORIES, OFFICIAL_UMBRELLAS, CONTACT_INFO, PRODUCTS_DB } from '../constants';
 import { Lang, User, CartItem, Product, SupportMessage } from '../types';
-import { signInWithGoogleAuth, listenToPromoNotifications, listenToSupportMessages, saveSupportMessage } from '../firebaseService';
+import { signInWithGoogleAuth, listenToPromoNotifications, listenToSupportMessages, saveSupportMessage, deletePromoNotification, clearAllPromoNotifications } from '../firebaseService';
 import { motion } from 'motion/react';
 import { 
   normalizeText, 
@@ -69,7 +69,7 @@ const Navbar: React.FC<NavbarProps> = ({
   const isEn = lang === 'en';
   const tr3 = (ar: string, tr: string, en: string) => isAr ? ar : isEn ? en : tr;
 
-  const { currency, setCurrency, usdToTry, eurToTry, isLive } = useCurrency();
+  const { currency, setCurrency, usdToTry, eurToTry, isLive, visibleCurrencies } = useCurrency();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
   const [showMegaMenu, setShowMegaMenu] = useState(false);
@@ -86,6 +86,30 @@ const Navbar: React.FC<NavbarProps> = ({
 
   const notificationsRef = useRef<HTMLDivElement>(null);
   const navRef = useRef<HTMLElement>(null);
+  const categoryBarRef = useRef<HTMLDivElement>(null);
+  const [profileMobileSubTitle, setProfileMobileSubTitle] = useState<string>('');
+  const [profileMobileView, setProfileMobileView] = useState<string>('menu');
+
+  const scrollCategoryBar = (direction: 'prev' | 'next') => {
+    const el = categoryBarRef.current;
+    if (!el) return;
+    const step = 280;
+    const delta = isAr
+      ? (direction === 'next' ? -step : step)
+      : (direction === 'next' ? step : -step);
+    el.scrollBy({ left: delta, behavior: 'smooth' });
+  };
+
+  useEffect(() => {
+    const handleProfileViewChanged = (e: any) => {
+      const view = e.detail?.view || 'menu';
+      const title = e.detail?.title || '';
+      setProfileMobileView(view);
+      setProfileMobileSubTitle(title);
+    };
+    window.addEventListener('alaa-profile-view-changed', handleProfileViewChanged);
+    return () => window.removeEventListener('alaa-profile-view-changed', handleProfileViewChanged);
+  }, []);
 
   // Dynamic Header Height Calculation via ResizeObserver
   useEffect(() => {
@@ -145,6 +169,9 @@ const Navbar: React.FC<NavbarProps> = ({
 
   // Promotional Notifications States & Listener
   const [activePromos, setActivePromos] = useState<any[]>([]);
+  const [notificationSearch, setNotificationSearch] = useState('');
+  const [isConfirmingClearAll, setIsConfirmingClearAll] = useState(false);
+  const [isClearingNotifications, setIsClearingNotifications] = useState(false);
   const [dismissedNotifications, setDismissedNotifications] = useState<string[]>(() => {
     try {
       const saved = localStorage.getItem('alaa_dismissed_notifications');
@@ -212,7 +239,86 @@ const Navbar: React.FC<NavbarProps> = ({
     return () => unsubscribe();
   }, []);
 
-  const unreadPromoCount = currentUser ? activePromos.filter(p => !dismissedNotifications.includes(p.id)).length : 0;
+  const userRole = currentUser?.role;
+  const isNotificationAdmin = userRole === 'admin' || userRole === 'super_admin' || Boolean(currentUser?.isAdmin);
+
+  const visiblePromos = useMemo(() => {
+    let list = activePromos.filter(p => !dismissedNotifications.includes(p.id));
+    if (!isNotificationAdmin) {
+      if (currentUser?.email) {
+        list = list.filter(p => !p.targetUserEmail || p.targetUserEmail.toLowerCase() === currentUser.email.toLowerCase());
+      } else {
+        list = list.filter(p => !p.targetUserEmail);
+      }
+    }
+    if (!notificationSearch.trim()) return list;
+
+    const q = notificationSearch.trim().toLowerCase();
+    return list.filter(p => {
+      const tAr = (p.titleAr || '').toLowerCase();
+      const tTr = (p.titleTr || '').toLowerCase();
+      const tEn = (p.titleEn || '').toLowerCase();
+      const bAr = (p.bodyAr || '').toLowerCase();
+      const bTr = (p.bodyTr || '').toLowerCase();
+      const bEn = (p.bodyEn || '').toLowerCase();
+      const coupon = (p.couponCode || p.discountCode || '').toLowerCase();
+      const idStr = (p.id || '').toLowerCase();
+      return tAr.includes(q) || tTr.includes(q) || tEn.includes(q) ||
+             bAr.includes(q) || bTr.includes(q) || bEn.includes(q) ||
+             coupon.includes(q) || idStr.includes(q);
+    });
+  }, [activePromos, dismissedNotifications, currentUser, isNotificationAdmin, notificationSearch]);
+
+  const unreadPromoCount = useMemo(() => {
+    let list = activePromos.filter(p => !dismissedNotifications.includes(p.id));
+    if (!isNotificationAdmin) {
+      if (currentUser?.email) {
+        list = list.filter(p => !p.targetUserEmail || p.targetUserEmail.toLowerCase() === currentUser.email.toLowerCase());
+      } else {
+        list = list.filter(p => !p.targetUserEmail);
+      }
+    }
+    return list.length;
+  }, [activePromos, dismissedNotifications, currentUser, isNotificationAdmin]);
+
+  const handleDeleteNotification = async (promoId: string, e: React.MouseEvent) => {
+    e.stopPropagation();
+    const updated = Array.from(new Set([...dismissedNotifications, promoId]));
+    setDismissedNotifications(updated);
+    localStorage.setItem('alaa_dismissed_notifications', JSON.stringify(updated));
+    setActivePromos(prev => prev.filter(p => p.id !== promoId));
+
+    if (isNotificationAdmin) {
+      try {
+        await deletePromoNotification(promoId);
+      } catch (err) {
+        console.error("Error deleting promo notification from firestore:", err);
+      }
+    }
+    showToast(tr3('تم حذف الإشعار بنجاح.', 'Bildirim silindi.', 'Notification deleted successfully.'), 'info');
+  };
+
+  const handleClearAllNotifications = async () => {
+    setIsClearingNotifications(true);
+    try {
+      const currentIds = activePromos.map(p => p.id);
+      const updated = Array.from(new Set([...dismissedNotifications, ...currentIds]));
+      setDismissedNotifications(updated);
+      localStorage.setItem('alaa_dismissed_notifications', JSON.stringify(updated));
+      setActivePromos([]);
+      setIsConfirmingClearAll(false);
+
+      if (isNotificationAdmin && currentIds.length > 0) {
+        await clearAllPromoNotifications(currentIds);
+      }
+      showToast(tr3('تم مسح جميع الإشعارات بنجاح.', 'Tüm bildirimler silindi.', 'All notifications cleared.'), 'success');
+    } catch (err) {
+      console.error("Error clearing notifications:", err);
+      showToast(tr3('حدث خطأ أثناء مسح الإشعارات.', 'Bildirimler silinirken hata oluştu.', 'Error clearing notifications.'), 'error');
+    } finally {
+      setIsClearingNotifications(false);
+    }
+  };
 
   const handleNavbarLogin = async () => {
     try {
@@ -260,6 +366,7 @@ const Navbar: React.FC<NavbarProps> = ({
     try {
       const msg: SupportMessage = {
         id: "msg_" + Date.now() + "_" + Math.random().toString(36).substr(2, 5),
+        userId: currentUser.id,
         senderId: currentUser.id,
         senderName: currentUser.name,
         recipientId: "admin",
@@ -420,23 +527,24 @@ const Navbar: React.FC<NavbarProps> = ({
               onOpenAISearch(localQuery);
               setShowSuggestions(false);
             }}
-            className="p-2.5 bg-gradient-to-r from-orange-500/10 via-amber-500/10 to-blue-500/10 hover:from-orange-500/20 border border-orange-300/80 rounded-xl cursor-pointer transition flex items-center justify-between gap-2"
+            className="p-2.5 bg-gradient-to-r from-orange-500/10 via-amber-500/10 to-orange-500/5 hover:from-orange-500/20 border border-orange-300/80 rounded-xl cursor-pointer transition flex items-center justify-between gap-2"
           >
             <div className="flex items-center gap-2 min-w-0">
-              <div className="w-7 h-7 rounded-lg bg-orange-500 text-white flex items-center justify-center font-black text-xs shrink-0 shadow-xs">
+              <div className="w-7 h-7 rounded-lg bg-orange-600 text-white flex items-center justify-center font-black text-xs shrink-0 shadow-xs">
                 <i className="fas fa-sparkles"></i>
               </div>
               <div className="min-w-0">
                 <h5 className="text-[11px] font-black text-slate-900 flex items-center gap-1">
-                  <span>{tr3('تشغيل مستشار المبيعات لمطابقة المطبوعات ✨', 'Satış Danışmanı İle Arama ✨', 'Smart Sales Consultant ✨')}</span>
+                  <span>{tr3('تشغيل مستشار المبيعات لمطابقة المطبوعات', 'Satış Danışmanı İle Arama', 'Smart Sales Consultant')}</span>
                 </h5>
                 <p className="text-[10px] text-slate-600 font-semibold truncate">
                   "{localQuery}"
                 </p>
               </div>
             </div>
-            <span className="text-[10px] font-black text-orange-600 shrink-0">
-              {tr3('تشغيل ➔', 'Başlat ➔', 'Start ➔')}
+            <span className="text-[10px] font-black text-orange-600 shrink-0 flex items-center gap-1">
+              <span>{tr3('تشغيل', 'Başlat', 'Start')}</span>
+              <i className="fas fa-arrow-left rtl:rotate-0 ltr:rotate-180 text-[10px]"></i>
             </span>
           </div>
         )}
@@ -444,7 +552,7 @@ const Navbar: React.FC<NavbarProps> = ({
         {/* 1. Categorized Search / Quick Sections */}
         {smartSuggestions.categories.length > 0 && (
           <div>
-            <div className="text-[9px] font-black text-slate-400 uppercase tracking-wider mb-1 px-1 flex items-center gap-1">
+            <div className="text-[11px] font-black text-slate-400 uppercase tracking-wider mb-1 px-1 flex items-center gap-1">
               <i className="fas fa-th-large text-slate-400"></i>
               <span>{tr3('الأقسام المقترحة', 'Önerilen Kategoriler', 'Suggested Categories')}</span>
             </div>
@@ -463,7 +571,7 @@ const Navbar: React.FC<NavbarProps> = ({
                   }}
                   className="bg-slate-50 hover:bg-orange-50 text-slate-700 hover:text-orange-600 border border-slate-100 hover:border-orange-200 rounded-lg px-2 py-1 text-[10px] font-bold transition flex items-center gap-1 cursor-pointer"
                 >
-                  <i className={`fas ${cat.icon} text-[9px]`}></i>
+                  <i className={`fas ${cat.icon} text-[11px]`}></i>
                   <span>{cat.text}</span>
                 </button>
               ))}
@@ -474,7 +582,7 @@ const Navbar: React.FC<NavbarProps> = ({
         {/* 2. Product Matches with Product Thumbnail Image */}
         {smartSuggestions.products.length > 0 && (
           <div>
-            <div className="text-[9px] font-black text-slate-400 uppercase tracking-wider mb-1 px-1 flex items-center gap-1">
+            <div className="text-[11px] font-black text-slate-400 uppercase tracking-wider mb-1 px-1 flex items-center gap-1">
               <i className="fas fa-box text-slate-400"></i>
               <span>{tr3('المنتجات المطابقة', 'Eşleşen Ürünler', 'Matching Products')}</span>
             </div>
@@ -496,7 +604,7 @@ const Navbar: React.FC<NavbarProps> = ({
                         setSelectedCategory(prod.catId);
                         setShowSuggestions(false);
                       }}
-                      className="text-start text-xs font-black text-slate-700 hover:text-blue-600 transition flex items-center gap-2 flex-grow cursor-pointer min-w-0"
+                      className="text-start text-xs font-black text-slate-700 hover:text-orange-600 transition flex items-center gap-2 flex-grow cursor-pointer min-w-0"
                     >
                       {actualProduct?.image ? (
                         <img 
@@ -509,11 +617,11 @@ const Navbar: React.FC<NavbarProps> = ({
                         </div>
                       )}
                       <div className="min-w-0 flex-1">
-                        <p className="text-[11px] font-extrabold text-slate-800 group-hover/prod:text-blue-600 truncate">
+                        <p className="text-[11px] font-extrabold text-slate-800 group-hover/prod:text-orange-600 truncate">
                           {prod.text}
                         </p>
                         {prod.category && (
-                          <p className="text-[9px] text-slate-400 truncate">
+                          <p className="text-[11px] text-slate-400 truncate">
                             {prod.category}
                           </p>
                         )}
@@ -542,9 +650,9 @@ const Navbar: React.FC<NavbarProps> = ({
                           }
                           setShowSuggestions(false);
                         }}
-                        className="px-2 py-1 bg-blue-50 hover:bg-blue-600 text-blue-600 hover:text-white rounded-lg text-[9px] font-bold transition flex items-center gap-1 cursor-pointer shrink-0 ml-1"
+                        className="px-2 py-1 bg-orange-50 hover:bg-orange-600 text-orange-600 hover:text-white rounded-lg text-[11px] font-bold transition flex items-center gap-1 cursor-pointer shrink-0 ml-1"
                       >
-                        <i className="fas fa-plus text-[8px]"></i>
+                        <i className="fas fa-plus text-[11px]"></i>
                         <span>
                           {((actualProduct.variants && actualProduct.variants.length > 0) || actualProduct.pricingMode === 'area') 
                             ? tr3('تحديد', 'Seç', 'Select')
@@ -562,7 +670,7 @@ const Navbar: React.FC<NavbarProps> = ({
         {/* 3. Popular / Quick Suggestions */}
         {smartSuggestions.popular.length > 0 && (
           <div>
-            <div className="text-[9px] font-black text-slate-400 uppercase tracking-wider mb-1 px-1 flex items-center gap-1">
+            <div className="text-[11px] font-black text-slate-400 uppercase tracking-wider mb-1 px-1 flex items-center gap-1">
               <i className="fas fa-lightbulb text-amber-500"></i>
               <span>{t('quick_search_suggestions', lang)}</span>
             </div>
@@ -609,37 +717,37 @@ const Navbar: React.FC<NavbarProps> = ({
     {
       titleAr: "الخدمات البرمجية والحلول الرقمية",
       titleTr: "Yazılım ve Dijital Hizmetler",
-      icon: "fa-laptop-code text-indigo-600 bg-indigo-50/50",
+      icon: "fa-laptop-code text-slate-800 bg-slate-100",
       categoryIds: [27, 23]
     },
     {
       titleAr: "المطبوعات الورقية والتجارية",
       titleTr: "Kurumsal Matbaa & Baskı",
-      icon: "fa-print text-blue-600 bg-blue-50/50",
+      icon: "fa-print text-orange-600 bg-orange-50",
       categoryIds: [9, 12, 13, 11]
     },
     {
       titleAr: "اللوحات والمجسمات واللوجو",
       titleTr: "Tabela & Reklam Panoları",
-      icon: "fa-sign-hanging text-amber-600 bg-amber-50/50",
+      icon: "fa-sign-hanging text-amber-600 bg-amber-50",
       categoryIds: [2, 6, 7, 4, 10]
     },
     {
       titleAr: "الهدايا الدعائية والتعبئة والتغليف",
       titleTr: "Promosyon, Hediye & Ambalaj",
-      icon: "fa-box-open text-emerald-600 bg-emerald-50/50",
+      icon: "fa-box-open text-emerald-600 bg-emerald-50",
       categoryIds: [14, 18, 19, 20, 22]
     },
     {
       titleAr: "الملابس والمنسوجات والمطبوعات",
       titleTr: "Tekstil, Üniforma & Bayrak",
-      icon: "fa-tshirt text-indigo-600 bg-indigo-50/50",
+      icon: "fa-tshirt text-slate-800 bg-slate-100",
       categoryIds: [17, 5, 15, 21]
     },
     {
       titleAr: "الخدمات وتجهيز المعارض والتركيب",
       titleTr: "Tasarım, Montaj & Kurulum",
-      icon: "fa-tools text-rose-600 bg-rose-50/50",
+      icon: "fa-tools text-orange-600 bg-orange-50",
       categoryIds: [1, 24, 26]
     }
   ];
@@ -648,42 +756,39 @@ const Navbar: React.FC<NavbarProps> = ({
     <nav ref={navRef} className="font-sans antialiased w-full bg-white fixed top-0 left-0 right-0 z-[100] border-b border-slate-200/80 shadow-sm navbar-container">
       {/* 0. Live Currency Rates Ticker Bar */}
       {(currentPage === 'home' || currentPage === '' || !currentPage) && (
-        <div className="bg-slate-900 text-slate-100 text-[10px] sm:text-[11px] py-1.5 px-3 sm:px-4 border-b border-slate-800 font-sans select-none">
+        <div className="bg-orange-50/85 text-slate-700 text-[10px] sm:text-[11px] py-1.5 px-3 sm:px-4 border-b border-orange-200/70 font-sans select-none">
           <div className="container mx-auto max-w-7xl flex items-center justify-between gap-2 overflow-x-auto whitespace-nowrap no-scrollbar">
             
             {/* Live Exchange Rates Ticker */}
             <div className="flex items-center gap-3 shrink-0">
-              <div className="flex items-center gap-3 font-mono font-bold text-slate-200">
+              <div className="flex items-center gap-3 font-mono font-bold text-slate-700" dir="ltr">
                 <span className="flex items-center gap-1.5">
-                  <span className="text-xs">🇺🇸</span>
-                  <span className="text-slate-400">USD:</span>
-                  <span className="text-emerald-400 font-black">{usdToTry.toFixed(2)}</span>
-                  <span className="text-[9px] text-slate-400 font-sans">TL</span>
+                  <i className="fas fa-dollar-sign text-orange-600 text-[10px]"></i>
+                  <span className="text-slate-500">USD:</span>
+                  <span className="text-emerald-700 font-black">{usdToTry.toFixed(2)}</span>
+                  <span className="text-[11px] text-slate-500 font-sans">TL</span>
                 </span>
-                <span className="text-slate-700">|</span>
+                <span className="text-orange-200">|</span>
                 <span className="flex items-center gap-1.5">
-                  <span className="text-xs">🇪🇺</span>
-                  <span className="text-slate-400">EUR:</span>
-                  <span className="text-emerald-400 font-black">{eurToTry.toFixed(2)}</span>
-                  <span className="text-[9px] text-slate-400 font-sans">TL</span>
+                  <i className="fas fa-euro-sign text-orange-600 text-[10px]"></i>
+                  <span className="text-slate-500">EUR:</span>
+                  <span className="text-emerald-700 font-black">{eurToTry.toFixed(2)}</span>
+                  <span className="text-[11px] text-slate-500 font-sans">TL</span>
                 </span>
               </div>
             </div>
 
-            {/* Live Status Indicator Badge with Pulsing Light */}
+            {/* Live Status Indicator Badge */}
             <div className="flex items-center gap-2 shrink-0">
               {isLive ? (
-                <span className="inline-flex items-center gap-1.5 bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 text-[10px] px-2.5 py-0.5 rounded-full font-bold">
-                  <span className="relative flex h-2 w-2">
-                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-                    <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
-                  </span>
-                  <span>{tr3('مباشر 🟢', 'Canlı 🟢', 'Live 🟢')}</span>
+                <span className="inline-flex items-center gap-1.5 bg-emerald-100/90 text-emerald-800 border border-emerald-200 text-[10px] px-2.5 py-0.5 rounded-full font-bold">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-600"></span>
+                  <span>{tr3('مباشر', 'Canlı', 'Live')}</span>
                 </span>
               ) : (
-                <span className="inline-flex items-center gap-1 bg-amber-500/20 text-amber-300 border border-amber-500/30 text-[9px] px-1.5 py-0.5 rounded-full font-bold">
-                  <span className="w-1.5 h-1.5 rounded-full bg-amber-400"></span>
-                  <span>{tr3('افتراضي (أوفلاين) ⚠️', 'Çevrimdışı ⚠️', 'Offline ⚠️')}</span>
+                <span className="inline-flex items-center gap-1 bg-amber-100 text-amber-800 border border-amber-200 text-[11px] px-2 py-0.5 rounded-full font-bold">
+                  <span className="w-1.5 h-1.5 rounded-full bg-amber-600"></span>
+                  <span>{tr3('افتراضي', 'Çevrimdışı', 'Offline')}</span>
                 </span>
               )}
             </div>
@@ -696,10 +801,10 @@ const Navbar: React.FC<NavbarProps> = ({
       <div className="bg-slate-50 border-b border-slate-200/60 py-1.5 px-4 text-[11px] text-slate-500 font-medium hidden md:block transition-all duration-300">
           <div className="container mx-auto max-w-7xl flex justify-between items-center">
             <div className="flex items-center gap-5">
-              <a href={`https://wa.me/${CONTACT_INFO.whatsapp}`} target="_blank" rel="noreferrer" className="hover:text-green-600 transition flex items-center gap-1 font-extrabold text-green-600">
-                <i className="fab fa-whatsapp text-green-500 text-sm"></i>
-                <span>{t('common.whatsappLiveSupport', lang, 'WhatsApp Live Support')}</span>
-              </a>
+              <button onClick={() => { setPage('profile'); setSelectedCategory(null); }} className="hover:text-orange-600 transition flex items-center gap-1 font-extrabold text-orange-600 cursor-pointer">
+                <i className="fas fa-headset text-orange-500 text-xs"></i>
+                <span>{lang === 'ar' ? 'المحادثة والدعم المباشر' : lang === 'en' ? 'Live Chat & Support' : 'Canlı Destek'}</span>
+              </button>
 
               <button onClick={() => { setPage('about'); setSelectedCategory(null); }} className="hover:text-slate-900 transition font-bold">
                 {t('common.aboutUs', lang, 'About Us')}
@@ -708,7 +813,7 @@ const Navbar: React.FC<NavbarProps> = ({
 
 
               <button onClick={() => { setPage('ai-chat'); setSelectedCategory(null); }} className="hover:text-emerald-700 transition flex items-center gap-1 text-emerald-700 font-bold">
-                <i className="fas fa-user-tie text-[#128c7e]"></i>
+                <i className="fas fa-user-tie text-wa-dark"></i>
                 <span>{t('common.salesAdvisor', lang, 'Sales Consultant')}</span>
               </button>
 
@@ -735,7 +840,7 @@ const Navbar: React.FC<NavbarProps> = ({
               {/* Currency Selector in Pre-Header Utility Bar */}
               <div className="flex items-center gap-1 bg-white border border-slate-200/90 rounded-lg p-0.5 text-slate-700 font-bold shadow-2xs">
                 <i className="fas fa-coins text-amber-500 text-[10px] ms-1"></i>
-                {(['TRY', 'USD', 'EUR'] as const).map((curr) => (
+                {(['TRY', 'USD', 'EUR'] as const).filter(c => c === 'TRY' || (visibleCurrencies && visibleCurrencies[c])).map((curr) => (
                   <button
                     key={curr}
                     type="button"
@@ -753,7 +858,7 @@ const Navbar: React.FC<NavbarProps> = ({
 
               <span className="text-slate-200">|</span>
               {/* Segmented Language Selector Group */}
-              <div className="flex items-center bg-slate-100 border border-slate-200 p-0.5 rounded-lg text-[11px] select-none shadow-3xs shrink-0 font-extrabold">
+              <div className="flex items-center bg-orange-50/70 border border-orange-200/80 p-0.5 rounded-lg text-[11px] select-none shadow-3xs shrink-0 font-extrabold">
                 <button
                   type="button"
                   onClick={() => {
@@ -762,14 +867,14 @@ const Navbar: React.FC<NavbarProps> = ({
                   }}
                   className={`px-2 py-0.5 rounded transition duration-150 cursor-pointer ${
                     lang === 'ar'
-                      ? 'bg-blue-600 text-white shadow-xs font-black'
-                      : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/50'
+                      ? 'bg-orange-600 text-white shadow-xs font-black'
+                      : 'text-slate-600 hover:text-orange-600 hover:bg-orange-100/50'
                   }`}
                   title="العربية"
                 >
                   AR
                 </button>
-                <span className="text-[9px] text-slate-300 select-none">|</span>
+                <span className="text-[11px] text-orange-200 select-none">|</span>
                 <button
                   type="button"
                   onClick={() => {
@@ -778,14 +883,14 @@ const Navbar: React.FC<NavbarProps> = ({
                   }}
                   className={`px-2 py-0.5 rounded transition duration-150 cursor-pointer ${
                     lang === 'en'
-                      ? 'bg-blue-600 text-white shadow-xs font-black'
-                      : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/50'
+                      ? 'bg-orange-600 text-white shadow-xs font-black'
+                      : 'text-slate-600 hover:text-orange-600 hover:bg-orange-100/50'
                   }`}
                   title="English"
                 >
                   EN
                 </button>
-                <span className="text-[9px] text-slate-300 select-none">|</span>
+                <span className="text-[11px] text-orange-200 select-none">|</span>
                 <button
                   type="button"
                   onClick={() => {
@@ -794,8 +899,8 @@ const Navbar: React.FC<NavbarProps> = ({
                   }}
                   className={`px-2 py-0.5 rounded transition duration-150 cursor-pointer ${
                     lang === 'tr'
-                      ? 'bg-blue-600 text-white shadow-xs font-black'
-                      : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/50'
+                      ? 'bg-orange-600 text-white shadow-xs font-black'
+                      : 'text-slate-600 hover:text-orange-600 hover:bg-orange-100/50'
                   }`}
                   title="Türkçe"
                 >
@@ -809,24 +914,24 @@ const Navbar: React.FC<NavbarProps> = ({
       {/* Sticky Header Container (Contains Main Header & Category Row) */}
       <div className="bg-white nav-main-wrapper relative z-30">
         {/* 2. Main Header Bar */}
-        <div className={`bg-white border-b border-slate-100 transition-all duration-300 px-3 sm:px-4 ${(currentPage === 'product' || currentPage === 'product-detail') ? 'py-1.5 shadow-2xs' : scrolled ? 'py-1.5 shadow-md shadow-slate-100/30' : 'py-2 md:py-3.5'}`}>
+        <div className={`bg-white border-b border-slate-100 transition-all duration-300 px-3 sm:px-4 ${currentPage === 'shop' ? 'pt-2.5 pb-3.5 md:py-3.5 shadow-2xs' : (currentPage === 'product' || currentPage === 'product-detail' || currentPage === 'profile' || currentPage === 'profile-page' || currentPage === 'cart-page') ? 'py-2 shadow-2xs' : scrolled ? 'py-2 shadow-md shadow-slate-100/30' : 'py-2 md:py-3.5'}`}>
         <div className="container mx-auto max-w-7xl">
           {/* Mobile Top Header */}
           {currentPage === 'cart-page' ? (
             /* 📱 Mobile Cart Page Header */
-            <div className="md:hidden flex items-center justify-between gap-2 py-1 px-1 text-slate-800">
+            <div className="md:hidden flex items-center justify-between gap-2 py-0.5 px-0.5 text-slate-800">
               {/* Left: Back Arrow */}
               <button 
                 type="button"
                 onClick={() => setPage('shop')} 
-                className="w-9 h-9 flex items-center justify-center rounded-full text-slate-800 text-base shrink-0 transition cursor-pointer hover:bg-slate-100"
+                className="w-8 h-8 flex items-center justify-center rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-sm shrink-0 transition cursor-pointer active:scale-95"
                 title={tr3('رجوع', 'Geri', 'Back')}
               >
                 <i className={`fas ${lang === 'ar' ? 'fa-arrow-right' : 'fa-arrow-left'}`}></i>
               </button>
 
               {/* Center: Title */}
-              <div className="flex-1 text-center font-black text-slate-800 text-sm sm:text-base tracking-tight truncate">
+              <div className="flex-1 min-w-0 text-center font-black text-slate-800 text-sm tracking-tight truncate">
                 {tr3(`سلة مشترياتي (${cartCount})`, `Sepetim (${cartCount})`, `My Cart (${cartCount})`)}
               </div>
 
@@ -836,10 +941,10 @@ const Navbar: React.FC<NavbarProps> = ({
                 onClick={() => {
                   window.dispatchEvent(new CustomEvent('alaa-open-share-cart'));
                 }}
-                className="w-9 h-9 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center transition cursor-pointer shadow-2xs shrink-0"
+                className="w-8 h-8 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center transition cursor-pointer shadow-2xs shrink-0"
                 title={tr3('مشاركة السلة', 'Sepeti Paylaş', 'Share Cart')}
               >
-                <i className="fas fa-share-alt text-sm text-slate-700"></i>
+                <i className="fas fa-share-alt text-xs text-slate-700"></i>
               </button>
             </div>
           ) : (currentPage === 'product' || currentPage === 'product-detail') ? (
@@ -914,7 +1019,7 @@ const Navbar: React.FC<NavbarProps> = ({
                 >
                   <i className="far fa-heart text-sm"></i>
                   {favCount > 0 && (
-                    <span className="absolute -top-0.5 -right-0.5 bg-rose-500 text-white font-black font-mono text-[8px] w-3.5 h-3.5 rounded-full flex items-center justify-center border-2 border-white">
+                    <span className="absolute -top-0.5 -right-0.5 bg-rose-500 text-white font-black font-mono text-[11px] w-3.5 h-3.5 rounded-full flex items-center justify-center border-2 border-white">
                       {favCount}
                     </span>
                   )}
@@ -929,7 +1034,7 @@ const Navbar: React.FC<NavbarProps> = ({
                 >
                   <i className="fas fa-shopping-cart text-sm"></i>
                   {cartCount > 0 && (
-                    <span className="absolute -top-0.5 -right-0.5 bg-orange-500 text-white font-black font-mono text-[8px] w-3.5 h-3.5 rounded-full flex items-center justify-center border-2 border-white">
+                    <span className="absolute -top-0.5 -right-0.5 bg-orange-500 text-white font-black font-mono text-[11px] w-3.5 h-3.5 rounded-full flex items-center justify-center border-2 border-white">
                       {cartCount}
                     </span>
                   )}
@@ -937,13 +1042,13 @@ const Navbar: React.FC<NavbarProps> = ({
               </div>
             </div>
           ) : currentPage === 'shop' ? (
-            /* 📱 Mobile Shop Page Header (Simplified: Back Button & Search ONLY) */
-            <div className="md:hidden flex items-center justify-between gap-2.5 py-1">
+            /* 📱 Mobile Shop Page Header (Spacious Search & Back Navigation) */
+            <div className="md:hidden flex items-center justify-between gap-2.5 pt-1 pb-1">
               {/* Back Arrow Button */}
               <button 
                 type="button"
                 onClick={() => setPage('home')} 
-                className="w-9 h-9 flex items-center justify-center rounded-full bg-slate-100 hover:bg-slate-200 text-slate-800 text-sm shrink-0 transition cursor-pointer"
+                className="w-10 h-10 flex items-center justify-center rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-base shrink-0 transition cursor-pointer active:scale-95"
                 title={tr3('الرئيسية', 'Ana Sayfa', 'Home')}
               >
                 <i className={`fas ${lang === 'ar' ? 'fa-arrow-right' : 'fa-arrow-left'}`}></i>
@@ -951,13 +1056,13 @@ const Navbar: React.FC<NavbarProps> = ({
 
               {/* Search Bar */}
               <div className="flex-1 relative min-w-0">
-                <div className="w-full flex items-center bg-slate-100 focus-within:bg-white focus-within:ring-2 focus-within:ring-orange-500/30 border border-slate-200 rounded-full py-1.5 px-3 transition shadow-2xs">
+                <div className="w-full min-h-[42px] flex items-center bg-slate-100 focus-within:bg-white focus-within:ring-2 focus-within:ring-orange-500/30 border border-slate-200 rounded-full py-1.5 px-3 transition shadow-2xs">
                   <button
                     type="button"
                     onClick={() => {
                       if (onOpenAISearch) onOpenAISearch(localQuery);
                     }}
-                    className="p-1 hover:text-orange-500 text-slate-400 text-xs shrink-0 transition cursor-pointer flex items-center gap-1"
+                    className="p-1.5 hover:text-orange-500 text-slate-500 text-sm shrink-0 transition cursor-pointer flex items-center gap-1"
                     title={tr3('البحث بالصورة', 'Görsel Arama', 'Image Search')}
                   >
                     <i className="fas fa-camera"></i>
@@ -965,7 +1070,7 @@ const Navbar: React.FC<NavbarProps> = ({
                   <input 
                     type="text"
                     placeholder={tr3("البحث عن منتج، أو فئة...", "Ürün veya kategori ara...", "Search products or categories...")}
-                    className="w-full bg-transparent outline-none text-[11px] font-medium px-2 text-slate-800 placeholder-slate-400"
+                    className="w-full bg-transparent outline-none text-xs font-medium px-2 text-slate-800 placeholder-slate-400"
                     value={localQuery}
                     onFocus={() => setShowSuggestions(true)}
                     onBlur={() => {
@@ -988,6 +1093,7 @@ const Navbar: React.FC<NavbarProps> = ({
                   />
                   <button 
                     type="button"
+                    aria-label={tr3('بحث', 'Ara', 'Search')}
                     onClick={() => {
                       const matchedCatId = findCategoryForSearch(localQuery, lang);
                       setSelectedCategory(matchedCatId);
@@ -996,31 +1102,47 @@ const Navbar: React.FC<NavbarProps> = ({
                     }}
                     className="w-7 h-7 rounded-full bg-orange-500 hover:bg-orange-600 text-white flex items-center justify-center shrink-0 transition-transform active:scale-95 shadow-xs cursor-pointer"
                   >
-                    <i className="fas fa-search text-[10px]"></i>
+                    <i className="fas fa-search text-xs"></i>
                   </button>
                 </div>
                 {renderUnifiedSuggestionsDropdown()}
               </div>
             </div>
           ) : (currentPage === 'profile' || currentPage === 'profile-page') ? (
-            /* 📱 Mobile Profile Page Header (Flush Native Model matching Cart Page) */
-            <div className="md:hidden flex items-center justify-between gap-2 py-1 px-1 text-slate-800">
-              {/* Left: Back Arrow */}
-              <button 
-                type="button"
-                onClick={() => setPage('home')} 
-                className="w-9 h-9 flex items-center justify-center rounded-full text-slate-800 text-base shrink-0 transition cursor-pointer hover:bg-slate-100"
-                title={tr3('الرئيسية', 'Ana Sayfa', 'Home')}
-              >
-                <i className={`fas ${lang === 'ar' ? 'fa-arrow-right' : 'fa-arrow-left'}`}></i>
-              </button>
+            /* 📱 Mobile Profile Page Header (Unified Single Back Navigation & Dynamic Sub-View Title) */
+            <div className="md:hidden flex items-center justify-between gap-2 py-0.5 px-0.5 text-slate-800">
+              {/* Start: Unified Back Arrow + Dynamic Title */}
+              <div className="flex items-center gap-2 min-w-0 flex-1">
+                <button 
+                  type="button"
+                  onClick={() => {
+                    window.dispatchEvent(new CustomEvent('alaa-profile-mobile-back'));
+                  }} 
+                  className="w-8 h-8 flex items-center justify-center rounded-xl bg-slate-100 hover:bg-orange-50 text-slate-800 hover:text-orange-600 text-sm shrink-0 transition cursor-pointer active:scale-95 border border-slate-200/70"
+                  title={tr3('رجوع', 'Geri', 'Back')}
+                >
+                  <i className={`fas ${lang === 'ar' ? 'fa-arrow-right' : 'fa-arrow-left'}`}></i>
+                </button>
 
-              {/* Center: Title */}
-              <div className="flex-1 text-center font-black text-slate-800 text-sm sm:text-base tracking-tight truncate">
-                {currentUser ? tr3(`حسابي (${currentUser.name})`, `Hesabım (${currentUser.name})`, `My Account (${currentUser.name})`) : tr3('تسجيل الدخول / حسابي', 'Giriş / Hesabım', 'Log In / My Account')}
+                <div className="min-w-0 flex-1 text-start">
+                  {currentUser && profileMobileView !== 'menu' && profileMobileSubTitle ? (
+                    <div className="leading-tight truncate">
+                      <span className="block font-black text-slate-900 text-xs sm:text-sm truncate">
+                        {profileMobileSubTitle}
+                      </span>
+                      <span className="block text-[10px] font-bold text-slate-400 truncate">
+                        {tr3(`حسابي • ${currentUser.name}`, `Hesabım • ${currentUser.name}`, `Account • ${currentUser.name}`)}
+                      </span>
+                    </div>
+                  ) : (
+                    <div className="font-black text-slate-900 text-xs sm:text-sm tracking-tight truncate">
+                      {currentUser ? tr3(`حسابي (${currentUser.name})`, `Hesabım (${currentUser.name})`, `My Account (${currentUser.name})`) : tr3('تسجيل الدخول / حسابي', 'Giriş / Hesabım', 'Log In / My Account')}
+                    </div>
+                  )}
+                </div>
               </div>
 
-              {/* Right: Quick Action Icons (Notifications Bell, Support Envelope & Settings Gear) */}
+              {/* End: Quick Action Icons (Notifications Bell, Support Envelope & Settings Gear) */}
               <div className="flex items-center gap-1.5 shrink-0">
                 <button 
                   type="button"
@@ -1029,7 +1151,11 @@ const Navbar: React.FC<NavbarProps> = ({
                     window.dispatchEvent(new CustomEvent('alaa-switch-profile-tab', { detail: 'notifications' }));
                     setPage('profile');
                   }}
-                  className="relative w-8 h-8 flex items-center justify-center rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 transition cursor-pointer"
+                  className={`relative w-8 h-8 flex items-center justify-center rounded-xl transition cursor-pointer active:scale-95 ${
+                    profileMobileView === 'notifications'
+                      ? 'bg-orange-500 text-white shadow-xs'
+                      : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+                  }`}
                   title={tr3('الإشعارات', 'Bildirimler', 'Notifications')}
                 >
                   <i className="far fa-bell text-xs"></i>
@@ -1042,7 +1168,11 @@ const Navbar: React.FC<NavbarProps> = ({
                     window.dispatchEvent(new CustomEvent('alaa-switch-profile-tab', { detail: 'support' }));
                     setPage('profile');
                   }}
-                  className="w-8 h-8 flex items-center justify-center rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 transition cursor-pointer"
+                  className={`w-8 h-8 flex items-center justify-center rounded-xl transition cursor-pointer active:scale-95 ${
+                    profileMobileView === 'support'
+                      ? 'bg-orange-500 text-white shadow-xs'
+                      : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+                  }`}
                   title={tr3('الدعم', 'Destek', 'Support')}
                 >
                   <i className="far fa-envelope text-xs"></i>
@@ -1051,11 +1181,15 @@ const Navbar: React.FC<NavbarProps> = ({
                 <button 
                   type="button"
                   onClick={() => {
-                    localStorage.setItem('alaa_active_dashboard_tab', 'profile');
+                    localStorage.setItem('alaa_active_dashboard_tab', 'account-settings');
                     window.dispatchEvent(new CustomEvent('alaa-switch-profile-tab', { detail: 'account-settings' }));
                     setPage('profile');
                   }}
-                  className="w-8 h-8 flex items-center justify-center rounded-full bg-orange-50 hover:bg-orange-100 text-orange-600 border border-orange-200 transition cursor-pointer"
+                  className={`w-8 h-8 flex items-center justify-center rounded-xl border transition cursor-pointer active:scale-95 ${
+                    ['account-settings', 'profile', 'password', 'notification-preferences', 'payments', 'legal-documents', 'saved-cards'].includes(profileMobileView)
+                      ? 'bg-orange-500 text-white border-orange-500 shadow-xs'
+                      : 'bg-orange-50 hover:bg-orange-100 text-orange-600 border-orange-200'
+                  }`}
                   title={tr3('إعدادات الحساب', 'Hesap Ayarları', 'Account Settings')}
                 >
                   <i className="fas fa-cog text-xs"></i>
@@ -1082,7 +1216,7 @@ const Navbar: React.FC<NavbarProps> = ({
               </button>
 
               {/* Center: Title */}
-              <div className="flex-1 text-center font-black text-slate-800 text-sm tracking-tight truncate">
+              <div className="flex-1 min-w-0 text-center font-black text-slate-800 text-sm tracking-tight truncate">
                 {tr3('الشروط والوثائق القانونية', 'Yasal Bilgilendirme ve Koşullar', 'Legal Terms & Conditions')}
               </div>
 
@@ -1110,7 +1244,7 @@ const Navbar: React.FC<NavbarProps> = ({
               </button>
 
               {/* Center: Title */}
-              <div className="flex-1 text-center font-black text-slate-800 text-sm sm:text-base tracking-tight truncate">
+              <div className="flex-1 min-w-0 text-center font-black text-slate-800 text-sm sm:text-base tracking-tight truncate">
                 {tr3('قائمة المفضلة', 'Favorilerim', 'Favorites')}
               </div>
 
@@ -1123,7 +1257,7 @@ const Navbar: React.FC<NavbarProps> = ({
               >
                 <i className="fas fa-shopping-cart text-xs"></i>
                 {cartCount > 0 && (
-                  <span className="absolute -top-1 -right-1 bg-orange-500 text-white font-black font-mono text-[9px] w-4 h-4 rounded-full flex items-center justify-center border-2 border-white">
+                  <span className="absolute -top-1 -right-1 bg-orange-500 text-white font-black font-mono text-[11px] w-4 h-4 rounded-full flex items-center justify-center border-2 border-white">
                     {cartCount}
                   </span>
                 )}
@@ -1146,7 +1280,7 @@ const Navbar: React.FC<NavbarProps> = ({
                 >
                   <i className="far fa-bell text-sm"></i>
                   {unreadPromoCount > 0 && (
-                    <span className="absolute -top-0.5 -right-0.5 w-4 h-4 bg-red-500 text-white font-black text-[9px] rounded-full flex items-center justify-center border-2 border-white">
+                    <span className="absolute -top-0.5 -right-0.5 w-4 h-4 bg-red-500 text-white font-black text-[11px] rounded-full flex items-center justify-center border-2 border-white">
                       {unreadPromoCount > 9 ? '9+' : unreadPromoCount}
                     </span>
                   )}
@@ -1164,7 +1298,7 @@ const Navbar: React.FC<NavbarProps> = ({
                 >
                   <i className="far fa-envelope text-sm"></i>
                   {currentUser && unreadSupportCount > 0 && (
-                    <span className="absolute -top-0.5 -right-0.5 w-2 h-2 bg-orange-500 rounded-full border-2 border-white animate-pulse"></span>
+                    <span className="absolute -top-0.5 -right-0.5 w-2 h-2 bg-orange-600 rounded-full border-2 border-white"></span>
                   )}
                 </button>
               </div>
@@ -1181,7 +1315,7 @@ const Navbar: React.FC<NavbarProps> = ({
                     title={tr3('البحث بالصورة', 'Görsel Arama', 'Image Search')}
                   >
                     <i className="fas fa-camera"></i>
-                    <i className="fas fa-sparkles text-[9px] text-amber-500"></i>
+                    <i className="fas fa-sparkles text-[11px] text-amber-500"></i>
                   </button>
                   <input 
                     type="text" 
@@ -1215,6 +1349,7 @@ const Navbar: React.FC<NavbarProps> = ({
                   />
                   <button 
                     type="button"
+                    aria-label={tr3('بحث', 'Ara', 'Search')}
                     onClick={() => {
                       if (onOpenAISearch && localQuery.length > 5) {
                         onOpenAISearch(localQuery);
@@ -1238,6 +1373,7 @@ const Navbar: React.FC<NavbarProps> = ({
               {/* Right Hamburger Menu Icon */}
               <button 
                 type="button"
+                aria-label={tr3('القائمة الجانبية', 'Menü', 'Toggle Menu')}
                 onClick={() => setMobileMenuOpen(!mobileMenuOpen)} 
                 className="w-9 h-9 flex items-center justify-center rounded-full bg-slate-100 hover:bg-slate-200 text-slate-800 text-base shrink-0 transition cursor-pointer"
                 id="mobile-menu-toggle-btn"
@@ -1251,10 +1387,10 @@ const Navbar: React.FC<NavbarProps> = ({
           <div className="hidden md:flex justify-between items-center gap-4 md:gap-8">
           {/* Logo */}
           <div className="flex items-center gap-2 cursor-pointer group shrink-0" onClick={() => { setPage('home'); setSelectedCategory(null); setLocalQuery(''); setSearchQuery(''); }}>
-            <span className={`font-black tracking-tight text-slate-900 group-hover:text-orange-500 transition-all duration-300 uppercase ${scrolled ? 'text-lg md:text-xl' : 'text-xl md:text-2xl'}`}>
+            <span className={`font-black tracking-tight text-slate-900 group-hover:text-orange-600 transition-all duration-300 uppercase ${scrolled ? 'text-base md:text-lg' : 'text-lg md:text-xl'}`}>
               {t('common.appShortName', lang, 'Alaa Reklam')}
             </span>
-            <span className="bg-orange-500 text-white text-[9px] font-black uppercase px-2 py-0.5 rounded-md shadow-sm transform -rotate-2 group-hover:rotate-0 transition">
+            <span className="bg-orange-500 text-white text-[11px] font-black uppercase px-2 py-0.5 rounded-md shadow-sm transform -rotate-2 group-hover:rotate-0 transition">
               PRO
             </span>
           </div>
@@ -1314,6 +1450,7 @@ const Navbar: React.FC<NavbarProps> = ({
               {localQuery && (
                 <button
                   type="button"
+                  aria-label={tr3('مسح البحث', 'Aramayı temizle', 'Clear search')}
                   onClick={() => {
                     setLocalQuery('');
                     setSearchQuery('');
@@ -1326,6 +1463,7 @@ const Navbar: React.FC<NavbarProps> = ({
                 </button>
               )}
               <button 
+                aria-label={tr3('بحث', 'Ara', 'Search')}
                 onClick={() => {
                   setPage('shop');
                   const matchedCatId = findCategoryForSearch(localQuery, lang);
@@ -1349,15 +1487,16 @@ const Navbar: React.FC<NavbarProps> = ({
             <div ref={notificationsRef} className="relative" onMouseLeave={() => setShowNotificationsDropdown(false)}>
               <button 
                 onClick={toggleNotifications} 
+                aria-label={tr3('الإشعارات', 'Bildirimler', 'Notifications')}
                 className="flex items-center gap-1.5 text-xs font-semibold hover:text-orange-600 transition group relative"
                 id="header-notification-button"
               >
                 <div className="w-8.5 h-8.5 rounded-full bg-slate-50 text-slate-600 flex items-center justify-center group-hover:bg-orange-500 group-hover:text-white transition relative">
-                  <i className={`fas fa-bell text-sm ${unreadPromoCount > 0 ? 'animate-bounce text-orange-500' : ''}`}></i>
+                  <i className={`fas fa-bell text-sm ${unreadPromoCount > 0 ? 'text-orange-600' : ''}`}></i>
                   {unreadPromoCount > 0 && (
                     <span 
                       key={unreadPromoCount}
-                      className="absolute -top-1.5 -right-1.5 bg-red-500 text-white text-[9px] font-black w-5 h-5 rounded-full flex items-center justify-center border-2 border-white animate-badge-pop"
+                      className="absolute -top-1.5 -right-1.5 bg-red-500 text-white text-[11px] font-black w-5 h-5 rounded-full flex items-center justify-center border-2 border-white animate-badge-pop"
                     >
                       {unreadPromoCount}
                     </span>
@@ -1368,29 +1507,70 @@ const Navbar: React.FC<NavbarProps> = ({
 
               {showNotificationsDropdown && (
                 <div 
-                  className="absolute top-full mt-2 right-0 rtl:right-auto rtl:left-0 sm:rtl:left-0 w-[calc(100vw-1.5rem)] sm:w-80 max-w-sm bg-white border border-slate-200 shadow-2xl z-[9999] p-4 text-start rounded-2xl max-h-96 flex flex-col animate-in fade-in slide-in-from-top-2 duration-200"
+                  className="fixed inset-x-3 top-16 sm:inset-x-auto sm:top-full sm:mt-2 sm:absolute right-0 rtl:right-auto rtl:left-0 sm:rtl:left-0 w-auto sm:w-96 max-w-md bg-white border border-slate-200 shadow-2xl z-[9999] p-3.5 sm:p-4 text-start rounded-2xl max-h-[500px] flex flex-col animate-in fade-in slide-in-from-top-2 duration-200"
                 >
-                    <div className="flex justify-between items-center border-b border-slate-100 pb-2 mb-2">
-                      <h4 className="text-xs font-black text-slate-800 flex items-center gap-1.5">
-                        <i className="fas fa-bell text-orange-500"></i>
-                        <span>{tr3('آخر العروض والخصومات', 'Teklifler ve Duyurular', 'Offers & Announcements')}</span>
-                      </h4>
-                      {unreadPromoCount > 0 && (
-                        <span className="bg-orange-100 text-orange-800 text-[9px] font-bold px-2 py-0.5 rounded-full">
-                          {unreadPromoCount} {tr3('جديد', 'Yeni', 'New')}
-                        </span>
+                    <div className="flex justify-between items-center border-b border-slate-100 pb-2.5 mb-2.5">
+                      <div className="flex items-center gap-2">
+                        <h4 className="text-xs font-black text-slate-800 flex items-center gap-1.5">
+                          <i className="fas fa-bell text-orange-500"></i>
+                          <span>{tr3('الإشعارات والتحديثات', 'Bildirimler ve Güncellemeler', 'Notifications & Updates')}</span>
+                        </h4>
+                        {unreadPromoCount > 0 && (
+                          <span className="bg-orange-100 text-orange-800 text-[11px] font-black px-2 py-0.5 rounded-full">
+                            {unreadPromoCount} {tr3('جديد', 'Yeni', 'New')}
+                          </span>
+                        )}
+                      </div>
+
+                      {/* Clear Notifications (Single click: مسح) */}
+                      {visiblePromos.length > 0 && (
+                        <button
+                          onClick={handleClearAllNotifications}
+                          disabled={isClearingNotifications}
+                          className="text-[10px] text-slate-400 hover:text-red-600 font-bold flex items-center gap-1 transition px-2 py-1 rounded-lg hover:bg-red-50 cursor-pointer active:scale-95 disabled:opacity-50"
+                          title={tr3('مسح', 'Sil', 'Clear')}
+                        >
+                          <i className="far fa-trash-alt text-[10px]"></i>
+                          <span>{isClearingNotifications ? '...' : tr3('مسح', 'Sil', 'Clear')}</span>
+                        </button>
+                      )}
+                    </div>
+
+                    {/* Live Search Input */}
+                    <div className="relative mb-2.5">
+                      <i className="fas fa-search absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 text-xs pointer-events-none rtl:right-3 rtl:left-auto rtl:right-auto"></i>
+                      <input
+                        type="text"
+                        value={notificationSearch}
+                        onChange={(e) => setNotificationSearch(e.target.value)}
+                        placeholder={tr3('ابحث برقم الطلب أو الكلمات...', 'Sipariş no veya kelime ara...', 'Search by order # or keywords...')}
+                        className="w-full text-xs bg-slate-50 border border-slate-200/90 rounded-xl px-8 py-2 focus:bg-white focus:border-orange-500 focus:outline-none transition shadow-2xs placeholder:text-slate-400"
+                      />
+                      {notificationSearch && (
+                        <button
+                          onClick={() => setNotificationSearch('')}
+                          className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 text-xs p-1"
+                        >
+                          <i className="fas fa-times-circle"></i>
+                        </button>
                       )}
                     </div>
                     
-                    <div className="flex-grow overflow-y-auto space-y-3 pr-1 divide-y divide-slate-100">
-                      {activePromos.length === 0 ? (
-                        <div className="text-center py-6 text-slate-400 text-xs">
-                          <i className="far fa-bell-slash text-lg mb-1 block opacity-60"></i>
-                          <span>{tr3('لا توجد إشعارات حالياً.', 'Henüz bir bildirim yok.', 'No notifications at this time.')}</span>
+                    <div className="flex-grow overflow-y-auto space-y-2.5 pr-1 divide-y divide-slate-100 max-h-72">
+                      {visiblePromos.length === 0 ? (
+                        <div className="text-center py-8 text-slate-400 text-xs space-y-1">
+                          <i className="far fa-bell-slash text-2xl mb-1 block opacity-60"></i>
+                          <span className="font-bold">
+                            {notificationSearch.trim()
+                              ? tr3(`لا توجد نتائج مطابقة لبحثك: "${notificationSearch}"`, `Aramanıza uygun bildirim bulunamadı: "${notificationSearch}"`, `No notifications found matching: "${notificationSearch}"`)
+                              : tr3('لا توجد إشعارات حالياً.', 'Henüz bir bildirim yok.', 'No notifications at this time.')
+                            }
+                          </span>
                         </div>
                       ) : (
-                        activePromos.map((promo) => {
-                          const isDismissed = dismissedNotifications.includes(promo.id);
+                        visiblePromos.map((promo) => {
+                          const isOrder = promo.id?.startsWith('status-') || promo.id?.startsWith('ship-') || promo.titleAr?.includes('طلب') || promo.orderId;
+                          const isShip = promo.id?.startsWith('ship-');
                           return (
                             <div 
                               key={promo.id} 
@@ -1399,41 +1579,34 @@ const Navbar: React.FC<NavbarProps> = ({
                                 setShowNotificationsDropdown(false);
                               }}
                               className={`p-2.5 rounded-xl border transition-all cursor-pointer flex flex-col gap-1.5 hover:border-orange-300 hover:shadow-xs active:scale-[0.99] ${
-                                isDismissed 
-                                  ? 'opacity-60 bg-slate-50 border-slate-100' 
-                                  : 'bg-gradient-to-r from-orange-50/60 to-amber-50/40 border-orange-100'
+                                isOrder 
+                                  ? (isShip ? 'bg-orange-50/70 border-orange-100' : 'bg-amber-50/60 border-amber-100')
+                                  : 'bg-orange-50/60 border-orange-100'
                               }`}
                             >
                               <div className="flex justify-between items-start gap-2">
                                 <span className="text-xs font-black text-slate-800 leading-tight hover:text-orange-600 transition flex items-center gap-1.5">
-                                  <i className="fas fa-gift text-orange-500 text-xs shrink-0"></i>
+                                  <i className={`${isShip ? 'fas fa-truck text-orange-600' : isOrder ? 'fas fa-box-open text-amber-600' : 'fas fa-gift text-orange-500'} text-xs shrink-0`}></i>
                                   <span>{isAr ? promo.titleAr : isEn ? (promo.titleEn || promo.titleTr || promo.titleAr) : promo.titleTr}</span>
                                 </span>
-                                {!isDismissed && (
-                                  <button
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      const updated = [...dismissedNotifications, promo.id];
-                                      setDismissedNotifications(updated);
-                                      localStorage.setItem('alaa_dismissed_notifications', JSON.stringify(updated));
-                                    }}
-                                    className="text-[10px] text-slate-400 hover:text-slate-600 transition shrink-0 p-1"
-                                    title={tr3('تجاهل', 'Kapat', 'Dismiss')}
-                                  >
-                                    <i className="fas fa-times"></i>
-                                  </button>
-                                )}
+                                <button
+                                  onClick={(e) => handleDeleteNotification(promo.id, e)}
+                                  className="text-slate-400 hover:text-red-600 hover:bg-red-50 transition shrink-0 p-1 rounded-lg text-xs"
+                                  title={tr3('حذف الإشعار', 'Sil', 'Delete')}
+                                >
+                                  <i className="far fa-trash-alt text-[11px]"></i>
+                                </button>
                               </div>
                               <p className="text-[11px] text-slate-600 font-medium line-clamp-2 leading-relaxed">
                                 {isAr ? promo.bodyAr : isEn ? (promo.bodyEn || promo.bodyTr || promo.bodyAr) : promo.bodyTr}
                               </p>
                               <div className="flex items-center justify-between text-[10px] text-orange-600 font-bold pt-1 border-t border-orange-100/60">
                                 <span className="flex items-center gap-1 hover:underline">
-                                  <span>{tr3('عرض التفاصيل والخصم', 'Detayları Göster', 'View Details & Discount')}</span>
-                                  <i className="fas fa-arrow-left rtl:rotate-0 rotate-180 text-[8px]"></i>
+                                  <span>{tr3('عرض الإشعار', 'Bildirimi Gör', 'View Notification')}</span>
+                                  <i className="fas fa-arrow-left rtl:rotate-0 rotate-180 text-[11px]"></i>
                                 </span>
                                 {(promo.couponCode || promo.discountCode) && (
-                                  <span className="bg-orange-500 text-white font-black px-1.5 py-0.5 rounded-full text-[9px]">
+                                  <span className="bg-orange-500 text-white font-black px-1.5 py-0.5 rounded-full text-[11px]">
                                     {promo.discountPercent ? `${promo.discountPercent}%` : ''} {tr3('كوبون', 'Kupon', 'Coupon')}
                                   </span>
                                 )}
@@ -1442,6 +1615,22 @@ const Navbar: React.FC<NavbarProps> = ({
                           );
                         })
                       )}
+                    </div>
+
+                    {/* Footer: View in Profile Link */}
+                    <div className="pt-2 mt-2 border-t border-slate-100">
+                      <button
+                        onClick={() => {
+                          setShowNotificationsDropdown(false);
+                          localStorage.setItem('alaa_active_dashboard_tab', 'notifications');
+                          window.dispatchEvent(new CustomEvent('alaa-switch-profile-tab', { detail: 'notifications' }));
+                          setPage('profile');
+                        }}
+                        className="w-full py-2 px-3 bg-slate-50 hover:bg-orange-50 text-slate-700 hover:text-orange-600 font-black rounded-xl transition text-center flex items-center justify-center gap-2 text-[11px] border border-slate-200/60 cursor-pointer"
+                      >
+                        <i className="fas fa-user-circle text-orange-500 text-xs"></i>
+                        <span>{tr3('عرض كافة الإشعارات والرسائل في الملف الشخصي', 'Profildeki Bildirim ve Mesajları Aç', 'View All in Profile')}</span>
+                      </button>
                     </div>
                   </div>
                 )}
@@ -1456,6 +1645,7 @@ const Navbar: React.FC<NavbarProps> = ({
                     {/* Close button */}
                     <button 
                       onClick={() => setSelectedNotificationModal(null)}
+                      aria-label={tr3('إغلاق', 'Kapat', 'Close')}
                       className="absolute top-4 left-4 rtl:left-auto rtl:right-4 w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-500 flex items-center justify-center transition cursor-pointer text-xs"
                     >
                       <i className="fas fa-times"></i>
@@ -1463,11 +1653,11 @@ const Navbar: React.FC<NavbarProps> = ({
 
                     <div className="flex items-center gap-3 mb-4 pt-2">
                       <div className="w-12 h-12 rounded-2xl bg-orange-100 text-orange-600 flex items-center justify-center text-xl shrink-0 shadow-inner">
-                        <i className="fas fa-bell animate-bounce"></i>
+                        <i className="fas fa-bell"></i>
                       </div>
                       <div className="pr-6 rtl:pr-0 rtl:pl-6 min-w-0">
                         <span className="inline-block bg-orange-100 text-orange-800 text-[10px] font-black px-2.5 py-0.5 rounded-full mb-1">
-                          {tr3('تفاصيل الإشعار والعرض 📣', 'Bildirim Detayı 📣', 'Notification Details 📣')}
+                          {tr3('تفاصيل الإشعار والعرض', 'Bildirim Detayı', 'Notification Details')}
                         </span>
                         <h3 className="text-base font-black text-slate-900 leading-tight truncate">
                           {isAr ? selectedNotificationModal.titleAr : isEn ? (selectedNotificationModal.titleEn || selectedNotificationModal.titleTr || selectedNotificationModal.titleAr) : selectedNotificationModal.titleTr}
@@ -1493,9 +1683,9 @@ const Navbar: React.FC<NavbarProps> = ({
                               onClick={() => {
                                 const code = selectedNotificationModal.couponCode || selectedNotificationModal.discountCode;
                                 navigator.clipboard.writeText(code);
-                                showToast(tr3('تم نسخ كود الخصم بنجاح! 🎉', 'Kupon kopyalandı! 🎉', 'Coupon code copied! 🎉'), 'success');
+                                showToast(tr3('تم نسخ كود الخصم بنجاح!', 'Kupon kopyalandı!', 'Coupon code copied!'), 'success');
                               }}
-                              className="bg-orange-500 hover:bg-orange-600 text-white font-extrabold text-xs px-3.5 py-2 rounded-xl transition cursor-pointer flex items-center gap-1.5 shadow-xs active:scale-95"
+                              className="bg-orange-600 hover:bg-orange-700 text-white font-extrabold text-xs px-3.5 py-2 rounded-xl transition cursor-pointer flex items-center gap-1.5 shadow-xs active:scale-95"
                             >
                               <i className="fas fa-copy"></i>
                               <span>{tr3('نسخ', 'Kopyala', 'Copy')}</span>
@@ -1506,16 +1696,31 @@ const Navbar: React.FC<NavbarProps> = ({
                     </div>
 
                     <div className="flex items-center gap-3 pt-2 border-t border-slate-100">
-                      <button
-                        onClick={() => {
-                          setSelectedNotificationModal(null);
-                          setPage('shop');
-                        }}
-                        className="flex-1 bg-orange-500 hover:bg-orange-600 text-white text-xs font-black py-3 rounded-2xl transition cursor-pointer text-center shadow-md shadow-orange-500/20 active:scale-95 flex items-center justify-center gap-2"
-                      >
-                        <i className="fas fa-shopping-bag"></i>
-                        <span>{tr3('تصفح واستخدم الخصم الآن 🛍️', 'Alışverişe Başla 🛍️', 'Shop & Use Discount 🛍️')}</span>
-                      </button>
+                      {(selectedNotificationModal.id?.startsWith('status-') || selectedNotificationModal.id?.startsWith('ship-') || selectedNotificationModal.titleAr?.includes('طلب') || selectedNotificationModal.orderId) ? (
+                        <button
+                          onClick={() => {
+                            setSelectedNotificationModal(null);
+                            localStorage.setItem('alaa_active_dashboard_tab', 'orders');
+                            window.dispatchEvent(new CustomEvent('alaa-switch-profile-tab', { detail: 'orders' }));
+                            setPage('profile');
+                          }}
+                          className="flex-1 bg-slate-900 hover:bg-slate-800 text-white text-xs font-black py-3 rounded-2xl transition cursor-pointer text-center shadow-md active:scale-95 flex items-center justify-center gap-2"
+                        >
+                          <i className="fas fa-receipt"></i>
+                          <span>{tr3('متابعة وتتبع طلباتي', 'Siparişimi Takip Et', 'Track My Orders')}</span>
+                        </button>
+                      ) : (
+                        <button
+                          onClick={() => {
+                            setSelectedNotificationModal(null);
+                            setPage('shop');
+                          }}
+                          className="flex-1 bg-orange-600 hover:bg-orange-700 text-white text-xs font-black py-3 rounded-2xl transition cursor-pointer text-center shadow-md shadow-orange-600/20 active:scale-95 flex items-center justify-center gap-2"
+                        >
+                          <i className="fas fa-shopping-bag"></i>
+                          <span>{tr3('تصفح واستخدم الخصم الآن', 'Alışverişe Başla', 'Shop & Use Discount')}</span>
+                        </button>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -1528,7 +1733,7 @@ const Navbar: React.FC<NavbarProps> = ({
               aria-label={tr3('عرض المنتجات المفضلة', 'Favori ürünleri görüntüle', 'View Favorite Products')}
               onClick={() => {
                 if (!currentUser) {
-                  showToast(tr3('يرجى تسجيل الدخول أولاً لعرض المفضلة 🔒', 'Favorilerinizi görmek için lütfen önce giriş yapın 🔒', 'Please log in first to view favorites 🔒'), 'info');
+                  showToast(tr3('يرجى تسجيل الدخول أولاً لعرض المفضلة', 'Favorilerinizi görmek için lütfen önce giriş yapın', 'Please log in first to view favorites'), 'info');
                   setPage('profile');
                   return;
                 }
@@ -1537,11 +1742,11 @@ const Navbar: React.FC<NavbarProps> = ({
               className="flex items-center gap-1.5 text-xs font-semibold hover:text-red-500 transition group relative cursor-pointer"
             >
               <div className="w-8.5 h-8.5 rounded-full bg-slate-50 text-slate-600 flex items-center justify-center group-hover:bg-red-50 group-hover:text-red-500 transition relative">
-                <i className={`fas fa-heart text-sm ${favCount > 0 ? 'text-red-500 animate-pulse' : ''}`}></i>
+                <i className={`fas fa-heart text-sm ${favCount > 0 ? 'text-red-500' : ''}`}></i>
                 {favCount > 0 && (
                   <span 
                     key={favCount}
-                    className="absolute -top-1.5 -right-1.5 bg-red-500 text-white text-[9px] font-black w-5 h-5 rounded-full flex items-center justify-center border-2 border-white animate-badge-pop"
+                    className="absolute -top-1.5 -right-1.5 bg-red-500 text-white text-[11px] font-black w-5 h-5 rounded-full flex items-center justify-center border-2 border-white animate-badge-pop"
                   >
                     {favCount}
                   </span>
@@ -1556,7 +1761,7 @@ const Navbar: React.FC<NavbarProps> = ({
               aria-label={tr3('عرض سلة المشتريات', 'Alışveriş sepetini görüntüle', 'View Shopping Cart')}
               onClick={() => {
                 if (!currentUser) {
-                  showToast(tr3('يرجى تسجيل الدخول أولاً لعرض السلة 🔒', 'Sepeti görmek için lütfen önce giriş yapın 🔒', 'Please log in first to view your cart 🔒'), 'info');
+                  showToast(tr3('يرجى تسجيل الدخول أولاً لعرض السلة', 'Sepeti görmek için lütfen önce giriş yapın', 'Please log in first to view your cart'), 'info');
                   setPage('profile');
                   return;
                 }
@@ -1564,12 +1769,12 @@ const Navbar: React.FC<NavbarProps> = ({
               }} 
               className="flex items-center gap-1.5 text-xs font-semibold hover:text-orange-600 transition group relative animate-fade-in cursor-pointer"
             >
-              <div className="w-8.5 h-8.5 rounded-full bg-orange-50 text-orange-600 flex items-center justify-center group-hover:bg-orange-500 group-hover:text-white transition relative">
+              <div className="w-8.5 h-8.5 rounded-full bg-orange-50 text-orange-600 flex items-center justify-center group-hover:bg-orange-600 group-hover:text-white transition relative">
                 <i className="fas fa-shopping-basket text-sm"></i>
                 {cartCount > 0 && (
                   <span 
                     key={cartCount} 
-                    className="absolute -top-1.5 -right-1.5 bg-red-500 text-white text-[9px] font-black w-5 h-5 rounded-full flex items-center justify-center border-2 border-white animate-badge-pop"
+                    className="absolute -top-1.5 -right-1.5 bg-red-500 text-white text-[11px] font-black w-5 h-5 rounded-full flex items-center justify-center border-2 border-white animate-badge-pop"
                   >
                     {cartCount}
                   </span>
@@ -1585,11 +1790,11 @@ const Navbar: React.FC<NavbarProps> = ({
             {currentUser && (currentUser.isAdmin || (currentUser.role && ['super_admin', 'sales', 'production', 'finance', 'support', 'content_manager', 'warehouse'].includes(currentUser.role))) && (
               <button 
                 onClick={() => setPage('admin')}
-                className="flex items-center gap-1.5 text-xs font-black bg-gradient-to-r from-blue-600 via-indigo-600 to-purple-600 hover:from-blue-700 hover:to-purple-700 text-white rounded-full py-2 px-3.5 md:px-4 shadow-sm hover:shadow transition-all duration-200 scale-100 hover:scale-[1.03] cursor-pointer"
+                className="flex items-center gap-1.5 text-xs font-black bg-orange-50 hover:bg-orange-100 border border-orange-200 text-orange-700 rounded-full py-2 px-3.5 md:px-4 shadow-2xs hover:shadow-xs transition-all duration-200 cursor-pointer"
                 id="header-admin-pill"
                 title={t('nav.adminPanel', lang, 'Yönetim Paneline Git')}
               >
-                <i className="fas fa-chart-line text-[11px] text-amber-300"></i>
+                <i className="fas fa-chart-line text-[11px] text-orange-600"></i>
                 <span className="text-[11px] font-black">{t('nav.adminPanelShort', lang, 'Yönetim Paneli')}</span>
               </button>
             )}
@@ -1611,9 +1816,9 @@ const Navbar: React.FC<NavbarProps> = ({
                 <div className="relative">
                   <i className="far fa-user text-sm text-slate-500 hover:text-orange-500"></i>
                   {unreadSupportCount > 0 ? (
-                    <span className="absolute -top-1 -right-1 w-2 h-2 bg-red-500 border border-white rounded-full animate-pulse"></span>
+                    <span className="absolute -top-1 -right-1 w-2 h-2 bg-red-500 border border-white rounded-full"></span>
                   ) : unreadPromoCount > 0 ? (
-                    <span className="absolute -top-1 -right-1 w-2 h-2 bg-orange-500 border border-white rounded-full animate-pulse"></span>
+                    <span className="absolute -top-1 -right-1 w-2 h-2 bg-orange-500 border border-white rounded-full"></span>
                   ) : null}
                 </div>
                 <span>{currentUser.name}</span>
@@ -1634,7 +1839,7 @@ const Navbar: React.FC<NavbarProps> = ({
             {/* Language & Currency quick buttons on mobile */}
             <div className="flex items-center gap-1.5 md:hidden">
               {/* Segmented Language Selector Group on mobile */}
-              <div className="flex items-center bg-slate-100 border border-slate-200 p-0.5 rounded-lg text-[10px] select-none shrink-0 font-extrabold">
+              <div className="flex items-center bg-orange-50/70 border border-orange-200/80 p-0.5 rounded-lg text-[10px] select-none shrink-0 font-extrabold">
                 <button
                   type="button"
                   onClick={() => {
@@ -1643,13 +1848,13 @@ const Navbar: React.FC<NavbarProps> = ({
                   }}
                   className={`px-1.5 py-0.5 rounded transition duration-150 cursor-pointer active:scale-95 ${
                     lang === 'ar'
-                      ? 'bg-blue-600 text-white shadow-2xs font-black'
-                      : 'text-slate-600 hover:bg-slate-200/50'
+                      ? 'bg-orange-600 text-white shadow-2xs font-black'
+                      : 'text-slate-600 hover:text-orange-600 hover:bg-orange-100/50'
                   }`}
                 >
                   AR
                 </button>
-                <span className="text-[8px] text-slate-300 select-none">|</span>
+                <span className="text-[11px] text-orange-200 select-none">|</span>
                 <button
                   type="button"
                   onClick={() => {
@@ -1658,13 +1863,13 @@ const Navbar: React.FC<NavbarProps> = ({
                   }}
                   className={`px-1.5 py-0.5 rounded transition duration-150 cursor-pointer active:scale-95 ${
                     lang === 'en'
-                      ? 'bg-blue-600 text-white shadow-2xs font-black'
-                      : 'text-slate-600 hover:bg-slate-200/50'
+                      ? 'bg-orange-600 text-white shadow-2xs font-black'
+                      : 'text-slate-600 hover:text-orange-600 hover:bg-orange-100/50'
                   }`}
                 >
                   EN
                 </button>
-                <span className="text-[8px] text-slate-300 select-none">|</span>
+                <span className="text-[11px] text-orange-200 select-none">|</span>
                 <button
                   type="button"
                   onClick={() => {
@@ -1673,8 +1878,8 @@ const Navbar: React.FC<NavbarProps> = ({
                   }}
                   className={`px-1.5 py-0.5 rounded transition duration-150 cursor-pointer active:scale-95 ${
                     lang === 'tr'
-                      ? 'bg-blue-600 text-white shadow-2xs font-black'
-                      : 'text-slate-600 hover:bg-slate-200/50'
+                      ? 'bg-orange-600 text-white shadow-2xs font-black'
+                      : 'text-slate-600 hover:text-orange-600 hover:bg-orange-100/50'
                   }`}
                 >
                   TR
@@ -1684,7 +1889,9 @@ const Navbar: React.FC<NavbarProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  const nextCurr = currency === 'TRY' ? 'USD' : currency === 'USD' ? 'EUR' : 'TRY';
+                  const available = (['TRY', 'USD', 'EUR'] as const).filter(c => c === 'TRY' || (visibleCurrencies && visibleCurrencies[c]));
+                  const currIdx = available.indexOf(currency);
+                  const nextCurr = available[(currIdx + 1) % available.length] || 'TRY';
                   setCurrency(nextCurr);
                 }}
                 className="bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 px-2 py-1.5 rounded-lg text-xs font-black uppercase flex items-center gap-1 cursor-pointer active:scale-95"
@@ -1698,6 +1905,7 @@ const Navbar: React.FC<NavbarProps> = ({
             {/* Mobile Menu Icon */}
             <button 
               onClick={() => setMobileMenuOpen(!mobileMenuOpen)} 
+              aria-label={tr3('القائمة الجانبية', 'Menü', 'Toggle Menu')}
               className="md:hidden text-slate-800 text-lg w-10 h-10 flex items-center justify-center rounded-lg active:bg-slate-100"
               id="mobile-menu-toggle-btn"
             >
@@ -1708,78 +1916,104 @@ const Navbar: React.FC<NavbarProps> = ({
         </div>
       </div>
 
-      {/* 3. Sub-Header Category Navigation Row */}
+      {/* 3. Sub-Header Category Navigation Row (7 Official Umbrellas) */}
       <div 
         className="bg-white border-b border-slate-200 shadow-sm relative z-40 hidden md:block"
         onMouseLeave={() => {
           setShowMegaMenu(false);
         }}
       >
-        <div className="container mx-auto max-w-7xl flex items-center justify-start md:justify-center gap-2 lg:gap-3.5 py-2.5 px-4 whitespace-nowrap overflow-x-auto no-scrollbar scroll-smooth">
-          {/* Mega Menu Toggle Button */}
-          <button 
-            onMouseEnter={() => {
-              setShowMegaMenu(true);
-              onPrefetchPage?.('shop');
-            }}
-            onClick={() => {
-              setPage('shop');
-              setSelectedCategory(null);
-              setShowMegaMenu(false);
-            }}
-            className={`px-3.5 py-1.5 rounded-lg text-xs font-black transition-all duration-300 flex items-center gap-1.5 bg-slate-50 text-slate-700 border border-slate-200/80 shadow-xs hover:bg-orange-50 hover:text-orange-600 hover:border-orange-200 cursor-pointer ${
-              showMegaMenu ? 'bg-orange-500 text-white border-orange-500' : ''
-            }`}
+        <div className="container mx-auto max-w-7xl px-4 relative flex items-center gap-1.5">
+          {/* Previous Scroll Button */}
+          <button
+            type="button"
+            onClick={() => scrollCategoryBar('prev')}
+            aria-label={tr3('تمرير لليمين', 'Sola kaydır', 'Scroll left')}
+            className="w-7 h-7 rounded-full bg-white hover:bg-orange-50 text-slate-600 hover:text-orange-600 border border-slate-200 shadow-2xs flex items-center justify-center shrink-0 transition cursor-pointer"
           >
-            <i className="fas fa-th-large text-xs"></i>
-            <span>{tr3('جميع الأقسام ⊞', 'Tüm Kategoriler ⊞', 'All Categories ⊞')}</span>
+            <i className={`fas ${isAr ? 'fa-chevron-right' : 'fa-chevron-left'} text-[10px]`}></i>
           </button>
 
-          {/* Mapped Core Popular Categories directly on horizontal row */}
-          {[2, 3, 9, 14, 17, 18].map(catId => {
-            const cat = CATEGORIES.find(c => c.id === catId);
-            if (!cat) return null;
-            const isActive = currentPage === 'shop' && selectedCategory === cat.id;
-            return (
-              <button 
-                key={cat.id}
-                onClick={() => {
-                  setPage('shop');
-                  setSelectedCategory(cat.id);
-                  setShowMegaMenu(false);
-                }}
-                className={`px-3 py-1.5 rounded-lg text-xs font-extrabold transition-all duration-300 flex items-center gap-1.5 border relative cursor-pointer ${
-                  isActive 
-                    ? 'bg-blue-600 border-blue-600 text-white shadow-sm' 
-                    : 'bg-white border-slate-150 hover:border-slate-300 text-slate-700 hover:text-orange-600 hover:bg-orange-50/50'
-                }`}
-              >
-                <i className={`fas ${cat.icon} opacity-80 ${isActive ? 'text-white' : 'text-blue-500'}`}></i>
-                <span>{getCategoryName(cat, lang)}</span>
-              </button>
-            );
-          })}
+          <div
+            ref={categoryBarRef}
+            className="flex-1 min-w-0 flex items-center justify-start gap-2 py-2.5 px-1 whitespace-nowrap overflow-x-auto no-scrollbar scroll-smooth"
+          >
+            {/* Mega Menu Toggle Button */}
+            <button 
+              onMouseEnter={() => {
+                setShowMegaMenu(true);
+                onPrefetchPage?.('shop');
+              }}
+              onClick={() => {
+                setPage('shop');
+                setSelectedCategory(0);
+                setShowMegaMenu(false);
+              }}
+              className={`px-3 py-1.5 rounded-lg text-xs font-black transition-all duration-200 flex items-center gap-1.5 bg-slate-50 text-slate-700 border border-slate-200 shadow-2xs hover:bg-orange-50 hover:text-orange-600 hover:border-orange-200 cursor-pointer shrink-0 ${
+                showMegaMenu ? 'bg-orange-500 text-white border-orange-500' : ''
+              }`}
+            >
+              <i className="fas fa-th-large text-xs"></i>
+              <span>{tr3('جميع الأقسام', 'Tüm Kategoriler', 'All Categories')}</span>
+            </button>
+
+            {/* Main Category Groups directly on horizontal row */}
+            {OFFICIAL_UMBRELLAS.map(umb => {
+              const isActive = currentPage === 'shop' && (
+                selectedCategory === -umb.umbrellaId ||
+                (selectedCategory !== null && selectedCategory > 0 && umb.catIds.includes(selectedCategory))
+              );
+              return (
+                <button 
+                  key={umb.id}
+                  onClick={() => {
+                    setPage('shop');
+                    setSelectedCategory(-umb.umbrellaId);
+                    setShowMegaMenu(false);
+                  }}
+                  className={`px-2.5 py-1.5 rounded-lg text-[11px] lg:text-xs font-extrabold transition-all duration-200 flex items-center gap-1.5 border relative cursor-pointer shrink-0 ${
+                    isActive 
+                      ? 'bg-orange-600 border-orange-600 text-white shadow-sm' 
+                      : 'bg-white border-slate-200/80 hover:border-orange-300 text-slate-700 hover:text-orange-600 hover:bg-orange-50/50'
+                  }`}
+                >
+                  <i className={`fas ${umb.icon} opacity-85 ${isActive ? 'text-white' : 'text-orange-500'}`}></i>
+                  <span>{lang === 'ar' ? umb.shortNameAr : lang === 'en' ? umb.nameEn : umb.shortNameTr}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Next Scroll Button */}
+          <button
+            type="button"
+            onClick={() => scrollCategoryBar('next')}
+            aria-label={tr3('تمرير لليسار', 'Sağa kaydır', 'Scroll right')}
+            className="w-7 h-7 rounded-full bg-white hover:bg-orange-50 text-slate-600 hover:text-orange-600 border border-slate-200 shadow-2xs flex items-center justify-center shrink-0 transition cursor-pointer"
+          >
+            <i className={`fas ${isAr ? 'fa-chevron-left' : 'fa-chevron-right'} text-[10px]`}></i>
+          </button>
         </div>
 
-        {/* Floating Mega-Menu Panel Dropdown (All Categories & Products) */}
+        {/* Floating Mega-Menu Panel Dropdown (7 Official Umbrellas & 41 Sub-Categories) */}
         {showMegaMenu && (
           <div 
             onMouseEnter={() => setShowMegaMenu(true)}
             onMouseLeave={() => setShowMegaMenu(false)}
-            className="absolute top-full left-0 right-0 bg-white border-t border-slate-200 shadow-2xl rounded-b-[24px] p-6 lg:p-8 z-55 animate-fade-in max-w-7xl mx-auto max-h-[75vh] overflow-y-auto"
+            className="absolute top-full left-0 right-0 bg-white border-t border-slate-200 shadow-2xl rounded-b-[24px] p-6 lg:p-8 z-55 animate-fade-in max-w-7xl mx-auto max-h-[78vh] overflow-y-auto"
           >
             {/* Header & Quick Search Bar */}
             <div className="flex flex-col sm:flex-row items-center justify-between gap-4 border-b border-slate-100 pb-5 mb-6">
               <div className="flex items-center gap-3">
                 <div className="w-10 h-10 rounded-xl bg-orange-50 text-orange-600 flex items-center justify-center text-lg font-black shrink-0 border border-orange-100">
-                  <i className="fas fa-th-large"></i>
+                  <i className="fas fa-sitemap"></i>
                 </div>
                 <div>
                   <h3 className="font-black text-sm sm:text-base text-slate-800 tracking-tight flex items-center gap-2">
-                    <span>{tr3('جميع الفئات والمنتجات الشاملة', 'Tüm Kategoriler ve Ürün Kataloğu', 'All Categories & Catalog')}</span>
+                    <span>{tr3('تصفح جميع أقسام المتجر والخدمات', 'Tüm Mağaza Kategorileri ve Hizmetler', 'All Store Categories & Services')}</span>
                   </h3>
                   <p className="text-xs text-slate-500 font-medium mt-0.5">
-                    {tr3('اختر أي قسم أو منتج للانتقال المباشر وتخصيص طلبك', 'Hızlı erişim için bir kategori veya ürün seçin.', 'Select any category or product for direct customization.')}
+                    {tr3('اختر القسم المطلوب للانتقال المباشر وتصفح المنتجات', 'Hızlı erişim için bir kategori veya alt bölüm seçin.', 'Select any category for direct customization.')}
                   </p>
                 </div>
               </div>
@@ -1791,7 +2025,7 @@ const Navbar: React.FC<NavbarProps> = ({
                   type="text"
                   value={megaMenuSearchQuery}
                   onChange={(e) => setMegaMenuSearchQuery(e.target.value)}
-                  placeholder={tr3('بحث سريع داخل الفئات والمنتجات...', 'Kategorilerde hızlı ara...', 'Quick search in categories & products...')}
+                  placeholder={tr3('بحث سريع داخل الأقسام...', 'Kategorilerde hızlı ara...', 'Quick search in categories...')}
                   className="w-full bg-slate-50 border border-slate-200 rounded-xl rtl:pr-8 rtl:pl-8 ltr:pl-8 ltr:pr-8 py-2 text-xs text-slate-800 placeholder-slate-400 outline-none focus:border-orange-500 focus:bg-white transition"
                 />
                 {megaMenuSearchQuery && (
@@ -1805,90 +2039,83 @@ const Navbar: React.FC<NavbarProps> = ({
               </div>
             </div>
 
-            {/* Multi-Column Grid showing ALL Categories & Products */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6 text-start">
-              {CATEGORIES.map(cat => {
-                const catProducts = PRODUCTS_DB?.filter(p => p.catId === cat.id) || [];
-                
-                // Search Filter inside Mega Menu
-                if (megaMenuSearchQuery.trim()) {
-                  const q = megaMenuSearchQuery.trim().toLowerCase();
-                  const catMatch = getCategoryName(cat, lang).toLowerCase().includes(q);
-                  const prodMatch = catProducts.some(p => getProductName(p, lang).toLowerCase().includes(q));
-                  if (!catMatch && !prodMatch) return null;
-                }
-
-                const filteredProds = megaMenuSearchQuery.trim()
-                  ? catProducts.filter(p => {
+            {/* Multi-Column Grid showing the Main Categories and their Sub-Categories */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5 text-start">
+              {OFFICIAL_UMBRELLAS.map(umb => {
+                const subCats = CATEGORIES.filter(c => umb.catIds.includes(c.id));
+                const filteredSubCats = megaMenuSearchQuery.trim()
+                  ? subCats.filter(sc => {
                       const q = megaMenuSearchQuery.trim().toLowerCase();
-                      const catMatch = getCategoryName(cat, lang).toLowerCase().includes(q);
-                      if (catMatch) return true;
-                      return getProductName(p, lang).toLowerCase().includes(q);
+                      return (
+                        sc.nameAr.toLowerCase().includes(q) ||
+                        sc.nameTr.toLowerCase().includes(q) ||
+                        umb.nameAr.toLowerCase().includes(q) ||
+                        umb.nameTr.toLowerCase().includes(q)
+                      );
                     })
-                  : catProducts;
+                  : subCats;
+
+                if (megaMenuSearchQuery.trim() && filteredSubCats.length === 0) return null;
 
                 return (
-                  <div key={cat.id} className="bg-slate-50/70 hover:bg-slate-50 border border-slate-200/70 hover:border-orange-200 rounded-2xl p-4 transition duration-200 flex flex-col justify-between group/catcard">
+                  <div key={umb.id} className="bg-slate-50/70 hover:bg-slate-50 border border-slate-200/80 hover:border-orange-200 rounded-2xl p-4 transition duration-200 flex flex-col justify-between group/catcard">
                     <div>
-                      {/* Category Header */}
+                      {/* Section Header */}
                       <button
                         onClick={() => {
                           setPage('shop');
-                          setSelectedCategory(cat.id);
+                          setSelectedCategory(-umb.umbrellaId);
                           setShowMegaMenu(false);
                         }}
                         className="w-full text-start flex items-center justify-between gap-2 pb-2.5 mb-2.5 border-b border-slate-200/80 group-hover/catcard:border-orange-200 transition cursor-pointer"
                       >
-                        <div className="flex items-center gap-2.5">
-                          <div className="w-8 h-8 rounded-xl bg-white text-orange-500 border border-slate-200/80 group-hover/catcard:border-orange-300 group-hover/catcard:bg-orange-500 group-hover/catcard:text-white transition flex items-center justify-center shrink-0 shadow-2xs">
-                            <i className={`fas ${cat.icon} text-xs`}></i>
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <div className="w-8 h-8 rounded-xl bg-white text-orange-600 border border-slate-200/80 group-hover/catcard:border-orange-300 group-hover/catcard:bg-orange-500 group-hover/catcard:text-white transition flex items-center justify-center shrink-0 shadow-2xs">
+                            <i className={`fas ${umb.icon} text-xs`}></i>
                           </div>
-                          <span className="font-black text-xs text-slate-800 group-hover/catcard:text-orange-600 transition leading-tight">
-                            {getCategoryName(cat, lang)}
-                          </span>
+                          <div className="min-w-0">
+                            <span className="font-black text-xs text-slate-900 group-hover/catcard:text-orange-600 transition leading-tight block">
+                              {lang === 'ar' ? umb.nameAr : lang === 'en' ? umb.nameEn : umb.nameTr}
+                            </span>
+                            <span className="text-[10px] font-bold text-slate-400 block truncate">
+                              {lang === 'ar' ? umb.shortNameTr : umb.shortNameAr}
+                            </span>
+                          </div>
                         </div>
-                        <i className="fas fa-arrow-left rtl:block ltr:hidden text-[10px] text-slate-300 group-hover/catcard:text-orange-500 group-hover/catcard:-translate-x-1 transition"></i>
-                        <i className="fas fa-arrow-right ltr:block rtl:hidden text-[10px] text-slate-300 group-hover/catcard:text-orange-500 group-hover/catcard:translate-x-1 transition"></i>
+                        <i className="fas fa-arrow-left rtl:block ltr:hidden text-[10px] text-slate-300 group-hover/catcard:text-orange-500 group-hover/catcard:-translate-x-1 transition shrink-0"></i>
+                        <i className="fas fa-arrow-right ltr:block rtl:hidden text-[10px] text-slate-300 group-hover/catcard:text-orange-500 group-hover/catcard:translate-x-1 transition shrink-0"></i>
                       </button>
 
-                      {/* Products List under this Category */}
-                      {filteredProds.length > 0 ? (
-                        <div className="space-y-1 max-h-52 overflow-y-auto pr-1 no-scrollbar">
-                          {filteredProds.map(prod => (
-                            <button
-                              key={prod.id}
-                              onClick={() => {
-                                const pName = getProductName(prod, lang);
-                                setLocalQuery(pName);
-                                setSearchQuery(pName);
-                                setPage('shop');
-                                setSelectedCategory(prod.catId);
-                                setShowMegaMenu(false);
-                              }}
-                              className="w-full text-start py-1 px-2 rounded-lg text-[11px] text-slate-600 hover:text-orange-600 hover:bg-white transition flex items-center gap-1.5 group/pitem font-medium cursor-pointer"
-                            >
-                              <span className="w-1.5 h-1.5 rounded-full bg-slate-300 group-hover/pitem:bg-orange-500 transition shrink-0"></span>
-                              <span className="truncate">{getProductName(prod, lang)}</span>
-                            </button>
-                          ))}
-                        </div>
-                      ) : (
-                        <p className="text-[10px] text-slate-400 italic py-1 px-2">
-                          {t('no_stock_note', lang, 'On-demand custom production')}
-                        </p>
-                      )}
+                      {/* Sub-Categories List */}
+                      <div className="space-y-1 max-h-60 overflow-y-auto pr-1 custom-scrollbar">
+                        {filteredSubCats.map(sc => (
+                          <button
+                            key={sc.id}
+                            onClick={() => {
+                              setPage('shop');
+                              setSelectedCategory(sc.id);
+                              setShowMegaMenu(false);
+                            }}
+                            className="w-full text-start py-1.5 px-2 rounded-lg text-[11px] text-slate-700 hover:text-orange-600 hover:bg-white transition flex items-center gap-2 group/pitem font-bold cursor-pointer"
+                          >
+                            <i className={`fas ${sc.icon} text-[10px] text-slate-400 group-hover/pitem:text-orange-500 transition w-3.5 text-center shrink-0`}></i>
+                            <span className="leading-snug">{getCategoryName(sc, lang)}</span>
+                          </button>
+                        ))}
+                      </div>
                     </div>
 
-                    {/* View All Button in Category Card */}
+                    {/* View Entire Category Group Button */}
                     <button
                       onClick={() => {
                         setPage('shop');
-                        setSelectedCategory(cat.id);
+                        setSelectedCategory(-umb.umbrellaId);
                         setShowMegaMenu(false);
                       }}
-                      className="mt-3 pt-2 border-t border-slate-200/60 w-full text-start text-[10px] font-extrabold text-orange-600 hover:text-orange-700 flex items-center gap-1 cursor-pointer"
+                      className="mt-3 pt-2 border-t border-slate-200/60 w-full text-start text-[10px] font-extrabold text-orange-600 hover:text-orange-700 flex items-center justify-between gap-1 cursor-pointer"
                     >
-                      <span>{tr3('عرض هذا القسم بالكامل ➔', 'Bu Kategoriyi Gör ➔', 'View Entire Category ➔')}</span>
+                      <span>{tr3('تصفح كافة منتجات القسم', `Tüm ${umb.shortNameTr} Ürünleri`, 'Browse All Category Products')}</span>
+                      <i className="fas fa-arrow-left rtl:rotate-0 ltr:rotate-180 text-[10px]"></i>
                     </button>
                   </div>
                 );
@@ -1898,18 +2125,19 @@ const Navbar: React.FC<NavbarProps> = ({
             {/* Bottom Bar inside Mega Menu */}
             <div className="mt-8 pt-5 border-t border-slate-100 flex flex-col sm:flex-row items-center justify-between gap-4 bg-slate-50 rounded-2xl p-4">
               <div className="flex items-center gap-3">
-                <span className="bg-orange-500 text-white text-[10px] font-black uppercase px-2.5 py-0.5 rounded-full shrink-0">
-                  {tr3('كتالوج المطبوعات الشامل', 'Tüm Matbaa Kataloğu', 'Comprehensive Catalog')}
+                <span className="bg-orange-600 text-white text-[10px] font-black uppercase px-2.5 py-0.5 rounded-full shrink-0">
+                  {tr3('جودة المصنع مباشرة', 'Fabrikadan Doğrudan', 'Factory Direct Quality')}
                 </span>
                 <p className="text-xs text-slate-600 font-bold">
-                  {tr3('يمكنك تصفح وطلب جميع أنواع اللوحات، المطبوعات، والهدايا مع حاسبة الأسعار الفورية', 'Seçilen adet ve özelliklere göre tüm fiyatlar anlık hesaplanır.', 'Browse and order all signage, prints, and gifts with instant price calculation.')}
+                  {tr3('تصفح واطلب جميع أنواع اللوحات، المطبوعات، التغليف، والهدايا بأعلى معايير الجودة', 'Seçilen adet ve özelliklere göre tüm fiyatlar anlık hesaplanır.', 'Browse and order all signage, prints, packaging, and gifts with instant pricing.')}
                 </p>
               </div>
               <button 
-                onClick={() => { setPage('shop'); setSelectedCategory(null); setShowMegaMenu(false); }}
-                className="bg-orange-600 hover:bg-orange-700 text-white text-xs font-black px-5 py-2.5 rounded-xl transition shadow-xs cursor-pointer shrink-0"
+                onClick={() => { setPage('shop'); setSelectedCategory(0); setShowMegaMenu(false); }}
+                className="bg-orange-600 hover:bg-orange-700 text-white text-xs font-black px-5 py-2.5 rounded-xl transition shadow-xs cursor-pointer shrink-0 flex items-center gap-2"
               >
-                {tr3('عرض جميع المنتجات في المتجر ➔', 'Tümünü Mağazada Gör ➔', 'View All Products in Shop ➔')}
+                <span>{tr3('عرض جميع المنتجات في المتجر', 'Tümünü Mağazada Gör', 'View All Products in Shop')}</span>
+                <i className="fas fa-arrow-left rtl:rotate-0 ltr:rotate-180 text-[10px]"></i>
               </button>
             </div>
           </div>
@@ -1971,13 +2199,13 @@ const Navbar: React.FC<NavbarProps> = ({
           {Boolean(currentUser?.isAdmin || (currentUser?.role && ['super_admin', 'sales', 'production', 'finance', 'support', 'content_manager', 'warehouse'].includes(currentUser.role))) && (
             <button 
               onClick={() => { setPage('admin'); setMobileMenuOpen(false); }} 
-              className="w-full text-start py-3 px-4 rounded-2xl transition flex items-center justify-between font-black text-white bg-gradient-to-r from-blue-600 via-indigo-600 to-purple-600 shadow-md my-2 cursor-pointer active:scale-95 min-h-[48px]"
+              className="w-full text-start py-3 px-4 rounded-2xl transition flex items-center justify-between font-black text-orange-700 bg-orange-50 hover:bg-orange-100 border border-orange-200 shadow-xs my-2 cursor-pointer active:scale-95 min-h-[48px]"
             >
               <div className="flex items-center gap-2.5">
-                <i className="fas fa-chart-line text-amber-300 text-base"></i>
-                <span className="text-xs font-black">{tr3('لوحة التحكم والإدارة (Admin) 👑', 'Yönetim Paneli (Admin) 👑', 'Admin Control Panel 👑')}</span>
+                <i className="fas fa-chart-line text-orange-400 text-base"></i>
+                <span className="text-xs font-black">{tr3('لوحة التحكم والإدارة (Admin)', 'Yönetim Paneli (Admin)', 'Admin Control Panel')}</span>
               </div>
-              <i className="fas fa-chevron-left text-xs rtl:rotate-0 ltr:rotate-180 text-amber-200"></i>
+              <i className="fas fa-chevron-left text-xs rtl:rotate-0 ltr:rotate-180 text-orange-300"></i>
             </button>
           )}
 
@@ -1985,7 +2213,7 @@ const Navbar: React.FC<NavbarProps> = ({
             <button 
               onClick={() => { setPage('home'); setSelectedCategory(null); setMobileMenuOpen(false); }} 
               className={`w-full text-center py-2.5 rounded-xl font-black text-[11px] transition border active:scale-95 min-h-[44px] flex flex-col items-center justify-center gap-1 ${
-                currentPage === 'home' ? 'bg-orange-500 text-white border-orange-500' : 'bg-slate-50 text-slate-800 border-slate-200/80 hover:bg-orange-50'
+                currentPage === 'home' ? 'bg-orange-600 text-white border-orange-600' : 'bg-slate-50 text-slate-800 border-slate-200/80 hover:bg-orange-50'
               }`}
             >
               <i className="fas fa-home text-xs"></i>
@@ -1994,7 +2222,7 @@ const Navbar: React.FC<NavbarProps> = ({
             <button 
               onClick={() => { setPage('portfolio'); setSelectedCategory(null); setMobileMenuOpen(false); }} 
               className={`w-full text-center py-2.5 rounded-xl font-black text-[11px] transition border active:scale-95 min-h-[44px] flex flex-col items-center justify-center gap-1 ${
-                currentPage === 'portfolio' ? 'bg-orange-500 text-white border-orange-500' : 'bg-slate-50 text-slate-800 border-slate-200/80 hover:bg-orange-50'
+                currentPage === 'portfolio' ? 'bg-orange-600 text-white border-orange-600' : 'bg-slate-50 text-slate-800 border-slate-200/80 hover:bg-orange-50'
               }`}
             >
               <i className={`fas fa-palette text-xs ${currentPage === 'portfolio' ? 'text-white' : 'text-orange-500'}`}></i>
@@ -2003,47 +2231,70 @@ const Navbar: React.FC<NavbarProps> = ({
             <button 
               onClick={() => { setPage('shop'); setSelectedCategory(null); setMobileMenuOpen(false); }} 
               className={`w-full text-center py-2.5 rounded-xl font-black text-[11px] transition border active:scale-95 min-h-[44px] flex flex-col items-center justify-center gap-1 ${
-                currentPage === 'shop' ? 'bg-orange-500 text-white border-orange-500' : 'bg-slate-50 text-slate-800 border-slate-200/80 hover:bg-orange-50'
+                currentPage === 'shop' ? 'bg-orange-600 text-white border-orange-600' : 'bg-slate-50 text-slate-800 border-slate-200/80 hover:bg-orange-50'
               }`}
             >
-              <i className={`fas fa-store text-xs ${currentPage === 'shop' ? 'text-white' : 'text-blue-500'}`}></i>
+              <i className={`fas fa-store text-xs ${currentPage === 'shop' ? 'text-white' : 'text-orange-500'}`}></i>
               <span>{tr3('المتجر', 'Mağaza', 'Shop')}</span>
             </button>
           </div>
           
-          {/* Custom Accordion for Categories on Mobile */}
+          {/* Custom Accordion for Store Categories on Mobile */}
           <div className="border-b border-slate-100 py-1.5">
             <button 
               onClick={() => setMobileCatsOpen(!mobileCatsOpen)}
               className="w-full flex justify-between items-center py-3 px-3 hover:bg-slate-50 text-xs font-black text-slate-800 transition rounded-xl min-h-[44px] active:scale-98"
             >
               <span className="flex items-center gap-2.5">
-                <i className="fas fa-boxes text-orange-500 text-sm"></i>
-                <span>{tr3('جميع تصنيفات المطبوعات واللوحات ⊞', 'Tüm Ürün Sektörleri & Kategoriler ⊞', 'All Signage & Print Categories ⊞')}</span>
+                <i className="fas fa-sitemap text-orange-500 text-sm"></i>
+                <span>{tr3('أقسام المتجر والفئات', 'Mağaza Kategorileri', 'Store Categories')}</span>
               </span>
               <i className={`fas fa-chevron-${mobileCatsOpen ? 'up' : 'down'} text-slate-400 text-xs`}></i>
             </button>
             
             {mobileCatsOpen && (
-              <div className="mt-2 pl-2 pr-1 space-y-1 bg-slate-50/80 p-2 rounded-2xl border border-slate-200/80 max-h-[300px] overflow-y-auto custom-scrollbar">
-                {CATEGORIES.map(cat => (
-                  <button 
-                    key={cat.id} 
-                    onClick={() => { 
-                      setPage('shop'); 
-                      setSelectedCategory(cat.id); 
-                      setMobileMenuOpen(false); 
-                    }}
-                    className={`w-full text-start py-2.5 px-3 rounded-xl text-xs font-bold transition flex items-center gap-2.5 min-h-[42px] active:scale-98 ${
-                      selectedCategory === cat.id 
-                        ? 'bg-blue-600 text-white font-extrabold shadow-2xs' 
-                        : 'text-slate-700 hover:bg-white hover:text-orange-600'
-                    }`}
-                  >
-                     <i className={`fas ${cat.icon} text-xs w-4 text-center ${selectedCategory === cat.id ? 'text-white' : 'text-slate-400'}`}></i>
-                     <span className="truncate">{getCategoryName(cat, lang)}</span>
-                  </button>
-                ))}
+              <div className="mt-2 pl-2 pr-1 space-y-2.5 bg-slate-50/80 p-2.5 rounded-2xl border border-slate-200/80 max-h-[340px] overflow-y-auto custom-scrollbar">
+                {OFFICIAL_UMBRELLAS.map(umb => {
+                  const subCats = CATEGORIES.filter(c => umb.catIds.includes(c.id));
+                  return (
+                    <div key={umb.id} className="bg-white rounded-xl p-2 border border-slate-200/70 space-y-1">
+                      <button
+                        onClick={() => {
+                          setPage('shop');
+                          setSelectedCategory(-umb.umbrellaId);
+                          setMobileMenuOpen(false);
+                        }}
+                        className="w-full text-start py-1.5 px-2 rounded-lg text-xs font-black text-orange-700 bg-orange-50/80 hover:bg-orange-100 flex items-center justify-between gap-2"
+                      >
+                        <span className="flex items-center gap-2 truncate">
+                          <i className={`fas ${umb.icon} text-xs text-orange-600`}></i>
+                          <span className="truncate">{lang === 'ar' ? umb.nameAr : umb.nameTr}</span>
+                        </span>
+                        <i className="fas fa-chevron-left rtl:rotate-0 ltr:rotate-180 text-[10px] text-orange-500 shrink-0"></i>
+                      </button>
+                      <div className="space-y-0.5 ps-2 pt-1">
+                        {subCats.map(cat => (
+                          <button 
+                            key={cat.id} 
+                            onClick={() => { 
+                              setPage('shop'); 
+                              setSelectedCategory(cat.id); 
+                              setMobileMenuOpen(false); 
+                            }}
+                            className={`w-full text-start py-2 px-2.5 rounded-lg text-[11px] font-bold transition flex items-center gap-2 ${
+                              selectedCategory === cat.id 
+                                ? 'bg-orange-600 text-white font-extrabold shadow-2xs' 
+                                : 'text-slate-700 hover:bg-slate-50 hover:text-orange-600'
+                            }`}
+                          >
+                            <i className={`fas ${cat.icon} text-[10px] w-3.5 text-center ${selectedCategory === cat.id ? 'text-white' : 'text-slate-400'}`}></i>
+                            <span className="truncate">{getCategoryName(cat, lang)}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             )}
           </div>
@@ -2071,13 +2322,13 @@ const Navbar: React.FC<NavbarProps> = ({
               setSelectedCategory(null); 
               setMobileMenuOpen(false); 
             }} 
-            className="w-full text-start py-3 px-3 rounded-xl transition flex items-center justify-between font-black text-indigo-700 bg-indigo-50/60 hover:bg-indigo-100/50 border border-indigo-100 min-h-[44px] active:scale-98 text-xs"
+            className="w-full text-start py-3 px-3 rounded-xl transition flex items-center justify-between font-black text-slate-800 bg-slate-50 hover:bg-slate-100 border border-slate-200 min-h-[44px] active:scale-98 text-xs"
           >
             <div className="flex items-center gap-2.5">
               <i className="fas fa-user-tie text-emerald-600 text-sm"></i>
               <span>{tr3('الأستاذ علاء (مستشار المبيعات)', 'Alâ Satış Danışmanı', 'Alaa Sales Advisor')}</span>
             </div>
-            <span className="bg-emerald-500 text-white text-[9px] font-bold px-2 py-0.5 rounded-full">
+            <span className="bg-emerald-600 text-white text-[11px] font-bold px-2 py-0.5 rounded-full">
               {tr3('مباشر', 'Canlı', 'Live')}
             </span>
           </button>
@@ -2111,7 +2362,7 @@ const Navbar: React.FC<NavbarProps> = ({
               <span>{tr3('حسابي الشخصي', 'Hesabım', 'My Account')}</span>
             </div>
             {unreadSupportCount > 0 && (
-              <span className="w-2.5 h-2.5 bg-red-500 rounded-full animate-pulse border border-white shrink-0"></span>
+              <span className="w-2.5 h-2.5 bg-red-600 rounded-full border border-white shrink-0"></span>
             )}
           </button>
 
@@ -2140,7 +2391,7 @@ const Navbar: React.FC<NavbarProps> = ({
             className="w-full text-center py-3.5 bg-gradient-to-r from-orange-500 to-amber-500 text-white rounded-2xl transition font-black text-xs flex items-center justify-center gap-2 shadow-md active:scale-95 min-h-[46px] mt-2"
           >
             <i className="fas fa-camera-retro text-sm"></i>
-            <span>{tr3('القياس الذكي بالكاميرا 📏', 'Kamerayla Akıllı Ölçüm 📏', 'Smart Camera Measure 📏')}</span>
+            <span>{tr3('القياس الذكي بالكاميرا', 'Kamerayla Akıllı Ölçüm', 'Smart Camera Measure')}</span>
           </button>
         </div>
       )}
@@ -2149,11 +2400,11 @@ const Navbar: React.FC<NavbarProps> = ({
         <div className="fixed bottom-24 left-1/2 -translate-x-1/2 z-[10000] p-4 pointer-events-none w-full max-w-xs flex justify-center">
           <div className="bg-slate-900/95 backdrop-blur-md border border-slate-700/50 shadow-2xl rounded-2xl p-4 flex items-center gap-3 text-start pointer-events-auto ring-4 ring-slate-900/10 w-full animate-slide-up text-white text-xs font-black">
             {toast.type === 'success' ? (
-              <i className="fas fa-check-circle text-emerald-400 text-sm animate-pulse shrink-0"></i>
+              <i className="fas fa-check-circle text-emerald-400 text-sm shrink-0"></i>
             ) : toast.type === 'error' ? (
-              <i className="fas fa-exclamation-circle text-rose-400 text-sm animate-pulse shrink-0"></i>
+              <i className="fas fa-exclamation-circle text-rose-400 text-sm shrink-0"></i>
             ) : (
-              <i className="fas fa-info-circle text-blue-400 text-sm animate-pulse shrink-0"></i>
+              <i className="fas fa-info-circle text-orange-400 text-sm shrink-0"></i>
             )}
             <span>{toast.message}</span>
           </div>

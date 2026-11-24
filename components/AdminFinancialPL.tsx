@@ -1,5 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { Lang, Order, Product } from '../types';
+import { formatTRY } from '../utils/money';
 import { 
   ResponsiveContainer, 
   BarChart, 
@@ -22,7 +23,19 @@ interface AdminFinancialPLProps {
 export const AdminFinancialPL: React.FC<AdminFinancialPLProps> = ({ lang, orders, products }) => {
   const isAr = lang === 'ar';
   const [selectedPeriod, setSelectedPeriod] = useState<'all' | 'this_month' | 'last_30_days'>('all');
-  const [materialCostRatio, setMaterialCostRatio] = useState<number>(38); // Default 38% material & production cost
+  const [materialCostRatio, setMaterialCostRatio] = useState<number>(0); // 0 = use real recorded supplier costs
+
+  // Helper to compute real recorded cost for an order
+  const getOrderRealCost = (o: Order): number => {
+    if (!o.items || o.items.length === 0) return 0;
+    return o.items.reduce((sum, it: any) => {
+      const directCost = Number(it.supplierCost || it.costPrice || it.costPriceTRY || 0);
+      if (directCost > 0) return sum + directCost * (it.quantity || 1);
+      const matchingProd = products.find(p => p.id === it.productId || p.sku === it.productId);
+      const prodCost = Number(matchingProd?.costPriceTRY || matchingProd?.supplier1CostTRY || (matchingProd as any)?.costPrice || 0);
+      return sum + (prodCost > 0 ? prodCost * (it.quantity || 1) : 0);
+    }, 0);
+  };
 
   // Filter orders by period
   const filteredOrders = useMemo(() => {
@@ -40,24 +53,24 @@ export const AdminFinancialPL: React.FC<AdminFinancialPLProps> = ({ lang, orders
     return orders;
   }, [orders, selectedPeriod]);
 
-  // Financial Calculations
+  // Financial Calculations (100% real costs when ratio is 0)
   const metrics = useMemo(() => {
     const totalRevenue = filteredOrders.reduce((sum, o) => sum + (o.total || 0), 0);
     const paidRevenue = filteredOrders
       .filter(o => o.paymentStatus === 'paid')
       .reduce((sum, o) => sum + (o.total || 0), 0);
     const pendingRevenue = totalRevenue - paidRevenue;
-    
-    // Cost of Goods Sold (COGS / Material Costs)
-    const costOfMaterials = Math.round(totalRevenue * (materialCostRatio / 100));
-    
-    // Estimated Operational Overhead (Electricity, Shipping packaging, Consumables ~ 10%)
-    const operationalOverhead = Math.round(totalRevenue * 0.08);
-    
-    // Gross Profit & Net Profit
-    const grossProfit = totalRevenue - costOfMaterials;
-    const netProfit = grossProfit - operationalOverhead;
-    const netProfitMargin = totalRevenue > 0 ? ((netProfit / totalRevenue) * 100).toFixed(1) : '0';
+
+    const realItemCosts = filteredOrders.reduce((sum, o) => sum + getOrderRealCost(o), 0);
+    const costOfMaterials = materialCostRatio > 0
+      ? Math.round(totalRevenue * (materialCostRatio / 100))
+      : Math.round(realItemCosts);
+
+    const operationalOverhead = 0;
+    const hasRecordedCosts = realItemCosts > 0 || materialCostRatio > 0;
+    const grossProfit = hasRecordedCosts ? totalRevenue - costOfMaterials : 0;
+    const netProfit = hasRecordedCosts ? grossProfit - operationalOverhead : 0;
+    const netProfitMargin = totalRevenue > 0 && hasRecordedCosts ? ((netProfit / totalRevenue) * 100).toFixed(1) : '0';
 
     return {
       totalRevenue,
@@ -68,10 +81,11 @@ export const AdminFinancialPL: React.FC<AdminFinancialPLProps> = ({ lang, orders
       grossProfit,
       netProfit,
       netProfitMargin,
+      hasRecordedCosts,
       ordersCount: filteredOrders.length,
       averageOrderValue: filteredOrders.length > 0 ? Math.round(totalRevenue / filteredOrders.length) : 0
     };
-  }, [filteredOrders, materialCostRatio]);
+  }, [filteredOrders, materialCostRatio, products]);
 
   // Monthly Financial Trend Data (Last 6 months)
   const monthlyFinancialData = useMemo(() => {
@@ -80,7 +94,6 @@ export const AdminFinancialPL: React.FC<AdminFinancialPLProps> = ({ lang, orders
       ? ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر']
       : ['Oca', 'Şub', 'Mar', 'Nis', 'May', 'Haz', 'Tem', 'Ağu', 'Eyl', 'Eki', 'Kas', 'Ara'];
 
-    // Initialize recent months
     const now = new Date();
     for (let i = 5; i >= 0; i--) {
       const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
@@ -98,15 +111,16 @@ export const AdminFinancialPL: React.FC<AdminFinancialPLProps> = ({ lang, orders
       const key = `${d.getFullYear()}-${d.getMonth()}`;
       if (monthsMap[key]) {
         const rev = o.total || 0;
-        const cost = Math.round(rev * (materialCostRatio / 100) + rev * 0.08);
+        const realCost = getOrderRealCost(o);
+        const cost = materialCostRatio > 0 ? Math.round(rev * (materialCostRatio / 100)) : Math.round(realCost);
         monthsMap[key].revenue += rev;
         monthsMap[key].costs += cost;
-        monthsMap[key].profit += (rev - cost);
+        monthsMap[key].profit += (cost > 0 ? (rev - cost) : 0);
       }
     });
 
     return Object.values(monthsMap);
-  }, [orders, materialCostRatio, isAr]);
+  }, [orders, materialCostRatio, products, isAr]);
 
   return (
     <div className="space-y-6 font-sans text-start pb-12">
@@ -159,10 +173,10 @@ export const AdminFinancialPL: React.FC<AdminFinancialPLProps> = ({ lang, orders
             <span className="text-slate-500 font-bold">{isAr ? 'نسبة تكلفة المواد:' : 'Malzeme Maliyeti:'}</span>
             <input
               type="number"
-              min="10"
+              min="0"
               max="90"
               value={materialCostRatio}
-              onChange={(e) => setMaterialCostRatio(Number(e.target.value) || 35)}
+              onChange={(e) => setMaterialCostRatio(Math.max(0, Math.min(90, Number(e.target.value) || 0)))}
               className="w-12 bg-white border border-slate-300 rounded px-1.5 py-0.5 text-center font-mono font-bold text-slate-900 focus:outline-none"
             />
             <span className="font-bold text-slate-700">%</span>
@@ -180,11 +194,11 @@ export const AdminFinancialPL: React.FC<AdminFinancialPLProps> = ({ lang, orders
               <i className="fas fa-wallet"></i>
             </div>
           </div>
-          <div className="text-2xl font-black text-slate-900 font-mono">
-            {metrics.totalRevenue.toLocaleString()} ₺
+          <div dir="ltr" className="text-2xl font-black text-slate-900 font-mono text-start">
+            {formatTRY(metrics.totalRevenue)}
           </div>
           <div className="flex items-center justify-between text-[11px] text-slate-500 pt-2 border-t border-slate-100">
-            <span>{isAr ? `المحصل: ${metrics.paidRevenue.toLocaleString()} ₺` : `Tahsil: ${metrics.paidRevenue.toLocaleString()} ₺`}</span>
+            <span>{isAr ? `المحصل: ${formatTRY(metrics.paidRevenue)}` : `Tahsil: ${formatTRY(metrics.paidRevenue)}`}</span>
             <span className="text-blue-600 font-bold">{metrics.ordersCount} {isAr ? 'طلب' : 'sipariş'}</span>
           </div>
         </div>
@@ -197,12 +211,12 @@ export const AdminFinancialPL: React.FC<AdminFinancialPLProps> = ({ lang, orders
               <i className="fas fa-industry"></i>
             </div>
           </div>
-          <div className="text-2xl font-black text-rose-600 font-mono">
-            -{metrics.costOfMaterials.toLocaleString()} ₺
+          <div dir="ltr" className="text-2xl font-black text-rose-600 font-mono text-start">
+            {formatTRY(metrics.costOfMaterials)}
           </div>
           <div className="flex items-center justify-between text-[11px] text-slate-500 pt-2 border-t border-slate-100">
-            <span>{isAr ? `نسبة التكلفة: ${materialCostRatio}%` : `Maliyet Oranı: %${materialCostRatio}`}</span>
-            <span className="text-rose-600 font-bold">{isAr ? 'خامات وأحبار' : 'Hammadde'}</span>
+            <span>{materialCostRatio > 0 ? (isAr ? `نسبة محاكاة: ${materialCostRatio}%` : `Oran: %${materialCostRatio}`) : (isAr ? 'حسب تكاليف المنتجات الفعلية' : 'Gerçek ürün maliyetleri')}</span>
+            <span className="text-rose-600 font-bold">{isAr ? 'خامات' : 'Hammadde'}</span>
           </div>
         </div>
 
@@ -214,12 +228,12 @@ export const AdminFinancialPL: React.FC<AdminFinancialPLProps> = ({ lang, orders
               <i className="fas fa-bolt"></i>
             </div>
           </div>
-          <div className="text-2xl font-black text-amber-600 font-mono">
-            -{metrics.operationalOverhead.toLocaleString()} ₺
+          <div dir="ltr" className="text-2xl font-black text-amber-600 font-mono text-start">
+            {formatTRY(metrics.operationalOverhead)}
           </div>
           <div className="flex items-center justify-between text-[11px] text-slate-500 pt-2 border-t border-slate-100">
             <span>{isAr ? 'تغليف، كهرباء، شحن' : 'Paketleme, elektrik'}</span>
-            <span className="text-amber-600 font-bold">~8%</span>
+            <span className="text-amber-600 font-bold">0%</span>
           </div>
         </div>
 
@@ -231,11 +245,11 @@ export const AdminFinancialPL: React.FC<AdminFinancialPLProps> = ({ lang, orders
               <i className="fas fa-chart-line"></i>
             </div>
           </div>
-          <div className="text-2xl font-black text-white font-mono">
-            +{metrics.netProfit.toLocaleString()} ₺
+          <div dir="ltr" className="text-2xl font-black text-white font-mono text-start">
+            {metrics.hasRecordedCosts ? formatTRY(metrics.netProfit) : '0 TL'}
           </div>
           <div className="flex items-center justify-between text-[11px] text-emerald-100 pt-2 border-t border-emerald-500/40">
-            <span>{isAr ? 'هامش الربح الصافي' : 'Net Kâr Marjı'}</span>
+            <span>{metrics.hasRecordedCosts ? (isAr ? 'هامش الربح الصافي' : 'Net Kâr Marjı') : (isAr ? 'أدخل تكاليف المنتجات لعرض الربح' : 'Maliyet girin')}</span>
             <span className="bg-white/25 px-2 py-0.5 rounded-full font-black font-mono">
               %{metrics.netProfitMargin}
             </span>
@@ -266,8 +280,8 @@ export const AdminFinancialPL: React.FC<AdminFinancialPLProps> = ({ lang, orders
                 <XAxis dataKey="month" stroke="#94a3b8" fontSize={11} />
                 <YAxis stroke="#94a3b8" fontSize={11} tickFormatter={(val) => `${val / 1000}k`} />
                 <Tooltip 
-                  formatter={(value: any) => [`${Number(value).toLocaleString()} ₺`, '']}
-                  contentStyle={{ backgroundColor: '#0f172a', borderRadius: '12px', border: 'none', color: '#fff', fontSize: '12px' }}
+                  formatter={(value: any) => [formatTRY(value), '']}
+                  contentStyle={{ backgroundColor: '#18181b', borderRadius: '12px', border: 'none', color: '#fff', fontSize: '12px' }}
                 />
                 <Legend wrapperStyle={{ fontSize: '12px', paddingTop: '10px' }} />
                 <Bar dataKey="revenue" name={isAr ? 'المبيعات (Ciro)' : 'Ciro'} fill="#3b82f6" radius={[4, 4, 0, 0]} />
@@ -291,29 +305,29 @@ export const AdminFinancialPL: React.FC<AdminFinancialPLProps> = ({ lang, orders
           <div className="space-y-3 text-xs">
             <div className="flex items-center justify-between p-2.5 rounded-xl bg-slate-50 font-bold text-slate-700">
               <span>{isAr ? '1. إجمالي الإيرادات (Gross Sales)' : '1. Toplam Satış Hasılatı'}</span>
-              <span className="font-mono text-blue-600 font-black">+{metrics.totalRevenue.toLocaleString()} ₺</span>
+              <span dir="ltr" className="font-mono text-blue-600 font-black">{formatTRY(metrics.totalRevenue)}</span>
             </div>
 
             <div className="flex items-center justify-between p-2.5 rounded-xl bg-rose-50/60 font-bold text-rose-700">
               <span>{isAr ? '2. تكلفة المواد والخامات (COGS)' : '2. Hammadde ve Baskı Malzemeleri'}</span>
-              <span className="font-mono text-rose-600 font-black">-{metrics.costOfMaterials.toLocaleString()} ₺</span>
+              <span dir="ltr" className="font-mono text-rose-600 font-black">{formatTRY(metrics.costOfMaterials)}</span>
             </div>
 
             <div className="flex items-center justify-between p-2.5 rounded-xl bg-slate-50 font-bold text-slate-700">
               <span>{isAr ? '3. مجمل الربح (Gross Profit)' : '3. Brüt Kâr'}</span>
-              <span className="font-mono text-emerald-600 font-black">+{metrics.grossProfit.toLocaleString()} ₺</span>
+              <span dir="ltr" className="font-mono text-emerald-600 font-black">{formatTRY(metrics.grossProfit)}</span>
             </div>
 
             <div className="flex items-center justify-between p-2.5 rounded-xl bg-amber-50/60 font-bold text-amber-800">
               <span>{isAr ? '4. المصاريف التشغيلية (OpEx)' : '4. İşletme ve Lojistik Giderleri'}</span>
-              <span className="font-mono text-amber-700 font-black">-{metrics.operationalOverhead.toLocaleString()} ₺</span>
+              <span dir="ltr" className="font-mono text-amber-700 font-black">{formatTRY(metrics.operationalOverhead)}</span>
             </div>
 
             <div className="h-px bg-slate-200 my-2"></div>
 
             <div className="flex items-center justify-between p-3.5 rounded-xl bg-emerald-900 text-white font-black">
               <span>{isAr ? '5. صافي الربح النهائي (Net Profit)' : '5. Nihai Net Kâr'}</span>
-              <span className="font-mono text-emerald-300 text-sm">+{metrics.netProfit.toLocaleString()} ₺</span>
+              <span dir="ltr" className="font-mono text-emerald-300 text-sm">{formatTRY(metrics.netProfit)}</span>
             </div>
           </div>
         </div>

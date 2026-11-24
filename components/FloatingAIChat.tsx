@@ -458,7 +458,7 @@ ${customerContext}
           <span className="absolute top-0 left-0 w-3.5 h-3.5 bg-emerald-400 rounded-full border-2 border-slate-900 animate-pulse z-10"></span>
           
           {showNotificationBadge && (
-            <span className="absolute -top-1 -right-1 bg-rose-500 text-white text-[9px] font-black w-5 h-5 rounded-full flex items-center justify-center animate-bounce shadow">
+            <span className="absolute -top-1 -right-1 bg-rose-500 text-white text-[11px] font-black w-5 h-5 rounded-full flex items-center justify-center animate-bounce shadow">
               1
             </span>
           )}
@@ -525,7 +525,7 @@ ${customerContext}
                     {/* Embedded Products */}
                     {parsed.products.length > 0 && (
                       <div className="mt-2.5 pt-2.5 border-t border-slate-100 dark:border-slate-800 space-y-2">
-                        <span className="text-[9px] font-black text-orange-600 dark:text-orange-400 uppercase flex items-center gap-1">
+                        <span className="text-[11px] font-black text-orange-600 dark:text-orange-400 uppercase flex items-center gap-1">
                           <i className="fas fa-store"></i>
                           {lang === 'ar' ? 'منتجات موصى بها:' : 'Tavsiye Edilenler:'}
                         </span>
@@ -537,7 +537,7 @@ ${customerContext}
                                 <img src={prod.image} alt={prodName} className="w-9 h-9 rounded object-cover shrink-0" loading="lazy" decoding="async" />
                                 <div className="min-w-0">
                                   <h4 className="font-extrabold text-slate-900 dark:text-white text-[11px] truncate">{prodName}</h4>
-                                  <span className="text-[9px] font-black text-orange-600 bg-orange-50 px-1 py-0.5 rounded">
+                                  <span className="text-[11px] font-black text-orange-600 bg-orange-50 px-1 py-0.5 rounded">
                                     {prod.price ? `${prod.price} TL` : (lang === 'ar' ? 'حسب القياس' : 'Ölçüye göre')}
                                   </span>
                                 </div>
@@ -566,7 +566,7 @@ ${customerContext}
                     {/* Agentic Prompt Options */}
                     {!isUser && msg.options && msg.options.length > 0 && (
                       <div className="mt-2.5 pt-2 border-t border-slate-100 dark:border-slate-800 space-y-1">
-                        <span className="text-[9px] text-orange-600 dark:text-orange-400 font-black uppercase flex items-center gap-1">
+                        <span className="text-[11px] text-orange-600 dark:text-orange-400 font-black uppercase flex items-center gap-1">
                           <i className="fas fa-sparkles"></i>
                           {lang === 'ar' ? 'خيارات مخصصة بنقرة واحدة:' : 'Hızlı seçim yapın:'}
                         </span>
@@ -579,15 +579,15 @@ ${customerContext}
                               className="agentic-prompt-chip w-full text-start bg-gradient-to-r from-orange-50/80 via-amber-50/60 to-orange-50/80 hover:from-orange-500 hover:to-amber-500 text-slate-800 hover:text-white dark:bg-slate-800 dark:text-slate-100 disabled:opacity-50 text-[11px] font-bold px-2.5 py-1.5 rounded-lg border border-orange-200/80 dark:border-slate-700 transition shadow-xs flex items-center justify-between cursor-pointer group"
                             >
                               <span className="truncate pr-1">{opt.text}</span>
-                              <i className="fas fa-arrow-left text-[8px] opacity-40 group-hover:opacity-100 group-hover:-translate-x-0.5 transition-transform"></i>
+                              <i className="fas fa-arrow-left text-[11px] opacity-40 group-hover:opacity-100 group-hover:-translate-x-0.5 transition-transform"></i>
                             </button>
                           ))}
                         </div>
                       </div>
                     )}
 
-                    <div className="flex items-center justify-end gap-1 mt-1 text-[9px] opacity-70">
-                      <span>{msg.timestamp.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
+                    <div className="flex items-center justify-end gap-1 mt-1 text-[11px] opacity-70">
+                      <span>{msg.timestamp.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })}</span>
                     </div>
                   </div>
                 </div>
@@ -635,7 +635,7 @@ ${customerContext}
               </div>
             </div>
             
-            <div className="flex justify-between items-center mt-2 text-[8px] text-slate-400 px-0.5">
+            <div className="flex justify-between items-center mt-2 text-[11px] text-slate-400 px-0.5">
               <span className="flex items-center gap-0.5 font-bold"><i className="fas fa-bolt text-orange-500"></i> مستشار مبيعات حقيقي ذكي</span>
               <span className="flex items-center gap-0.5"><i className="fas fa-shield-alt text-emerald-500"></i> شركة العلاء بمرسين</span>
             </div>

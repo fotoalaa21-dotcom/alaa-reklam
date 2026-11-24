@@ -1,0 +1,203 @@
+import React from 'react';
+import { Product, Lang } from '../types';
+import { useCurrency } from '../CurrencyContext';
+import { getProductDefaultImage } from '../utils/productImageHelper';
+import { useDraggableScroll } from '../hooks/useDraggableScroll';
+
+interface TrendyolProductCarouselProps {
+  title: string;
+  products: Product[];
+  lang: Lang;
+  onOpenProductModal: (product: Product) => void;
+  addToCart?: (item: any) => void;
+  toggleFavorite?: (productId: string) => void;
+  favorites?: string[];
+  badgeType?: 'freeShipping' | 'fastDelivery' | 'coupon' | 'discount';
+}
+
+export const TrendyolProductCarousel: React.FC<TrendyolProductCarouselProps> = ({
+  title,
+  products,
+  lang,
+  onOpenProductModal,
+  addToCart,
+  toggleFavorite,
+  favorites = [],
+  badgeType = 'fastDelivery',
+}) => {
+  const { formatPrice } = useCurrency();
+  const isAr = lang === 'ar';
+  const scrollRef = useDraggableScroll<HTMLDivElement>();
+
+  const scroll = (direction: 'left' | 'right') => {
+    if (scrollRef.current) {
+      const scrollAmount = 320;
+      scrollRef.current.scrollBy({
+        left: direction === 'left' ? -scrollAmount : scrollAmount,
+        behavior: 'smooth',
+      });
+    }
+  };
+
+  if (!products || products.length === 0) return null;
+
+  return (
+    <div className="relative py-4 text-start group">
+      {/* Carousel Title */}
+      <div className="flex items-center justify-between mb-3 px-1">
+        <h3 className="text-sm md:text-base font-black text-slate-800 flex items-center gap-2">
+          <span>{title}</span>
+        </h3>
+      </div>
+
+      {/* Floating Circular Arrow Buttons (< and >) */}
+      <button
+        type="button"
+        onClick={() => scroll(isAr ? 'right' : 'left')}
+        className="absolute start-0 top-1/2 -translate-y-1/2 -translate-x-3 rtl:translate-x-3 w-9 h-9 rounded-full bg-white border border-slate-300 shadow-md text-slate-700 hover:text-orange-600 hover:border-orange-500 hover:shadow-lg flex items-center justify-center z-20 transition duration-200 cursor-pointer disabled:opacity-0"
+        aria-label="Scroll previous"
+      >
+        <i className={`fas fa-chevron-${isAr ? 'right' : 'left'} text-xs`}></i>
+      </button>
+
+      <button
+        type="button"
+        onClick={() => scroll(isAr ? 'left' : 'right')}
+        className="absolute end-0 top-1/2 -translate-y-1/2 translate-x-3 rtl:-translate-x-3 w-9 h-9 rounded-full bg-white border border-slate-300 shadow-md text-slate-700 hover:text-orange-600 hover:border-orange-500 hover:shadow-lg flex items-center justify-center z-20 transition duration-200 cursor-pointer disabled:opacity-0"
+        aria-label="Scroll next"
+      >
+        <i className={`fas fa-chevron-${isAr ? 'left' : 'right'} text-xs`}></i>
+      </button>
+
+      {/* Scrollable Track */}
+      <div
+        ref={scrollRef}
+        className="flex gap-3 overflow-x-auto pb-3 pt-1 snap-x scrollbar-none no-scrollbar px-1 select-none cursor-grab active:cursor-grabbing"
+        style={{ scrollSnapType: 'x mandatory' }}
+      >
+        {products.map((p, idx) => {
+          const itemPrice = Number(p.price) || (p.variants && Number(p.variants[0]?.price)) || 150;
+          const oldPrice = Math.round(itemPrice * 1.18);
+          const isFav = favorites.some((f) => String(f) === String(p.id));
+
+          // Unified semantic + Trendyol interactive badges
+          let badgeText = isAr ? 'تسليم سريع' : 'Hızlı Teslimat';
+          let badgeColor = 'bg-amber-500 text-white';
+          let badgeIcon = 'fa-bolt text-white';
+          if (idx % 3 === 0) {
+            badgeText = isAr ? 'شحن مجاني' : 'Kargo Bedava';
+            badgeColor = 'bg-emerald-600/95 text-white';
+            badgeIcon = 'fa-truck-fast text-emerald-100';
+          } else if (idx % 3 === 1) {
+            badgeText = isAr ? 'فرصة كوبون' : 'Kupon Fırsatı';
+            badgeColor = 'bg-orange-600/95 text-white';
+            badgeIcon = 'fa-ticket-alt text-amber-200';
+          } else {
+            badgeText = isAr ? 'تسليم سريع' : 'Hızlı Teslimat';
+            badgeColor = 'bg-amber-500 text-white';
+            badgeIcon = 'fa-bolt text-white';
+          }
+
+          return (
+            <div
+              key={p.id}
+              className="w-[168px] sm:w-[192px] shrink-0 bg-white border border-slate-200/90 hover:border-orange-400/70 rounded-xl p-2.5 shadow-2xs hover:shadow-md transition duration-200 flex flex-col justify-between snap-start relative group/card cursor-pointer"
+              onClick={() => onOpenProductModal(p)}
+            >
+              {/* Heart Favorite Button */}
+              {toggleFavorite && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    toggleFavorite(p.id);
+                  }}
+                  className="absolute top-3 end-3 w-7 h-7 rounded-full bg-white/95 backdrop-blur-xs border border-slate-200 shadow-xs flex items-center justify-center text-slate-400 hover:text-rose-500 hover:scale-105 transition z-10 cursor-pointer"
+                  title={isAr ? 'إضافة للمفضلة' : 'Favorilere Ekle'}
+                >
+                  <i className={`${isFav ? 'fas text-rose-500' : 'far text-slate-400'} fa-heart text-xs`}></i>
+                </button>
+              )}
+
+              <div>
+                {/* Product Thumbnail */}
+                <div className="aspect-square rounded-lg bg-slate-50 overflow-hidden mb-2 relative">
+                  <img
+                    src={getProductDefaultImage(p)}
+                    alt={isAr ? p.nameAr : p.nameTr}
+                    onError={(e) => {
+                      e.currentTarget.src = getProductDefaultImage(p);
+                      e.currentTarget.onerror = null;
+                    }}
+                    className="w-full h-full object-cover group-hover/card:scale-105 transition duration-300"
+                    loading="lazy"
+                    referrerPolicy="no-referrer"
+                  />
+                  {/* Floating badge inside image */}
+                  <div className={`absolute bottom-1.5 start-1.5 text-[10px] font-bold px-1.5 py-0.5 rounded shadow-xs flex items-center gap-1 backdrop-blur-xs ${badgeColor}`}>
+                    <i className={`fas ${badgeIcon} text-[9px]`}></i>
+                    <span>{badgeText}</span>
+                  </div>
+                </div>
+
+                {/* Product Name */}
+                <h4 className="text-xs font-bold text-slate-800 line-clamp-2 leading-snug mb-1.5 group-hover/card:text-orange-600 transition">
+                  {isAr ? p.nameAr : p.nameTr}
+                </h4>
+
+                {/* Star Rating */}
+                <div className="flex items-center gap-1 text-[10px] mb-1.5">
+                  <div className="flex text-amber-400">
+                    <i className="fas fa-star text-[10px]"></i>
+                  </div>
+                  <span className="font-bold text-slate-800 text-[10px] font-mono">4.{8 + (idx % 2)}</span>
+                  <span className="text-slate-400 text-[10px] font-mono">({12 + idx * 7})</span>
+                </div>
+
+                {/* Trendyol Lowest Price Badge */}
+                <div className="mb-2">
+                  <span className="inline-block text-[10px] font-bold text-orange-700 bg-orange-50 border border-orange-200/70 px-1.5 py-0.5 rounded leading-none">
+                    {isAr ? 'الأقل سعراً خلال 10 أيام' : 'Son 10 Günün En Düşük Fiyatı'}
+                  </span>
+                </div>
+              </div>
+
+              {/* Price and Add button */}
+              <div className="pt-1.5 border-t border-slate-100">
+                <div dir="ltr" className="inline-flex items-baseline gap-1.5 mb-1.5">
+                  <span className="text-[10px] text-slate-400 line-through font-mono">
+                    {oldPrice.toLocaleString('en-US')} TL
+                  </span>
+                  <span className="text-xs sm:text-sm font-extrabold text-orange-600 font-mono">
+                    {itemPrice.toLocaleString('en-US')} TL
+                  </span>
+                </div>
+
+                {addToCart && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      addToCart({
+                        id: Date.now().toString(),
+                        productId: p.id,
+                        productName: isAr ? p.nameAr : p.nameTr,
+                        price: itemPrice,
+                        quantity: 1,
+                        image: p.image,
+                      });
+                    }}
+                    className="w-full py-1 px-2 rounded-lg bg-orange-50 hover:bg-orange-600 text-orange-700 hover:text-white border border-orange-200 text-[10px] font-extrabold transition cursor-pointer flex items-center justify-center gap-1"
+                  >
+                    <i className="fas fa-shopping-cart text-[11px]"></i>
+                    <span>{isAr ? 'إضافة إلى السلة' : 'Sepete Ekle'}</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+};

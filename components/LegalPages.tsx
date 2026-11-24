@@ -2,11 +2,12 @@ import React, { useState, useEffect } from 'react';
 import { Lang, User, SiteConfig } from '../types';
 import { CONTACT_INFO } from '../constants';
 import { signInWithGoogleAuth, getSiteConfigFromFirestore } from '../firebaseService';
+import { getCompanyProfile } from '../utils/companyProfile';
 
 interface LegalPagesProps {
   lang: Lang;
   setPage: (p: string) => void;
-  initialTab?: 'privacy' | 'terms' | 'sales' | 'pre' | 'return' | 'kvkk' | 'delivery';
+  initialTab?: 'privacy' | 'terms' | 'sales' | 'pre' | 'return' | 'kvkk' | 'delivery' | 'payment';
   currentUser?: User | null;
   siteConfig?: SiteConfig;
 }
@@ -18,8 +19,9 @@ export const LegalPages: React.FC<LegalPagesProps> = ({
   currentUser,
   siteConfig: propSiteConfig
 }) => {
-  const [activeTab, setActiveTab] = useState<'privacy' | 'terms' | 'sales' | 'pre' | 'return' | 'kvkk' | 'delivery'>(initialTab);
+  const [activeTab, setActiveTab] = useState<'privacy' | 'terms' | 'sales' | 'pre' | 'return' | 'kvkk' | 'delivery' | 'payment'>(initialTab);
   const [siteConfig, setSiteConfig] = useState<SiteConfig | null>(propSiteConfig || null);
+  const company = getCompanyProfile(siteConfig);
 
   useEffect(() => {
     if (!propSiteConfig) {
@@ -54,13 +56,16 @@ export const LegalPages: React.FC<LegalPagesProps> = ({
     { key: 'return' as const, path: '/legal/return', labelAr: 'الإرجاع والضمان', labelTr: 'İade ve İptal Şartları', icon: 'fas fa-undo-alt' },
     { key: 'kvkk' as const, path: '/legal/kvkk', labelAr: 'حماية البيانات (KVKK)', labelTr: 'KVKK Aydınlatma', icon: 'fas fa-shield-alt' },
     { key: 'delivery' as const, path: '/legal/delivery', labelAr: 'الشحن والتسليم', labelTr: 'Teslimat ve Kargo', icon: 'fas fa-truck' },
+    { key: 'payment' as const, path: '/legal/payment', labelAr: 'سياسة الدفع والفوترة', labelTr: 'Ödeme ve Fatura Politikası', icon: 'fas fa-credit-card' },
   ];
 
   const currentDoc = docs.find(d => d.key === activeTab) || docs[0];
 
-  const handleTabSelect = (key: 'privacy' | 'terms' | 'sales' | 'pre' | 'return' | 'kvkk' | 'delivery') => {
+  const handleTabSelect = (key: 'privacy' | 'terms' | 'sales' | 'pre' | 'return' | 'kvkk' | 'delivery' | 'payment') => {
     setActiveTab(key);
-    window.location.hash = `#/legal/${key}`;
+    try {
+      window.history.replaceState(null, '', `/${lang}/legal/${key}`);
+    } catch (_) {}
     window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
   };
 
@@ -77,8 +82,8 @@ export const LegalPages: React.FC<LegalPagesProps> = ({
             </h1>
           </div>
 
-          <span className="inline-flex items-center gap-1.5 bg-blue-50 text-blue-900 border border-blue-200/80 px-3 py-1 rounded-full text-[11px] font-extrabold shadow-2xs">
-            <i className="fas fa-certificate text-blue-600 text-xs"></i>
+          <span className="inline-flex items-center gap-1.5 bg-orange-50 text-slate-900 border border-orange-200/80 px-3 py-1 rounded-full text-[11px] font-extrabold shadow-2xs">
+            <i className="fas fa-certificate text-orange-600 text-xs"></i>
             <span>{isAr ? 'وثيقة رسمية معتمدة' : 'Resmi Yasal Belge'}</span>
           </span>
         </div>
@@ -89,11 +94,11 @@ export const LegalPages: React.FC<LegalPagesProps> = ({
           {/* Document Header */}
           <div className="border-b border-slate-200 pb-5 flex items-center justify-between gap-4">
             <div className="flex items-center gap-3">
-              <div className="w-12 h-12 bg-slate-900 text-amber-400 border border-slate-800 rounded-2xl flex items-center justify-center text-xl shrink-0 shadow-sm">
+              <div className="w-12 h-12 bg-orange-50 text-orange-600 border border-orange-200 rounded-2xl flex items-center justify-center text-xl shrink-0 shadow-2xs">
                 <i className={currentDoc.icon}></i>
               </div>
               <div>
-                <h1 className="text-xl md:text-2xl font-black text-slate-900">
+                <h1 className="text-lg md:text-xl font-extrabold text-slate-900">
                   {isAr ? currentDoc.labelAr : currentDoc.labelTr}
                 </h1>
                 <p className="text-xs text-slate-500 font-medium mt-0.5">
@@ -109,14 +114,14 @@ export const LegalPages: React.FC<LegalPagesProps> = ({
               {isAr ? (
                 <div className="space-y-6">
                   <div className="space-y-2">
-                    <h3 className="font-extrabold text-slate-900 text-sm border-r-4 border-blue-600 pr-3">1. البيانات التي نقوم بجمعها:</h3>
+                    <h3 className="font-extrabold text-slate-900 text-sm border-r-2 border-orange-600 pr-3">1. البيانات التي نقوم بجمعها:</h3>
                     <p className="text-xs leading-relaxed text-slate-700">
                       نقوم بجمع البيانات الضرورية لإتمام طلبات الطباعة فقط، وتشمل: الاسم الكامل، رقم الهاتف والواتساب، بريد التواصل الإلكتروني، عنوان التسليم، وتفاصيل الفاتورة الضريبية.
                     </p>
                   </div>
 
                   <div className="space-y-2">
-                    <h3 className="font-extrabold text-slate-900 text-sm border-r-4 border-blue-600 pr-3">2. كيفية استخدام البيانات:</h3>
+                    <h3 className="font-extrabold text-slate-900 text-sm border-r-2 border-orange-600 pr-3">2. كيفية استخدام البيانات:</h3>
                     <ul className="list-disc pl-5 text-xs space-y-1.5 leading-relaxed text-slate-700">
                       <li>تجهيز وإعداد التصاميم وتصنيع المطبوعات المطلوبة.</li>
                       <li>إرسال الإشعارات وتحديثات حالة الطلب عبر الواتساب والبريد.</li>
@@ -126,14 +131,14 @@ export const LegalPages: React.FC<LegalPagesProps> = ({
                   </div>
 
                   <div className="space-y-2">
-                    <h3 className="font-extrabold text-slate-900 text-sm border-r-4 border-blue-600 pr-3">3. أمان وحفظ البيانات:</h3>
+                    <h3 className="font-extrabold text-slate-900 text-sm border-r-2 border-orange-600 pr-3">3. أمان وحفظ البيانات:</h3>
                     <p className="text-xs leading-relaxed text-slate-700">
                       تُخزن جميع البيانات على خوادم محمية ومُشفرة بأحدث بروتوكولات الأمان SSL 256-bit. لا نقوم إطلاقاً ببيع أو تأجير بيانات العملاء لأي جهة تسويقية أو تجارية خارجية.
                     </p>
                   </div>
 
                   <div className="space-y-2">
-                    <h3 className="font-extrabold text-slate-900 text-sm border-r-4 border-blue-600 pr-3">4. حقوق المستخدم والتواصل:</h3>
+                    <h3 className="font-extrabold text-slate-900 text-sm border-r-2 border-orange-600 pr-3">4. حقوق المستخدم والتواصل:</h3>
                     <p className="text-xs leading-relaxed text-slate-700">
                       يحق لكل عميل طلب تعديل، تحديث، أو حذف بياناته من قواعد بياناتنا في أي وقت عبر التواصل المباشر مع فريق الدعم الفني على الإيميل: {CONTACT_INFO.email} أو الواتساب الرسمي: {CONTACT_INFO.phone}.
                     </p>
@@ -142,13 +147,13 @@ export const LegalPages: React.FC<LegalPagesProps> = ({
               ) : (
                 <div className="space-y-6">
                   <div className="space-y-2">
-                    <h3 className="font-extrabold text-slate-900 text-sm border-l-4 border-blue-600 pl-3">1. Toplanan Veriler:</h3>
+                    <h3 className="font-extrabold text-slate-900 text-sm border-l-2 border-orange-600 pl-3">1. Toplanan Veriler:</h3>
                     <p className="text-xs leading-relaxed text-slate-700">
                       Siparişlerin eksiksiz işlenmesi için Ad, Soyad, Telefon, E-posta, Teslimat Adresi ve Fatura bilgileri toplanmaktadır.
                     </p>
                   </div>
                   <div className="space-y-2">
-                    <h3 className="font-extrabold text-slate-900 text-sm border-l-4 border-blue-600 pl-3">2. Veri Güvenliği ve Haklarınız:</h3>
+                    <h3 className="font-extrabold text-slate-900 text-sm border-l-2 border-orange-600 pl-3">2. Veri Güvenliği ve Haklarınız:</h3>
                     <p className="text-xs leading-relaxed text-slate-700">
                       Verileriniz güvenli sunucularda saklanmakta olup dilediğiniz an verilerinizin güncellenmesini veya silinmesini talep edebilirsiniz.
                     </p>
@@ -164,28 +169,28 @@ export const LegalPages: React.FC<LegalPagesProps> = ({
               {isAr ? (
                 <div className="space-y-6">
                   <div className="space-y-2">
-                    <h3 className="font-extrabold text-slate-900 text-sm border-r-4 border-indigo-600 pr-3">1. حقوق الملكية الفكرية والتصاميم:</h3>
+                    <h3 className="font-extrabold text-slate-900 text-sm border-r-2 border-orange-600 pr-3">1. حقوق الملكية الفكرية والتصاميم:</h3>
                     <p className="text-xs leading-relaxed text-slate-700">
                       جميع الشعارات، النماذج، والتصاميم المعروضة على الموقع هي ملك حصري لشركة علاء ريكلام أو لعملائها. يمنع منعاً باتاً استنساخ أو إعادة استخدام المواد البصرية دون إذن كتابي مسبق.
                     </p>
                   </div>
 
                   <div className="space-y-2">
-                    <h3 className="font-extrabold text-slate-900 text-sm border-r-4 border-indigo-600 pr-3">2. مسؤولية المحتوى المرفوع للطباعة:</h3>
+                    <h3 className="font-extrabold text-slate-900 text-sm border-r-2 border-orange-600 pr-3">2. مسؤولية المحتوى المرفوع للطباعة:</h3>
                     <p className="text-xs leading-relaxed text-slate-700">
                       يتحمل العميل المسؤولية القانونية والأخلاقية الكاملة عن الشعارات، الصور، والملفات التي يرفعها للطباعة. يجب ألا تنتهك المواد المرفوعة حقوق الملكية الفكرية للآخرين أو القوانين العامة.
                     </p>
                   </div>
 
                   <div className="space-y-2">
-                    <h3 className="font-extrabold text-slate-900 text-sm border-r-4 border-indigo-600 pr-3">3. اعتماد التصميم وبدء التنفيذ:</h3>
+                    <h3 className="font-extrabold text-slate-900 text-sm border-r-2 border-orange-600 pr-3">3. اعتماد التصميم وبدء التنفيذ:</h3>
                     <p className="text-xs leading-relaxed text-slate-700">
                       عند إرسال نموذج المعاينة النهائي أو اعتماد البروفا عبر الواتساب، يُعتبر الطلب نهائياً ويُحال فوراً إلى قسم خطوط الإنتاج والطباعة، ولا يمكن إجراء تعديلات بعد مرحلة الاعتماد.
                     </p>
                   </div>
 
                   <div className="space-y-2">
-                    <h3 className="font-extrabold text-slate-900 text-sm border-r-4 border-indigo-600 pr-3">4. تعليق الحسابات والمخالفات:</h3>
+                    <h3 className="font-extrabold text-slate-900 text-sm border-r-2 border-orange-600 pr-3">4. تعليق الحسابات والمخالفات:</h3>
                     <p className="text-xs leading-relaxed text-slate-700">
                       تحتفظ المنصة بحق حظر أو إلغاء أي حساب يُساء استخدامه أو يقدم معلومات وهمية أو يتعمد إلحاق الضرر بالخدمة.
                     </p>
@@ -194,7 +199,7 @@ export const LegalPages: React.FC<LegalPagesProps> = ({
               ) : (
                 <div className="space-y-6">
                   <div className="space-y-2">
-                    <h3 className="font-extrabold text-slate-900 text-sm border-l-4 border-indigo-600 pl-3">1. Kullanım Kuralları:</h3>
+                    <h3 className="font-extrabold text-slate-900 text-sm border-l-2 border-orange-600 pl-3">1. Kullanım Kuralları:</h3>
                     <p className="text-xs leading-relaxed text-slate-700">
                       Müşterilerimiz yükledikleri grafik ve görsellerin telif haklarından tamamen sorumludur.
                     </p>
@@ -210,7 +215,7 @@ export const LegalPages: React.FC<LegalPagesProps> = ({
               {isAr ? (
                 <div className="space-y-6">
                   <div className="space-y-2">
-                    <h3 className="font-extrabold text-slate-900 text-sm border-r-4 border-blue-600 pr-3">المادة 1 - الأطراف:</h3>
+                    <h3 className="font-extrabold text-slate-900 text-sm border-r-2 border-orange-600 pr-3">المادة 1 - الأطراف:</h3>
                     <p className="text-xs leading-relaxed text-slate-700">
                       <strong>البائع:</strong> ALAA REKLAM MATBAA SANAYİ VE TİCARET <br />
                       <strong>العنوان:</strong> {CONTACT_INFO.address} <br />
@@ -220,14 +225,14 @@ export const LegalPages: React.FC<LegalPagesProps> = ({
                   </div>
 
                   <div className="space-y-2">
-                    <h3 className="font-extrabold text-slate-900 text-sm border-r-4 border-blue-600 pr-3">المادة 2 - موضوع العقد:</h3>
+                    <h3 className="font-extrabold text-slate-900 text-sm border-r-2 border-orange-600 pr-3">المادة 2 - موضوع العقد:</h3>
                     <p className="text-xs leading-relaxed text-slate-700">
                       تحديد حقوق والتزامات الطرفين وفقاً لأحكام القانون التركي رقم 6502 لحماية المستهلك ولائحة العقود عن بعد الصادرة في الجريدة الرسمية رقم 29188، فيما يتعلق ببيع وتسليم المنتجات والخدمات المطلوبة إلكترونياً.
                     </p>
                   </div>
 
                   <div className="space-y-2">
-                    <h3 className="font-extrabold text-slate-900 text-sm border-r-4 border-blue-600 pr-3">المادة 3 - استثناء حق التراجع والإلغاء:</h3>
+                    <h3 className="font-extrabold text-slate-900 text-sm border-r-2 border-orange-600 pr-3">المادة 3 - استثناء حق التراجع والإلغاء:</h3>
                     <p className="text-xs leading-relaxed text-slate-700">
                       1. يقر العميل ويوافق بموجب هذا العقد على أن المنتجات والخدمات المطلوبة هي منتجات مطبوعة ومصممة خصيصاً بناءً على مواصفاته ورغباته الشخصية. <br />
                       2. استناداً إلى المادة 15 فقرة 1 بند (b) من لائحة العقود عن بعد التركية، يُستثنى المستهلك من حق التراجع والاسترجاع في العقود المتعلقة بالسلع المصنعة بناءً على طلبات المستهلك الخاصة. <br />
@@ -236,14 +241,14 @@ export const LegalPages: React.FC<LegalPagesProps> = ({
                   </div>
 
                   <div className="space-y-2">
-                    <h3 className="font-extrabold text-slate-900 text-sm border-r-4 border-blue-600 pr-3">المادة 4 - التسليم والشحن:</h3>
+                    <h3 className="font-extrabold text-slate-900 text-sm border-r-2 border-orange-600 pr-3">المادة 4 - التسليم والشحن:</h3>
                     <p className="text-xs leading-relaxed text-slate-700">
                       تلتزم الشركة بتسليم المطبوعات إلى شركة الشحن المعتمدة في موعد أقصاه 30 يوماً من تاريخ اعتماد التصميم والإنتاج. يتحمل المشتري مسؤولية تقديم عنوان دقيق ورقم هاتف يعمل بشكل صحيح.
                     </p>
                   </div>
 
                   <div className="space-y-2">
-                    <h3 className="font-extrabold text-slate-900 text-sm border-r-4 border-blue-600 pr-3">المادة 5 - المحاكم والجهات المختصة:</h3>
+                    <h3 className="font-extrabold text-slate-900 text-sm border-r-2 border-orange-600 pr-3">المادة 5 - المحاكم والجهات المختصة:</h3>
                     <p className="text-xs leading-relaxed text-slate-700">
                       في حالة وقوع أي نزاع قانوني ناتج عن هذا العقد، تكون لجان تحكيم المستهلكين ومحاكم المستهلكين في ولاية مرسين بتركيا هي الجهة القضائية المختصة حصراً.
                     </p>
@@ -252,24 +257,24 @@ export const LegalPages: React.FC<LegalPagesProps> = ({
               ) : (
                 <div className="space-y-6">
                   <div className="space-y-2">
-                    <h3 className="font-extrabold text-slate-900 text-sm border-l-4 border-blue-600 pl-3">Madde 1 - Taraflar:</h3>
+                    <h3 className="font-extrabold text-slate-900 text-sm border-l-2 border-orange-600 pl-3">Madde 1 - Taraflar:</h3>
                     <p className="text-xs leading-relaxed text-slate-700">
                       <strong>SATICI:</strong> ALAA REKLAM MATBAA SANAYİ VE TİCARET <br />
                       <strong>Adres:</strong> {CONTACT_INFO.address} <br />
-                      <strong>Telefon / WhatsApp:</strong> {CONTACT_INFO.phone} | <strong>E-posta:</strong> info@alaareklam.com <br />
+                      <strong>Telefon:</strong> {CONTACT_INFO.phone} | <strong>E-posta:</strong> info@alaareklam.com <br />
                       <strong>ALICI:</strong> Web sitesi üzerinden sipariş veren ve ödeme yapan müşteri.
                     </p>
                   </div>
 
                   <div className="space-y-2">
-                    <h3 className="font-extrabold text-slate-900 text-sm border-l-4 border-blue-600 pl-3">Madde 2 - Sözleşmenin Konusu:</h3>
+                    <h3 className="font-extrabold text-slate-900 text-sm border-l-2 border-orange-600 pl-3">Madde 2 - Sözleşmenin Konusu:</h3>
                     <p className="text-xs leading-relaxed text-slate-700">
                       İşbu Sözleşme'nin konusu, Alıcı'nın Satıcı'ya ait internet sitesinden elektronik ortamda siparişini verdiği ürünlerin satışı ve teslimi ile ilgili olarak 6502 sayılı Tüketicinin Korunması Hakkında Kanun ve Mesafeli Sözleşmeler Yönetmeliği hükümleri gereğince tarafların hak ve yükümlülüklerinin saptanmasıdır.
                     </p>
                   </div>
 
                   <div className="space-y-2">
-                    <h3 className="font-extrabold text-slate-900 text-sm border-l-4 border-blue-600 pl-3">Madde 3 - Cayma Hakkı İstisnası (Kişiye Özel Üretim):</h3>
+                    <h3 className="font-extrabold text-slate-900 text-sm border-l-2 border-orange-600 pl-3">Madde 3 - Cayma Hakkı İstisnası (Kişiye Özel Üretim):</h3>
                     <p className="text-xs leading-relaxed text-slate-700">
                       1. Alıcı, satın aldığı ürünlerin kendi talebi doğrultusunda özel olarak tasarlanan ve basılan kişiye özel (custom-made) mallar olduğunu kabul eder. <br />
                       2. Mesafeli Sözleşmeler Yönetmeliği'nin 15/1-b maddesi uyarınca; <em>"Tüketicinin istekleri veya kişisel ihtiyaçları doğrultusunda hazırlanan mallara ilişkin sözleşmelerde CAYMA HAKKI KULLANILAMAZ."</em> <br />
@@ -278,14 +283,14 @@ export const LegalPages: React.FC<LegalPagesProps> = ({
                   </div>
 
                   <div className="space-y-2">
-                    <h3 className="font-extrabold text-slate-900 text-sm border-l-4 border-blue-600 pl-3">Madde 4 - Teslimat:</h3>
+                    <h3 className="font-extrabold text-slate-900 text-sm border-l-2 border-orange-600 pl-3">Madde 4 - Teslimat:</h3>
                     <p className="text-xs leading-relaxed text-slate-700">
                       Siparişler, baskı onayından sonra yasal 30 günlük süreyi aşmamak kaydıyla anlaşmalı kargo firmaları aracılığıyla Alıcı'nın belirttiği adrese teslim edilir.
                     </p>
                   </div>
 
                   <div className="space-y-2">
-                    <h3 className="font-extrabold text-slate-900 text-sm border-l-4 border-blue-600 pl-3">Madde 5 - Yetkili Mahkeme:</h3>
+                    <h3 className="font-extrabold text-slate-900 text-sm border-l-2 border-orange-600 pl-3">Madde 5 - Yetkili Mahkeme:</h3>
                     <p className="text-xs leading-relaxed text-slate-700">
                       İşbu Sözleşme'den doğan uyuşmazlıklarda Mersin Tüketici Hakem Heyetleri ve Tüketici Mahkemeleri yetkilidir.
                     </p>
@@ -301,25 +306,25 @@ export const LegalPages: React.FC<LegalPagesProps> = ({
               {isAr ? (
                 <div className="space-y-6">
                   <div className="space-y-2">
-                    <h3 className="font-extrabold text-slate-900 text-sm border-r-4 border-sky-500 pr-3">1. معلومات البائع:</h3>
+                    <h3 className="font-extrabold text-slate-900 text-sm border-r-2 border-orange-600 pr-3">1. معلومات البائع:</h3>
                     <div className="bg-slate-50 p-4 rounded-2xl border border-slate-200 font-mono text-xs space-y-1.5 text-slate-800">
-                      <p><strong>اسم المنشأة:</strong> ALAA REKLAM MATBAA SANAYİ VE TİCARET</p>
-                      <p><strong>الرقم الضريبي:</strong> Mersin Vergi Dairesi / V.No: 1234567890</p>
-                      <p><strong>العنوان:</strong> {CONTACT_INFO.address}</p>
-                      <p><strong>الهاتف والواتساب:</strong> {CONTACT_INFO.phone}</p>
-                      <p><strong>البريد الإلكتروني:</strong> info@alaareklam.com</p>
+                      <p><strong>اسم المنشأة:</strong> {company.legalName}</p>
+                      <p><strong>الرقم الضريبي:</strong> {company.taxOffice} / V.No: {company.taxNumber}</p>
+                      <p><strong>العنوان:</strong> {isAr ? company.addressAr : company.addressTr}</p>
+                      <p><strong>الهاتف والواتساب:</strong> {company.phone}</p>
+                      <p><strong>البريد الإلكتروني:</strong> {company.email}</p>
                     </div>
                   </div>
 
                   <div className="space-y-2">
-                    <h3 className="font-extrabold text-slate-900 text-sm border-r-4 border-sky-500 pr-3">2. مواصفات السلعة والأسعار:</h3>
+                    <h3 className="font-extrabold text-slate-900 text-sm border-r-2 border-orange-600 pr-3">2. مواصفات السلعة والأسعار:</h3>
                     <p className="text-xs leading-relaxed text-slate-700">
-                      تشمل المنتجات المطلوبة نوع السلعة، كميتها، أبعادها، خاماتها، السعر الإجمالي متضمناً ضريبة القيمة المضافة (KDV)، ورسوم التوصيل والشحن الموضحة بالتفصيل في صفحة الدفع قبل تأكيد الطلب.
+                      تشمل المنتجات المطلوبة نوع السلعة، كميتها، أبعادها، خاماتها، السعر الإجمالي، ورسوم التوصيل والشحن الموضحة بالتفصيل في صفحة الدفع قبل تأكيد الطلب.
                     </p>
                   </div>
 
                   <div className="space-y-2">
-                    <h3 className="font-extrabold text-slate-900 text-xs border-r-4 border-sky-500 pr-3">3. الدفع والتسليم:</h3>
+                    <h3 className="font-extrabold text-slate-900 text-xs border-r-2 border-orange-600 pr-3">3. الدفع والتسليم:</h3>
                     <p className="text-xs leading-relaxed text-slate-700">
                       يتم الدفع عبر البطاقات البنكية، التحويل البنكي (EFT/Havale)، أو حوالات وسترن يونيون. يبدأ التجهيز والتصنيع فور تأكيد استلام المبلغ واقتطاعه.
                     </p>
@@ -328,25 +333,25 @@ export const LegalPages: React.FC<LegalPagesProps> = ({
               ) : (
                 <div className="space-y-6">
                   <div className="space-y-2">
-                    <h3 className="font-extrabold text-slate-900 text-sm border-l-4 border-sky-500 pl-3">1. Satıcı Bilgileri:</h3>
+                    <h3 className="font-extrabold text-slate-900 text-sm border-l-2 border-orange-600 pl-3">1. Satıcı Bilgileri:</h3>
                     <div className="bg-slate-50 p-4 rounded-2xl border border-slate-200 font-mono text-xs space-y-1.5 text-slate-800">
-                      <p><strong>Unvan:</strong> ALAA REKLAM MATBAA SANAYİ VE TİCARET</p>
-                      <p><strong>Vergi Dairesi & No:</strong> Mersin Vergi Dairesi / V.No: 1234567890</p>
-                      <p><strong>Adres:</strong> {CONTACT_INFO.address}</p>
-                      <p><strong>Telefon:</strong> {CONTACT_INFO.phone}</p>
-                      <p><strong>E-posta:</strong> info@alaareklam.com</p>
+                      <p><strong>Unvan:</strong> {company.legalName}</p>
+                      <p><strong>Vergi Dairesi & No:</strong> {company.taxOffice} / V.No: {company.taxNumber}</p>
+                      <p><strong>Adres:</strong> {company.addressTr}</p>
+                      <p><strong>Telefon:</strong> {company.phone}</p>
+                      <p><strong>E-posta:</strong> {company.email}</p>
                     </div>
                   </div>
 
                   <div className="space-y-2">
-                    <h3 className="font-extrabold text-slate-900 text-sm border-l-4 border-sky-500 pl-3">2. Ürün ve Fiyat Bilgileri:</h3>
+                    <h3 className="font-extrabold text-slate-900 text-sm border-l-2 border-orange-600 pl-3">2. Ürün ve Fiyat Bilgileri:</h3>
                     <p className="text-xs leading-relaxed text-slate-700">
                       Siparişe konu olan ürünün türü, miktarı, ebatları, KDV dahil satış fiyatı, kargo ücreti ve ödeme şekli sepet ve ödeme ekranında açıkça belirtilmektedir.
                     </p>
                   </div>
 
                   <div className="space-y-2">
-                    <h3 className="font-extrabold text-slate-900 text-sm border-l-4 border-sky-500 pl-3">3. Ödeme ve Teslimat:</h3>
+                    <h3 className="font-extrabold text-slate-900 text-sm border-l-2 border-orange-600 pl-3">3. Ödeme ve Teslimat:</h3>
                     <p className="text-xs leading-relaxed text-slate-700">
                       Ödemeler kredi kartı, banka havalesi veya anlaşmalı ödeme kanalları ile yapılır. Ödeme onaylandıktan sonra tasarım ve üretim süreci başlar.
                     </p>
@@ -362,21 +367,21 @@ export const LegalPages: React.FC<LegalPagesProps> = ({
               {isAr ? (
                 <div className="space-y-6">
                   <div className="space-y-2">
-                    <h3 className="font-extrabold text-slate-900 text-sm border-r-4 border-amber-500 pr-3">1. مراجعة المعاينة والتصميم:</h3>
+                    <h3 className="font-extrabold text-slate-900 text-sm border-r-2 border-orange-600 pr-3">1. مراجعة المعاينة والتصميم:</h3>
                     <p className="text-xs leading-relaxed text-slate-700">
                       يتم تزويد العميل برابط أو صورة معاينة التصميم عبر الواتساب أو الموقع. يُطلب من العميل تدقيق كافة النصوص والأرقام. **بمجرد إعطاء موافقة الطباعة، يتحمل العميل المسؤولية الكاملة عن أي خطأ تم اعتماده.**
                     </p>
                   </div>
 
                   <div className="space-y-2">
-                    <h3 className="font-extrabold text-slate-900 text-sm border-r-4 border-amber-500 pr-3">2. معايير طباعة الأوفست والطباعة الرقمية:</h3>
+                    <h3 className="font-extrabold text-slate-900 text-sm border-r-2 border-orange-600 pr-3">2. معايير طباعة الأوفست والطباعة الرقمية:</h3>
                     <p className="text-xs leading-relaxed text-slate-700">
                       تختلف درجات الإضاءة في الشاشات (RGB) عن أحبار الطباعة الفعلية (CMYK). تفاوت الألوان بنسبة تصل إلى 10% يُعتبر أمراً طبيعياً في صناعة الطباعة ولا يُعتبر عيباً مصنعياً.
                     </p>
                   </div>
 
                   <div className="space-y-2">
-                    <h3 className="font-extrabold text-slate-900 text-sm border-r-4 border-amber-500 pr-3">3. التعويض وإعادة الطباعة:</h3>
+                    <h3 className="font-extrabold text-slate-900 text-sm border-r-2 border-orange-600 pr-3">3. التعويض وإعادة الطباعة:</h3>
                     <p className="text-xs leading-relaxed text-slate-700">
                       عند حدوث عيب تقني مثبت ناتج عن خطأ المطبعة (مثل خطأ القص الميكانيكي أو عيب المادة)، تتكفل الشركة بـ إعادة الطباعة والشحن مجاناً دون أي رسوم إضافية.
                     </p>
@@ -385,21 +390,21 @@ export const LegalPages: React.FC<LegalPagesProps> = ({
               ) : (
                 <div className="space-y-6">
                   <div className="space-y-2">
-                    <h3 className="font-extrabold text-slate-900 text-sm border-l-4 border-amber-500 pl-3">1. Tasarım Onayı ve Sorumluluk:</h3>
+                    <h3 className="font-extrabold text-slate-900 text-sm border-l-2 border-orange-600 pl-3">1. Tasarım Onayı ve Sorumluluk:</h3>
                     <p className="text-xs leading-relaxed text-slate-700">
                       Müşteriye iletilen tasarım ön izlemesinde yer alan telefon, adres ve imla detaylarının kontrolü Müşteri'ye aittir. Onay verilen işlerdeki yazım hatalarından firmamız sorumlu tutulamaz.
                     </p>
                   </div>
 
                   <div className="space-y-2">
-                    <h3 className="font-extrabold text-slate-900 text-sm border-l-4 border-amber-500 pl-3">2. Renk Toleransı (%10 Fark Standardı):</h3>
+                    <h3 className="font-extrabold text-slate-900 text-sm border-l-2 border-orange-600 pl-3">2. Renk Toleransı (%10 Fark Standardı):</h3>
                     <p className="text-xs leading-relaxed text-slate-700">
                       Ekran çözünürlükleri (RGB) ile matbaa baskı mürekkepleri (CMYK) arasındaki doğa gereği ton farklılıkları oluşabilmektedir. Uluslararası standart gereğince %10 renk tonu toleransı normal kabul edilir.
                     </p>
                   </div>
 
                   <div className="space-y-2">
-                    <h3 className="font-extrabold text-slate-900 text-sm border-l-4 border-amber-500 pl-3">3. Üretim Hatalarında Ücretsiz Yenileme:</h3>
+                    <h3 className="font-extrabold text-slate-900 text-sm border-l-2 border-orange-600 pl-3">3. Üretim Hatalarında Ücretsiz Yenileme:</h3>
                     <p className="text-xs leading-relaxed text-slate-700">
                       Matbaa kaynaklı kesim hatası veya ayıplı malzeme durumunda ürünleriniz ücretsiz olarak yeniden basılıp adresinize kargolanır.
                     </p>
@@ -430,32 +435,234 @@ export const LegalPages: React.FC<LegalPagesProps> = ({
 
           {/* 7. DELIVERY & SHIPPING */}
           {activeTab === 'delivery' && (
-            <div className="space-y-6 text-start">
+            <div className="space-y-8 text-start">
               {isAr ? (
                 <div className="space-y-6">
+                  {/* Banner Info */}
+                  <div className="bg-orange-50/80 border border-orange-200 p-4 rounded-2xl flex items-start gap-3 text-orange-950">
+                    <i className="fas fa-truck-fast text-orange-600 text-lg shrink-0 mt-0.5"></i>
+                    <div className="text-xs leading-relaxed">
+                      <strong className="font-extrabold block text-slate-900 mb-1">سياسة الشحن والتوصيل المعتمدة لدى شركة علاء ريكلام:</strong>
+                      تحدد هذه الوثيقة القواعد الرسمية والتنظيمية لعمليات الشحن، رسوم التوصيل، المدد الزمنية، وإجراءات حماية الطرود وضمان سلامة المطبوعات من خطوط الإنتاج حتى التسليم النهائي.
+                    </div>
+                  </div>
+
                   <div className="space-y-2">
-                    <h3 className="font-extrabold text-slate-900 text-sm border-r-4 border-orange-500 pr-3">1. شركات الشحن المتعاقد معها:</h3>
+                    <h3 className="font-extrabold text-slate-900 text-sm border-r-2 border-orange-600 pr-3">1. التغطية الجغرافية ونطاق التوصيل:</h3>
                     <p className="text-xs leading-relaxed text-slate-700">
-                      تم تصنيع وتعبئة منتجاتكم بعناية فائقة. يتم شحن الطرود عبر شركات الشحن المعتمدة في تركيا (مثل Yurtiçi Kargo, MNG Kargo, Sürat Kargo, PTT) إلى العنوان المكتوب في الطلب.
+                      • <strong>الشحن المحلي (داخل تركيا):</strong> نوفر خدمة التوصيل والشحن لكافة الولايات والبلديات في الجمهورية التركية (81 ولاية) انطلاقاً من مقرنا الرئيسي وخطوط إنتاجنا في ولاية مرسين (Mersin).<br />
+                      • <strong>الشحن الدولي (خارج تركيا):</strong> نوفر خدمات الشحن الدولي للمطبوعات التجارية والطلبيات الكبرى الموجهة لدول الخليج العربي، أوروبا، والشرق الأوسط بالتنسيق مع شركات النقل الدولي المعتمدة (DHL, FedEx, PTT International Express).
                     </p>
                   </div>
 
                   <div className="space-y-2">
-                    <h3 className="font-extrabold text-slate-900 text-sm border-r-4 border-orange-500 pr-3">2. خطوات التعامل مع الطرود المتضررة:</h3>
-                    <ol className="list-decimal pl-5 text-xs space-y-1.5 leading-relaxed text-slate-700">
-                      <li>عند وصول مندوب الشحن، افحص الصندوق الخارجي قبل التوقيع.</li>
-                      <li>إذا كان الصندوق ممزقاً أو مكسوراً، اطلب من المندوب تحرير محضر ضبط تلف رسمي (Hasar Tespit Tutanağı).</li>
-                      <li>التقط صوراً ومقطع فيديو واضح للطرد والتلفيات بحضور المندوب.</li>
-                      <li>أرسل لنا رقم المحضر وصور التلف عبر الواتساب فوراً لنقوم بإعادة طباعة وشحن طلبك مجاناً.</li>
-                    </ol>
+                    <h3 className="font-extrabold text-slate-900 text-sm border-r-2 border-orange-600 pr-3">2. الفصل التنظيمي بين مدة التصنيع وزمن النقل:</h3>
+                    <p className="text-xs leading-relaxed text-slate-700">
+                      • <strong>مدة التجهيز والطباعة (Production Lead Time):</strong> هي المدة المستغرقة داخل المطبعة لإعداد الملفات، طباعتها، تجفيف الأحبار، السلفنة، والقص الميكانيكي. تختلف حسب نوع المنتج (المطبوعات الورقية السريعة: 1-2 يوم عمل، الأرمات واللايت بوكس: 3-5 أيام عمل). تبدأ مدة التصنيع رسمياً من لحظة واعتماد تصميم المعاينة واستلام دفعة الطلب.<br />
+                      • <strong>زمن النقل والشحن (Courier Transit Time):</strong> هي المدة التي تستغرقها شركة الشحن بعد تسليم الطرد لها، وتتراوح عادة بين 1 إلى 3 أيام عمل للمحافظات والولايات التركية حسب البعد الجغرافي عن مرسين (المحافظات المجاورة: 24 ساعة، المحافظات البعيدة والنائية: حتى 72 ساعة).
+                    </p>
+                  </div>
+
+                  <div className="space-y-2">
+                    <h3 className="font-extrabold text-slate-900 text-sm border-r-2 border-orange-600 pr-3">3. حساب تكاليف ورسوم الشحن (Free Shipping Threshold):</h3>
+                    <p className="text-xs leading-relaxed text-slate-700">
+                      • <strong>عروض الشحن المجاني:</strong> تتمتع الطلبات المكتملة التي تتجاوز قيمتها الإجمالية <strong>1500 ليرة تركية (1500 ₺)</strong> بخدمة الشحن المجاني الكلي إلى كافة الولايات التركية.<br />
+                      • <strong>الطلبات دون الحد الأدنى:</strong> يتم احتساب رسوم الشحن بناءً على الوزن الفعلي أو الوزن الحجمي (Desi) للشحنة وفق التعرفة الجمركية لشركة الشحن، وتظهر قيمة الشحن بوضوح ومفصلة في شاشة السلة والدفع قبل تأكيد عملية الشراء.
+                    </p>
+                  </div>
+
+                  <div className="space-y-2">
+                    <h3 className="font-extrabold text-slate-900 text-sm border-r-2 border-orange-600 pr-3">4. شركات الشحن المتعاقد معها وتتبع الطرد:</h3>
+                    <p className="text-xs leading-relaxed text-slate-700">
+                      • نتعامل رسمياً مع كبرى شركات الشحن اللوجستي المعتمدة في تركيا: <strong>Yurtiçi Kargo, MNG Kargo, Sürat Kargo, PTT Kargo, Aras Kargo</strong>.<br />
+                      • بمجرد تسليم الطرد لشركة الشحن، يتم إصدار رقم تتبع مباشر (Kargo Takip No) وإرساله تلقائياً للعميل عبر الواتساب والبريد الإلكتروني، كما يمكن متابعة حركة الشحنة لحظة بلحظة عبر منصتنا في قسم <button type="button" onClick={() => setPage('tracking')} className="text-orange-600 font-bold underline hover:text-orange-700 cursor-pointer">تتبع الشحنات المباشر</button>.
+                    </p>
+                  </div>
+
+                  <div className="space-y-2">
+                    <h3 className="font-extrabold text-slate-900 text-sm border-r-2 border-orange-600 pr-3">5. بروتوكول فحص الشحنة عند الاستلام وضمان التلف (Hasar Tespit Tutanağı):</h3>
+                    <p className="text-xs leading-relaxed text-slate-700">
+                      تتغلف جميع المطبوعات والمنتجات بطبقات حماية فقاعية (Bubble Wrap) وصناديق كرتونية متينة لمنع أي أضرار أثناء النقل. ومع ذلك، ينبغي اتباع الخطوات المعتمدة قانونياً لضمان حق العميل الكامل:<br />
+                      1. عند وصول المندوب، يجب فحص الكرتون والتغليف الخارجي قبل التوقيع على الاستلام.<br />
+                      2. في حال وجود أي كسر، ثقب، ثني، أو تلف ظاهر على الصندوق، يمتنع العميل عن الاستلام ويطلب من المندوب تحرير <strong>"محضر ضبط تلف رسمي" (Hasar Tespit Tutanağı)</strong> فوراً.<br />
+                      3. التقاط صور ومقطع فيديو واضح للضرر بحضور المندوب وإرساله عبر الواتساب لخدمة العملاء.<br />
+                      4. بمجرد توفر محضر التلف، تتكفل شركة علاء ريكلام بإعادة تصنيع وطباعة الطلب بالكامل وشحنه مجاناً وبأولوية مطلقة.
+                    </p>
+                  </div>
+
+                  <div className="space-y-2">
+                    <h3 className="font-extrabold text-slate-900 text-sm border-r-2 border-orange-600 pr-3">6. الطرود المرتجعة وعدم التواجد (Failed Delivery & Wrong Address):</h3>
+                    <p className="text-xs leading-relaxed text-slate-700">
+                      • يقوم مندوب الشحن بمحاولتين للوصول إلى العنوان المكتوب. في حال عدم تواجد العميل، يُحفظ الطرد في فرع شركة الشحن الأقرب للعنوان لمدة <strong>3 أيام عمل</strong> ليقوم العميل باستلامه بنفسه.<br />
+                      • في حال عدم استلام الطرد خلال فترة الانتظار ورجوعه لمقر الشركة بسبب كتابة عنوان خاطئ أو عدم الرد على اتصالات المندوب، يتحمل العميل رسوم إعادة الشحن للتوصيل المجدد.
+                    </p>
+                  </div>
+
+                  <div className="space-y-2">
+                    <h3 className="font-extrabold text-slate-900 text-sm border-r-2 border-orange-600 pr-3">7. الرسوم الجمركية للشحنات الدولية:</h3>
+                    <p className="text-xs leading-relaxed text-slate-700">
+                      بالنسبة للشحنات المصدرة خارج تركيا، قد تخضع الشحنة لضرائب استيراد أو رسوم جمركية محددة حسب التشريعات الجمركية للدولة المستقبلة. يتحمل المستلم هذه الرسوم ما لم يتم الاتفاق كتابياً على الشحن بشروط (DDP).
+                    </p>
                   </div>
                 </div>
               ) : (
                 <div className="space-y-6">
+                  {/* Banner Info TR */}
+                  <div className="bg-orange-50/80 border border-orange-200 p-4 rounded-2xl flex items-start gap-3 text-orange-950">
+                    <i className="fas fa-truck-fast text-orange-600 text-lg shrink-0 mt-0.5"></i>
+                    <div className="text-xs leading-relaxed">
+                      <strong className="font-extrabold block text-slate-900 mb-1">ALAA REKLAM Resmi Teslimat ve Kargo Politikası:</strong>
+                      İşbu politika, baskı ürünlerinizin üretim süreçlerinden teslimat aşamasına kadar olan tüm kargo, teslimat süreleri, ücretlendirme ve hasarlı ürün prosedürlerini yasal olarak düzenlemektedir.
+                    </div>
+                  </div>
+
                   <div className="space-y-2">
-                    <h3 className="font-extrabold text-slate-900 text-sm border-l-4 border-orange-500 pl-3">1. Teslimat Şartları:</h3>
+                    <h3 className="font-extrabold text-slate-900 text-sm border-l-2 border-orange-600 pl-3">1. Teslimat Bölgeleri ve Kapsam:</h3>
                     <p className="text-xs leading-relaxed text-slate-700">
-                      Siparişleriniz güvenli ambalajlar ile kargolanır. Kargo teslimatında ezilmiş veya hasarlı kargolar için kargo görevlisine tutanak tutturulması yasal zorunluluktur.
+                      • <strong>Yurtiçi Teslimat:</strong> Türkiye'nin 81 iline Mersin üretim merkezimizden anlaşmalı kargo firmaları ile teslimat yapılmaktadır.<br />
+                      • <strong>Uluslararası Teslimat:</strong> Yurt dışı kurumsal siparişleriniz için DHL, FedEx ve PTT International Express ile anlaşmalı kargo hizmeti sunulmaktadır.
+                    </p>
+                  </div>
+
+                  <div className="space-y-2">
+                    <h3 className="font-extrabold text-slate-900 text-sm border-l-2 border-orange-600 pl-3">2. Üretim Süresi ve Kargo Süresi Ayrımı:</h3>
+                    <p className="text-xs leading-relaxed text-slate-700">
+                      • <strong>Üretim Süresi (Baskı ve Hazırlık):</strong> Tasarım onayı ve ödeme yapıldıktan sonra baskı, kuruma, selefon ve kesim işlemleri için geçen süredir (Standart matbaa ürünleri: 1-2 iş günü, Tabela ve Lightbox: 3-5 iş günü).<br />
+                      • <strong>Kargo Süresi (Taşıma):</strong> Ürünün kargo firmasına teslim edilmesinden sonra adrese ulaşma süresidir. Mersin merkezimize olan mesafeye bağlı olarak 1-3 iş günü sürer.
+                    </p>
+                  </div>
+
+                  <div className="space-y-2">
+                    <h3 className="font-extrabold text-slate-900 text-sm border-l-2 border-orange-600 pl-3">3. Kargo Ücretleri ve Ücretsiz Kargo Limiti:</h3>
+                    <p className="text-xs leading-relaxed text-slate-700">
+                      • <strong>1500 TL üzerindeki tüm siparişlerde</strong> Türkiye geneli kargo tamamen ücretsizdir.<br />
+                      • 1500 TL altındaki siparişlerde kargo ücreti, paketin desi ve ağırlığına göre hesaplanarak ödeme aşamasında sepetinize şeffaf biçimde yansıtılır.
+                    </p>
+                  </div>
+
+                  <div className="space-y-2">
+                    <h3 className="font-extrabold text-slate-900 text-sm border-l-2 border-orange-600 pl-3">4. Anlaşmalı Kargo Şirketleri ve Canlı Takip:</h3>
+                    <p className="text-xs leading-relaxed text-slate-700">
+                      • Resmi anlaşmalı kargolarımız: <strong>Yurtiçi Kargo, MNG Kargo, Sürat Kargo, PTT Kargo, Aras Kargo</strong>.<br />
+                      • Kargoya verilen siparişler için Kargo Takip Numarası SMS ve E-posta ile bildirilir. Takip numarası ile sitemiz üzerinden canlı takip yapılabilir.
+                    </p>
+                  </div>
+
+                  <div className="space-y-2">
+                    <h3 className="font-extrabold text-slate-900 text-sm border-l-2 border-orange-600 pl-3">5. Hasarlı Kargo Teslimatı ve "Hasar Tespit Tutanağı" Prosedürü:</h3>
+                    <p className="text-xs leading-relaxed text-slate-700">
+                      Tüm ürünler patpat ambalaj ve koruyucu koliler ile paketlenir. Teslimat anında yasal haklarınızı korumak için:<br />
+                      1. Kargo paketini teslim alırken dış ambalajda ezilme, yırtılma veya ıslanma olup olmadığını kontrol ediniz.<br />
+                      2. Hasar varsa ürünü teslim almayıp kargo görevlisine <strong>"Hasar Tespit Tutanağı"</strong> tutturulması zorunludur.<br />
+                      3. Tutanak ve hasarlı paket görsellerini desteğe iletmeniz halinde ürünleriniz öncelikle yeniden basılıp ücretsiz adresinize kargolanır.
+                    </p>
+                  </div>
+
+                  <div className="space-y-2">
+                    <h3 className="font-extrabold text-slate-900 text-sm border-l-2 border-orange-600 pl-3">6. İade Gelen Kargolar ve Adreste Bulunamama:</h3>
+                    <p className="text-xs leading-relaxed text-slate-700">
+                      Adreste bulunamama durumunda kargo şubede 3 iş günü bekletilir. Teslim alınmayan veya eksik/yanlış adres sebebiyle iade gelen kargoların yeniden gönderim kargo ücreti Alıcı'ya aittir.
+                    </p>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* 8. PAYMENT & INVOICING POLICY */}
+          {activeTab === 'payment' && (
+            <div className="space-y-8 text-start">
+              {isAr ? (
+                <div className="space-y-6">
+                  {/* Banner Info AR */}
+                  <div className="bg-emerald-50/80 border border-emerald-200 p-4 rounded-2xl flex items-start gap-3 text-emerald-950">
+                    <i className="fas fa-credit-card text-emerald-600 text-lg shrink-0 mt-0.5"></i>
+                    <div className="text-xs leading-relaxed">
+                      <strong className="font-extrabold block text-slate-900 mb-1">سياسة الدفع الإلكتروني والفوترة الرسمية (ALAA REKLAM):</strong>
+                      تُنظم هذه السياسة كافة وسائل الدفع المقبولة، معايير الأمان المتبعة، وآلية إصدار الفواتير الضريبية الرسمية وفق القوانين والأنظمة المالية المعمول بها في جمهورية تركيا.
+                    </div>
+                  </div>
+
+                  <div className="space-y-2">
+                    <h3 className="font-extrabold text-slate-900 text-sm border-r-2 border-orange-600 pr-3">1. وسائل الدفع المعتمدة:</h3>
+                    <p className="text-xs leading-relaxed text-slate-700">
+                      • <strong>البطاقات الائتمانية والبنكية:</strong> نقبل كافة بطاقات MasterCard, Visa, و Troy الصادرة عن البنوك المحلية والدولية.<br />
+                      • <strong>التحويل البنكي المباشر (Havale / EFT):</strong> عبر الحسابات البنكية الرسمية المسجلة باسم شركة (ALAA REKLAM MATBAA SANAYİ VE TİCARET LİMİTED ŞİRKETİ) مع تضمين رقم الطلب في ملاحظات التحويل.<br />
+                      • <strong>الدفع عند الاستلام (إن وجد):</strong> متاح لبعض أنواع الطلبات الجاهزة داخل النطاق المحلي.
+                    </p>
+                  </div>
+
+                  <div className="space-y-2">
+                    <h3 className="font-extrabold text-slate-900 text-sm border-r-2 border-orange-600 pr-3">2. نظام تجربة واختبار الدفع (Sandbox / Demonstration Mode):</h3>
+                    <p className="text-xs leading-relaxed text-slate-700">
+                      • حرصاً على الشفافية وتوضيح طبيعة النظام الحالية: يُحيط المنشور مستخدمي المنصة علماً بأن بوابة الدفع الإلكتروني قد تكون مفعلة في وضع الاختبار الآمن (Test/Sandbox) لأغراض المعاينة واختبار تجربة المستخدم.<br />
+                      • لن يتم فرض أي اقتطاع مالي حقيقي أو تسجيل عمليات تجريبية كمعاملات إنتاج فعلي إلا بعد ربط بوابة التاجر الحقيقية وتفعيل الإنتاج بنسبة 100%.
+                    </p>
+                  </div>
+
+                  <div className="space-y-2">
+                    <h3 className="font-extrabold text-slate-900 text-sm border-r-2 border-orange-600 pr-3">3. معايير الأمان والحماية (PCI-DSS & SSL):</h3>
+                    <p className="text-xs leading-relaxed text-slate-700">
+                      • جميع عمليات الدفع الإلكتروني تتم حصرياً عبر بوابات الدفع المعتمدة وقنوات تشفير عالية الأمان بتشفير SSL 256-Bit وبنية متوافقة مع معايير (PCI-DSS).<br />
+                      • لا تقوم منصتنا بتخزين أرقام البطاقات أو رموز الحماية السرية، وتتم المصادقة البنكية مباشرة عبر مزود الخدمة البنكي المعتمد.
+                    </p>
+                  </div>
+
+                  <div className="space-y-2">
+                    <h3 className="font-extrabold text-slate-900 text-sm border-r-2 border-orange-600 pr-3">4. الفوترة والضريبة (E-Fatura / E-Arşiv):</h3>
+                    <p className="text-xs leading-relaxed text-slate-700">
+                      • تُصدر شركة علاء ريكلام فاتورة ضريبية رسمية (E-Fatura أو E-Arşiv Fatura) معتمدة من رئاسة إدارة الإيرادات التركية (GİB) لكل عملية شراء.<br />
+                      • جميع الأسعار المعروضة نهائية وواضحة بالتفصيل عند الشراء.<br />
+                      • تُرسل النسخة الإلكترونية من الفاتورة إلى البريد الإلكتروني واللوحة الخاصة بالعميل فور إكمال الطلب.
+                    </p>
+                  </div>
+
+                  <div className="space-y-2">
+                    <h3 className="font-extrabold text-slate-900 text-sm border-r-2 border-orange-600 pr-3">5. تأكيد وإشعارات الاستلام:</h3>
+                    <p className="text-xs leading-relaxed text-slate-700">
+                      بمجرد تأكيد عملية الدفع أو التحقق من وصول التحويل البنكي، تتغير حالة الطلب فوراً إلى "تم الدفع - قيد الإنتاج"، ويتم إرسال إشعار تأكيد فوري برقم المعاملة وقيمة المبلغ المدفوع.
+                    </p>
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-6">
+                  {/* Banner Info TR */}
+                  <div className="bg-emerald-50/80 border border-emerald-200 p-4 rounded-2xl flex items-start gap-3 text-emerald-950">
+                    <i className="fas fa-credit-card text-emerald-600 text-lg shrink-0 mt-0.5"></i>
+                    <div className="text-xs leading-relaxed">
+                      <strong className="font-extrabold block text-slate-900 mb-1">ALAA REKLAM Resmi Ödeme ve Fatura Politikası:</strong>
+                      İşbu politika, platformumuz üzerinden gerçekleştireceğiniz ödeme yöntemlerini, güvenlik standartlarını ve T.C. Hazine ve Maliye Bakanlığı mevzuatına uygun faturalandırma süreçlerini düzenler.
+                    </div>
+                  </div>
+
+                  <div className="space-y-2">
+                    <h3 className="font-extrabold text-slate-900 text-sm border-l-2 border-orange-600 pl-3">1. Kabul Edilen Ödeme Yöntemleri:</h3>
+                    <p className="text-xs leading-relaxed text-slate-700">
+                      • <strong>Kredi / Banka Kartı:</strong> Tüm Visa, MasterCard ve Troy logolu yerli ve yabancı kartlar geçerlidir.<br />
+                      • <strong>Banka Havalesi / EFT:</strong> ALAA REKLAM MATBAA SANAYİ VE TİCARET LİMİTED ŞİRKETİ kurumsal banka hesaplarımıza açıklama kısmına sipariş numarası yazılarak yapılabilir.
+                    </p>
+                  </div>
+
+                  <div className="space-y-2">
+                    <h3 className="font-extrabold text-slate-900 text-sm border-l-2 border-orange-600 pl-3">2. Test Modu ve Sandbox Bilgilendirmesi:</h3>
+                    <p className="text-xs leading-relaxed text-slate-700">
+                      Sistem ön izleme ve test aşamalarında ödeme adımları güvenli test modunda çalışır. Kullanıcıya açıkça bildirildiği üzere bu modda yapılan işlemler canlı ödeme çekimi oluşturmaz.
+                    </p>
+                  </div>
+
+                  <div className="space-y-2">
+                    <h3 className="font-extrabold text-slate-900 text-sm border-l-2 border-orange-600 pl-3">3. Ödeme Güvenliği (PCI-DSS & SSL):</h3>
+                    <p className="text-xs leading-relaxed text-slate-700">
+                      • Ödemeler 256-Bit SSL sertifikası ve PCI-DSS standartlarıyla korunan şifreli kanallar üzerinden gerçekleşir.<br />
+                      • Tüm kartlı ödemelerde banka doğrulama adımları doğrudan lisanslı ödeme kuruluşu üzerinden yürütülür.
+                    </p>
+                  </div>
+
+                  <div className="space-y-2">
+                    <h3 className="font-extrabold text-slate-900 text-sm border-l-2 border-orange-600 pl-3">4. Fatura ve KDV Uygulaması:</h3>
+                    <p className="text-xs leading-relaxed text-slate-700">
+                      • Tüm satışlarımız yasal olup GİB onaylı E-Fatura / E-Arşiv düzenlenmektedir (%20 KDV dahildir).<br />
+                      • Faturanız sipariş sonrası e-posta ve müşteri paneli üzerinden dijital olarak iletilir.
                     </p>
                   </div>
                 </div>

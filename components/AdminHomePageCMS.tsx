@@ -13,18 +13,24 @@ import {
   SiteTestimonialItem,
   SiteFAQItem,
   SiteLegalDocsConfig,
-  SiteFooterSocialConfig
+  SiteFooterSocialConfig,
+  Product,
+  RecommendationsControlConfig,
+  RecommendationWidgetConfig
 } from '../types';
 import { 
   getSiteConfigFromFirestore, 
   saveSiteConfigToFirestore, 
-  DEFAULT_SITE_CONFIG 
+  DEFAULT_SITE_CONFIG,
+  listenToProducts
 } from '../firebaseService';
+import { PRODUCTS_DB, CATEGORIES } from '../constants';
 import { uploadToCloudinary } from '../utils/cloudinary';
 import { authFetch } from '../utils/authFetch';
 
 interface AdminHomePageCMSProps {
   lang: Lang;
+  products?: Product[];
 }
 
 interface ImageReplacerProps {
@@ -64,7 +70,7 @@ const ImageReplacer: React.FC<ImageReplacerProps> = ({
             rel="noopener noreferrer"
             className="text-[10px] text-blue-600 hover:underline font-bold flex items-center gap-1"
           >
-            <i className="fas fa-external-link-alt text-[9px]"></i>
+            <i className="fas fa-external-link-alt text-[11px]"></i>
             <span>{isAr ? 'عرض بالحجم الكامل' : 'Tam Boyut'}</span>
           </a>
         )}
@@ -156,8 +162,29 @@ const ImageReplacer: React.FC<ImageReplacerProps> = ({
   );
 };
 
-export const AdminHomePageCMS: React.FC<AdminHomePageCMSProps> = ({ lang }) => {
+export const AdminHomePageCMS: React.FC<AdminHomePageCMSProps> = ({ lang, products: passedProducts }) => {
   const isAr = lang === 'ar';
+
+  const [storeProducts, setStoreProducts] = useState<Product[]>(() => {
+    return (passedProducts && passedProducts.length > 0) ? passedProducts : PRODUCTS_DB;
+  });
+
+  useEffect(() => {
+    if (passedProducts && passedProducts.length > 0) {
+      setStoreProducts(passedProducts);
+    }
+  }, [passedProducts]);
+
+  useEffect(() => {
+    const unsub = listenToProducts((list) => {
+      if (list && list.length > 0) {
+        setStoreProducts(list);
+      }
+    });
+    return () => {
+      if (typeof unsub === 'function') unsub();
+    };
+  }, []);
 
   const [config, setConfig] = useState<SiteConfig>(DEFAULT_SITE_CONFIG);
   const [loading, setLoading] = useState<boolean>(true);
@@ -172,6 +199,101 @@ export const AdminHomePageCMS: React.FC<AdminHomePageCMSProps> = ({ lang }) => {
   const [translatingSection, setTranslatingSection] = useState<string | null>(null);
   const [translatingAll, setTranslatingAll] = useState<boolean>(false);
   const [showTurkishOverrides, setShowTurkishOverrides] = useState<Record<string, boolean>>({});
+
+  // AI Portfolio Copywriter State (for CMS Section 6)
+  const [portfolioAiBriefs, setPortfolioAiBriefs] = useState<Record<string, string>>({});
+  const [portfolioAiImages, setPortfolioAiImages] = useState<Record<string, { base64: string; mimeType: string }>>({});
+  const [generatingPortfolioAiKey, setGeneratingPortfolioAiKey] = useState<string | null>(null);
+
+  const compressCmsImageForAI = (file: File): Promise<{ base64: string; mimeType: string }> => {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const img = new Image();
+        img.onload = () => {
+          const maxDim = 768;
+          let width = img.width;
+          let height = img.height;
+          if (width > maxDim || height > maxDim) {
+            if (width >= height) {
+              height = Math.round((height * maxDim) / width);
+              width = maxDim;
+            } else {
+              width = Math.round((width * maxDim) / height);
+              height = maxDim;
+            }
+          }
+          const canvas = document.createElement('canvas');
+          canvas.width = width;
+          canvas.height = height;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) { reject(new Error('Canvas unavailable')); return; }
+          ctx.drawImage(img, 0, 0, width, height);
+          resolve({ base64: canvas.toDataURL('image/jpeg', 0.8), mimeType: 'image/jpeg' });
+        };
+        img.onerror = () => reject(new Error('Decode error'));
+        img.src = String(reader.result || '');
+      };
+      reader.onerror = () => reject(new Error('Read error'));
+      reader.readAsDataURL(file);
+    });
+  };
+
+  const handleGenerateCmsPortfolioAI = async (pIdx: number, port: SitePortfolioItemCMS) => {
+    const key = port.id || `port_${pIdx}`;
+    const noteToUse = (portfolioAiBriefs[key] || '').trim() || (port.titleAr || '').trim() || (port.descAr || '').trim();
+    const cachedImg = portfolioAiImages[key];
+
+    if (!noteToUse && !cachedImg?.base64 && !port.imageUrl) {
+      setSaveStatus({
+        type: 'error',
+        message: isAr ? 'اكتب باختصار شو عملت بالمشروع أو ارفع صورة أولاً.' : 'Lütfen kısa bir not yazın veya görsel yükleyin.'
+      });
+      return;
+    }
+
+    setGeneratingPortfolioAiKey(key);
+    try {
+      const resp = await authFetch('/api/ai/generate-portfolio-copy', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          userNote: noteToUse,
+          imageBase64: cachedImg?.base64,
+          imageMimeType: cachedImg?.mimeType,
+          imageUrl: port.imageUrl || undefined
+        })
+      });
+      const data = await resp.json();
+      if (!resp.ok) throw new Error(data?.error || 'AI generation failed');
+
+      setConfig(prev => {
+        const nextPorts = [...(prev.portfolio?.items || [])];
+        if (!nextPorts[pIdx]) return prev;
+        nextPorts[pIdx] = {
+          ...nextPorts[pIdx],
+          titleAr: data.titleAr || nextPorts[pIdx].titleAr,
+          titleTr: data.titleTr || nextPorts[pIdx].titleTr,
+          categoryAr: data.categoryAr || nextPorts[pIdx].categoryAr,
+          categoryTr: data.categoryTr || nextPorts[pIdx].categoryTr,
+          descAr: data.descAr || nextPorts[pIdx].descAr,
+          descTr: data.descTr || nextPorts[pIdx].descTr
+        };
+        return { ...prev, portfolio: { ...prev.portfolio, items: nextPorts } };
+      });
+      setSaveStatus({
+        type: 'success',
+        message: isAr ? 'تم تجهيز عنوان ووصف المشروع بالذكاء الاصطناعي (عربي + تركي)!' : 'Proje başlığı ve açıklaması yapay zeka ile oluşturuldu!'
+      });
+    } catch (err: any) {
+      setSaveStatus({
+        type: 'error',
+        message: err?.message || (isAr ? 'تعذر توليد الوصف بالذكاء الاصطناعي' : 'Yapay zeka oluşturma hatası')
+      });
+    } finally {
+      setGeneratingPortfolioAiKey(null);
+    }
+  };
 
   // Active section for sticky jump navigation
   const [activeSectionId, setActiveSectionId] = useState<string>('hero');
@@ -260,6 +382,7 @@ export const AdminHomePageCMS: React.FC<AdminHomePageCMSProps> = ({ lang }) => {
     setSaveStatus(null);
     try {
       await saveSiteConfigToFirestore(config);
+      window.dispatchEvent(new CustomEvent('alaa-site-config-updated', { detail: config }));
       setSaveStatus({
         type: 'success',
         message: isAr ? '✅ تم حفظ ونشر كافة تعديلات الموقع بنجاح في قاعدة البيانات!' : '✅ Tüm site içerikleri başarıyla kaydedildi ve yayınlandı!'
@@ -294,7 +417,10 @@ export const AdminHomePageCMS: React.FC<AdminHomePageCMSProps> = ({ lang }) => {
       }
     } catch (err) {
       console.error("Direct image upload failed:", err);
-      alert(isAr ? 'فشل رفع الصورة للسحابة، يرجى المحاولة مرة أخرى.' : 'Resim yüklenemedi, lütfen tekrar deneyin.');
+      setSaveStatus({
+        type: 'error',
+        message: isAr ? 'فشل رفع الصورة للسحابة، يرجى المحاولة مرة أخرى.' : 'Resim yüklenemedi, lütfen tekrar deneyin.'
+      });
     } finally {
       setUploadingKey(null);
     }
@@ -445,7 +571,10 @@ export const AdminHomePageCMS: React.FC<AdminHomePageCMSProps> = ({ lang }) => {
       setTimeout(() => setSaveStatus(null), 5000);
     } catch (err: any) {
       console.error("Global translation error:", err);
-      alert(isAr ? 'حدث خطأ أثناء الترجمة الجماعية.' : 'Toplu çeviri sırasında bir hata oluştu.');
+      setSaveStatus({
+        type: 'error',
+        message: isAr ? 'حدث خطأ أثناء الترجمة الجماعية.' : 'Toplu çeviri sırasında bir hata oluştu.'
+      });
     } finally {
       setTranslatingAll(false);
     }
@@ -557,7 +686,7 @@ export const AdminHomePageCMS: React.FC<AdminHomePageCMSProps> = ({ lang }) => {
               type="button"
               onClick={handleTranslateEntireSite}
               disabled={translatingAll || saving}
-              className="px-3.5 py-2.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-900 border border-indigo-200 text-xs font-black transition flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              className="px-3.5 py-2.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-slate-900 border border-indigo-200 text-xs font-black transition flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
               title={isAr ? 'مراجعة وتوليد الترجمة التركية لكافة النصوص دفعة واحدة' : 'Tüm siteyi Türkçe\'ye çevir'}
             >
               {translatingAll ? (
@@ -1386,7 +1515,7 @@ export const AdminHomePageCMS: React.FC<AdminHomePageCMSProps> = ({ lang }) => {
           '05',
           'الخدمات والمطبوعات الأكثر طلباً (Featured & Most Requested)',
           'En Çok Tercih Edilen Ürünler',
-          'بطاقات الخدمات الأكثر طلباً المعروضة في الصفحة الرئيسية مع الأسعار، الشارات، والصور الفورية.',
+          'اختيار المنتجات الفعلية من الكتالوج لعرضها في قسم الأكثر طلباً بالصفحة الرئيسية.',
           'fa-fire',
           'mostRequested',
           async () => {
@@ -1405,149 +1534,396 @@ export const AdminHomePageCMS: React.FC<AdminHomePageCMSProps> = ({ lang }) => {
           }
         )}
 
-        <div className="flex items-center justify-between">
-          <h4 className="text-xs font-black text-slate-800">
-            {isAr ? 'بطاقات المنتجات الأكثر طلباً' : 'En Çok Satan Ürün Kartları'}
-          </h4>
-          <button
-            type="button"
-            onClick={() => {
-              const newItem: SiteMostRequestedItem = {
-                id: `mr_${Date.now()}`,
-                titleAr: 'منتج مميز جديد',
-                titleTr: 'Yeni Öne Çıkan Ürün',
-                categoryNameAr: 'مطبوعات ورقية',
-                categoryNameTr: 'Baskı',
-                imageUrl: 'https://images.unsplash.com/photo-1589330694653-dad6d3240a2b?auto=format&fit=crop&w=600&q=80',
-                badgeAr: 'الأكثر مبيعاً 🔥',
-                badgeTr: 'Çok Satan 🔥',
-                price: '150 ₺'
+        {/* ========================================================
+            WIDGET & RECOMMENDATIONS MASTER CONTROL HUB
+           ======================================================== */}
+        <div className="bg-gradient-to-r from-slate-900 via-slate-850 to-slate-900 text-white rounded-2xl p-5 border border-slate-800 space-y-4 shadow-sm">
+          <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+            <div className="flex items-center gap-2.5">
+              <div className="w-9 h-9 rounded-xl bg-amber-500/20 text-amber-400 border border-amber-500/30 flex items-center justify-center text-sm font-black">
+                <i className="fas fa-sliders-h"></i>
+              </div>
+              <div>
+                <h4 className="text-sm font-black text-white">
+                  {isAr ? 'التحكم بالودجات والتوصيات (5 أقسام المتاحة)' : 'Tüm Öneri ve Widgetların Yönetim Paneli'}
+                </h4>
+                <p className="text-[11px] text-slate-400">
+                  {isAr ? 'تخصيص المسميات والوصف العربي والتركي، التفعيل والتعطيل والحد الأقصى للعرض لكل قسم' : 'Tüm öneri bölümlerinin başlıklarını, durumunu ve gösterim limitini özelleştirin.'}
+                </p>
+              </div>
+            </div>
+            <span className="text-[10px] font-black bg-amber-500/20 text-amber-300 border border-amber-500/30 px-2.5 py-1 rounded-full">
+              {isAr ? '5 أقسام مفعلة' : '5 Bölüm'}
+            </span>
+          </div>
+
+          {/* 5 Widget Cards */}
+          <div className="grid grid-cols-1 gap-3.5">
+            {[
+              { key: 'mostRequested', defaultTitleAr: 'الأكثر طلباً', defaultTitleTr: 'En Çok Talep Edilenler', icon: 'fa-fire', color: 'text-amber-400' },
+              { key: 'similarProducts', defaultTitleAr: 'منتجات مشابهة', defaultTitleTr: 'Benzer Ürünler', icon: 'fa-cubes', color: 'text-blue-400' },
+              { key: 'inspiredByInterests', defaultTitleAr: 'قطع من وحي اهتماماتك', defaultTitleTr: 'İlginizi Çekebilecek Seçimler', icon: 'fa-wand-magic-sparkles', color: 'text-indigo-400' },
+              { key: 'shoppersAlsoViewed', defaultTitleAr: 'ما شاهده المتسوقون أيضاً', defaultTitleTr: 'Diğer Müşterilerin İnceledikleri', icon: 'fa-eye', color: 'text-emerald-400' },
+              { key: 'curatedBundles', defaultTitleAr: 'مجموعات قد تعجبك', defaultTitleTr: 'Sizin İçin Paket ve Setler', icon: 'fa-boxes-stacked', color: 'text-purple-400' }
+            ].map((w) => {
+              const wConfig = config.recommendationsControl?.[w.key as keyof RecommendationsControlConfig] || {
+                id: w.key,
+                enabled: true,
+                titleAr: w.defaultTitleAr,
+                titleTr: w.defaultTitleTr,
+                subtitleAr: '',
+                subtitleTr: '',
+                maxDisplayCount: 6,
+                selectionMode: 'auto',
+                customSkus: []
               };
-              setConfig(prev => ({
-                ...prev,
-                mostRequested: {
-                  ...prev.mostRequested,
-                  items: [...(prev.mostRequested?.items || []), newItem]
-                }
-              }));
-            }}
-            className="px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-amber-400 rounded-xl text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
-          >
-            <i className="fas fa-plus text-xs"></i>
-            <span>{isAr ? 'إضافة منتج للأكثر طلباً' : 'Yeni Ürün Ekle'}</span>
-          </button>
+
+              return (
+                <div key={w.key} className="bg-slate-800/90 border border-slate-700 rounded-xl p-3.5 space-y-3">
+                  <div className="flex items-center justify-between border-b border-slate-700/60 pb-2">
+                    <div className="flex items-center gap-2">
+                      <i className={`fas ${w.icon} ${w.color} text-xs`}></i>
+                      <span className="text-xs font-black text-white">{wConfig.titleAr || w.defaultTitleAr}</span>
+                      <span className="text-[10px] text-slate-400 font-mono">({w.key})</span>
+                    </div>
+
+                    <label className="flex items-center gap-2 text-xs font-bold text-slate-300 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={wConfig.enabled ?? true}
+                        onChange={(e) => {
+                          const val = e.target.checked;
+                          setConfig(prev => ({
+                            ...prev,
+                            recommendationsControl: {
+                              ...(prev.recommendationsControl || DEFAULT_SITE_CONFIG.recommendationsControl!),
+                              [w.key]: {
+                                ...(prev.recommendationsControl?.[w.key as keyof RecommendationsControlConfig] || wConfig),
+                                enabled: val
+                              }
+                            }
+                          }));
+                        }}
+                        className="w-4 h-4 text-amber-500 rounded-sm"
+                      />
+                      <span className={wConfig.enabled ? 'text-emerald-400 font-black' : 'text-slate-400'}>
+                        {wConfig.enabled ? (isAr ? 'مفعل ✓' : 'Aktif ✓') : (isAr ? 'معطل ✕' : 'Pasif ✕')}
+                      </span>
+                    </label>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
+                    <div>
+                      <label className="text-[10px] font-bold text-slate-400 block mb-1">
+                        {isAr ? 'اسم القسم بالعربية' : 'Arapça Başlık'}
+                      </label>
+                      <input
+                        type="text"
+                        value={wConfig.titleAr || ''}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setConfig(prev => ({
+                            ...prev,
+                            recommendationsControl: {
+                              ...(prev.recommendationsControl || DEFAULT_SITE_CONFIG.recommendationsControl!),
+                              [w.key]: {
+                                ...(prev.recommendationsControl?.[w.key as keyof RecommendationsControlConfig] || wConfig),
+                                titleAr: val
+                              }
+                            }
+                          }));
+                        }}
+                        className="w-full text-xs bg-slate-900 border border-slate-700 rounded-lg p-2 font-bold text-amber-300"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="text-[10px] font-bold text-slate-400 block mb-1">
+                        {isAr ? 'اسم القسم بالتركية' : 'Türkçe Başlık'}
+                      </label>
+                      <input
+                        type="text"
+                        value={wConfig.titleTr || ''}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setConfig(prev => ({
+                            ...prev,
+                            recommendationsControl: {
+                              ...(prev.recommendationsControl || DEFAULT_SITE_CONFIG.recommendationsControl!),
+                              [w.key]: {
+                                ...(prev.recommendationsControl?.[w.key as keyof RecommendationsControlConfig] || wConfig),
+                                titleTr: val
+                              }
+                            }
+                          }));
+                        }}
+                        className="w-full text-xs bg-slate-900 border border-slate-700 rounded-lg p-2 text-slate-300"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="text-[10px] font-bold text-slate-400 block mb-1">
+                        {isAr ? 'الحد الأقصى للمنتجات' : 'Gösterim Limiti'}
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={24}
+                        value={wConfig.maxDisplayCount || 6}
+                        onChange={(e) => {
+                          const val = parseInt(e.target.value) || 6;
+                          setConfig(prev => ({
+                            ...prev,
+                            recommendationsControl: {
+                              ...(prev.recommendationsControl || DEFAULT_SITE_CONFIG.recommendationsControl!),
+                              [w.key]: {
+                                ...(prev.recommendationsControl?.[w.key as keyof RecommendationsControlConfig] || wConfig),
+                                maxDisplayCount: val
+                              }
+                            }
+                          }));
+                        }}
+                        className="w-full text-xs bg-slate-900 border border-slate-700 rounded-lg p-2 font-mono text-amber-400 font-bold"
+                      />
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-          {(config.mostRequested?.items || []).map((item: SiteMostRequestedItem, mrIdx: number) => (
-            <div key={item.id || mrIdx} className="bg-slate-50 border border-slate-200 rounded-2xl p-5 space-y-4">
-              <div className="flex items-center justify-between border-b border-slate-200/60 pb-2">
-                <span className="text-xs font-black text-slate-800">#{mrIdx + 1} {item.titleAr}</span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const updated = (config.mostRequested?.items || []).filter((_: any, idx: number) => idx !== mrIdx);
-                    setConfig(prev => ({ ...prev, mostRequested: { ...prev.mostRequested, items: updated } }));
-                  }}
-                  className="text-rose-500 hover:text-rose-700 text-xs font-bold cursor-pointer"
-                >
-                  <i className="fas fa-trash-alt"></i>
-                </button>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div className="space-y-1">
-                  <label className="text-[10px] font-bold text-slate-500 block">
-                    {isAr ? 'اسم المنتج بالعربية' : 'Ürün Adı (Arapça)'}
-                  </label>
-                  <input
-                    type="text"
-                    value={item.titleAr || ''}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      const newItems = [...(config.mostRequested?.items || [])];
-                      newItems[mrIdx] = { ...newItems[mrIdx], titleAr: val };
-                      setConfig(prev => ({ ...prev, mostRequested: { ...prev.mostRequested, items: newItems } }));
-                    }}
-                    className="w-full text-xs bg-white border border-slate-200 rounded-xl p-2 font-bold"
-                  />
-                </div>
-
-                <div className="space-y-1">
-                  <label className="text-[10px] font-bold text-slate-500 block">
-                    {isAr ? 'السعر الترويجي' : 'Fiyat'}
-                  </label>
-                  <input
-                    type="text"
-                    value={item.price || ''}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      const newItems = [...(config.mostRequested?.items || [])];
-                      newItems[mrIdx] = { ...newItems[mrIdx], price: val };
-                      setConfig(prev => ({ ...prev, mostRequested: { ...prev.mostRequested, items: newItems } }));
-                    }}
-                    className="w-full text-xs bg-white border border-slate-200 rounded-xl p-2 font-black text-amber-600"
-                    placeholder="350 ₺ / 1000 قطعة"
-                  />
-                </div>
-
-                <div className="space-y-1">
-                  <label className="text-[10px] font-bold text-slate-500 block">
-                    {isAr ? 'التصنيف' : 'Kategori'}
-                  </label>
-                  <input
-                    type="text"
-                    value={item.categoryNameAr || ''}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      const newItems = [...(config.mostRequested?.items || [])];
-                      newItems[mrIdx] = { ...newItems[mrIdx], categoryNameAr: val };
-                      setConfig(prev => ({ ...prev, mostRequested: { ...prev.mostRequested, items: newItems } }));
-                    }}
-                    className="w-full text-xs bg-white border border-slate-200 rounded-xl p-2"
-                  />
-                </div>
-
-                <div className="space-y-1">
-                  <label className="text-[10px] font-bold text-slate-500 block">
-                    {isAr ? 'الشارة الترويجية' : 'Rozet'}
-                  </label>
-                  <input
-                    type="text"
-                    value={item.badgeAr || ''}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      const newItems = [...(config.mostRequested?.items || [])];
-                      newItems[mrIdx] = { ...newItems[mrIdx], badgeAr: val };
-                      setConfig(prev => ({ ...prev, mostRequested: { ...prev.mostRequested, items: newItems } }));
-                    }}
-                    className="w-full text-xs bg-white border border-slate-200 rounded-xl p-2"
-                    placeholder="الأكثر مبيعاً 🔥"
-                  />
-                </div>
-              </div>
-
-              {/* Direct Most Requested Image Replacer */}
-              <ImageReplacer
-                currentUrl={item.imageUrl}
-                imageKey={`mr_${mrIdx}`}
-                label={isAr ? 'صورة المنتج المعروض' : 'Ürün Görseli'}
-                onUpdate={(newUrl) => {
-                  const newItems = [...(config.mostRequested?.items || [])];
-                  newItems[mrIdx] = { ...newItems[mrIdx], imageUrl: newUrl };
-                  setConfig(prev => ({ ...prev, mostRequested: { ...prev.mostRequested, items: newItems } }));
-                }}
-                aspectClass="aspect-video"
-                isUploading={uploadingKey === `mr_${mrIdx}`}
-                onDirectUpload={(file) => handleDirectImageReplace(file, `mr_${mrIdx}`, (newUrl) => {
-                  const newItems = [...(config.mostRequested?.items || [])];
-                  newItems[mrIdx] = { ...newItems[mrIdx], imageUrl: newUrl };
-                  setConfig(prev => ({ ...prev, mostRequested: { ...prev.mostRequested, items: newItems } }));
-                })}
-                isAr={isAr}
-              />
+        {/* Product Picker Header Bar */}
+        <div className="bg-slate-50 border border-slate-200/90 rounded-2xl p-4 space-y-3">
+          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+            <div>
+              <h4 className="text-xs font-black text-slate-800 flex items-center gap-2">
+                <i className="fas fa-plus-circle text-amber-500"></i>
+                <span>{isAr ? 'إضافة منتج من كتالوج المتجر إلى الأكثر طلباً' : 'Katalogdan Ürün Ekle'}</span>
+              </h4>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                {isAr ? 'اختر أي منتج موجود في متجرك وسيتم ربطه وسحب بياناته وصورته وسعره تلقائياً.' : 'Mağazanızdaki bir ürünü seçin, otomatik olarak ana sayfada gösterilecektir.'}
+              </p>
             </div>
-          ))}
+
+            <div className="flex items-center gap-2 w-full sm:w-auto">
+              <select
+                id="cms-product-picker-select"
+                className="text-xs bg-white border border-slate-300 rounded-xl p-2.5 font-bold text-slate-800 flex-1 sm:w-72 focus:border-amber-500 outline-hidden"
+                defaultValue=""
+                onChange={(e) => {
+                  const selectedId = e.target.value;
+                  if (!selectedId) return;
+                  const foundProd = storeProducts.find(p => p.id === selectedId);
+                  if (foundProd) {
+                    const cat = CATEGORIES.find(c => c.id === foundProd.catId);
+                    const newItem: SiteMostRequestedItem = {
+                      id: foundProd.id,
+                      titleAr: foundProd.nameAr,
+                      titleTr: foundProd.nameTr,
+                      categoryNameAr: cat?.nameAr || foundProd.subCatName || 'منتجات متميزة',
+                      categoryNameTr: cat?.nameTr || 'Öne Çıkanlar',
+                      imageUrl: foundProd.image,
+                      badgeAr: 'الأكثر مبيعاً 🔥',
+                      badgeTr: 'Çok Satan 🔥',
+                      price: foundProd.price ? `${foundProd.price} ₺` : ''
+                    };
+                    
+                    const existingItems = config.mostRequested?.items || [];
+                    if (existingItems.some((i: any) => i.id === foundProd.id)) {
+                      setSaveStatus({
+                        type: 'error',
+                        message: isAr ? 'هذا المنتج مضاف بالفعل لقائمة الأكثر طلباً!' : 'Bu ürün zaten listede var!'
+                      });
+                      e.target.value = '';
+                      return;
+                    }
+
+                    setConfig(prev => ({
+                      ...prev,
+                      mostRequested: {
+                        ...prev.mostRequested,
+                        items: [...existingItems, newItem]
+                      }
+                    }));
+                    e.target.value = '';
+                  }
+                }}
+              >
+                <option value="" disabled>{isAr ? '-- اختر منتجاً من المتجر لإضافته --' : '-- Katalogdan Ürün Seçin --'}</option>
+                {storeProducts.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.nameAr} ({p.id}) - {p.price ? `${p.price} ₺` : 'حسب الخيارات'}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+        </div>
+
+        {/* Display Current Featured Items List */}
+        <div className="space-y-3">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-black text-slate-700">
+              {isAr ? `المنتجات المعروضة حالياً (${(config.mostRequested?.items || []).length}):` : `Görüntülenen Ürünler (${(config.mostRequested?.items || []).length}):`}
+            </span>
+          </div>
+
+          {(config.mostRequested?.items || []).length === 0 ? (
+            <div className="p-8 text-center bg-slate-50 border border-dashed border-slate-300 rounded-2xl space-y-2">
+              <i className="fas fa-fire text-2xl text-slate-300"></i>
+              <p className="text-xs font-bold text-slate-500">{isAr ? 'لم يتم تحديد أي منتجات للأكثر طلباً بعد.' : 'Henüz öne çıkan ürün seçilmedi.'}</p>
+              <p className="text-[11px] text-slate-400">{isAr ? 'استخدم القائمة أعلاه لاختيار المنتجات من المتجر.' : 'Yukarıdaki listeden ürün seçin.'}</p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {(config.mostRequested?.items || []).map((item: SiteMostRequestedItem, mrIdx: number) => {
+                const matchedStoreProd = storeProducts.find(p => p.id === item.id);
+                return (
+                  <div key={item.id || mrIdx} className="bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-3 flex flex-col justify-between">
+                    <div>
+                      {/* Top Header */}
+                      <div className="flex items-center justify-between border-b border-slate-200/70 pb-2.5 mb-3">
+                        <div className="flex items-center gap-2">
+                          <span className="w-5 h-5 rounded-full bg-amber-500/20 text-amber-700 font-mono font-black text-[11px] flex items-center justify-center">
+                            #{mrIdx + 1}
+                          </span>
+                          <span className="text-xs font-black text-slate-900 truncate max-w-[200px]" title={item.titleAr}>
+                            {item.titleAr}
+                          </span>
+                          <span className="text-[10px] bg-slate-200 text-slate-600 px-2 py-0.5 rounded-sm font-mono">
+                            {item.id}
+                          </span>
+                        </div>
+
+                        {/* Controls: Reorder & Delete */}
+                        <div className="flex items-center gap-1.5">
+                          {mrIdx > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const newItems = [...(config.mostRequested?.items || [])];
+                                const temp = newItems[mrIdx];
+                                newItems[mrIdx] = newItems[mrIdx - 1];
+                                newItems[mrIdx - 1] = temp;
+                                setConfig(prev => ({ ...prev, mostRequested: { ...prev.mostRequested, items: newItems } }));
+                              }}
+                              className="w-7 h-7 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 text-slate-600 flex items-center justify-center text-xs transition cursor-pointer"
+                              title={isAr ? 'تحريك للأعلى' : 'Yukarı Taşın'}
+                            >
+                              ⬆️
+                            </button>
+                          )}
+                          {mrIdx < (config.mostRequested?.items || []).length - 1 && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const newItems = [...(config.mostRequested?.items || [])];
+                                const temp = newItems[mrIdx];
+                                newItems[mrIdx] = newItems[mrIdx + 1];
+                                newItems[mrIdx + 1] = temp;
+                                setConfig(prev => ({ ...prev, mostRequested: { ...prev.mostRequested, items: newItems } }));
+                              }}
+                              className="w-7 h-7 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 text-slate-600 flex items-center justify-center text-xs transition cursor-pointer"
+                              title={isAr ? 'تحريك للأسفل' : 'Aşağı Taşın'}
+                            >
+                              ⬇️
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const updated = (config.mostRequested?.items || []).filter((_: any, idx: number) => idx !== mrIdx);
+                              setConfig(prev => ({ ...prev, mostRequested: { ...prev.mostRequested, items: updated } }));
+                            }}
+                            className="w-7 h-7 rounded-lg bg-rose-50 border border-rose-200 text-rose-600 hover:bg-rose-100 flex items-center justify-center text-xs transition cursor-pointer"
+                            title={isAr ? 'حذف من القائمة' : 'Sil'}
+                          >
+                            <i className="fas fa-trash-alt"></i>
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Product Preview Card */}
+                      <div className="flex items-center gap-3 bg-white p-2.5 rounded-xl border border-slate-200">
+                        <img
+                          src={item.imageUrl || matchedStoreProd?.image}
+                          alt={item.titleAr}
+                          className="w-14 h-14 rounded-lg object-cover border border-slate-200 shrink-0"
+                        />
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <p className="text-xs font-black text-slate-900 truncate">
+                            {item.titleAr}
+                          </p>
+                          <div className="flex items-center gap-2 text-[10px] text-slate-500 font-bold">
+                            <span className="text-amber-600 font-black">{item.price || (matchedStoreProd?.price ? `${matchedStoreProd.price} ₺` : 'حسب الخيارات')}</span>
+                            <span>•</span>
+                            <span className="truncate">{item.categoryNameAr}</span>
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Swap or Customize Options */}
+                      <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                        <div>
+                          <label className="text-[10px] font-bold text-slate-500 block mb-1">
+                            {isAr ? 'استبدال بمنتج آخر:' : 'Başka Ürünle Değiştir:'}
+                          </label>
+                          <select
+                            value={item.id}
+                            onChange={(e) => {
+                              const newProdId = e.target.value;
+                              const found = storeProducts.find(p => p.id === newProdId);
+                              if (found) {
+                                const cat = CATEGORIES.find(c => c.id === found.catId);
+                                const newItems = [...(config.mostRequested?.items || [])];
+                                newItems[mrIdx] = {
+                                  ...newItems[mrIdx],
+                                  id: found.id,
+                                  titleAr: found.nameAr,
+                                  titleTr: found.nameTr,
+                                  categoryNameAr: cat?.nameAr || found.subCatName || 'منتجات متميزة',
+                                  categoryNameTr: cat?.nameTr || 'Öne Çıkanlar',
+                                  imageUrl: found.image,
+                                  price: found.price ? `${found.price} ₺` : ''
+                                };
+                                setConfig(prev => ({ ...prev, mostRequested: { ...prev.mostRequested, items: newItems } }));
+                              }
+                            }}
+                            className="w-full text-xs bg-white border border-slate-200 rounded-xl p-2 font-medium"
+                          >
+                            {storeProducts.map((p) => (
+                              <option key={p.id} value={p.id}>
+                                {p.nameAr} ({p.id})
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div>
+                          <label className="text-[10px] font-bold text-slate-500 block mb-1">
+                            {isAr ? 'الشارة الترويجية (Badge):' : 'Rozet Metni:'}
+                          </label>
+                          <input
+                            type="text"
+                            value={item.badgeAr || ''}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              const newItems = [...(config.mostRequested?.items || [])];
+                              newItems[mrIdx] = { ...newItems[mrIdx], badgeAr: val };
+                              setConfig(prev => ({ ...prev, mostRequested: { ...prev.mostRequested, items: newItems } }));
+                            }}
+                            className="w-full text-xs bg-white border border-slate-200 rounded-xl p-2 font-bold"
+                            placeholder="الأكثر مبيعاً 🔥"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       </div>
 
@@ -1628,6 +2004,38 @@ export const AdminHomePageCMS: React.FC<AdminHomePageCMSProps> = ({ lang }) => {
               </div>
 
               <div className="space-y-3">
+                {/* 🤖 AI Quick Writer for this Portfolio Card */}
+                {(() => {
+                  const aiKey = port.id || `port_${pIdx}`;
+                  const isBusy = generatingPortfolioAiKey === aiKey;
+                  return (
+                    <div className="bg-orange-50/70 border border-orange-200/90 rounded-xl p-3 space-y-2">
+                      <label className="text-[11px] font-black text-orange-800 flex items-center gap-1.5">
+                        <i className="fas fa-wand-magic-sparkles text-orange-600"></i>
+                        <span>{isAr ? 'اكتب شو عامل بهذا المشروع والذكاء بيجهّزلك الوصف:' : 'Ne yaptığınızı yazın, yapay zeka açıklamayı hazırlasın:'}</span>
+                      </label>
+                      <div className="flex flex-col sm:flex-row gap-2">
+                        <input
+                          type="text"
+                          value={portfolioAiBriefs[aiKey] || ''}
+                          onChange={(e) => setPortfolioAiBriefs(prev => ({ ...prev, [aiKey]: e.target.value }))}
+                          placeholder={isAr ? 'مثال: أرمة كروم ذهبي مضيئة لمطعم في مرسين...' : 'Örn: Işıklı altın krom kutu harf tabela...'}
+                          className="flex-1 text-xs bg-white border border-orange-200 rounded-lg px-2.5 py-2 text-slate-800 placeholder-slate-400 focus:outline-hidden focus:border-orange-500"
+                        />
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => handleGenerateCmsPortfolioAI(pIdx, port)}
+                          className="px-3 py-2 rounded-lg bg-orange-600 hover:bg-orange-700 text-white text-[11px] font-black flex items-center justify-center gap-1.5 shrink-0 transition disabled:opacity-60 cursor-pointer"
+                        >
+                          <i className={`fas ${isBusy ? 'fa-spinner fa-spin' : 'fa-wand-magic-sparkles'}`}></i>
+                          <span>{isBusy ? (isAr ? 'جاري الصياغة...' : 'Yazılıyor...') : (isAr ? 'تجهيز بالذكاء' : 'AI Hazırla')}</span>
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })()}
+
                 <div className="grid grid-cols-2 gap-2">
                   <div>
                     <label className="text-[10px] font-bold text-slate-500 block mb-1">
@@ -1694,11 +2102,17 @@ export const AdminHomePageCMS: React.FC<AdminHomePageCMSProps> = ({ lang }) => {
                 }}
                 aspectClass="aspect-video"
                 isUploading={uploadingKey === `port_${pIdx}`}
-                onDirectUpload={(file) => handleDirectImageReplace(file, `port_${pIdx}`, (newUrl) => {
-                  const newPorts = [...(config.portfolio?.items || [])];
-                  newPorts[pIdx] = { ...newPorts[pIdx], imageUrl: newUrl };
-                  setConfig(prev => ({ ...prev, portfolio: { ...prev.portfolio, items: newPorts } }));
-                })}
+                onDirectUpload={(file) => {
+                  const aiKey = port.id || `port_${pIdx}`;
+                  compressCmsImageForAI(file)
+                    .then((img) => setPortfolioAiImages(prev => ({ ...prev, [aiKey]: img })))
+                    .catch(() => {});
+                  handleDirectImageReplace(file, `port_${pIdx}`, (newUrl) => {
+                    const newPorts = [...(config.portfolio?.items || [])];
+                    newPorts[pIdx] = { ...newPorts[pIdx], imageUrl: newUrl };
+                    setConfig(prev => ({ ...prev, portfolio: { ...prev.portfolio, items: newPorts } }));
+                  });
+                }}
                 isAr={isAr}
               />
             </div>

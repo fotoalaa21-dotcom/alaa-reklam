@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Lang, User, Product, Order, EmployeeRole } from '../types';
+import { CONTACT_INFO } from '../constants';
 import { 
   hasPermission, 
   canAccessFinance, 
@@ -46,11 +47,11 @@ export const AdminRBACSecurityTester: React.FC<AdminRBACSecurityTesterProps> = (
     setIsRunning(true);
     setTestResults([]);
 
-    const mockCashier: User = { id: 'test_cashier', name: 'كاشير الفرع', email: 'cashier@test.com', phone: '+905360618314', role: 'cashier', isAdmin: false };
-    const mockSupport: User = { id: 'test_support', name: 'موظف خدمة عملاء', email: 'support@test.com', phone: '+905360618314', role: 'support', isAdmin: false };
-    const mockContentMgr: User = { id: 'test_content', name: 'مدير المحتوى', email: 'content@test.com', phone: '+905360618314', role: 'content_manager', isAdmin: false };
-    const mockViewer: User = { id: 'test_viewer', name: 'مشاهد ومراقب', email: 'viewer@test.com', phone: '+905360618314', role: 'viewer', isAdmin: false };
-    const mockCustomer: User = { id: 'test_cust', name: 'عميل المتجر', email: 'client@test.com', phone: '+905360618314', role: 'customer', isAdmin: false };
+    const mockCashier: User = { id: 'test_cashier', name: 'كاشير الفرع', email: 'cashier@test.com', phone: CONTACT_INFO.phone, role: 'cashier', isAdmin: false };
+    const mockSupport: User = { id: 'test_support', name: 'موظف خدمة عملاء', email: 'support@test.com', phone: CONTACT_INFO.phone, role: 'support', isAdmin: false };
+    const mockContentMgr: User = { id: 'test_content', name: 'مدير المحتوى', email: 'content@test.com', phone: CONTACT_INFO.phone, role: 'content_manager', isAdmin: false };
+    const mockViewer: User = { id: 'test_viewer', name: 'مشاهد ومراقب', email: 'viewer@test.com', phone: CONTACT_INFO.phone, role: 'viewer', isAdmin: false };
+    const mockCustomer: User = { id: 'test_cust', name: 'عميل المتجر', email: 'client@test.com', phone: CONTACT_INFO.phone, role: 'customer', isAdmin: false };
 
     const mockNormalProd: Product = { id: 'p_1', catId: 1, nameAr: 'كوب سيراميك', nameTr: 'Kupa', descAr: 'كوب', image: '/cup.jpg', pricingMode: 'unit', price: 100, isSensitive: false };
     const mockSensitiveProd: Product = { id: 'p_2', catId: 1, nameAr: 'لوحة مضيئة VIP', nameTr: 'VIP Tabela', descAr: 'لوحة', image: '/sign.jpg', pricingMode: 'area', price: 2000, costPriceTRY: 800, supplier: 'مصنع خاص', isSensitive: true };
@@ -91,7 +92,7 @@ export const AdminRBACSecurityTester: React.FC<AdminRBACSecurityTesterProps> = (
         ? (isAr ? 'تم الحظر بنجاح 403 Forbidden - الكاشير محجوب تماماً عن المالية' : 'Başarıyla Engellendi 403 - Kasiyer finansa erişemez')
         : 'فشل الفحص',
       details: 'canAccessFinance(cashier) = false | finance.read = false | finance.write = false',
-      timestamp: new Date().toLocaleTimeString()
+      timestamp: new Date().toLocaleTimeString('en-US')
     });
     setTestResults([...simulatedResults]);
 
@@ -115,7 +116,7 @@ export const AdminRBACSecurityTester: React.FC<AdminRBACSecurityTesterProps> = (
         ? (isAr ? 'تم المنع بنجاح - الحقول المالية مقفلة تماماً بوجه فريق الدعم' : 'Başarıyla Engellendi - Finansal alanlar desteğe kilitli')
         : 'فشل الفحص',
       details: 'canModifyOrderFinancials(support) = false | Support يملك فقط صلاحية مساعدة العميل وتحديث الملاحظات',
-      timestamp: new Date().toLocaleTimeString()
+      timestamp: new Date().toLocaleTimeString('en-US')
     });
     setTestResults([...simulatedResults]);
 
@@ -140,7 +141,7 @@ export const AdminRBACSecurityTester: React.FC<AdminRBACSecurityTesterProps> = (
         ? (isAr ? 'تم الحظر بنجاح - أسرار التكلفة والمنتجات الاستراتيجية الحساسة محصورة بالمدير العام' : 'Başarıyla Engellendi - Maliyet ve hassas ürünler korunuyor')
         : 'فشل الفحص',
       details: `isSensitive blocked: ${sensitiveProdBlocked} | costPriceTRY blocked: ${costPriceEditBlocked} | Normal fields allowed: ${normalContentAllowed}`,
-      timestamp: new Date().toLocaleTimeString()
+      timestamp: new Date().toLocaleTimeString('en-US')
     });
     setTestResults([...simulatedResults]);
 
@@ -167,7 +168,7 @@ export const AdminRBACSecurityTester: React.FC<AdminRBACSecurityTesterProps> = (
         ? (isAr ? 'تم الإلزام بنجاح - المشاهد في وضع قراءة فقط صارم (Read-Only 100%)' : 'Tam Salt-Okunur Mod - Değişiklik yetkisi yok')
         : 'فشل الفحص',
       details: 'All write permissions = false | UI buttons locked | Database rejects all viewer mutations',
-      timestamp: new Date().toLocaleTimeString()
+      timestamp: new Date().toLocaleTimeString('en-US')
     });
     setTestResults([...simulatedResults]);
 
@@ -191,7 +192,7 @@ export const AdminRBACSecurityTester: React.FC<AdminRBACSecurityTesterProps> = (
         ? (isAr ? 'تم الصد بنجاح - الأسعار محتسبة ومؤمنة سيرفراً وحالة الدفع مقفلة ضد التلاعب' : 'Tam Güvenlik - Fiyat ve ödeme manipülasyonu engellendi')
         : 'فشل الفحص',
       details: `Price Tamper Blocked: ${customerPriceTamper} | Payment Tamper Blocked: ${customerPaymentTamper} | Safe Notes Allowed: ${customerSafeNoteAllowed}`,
-      timestamp: new Date().toLocaleTimeString()
+      timestamp: new Date().toLocaleTimeString('en-US')
     });
 
     setTestResults([...simulatedResults]);
@@ -204,7 +205,7 @@ export const AdminRBACSecurityTester: React.FC<AdminRBACSecurityTesterProps> = (
   return (
     <div className="space-y-6 font-sans text-start pb-8">
       {/* Top Banner */}
-      <div className="bg-gradient-to-r from-slate-900 via-slate-800 to-indigo-950 text-white rounded-3xl p-6 sm:p-8 shadow-xl border border-slate-700/50">
+      <div className="bg-gradient-to-r from-slate-900 via-slate-800 to-slate-950 text-white rounded-3xl p-6 sm:p-8 shadow-xl border border-slate-700/50">
         <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
           <div className="space-y-2">
             <div className="flex items-center gap-3">
@@ -526,7 +527,7 @@ export const AdminRBACSecurityTester: React.FC<AdminRBACSecurityTesterProps> = (
                 }}
                 className={`p-4 rounded-2xl border text-center transition cursor-pointer flex flex-col items-center gap-2 ${
                   selectedRoleForSim === item.role
-                    ? 'border-indigo-600 bg-indigo-50/70 text-indigo-950 font-black shadow-xs'
+                    ? 'border-indigo-600 bg-indigo-50/70 text-slate-950 font-black shadow-xs'
                     : 'border-slate-200 hover:border-slate-300 text-slate-700 font-bold'
                 }`}
               >

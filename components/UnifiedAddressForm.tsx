@@ -458,9 +458,9 @@ export const UnifiedAddressForm: React.FC<UnifiedAddressFormProps> = ({
   };
 
   return (
-    <div className={`space-y-4 text-start font-sans ${compact ? 'text-xs' : 'text-sm'}`}>
+    <div className={`space-y-2.5 sm:space-y-3.5 text-start font-sans ${compact ? 'text-xs' : 'text-sm'}`}>
       {title && (
-        <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+        <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
           <h3 className="font-black text-slate-800 flex items-center gap-2">
             <i className="fas fa-map-marker-alt text-amber-500"></i>
             <span>{title}</span>
@@ -468,41 +468,6 @@ export const UnifiedAddressForm: React.FC<UnifiedAddressFormProps> = ({
         </div>
       )}
 
-      {/* GPS Auto-Detect Button Row */}
-      <div className="flex flex-col sm:flex-row items-center justify-between gap-3 p-3 bg-gradient-to-r from-blue-50/70 via-indigo-50/50 to-blue-50/70 rounded-2xl border border-blue-100/90 shadow-2xs">
-        <div className="flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded-xl bg-blue-600 text-white flex items-center justify-center shrink-0 shadow-xs">
-            <i className="fas fa-location-crosshairs text-xs animate-pulse"></i>
-          </div>
-          <div>
-            <span className="font-extrabold text-slate-800 text-xs block">
-              {isAr ? 'تحديد الموقع التلقائي (GPS)' : isTr ? 'Otomatik Konum Tespiti (GPS)' : 'Auto-Detect Location (GPS)'}
-            </span>
-            <span className="text-[10px] text-slate-500 block font-medium">
-              {isAr ? 'احصل على اسم الولاية والمنطقة والمحلة بنقرة واحدة' : isTr ? 'İl, ilçe ve mahalle bilginizi tek tıkla doldurun' : 'Fill city, district & neighborhood with one click'}
-            </span>
-          </div>
-        </div>
-
-        <button
-          type="button"
-          onClick={handleAutoLocate}
-          disabled={isDetectingLocation || disabled}
-          className="w-full sm:w-auto px-4 py-2 bg-blue-600 hover:bg-blue-700 active:scale-95 text-white font-black text-xs rounded-xl shadow-xs transition-all flex items-center justify-center gap-2 cursor-pointer shrink-0 disabled:opacity-50"
-        >
-          {isDetectingLocation ? (
-            <>
-              <i className="fas fa-spinner fa-spin text-xs"></i>
-              <span>{isAr ? 'جاري التحديد...' : isTr ? 'Belirleniyor...' : 'Locating...'}</span>
-            </>
-          ) : (
-            <>
-              <i className="fas fa-crosshairs text-xs"></i>
-              <span>{isAr ? 'تحديد موقعي' : isTr ? 'Konumumu Bul' : 'Locate Me'}</span>
-            </>
-          )}
-        </button>
-      </div>
 
       {detectStatus && detectStatus.type === 'error' && (
         <div className="p-2.5 rounded-xl text-xs font-bold flex items-center gap-2 bg-rose-50 text-rose-800 border border-rose-200">
@@ -512,10 +477,10 @@ export const UnifiedAddressForm: React.FC<UnifiedAddressFormProps> = ({
       )}
 
       {/* 1. Full Name & Phone Row (Merged First & Last Name) */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 sm:gap-3.5">
         {/* Full Name Field */}
         <div>
-          <label className="block text-slate-700 font-extrabold mb-1.5 text-xs">
+          <label className="block text-slate-700 font-extrabold mb-1 text-xs">
             {isAr ? 'الاسم الكامل *' : isTr ? 'Ad Soyad *' : 'Full Name *'}
           </label>
           <div className="relative">
@@ -528,14 +493,14 @@ export const UnifiedAddressForm: React.FC<UnifiedAddressFormProps> = ({
               disabled={disabled}
               value={values.fullName || ''}
               onChange={(e) => updateField('fullName', e.target.value)}
-              className="w-full bg-slate-50/70 border border-slate-200 rounded-xl py-2.5 pl-9 pr-3 text-xs text-slate-900 font-semibold outline-none focus:border-amber-500 focus:bg-white focus:ring-2 focus:ring-amber-500/20 transition"
+              className="w-full bg-slate-50/70 border border-slate-200 rounded-xl py-2 sm:py-2.5 pl-9 pr-3 text-xs text-slate-900 font-semibold outline-none focus:border-amber-500 focus:bg-white focus:ring-2 focus:ring-amber-500/20 transition"
             />
           </div>
         </div>
 
         {/* Phone Field */}
         <div>
-          <label className="block text-slate-700 font-extrabold mb-1.5 text-xs">
+          <label className="block text-slate-700 font-extrabold mb-1 text-xs">
             {isAr ? 'رقم الهاتف المحمول *' : isTr ? 'Cep Telefonu *' : 'Phone Number *'}
           </label>
           <InternationalPhoneInput
@@ -550,7 +515,7 @@ export const UnifiedAddressForm: React.FC<UnifiedAddressFormProps> = ({
       {/* Optional Email Row */}
       {showEmail && (
         <div>
-          <label className="block text-slate-700 font-extrabold mb-1.5 text-xs">
+          <label className="block text-slate-700 font-extrabold mb-1 text-xs">
             {isAr ? 'البريد الإلكتروني *' : isTr ? 'E-posta Adresi *' : 'Email Address *'}
           </label>
           <div className="relative">
@@ -563,7 +528,7 @@ export const UnifiedAddressForm: React.FC<UnifiedAddressFormProps> = ({
               disabled={disabled || isEmailReadOnly}
               value={values.email || ''}
               onChange={(e) => updateField('email', e.target.value)}
-              className={`w-full border rounded-xl py-2.5 pl-9 pr-3 text-xs text-slate-900 font-semibold outline-none transition ${
+              className={`w-full border rounded-xl py-2 sm:py-2.5 pl-9 pr-3 text-xs text-slate-900 font-semibold outline-none transition ${
                 isEmailReadOnly 
                   ? 'bg-slate-100/80 border-slate-200 text-slate-600 cursor-not-allowed' 
                   : 'bg-slate-50/70 border-slate-200 focus:border-amber-500 focus:bg-white focus:ring-2 focus:ring-amber-500/20'
@@ -574,10 +539,10 @@ export const UnifiedAddressForm: React.FC<UnifiedAddressFormProps> = ({
       )}
 
       {/* 2. Country & City (İl) & District (İlçe) - Turkish Address Hierarchy */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5 pt-1">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 sm:gap-3.5">
         {/* Country (Fixed/Select) */}
         <div>
-          <label className="block text-slate-700 font-extrabold mb-1.5 text-xs">
+          <label className="block text-slate-700 font-extrabold mb-1 text-xs">
             {isAr ? 'الدولة / البلد *' : isTr ? 'Ülke *' : 'Country *'}
           </label>
           <select
@@ -598,7 +563,7 @@ export const UnifiedAddressForm: React.FC<UnifiedAddressFormProps> = ({
                 street: ''
               });
             }}
-            className="w-full bg-slate-50/70 border border-slate-200 rounded-xl py-2.5 px-3 text-xs text-slate-900 font-semibold outline-none focus:border-amber-500 focus:bg-white transition"
+            className="w-full bg-slate-50/70 border border-slate-200 rounded-xl py-2 sm:py-2.5 px-3 text-xs text-slate-900 font-semibold outline-none focus:border-amber-500 focus:bg-white transition"
           >
             {ALL_COUNTRIES.map((c) => (
               <option key={c.code} value={c.code}>
@@ -610,7 +575,7 @@ export const UnifiedAddressForm: React.FC<UnifiedAddressFormProps> = ({
 
         {/* City (İl) with Autocomplete Dropdown */}
         <div ref={cityRef} className={`relative ${cityDropdownOpen ? 'z-50' : 'z-20'}`}>
-          <label className="block text-slate-700 font-extrabold mb-1.5 text-xs">
+          <label className="block text-slate-700 font-extrabold mb-1 text-xs">
             {isAr ? 'المدينة / الولاية (İl) *' : isTr ? 'İl *' : 'City / Province *'}
           </label>
           <div className="relative">
@@ -642,7 +607,7 @@ export const UnifiedAddressForm: React.FC<UnifiedAddressFormProps> = ({
                 setStreetSearch('');
                 setCityDropdownOpen(true);
               }}
-              className="w-full bg-slate-50/70 border border-slate-200 rounded-xl py-2.5 pl-8 pr-8 text-xs text-slate-900 font-semibold outline-none focus:border-amber-500 focus:bg-white focus:ring-2 focus:ring-amber-500/20 transition"
+              className="w-full bg-slate-50/70 border border-slate-200 rounded-xl py-2 sm:py-2.5 pl-8 pr-8 text-xs text-slate-900 font-semibold outline-none focus:border-amber-500 focus:bg-white focus:ring-2 focus:ring-amber-500/20 transition"
             />
             <button
               type="button"
@@ -694,7 +659,7 @@ export const UnifiedAddressForm: React.FC<UnifiedAddressFormProps> = ({
 
         {/* District (İlçe) with Autocomplete Dropdown */}
         <div ref={districtRef} className={`relative ${districtDropdownOpen ? 'z-50' : 'z-20'}`}>
-          <label className="block text-slate-700 font-extrabold mb-1.5 text-xs">
+          <label className="block text-slate-700 font-extrabold mb-1 text-xs">
             {isAr ? 'المقاطعة / المنطقة (İlçe) *' : isTr ? 'İlçe *' : 'District *'}
           </label>
           <div className="relative">
@@ -713,7 +678,7 @@ export const UnifiedAddressForm: React.FC<UnifiedAddressFormProps> = ({
                 updateField('district', text);
                 setDistrictDropdownOpen(true);
               }}
-              className="w-full bg-slate-50/70 border border-slate-200 rounded-xl py-2.5 pl-8 pr-8 text-xs text-slate-900 font-semibold outline-none focus:border-amber-500 focus:bg-white focus:ring-2 focus:ring-amber-500/20 transition"
+              className="w-full bg-slate-50/70 border border-slate-200 rounded-xl py-2 sm:py-2.5 pl-8 pr-8 text-xs text-slate-900 font-semibold outline-none focus:border-amber-500 focus:bg-white focus:ring-2 focus:ring-amber-500/20 transition"
             />
             <button
               type="button"
@@ -763,10 +728,10 @@ export const UnifiedAddressForm: React.FC<UnifiedAddressFormProps> = ({
       </div>
 
       {/* 3. Neighborhood (Mahalle) & Street (Cadde/Sokak) Row */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 sm:gap-3.5">
         {/* Neighborhood (Mahalle) with Autocomplete Dropdown */}
         <div ref={neighborhoodRef} className={`relative ${neighborhoodDropdownOpen ? 'z-40' : 'z-10'}`}>
-          <label className="block text-slate-700 font-extrabold mb-1.5 text-xs">
+          <label className="block text-slate-700 font-extrabold mb-1 text-xs">
             {isAr ? 'الحي / المحلة (Mahalle) *' : isTr ? 'Mahalle *' : 'Neighborhood *'}
           </label>
           <div className="relative">
@@ -785,7 +750,7 @@ export const UnifiedAddressForm: React.FC<UnifiedAddressFormProps> = ({
                 updateField('neighborhood', text);
                 setNeighborhoodDropdownOpen(true);
               }}
-              className="w-full bg-slate-50/70 border border-slate-200 rounded-xl py-2.5 pl-8 pr-8 text-xs text-slate-900 font-semibold outline-none focus:border-amber-500 focus:bg-white focus:ring-2 focus:ring-amber-500/20 transition"
+              className="w-full bg-slate-50/70 border border-slate-200 rounded-xl py-2 sm:py-2.5 pl-8 pr-8 text-xs text-slate-900 font-semibold outline-none focus:border-amber-500 focus:bg-white focus:ring-2 focus:ring-amber-500/20 transition"
             />
             <button
               type="button"
@@ -831,7 +796,7 @@ export const UnifiedAddressForm: React.FC<UnifiedAddressFormProps> = ({
 
         {/* Street (Cadde / Sokak) with Autocomplete Dropdown */}
         <div ref={streetRef} className={`relative ${streetDropdownOpen ? 'z-40' : 'z-10'}`}>
-          <label className="block text-slate-700 font-extrabold mb-1.5 text-xs">
+          <label className="block text-slate-700 font-extrabold mb-1 text-xs">
             {isAr ? 'الشارع (Cadde / Sokak)' : isTr ? 'Cadde / Sokak' : 'Street'}
           </label>
           <div className="relative">
@@ -849,7 +814,7 @@ export const UnifiedAddressForm: React.FC<UnifiedAddressFormProps> = ({
                 updateField('street', text);
                 setStreetDropdownOpen(true);
               }}
-              className="w-full bg-slate-50/70 border border-slate-200 rounded-xl py-2.5 pl-8 pr-8 text-xs text-slate-900 font-semibold outline-none focus:border-amber-500 focus:bg-white focus:ring-2 focus:ring-amber-500/20 transition"
+              className="w-full bg-slate-50/70 border border-slate-200 rounded-xl py-2 sm:py-2.5 pl-8 pr-8 text-xs text-slate-900 font-semibold outline-none focus:border-amber-500 focus:bg-white focus:ring-2 focus:ring-amber-500/20 transition"
             />
             <button
               type="button"
@@ -891,9 +856,9 @@ export const UnifiedAddressForm: React.FC<UnifiedAddressFormProps> = ({
       </div>
 
       {/* 4. Building & Door / Floor Row */}
-      <div className="grid grid-cols-2 gap-3.5">
+      <div className="grid grid-cols-2 gap-2.5 sm:gap-3.5">
         <div>
-          <label className="block text-slate-700 font-extrabold mb-1.5 text-xs">
+          <label className="block text-slate-700 font-extrabold mb-1 text-xs">
             {isAr ? 'رقم البناء (Bina No)' : isTr ? 'Bina No' : 'Building No'}
           </label>
           <input
@@ -901,12 +866,12 @@ export const UnifiedAddressForm: React.FC<UnifiedAddressFormProps> = ({
             disabled={disabled}
             value={values.buildingNo || ''}
             onChange={(e) => updateField('buildingNo', e.target.value)}
-            className="w-full bg-slate-50/70 border border-slate-200 rounded-xl py-2.5 px-3 text-xs text-slate-900 font-semibold outline-none focus:border-amber-500 focus:bg-white transition"
+            className="w-full bg-slate-50/70 border border-slate-200 rounded-xl py-2 sm:py-2.5 px-3 text-xs text-slate-900 font-semibold outline-none focus:border-amber-500 focus:bg-white transition"
           />
         </div>
 
         <div>
-          <label className="block text-slate-700 font-extrabold mb-1.5 text-xs">
+          <label className="block text-slate-700 font-extrabold mb-1 text-xs">
             {isAr ? 'رقم الشقة / الطابق (Daire / Kat)' : isTr ? 'Daire / Kat' : 'Door / Floor'}
           </label>
           <input
@@ -914,34 +879,55 @@ export const UnifiedAddressForm: React.FC<UnifiedAddressFormProps> = ({
             disabled={disabled}
             value={values.doorNo || ''}
             onChange={(e) => updateField('doorNo', e.target.value)}
-            className="w-full bg-slate-50/70 border border-slate-200 rounded-xl py-2.5 px-3 text-xs text-slate-900 font-semibold outline-none focus:border-amber-500 focus:bg-white transition"
+            className="w-full bg-slate-50/70 border border-slate-200 rounded-xl py-2 sm:py-2.5 px-3 text-xs text-slate-900 font-semibold outline-none focus:border-amber-500 focus:bg-white transition"
           />
         </div>
       </div>
 
       {/* 5. Detailed Address Textarea */}
       <div>
-        <label className="block text-slate-700 font-extrabold mb-1.5 text-xs">
-          {isAr ? 'العنوان التفصيلي وملاحظات التوصيل للشحن *' : isTr ? 'Detaylı Teslimat Adresi ve Kargo Notu *' : 'Full Detailed Address & Delivery Notes *'}
-        </label>
+        <div className="flex items-center justify-between mb-1 flex-wrap gap-2">
+          <label className="text-slate-700 font-extrabold text-xs">
+            {isAr ? 'العنوان التفصيلي وملاحظات التوصيل للشحن *' : isTr ? 'Detaylı Teslimat Adresi ve Kargo Notu *' : 'Full Detailed Address & Delivery Notes *'}
+          </label>
+          <button
+            type="button"
+            onClick={handleAutoLocate}
+            disabled={isDetectingLocation || disabled}
+            className="px-2.5 py-1 bg-blue-50 hover:bg-blue-100 active:scale-95 text-blue-700 border border-blue-200/80 hover:border-blue-300 font-extrabold text-[11px] rounded-lg transition-all flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+            title={isAr ? 'تحديد موقلك الجغرافي تلقائياً' : isTr ? 'Konumunuzu Otomatik Bulun' : 'Auto Detect GPS Location'}
+          >
+            {isDetectingLocation ? (
+              <>
+                <i className="fas fa-spinner fa-spin text-[10px]"></i>
+                <span>{isAr ? 'جاري التحديد...' : isTr ? 'Belirleniyor...' : 'Locating...'}</span>
+              </>
+            ) : (
+              <>
+                <i className="fas fa-location-crosshairs text-blue-600 text-[10px]"></i>
+                <span>{isAr ? 'تحديد موقعي (GPS)' : isTr ? 'GPS ile Konum Bul' : 'Auto GPS'}</span>
+              </>
+            )}
+          </button>
+        </div>
         <textarea
           required
-          rows={3}
+          rows={2}
           disabled={disabled}
           value={values.fullAddress || ''}
           onChange={(e) => updateField('fullAddress', e.target.value)}
-          className="w-full bg-slate-50/70 border border-slate-200 rounded-xl py-2.5 px-3 text-xs text-slate-900 font-medium outline-none focus:border-amber-500 focus:bg-white focus:ring-2 focus:ring-amber-500/20 transition resize-none"
+          className="w-full bg-slate-50/70 border border-slate-200 rounded-xl py-2 sm:py-2.5 px-3 text-xs text-slate-900 font-medium outline-none focus:border-amber-500 focus:bg-white focus:ring-2 focus:ring-amber-500/20 transition resize-none"
         />
       </div>
 
       {/* Optional Action Button */}
       {showSaveButton && onSave && (
-        <div className="pt-2">
+        <div className="pt-1.5">
           <button
             type="button"
             onClick={onSave}
             disabled={isLoading || disabled}
-            className="w-full bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-600 hover:to-orange-700 active:scale-98 text-slate-950 font-black text-xs sm:text-sm py-3 px-6 rounded-xl shadow-md transition flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+            className="w-full bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-600 hover:to-orange-700 active:scale-98 text-slate-950 font-black text-xs sm:text-sm py-2.5 sm:py-3 px-6 rounded-xl shadow-md transition flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
           >
             {isLoading ? (
               <>

@@ -35,7 +35,7 @@ export const ProcessWorkflow: React.FC<{ lang: Lang; siteConfig?: SiteConfig }> 
           <span className="text-orange-500 font-extrabold text-xs uppercase tracking-widest mb-3 block">
             {sectionBadge}
           </span>
-          <h2 className="text-3xl md:text-4xl font-black text-slate-800 tracking-tight">
+          <h2 className="text-xl md:text-2xl font-extrabold text-slate-900 tracking-tight">
             {sectionHeading}
           </h2>
           <div className="w-16 h-1 bg-gradient-to-r from-orange-500 to-amber-500 mx-auto rounded-full mt-4"></div>
@@ -83,7 +83,7 @@ export const ProcessWorkflow: React.FC<{ lang: Lang; siteConfig?: SiteConfig }> 
             
             <div>
               {/* Dynamic SVG Icon */}
-              <div className="w-14 h-14 bg-blue-50 rounded-2xl flex items-center justify-center text-blue-500 mb-6 group-hover:scale-110 group-hover:bg-blue-500 group-hover:text-white transition-all duration-300">
+              <div className="w-14 h-14 bg-slate-100 rounded-2xl flex items-center justify-center text-slate-800 mb-6 group-hover:scale-110 group-hover:bg-slate-900 group-hover:text-white transition-all duration-300">
                 <svg className="w-7 h-7" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
                   <path strokeLinecap="round" strokeLinejoin="round" d="M19.428 15.428a2 2 0 00-1.022-.547l-2.387-.477a6 6 0 00-3.86.517l-.318.158a6 6 0 01-3.86.517L6.05 15.21a2 2 0 00-1.806.547M8 4h8l-1 1v5.172a2 2 0 00.586 1.414l5 5c1.26 1.26.367 3.414-1.415 3.414H4.828c-1.782 0-2.674-2.154-1.414-3.414l5-5A2 2 0 009 10.172V5L8 4z" />
                 </svg>
@@ -98,7 +98,7 @@ export const ProcessWorkflow: React.FC<{ lang: Lang; siteConfig?: SiteConfig }> 
               </p>
             </div>
 
-            <div className="pt-2 border-t border-slate-50 text-xs font-bold text-blue-500 flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity duration-300">
+            <div className="pt-2 border-t border-slate-50 text-xs font-bold text-slate-800 flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity duration-300">
               {isAr ? 'أعلى معايير الجودة' : 'En Yüksek Kalite'}
               <i className={`fas ${isAr ? 'fa-chevron-left' : 'fa-chevron-right'} text-[10px]`}></i>
             </div>
@@ -141,7 +141,7 @@ export const ProcessWorkflow: React.FC<{ lang: Lang; siteConfig?: SiteConfig }> 
         <div className="relative rounded-[32px] overflow-hidden bg-slate-900 text-white p-8 md:p-14 shadow-2xl">
           {/* Glowing Radial Gradients */}
           <div className="absolute top-0 right-0 w-96 h-96 bg-gradient-to-br from-amber-500/20 to-transparent rounded-full blur-3xl -translate-y-1/2 translate-x-1/3 pointer-events-none"></div>
-          <div className="absolute bottom-0 left-0 w-96 h-96 bg-gradient-to-tr from-blue-500/10 to-transparent rounded-full blur-3xl translate-y-1/2 -translate-x-1/3 pointer-events-none"></div>
+          <div className="absolute bottom-0 left-0 w-96 h-96 bg-gradient-to-tr from-orange-500/10 to-transparent rounded-full blur-3xl translate-y-1/2 -translate-x-1/3 pointer-events-none"></div>
           
           <div className="relative z-10 grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
             <div className="lg:col-span-8 text-center lg:text-start">
@@ -150,13 +150,13 @@ export const ProcessWorkflow: React.FC<{ lang: Lang; siteConfig?: SiteConfig }> 
                 {isAr ? 'الخبرة والإتقان' : 'Deneyim ve Kusursuzluk'}
               </span>
               
-              <h3 className="text-2xl md:text-3.5xl font-black tracking-tight leading-tight mb-4">
+              <h3 className="text-xl md:text-2xl font-extrabold text-white tracking-normal leading-snug mb-4">
                 {isAr 
                   ? 'الخبرة والإتقان هما أساس كل خدمة نقدمها' 
                   : 'Deneyim ve Kusursuzluk, Sunduğumuz Her Hizmetin Temelidir'}
               </h3>
               
-              <p className="text-slate-300 text-sm md:text-base leading-relaxed max-w-2xl font-medium">
+              <p className="text-slate-200 text-sm md:text-base leading-relaxed max-w-2xl font-medium">
                 {isAr
                   ? 'ننصحك بالاستثمار في الهوية البصرية الاحترافية لمنتجاتك لبناء حضور قوي وقاعدة عملاء حقيقية تدوم طويلاً، مع خدمات تسويق إلكتروني متميزة لضمان ريادتك.'
                   : 'Güçlü bir marka varlığı oluşturmak, pazarlama faaliyetlerinizi ileriye taşımak ve kalıcı bir müşteri kitlesi edinmek için ürünlerinizin kurumsal kimliğine yatırım yapmanızı öneriyoruz.'}

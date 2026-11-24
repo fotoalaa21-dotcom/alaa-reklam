@@ -175,7 +175,7 @@ export const FeedbackPage: React.FC<FeedbackPageProps> = ({ lang, orderId, setPa
   if (isLoading) {
     return (
       <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center py-12 px-4 text-center">
-        <div className="w-12 h-12 border-4 border-[#203a54] border-t-transparent rounded-full animate-spin mb-4"></div>
+        <div className="w-12 h-12 border-4 border-slate-900 border-t-transparent rounded-full animate-spin mb-4"></div>
         <p className="text-slate-500 text-sm font-bold">
           {lang === 'ar' ? 'جاري تحميل صفحة التقييم وتأكيد الاستلام...' : 'Değerlendirme ve teslimat onay sayfası yükleniyor...'}
         </p>
@@ -190,7 +190,7 @@ export const FeedbackPage: React.FC<FeedbackPageProps> = ({ lang, orderId, setPa
         <p className="text-slate-800 text-sm font-bold max-w-md">{errorMsg}</p>
         <button
           onClick={() => setPage('home')}
-          className="mt-6 px-6 py-2.5 bg-[#203a54] text-white text-xs font-black rounded-xl transition hover:bg-slate-800 cursor-pointer"
+          className="mt-6 px-6 py-2.5 bg-slate-900 text-white text-xs font-black rounded-xl transition hover:bg-slate-800 cursor-pointer"
         >
           {lang === 'ar' ? 'العودة للرئيسية' : 'Anasayfaya Dön'}
         </button>
@@ -202,7 +202,7 @@ export const FeedbackPage: React.FC<FeedbackPageProps> = ({ lang, orderId, setPa
     <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center py-12 px-4">
       <div className="w-full max-w-md bg-white rounded-3xl border border-slate-100 shadow-xl overflow-hidden animate-fade-in">
         {/* Brand Banner */}
-        <div className="bg-[#203a54] p-6 text-center text-white relative">
+        <div className="bg-slate-900 p-6 text-center text-white relative">
           <div className="absolute top-4 left-4 right-4 flex justify-between items-center">
             <span className="text-[10px] font-mono tracking-widest text-slate-300">ALAA REKLAM</span>
             <span className="text-[10px] font-bold text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-full">
@@ -295,7 +295,7 @@ export const FeedbackPage: React.FC<FeedbackPageProps> = ({ lang, orderId, setPa
                     </button>
                   </div>
 
-                  <span className="text-[9px] text-slate-400 font-bold block">
+                  <span className="text-[11px] text-slate-400 font-bold block">
                     {lang === 'ar' ? '* صالح للاستخدام مرة واحدة خلال 7 أيام' : '* 7 gün boyunca geçerli tek kullanımlık kod'}
                   </span>
                 </div>
@@ -312,7 +312,7 @@ export const FeedbackPage: React.FC<FeedbackPageProps> = ({ lang, orderId, setPa
 
               <button
                 onClick={() => setPage('home')}
-                className="w-full mt-4 py-3 bg-[#203a54] hover:bg-slate-800 text-white text-xs font-black rounded-xl transition cursor-pointer"
+                className="w-full mt-4 py-3 bg-slate-900 hover:bg-slate-800 text-white text-xs font-black rounded-xl transition cursor-pointer"
               >
                 {lang === 'ar' ? 'الذهاب للمتجر' : 'Mağazaya Git'}
               </button>
@@ -346,18 +346,18 @@ export const FeedbackPage: React.FC<FeedbackPageProps> = ({ lang, orderId, setPa
 
               {order && (
                 <div className="bg-slate-50 rounded-2xl p-4 border border-slate-100 text-start space-y-2">
-                  <span className="text-[9px] text-slate-400 font-black block">
+                  <span className="text-[11px] text-slate-400 font-black block">
                     {lang === 'ar' ? 'محتويات طلبك:' : 'Sipariş İçeriği:'}
                   </span>
                   {order.items.map((item, index) => (
                     <div key={index} className="flex justify-between items-center text-xs text-slate-700">
                       <span>{item.productName} <span className="text-[10px] text-slate-400">({item.quantity}x)</span></span>
-                      <span className="font-bold text-slate-800">{item.price} TL</span>
+                      <span dir="ltr" className="font-bold text-slate-800">{item.price} TL</span>
                     </div>
                   ))}
                   <div className="border-t border-slate-200/50 pt-2 flex justify-between items-center text-xs font-black text-slate-800">
                     <span>{lang === 'ar' ? 'الإجمالي:' : 'Toplam:'}</span>
-                    <span className="text-blue-600">{order.totalAmount} TL</span>
+                    <span dir="ltr" className="text-blue-600">{order.totalAmount} TL</span>
                   </div>
                 </div>
               )}
@@ -447,7 +447,7 @@ export const FeedbackPage: React.FC<FeedbackPageProps> = ({ lang, orderId, setPa
               <button
                 type="submit"
                 disabled={isSubmitting}
-                className="w-full py-4 bg-[#203a54] hover:bg-slate-800 text-white text-xs font-black rounded-2xl shadow-lg shadow-slate-900/10 flex items-center justify-center gap-2 transition disabled:opacity-50 cursor-pointer"
+                className="w-full py-4 bg-slate-900 hover:bg-slate-800 text-white text-xs font-black rounded-2xl shadow-lg shadow-slate-900/10 flex items-center justify-center gap-2 transition disabled:opacity-50 cursor-pointer"
               >
                 {isSubmitting ? (
                   <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin"></div>

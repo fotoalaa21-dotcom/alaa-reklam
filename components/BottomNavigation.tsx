@@ -84,13 +84,14 @@ const BottomNavigation: React.FC<BottomNavigationProps> = ({
               onMouseEnter={() => onPrefetchPage?.(item.page)}
               onTouchStart={() => onPrefetchPage?.(item.page)}
               onFocus={() => onPrefetchPage?.(item.page)}
+              aria-label={label}
               className="flex flex-col items-center justify-center h-full w-full relative group cursor-pointer select-none active:scale-95 transition-transform duration-100"
             >
               {/* Animated Top Active Dot / Line */}
               {isActive && (
                 <motion.div
                   layoutId="activeTabGlow"
-                  className="absolute top-0 w-8 h-1 bg-[#f27a1a] rounded-b-full shadow-xs"
+                  className="absolute top-0 w-8 h-1 bg-brand rounded-b-full shadow-xs"
                   transition={{ type: 'spring', stiffness: 400, damping: 30 }}
                 />
               )}
@@ -104,7 +105,7 @@ const BottomNavigation: React.FC<BottomNavigationProps> = ({
                   }}
                   transition={{ type: 'spring', stiffness: 350, damping: 25 }}
                   className={`px-2.5 py-0.5 rounded-xl transition-colors duration-200 flex items-center justify-center relative ${
-                    isActive ? 'bg-orange-50 text-[#f27a1a]' : 'text-slate-400 group-hover:text-slate-600'
+                    isActive ? 'bg-orange-50 text-brand' : 'text-slate-400 group-hover:text-slate-600'
                   }`}
                 >
                   <i className={`fas ${item.icon} text-base sm:text-lg`} />
@@ -116,7 +117,7 @@ const BottomNavigation: React.FC<BottomNavigationProps> = ({
                       initial={{ scale: 0.5, opacity: 0 }}
                       animate={{ scale: 1, opacity: 1 }}
                       transition={{ type: 'spring', stiffness: 500, damping: 20 }}
-                      className="absolute -top-1.5 -right-2 bg-[#f27a1a] text-white text-[9px] font-black min-w-[1.125rem] h-4 px-1 rounded-full flex items-center justify-center border-2 border-white shadow-xs"
+                      className="absolute -top-1.5 -right-2 bg-brand text-white text-[11px] font-black min-w-[1.125rem] h-4 px-1 rounded-full flex items-center justify-center border-2 border-white shadow-xs"
                     >
                       {item.badge}
                     </motion.span>
@@ -129,7 +130,7 @@ const BottomNavigation: React.FC<BottomNavigationProps> = ({
                     fontWeight: isActive ? 800 : 500,
                   }}
                   className={`text-[10px] mt-0.5 tracking-tight transition-colors duration-200 ${
-                    isActive ? 'text-[#f27a1a]' : 'text-slate-400'
+                    isActive ? 'text-brand' : 'text-slate-400'
                   }`}
                 >
                   {label}

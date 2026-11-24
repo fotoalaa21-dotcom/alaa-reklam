@@ -15,10 +15,12 @@ interface FavoritesDrawerProps {
 const FavoritesDrawer: React.FC<FavoritesDrawerProps> = ({ isOpen, onClose, favorites, lang, toggleFavorite, onOpenModal }) => {
   
   // Filter products based on favorites IDs
-  const favoriteProducts = PRODUCTS_DB.filter(p => favorites.some(f => String(f) === String(p.id)));
+  const favoriteProducts = PRODUCTS_DB.filter(p =>
+    favorites.some(f => String(f) === String(p.id) || (p.sku && String(f) === String(p.sku)))
+  );
 
   const handleImageError = (e: React.SyntheticEvent<HTMLImageElement, Event>) => {
-    e.currentTarget.src = "https://placehold.co/600x400/f1f5f9/1e3a8a?text=Foto+Alaa";
+    e.currentTarget.src = "https://placehold.co/600x400/f1f5f9/18181b?text=Foto+Alaa";
     e.currentTarget.onerror = null;
   };
 
@@ -35,7 +37,7 @@ const FavoritesDrawer: React.FC<FavoritesDrawerProps> = ({ isOpen, onClose, favo
             <h2 className="font-bold text-lg flex items-center gap-2">
                 <i className="fas fa-heart"></i>
                 {lang === 'ar' ? 'قائمة المفضلة' : 'Favorilerim'} 
-                <span className="bg-white/20 text-sm px-2 py-0.5 rounded-full">{favorites.length}</span>
+                <span className="bg-white/20 text-sm px-2 py-0.5 rounded-full">{favoriteProducts.length}</span>
             </h2>
             <button 
               onClick={onClose} 
@@ -54,7 +56,7 @@ const FavoritesDrawer: React.FC<FavoritesDrawerProps> = ({ isOpen, onClose, favo
                     </div>
                     <p className="font-black text-slate-800 text-base">{lang === 'ar' ? 'المس القلب' : 'Kalbe Dokunun'}</p>
                     <p className="text-xs text-slate-500 leading-relaxed px-2">{lang === 'ar' ? 'احتفظ بكل ما يعجبك في مكان واحد؛ وتلقَّ إشعارات عن أيّ خصومات على مفضلاتك.' : 'Beğendiğiniz tüm ürünleri tek bir yerde saklayın; favorilerinizdeki indirimlerden anında haberdar olun.'}</p>
-                    <button onClick={onClose} className="mt-2 bg-[#f27a1a] hover:bg-orange-600 text-white font-black text-xs px-6 py-3 rounded-xl shadow-md transition cursor-pointer">
+                    <button onClick={onClose} className="mt-2 bg-brand hover:bg-orange-600 text-white font-black text-xs px-6 py-3 rounded-xl shadow-md transition cursor-pointer">
                         {lang === 'ar' ? 'متابعة التسوّق' : 'Alışverişe Devam Et'}
                     </button>
                 </div>

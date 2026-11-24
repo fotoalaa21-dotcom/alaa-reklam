@@ -18,6 +18,7 @@ import {
   validateCustomerOrderAction 
 } from '../utils/permissions';
 import { User, Product, Order } from '../types';
+import { CONTACT_INFO } from '../constants';
 
 let totalTests = 0;
 let passedTests = 0;
@@ -42,7 +43,7 @@ const cashierUser: User = {
   id: 'usr_cashier',
   name: 'كاشير الفرع',
   email: 'cashier@alaareklam.com',
-  phone: '+905360618314',
+  phone: CONTACT_INFO.phone,
   role: 'cashier',
   isAdmin: false
 };
@@ -51,7 +52,7 @@ const salesUser: User = {
   id: 'usr_sales',
   name: 'موظف مبيعات',
   email: 'sales@alaareklam.com',
-  phone: '+905360618314',
+  phone: CONTACT_INFO.phone,
   role: 'sales',
   isAdmin: false
 };
@@ -60,7 +61,7 @@ const supportUser: User = {
   id: 'usr_support',
   name: 'موظف خدمة عملاء',
   email: 'support@alaareklam.com',
-  phone: '+905360618314',
+  phone: CONTACT_INFO.phone,
   role: 'support',
   isAdmin: false
 };
@@ -69,7 +70,7 @@ const contentManagerUser: User = {
   id: 'usr_content',
   name: 'مدير المحتوى',
   email: 'content@alaareklam.com',
-  phone: '+905360618314',
+  phone: CONTACT_INFO.phone,
   role: 'content_manager',
   isAdmin: false
 };
@@ -78,7 +79,7 @@ const viewerUser: User = {
   id: 'usr_viewer',
   name: 'مشاهد ومراقب',
   email: 'viewer@alaareklam.com',
-  phone: '+905360618314',
+  phone: CONTACT_INFO.phone,
   role: 'viewer',
   isAdmin: false
 };
@@ -87,7 +88,7 @@ const customerUser: User = {
   id: 'usr_customer_123',
   name: 'الزبون أحمد',
   email: 'ahmad@gmail.com',
-  phone: '+905360618314',
+  phone: CONTACT_INFO.phone,
   role: 'customer',
   isAdmin: false
 };
@@ -96,7 +97,7 @@ const financeUser: User = {
   id: 'usr_finance',
   name: 'المسؤول المالي',
   email: 'finance@alaareklam.com',
-  phone: '+905360618314',
+  phone: CONTACT_INFO.phone,
   role: 'finance',
   isAdmin: false
 };
@@ -105,7 +106,7 @@ const superAdminUser: User = {
   id: 'usr_super_admin',
   name: 'المدير العام',
   email: 'admin@alaareklam.com',
-  phone: '+905360618314',
+  phone: CONTACT_INFO.phone,
   role: 'super_admin',
   isAdmin: true
 };

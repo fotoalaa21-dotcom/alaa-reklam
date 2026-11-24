@@ -18,7 +18,7 @@ export function getOptimizedImageUrl(
   options: ImageOptimizationOptions = {}
 ): string {
   if (!rawUrl || typeof rawUrl !== 'string' || rawUrl.trim() === '') {
-    return 'https://placehold.co/600x400/f8fafc/1e293b?text=Alaa+Reklam';
+    return 'https://placehold.co/600x400/f8fafc/18181b?text=Alaa+Reklam';
   }
 
   let url = rawUrl.trim();

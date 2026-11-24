@@ -153,7 +153,7 @@ export const AdminSettingsPage: React.FC<AdminSettingsPageProps> = ({ lang, show
             SAAS_SECRET_KEY: ''
           }));
           if (remoteData.lastUpdated) {
-            setLastSavedAt(new Date(remoteData.lastUpdated).toLocaleTimeString(isAr ? 'ar-EG' : 'tr-TR'));
+            setLastSavedAt(new Date(remoteData.lastUpdated).toLocaleTimeString(isAr ? 'ar-EG-u-nu-latn' : 'tr-TR'));
           }
         }
       } catch (err) {
@@ -176,7 +176,7 @@ export const AdminSettingsPage: React.FC<AdminSettingsPageProps> = ({ lang, show
               SAAS_SECRET_KEY: prev.SAAS_SECRET_KEY
             }));
             if (remoteData.lastUpdated) {
-              setLastSavedAt(new Date(remoteData.lastUpdated).toLocaleTimeString(isAr ? 'ar-EG' : 'tr-TR'));
+              setLastSavedAt(new Date(remoteData.lastUpdated).toLocaleTimeString(isAr ? 'ar-EG-u-nu-latn' : 'tr-TR'));
             }
           }
         });
@@ -531,7 +531,7 @@ export const AdminSettingsPage: React.FC<AdminSettingsPageProps> = ({ lang, show
       // Refresh secrets status
       await fetchSecretsStatus();
 
-      const timeStr = new Date(now).toLocaleTimeString(isAr ? 'ar-EG' : 'tr-TR');
+      const timeStr = new Date(now).toLocaleTimeString(isAr ? 'ar-EG-u-nu-latn' : 'tr-TR');
       setLastSavedAt(timeStr);
 
       showToast(
@@ -621,7 +621,7 @@ export const AdminSettingsPage: React.FC<AdminSettingsPageProps> = ({ lang, show
                     : (isAr ? 'الخدمة متوقفة ❌' : 'Çalışmıyor ❌')}
                 </span>
                 {currentVerification.latency && (
-                  <span className="text-[9px] font-mono text-slate-400">({currentVerification.latency}ms)</span>
+                  <span className="text-[11px] font-mono text-slate-400">({currentVerification.latency}ms)</span>
                 )}
               </div>
             </div>

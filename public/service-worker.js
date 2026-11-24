@@ -1,15 +1,12 @@
-const CACHE_NAME = 'alaa-reklam-v2';
-const STATIC_CACHE_NAME = 'alaa-static-v2';
-const IMAGE_CACHE_NAME = 'alaa-images-v2';
+const CACHE_NAME = 'alaa-reklam-v3';
+const STATIC_CACHE_NAME = 'alaa-static-v3';
+const IMAGE_CACHE_NAME = 'alaa-images-v3';
 
-// Essential Static Assets to Cache
+// Essential Static Assets to Cache (same-origin only)
 const CORE_STATIC_ASSETS = [
   '/',
-  '/index.html',
   '/manifest.json',
-  '/icon.svg',
-  'https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css',
-  'https://fonts.googleapis.com/css2?family=Cairo:wght@300;400;600;700;800&family=Roboto:wght@300;400;500;700&display=swap'
+  '/icon.svg'
 ];
 
 // Max items in image cache to prevent storage bloat
@@ -32,10 +29,9 @@ async function trimCache(cacheName, maxItems) {
 self.addEventListener('install', (event) => {
   event.waitUntil(
     (async () => {
-      console.log('[SW] Installing enhanced Service Worker...');
+      console.log('[SW] Installing enhanced Service Worker v3...');
       const cache = await caches.open(STATIC_CACHE_NAME);
       
-      // Resilient caching: add assets individually so one failure does not break installation
       await Promise.allSettled(
         CORE_STATIC_ASSETS.map(async (url) => {
           try {
@@ -49,7 +45,6 @@ self.addEventListener('install', (event) => {
         })
       );
       
-      // Immediately activate
       return self.skipWaiting();
     })()
   );
@@ -91,6 +86,12 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
+  // NEVER intercept cross-origin CDN styles, Google Fonts, FontAwesome, or external images
+  // Letting the browser handle cross-origin assets directly avoids CSP/CORS/opaque cache issues
+  if (url.origin !== self.location.origin) {
+    return;
+  }
+
   // CRITICAL: NEVER intercept Vite dev server, HMR, or AI Studio control plane requests
   if (
     url.pathname.startsWith('/@') ||
@@ -98,34 +99,31 @@ self.addEventListener('fetch', (event) => {
     url.pathname.includes('/@fs/') ||
     url.pathname.includes('__vite_ping') ||
     url.pathname.includes('hot-update') ||
-    url.pathname.includes('__aistudio_internal')
+    url.pathname.includes('__aistudio_internal') ||
+    url.pathname.startsWith('/src/') ||
+    url.pathname.startsWith('/node_modules/')
   ) {
     return; // Let browser fetch directly from server without SW interference
   }
 
   // 🔒 NETWORK ONLY (Strictly No SW Caching for Private & Financial Routes/Endpoints)
   const isPrivateNetworkOnly = 
+    Boolean(request.headers.get('authorization')) ||
     url.pathname.startsWith('/api/') ||
     url.pathname.includes('checkout') ||
     url.pathname.includes('/profile') ||
     url.pathname.includes('/orders') ||
     url.pathname.includes('/payment') ||
-    url.pathname.includes('/admin') ||
-    url.hostname.includes('firestore.googleapis.com') ||
-    url.hostname.includes('identitytoolkit.googleapis.com') ||
-    url.hostname.includes('securetoken.googleapis.com');
+    url.pathname.includes('/admin');
 
   if (isPrivateNetworkOnly) {
     return; // Let browser fetch directly from network with fresh auth headers & no SW caching
   }
 
-  // Strategy A: Critical Images (Unsplash, Placehold.co, Product CDN, Local SVG/PNG/JPG)
+  // Strategy A: Local Static Images
   const isImageRequest = 
     request.destination === 'image' ||
-    url.pathname.match(/\.(jpg|jpeg|png|gif|webp|svg|ico)$/i) ||
-    url.hostname.includes('unsplash.com') ||
-    url.hostname.includes('images.unsplash.com') ||
-    url.hostname.includes('placehold.co');
+    url.pathname.match(/\.(jpg|jpeg|png|gif|webp|svg|ico)$/i);
 
   if (isImageRequest) {
     event.respondWith(
@@ -133,9 +131,7 @@ self.addEventListener('fetch', (event) => {
         const imageCache = await caches.open(IMAGE_CACHE_NAME);
         const cachedResponse = await imageCache.match(request);
 
-        // Return from cache immediately if present (Cache First for speed)
         if (cachedResponse) {
-          // Revalidate in background to keep fresh (Stale-While-Revalidate)
           fetch(request)
             .then((networkResponse) => {
               if (networkResponse && networkResponse.status === 200) {
@@ -143,12 +139,11 @@ self.addEventListener('fetch', (event) => {
                 trimCache(IMAGE_CACHE_NAME, MAX_CACHED_IMAGES);
               }
             })
-            .catch(() => {/* Ignore background network failure */});
+            .catch(() => {});
 
           return cachedResponse;
         }
 
-        // Not in cache: fetch from network and save to image cache
         try {
           const networkResponse = await fetch(request);
           if (networkResponse && networkResponse.status === 200) {
@@ -157,42 +152,14 @@ self.addEventListener('fetch', (event) => {
           }
           return networkResponse;
         } catch (err) {
-          // Fallback offline SVG placeholder
           return new Response(
             `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300" width="400" height="300" style="background:#f8fafc;display:flex;align-items:center;justify-content:center;">
               <rect width="100%" height="100%" fill="#f1f5f9"/>
-              <text x="50%" y="45%" dominant-baseline="middle" text-anchor="middle" font-family="system-ui,sans-serif" font-weight="900" fill="#f27a1a" font-size="18">علاء ريكلام</text>
+              <text x="50%" y="45%" dominant-baseline="middle" text-anchor="middle" font-family="system-ui,sans-serif" font-weight="900" fill="#f97316" font-size="18">علاء ريكلام</text>
               <text x="50%" y="58%" dominant-baseline="middle" text-anchor="middle" font-family="system-ui,sans-serif" font-weight="600" fill="#64748b" font-size="12">Foto Alâ Matbaa</text>
             </svg>`,
             { headers: { 'Content-Type': 'image/svg+xml' } }
           );
-        }
-      })()
-    );
-    return;
-  }
-
-  // Strategy B: External Fonts & CDN Styles (Cache First with Stale-While-Revalidate)
-  const isCdnAsset = 
-    url.hostname.includes('fonts.googleapis.com') ||
-    url.hostname.includes('fonts.gstatic.com') ||
-    url.hostname.includes('cdnjs.cloudflare.com');
-
-  if (isCdnAsset) {
-    event.respondWith(
-      (async () => {
-        const cache = await caches.open(STATIC_CACHE_NAME);
-        const cached = await cache.match(request);
-        if (cached) return cached;
-
-        try {
-          const networkResponse = await fetch(request);
-          if (networkResponse && networkResponse.status === 200) {
-            cache.put(request, networkResponse.clone());
-          }
-          return networkResponse;
-        } catch (err) {
-          return cached || new Response('', { status: 408, statusText: 'Offline' });
         }
       })()
     );
@@ -224,11 +191,11 @@ self.addEventListener('fetch', (event) => {
               <meta name="viewport" content="width=device-width, initial-scale=1.0">
               <title>وضع عدم الاتصال | علاء ريكلام</title>
               <style>
-                body { font-family: system-ui, sans-serif; background: #f8fafc; color: #1e293b; display: flex; align-items: center; justify-content: center; min-height: 100vh; margin: 0; padding: 20px; text-align: center; }
+                body { font-family: system-ui, sans-serif; background: #f8fafc; color: #18181b; display: flex; align-items: center; justify-content: center; min-height: 100vh; margin: 0; padding: 20px; text-align: center; }
                 .card { background: white; border-radius: 24px; padding: 32px; max-width: 420px; box-shadow: 0 10px 25px rgba(0,0,0,0.05); border: 1px solid #e2e8f0; }
-                h1 { font-size: 20px; color: #0f172a; margin-top: 16px; font-weight: 800; }
+                h1 { font-size: 20px; color: #18181b; margin-top: 16px; font-weight: 800; }
                 p { color: #64748b; font-size: 14px; line-height: 1.6; }
-                .btn { background: #f27a1a; color: white; border: none; padding: 12px 24px; border-radius: 12px; font-weight: bold; cursor: pointer; margin-top: 16px; }
+                .btn { background: #f97316; color: white; border: none; padding: 12px 24px; border-radius: 12px; font-weight: bold; cursor: pointer; margin-top: 16px; }
               </style>
             </head>
             <body>

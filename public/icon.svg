@@ -2,7 +2,7 @@
   <defs>
     <!-- Background Gradient -->
     <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#1e3a8a" />
+      <stop offset="0%" stop-color="#18181b" />
       <stop offset="50%" stop-color="#2563eb" />
       <stop offset="100%" stop-color="#3b82f6" />
     </linearGradient>

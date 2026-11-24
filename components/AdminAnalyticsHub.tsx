@@ -56,9 +56,9 @@ export const AdminAnalyticsHub: React.FC<AdminAnalyticsHubProps> = ({
   }, [orders]);
 
   const bestSellingProduct = productSalesMap[0] || {
-    name: isAr ? 'كروت فيزيت فاخرة' : 'Lüks Kartvizit',
-    count: 142,
-    revenue: 49700
+    name: isAr ? 'لا توجد بيانات بعد' : 'Henüz veri yok',
+    count: 0,
+    revenue: 0
   };
 
   // 2. Top Paying Clients Analysis
@@ -84,11 +84,11 @@ export const AdminAnalyticsHub: React.FC<AdminAnalyticsHubProps> = ({
   }, [orders, isAr]);
 
   const topPayingClient = clientSpendingMap[0] || {
-    name: isAr ? 'شركة أفق العقارية' : 'Ufuk Gayrimenkul',
-    email: 'info@ufuk.com',
-    phone: '+90 530 111 22 33',
-    ordersCount: 8,
-    totalSpent: 38400
+    name: isAr ? 'لا توجد بيانات بعد' : 'Henüz veri yok',
+    email: '',
+    phone: '',
+    ordersCount: 0,
+    totalSpent: 0
   };
 
   // 3. Order Volume & Velocity
@@ -98,7 +98,7 @@ export const AdminAnalyticsHub: React.FC<AdminAnalyticsHubProps> = ({
     const avgOrderValue = totalOrders > 0 ? Math.round(totalRev / totalOrders) : 0;
     
     const deliveredCount = orders.filter(o => o.status === 'delivered').length;
-    const deliveryRate = totalOrders > 0 ? Math.round((deliveredCount / totalOrders) * 100) : 100;
+    const deliveryRate = totalOrders > 0 ? Math.round((deliveredCount / totalOrders) * 100) : 0;
 
     return {
       totalOrders,
@@ -113,18 +113,14 @@ export const AdminAnalyticsHub: React.FC<AdminAnalyticsHubProps> = ({
     const catMap: { [cat: string]: number } = {};
     orders.forEach(o => {
       o.items?.forEach(i => {
-        const cat = i.category || (isAr ? 'مطبوعات عامة' : 'Genel Baskı');
-        catMap[cat] = (catMap[cat] || 0) + (i.totalPrice || 100);
+        const cat = (i as any).category || (isAr ? 'مطبوعات عامة' : 'Genel Baskı');
+        const itemRev = Number((i as any).totalPrice || (i.price ? i.price * (i.quantity || 1) : 0));
+        catMap[cat] = (catMap[cat] || 0) + itemRev;
       });
     });
 
     const result = Object.entries(catMap).map(([name, value]) => ({ name, value }));
-    return result.length > 0 ? result.slice(0, 5) : [
-      { name: isAr ? 'كروت ومطبوعات' : 'Kartvizit', value: 45000 },
-      { name: isAr ? 'لوحات وأرمات' : 'Tabela', value: 38000 },
-      { name: isAr ? 'ستيكرات وفينيل' : 'Folyo', value: 21000 },
-      { name: isAr ? 'تغليف وعلب' : 'Kutu', value: 16000 }
-    ];
+    return result.length > 0 ? result.slice(0, 5) : [];
   }, [orders, isAr]);
 
   return (
@@ -161,7 +157,7 @@ export const AdminAnalyticsHub: React.FC<AdminAnalyticsHubProps> = ({
               {bestSellingProduct.name}
             </h3>
             <p className="text-xs text-amber-100 font-medium">
-              {isAr ? `حقق مبيعات بقيمة ${bestSellingProduct.revenue.toLocaleString()} ₺` : `${bestSellingProduct.revenue.toLocaleString()} ₺ ciro sağladı`}
+              {isAr ? `حقق مبيعات بقيمة ${bestSellingProduct.revenue.toLocaleString('en-US')} ₺` : `${bestSellingProduct.revenue.toLocaleString('en-US')} ₺ ciro sağladı`}
             </p>
           </div>
 
@@ -189,7 +185,7 @@ export const AdminAnalyticsHub: React.FC<AdminAnalyticsHubProps> = ({
           </div>
 
           <div className="mt-4 pt-3 border-t border-white/20 flex items-center justify-between text-xs font-bold">
-            <span>{isAr ? `إجمالي الإنفاق: ${topPayingClient.totalSpent.toLocaleString()} ₺` : `Toplam: ${topPayingClient.totalSpent.toLocaleString()} ₺`}</span>
+            <span>{isAr ? `إجمالي الإنفاق: ${topPayingClient.totalSpent.toLocaleString('en-US')} ₺` : `Toplam: ${topPayingClient.totalSpent.toLocaleString('en-US')} ₺`}</span>
             <span className="bg-white text-blue-800 px-2 py-0.5 rounded-full font-black text-[11px]">{topPayingClient.ordersCount} {isAr ? 'طلبات' : 'sipariş'}</span>
           </div>
         </div>
@@ -204,7 +200,7 @@ export const AdminAnalyticsHub: React.FC<AdminAnalyticsHubProps> = ({
               <i className="fas fa-bolt text-2xl text-emerald-200"></i>
             </div>
             <h3 className="text-3xl font-black mt-2 font-mono">
-              {orderVolumeMetrics.avgOrderValue.toLocaleString()} ₺
+              {orderVolumeMetrics.avgOrderValue.toLocaleString('en-US')} ₺
             </h3>
             <p className="text-xs text-emerald-100 font-medium">
               {isAr ? 'متوسط قيمة الطلب الواحد (AOV)' : 'Ortalama Sipariş Tutarı'}
@@ -246,7 +242,7 @@ export const AdminAnalyticsHub: React.FC<AdminAnalyticsHubProps> = ({
                     <td className="p-3 font-bold text-slate-800">{prod.name}</td>
                     <td className="p-3 text-center font-mono font-bold text-slate-600">{prod.count}</td>
                     <td className="p-3 text-end font-mono font-black text-emerald-600">
-                      {prod.revenue.toLocaleString()} ₺
+                      {prod.revenue.toLocaleString('en-US')} ₺
                     </td>
                   </tr>
                 ))}

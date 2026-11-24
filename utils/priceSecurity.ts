@@ -78,15 +78,17 @@ export function calculateSecureItemPrice(
     basePrice = Math.round(rawUnitPrice * quantity);
   }
 
-  // 5. Design Service Fee
+  // 5. Design Service Fee (+150 TL for professional custom design)
   let designFee = 0;
   const isRequestingDesign = (item as any).designOption === 'request_service' ||
                              item.isCustomizationPending === true ||
-                             (Number((item as any).designFee) > 0);
+                             (Number((item as any).designFee) > 0) ||
+                             (typeof item.fileName === 'string' && (item.fileName.includes('طلب تصميم') || item.fileName.includes('Özel Tasarım'))) ||
+                             (typeof item.note === 'string' && (item.note.includes('تصميم') || item.note.includes('Tasarım')));
 
   if (isRequestingDesign) {
-    const customFee = (item as any).designFee || product.designFee || matchedVariant?.designFee;
-    designFee = getCategoryDesignFee(product.catId, customFee);
+    const customFee = (item as any).designFee;
+    designFee = typeof customFee === 'number' ? Math.max(0, customFee) : 150;
   }
 
   const totalPrice = basePrice + designFee;
@@ -157,7 +159,12 @@ export function recalculateOrderSecurity(
   productCatalog: Map<string, Product> | Record<string, Product> | Product[],
   coupon: Coupon | null | undefined,
   deliveryFee: number = 0,
-  pointsDiscount: number = 0
+  pointsDiscount: number = 0,
+  commercialSettings?: {
+    freeShippingThreshold?: number;
+    fixedShippingFee?: number;
+    customDesignFee?: number;
+  }
 ): {
   verifiedItems: CartItem[];
   subtotal: number;
@@ -219,8 +226,17 @@ export function recalculateOrderSecurity(
   // Calculate discount from coupon
   const verifiedDiscount = calculateSecureCouponDiscount(coupon, subtotal, itemsSummaryForCoupon);
 
-  // Delivery fee rules (e.g. Free shipping above 1000 TL if applicable, otherwise provided fee)
-  const validDeliveryFee = Math.max(0, Number(deliveryFee) || 0);
+  // Delivery fee rules: Admin defined in Firestore
+  const threshold = typeof commercialSettings?.freeShippingThreshold === 'number'
+    ? commercialSettings.freeShippingThreshold
+    : 500;
+  const standardFee = typeof commercialSettings?.fixedShippingFee === 'number'
+    ? commercialSettings.fixedShippingFee
+    : 50;
+
+  const isFree = subtotal >= threshold;
+  const defaultCommercialShipping = isFree ? 0 : standardFee;
+  const validDeliveryFee = isFree ? 0 : (Number(deliveryFee) > 0 ? Number(deliveryFee) : defaultCommercialShipping);
 
   // Loyalty points discount verification
   const validPointsDiscount = Math.max(0, Number(pointsDiscount) || 0);

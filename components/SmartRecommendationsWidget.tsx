@@ -74,15 +74,15 @@ export const SmartRecommendationsWidget: React.FC<SmartRecommendationsWidgetProp
 
   return (
     <section className="my-10 text-start font-sans">
-      <div className="bg-gradient-to-br from-[#121535] via-[#171b42] to-[#111432] text-white rounded-3xl p-5 md:p-8 shadow-2xl border border-[#2b306b] relative overflow-hidden">
+      <div className="bg-gradient-to-br from-slate-900 via-slate-800 to-slate-950 text-white rounded-3xl p-5 md:p-8 shadow-2xl border border-slate-800 relative overflow-hidden">
         {/* Subtle Luxury Background Glows */}
         <div className="absolute top-0 right-0 w-80 h-80 bg-indigo-500/10 rounded-full blur-3xl pointer-events-none"></div>
         <div className="absolute bottom-0 left-0 w-80 h-80 bg-amber-500/10 rounded-full blur-3xl pointer-events-none"></div>
 
         {/* Header */}
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-indigo-900/80 pb-5 mb-6 relative z-10">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-900/80 pb-5 mb-6 relative z-10">
           <div>
-            <div className="inline-flex items-center gap-1.5 px-3 py-1 bg-[#23271d] text-amber-300 border border-amber-400/30 rounded-full text-xs font-black mb-2 shadow-2xs">
+            <div className="inline-flex items-center gap-1.5 px-3 py-1 bg-slate-800 text-amber-300 border border-amber-400/30 rounded-full text-xs font-black mb-2 shadow-2xs">
               <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse"></span>
               <i className="fas fa-star text-[11px] text-amber-400"></i>
               <span>{lang === 'ar' ? 'مختارات خاصة بك' : 'Sizin İçin Seçtiklerimiz'}</span>
@@ -100,7 +100,7 @@ export const SmartRecommendationsWidget: React.FC<SmartRecommendationsWidgetProp
           </div>
 
           {/* Tab Switcher */}
-          <div className="flex items-center gap-2 bg-[#0c0f29]/90 p-1.5 rounded-2xl border border-[#252a61] self-start md:self-auto shrink-0 shadow-inner">
+          <div className="flex items-center gap-2 bg-slate-950/90 p-1.5 rounded-2xl border border-slate-800 self-start md:self-auto shrink-0 shadow-inner">
             <button
               type="button"
               onClick={() => setActiveTab('recommended')}
@@ -133,7 +133,7 @@ export const SmartRecommendationsWidget: React.FC<SmartRecommendationsWidgetProp
 
         {/* Empty State if recently viewed is active but empty */}
         {activeTab === 'recently_viewed' && recentlyViewedList.length === 0 ? (
-          <div className="py-12 text-center text-slate-300 bg-[#161a44]/50 rounded-2xl border border-indigo-900/60 p-6 space-y-2">
+          <div className="py-12 text-center text-slate-300 bg-slate-800/50 rounded-2xl border border-slate-900/60 p-6 space-y-2">
             <i className="fas fa-eye text-3xl text-indigo-400/60 mb-2 block"></i>
             <h4 className="text-sm font-black text-white">
               {lang === 'ar' ? 'لم تقم بتصفح منتجات مؤخراً بعد' : 'Henüz incelenen ürün bulunmuyor'}
@@ -157,7 +157,7 @@ export const SmartRecommendationsWidget: React.FC<SmartRecommendationsWidgetProp
                     trackUserBehavior({ action: 'view', productId: product.id, catId: product.catId });
                     onSelectProduct(product);
                   }}
-                  className="bg-[#191d47]/90 hover:bg-[#1e2354] border border-[#2b316c] hover:border-amber-400/60 rounded-2xl p-3 transition-all duration-300 hover:-translate-y-1 hover:shadow-2xl flex flex-col justify-between group cursor-pointer"
+                  className="bg-slate-800/90 hover:bg-slate-800 border border-slate-700 hover:border-amber-400/60 rounded-2xl p-3 transition-all duration-300 hover:-translate-y-1 hover:shadow-2xl flex flex-col justify-between group cursor-pointer"
                 >
                   <div>
                     {/* Image Container */}
@@ -170,8 +170,8 @@ export const SmartRecommendationsWidget: React.FC<SmartRecommendationsWidgetProp
                       />
 
                       {/* Card Tag */}
-                      <div className="absolute top-2 right-2 bg-[#121538]/90 text-amber-300 text-[10px] font-black px-2 py-0.5 rounded-full backdrop-blur-md border border-amber-400/40 flex items-center gap-1 shadow-xs">
-                        <i className="fas fa-star text-[9px] text-amber-400"></i>
+                      <div className="absolute top-2 right-2 bg-slate-900/90 text-amber-300 text-[10px] font-black px-2 py-0.5 rounded-full backdrop-blur-md border border-amber-400/40 flex items-center gap-1 shadow-xs">
+                        <i className="fas fa-star text-[11px] text-amber-400"></i>
                         <span>{lang === 'ar' ? 'موصى به' : 'Tavsiye'}</span>
                       </div>
 
@@ -205,11 +205,11 @@ export const SmartRecommendationsWidget: React.FC<SmartRecommendationsWidgetProp
                   </div>
 
                   {/* Price & Action */}
-                  <div className="mt-3 pt-2.5 border-t border-indigo-900/80 flex items-center justify-between gap-1">
+                  <div className="mt-3 pt-2.5 border-t border-slate-900/80 flex items-center justify-between gap-1">
                     <div>
                       <span className="text-[10px] text-slate-400 block">{lang === 'ar' ? 'السعر التقديري:' : 'Tahmini:'}</span>
                       <span className="text-xs sm:text-sm font-black text-amber-400 font-mono">
-                        {product.price ? `${product.price} TL` : (lang === 'ar' ? 'حسب القياس' : 'Ölçüye Göre')}
+                        {product.price ? <span dir="ltr" className="inline-block">{product.price} TL</span> : (lang === 'ar' ? 'حسب القياس' : 'Ölçüye Göre')}
                       </span>
                     </div>
 

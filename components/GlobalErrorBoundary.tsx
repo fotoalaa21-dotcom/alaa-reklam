@@ -77,7 +77,14 @@ export class GlobalErrorBoundary extends React.Component<Props, State> {
 
     // If dynamic chunk loading failed (e.g. Vite dev server refresh or network drop), attempt auto-reload once
     const errMsg = (error?.message || '').toLowerCase();
-    if (errMsg.includes('failed to fetch dynamically imported module') || errMsg.includes('loading chunk') || errMsg.includes('importing a module script failed')) {
+    if (
+      errMsg.includes('failed to fetch dynamically imported module') ||
+      errMsg.includes('error loading dynamically imported module') ||
+      errMsg.includes('loading chunk') ||
+      errMsg.includes('importing a module script failed') ||
+      errMsg.includes('outdated optimize dep') ||
+      errMsg.includes('unable to preload css')
+    ) {
       const lastAttempt = sessionStorage.getItem('alaa_chunk_reload_attempted');
       const now = Date.now();
       if (!lastAttempt || now - parseInt(lastAttempt, 10) > 10000) {

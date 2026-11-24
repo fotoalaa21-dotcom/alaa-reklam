@@ -46,7 +46,7 @@ export const StartupSplashOverlay: React.FC<StartupSplashOverlayProps> = ({ onFi
   return (
     <div
       id="startup-splash-overlay"
-      className={`fixed inset-0 z-[99999] flex flex-col items-center justify-center bg-radial from-slate-800 via-slate-900 to-[#090d16] p-6 transition-all duration-500 pointer-events-none select-none ${
+      className={`fixed inset-0 z-[99999] flex flex-col items-center justify-center bg-radial from-slate-800 via-slate-900 to-slate-950 p-6 transition-all duration-500 pointer-events-none select-none ${
         fading ? 'opacity-0 scale-105 pointer-events-none' : 'opacity-100 scale-100'
       }`}
       style={{

@@ -51,25 +51,20 @@
       },
       "required": ["id", "customerName", "customerPhone", "date", "status", "paymentStatus", "items", "totalAmount"]
     },
-    "SavedCard": {
-      "title": "SavedCard",
-      "description": "Saved customer billing/payment card",
+    "TokenizedPaymentMethod": {
+      "title": "TokenizedPaymentMethod",
+      "description": "Tokenized card metadata issued by the payment gateway (zero raw card numbers)",
       "type": "object",
       "properties": {
-        "id": { "type": "string", "description": "Unique saved card ID" },
-        "userId": { "type": "string", "description": "ID of the user who owns the card" },
-        "cardHolder": { "type": "string", "description": "Name printed on card" },
-        "cardNumber": { "type": "string", "description": "Masked or full card number" },
-        "expiry": { "type": "string", "description": "Expiry MM/YY" },
-        "cvv": { "type": "string", "description": "Security code" },
-        "bankNameAr": { "type": "string", "description": "Arabic bank name" },
-        "bankNameTr": { "type": "string", "description": "Turkish bank name" },
-        "cardType": { "type": "string", "enum": ["visa", "mastercard"], "description": "Card network type" },
-        "isProMember": { "type": "boolean", "description": "Has pro member badge" },
-        "nicknameAr": { "type": "string", "description": "Arabic card nickname" },
-        "nicknameTr": { "type": "string", "description": "Turkish card nickname" }
+        "id": { "type": "string", "description": "Gateway token ID" },
+        "provider": { "type": "string", "enum": ["iyzico", "paytr", "stripe"], "description": "Payment gateway provider" },
+        "brand": { "type": "string", "description": "Card network brand" },
+        "last4": { "type": "string", "description": "Last 4 digits of the card" },
+        "expMonth": { "type": "number", "description": "Expiration month (1-12)" },
+        "expYear": { "type": "number", "description": "Expiration year" },
+        "createdAt": { "type": "string", "description": "Creation timestamp" }
       },
-      "required": ["id", "userId", "cardHolder", "cardNumber", "expiry", "cvv", "bankNameAr", "bankNameTr", "cardType"]
+      "required": ["id", "provider", "brand", "last4", "expMonth", "expYear", "createdAt"]
     },
     "DesignRequest": {
       "title": "DesignRequest",
@@ -142,9 +137,9 @@
       "schema": "Order",
       "description": "Customer purchase orders"
     },
-    "/savedCards/{cardId}": {
-      "schema": "SavedCard",
-      "description": "Saved payment cards"
+    "/users/{userId}/paymentMethods/{methodId}": {
+      "schema": "TokenizedPaymentMethod",
+      "description": "Tokenized gateway payment methods owned by user"
     },
     "/designRequests/{requestId}": {
       "schema": "DesignRequest",
