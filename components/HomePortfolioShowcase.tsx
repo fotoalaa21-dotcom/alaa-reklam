@@ -72,30 +72,11 @@ export const HomePortfolioShowcase: React.FC<HomePortfolioShowcaseProps> = ({ la
       <div className="absolute bottom-1/4 left-0 w-96 h-96 bg-orange-400/10 rounded-full blur-3xl pointer-events-none"></div>
 
       <div className="max-w-7xl mx-auto px-4 sm:px-6 relative z-10">
-        {/* Header Title Section - Centered in the middle of the screen */}
-        <div className="flex flex-col items-center text-center justify-center mb-7 gap-3">
-          <div className="max-w-2xl flex flex-col items-center">
-            <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-orange-50 border border-orange-200 text-orange-700 text-xs font-black tracking-wide uppercase mb-3">
-              <i className="fas fa-camera text-orange-600"></i>
-              <span>{lang === 'ar' ? (siteConfig?.portfolio?.titleAr || 'معرض الأعمال والمشاريع') : (siteConfig?.portfolio?.titleTr || 'Referanslarımız ve Başarı Ortaklarımız')}</span>
-            </div>
-            <h2 className="text-xl md:text-2xl font-extrabold text-slate-900 tracking-tight leading-snug text-center">
-              {lang === 'ar' ? 'أعمالنا وشركاء النجاح' : 'Projelerimiz ve Referanslarımız'}
-            </h2>
-            {(siteConfig?.portfolio?.subtitleAr || siteConfig?.portfolio?.subtitleTr) && (
-              <p className="text-slate-500 text-xs sm:text-sm mt-1.5">
-                {lang === 'ar' ? siteConfig?.portfolio?.subtitleAr : siteConfig?.portfolio?.subtitleTr}
-              </p>
-            )}
-          </div>
-
-          <button
-            onClick={() => setPage('portfolio')}
-            className="inline-flex items-center justify-center gap-2 px-6 py-2.5 rounded-2xl bg-orange-600 hover:bg-orange-700 text-white font-extrabold text-sm shadow-md shadow-orange-600/15 hover:scale-[1.02] active:scale-[0.98] transition-all cursor-pointer whitespace-nowrap self-center"
-          >
-            <span>{lang === 'ar' ? 'عرض جميع الأعمال' : 'Tüm Galeriyi İncele'}</span>
-            <i className={`fas ${lang === 'ar' ? 'fa-arrow-left' : 'fa-arrow-right'} text-xs`}></i>
-          </button>
+        {/* Header Title Section - Clean Centered Title Only */}
+        <div className="flex flex-col items-center text-center justify-center mb-7">
+          <h2 className="text-xl md:text-2xl font-extrabold text-slate-900 tracking-tight leading-snug text-center">
+            {lang === 'ar' ? 'أعمالنا وشركاء النجاح' : 'Projelerimiz ve Referanslarımız'}
+          </h2>
         </div>
 
         {/* Portfolio Cards Grid - 2-Column Mobile Grid & Compact Minimalist Frame */}
