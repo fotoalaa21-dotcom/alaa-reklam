@@ -14,18 +14,18 @@ export const OFFICIAL_UMBRELLAS: UmbrellaGroup[] = [
     id: 'umbrella1',
     umbrellaId: 1,
     nameAr: 'اللوحات الإعلانية والطباعة الكبرى',
-    nameTr: 'Tabela ve Dış Mekan Baskı',
-    nameEn: 'Signage & Large Format Printing',
+    nameTr: 'Tabelalar, Vinil, Folyo & UV',
+    nameEn: 'Signage, Large Format & Installation',
     shortNameAr: 'اللوحات الإعلانية والطباعة الكبرى',
     shortNameTr: 'Tabela ve Dış Mekan',
     icon: 'fa-sign-hanging',
-    catIds: [2, 8, 28, 3, 4, 7]
+    catIds: [2, 8, 28, 44, 3, 4, 7, 26]
   },
   {
     id: 'umbrella2',
     umbrellaId: 2,
     nameAr: 'ستاندات العرض والرايات الإعلانية',
-    nameTr: 'Display ve Bayrak Ürünleri',
+    nameTr: 'Bayrak ve Stand Sistemleri',
     nameEn: 'Display Stands & Promotional Flags',
     shortNameAr: 'ستاندات العرض والرايات الإعلانية',
     shortNameTr: 'Display ve Bayrak',
@@ -47,7 +47,7 @@ export const OFFICIAL_UMBRELLAS: UmbrellaGroup[] = [
     id: 'umbrella4',
     umbrellaId: 4,
     nameAr: 'التغليف والعلب وحلول المطاعم',
-    nameTr: 'Ambalaj, Kutu ve Restoran Çözümleri',
+    nameTr: 'Ambalaj, Çanta ve Kutu',
     nameEn: 'Packaging, Boxes & Restaurant Solutions',
     shortNameAr: 'التغليف والعلب وحلول المطاعم',
     shortNameTr: 'Ambalaj ve Kutu',
@@ -58,7 +58,7 @@ export const OFFICIAL_UMBRELLAS: UmbrellaGroup[] = [
     id: 'umbrella5',
     umbrellaId: 5,
     nameAr: 'الهدايا الدعائية والملابس والحراري',
-    nameTr: 'Promosyon, Tekstil ve Süblimasyon',
+    nameTr: 'Promosyon ve Tekstil',
     nameEn: 'Promotional Gifts, Apparel & Sublimation',
     shortNameAr: 'الهدايا الدعائية والملابس والحراري',
     shortNameTr: 'Promosyon ve Tekstil',
@@ -69,64 +69,77 @@ export const OFFICIAL_UMBRELLAS: UmbrellaGroup[] = [
     id: 'umbrella6',
     umbrellaId: 6,
     nameAr: 'منتجات الليزر والمناسبات والإيبوكسي',
-    nameTr: 'Özel Tasarım, Lazer ve Epoksi',
+    nameTr: 'Lazer, Epoksi ve Özel Hediyeler',
     nameEn: 'Laser, Events & Epoxy Crafts',
     shortNameAr: 'منتجات الليزر والمناسبات والإيبوكسي',
-    shortNameTr: 'Özel Tasarım ve El Sanatları',
+    shortNameTr: 'Lazer ve Epoksi',
     icon: 'fa-tree',
     catIds: [20, 21, 22]
   },
   {
     id: 'umbrella7',
     umbrellaId: 7,
-    nameAr: 'الوكالة الرقمية والإنتاج والتطبيق',
-    nameTr: 'Dijital Ajans, Prodüksiyon ve Montaj',
-    nameEn: 'Digital Agency, Production & Installation',
-    shortNameAr: 'الوكالة الرقمية والإنتاج والتطبيق',
-    shortNameTr: 'Dijital, Prodüksiyon & Montaj',
+    nameAr: 'الوكالة الرقمية وتطوير المواقع والتصميم والتسويق',
+    nameTr: 'Dijital Ajans, Web & Tasarım',
+    nameEn: 'Digital Agency, Web & Marketing',
+    shortNameAr: 'الوكالة الرقمية والتصميم والتسويق',
+    shortNameTr: 'Dijital Ajans & Web',
     icon: 'fa-laptop-code',
-    catIds: [27, 1, 24, 26]
+    catIds: [27, 1]
+  },
+  {
+    id: 'umbrella8',
+    umbrellaId: 8,
+    nameAr: 'التصوير الفوتوغرافي والإنتاج المرئي والألبومات',
+    nameTr: 'Fotoğrafçılık, Video & Albüm',
+    nameEn: 'Photography, Video & Albums',
+    shortNameAr: 'التصوير والإنتاج المرئي والألبومات',
+    shortNameTr: 'Fotoğrafçılık & Video',
+    icon: 'fa-camera',
+    catIds: [24]
   }
 ];
 
 export const CATEGORIES: Category[] = [
-  // --- المظلة 1: اللوحات الإعلانية والطباعة الكبرى (Tabela ve Dış Mekan) ---
-  { id: 2, umbrellaId: 1, umbrellaNameAr: "اللوحات الإعلانية والطباعة الكبرى", umbrellaNameTr: "Tabela ve Dış Mekan", nameAr: "آرمات خارجية", nameTr: "Dış Mekan Tabela ve Kutu Harf", nameEn: "Outdoor Signage & 3D Box Letters", icon: "fa-sign-hanging" },
-  { id: 8, umbrellaId: 1, umbrellaNameAr: "اللوحات الإعلانية والطباعة الكبرى", umbrellaNameTr: "Tabela ve Dış Mekan", nameAr: "لوغو وديكور داخلي", nameTr: "İç Mekan Logo ve Dekorasyon", nameEn: "Indoor 3D Logo & Office Decor", icon: "fa-gem" },
-  { id: 28, umbrellaId: 1, umbrellaNameAr: "اللوحات الإعلانية والطباعة الكبرى", umbrellaNameTr: "Tabela ve Dış Mekan", nameAr: "طباعة الفلكس والشوادر والعقارات", nameTr: "Vinil Branda ve Emlak Afişi Baskı", nameEn: "Flex Banner, Tarpaulin & Real Estate Signs", icon: "fa-scroll" },
-  { id: 3, umbrellaId: 1, umbrellaNameAr: "اللوحات الإعلانية والطباعة الكبرى", umbrellaNameTr: "Tabela ve Dış Mekan", nameAr: "لواصق البلور والفينيل والـ Bas-Kes", nameTr: "Cam Folyo, Sticker ve Bas-Kes", nameEn: "Window Graphics, Vinyl & Die-Cut Stickers", icon: "fa-sticky-note" },
-  { id: 4, umbrellaId: 1, umbrellaNameAr: "اللوحات الإعلانية والطباعة الكبرى", umbrellaNameTr: "Tabela ve Dış Mekan", nameAr: "طباعة الألواح الصلبة ديكوتا وبليكسي وكومبوزيت وماغنيت", nameTr: "Dekota, Pleksi, Kompozit ve Magnet UV Baskı", nameEn: "Rigid Board UV Print (Forex, Acrylic, Composite, Magnet)", icon: "fa-layer-group" },
-  { id: 7, umbrellaId: 1, umbrellaNameAr: "اللوحات الإعلانية والطباعة الكبرى", umbrellaNameTr: "Tabela ve Dış Mekan", nameAr: "البوسترات الطرقية وورق الجدران والكانفاس", nameTr: "Billboard, Duvar Kağıdı ve Kanvas Tablo", nameEn: "Billboards, Custom Wallpaper & Canvas Prints", icon: "fa-image" },
+  // --- المظلة 1: اللوحات الإعلانية والطباعة الكبرى (Tabelalar, Vinil, Folyo & UV) ---
+  { id: 2, umbrellaId: 1, umbrellaNameAr: "اللوحات الإعلانية والطباعة الكبرى", umbrellaNameTr: "Tabelalar, Vinil, Folyo & UV", nameAr: "آرمات خارجية", nameTr: "Dış Mekan Tabela ve Kutu Harf", nameEn: "Outdoor Signage & 3D Box Letters", icon: "fa-sign-hanging" },
+  { id: 8, umbrellaId: 1, umbrellaNameAr: "اللوحات الإعلانية والطباعة الكبرى", umbrellaNameTr: "Tabelalar, Vinil, Folyo & UV", nameAr: "لوغو وديكور داخلي", nameTr: "İç Mekan Logo ve Dekorasyon", nameEn: "Indoor 3D Logo & Office Decor", icon: "fa-gem" },
+  { id: 28, umbrellaId: 1, umbrellaNameAr: "اللوحات الإعلانية والطباعة الكبرى", umbrellaNameTr: "Tabelalar, Vinil, Folyo & UV", nameAr: "طباعة الفلكس والشوادر", nameTr: "Vinil ve Branda Baskı", nameEn: "Flex Banner & Tarpaulin Printing", icon: "fa-scroll" },
+  { id: 44, umbrellaId: 1, umbrellaNameAr: "اللوحات الإعلانية والطباعة الكبرى", umbrellaNameTr: "Tabelalar, Vinil, Folyo & UV", nameAr: "اللوحات العقارية", nameTr: "Emlak Tabela ve Afişleri", nameEn: "Real Estate Signage & Property Boards", icon: "fa-building" },
+  { id: 3, umbrellaId: 1, umbrellaNameAr: "اللوحات الإعلانية والطباعة الكبرى", umbrellaNameTr: "Tabelalar, Vinil, Folyo & UV", nameAr: "لواصق البلور والفينيل", nameTr: "Cam Folyo, Sticker ve Bas-Kes", nameEn: "Window Graphics, Vinyl & Die-Cut Stickers", icon: "fa-sticky-note" },
+  { id: 4, umbrellaId: 1, umbrellaNameAr: "اللوحات الإعلانية والطباعة الكبرى", umbrellaNameTr: "Tabelalar, Vinil, Folyo & UV", nameAr: "طباعة الألواح الصلبة (UV)", nameTr: "Dekota, Pleksi ve Sert Zemin UV Baskı", nameEn: "Rigid Board UV Print (Forex, Acrylic, Composite, Magnet)", icon: "fa-layer-group" },
+  { id: 7, umbrellaId: 1, umbrellaNameAr: "اللوحات الإعلانية والطباعة الكبرى", umbrellaNameTr: "Tabelalar, Vinil, Folyo & UV", nameAr: "ورق الجدران والكانفاس والبوسترات", nameTr: "Billboard, Duvar Kağıdı ve Kanvas Tablo", nameEn: "Billboards, Custom Wallpaper & Canvas Prints", icon: "fa-image" },
+  { id: 26, umbrellaId: 1, umbrellaNameAr: "اللوحات الإعلانية والطباعة الكبرى", umbrellaNameTr: "Tabelalar, Vinil, Folyo & UV", nameAr: "خدمات التركيب والصيانة الميدانية", nameTr: "Montaj, Uygulama ve Bakım Hizmetleri", nameEn: "Field Installation & Maintenance Services", icon: "fa-tools" },
 
-  // --- المظلة 2: ستاندات العرض والرايات الإعلانية (Display ve Bayrak) ---
-  { id: 5, umbrellaId: 2, umbrellaNameAr: "ستاندات العرض والرايات الإعلانية", umbrellaNameTr: "Display ve Bayrak", nameAr: "أعلام الريشة والشاطئ", nameTr: "Yelken ve Plaj Bayrağı (Olta Bayrak)", nameEn: "Feather & Beach Sail Flags", icon: "fa-flag" },
-  { id: 29, umbrellaId: 2, umbrellaNameAr: "ستاندات العرض والرايات الإعلانية", umbrellaNameTr: "Display ve Bayrak", nameAr: "أعلام المقام الرسمية", nameTr: "Makam Bayrağı ve Direği", nameEn: "Official Executive Office Flags", icon: "fa-landmark" },
-  { id: 30, umbrellaId: 2, umbrellaNameAr: "ستاندات العرض والرايات الإعلانية", umbrellaNameTr: "Display ve Bayrak", nameAr: "أعلام الطاولات", nameTr: "Masa Bayrağı", nameEn: "Custom Desk Flags", icon: "fa-flag-checkered" },
-  { id: 31, umbrellaId: 2, umbrellaNameAr: "ستاندات العرض والرايات الإعلانية", umbrellaNameTr: "Display ve Bayrak", nameAr: "أعلام السواري والسنونو والزينة وطباعة الأقمشة", nameTr: "Gönder, Kırlangıç, Süsleme Bayrak ve Kumaş Baskı", nameEn: "Flagpole, Swallowtail, Bunting & Fabric Printing", icon: "fa-wind" },
-  { id: 6, umbrellaId: 2, umbrellaNameAr: "ستاندات العرض والرايات الإعلانية", umbrellaNameTr: "Display ve Bayrak", nameAr: "ستاندات الرول أب والإكس بنر والمسرح", nameTr: "Roll-Up, X-Banner ve Örümcek Stand", nameEn: "Roll-Up, X-Banner & Pop-Up Spider Backdrops", icon: "fa-chalkboard" },
-  { id: 32, umbrellaId: 2, umbrellaNameAr: "ستاندات العرض والرايات الإعلانية", umbrellaNameTr: "Display ve Bayrak", nameAr: "طاولات الترويج وستاندات المنيو والبروشور", nameTr: "Tanıtım Standı, Menü Panosu ve Broşürlük", nameEn: "Promo Counters, Menu Stands & Brochure Holders", icon: "fa-bullhorn" },
-  { id: 33, umbrellaId: 2, umbrellaNameAr: "ستاندات العرض والرايات الإعلانية", umbrellaNameTr: "Display ve Bayrak", nameAr: "ستاندات الرصيف والدوبا وإطارات البوستر", nameTr: "Kaldırım Panosu, Reklam Dubası ve Çerçeveler", nameEn: "Pavement A-Boards, Parking Bollards & Snap Frames", icon: "fa-road" },
-  { id: 34, umbrellaId: 2, umbrellaNameAr: "ستاندات العرض والرايات الإعلانية", umbrellaNameTr: "Display ve Bayrak", nameAr: "المجسمات الإعلانية والبالونات الهوائية", nameTr: "Şişme Reklam Balonu ve Maskot Ürünleri", nameEn: "Inflatable Advertising Balloons & Air Dancers", icon: "fa-parachute-box" },
+  // --- المظلة 2: ستاندات العرض والرايات الإعلانية (Bayrak ve Stand Sistemleri) ---
+  { id: 5, umbrellaId: 2, umbrellaNameAr: "ستاندات العرض والرايات الإعلانية", umbrellaNameTr: "Bayrak ve Stand Sistemleri", nameAr: "أعلام الريشة والشاطئ", nameTr: "Yelken ve Plaj Bayrağı (Olta Bayrak)", nameEn: "Feather & Beach Sail Flags", icon: "fa-flag" },
+  { id: 29, umbrellaId: 2, umbrellaNameAr: "ستاندات العرض والرايات الإعلانية", umbrellaNameTr: "Bayrak ve Stand Sistemleri", nameAr: "أعلام المقام الرسمية", nameTr: "Makam Bayrağı ve Direği", nameEn: "Official Executive Office Flags", icon: "fa-landmark" },
+  { id: 30, umbrellaId: 2, umbrellaNameAr: "ستاندات العرض والرايات الإعلانية", umbrellaNameTr: "Bayrak ve Stand Sistemleri", nameAr: "أعلام الطاولات", nameTr: "Masa Bayrağı", nameEn: "Custom Desk Flags", icon: "fa-flag-checkered" },
+  { id: 31, umbrellaId: 2, umbrellaNameAr: "ستاندات العرض والرايات الإعلانية", umbrellaNameTr: "Bayrak ve Stand Sistemleri", nameAr: "أعلام السواري والزينة والأقمشة", nameTr: "Gönder, Kırlangıç ve Kumaş Bayrak", nameEn: "Flagpole, Swallowtail, Bunting & Fabric Printing", icon: "fa-wind" },
+  { id: 6, umbrellaId: 2, umbrellaNameAr: "ستاندات العرض والرايات الإعلانية", umbrellaNameTr: "Bayrak ve Stand Sistemleri", nameAr: "ستاندات الرول أب والمسرح", nameTr: "Roll-Up, X-Banner ve Örümcek Stand", nameEn: "Roll-Up, X-Banner & Pop-Up Spider Backdrops", icon: "fa-chalkboard" },
+  { id: 32, umbrellaId: 2, umbrellaNameAr: "ستاندات العرض والرايات الإعلانية", umbrellaNameTr: "Bayrak ve Stand Sistemleri", nameAr: "طاولات الترويج وستاندات العرض", nameTr: "Tanıtım Standı, Menü Panosu ve Broşürlük", nameEn: "Promo Counters, Menu Stands & Brochure Holders", icon: "fa-bullhorn" },
+  { id: 33, umbrellaId: 2, umbrellaNameAr: "ستاندات العرض والرايات الإعلانية", umbrellaNameTr: "Bayrak ve Stand Sistemleri", nameAr: "ستاندات الرصيف والدوبا والإطارات", nameTr: "Kaldırım Panosu, Reklam Dubası ve Çerçeveler", nameEn: "Pavement A-Boards, Parking Bollards & Snap Frames", icon: "fa-road" },
+  { id: 34, umbrellaId: 2, umbrellaNameAr: "ستاندات العرض والرايات الإعلانية", umbrellaNameTr: "Bayrak ve Stand Sistemleri", nameAr: "البالونات الهوائية والمجسمات", nameTr: "Şişme Reklam Balonu ve Maskot Ürünleri", nameEn: "Inflatable Advertising Balloons & Air Dancers", icon: "fa-parachute-box" },
 
-  // --- المظلة 3: المطبوعات الورقية والشركات (Matbaa ve Kurumsal) ---
-  { id: 9, umbrellaId: 3, umbrellaNameAr: "المطبوعات الورقية والشركات", umbrellaNameTr: "Matbaa ve Kurumsal", nameAr: "بطاقات العمل والكروت", nameTr: "Kartvizit Baskı", nameEn: "Business Cards Printing", icon: "fa-id-card" },
-  { id: 35, umbrellaId: 3, umbrellaNameAr: "المطبوعات الورقية والشركات", umbrellaNameTr: "Matbaa ve Kurumsal", nameAr: "كروت تعليق الأبواب", nameTr: "Kapı Askı Kartı", nameEn: "Door Hanger Cards", icon: "fa-door-open" },
-  { id: 12, umbrellaId: 3, umbrellaNameAr: "المطبوعات الورقية والشركات", umbrellaNameTr: "Matbaa ve Kurumsal", nameAr: "البروشورات والإعلانات الورقية والكتالوجات", nameTr: "Broşür, El İlanı ve Katalog Baskı", nameEn: "Brochures, Flyers & Catalogs", icon: "fa-newspaper" },
-  { id: 10, umbrellaId: 3, umbrellaNameAr: "المطبوعات الورقية والشركات", umbrellaNameTr: "Matbaa ve Kurumsal", nameAr: "مغناطيس البراد", nameTr: "Buzdolabı Magneti Baskı", nameEn: "Fridge Magnets Printing", icon: "fa-magnet" },
-  { id: 11, umbrellaId: 3, umbrellaNameAr: "المطبوعات الورقية والشركات", umbrellaNameTr: "Matbaa ve Kurumsal", nameAr: "الملصقات والستيكرات الورقية", nameTr: "Kağıt ve Kuşe Etiket / Sticker Baskı", nameEn: "Paper & Roll Labels / Stickers", icon: "fa-tags" },
-  { id: 36, umbrellaId: 3, umbrellaNameAr: "المطبوعات الورقية والشركات", umbrellaNameTr: "Matbaa ve Kurumsal", nameAr: "الفولدرات وحافظات العقود", nameTr: "Cepli Sunum Dosyası ve Klasör", nameEn: "Presentation Folders & Document Holders", icon: "fa-folder-open" },
-  { id: 37, umbrellaId: 3, umbrellaNameAr: "المطبوعات الورقية والشركات", umbrellaNameTr: "Matbaa ve Kurumsal", nameAr: "أوراق المراسلات والترويسة", nameTr: "Antetli Kağıt Baskı", nameEn: "Corporate Letterheads", icon: "fa-file-alt" },
-  { id: 38, umbrellaId: 3, umbrellaNameAr: "المطبوعات الورقية والشركات", umbrellaNameTr: "Matbaa ve Kurumsal", nameAr: "الأظرف الرسمية", nameTr: "Kurumsal Diplomat ve Torba Zarf", nameEn: "Official Corporate Envelopes", icon: "fa-envelope-open-text" },
-  { id: 39, umbrellaId: 3, umbrellaNameAr: "المطبوعات الورقية والشركات", umbrellaNameTr: "Matbaa ve Kurumsal", nameAr: "دفاتر الفواتير المكرنبنة", nameTr: "Otokopili Fatura, İrsaliye ve Makbuz", nameEn: "NCR Carbonless Invoice & Receipt Books", icon: "fa-file-invoice" },
-  { id: 40, umbrellaId: 3, umbrellaNameAr: "المطبوعات الورقية والشركات", umbrellaNameTr: "Matbaa ve Kurumsal", nameAr: "مكعبات ودفاتر الملاحظات", nameTr: "Küp Bloknot ve Spiralli Defter", nameEn: "Cube Notepads & Spiral Notebooks", icon: "fa-book" },
-  { id: 13, umbrellaId: 3, umbrellaNameAr: "المطبوعات الورقية والشركات", umbrellaNameTr: "Matbaa ve Kurumsal", nameAr: "الأختام والشهادات والتقاويم", nameTr: "Otomatik Kaşe, Sertifika ve Takvim", nameEn: "Stamps, Certificates & Calendars", icon: "fa-stamp" },
-  { id: 16, umbrellaId: 3, umbrellaNameAr: "المطبوعات الورقية والشركات", umbrellaNameTr: "Matbaa ve Kurumsal", nameAr: "منتجات وخدمات السيارات", nameTr: "Araç Ürünleri, Plakalık ve Oto Kokusu", nameEn: "Automotive Products, Plate Holders & Air Fresheners", icon: "fa-car" },
+  // --- المظلة 3: المطبوعات الورقية والشركات (Matbaa ve Kurumsal Baskı) ---
+  { id: 9, umbrellaId: 3, umbrellaNameAr: "المطبوعات الورقية والشركات", umbrellaNameTr: "Matbaa ve Kurumsal Baskı", nameAr: "بطاقات العمل والكروت", nameTr: "Kartvizit Baskı", nameEn: "Business Cards Printing", icon: "fa-id-card" },
+  { id: 35, umbrellaId: 3, umbrellaNameAr: "المطبوعات الورقية والشركات", umbrellaNameTr: "Matbaa ve Kurumsal Baskı", nameAr: "كروت تعليق الأبواب", nameTr: "Kapı Askı Kartı", nameEn: "Door Hanger Cards", icon: "fa-door-open" },
+  { id: 12, umbrellaId: 3, umbrellaNameAr: "المطبوعات الورقية والشركات", umbrellaNameTr: "Matbaa ve Kurumsal Baskı", nameAr: "البروشورات والمنيو والكتالوجات", nameTr: "Broşür, Menü ve Katalog Baskı", nameEn: "Brochures, Menus & Catalogs", icon: "fa-newspaper" },
+  { id: 10, umbrellaId: 3, umbrellaNameAr: "المطبوعات الورقية والشركات", umbrellaNameTr: "Matbaa ve Kurumsal Baskı", nameAr: "مغناطيس البراد", nameTr: "Buzdolabı Magneti Baskı", nameEn: "Fridge Magnets Printing", icon: "fa-magnet" },
+  { id: 11, umbrellaId: 3, umbrellaNameAr: "المطبوعات الورقية والشركات", umbrellaNameTr: "Matbaa ve Kurumsal Baskı", nameAr: "الملصقات والستيكرات الورقية", nameTr: "Kağıt ve Kuşe Etiket / Sticker Baskı", nameEn: "Paper & Roll Labels / Stickers", icon: "fa-tags" },
+  { id: 36, umbrellaId: 3, umbrellaNameAr: "المطبوعات الورقية والشركات", umbrellaNameTr: "Matbaa ve Kurumsal Baskı", nameAr: "الفولدرات وحافظات العقود", nameTr: "Cepli Sunum Dosyası ve Klasör", nameEn: "Presentation Folders & Document Holders", icon: "fa-folder-open" },
+  { id: 37, umbrellaId: 3, umbrellaNameAr: "المطبوعات الورقية والشركات", umbrellaNameTr: "Matbaa ve Kurumsal Baskı", nameAr: "أوراق المراسلات والترويسة", nameTr: "Antetli Kağıt Baskı", nameEn: "Corporate Letterheads", icon: "fa-file-alt" },
+  { id: 38, umbrellaId: 3, umbrellaNameAr: "المطبوعات الورقية والشركات", umbrellaNameTr: "Matbaa ve Kurumsal Baskı", nameAr: "الأظرف الرسمية", nameTr: "Kurumsal Diplomat ve Torba Zarf", nameEn: "Official Corporate Envelopes", icon: "fa-envelope-open-text" },
+  { id: 39, umbrellaId: 3, umbrellaNameAr: "المطبوعات الورقية والشركات", umbrellaNameTr: "Matbaa ve Kurumsal Baskı", nameAr: "دفاتر الفواتير المكربنة", nameTr: "Otokopili Fatura, İrsaliye ve Makbuz", nameEn: "NCR Carbonless Invoice & Receipt Books", icon: "fa-file-invoice" },
+  { id: 40, umbrellaId: 3, umbrellaNameAr: "المطبوعات الورقية والشركات", umbrellaNameTr: "Matbaa ve Kurumsal Baskı", nameAr: "مكعبات ودفاتر الملاحظات", nameTr: "Küp Bloknot ve Spiralli Defter", nameEn: "Cube Notepads & Spiral Notebooks", icon: "fa-book" },
+  { id: 13, umbrellaId: 3, umbrellaNameAr: "المطبوعات الورقية والشركات", umbrellaNameTr: "Matbaa ve Kurumsal Baskı", nameAr: "الأختام والشهادات والتقاويم", nameTr: "Otomatik Kaşe, Sertifika ve Takvim", nameEn: "Stamps, Certificates & Calendars", icon: "fa-stamp" },
+  { id: 16, umbrellaId: 3, umbrellaNameAr: "المطبوعات الورقية والشركات", umbrellaNameTr: "Matbaa ve Kurumsal Baskı", nameAr: "منتجات وخدمات السيارات", nameTr: "Araç Ürünleri, Plakalık ve Oto Kokusu", nameEn: "Automotive Products, Plate Holders & Air Fresheners", icon: "fa-car" },
 
-  // --- المظلة 4: التغليف والعلب وحلول المطاعم (Ambalaj ve Kutu) ---
-  { id: 41, umbrellaId: 4, umbrellaNameAr: "التغليف والعلب وحلول المطاعم", umbrellaNameTr: "Ambalaj ve Kutu", nameAr: "أكياس وحقائب الكرتون", nameTr: "Karton, Kraft ve Bez Çanta", nameEn: "Paper, Kraft & Tote Shopping Bags", icon: "fa-shopping-bag" },
-  { id: 14, umbrellaId: 4, umbrellaNameAr: "التغليف والعلب وحلول المطاعم", umbrellaNameTr: "Ambalaj ve Kutu", nameAr: "علب المنتجات وصناديق الشحن والوجبات والأحذية", nameTr: "Ürün, Kargo, Gıda ve Ayakkabı Kutusu", nameEn: "Product, Shipping, Food & Shoe Boxes", icon: "fa-box-open" },
-  { id: 42, umbrellaId: 4, umbrellaNameAr: "التغليف والعلب وحلول المطاعم", umbrellaNameTr: "Ambalaj ve Kutu", nameAr: "مستلزمات تغليف وأكياس المتجر والقهوة", nameTr: "Mağaza Poşeti, Kahve Ambalajı ve Paketleme", nameEn: "Store Bags, Coffee Pouches & Wrapping Supplies", icon: "fa-boxes-packing" },
-  { id: 15, umbrellaId: 4, umbrellaNameAr: "التغليف والعلب وحلول المطاعم", umbrellaNameTr: "Ambalaj ve Kutu", nameAr: "حلول ومستلزمات المطاعم من أكواب وسكر ومفارش ومناديل معطرة", nameTr: "Karton Bardak, Stick Şeker, Amerikan Servis ve Islak Mendil", nameEn: "HoReCa Cups, Stick Sugar, Placemats & Wet Wipes", icon: "fa-utensils" },
+  // --- المظلة 4: التغليف والعلب وحلول المطاعم (Ambalaj, Çanta ve Kutu) ---
+  { id: 41, umbrellaId: 4, umbrellaNameAr: "التغليف والعلب وحلول المطاعم", umbrellaNameTr: "Ambalaj, Çanta ve Kutu", nameAr: "الأكياس والحقائب المطبوعة", nameTr: "Karton, Kraft ve Bez Çanta", nameEn: "Paper, Kraft & Tote Shopping Bags", icon: "fa-shopping-bag" },
+  { id: 14, umbrellaId: 4, umbrellaNameAr: "التغليف والعلب وحلول المطاعم", umbrellaNameTr: "Ambalaj, Çanta ve Kutu", nameAr: "علب المنتجات وصناديق الشحن", nameTr: "Ürün, Kargo ve Gıda Kutuları", nameEn: "Product, Shipping & Food Boxes", icon: "fa-box-open" },
+  { id: 42, umbrellaId: 4, umbrellaNameAr: "التغليف والعلب وحلول المطاعم", umbrellaNameTr: "Ambalaj, Çanta ve Kutu", nameAr: "مستلزمات التغليف والقهوة", nameTr: "Mağaza Poşeti, Kahve Ambalajı ve Paketleme", nameEn: "Store Bags, Coffee Pouches & Wrapping Supplies", icon: "fa-boxes-packing" },
+  { id: 15, umbrellaId: 4, umbrellaNameAr: "التغليف والعلب وحلول المطاعم", umbrellaNameTr: "Ambalaj, Çanta ve Kutu", nameAr: "مستلزمات المطاعم والكافيهات", nameTr: "Restoran ve Kafe Baskılı Ürünleri", nameEn: "Restaurant & Cafe Branded Supplies (HoReCa)", icon: "fa-utensils" },
 
   // --- المظلة 5: الهدايا الدعائية والملابس والحراري (Promosyon ve Tekstil) ---
   { id: 18, umbrellaId: 5, umbrellaNameAr: "الهدايا الدعائية والملابس والحراري", umbrellaNameTr: "Promosyon ve Tekstil", nameAr: "هدايا ترويجية ومكتبية", nameTr: "Kurumsal ve Ofis Promosyon Ürünleri", nameEn: "Corporate & Office Promotional Gifts", icon: "fa-gift" },
@@ -134,81 +147,40 @@ export const CATEGORIES: Category[] = [
   { id: 17, umbrellaId: 5, umbrellaNameAr: "الهدايا الدعائية والملابس والحراري", umbrellaNameTr: "Promosyon ve Tekstil", nameAr: "زي العمل والملابس الموحدة", nameTr: "İş Elbisesi, Tişört ve Kurumsal Tekstil", nameEn: "Workwear, Uniforms & Custom Apparel", icon: "fa-tshirt" },
   { id: 19, umbrellaId: 5, umbrellaNameAr: "الهدايا الدعائية والملابس والحراري", umbrellaNameTr: "Promosyon ve Tekstil", nameAr: "الطباعة الحرارية والهدايا الشخصية", nameTr: "Süblimasyon ve Kişiye Özel Hediyelik Baskı", nameEn: "Sublimation & Personalized Photo Gifts", icon: "fa-mug-hot" },
 
-  // --- المظلة 6: منتجات الليزر والمناسبات والإيبوكسي (Özel Tasarım ve El Sanatları) ---
-  { id: 20, umbrellaId: 6, umbrellaNameAr: "منتجات الليزر والمناسبات والإيبوكسي", umbrellaNameTr: "Özel Tasarım ve El Sanatları", nameAr: "منتجات الخشب والليزر", nameTr: "Ahşap ve Lazer Kesim Ürünleri", nameEn: "Wood & Laser Cut Products", icon: "fa-tree" },
-  { id: 21, umbrellaId: 6, umbrellaNameAr: "منتجات الليزر والمناسبات والإيبوكسي", umbrellaNameTr: "Özel Tasarım ve El Sanatları", nameAr: "تجهيزات الأفراح والمناسبات", nameTr: "Söz, Nişan, Düğün ve Organizasyon Ürünleri", nameEn: "Wedding, Engagement & Event Supplies", icon: "fa-heart" },
-  { id: 22, umbrellaId: 6, umbrellaNameAr: "منتجات الليزر والمناسبات والإيبوكسي", umbrellaNameTr: "Özel Tasarım ve El Sanatları", nameAr: "فنون الريزين والإيبوكسي", nameTr: "Epoksi ve Reçine Özel Tasarımlar", nameEn: "Epoxy & Resin Art Designs", icon: "fa-fill-drip" },
+  // --- المظلة 6: منتجات الليزر والمناسبات والإيبوكسي (Lazer, Epoksi ve Özel Hediyeler) ---
+  { id: 20, umbrellaId: 6, umbrellaNameAr: "منتجات الليزر والمناسبات والإيبوكسي", umbrellaNameTr: "Lazer, Epoksi ve Özel Hediyeler", nameAr: "منتجات الخشب والليزر", nameTr: "Ahşap ve Lazer Kesim Ürünleri", nameEn: "Wood & Laser Cut Products", icon: "fa-tree" },
+  { id: 21, umbrellaId: 6, umbrellaNameAr: "منتجات الليزر والمناسبات والإيبوكسي", umbrellaNameTr: "Lazer, Epoksi ve Özel Hediyeler", nameAr: "تجهيزات الأفراح والمناسبات", nameTr: "Söz, Nişan, Düğün ve Organizasyon Ürünleri", nameEn: "Wedding, Engagement & Event Supplies", icon: "fa-heart" },
+  { id: 22, umbrellaId: 6, umbrellaNameAr: "منتجات الليزر والمناسبات والإيبوكسي", umbrellaNameTr: "Lazer, Epoksi ve Özel Hediyeler", nameAr: "فنون الريزين والإيبوكسي", nameTr: "Epoksi ve Reçine Özel Tasarımlar", nameEn: "Epoxy & Resin Art Designs", icon: "fa-fill-drip" },
 
-  // --- المظلة 7: الوكالة الرقمية والإنتاج والتطبيق (Dijital, Prodüksiyon & Montaj) ---
-  { id: 27, umbrellaId: 7, umbrellaNameAr: "الوكالة الرقمية والإنتاج والتطبيق", umbrellaNameTr: "Dijital, Prodüksiyon & Montaj", nameAr: "الخدمات البرمجية والمواقع", nameTr: "Web Tasarım ve Yazılım Hizmetleri", nameEn: "Software, E-Commerce & Web Development", icon: "fa-laptop-code" },
-  { id: 1, umbrellaId: 7, umbrellaNameAr: "الوكالة الرقمية والإنتاج والتطبيق", umbrellaNameTr: "Dijital, Prodüksiyon & Montaj", nameAr: "خدمات التصميم والتسويق الرقمي", nameTr: "Grafik Tasarım ve Dijital Pazarlama", nameEn: "Graphic Design & Digital Marketing", icon: "fa-pen-nib" },
-  { id: 24, umbrellaId: 7, umbrellaNameAr: "الوكالة الرقمية والإنتاج والتطبيق", umbrellaNameTr: "Dijital, Prodüksiyon & Montaj", nameAr: "خدمات التصوير والإنتاج المرئي ومعداته", nameTr: "Fotoğraf, Video Prodüksiyon ve Ekipman", nameEn: "Photography, Video Production & Equipment", icon: "fa-camera" },
-  { id: 26, umbrellaId: 7, umbrellaNameAr: "الوكالة الرقمية والإنتاج والتطبيق", umbrellaNameTr: "Dijital, Prodüksiyon & Montaj", nameAr: "خدمات التركيب والصيانة", nameTr: "Montaj, Uygulama ve Bakım Hizmetleri", nameEn: "Signage Installation & Maintenance Services", icon: "fa-tools" }
+  // --- المظلة 7: الوكالة الرقمية وتطوير المواقع والتصميم والتسويق (Dijital Ajans, Web & Tasarım) ---
+  { id: 27, umbrellaId: 7, umbrellaNameAr: "الوكالة الرقمية وتطوير المواقع والتصميم والتسويق", umbrellaNameTr: "Dijital Ajans, Web & Tasarım", nameAr: "الخدمات البرمجية والمواقع", nameTr: "Web Tasarım ve Yazılım Hizmetleri", nameEn: "Software, E-Commerce & Web Development", icon: "fa-laptop-code" },
+  { id: 1, umbrellaId: 7, umbrellaNameAr: "الوكالة الرقمية وتطوير المواقع والتصميم والتسويق", umbrellaNameTr: "Dijital Ajans, Web & Tasarım", nameAr: "خدمات التصميم والتسويق الرقمي", nameTr: "Grafik Tasarım ve Dijital Pazarlama", nameEn: "Graphic Design & Digital Marketing", icon: "fa-pen-nib" },
+
+  // --- المظلة 8: التصوير الفوتوغرافي والإنتاج المرئي والألبومات (Fotoğrafçılık, Video & Albüm) ---
+  { id: 24, umbrellaId: 8, umbrellaNameAr: "التصوير الفوتوغرافي والإنتاج المرئي والألبومات", umbrellaNameTr: "Fotoğrafçılık, Video & Albüm", nameAr: "التصوير الفوتوغرافي والإنتاج المرئي والألبومات", nameTr: "Fotoğrafçılık, Video & Albüm", nameEn: "Photography, Video Production & Photo Albums", icon: "fa-camera" }
 ];
 
 
-// --- Data for Corporate Look (Authentic Testimonials & Clients) ---
-export const TESTIMONIALS = [
-  {
-    id: 1,
-    name: "م. أحمد يلماز",
-    roleAr: "المدير التنفيذي - سلسلة مطاعم ليالي الشام",
-    roleTr: "Yönetici - Şam Geceleri Restoranları",
-    locationAr: "إسطنبول - الفاتح",
-    locationTr: "İstanbul - Fatih",
-    serviceAr: "أرمات واجهة مضيئة + منيو كوشيه حراري",
-    serviceTr: "Işıklı Dış Cephe Tabelası + Mat Kuşe Menü",
-    textAr: "تعامل راقي جداً وسرعة مذهلة في الطباعة والتسليم. قمنا بطباعة قوائم الطعام (المنيو) بعدة مقاسات مع السلفان الحراري المقاوم للماء، والأرمة المضيئة لواجهة الفرع الجديد. الألوان كانت مطابقة 100% للتصميم ومقاومة لعوامل الطقس.",
-    textTr: "Son derece profesyonel bir iletişim ve inanılmaz bir teslimat hızı. Suya dayanıklı kuşe menülerimizi ve yeni şubemizin ışıklı tabelasını bastırdık. Renkler tasarımla birebir aynı ve hava koşullarına son derece dayanıklı.",
-    avatar: "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=200&q=80",
-    stars: 5,
-    verified: true,
-    dateAr: "منذ أسبوعين",
-    dateTr: "2 hafta önce"
-  },
-  {
-    id: 2,
-    name: "سارة العبدالله",
-    roleAr: "مديرة التسويق - شركة ريتال العقارية",
-    roleTr: "Pazarlama Müdürü - Rital Gayrimenkul",
-    locationAr: "مرسين - ميزيتلي",
-    locationTr: "Mersin - Mezitli",
-    serviceAr: "فولدرات فاخرة + كروت فيزيت يوفي بارز",
-    serviceTr: "Kurumsal Sunum Dosyası + Kabartma Lak Kartvizit",
-    textAr: "أفضل وأدق مطبعة رقمية تعاملنا معها في تركيا. تم تجهيز أرمات الـ CNC للواجهة، الفولدرات، وكروت الفيزيت الفاخرة للشركة في وقت قياسي وبأسعار مصنع منافسة جداً. التغليف كان ممتازاً ووصلت الشحنة بدون أي خدش.",
-    textTr: "Türkiye'de çalıştığımız en titiz dijital baskı merkezi. CNC tabelalar, kurumsal sunum klasörlerimiz ve kabartma laklı kartvizitlerimiz rekor sürede teslim edildi. Paketleme kusursuzdu, çiziksiz ulaştı.",
-    avatar: "https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?auto=format&fit=crop&w=200&q=80",
-    stars: 5,
-    verified: true,
-    dateAr: "منذ شهر",
-    dateTr: "1 ay önce"
-  },
-  {
-    id: 3,
-    name: "عمر كوجا أوغلو",
-    roleAr: "شريك مؤسس - كافيه ومحمصة ديلا روبا",
-    roleTr: "Kurucu Ortak - Della Roba Roastery",
-    locationAr: "أنقرة - تشانكايا",
-    locationTr: "Ankara - Çankaya",
-    serviceAr: "أكواب ورقية دبل + أكياس كرافت مسلفنة",
-    serviceTr: "Çift Duvarlı Karton Bardak + Kraft Ambalaj",
-    textAr: "طباعة الأكواب الكرتونية الدبل وأكياس التغليف الورقية الكرافت كانت متقنة للغاية بدون أي بهتان أو تسريب حبر. خدمة الشحن اللوجستي كانت دقيقة وفي الموعد تماماً. نوصي بالتعامل معهم لأي صاحب مشروع تجاري.",
-    textTr: "Çift cidarlı sıcak içecek bardakları ve kraft kilitli ambalaj poşeti baskıları kusursuz yapılmış. Renklerde akma veya solma kesinlikle yok. Kargo tam vaktinde ulaştı, tüm işletmelere tavsiye ederiz.",
-    avatar: "https://images.unsplash.com/photo-1500648767791-00dcc994a43e?auto=format&fit=crop&w=200&q=80",
-    stars: 5,
-    verified: true,
-    dateAr: "منذ 3 أسابيع",
-    dateTr: "3 hafta önce"
-  }
-];
+// --- Authentic Customer Testimonials are loaded live from Firestore (`productReviews` & CMS) ---
+export const TESTIMONIALS: Array<{
+  id: number | string;
+  name: string;
+  roleAr?: string;
+  roleTr?: string;
+  locationAr?: string;
+  locationTr?: string;
+  serviceAr?: string;
+  serviceTr?: string;
+  textAr: string;
+  textTr: string;
+  avatar?: string;
+  stars: number;
+  verified?: boolean;
+  dateAr?: string;
+  dateTr?: string;
+}> = [];
 
-export const CLIENTS_LOGOS = [
-  "https://upload.wikimedia.org/wikipedia/commons/thumb/9/96/Microsoft_logo_%282012%29.svg/1280px-Microsoft_logo_%282012%29.svg.png",
-  "https://upload.wikimedia.org/wikipedia/commons/thumb/2/2f/Google_2015_logo.svg/2560px-Google_2015_logo.svg.png", 
-  "https://upload.wikimedia.org/wikipedia/commons/thumb/5/51/Facebook_f_logo_%282019%29.svg/1200px-Facebook_f_logo_%282019%29.svg.png",
-  "https://upload.wikimedia.org/wikipedia/commons/thumb/e/e7/Instagram_logo_2016.svg/2048px-Instagram_logo_2016.svg.png",
-  "https://upload.wikimedia.org/wikipedia/commons/thumb/4/41/Visa_2021.svg/1200px-Visa_2021.svg.png"
-];
+export const CLIENTS_LOGOS: string[] = [];
 
 // Legacy static products backup (kept empty)
 export const LEGACY_PRODUCTS_BACKUP: Product[] = [];
@@ -540,7 +512,7 @@ export const LEGACY_PRODUCTS_BACKUP: Product[] = [];
   { id: "MAG-CAR-ROLL", catId: 10, nameAr: "طباعة مغناطيس سيارات", nameTr: "Rulo Magnet", descAr: "إعلان متحرك قابل للإزالة! رول مغناطيس يطبع ويلصق على أبواب السيارات، يمكن فكه وتركيبه بسهولة.", descTr: "Araçlar için sök-tak özellikli mıknatıslı reklam.", image: "https://images.unsplash.com/photo-1621905252507-b35492cc74b4?auto=format&fit=crop&w=600&q=80", pricingMode: 'area',
     variants: [
         { id: "Print", nameAr: "طباعة فقط", nameTr: "Sadece Baskı", pricingMode: 'area' },
-        { id: "Cut", nameAr: "قص خاص CNC", nameTr: "CNC Kesim", pricingMode: 'area' }
+        { id: "Cut", nameAr: "قص خاص حسب الشكل", nameTr: "Özel Kesim", pricingMode: 'area' }
     ]
   },
 
@@ -1129,46 +1101,8 @@ export const LEGACY_PRODUCTS_BACKUP: Product[] = [];
 ];
 */
 
-export const INITIAL_STATIC_PRODUCTS: ReadonlyArray<Product> = [
-  {
-    id: "O-SEK",
-    sku: "O-SEK / SVKBLK",
-    catId: 9,
-    subCatName: "المطبوعات الورقية والشركات > بطاقات العمل والكروت > كروت فيزيت سميكة 700gr و VIP",
-    productType: "single",
-    nameAr: "كرت فيزيت القوة والصلابة السميك 700gr Bristol كتابة بارزة نافر وقص بيضاوي ومات وجهين (1000 كرت)",
-    nameTr: "700gr Bristol Sıvama Çift Yön Mat Selefonlu Kabartma Laklı Oval Kesim Kartvizit (1000 Adet)",
-    ebat: "8.2x5.2 cm",
-    unitNote: "1000 Adet",
-    material: "700gr Amerikan Bristol Sıvama",
-    price: 1290,
-    costPriceTRY: 610,
-    supplierTurmatsanCostTRY: 650,
-    supplierToramanCostTRY: 610,
-    supplierSentezCostTRY: 775,
-    prepTime: "7-10 İş Günü",
-    productionDuration: "7-10 İş Günü",
-    weightKg: "1.2",
-    descAr: "بطاقة عمل فائقة الصلابة والمتانة بسماكة 700gr Bristol غير قابلة للطي مع قص بيضاوي وكتابة بارزة نافر ومات وجهين.",
-    descTr: "700gr Bristol Sıvama Çift Yön Mat Selefonlu Kabartma Laklı Oval Kesim Kartvizit (1000 Adet)",
-    seoTitle: "Kalın Sıvama Oval Kartvizit 700gr | كرت صلب سميك 700gr",
-    keywords: "Sıvama Kartvizit, O-SEK Kartvizit, كرت سميك 700gr, كرت مقوى, Oval Sıvama",
-    seoMetaDesc: "كروت فيزيت فائقة الصلابة 700gr Bristol مضادة للثني بزوايا بيضاوية ولمسات كتابة بارزة نافر فاخرة.",
-    image: "https://images.unsplash.com/photo-1554224155-1696413565d3?auto=format&fit=crop&w=600&q=80",
-    supplier: "Toraman / Turmatsan / Sentez",
-    internalNotes: "كود O-SEK في تورامان (610₺) وتورماتسان (650₺) / كود SVKBLK في سنتيز (775₺)",
-    printType: "مطبوعات تجارية",
-    expandedDescAr: "البطاقة الأقوى حضوراً في يد العميل؛ كرتون سميك بوزن 700gr يمنح صلابة تامة تشبه البطاقات البنكية، مع زوايا بيضاوية وتغليف مات وكتابة بارزة نافر.",
-    specifications: "كرتون سميك 700gr Amerikan Bristol Sıvama، مقاس 8.2x5.2 cm، طباعة ملونة وجهين (Çift Yön CMYK)، تغليف مات (Mat Selefon)، كتابة بارزة نافر (Kabartma Lak)، قص زوايا بيضاوي (Oval Kesim).",
-    fileInstructions: "الملف بصيغة PDF بدقة 300 DPI، مع طبقة النافر المستقلة بأسود K100، وأبعاد 8.2x5.2 cm.",
-    shippingInfo: "يستغرق التجهيز والإنتاج من 7 إلى 10 İş Günü، وتسليم محمي وزن 3 kg.",
-    devNotes: "باقة 1000 قطعة ثابتة",
-    marketingBadges: "سميك 700gr + نافر",
-    pricingMode: "unit",
-    note: "سميك 700gr + نافر"
-  }
-];
+export const INITIAL_STATIC_PRODUCTS: ReadonlyArray<Product> = [];
 
-export let PRODUCTS_DB: Product[] = [...INITIAL_STATIC_PRODUCTS];
+export let PRODUCTS_DB: Product[] = [];
 
 

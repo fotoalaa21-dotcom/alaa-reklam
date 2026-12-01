@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Button } from './ui/button';
 import { Card, CardContent } from './ui/card';
 import { Badge } from './ui/badge';
+import { authFetch } from '../utils/authFetch';
 
 interface SubscriptionRequest {
   id: string;
@@ -30,12 +31,7 @@ export const AdminSubscriptionRequests: React.FC<AdminSubscriptionRequestsProps>
   const fetchRequests = async () => {
     try {
       setLoading(true);
-      const token = localStorage.getItem('alaa_admin_token') || '';
-      const response = await fetch('/api/admin/subscription-requests', {
-        headers: {
-          'Authorization': `Bearer ${token}`
-        }
-      });
+      const response = await authFetch('/api/admin/subscription-requests');
       if (!response.ok) throw new Error('Failed to fetch requests');
       const data = await response.json();
       setRequests(data.requests || []);
@@ -54,13 +50,11 @@ export const AdminSubscriptionRequests: React.FC<AdminSubscriptionRequestsProps>
   const handleActivate = async (request: SubscriptionRequest) => {
     try {
       setActionLoadingId(request.id);
-      const token = localStorage.getItem('alaa_admin_token') || '';
 
       // 1. Approve the request and find associated subsite ID
-      const approveRes = await fetch(`/api/admin/subscription-requests/${request.id}/approve`, {
+      const approveRes = await authFetch(`/api/admin/subscription-requests/${encodeURIComponent(request.id)}/approve`, {
         method: 'POST',
         headers: {
-          'Authorization': `Bearer ${token}`,
           'Content-Type': 'application/json'
         }
       });
@@ -75,10 +69,9 @@ export const AdminSubscriptionRequests: React.FC<AdminSubscriptionRequestsProps>
 
       // 2. Trigger the renew endpoint using the subsite ID
       const durationDays = request.plan === 'yearly' ? 365 : 30;
-      const renewRes = await fetch(`/api/admin/subsites/${subsiteId}/renew`, {
+      const renewRes = await authFetch(`/api/admin/subsites/${encodeURIComponent(subsiteId)}/renew`, {
         method: 'POST',
         headers: {
-          'Authorization': `Bearer ${token}`,
           'Content-Type': 'application/json'
         },
         body: JSON.stringify({

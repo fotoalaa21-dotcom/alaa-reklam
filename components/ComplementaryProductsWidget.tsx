@@ -1,6 +1,7 @@
 import React from 'react';
 import { Lang, Product } from '../types';
 import { getComplementaryProducts, trackUserBehavior } from '../recommendationEngine';
+import { getProductDefaultImage } from '../utils/productImageHelper';
 
 interface ComplementaryProductsWidgetProps {
   lang: Lang;
@@ -50,7 +51,7 @@ export const ComplementaryProductsWidget: React.FC<ComplementaryProductsWidgetPr
               <div>
                 <div className="relative aspect-square rounded-xl overflow-hidden bg-slate-100 mb-2">
                   <img
-                    src={product.image}
+                    src={getProductDefaultImage(product)}
                     alt={title}
                     className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
                     loading="lazy"

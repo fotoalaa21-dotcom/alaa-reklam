@@ -2,6 +2,7 @@
 import React from 'react';
 import { Lang } from '../types';
 import { PRODUCTS_DB } from '../constants';
+import { getProductDefaultImage } from '../utils/productImageHelper';
 
 interface FavoritesDrawerProps {
   isOpen: boolean;
@@ -66,7 +67,7 @@ const FavoritesDrawer: React.FC<FavoritesDrawerProps> = ({ isOpen, onClose, favo
                         <div key={product.id} onClick={() => { onClose(); onOpenModal(product); }} className="flex gap-3 bg-white p-3 rounded-xl border border-gray-100 shadow-sm relative group cursor-pointer hover:border-red-200 transition">
                             <div className="w-20 h-20 rounded-lg bg-gray-50 overflow-hidden shrink-0 border">
                                 <img 
-                                    src={product.image} 
+                                    src={getProductDefaultImage(product)} 
                                     alt="" 
                                     onError={handleImageError}
                                     referrerPolicy="no-referrer"

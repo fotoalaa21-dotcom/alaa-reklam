@@ -1,0 +1,4499 @@
+import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
+import { Product, Variant, Lang } from '../types';
+import { CATEGORIES, OFFICIAL_UMBRELLAS, PRODUCTS_DB } from '../constants';
+import {
+  EXCEL_COLUMNS,
+  inferCategoryIdFromSubCat,
+  inferAutoRoutedUmbrellaCategory,
+  getProductExtraCategoryIds,
+  analyzeUploadedCategoriesTree,
+  splitEffectiveCategoryPath,
+  generateProductsXlsxBlob,
+  generateProductsTsv,
+  resolveEnrichedSubCatTreePath,
+  buildCatalogHygienePatch,
+} from '../utils/excelProductSync';
+import {
+  buildCategoryFoldersAndEntries,
+  getProductSubFolderTitleAr,
+  getCuratedSubFoldersForCategory,
+} from '../utils/productFolderGrouping';
+import { normalizeCategoryAliasKey } from '../utils/categoryTreeSync';
+import { isQuantityOnlyVariant } from '../utils/productQuantityFamily';
+import { isPlaceholderImage } from '../utils/productImageHelper';
+import { runCategoryTreeAutoSyncAdvisor } from '../utils/aiCategoryTreeHelper';
+import {
+  saveProductsBatchToFirestore,
+  deleteProductFromFirestore,
+  getPrintHousesFromFirestore,
+  savePrintHousesToFirestore,
+} from '../firebaseService';
+import { downloadFile } from '../utils/downloadHelper';
+import {
+  PrintHouseConfig,
+  loadPrintHousesRegistry,
+  savePrintHousesRegistry,
+} from '../utils/printHousesRegistry';
+import { getCanonicalProductDevNote } from '../utils/productDevNotesEngine';
+import type {
+  OcrCatalogRowSummary,
+  OcrPublishPayload,
+  EngineeredRowPayload,
+} from './AdminInvoiceOcrModal';
+import { OperationProgressBar, OperationProgressState } from './OperationProgressBar';
+
+const AdminPrintHousesModal = React.lazy(() => import('./AdminPrintHousesModal'));
+const AdminInvoiceOcrModal = React.lazy(() => import('./AdminInvoiceOcrModal'));
+const AdminBadgesAdvisorModal = React.lazy(() =>
+  import('./AdminBadgesAdvisorModal').then((m) => ({ default: m.AdminBadgesAdvisorModal }))
+);
+const AdminCatalogPromptStudioModal = React.lazy(() =>
+  import('./AdminCatalogPromptStudioModal').then((m) => ({ default: m.AdminCatalogPromptStudioModal }))
+);
+const AdminTreeFolderGuideModal = React.lazy(() =>
+  import('./AdminTreeFolderManagerModal').then((m) => ({ default: m.AdminTreeFolderGuideModal }))
+);
+const AdminSubCatCellPickerModal = React.lazy(() =>
+  import('./AdminTreeFolderManagerModal').then((m) => ({ default: m.AdminSubCatCellPickerModal }))
+);
+
+export interface AdminProductsExcelSheetProps {
+  lang: Lang;
+  products: Product[];
+  setProducts: React.Dispatch<React.SetStateAction<Product[]>>;
+  showToast: (msg: string, type?: 'success' | 'error' | 'info') => void;
+  searchQuery?: string;
+  selectedCategoryFilter?: string;
+}
+
+type ColumnGroupKey = 'core' | 'pricing' | 'content' | 'all';
+
+interface SheetColumnDef {
+  colIndex: number; // 0..38 matching EXCEL_COLUMNS
+  letter: string;
+  key: keyof SheetRowData;
+  labelAr: string;
+  labelTr: string;
+  width: number;
+  numeric?: boolean;
+  group: 'core' | 'pricing' | 'content';
+  type?: 'text' | 'number' | 'select_type';
+}
+
+interface SheetRowData {
+  _uid: string;
+  _kind: 'category_header' | 'product' | 'variant';
+  _isSubFolderHeader?: boolean;
+  _subFolderTitle?: string;
+  _subFolderCount?: number;
+  _catId: number;
+  _umbrellaId: number;
+  _productId: string;
+  _variantId?: string;
+  _dirty?: boolean;
+  _isNew?: boolean;
+  _deleted?: boolean;
+  // 39 Excel columns (indices 0..38)
+  subCatName: string;
+  nameAr: string;
+  nameTr: string;
+  sku: string;
+  parentSku: string;
+  productTypeLabel: string; // 'منتج' | 'أب' | 'متغير'
+  ebat: string;
+  unitNote: string;
+  material: string;
+  price: string;
+  costPriceTRY: string;
+  costPriceUSD: string;
+  supplierTurmatsanCostTRY: string;
+  supplierSentezCostTRY: string;
+  supplierToramanCostTRY: string;
+  supplierVinilturkCostTRY: string;
+  supplierVinilturkCostUSD: string;
+  supplierTeknobaskiCostTRY: string;
+  supplierTeknobaskiCostUSD: string;
+  supplierPrestijCostTRY: string;
+  supplierPrestijCostUSD: string;
+  supplierRifCostTRY: string;
+  supplierRifCostUSD: string;
+  prepTime: string;
+  weightKg: string;
+  descAr: string;
+  seoTitle: string;
+  keywords: string;
+  seoMetaDesc: string;
+  image: string;
+  supplier: string;
+  internalNotes: string;
+  printType: string;
+  expandedDescAr: string;
+  specifications: string;
+  fileInstructions: string;
+  shippingInfo: string;
+  devNotes: string;
+  marketingBadges: string;
+}
+
+interface SheetAuditIssue {
+  id: string;
+  uid: string;
+  rowLabel: string;
+  sku: string;
+  colIndex: number;
+  fieldKey: keyof SheetRowData;
+  severity: 'error' | 'warning';
+  code:
+    | 'zero_price'
+    | 'margin_loss'
+    | 'missing_sku'
+    | 'duplicate_sku'
+    | 'missing_name'
+    | 'orphan_variant'
+    | 'category_mismatch'
+    | 'category_missing_tree'
+    | 'dirty_text';
+  messageAr: string;
+  messageTr: string;
+  autoFixable: boolean;
+}
+
+const COL_WIDTHS_STORAGE_KEY = 'alaa_excel_col_widths_v1';
+const AUTOSAVE_STORAGE_KEY = 'alaa_excel_autosave_v1';
+
+const getExcelColLetter = (index: number): string => {
+  let n = index;
+  let s = '';
+  while (n >= 0) {
+    s = String.fromCharCode((n % 26) + 65) + s;
+    n = Math.floor(n / 26) - 1;
+  }
+  return s;
+};
+
+const SHEET_COLUMNS: SheetColumnDef[] = [
+  { colIndex: 0, letter: getExcelColLetter(0), key: 'subCatName', labelAr: 'الشجرة والمجلد (القسم الفرعي)', labelTr: 'Ağaç / Alt Kategori', width: 295, group: 'core' },
+  { colIndex: 1, letter: getExcelColLetter(1), key: 'nameAr', labelAr: 'اسم المنتج (العربي)', labelTr: 'Ürün Adı (AR)', width: 255, group: 'core' },
+  { colIndex: 2, letter: getExcelColLetter(2), key: 'nameTr', labelAr: 'اسم المنتج (التركي)', labelTr: 'Ürün Adı (TR)', width: 220, group: 'core' },
+  { colIndex: 3, letter: getExcelColLetter(3), key: 'sku', labelAr: 'كود المنتج (SKU)', labelTr: 'SKU Kodu', width: 135, group: 'core' },
+  { colIndex: 4, letter: getExcelColLetter(4), key: 'parentSku', labelAr: 'كود الأب (Parent)', labelTr: 'Ana SKU', width: 135, group: 'core' },
+  { colIndex: 5, letter: getExcelColLetter(5), key: 'productTypeLabel', labelAr: 'النوع (منتج/أب/متغير)', labelTr: 'Tip', width: 98, group: 'core', type: 'select_type' },
+  { colIndex: 6, letter: getExcelColLetter(6), key: 'ebat', labelAr: 'المقاس (Ebat)', labelTr: 'Ebat', width: 130, group: 'core' },
+  { colIndex: 7, letter: getExcelColLetter(7), key: 'unitNote', labelAr: 'الوحدة / القياس', labelTr: 'Birim', width: 118, group: 'core' },
+  { colIndex: 8, letter: getExcelColLetter(8), key: 'material', labelAr: 'المادة', labelTr: 'Materyal', width: 185, group: 'core' },
+  { colIndex: 9, letter: getExcelColLetter(9), key: 'price', labelAr: 'سعر المبيع (₺)', labelTr: 'Satış (₺)', width: 112, numeric: true, group: 'core', type: 'number' },
+
+  { colIndex: 10, letter: getExcelColLetter(10), key: 'costPriceTRY', labelAr: 'التكلفة (₺)', labelTr: 'Maliyet (₺)', width: 105, numeric: true, group: 'pricing', type: 'number' },
+  { colIndex: 11, letter: getExcelColLetter(11), key: 'costPriceUSD', labelAr: 'التكلفة ($)', labelTr: 'Maliyet ($)', width: 105, numeric: true, group: 'pricing', type: 'number' },
+  { colIndex: 12, letter: getExcelColLetter(12), key: 'supplierTurmatsanCostTRY', labelAr: 'Turmatsan (₺)', labelTr: 'Turmatsan (₺)', width: 110, numeric: true, group: 'pricing', type: 'number' },
+  { colIndex: 13, letter: getExcelColLetter(13), key: 'supplierSentezCostTRY', labelAr: 'SENTEZ (₺)', labelTr: 'SENTEZ (₺)', width: 105, numeric: true, group: 'pricing', type: 'number' },
+  { colIndex: 14, letter: getExcelColLetter(14), key: 'supplierToramanCostTRY', labelAr: 'Toraman (₺)', labelTr: 'Toraman (₺)', width: 105, numeric: true, group: 'pricing', type: 'number' },
+  { colIndex: 15, letter: getExcelColLetter(15), key: 'supplierVinilturkCostTRY', labelAr: 'Vinilturk (₺)', labelTr: 'Vinilturk (₺)', width: 105, numeric: true, group: 'pricing', type: 'number' },
+  { colIndex: 16, letter: getExcelColLetter(16), key: 'supplierVinilturkCostUSD', labelAr: 'Vinilturk ($)', labelTr: 'Vinilturk ($)', width: 105, numeric: true, group: 'pricing', type: 'number' },
+  { colIndex: 17, letter: getExcelColLetter(17), key: 'supplierTeknobaskiCostTRY', labelAr: 'Teknobaski (₺)', labelTr: 'Teknobaski (₺)', width: 115, numeric: true, group: 'pricing', type: 'number' },
+  { colIndex: 18, letter: getExcelColLetter(18), key: 'supplierTeknobaskiCostUSD', labelAr: 'Teknobaski ($)', labelTr: 'Teknobaski ($)', width: 115, numeric: true, group: 'pricing', type: 'number' },
+  { colIndex: 19, letter: getExcelColLetter(19), key: 'supplierPrestijCostTRY', labelAr: 'Prestij (₺)', labelTr: 'Prestij (₺)', width: 100, numeric: true, group: 'pricing', type: 'number' },
+  { colIndex: 20, letter: getExcelColLetter(20), key: 'supplierPrestijCostUSD', labelAr: 'Prestij ($)', labelTr: 'Prestij ($)', width: 100, numeric: true, group: 'pricing', type: 'number' },
+  { colIndex: 21, letter: getExcelColLetter(21), key: 'supplierRifCostTRY', labelAr: 'Rif (₺)', labelTr: 'Rif (₺)', width: 95, numeric: true, group: 'pricing', type: 'number' },
+  { colIndex: 22, letter: getExcelColLetter(22), key: 'supplierRifCostUSD', labelAr: 'Rif ($)', labelTr: 'Rif ($)', width: 95, numeric: true, group: 'pricing', type: 'number' },
+
+  { colIndex: 23, letter: getExcelColLetter(23), key: 'prepTime', labelAr: 'وقت التحضير', labelTr: 'Hazırlık', width: 120, group: 'content' },
+  { colIndex: 24, letter: getExcelColLetter(24), key: 'weightKg', labelAr: 'الوزن (كغ)', labelTr: 'Ağırlık (kg)', width: 95, group: 'content' },
+  { colIndex: 25, letter: getExcelColLetter(25), key: 'descAr', labelAr: 'الوصف الأساسي (SEO)', labelTr: 'Kısa Açıklama', width: 240, group: 'content' },
+  { colIndex: 26, letter: getExcelColLetter(26), key: 'seoTitle', labelAr: 'SEO Title', labelTr: 'SEO Başlık', width: 190, group: 'content' },
+  { colIndex: 27, letter: getExcelColLetter(27), key: 'keywords', labelAr: 'الكلمات المفتاحية', labelTr: 'Anahtar Kelimeler', width: 200, group: 'content' },
+  { colIndex: 28, letter: getExcelColLetter(28), key: 'seoMetaDesc', labelAr: 'وصف الميتا (Meta)', labelTr: 'Meta Açıklama', width: 220, group: 'content' },
+  { colIndex: 29, letter: getExcelColLetter(29), key: 'image', labelAr: 'رابط الصورة', labelTr: 'Görsel URL', width: 190, group: 'content' },
+  { colIndex: 30, letter: getExcelColLetter(30), key: 'supplier', labelAr: 'المورد', labelTr: 'Tedarikçi', width: 130, group: 'content' },
+  { colIndex: 31, letter: getExcelColLetter(31), key: 'internalNotes', labelAr: 'ملاحظات داخلية', labelTr: 'İç Notlar', width: 180, group: 'content' },
+  { colIndex: 32, letter: getExcelColLetter(32), key: 'printType', labelAr: 'نوع المطبوعات', labelTr: 'Baskı Türü', width: 140, group: 'content' },
+  { colIndex: 33, letter: getExcelColLetter(33), key: 'expandedDescAr', labelAr: 'الوصف الموسّع', labelTr: 'Detaylı Açıklama', width: 250, group: 'content' },
+  { colIndex: 34, letter: getExcelColLetter(34), key: 'specifications', labelAr: 'المواصفات الفنية', labelTr: 'Teknik Özellikler', width: 210, group: 'content' },
+  { colIndex: 35, letter: getExcelColLetter(35), key: 'fileInstructions', labelAr: 'تعليمات الملفات', labelTr: 'Dosya Hazırlık', width: 190, group: 'content' },
+  { colIndex: 36, letter: getExcelColLetter(36), key: 'shippingInfo', labelAr: 'الإنتاج والشحن', labelTr: 'Üretim & Kargo', width: 185, group: 'content' },
+  { colIndex: 37, letter: getExcelColLetter(37), key: 'devNotes', labelAr: 'ملاحظة البرمجة', labelTr: 'Sistem Notu', width: 170, group: 'content' },
+  { colIndex: 38, letter: getExcelColLetter(38), key: 'marketingBadges', labelAr: 'شارات التسويق', labelTr: 'Pazarlama Rozetleri', width: 185, group: 'content' },
+];
+
+const numToStr = (v: number | undefined | null): string =>
+  v !== undefined && v !== null && !Number.isNaN(Number(v)) ? String(v) : '';
+
+const valToStr = (v: string | number | string[] | undefined | null): string => {
+  if (v === undefined || v === null) return '';
+  if (Array.isArray(v)) return v.join(' | ');
+  return String(v);
+};
+
+const strToOptionalNum = (s: string): number | undefined => {
+  const cleaned = (s || '').replace(/[^\d.,-]/g, '').replace(/,/g, '').trim();
+  if (!cleaned) return undefined;
+  const n = Number(cleaned);
+  return Number.isNaN(n) ? undefined : n;
+};
+
+const getUmbrellaForCat = (catId: number): number => {
+  const u = OFFICIAL_UMBRELLAS.find((umb) => umb.catIds.includes(catId));
+  return u ? u.umbrellaId : 1;
+};
+
+const emptyBannerFields = (): Omit<SheetRowData, '_uid' | '_kind' | '_catId' | '_umbrellaId' | '_productId' | 'subCatName'> => ({
+  nameAr: '', nameTr: '', sku: '', parentSku: '', productTypeLabel: '',
+  ebat: '', unitNote: '', material: '', price: '',
+  costPriceTRY: '', costPriceUSD: '',
+  supplierTurmatsanCostTRY: '', supplierSentezCostTRY: '', supplierToramanCostTRY: '',
+  supplierVinilturkCostTRY: '', supplierVinilturkCostUSD: '',
+  supplierTeknobaskiCostTRY: '', supplierTeknobaskiCostUSD: '',
+  supplierPrestijCostTRY: '', supplierPrestijCostUSD: '',
+  supplierRifCostTRY: '', supplierRifCostUSD: '',
+  prepTime: '', weightKg: '', descAr: '', seoTitle: '', keywords: '', seoMetaDesc: '',
+  image: '', supplier: '', internalNotes: '', printType: '', expandedDescAr: '',
+  specifications: '', fileInstructions: '', shippingInfo: '', devNotes: '', marketingBadges: '',
+});
+
+/**
+ * RFC-4180 aware TSV clipboard parser for Excel & Google Sheets copy/paste.
+ * Handles double-quoted multiline cells ("line1\nline2"), escaped quotes (""),
+ * and CRLF/LF line endings without shattering a single product into broken rows.
+ */
+const parseClipboardTsvMatrix = (rawText: string): string[][] => {
+  if (!rawText) return [];
+  const rows: string[][] = [];
+  let currentRow: string[] = [];
+  let currentField = '';
+  let inQuotes = false;
+
+  for (let i = 0; i < rawText.length; i++) {
+    const ch = rawText[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (i + 1 < rawText.length && rawText[i + 1] === '"') {
+          currentField += '"';
+          i++;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        currentField += ch;
+      }
+    } else {
+      if (ch === '"' && currentField.length === 0) {
+        inQuotes = true;
+      } else if (ch === '\t') {
+        currentRow.push(currentField);
+        currentField = '';
+      } else if (ch === '\r') {
+        if (i + 1 < rawText.length && rawText[i + 1] === '\n') i++;
+        currentRow.push(currentField);
+        rows.push(currentRow);
+        currentRow = [];
+        currentField = '';
+      } else if (ch === '\n') {
+        currentRow.push(currentField);
+        rows.push(currentRow);
+        currentRow = [];
+        currentField = '';
+      } else {
+        currentField += ch;
+      }
+    }
+  }
+
+  if (currentField.length > 0 || currentRow.length > 0) {
+    currentRow.push(currentField);
+    rows.push(currentRow);
+  }
+
+  // Drop trailing completely empty rows (standard trailing newline from Excel)
+  while (rows.length > 0 && rows[rows.length - 1].every((c) => !c.trim())) {
+    rows.pop();
+  }
+  return rows;
+};
+
+const isExcelHeaderOrBannerRow = (cols: string[]): boolean => {
+  if (cols.every((c) => !c.trim())) return true;
+  const c0 = (cols[0] || '').trim();
+  const c1 = (cols[1] || '').trim();
+  const c2 = (cols[2] || '').trim();
+  const c3 = (cols[3] || '').trim();
+
+  // Detect standard Excel column header rows
+  const c0Lower = c0.toLowerCase();
+  const c1Lower = c1.toLowerCase();
+  const c3Lower = c3.toLowerCase();
+  if (
+    c0.includes('القسم الفرعي') ||
+    c0Lower === 'alt kategori' ||
+    c0Lower === 'category' ||
+    c1.includes('اسم المنتج') ||
+    c1Lower.includes('ürün adı') ||
+    c1Lower === 'product name' ||
+    c3.includes('كود المنتج') ||
+    c3Lower === 'sku' ||
+    c3Lower === 'sku kodu'
+  ) {
+    return true;
+  }
+
+  // Detect category divider / umbrella banner rows (only first cell populated with banner marker)
+  const otherFilled = cols.slice(1, 10).some((c) => c.trim().length > 0);
+  if (!otherFilled && c0.length > 0) {
+    if (
+      c0.startsWith('📁') ||
+      c0.startsWith('📂') ||
+      c0.startsWith('⚠️') ||
+      c0.startsWith('===') ||
+      c0.startsWith('---') ||
+      c0.startsWith('المظلة ') ||
+      c0.startsWith('المظلة:')
+    ) {
+      return true;
+    }
+  }
+
+  // Also detect pure separator rows where c0..c3 are empty and no meaningful product fields exist
+  if (!c0 && !c1 && !c2 && !c3 && cols.every((c) => !c.trim() || /^[-=_*]+$/.test(c.trim()))) {
+    return true;
+  }
+
+  return false;
+};
+
+const buildFlatSheetRows = (products: Product[]): SheetRowData[] => {
+  const result: SheetRowData[] = [];
+  const { nextAllProducts } = buildCatalogHygienePatch(products);
+  const sortedProds = [...nextAllProducts].sort((a, b) => {
+    const ao = a.sortOrder ?? 999999;
+    const bo = b.sortOrder ?? 999999;
+    if (ao !== bo) return ao - bo;
+    return (a.catId || 1) - (b.catId || 1);
+  });
+
+  const usedIds = new Set<string>();
+
+  const pushProductAndVariants = (
+    p: Product,
+    cid: number,
+    umbrellaId: number,
+    catNameAr: string,
+    explicitFolderTitle?: string
+  ) => {
+    usedIds.add(p.id);
+    const variants = Array.isArray(p.variants) ? p.variants : [];
+    const isParent =
+      p.productType === 'parent' ||
+      variants.length > 0 ||
+      (p.sku || '').toUpperCase().endsWith('-SERIES');
+    const kwStr = Array.isArray(p.keywords) ? p.keywords.join(', ') : (p.keywords || '');
+    const subFolderTitle = explicitFolderTitle || getProductSubFolderTitleAr(p) || undefined;
+    const enrichedSubCat = resolveEnrichedSubCatTreePath(p) || p.subCatName || catNameAr || '';
+
+    result.push({
+      _uid: `prod-${p.id}`,
+      _kind: 'product',
+      _subFolderTitle: subFolderTitle,
+      _catId: cid,
+      _umbrellaId: umbrellaId,
+      _productId: p.id,
+      subCatName: enrichedSubCat,
+      nameAr: p.nameAr || '',
+      nameTr: p.nameTr || '',
+      sku: p.sku || p.id,
+      parentSku: p.parentSku || '',
+      productTypeLabel: isParent ? 'أب' : 'منتج',
+      ebat: p.ebat || '',
+      unitNote: p.unitNote || '',
+      material: p.material || '',
+      price: numToStr(p.price ?? 0),
+      costPriceTRY: numToStr(p.costPriceTRY),
+      costPriceUSD: numToStr(p.costPriceUSD),
+      supplierTurmatsanCostTRY: numToStr(p.supplierTurmatsanCostTRY),
+      supplierSentezCostTRY: numToStr(p.supplierSentezCostTRY),
+      supplierToramanCostTRY: numToStr(p.supplierToramanCostTRY),
+      supplierVinilturkCostTRY: numToStr(p.supplierVinilturkCostTRY),
+      supplierVinilturkCostUSD: numToStr(p.supplierVinilturkCostUSD),
+      supplierTeknobaskiCostTRY: numToStr(p.supplierTeknobaskiCostTRY),
+      supplierTeknobaskiCostUSD: numToStr(p.supplierTeknobaskiCostUSD),
+      supplierPrestijCostTRY: numToStr(p.supplierPrestijCostTRY),
+      supplierPrestijCostUSD: numToStr(p.supplierPrestijCostUSD),
+      supplierRifCostTRY: numToStr(p.supplierRifCostTRY),
+      supplierRifCostUSD: numToStr(p.supplierRifCostUSD),
+      prepTime: p.prepTime || p.productionDuration || '',
+      weightKg: valToStr(p.weightKg),
+      descAr: p.descAr || '',
+      seoTitle: p.seoTitle || '',
+      keywords: kwStr,
+      seoMetaDesc: p.seoMetaDesc || '',
+      image: p.image || '',
+      supplier: p.supplier || '',
+      internalNotes: p.internalNotes || '',
+      printType: p.printType || '',
+      expandedDescAr: p.expandedDescAr || '',
+      specifications: valToStr(p.specifications),
+      fileInstructions: valToStr(p.fileInstructions),
+      shippingInfo: valToStr(p.shippingInfo),
+      devNotes: getCanonicalProductDevNote(p),
+      marketingBadges: p.marketingBadges || '',
+    });
+
+    for (const v of variants) {
+      result.push({
+        _uid: `var-${p.id}::${v.id}`,
+        _kind: 'variant',
+        _subFolderTitle: subFolderTitle,
+        _catId: cid,
+        _umbrellaId: umbrellaId,
+        _productId: p.id,
+        _variantId: v.id,
+        subCatName: enrichedSubCat,
+        nameAr: (v.nameAr || '').startsWith('⬅') ? (v.nameAr || '') : `⬅️ ${v.nameAr || ''}`,
+        nameTr: v.nameTr || '',
+        sku: v.sku || v.id,
+        parentSku: p.sku || p.id,
+        productTypeLabel: 'متغير',
+        ebat: v.ebat || p.ebat || '',
+        unitNote: v.unitNote || p.unitNote || '',
+        material: v.material || p.material || '',
+        price: numToStr(v.price ?? 0),
+        costPriceTRY: numToStr(v.costPriceTRY),
+        costPriceUSD: numToStr(v.costPriceUSD),
+        supplierTurmatsanCostTRY: numToStr(v.supplierTurmatsanCostTRY),
+        supplierSentezCostTRY: numToStr(v.supplierSentezCostTRY),
+        supplierToramanCostTRY: numToStr(v.supplierToramanCostTRY),
+        supplierVinilturkCostTRY: numToStr(v.supplierVinilturkCostTRY),
+        supplierVinilturkCostUSD: numToStr(v.supplierVinilturkCostUSD),
+        supplierTeknobaskiCostTRY: numToStr(v.supplierTeknobaskiCostTRY),
+        supplierTeknobaskiCostUSD: numToStr(v.supplierTeknobaskiCostUSD),
+        supplierPrestijCostTRY: numToStr(v.supplierPrestijCostTRY),
+        supplierPrestijCostUSD: numToStr(v.supplierPrestijCostUSD),
+        supplierRifCostTRY: numToStr(v.supplierRifCostTRY),
+        supplierRifCostUSD: numToStr(v.supplierRifCostUSD),
+        prepTime: v.prepTime || v.productionDuration || '',
+        weightKg: valToStr(v.weightKg),
+        descAr: v.descAr || '',
+        seoTitle: v.seoTitle || '',
+        keywords: '',
+        seoMetaDesc: v.seoMetaDesc || '',
+        image: v.image || (isQuantityOnlyVariant(v, p) && p.image && !isPlaceholderImage(p.image) ? p.image : ''),
+        supplier: v.supplier || '',
+        internalNotes: v.internalNotes || '',
+        printType: v.printType || '',
+        expandedDescAr: v.expandedDescAr || '',
+        specifications: valToStr(v.specifications),
+        fileInstructions: valToStr(v.fileInstructions),
+        shippingInfo: valToStr(v.shippingInfo),
+        devNotes: v.devNotes || '',
+        marketingBadges: '',
+      });
+    }
+  };
+
+  for (const umb of OFFICIAL_UMBRELLAS) {
+    for (const cid of umb.catIds) {
+      const cat = CATEGORIES.find((c) => c.id === cid);
+      const catProds = sortedProds.filter((p) => Number(p.catId) === cid);
+      if (catProds.length === 0) continue;
+
+      result.push({
+        _uid: `hdr-cat-${cid}`,
+        _kind: 'category_header',
+        _catId: cid,
+        _umbrellaId: umb.umbrellaId,
+        _productId: '',
+        subCatName: `📁 ${cat?.nameAr || `قسم #${cid}`} (${cat?.nameTr || ''})`,
+        ...emptyBannerFields(),
+      });
+
+      const grouped = buildCategoryFoldersAndEntries(catProds, cid, 'ar');
+      for (const item of grouped.entries) {
+        if (item.kind === 'folder') {
+          const folder = item.folder;
+          result.push({
+            _uid: `hdr-folder-${cid}-${folder.id}`,
+            _kind: 'category_header',
+            _isSubFolderHeader: true,
+            _subFolderTitle: folder.titleAr,
+            _subFolderCount: folder.products.length,
+            _catId: cid,
+            _umbrellaId: umb.umbrellaId,
+            _productId: '',
+            subCatName: `📂 مجلد: ${folder.titleAr} (${folder.products.length} منتجات) — ضمن فئة: ${cat?.nameAr || ''}`,
+            ...emptyBannerFields(),
+          });
+          for (const p of folder.products) {
+            pushProductAndVariants(p, cid, umb.umbrellaId, cat?.nameAr || '', folder.titleAr);
+          }
+        } else {
+          pushProductAndVariants(item.product, cid, umb.umbrellaId, cat?.nameAr || '');
+        }
+      }
+    }
+  }
+
+  const leftovers = sortedProds.filter((p) => !usedIds.has(p.id));
+  if (leftovers.length > 0) {
+    result.push({
+      _uid: 'hdr-cat-other',
+      _kind: 'category_header',
+      _catId: 0,
+      _umbrellaId: 0,
+      _productId: '',
+      subCatName: '⚠️ منتجات غير مصنفة (بدون فئة رئيسية في الشجرة)',
+      ...emptyBannerFields(),
+    });
+    for (const p of leftovers) {
+      pushProductAndVariants(p, Number(p.catId) || 0, 0, '');
+    }
+  }
+
+  return result;
+};
+
+interface CellCoord {
+  r: number;
+  c: number;
+}
+
+export const AdminProductsExcelSheet: React.FC<AdminProductsExcelSheetProps> = ({
+  lang,
+  products,
+  setProducts,
+  showToast,
+  searchQuery: externalSearch = '',
+  selectedCategoryFilter = 'all',
+}) => {
+  const [rows, setRows] = useState<SheetRowData[]>(() => buildFlatSheetRows(products));
+  const [undoStack, setUndoStack] = useState<SheetRowData[][]>([]);
+  const [redoStack, setRedoStack] = useState<SheetRowData[][]>([]);
+  const [activeUmbrella, setActiveUmbrella] = useState<number | 'all' | 'unassigned'>(1);
+  const [activeFolderCatId, setActiveFolderCatId] = useState<number | 'all' | 'unassigned'>('all');
+  const [colGroup, setColGroup] = useState<ColumnGroupKey>('core');
+  const [localSearch, setLocalSearch] = useState('');
+  const [activeCell, setActiveCell] = useState<CellCoord | null>(null);
+  const [selectionEnd, setSelectionEnd] = useState<CellCoord | null>(null);
+  const [isSelectingDrag, setIsSelectingDrag] = useState(false);
+  const [isFillDragging, setIsFillDragging] = useState(false);
+  const [fillTargetRow, setFillTargetRow] = useState<number | null>(null);
+  const [editingCell, setEditingCell] = useState<CellCoord | null>(null);
+  const [editDraft, setEditDraft] = useState('');
+  const [isSaving, setIsSaving] = useState(false);
+  const [lastSavedAt, setLastSavedAt] = useState<string | null>(null);
+  const [deletedProductIds, setDeletedProductIds] = useState<string[]>([]);
+
+  // Pro Excel UX Controls
+  const [autoSaveEnabled, setAutoSaveEnabled] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem(AUTOSAVE_STORAGE_KEY);
+      return saved === null ? true : saved === 'true';
+    } catch {
+      return true;
+    }
+  });
+  const [colWidths, setColWidths] = useState<Record<number, number>>(() => {
+    try {
+      const raw = localStorage.getItem(COL_WIDTHS_STORAGE_KEY);
+      return raw ? JSON.parse(raw) : {};
+    } catch {
+      return {};
+    }
+  });
+  const [rowHeights, setRowHeights] = useState<Record<string, number>>({});
+  const [resizingColIdx, setResizingColIdx] = useState<number | null>(null);
+  const [zoomPercent, setZoomPercent] = useState<number>(100);
+  const [wrapText, setWrapText] = useState<boolean>(false);
+  const [freezeFirstCols, setFreezeFirstCols] = useState<boolean>(false);
+  const [isFullScreen, setIsFullScreen] = useState<boolean>(false);
+  const [showFoldersSidebar, setShowFoldersSidebar] = useState<boolean>(false);
+  const [showErrorPanel, setShowErrorPanel] = useState<boolean>(false);
+  const [showFindReplace, setShowFindReplace] = useState<boolean>(false);
+  const [findQuery, setFindQuery] = useState('');
+  const [replaceQuery, setReplaceQuery] = useState('');
+
+  // Print Houses Registry + Smart Invoice OCR / Product Engineer Modals
+  const [printHouses, setPrintHouses] = useState<PrintHouseConfig[]>(() => loadPrintHousesRegistry());
+  const [showPrintHousesModal, setShowPrintHousesModal] = useState<boolean>(false);
+  const [showOcrModal, setShowOcrModal] = useState<boolean>(false);
+  const [showBadgesAdvisorModal, setShowBadgesAdvisorModal] = useState<boolean>(false);
+  const [showCatalogPromptStudio, setShowCatalogPromptStudio] = useState<boolean>(false);
+  const [showTreeFolderGuideModal, setShowTreeFolderGuideModal] = useState<boolean>(false);
+  const [subCatPickerTarget, setSubCatPickerTarget] = useState<{
+    r: number;
+    c: number;
+    uid: string;
+    catId: number;
+    subCatName: string;
+    rowLabel: string;
+  } | null>(null);
+  const [ocrInitialHouseId, setOcrInitialHouseId] = useState<string | undefined>(undefined);
+  const [categoriesTick, setCategoriesTick] = useState<number>(0);
+  const [isSyncingSheetTreeWithAI, setIsSyncingSheetTreeWithAI] = useState<boolean>(false);
+  const [sheetOpProgress, setSheetOpProgress] = useState<OperationProgressState | null>(null);
+
+  // Re-evaluate category folders & audit whenever dynamic categories update
+  useEffect(() => {
+    const onCatUpdate = () => setCategoriesTick((t) => t + 1);
+    window.addEventListener('alaa-categories-updated', onCatUpdate);
+    return () => window.removeEventListener('alaa-categories-updated', onCatUpdate);
+  }, []);
+
+  // Hydrate Print Houses from Firestore so custom URLs & settings sync across devices
+  useEffect(() => {
+    let active = true;
+    getPrintHousesFromFirestore().then((cloudHouses) => {
+      if (active && cloudHouses && cloudHouses.length > 0) {
+        setPrintHouses(cloudHouses);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleSavePrintHouses = useCallback(
+    async (updated: PrintHouseConfig[]): Promise<{ savedToCloud: boolean }> => {
+      setPrintHouses(updated);
+      savePrintHousesRegistry(updated);
+      const result = await savePrintHousesToFirestore(updated);
+      if (result.savedToCloud) {
+        showToast(
+          lang === 'ar'
+            ? 'تم حفظ إعدادات وروابط المطابع في قاعدة البيانات بنجاح'
+            : 'Matbaa ayarları ve bağlantıları veritabanına kaydedildi',
+          'success'
+        );
+      } else {
+        showToast(
+          lang === 'ar'
+            ? 'تم الحفظ في المتصفح مؤقتاً (تأكد من الاتصال لحفظه في السحابة)'
+            : 'Ayarlar tarayıcıya kaydedildi',
+          'info'
+        );
+      }
+      return { savedToCloud: result.savedToCloud };
+    },
+    [lang, showToast]
+  );
+
+  const sheetRootRef = useRef<HTMLDivElement>(null);
+  const gridContainerRef = useRef<HTMLDivElement>(null);
+  const cellInputRef = useRef<HTMLInputElement>(null);
+  const autoSaveTimerRef = useRef<number | null>(null);
+  const internalClipboardRef = useRef<string>('');
+  const dragRafRef = useRef<number | null>(null);
+  const lastPasteTsRef = useRef<number>(0);
+  const lastCopyTsRef = useRef<number>(0);
+
+  const dirtyRowsCount = useMemo(
+    () => rows.filter((r) => r._dirty || r._isNew).length + deletedProductIds.length,
+    [rows, deletedProductIds]
+  );
+
+  // Sync from upstream products ONLY when no local unsaved changes exist (skip redundant first mount run)
+  const isInitialMountRef = useRef(true);
+  useEffect(() => {
+    if (isInitialMountRef.current) {
+      isInitialMountRef.current = false;
+      return;
+    }
+    if (dirtyRowsCount === 0 && !isSaving) {
+      setRows(buildFlatSheetRows(products));
+    }
+  }, [products]);
+
+  // Persist custom column widths
+  useEffect(() => {
+    try {
+      localStorage.setItem(COL_WIDTHS_STORAGE_KEY, JSON.stringify(colWidths));
+    } catch {}
+  }, [colWidths]);
+
+  // Persist Auto-Save toggle
+  useEffect(() => {
+    try {
+      localStorage.setItem(AUTOSAVE_STORAGE_KEY, String(autoSaveEnabled));
+    } catch {}
+  }, [autoSaveEnabled]);
+
+  // Fullscreen sync + F11 keyboard shortcut
+  useEffect(() => {
+    const onFsChange = () => {
+      if (!document.fullscreenElement) {
+        // Only exit if user pressed browser Escape out of real fullscreen
+        setIsFullScreen((prev) => (prev ? false : prev));
+      }
+    };
+    const onKeyGlobal = (e: KeyboardEvent) => {
+      if (e.key === 'F11') {
+        e.preventDefault();
+        toggleFullScreen();
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'h') {
+        e.preventDefault();
+        setShowFindReplace((v) => !v);
+      }
+    };
+    document.addEventListener('fullscreenchange', onFsChange);
+    window.addEventListener('keydown', onKeyGlobal);
+    return () => {
+      document.removeEventListener('fullscreenchange', onFsChange);
+      window.removeEventListener('keydown', onKeyGlobal);
+    };
+  }, []);
+
+  const toggleFullScreen = useCallback(() => {
+    setIsFullScreen((prev) => {
+      const next = !prev;
+      if (next) {
+        try {
+          if (sheetRootRef.current && sheetRootRef.current.requestFullscreen) {
+            sheetRootRef.current.requestFullscreen().catch(() => {});
+          }
+        } catch {}
+      } else {
+        try {
+          if (document.fullscreenElement && document.exitFullscreen) {
+            document.exitFullscreen().catch(() => {});
+          }
+        } catch {}
+      }
+      return next;
+    });
+  }, []);
+
+  useEffect(() => {
+    if (editingCell && cellInputRef.current) {
+      cellInputRef.current.focus();
+    }
+  }, [editingCell]);
+
+  const visibleColumns = useMemo(() => {
+    if (colGroup === 'all') return SHEET_COLUMNS;
+    if (colGroup === 'core') return SHEET_COLUMNS.filter((c) => c.group === 'core');
+    if (colGroup === 'pricing') {
+      return SHEET_COLUMNS.filter((c) => [1, 3, 5, 9].includes(c.colIndex) || c.group === 'pricing');
+    }
+    return SHEET_COLUMNS.filter((c) => [0, 1, 3].includes(c.colIndex) || c.group === 'content');
+  }, [colGroup]);
+
+  const getColWidth = useCallback(
+    (col: SheetColumnDef) => colWidths[col.colIndex] ?? col.width,
+    [colWidths]
+  );
+
+  // Start column width drag resize (exact || Google Sheets / Excel feel!)
+  const startColumnResize = (e: React.MouseEvent, col: SheetColumnDef) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const startX = e.clientX;
+    const startW = getColWidth(col);
+    setResizingColIdx(col.colIndex);
+
+    const onMove = (ev: MouseEvent) => {
+      const delta = ev.clientX - startX;
+      const nextW = Math.max(64, Math.min(640, Math.round(startW + delta)));
+      setColWidths((prev) => ({ ...prev, [col.colIndex]: nextW }));
+    };
+    const onUp = () => {
+      setResizingColIdx(null);
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  };
+
+  // Double-click column border to Auto-Fit column width
+  const autoFitColumn = (col: SheetColumnDef) => {
+    let maxChars = (lang === 'ar' ? col.labelAr : col.labelTr).length;
+    for (const r of rows) {
+      if (r._kind === 'category_header' || r._deleted) continue;
+      const len = String(r[col.key] ?? '').length;
+      if (len > maxChars) maxChars = len;
+    }
+    const fitted = Math.max(85, Math.min(480, Math.round(maxChars * 7.6 + 32)));
+    setColWidths((prev) => ({ ...prev, [col.colIndex]: fitted }));
+  };
+
+  // Start row height drag resize
+  const startRowResize = (e: React.MouseEvent, uid: string) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const startY = e.clientY;
+    const startH = rowHeights[uid] ?? 32;
+
+    const onMove = (ev: MouseEvent) => {
+      const nextH = Math.max(26, Math.min(180, Math.round(startH + (ev.clientY - startY))));
+      setRowHeights((prev) => ({ ...prev, [uid]: nextH }));
+    };
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  };
+
+  // Live Category Tree & Advisor Error Audit across ALL rows
+  const { auditIssues, issueByCellKey, unassignedUids, categoryRowCounts, missingTreeSections } = useMemo(() => {
+    const activeData = rows.filter((r) => r._kind !== 'category_header' && !r._deleted);
+    const issues: SheetAuditIssue[] = [];
+    const cellMap = new Map<string, SheetAuditIssue>();
+    const unassSet = new Set<string>();
+    const catCounts = new Map<number, number>();
+
+    const treeAudit = analyzeUploadedCategoriesTree(
+      activeData.map((r) => ({
+        subCatName: r.subCatName,
+        catId: r._catId,
+        productType: r.productTypeLabel,
+        parentSku: r.parentSku,
+        nameAr: r.nameAr,
+      }))
+    );
+    const missingSectionNames = new Set(
+      treeAudit.missingSections.map((s) => normalizeCategoryAliasKey(s.sectionName))
+    );
+
+    const parentSkus = new Set<string>();
+    for (const r of activeData) {
+      const s = r.sku.trim().toUpperCase();
+      if (r._kind === 'product') {
+        if (s) parentSkus.add(s);
+        if (r._productId) parentSkus.add(r._productId.toUpperCase());
+      }
+      catCounts.set(r._catId, (catCounts.get(r._catId) || 0) + 1);
+    }
+
+    const validCatIds = new Set(CATEGORIES.map((c) => c.id));
+
+    const pushIssue = (issue: SheetAuditIssue) => {
+      issues.push(issue);
+      const ck = `${issue.uid}::${issue.colIndex}`;
+      if (!cellMap.has(ck) || issue.severity === 'error') {
+        cellMap.set(ck, issue);
+      }
+    };
+
+    for (const r of activeData) {
+      const label = r.nameAr.replace(/^⬅️?\s*/g, '').trim() || r.sku || 'صف';
+      const isParent = r.productTypeLabel === 'أب';
+      const isVariant = r._kind === 'variant' || r.productTypeLabel === 'متغير';
+
+      // 1. Category checks (uncategorized / missing in tree / mismatched)
+      const hasValidCat = validCatIds.has(r._catId);
+      const inferred = inferCategoryIdFromSubCat(r.subCatName);
+      const { sectionName: effSectionName } = splitEffectiveCategoryPath(r.subCatName || '');
+      const effSecKey = normalizeCategoryAliasKey(effSectionName);
+      const isMissingInTree = Boolean(effSecKey && missingSectionNames.has(effSecKey));
+
+      if (!r.subCatName.trim() || !hasValidCat) {
+        unassSet.add(r._uid);
+        pushIssue({
+          id: `${r._uid}-cat-empty`,
+          uid: r._uid,
+          rowLabel: label,
+          sku: r.sku,
+          colIndex: 0,
+          fieldKey: 'subCatName',
+          severity: 'error',
+          code: 'category_missing_tree',
+          messageAr: 'منتج بدون فئة رئيسية صالحة في شجرة المتجر',
+          messageTr: 'Geçerli ana kategori atanmamış',
+          autoFixable: Boolean(inferred),
+        });
+      } else if (isMissingInTree) {
+        unassSet.add(r._uid);
+        pushIssue({
+          id: `${r._uid}-cat-tree`,
+          uid: r._uid,
+          rowLabel: label,
+          sku: r.sku,
+          colIndex: 0,
+          fieldKey: 'subCatName',
+          severity: 'warning',
+          code: 'category_missing_tree',
+          messageAr: `القسم «${effSectionName}» غير موجود كقسم مستقل في الشجرة — اضغط المستشار لإضافته فوراً`,
+          messageTr: 'Bölüm mağaza ağacında bağımsız kategori değil',
+          autoFixable: false,
+        });
+      } else if (inferred && inferred !== r._catId) {
+        unassSet.add(r._uid);
+        const targetCat = CATEGORIES.find((c) => c.id === inferred);
+        pushIssue({
+          id: `${r._uid}-cat-mis`,
+          uid: r._uid,
+          rowLabel: label,
+          sku: r.sku,
+          colIndex: 0,
+          fieldKey: 'subCatName',
+          severity: 'warning',
+          code: 'category_mismatch',
+          messageAr: `يجب نقله تلقائياً إلى قسم «${targetCat?.nameAr || `#${inferred}`}»`,
+          messageTr: `«${targetCat?.nameTr || `#${inferred}`}» kategorisine taşınmalı`,
+          autoFixable: true,
+        });
+      }
+
+      // 2. Price check (non-parent items must have selling price > 0)
+      const sellNum = strToOptionalNum(r.price) ?? 0;
+      if (!isParent && sellNum <= 0) {
+        pushIssue({
+          id: `${r._uid}-price0`,
+          uid: r._uid,
+          rowLabel: label,
+          sku: r.sku,
+          colIndex: 9,
+          fieldKey: 'price',
+          severity: 'error',
+          code: 'zero_price',
+          messageAr: 'سعر البيع يساوي 0 أو فارغ',
+          messageTr: 'Satış fiyatı 0 veya boş',
+          autoFixable: false,
+        });
+      }
+
+      // 3. Margin / Loss check (selling price <= cost price)
+      const costNum = strToOptionalNum(r.costPriceTRY);
+      if (!isParent && sellNum > 0 && costNum && costNum >= sellNum) {
+        pushIssue({
+          id: `${r._uid}-loss`,
+          uid: r._uid,
+          rowLabel: label,
+          sku: r.sku,
+          colIndex: 9,
+          fieldKey: 'price',
+          severity: 'warning',
+          code: 'margin_loss',
+          messageAr: `سعر البيع (${sellNum}) أقل أو يساوي التكلفة (${costNum})`,
+          messageTr: `Satış (${sellNum}) maliyetten (${costNum}) düşük`,
+          autoFixable: false,
+        });
+      }
+
+      // 4. SKU missing only (duplicate SKUs across different products/sections are intentionally allowed and preserved)
+      const cleanSku = r.sku.trim();
+      if (!cleanSku) {
+        pushIssue({
+          id: `${r._uid}-nosku`,
+          uid: r._uid,
+          rowLabel: label,
+          sku: '—',
+          colIndex: 3,
+          fieldKey: 'sku',
+          severity: 'error',
+          code: 'missing_sku',
+          messageAr: 'كود المنتج (SKU) فارغ',
+          messageTr: 'SKU kodu boş',
+          autoFixable: true,
+        });
+      }
+
+      // 5. Missing Arabic or Turkish name
+      if (!r.nameAr.replace(/^⬅️?\s*/g, '').trim()) {
+        pushIssue({
+          id: `${r._uid}-namear`,
+          uid: r._uid,
+          rowLabel: label,
+          sku: r.sku,
+          colIndex: 1,
+          fieldKey: 'nameAr',
+          severity: 'error',
+          code: 'missing_name',
+          messageAr: 'الاسم العربي فارغ',
+          messageTr: 'Arapça ad boş',
+          autoFixable: false,
+        });
+      }
+
+      // 6. Orphan variant
+      if (isVariant && r.parentSku.trim() && !parentSkus.has(r.parentSku.trim().toUpperCase())) {
+        pushIssue({
+          id: `${r._uid}-orphan`,
+          uid: r._uid,
+          rowLabel: label,
+          sku: r.sku,
+          colIndex: 4,
+          fieldKey: 'parentSku',
+          severity: 'warning',
+          code: 'orphan_variant',
+          messageAr: `كود الأب «${r.parentSku}» غير موجود في الجدول`,
+          messageTr: `Ana SKU «${r.parentSku}» bulunamadı`,
+          autoFixable: false,
+        });
+      }
+
+      // 7. Dirty text / stray emojis in marketing badges or extra double spaces
+      if (/[📁📂📌📎]/.test(r.marketingBadges) || /\s{2,}/.test(r.nameAr)) {
+        pushIssue({
+          id: `${r._uid}-dirtytext`,
+          uid: r._uid,
+          rowLabel: label,
+          sku: r.sku,
+          colIndex: /[📁📂📌📎]/.test(r.marketingBadges) ? 38 : 1,
+          fieldKey: /[📁📂📌📎]/.test(r.marketingBadges) ? 'marketingBadges' : 'nameAr',
+          severity: 'warning',
+          code: 'dirty_text',
+          messageAr: 'رموز غريبة أو مسافات زائدة يمكن تنظيفها تلقائياً',
+          messageTr: 'Fazla boşluk veya gereksiz simge var',
+          autoFixable: true,
+        });
+      }
+    }
+
+    return {
+      auditIssues: issues,
+      issueByCellKey: cellMap,
+      unassignedUids: unassSet,
+      categoryRowCounts: catCounts,
+      missingTreeSections: treeAudit.missingSections,
+    };
+  }, [rows, categoriesTick]);
+
+  const effectiveSearch = (localSearch || externalSearch).trim().toLowerCase();
+
+  const visibleRows = useMemo(() => {
+    return rows.filter((row) => {
+      if (row._deleted) return false;
+
+      if (activeUmbrella === 'unassigned' || activeFolderCatId === 'unassigned') {
+        if (row._kind === 'category_header') return false;
+        return unassignedUids.has(row._uid);
+      }
+
+      if (
+        !effectiveSearch &&
+        selectedCategoryFilter === 'all' &&
+        activeUmbrella !== 'all' &&
+        row._umbrellaId !== activeUmbrella
+      ) {
+        return false;
+      }
+      if (activeFolderCatId !== 'all' && row._catId !== activeFolderCatId) return false;
+      if (selectedCategoryFilter !== 'all' && String(row._catId) !== selectedCategoryFilter) return false;
+
+      if (effectiveSearch) {
+        if (row._kind === 'category_header') return false;
+        const hay = `${row.subCatName} ${row._subFolderTitle || ''} ${row.nameAr} ${row.nameTr} ${row.sku} ${row.parentSku} ${row.material} ${row.ebat} ${row.price} ${row.marketingBadges}`.toLowerCase();
+        return hay.includes(effectiveSearch);
+      }
+      return true;
+    });
+  }, [rows, activeUmbrella, activeFolderCatId, selectedCategoryFilter, effectiveSearch, unassignedUids]);
+
+  const umbrellaCounts = useMemo(() => {
+    const map: Record<number, number> = {};
+    for (const r of rows) {
+      if (r._kind !== 'category_header' && !r._deleted) {
+        map[r._umbrellaId] = (map[r._umbrellaId] || 0) + 1;
+      }
+    }
+    return map;
+  }, [rows]);
+
+  const totalEditableRows = useMemo(
+    () => rows.filter((r) => r._kind !== 'category_header' && !r._deleted).length,
+    [rows]
+  );
+
+  const pushUndoSnapshot = useCallback((snapshot: SheetRowData[]) => {
+    setUndoStack((prev) => [...prev.slice(-29), snapshot]);
+    setRedoStack([]);
+  }, []);
+
+  const getSelectionRange = useCallback(() => {
+    if (!activeCell) return null;
+    const end = selectionEnd || activeCell;
+    return {
+      r1: Math.min(activeCell.r, end.r),
+      r2: Math.max(activeCell.r, end.r),
+      c1: Math.min(activeCell.c, end.c),
+      c2: Math.max(activeCell.c, end.c),
+    };
+  }, [activeCell, selectionEnd]);
+
+  const isCellSelected = (rIdx: number, cIdx: number) => {
+    const range = getSelectionRange();
+    if (!range) return false;
+    return rIdx >= range.r1 && rIdx <= range.r2 && cIdx >= range.c1 && cIdx <= range.c2;
+  };
+
+  const applyCellUpdate = useCallback(
+    (uid: string, fieldKey: keyof SheetRowData, newVal: string) => {
+      setRows((prev) => {
+        const idx = prev.findIndex((x) => x._uid === uid);
+        if (idx === -1) return prev;
+        if (String(prev[idx][fieldKey] ?? '') === newVal) return prev;
+        pushUndoSnapshot(prev);
+        const next = [...prev];
+        const updated = { ...next[idx], [fieldKey]: newVal, _dirty: true };
+        if (fieldKey === 'subCatName') {
+          const inferred = inferCategoryIdFromSubCat(newVal);
+          if (inferred) {
+            updated._catId = inferred;
+            updated._umbrellaId = getUmbrellaForCat(inferred);
+          }
+        }
+        next[idx] = updated;
+
+        // Auto-propagate image URL across quantity-only variants (e.g. 250 / 500 / 1000 / 2000 قطعة)
+        if (fieldKey === 'image') {
+          const cleanImg = newVal.trim();
+          const targetParentSku = (
+            updated._kind === 'variant'
+              ? updated.parentSku || updated._productId
+              : updated.sku || updated._productId
+          )
+            .trim()
+            .toUpperCase();
+
+          // Locate the parent row to accurately evaluate quantity-only variants
+          const parentRow =
+            updated._kind === 'product'
+              ? updated
+              : next.find(
+                  (r) =>
+                    !r._deleted &&
+                    r._kind === 'product' &&
+                    (r._productId === updated._productId ||
+                      (targetParentSku && (r.sku || r._productId).trim().toUpperCase() === targetParentSku))
+                );
+
+          if (parentRow) {
+            const parentMeta = {
+              nameAr: parentRow.nameAr,
+              nameTr: parentRow.nameTr,
+              ebat: parentRow.ebat,
+              material: parentRow.material,
+            };
+            const editingIsQuantityVariant =
+              updated._kind === 'variant' &&
+              isQuantityOnlyVariant(
+                {
+                  nameAr: updated.nameAr,
+                  nameTr: updated.nameTr,
+                  ebat: updated.ebat,
+                  material: updated.material,
+                  unitNote: updated.unitNote,
+                },
+                parentMeta
+              );
+
+            if (updated._kind === 'product' || editingIsQuantityVariant) {
+              for (let j = 0; j < next.length; j++) {
+                if (j === idx) continue;
+                const cand = next[j];
+                if (cand._deleted || cand._kind === 'category_header') continue;
+
+                // If editing a quantity-only variant row, also sync back to the Parent row
+                if (editingIsQuantityVariant && cand._uid === parentRow._uid) {
+                  next[j] = { ...cand, image: cleanImg, _dirty: true };
+                  continue;
+                }
+
+                // Sync to all sibling quantity-only variant rows under the same parent
+                if (
+                  cand._kind === 'variant' &&
+                  (cand._productId === parentRow._productId ||
+                    (targetParentSku && (cand.parentSku || '').trim().toUpperCase() === targetParentSku)) &&
+                  isQuantityOnlyVariant(
+                    {
+                      nameAr: cand.nameAr,
+                      nameTr: cand.nameTr,
+                      ebat: cand.ebat,
+                      material: cand.material,
+                      unitNote: cand.unitNote,
+                    },
+                    parentMeta
+                  )
+                ) {
+                  next[j] = { ...cand, image: cleanImg, _dirty: true };
+                }
+              }
+            }
+          }
+        }
+
+        return next;
+      });
+    },
+    [pushUndoSnapshot]
+  );
+
+  const commitActiveEdit = useCallback(() => {
+    if (!editingCell) return;
+    const row = visibleRows[editingCell.r];
+    const col = visibleColumns[editingCell.c];
+    if (row && col && row._kind !== 'category_header') {
+      applyCellUpdate(row._uid, col.key, editDraft);
+    }
+    setEditingCell(null);
+  }, [editingCell, visibleRows, visibleColumns, editDraft, applyCellUpdate]);
+
+  const startEditingCell = useCallback(
+    (coord: CellCoord, initialOverride?: string) => {
+      const row = visibleRows[coord.r];
+      const col = visibleColumns[coord.c];
+      if (!row || !col || row._kind === 'category_header') return;
+      setActiveCell(coord);
+      setSelectionEnd(coord);
+      if (col.key === 'subCatName' && initialOverride === undefined) {
+        setSubCatPickerTarget({
+          r: coord.r,
+          c: coord.c,
+          uid: row._uid,
+          catId: row._catId,
+          subCatName: row.subCatName || '',
+          rowLabel: row.nameAr.replace(/^⬅️?\s*/g, '').trim() || row.sku || 'منتج',
+        });
+        return;
+      }
+      setEditingCell(coord);
+      setEditDraft(initialOverride !== undefined ? initialOverride : String(row[col.key] ?? ''));
+    },
+    [visibleRows, visibleColumns]
+  );
+
+  // Collect all unique sub-paths used per category for the Column A Picker
+  const existingSubPathsByCat = useMemo(() => {
+    const map = new Map<number, Set<string>>();
+    for (const r of rows) {
+      if (r._deleted || r._kind === 'category_header' || !r.subCatName) continue;
+      const primary = r.subCatName.split(/\s*[,،]\s*/)[0] || '';
+      const parts = primary.split('>').map((s) => s.trim()).filter(Boolean);
+      if (parts.length > 1) {
+        const child = parts.slice(1).join(' > ');
+        if (!map.has(r._catId)) map.set(r._catId, new Set());
+        map.get(r._catId)!.add(child);
+      }
+    }
+    const result = new Map<number, string[]>();
+    map.forEach((set, cid) => result.set(cid, Array.from(set)));
+    return result;
+  }, [rows]);
+
+  // Apply chosen Tree Category & Sub-Folder from Column A Picker (to 1 row or all selected rows)
+  const handleApplySubCatPicker = useCallback(
+    (payload: { catId: number; subCatName: string; applyToSelection: boolean }) => {
+      if (!subCatPickerTarget) return;
+      const targetUids = new Set<string>([subCatPickerTarget.uid]);
+      if (payload.applyToSelection) {
+        const range = getSelectionRange();
+        if (range) {
+          for (let r = range.r1; r <= range.r2; r++) {
+            const vr = visibleRows[r];
+            if (vr && vr._kind !== 'category_header') targetUids.add(vr._uid);
+          }
+        }
+      }
+
+      pushUndoSnapshot(rows);
+      const targetUmbrella = getUmbrellaForCat(payload.catId);
+      // Extract curated folder title if user chose one after ">"
+      const primarySeg = payload.subCatName.split(/\s*[,،]\s*/)[0] || '';
+      const parts = primarySeg.split('>').map((s) => s.trim()).filter(Boolean);
+      const chosenChild = parts.length > 1 ? parts.slice(1).join(' > ') : '';
+
+      const curatedForTarget = getCuratedSubFoldersForCategory(payload.catId);
+      const chosenCuratedTitle = curatedForTarget.find((f) => f.titleAr === chosenChild)?.titleAr;
+
+      setRows((prev) =>
+        prev.map((row) => {
+          if (!targetUids.has(row._uid)) return row;
+          const nextRow: SheetRowData = {
+            ...row,
+            _catId: payload.catId,
+            _umbrellaId: targetUmbrella,
+            subCatName: payload.subCatName,
+            _dirty: true,
+          };
+          const matchedCurated =
+            chosenCuratedTitle ||
+            getProductSubFolderTitleAr({
+              id: row._productId,
+              sku: row.sku,
+              catId: payload.catId,
+              nameAr: row.nameAr,
+              nameTr: row.nameTr,
+              subCatName: payload.subCatName,
+            } as Product);
+          nextRow._subFolderTitle = matchedCurated || undefined;
+          return nextRow;
+        })
+      );
+
+      showToast(
+        lang === 'ar'
+          ? `🌳 تم تحديث الشجرة والمجلد لـ ${targetUids.size} صف بنجاح`
+          : `🌳 ${targetUids.size} satır güncellendi`,
+        'success'
+      );
+    },
+    [subCatPickerTarget, getSelectionRange, visibleRows, pushUndoSnapshot, rows, lang, showToast]
+  );
+
+  // Sync rows when a Tree Category is renamed or added from the Tree & Folder Guide Modal
+  const handleTreeCategoryChanged = useCallback(
+    (info: { action: 'rename' | 'create'; catId: number; oldNameAr?: string; newNameAr: string; umbrellaId: number }) => {
+      setCategoriesTick((t) => t + 1);
+      if (info.action === 'rename') {
+        pushUndoSnapshot(rows);
+        setRows((prev) =>
+          prev.map((row) => {
+            if (row._deleted || row._kind === 'category_header') return row;
+            if (row._catId !== info.catId) return row;
+            const segments = (row.subCatName || '').split(/\s*[,،]\s*/).filter(Boolean);
+            const primary = segments[0] || '';
+            const parts = primary.split('>').map((s) => s.trim()).filter(Boolean);
+            const childSuffix = parts.length > 1 ? parts.slice(1).join(' > ') : '';
+            const newPrimary = childSuffix ? `${info.newNameAr} > ${childSuffix}` : info.newNameAr;
+            const newFull = segments.length > 1 ? [newPrimary, ...segments.slice(1)].join(' ، ') : newPrimary;
+            if (newFull === row.subCatName) return row;
+            return {
+              ...row,
+              subCatName: newFull,
+              _dirty: true,
+            };
+          })
+        );
+      }
+    },
+    [pushUndoSnapshot, rows]
+  );
+
+  // Commit Excel Auto-Fill Handle Drag
+  useEffect(() => {
+    const handleGlobalMouseUp = () => {
+      setIsSelectingDrag(false);
+      if (isFillDragging && activeCell && fillTargetRow !== null && fillTargetRow !== activeCell.r) {
+        const srcRow = visibleRows[activeCell.r];
+        const col = visibleColumns[activeCell.c];
+        if (srcRow && col && srcRow._kind !== 'category_header') {
+          const fillVal = String(srcRow[col.key] ?? '');
+          const startR = Math.min(activeCell.r, fillTargetRow);
+          const endR = Math.max(activeCell.r, fillTargetRow);
+          const targetUids = new Set<string>();
+          for (let r = startR; r <= endR; r++) {
+            const tr = visibleRows[r];
+            if (tr && tr._kind !== 'category_header' && tr._uid !== srcRow._uid) {
+              targetUids.add(tr._uid);
+            }
+          }
+          if (targetUids.size > 0) {
+            pushUndoSnapshot(rows);
+            setRows((prev) =>
+              prev.map((row) => {
+                if (!targetUids.has(row._uid)) return row;
+                const updated = { ...row, [col.key]: fillVal, _dirty: true };
+                if (col.key === 'subCatName') {
+                  const inf = inferCategoryIdFromSubCat(fillVal);
+                  if (inf) {
+                    updated._catId = inf;
+                    updated._umbrellaId = getUmbrellaForCat(inf);
+                  }
+                }
+                return updated;
+              })
+            );
+            setSelectionEnd({ r: fillTargetRow, c: activeCell.c });
+            showToast(
+              lang === 'ar'
+                ? `✨ تم تعبئة ${targetUids.size} خلية تلقائياً بنفس القيمة`
+                : `✨ ${targetUids.size} hücre otomatik dolduruldu`,
+              'info'
+            );
+          }
+        }
+      }
+      setIsFillDragging(false);
+      setFillTargetRow(null);
+    };
+    window.addEventListener('mouseup', handleGlobalMouseUp);
+    return () => window.removeEventListener('mouseup', handleGlobalMouseUp);
+  }, [isFillDragging, activeCell, fillTargetRow, visibleRows, visibleColumns, rows, pushUndoSnapshot, showToast, lang]);
+
+  const handleUndo = useCallback(() => {
+    setUndoStack((prev) => {
+      if (prev.length === 0) return prev;
+      const last = prev[prev.length - 1];
+      setRedoStack((rPrev) => [...rPrev.slice(-29), rows]);
+      setRows(last);
+      return prev.slice(0, -1);
+    });
+  }, [rows]);
+
+  const handleRedo = useCallback(() => {
+    setRedoStack((prev) => {
+      if (prev.length === 0) return prev;
+      const next = prev[prev.length - 1];
+      setUndoStack((uPrev) => [...uPrev.slice(-29), rows]);
+      setRows(next);
+      return prev.slice(0, -1);
+    });
+  }, [rows]);
+
+  const buildSelectedRangeTsv = useCallback(
+    (isCut = false): { tsv: string; clearTargets: Array<{ uid: string; key: keyof SheetRowData }>; cellCount: number } | null => {
+      const range = getSelectionRange();
+      if (!range) return null;
+      const lines: string[] = [];
+      const clearTargets: Array<{ uid: string; key: keyof SheetRowData }> = [];
+
+      for (let r = range.r1; r <= range.r2; r++) {
+        const row = visibleRows[r];
+        if (!row || row._kind === 'category_header') continue;
+        const cells: string[] = [];
+        for (let c = range.c1; c <= range.c2; c++) {
+          const col = visibleColumns[c];
+          if (!col) continue;
+          const val = String(row[col.key] ?? '').replace(/\t/g, ' ').replace(/\r?\n/g, ' ');
+          cells.push(val);
+          if (isCut) clearTargets.push({ uid: row._uid, key: col.key });
+        }
+        lines.push(cells.join('\t'));
+      }
+
+      if (lines.length === 0) return null;
+      const cellCount = (range.r2 - range.r1 + 1) * (range.c2 - range.c1 + 1);
+      return { tsv: lines.join('\n'), clearTargets, cellCount };
+    },
+    [getSelectionRange, visibleRows, visibleColumns]
+  );
+
+  const applyCutClearTargets = useCallback(
+    (clearTargets: Array<{ uid: string; key: keyof SheetRowData }>) => {
+      if (clearTargets.length === 0) return;
+      pushUndoSnapshot(rows);
+      const mapByUid = new Map<string, Set<keyof SheetRowData>>();
+      clearTargets.forEach((t) => {
+        if (!mapByUid.has(t.uid)) mapByUid.set(t.uid, new Set());
+        mapByUid.get(t.uid)!.add(t.key);
+      });
+      setRows((prev) =>
+        prev.map((row) => {
+          const keys = mapByUid.get(row._uid);
+          if (!keys) return row;
+          const nextRow = { ...row, _dirty: true };
+          keys.forEach((k) => {
+            (nextRow as any)[k] = '';
+          });
+          return nextRow;
+        })
+      );
+      showToast(lang === 'ar' ? `✂️ تم قص ${clearTargets.length} خلية` : `✂️ ${clearTargets.length} hücre kesildi`, 'info');
+    },
+    [pushUndoSnapshot, rows, showToast, lang]
+  );
+
+  const copySelectedRange = useCallback(
+    async (isCut = false) => {
+      const built = buildSelectedRangeTsv(isCut);
+      if (!built) return;
+      internalClipboardRef.current = built.tsv;
+
+      let wroteSystemClipboard = false;
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(built.tsv);
+          wroteSystemClipboard = true;
+        }
+      } catch {
+        wroteSystemClipboard = false;
+      }
+
+      if (!wroteSystemClipboard) {
+        try {
+          const ta = document.createElement('textarea');
+          ta.value = built.tsv;
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          ta.style.pointerEvents = 'none';
+          document.body.appendChild(ta);
+          ta.focus();
+          ta.select();
+          document.execCommand('copy');
+          document.body.removeChild(ta);
+          gridContainerRef.current?.focus({ preventScroll: true });
+        } catch {}
+      }
+
+      if (isCut) {
+        applyCutClearTargets(built.clearTargets);
+      } else {
+        showToast(lang === 'ar' ? `📋 تم نسخ ${built.cellCount} خلية` : `📋 ${built.cellCount} hücre kopyalandı`, 'info');
+      }
+    },
+    [buildSelectedRangeTsv, applyCutClearTargets, showToast, lang]
+  );
+
+  const pasteTsvAtActiveCell = useCallback(
+    (rawText: string) => {
+      if (!rawText) return;
+      const rawMatrix = parseClipboardTsvMatrix(rawText);
+      if (rawMatrix.length === 0) return;
+
+      const isSingleCellPaste = rawMatrix.length === 1 && rawMatrix[0].length === 1;
+      const range = getSelectionRange();
+
+      // Case 1: Single cell pasted across a multi-cell selection -> fill selection
+      if (isSingleCellPaste && activeCell && range && (range.r2 > range.r1 || range.c2 > range.c1)) {
+        const singleVal = rawMatrix[0][0];
+        const updates = new Map<string, Partial<SheetRowData>>();
+        let updatedCells = 0;
+        for (let r = range.r1; r <= range.r2; r++) {
+          const targetRow = visibleRows[r];
+          if (!targetRow || targetRow._kind === 'category_header') continue;
+          const patch = updates.get(targetRow._uid) || {};
+          for (let c = range.c1; c <= range.c2; c++) {
+            const col = visibleColumns[c];
+            if (!col) continue;
+            (patch as any)[col.key] = singleVal;
+            if (col.key === 'subCatName') {
+              const inferred = inferCategoryIdFromSubCat(singleVal);
+              if (inferred) {
+                patch._catId = inferred;
+                patch._umbrellaId = getUmbrellaForCat(inferred);
+              }
+            }
+            updatedCells++;
+          }
+          updates.set(targetRow._uid, patch);
+        }
+        if (updatedCells > 0) {
+          pushUndoSnapshot(rows);
+          setRows((prev) =>
+            prev.map((row) => {
+              const patch = updates.get(row._uid);
+              return patch ? { ...row, ...patch, _dirty: true } : row;
+            })
+          );
+          showToast(
+            lang === 'ar' ? `📥 تم لصق ${updatedCells} خلية بنجاح` : `📥 ${updatedCells} hücre yapıştırıldı`,
+            'success'
+          );
+        }
+        return;
+      }
+
+      // Filter out header rows & empty/category banner divider rows when pasting multi-row/multi-col blocks
+      const isBulkTablePaste = rawMatrix.length > 1 || rawMatrix.some((r) => r.length >= 3);
+      let skippedHeaderOrBlank = 0;
+      const matrix = isBulkTablePaste
+        ? rawMatrix.filter((cols) => {
+            if (isExcelHeaderOrBannerRow(cols)) {
+              skippedHeaderOrBlank++;
+              return false;
+            }
+            return true;
+          })
+        : rawMatrix;
+
+      if (matrix.length === 0) {
+        showToast(
+          lang === 'ar'
+            ? '⚠️ لم يتم العثور على صفوف منتجات صالحة في النص المنسوخ'
+            : '⚠️ Yapıştırılan metinde geçerli ürün satırı bulunamadı',
+          'info'
+        );
+        return;
+      }
+
+      const maxColsInMatrix = matrix.reduce((m, r) => Math.max(m, r.length), 0);
+      const startVisibleColIdx = activeCell ? activeCell.c : 0;
+      const startColDef = visibleColumns[startVisibleColIdx];
+
+      // Auto-detect full master catalog rows copied from Google Sheets / Excel (Col D = SKU, Col F = منتج/أب/متغير)
+      // so even if the admin clicked column F or B before pressing Ctrl+V, columns never shift and nothing duplicates!
+      const looksLikeFullMasterRowFromColA =
+        maxColsInMatrix >= 6 &&
+        matrix.some((r) => {
+          const col3Sku = (r[3] || '').trim();
+          const col5Type = (r[5] || '').trim();
+          return (
+            col3Sku.length > 0 &&
+            (col5Type === 'منتج' || col5Type === 'أب' || col5Type === 'متغير' || col5Type.toLowerCase() === 'variant')
+          );
+        });
+
+      const startRealColIndex = looksLikeFullMasterRowFromColA ? 0 : startColDef ? startColDef.colIndex : 0;
+
+      // If pasted columns exceed visible columns (e.g. colGroup === 'core' shows only A-J,
+      // while user pasted all 39 columns from Excel), map against ALL 39 SHEET_COLUMNS so NOTHING is dropped!
+      const remainingVisibleCols = Math.max(0, visibleColumns.length - startVisibleColIdx);
+      const useFullSheetColumns = looksLikeFullMasterRowFromColA || !activeCell || maxColsInMatrix > remainingVisibleCols;
+
+      const resolveColumnForOffset = (mc: number): SheetColumnDef | undefined => {
+        if (useFullSheetColumns) {
+          return SHEET_COLUMNS[startRealColIndex + mc];
+        }
+        return visibleColumns[startVisibleColIdx + mc];
+      };
+
+      // Detect full product table paste (starts at Col A and includes SKU col D) -> Smart Upsert by SKU!
+      // This guarantees ZERO duplicates and NEVER overwrites unrelated rows when re-pasting from Google Sheets / Excel.
+      const hasAnySkuInColD = matrix.some((r) => (r[3] || '').trim().length > 0);
+      const isSmartSkuUpsertPaste =
+        looksLikeFullMasterRowFromColA || (startRealColIndex === 0 && maxColsInMatrix >= 4 && hasAnySkuInColD);
+
+      const updates = new Map<string, Partial<SheetRowData>>();
+      const newRowsToAppend: SheetRowData[] = [];
+      let updatedCells = 0;
+      let updatedRowCount = 0;
+      const touchedUmbrellas = new Set<number>();
+      const touchedCatIds = new Set<number>();
+
+      // Fallback category for newly created rows if subCatName is not recognized
+      const fallbackCatId =
+        activeFolderCatId !== 'all' && activeFolderCatId !== 'unassigned'
+          ? Number(activeFolderCatId)
+          : activeUmbrella !== 'all' && activeUmbrella !== 'unassigned'
+          ? OFFICIAL_UMBRELLAS.find((u) => u.umbrellaId === activeUmbrella)?.catIds[0] || 2
+          : 2;
+
+      // Track parent IDs by SKU (pre-seeded with all existing catalog products) so variants link cleanly
+      const pastedParentIdBySku = new Map<string, string>();
+      const existingProductBySku = new Map<string, SheetRowData>();
+      const existingVariantByComposite = new Map<string, SheetRowData>();
+      const existingVariantBySku = new Map<string, SheetRowData>();
+      const existingAnyBySku = new Map<string, SheetRowData>();
+
+      for (const existingRow of rows) {
+        if (existingRow._kind === 'category_header' || existingRow._deleted) continue;
+        const exSku = (existingRow.sku || '').trim().toUpperCase();
+        const exParentSku = (existingRow.parentSku || '').trim().toUpperCase();
+        if (existingRow._kind === 'product') {
+          if (exSku) {
+            if (!existingProductBySku.has(exSku)) existingProductBySku.set(exSku, existingRow);
+            if (!pastedParentIdBySku.has(exSku)) pastedParentIdBySku.set(exSku, existingRow._productId);
+          }
+        } else if (existingRow._kind === 'variant') {
+          if (exSku && exParentSku) {
+            const compKey = `${exParentSku}::${exSku}`;
+            if (!existingVariantByComposite.has(compKey)) existingVariantByComposite.set(compKey, existingRow);
+          }
+          if (exSku && !existingVariantBySku.has(exSku)) {
+            existingVariantBySku.set(exSku, existingRow);
+          }
+        }
+        if (exSku && !existingAnyBySku.has(exSku)) {
+          existingAnyBySku.set(exSku, existingRow);
+        }
+      }
+
+      const pasteBatchTs = Date.now();
+      let newRowSeq = 0;
+
+      const buildNewSheetRowFromCols = (sourceCols: string[]): SheetRowData => {
+        newRowSeq++;
+        const baseFields: Record<string, any> = {
+          subCatName: '',
+          ...emptyBannerFields(),
+        };
+        for (let mc = 0; mc < sourceCols.length; mc++) {
+          const col = resolveColumnForOffset(mc);
+          if (!col) break;
+          baseFields[col.key] = sourceCols[mc];
+          updatedCells++;
+        }
+
+        const rawSubCat = String(baseFields.subCatName || '').trim();
+        const pastedNameAr = String(baseFields.nameAr || '').trim();
+        const pastedNameTr = String(baseFields.nameTr || '').trim();
+        const autoRoutedCat = inferAutoRoutedUmbrellaCategory(rawSubCat, pastedNameAr, pastedNameTr);
+        const inferredCat =
+          autoRoutedCat === 26 || autoRoutedCat === 24
+            ? autoRoutedCat
+            : inferCategoryIdFromSubCat(rawSubCat) || autoRoutedCat;
+        const resolvedCatId = inferredCat || fallbackCatId;
+        const resolvedUmbrellaId = getUmbrellaForCat(resolvedCatId);
+
+        const rawType = String(baseFields.productTypeLabel || '').trim();
+        const rawParentSku = String(baseFields.parentSku || '').trim();
+        const rawNameAr = String(baseFields.nameAr || '').trim();
+        const rawSku = String(baseFields.sku || '').trim();
+
+        const isVariantRow =
+          rawType === 'متغير' ||
+          rawType.toLowerCase() === 'variant' ||
+          (!!rawParentSku && rawParentSku !== '-' && rawType !== 'أب' && rawType !== 'منتج') ||
+          rawNameAr.startsWith('⬅');
+
+        const normalizedType = isVariantRow
+          ? 'متغير'
+          : rawType === 'أب' || rawSku.toUpperCase().endsWith('-SERIES')
+          ? 'أب'
+          : rawType || 'منتج';
+
+        const cleanIdBase = rawSku
+          ? rawSku.replace(/#/g, 'HASH-').replace(/[\/\s]+/g, '-')
+          : `PASTE-${pasteBatchTs}-${newRowSeq}`;
+
+        let productIdForRow = cleanIdBase;
+        let variantIdForRow: string | undefined = undefined;
+
+        if (isVariantRow) {
+          const matchedParentId = rawParentSku
+            ? pastedParentIdBySku.get(rawParentSku.toUpperCase())
+            : undefined;
+          productIdForRow =
+            matchedParentId ||
+            (rawParentSku ? rawParentSku.replace(/#/g, 'HASH-').replace(/[\/\s]+/g, '-') : cleanIdBase);
+          variantIdForRow = rawSku || `var-${pasteBatchTs}-${newRowSeq}`;
+        } else {
+          if (rawSku) {
+            pastedParentIdBySku.set(rawSku.toUpperCase(), productIdForRow);
+          }
+        }
+
+        return {
+          ...(baseFields as Omit<SheetRowData, '_uid' | '_kind' | '_catId' | '_umbrellaId' | '_productId'>),
+          productTypeLabel: normalizedType,
+          _uid: `paste-${pasteBatchTs}-${newRowSeq}-${Math.random().toString(36).slice(2, 6)}`,
+          _kind: isVariantRow ? 'variant' : 'product',
+          _catId: resolvedCatId,
+          _umbrellaId: resolvedUmbrellaId,
+          _productId: productIdForRow,
+          _variantId: variantIdForRow,
+          _isNew: true,
+          _dirty: true,
+        };
+      };
+
+      const applyColsToExistingRow = (targetRow: SheetRowData, sourceCols: string[]) => {
+        const patch: Partial<SheetRowData> = updates.get(targetRow._uid) || {};
+        for (let mc = 0; mc < sourceCols.length; mc++) {
+          const col = resolveColumnForOffset(mc);
+          if (!col) break;
+          const val = sourceCols[mc];
+          (patch as any)[col.key] = val;
+          if (col.key === 'subCatName') {
+            const inferred = inferCategoryIdFromSubCat(val);
+            if (inferred) {
+              patch._catId = inferred;
+              patch._umbrellaId = getUmbrellaForCat(inferred);
+            }
+          }
+          updatedCells++;
+        }
+
+        const mergedType = ((patch.productTypeLabel ?? targetRow.productTypeLabel) || '').trim();
+        const mergedParentSku = ((patch.parentSku ?? targetRow.parentSku) || '').trim();
+        const mergedNameAr = ((patch.nameAr ?? targetRow.nameAr) || '').trim();
+        const mergedSku = ((patch.sku ?? targetRow.sku) || '').trim();
+        if (mergedType === 'متغير' || mergedType.toLowerCase() === 'variant') {
+          patch._kind = 'variant';
+          if (mergedParentSku && pastedParentIdBySku.has(mergedParentSku.toUpperCase())) {
+            patch._productId = pastedParentIdBySku.get(mergedParentSku.toUpperCase())!;
+          }
+        } else if (mergedType === 'أب' || mergedType === 'منتج') {
+          patch._kind = 'product';
+          if (mergedSku) pastedParentIdBySku.set(mergedSku.toUpperCase(), targetRow._productId);
+        } else if (mergedParentSku && mergedParentSku !== '-' && mergedNameAr.startsWith('⬅')) {
+          patch._kind = 'variant';
+        }
+
+        touchedUmbrellas.add(patch._umbrellaId ?? targetRow._umbrellaId);
+        touchedCatIds.add(patch._catId ?? targetRow._catId);
+        updates.set(targetRow._uid, patch);
+      };
+
+      if (isSmartSkuUpsertPaste) {
+        // Track updated UIDs so we count each matched existing row once even if duplicated in paste
+        const updatedExistingUids = new Set<string>();
+
+        for (let mr = 0; mr < matrix.length; mr++) {
+          const sourceCols = matrix[mr];
+          const rawNameAr = (sourceCols[1] || '').trim();
+          const rawSku = (sourceCols[3] || '').trim();
+          const upSku = rawSku.toUpperCase();
+          const rawParentSku = (sourceCols[4] || '').trim();
+          const upParentSku = rawParentSku.toUpperCase();
+          const rawType = (sourceCols[5] || '').trim();
+
+          const isVariantRow =
+            rawType === 'متغير' ||
+            rawType.toLowerCase() === 'variant' ||
+            (!!rawParentSku && rawParentSku !== '-' && rawType !== 'أب' && rawType !== 'منتج') ||
+            rawNameAr.startsWith('⬅');
+
+          let matchedExisting: SheetRowData | undefined;
+          if (upSku) {
+            if (isVariantRow) {
+              matchedExisting =
+                (upParentSku ? existingVariantByComposite.get(`${upParentSku}::${upSku}`) : undefined) ||
+                existingVariantBySku.get(upSku) ||
+                existingAnyBySku.get(upSku);
+            } else {
+              matchedExisting = existingProductBySku.get(upSku) || existingAnyBySku.get(upSku);
+            }
+          }
+
+          if (matchedExisting) {
+            applyColsToExistingRow(matchedExisting, sourceCols);
+            if (!updatedExistingUids.has(matchedExisting._uid)) {
+              updatedExistingUids.add(matchedExisting._uid);
+              updatedRowCount++;
+            }
+          } else {
+            const newRow = buildNewSheetRowFromCols(sourceCols);
+            touchedUmbrellas.add(newRow._umbrellaId);
+            touchedCatIds.add(newRow._catId);
+            newRowsToAppend.push(newRow);
+          }
+        }
+      } else {
+        // Positional Excel paste (editing a column/range of cells at cursor, auto-appending past end)
+        let visRowCursor = activeCell ? activeCell.r : visibleRows.length;
+
+        for (let mr = 0; mr < matrix.length; mr++) {
+          const sourceCols = matrix[mr];
+          while (visRowCursor < visibleRows.length && visibleRows[visRowCursor]._kind === 'category_header') {
+            visRowCursor++;
+          }
+
+          if (visRowCursor < visibleRows.length) {
+            applyColsToExistingRow(visibleRows[visRowCursor], sourceCols);
+            updatedRowCount++;
+            visRowCursor++;
+          } else {
+            const newRow = buildNewSheetRowFromCols(sourceCols);
+            touchedUmbrellas.add(newRow._umbrellaId);
+            touchedCatIds.add(newRow._catId);
+            newRowsToAppend.push(newRow);
+          }
+        }
+      }
+
+      if (updatedCells > 0 || newRowsToAppend.length > 0) {
+        pushUndoSnapshot(rows);
+        setRows((prev) => {
+          const updatedPrev = prev.map((row) => {
+            const patch = updates.get(row._uid);
+            return patch ? { ...row, ...patch, _dirty: true } : row;
+          });
+          return newRowsToAppend.length > 0 ? [...updatedPrev, ...newRowsToAppend] : updatedPrev;
+        });
+
+        // If pasted products span umbrellas/categories outside the currently filtered tab,
+        // automatically switch to "الكل" so ALL pasted rows are immediately visible to the user!
+        let switchedToAll = false;
+        if (
+          activeUmbrella !== 'all' &&
+          Array.from(touchedUmbrellas).some((u) => u !== activeUmbrella)
+        ) {
+          setActiveUmbrella('all');
+          setActiveFolderCatId('all');
+          switchedToAll = true;
+        } else if (
+          activeFolderCatId !== 'all' &&
+          Array.from(touchedCatIds).some((c) => c !== activeFolderCatId)
+        ) {
+          setActiveFolderCatId('all');
+          switchedToAll = true;
+        }
+
+        const totalProcessedRows = updatedRowCount + newRowsToAppend.length;
+        if (isSmartSkuUpsertPaste) {
+          const extraNote =
+            switchedToAll && lang === 'ar'
+              ? ' • تم التحويل تلقائياً إلى «الكل»'
+              : skippedHeaderOrBlank > 0 && lang === 'ar'
+              ? ` • تخطي ${skippedHeaderOrBlank} عناوين`
+              : '';
+          if (newRowsToAppend.length > 0 && updatedRowCount > 0) {
+            showToast(
+              lang === 'ar'
+                ? `📥 مزامنة ذكية بدون تكرار: تحديث ${updatedRowCount} منتج موجود + إضافة ${newRowsToAppend.length} منتج ناقص جديد${extraNote}`
+                : `📥 Akıllı eşitleme: ${updatedRowCount} mevcut güncellendi + ${newRowsToAppend.length} yeni eklendi`,
+              'success'
+            );
+          } else if (newRowsToAppend.length > 0) {
+            showToast(
+              lang === 'ar'
+                ? `📥 تم إضافة ${newRowsToAppend.length} منتج جديد بنجاح${extraNote}`
+                : `📥 ${newRowsToAppend.length} yeni ürün eklendi`,
+              'success'
+            );
+          } else {
+            showToast(
+              lang === 'ar'
+                ? `✅ المنتجات موجودة مسبقاً — تم تحديث ${updatedRowCount} منتج بدون أي تكرار${extraNote}`
+                : `✅ Mevcut ${updatedRowCount} ürün tekrarsız güncellendi`,
+              'success'
+            );
+          }
+        } else if (totalProcessedRows >= 2 || newRowsToAppend.length > 0) {
+          const summaryParts: string[] = [];
+          if (newRowsToAppend.length > 0) {
+            summaryParts.push(
+              lang === 'ar'
+                ? `إضافة ${newRowsToAppend.length} صف جديد`
+                : `${newRowsToAppend.length} yeni satır eklendi`
+            );
+          }
+          if (updatedRowCount > 0) {
+            summaryParts.push(
+              lang === 'ar'
+                ? `تحديث ${updatedRowCount} صف`
+                : `${updatedRowCount} satır güncellendi`
+            );
+          }
+          const extraNote =
+            switchedToAll && lang === 'ar'
+              ? ' • تم التحويل تلقائياً إلى تبويب «الكل» لإظهار جميع المنتجات'
+              : skippedHeaderOrBlank > 0 && lang === 'ar'
+              ? ` • تم تخطي ${skippedHeaderOrBlank} صف عناوين/فواصل`
+              : '';
+          showToast(
+            lang === 'ar'
+              ? `📥 تم لصق ${totalProcessedRows} منتج بالكامل (${summaryParts.join(' و ')})${extraNote}`
+              : `📥 Toplam ${totalProcessedRows} satır yapıştırıldı (${summaryParts.join(', ')})`,
+            'success'
+          );
+        } else {
+          showToast(
+            lang === 'ar' ? `📥 تم لصق ${updatedCells} خلية بنجاح` : `📥 ${updatedCells} hücre yapıştırıldı`,
+            'success'
+          );
+        }
+      }
+    },
+    [
+      activeCell,
+      activeUmbrella,
+      activeFolderCatId,
+      getSelectionRange,
+      visibleRows,
+      visibleColumns,
+      pushUndoSnapshot,
+      rows,
+      showToast,
+      lang,
+    ]
+  );
+
+  const handleGridCopy = useCallback(
+    (e: React.ClipboardEvent) => {
+      if (editingCell) return;
+      const sel = window.getSelection();
+      if (sel && sel.toString().trim().length > 0) return;
+      const built = buildSelectedRangeTsv(false);
+      if (!built) return;
+      e.preventDefault();
+      internalClipboardRef.current = built.tsv;
+      e.clipboardData.setData('text/plain', built.tsv);
+      const now = Date.now();
+      if (now - lastCopyTsRef.current > 150) {
+        lastCopyTsRef.current = now;
+        showToast(lang === 'ar' ? `📋 تم نسخ ${built.cellCount} خلية` : `📋 ${built.cellCount} hücre kopyalandı`, 'info');
+      }
+    },
+    [editingCell, buildSelectedRangeTsv, showToast, lang]
+  );
+
+  const handleGridCut = useCallback(
+    (e: React.ClipboardEvent) => {
+      if (editingCell) return;
+      const now = Date.now();
+      if (now - lastCopyTsRef.current <= 150) {
+        e.preventDefault();
+        if (internalClipboardRef.current) {
+          e.clipboardData.setData('text/plain', internalClipboardRef.current);
+        }
+        return;
+      }
+      const built = buildSelectedRangeTsv(true);
+      if (!built) return;
+      e.preventDefault();
+      lastCopyTsRef.current = now;
+      internalClipboardRef.current = built.tsv;
+      e.clipboardData.setData('text/plain', built.tsv);
+      applyCutClearTargets(built.clearTargets);
+    },
+    [editingCell, buildSelectedRangeTsv, applyCutClearTargets]
+  );
+
+  const handleGridPaste = useCallback(
+    (e: React.ClipboardEvent) => {
+      if (editingCell) return;
+      const now = Date.now();
+      if (now - lastPasteTsRef.current <= 180) {
+        e.preventDefault();
+        return;
+      }
+      const text = e.clipboardData.getData('text/plain') || internalClipboardRef.current;
+      if (!text) return;
+      e.preventDefault();
+      lastPasteTsRef.current = now;
+      pasteTsvAtActiveCell(text);
+    },
+    [editingCell, pasteTsvAtActiveCell]
+  );
+
+  const handleGridKeyDown = useCallback(
+    (e: React.KeyboardEvent) => {
+      const isCtrl = e.ctrlKey || e.metaKey;
+      const code = e.code;
+      const keyLower = e.key.toLowerCase();
+
+      if (editingCell) {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          commitActiveEdit();
+          let nextR = editingCell.r + 1;
+          while (nextR < visibleRows.length && visibleRows[nextR]._kind === 'category_header') nextR++;
+          if (nextR < visibleRows.length) {
+            setActiveCell({ r: nextR, c: editingCell.c });
+            setSelectionEnd({ r: nextR, c: editingCell.c });
+          }
+          gridContainerRef.current?.focus({ preventScroll: true });
+        } else if (e.key === 'Tab') {
+          e.preventDefault();
+          commitActiveEdit();
+          const nextC = Math.max(0, Math.min(visibleColumns.length - 1, editingCell.c + (e.shiftKey ? -1 : 1)));
+          setActiveCell({ r: editingCell.r, c: nextC });
+          setSelectionEnd({ r: editingCell.r, c: nextC });
+          gridContainerRef.current?.focus({ preventScroll: true });
+        } else if (e.key === 'Escape') {
+          e.preventDefault();
+          setEditingCell(null);
+          gridContainerRef.current?.focus({ preventScroll: true });
+        }
+        return;
+      }
+
+      if (e.key === 'Escape' && isFullScreen) {
+        e.preventDefault();
+        toggleFullScreen();
+        return;
+      }
+
+      // Support shortcuts regardless of Arabic/Turkish/English keyboard layout using e.code alongside e.key
+      if (isCtrl && (keyLower === 'z' || code === 'KeyZ')) {
+        e.preventDefault();
+        if (e.shiftKey) handleRedo();
+        else handleUndo();
+        return;
+      }
+      if (isCtrl && (keyLower === 'y' || code === 'KeyY')) {
+        e.preventDefault();
+        handleRedo();
+        return;
+      }
+      if (isCtrl && (keyLower === 'a' || code === 'KeyA')) {
+        e.preventDefault();
+        if (visibleRows.length > 0 && visibleColumns.length > 0) {
+          let firstDataR = 0;
+          while (firstDataR < visibleRows.length && visibleRows[firstDataR]._kind === 'category_header') firstDataR++;
+          if (firstDataR < visibleRows.length) {
+            setActiveCell({ r: firstDataR, c: 0 });
+            setSelectionEnd({ r: visibleRows.length - 1, c: visibleColumns.length - 1 });
+          }
+        }
+        return;
+      }
+      if (isCtrl && (keyLower === 'c' || code === 'KeyC')) {
+        // Trigger copy immediately (works even when keyboard is in Arabic layout where native onCopy may not fire)
+        lastCopyTsRef.current = Date.now();
+        copySelectedRange(false);
+        return;
+      }
+      if (isCtrl && (keyLower === 'x' || code === 'KeyX')) {
+        lastCopyTsRef.current = Date.now();
+        copySelectedRange(true);
+        return;
+      }
+      if (isCtrl && (keyLower === 'v' || code === 'KeyV')) {
+        // Allow native onPaste to fire first if the browser triggers it; if not (e.g. Arabic layout or iframe restriction), fallback after 40ms
+        setTimeout(() => {
+          if (Date.now() - lastPasteTsRef.current <= 180) return;
+          if (navigator.clipboard && navigator.clipboard.readText) {
+            navigator.clipboard
+              .readText()
+              .then((clipText) => {
+                if (Date.now() - lastPasteTsRef.current <= 180) return;
+                const txt = clipText || internalClipboardRef.current;
+                if (txt) {
+                  lastPasteTsRef.current = Date.now();
+                  pasteTsvAtActiveCell(txt);
+                }
+              })
+              .catch(() => {
+                if (Date.now() - lastPasteTsRef.current <= 180) return;
+                if (internalClipboardRef.current) {
+                  lastPasteTsRef.current = Date.now();
+                  pasteTsvAtActiveCell(internalClipboardRef.current);
+                }
+              });
+          } else if (internalClipboardRef.current) {
+            lastPasteTsRef.current = Date.now();
+            pasteTsvAtActiveCell(internalClipboardRef.current);
+          }
+        }, 40);
+        return;
+      }
+
+      if (!activeCell) return;
+
+      const moveTo = (dr: number, dc: number, extend: boolean) => {
+        let nr = Math.max(0, Math.min(visibleRows.length - 1, activeCell.r + dr));
+        const nc = Math.max(0, Math.min(visibleColumns.length - 1, activeCell.c + dc));
+        if (dr !== 0) {
+          while (nr >= 0 && nr < visibleRows.length && visibleRows[nr]._kind === 'category_header') {
+            nr += dr > 0 ? 1 : -1;
+          }
+          if (nr < 0 || nr >= visibleRows.length) return;
+        }
+        if (extend) {
+          setSelectionEnd({ r: nr, c: nc });
+        } else {
+          setActiveCell({ r: nr, c: nc });
+          setSelectionEnd({ r: nr, c: nc });
+        }
+      };
+
+      if (e.key === 'ArrowDown') { e.preventDefault(); moveTo(1, 0, e.shiftKey); return; }
+      if (e.key === 'ArrowUp') { e.preventDefault(); moveTo(-1, 0, e.shiftKey); return; }
+      if (e.key === 'ArrowLeft') { e.preventDefault(); moveTo(0, -1, e.shiftKey); return; }
+      if (e.key === 'ArrowRight') { e.preventDefault(); moveTo(0, 1, e.shiftKey); return; }
+      if (e.key === 'Tab') { e.preventDefault(); moveTo(0, e.shiftKey ? -1 : 1, false); return; }
+      if (e.key === 'PageDown') { e.preventDefault(); moveTo(10, 0, e.shiftKey); return; }
+      if (e.key === 'PageUp') { e.preventDefault(); moveTo(-10, 0, e.shiftKey); return; }
+
+      if (e.key === 'Enter' || e.key === 'F2') {
+        e.preventDefault();
+        startEditingCell(activeCell);
+        return;
+      }
+
+      if (e.key === 'Delete' || e.key === 'Backspace') {
+        e.preventDefault();
+        const range = getSelectionRange();
+        if (!range) return;
+        pushUndoSnapshot(rows);
+        const clearByUid = new Map<string, Set<keyof SheetRowData>>();
+        for (let r = range.r1; r <= range.r2; r++) {
+          const row = visibleRows[r];
+          if (!row || row._kind === 'category_header') continue;
+          if (!clearByUid.has(row._uid)) clearByUid.set(row._uid, new Set());
+          for (let c = range.c1; c <= range.c2; c++) {
+            const col = visibleColumns[c];
+            if (col) clearByUid.get(row._uid)!.add(col.key);
+          }
+        }
+        setRows((prev) =>
+          prev.map((row) => {
+            const keys = clearByUid.get(row._uid);
+            if (!keys) return row;
+            const updated = { ...row, _dirty: true };
+            keys.forEach((k) => {
+              (updated as any)[k] = '';
+            });
+            return updated;
+          })
+        );
+        return;
+      }
+
+      if (!isCtrl && !e.altKey && e.key.length === 1) {
+        e.preventDefault();
+        startEditingCell(activeCell, e.key);
+      }
+    },
+    [
+      editingCell,
+      commitActiveEdit,
+      visibleRows,
+      visibleColumns,
+      isFullScreen,
+      toggleFullScreen,
+      handleUndo,
+      handleRedo,
+      copySelectedRange,
+      pasteTsvAtActiveCell,
+      activeCell,
+      lang,
+      startEditingCell,
+      getSelectionRange,
+      pushUndoSnapshot,
+      rows,
+    ]
+  );
+
+  // Move active row Up / Down
+  const handleMoveActiveRow = (direction: -1 | 1) => {
+    if (!activeCell) return;
+    const target = visibleRows[activeCell.r];
+    if (!target || target._kind === 'category_header') return;
+    const idx = rows.findIndex((r) => r._uid === target._uid);
+    if (idx === -1) return;
+    let swapIdx = idx + direction;
+    while (swapIdx >= 0 && swapIdx < rows.length && (rows[swapIdx]._deleted || rows[swapIdx]._kind === 'category_header')) {
+      swapIdx += direction;
+    }
+    if (swapIdx < 0 || swapIdx >= rows.length) return;
+    pushUndoSnapshot(rows);
+    const next = [...rows];
+    const tmp = next[idx];
+    next[idx] = { ...next[swapIdx], _dirty: true };
+    next[swapIdx] = { ...tmp, _dirty: true };
+    setRows(next);
+    const newVisR = Math.max(0, Math.min(visibleRows.length - 1, activeCell.r + direction));
+    setActiveCell({ r: newVisR, c: activeCell.c });
+    setSelectionEnd({ r: newVisR, c: activeCell.c });
+  };
+
+  // Add row
+  const handleAddRow = (kind: 'product' | 'variant') => {
+    const activeRow = activeCell ? visibleRows[activeCell.r] : null;
+    const baseCatId =
+      activeFolderCatId !== 'all' && activeFolderCatId !== 'unassigned'
+        ? activeFolderCatId
+        : activeRow && activeRow._catId
+        ? activeRow._catId
+        : activeUmbrella !== 'all' && activeUmbrella !== 'unassigned'
+        ? OFFICIAL_UMBRELLAS.find((u) => u.umbrellaId === activeUmbrella)?.catIds[0] || 2
+        : 2;
+    const baseCat = CATEGORIES.find((c) => c.id === baseCatId);
+    const parentProdId =
+      kind === 'variant' && activeRow && activeRow._productId
+        ? activeRow._productId
+        : `NEW-${Date.now().toString().slice(-5)}`;
+    const parentSkuStr =
+      kind === 'variant' && activeRow
+        ? (activeRow._kind === 'variant' ? activeRow.parentSku : activeRow.sku)
+        : '';
+
+    const newSku = `SKU-${Date.now().toString().slice(-5)}`;
+    const newRow: SheetRowData = {
+      _uid: kind === 'variant' ? `var-new-${Date.now()}` : `prod-new-${Date.now()}`,
+      _kind: kind,
+      _catId: baseCatId,
+      _umbrellaId: getUmbrellaForCat(baseCatId),
+      _productId: kind === 'variant' ? parentProdId : newSku,
+      _variantId: kind === 'variant' ? newSku : undefined,
+      _dirty: true,
+      _isNew: true,
+      subCatName: activeRow?.subCatName || baseCat?.nameAr || '',
+      nameAr: kind === 'variant' ? '⬅️ خيار جديد' : 'منتج جديد',
+      nameTr: kind === 'variant' ? 'Yeni Varyant' : 'Yeni Ürün',
+      sku: newSku,
+      parentSku: parentSkuStr,
+      productTypeLabel: kind === 'variant' ? 'متغير' : 'منتج',
+      ebat: activeRow?.ebat || '',
+      unitNote: activeRow?.unitNote || '1 Adet',
+      material: activeRow?.material || '',
+      price: '0',
+      costPriceTRY: '', costPriceUSD: '',
+      supplierTurmatsanCostTRY: '', supplierSentezCostTRY: '', supplierToramanCostTRY: '',
+      supplierVinilturkCostTRY: '', supplierVinilturkCostUSD: '',
+      supplierTeknobaskiCostTRY: '', supplierTeknobaskiCostUSD: '',
+      supplierPrestijCostTRY: '', supplierPrestijCostUSD: '',
+      supplierRifCostTRY: '', supplierRifCostUSD: '',
+      prepTime: '2-3 أيام', weightKg: '', descAr: '', seoTitle: '', keywords: '', seoMetaDesc: '',
+      image: '', supplier: '', internalNotes: '', printType: '', expandedDescAr: '',
+      specifications: '', fileInstructions: '', shippingInfo: '', devNotes: '', marketingBadges: '',
+    };
+
+    pushUndoSnapshot(rows);
+    setRows((prev) => {
+      if (activeRow) {
+        const idx = prev.findIndex((r) => r._uid === activeRow._uid);
+        if (idx !== -1) {
+          const next = [...prev];
+          next.splice(idx + 1, 0, newRow);
+          return next;
+        }
+      }
+      return [...prev, newRow];
+    });
+    showToast(
+      lang === 'ar'
+        ? kind === 'variant' ? '➕ تمت إضافة صف متغير جديد' : '➕ تمت إضافة صف منتج جديد'
+        : '➕ Yeni satır eklendi',
+      'success'
+    );
+  };
+
+  const handleDuplicateActiveRow = () => {
+    if (!activeCell) return;
+    const target = visibleRows[activeCell.r];
+    if (!target || target._kind === 'category_header') return;
+    const suffix = Math.floor(100 + Math.random() * 900);
+    const clonedSku = `${target.sku}-COPY${suffix}`;
+    const cloned: SheetRowData = {
+      ...target,
+      _uid: `clone-${Date.now()}-${suffix}`,
+      _productId: target._kind === 'variant' ? target._productId : clonedSku,
+      _variantId: target._kind === 'variant' ? clonedSku : undefined,
+      sku: clonedSku,
+      _dirty: true,
+      _isNew: true,
+    };
+    pushUndoSnapshot(rows);
+    setRows((prev) => {
+      const idx = prev.findIndex((r) => r._uid === target._uid);
+      const next = [...prev];
+      next.splice(idx + 1, 0, cloned);
+      return next;
+    });
+    showToast(lang === 'ar' ? '📄 تم تكرار الصف المحدد' : '📄 Satır çoğaltıldı', 'info');
+  };
+
+  const handleDeleteActiveRow = () => {
+    if (!activeCell) return;
+    const target = visibleRows[activeCell.r];
+    if (!target || target._kind === 'category_header') return;
+    pushUndoSnapshot(rows);
+    if (target._kind === 'product' && !target._isNew && target._productId) {
+      setDeletedProductIds((prev) => [...prev, target._productId]);
+    }
+    setRows((prev) =>
+      prev.map((r) => {
+        if (r._uid === target._uid) return { ...r, _deleted: true, _dirty: true };
+        if (target._kind === 'product' && r._kind === 'variant' && r._productId === target._productId) {
+          return { ...r, _deleted: true, _dirty: true };
+        }
+        return r;
+      })
+    );
+    showToast(lang === 'ar' ? '🗑️ تم حذف الصف' : '🗑️ Satır silindi', 'info');
+  };
+
+  // Smart Advisor 1-Click Auto-Fixer for safe errors
+  const handleAutoFixSafeIssues = () => {
+    let fixedCount = 0;
+    pushUndoSnapshot(rows);
+    setRows((prev) =>
+      prev.map((row) => {
+        if (row._kind === 'category_header' || row._deleted) return row;
+        let changed = false;
+        const next = { ...row };
+
+        // 1. Clean stray emojis from marketing badges & collapse double spaces in names
+        const cleanedBadges = next.marketingBadges.replace(/[📁📂📌📎]/g, '').replace(/\s{2,}/g, ' ').trim();
+        if (cleanedBadges !== next.marketingBadges) {
+          next.marketingBadges = cleanedBadges;
+          changed = true;
+        }
+        const cleanedNameAr = next.nameAr.replace(/\s{2,}/g, ' ').trim();
+        if (cleanedNameAr !== next.nameAr) {
+          next.nameAr = cleanedNameAr;
+          changed = true;
+        }
+
+        // 2. Generate missing SKU
+        if (!next.sku.trim()) {
+          next.sku = `AUTO-${Math.random().toString(36).slice(2, 7).toUpperCase()}`;
+          changed = true;
+        }
+
+        // 3. Auto-align category from subCatName
+        const inferred = inferCategoryIdFromSubCat(next.subCatName);
+        if (inferred && inferred !== next._catId) {
+          next._catId = inferred;
+          next._umbrellaId = getUmbrellaForCat(inferred);
+          changed = true;
+        }
+
+        if (changed) {
+          fixedCount++;
+          next._dirty = true;
+          return next;
+        }
+        return row;
+      })
+    );
+
+    if (fixedCount > 0) {
+      showToast(
+        lang === 'ar'
+          ? `🪄 تم تصحيح وتنظيم ${fixedCount} صف تلقائياً (الرموز، المسافات، والأقسام)!`
+          : `🪄 ${fixedCount} satır otomatik düzeltildi!`,
+        'success'
+      );
+    } else {
+      showToast(
+        lang === 'ar'
+          ? 'ℹ️ المشاكل المتبقية (مثل الأسعار أو الأقسام الجديدة) تحتاج قرارك اليدوي'
+          : 'ℹ️ Kalan öğeler manuel kontrol gerektirir',
+        'info'
+      );
+    }
+  };
+
+  // Smart Advisor 1-Click Auto-Add & Sync Missing Categories Directly into Store Tree
+  const handleAutoSyncSheetMissingCategories = async () => {
+    if (missingTreeSections.length === 0 || isSyncingSheetTreeWithAI) return;
+    setIsSyncingSheetTreeWithAI(true);
+    setSheetOpProgress({
+      status: 'running',
+      title: lang === 'ar'
+        ? `جاري إضافة وتحديث ${missingTreeSections.length} قسم عبر المستشار الذكي...`
+        : `${missingTreeSections.length} eksik kategori Akıllı Danışman ile güncelleniyor...`,
+      detail: lang === 'ar' ? 'يتم تحديث شجرة المتجر وحفظها في قاعدة البيانات' : 'Mağaza kategori ağacı güncelleniyor',
+    });
+    try {
+      const sampleProductsBySection = new Map<string, string[]>();
+      for (const r of rows) {
+        if (r._kind === 'category_header' || r._deleted || !r.subCatName) continue;
+        const { sectionName } = splitEffectiveCategoryPath(r.subCatName);
+        const key = normalizeCategoryAliasKey(sectionName);
+        if (!key) continue;
+        const list = sampleProductsBySection.get(key) || [];
+        const cleanTitle = (r.nameAr || r.nameTr || '').replace(/^⬅️?\s*/g, '').trim();
+        if (cleanTitle && list.length < 5 && !list.includes(cleanTitle)) {
+          list.push(cleanTitle);
+          sampleProductsBySection.set(key, list);
+        }
+      }
+
+      const result = await runCategoryTreeAutoSyncAdvisor({
+        missingSections: missingTreeSections,
+        sampleProductsBySection,
+      });
+
+      pushUndoSnapshot(rows);
+      let reassignedCount = 0;
+      setRows((prev) =>
+        prev.map((row) => {
+          if (row._kind === 'category_header' || row._deleted || !row.subCatName) return row;
+          const { sectionName } = splitEffectiveCategoryPath(row.subCatName);
+          const key = normalizeCategoryAliasKey(sectionName);
+          const targetCatId =
+            result.sectionToCatIdMap.get(key) ||
+            result.sectionToCatIdMap.get(sectionName) ||
+            inferCategoryIdFromSubCat(row.subCatName);
+          if (targetCatId && targetCatId !== row._catId) {
+            reassignedCount++;
+            return {
+              ...row,
+              _catId: targetCatId,
+              _umbrellaId: getUmbrellaForCat(targetCatId),
+              _dirty: true,
+            };
+          }
+          return row;
+        })
+      );
+
+      setCategoriesTick((t) => t + 1);
+      setSheetOpProgress({
+        status: 'success',
+        title: lang === 'ar'
+          ? `تم تحديث شجرة المتجر بنجاح ✓ (جديد: ${result.createdCount} • محدّث: ${result.renamedCount} • مربوط: ${result.mappedCount})`
+          : `Kategori ağacı güncellendi ✓ (${result.createdCount} yeni, ${result.renamedCount} güncellenen)`,
+        detail: result.summaryAr,
+        current: result.decisions.length,
+        total: result.decisions.length || 1,
+        percent: 100,
+      });
+      showToast(
+        lang === 'ar'
+          ? `✨ تم تحديث شجرة المتجر تلقائياً: إضافة ${result.createdCount} قسم جديد، تحديث ${result.renamedCount}، وربط ${result.mappedCount} (توجيه ${reassignedCount} صنف)!`
+          : `✨ Kategori ağacı güncellendi: ${result.createdCount} yeni, ${result.renamedCount} güncellenen, ${result.mappedCount} eşleştirilen!`,
+        'success'
+      );
+    } catch (err: any) {
+      const errMsg =
+        err?.message ||
+        (lang === 'ar'
+          ? 'تعذر تحديث شجرة الأقسام عبر المستشار الذكي حالياً.'
+          : 'Akıllı danışman kategori ağacını güncelleyemedi.');
+      setSheetOpProgress({
+        status: 'error',
+        title: lang === 'ar' ? 'تعذر تحديث شجرة الأقسام' : 'Kategori ağacı güncellenemedi',
+        detail: errMsg,
+      });
+      showToast(`⚠️ ${errMsg}`, 'error');
+    } finally {
+      setIsSyncingSheetTreeWithAI(false);
+    }
+  };
+
+  // Jump directly to a cell from the Error Checker panel
+  const jumpToIssue = (issue: SheetAuditIssue) => {
+    // Ensure column is visible
+    let targetColIdx = visibleColumns.findIndex((c) => c.colIndex === issue.colIndex);
+    if (targetColIdx === -1) {
+      setColGroup('all');
+      targetColIdx = SHEET_COLUMNS.findIndex((c) => c.colIndex === issue.colIndex);
+    }
+    // Reset filters so row is visible
+    setActiveUmbrella('all');
+    setActiveFolderCatId('all');
+    setLocalSearch('');
+
+    setTimeout(() => {
+      // Find row in full non-deleted list
+      const allNonDel = rows.filter((r) => !r._deleted);
+      const rIdx = allNonDel.findIndex((r) => r._uid === issue.uid);
+      if (rIdx !== -1 && targetColIdx !== -1) {
+        setActiveCell({ r: rIdx, c: targetColIdx });
+        setSelectionEnd({ r: rIdx, c: targetColIdx });
+        const el = document.getElementById(`excel-row-${issue.uid}`);
+        el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    }, 60);
+  };
+
+  // Find & Replace across visible rows
+  const handleReplaceAll = () => {
+    if (!findQuery) return;
+    let replacements = 0;
+    const visUidSet = new Set(visibleRows.filter((r) => r._kind !== 'category_header').map((r) => r._uid));
+    pushUndoSnapshot(rows);
+    setRows((prev) =>
+      prev.map((row) => {
+        if (!visUidSet.has(row._uid)) return row;
+        let rowChanged = false;
+        const next = { ...row };
+        for (const col of visibleColumns) {
+          const val = String(next[col.key] ?? '');
+          if (val.includes(findQuery)) {
+            (next as any)[col.key] = val.split(findQuery).join(replaceQuery);
+            replacements++;
+            rowChanged = true;
+          }
+        }
+        return rowChanged ? { ...next, _dirty: true } : row;
+      })
+    );
+    showToast(
+      lang === 'ar'
+        ? replacements > 0
+          ? `🔄 تم استبدال ${replacements} موضع في الجدول`
+          : 'لم يتم العثور على النص المطلوب'
+        : `${replacements} değişiklik yapıldı`,
+      replacements > 0 ? 'success' : 'info'
+    );
+  };
+
+  // Save changes to Firestore
+  const handleSaveSheetToDatabase = useCallback(
+    async (silent = false) => {
+      if (isSaving || dirtyRowsCount === 0) return;
+      setIsSaving(true);
+      try {
+        const existingById = new Map<string, Product>(products.map((p) => [p.id, p]));
+        const activeDataRows = rows.filter((r) => r._kind !== 'category_header' && !r._deleted);
+
+        const nextProductsMap = new Map<string, Product>();
+        const productBySku = new Map<string, Product>();
+        const productByNormalizedSku = new Map<string, Product>();
+        const origProdIdToSavedId = new Map<string, string>();
+        const dirtyProductIds = new Set<string>();
+
+        const normalizeSkuKey = (s: string) => s.trim().toUpperCase().replace(/[\s_-]+/g, '');
+        const allocateUniqueProdId = (preferredId: string, fallbackPrefix: string): string => {
+          const base = (preferredId || fallbackPrefix).replace(/#/g, 'HASH-').replace(/[\/\s]+/g, '-').trim() || fallbackPrefix;
+          let candidate = base;
+          let suffix = 2;
+          while (nextProductsMap.has(candidate)) {
+            candidate = `${base}-${suffix++}`;
+          }
+          return candidate;
+        };
+
+        let sortCursor = 1;
+        for (const r of activeDataRows) {
+          if (r._kind === 'variant' || r.productTypeLabel === 'متغير') continue;
+          const prevProd = existingById.get(r._productId);
+          const inferredCat = inferCategoryIdFromSubCat(r.subCatName);
+          const resolvedCatId = inferredCat || r._catId || prevProd?.catId || 2;
+          const cleanSku = (r.sku || r._productId || `SKU-${sortCursor}`).trim();
+          const preferredId =
+            prevProd?.id && !nextProductsMap.has(prevProd.id) ? prevProd.id : cleanSku;
+          const prodId = allocateUniqueProdId(preferredId, `PROD-${sortCursor}`);
+
+          const nextProd: Product = {
+            ...(prevProd || ({} as Product)),
+            id: prodId,
+            sku: cleanSku,
+            parentSku: r.parentSku.trim() || undefined,
+            productType: r.productTypeLabel === 'أب' ? 'parent' : 'single',
+            catId: resolvedCatId,
+            extraCatIds: (() => {
+              const extras = getProductExtraCategoryIds({
+                catId: resolvedCatId,
+                subCatName: r.subCatName.trim() || prevProd?.subCatName,
+              });
+              return extras.length > 0 ? extras : undefined;
+            })(),
+            subCatName: r.subCatName.trim() || prevProd?.subCatName,
+            sortOrder: sortCursor++,
+            nameAr: r.nameAr.trim(),
+            nameTr: r.nameTr.trim() || r.nameAr.trim(),
+            ebat: r.ebat.trim() || undefined,
+            unitNote: r.unitNote.trim() || undefined,
+            material: r.material.trim() || undefined,
+            pricingMode: prevProd?.pricingMode || 'unit',
+            price: strToOptionalNum(r.price) ?? 0,
+            costPriceTRY: strToOptionalNum(r.costPriceTRY),
+            costPriceUSD: strToOptionalNum(r.costPriceUSD),
+            supplierTurmatsanCostTRY: strToOptionalNum(r.supplierTurmatsanCostTRY),
+            supplierSentezCostTRY: strToOptionalNum(r.supplierSentezCostTRY),
+            supplierToramanCostTRY: strToOptionalNum(r.supplierToramanCostTRY),
+            supplierVinilturkCostTRY: strToOptionalNum(r.supplierVinilturkCostTRY),
+            supplierVinilturkCostUSD: strToOptionalNum(r.supplierVinilturkCostUSD),
+            supplierTeknobaskiCostTRY: strToOptionalNum(r.supplierTeknobaskiCostTRY),
+            supplierTeknobaskiCostUSD: strToOptionalNum(r.supplierTeknobaskiCostUSD),
+            supplierPrestijCostTRY: strToOptionalNum(r.supplierPrestijCostTRY),
+            supplierPrestijCostUSD: strToOptionalNum(r.supplierPrestijCostUSD),
+            supplierRifCostTRY: strToOptionalNum(r.supplierRifCostTRY),
+            supplierRifCostUSD: strToOptionalNum(r.supplierRifCostUSD),
+            prepTime: r.prepTime.trim() || undefined,
+            productionDuration: r.prepTime.trim() || prevProd?.productionDuration,
+            weightKg: r.weightKg.trim() || undefined,
+            descAr: r.descAr.trim(),
+            descTr: prevProd?.descTr || '',
+            seoTitle: r.seoTitle.trim() || undefined,
+            keywords: r.keywords
+              ? r.keywords.split(',').map((k) => k.trim()).filter(Boolean)
+              : prevProd?.keywords || [],
+            seoMetaDesc: r.seoMetaDesc.trim() || undefined,
+            image: r.image.trim(),
+            supplier: r.supplier.trim() || undefined,
+            internalNotes: r.internalNotes.trim() || undefined,
+            printType: r.printType.trim() || undefined,
+            expandedDescAr: r.expandedDescAr.trim() || undefined,
+            specifications: r.specifications.trim() || undefined,
+            fileInstructions: r.fileInstructions.trim() || undefined,
+            shippingInfo: r.shippingInfo.trim() || undefined,
+            devNotes: r.devNotes.trim() || undefined,
+            marketingBadges: r.marketingBadges.trim() || undefined,
+            stock: prevProd?.stock ?? 100,
+            variants: [],
+          };
+          nextProductsMap.set(prodId, nextProd);
+          if (r._productId && !origProdIdToSavedId.has(r._productId)) {
+            origProdIdToSavedId.set(r._productId, prodId);
+          }
+          if (cleanSku) {
+            const up = cleanSku.toUpperCase();
+            if (!productBySku.has(up)) productBySku.set(up, nextProd);
+            const norm = normalizeSkuKey(cleanSku);
+            if (norm && !productByNormalizedSku.has(norm)) productByNormalizedSku.set(norm, nextProd);
+          }
+          if (r._dirty || r._isNew) {
+            dirtyProductIds.add(prodId);
+          }
+        }
+
+        for (const r of activeDataRows) {
+          if (r._kind !== 'variant' && r.productTypeLabel !== 'متغير') continue;
+          const parentKey = (r.parentSku || '').trim().toUpperCase();
+          const normParentKey = parentKey ? normalizeSkuKey(parentKey) : '';
+          const mappedParentId = origProdIdToSavedId.get(r._productId);
+          const parent =
+            (mappedParentId ? nextProductsMap.get(mappedParentId) : undefined) ||
+            nextProductsMap.get(r._productId) ||
+            (parentKey ? productBySku.get(parentKey) : undefined) ||
+            (normParentKey ? productByNormalizedSku.get(normParentKey) : undefined);
+
+          const prevParent = existingById.get(parent?.id || r._productId);
+          const prevVar = prevParent?.variants?.find((v) => v.id === r._variantId || v.sku === r.sku);
+          const cleanVarNameAr = r.nameAr.replace(/^⬅️?\s*/g, '').trim();
+
+          const varObj: Variant = {
+            ...(prevVar || ({} as Variant)),
+            id: r._variantId || r.sku || `var-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            sku: r.sku.trim() || r._variantId,
+            nameAr: cleanVarNameAr,
+            nameTr: r.nameTr.trim() || cleanVarNameAr,
+            ebat: r.ebat.trim() || undefined,
+            unitNote: r.unitNote.trim() || undefined,
+            material: r.material.trim() || undefined,
+            price: strToOptionalNum(r.price) ?? 0,
+            costPriceTRY: strToOptionalNum(r.costPriceTRY),
+            costPriceUSD: strToOptionalNum(r.costPriceUSD),
+            supplierTurmatsanCostTRY: strToOptionalNum(r.supplierTurmatsanCostTRY),
+            supplierSentezCostTRY: strToOptionalNum(r.supplierSentezCostTRY),
+            supplierToramanCostTRY: strToOptionalNum(r.supplierToramanCostTRY),
+            supplierVinilturkCostTRY: strToOptionalNum(r.supplierVinilturkCostTRY),
+            supplierVinilturkCostUSD: strToOptionalNum(r.supplierVinilturkCostUSD),
+            supplierTeknobaskiCostTRY: strToOptionalNum(r.supplierTeknobaskiCostTRY),
+            supplierTeknobaskiCostUSD: strToOptionalNum(r.supplierTeknobaskiCostUSD),
+            supplierPrestijCostTRY: strToOptionalNum(r.supplierPrestijCostTRY),
+            supplierPrestijCostUSD: strToOptionalNum(r.supplierPrestijCostUSD),
+            supplierRifCostTRY: strToOptionalNum(r.supplierRifCostTRY),
+            supplierRifCostUSD: strToOptionalNum(r.supplierRifCostUSD),
+            prepTime: r.prepTime.trim() || undefined,
+            productionDuration: r.prepTime.trim() || prevVar?.productionDuration,
+            weightKg: r.weightKg.trim() || undefined,
+            descAr: r.descAr.trim() || undefined,
+            seoTitle: r.seoTitle.trim() || undefined,
+            seoMetaDesc: r.seoMetaDesc.trim() || undefined,
+            image: r.image.trim() || undefined,
+            supplier: r.supplier.trim() || undefined,
+            internalNotes: r.internalNotes.trim() || undefined,
+            printType: r.printType.trim() || undefined,
+            expandedDescAr: r.expandedDescAr.trim() || undefined,
+            specifications: r.specifications.trim() || undefined,
+            fileInstructions: r.fileInstructions.trim() || undefined,
+            shippingInfo: r.shippingInfo.trim() || undefined,
+            devNotes: r.devNotes.trim() || undefined,
+            stock: prevVar?.stock ?? 100,
+          };
+
+          if (parent) {
+            if (!varObj.image && parent.image && !isPlaceholderImage(parent.image) && isQuantityOnlyVariant(varObj, parent)) {
+              varObj.image = parent.image;
+            }
+            if (!parent.variants) parent.variants = [];
+            parent.variants.push(varObj);
+            parent.productType = 'parent';
+            if ((parent.price || 0) <= 0 && (varObj.price || 0) > 0) {
+              parent.price = varObj.price;
+            }
+            if (r._dirty || r._isNew) {
+              dirtyProductIds.add(parent.id);
+            }
+          } else {
+            // Never silently drop an orphan variant — preserve it as a standalone product
+            const inferredCat = inferCategoryIdFromSubCat(r.subCatName);
+            const resolvedCatId = inferredCat || r._catId || 2;
+            const cleanSku = (r.sku || r._variantId || `VAR-${sortCursor}`).trim();
+            const orphanId = allocateUniqueProdId(cleanSku, `VAR-${sortCursor}`);
+            const orphanProd: Product = {
+              id: orphanId,
+              sku: cleanSku,
+              parentSku: r.parentSku.trim() || undefined,
+              productType: 'single',
+              catId: resolvedCatId,
+              subCatName: r.subCatName.trim() || undefined,
+              sortOrder: sortCursor++,
+              nameAr: cleanVarNameAr || cleanSku,
+              nameTr: r.nameTr.trim() || cleanVarNameAr || cleanSku,
+              ebat: r.ebat.trim() || undefined,
+              unitNote: r.unitNote.trim() || undefined,
+              material: r.material.trim() || undefined,
+              pricingMode: 'unit',
+              price: strToOptionalNum(r.price) ?? 0,
+              costPriceTRY: strToOptionalNum(r.costPriceTRY),
+              costPriceUSD: strToOptionalNum(r.costPriceUSD),
+              supplierTurmatsanCostTRY: strToOptionalNum(r.supplierTurmatsanCostTRY),
+              supplierSentezCostTRY: strToOptionalNum(r.supplierSentezCostTRY),
+              supplierToramanCostTRY: strToOptionalNum(r.supplierToramanCostTRY),
+              supplierVinilturkCostTRY: strToOptionalNum(r.supplierVinilturkCostTRY),
+              supplierVinilturkCostUSD: strToOptionalNum(r.supplierVinilturkCostUSD),
+              supplierTeknobaskiCostTRY: strToOptionalNum(r.supplierTeknobaskiCostTRY),
+              supplierTeknobaskiCostUSD: strToOptionalNum(r.supplierTeknobaskiCostUSD),
+              supplierPrestijCostTRY: strToOptionalNum(r.supplierPrestijCostTRY),
+              supplierPrestijCostUSD: strToOptionalNum(r.supplierPrestijCostUSD),
+              supplierRifCostTRY: strToOptionalNum(r.supplierRifCostTRY),
+              supplierRifCostUSD: strToOptionalNum(r.supplierRifCostUSD),
+              prepTime: r.prepTime.trim() || undefined,
+              productionDuration: r.prepTime.trim() || undefined,
+              weightKg: r.weightKg.trim() || undefined,
+              descAr: r.descAr.trim(),
+              descTr: '',
+              seoTitle: r.seoTitle.trim() || undefined,
+              keywords: r.keywords
+                ? r.keywords.split(',').map((k) => k.trim()).filter(Boolean)
+                : [],
+              seoMetaDesc: r.seoMetaDesc.trim() || undefined,
+              image: r.image.trim(),
+              supplier: r.supplier.trim() || undefined,
+              internalNotes: r.internalNotes.trim() || undefined,
+              printType: r.printType.trim() || undefined,
+              expandedDescAr: r.expandedDescAr.trim() || undefined,
+              specifications: r.specifications.trim() || undefined,
+              fileInstructions: r.fileInstructions.trim() || undefined,
+              shippingInfo: r.shippingInfo.trim() || undefined,
+              devNotes: r.devNotes.trim() || undefined,
+              marketingBadges: r.marketingBadges.trim() || undefined,
+              stock: 100,
+              variants: [],
+            };
+            nextProductsMap.set(orphanId, orphanProd);
+            dirtyProductIds.add(orphanId);
+          }
+        }
+
+        for (const r of rows) {
+          if (r._dirty || r._isNew) {
+            if (r._productId) {
+              dirtyProductIds.add(origProdIdToSavedId.get(r._productId) || r._productId);
+            }
+            if (r.parentSku) {
+              const p = productBySku.get(r.parentSku.trim().toUpperCase());
+              if (p) dirtyProductIds.add(p.id);
+            }
+            const cleanSku = (r.sku || '').trim();
+            const bySku = cleanSku ? productBySku.get(cleanSku.toUpperCase()) : undefined;
+            if (bySku) dirtyProductIds.add(bySku.id);
+          }
+        }
+
+        const toSaveBatch: Product[] = [];
+        for (const prod of nextProductsMap.values()) {
+          if (dirtyProductIds.has(prod.id) || !existingById.has(prod.id)) {
+            toSaveBatch.push(prod);
+          }
+        }
+
+        if (toSaveBatch.length > 0) {
+          if (!silent || toSaveBatch.length >= 5) {
+            setSheetOpProgress({
+              status: 'running',
+              title: lang === 'ar'
+                ? `جاري حفظ ${toSaveBatch.length} منتج في قاعدة البيانات...`
+                : `${toSaveBatch.length} ürün veritabanına kaydediliyor...`,
+              detail: lang === 'ar' ? 'جاري إرسال التعديلات والأسعار بشكل متتابع' : 'Değişiklikler ve fiyatlar gönderiliyor',
+              current: 0,
+              total: toSaveBatch.length,
+              percent: 10,
+            });
+          }
+          await saveProductsBatchToFirestore(toSaveBatch, (info) => {
+            if (!silent || toSaveBatch.length >= 5) {
+              setSheetOpProgress({
+                status: 'running',
+                title: lang === 'ar'
+                  ? `جاري الحفظ (${info.current} من ${info.total} منتج)...`
+                  : `Kaydediliyor (${info.current}/${info.total} ürün)...`,
+                detail: lang === 'ar'
+                  ? `الدفعة ${info.batchIndex} من ${info.totalBatches} • ${info.stage === 'financials' ? 'حفظ التكاليف والمطابع' : 'حفظ بيانات المنتجات'}`
+                  : `Grup ${info.batchIndex}/${info.totalBatches}`,
+                current: info.current,
+                total: info.total,
+                percent: info.percent,
+              });
+            }
+          });
+        }
+        for (const delId of deletedProductIds) {
+          if (!nextProductsMap.has(delId)) {
+            await deleteProductFromFirestore(delId);
+          }
+        }
+
+        const finalProducts = Array.from(nextProductsMap.values());
+        PRODUCTS_DB.length = 0;
+        PRODUCTS_DB.push(...finalProducts);
+        setProducts(finalProducts);
+        try {
+          localStorage.setItem('alaa_cached_products', JSON.stringify(finalProducts));
+          localStorage.setItem('alaa_last_sync_timestamp', String(Date.now()));
+        } catch {}
+
+        setDeletedProductIds([]);
+        setRows((prev) => prev.filter((r) => !r._deleted).map((r) => ({ ...r, _dirty: false, _isNew: false })));
+        setLastSavedAt(new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
+
+        if (!silent || toSaveBatch.length >= 5) {
+          setSheetOpProgress({
+            status: 'success',
+            title: lang === 'ar'
+              ? `تم حفظ ${toSaveBatch.length} منتج${deletedProductIds.length > 0 ? ` وحذف ${deletedProductIds.length}` : ''} في قاعدة البيانات بنجاح ✓`
+              : `${toSaveBatch.length} ürün veritabanına kaydedildi ✓`,
+            detail: lang === 'ar' ? 'تمت المزامنة الفورية مع واجهة المتجر' : 'Mağaza ile anında senkronize edildi',
+            current: toSaveBatch.length,
+            total: Math.max(1, toSaveBatch.length),
+            percent: 100,
+          });
+        }
+
+        if (!silent) {
+          showToast(
+            lang === 'ar'
+              ? `✅ تم حفظ التعديلات (${toSaveBatch.length} منتج) في قاعدة البيانات بنجاح!`
+              : `✅ Değişiklikler (${toSaveBatch.length} ürün) kaydedildi!`,
+            'success'
+          );
+        }
+      } catch (err: any) {
+        setSheetOpProgress({
+          status: 'error',
+          title: lang === 'ar' ? 'تعذر حفظ التعديلات في قاعدة البيانات' : 'Değişiklikler kaydedilemedi',
+          detail: err?.message || '',
+        });
+        showToast(
+          lang === 'ar'
+            ? `⚠️ تعذر حفظ التعديلات: ${err?.message || 'خطأ غير معروف'}`
+            : `⚠️ Kaydedilemedi: ${err?.message || 'Hata'}`,
+          'error'
+        );
+      } finally {
+        setIsSaving(false);
+      }
+    },
+    [isSaving, dirtyRowsCount, products, rows, deletedProductIds, setProducts, showToast, lang]
+  );
+
+  // Live Auto-Save debounce (1.3s after finishing any edit)
+  useEffect(() => {
+    if (!autoSaveEnabled || dirtyRowsCount === 0 || editingCell || isSaving) return;
+    if (autoSaveTimerRef.current) window.clearTimeout(autoSaveTimerRef.current);
+    autoSaveTimerRef.current = window.setTimeout(() => {
+      handleSaveSheetToDatabase(true);
+    }, 1300);
+    return () => {
+      if (autoSaveTimerRef.current) window.clearTimeout(autoSaveTimerRef.current);
+    };
+  }, [autoSaveEnabled, dirtyRowsCount, editingCell, isSaving, handleSaveSheetToDatabase]);
+
+  const handleDiscardEdits = () => {
+    setRows(buildFlatSheetRows(products));
+    setDeletedProductIds([]);
+    setUndoStack([]);
+    setRedoStack([]);
+    setEditingCell(null);
+    showToast(lang === 'ar' ? '↩️ تم التراجع عن التعديلات' : '↩️ Geri alındı', 'info');
+  };
+
+  const handleResetSizes = () => {
+    setColWidths({});
+    setRowHeights({});
+    setZoomPercent(100);
+    try {
+      localStorage.removeItem(COL_WIDTHS_STORAGE_KEY);
+    } catch {}
+    showToast(lang === 'ar' ? '↔️ تم إعادة ضبط مقاسات الأعمدة والصفوف' : '↔️ Boyutlar sıfırlandı', 'info');
+  };
+
+  const handleExportFullXlsx = () => {
+    const blob = generateProductsXlsxBlob(products);
+    const filename = `Alaa_Reklam_Products_${new Date().toISOString().slice(0, 10)}.xlsx`;
+    downloadFile(blob, filename);
+    showToast(lang === 'ar' ? '📥 تم تصدير ملف إكسل الكامل (.xlsx)' : '📥 Excel (.xlsx) indirildi', 'success');
+  };
+
+  const handleCopyAllTsv = async () => {
+    try {
+      const tsv = generateProductsTsv(products);
+      await navigator.clipboard.writeText(tsv);
+      showToast(lang === 'ar' ? '📋 تم نسخ الجدول كاملاً (39 عمود)' : '📋 Tüm tablo kopyalandı', 'success');
+    } catch {
+      showToast(lang === 'ar' ? '⚠️ تعذر النسخ' : '⚠️ Kopyalanamadı', 'error');
+    }
+  };
+
+  // Compact catalog summary passed to Smart Invoice OCR Modal
+  const ocrCatalogSummary = useMemo<OcrCatalogRowSummary[]>(() => {
+    return rows
+      .filter((r) => !r._deleted && r._kind !== 'category_header')
+      .map((r) => ({
+        uid: r._uid,
+        sku: r.sku,
+        parentSku: r.parentSku,
+        productTypeLabel: r.productTypeLabel,
+        subCatName: r.subCatName,
+        nameAr: r.nameAr,
+        nameTr: r.nameTr,
+        ebat: r.ebat,
+        unitNote: r.unitNote,
+        material: r.material,
+        price: r.price,
+        costPriceTRY: r.costPriceTRY,
+        costPriceUSD: r.costPriceUSD,
+        costsByColumn: {
+          costPriceTRY: r.costPriceTRY,
+          costPriceUSD: r.costPriceUSD,
+          supplierTurmatsanCostTRY: r.supplierTurmatsanCostTRY,
+          supplierSentezCostTRY: r.supplierSentezCostTRY,
+          supplierToramanCostTRY: r.supplierToramanCostTRY,
+          supplierVinilturkCostTRY: r.supplierVinilturkCostTRY,
+          supplierVinilturkCostUSD: r.supplierVinilturkCostUSD,
+          supplierTeknobaskiCostTRY: r.supplierTeknobaskiCostTRY,
+          supplierTeknobaskiCostUSD: r.supplierTeknobaskiCostUSD,
+          supplierPrestijCostTRY: r.supplierPrestijCostTRY,
+          supplierPrestijCostUSD: r.supplierPrestijCostUSD,
+          supplierRifCostTRY: r.supplierRifCostTRY,
+          supplierRifCostUSD: r.supplierRifCostUSD,
+        },
+      }));
+  }, [rows]);
+
+  // Apply OCR price updates and new items directly into the Excel rows (with Undo & Auto-Save)
+  const handlePublishOcr = useCallback(
+    (payload: OcrPublishPayload) => {
+      pushUndoSnapshot(rows);
+
+      const updatesByUid = new Map(payload.updates.map((u) => [u.uid, u]));
+      let updatedCount = 0;
+
+      const nextRows: SheetRowData[] = rows.map((row) => {
+        const upd = updatesByUid.get(row._uid);
+        if (!upd) return row;
+        updatedCount++;
+        const patched: SheetRowData = { ...row, _dirty: true };
+        const priceStr = String(upd.newPrice);
+        (patched as any)[upd.targetColumnKey] = priceStr;
+
+        // Update effective lowest cost if enabled and empty or lower (never modifies customer sale price!)
+        if (payload.updateEffectiveCostIfLower && upd.newPrice > 0) {
+          if (upd.currency === 'USD') {
+            const cur = strToOptionalNum(patched.costPriceUSD);
+            if (!cur || cur <= 0 || upd.newPrice < cur) {
+              patched.costPriceUSD = priceStr;
+            }
+          } else {
+            const cur = strToOptionalNum(patched.costPriceTRY);
+            if (!cur || cur <= 0 || upd.newPrice < cur) {
+              patched.costPriceTRY = priceStr;
+            }
+          }
+        }
+
+        if (!patched.supplier.trim()) {
+          patched.supplier = payload.printHouseName;
+        }
+
+        // Fill missing specs/material/ebat/nameTr when in fill_gaps mode
+        if (upd.fillGapsOnly) {
+          if (upd.material && !patched.material.trim()) patched.material = upd.material;
+          if (upd.ebat && !patched.ebat.trim()) patched.ebat = upd.ebat;
+          if (upd.nameTr && !patched.nameTr.trim()) patched.nameTr = upd.nameTr;
+        }
+        return patched;
+      });
+
+      const createdRows: SheetRowData[] = payload.newItems.map((item, idx) => {
+        const catText = item.suggestedSubCat || payload.defaultCategory || 'مطبوعات تجارية';
+        const resolvedCatId = inferCategoryIdFromSubCat(catText) || 1;
+        const resolvedUmb = getUmbrellaForCat(resolvedCatId);
+        const skuClean =
+          item.sku.trim() ||
+          `OCR-${Date.now().toString().slice(-5)}-${idx + 1}`;
+
+        const finalNameAr =
+          payload.specsPlacement === 'name_only' && item.material
+            ? `${item.nameAr} (${item.material})`
+            : item.nameAr;
+
+        const baseRow: SheetRowData = {
+          _uid: `prod-ocr-${Date.now()}-${idx}`,
+          _kind: 'product',
+          _catId: resolvedCatId,
+          _umbrellaId: resolvedUmb,
+          _productId: skuClean,
+          _dirty: true,
+          _isNew: true,
+          subCatName: catText,
+          nameAr: finalNameAr,
+          nameTr: item.nameTr || item.nameAr,
+          sku: skuClean,
+          parentSku: '',
+          productTypeLabel: 'منتج',
+          ebat: item.ebat || '',
+          unitNote: item.quantity || '1 Adet',
+          material: payload.specsPlacement === 'name_only' ? '' : item.material || '',
+          price: '0',
+          costPriceTRY: item.currency === 'TRY' ? String(item.price) : '',
+          costPriceUSD: item.currency === 'USD' ? String(item.price) : '',
+          supplierTurmatsanCostTRY: '',
+          supplierSentezCostTRY: '',
+          supplierToramanCostTRY: '',
+          supplierVinilturkCostTRY: '',
+          supplierVinilturkCostUSD: '',
+          supplierTeknobaskiCostTRY: '',
+          supplierTeknobaskiCostUSD: '',
+          supplierPrestijCostTRY: '',
+          supplierPrestijCostUSD: '',
+          supplierRifCostTRY: '',
+          supplierRifCostUSD: '',
+          prepTime: '2-3 أيام عمل',
+          weightKg: '',
+          descAr: '',
+          seoTitle: '',
+          keywords: '',
+          seoMetaDesc: '',
+          image: '',
+          supplier: payload.printHouseName,
+          internalNotes: item.notes || `مضاف عبر قارئ فواتير ${payload.printHouseName}`,
+          printType: '',
+          expandedDescAr: '',
+          specifications: '',
+          fileInstructions: '',
+          shippingInfo: '',
+          devNotes: '',
+          marketingBadges: '',
+        };
+        (baseRow as any)[item.targetColumnKey] = String(item.price);
+        return baseRow;
+      });
+
+      if (createdRows.length > 0) {
+        if (payload.placement === 'smart_section') {
+          for (const cr of createdRows) {
+            let insertAt = -1;
+            for (let i = nextRows.length - 1; i >= 0; i--) {
+              if (!nextRows[i]._deleted && nextRows[i]._catId === cr._catId) {
+                insertAt = i + 1;
+                break;
+              }
+            }
+            if (insertAt >= 0) {
+              nextRows.splice(insertAt, 0, cr);
+            } else {
+              nextRows.push(cr);
+            }
+          }
+        } else {
+          nextRows.push(...createdRows);
+        }
+      }
+
+      setRows(nextRows);
+      if (updatedCount > 0) {
+        setColGroup('pricing');
+      }
+
+      showToast(
+        lang === 'ar'
+          ? `✅ تم تطبيق نتائج ${payload.printHouseName}: تحديث ${updatedCount} سعر وإضافة ${createdRows.length} منتج جديد في الجدول!`
+          : `✅ ${updatedCount} fiyat güncellendi, ${createdRows.length} yeni ürün eklendi!`,
+        'success'
+      );
+    },
+    [rows, pushUndoSnapshot, showToast, lang]
+  );
+
+  // Insert rows produced by Smart Product Engineer into Excel sheet
+  const handleInsertEngineeredRows = useCallback(
+    (engRows: EngineeredRowPayload[], placement: 'smart_section' | 'end_of_sheet') => {
+      if (!engRows || engRows.length === 0) return;
+      pushUndoSnapshot(rows);
+
+      const nextRows = [...rows];
+      const created: SheetRowData[] = engRows.map((er, idx) => {
+        const resolvedCatId = inferCategoryIdFromSubCat(er.subCatName || '') || 1;
+        const resolvedUmb = getUmbrellaForCat(resolvedCatId);
+        const skuClean = (er.sku || `ENG-${Date.now().toString().slice(-5)}-${idx + 1}`).trim();
+        const isVariant = er.productTypeLabel === 'متغير';
+        return {
+          _uid: `${isVariant ? 'var' : 'prod'}-eng-${Date.now()}-${idx}`,
+          _kind: isVariant ? 'variant' : 'product',
+          _catId: resolvedCatId,
+          _umbrellaId: resolvedUmb,
+          _productId: isVariant ? (er.parentSku || skuClean) : skuClean,
+          _variantId: isVariant ? skuClean : undefined,
+          _dirty: true,
+          _isNew: true,
+          subCatName: er.subCatName || '',
+          nameAr: isVariant && !er.nameAr.startsWith('⬅️') ? `⬅️ ${er.nameAr}` : er.nameAr,
+          nameTr: er.nameTr || er.nameAr,
+          sku: skuClean,
+          parentSku: er.parentSku || '',
+          productTypeLabel: er.productTypeLabel || 'منتج',
+          ebat: er.ebat || '',
+          unitNote: er.unitNote || '1 Adet',
+          material: er.material || '',
+          price: String(er.price ?? 0),
+          costPriceTRY: er.costPriceTRY ? String(er.costPriceTRY) : '',
+          costPriceUSD: er.costPriceUSD ? String(er.costPriceUSD) : '',
+          supplierTurmatsanCostTRY: '',
+          supplierSentezCostTRY: '',
+          supplierToramanCostTRY: '',
+          supplierVinilturkCostTRY: '',
+          supplierVinilturkCostUSD: '',
+          supplierTeknobaskiCostTRY: '',
+          supplierTeknobaskiCostUSD: '',
+          supplierPrestijCostTRY: '',
+          supplierPrestijCostUSD: '',
+          supplierRifCostTRY: '',
+          supplierRifCostUSD: '',
+          prepTime: er.prepTime || '2-3 أيام عمل',
+          weightKg: er.weightKg || '',
+          descAr: er.descAr || '',
+          seoTitle: er.seoTitle || '',
+          keywords: er.keywords || '',
+          seoMetaDesc: er.seoMetaDesc || '',
+          image: '',
+          supplier: er.supplier || '',
+          internalNotes: '',
+          printType: er.printType || '',
+          expandedDescAr: '',
+          specifications: er.specifications || '',
+          fileInstructions: er.fileInstructions || '',
+          shippingInfo: er.shippingInfo || '',
+          devNotes: '',
+          marketingBadges: er.marketingBadges || '',
+        };
+      });
+
+      if (placement === 'smart_section') {
+        for (const cr of created) {
+          let insertAt = -1;
+          if (cr.parentSku) {
+            const pKey = cr.parentSku.trim().toUpperCase();
+            for (let i = nextRows.length - 1; i >= 0; i--) {
+              if (
+                !nextRows[i]._deleted &&
+                (nextRows[i].sku.trim().toUpperCase() === pKey ||
+                  nextRows[i].parentSku.trim().toUpperCase() === pKey)
+              ) {
+                insertAt = i + 1;
+                break;
+              }
+            }
+          }
+          if (insertAt < 0) {
+            for (let i = nextRows.length - 1; i >= 0; i--) {
+              if (!nextRows[i]._deleted && nextRows[i]._catId === cr._catId) {
+                insertAt = i + 1;
+                break;
+              }
+            }
+          }
+          if (insertAt >= 0) nextRows.splice(insertAt, 0, cr);
+          else nextRows.push(cr);
+        }
+      } else {
+        nextRows.push(...created);
+      }
+
+      setRows(nextRows);
+      showToast(
+        lang === 'ar'
+          ? `🏗️ تم إدراج ${created.length} صف مهندس بنجاح في الإكسل!`
+          : `🏗️ ${created.length} satır eklendi!`,
+        'success'
+      );
+    },
+    [rows, pushUndoSnapshot, showToast, lang]
+  );
+
+  // Compute sticky offsets when Freeze First Columns is active
+  const stickyOffsets = useMemo(() => {
+    if (!freezeFirstCols) return {};
+    const offsets: Record<number, number> = {};
+    let acc = 44; // Row # column width
+    visibleColumns.slice(0, 2).forEach((col, idx) => {
+      offsets[idx] = acc;
+      acc += getColWidth(col);
+    });
+    return offsets;
+  }, [freezeFirstCols, visibleColumns, getColWidth]);
+
+  const activeRowObj = activeCell ? visibleRows[activeCell.r] : null;
+  const activeColObj = activeCell ? visibleColumns[activeCell.c] : null;
+  const activeCellRefLabel = activeCell && activeColObj ? `${activeColObj.letter}${activeCell.r + 2}` : '—';
+  const activeCellValue =
+    activeRowObj && activeColObj && activeRowObj._kind !== 'category_header'
+      ? String(activeRowObj[activeColObj.key] ?? '')
+      : '';
+
+  const errorIssuesCount = auditIssues.filter((i) => i.severity === 'error').length;
+  const autoFixableCount = auditIssues.filter((i) => i.autoFixable).length;
+
+  return (
+    <div
+      ref={sheetRootRef}
+      className={`bg-white border border-slate-200 flex flex-col overflow-hidden ${
+        isFullScreen ? 'fixed inset-0 z-[9999] rounded-none border-0' : 'rounded-2xl shadow-xs'
+      }`}
+    >
+      {/* ROW 1: Primary Excel Toolbar */}
+      <div className="bg-slate-50 border-b border-slate-200 px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+        {/* Left: Folders Toggle + Column Groups + Edit Tools */}
+        <div className="flex flex-wrap items-center gap-1.5">
+          {/* Category Folders Tree Toggle */}
+          <button
+            type="button"
+            onClick={() => setShowFoldersSidebar((v) => !v)}
+            className={`h-8 px-2.5 rounded-lg border text-[11px] font-black flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap ${
+              showFoldersSidebar
+                ? 'bg-slate-900 text-white border-slate-900'
+                : unassignedUids.size > 0
+                ? 'bg-amber-50 text-amber-900 border-amber-300 hover:bg-amber-100'
+                : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+            }`}
+            title={lang === 'ar' ? 'فتح شجرة مجلدات الأقسام وكشف غير المصنف' : 'Kategori Klasörleri'}
+          >
+            <i className="fas fa-folder-tree text-[11px]"></i>
+            <span>{lang === 'ar' ? 'المجلدات' : 'Klasörler'}</span>
+            {unassignedUids.size > 0 && (
+              <span className="font-mono text-[10px] px-1.5 py-0.2 rounded-md bg-amber-500 text-white font-black">
+                {unassignedUids.size}
+              </span>
+            )}
+          </button>
+
+          {/* Tree & Curated Folders Guide / Rename / Add Button */}
+          <button
+            type="button"
+            onClick={() => setShowTreeFolderGuideModal(true)}
+            className="h-8 px-2.5 rounded-lg border bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border-emerald-300 text-[11px] font-black flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap shadow-2xs"
+            title={lang === 'ar' ? 'دليل أسماء الشجرة والمجلدات الفرعية — تعديل الأسماء وإضافة أقسام جديدة ونسخ المسارات' : 'Kategori Ağacı & Klasör Rehberi'}
+          >
+            <i className="fas fa-sitemap text-emerald-700 text-[11px]"></i>
+            <span>{lang === 'ar' ? 'دليل وتعديل الشجرة' : 'Ağaç Rehberi'}</span>
+          </button>
+
+          {/* Print Houses Registry Button */}
+          <button
+            type="button"
+            onClick={() => setShowPrintHousesModal(true)}
+            className="h-8 px-2.5 rounded-lg border bg-white hover:bg-blue-50 text-slate-800 hover:text-blue-700 border-slate-200 hover:border-blue-300 text-[11px] font-black flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap"
+            title={lang === 'ar' ? 'إدارة المطابع ومواقعها وربط أعمدة التكلفة' : 'Matbaalar ve Maliyet Kaynakları'}
+          >
+            <i className="fas fa-industry text-blue-600 text-[11px]"></i>
+            <span>{lang === 'ar' ? 'المطابع' : 'Matbaalar'}</span>
+            <span className="font-mono text-[10px] px-1.5 rounded bg-slate-100 text-slate-600 font-black">
+              {printHouses.length}
+            </span>
+          </button>
+
+          {/* Smart Invoice OCR & Price Comparison Button */}
+          <button
+            type="button"
+            onClick={() => {
+              setOcrInitialHouseId(undefined);
+              setShowOcrModal(true);
+            }}
+            className="h-8 px-2.5 rounded-lg border bg-blue-600 hover:bg-blue-700 text-white border-blue-600 text-[11px] font-black flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap shadow-2xs"
+            title={lang === 'ar' ? 'قراءة أسعار الفواتير من الصور ومقارنتها بالتكلفة' : 'Görsellerden Fiyat Oku (OCR)'}
+          >
+            <i className="fas fa-camera text-[11px]"></i>
+            <span>{lang === 'ar' ? 'مطابقة الصور (OCR)' : 'Fiyat OCR'}</span>
+          </button>
+
+          {/* Smart AI Promotional Badges Advisor Button */}
+          <button
+            type="button"
+            onClick={() => setShowBadgesAdvisorModal(true)}
+            className="h-8 px-2.5 rounded-lg border bg-gradient-to-l from-orange-600 to-amber-500 hover:from-orange-500 hover:to-amber-400 text-white border-orange-500 text-[11px] font-black flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap shadow-2xs"
+            title={lang === 'ar' ? 'تشغيل المستشار الذكي لاقتراح وتوزيع الشارات الترويجية على منتجاتك' : 'AI Promosyon Rozeti Danışmanı'}
+          >
+            <i className="fas fa-wand-magic-sparkles text-[11px] text-amber-100"></i>
+            <span>{lang === 'ar' ? 'مستشار الشارات' : 'AI Rozetler'}</span>
+          </button>
+
+          {/* Interactive AI Catalog Prompt Consultant & Fixer Button */}
+          <button
+            type="button"
+            onClick={() => setShowCatalogPromptStudio(true)}
+            className="h-8 px-2.5 rounded-lg border bg-slate-900 hover:bg-slate-800 text-white border-slate-900 text-[11px] font-black flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap shadow-2xs"
+            title={lang === 'ar' ? 'محادثة مباشرة للتشاور حول أي منتج وتعديله أو إضافة منتجات بالبرومبت' : 'AI Katalog Danışmanı'}
+          >
+            <i className="fas fa-comments text-[11px] text-amber-400"></i>
+            <span>{lang === 'ar' ? 'مصلّح بالبرومبت' : 'AI Katalog'}</span>
+          </button>
+
+          {/* Column Group Presets */}
+          <div className="inline-flex items-center bg-white border border-slate-200 rounded-lg p-0.5">
+            {(
+              [
+                { id: 'core', ar: 'الأساسية (A-J)', tr: 'Temel' },
+                { id: 'pricing', ar: 'المطابع (K-W)', tr: 'Maliyet' },
+                { id: 'content', ar: 'الوصف والـ SEO', tr: 'SEO' },
+                { id: 'all', ar: 'الكل (39)', tr: 'Tümü (39)' },
+              ] as const
+            ).map((grp) => (
+              <button
+                key={grp.id}
+                type="button"
+                onClick={() => {
+                  setColGroup(grp.id);
+                  setActiveCell(null);
+                  setSelectionEnd(null);
+                  setEditingCell(null);
+                }}
+                className={`px-2 py-1 rounded-md text-[11px] font-bold transition whitespace-nowrap cursor-pointer ${
+                  colGroup === grp.id
+                    ? 'bg-emerald-600 text-white'
+                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+                }`}
+              >
+                {lang === 'ar' ? grp.ar : grp.tr}
+              </button>
+            ))}
+          </div>
+
+          <div className="h-5 w-px bg-slate-200 hidden sm:block" />
+
+          {/* Undo / Redo / Copy / Cut / Find&Replace */}
+          <div className="flex items-center gap-1">
+            <button type="button" onClick={handleUndo} disabled={undoStack.length === 0} title="Ctrl+Z" className="w-7 h-8 rounded-lg bg-white hover:bg-slate-100 disabled:opacity-35 border border-slate-200 text-slate-700 flex items-center justify-center text-[11px] cursor-pointer">
+              <i className="fas fa-undo"></i>
+            </button>
+            <button type="button" onClick={handleRedo} disabled={redoStack.length === 0} title="Ctrl+Y" className="w-7 h-8 rounded-lg bg-white hover:bg-slate-100 disabled:opacity-35 border border-slate-200 text-slate-700 flex items-center justify-center text-[11px] cursor-pointer">
+              <i className="fas fa-redo"></i>
+            </button>
+            <button type="button" onClick={() => copySelectedRange(false)} disabled={!activeCell} title="Ctrl+C" className="w-7 h-8 rounded-lg bg-white hover:bg-slate-100 disabled:opacity-35 border border-slate-200 text-slate-700 flex items-center justify-center text-[11px] cursor-pointer">
+              <i className="fas fa-copy"></i>
+            </button>
+            <button type="button" onClick={() => copySelectedRange(true)} disabled={!activeCell} title="Ctrl+X" className="w-7 h-8 rounded-lg bg-white hover:bg-slate-100 disabled:opacity-35 border border-slate-200 text-slate-700 flex items-center justify-center text-[11px] cursor-pointer">
+              <i className="fas fa-scissors"></i>
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowFindReplace((v) => !v)}
+              title={lang === 'ar' ? 'بحث واستبدال (Ctrl+H)' : 'Bul ve Değiştir (Ctrl+H)'}
+              className={`w-7 h-8 rounded-lg border flex items-center justify-center text-[11px] cursor-pointer transition ${
+                showFindReplace ? 'bg-blue-600 text-white border-blue-600' : 'bg-white hover:bg-slate-100 border-slate-200 text-slate-700'
+              }`}
+            >
+              <i className="fas fa-magnifying-glass-plus"></i>
+            </button>
+          </div>
+
+          <div className="h-5 w-px bg-slate-200 hidden sm:block" />
+
+          {/* Row Actions: Add / Variant / Up / Down / Duplicate / Delete */}
+          <div className="flex items-center gap-1">
+            <button type="button" onClick={() => handleAddRow('product')} className="h-8 px-2 rounded-lg bg-white hover:bg-emerald-50 border border-slate-200 hover:border-emerald-300 text-emerald-700 text-[11px] font-bold flex items-center gap-1 cursor-pointer whitespace-nowrap">
+              <i className="fas fa-plus text-[10px]"></i>
+              <span>{lang === 'ar' ? 'منتج' : 'Ürün'}</span>
+            </button>
+            <button type="button" onClick={() => handleAddRow('variant')} className="h-8 px-2 rounded-lg bg-white hover:bg-indigo-50 border border-slate-200 hover:border-indigo-300 text-indigo-700 text-[11px] font-bold flex items-center gap-1 cursor-pointer whitespace-nowrap">
+              <i className="fas fa-code-branch text-[10px]"></i>
+              <span>{lang === 'ar' ? 'متغير' : 'Varyant'}</span>
+            </button>
+            <button type="button" onClick={() => handleMoveActiveRow(-1)} disabled={!activeCell || activeRowObj?._kind === 'category_header'} title={lang === 'ar' ? 'تحريك الصف للأعلى' : 'Yukarı Taşı'} className="w-7 h-8 rounded-lg bg-white hover:bg-slate-100 disabled:opacity-35 border border-slate-200 text-slate-700 flex items-center justify-center text-[11px] cursor-pointer">
+              <i className="fas fa-arrow-up"></i>
+            </button>
+            <button type="button" onClick={() => handleMoveActiveRow(1)} disabled={!activeCell || activeRowObj?._kind === 'category_header'} title={lang === 'ar' ? 'تحريك الصف للأسفل' : 'Aşağı Taşı'} className="w-7 h-8 rounded-lg bg-white hover:bg-slate-100 disabled:opacity-35 border border-slate-200 text-slate-700 flex items-center justify-center text-[11px] cursor-pointer">
+              <i className="fas fa-arrow-down"></i>
+            </button>
+            <button type="button" onClick={handleDuplicateActiveRow} disabled={!activeCell || activeRowObj?._kind === 'category_header'} title={lang === 'ar' ? 'تكرار الصف' : 'Çoğalt'} className="w-7 h-8 rounded-lg bg-white hover:bg-slate-100 disabled:opacity-35 border border-slate-200 text-slate-700 flex items-center justify-center text-[11px] cursor-pointer">
+              <i className="fas fa-clone"></i>
+            </button>
+            <button type="button" onClick={handleDeleteActiveRow} disabled={!activeCell || activeRowObj?._kind === 'category_header'} title={lang === 'ar' ? 'حذف الصف' : 'Sil'} className="w-7 h-8 rounded-lg bg-white hover:bg-rose-50 disabled:opacity-35 border border-slate-200 hover:border-rose-300 text-rose-600 flex items-center justify-center text-[11px] cursor-pointer">
+              <i className="fas fa-trash-alt"></i>
+            </button>
+          </div>
+        </div>
+
+        {/* Right: Error Checker + Zoom/Wrap/Freeze + Auto-Save + Save + F11 */}
+        <div className="flex flex-wrap items-center gap-1.5">
+          {/* Advisor Error Checker Toggle */}
+          <button
+            type="button"
+            onClick={() => setShowErrorPanel((v) => !v)}
+            className={`h-8 px-2.5 rounded-lg border text-[11px] font-black flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap ${
+              showErrorPanel
+                ? 'bg-amber-600 text-white border-amber-600'
+                : auditIssues.length === 0
+                ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
+                : errorIssuesCount > 0
+                ? 'bg-rose-50 text-rose-700 border-rose-300 hover:bg-rose-100'
+                : 'bg-amber-50 text-amber-800 border-amber-300 hover:bg-amber-100'
+            }`}
+          >
+            <i className={`fas ${auditIssues.length === 0 ? 'fa-check-circle' : 'fa-stethoscope'} text-[11px]`}></i>
+            <span>
+              {auditIssues.length === 0
+                ? lang === 'ar' ? 'سليم ✓' : 'Temiz ✓'
+                : lang === 'ar' ? `مصحح الأخطاء (${auditIssues.length})` : `Denetim (${auditIssues.length})`}
+            </span>
+          </button>
+
+          {/* Zoom + Wrap + Freeze + Reset Size */}
+          <select
+            value={zoomPercent}
+            onChange={(e) => setZoomPercent(Number(e.target.value))}
+            title={lang === 'ar' ? 'تكبير وتصغير الجدول' : 'Yakınlaştır'}
+            className="h-8 px-1.5 rounded-lg bg-white border border-slate-200 text-[11px] font-mono font-bold text-slate-700 cursor-pointer focus:outline-hidden"
+          >
+            <option value={80}>80%</option>
+            <option value={90}>90%</option>
+            <option value={100}>100%</option>
+            <option value={115}>115%</option>
+            <option value={130}>130%</option>
+          </select>
+
+          <button
+            type="button"
+            onClick={() => setWrapText((v) => !v)}
+            title={lang === 'ar' ? 'لف النص داخل الخلايا' : 'Metni Kaydır'}
+            className={`w-7 h-8 rounded-lg border flex items-center justify-center text-[11px] cursor-pointer transition ${
+              wrapText ? 'bg-blue-600 text-white border-blue-600' : 'bg-white hover:bg-slate-100 border-slate-200 text-slate-600'
+            }`}
+          >
+            <i className="fas fa-align-justify"></i>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setFreezeFirstCols((v) => !v)}
+            title={lang === 'ar' ? 'تثبيت أول عمودين أثناء التمرير الأفقي' : 'İlk 2 Sütunu Dondur'}
+            className={`w-7 h-8 rounded-lg border flex items-center justify-center text-[11px] cursor-pointer transition ${
+              freezeFirstCols ? 'bg-blue-600 text-white border-blue-600' : 'bg-white hover:bg-slate-100 border-slate-200 text-slate-600'
+            }`}
+          >
+            <i className="fas fa-thumbtack"></i>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleResetSizes}
+            title={lang === 'ar' ? 'إعادة ضبط عرض الأعمدة وارتفاع الصفوف' : 'Boyutları Sıfırla'}
+            className="w-7 h-8 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-slate-600 flex items-center justify-center text-[11px] cursor-pointer"
+          >
+            <i className="fas fa-arrows-left-right-to-line"></i>
+          </button>
+
+          <button type="button" onClick={handleCopyAllTsv} title={lang === 'ar' ? 'نسخ الجدول كاملاً' : 'TSV Kopyala'} className="w-7 h-8 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 flex items-center justify-center text-[11px] cursor-pointer">
+            <i className="fas fa-table text-emerald-600"></i>
+          </button>
+          <button type="button" onClick={handleExportFullXlsx} title={lang === 'ar' ? 'تصدير .xlsx' : 'Excel İndir'} className="w-7 h-8 rounded-lg bg-white hover:bg-emerald-50 border border-slate-200 text-emerald-700 flex items-center justify-center text-[12px] cursor-pointer">
+            <i className="fas fa-file-excel"></i>
+          </button>
+
+          {/* Auto-Save Live Toggle */}
+          <label className="h-8 px-2 rounded-lg bg-white border border-slate-200 flex items-center gap-1.5 text-[11px] font-bold text-slate-700 cursor-pointer select-none whitespace-nowrap">
+            <input
+              type="checkbox"
+              checked={autoSaveEnabled}
+              onChange={(e) => setAutoSaveEnabled(e.target.checked)}
+              className="accent-emerald-600 w-3.5 h-3.5 cursor-pointer"
+            />
+            <span>{lang === 'ar' ? 'حفظ لحظي' : 'Oto Kayıt'}</span>
+          </label>
+
+          {/* Manual Save / Sync Status */}
+          {dirtyRowsCount > 0 && !autoSaveEnabled && (
+            <button type="button" onClick={handleDiscardEdits} disabled={isSaving} className="h-8 px-2 rounded-lg bg-slate-200 hover:bg-slate-300 text-slate-800 text-[11px] font-bold cursor-pointer">
+              {lang === 'ar' ? 'إلغاء' : 'İptal'}
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => handleSaveSheetToDatabase(false)}
+            disabled={isSaving || dirtyRowsCount === 0}
+            className={`h-8 px-3 rounded-lg text-[11px] font-black flex items-center gap-1.5 transition whitespace-nowrap cursor-pointer ${
+              dirtyRowsCount > 0
+                ? 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-2xs'
+                : 'bg-slate-200 text-slate-500 cursor-not-allowed'
+            }`}
+          >
+            <i className={`fas ${isSaving ? 'fa-spinner fa-spin' : 'fa-save'} text-[11px]`}></i>
+            <span>
+              {isSaving
+                ? lang === 'ar' ? 'مزامنة...' : 'Kaydediliyor...'
+                : dirtyRowsCount > 0
+                ? lang === 'ar' ? `حفظ (${dirtyRowsCount})` : `Kaydet (${dirtyRowsCount})`
+                : lastSavedAt
+                ? `${lang === 'ar' ? 'محدّث' : 'Güncel'} ${lastSavedAt}`
+                : lang === 'ar' ? 'محفوظ ✓' : 'Güncel ✓'}
+            </span>
+          </button>
+
+          {/* F11 Full Screen Button */}
+          <button
+            type="button"
+            onClick={toggleFullScreen}
+            title={lang === 'ar' ? 'ملء الشاشة الكامل (F11)' : 'Tam Ekran (F11)'}
+            className={`h-8 px-2.5 rounded-lg text-[11px] font-black flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap ${
+              isFullScreen
+                ? 'bg-slate-900 hover:bg-slate-800 text-white'
+                : 'bg-blue-600 hover:bg-blue-700 text-white shadow-2xs'
+            }`}
+          >
+            <i className={`fas ${isFullScreen ? 'fa-compress' : 'fa-expand'} text-[11px]`}></i>
+            <span>{isFullScreen ? (lang === 'ar' ? 'إغلاق ملء الشاشة' : 'Çıkış') : 'F11'}</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Live Batch Save / AI Progress Strip */}
+      {sheetOpProgress && (
+        <div className="bg-slate-50 border-b border-slate-200 px-3 py-2">
+          <OperationProgressBar
+            state={sheetOpProgress}
+            lang={lang}
+            compact
+            onDismiss={() => setSheetOpProgress(null)}
+          />
+        </div>
+      )}
+
+      {/* ROW 2: Formula Bar (fx) + Live Search (LTR like standard Excel) */}
+      <div dir="ltr" className="bg-white border-b border-slate-200 px-3 py-1.5 flex items-center gap-2 text-xs">
+        <div className="min-w-[54px] h-7 px-2 rounded-md bg-slate-100 border border-slate-200 flex items-center justify-center font-mono font-black text-slate-700 text-[11px] shrink-0">
+          {activeCellRefLabel}
+        </div>
+        <div className="text-slate-400 font-serif italic font-bold px-1 select-none shrink-0">fx</div>
+        <input
+          dir="auto"
+          type="text"
+          disabled={!activeRowObj || !activeColObj || activeRowObj._kind === 'category_header'}
+          value={editingCell ? editDraft : activeCellValue}
+          onChange={(e) => {
+            const val = e.target.value;
+            if (editingCell) setEditDraft(val);
+            else if (activeRowObj && activeColObj && activeRowObj._kind !== 'category_header') {
+              applyCellUpdate(activeRowObj._uid, activeColObj.key, val);
+            }
+          }}
+          placeholder={
+            lang === 'ar'
+              ? 'اسحب حدود الأعمدة (||) لتكبير وتصغير الخلايا • انقر مرتين للتعديل • Ctrl+C / Ctrl+V للنسخ واللصق • F11 لملء الشاشة'
+              : 'Sütun kenarlarını (||) sürükleyerek boyutlandırın • Ctrl+C / Ctrl+V • F11 Tam Ekran'
+          }
+          className="flex-1 h-7 px-2.5 bg-slate-50/70 focus:bg-white border border-slate-200 focus:border-blue-500 rounded-md text-xs font-medium text-slate-800 focus:outline-hidden disabled:opacity-50"
+        />
+        <div className="relative shrink-0">
+          <i className="fas fa-search absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 text-[10px]"></i>
+          <input
+            dir="auto"
+            type="text"
+            value={localSearch}
+            onChange={(e) => setLocalSearch(e.target.value)}
+            placeholder={lang === 'ar' ? 'بحث سريع...' : 'Hızlı ara...'}
+            className="h-7 w-36 sm:w-44 pr-7 pl-2 bg-slate-50 border border-slate-200 rounded-md text-[11px] font-semibold text-slate-800 focus:outline-hidden focus:bg-white focus:border-emerald-500"
+          />
+        </div>
+      </div>
+
+      {/* Optional Find & Replace Strip (Ctrl+H) */}
+      {showFindReplace && (
+        <div className="bg-blue-50/80 border-b border-blue-200 px-3 py-2 flex flex-wrap items-center gap-2 text-xs">
+          <span className="font-black text-blue-900 text-[11px]">
+            <i className="fas fa-exchange-alt ml-1"></i>
+            {lang === 'ar' ? 'بحث واستبدال:' : 'Bul & Değiştir:'}
+          </span>
+          <input
+            type="text"
+            value={findQuery}
+            onChange={(e) => setFindQuery(e.target.value)}
+            placeholder={lang === 'ar' ? 'ابحث عن...' : 'Aranan...'}
+            className="h-7 px-2.5 w-44 bg-white border border-blue-200 rounded-md text-xs font-medium"
+          />
+          <input
+            type="text"
+            value={replaceQuery}
+            onChange={(e) => setReplaceQuery(e.target.value)}
+            placeholder={lang === 'ar' ? 'استبدال بـ...' : 'Yeni değer...'}
+            className="h-7 px-2.5 w-44 bg-white border border-blue-200 rounded-md text-xs font-medium"
+          />
+          <button
+            type="button"
+            onClick={handleReplaceAll}
+            disabled={!findQuery}
+            className="h-7 px-3 rounded-md bg-blue-600 hover:bg-blue-700 disabled:opacity-40 text-white text-[11px] font-black cursor-pointer"
+          >
+            {lang === 'ar' ? 'استبدال الكل في الجدول المعروض' : 'Tümünü Değiştir'}
+          </button>
+          <button type="button" onClick={() => setShowFindReplace(false)} className="mr-auto text-slate-500 hover:text-slate-800 text-xs px-1.5 cursor-pointer">
+            <i className="fas fa-times"></i>
+          </button>
+        </div>
+      )}
+
+      {/* Optional Advisor Error Checker & Auto-Fixer Panel */}
+      {showErrorPanel && (
+        <div className="bg-amber-50/80 border-b border-amber-200 px-3.5 py-2.5 space-y-2 text-start">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs font-black text-amber-950">
+              <i className="fas fa-stethoscope text-amber-600"></i>
+              <span>
+                {lang === 'ar'
+                  ? `فاحص ومصحح الأخطاء الذكي: ${auditIssues.length} ملاحظة تم رصدها في جدولك`
+                  : `Akıllı Denetçi: ${auditIssues.length} bulgu`}
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {missingTreeSections.length > 0 && (
+                <button
+                  type="button"
+                  onClick={handleAutoSyncSheetMissingCategories}
+                  disabled={isSyncingSheetTreeWithAI}
+                  className="h-7 px-3 rounded-lg bg-gradient-to-l from-orange-600 to-amber-600 hover:from-orange-700 hover:to-amber-700 disabled:opacity-60 text-white text-[11px] font-black flex items-center gap-1.5 cursor-pointer shadow-2xs"
+                >
+                  <i className={`fas ${isSyncingSheetTreeWithAI ? 'fa-spinner fa-spin' : 'fa-sitemap'} text-[10px]`}></i>
+                  <span>
+                    {isSyncingSheetTreeWithAI
+                      ? (lang === 'ar' ? 'جاري تحديث الشجرة تلقائياً...' : 'Ağaç Güncelleniyor...')
+                      : (lang === 'ar'
+                          ? `المستشار الذكي: إضافة وتحديث الأقسام الناقصة (${missingTreeSections.length})`
+                          : `Akıllı Danışman: Eksik Kategorileri Ekle (${missingTreeSections.length})`)}
+                  </span>
+                </button>
+              )}
+              {autoFixableCount > 0 && (
+                <button
+                  type="button"
+                  onClick={handleAutoFixSafeIssues}
+                  className="h-7 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-black flex items-center gap-1.5 cursor-pointer shadow-2xs"
+                >
+                  <i className="fas fa-wand-magic-sparkles text-[10px]"></i>
+                  <span>
+                    {lang === 'ar'
+                      ? `تصحيح تلقائي (${autoFixableCount} قابلة للإصلاح الفوري)`
+                      : `Otomatik Düzelt (${autoFixableCount})`}
+                  </span>
+                </button>
+              )}
+              <button type="button" onClick={() => setShowErrorPanel(false)} className="text-slate-500 hover:text-slate-800 text-xs px-1.5 cursor-pointer">
+                <i className="fas fa-times"></i>
+              </button>
+            </div>
+          </div>
+
+          {auditIssues.length === 0 ? (
+            <div className="text-xs font-bold text-emerald-700 py-1">
+              {lang === 'ar'
+                ? '✅ جدول المنتجات سليم 100% — لا توجد أسعار صفرية أو أكواد ناقصة أو أقسام غير منظمة.'
+                : '✅ Tüm veriler eksiksiz ve hatasız!'}
+            </div>
+          ) : (
+            <div className="max-h-40 overflow-y-auto custom-scrollbar grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-1.5">
+              {auditIssues.slice(0, 60).map((issue) => (
+                <button
+                  key={issue.id}
+                  type="button"
+                  onClick={() => jumpToIssue(issue)}
+                  className={`text-start px-2.5 py-1.5 rounded-lg border text-[11px] flex items-start justify-between gap-2 cursor-pointer transition ${
+                    issue.severity === 'error'
+                      ? 'bg-white border-rose-200 hover:border-rose-400 text-rose-950'
+                      : 'bg-white border-amber-200 hover:border-amber-400 text-amber-950'
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <div className="font-black truncate">{issue.rowLabel}</div>
+                    <div className="text-[10px] opacity-85 truncate">
+                      {lang === 'ar' ? issue.messageAr : issue.messageTr}
+                    </div>
+                  </div>
+                  <span className="font-mono text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 shrink-0">
+                    {getExcelColLetter(issue.colIndex)}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Main Content Area: Optional Folders Sidebar + Spreadsheet Grid */}
+      <div className="flex flex-1 min-h-0 overflow-hidden">
+        {/* Category Tree Folders Sidebar (Shows Uncategorized / Misclassified + All 7 Umbrellas) */}
+        {showFoldersSidebar && (
+          <aside className="w-64 shrink-0 border-e border-slate-200 bg-slate-50/90 overflow-y-auto custom-scrollbar p-2.5 space-y-2 text-start">
+            <div className="flex items-center justify-between px-1 pb-1 border-b border-slate-200">
+              <span className="text-[11px] font-black text-slate-800">
+                {lang === 'ar' ? 'مجلدات شجرة الأقسام' : 'Kategori Klasörleri'}
+              </span>
+              <button type="button" onClick={() => setShowFoldersSidebar(false)} className="text-slate-400 hover:text-slate-700 text-xs cursor-pointer">
+                <i className="fas fa-times"></i>
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => { setActiveUmbrella('all'); setActiveFolderCatId('all'); }}
+              className={`w-full px-2.5 py-1.5 rounded-lg text-[11px] font-bold flex items-center justify-between cursor-pointer transition ${
+                activeUmbrella === 'all' && activeFolderCatId === 'all'
+                  ? 'bg-slate-900 text-white'
+                  : 'bg-white text-slate-700 hover:bg-slate-100 border border-slate-200/80'
+              }`}
+            >
+              <span>📋 {lang === 'ar' ? 'كل الأصناف' : 'Tüm Ürünler'}</span>
+              <span className="font-mono text-[10px]">{totalEditableRows}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => { setActiveUmbrella('unassigned'); setActiveFolderCatId('unassigned'); }}
+              className={`w-full px-2.5 py-1.5 rounded-lg text-[11px] font-black flex items-center justify-between cursor-pointer transition ${
+                activeUmbrella === 'unassigned'
+                  ? 'bg-amber-600 text-white'
+                  : unassignedUids.size > 0
+                  ? 'bg-amber-50 text-amber-900 border border-amber-300 hover:bg-amber-100'
+                  : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+              }`}
+            >
+              <span className="truncate">
+                {unassignedUids.size > 0
+                  ? (lang === 'ar' ? '⚠️ غير مصنف / يحتاج تنظيم' : '⚠️ Düzenleme Gerekli')
+                  : (lang === 'ar' ? '✓ لا توجد أصناف بدون فئة' : '✓ Tümü Sınıflandırıldı')}
+              </span>
+              <span className="font-mono text-[10px]">{unassignedUids.size}</span>
+            </button>
+
+            <div className="space-y-2 pt-1">
+              {OFFICIAL_UMBRELLAS.map((umb) => (
+                <div key={umb.id} className="space-y-0.5">
+                  <button
+                    type="button"
+                    onClick={() => { setActiveUmbrella(umb.umbrellaId); setActiveFolderCatId('all'); }}
+                    className={`w-full px-2 py-1 rounded-md text-[11px] font-black flex items-center justify-between cursor-pointer text-start ${
+                      activeUmbrella === umb.umbrellaId && activeFolderCatId === 'all'
+                        ? 'bg-blue-100 text-blue-900'
+                        : 'text-slate-700 hover:bg-slate-200/60'
+                    }`}
+                  >
+                    <span className="truncate">📁 {lang === 'ar' ? umb.shortNameAr : umb.shortNameTr}</span>
+                    <span className="font-mono text-[10px] text-slate-500">{umbrellaCounts[umb.umbrellaId] || 0}</span>
+                  </button>
+                  <div className="ps-3 space-y-0.5">
+                    {CATEGORIES.filter((c) => umb.catIds.includes(c.id)).map((cat) => {
+                      const cnt = categoryRowCounts.get(cat.id) || 0;
+                      if (cnt === 0) return null;
+                      return (
+                        <button
+                          key={cat.id}
+                          type="button"
+                          onClick={() => { setActiveUmbrella(umb.umbrellaId); setActiveFolderCatId(cat.id); }}
+                          className={`w-full px-2 py-1 rounded-md text-[10.5px] font-semibold flex items-center justify-between cursor-pointer text-start ${
+                            activeFolderCatId === cat.id
+                              ? 'bg-emerald-600 text-white font-bold'
+                              : 'text-slate-600 hover:bg-white'
+                          }`}
+                        >
+                          <span className="truncate">{lang === 'ar' ? cat.nameAr : cat.nameTr}</span>
+                          <span className="font-mono text-[10px] opacity-80">{cnt}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </aside>
+        )}
+
+        {/* Main Spreadsheet Viewport (Always LTR so #, A, B, C, D... match real Excel / Google Sheets) */}
+        <div
+          ref={gridContainerRef}
+          dir="ltr"
+          tabIndex={0}
+          onKeyDown={handleGridKeyDown}
+          onCopy={handleGridCopy}
+          onCut={handleGridCut}
+          onPaste={handleGridPaste}
+          className={`flex-1 overflow-auto focus:outline-hidden select-none bg-white ${
+            isFullScreen ? 'h-full' : 'max-h-[70vh] min-h-[440px]'
+          }`}
+        >
+          <table
+            className="border-collapse table-fixed w-max min-w-full"
+            style={{ fontSize: `${Math.round(12 * (zoomPercent / 100))}px` }}
+          >
+            <thead className="sticky top-0 z-20">
+              {/* Row 0: Excel Column Letters (A, B, C...) with || Resize Handle */}
+              <tr className="bg-slate-100 text-slate-500">
+                <th
+                  onClick={() => {
+                    if (visibleRows.length > 0 && visibleColumns.length > 0) {
+                      let firstDataR = 0;
+                      while (firstDataR < visibleRows.length && visibleRows[firstDataR]._kind === 'category_header') firstDataR++;
+                      if (firstDataR < visibleRows.length) {
+                        if (editingCell) commitActiveEdit();
+                        setActiveCell({ r: firstDataR, c: 0 });
+                        setSelectionEnd({ r: visibleRows.length - 1, c: visibleColumns.length - 1 });
+                        gridContainerRef.current?.focus({ preventScroll: true });
+                      }
+                    }
+                  }}
+                  title={lang === 'ar' ? 'انقر لتحديد كل الجدول (Ctrl+A)' : 'Tüm tabloyu seç (Ctrl+A)'}
+                  className="w-11 min-w-[44px] sticky z-30 bg-slate-200/95 hover:bg-blue-100 hover:text-blue-800 cursor-pointer border border-slate-300 text-center text-[10px] font-mono font-bold py-1"
+                  style={{ left: 0 }}
+                >
+                  #
+                </th>
+                {visibleColumns.map((col, cIdx) => {
+                  const w = getColWidth(col);
+                  const isColActive = activeCell?.c === cIdx;
+                  const isFrozen = freezeFirstCols && cIdx < 2;
+                  const isResizingThis = resizingColIdx === col.colIndex;
+                  return (
+                    <th
+                      key={`let-${col.colIndex}`}
+                      onClick={() => {
+                        if (visibleRows.length > 0) {
+                          let firstDataR = 0;
+                          while (firstDataR < visibleRows.length && visibleRows[firstDataR]._kind === 'category_header') firstDataR++;
+                          if (firstDataR < visibleRows.length) {
+                            if (editingCell) commitActiveEdit();
+                            setActiveCell({ r: firstDataR, c: cIdx });
+                            setSelectionEnd({ r: visibleRows.length - 1, c: cIdx });
+                            gridContainerRef.current?.focus({ preventScroll: true });
+                          }
+                        }
+                      }}
+                      title={lang === 'ar' ? `انقر لتحديد العمود ${col.letter} بالكامل` : `${col.letter} sütununu tamamen seç`}
+                      style={{
+                        width: w,
+                        minWidth: w,
+                        maxWidth: w,
+                        ...(isFrozen ? { left: stickyOffsets[cIdx] } : {}),
+                      }}
+                      className={`border border-slate-300 text-center font-mono text-[11px] font-bold py-1 relative group/colhdr cursor-pointer hover:bg-blue-50 ${
+                        isFrozen ? 'sticky z-30' : ''
+                      } ${isColActive ? 'bg-blue-100 text-blue-800' : 'bg-slate-100 text-slate-500'}`}
+                    >
+                      <span>{col.letter}</span>
+
+                      {/* Iconic || Excel / Google Sheets Column Resize Handle */}
+                      <div
+                        onMouseDown={(e) => startColumnResize(e, col)}
+                        onDoubleClick={(e) => {
+                          e.stopPropagation();
+                          autoFitColumn(col);
+                        }}
+                        title={lang === 'ar' ? 'اسحب لتغيير عرض العمود • نقرتين للملاءمة التلقائية' : 'Sütun genişliğini sürükleyin • Çift tıkla oto-sığdır'}
+                        className="absolute top-0 bottom-0 -right-[7px] w-3.5 cursor-col-resize z-40 flex items-center justify-center"
+                      >
+                        <div
+                          className={`flex items-center gap-[2px] h-4 transition-opacity ${
+                            isResizingThis ? 'opacity-100' : 'opacity-0 group-hover/colhdr:opacity-100'
+                          }`}
+                        >
+                          <span className={`w-[2px] h-3.5 rounded-full ${isResizingThis ? 'bg-blue-600' : 'bg-slate-700'}`} />
+                          <span className={`w-[2px] h-3.5 rounded-full ${isResizingThis ? 'bg-blue-600' : 'bg-slate-700'}`} />
+                        </div>
+                      </div>
+                    </th>
+                  );
+                })}
+              </tr>
+
+              {/* Row 1: Column Labels */}
+              <tr className="bg-slate-50 text-slate-800 shadow-2xs">
+                <th
+                  className="w-11 min-w-[44px] sticky z-30 bg-slate-100 border border-slate-300 text-center text-[10px] font-mono font-bold py-1.5 text-slate-500"
+                  style={{ left: 0 }}
+                >
+                  1
+                </th>
+                {visibleColumns.map((col, cIdx) => {
+                  const w = getColWidth(col);
+                  const isFrozen = freezeFirstCols && cIdx < 2;
+                  return (
+                    <th
+                      key={`hdr-${col.colIndex}`}
+                      style={{
+                        width: w,
+                        minWidth: w,
+                        maxWidth: w,
+                        ...(isFrozen ? { left: stickyOffsets[cIdx] } : {}),
+                      }}
+                      className={`border border-slate-300 px-2 py-1.5 text-start font-extrabold text-[11px] text-slate-800 whitespace-nowrap overflow-hidden text-ellipsis bg-slate-50 relative group/coltitle ${
+                        isFrozen ? 'sticky z-30 shadow-2xs' : ''
+                      }`}
+                      title={EXCEL_COLUMNS[col.colIndex]}
+                    >
+                      <span dir="auto" className="truncate block">{lang === 'ar' ? col.labelAr : col.labelTr}</span>
+                      <div
+                        onMouseDown={(e) => startColumnResize(e, col)}
+                        onDoubleClick={(e) => {
+                          e.stopPropagation();
+                          autoFitColumn(col);
+                        }}
+                        className="absolute top-0 bottom-0 -right-[5px] w-2.5 cursor-col-resize z-40 hover:bg-blue-400/30"
+                      />
+                    </th>
+                  );
+                })}
+              </tr>
+            </thead>
+
+            <tbody>
+              {visibleRows.length === 0 ? (
+                <tr>
+                  <td colSpan={visibleColumns.length + 1} className="py-12 text-center text-slate-400 text-xs font-bold border border-slate-200">
+                    {lang === 'ar' ? 'لا توجد صفوف مطابقة للفلتر الحالي.' : 'Uygun satır bulunamadı.'}
+                  </td>
+                </tr>
+              ) : (
+                visibleRows.map((row, rIdx) => {
+                  const excelRowNum = rIdx + 2;
+                  const customRowH = rowHeights[row._uid];
+
+                  if (row._kind === 'category_header') {
+                    if (row._isSubFolderHeader) {
+                      return (
+                        <tr key={row._uid} className="bg-orange-100/95 hover:bg-orange-200/80">
+                          <td
+                            className="sticky z-10 bg-orange-200/95 border border-orange-300 text-center font-mono text-[10px] font-bold text-orange-950 py-1"
+                            style={{ left: 0 }}
+                          >
+                            {excelRowNum}
+                          </td>
+                          <td colSpan={visibleColumns.length} className="border border-orange-300 px-3 py-1.5 text-start font-black text-[11.5px] text-orange-950 whitespace-nowrap">
+                            <div className="flex items-center gap-2">
+                              <span className="px-2 py-0.5 rounded-md bg-orange-600 text-white text-[10px] font-black shadow-2xs">
+                                {lang === 'ar' ? '📂 مجلد فرعي' : '📂 Alt Klasör'}
+                              </span>
+                              <span dir="auto">{row.subCatName.replace(/^📂\s*مجلد:\s*/, '')}</span>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    }
+                    return (
+                      <tr key={row._uid} className="bg-amber-200/85 hover:bg-amber-200">
+                        <td
+                          className="sticky z-10 bg-amber-300/80 border border-amber-300 text-center font-mono text-[10px] font-bold text-amber-900 py-1"
+                          style={{ left: 0 }}
+                        >
+                          {excelRowNum}
+                        </td>
+                        <td colSpan={visibleColumns.length} className="border border-amber-300 px-2.5 py-1.5 text-start font-black text-[12px] text-amber-950 whitespace-nowrap">
+                          <div className="flex items-center gap-2">
+                            <span className="px-2 py-0.5 rounded-md bg-amber-800 text-white text-[10px] font-black">
+                              {lang === 'ar' ? '📁 فئة رئيسية' : '📁 Ana Kategori'}
+                            </span>
+                            <span dir="auto">{row.subCatName}</span>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  }
+
+                  const isParentRow = row.productTypeLabel === 'أب';
+                  const isVariantRow = row._kind === 'variant' || row.productTypeLabel === 'متغير';
+                  const isRowActive = activeCell?.r === rIdx;
+                  const isUnassigned = unassignedUids.has(row._uid);
+
+                  const rowBgClass = row._dirty
+                    ? 'bg-emerald-50/55'
+                    : isParentRow
+                    ? 'bg-amber-100/75'
+                    : isVariantRow
+                    ? 'bg-slate-50/40'
+                    : 'bg-white';
+
+                  return (
+                    <tr id={`excel-row-${row._uid}`} key={row._uid} className={`${rowBgClass} hover:bg-blue-50/25`}>
+                      {/* Sticky Row Number with Bottom Row-Height Resize Handle */}
+                      <td
+                        onClick={() => {
+                          if (editingCell) commitActiveEdit();
+                          setActiveCell({ r: rIdx, c: 0 });
+                          setSelectionEnd({ r: rIdx, c: visibleColumns.length - 1 });
+                          gridContainerRef.current?.focus({ preventScroll: true });
+                        }}
+                        title={lang === 'ar' ? `انقر لتحديد الصف ${excelRowNum} بالكامل` : `${excelRowNum}. satırı tamamen seç`}
+                        style={{ left: 0 }}
+                        className={`sticky z-10 border border-slate-300 text-center font-mono text-[10px] font-bold cursor-pointer relative ${
+                          isRowActive
+                            ? 'bg-blue-100 text-blue-800'
+                            : isUnassigned
+                            ? 'bg-amber-200 text-amber-900'
+                            : row._dirty
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : 'bg-slate-100 text-slate-500'
+                        }`}
+                      >
+                        <span>{excelRowNum}</span>
+                        <div
+                          onMouseDown={(e) => startRowResize(e, row._uid)}
+                          onDoubleClick={(e) => {
+                            e.stopPropagation();
+                            setRowHeights((prev) => {
+                              const next = { ...prev };
+                              delete next[row._uid];
+                              return next;
+                            });
+                          }}
+                          title={lang === 'ar' ? 'اسحب لتغيير ارتفاع الصف' : 'Satır yüksekliğini değiştir'}
+                          className="absolute left-0 right-0 -bottom-[3px] h-2 cursor-row-resize hover:bg-blue-400/50 z-20"
+                        />
+                      </td>
+
+                      {visibleColumns.map((col, cIdx) => {
+                        const w = getColWidth(col);
+                        const isActive = activeCell?.r === rIdx && activeCell?.c === cIdx;
+                        const isSelected = isCellSelected(rIdx, cIdx);
+                        const isEditing = editingCell?.r === rIdx && editingCell?.c === cIdx;
+                        const isFrozen = freezeFirstCols && cIdx < 2;
+                        const cellVal = String(row[col.key] ?? '');
+                        const cellIssue = issueByCellKey.get(`${row._uid}::${col.colIndex}`);
+
+                        const isFillPreview =
+                          isFillDragging &&
+                          activeCell &&
+                          activeCell.c === cIdx &&
+                          fillTargetRow !== null &&
+                          rIdx >= Math.min(activeCell.r, fillTargetRow) &&
+                          rIdx <= Math.max(activeCell.r, fillTargetRow);
+
+                        return (
+                          <td
+                            key={`${row._uid}-${col.colIndex}`}
+                            style={{
+                              width: w,
+                              minWidth: w,
+                              maxWidth: w,
+                              ...(isFrozen ? { left: stickyOffsets[cIdx] } : {}),
+                            }}
+                            onMouseDown={(e) => {
+                              if (isEditing) return;
+                              if (editingCell) commitActiveEdit();
+                              gridContainerRef.current?.focus({ preventScroll: true });
+                              if (e.shiftKey && activeCell) {
+                                setSelectionEnd({ r: rIdx, c: cIdx });
+                              } else {
+                                setActiveCell({ r: rIdx, c: cIdx });
+                                setSelectionEnd({ r: rIdx, c: cIdx });
+                                setIsSelectingDrag(true);
+                              }
+                            }}
+                            onMouseEnter={() => {
+                              if (isFillDragging && activeCell?.c === cIdx) {
+                                if (fillTargetRow !== rIdx) setFillTargetRow(rIdx);
+                              } else if (isSelectingDrag) {
+                                if (selectionEnd?.r === rIdx && selectionEnd?.c === cIdx) return;
+                                if (dragRafRef.current) cancelAnimationFrame(dragRafRef.current);
+                                dragRafRef.current = requestAnimationFrame(() => {
+                                  setSelectionEnd({ r: rIdx, c: cIdx });
+                                });
+                              }
+                            }}
+                            onDoubleClick={() => startEditingCell({ r: rIdx, c: cIdx })}
+                            className={`border border-slate-200/90 p-0 relative align-middle cursor-cell ${
+                              isFrozen ? `sticky z-10 ${rowBgClass}` : ''
+                            } ${
+                              isActive
+                                ? 'outline-2 outline-blue-600 -outline-offset-2 z-20 bg-blue-50/45'
+                                : isFillPreview
+                                ? 'outline-1 outline-dashed outline-blue-500 bg-blue-50/60'
+                                : isSelected
+                                ? 'bg-blue-100/55'
+                                : cellIssue?.severity === 'error'
+                                ? 'bg-rose-50/75'
+                                : cellIssue?.severity === 'warning'
+                                ? 'bg-amber-50/70'
+                                : ''
+                            }`}
+                          >
+                            {/* Error / Uncategorized Corner Triangle Indicator */}
+                            {cellIssue && !isEditing && (
+                              <span
+                                title={lang === 'ar' ? cellIssue.messageAr : cellIssue.messageTr}
+                                className={`absolute top-0 right-0 w-0 h-0 border-t-[7px] border-l-[7px] border-l-transparent ${
+                                  cellIssue.severity === 'error' ? 'border-t-rose-500' : 'border-t-amber-500'
+                                } pointer-events-none`}
+                              />
+                            )}
+
+                            {isEditing ? (
+                              col.type === 'select_type' ? (
+                                <select
+                                  autoFocus
+                                  value={editDraft}
+                                  onChange={(e) => {
+                                    setEditDraft(e.target.value);
+                                    applyCellUpdate(row._uid, col.key, e.target.value);
+                                    setEditingCell(null);
+                                  }}
+                                  onBlur={commitActiveEdit}
+                                  className="w-full h-full px-1.5 py-1 bg-white text-xs font-bold text-slate-900 focus:outline-hidden"
+                                >
+                                  <option value="منتج">منتج</option>
+                                  <option value="أب">أب</option>
+                                  <option value="متغير">متغير</option>
+                                </select>
+                              ) : (
+                                <input
+                                  ref={cellInputRef}
+                                  dir="auto"
+                                  type="text"
+                                  value={editDraft}
+                                  onChange={(e) => setEditDraft(e.target.value)}
+                                  onBlur={commitActiveEdit}
+                                  style={{ minHeight: customRowH || 30 }}
+                                  className={`w-full h-full px-2 py-1 bg-white font-semibold text-slate-950 focus:outline-hidden ${
+                                    col.numeric ? 'font-mono tabular-nums text-left' : 'text-start'
+                                  }`}
+                                />
+                              )
+                            ) : (
+                              <div
+                                style={{
+                                  height: wrapText ? 'auto' : customRowH || 30,
+                                  minHeight: customRowH || 30,
+                                }}
+                                className={`px-2 py-1 flex items-center gap-1.5 overflow-hidden ${
+                                  wrapText ? 'whitespace-normal break-words leading-snug' : 'whitespace-nowrap text-ellipsis'
+                                } ${
+                                  col.numeric
+                                    ? 'font-mono tabular-nums justify-end font-bold text-slate-900'
+                                    : col.key === 'sku' || col.key === 'parentSku'
+                                    ? 'font-mono text-[11px] font-bold text-slate-700'
+                                    : isParentRow
+                                    ? 'font-extrabold text-amber-950'
+                                    : isVariantRow && col.key === 'nameAr'
+                                    ? 'text-slate-700 font-semibold'
+                                    : 'text-slate-800 font-medium'
+                                }`}
+                                title={cellIssue ? `${cellVal} — ⚠️ ${lang === 'ar' ? cellIssue.messageAr : cellIssue.messageTr}` : cellVal}
+                              >
+                                {col.key === 'subCatName' ? (
+                                  (() => {
+                                    const liveTreeCat = CATEGORIES.find((c) => c.id === row._catId);
+                                    const segments = (cellVal || '').split(/\s*[,،]\s*/).filter(Boolean);
+                                    const primarySeg = segments[0] || '';
+                                    const primaryParts = primarySeg.split('>').map((s) => s.trim()).filter(Boolean);
+                                    const treeLabel = liveTreeCat?.nameAr || primaryParts[0] || cellVal;
+                                    const rawChild = primaryParts.length > 1 ? primaryParts.slice(1).join(' > ') : '';
+                                    const hasSecondary = segments.length > 1;
+                                    return (
+                                      <div className="flex items-center gap-1.5 w-full min-w-0 justify-between">
+                                        <div className="flex items-center gap-1 min-w-0 flex-1 overflow-hidden">
+                                          <span
+                                            className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-800 border border-slate-300 text-[10px] font-black shrink-0 max-w-[140px] truncate"
+                                            title={`اسم الشجرة: ${treeLabel}`}
+                                          >
+                                            🌳 {treeLabel}
+                                          </span>
+                                          {row._subFolderTitle ? (
+                                            <span
+                                              title={`مجلد معتمد: ${row._subFolderTitle}`}
+                                              className="px-1.5 py-0.5 rounded bg-orange-100 text-orange-900 border border-orange-300 text-[10px] font-black truncate"
+                                            >
+                                              📂 {row._subFolderTitle}
+                                            </span>
+                                          ) : rawChild ? (
+                                            <span className="text-[11px] text-slate-600 font-semibold truncate" title={rawChild}>
+                                              › {rawChild}
+                                            </span>
+                                          ) : null}
+                                          {hasSecondary && (
+                                            <span
+                                              title={segments.slice(1).join(' ، ')}
+                                              className="px-1 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200 text-[9px] font-black shrink-0"
+                                            >
+                                              +{segments.length - 1}
+                                            </span>
+                                          )}
+                                        </div>
+                                        <button
+                                          type="button"
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            setActiveCell({ r: rIdx, c: cIdx });
+                                            setSelectionEnd({ r: rIdx, c: cIdx });
+                                            setSubCatPickerTarget({
+                                              r: rIdx,
+                                              c: cIdx,
+                                              uid: row._uid,
+                                              catId: row._catId,
+                                              subCatName: row.subCatName || '',
+                                              rowLabel: row.nameAr.replace(/^⬅️?\s*/g, '').trim() || row.sku || 'منتج',
+                                            });
+                                          }}
+                                          title={lang === 'ar' ? 'اختيار الشجرة والمجلد' : 'Kategori / Klasör Seç'}
+                                          className="w-5 h-5 rounded bg-slate-100 hover:bg-orange-500 hover:text-white text-slate-500 flex items-center justify-center text-[9px] shrink-0 cursor-pointer transition"
+                                        >
+                                          <i className="fas fa-chevron-down"></i>
+                                        </button>
+                                      </div>
+                                    );
+                                  })()
+                                ) : (
+                                  <span dir="auto" className={wrapText ? 'block w-full' : 'truncate block w-full'}>{cellVal}</span>
+                                )}
+                              </div>
+                            )}
+
+                            {/* Excel Blue Auto-Fill Handle on Active Cell */}
+                            {isActive && !isEditing && (
+                              <div
+                                onMouseDown={(e) => {
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  setIsFillDragging(true);
+                                  setFillTargetRow(rIdx);
+                                }}
+                                title={lang === 'ar' ? 'اسحب للأسفل لتعبئة الخلايا تلقائياً' : 'Otomatik doldurmak için sürükleyin'}
+                                className="absolute -bottom-[4px] -right-[4px] w-[8px] h-[8px] bg-blue-600 border border-white cursor-crosshair z-30"
+                              />
+                            )}
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Bottom Google-Sheets-Style Umbrella Sheet Tabs Bar */}
+      <div className="bg-slate-100 border-t border-slate-300 px-2 py-1.5 flex items-center gap-1 overflow-x-auto custom-scrollbar">
+        <button
+          type="button"
+          onClick={() => {
+            setActiveUmbrella('all');
+            setActiveFolderCatId('all');
+            setActiveCell(null);
+            setSelectionEnd(null);
+          }}
+          className={`px-3 py-1.5 rounded-t-lg text-[11px] font-black transition whitespace-nowrap shrink-0 cursor-pointer border-b-2 ${
+            activeUmbrella === 'all' && activeFolderCatId === 'all'
+              ? 'bg-white text-emerald-700 border-emerald-600 shadow-2xs'
+              : 'text-slate-600 hover:bg-slate-200/70 border-transparent'
+          }`}
+        >
+          {lang === 'ar' ? `📋 الكل (${totalEditableRows})` : `📋 Tümü (${totalEditableRows})`}
+        </button>
+
+        {unassignedUids.size > 0 && (
+          <button
+            type="button"
+            onClick={() => {
+              setActiveUmbrella('unassigned');
+              setActiveFolderCatId('unassigned');
+              setActiveCell(null);
+              setSelectionEnd(null);
+            }}
+            className={`px-3 py-1.5 rounded-t-lg text-[11px] font-black transition whitespace-nowrap shrink-0 cursor-pointer border-b-2 ${
+              activeUmbrella === 'unassigned'
+                ? 'bg-amber-600 text-white border-amber-800 shadow-2xs'
+                : 'bg-amber-100/90 text-amber-900 hover:bg-amber-200 border-amber-400'
+            }`}
+          >
+            {lang === 'ar' ? `⚠️ بدون فئة / تحتاج تنظيم (${unassignedUids.size})` : `⚠️ Düzenle (${unassignedUids.size})`}
+          </button>
+        )}
+
+        {OFFICIAL_UMBRELLAS.map((umb) => {
+          const cnt = umbrellaCounts[umb.umbrellaId] || 0;
+          const isCurrent = activeUmbrella === umb.umbrellaId;
+          return (
+            <button
+              key={umb.id}
+              type="button"
+              onClick={() => {
+                setActiveUmbrella(umb.umbrellaId);
+                setActiveFolderCatId('all');
+                setActiveCell(null);
+                setSelectionEnd(null);
+              }}
+              className={`px-3 py-1.5 rounded-t-lg text-[11px] font-bold transition whitespace-nowrap shrink-0 cursor-pointer border-b-2 flex items-center gap-1.5 ${
+                isCurrent
+                  ? 'bg-white text-blue-700 border-blue-600 shadow-2xs font-black'
+                  : 'text-slate-600 hover:bg-slate-200/70 border-transparent'
+              }`}
+            >
+              <span>
+                {lang === 'ar' ? `المظلة ${umb.umbrellaId}: ${umb.shortNameAr}` : `${umb.umbrellaId}. ${umb.shortNameTr}`}
+              </span>
+              <span className={`font-mono text-[10px] ${isCurrent ? 'text-blue-600' : 'text-slate-400'}`}>
+                ({cnt})
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Print Houses & Cost Sources Modal (mounted lazily only when open) */}
+      <React.Suspense fallback={null}>
+        {showPrintHousesModal && (
+          <AdminPrintHousesModal
+            isOpen={showPrintHousesModal}
+            onClose={() => setShowPrintHousesModal(false)}
+            lang={lang}
+            printHouses={printHouses}
+            onSavePrintHouses={handleSavePrintHouses}
+            onOpenOcrForHouse={(house) => {
+              setShowPrintHousesModal(false);
+              setOcrInitialHouseId(house.id);
+              setShowOcrModal(true);
+            }}
+          />
+        )}
+
+        {/* Smart Invoice OCR Price Matcher & Product Engineer Modal */}
+        {showOcrModal && (
+          <AdminInvoiceOcrModal
+            isOpen={showOcrModal}
+            onClose={() => setShowOcrModal(false)}
+            lang={lang}
+            printHouses={printHouses}
+            initialPrintHouseId={ocrInitialHouseId}
+            catalogRows={ocrCatalogSummary}
+            onPublishOcr={handlePublishOcr}
+            onInsertEngineeredRows={handleInsertEngineeredRows}
+            showToast={showToast}
+          />
+        )}
+
+        {/* Smart AI Promotional Badges Advisor Modal */}
+        {showBadgesAdvisorModal && (
+          <AdminBadgesAdvisorModal
+            isOpen={showBadgesAdvisorModal}
+            onClose={() => setShowBadgesAdvisorModal(false)}
+            lang={lang}
+            products={products}
+            onProductsUpdated={(updated) => {
+              setProducts(updated);
+              showToast(
+                lang === 'ar'
+                  ? 'تمت مزامنة الشارات الترويجية على بطاقات المتجر وصفحات المنتجات بنجاح.'
+                  : 'Promosyon rozetleri başarıyla senkronize edildi.',
+                'success'
+              );
+            }}
+          />
+        )}
+
+        {/* Interactive AI Catalog Prompt Consultant & Editor Modal */}
+        {showCatalogPromptStudio && (
+          <AdminCatalogPromptStudioModal
+            isOpen={showCatalogPromptStudio}
+            onClose={() => setShowCatalogPromptStudio(false)}
+            lang={lang}
+            products={products}
+            initialProductId={
+              activeRowObj && activeRowObj._kind !== 'category_header'
+                ? (activeRowObj.parentSku || activeRowObj.sku || null)
+                : null
+            }
+            onProductsUpdated={(updated) => {
+              setProducts(updated);
+            }}
+            showToast={showToast}
+          />
+        )}
+
+        {/* Tree & Curated Sub-Folders Guide / Rename / Add Modal */}
+        {showTreeFolderGuideModal && (
+          <AdminTreeFolderGuideModal
+            isOpen={showTreeFolderGuideModal}
+            onClose={() => setShowTreeFolderGuideModal(false)}
+            lang={lang}
+            rows={rows}
+            categoriesTick={categoriesTick}
+            onTreeChanged={handleTreeCategoryChanged}
+            onFilterToCategory={(catId) => {
+              setActiveUmbrella(getUmbrellaForCat(catId));
+              setActiveFolderCatId(catId);
+              setActiveCell(null);
+              setSelectionEnd(null);
+            }}
+            showToast={showToast}
+          />
+        )}
+
+        {/* Interactive Column A Tree & Sub-Folder Picker Modal */}
+        {subCatPickerTarget && (
+          <AdminSubCatCellPickerModal
+            isOpen={Boolean(subCatPickerTarget)}
+            onClose={() => setSubCatPickerTarget(null)}
+            lang={lang}
+            rowLabel={subCatPickerTarget?.rowLabel || ''}
+            initialCatId={subCatPickerTarget?.catId || 2}
+            initialSubCatName={subCatPickerTarget?.subCatName || ''}
+            selectedRowsCount={(() => {
+              const range = getSelectionRange();
+              if (!range) return 1;
+              let count = 0;
+              for (let r = range.r1; r <= range.r2; r++) {
+                if (visibleRows[r] && visibleRows[r]._kind !== 'category_header') count++;
+              }
+              return Math.max(1, count);
+            })()}
+            existingSubPathsByCat={existingSubPathsByCat}
+            onApply={handleApplySubCatPicker}
+            onSwitchToManualEdit={() => {
+              if (!subCatPickerTarget) return;
+              setEditingCell({ r: subCatPickerTarget.r, c: subCatPickerTarget.c });
+              setEditDraft(subCatPickerTarget.subCatName);
+            }}
+            onOpenTreeGuide={() => setShowTreeFolderGuideModal(true)}
+          />
+        )}
+      </React.Suspense>
+    </div>
+  );
+};

@@ -16,6 +16,7 @@ import { motion } from 'motion/react';
 import SEOHelmet from './SEOHelmet';
 import { getOptimizedImageUrl, uploadToCloudinary } from '../utils/cloudinary';
 import { t, getProductName, getProductDesc, getCategoryName } from '../src/utils/translations';
+import { parseProductDevNotesDirectives } from '../utils/productDevNotesEngine';
 import { 
   getProductMaterial, 
   getProductProductionDuration, 
@@ -26,11 +27,15 @@ import {
   getProductShippingInfo,
   isDigitalProduct,
   getProductSpecificationsList,
-  formatDurationWithShipping
+  formatDurationWithShipping,
+  getCleanVariantDisplayLabel,
+  hasDistinctVariantSizes,
+  getLocalizedProductDescriptions
 } from '../utils/productSpecs';
 import { calculateBusinessDeliveryDate, PROFESSIONAL_DESIGN_FEE } from '../utils/commercialLogic';
-import { getProductDefaultImage } from '../utils/productImageHelper';
+import { getProductDefaultImage, isPlaceholderImage } from '../utils/productImageHelper';
 import ShippingDeliveryEstimateBox from './ShippingDeliveryEstimateBox';
+import { ProductPromoBadgesStack } from './ProductPromoBadge';
 
 interface ProductDetailModalProps {
   product: Product;
@@ -66,6 +71,7 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
   const tr3 = (ar: string, tr: string, en: string) => isAr ? ar : isEn ? en : tr;
 
   const [selectedVariant, setSelectedVariant] = useState<Variant | null>(product.variants ? product.variants[0] : null);
+  const [selectedClothingSize, setSelectedClothingSize] = useState<string>('L');
   const [activeImageIndex, setActiveImageIndex] = useState(0);
   const [isZoomed, setIsZoomed] = useState(false);
   const [showShareFallback, setShowShareFallback] = useState(false);
@@ -115,46 +121,21 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
     });
   };
   
-  // Dynamic images list for carousel
+  // Dynamic images list for carousel — authentic product photos only (never fake stock Unsplash photos)
   const imagesList = React.useMemo(() => {
     const defaultImg = getProductDefaultImage(product);
-    if (product.images && product.images.length > 0) {
-      return product.images.map(img => img.includes('Foto') || img.includes('placehold') ? defaultImg : img);
+    const authenticImages: string[] = [];
+    if (product.image && !isPlaceholderImage(product.image)) {
+      authenticImages.push(product.image);
     }
-    const fallbackList = [defaultImg];
-    // Category-specific/product-specific additional mock images for a spectacular rich-looking carousel
-    if (product.id === "LOGO" || product.catId === 1) {
-      fallbackList.push(
-        "https://images.unsplash.com/photo-1611162617213-7d7a39e9b1d7?auto=format&fit=crop&w=600&q=80",
-        "https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?auto=format&fit=crop&w=600&q=80"
-      );
-    } else if (product.catId === 14 || product.id === 'PAPER-BAG' || product.id === 'BOX-CARTON' || product.id === 'BOX-CUSTOM') {
-      fallbackList.push(
-        "https://images.unsplash.com/photo-1512909006721-3d6018887383?auto=format&fit=crop&w=600&q=80",
-        "https://images.unsplash.com/photo-1541256996761-85df2ea3154e?auto=format&fit=crop&w=600&q=80"
-      );
-    } else if (product.catId === 2 || product.id.toLowerCase().includes('tabela') || product.id.toLowerCase().includes('neon')) {
-      fallbackList.push(
-        "https://images.unsplash.com/photo-1563245372-f21724e3856d?auto=format&fit=crop&w=600&q=80",
-        "https://images.unsplash.com/photo-1513519245088-0e12902e5a38?auto=format&fit=crop&w=600&q=80"
-      );
-    } else if (product.id === "KARTVIZIT" || product.catId === 9) {
-      fallbackList.push(
-        "https://images.unsplash.com/photo-1588075592446-245ef79787f4?auto=format&fit=crop&w=600&q=80",
-        "https://images.unsplash.com/photo-1533750516457-a7f992034fec?auto=format&fit=crop&w=600&q=80"
-      );
-    } else if (product.id.toLowerCase().includes('bayrak') || product.catId === 5) {
-      fallbackList.push(
-        "https://images.unsplash.com/photo-1513151233558-d860c5398176?auto=format&fit=crop&w=600&q=80",
-        "https://images.unsplash.com/photo-1520121401995-928cd50d4e27?auto=format&fit=crop&w=600&q=80"
-      );
-    } else {
-      fallbackList.push(
-        "https://images.unsplash.com/photo-1586075010923-2dd4570fb338?auto=format&fit=crop&w=600&q=80",
-        "https://images.unsplash.com/photo-1460925895917-afdab827c52f?auto=format&fit=crop&w=600&q=80"
-      );
+    if (Array.isArray(product.images)) {
+      for (const img of product.images) {
+        if (img && !isPlaceholderImage(img) && !authenticImages.includes(img)) {
+          authenticImages.push(img);
+        }
+      }
     }
-    return fallbackList;
+    return authenticImages.length > 0 ? authenticImages : [defaultImg];
   }, [product]);
 
   const draftKey = `alaa_quote_draft_${product?.id || 'general'}`;
@@ -240,7 +221,7 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
     }, 4500);
   };
 
-  const [ratingData, setRatingData] = useState(() => getProductRatingData(product.id, lang));
+  const [ratingData, setRatingData] = useState(() => getProductRatingData(product.id, lang, product));
   const [hoveredStar, setHoveredStar] = useState<number>(0);
   const [reviewName, setReviewName] = useState("");
   const [reviewComment, setReviewComment] = useState("");
@@ -249,12 +230,18 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
 
   // Sync state if product changes
   useEffect(() => {
-    setRatingData(getProductRatingData(product.id, lang));
+    setRatingData(getProductRatingData(product.id, lang, product));
     setReviewSubmitted(false);
     setReviewName("");
     setReviewComment("");
     setSelectedRating(5);
-  }, [product.id, lang]);
+  }, [product, lang]);
+
+  useEffect(() => {
+    const refreshRatings = () => setRatingData(getProductRatingData(product.id, lang, product));
+    window.addEventListener('rating-updated', refreshRatings);
+    return () => window.removeEventListener('rating-updated', refreshRatings);
+  }, [product, lang]);
 
   const handleRate = (rating: number) => {
     setSelectedRating(rating);
@@ -267,8 +254,8 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
       return;
     }
     if (!reviewName.trim() || !reviewComment.trim()) return;
-    const updatedData = addProductReview(product.id, reviewName, selectedRating, reviewComment, lang);
-    setRatingData(updatedData);
+    addProductReview(product.id, reviewName, selectedRating, reviewComment, lang);
+    setRatingData(getProductRatingData(product.id, lang, product));
     setReviewSubmitted(true);
     setReviewComment("");
     setReviewName("");
@@ -292,9 +279,10 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
   const [managerQuestionSent, setManagerQuestionSent] = useState(false);
   const [isSendingManagerQuestion, setIsSendingManagerQuestion] = useState(false);
 
-  const activeUnitNote = selectedVariant?.unitNote || product.unitNote || product.note || '';
-  const qtyRule = getProductQuantityRule(activeUnitNote);
-  const isAreaProduct = isMeterBasedProduct(product, selectedVariant);
+  const activeUnitNote = selectedVariant?.unitNote || selectedVariant?.nameAr || selectedVariant?.nameTr || product.unitNote || product.note || '';
+  const qtyRule = getProductQuantityRule(activeUnitNote, product.unitNote || product.note || '');
+  const devDirectives = React.useMemo(() => parseProductDevNotesDirectives(product), [product]);
+  const isAreaProduct = isMeterBasedProduct(product, selectedVariant) || devDirectives.enableAreaCalculator;
   const isDigital = isDigitalProduct(product);
   const displayMaterial = isDigital ? '' : getProductMaterial(product, selectedVariant, lang);
   const displayEbat = isDigital ? '' : getProductEbat(product, selectedVariant);
@@ -303,14 +291,18 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
   const fileInstructions = getProductFileInstructions(product, selectedVariant, isAr);
   const shippingInfo = isDigital ? null : getProductShippingInfo(product, selectedVariant, isAr);
 
+  const isWearableApparelProduct = devDirectives.enableSizes;
+  const [selectedDevColor, setSelectedDevColor] = useState<string>(() => devDirectives.colorOptions[0]?.code || 'أبيض');
+  const [customEngravingText, setCustomEngravingText] = useState<string>('');
+
   useEffect(() => {
     if (quantity < 1) {
       setQuantity(1);
     }
   }, [product.id, selectedVariant?.id]);
   
-  // Detect if this is a box/bag product that fits the Smart-Calculator pricing
-  const isCalculatorProduct = product.catId === 14 || product.id === 'PAPER-BAG' || product.id === 'BOX-CARTON' || product.id === 'BOX-CUSTOM';
+  // All catalog products use standard variant & quantity selection so customers can always increment quantity
+  const isCalculatorProduct = false;
   const calculatorCategory: 'bags' | 'boxes' = (product.id === 'PAPER-BAG' || product.id.toLowerCase().includes('bag')) ? 'bags' : 'boxes';
 
   // Determine active price with robust local fallback mapping to prevent any "0 TL" product bugs
@@ -495,13 +487,35 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
     const packNote = qtyRule.isFixedPack
       ? (lang === 'ar' ? `📦 باقة (${totalPackPieces} قطعة)` : `📦 Paket (${totalPackPieces} Adet)`)
       : '';
-    const finalNote = [packNote, note].filter(Boolean).join(' | ');
+    const clothingSizeLabel = isWearableApparelProduct
+      ? (selectedClothingSize === 'MIX'
+          ? (isAr ? '👕 المقاس: تشكيلة مقاسات (يكتب التوزيع في الملاحظات)' : '👕 Beden: Karışık Beden (Notlarda belirtilecek)')
+          : (isAr ? `👕 المقاس: ${selectedClothingSize}` : `👕 Beden: ${selectedClothingSize}`))
+      : '';
+    const devColorLabel = devDirectives.enableColors && selectedDevColor
+      ? (isAr ? `🎨 اللون: ${selectedDevColor}` : `🎨 Renk: ${selectedDevColor}`)
+      : '';
+    const customTextLabel = devDirectives.enableCustomTextInput && customEngravingText.trim()
+      ? (isAr ? `✍️ النص المطلوب: ${customEngravingText.trim()}` : `✍️ Yazılacak Metin: ${customEngravingText.trim()}`)
+      : '';
+    const finalNote = [clothingSizeLabel, devColorLabel, customTextLabel, packNote, note].filter(Boolean).join(' | ');
+
+    const baseVariantLabel = selectedVariant ? getCleanVariantDisplayLabel(selectedVariant, product, isAr) : '';
+    const apparelSizeSuffix = isWearableApparelProduct
+      ? (selectedClothingSize === 'MIX'
+          ? (isAr ? 'مقاسات مشكلة' : 'Karışık Beden')
+          : `${isAr ? 'مقاس' : 'Beden'}: ${selectedClothingSize}`)
+      : '';
+    const colorSuffix = devDirectives.enableColors && selectedDevColor
+      ? `${isAr ? 'لون' : 'Renk'}: ${selectedDevColor}`
+      : '';
+    const finalVariantName = [baseVariantLabel, apparelSizeSuffix, colorSuffix].filter(Boolean).join(' — ') || undefined;
 
     const newItem: CartItem = {
         id: Date.now().toString(),
         productId: product?.id || "",
         productName: getProductName(product, lang) || "Product",
-        variantName: selectedVariant ? (lang === 'ar' ? selectedVariant.nameAr : lang === 'en' ? (selectedVariant as any).nameEn || selectedVariant.nameTr : selectedVariant.nameTr) : undefined,
+        variantName: finalVariantName,
         variantId: selectedVariant?.id,
         price: effectiveUnitPrice,
         unitPrice: effectiveUnitPrice,
@@ -544,16 +558,7 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
     e.currentTarget.onerror = null;
   };
 
-  // Helper to get correct description
-  const getDesc = (obj: Product | Variant) => {
-    if (lang === 'ar') return obj.descAr;
-    if (lang === 'en') return (obj as any).descEn || obj.descTr || obj.descAr;
-    return obj.descTr || obj.descAr;
-  };
-
-  const currentDescription = (selectedVariant && (selectedVariant.descAr || selectedVariant.descTr))
-    ? getDesc(selectedVariant)
-    : getDesc(product);
+  const currentDescription = getLocalizedProductDescriptions(product, selectedVariant, lang).shortDesc;
 
   return (
     <motion.div 
@@ -684,22 +689,9 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                 </>
               )}
 
-              {/* Overlaid Badges Top Right */}
-              <div className="absolute top-3 left-3 flex flex-col items-start gap-1.5 z-10">
-                {product.catId === 23 || product.id === 'WEB-DEV' || product.id === 'WEB-DESIGN' ? (
-                  <div className="bg-emerald-700/90 text-white font-black text-[10px] px-2.5 py-1 rounded-r-full shadow-md flex items-center gap-1.5 backdrop-blur-xs border border-emerald-300/30">
-                    <i className="fas fa-laptop-code text-emerald-200 text-[10px]"></i>
-                    <span>{tr3('تصميم وتطوير مواقع 💻', 'Web Tasarım & Yazılım 💻', 'Web Design & Software 💻')}</span>
-                  </div>
-                ) : null}
-                <div className="bg-white/95 text-slate-900 border border-slate-200/90 font-black text-[10px] px-2.5 py-1 rounded-r-full shadow-md flex items-center gap-1.5 backdrop-blur-xs">
-                  <i className="fas fa-box text-orange-500 text-[10px]"></i>
-                  <span>{tr3('شحن مجاني', 'Kargo Bedava', 'Free Shipping')}</span>
-                </div>
-                <div className="bg-amber-400 text-slate-900 font-black text-[10px] px-2.5 py-1 rounded-r-full shadow-md flex items-center gap-1.5">
-                  <i className="fas fa-bolt text-slate-900 text-[10px]"></i>
-                  <span>{tr3('قرض التسوق', 'Alışveriş Kredisi', 'Shopping Credit')}</span>
-                </div>
+              {/* Synced Promotional Badges (Top Start — Same Source as Cards & ProductPage) */}
+              <div className="absolute top-3 start-3 z-10 max-w-[calc(100%-4rem)] pointer-events-none">
+                <ProductPromoBadgesStack product={product} lang={lang} size="lg" maxBadges={4} />
               </div>
 
               {/* Quick Zoom Indicator Badge */}
@@ -751,7 +743,7 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                   <div className="flex items-center gap-1.5 mt-1.5">
                     <span className="text-[11px] font-bold text-orange-700 bg-orange-50 px-2.5 py-0.5 rounded-md border border-orange-200 inline-flex items-center gap-1.5">
                       <i className="fas fa-layer-group text-[10px]"></i>
-                      <span>{tr3('الخيار المحدد:', 'Seçili Seçenek:', 'Selected Option:')} {isAr ? selectedVariant.nameAr : isEn ? ((selectedVariant as any).nameEn || selectedVariant.nameTr) : selectedVariant.nameTr}</span>
+                      <span>{tr3('الخيار المحدد:', 'Seçili Seçenek:', 'Selected Option:')} {getCleanVariantDisplayLabel(selectedVariant, product, isAr)}</span>
                     </span>
                   </div>
                 )}
@@ -869,16 +861,25 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                    }}
                    className="flex items-center gap-1 bg-amber-50/50 hover:bg-amber-100/60 border border-amber-100 px-2.5 py-0.5 rounded text-amber-500 cursor-pointer transition active:scale-95"
                  >
-                   <div className="flex text-amber-400 text-[10px] gap-0.5">
-                     {[1, 2, 3, 4, 5].map((star) => (
-                       <i 
-                         key={star} 
-                         className={ratingData.average >= star ? 'fas fa-star' : ratingData.average >= star - 0.5 ? 'fas fa-star-half-alt' : 'far fa-star'}
-                       ></i>
-                     ))}
-                   </div>
-                   <span className="text-[10px] font-bold text-slate-600 font-mono">{ratingData.average.toFixed(1)}</span>
-                   <span className="text-[11px] text-slate-400">({ratingData.count})</span>
+                   {ratingData.count > 0 ? (
+                     <>
+                       <div className="flex text-amber-400 text-[10px] gap-0.5">
+                         {[1, 2, 3, 4, 5].map((star) => (
+                           <i 
+                             key={star} 
+                             className={ratingData.average >= star ? 'fas fa-star' : ratingData.average >= star - 0.5 ? 'fas fa-star-half-alt' : 'far fa-star'}
+                           ></i>
+                         ))}
+                       </div>
+                       <span className="text-[10px] font-bold text-slate-600 font-mono">{ratingData.average.toFixed(1)}</span>
+                       <span className="text-[11px] text-slate-400">({ratingData.count})</span>
+                     </>
+                   ) : (
+                     <span className="text-[10px] font-bold text-slate-600 flex items-center gap-1">
+                       <i className="far fa-star text-amber-400 text-[10px]"></i>
+                       <span>{tr3('أضف تقييم', 'Yorum Yap', 'Add review')}</span>
+                     </span>
+                   )}
                  </button>
                </div>
 
@@ -1262,52 +1263,168 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                     </label>
                     {selectedVariant && (
                       <span className="text-xs font-bold text-orange-600 bg-orange-50 px-2 py-0.5 rounded-md border border-orange-200 truncate max-w-[170px]">
-                        {isAr ? selectedVariant.nameAr : isEn ? ((selectedVariant as any).nameEn || selectedVariant.nameTr) : selectedVariant.nameTr}
+                        {getCleanVariantDisplayLabel(selectedVariant, product, isAr)}
                       </span>
                     )}
                   </div>
 
-                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 sm:gap-2.5">
-                    {product.variants.map((v) => {
-                      const isSelected = selectedVariant?.id === v.id;
+                  {(() => {
+                    const variantsList = product.variants || [];
+                    const showVariantEbat = hasDistinctVariantSizes(variantsList, product.ebat);
+                    const allShortLabels =
+                      variantsList.length > 0 &&
+                      variantsList.every((v) => getCleanVariantDisplayLabel(v, product, isAr).length <= 18);
+                    const gridColsClass =
+                      allShortLabels && variantsList.length === 4
+                        ? 'grid-cols-2 sm:grid-cols-4'
+                        : 'grid-cols-2 sm:grid-cols-3';
+
+                    return (
+                      <div className={`grid ${gridColsClass} gap-2 sm:gap-2.5`}>
+                        {variantsList.map((v) => {
+                          const isSelected = selectedVariant?.id === v.id;
+                          const cleanLabel = getCleanVariantDisplayLabel(v, product, isAr);
+                          return (
+                            <button
+                              key={v.id}
+                              type="button"
+                              onClick={() => setSelectedVariant(v)}
+                              className={`p-3 rounded-xl border transition-all duration-200 flex flex-col justify-between gap-1.5 text-start cursor-pointer group relative ${
+                                isSelected
+                                  ? 'bg-orange-600 text-white border-orange-600 shadow-md ring-2 ring-orange-200'
+                                  : 'bg-white text-slate-700 border-slate-200 hover:bg-orange-50/60 hover:border-orange-300'
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-1 w-full">
+                                <span className="font-black text-xs sm:text-sm leading-tight">
+                                  {cleanLabel}
+                                </span>
+                                {isSelected ? (
+                                  <i className="fas fa-check-circle text-xs shrink-0 text-white"></i>
+                                ) : (
+                                  <span className="w-2 h-2 rounded-full bg-slate-200 group-hover:bg-orange-300 shrink-0"></span>
+                                )}
+                              </div>
+
+                              <div className="flex items-center justify-between gap-1 w-full pt-1 border-t border-current/10">
+                                {v.price ? (
+                                  <span className={`text-[10px] sm:text-[11px] font-bold px-2 py-0.5 rounded-full font-mono ${
+                                    isSelected ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-700'
+                                  }`}>
+                                    {v.price} TL
+                                  </span>
+                                ) : (
+                                  <span className="text-[10px] opacity-70">{tr3('حسب الطلب', 'İsteğe Bağlı', 'On Request')}</span>
+                                )}
+                                {showVariantEbat && v.ebat && (
+                                  <span className={`text-[11px] font-bold px-1.5 py-0.5 rounded ${isSelected ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-600'}`}>
+                                    {v.ebat}
+                                  </span>
+                                )}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    );
+                  })()}
+                </div>
+              )}
+
+              {/* 👕 Clothing / Uniform / Custom Size Selector (Driven by Excel devNotes or Apparel Category) */}
+              {isWearableApparelProduct && (
+                <div className="bg-slate-50/80 border border-slate-200/80 rounded-2xl p-3.5 sm:p-4 space-y-2.5 text-start">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <span className="text-xs sm:text-sm font-black text-slate-900 flex items-center gap-1.5">
+                      <i className="fas fa-shirt text-orange-600"></i>
+                      <span>{tr3('اختر القياس المطلوب (Beden Seçimi):', 'Beden Seçimi:', 'Select Size:')}</span>
+                    </span>
+                    <span className="text-[11px] font-extrabold text-orange-700 bg-orange-50 px-2.5 py-0.5 rounded-lg border border-orange-200">
+                      {selectedClothingSize === 'MIX'
+                        ? tr3('تشكيلة مقاسات للكميات', 'Karışık Beden', 'Mixed Sizes')
+                        : `${tr3('المقاس:', 'Beden:', 'Size:')} ${selectedClothingSize}`}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
+                    {devDirectives.sizeOptions.filter((o) => !o.isMix).map((opt) => {
+                      const sz = opt.code;
+                      const active = selectedClothingSize === sz;
                       return (
                         <button
-                          key={v.id}
+                          key={sz}
                           type="button"
-                          onClick={() => setSelectedVariant(v)}
-                          className={`p-3 rounded-xl border transition-all duration-200 flex flex-col justify-between gap-1.5 text-start cursor-pointer group relative ${
-                            isSelected
-                              ? 'bg-orange-600 text-white border-orange-600 shadow-md ring-2 ring-orange-200'
-                              : 'bg-white text-slate-700 border-slate-200 hover:bg-orange-50/60 hover:border-orange-300'
+                          onClick={() => setSelectedClothingSize(sz)}
+                          className={`py-2 px-3 rounded-xl border text-xs sm:text-sm font-black font-mono transition-all cursor-pointer flex items-center justify-center gap-1 ${
+                            active
+                              ? 'bg-orange-600 text-white border-orange-600 shadow-sm ring-2 ring-orange-200'
+                              : 'bg-white hover:bg-orange-50/60 text-slate-800 border-slate-200 hover:border-orange-300'
                           }`}
                         >
-                          <div className="flex items-start justify-between gap-1 w-full">
-                            <span className="font-bold text-xs sm:text-sm leading-tight">
-                              {isAr ? v.nameAr : isEn ? ((v as any).nameEn || v.nameTr) : v.nameTr}
-                            </span>
-                            {isSelected ? (
-                              <i className="fas fa-check-circle text-xs shrink-0 text-white"></i>
-                            ) : (
-                              <span className="w-2 h-2 rounded-full bg-slate-200 group-hover:bg-orange-300 shrink-0 mt-1"></span>
-                            )}
-                          </div>
+                          <span>{isAr ? opt.labelAr : opt.labelTr}</span>
+                          {active && <i className="fas fa-check text-[10px]"></i>}
+                        </button>
+                      );
+                    })}
+                  </div>
 
-                          <div className="flex items-center justify-between gap-1 w-full pt-1 border-t border-current/10">
-                            {v.price ? (
-                              <span className={`text-[10px] sm:text-[11px] font-bold px-2 py-0.5 rounded-full font-mono ${
-                                isSelected ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-700'
-                              }`}>
-                                {v.price} TL
-                              </span>
-                            ) : (
-                              <span className="text-[10px] opacity-70">{tr3('حسب الطلب', 'İsteğe Bağlı', 'On Request')}</span>
-                            )}
-                            {v.ebat && (
-                              <span className={`text-[11px] font-bold px-1.5 py-0.5 rounded ${isSelected ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-600'}`}>
-                                {v.ebat}
-                              </span>
-                            )}
-                          </div>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedClothingSize('MIX')}
+                    className={`w-full py-2 px-3 rounded-xl border text-xs font-extrabold transition-all cursor-pointer flex items-center justify-between gap-2 ${
+                      selectedClothingSize === 'MIX'
+                        ? 'bg-orange-600 text-white border-orange-600 shadow-sm ring-2 ring-orange-200'
+                        : 'bg-white hover:bg-orange-50/60 text-slate-700 border-slate-200 hover:border-orange-300'
+                    }`}
+                  >
+                    <span className="flex items-center gap-1.5">
+                      <i className="fas fa-layer-group text-xs"></i>
+                      <span>
+                        {tr3(
+                          'تشكيلة مقاسات متعددة للكميات والشركات (اكتب توزيع الأعداد في الملاحظات)',
+                          'Toplu Sipariş İçin Karışık Beden Dağılımı (Notlarda belirtiniz)',
+                          'Mixed Sizes for Bulk Orders (Specify breakdown in notes)'
+                        )}
+                      </span>
+                    </span>
+                    {selectedClothingSize === 'MIX' && <i className="fas fa-check-circle text-xs shrink-0"></i>}
+                  </button>
+                </div>
+              )}
+
+              {/* 🎨 Dynamic Color Selector (Activated via Excel devNotes e.g. "اختيار اللون" or "ألوان: أبيض، أسود...") */}
+              {devDirectives.enableColors && (
+                <div className="bg-slate-50/80 border border-slate-200/80 rounded-2xl p-3.5 sm:p-4 space-y-2.5 text-start">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <span className="text-xs sm:text-sm font-black text-slate-900 flex items-center gap-1.5">
+                      <i className="fas fa-palette text-orange-600"></i>
+                      <span>{tr3('اختر اللون المطلوب:', 'Renk Seçimi:', 'Select Color:')}</span>
+                    </span>
+                    <span className="text-[11px] font-extrabold text-orange-700 bg-orange-50 px-2.5 py-0.5 rounded-lg border border-orange-200">
+                      {selectedDevColor}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {devDirectives.colorOptions.map((col) => {
+                      const active = selectedDevColor === col.code;
+                      return (
+                        <button
+                          key={col.code}
+                          type="button"
+                          onClick={() => setSelectedDevColor(col.code)}
+                          className={`py-1.5 px-3 rounded-xl border text-xs font-extrabold transition-all cursor-pointer flex items-center gap-1.5 ${
+                            active
+                              ? 'bg-orange-600 text-white border-orange-600 shadow-sm ring-2 ring-orange-200'
+                              : 'bg-white hover:bg-orange-50/60 text-slate-800 border-slate-200 hover:border-orange-300'
+                          }`}
+                        >
+                          {col.hex && (
+                            <span
+                              className="w-3.5 h-3.5 rounded-full border border-slate-300 shrink-0"
+                              style={{ backgroundColor: col.hex }}
+                            />
+                          )}
+                          <span>{isAr ? col.labelAr : col.labelTr}</span>
                         </button>
                       );
                     })}
@@ -1315,9 +1432,26 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                 </div>
               )}
 
-              {/* Quantity Input Box (Input shows 1, 2, 3... while yellow badge multiplies: 1000, 2000, 3000...) */}
+              {/* ✍️ Dynamic Custom Engraving / Printing Text Input (Activated via Excel devNotes e.g. "حفر اسم" / "كتابة نص") */}
+              {devDirectives.enableCustomTextInput && (
+                <div className="bg-slate-50/80 border border-slate-200/80 rounded-2xl p-3.5 sm:p-4 space-y-2 text-start">
+                  <label className="block text-xs sm:text-sm font-black text-slate-900">
+                    <i className="fas fa-pen-nib text-orange-600 me-1.5"></i>
+                    {isAr ? devDirectives.customTextPromptAr : devDirectives.customTextPromptTr}
+                  </label>
+                  <input
+                    type="text"
+                    value={customEngravingText}
+                    onChange={(e) => setCustomEngravingText(e.target.value)}
+                    placeholder={tr3('مثال: اسم الشركة أو الاسم الشخصي المطلوب...', 'Örn: Firma adı veya yazılacak isim...', 'e.g. Company or personal name...')}
+                    className="w-full bg-white border border-slate-200 focus:border-orange-400 rounded-xl px-3 py-2 text-xs font-bold text-slate-900 outline-none"
+                  />
+                </div>
+              )}
+
+              {/* Quantity Input Box (Input shows 1, 2, 3... while yellow badge shows total count: 1,000 كرت, 2,000 كرت...) */}
               <div className="bg-slate-50 border border-slate-200 p-3.5 sm:p-4 rounded-2xl flex justify-between items-center gap-3">
-                <div>
+                <div className="flex flex-col items-start gap-1">
                   <h4 className="font-bold text-slate-800 text-xs sm:text-sm flex items-center gap-2">
                     <i className="fas fa-cubes text-slate-500"></i>
                     <span>{tr3('الكمية المطلوبة', 'Adet', 'Quantity')}</span>
@@ -1325,28 +1459,28 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                   {qtyRule.isFixedPack && (() => {
                     const isCardItem = /(كرت|كروت|بطاق|kartvizit)/i.test(`${product.nameAr || ''} ${product.nameTr || ''} ${product.printType || ''}`);
                     const unitWord = isAr ? (isCardItem ? 'كرت' : 'قطعة') : 'Adet';
-                    const currentQty = Math.max(1, quantity || 1);
+                    const currentQty = Math.max(1, Number(quantity) || 1);
                     const totalPackCount = currentQty * qtyRule.step;
                     return (
-                      <span className="text-[10px] font-bold text-amber-800 bg-amber-100/90 px-2 py-0.5 rounded-md border border-amber-200/90 mt-1 inline-block whitespace-nowrap">
-                        ({currentQty} = {totalPackCount} {unitWord})
+                      <span className="text-[10px] font-bold text-amber-800 bg-amber-100/90 px-2 py-0.5 rounded-md border border-amber-200/90 whitespace-nowrap">
+                        {`${totalPackCount.toLocaleString('en-US')} ${unitWord}`}
                       </span>
                     );
                   })()}
                 </div>
                 <div dir="ltr" className="flex items-center gap-2">
                   <button 
-                    onClick={() => setQuantity(Math.max(1, (quantity || 1) - 1))}
-                    disabled={(quantity || 1) <= 1}
+                    onClick={() => setQuantity((prev) => Math.max(1, (Number(prev) || 1) - 1))}
+                    disabled={(Number(quantity) || 1) <= 1}
                     className="w-9 h-9 sm:w-10 sm:h-10 bg-white border border-slate-200 rounded-xl shadow-2xs hover:bg-slate-100 active:scale-95 font-bold text-slate-700 flex items-center justify-center cursor-pointer transition disabled:opacity-40 disabled:cursor-not-allowed"
                     type="button"
-                  >-</button>
+                  >−</button>
                   <input 
                     type="number" 
                     min={1}
                     step={1} 
                     max="999999" 
-                    value={quantity || ''} 
+                    value={quantity === 0 ? '' : quantity} 
                     onFocus={(e) => e.target.select()}
                     onChange={(e) => {
                       const raw = e.target.value;
@@ -1360,14 +1494,12 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                       }
                     }}
                     onBlur={() => {
-                      if (!quantity || quantity < 1) {
-                        setQuantity(1);
-                      }
+                      setQuantity((prev) => (!prev || Number(prev) < 1 ? 1 : Number(prev)));
                     }}
                     className="w-16 sm:w-20 text-center font-bold font-mono text-sm sm:text-base bg-white border border-slate-300 rounded-xl py-1.5 text-slate-900 focus:outline-none focus:ring-2 focus:ring-orange-500 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none cursor-text select-all"
                   />
                   <button 
-                    onClick={() => setQuantity((quantity || 1) + 1)}
+                    onClick={() => setQuantity((prev) => Math.max(1, (Number(prev) || 1) + 1))}
                     className="w-9 h-9 sm:w-10 sm:h-10 bg-white border border-slate-200 rounded-xl shadow-2xs hover:bg-slate-100 active:scale-95 font-bold text-slate-700 flex items-center justify-center cursor-pointer transition"
                     type="button"
                   >+</button>
@@ -1514,12 +1646,21 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                       </div>
 
                       <div className="pt-2 border-t border-slate-200/70">
-                        <ShippingDeliveryEstimateBox
-                          isShipping={true}
-                          daysCount={estDelivery.productionDays || 1}
-                          deliveryDateStr={isAr ? estDelivery.formattedDateAr : estDelivery.formattedDateTr}
-                          lang={lang}
-                        />
+                        {(currentUser?.city || (typeof window !== 'undefined' && localStorage.getItem('alaa_selected_city'))) ? (
+                          <ShippingDeliveryEstimateBox
+                            isShipping={true}
+                            daysCount={estDelivery.productionDays || 1}
+                            deliveryDateStr={isAr ? estDelivery.formattedDateAr : estDelivery.formattedDateTr}
+                            lang={lang}
+                          />
+                        ) : (
+                          <div className="py-2 px-3 rounded-xl bg-orange-50/80 border border-dashed border-orange-300 text-orange-800 flex items-center gap-2">
+                            <i className="fas fa-map-location-dot text-orange-600 text-xs shrink-0"></i>
+                            <span className="text-[11px] font-black text-slate-900">
+                              {tr3('اختر عنوانك لمعرفة تاريخ التسليم!', 'Teslimat tarihini öğrenmek için adresinizi seçin!', 'Select your address to see delivery date!')}
+                            </span>
+                          </div>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -1857,7 +1998,7 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
           
           <div className="relative max-w-full max-h-full flex items-center justify-center" onClick={(e) => e.stopPropagation()}>
             <img 
-              src={imagesList[activeImageIndex]} 
+              src={getOptimizedImageUrl(imagesList[activeImageIndex], { width: 1400, quality: 'auto' })} 
               alt={`${getProductName(product, lang)} - ${tr3('عرض مكبر', 'büyütülmüş', 'zoomed')}`}
               onError={handleImageError}
               referrerPolicy="no-referrer"

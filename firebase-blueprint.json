@@ -2,20 +2,19 @@
   "entities": {
     "User": {
       "title": "User",
-      "description": "User profile with contact info and preferences",
+      "description": "User profile with contact info and preferences (auth handled strictly by Firebase Auth)",
       "type": "object",
       "properties": {
-        "id": { "type": "string", "description": "Unique user ID" },
+        "id": { "type": "string", "description": "Unique Firebase Auth UID" },
         "name": { "type": "string", "description": "Full name" },
         "email": { "type": "string", "description": "Email address" },
         "phone": { "type": "string", "description": "Phone number" },
-        "password": { "type": "string", "description": "Hashed or plain password for login" },
         "address": { "type": "string", "description": "Street address" },
         "city": { "type": "string", "description": "City" },
         "region": { "type": "string", "description": "Region" },
         "district": { "type": "string", "description": "District" },
         "industry": { "type": "string", "description": "Business industry" },
-        "deliveryType": { "type": "string", "description": "Preferred delivery method" },
+        "role": { "type": "string", "description": "RBAC role managed via server/admin claims" },
         "notificationsEnabled": { "type": "boolean", "description": "Whether SMS/Email notification is enabled" }
       },
       "required": ["id", "name", "email", "phone"]
@@ -25,19 +24,20 @@
       "description": "Product purchase order with itemized list, tracking and invoice info",
       "type": "object",
       "properties": {
-        "id": { "type": "string", "description": "Order ID (e.g. #ALAA-1234)" },
+        "id": { "type": "string", "description": "Order ID (e.g. 10-digit order number)" },
+        "userId": { "type": "string", "description": "Authenticated customer UID" },
         "customerName": { "type": "string", "description": "Customer display name" },
         "customerPhone": { "type": "string", "description": "Customer contact phone" },
         "customerEmail": { "type": "string", "description": "Customer contact email" },
         "date": { "type": "string", "format": "date", "description": "Order date string" },
         "status": {
           "type": "string",
-          "enum": ["received", "review", "production", "packaging", "delivery", "delivered"],
+          "enum": ["received", "review", "production", "packaging", "delivery", "delivered", "cancelled"],
           "description": "Current order fulfillment status"
         },
         "paymentStatus": {
           "type": "string",
-          "enum": ["paid", "pending"],
+          "enum": ["paid", "pending", "failed", "refunded"],
           "description": "Payment status"
         },
         "items": {
@@ -92,7 +92,7 @@
         "userId": { "type": "string", "description": "ID of the user who left the review" },
         "name": { "type": "string", "description": "Display name of the reviewer" },
         "rating": { "type": "number", "description": "Star rating out of 5" },
-        "comment": { "type": "string", "description": "Optional text comment" },
+        "comment": { "type": "string", "description": "Text comment" },
         "date": { "type": "string", "description": "Creation date of the review" }
       },
       "required": ["id", "productId", "userId", "name", "rating", "comment", "date"]
@@ -131,40 +131,55 @@
   "firestore": {
     "/users/{userId}": {
       "schema": "User",
-      "description": "User profile documents keyed by userId"
-    },
-    "/orders/{orderId}": {
-      "schema": "Order",
-      "description": "Customer purchase orders"
+      "description": "User profile documents keyed by Firebase Auth UID"
     },
     "/users/{userId}/paymentMethods/{methodId}": {
       "schema": "TokenizedPaymentMethod",
       "description": "Tokenized gateway payment methods owned by user"
     },
+    "/orders/{orderId}": {
+      "schema": "Order",
+      "description": "Customer purchase orders"
+    },
     "/designRequests/{requestId}": {
       "schema": "DesignRequest",
-      "description": "User design requests"
+      "description": "User custom design requests"
     },
     "/productReviews/{reviewId}": {
       "schema": "ProductReview",
-      "description": "Store authentic product reviews"
+      "description": "Authentic product reviews"
     },
     "/carts/{userId}": {
-      "description": "Store persistent user shopping carts"
+      "description": "Persistent user shopping carts"
     },
     "/favorites/{userId}": {
-      "description": "Store persistent user favorite products"
+      "description": "Persistent user favorite products"
     },
     "/products/{productId}": {
-      "description": "Live store products and pricing details"
+      "description": "Live store products and public catalog details"
+    },
+    "/categories/{categoryId}": {
+      "description": "Product categories"
+    },
+    "/coupons/{couponId}": {
+      "description": "Promo codes and discount coupons (staff-managed)"
+    },
+    "/site_config/{docId}": {
+      "description": "Public CMS storefront configuration and internal counters"
+    },
+    "/settings/{docId}": {
+      "description": "Public storefront keys/settings and isolated server/admin vaults"
+    },
+    "/admin_settings/{docId}": {
+      "description": "Category overrides and Super Admin subsite sync configuration"
     },
     "/subsites_registry/{docId}": {
       "schema": "SubsiteRegistry",
-      "description": "Secure registries of connected subsites and sync keys"
+      "description": "Secure registries of connected subsites and hashed sync keys"
     },
     "/subscription_requests/{docId}": {
       "schema": "SubscriptionRequest",
-      "description": "Requests for subscription renewals"
+      "description": "Requests for SaaS subscription renewals"
     }
   }
 }

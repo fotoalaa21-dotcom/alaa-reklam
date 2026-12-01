@@ -21,7 +21,6 @@ export const ShippingDeliveryEstimateBox: React.FC<ShippingDeliveryEstimateBoxPr
   const isAr = lang === 'ar';
   const isTr = lang === 'tr';
 
-  // Format days text matching user screenshot: "خلال 1 من الأيام"
   const formattedDaysText = isAr
     ? `خلال ${daysCount} من الأيام`
     : isTr
@@ -37,15 +36,17 @@ export const ShippingDeliveryEstimateBox: React.FC<ShippingDeliveryEstimateBoxPr
   const line2Label = isAr
     ? (isShipping ? 'تاريخ التسليم المَتوقّع:' : 'تاريخ الاستلام المَتوقّع:')
     : isTr
-    ? (isShipping ? 'Tahmini Teslimat Tarihi:' : 'Tahmini Teslim Alıntı Tarihi:')
+    ? (isShipping ? 'Tahmini Teslimat Tarihi:' : 'Tahmini Teslim Alım:')
     : (isShipping ? 'Est. Delivery Date:' : 'Est. Pickup Date:');
 
-  const textSizeClass = isCompact ? 'text-xs' : 'text-xs md:text-sm';
+  const textSizeClass = isCompact ? 'text-[11px]' : 'text-xs sm:text-[13px]';
 
   return (
-    <div className={`space-y-1.5 py-1 text-start font-sans select-text ${className}`}>
-      {/* Line 1: وقت الشحن المتوقع / وقت التجهيز المتوقع */}
-      <div className={`flex items-center gap-2 ${textSizeClass}`}>
+    <div
+      className={`grid grid-cols-1 sm:grid-cols-2 items-center gap-2 sm:gap-3 py-1 text-start font-sans select-text ${className}`}
+    >
+      {/* Item 1: وقت الشحن / وقت التجهيز المتوقع */}
+      <div className={`flex items-center gap-1.5 flex-wrap ${textSizeClass} sm:pe-3 sm:border-e sm:border-slate-200/80`}>
         <span className="text-slate-500 font-normal shrink-0">
           {line1Label}
         </span>
@@ -54,8 +55,8 @@ export const ShippingDeliveryEstimateBox: React.FC<ShippingDeliveryEstimateBoxPr
         </span>
       </div>
 
-      {/* Line 2: تاريخ التسليم المتوقع / تاريخ الاستلام المتوقع */}
-      <div className={`flex items-center gap-2 ${textSizeClass}`}>
+      {/* Item 2: تاريخ التسليم / تاريخ الاستلام المتوقع */}
+      <div className={`flex items-center gap-1.5 flex-wrap ${textSizeClass}`}>
         <span className="text-slate-500 font-normal shrink-0">
           {line2Label}
         </span>

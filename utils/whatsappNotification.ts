@@ -13,6 +13,7 @@ export interface WhatsAppNotificationPayload {
   totalAmount?: number;
   itemsSummary?: string;
   storeUrl?: string;
+  trackingToken?: string;
 }
 
 /**
@@ -77,7 +78,9 @@ export function buildWhatsAppStatusMessage(payload: WhatsAppNotificationPayload)
     ? (ORDER_STATUS_NAMES_AR[payload.newStatus] || payload.newStatus)
     : (ORDER_STATUS_NAMES_TR[payload.newStatus] || payload.newStatus);
   const storeUrl = payload.storeUrl || 'https://alaa-reklam.com';
-  const trackingUrl = `${storeUrl}/?track=${cleanOrderId}`;
+  const trackingUrl = payload.trackingToken
+    ? `${storeUrl}/?track=${cleanOrderId}&token=${encodeURIComponent(payload.trackingToken)}`
+    : `${storeUrl}/?track=${cleanOrderId}`;
 
   const company = getCompanyProfile();
 

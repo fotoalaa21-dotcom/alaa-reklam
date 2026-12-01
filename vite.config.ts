@@ -30,6 +30,21 @@ export default defineConfig(() => {
       },
       dedupe: ['react', 'react-dom', 'react-router-dom', 'motion'],
     },
+    optimizeDeps: {
+      entries: ['index.html'],
+      include: [
+        'react',
+        'react-dom',
+        'react-dom/client',
+        'react/jsx-runtime',
+        'react/jsx-dev-runtime',
+        'react-router-dom',
+        'lucide-react',
+        'clsx',
+        'tailwind-merge',
+      ],
+      holdUntilCrawlEnd: false,
+    },
     build: {
       target: 'es2020',
       cssCodeSplit: true,

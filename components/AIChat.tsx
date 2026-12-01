@@ -6,6 +6,7 @@ import { getEnabledValidBankAccounts } from '../utils/paymentSecurity';
 import { Button } from './ui/button';
 import { Badge } from './ui/badge';
 import { Card } from './ui/card';
+import { getProductDefaultImage } from '../utils/productImageHelper';
 
 interface AIChatProps {
   lang: Lang;
@@ -401,7 +402,7 @@ ${bankAccountsInfoText}
                               className="flex items-center gap-2.5 w-full sm:w-auto text-start cursor-pointer hover:opacity-85 transition"
                             >
                               <img
-                                src={prod.image}
+                                src={getProductDefaultImage(prod)}
                                 alt={prodName}
                                 className="w-12 h-12 rounded-lg object-cover border border-slate-200 dark:border-slate-700 shrink-0" loading="lazy" decoding="async" />
                               <div>

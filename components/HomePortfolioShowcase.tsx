@@ -71,7 +71,7 @@ export const HomePortfolioShowcase: React.FC<HomePortfolioShowcaseProps> = ({ la
       <div className="absolute top-1/4 right-0 w-96 h-96 bg-amber-400/10 rounded-full blur-3xl pointer-events-none"></div>
       <div className="absolute bottom-1/4 left-0 w-96 h-96 bg-orange-400/10 rounded-full blur-3xl pointer-events-none"></div>
 
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 relative z-10">
+      <div className="w-full max-w-[1680px] mx-auto px-3 sm:px-5 lg:px-8 relative z-10">
         {/* Header Title Section - Clean Centered Title Only */}
         <div className="flex flex-col items-center text-center justify-center mb-7">
           <h2 className="text-xl md:text-2xl font-extrabold text-slate-900 tracking-tight leading-snug text-center">
@@ -180,7 +180,7 @@ export const HomePortfolioShowcase: React.FC<HomePortfolioShowcaseProps> = ({ la
 
             <div className="relative aspect-16/10 bg-slate-100">
               <img
-                src={selectedItem.imageUrl}
+                src={getOptimizedImageUrl(selectedItem.imageUrl, { width: 1200, quality: 'auto' })}
                 alt={lang === 'ar' ? selectedItem.titleAr : selectedItem.titleTr}
                 className="w-full h-full object-contain" loading="lazy" decoding="async" />
             </div>

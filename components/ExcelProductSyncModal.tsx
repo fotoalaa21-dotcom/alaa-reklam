@@ -20,15 +20,28 @@ import {
   ProductExcelRow,
   ProductValidationError,
   ProductImportDiff,
-  ImportValidationSummary
+  SkippedExcelRow,
+  ImportValidationSummary,
+  analyzeUploadedCategoriesTree,
+  splitEffectiveCategoryPath,
+  inferCategoryIdFromSubCat
 } from '../utils/excelProductSync';
 import { saveProductsBatchToFirestore, saveActivityLogToFirestore, purgeProductsAndSetupMasterTemplate, purgeAllProductsCompletely } from '../firebaseService';
 import { auth } from '../firebase';
 import { authFetch } from '../utils/authFetch';
 import { detectNeedsLocalization, localizeAndProofreadBatch, LocalizableProductPayload } from '../utils/productLocalizationAI';
+import { NO_IMAGE_PLACEHOLDER_SVG } from '../utils/productImageHelper';
+import { normalizeCategoryAliasKey } from '../utils/categoryTreeSync';
+import { runCategoryTreeAutoSyncAdvisor, CategoryTreeAutoSyncResult } from '../utils/aiCategoryTreeHelper';
+import { OperationProgressBar, OperationProgressState } from './OperationProgressBar';
 
 const sanitizeFirestoreId = (raw: string): string => {
-  const cleaned = (raw || '').trim().replace(/[\/\s]+/g, '-').replace(/[^a-zA-Z0-9\-_.ء-ي]/g, '');
+  const cleaned = (raw || '')
+    .trim()
+    .replace(/#/g, 'HASH-')
+    .replace(/[\/\s]+/g, '-')
+    .replace(/[^a-zA-Z0-9\-_.ء-ي]/g, '')
+    .replace(/-+/g, '-');
   return cleaned.length > 0 ? cleaned : `prod-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 };
 
@@ -92,8 +105,107 @@ export const ExcelProductSyncModal: React.FC<ExcelProductSyncModalProps> = ({
   const [isRestoringBackup, setIsRestoringBackup] = useState(false);
   const [isLocalizingAI, setIsLocalizingAI] = useState(false);
   const [aiLocalizeProgress, setAiLocalizeProgress] = useState<{ done: number; total: number } | null>(null);
-  const [autoLocalizeBeforeSave, setAutoLocalizeBeforeSave] = useState(true);
+  const [autoLocalizeBeforeSave, setAutoLocalizeBeforeSave] = useState(false);
   const [aiLocalizedCount, setAiLocalizedCount] = useState<number>(0);
+  const [previewLimit, setPreviewLimit] = useState<number>(5000);
+  const [parseMeta, setParseMeta] = useState<{ rawTotalRows: number; skippedRows: SkippedExcelRow[] } | null>(null);
+  const [showSkippedDetails, setShowSkippedDetails] = useState(false);
+  const [showAllTreeSections, setShowAllTreeSections] = useState(false);
+  const [isSyncingTreeWithAI, setIsSyncingTreeWithAI] = useState(false);
+  const [treeAdvisorReport, setTreeAdvisorReport] = useState<CategoryTreeAutoSyncResult | null>(null);
+  const [treeSyncVersion, setTreeSyncVersion] = useState(0);
+  const [operationProgress, setOperationProgress] = useState<OperationProgressState | null>(null);
+
+  const categoryTreeAudit = useMemo(() => {
+    if (!parsedRows || parsedRows.length === 0) return null;
+    return analyzeUploadedCategoriesTree(parsedRows);
+  }, [parsedRows, treeSyncVersion]);
+
+  const handleAutoSyncMissingCategoriesWithAdvisor = async () => {
+    if (!categoryTreeAudit || categoryTreeAudit.missingSections.length === 0 || isSyncingTreeWithAI) return;
+    setIsSyncingTreeWithAI(true);
+    setOperationProgress({
+      status: 'running',
+      title: lang === 'ar'
+        ? `جاري تحليل وإضافة ${categoryTreeAudit.missingSections.length} قسم عبر المستشار الذكي...`
+        : `${categoryTreeAudit.missingSections.length} eksik kategori Akıllı Danışman ile işleniyor...`,
+      detail: lang === 'ar' ? 'يتم اختيار المظلة المناسبة وحفظ الأقسام الجديدة في قاعدة البيانات' : 'Uygun üst kategori seçiliyor ve kaydediliyor',
+    });
+    try {
+      const sampleProductsBySection = new Map<string, string[]>();
+      for (const row of parsedRows) {
+        if (!row.subCatName) continue;
+        const { sectionName } = splitEffectiveCategoryPath(row.subCatName);
+        const key = normalizeCategoryAliasKey(sectionName);
+        if (!key) continue;
+        const list = sampleProductsBySection.get(key) || [];
+        const cleanTitle = (row.nameAr || row.nameTr || '').replace(/^⬅️?\s*/g, '').trim();
+        if (cleanTitle && list.length < 5 && !list.includes(cleanTitle)) {
+          list.push(cleanTitle);
+          sampleProductsBySection.set(key, list);
+        }
+      }
+
+      const result = await runCategoryTreeAutoSyncAdvisor({
+        missingSections: categoryTreeAudit.missingSections,
+        sampleProductsBySection,
+      });
+
+      const updatedRows = parsedRows.map((row) => {
+        if (!row.subCatName) return row;
+        const { sectionName } = splitEffectiveCategoryPath(row.subCatName);
+        const key = normalizeCategoryAliasKey(sectionName);
+        const advisorCatId =
+          result.sectionToCatIdMap.get(key) ||
+          result.sectionToCatIdMap.get(sectionName) ||
+          inferCategoryIdFromSubCat(row.subCatName);
+        if (advisorCatId && advisorCatId !== row.catId) {
+          return { ...row, catId: advisorCatId };
+        }
+        return row;
+      });
+
+      setParsedRows(updatedRows);
+      setValidationSummary(validateProductExcelRows(updatedRows, products));
+      setTreeSyncVersion((v) => v + 1);
+      setTreeAdvisorReport(result);
+
+      const doneMsgAr = `تم تحديث شجرة المتجر تلقائياً: إضافة ${result.createdCount} قسم جديد، تحديث ${result.renamedCount}، وربط ${result.mappedCount} قسم بنجاح ✓`;
+      const doneMsgTr = `Mağaza ağacı güncellendi: ${result.createdCount} yeni, ${result.renamedCount} güncellenen, ${result.mappedCount} eşleştirilen kategori ✓`;
+      setOperationProgress({
+        status: 'success',
+        title: lang === 'ar' ? doneMsgAr : doneMsgTr,
+        detail: result.summaryAr,
+        current: result.decisions.length,
+        total: result.decisions.length || 1,
+        percent: 100,
+      });
+
+      safeToast(lang === 'ar' ? `✨ ${doneMsgAr}` : `✨ ${doneMsgTr}`, 'success');
+    } catch (err: any) {
+      const msg =
+        err?.message ||
+        (lang === 'ar'
+          ? 'تعذر تحديث شجرة الأقسام عبر المستشار الذكي حالياً.'
+          : 'Akıllı danışman kategori ağacını güncelleyemedi.');
+      setOperationProgress({
+        status: 'error',
+        title: lang === 'ar' ? 'تعذر تحديث شجرة الأقسام' : 'Kategori ağacı güncellenemedi',
+        detail: msg,
+      });
+      safeToast(`⚠️ ${msg}`, 'error');
+    } finally {
+      setIsSyncingTreeWithAI(false);
+    }
+  };
+  const [publishReport, setPublishReport] = useState<{
+    totalProducts: number;
+    totalVariants: number;
+    totalRows: number;
+    duplicatesHandled: { sku: string; assignedId: string; nameAr: string }[];
+    byCategory: { catId: number; nameAr: string; nameTr: string; count: number; variantsCount: number }[];
+    items: { order: number; sku: string; nameAr: string; nameTr: string; catNameAr: string; catNameTr: string; price?: number; variantsCount: number }[];
+  } | null>(null);
   const [webhookStatus, setWebhookStatus] = useState<{
     checked: boolean;
     testing: boolean;
@@ -156,14 +268,112 @@ export const ExcelProductSyncModal: React.FC<ExcelProductSyncModalProps> = ({
     }
   };
 
+  const LOCAL_BACKUP_KEY = 'alaa_products_backups_v1';
+
+  const saveLocalProductsBackup = (currentProducts: Product[], reason: string) => {
+    try {
+      const snapshot = {
+        id: `backup_${Date.now()}`,
+        createdAt: new Date().toISOString(),
+        reason,
+        count: currentProducts.length,
+        products: currentProducts
+      };
+      let existing: any[] = [];
+      try {
+        const raw = localStorage.getItem(LOCAL_BACKUP_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) existing = parsed;
+        }
+      } catch {
+        existing = [];
+      }
+      const next = [snapshot, ...existing].slice(0, 3);
+      try {
+        localStorage.setItem(LOCAL_BACKUP_KEY, JSON.stringify(next));
+      } catch {
+        // Fallback to keeping only the single latest snapshot if storage quota is tight
+        try {
+          localStorage.setItem(LOCAL_BACKUP_KEY, JSON.stringify([snapshot]));
+        } catch {}
+      }
+      return snapshot;
+    } catch {
+      return null;
+    }
+  };
+
+  const getLatestLocalProductsBackup = (): { id: string; createdAt: string; reason: string; count: number; products: Product[] } | null => {
+    try {
+      const raw = localStorage.getItem(LOCAL_BACKUP_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length > 0 && Array.isArray(parsed[0]?.products)) {
+        return parsed[0];
+      }
+    } catch {}
+    return null;
+  };
+
   const handleRestoreLastBackup = async () => {
     const confirmMsg = lang === 'ar'
-      ? '↩️ تراجع عن آخر مزامنة:\n\nهل تريد استعادة النسخة الاحتياطية الأخيرة للمنتجات من قاعدة البيانات (products_backups)؟'
+      ? '↩️ تراجع عن آخر مزامنة:\n\nهل تريد استعادة النسخة الاحتياطية الأخيرة للمنتجات؟'
       : '↩️ Son Eşitlemeyi Geri Al:\n\nSon ürün yedeğini geri yüklemek istediğinizden emin misiniz?';
     if (!window.confirm(confirmMsg)) return;
 
     setIsRestoringBackup(true);
     try {
+      const localBackup = getLatestLocalProductsBackup();
+      if (localBackup && localBackup.products.length > 0) {
+        setOperationProgress({
+          status: 'running',
+          title: lang === 'ar' ? 'جاري استعادة النسخة الاحتياطية إلى قاعدة البيانات...' : 'Yedek veritabanına geri yükleniyor...',
+          detail: lang === 'ar' ? `عدد المنتجات: ${localBackup.products.length}` : `${localBackup.products.length} ürün`,
+          current: 0,
+          total: localBackup.products.length,
+          percent: 5,
+        });
+        await saveProductsBatchToFirestore(localBackup.products, (info) => {
+          setOperationProgress({
+            status: 'running',
+            title: lang === 'ar'
+              ? `جاري استعادة المنتجات (${info.current} من ${info.total})...`
+              : `Ürünler geri yükleniyor (${info.current}/${info.total})...`,
+            detail: lang === 'ar'
+              ? `الدفعة ${info.batchIndex} من ${info.totalBatches}`
+              : `Grup ${info.batchIndex}/${info.totalBatches}`,
+            current: info.current,
+            total: info.total,
+            percent: info.percent,
+          });
+        });
+        PRODUCTS_DB.length = 0;
+        PRODUCTS_DB.push(...localBackup.products);
+        try {
+          localStorage.setItem('alaa_cached_products', JSON.stringify(PRODUCTS_DB));
+          localStorage.setItem('alaa_last_sync_timestamp', String(Date.now()));
+        } catch {}
+        setOperationProgress({
+          status: 'success',
+          title: lang === 'ar'
+            ? `تم التراجع بنجاح واستعادة ${localBackup.products.length} منتج من النسخة الاحتياطية ✓`
+            : `${localBackup.products.length} ürün yedekten geri yüklendi ✓`,
+          detail: localBackup.id,
+          current: localBackup.products.length,
+          total: localBackup.products.length,
+          percent: 100,
+        });
+        safeToast(
+          lang === 'ar'
+            ? `↩️ تم التراجع بنجاح واستعادة ${localBackup.products.length} منتج من النسخة الاحتياطية (${localBackup.id})!`
+            : `↩️ ${localBackup.products.length} ürün yedekten geri yüklendi!`,
+          'success'
+        );
+        if (onProductsUpdated) onProductsUpdated();
+        return;
+      }
+
       const res = await authFetch('/api/products/restore-backup', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -498,19 +708,45 @@ export const ExcelProductSyncModal: React.FC<ExcelProductSyncModalProps> = ({
     setUploadedFileName(file.name);
     setIsProcessing(true);
     setAuditLogInfo(null);
+    setTreeAdvisorReport(null);
+    setOperationProgress({
+      status: 'running',
+      title: lang === 'ar' ? `جاري قراءة وتحليل ملف الإكسل (${file.name})...` : `Excel dosyası okunuyor (${file.name})...`,
+      detail: lang === 'ar' ? 'يتم فحص الأعمدة والأسعار وتصنيف الأقسام تلقائياً' : 'Sütunlar, fiyatlar ve kategoriler analiz ediliyor',
+      percent: 35,
+    });
 
     try {
-      const { rows, errors } = await parseExcelFile(file);
+      const { rows, errors, skippedRows, rawTotalRows } = await parseExcelFile(file);
       if (errors.length > 0 && rows.length === 0) {
+        setOperationProgress({
+          status: 'error',
+          title: lang === 'ar' ? 'تعذر قراءة الملف' : 'Dosya okunamadı',
+          detail: errors[0],
+        });
         safeToast(errors[0], 'error');
         return;
       }
       setParsedRows(rows);
+      setParseMeta({ rawTotalRows, skippedRows });
+      setShowSkippedDetails(false);
       const summary = validateProductExcelRows(rows, products);
       setValidationSummary(summary);
       setAdminApproved(false);
 
       if (rows.length > 0) {
+        setOperationProgress({
+          status: 'success',
+          title: lang === 'ar'
+            ? `تمت قراءة وتحليل ${rows.length} صف من (${file.name}) بنجاح ✓`
+            : `${rows.length} ürün satırı okundu (${file.name}) ✓`,
+          detail: lang === 'ar'
+            ? `صالح للاعتماد: ${summary.validRowsCount} | أخطاء: ${summary.errorsCount} — راجع الجدول ثم اضغط اعتماد الحفظ`
+            : `Geçerli: ${summary.validRowsCount} | Hata: ${summary.errorsCount}`,
+          current: rows.length,
+          total: rows.length,
+          percent: 100,
+        });
         safeToast(
           lang === 'ar'
             ? `🔍 تم استخراج ${rows.length} صف من (${file.name})! راجع بطاقات الإحصاء وقائمة الأخطاء أدناه.`
@@ -520,6 +756,11 @@ export const ExcelProductSyncModal: React.FC<ExcelProductSyncModalProps> = ({
       }
     } catch (err: any) {
       console.error('File parsing error:', err);
+      setOperationProgress({
+        status: 'error',
+        title: lang === 'ar' ? 'فشل في قراءة ملف الإكسل' : 'Dosya okunamadı',
+        detail: err?.message || '',
+      });
       safeToast(lang === 'ar' ? '⚠️ فشل في قراءة ملف الإكسل' : 'Dosya okunamadı', 'error');
     } finally {
       setIsProcessing(false);
@@ -545,17 +786,44 @@ export const ExcelProductSyncModal: React.FC<ExcelProductSyncModalProps> = ({
 
     setIsFetchingSheet(true);
     setAuditLogInfo(null);
+    setTreeAdvisorReport(null);
+    setOperationProgress({
+      status: 'running',
+      title: lang === 'ar' ? 'جاري سحب البيانات من Google Sheets وتحليلها...' : 'Google Sheets verileri çekiliyor...',
+      detail: lang === 'ar' ? 'يتم الاتصال بالجدول ومطابقة الأعمدة والأسعار' : 'Tabloya bağlanılıyor ve sütunlar analiz ediliyor',
+      percent: 40,
+    });
     try {
-      const { rows, errors } = await fetchGoogleSheetCsv(googleSheetUrl);
+      const { rows, errors, skippedRows, rawTotalRows } = await fetchGoogleSheetCsv(googleSheetUrl);
       if (errors.length > 0 && rows.length === 0) {
+        setOperationProgress({
+          status: 'error',
+          title: lang === 'ar' ? 'تعذر سحب البيانات من Google Sheets' : 'Google Sheets okunamadı',
+          detail: errors[0],
+        });
         safeToast(errors[0], 'error');
         return;
       }
       setParsedRows(rows);
+      setParseMeta(rawTotalRows ? { rawTotalRows, skippedRows: skippedRows || [] } : null);
+      setShowSkippedDetails(false);
       setUploadedFileName('Google Sheets Live Data');
       const summary = validateProductExcelRows(rows, products);
       setValidationSummary(summary);
       setAdminApproved(false);
+
+      setOperationProgress({
+        status: 'success',
+        title: lang === 'ar'
+          ? `تم سحب وتحليل ${rows.length} منتج من Google Sheets بنجاح ✓`
+          : `Google Sheets'ten ${rows.length} ürün çekildi ✓`,
+        detail: lang === 'ar'
+          ? `صالح للاعتماد: ${summary.validRowsCount} | أخطاء: ${summary.errorsCount}`
+          : `Geçerli: ${summary.validRowsCount} | Hata: ${summary.errorsCount}`,
+        current: rows.length,
+        total: rows.length,
+        percent: 100,
+      });
 
       safeToast(
         lang === 'ar'
@@ -565,6 +833,11 @@ export const ExcelProductSyncModal: React.FC<ExcelProductSyncModalProps> = ({
       );
     } catch (err: any) {
       console.error('Google sheet sync error:', err);
+      setOperationProgress({
+        status: 'error',
+        title: lang === 'ar' ? 'حدث خطأ أثناء المزامنة مع Google Sheets' : 'Google senkronizasyon hatası',
+        detail: err?.message || '',
+      });
       safeToast(lang === 'ar' ? '⚠️ حدث خطأ أثناء المزامنة مع جوجل' : 'Google senkronizasyon hatası', 'error');
     } finally {
       setIsFetchingSheet(false);
@@ -587,18 +860,21 @@ export const ExcelProductSyncModal: React.FC<ExcelProductSyncModalProps> = ({
 
     setAuditLogInfo(null);
     setPasteParseError(null);
-    const { rows, errors } = parseRawCsvText(pasteText);
+    const { rows, errors, skippedRows, rawTotalRows } = parseRawCsvText(pasteText);
     if (rows.length === 0) {
       const errMsg = errors[0] || (lang === 'ar'
         ? 'لم يتم العثور على صفوف منتجات صالحة. تأكد من النسخ مباشرة من خلايا Excel أو Google Sheets (من العمود A).'
         : 'Geçerli ürün satırı bulunamadı. Lütfen Excel veya Google Sheets hücrelerinden doğrudan kopyalayın.');
       setPasteParseError(errMsg);
       setParsedRows([]);
+      setParseMeta(null);
       setValidationSummary(null);
       safeToast(errMsg, 'error');
       return;
     }
     setParsedRows(rows);
+    setParseMeta({ rawTotalRows, skippedRows });
+    setShowSkippedDetails(false);
     setUploadedFileName('Pasted Table Content');
     const summary = validateProductExcelRows(rows, products);
     setValidationSummary(summary);
@@ -642,6 +918,7 @@ export const ExcelProductSyncModal: React.FC<ExcelProductSyncModalProps> = ({
         descAr: loc.descAr?.trim() || r.descAr,
         descTr: loc.descTr?.trim() || r.descTr,
         expandedDescAr: loc.expandedDescAr?.trim() || r.expandedDescAr,
+        expandedDescTr: loc.expandedDescTr?.trim() || r.expandedDescTr,
         material: loc.material?.trim() || r.material,
         specifications: loc.specifications?.trim() || r.specifications,
         fileInstructions: loc.fileInstructions?.trim() || r.fileInstructions,
@@ -670,6 +947,7 @@ export const ExcelProductSyncModal: React.FC<ExcelProductSyncModalProps> = ({
         descAr: r.descAr,
         descTr: r.descTr,
         expandedDescAr: r.expandedDescAr,
+        expandedDescTr: r.expandedDescTr,
         material: r.material,
         specifications: r.specifications,
         fileInstructions: r.fileInstructions,
@@ -693,15 +971,43 @@ export const ExcelProductSyncModal: React.FC<ExcelProductSyncModalProps> = ({
 
     setIsLocalizingAI(true);
     setAiLocalizeProgress({ done: 0, total: targetPayloads.length });
+    setOperationProgress({
+      status: 'running',
+      title: lang === 'ar' ? 'جاري الترجمة والتدقيق الإملائي بالذكاء الاصطناعي...' : 'Yapay zeka ile çeviri ve kontrol yapılıyor...',
+      detail: lang === 'ar' ? 'تتم معالجة الأسماء والأوصاف بين العربية والتركية' : 'Arapça ve Türkçe metinler işleniyor',
+      current: 0,
+      total: targetPayloads.length,
+      percent: 5,
+    });
     try {
       const localizedMap = await localizeAndProofreadBatch(targetPayloads, (done, total) => {
         setAiLocalizeProgress({ done, total });
+        setOperationProgress({
+          status: 'running',
+          title: lang === 'ar'
+            ? `جاري الترجمة والتدقيق (${done} من ${total})...`
+            : `Çeviri ve kontrol (${done}/${total})...`,
+          detail: lang === 'ar' ? 'لا تغلق النافذة — التقدم يتحدث تلقائياً' : 'İlerleme canlı olarak güncelleniyor',
+          current: done,
+          total,
+          percent: total > 0 ? Math.round((done / total) * 100) : 0,
+        });
       });
       const updatedRows = applyLocalizedMapToRows(parsedRows, localizedMap);
       setParsedRows(updatedRows);
       const nextSummary = validateProductExcelRows(updatedRows, products);
       setValidationSummary(nextSummary);
       setAiLocalizedCount(localizedMap.size);
+      setOperationProgress({
+        status: 'success',
+        title: lang === 'ar'
+          ? `تم ترجمة وتدقيق ${localizedMap.size} صف إملائياً بنجاح ✓`
+          : `${localizedMap.size} satır başarıyla çevrildi ve düzeltildi ✓`,
+        detail: lang === 'ar' ? 'أصبحت الصفوف جاهزة للاعتماد والحفظ في قاعدة البيانات' : 'Satırlar veritabanına kaydedilmeye hazır',
+        current: localizedMap.size,
+        total: targetPayloads.length,
+        percent: 100,
+      });
       safeToast(
         lang === 'ar'
           ? `✨ تم ترجمة وتدقيق ${localizedMap.size} صف إملائياً بين العربية والتركية بنجاح! يمكنك مراجعة الجدول الآن.`
@@ -709,6 +1015,11 @@ export const ExcelProductSyncModal: React.FC<ExcelProductSyncModalProps> = ({
         'success'
       );
     } catch (err: any) {
+      setOperationProgress({
+        status: 'error',
+        title: lang === 'ar' ? 'تعذر إتمام الترجمة والتدقيق' : 'Çeviri hatası',
+        detail: err?.message || '',
+      });
       safeToast(
         lang === 'ar'
           ? `⚠️ تعذر إتمام الترجمة والتدقيق: ${err?.message || 'خطأ غير معروف'}`
@@ -746,6 +1057,16 @@ export const ExcelProductSyncModal: React.FC<ExcelProductSyncModalProps> = ({
     setIsProcessing(true);
     let rowsToCommit = validationSummary.validRowsToCommit;
     setSaveProgress({ current: 0, total: rowsToCommit.length });
+    setOperationProgress({
+      status: 'running',
+      title: lang === 'ar'
+        ? `جاري تجهيز وتدقيق ${rowsToCommit.length} صف للحفظ...`
+        : `${rowsToCommit.length} satır kayıt için hazırlanıyor...`,
+      detail: lang === 'ar' ? 'المرحلة 1/3: تجميع المنتجات الرئيسية وربط المتغيرات' : 'Aşama 1/3: Ürünler ve varyantlar düzenleniyor',
+      current: 0,
+      total: rowsToCommit.length,
+      percent: 6,
+    });
 
     try {
       // Automatically translate & proofread any row that still has Turkish-in-Arabic or missing Arabic/Turkish
@@ -761,6 +1082,7 @@ export const ExcelProductSyncModal: React.FC<ExcelProductSyncModalProps> = ({
               descAr: r.descAr,
               descTr: r.descTr,
               expandedDescAr: r.expandedDescAr,
+              expandedDescTr: r.expandedDescTr,
               material: r.material,
               specifications: r.specifications,
               fileInstructions: r.fileInstructions,
@@ -781,6 +1103,14 @@ export const ExcelProductSyncModal: React.FC<ExcelProductSyncModalProps> = ({
               setAiLocalizeProgress({ done, total });
             });
             rowsToCommit = applyLocalizedMapToRows(rowsToCommit, localizedMap);
+          } catch (aiErr: any) {
+            console.warn('[ExcelSync] Optional pre-save AI localization skipped due to error:', aiErr?.message || aiErr);
+            safeToast(
+              lang === 'ar'
+                ? '⚠️ تم تجاوز الترجمة التلقائية مؤقتاً ومتابعة نشر المنتجات مباشرة — يمكنك الترجمة لاحقاً من لوحة المنتجات.'
+                : '⚠️ Otomatik çeviri atlandı, ürünler doğrudan kaydediliyor.',
+              'info'
+            );
           } finally {
             setIsLocalizingAI(false);
             setAiLocalizeProgress(null);
@@ -788,34 +1118,57 @@ export const ExcelProductSyncModal: React.FC<ExcelProductSyncModalProps> = ({
         }
       }
 
-      const defaultImg = 'https://images.unsplash.com/photo-1572021335469-31706a17aaef?w=600&q=80';
+      const defaultImg = '';
       const parentAndSingleMap = new Map<string, Product>();
+      const parentBySkuLookup = new Map<string, Product>();
+      const usedProdIdsInBatch = new Set<string>();
+      const skuCountInBatch = new Map<string, number>();
+      const duplicatesHandled: { sku: string; assignedId: string; nameAr: string }[] = [];
       const rawVariantsToAttach: any[] = [];
+
+      const allocateUniqueProdId = (baseId: string, cleanSkuStr: string, nameArStr: string): string => {
+        if (!usedProdIdsInBatch.has(baseId)) {
+          usedProdIdsInBatch.add(baseId);
+          return baseId;
+        }
+        let suffix = 2;
+        while (usedProdIdsInBatch.has(`${baseId}-${suffix}`)) {
+          suffix++;
+        }
+        const uniqueId = `${baseId}-${suffix}`;
+        usedProdIdsInBatch.add(uniqueId);
+        duplicatesHandled.push({ sku: cleanSkuStr || baseId, assignedId: uniqueId, nameAr: nameArStr || cleanSkuStr });
+        return uniqueId;
+      };
 
       for (let i = 0; i < rowsToCommit.length; i++) {
         const row = rowsToCommit[i];
         const cleanSku = (row.sku || '').trim();
-        const primarySkuPart = cleanSku.includes('/') ? cleanSku.split('/')[0].trim() : cleanSku;
+        const skuUpper = cleanSku.toUpperCase();
+        const prevOccurrences = skuUpper ? (skuCountInBatch.get(skuUpper) || 0) : 0;
+        if (skuUpper) skuCountInBatch.set(skuUpper, prevOccurrences + 1);
+        const isDuplicateInThisBatch = prevOccurrences > 0;
+
         const cleanParentSku = (row.parentSku && row.parentSku.trim() !== '' && row.parentSku.trim() !== '-')
           ? row.parentSku.trim()
           : undefined;
-        const isParentRow = row.productType === 'parent' || cleanSku.toUpperCase().endsWith('-SERIES');
+        const isParentRow = row.productType === 'parent' || skuUpper.endsWith('-SERIES');
         const isVariantRow = !isParentRow && (
           row.productType === 'variant' ||
           Boolean(cleanParentSku) ||
           (row.nameAr && (row.nameAr.trim().startsWith('⬅️') || row.nameAr.trim().startsWith('⬅')))
         );
 
-        const existing = products.find(
-          (p) =>
-            p.id === cleanSku ||
-            p.sku === cleanSku ||
-            p.id === primarySkuPart ||
-            (row.nameAr && p.nameAr.toLowerCase() === row.nameAr.toLowerCase()) ||
-            (row.nameTr && p.nameTr.toLowerCase() === row.nameTr.toLowerCase())
-        );
+        const safeFromCleanSku = cleanSku ? sanitizeFirestoreId(cleanSku) : '';
+        const existing = !isDuplicateInThisBatch
+          ? products.find(
+              (p) =>
+                (cleanSku && (p.id === cleanSku || p.sku === cleanSku || p.id === safeFromCleanSku))
+            )
+          : undefined;
 
-        const prodId = sanitizeFirestoreId(existing?.id || primarySkuPart || cleanSku || `prod-${Date.now()}-${i}`);
+        const baseProdId = sanitizeFirestoreId(existing?.id || cleanSku || `prod-${Date.now()}-${i}`);
+        const rowSortOrder = row.rowNumber || (i + 1);
 
         const keywordsList = row.keywords
           ? row.keywords.split(',').map((k) => k.trim()).filter(Boolean)
@@ -828,10 +1181,21 @@ export const ExcelProductSyncModal: React.FC<ExcelProductSyncModalProps> = ({
         );
 
         if (isVariantRow && cleanParentSku) {
+          const variantId = isDuplicateInThisBatch
+            ? `${cleanSku || baseProdId}__r${rowSortOrder}`
+            : (cleanSku || baseProdId);
+          if (isDuplicateInThisBatch) {
+            duplicatesHandled.push({
+              sku: cleanSku || baseProdId,
+              assignedId: variantId,
+              nameAr: (row.nameAr || '').replace(/^⬅️?\s*/g, '').trim()
+            });
+          }
           rawVariantsToAttach.push({
-            id: cleanSku || prodId,
-            sku: cleanSku || prodId,
+            id: variantId,
+            sku: cleanSku || baseProdId,
             parentSku: cleanParentSku,
+            sortOrder: rowSortOrder,
             nameAr: (row.nameAr || '').replace(/^⬅️?\s*/g, '').trim(),
             nameTr: (row.nameTr || '').replace(/^⬅️?\s*/g, '').trim(),
             price: row.price,
@@ -869,7 +1233,11 @@ export const ExcelProductSyncModal: React.FC<ExcelProductSyncModalProps> = ({
             internalNotes: row.internalNotes || existing?.internalNotes,
             printType: row.printType || existing?.printType,
             expandedDescAr: row.expandedDescAr || existing?.expandedDescAr,
+            expandedDescTr: row.expandedDescTr || existing?.expandedDescTr,
             devNotes: row.devNotes || existing?.devNotes,
+            hasDesignTemplate: row.hasDesignTemplate !== undefined ? row.hasDesignTemplate : existing?.hasDesignTemplate,
+            enableTemplateDownload: row.hasDesignTemplate !== undefined ? row.hasDesignTemplate : existing?.enableTemplateDownload,
+            designTemplateUrl: row.designTemplateUrl || existing?.designTemplateUrl,
             image: row.image || existing?.image || defaultImg,
             pricingMode: determinedPricingMode,
             descAr: row.descAr || existing?.descAr || '',
@@ -877,6 +1245,7 @@ export const ExcelProductSyncModal: React.FC<ExcelProductSyncModalProps> = ({
             catId: row.catId || existing?.catId || 1
           });
         } else {
+          const prodId = allocateUniqueProdId(baseProdId, cleanSku, row.nameAr);
           const prodToSave: Product = {
             id: prodId,
             sku: cleanSku || prodId,
@@ -884,6 +1253,7 @@ export const ExcelProductSyncModal: React.FC<ExcelProductSyncModalProps> = ({
             productType: isParentRow ? 'parent' : 'single',
             subCatName: row.subCatName || existing?.subCatName,
             catId: row.catId || existing?.catId || 1,
+            sortOrder: rowSortOrder,
             nameAr: row.nameAr,
             nameTr: row.nameTr,
             descAr: row.descAr || existing?.descAr || '',
@@ -923,8 +1293,12 @@ export const ExcelProductSyncModal: React.FC<ExcelProductSyncModalProps> = ({
             internalNotes: row.internalNotes || existing?.internalNotes,
             printType: row.printType || existing?.printType,
             expandedDescAr: row.expandedDescAr || existing?.expandedDescAr,
+            expandedDescTr: row.expandedDescTr || existing?.expandedDescTr,
             devNotes: row.devNotes || existing?.devNotes,
             marketingBadges: row.marketingBadges || existing?.marketingBadges,
+            hasDesignTemplate: row.hasDesignTemplate !== undefined ? row.hasDesignTemplate : existing?.hasDesignTemplate,
+            enableTemplateDownload: row.hasDesignTemplate !== undefined ? row.hasDesignTemplate : existing?.enableTemplateDownload,
+            designTemplateUrl: row.designTemplateUrl || existing?.designTemplateUrl,
             image: row.image || existing?.image || defaultImg,
             pricingMode: determinedPricingMode,
             keywords: keywordsList as any,
@@ -932,23 +1306,31 @@ export const ExcelProductSyncModal: React.FC<ExcelProductSyncModalProps> = ({
             variants: existing?.variants ? [...existing.variants] : []
           };
 
-          parentAndSingleMap.set(cleanSku || prodId, prodToSave);
+          parentAndSingleMap.set(prodId, prodToSave);
+          if (cleanSku && !parentBySkuLookup.has(cleanSku)) {
+            parentBySkuLookup.set(cleanSku, prodToSave);
+          }
+          if (!parentBySkuLookup.has(prodId)) {
+            parentBySkuLookup.set(prodId, prodToSave);
+          }
         }
       }
 
       // Attach variants to their parent products (either in this import batch or existing in catalog)
+      let attachedVariantsCount = 0;
       rawVariantsToAttach.forEach((v) => {
-        let parent = parentAndSingleMap.get(v.parentSku);
+        let parent = parentBySkuLookup.get(v.parentSku) || parentAndSingleMap.get(sanitizeFirestoreId(v.parentSku));
         if (!parent) {
           const existingParent = products.find(p => p.sku === v.parentSku || p.id === v.parentSku);
           if (existingParent) {
             parent = { ...existingParent, variants: existingParent.variants ? [...existingParent.variants] : [] };
-            parentAndSingleMap.set(v.parentSku, parent);
+            parentAndSingleMap.set(parent.id, parent);
+            parentBySkuLookup.set(v.parentSku, parent);
           }
         }
         if (parent) {
           if (!parent.variants) parent.variants = [];
-          const varIdx = parent.variants.findIndex(x => x.id === v.id || x.sku === v.sku);
+          const varIdx = parent.variants.findIndex(x => x.id === v.id);
           const varObj = {
             id: v.id,
             sku: v.sku,
@@ -971,7 +1353,11 @@ export const ExcelProductSyncModal: React.FC<ExcelProductSyncModalProps> = ({
             internalNotes: v.internalNotes || parent.internalNotes,
             printType: v.printType || parent.printType,
             expandedDescAr: v.expandedDescAr || parent.expandedDescAr,
+            expandedDescTr: v.expandedDescTr || parent.expandedDescTr,
             devNotes: v.devNotes || parent.devNotes,
+            hasDesignTemplate: v.hasDesignTemplate !== undefined ? v.hasDesignTemplate : parent.hasDesignTemplate,
+            enableTemplateDownload: v.enableTemplateDownload !== undefined ? v.enableTemplateDownload : parent.enableTemplateDownload,
+            designTemplateUrl: v.designTemplateUrl || parent.designTemplateUrl,
             supplierTurmatsanCostTRY: v.supplierTurmatsanCostTRY,
             supplierToramanCostTRY: v.supplierToramanCostTRY,
             supplierSentezCostTRY: v.supplierSentezCostTRY,
@@ -995,6 +1381,7 @@ export const ExcelProductSyncModal: React.FC<ExcelProductSyncModalProps> = ({
           } else {
             parent.variants.push(varObj);
           }
+          attachedVariantsCount++;
           if (v.price && v.price > 0) {
             if (!parent.price || parent.price <= 0 || v.price < parent.price) {
               parent.price = v.price;
@@ -1004,13 +1391,15 @@ export const ExcelProductSyncModal: React.FC<ExcelProductSyncModalProps> = ({
             }
           }
         } else {
-          // Fallback if parent SKU does not exist: save as standalone product
-          parentAndSingleMap.set(v.sku || v.id, {
-            id: sanitizeFirestoreId(v.sku || v.id),
+          // Fallback if parent SKU does not exist: save as standalone product with unique ID
+          const fallbackId = allocateUniqueProdId(sanitizeFirestoreId(v.sku || v.id), v.sku || v.id, v.nameAr);
+          parentAndSingleMap.set(fallbackId, {
+            id: fallbackId,
             sku: v.sku,
             parentSku: v.parentSku,
             productType: 'single',
             catId: v.catId,
+            sortOrder: v.sortOrder,
             nameAr: v.nameAr,
             nameTr: v.nameTr,
             descAr: v.descAr,
@@ -1032,6 +1421,7 @@ export const ExcelProductSyncModal: React.FC<ExcelProductSyncModalProps> = ({
             internalNotes: v.internalNotes,
             printType: v.printType,
             expandedDescAr: v.expandedDescAr,
+            expandedDescTr: v.expandedDescTr,
             devNotes: v.devNotes,
             supplierTurmatsanCostTRY: v.supplierTurmatsanCostTRY,
             supplierToramanCostTRY: v.supplierToramanCostTRY,
@@ -1053,23 +1443,64 @@ export const ExcelProductSyncModal: React.FC<ExcelProductSyncModalProps> = ({
         }
       });
 
-      const prodsToSave: Product[] = Array.from(parentAndSingleMap.values());
+      const prodsToSave: Product[] = Array.from(parentAndSingleMap.values()).sort(
+        (a, b) => (a.sortOrder ?? 999999) - (b.sortOrder ?? 999999)
+      );
 
-      // Create automatic backup in products_backups before committing changes
-      await authFetch('/api/products/backup', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ reason: `excel_import:${uploadedFileName || 'manual'}` })
-      }).catch(() => {});
+      // Save automatic pre-import backup snapshot locally (client-side; avoids Admin SDK permission errors on Starter Tier)
+      saveLocalProductsBackup(products, `excel_import:${uploadedFileName || 'manual'}`);
 
-      // Save valid products to Firestore in batches
-      await saveProductsBatchToFirestore(prodsToSave);
+      setSaveProgress({ current: 0, total: prodsToSave.length });
+      setOperationProgress({
+        status: 'running',
+        title: lang === 'ar'
+          ? `جاري حفظ ${prodsToSave.length} منتج (${rowsToCommit.length} صف) في قاعدة البيانات...`
+          : `${prodsToSave.length} ürün (${rowsToCommit.length} satır) veritabanına kaydediliyor...`,
+        detail: lang === 'ar'
+          ? 'المرحلة 2/3: إرسال الدفعات إلى السحابة بشكل متتابع'
+          : 'Aşama 2/3: Gruplar bulut veritabanına gönderiliyor',
+        current: 0,
+        total: prodsToSave.length,
+        percent: 12,
+      });
 
-      // Mutate PRODUCTS_DB in memory so all components reflect immediately
+      // Save valid products to Firestore in responsive chunks with real-time progress
+      await saveProductsBatchToFirestore(prodsToSave, (info) => {
+        const mappedPercent = Math.min(95, 12 + Math.round(info.percent * 0.83));
+        setSaveProgress({ current: info.current, total: info.total });
+        setOperationProgress({
+          status: 'running',
+          title: lang === 'ar'
+            ? `جاري الحفظ في قاعدة البيانات (${info.current} من ${info.total} منتج)...`
+            : `Veritabanına kaydediliyor (${info.current}/${info.total} ürün)...`,
+          detail: lang === 'ar'
+            ? `الدفعة ${info.batchIndex} من ${info.totalBatches} • ${info.stage === 'financials' ? 'حفظ التكاليف وأسعار المطابع' : 'حفظ بيانات المنتجات والمتغيرات'}`
+            : `Grup ${info.batchIndex}/${info.totalBatches} • ${info.stage === 'financials' ? 'Maliyetler kaydediliyor' : 'Ürün verileri kaydediliyor'}`,
+          current: info.current,
+          total: info.total,
+          percent: mappedPercent,
+        });
+      });
+
+      setOperationProgress({
+        status: 'running',
+        title: lang === 'ar' ? 'جاري تحديث الكتالوج وسجل التدقيق النهائي...' : 'Katalog ve denetim kaydı güncelleniyor...',
+        detail: lang === 'ar' ? 'المرحلة 3/3: مزامنة المتجر والذاكرة المحلية' : 'Aşama 3/3: Mağaza ve önbellek eşitleniyor',
+        current: prodsToSave.length,
+        total: prodsToSave.length,
+        percent: 97,
+      });
+
+      // Mutate PRODUCTS_DB in memory so all components reflect immediately in exact table order
       const map = new Map<string, Product>();
       products.forEach(p => map.set(p.id, p));
       prodsToSave.forEach(p => map.set(p.id, p));
-      const merged = Array.from(map.values()).sort((a, b) => (a.catId || 0) - (b.catId || 0));
+      const merged = Array.from(map.values()).sort((a, b) => {
+        const orderA = typeof a.sortOrder === 'number' ? a.sortOrder : 999999;
+        const orderB = typeof b.sortOrder === 'number' ? b.sortOrder : 999999;
+        if (orderA !== orderB) return orderA - orderB;
+        return (a.catId || 0) - (b.catId || 0);
+      });
       PRODUCTS_DB.length = 0;
       PRODUCTS_DB.push(...merged);
 
@@ -1079,10 +1510,42 @@ export const ExcelProductSyncModal: React.FC<ExcelProductSyncModalProps> = ({
         localStorage.setItem('alaa_last_sync_timestamp', String(Date.now()));
       } catch (e) {}
 
+      // Build category breakdown & ordered summary for the center-screen publish report modal
+      const catBreakdownMap = new Map<number, { catId: number; nameAr: string; nameTr: string; count: number; variantsCount: number }>();
+      const reportItems = prodsToSave.map((p, idx) => {
+        const catObj = CATEGORIES.find((c) => c.id === p.catId);
+        const catNameAr = catObj?.nameAr || `قسم #${p.catId}`;
+        const catNameTr = catObj?.nameTr || `Kategori #${p.catId}`;
+        const vCount = Array.isArray(p.variants) ? p.variants.length : 0;
+        const existingCat = catBreakdownMap.get(p.catId);
+        if (existingCat) {
+          existingCat.count += 1;
+          existingCat.variantsCount += vCount;
+        } else {
+          catBreakdownMap.set(p.catId, {
+            catId: p.catId,
+            nameAr: catNameAr,
+            nameTr: catNameTr,
+            count: 1,
+            variantsCount: vCount
+          });
+        }
+        return {
+          order: idx + 1,
+          sku: p.sku || p.id,
+          nameAr: p.nameAr,
+          nameTr: p.nameTr,
+          catNameAr,
+          catNameTr,
+          price: p.price,
+          variantsCount: vCount
+        };
+      });
+
       // Commit Audit Log to Firestore
       const currentUser = auth.currentUser;
-      const logDetailsAr = `استيراد كتالوج منتجات من ملف إكسل (${uploadedFileName || 'ملف إكسل'}): تم اعتماد وحفظ ${validationSummary.validRowsCount} منتج بنجاح (جديد: ${validationSummary.newProductsCount}، تحديث أسعار: ${validationSummary.updatedPricesCount}، تحديث صور: ${validationSummary.updatedImagesCount}). تم إيقاف واستبعاد ${validationSummary.errorsCount} خطأ و ${validationSummary.duplicateSkusCount} كود مكرر.`;
-      const logDetailsTr = `Excel ürün kataloğu içe aktarımı (${uploadedFileName || 'Excel Dosyası'}): ${validationSummary.validRowsCount} ürün onaylandı ve kaydedildi (Yeni: ${validationSummary.newProductsCount}, Fiyat Güncellemesi: ${validationSummary.updatedPricesCount}, Resim Güncellemesi: ${validationSummary.updatedImagesCount}). ${validationSummary.errorsCount} hata ve ${validationSummary.duplicateSkusCount} mükerrer kod hariç tutuldu.`;
+      const logDetailsAr = `استيراد كتالوج منتجات من ملف إكسل (${uploadedFileName || 'ملف إكسل'}): تم اعتماد ونشر ${prodsToSave.length} منتج رئيسي (${attachedVariantsCount} متغير، بإجمالي ${rowsToCommit.length} صف) بنجاح. تم التعامل مع ${duplicatesHandled.length} كود مكرر بمعرفات مستقلة.`;
+      const logDetailsTr = `Excel ürün kataloğu içe aktarımı (${uploadedFileName || 'Excel Dosyası'}): ${prodsToSave.length} ana ürün (${attachedVariantsCount} varyant, toplam ${rowsToCommit.length} satır) başarıyla yayınlandı.`;
 
       await saveActivityLogToFirestore({
         id: `audit_import_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
@@ -1105,10 +1568,23 @@ export const ExcelProductSyncModal: React.FC<ExcelProductSyncModalProps> = ({
         })
       );
 
+      setOperationProgress({
+        status: 'success',
+        title: lang === 'ar'
+          ? `تم حفظ ونشر ${prodsToSave.length} منتج رئيسي (${rowsToCommit.length} صف) في المتجر بنجاح ✓`
+          : `${prodsToSave.length} ana ürün (${rowsToCommit.length} satır) başarıyla kaydedildi ✓`,
+        detail: lang === 'ar'
+          ? `شامل ${attachedVariantsCount} متغير وتوزيع على ${catBreakdownMap.size} قسم — جميع المنتجات أصبحت فعالة ومحدثة في المتجر`
+          : `${attachedVariantsCount} varyant ve ${catBreakdownMap.size} kategoriye dağıtıldı`,
+        current: prodsToSave.length,
+        total: prodsToSave.length,
+        percent: 100,
+      });
+
       safeToast(
         lang === 'ar'
-          ? `✅ تم بنجاح اعتماد واستيراد ${prodsToSave.length} منتج وتسجيل العملية في سجل التدقيق والمراقبة (Audit Log)!`
-          : `✅ ${prodsToSave.length} ürün başarıyla kaydedildi ve denetim kaydına (Audit Log) işlendi!`,
+          ? `✅ تم نشر ${prodsToSave.length} منتج (${rowsToCommit.length} صف) بنجاح بنفس الترتيب!`
+          : `✅ ${prodsToSave.length} ürün (${rowsToCommit.length} satır) başarıyla yayınlandı!`,
         'success'
       );
 
@@ -1123,10 +1599,22 @@ export const ExcelProductSyncModal: React.FC<ExcelProductSyncModalProps> = ({
       setPasteText('');
       setUploadedFileName(null);
       setAdminApproved(false);
-      onClose();
+      setPublishReport({
+        totalProducts: prodsToSave.length,
+        totalVariants: attachedVariantsCount,
+        totalRows: rowsToCommit.length,
+        duplicatesHandled,
+        byCategory: Array.from(catBreakdownMap.values()),
+        items: reportItems
+      });
     } catch (err: any) {
       console.error('Apply import error:', err);
       const errMsg = err?.message || (lang === 'ar' ? 'خطأ غير معروف' : 'Bilinmeyen hata');
+      setOperationProgress({
+        status: 'error',
+        title: lang === 'ar' ? 'حدث خطأ أثناء حفظ المنتجات في قاعدة البيانات' : 'Ürünler kaydedilirken hata oluştu',
+        detail: errMsg,
+      });
       safeToast(lang === 'ar' ? `⚠️ حدث خطأ أثناء حفظ المنتجات: ${errMsg}` : `Kaydetme hatası: ${errMsg}`, 'error');
     } finally {
       setIsProcessing(false);
@@ -1138,79 +1626,73 @@ export const ExcelProductSyncModal: React.FC<ExcelProductSyncModalProps> = ({
     <div className={`bg-white rounded-3xl w-full border border-slate-200/80 overflow-hidden flex flex-col text-start ${isInline ? '' : 'max-w-5xl shadow-2xl my-auto max-h-[94vh]'}`}>
       
       {/* Modal Header */}
-      <div className="bg-gradient-to-r from-slate-950 via-slate-900 to-slate-950 px-6 py-5 text-white flex justify-between items-center shrink-0 border-b border-slate-800">
-        <div className="flex items-center gap-3">
-          <div className="w-11 h-11 rounded-2xl bg-emerald-500/20 border border-emerald-500/30 flex items-center justify-center text-emerald-400 shrink-0">
-            <i className="fas fa-file-excel text-xl"></i>
+      <div className="bg-gradient-to-r from-slate-950 via-slate-900 to-slate-950 px-5 py-4 text-white flex flex-col xl:flex-row xl:items-center justify-between gap-3 shrink-0 border-b border-slate-800">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="w-10 h-10 rounded-xl bg-emerald-500/20 border border-emerald-500/30 flex items-center justify-center text-emerald-400 shrink-0">
+            <i className="fas fa-file-excel text-lg"></i>
           </div>
-          <div>
-            <h3 className="text-base font-black text-white flex items-center gap-2">
-              {lang === 'ar' ? 'مركز إدارة وتصدير إكسل الشامل للمؤسسة 📊' : 'Kapsamlı Excel & Google Sheets Yönetim Merkezi 📊'}
+          <div className="min-w-0">
+            <h3 className="text-sm sm:text-base font-black text-white truncate">
+              {lang === 'ar' ? 'مركز إدارة وتصدير إكسل الشامل للمؤسسة' : 'Kapsamlı Excel & Google Sheets Yönetim Merkezi'}
             </h3>
-            <p className="text-xs text-slate-300 mt-0.5">
+            <p className="text-[11px] text-slate-300 mt-0.5 truncate">
               {lang === 'ar'
-                ? 'مزامنة Google Sheets، استيراد إكسل، وتصدير كافة بيانات المؤسسة (المنتجات، الطلبات، العملاء، والمشتريات)'
-                : 'Google Sheets senkronizasyonu, Excel içe/dışa aktarma ve tüm işletme verileri'}
+                ? 'مزامنة Google Sheets، استيراد إكسل، وتصدير كافة بيانات المؤسسة'
+                : 'Google Sheets senkronizasyonu, Excel içe/dışa aktarma ve işletme verileri'}
             </p>
           </div>
         </div>
-        <div className="flex items-center gap-2 flex-wrap justify-end">
+
+        <div className="flex items-center gap-1.5 flex-nowrap overflow-x-auto custom-scrollbar shrink-0">
           <button
             type="button"
             onClick={handleRestoreLastBackup}
             disabled={isRestoringBackup || isProcessing}
-            className="bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black px-3 py-2 rounded-xl border border-indigo-400/40 shadow-xs transition flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-            title={lang === 'ar' ? 'التراجع عن آخر مزامنة واستعادة النسخة الاحتياطية ↩️' : 'Son Eşitlemeyi Geri Al ↩️'}
+            className="bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold px-3 py-1.5 rounded-lg border border-indigo-400/30 transition flex items-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0"
+            title={lang === 'ar' ? 'التراجع عن آخر مزامنة واستعادة النسخة الاحتياطية السابقة' : 'Son Eşitlemeyi Geri Al'}
           >
-            <i className={`fas ${isRestoringBackup ? 'fa-spinner fa-spin' : 'fa-undo'}`}></i>
-            <span className="hidden sm:inline">
-              {lang === 'ar' ? '↩️ تراجع عن آخر مزامنة' : '↩️ Son Eşitlemeyi Geri Al'}
-            </span>
+            <i className={`fas ${isRestoringBackup ? 'fa-spinner fa-spin' : 'fa-undo'} text-[11px]`}></i>
+            <span>{lang === 'ar' ? 'تراجع عن آخر مزامنة' : 'Son Eşitlemeyi Geri Al'}</span>
           </button>
 
           <button
             type="button"
             onClick={handleDownloadEmptyTemplate}
-            className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black px-3 py-2 rounded-xl border border-emerald-400/40 shadow-xs transition flex items-center gap-1.5 cursor-pointer"
-            title={lang === 'ar' ? 'تحميل قالب إكسل فارغ بكافة الأعمدة 📥' : 'Boş Excel Şablonu İndir'}
+            className="bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold px-3 py-1.5 rounded-lg border border-emerald-400/30 transition flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+            title={lang === 'ar' ? 'تحميل قالب إكسل فارغ بكافة الأعمدة الـ 39' : 'Boş Excel Şablonu İndir'}
           >
-            <i className="fas fa-file-download text-xs"></i>
-            <span className="hidden sm:inline">
-              {lang === 'ar' ? '📥 قالب إكسل فارغ' : 'Boş Şablon'}
-            </span>
+            <i className="fas fa-file-download text-[11px]"></i>
+            <span>{lang === 'ar' ? 'قالب إكسل فارغ' : 'Boş Şablon'}</span>
           </button>
 
           <button
             type="button"
             onClick={handlePurgeAllProductsCompletely}
             disabled={isPurging}
-            className="bg-rose-700 hover:bg-rose-800 text-white text-xs font-black px-3 py-2 rounded-xl border border-rose-500/50 shadow-xs transition flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-            title={lang === 'ar' ? 'مسح كل المنتجات بدون إضافة منتجات تجريبية 🗑️' : 'Tüm Ürünleri Tamamen Sil'}
+            className="bg-rose-700 hover:bg-rose-800 text-white text-[11px] font-bold px-3 py-1.5 rounded-lg border border-rose-500/40 transition flex items-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0"
+            title={lang === 'ar' ? 'مسح جميع المنتجات نهائياً من قاعدة البيانات' : 'Tüm Ürünleri Tamamen Sil'}
           >
-            <i className={`fas ${isPurging ? 'fa-spinner fa-spin' : 'fa-dumpster'}`}></i>
-            <span className="hidden sm:inline">
-              {lang === 'ar' ? '🗑️ مسح المنتجات بالكامل' : 'Tüm Ürünleri Sil'}
-            </span>
+            <i className={`fas ${isPurging ? 'fa-spinner fa-spin' : 'fa-trash-alt'} text-[11px]`}></i>
+            <span>{lang === 'ar' ? 'مسح المنتجات بالكامل' : 'Tüm Ürünleri Sil'}</span>
           </button>
 
           <button
             type="button"
             onClick={handlePurgeStoreAndSetupMaster}
             disabled={isPurging}
-            className="bg-amber-600 hover:bg-amber-700 text-white text-xs font-black px-3 py-2 rounded-xl border border-amber-400/40 shadow-xs transition flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-            title={lang === 'ar' ? 'تفريغ المتجر وإنشاء القالب القياسي 🚀' : 'Wipe Database & Setup Master Template'}
+            className="bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold px-3 py-1.5 rounded-lg border border-amber-400/30 transition flex items-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0"
+            title={lang === 'ar' ? 'مسح المنتجات وإضافة منتج تجريبي قياسي واحد للاختبار' : 'Veritabanını Temizle ve Master Şablon Kur'}
           >
-            <i className={`fas ${isPurging ? 'fa-spinner fa-spin' : 'fa-magic'}`}></i>
-            <span className="hidden sm:inline">
-              {lang === 'ar' ? '🚀 تنظيف وقالب ماستر' : 'Master Şablon'}
-            </span>
+            <i className={`fas ${isPurging ? 'fa-spinner fa-spin' : 'fa-magic'} text-[11px]`}></i>
+            <span>{lang === 'ar' ? 'تنظيف وقالب ماستر' : 'Master Şablon'}</span>
           </button>
+
           {!isInline && (
             <button
               onClick={onClose}
-              className="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center transition text-white cursor-pointer"
+              className="w-8 h-8 rounded-lg bg-white/10 hover:bg-white/20 flex items-center justify-center transition text-white cursor-pointer shrink-0"
             >
-              <i className="fas fa-times text-base"></i>
+              <i className="fas fa-times text-sm"></i>
             </button>
           )}
         </div>
@@ -1269,6 +1751,15 @@ export const ExcelProductSyncModal: React.FC<ExcelProductSyncModalProps> = ({
 
         {/* Modal Body */}
         <div className="p-6 overflow-y-auto flex-1 space-y-6">
+
+          {/* LIVE OPERATION PROGRESS & COMPLETION BAR */}
+          {operationProgress && (
+            <OperationProgressBar
+              state={operationProgress}
+              lang={lang}
+              onDismiss={() => setOperationProgress(null)}
+            />
+          )}
 
           {/* TAB 1: GOOGLE SHEETS LIVE SYNC */}
           {activeTab === 'google_sheets' && (
@@ -2034,6 +2525,248 @@ function pullFromSite() {
                 </div>
               </div>
 
+              {/* 🌳 CATEGORY TREE AUDIT: DETECT MISSING CATEGORIES FROM UPLOADED FILE */}
+              {categoryTreeAudit && categoryTreeAudit.totalSections > 0 && (
+                <div
+                  className={`rounded-2xl p-4 space-y-3 border ${
+                    categoryTreeAudit.missingSections.length > 0
+                      ? 'bg-orange-50/90 border-orange-300'
+                      : 'bg-emerald-50/75 border-emerald-200'
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2.5">
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      <div
+                        className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 mt-0.5 ${
+                          categoryTreeAudit.missingSections.length > 0
+                            ? 'bg-orange-600 text-white'
+                            : 'bg-emerald-600 text-white'
+                        }`}
+                      >
+                        <i className={`fas ${categoryTreeAudit.missingSections.length > 0 ? 'fa-folder-plus' : 'fa-sitemap'} text-xs`}></i>
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-xs font-black text-slate-900 flex flex-wrap items-center gap-2">
+                          <span>
+                            {categoryTreeAudit.missingSections.length > 0
+                              ? (lang === 'ar'
+                                  ? `تنبيه شجرة الأقسام: يوجد ${categoryTreeAudit.missingSections.length} قسم ناقص في الشجرة من ملفك`
+                                  : `Kategori Ağacı Uyarısı: Dosyanızda ${categoryTreeAudit.missingSections.length} eksik kategori tespit edildi`)
+                              : (lang === 'ar'
+                                  ? `فحص شجرة الأقسام: جميع الأقسام في ملفك (${categoryTreeAudit.totalSections}) مطابقة وموجودة في الشجرة ✓`
+                                  : `Kategori Ağacı Kontrolü: Tüm ${categoryTreeAudit.totalSections} bölüm mağaza ağacıyla eşleşti ✓`)}
+                          </span>
+                          <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-md bg-white/85 border border-slate-200 text-slate-700">
+                            {lang === 'ar'
+                              ? `مطابق: ${categoryTreeAudit.matchedSections.length + categoryTreeAudit.aliasSections.length} | ناقص: ${categoryTreeAudit.missingSections.length}`
+                              : `Eşleşen: ${categoryTreeAudit.matchedSections.length + categoryTreeAudit.aliasSections.length} | Eksik: ${categoryTreeAudit.missingSections.length}`}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-600 font-medium mt-0.5 leading-relaxed">
+                          {categoryTreeAudit.missingSections.length > 0
+                            ? (lang === 'ar'
+                                ? 'الأقسام التالية جديدة أو معدّلة في ملفك وليست مسجلة كأقسام مستقلة بعد — اضغط زر المستشار الذكي ليضيفها ويحدّث شجرة المتجر ويربط منتجاتك بها فوراً وتلقائياً.'
+                                : 'Aşağıdaki bölümler yeni veya güncellenmiş — Akıllı Danışman tek tıkla bunları mağaza ağacına ekleyip ürünlerinizi bağlar.')
+                            : (lang === 'ar'
+                                ? 'كل قسم في ملف الإكسل تم ربطه بالقسم الصحيح داخل شجرة المتجر. يمكنك عرض التوزيع الكامل للتأكد.'
+                                : 'Excel dosyasındaki tüm bölümler doğru mağaza kategorilerine bağlandı.')}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      {categoryTreeAudit.missingSections.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={handleAutoSyncMissingCategoriesWithAdvisor}
+                          disabled={isSyncingTreeWithAI}
+                          className="px-3.5 py-1.5 rounded-xl bg-gradient-to-l from-orange-600 to-amber-600 hover:from-orange-700 hover:to-amber-700 disabled:opacity-60 text-white text-[11px] font-black transition flex items-center gap-1.5 cursor-pointer shadow-xs"
+                        >
+                          <i className={`fas ${isSyncingTreeWithAI ? 'fa-spinner fa-spin' : 'fa-wand-magic-sparkles'} text-[11px]`}></i>
+                          <span>
+                            {isSyncingTreeWithAI
+                              ? (lang === 'ar' ? 'جاري التحديث والإضافة تلقائياً...' : 'Ağaç Güncelleniyor...')
+                              : (lang === 'ar' ? 'المستشار الذكي: إضافة وتحديث الشجرة فوراً' : 'Akıllı Danışman: Ağaca Hemen Ekle')}
+                          </span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setShowAllTreeSections((prev) => !prev)}
+                        className="px-3 py-1.5 rounded-xl bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 text-[11px] font-bold transition flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <i className={`fas ${showAllTreeSections ? 'fa-chevron-up' : 'fa-chevron-down'} text-[10px]`}></i>
+                        <span>
+                          {showAllTreeSections
+                            ? (lang === 'ar' ? 'إخفاء توزيع الشجرة' : 'Dağılımı Gizle')
+                            : (lang === 'ar' ? `عرض توزيع كل الأقسام (${categoryTreeAudit.totalSections})` : `Tüm Dağılım (${categoryTreeAudit.totalSections})`)}
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Smart Advisor Applied Decisions Report */}
+                  {treeAdvisorReport && treeAdvisorReport.decisions.length > 0 && (
+                    <div className="bg-white/95 border border-emerald-200 rounded-xl p-3 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 text-xs font-black text-emerald-900">
+                          <i className="fas fa-sparkles text-emerald-600"></i>
+                          <span>{treeAdvisorReport.summaryAr}</span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setTreeAdvisorReport(null)}
+                          className="text-slate-400 hover:text-slate-700 text-xs px-1 cursor-pointer"
+                        >
+                          <i className="fas fa-times"></i>
+                        </button>
+                      </div>
+                      <div className="space-y-1 max-h-40 overflow-y-auto custom-scrollbar">
+                        {treeAdvisorReport.decisions.map((dec, i) => (
+                          <div
+                            key={`dec-${i}-${dec.sectionName}`}
+                            className="flex flex-wrap items-center justify-between gap-2 bg-emerald-50/60 border border-emerald-100 rounded-lg px-2.5 py-1.5 text-[11px]"
+                          >
+                            <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                              <span
+                                className={`px-2 py-0.5 rounded-md text-[10px] font-black shrink-0 ${
+                                  dec.action === 'create_new'
+                                    ? 'bg-emerald-600 text-white'
+                                    : dec.action === 'rename_existing'
+                                    ? 'bg-indigo-600 text-white'
+                                    : 'bg-sky-600 text-white'
+                                }`}
+                              >
+                                {dec.action === 'create_new'
+                                  ? (lang === 'ar' ? 'قسم جديد أُضيف للشجرة' : 'Yeni Eklendi')
+                                  : dec.action === 'rename_existing'
+                                  ? (lang === 'ar' ? 'تحديث اسم قسم' : 'Güncellendi')
+                                  : (lang === 'ar' ? 'ربط ذكي محفوظ' : 'Akıllı Eşleşme')}
+                              </span>
+                              <span className="font-black text-slate-900">{dec.nameAr}</span>
+                              {dec.reasonAr && (
+                                <span className="text-[10px] text-slate-600">— {dec.reasonAr}</span>
+                              )}
+                            </div>
+                            <span className="text-[10px] font-mono font-bold text-emerald-800 bg-white border border-emerald-200 px-2 py-0.5 rounded-md shrink-0">
+                              #{dec.resolvedCatId} • مظلة {dec.umbrellaId}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Missing Sections Cards */}
+                  {categoryTreeAudit.missingSections.length > 0 && (
+                    <div className="space-y-1.5 max-h-48 overflow-y-auto custom-scrollbar pr-1">
+                      {categoryTreeAudit.missingSections.map((sec, idx) => (
+                        <div
+                          key={`missing-${idx}-${sec.sectionName}`}
+                          className="bg-white border border-orange-200 rounded-xl px-3 py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+                        >
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="px-2 py-0.5 rounded-md bg-orange-100 text-orange-800 text-[10px] font-black">
+                                {lang === 'ar' ? 'قسم ناقص' : 'Eksik'}
+                              </span>
+                              <span className="font-black text-slate-900">{sec.sectionName}</span>
+                              <span className="text-[10px] font-mono font-bold text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded-md">
+                                {sec.rowsCount} {lang === 'ar' ? 'صنف' : 'kalem'}
+                              </span>
+                            </div>
+                            {sec.subPaths.length > 0 && (
+                              <div className="text-[10px] text-slate-500 mt-0.5 truncate">
+                                {lang === 'ar' ? 'الفرعيات في الملف: ' : 'Alt bölümler: '}
+                                {sec.subPaths.slice(0, 4).join(' • ')}
+                                {sec.subPaths.length > 4 ? ` (+${sec.subPaths.length - 4})` : ''}
+                              </div>
+                            )}
+                          </div>
+                          <div className="text-[11px] font-bold text-slate-600 bg-slate-50 border border-slate-200 px-2.5 py-1 rounded-lg shrink-0">
+                            {lang === 'ar' ? 'توجيه مؤقت ← ' : 'Geçici → '}
+                            <span className="text-orange-700 font-black">
+                              {lang === 'ar' ? sec.assignedCatNameAr : sec.assignedCatNameTr}
+                            </span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Collapsible Full Tree Distribution */}
+                  {showAllTreeSections && (
+                    <div className="pt-2 border-t border-slate-200/70 space-y-1.5 max-h-56 overflow-y-auto custom-scrollbar pr-1">
+                      {categoryTreeAudit.allSections.map((sec, idx) => (
+                        <div
+                          key={`all-sec-${idx}-${sec.sectionName}`}
+                          className="bg-white/90 border border-slate-200/80 rounded-xl px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px]"
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span
+                              className={`px-2 py-0.5 rounded-md text-[10px] font-black shrink-0 ${
+                                sec.status === 'exact'
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : sec.status === 'mapped_alias'
+                                  ? 'bg-sky-100 text-sky-800'
+                                  : 'bg-orange-100 text-orange-800'
+                              }`}
+                            >
+                              {sec.status === 'exact'
+                                ? (lang === 'ar' ? 'مطابق ✓' : 'Eşleşti ✓')
+                                : sec.status === 'mapped_alias'
+                                ? (lang === 'ar' ? 'مربوط تلقائياً' : 'Eşleştirildi')
+                                : (lang === 'ar' ? 'ناقص من الشجرة' : 'Eksik')}
+                            </span>
+                            <span className="font-bold text-slate-800 truncate">{sec.sectionName}</span>
+                            <span className="font-mono text-[10px] text-slate-500">({sec.rowsCount})</span>
+                          </div>
+                          <span className="text-[11px] font-bold text-slate-600 shrink-0">
+                            ← <span className="text-slate-900">{lang === 'ar' ? sec.assignedCatNameAr : sec.assignedCatNameTr}</span>
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* 🟡 NON-BLOCKING DUPLICATE SKU NOTICE (ALLOWED & AUTO-HANDLED) */}
+              {validationSummary.duplicateSkusCount > 0 && validationSummary.duplicateSkuWarnings && validationSummary.duplicateSkuWarnings.length > 0 && (
+                <div className="bg-amber-50/90 border border-amber-300 rounded-2xl p-4 space-y-2.5">
+                  <div className="flex items-center justify-between flex-wrap gap-2">
+                    <div className="flex items-center gap-2 text-amber-900 font-black text-xs">
+                      <i className="fas fa-clone text-amber-600 text-sm"></i>
+                      <span>
+                        {lang === 'ar'
+                          ? `ملاحظة: يوجد ${validationSummary.duplicateSkusCount} كود مكرر — مسموح بالنشر وسيتم حفظها جميعاً بمعرفات مستقلة تلقائياً (بدون إيقاف أو حذف)`
+                          : `Bilgi: ${validationSummary.duplicateSkusCount} mükerrer SKU tespit edildi — yayınlanmaya izin verildi, benzersiz ID ile kaydedilecek`}
+                      </span>
+                    </div>
+                    <span className="text-[11px] font-bold bg-amber-200 text-amber-900 px-3 py-1 rounded-full">
+                      {lang === 'ar' ? '✅ مشمول في النشر' : '✅ Yayına Dahil'}
+                    </span>
+                  </div>
+                  <div className="max-h-32 overflow-y-auto custom-scrollbar space-y-1.5 pr-1">
+                    {validationSummary.duplicateSkuWarnings.map((warn, idx) => (
+                      <div key={idx} className="bg-white border border-amber-200 rounded-xl px-3 py-2 text-xs flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono font-bold bg-amber-100 text-amber-900 px-2 py-0.5 rounded-md text-[11px]">
+                            {warn.sku}
+                          </span>
+                          <span className="font-bold text-slate-700">
+                            {lang === 'ar' ? warn.messageAr : warn.messageTr}
+                          </span>
+                        </div>
+                        <span className="bg-slate-100 text-slate-600 px-2 py-0.5 rounded-md font-mono text-[10px] shrink-0">
+                          {lang === 'ar' ? `الصف ${warn.rowNumber}` : `Satır ${warn.rowNumber}`}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               {/* 🔴 7. PROMINENT ERRORS SECTION */}
               {validationSummary.errorsCount > 0 && (
                 <div className="bg-rose-50/90 border-2 border-rose-300 rounded-2xl p-4 space-y-3">
@@ -2053,8 +2786,8 @@ function pullFromSite() {
 
                   <p className="text-[11px] text-rose-700 leading-relaxed">
                     {lang === 'ar'
-                      ? 'تم فحص جميع شروط التحقق الصارمة (SKU فريد، السعر أكبر من صفر، العملة صحيحة، التصنيف موجود، الصورة صحيحة، والمخزون صحيح). تم استبعاد الصفوف المعيبة التالية تلقائياً حفاظاً على سلامة المتجر:'
-                      : 'Tüm doğrulama kuralları kontrol edildi. Aşağıdaki hatalı satırlar içe aktarmadan çıkarıldı:'}
+                      ? 'تم استبعاد الصفوف المعيبة التالية (نقص اسم أو كود أو سعر غير صالح) حفاظاً على سلامة المتجر:'
+                      : 'Eksik ad, SKU veya geçersiz fiyat içeren aşağıdaki satırlar hariç tutuldu:'}
                   </p>
 
                   <div className="max-h-48 overflow-y-auto custom-scrollbar space-y-2 pr-1">
@@ -2166,8 +2899,8 @@ function pullFromSite() {
                     />
                     <span>
                       {lang === 'ar'
-                        ? 'ترجمة وتصحيح تلقائي قبل الحفظ لأي صف فيه نص تركي داخل العربي أو ترجمة ناقصة'
-                        : 'Kaydetmeden önce eksik/karışık satırları otomatik çevir ve düzelt'}
+                        ? 'اختياري: ترجمة وتصحيح تلقائي قبل الحفظ (غير مفعّل افتراضياً — ارفع المنتجات مباشرة وترجم لاحقاً بعد النشر)'
+                        : 'İsteğe bağlı: Kaydetmeden önce otomatik çevir ve düzelt (varsayılan kapalı)'}
                     </span>
                   </label>
                   {aiLocalizedCount > 0 && (
@@ -2268,8 +3001,111 @@ function pullFromSite() {
                 </div>
               </div>
 
+              {/* 📊 DETECTED COLUMNS COVERAGE INDICATOR */}
+              {parsedRows.length > 0 && (() => {
+                const colChecks: { labelAr: string; labelTr: string; count: number }[] = [
+                  { labelAr: 'القسم الفرعي', labelTr: 'Alt Kategori', count: parsedRows.filter(r => Boolean(r.subCatName)).length },
+                  { labelAr: 'الاسم عربي/تركي', labelTr: 'Ad AR/TR', count: parsedRows.filter(r => Boolean(r.nameAr || r.nameTr)).length },
+                  { labelAr: 'الكود SKU', labelTr: 'SKU', count: parsedRows.filter(r => Boolean(r.sku)).length },
+                  { labelAr: 'كود الأب / النوع', labelTr: 'Parent / Tip', count: parsedRows.filter(r => Boolean(r.parentSku || r.productType)).length },
+                  { labelAr: 'المقاس والوحدة والمادة', labelTr: 'Ebat/Birim/Malzeme', count: parsedRows.filter(r => Boolean(r.ebat || r.unitNote || r.material)).length },
+                  { labelAr: 'السعر', labelTr: 'Fiyat', count: parsedRows.filter(r => r.price !== undefined && r.price > 0).length },
+                  { labelAr: 'التكاليف والمطابع', labelTr: 'Maliyetler', count: parsedRows.filter(r => Boolean(r.costPriceTRY || r.costPriceUSD || r.supplierTurmatsanCostTRY || r.supplierSentezCostTRY || r.supplierToramanCostTRY || r.supplierVinilturkCostTRY || r.supplierVinilturkCostUSD || r.supplierTeknobaskiCostTRY || r.supplierTeknobaskiCostUSD || r.supplierPrestijCostTRY || r.supplierPrestijCostUSD || r.supplierRifCostTRY || r.supplierRifCostUSD)).length },
+                  { labelAr: 'التحضير والوزن', labelTr: 'Süre / Ağırlık', count: parsedRows.filter(r => Boolean(r.prepTime || r.weightKg)).length },
+                  { labelAr: 'الوصف و SEO', labelTr: 'Açıklama & SEO', count: parsedRows.filter(r => Boolean(r.descAr || r.seoTitle || r.keywords || r.seoMetaDesc)).length },
+                  { labelAr: 'المورد وملاحظات داخلية', labelTr: 'Tedarikçi / Not', count: parsedRows.filter(r => Boolean(r.supplier || r.internalNotes || r.printType)).length },
+                  { labelAr: 'المواصفات والملفات والشحن', labelTr: 'Teknik / Dosya / Kargo', count: parsedRows.filter(r => Boolean(r.expandedDescAr || r.specifications || r.fileInstructions || r.shippingInfo)).length },
+                  { labelAr: 'البرمجة وشارات التسويق', labelTr: 'Dev / Rozetler', count: parsedRows.filter(r => Boolean(r.devNotes || r.marketingBadges)).length },
+                ];
+                const activeGroups = colChecks.filter(c => c.count > 0);
+                return (
+                  <div className="bg-slate-50 border border-slate-200 rounded-2xl p-3 space-y-2">
+                    <div className="flex items-center justify-between flex-wrap gap-2 text-[11px] font-black text-slate-800">
+                      <span className="flex items-center gap-1.5">
+                        <i className="fas fa-columns text-emerald-600"></i>
+                        {lang === 'ar'
+                          ? `تأكيد قراءة الأعمدة (يدعم كامل الـ 39 عموداً — تم رصد بيانات في ${activeGroups.length} مجموعات أعمدة):`
+                          : `Sütun Doğrulaması (39 sütun desteklenir — ${activeGroups.length} grupta veri okundu):`}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {colChecks.map((c, idx) => (
+                        <span
+                          key={idx}
+                          className={`text-[10px] font-bold px-2 py-0.5 rounded-lg border font-mono ${
+                            c.count > 0
+                              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                              : 'bg-white border-slate-200 text-slate-400'
+                          }`}
+                        >
+                          {lang === 'ar' ? c.labelAr : c.labelTr}: {c.count}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })()}
+
+              {/* 🔍 RAW ROW COUNT & SKIPPED ROWS TRANSPARENCY BAR */}
+              {parseMeta && parseMeta.skippedRows.length > 0 && (
+                <div className="bg-blue-50/80 border border-blue-200 rounded-2xl p-3 space-y-2">
+                  <div className="flex items-center justify-between flex-wrap gap-2 text-xs">
+                    <div className="flex items-center gap-2 font-bold text-blue-900">
+                      <i className="fas fa-info-circle text-blue-600"></i>
+                      <span>
+                        {lang === 'ar'
+                          ? `إجمالي صفوف الجدول المنسوخ/المرفوع: ${parseMeta.rawTotalRows} صف ← تم قراءة ${parsedRows.length} منتج + تخطي ${parseMeta.skippedRows.length} صف غير منتج (عناوين / فارغ / فواصل)`
+                          : `Toplam ${parseMeta.rawTotalRows} satır ← ${parsedRows.length} ürün okundu + ${parseMeta.skippedRows.length} ürün dışı satır atlandı`}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowSkippedDetails(prev => !prev)}
+                      className="text-[11px] font-black text-blue-700 hover:text-blue-900 underline cursor-pointer shrink-0"
+                    >
+                      {showSkippedDetails
+                        ? (lang === 'ar' ? 'إخفاء التفاصيل' : 'Gizle')
+                        : (lang === 'ar' ? `عرض أرقام الصفوف المتخطاة (${parseMeta.skippedRows.length})` : `Atlanan Satırları Göster (${parseMeta.skippedRows.length})`)}
+                    </button>
+                  </div>
+                  {showSkippedDetails && (
+                    <div className="max-h-40 overflow-y-auto custom-scrollbar space-y-1 pt-1 border-t border-blue-200/70">
+                      {parseMeta.skippedRows.map((sk, idx) => (
+                        <div key={idx} className="bg-white border border-blue-100 rounded-lg px-2.5 py-1.5 text-[11px] flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className="font-mono font-black bg-blue-100 text-blue-900 px-1.5 py-0.5 rounded shrink-0">
+                              {lang === 'ar' ? `صف ${sk.rowNumber}` : `Satır ${sk.rowNumber}`}
+                            </span>
+                            <span className="font-bold text-slate-700 shrink-0">
+                              {lang === 'ar' ? sk.reasonAr : sk.reasonTr}
+                            </span>
+                            <span className="text-slate-500 truncate">{sk.preview}</span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
               {/* CHANGES PREVIEW TABLE */}
-              <div className="overflow-x-auto max-h-72 custom-scrollbar border border-slate-200 rounded-2xl">
+              <div className="flex items-center justify-between text-[11px] text-slate-600 font-bold px-1">
+                <span>
+                  {lang === 'ar'
+                    ? `يتم عرض ${Math.min(filteredDiffs.length, previewLimit)} من أصل ${filteredDiffs.length} صف (بنفس الترتيب الأصلي)`
+                    : `${filteredDiffs.length} satırdan ${Math.min(filteredDiffs.length, previewLimit)} tanesi gösteriliyor`}
+                </span>
+                {filteredDiffs.length > previewLimit && (
+                  <button
+                    type="button"
+                    onClick={() => setPreviewLimit(filteredDiffs.length)}
+                    className="text-emerald-700 hover:text-emerald-800 underline font-black cursor-pointer"
+                  >
+                    {lang === 'ar' ? `عرض جميع الصفوف (${filteredDiffs.length})` : `Tümünü Göster (${filteredDiffs.length})`}
+                  </button>
+                )}
+              </div>
+              <div className="overflow-x-auto max-h-96 custom-scrollbar border border-slate-200 rounded-2xl">
                 <table className="w-full text-xs text-start">
                   <thead className="bg-slate-100 text-slate-700 sticky top-0 font-bold border-b border-slate-200">
                     <tr>
@@ -2284,37 +3120,44 @@ function pullFromSite() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {filteredDiffs.slice(0, 100).map((diff, idx) => {
-                      const isError = diff.type === 'error' || diff.type === 'duplicate_sku';
+                    {filteredDiffs.slice(0, previewLimit).map((diff, idx) => {
+                      const isError = diff.type === 'error';
                       return (
-                        <tr key={idx} className={isError ? 'bg-rose-50/40 hover:bg-rose-50/70' : 'hover:bg-slate-50'}>
+                        <tr key={idx} className={isError ? 'bg-rose-50/40 hover:bg-rose-50/70' : (diff.isDuplicateSku ? 'bg-amber-50/40 hover:bg-amber-50/70' : 'hover:bg-slate-50')}>
                           <td className="py-2 px-3 text-slate-400 font-mono">{diff.rowNumber}</td>
                           <td className="py-2 px-3 whitespace-nowrap">
-                            {diff.type === 'new' && (
-                              <span className="px-2 py-0.5 rounded-md text-[10px] font-black bg-emerald-100 text-emerald-800">
-                                {lang === 'ar' ? '+ جديد' : '+ Yeni'}
-                              </span>
-                            )}
-                            {diff.type === 'update' && diff.priceChanged && (
-                              <span className="px-2 py-0.5 rounded-md text-[10px] font-black bg-blue-100 text-blue-800">
-                                {lang === 'ar' ? '🔄 تحديث سعر' : '🔄 Fiyat Güncelle'}
-                              </span>
-                            )}
-                            {diff.type === 'update' && !diff.priceChanged && diff.imageChanged && (
-                              <span className="px-2 py-0.5 rounded-md text-[10px] font-black bg-purple-100 text-purple-800">
-                                {lang === 'ar' ? '🖼️ تحديث صورة' : '🖼️ Resim Güncelle'}
-                              </span>
-                            )}
-                            {diff.type === 'update' && !diff.priceChanged && !diff.imageChanged && (
-                              <span className="px-2 py-0.5 rounded-md text-[10px] font-black bg-slate-100 text-slate-700">
-                                {lang === 'ar' ? 'تطابق' : 'Eşleşti'}
-                              </span>
-                            )}
-                            {isError && (
-                              <span className="px-2 py-0.5 rounded-md text-[10px] font-black bg-rose-200 text-rose-900">
-                                {lang === 'ar' ? '🛑 موقوف (خطأ)' : '🛑 Durduruldu'}
-                              </span>
-                            )}
+                            <div className="flex items-center gap-1 flex-wrap">
+                              {diff.type === 'new' && (
+                                <span className="px-2 py-0.5 rounded-md text-[10px] font-black bg-emerald-100 text-emerald-800">
+                                  {lang === 'ar' ? '+ جديد' : '+ Yeni'}
+                                </span>
+                              )}
+                              {diff.type === 'update' && diff.priceChanged && (
+                                <span className="px-2 py-0.5 rounded-md text-[10px] font-black bg-blue-100 text-blue-800">
+                                  {lang === 'ar' ? '🔄 تحديث سعر' : '🔄 Fiyat Güncelle'}
+                                </span>
+                              )}
+                              {diff.type === 'update' && !diff.priceChanged && diff.imageChanged && (
+                                <span className="px-2 py-0.5 rounded-md text-[10px] font-black bg-purple-100 text-purple-800">
+                                  {lang === 'ar' ? '🖼️ تحديث صورة' : '🖼️ Resim Güncelle'}
+                                </span>
+                              )}
+                              {diff.type === 'update' && !diff.priceChanged && !diff.imageChanged && (
+                                <span className="px-2 py-0.5 rounded-md text-[10px] font-black bg-slate-100 text-slate-700">
+                                  {lang === 'ar' ? 'تطابق' : 'Eşleşti'}
+                                </span>
+                              )}
+                              {diff.isDuplicateSku && !isError && (
+                                <span className="px-2 py-0.5 rounded-md text-[10px] font-black bg-amber-100 text-amber-900">
+                                  {lang === 'ar' ? 'مكرر (مسموح)' : 'Mükerrer (İzinli)'}
+                                </span>
+                              )}
+                              {isError && (
+                                <span className="px-2 py-0.5 rounded-md text-[10px] font-black bg-rose-200 text-rose-900">
+                                  {lang === 'ar' ? '🛑 موقوف (خطأ)' : '🛑 Durduruldu'}
+                                </span>
+                              )}
+                            </div>
                           </td>
                           <td className="py-2 px-3 font-mono font-bold text-slate-800">{diff.sku}</td>
                           <td className="py-2 px-3 font-bold text-slate-800">{diff.nameAr}</td>
@@ -2337,7 +3180,7 @@ function pullFromSite() {
                                 alt="thumb"
                                 className="w-8 h-8 rounded-lg object-cover border border-slate-200"
                                 onError={(e) => {
-                                  (e.target as any).src = 'https://images.unsplash.com/photo-1572021335469-31706a17aaef?w=100&q=80';
+                                  (e.target as any).src = NO_IMAGE_PLACEHOLDER_SVG;
                                 }}
                               />
                             ) : (
@@ -2348,6 +3191,10 @@ function pullFromSite() {
                             {isError && diff.errors && diff.errors.length > 0 ? (
                               <span className="text-rose-600 font-bold block text-[11px]">
                                 {lang === 'ar' ? diff.errors[0].messageAr : diff.errors[0].messageTr}
+                              </span>
+                            ) : diff.isDuplicateSku ? (
+                              <span className="text-amber-700 font-bold block text-[11px]">
+                                {lang === 'ar' ? diff.duplicateNoteAr : diff.duplicateNoteTr}
                               </span>
                             ) : (
                               <span className="text-slate-500 text-[11px]">{diff.row.subCatName || '-'}</span>
@@ -2390,6 +3237,15 @@ function pullFromSite() {
                 </div>
               </div>
 
+              {/* LIVE PROGRESS BAR RIGHT ABOVE CONFIRM & COMMIT ACTION BAR */}
+              {operationProgress && (
+                <OperationProgressBar
+                  state={operationProgress}
+                  lang={lang}
+                  onDismiss={() => setOperationProgress(null)}
+                />
+              )}
+
               {/* ACTION BAR: CONFIRM & COMMIT */}
               <div className="pt-2 flex flex-col sm:flex-row items-center justify-between gap-4 border-t border-slate-100">
                 <div className="text-xs text-slate-700 font-bold">
@@ -2410,7 +3266,9 @@ function pullFromSite() {
                         <i className="fas fa-spinner fa-spin"></i>
                         <span>
                           {saveProgress
-                            ? (lang === 'ar' ? `جاري الحفظ والتدقيق (${saveProgress.current}/${saveProgress.total})...` : `Kaydediliyor (${saveProgress.current}/${saveProgress.total})...`)
+                            ? (lang === 'ar'
+                                ? `جاري الحفظ (${saveProgress.current}/${saveProgress.total} — ${saveProgress.total > 0 ? Math.round((saveProgress.current / saveProgress.total) * 100) : 0}%)...`
+                                : `Kaydediliyor (${saveProgress.current}/${saveProgress.total})...`)
                             : (lang === 'ar' ? 'جاري المعالجة...' : 'İşleniyor...')}
                         </span>
                       </>
@@ -2452,13 +3310,171 @@ function pullFromSite() {
       </div>
   );
 
+  const publishReportOverlay = publishReport ? (
+    <div className="fixed inset-0 z-[1000000] bg-zinc-950/75 backdrop-blur-sm flex items-center justify-center p-4 font-sans">
+      <div className="bg-white rounded-3xl w-full max-w-3xl max-h-[88vh] shadow-2xl border border-zinc-200 overflow-hidden flex flex-col text-start">
+        <div className="bg-zinc-900 px-6 py-5 text-white flex items-center justify-between gap-3 shrink-0">
+          <div className="flex items-center gap-3">
+            <div className="w-11 h-11 rounded-2xl bg-emerald-500/20 border border-emerald-400/30 flex items-center justify-center text-emerald-400 shrink-0">
+              <i className="fas fa-check-circle text-2xl"></i>
+            </div>
+            <div>
+              <h3 className="text-base sm:text-lg font-black text-white">
+                {lang === 'ar'
+                  ? `تم نشر ${publishReport.totalProducts} منتج بنجاح (${publishReport.totalRows} صف)`
+                  : `${publishReport.totalProducts} ürün başarıyla yayınlandı (${publishReport.totalRows} satır)`}
+              </h3>
+              <p className="text-xs text-zinc-300 mt-0.5">
+                {lang === 'ar'
+                  ? `تم الحفظ في قاعدة البيانات بنفس الترتيب الأصلي${publishReport.totalVariants > 0 ? ` — شامل ${publishReport.totalVariants} متغير` : ''}`
+                  : `Orijinal sırayla veritabanına kaydedildi${publishReport.totalVariants > 0 ? ` — ${publishReport.totalVariants} varyant dahil` : ''}`}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setPublishReport(null);
+              if (!isInline) onClose();
+            }}
+            className="w-9 h-9 rounded-xl bg-white/10 hover:bg-white/20 text-white flex items-center justify-center transition cursor-pointer"
+          >
+            <i className="fas fa-times"></i>
+          </button>
+        </div>
+
+        <div className="p-5 overflow-y-auto custom-scrollbar space-y-5 flex-1">
+          {/* Category Breakdown */}
+          <div className="space-y-2.5">
+            <h4 className="text-xs font-black text-zinc-800 flex items-center gap-2">
+              <i className="fas fa-folder-open text-emerald-600"></i>
+              <span>{lang === 'ar' ? 'توزيع المنتجات المنشورة حسب الأقسام:' : 'Kategorilere Göre Dağılım:'}</span>
+            </h4>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              {publishReport.byCategory.map((cat) => (
+                <div
+                  key={cat.catId}
+                  className="bg-emerald-50/70 border border-emerald-200 rounded-2xl px-4 py-3 flex items-center justify-between gap-2"
+                >
+                  <div className="min-w-0">
+                    <div className="text-xs font-black text-zinc-900 truncate">
+                      {lang === 'ar' ? cat.nameAr : cat.nameTr}
+                    </div>
+                    <div className="text-[11px] text-zinc-500 font-mono">
+                      {lang === 'ar' ? `رقم القسم: ${cat.catId}` : `Kategori #${cat.catId}`}
+                    </div>
+                  </div>
+                  <div className="text-end shrink-0">
+                    <span className="inline-block bg-emerald-600 text-white text-xs font-black px-2.5 py-1 rounded-xl font-mono">
+                      {cat.count} {lang === 'ar' ? 'منتج' : 'ürün'}
+                    </span>
+                    {cat.variantsCount > 0 && (
+                      <div className="text-[10px] text-emerald-800 font-bold mt-0.5 font-mono">
+                        + {cat.variantsCount} {lang === 'ar' ? 'متغير' : 'varyant'}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {publishReport.duplicatesHandled.length > 0 && (
+            <div className="bg-amber-50 border border-amber-200 rounded-2xl p-3.5 text-xs text-amber-900 space-y-1">
+              <div className="font-black">
+                {lang === 'ar'
+                  ? `تم حفظ ${publishReport.duplicatesHandled.length} كود مكرر بمعرفات مستقلة تلقائياً بدون أي حذف:`
+                  : `${publishReport.duplicatesHandled.length} mükerrer kod benzersiz ID ile güvenle kaydedildi:`}
+              </div>
+              <div className="flex flex-wrap gap-1.5 pt-1">
+                {publishReport.duplicatesHandled.map((d, i) => (
+                  <span key={i} className="bg-white border border-amber-200 px-2 py-0.5 rounded-lg font-mono text-[11px]">
+                    {d.sku} → {d.assignedId}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Ordered Published Products List */}
+          <div className="space-y-2">
+            <h4 className="text-xs font-black text-zinc-800 flex items-center gap-2">
+              <i className="fas fa-list-ol text-zinc-600"></i>
+              <span>
+                {lang === 'ar'
+                  ? `قائمة المنتجات المنشورة (${publishReport.items.length} منتج بنفس الترتيب):`
+                  : `Yayınlanan Ürünler (${publishReport.items.length}):`}
+              </span>
+            </h4>
+            <div className="border border-zinc-200 rounded-2xl overflow-hidden max-h-64 overflow-y-auto custom-scrollbar">
+              <table className="w-full text-xs text-start">
+                <thead className="bg-zinc-100 text-zinc-700 sticky top-0 font-bold border-b border-zinc-200">
+                  <tr>
+                    <th className="py-2 px-3">#</th>
+                    <th className="py-2 px-3">SKU</th>
+                    <th className="py-2 px-3">{lang === 'ar' ? 'اسم المنتج' : 'Ürün Adı'}</th>
+                    <th className="py-2 px-3">{lang === 'ar' ? 'القسم' : 'Kategori'}</th>
+                    <th className="py-2 px-3">{lang === 'ar' ? 'السعر' : 'Fiyat'}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-zinc-100">
+                  {publishReport.items.map((item) => (
+                    <tr key={`${item.order}-${item.sku}`} className="hover:bg-zinc-50">
+                      <td className="py-2 px-3 font-mono text-zinc-400">{item.order}</td>
+                      <td className="py-2 px-3 font-mono font-bold text-zinc-800 whitespace-nowrap">{item.sku}</td>
+                      <td className="py-2 px-3 font-bold text-zinc-900">
+                        {lang === 'ar' ? item.nameAr : item.nameTr}
+                        {item.variantsCount > 0 && (
+                          <span className="ms-1.5 text-[10px] bg-zinc-100 text-zinc-600 px-1.5 py-0.5 rounded font-mono">
+                            +{item.variantsCount}
+                          </span>
+                        )}
+                      </td>
+                      <td className="py-2 px-3 text-zinc-600 text-[11px]">
+                        {lang === 'ar' ? item.catNameAr : item.catNameTr}
+                      </td>
+                      <td className="py-2 px-3 font-mono font-bold text-emerald-700 whitespace-nowrap" dir="ltr">
+                        {item.price !== undefined ? `${item.price} TL` : '-'}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <div className="bg-zinc-50 px-6 py-4 border-t border-zinc-200 flex justify-end shrink-0">
+          <button
+            type="button"
+            onClick={() => {
+              setPublishReport(null);
+              if (!isInline) onClose();
+            }}
+            className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black px-8 py-3 rounded-2xl transition cursor-pointer shadow-md"
+          >
+            {lang === 'ar' ? 'تم، إغلاق التقرير' : 'Tamam, Kapat'}
+          </button>
+        </div>
+      </div>
+    </div>
+  ) : null;
+
   if (isInline) {
-    return innerContent;
+    return (
+      <>
+        {innerContent}
+        {publishReportOverlay}
+      </>
+    );
   }
 
   return (
-    <div className="fixed inset-0 z-[999999] bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-3 sm:p-6 overflow-y-auto font-sans">
-      {innerContent}
-    </div>
+    <>
+      <div className="fixed inset-0 z-[999999] bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-3 sm:p-6 overflow-y-auto font-sans">
+        {innerContent}
+      </div>
+      {publishReportOverlay}
+    </>
   );
 };

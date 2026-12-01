@@ -3,6 +3,7 @@ import React, { useState } from 'react';
 import { Lang, CartItem, Order, User, Product } from '../types';
 import { CONTACT_INFO, PRODUCTS_DB } from '../constants';
 import { useCurrency } from '../CurrencyContext';
+import { getSafeImageSrc } from '../utils/productImageHelper';
 
 interface CartDrawerProps {
   isOpen: boolean;
@@ -99,7 +100,7 @@ const CartDrawer: React.FC<CartDrawerProps> = ({ isOpen, onClose, cart, lang, re
                             >
                                 <div className="w-16 h-16 rounded-lg bg-white overflow-hidden shrink-0 border relative">
                                     <img 
-                                        src={item.image} 
+                                        src={getSafeImageSrc(item.image)} 
                                         alt="" 
                                         onError={handleImageError}
                                         referrerPolicy="no-referrer"

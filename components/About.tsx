@@ -19,7 +19,7 @@ const About: React.FC<AboutProps> = ({ lang, setPage }) => {
 
   return (
     <div className="bg-white min-h-screen text-slate-900 py-10 md:py-16 animate-fade-in">
-      <div className="w-full max-w-7xl mx-auto px-4 md:px-8 space-y-16 md:space-y-24">
+      <div className="w-full max-w-[1680px] mx-auto px-3 sm:px-5 lg:px-8 space-y-16 md:space-y-24">
         
         {/* Hero & Intro Section - Wide & Airy */}
         <div className="text-center max-w-4xl mx-auto space-y-6">

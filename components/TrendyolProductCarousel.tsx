@@ -2,7 +2,11 @@ import React from 'react';
 import { Product, Lang } from '../types';
 import { useCurrency } from '../CurrencyContext';
 import { getProductDefaultImage } from '../utils/productImageHelper';
-import { useDraggableScroll } from '../hooks/useDraggableScroll';
+import { useDraggableScroll, useHorizontalScrollArrows } from '../hooks/useDraggableScroll';
+import { getProductRatingData } from '../ratings';
+import { ProductPromoBadgesStack } from './ProductPromoBadge';
+import { getProductUrl, isModifiedClick } from '../utils/urlRoutes';
+import { getProductDisplayOldPrice } from '../utils/productPricingHelper';
 
 interface TrendyolProductCarouselProps {
   title: string;
@@ -23,11 +27,11 @@ export const TrendyolProductCarousel: React.FC<TrendyolProductCarouselProps> = (
   addToCart,
   toggleFavorite,
   favorites = [],
-  badgeType = 'fastDelivery',
 }) => {
   const { formatPrice } = useCurrency();
   const isAr = lang === 'ar';
   const scrollRef = useDraggableScroll<HTMLDivElement>();
+  const { canScrollPrev, canScrollNext } = useHorizontalScrollArrows(scrollRef, [products?.length, lang]);
 
   const scroll = (direction: 'left' | 'right') => {
     if (scrollRef.current) {
@@ -50,24 +54,28 @@ export const TrendyolProductCarousel: React.FC<TrendyolProductCarouselProps> = (
         </h3>
       </div>
 
-      {/* Floating Circular Arrow Buttons (< and >) */}
-      <button
-        type="button"
-        onClick={() => scroll(isAr ? 'right' : 'left')}
-        className="absolute start-0 top-1/2 -translate-y-1/2 -translate-x-3 rtl:translate-x-3 w-9 h-9 rounded-full bg-white border border-slate-300 shadow-md text-slate-700 hover:text-orange-600 hover:border-orange-500 hover:shadow-lg flex items-center justify-center z-20 transition duration-200 cursor-pointer disabled:opacity-0"
-        aria-label="Scroll previous"
-      >
-        <i className={`fas fa-chevron-${isAr ? 'right' : 'left'} text-xs`}></i>
-      </button>
+      {/* Floating Circular Arrow Buttons (Only shown when scrollable in that direction) */}
+      {canScrollPrev && (
+        <button
+          type="button"
+          onClick={() => scroll(isAr ? 'right' : 'left')}
+          className="absolute start-0 top-1/2 -translate-y-1/2 -translate-x-3 rtl:translate-x-3 w-9 h-9 rounded-full bg-white border border-slate-300 shadow-md text-slate-700 hover:text-orange-600 hover:border-orange-500 hover:shadow-lg flex items-center justify-center z-20 transition duration-200 cursor-pointer"
+          aria-label="Scroll previous"
+        >
+          <i className={`fas fa-chevron-${isAr ? 'right' : 'left'} text-xs`}></i>
+        </button>
+      )}
 
-      <button
-        type="button"
-        onClick={() => scroll(isAr ? 'left' : 'right')}
-        className="absolute end-0 top-1/2 -translate-y-1/2 translate-x-3 rtl:-translate-x-3 w-9 h-9 rounded-full bg-white border border-slate-300 shadow-md text-slate-700 hover:text-orange-600 hover:border-orange-500 hover:shadow-lg flex items-center justify-center z-20 transition duration-200 cursor-pointer disabled:opacity-0"
-        aria-label="Scroll next"
-      >
-        <i className={`fas fa-chevron-${isAr ? 'left' : 'right'} text-xs`}></i>
-      </button>
+      {canScrollNext && (
+        <button
+          type="button"
+          onClick={() => scroll(isAr ? 'left' : 'right')}
+          className="absolute end-0 top-1/2 -translate-y-1/2 translate-x-3 rtl:-translate-x-3 w-9 h-9 rounded-full bg-white border border-slate-300 shadow-md text-slate-700 hover:text-orange-600 hover:border-orange-500 hover:shadow-lg flex items-center justify-center z-20 transition duration-200 cursor-pointer"
+          aria-label="Scroll next"
+        >
+          <i className={`fas fa-chevron-${isAr ? 'left' : 'right'} text-xs`}></i>
+        </button>
+      )}
 
       {/* Scrollable Track */}
       <div
@@ -75,40 +83,36 @@ export const TrendyolProductCarousel: React.FC<TrendyolProductCarouselProps> = (
         className="flex gap-3 overflow-x-auto pb-3 pt-1 snap-x scrollbar-none no-scrollbar px-1 select-none cursor-grab active:cursor-grabbing"
         style={{ scrollSnapType: 'x mandatory' }}
       >
-        {products.map((p, idx) => {
-          const itemPrice = Number(p.price) || (p.variants && Number(p.variants[0]?.price)) || 150;
-          const oldPrice = Math.round(itemPrice * 1.18);
+        {products.map((p) => {
+          const firstPricedVariant = Array.isArray(p.variants)
+            ? p.variants.find((v) => typeof v.price === 'number' && v.price > 0)
+            : undefined;
+          const itemPrice =
+            (firstPricedVariant && Number(firstPricedVariant.price)) ||
+            Number(p.price) ||
+            0;
+          const oldPrice = getProductDisplayOldPrice(p, itemPrice) || 0;
           const isFav = favorites.some((f) => String(f) === String(p.id));
-
-          // Unified semantic + Trendyol interactive badges
-          let badgeText = isAr ? 'تسليم سريع' : 'Hızlı Teslimat';
-          let badgeColor = 'bg-amber-500 text-white';
-          let badgeIcon = 'fa-bolt text-white';
-          if (idx % 3 === 0) {
-            badgeText = isAr ? 'شحن مجاني' : 'Kargo Bedava';
-            badgeColor = 'bg-emerald-600/95 text-white';
-            badgeIcon = 'fa-truck-fast text-emerald-100';
-          } else if (idx % 3 === 1) {
-            badgeText = isAr ? 'فرصة كوبون' : 'Kupon Fırsatı';
-            badgeColor = 'bg-orange-600/95 text-white';
-            badgeIcon = 'fa-ticket-alt text-amber-200';
-          } else {
-            badgeText = isAr ? 'تسليم سريع' : 'Hızlı Teslimat';
-            badgeColor = 'bg-amber-500 text-white';
-            badgeIcon = 'fa-bolt text-white';
-          }
+          const rating = getProductRatingData(p.id, lang, p);
+          const productUrl = getProductUrl(p, lang);
 
           return (
-            <div
+            <a
               key={p.id}
-              className="w-[168px] sm:w-[192px] shrink-0 bg-white border border-slate-200/90 hover:border-orange-400/70 rounded-xl p-2.5 shadow-2xs hover:shadow-md transition duration-200 flex flex-col justify-between snap-start relative group/card cursor-pointer"
-              onClick={() => onOpenProductModal(p)}
+              href={productUrl}
+              className="w-[168px] sm:w-[192px] shrink-0 bg-white border border-slate-200/90 hover:border-orange-400/70 rounded-xl p-2.5 shadow-2xs hover:shadow-md transition duration-200 flex flex-col justify-between snap-start relative group/card cursor-pointer no-underline text-inherit"
+              onClick={(e) => {
+                if (isModifiedClick(e)) return;
+                e.preventDefault();
+                onOpenProductModal(p);
+              }}
             >
               {/* Heart Favorite Button */}
               {toggleFavorite && (
                 <button
                   type="button"
                   onClick={(e) => {
+                    e.preventDefault();
                     e.stopPropagation();
                     toggleFavorite(p.id);
                   }}
@@ -133,10 +137,10 @@ export const TrendyolProductCarousel: React.FC<TrendyolProductCarouselProps> = (
                     loading="lazy"
                     referrerPolicy="no-referrer"
                   />
-                  {/* Floating badge inside image */}
-                  <div className={`absolute bottom-1.5 start-1.5 text-[10px] font-bold px-1.5 py-0.5 rounded shadow-xs flex items-center gap-1 backdrop-blur-xs ${badgeColor}`}>
-                    <i className={`fas ${badgeIcon} text-[9px]`}></i>
-                    <span>{badgeText}</span>
+
+                  {/* Top-Start Synced Promotional Badges (Single Source of Truth) */}
+                  <div className="absolute top-1.5 start-1.5 z-10 max-w-[calc(100%-2.5rem)] pointer-events-none">
+                    <ProductPromoBadgesStack product={p} lang={lang} size="sm" maxBadges={2} />
                   </div>
                 </div>
 
@@ -145,39 +149,62 @@ export const TrendyolProductCarousel: React.FC<TrendyolProductCarouselProps> = (
                   {isAr ? p.nameAr : p.nameTr}
                 </h4>
 
-                {/* Star Rating */}
-                <div className="flex items-center gap-1 text-[10px] mb-1.5">
-                  <div className="flex text-amber-400">
-                    <i className="fas fa-star text-[10px]"></i>
-                  </div>
-                  <span className="font-bold text-slate-800 text-[10px] font-mono">4.{8 + (idx % 2)}</span>
-                  <span className="text-slate-400 text-[10px] font-mono">({12 + idx * 7})</span>
+                {/* Star Rating — shown only when product has reviews */}
+                <div className="flex items-center gap-1 text-[10px] mb-1.5 min-h-[15px]">
+                  {rating?.count > 0 && (
+                    <>
+                      <div className="flex text-amber-400">
+                        <i className="fas fa-star text-[10px]"></i>
+                      </div>
+                      <span className="font-bold text-slate-800 text-[10px] font-mono">
+                        {rating.average.toFixed(1)}
+                      </span>
+                      <span className="text-slate-400 text-[10px] font-mono">({rating.count})</span>
+                    </>
+                  )}
                 </div>
 
-                {/* Trendyol Lowest Price Badge */}
-                <div className="mb-2">
-                  <span className="inline-block text-[10px] font-bold text-orange-700 bg-orange-50 border border-orange-200/70 px-1.5 py-0.5 rounded leading-none">
-                    {isAr ? 'الأقل سعراً خلال 10 أيام' : 'Son 10 Günün En Düşük Fiyatı'}
-                  </span>
-                </div>
+                {/* Advantageous Price Badge (only if explicitly enabled on product) */}
+                {Boolean(p.isAdvantageous) && (
+                  <div className="mb-2">
+                    <span className="inline-block text-[10px] font-bold text-orange-700 bg-orange-50 border border-orange-200/70 px-1.5 py-0.5 rounded leading-none">
+                      {isAr ? 'سعر مميز وعرض خاص' : 'Avantajlı Ürün'}
+                    </span>
+                  </div>
+                )}
               </div>
 
               {/* Price and Add button */}
               <div className="pt-1.5 border-t border-slate-100">
-                <div dir="ltr" className="inline-flex items-baseline gap-1.5 mb-1.5">
-                  <span className="text-[10px] text-slate-400 line-through font-mono">
-                    {oldPrice.toLocaleString('en-US')} TL
-                  </span>
-                  <span className="text-xs sm:text-sm font-extrabold text-orange-600 font-mono">
-                    {itemPrice.toLocaleString('en-US')} TL
-                  </span>
+                <div className="flex items-baseline justify-start gap-1.5 mb-1.5">
+                  {itemPrice > 0 ? (
+                    <>
+                      <span dir="ltr" className="text-xs sm:text-sm font-extrabold text-orange-600 font-mono">
+                        {formatPrice(itemPrice)}
+                      </span>
+                      {oldPrice > itemPrice && (
+                        <span dir="ltr" className="text-[10px] text-slate-400 line-through font-mono">
+                          {formatPrice(oldPrice)}
+                        </span>
+                      )}
+                    </>
+                  ) : (
+                    <span className="text-[11px] font-bold text-slate-500">
+                      {isAr ? 'حسب الطلب' : 'Fiyat Sorun'}
+                    </span>
+                  )}
                 </div>
 
                 {addToCart && (
                   <button
                     type="button"
                     onClick={(e) => {
+                      e.preventDefault();
                       e.stopPropagation();
+                      if (Array.isArray(p.variants) && p.variants.length > 0) {
+                        onOpenProductModal(p);
+                        return;
+                      }
                       addToCart({
                         id: Date.now().toString(),
                         productId: p.id,
@@ -194,7 +221,7 @@ export const TrendyolProductCarousel: React.FC<TrendyolProductCarouselProps> = (
                   </button>
                 )}
               </div>
-            </div>
+            </a>
           );
         })}
       </div>

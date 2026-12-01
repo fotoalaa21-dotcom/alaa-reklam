@@ -64,6 +64,8 @@ export interface Product {
   productType?: 'single' | 'parent' | 'variant' | 'منتج' | 'أب' | 'متغير';
   subCatName?: string; // القسم الفرعي
   catId: number;
+  extraCatIds?: number[]; // أقسام إضافية يظهر فيها نفس المنتج تلقائياً بدون تكرار الكود
+  sortOrder?: number; // ترتيب العرض الدقيق حسب جدول المنتجات
   nameAr: string;
   nameTr: string;
   descAr: string;
@@ -80,6 +82,8 @@ export interface Product {
   tags?: string | string[];
   variants?: Variant[];
   price?: number; // Base selling price in TRY (Column J)
+  oldPrice?: number; // Optional strikethrough compare-at price (only for top-selling / commercial-offer products)
+  showDiscountPrice?: boolean; // Explicitly controls whether old strikethrough price is shown on storefront
   costPriceTRY?: number; // Wholesale / Cost price in TRY (Admin-only confidential - Effective lowest cost)
   costPriceUSD?: number; // Wholesale / Cost price in USD (Admin-only confidential)
   supplier1Name?: string; // Supplier 1 Name (e.g. Toraman)
@@ -397,7 +401,7 @@ export interface Order {
   driverArrived?: boolean;
   signatureImage?: string;
   customerConfirmedReceipt?: boolean;
-  customerReportedIssue?: boolean;
+  customerReportedIssue?: boolean | string;
   feedbackComment?: string;
   ratingSubmittedAt?: string;
   issueReportedAt?: string;
@@ -413,6 +417,8 @@ export interface Order {
   unreadStatusChangeNotification?: boolean;
   isGuest?: boolean;
   idempotencyKey?: string;
+  trackingToken?: string;
+  spinWheelUsed?: boolean;
   paidAmount?: number;
   remainingBalance?: number;
   paymentHistory?: Array<{
@@ -590,6 +596,10 @@ export interface Coupon {
   bannerImage?: string;
   isSavedInWallet?: boolean;
   usedCount?: number;
+  usageLimit?: number;
+  perUserLimit?: number;
+  userId?: string;
+  usedBy?: Record<string, number>;
 }
 
 export interface UserBehaviorLog {
@@ -657,6 +667,8 @@ export interface SpinWheelRecord {
 }
 
 export interface SiteHeroConfig {
+  seasonalAutoMode?: boolean;
+  seasonalMode?: string;
   topBadgeAr?: string;
   topBadgeTr?: string;
   topAnnouncementAr?: string;

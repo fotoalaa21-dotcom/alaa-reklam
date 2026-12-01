@@ -4,6 +4,7 @@ import { PRODUCTS_DB } from '../constants';
 import { auth } from '../firebase';
 import { saveOrderToFirestore } from '../firebaseService';
 import { formatOrderId } from '../utils/orderUtils';
+import { getProductDefaultImage } from '../utils/productImageHelper';
 
 const COMMON_SUGGESTIONS = [
   { nameAr: "لوحة أكرليك نيون مضيئة", nameTr: "Işıklı Akrilik Neon Tabela", price: 1200, width: 100, height: 50 },
@@ -14,7 +15,7 @@ const COMMON_SUGGESTIONS = [
   { nameAr: "تغليف واجهات مش (ثقوب)", nameTr: "Mesh Cephe Giydirme", price: 450, width: 300, height: 200 },
   { nameAr: "بنر إعلاني مسلفن", nameTr: "Afiş & Banner Baskı", price: 200, width: 100, height: 100 },
   { nameAr: "رول اب ستاند مع الطباعة", nameTr: "Roll-Up Stand Baskılı", price: 650, width: 85, height: 200 },
-  { nameAr: "لوحة لوكس خشب مع حفر CNC", nameTr: "Ahşap CNC Tabela", price: 1100, width: 100, height: 60 },
+  { nameAr: "لوحة لوكس خشب محفورة بالليزر", nameTr: "Ahşap Lazer Kesim Tabela", price: 1100, width: 100, height: 60 },
   { nameAr: "لوحة لوكس مضاءة دبل", nameTr: "Çift Taraflı Işıklı Tabela", price: 1400, width: 80, height: 80 },
   { nameAr: "لوحة معدنية ألومنيوم ديبوند", nameTr: "Debond Alüminyum Tabela", price: 950, width: 150, height: 80 },
   { nameAr: "لوحة فوم (فوركس / ديكوتا)", nameTr: "Foreks Dekota Tabela", price: 400, width: 100, height: 100 },
@@ -676,7 +677,7 @@ export const PersonalInvoicePOS: React.FC<PersonalInvoicePOSProps> = ({
                                 className="p-2.5 rounded-xl hover:bg-amber-50 cursor-pointer flex items-center justify-between transition gap-2 border border-transparent hover:border-amber-200"
                               >
                                 <div className="flex items-center gap-2.5 min-w-0">
-                                  <img src={p.image} alt={p.nameAr} className="w-8 h-8 rounded-lg object-cover border border-slate-200 shrink-0" loading="lazy" decoding="async" />
+                                  <img src={getProductDefaultImage(p)} alt={p.nameAr} className="w-8 h-8 rounded-lg object-cover border border-slate-200 shrink-0" loading="lazy" decoding="async" />
                                   <div className="min-w-0">
                                     <div className="text-xs font-black text-slate-800 truncate">{isAr ? p.nameAr : p.nameTr}</div>
                                     <div className="text-[10px] text-slate-400 font-mono">#{p.id}</div>
@@ -720,7 +721,7 @@ export const PersonalInvoicePOS: React.FC<PersonalInvoicePOSProps> = ({
                     <div className="bg-white p-4 rounded-2xl border border-amber-500/40 shadow-xs space-y-3.5 animate-fade-in">
                       <div className="flex items-center gap-3 pb-3 border-b border-slate-100">
                         <img
-                          src={selectedProd.image}
+                          src={getProductDefaultImage(selectedProd)}
                           alt={isAr ? selectedProd.nameAr : selectedProd.nameTr}
                           className="w-12 h-12 rounded-xl object-cover border border-slate-200 shrink-0" loading="lazy" decoding="async" />
                         <div className="flex-1 min-w-0">

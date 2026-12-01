@@ -83,7 +83,7 @@ export const TrackingHub: React.FC<TrackingHubProps> = ({ lang, setPage }) => {
     performTrack(code);
   };
 
-  const performTrack = async (targetId: string) => {
+  const performTrack = async (targetId: string, explicitToken?: string) => {
     if (!targetId || !targetId.trim()) return;
 
     setSearchLoading(true);
@@ -93,16 +93,54 @@ export const TrackingHub: React.FC<TrackingHubProps> = ({ lang, setPage }) => {
 
     const cleanId = targetId.trim().toUpperCase();
 
-    // 1. Try to load local order from Firestore if it looks like an Alaa order
-    const isAlaaOrder = cleanId.startsWith('ALAA') || cleanId.startsWith('#ALAA') || /^\d{4}$/.test(cleanId);
+    // 1. Try to load local order if it looks like an Alaa order
+    const isAlaaOrder = cleanId.startsWith('ALAA') || cleanId.startsWith('#ALAA') || /^\d{4,12}$/.test(cleanId.replace('#', ''));
     
     if (isAlaaOrder) {
-      let orderIdToFetch = cleanId;
-      if (!cleanId.startsWith('#')) {
-        orderIdToFetch = `#${cleanId}`;
+      let orderIdToFetch = cleanId.replace('#', '');
+      let tokenToUse = explicitToken || '';
+      if (!tokenToUse) {
+        try {
+          const searchParams = new URLSearchParams(window.location.search);
+          tokenToUse = searchParams.get('token') || '';
+          if (!tokenToUse && window.location.hash.includes('?')) {
+            const hashParams = new URLSearchParams(window.location.hash.split('?')[1]);
+            tokenToUse = hashParams.get('token') || '';
+          }
+          if (!tokenToUse) {
+            const storedTokens = JSON.parse(sessionStorage.getItem('alaa_guest_order_tokens') || '{}');
+            tokenToUse = storedTokens[orderIdToFetch] || storedTokens[`#${orderIdToFetch}`] || '';
+          }
+        } catch (_) {}
       }
-      if (/^\d{4}$/.test(cleanId)) {
-        orderIdToFetch = `#${cleanId}`;
+
+      try {
+        const headers: Record<string, string> = {};
+        if (tokenToUse) {
+          headers['x-order-token'] = tokenToUse;
+        }
+        const tokenQuery = tokenToUse ? `?token=${encodeURIComponent(tokenToUse)}` : '';
+        const trackRes = await fetch(`/api/orders/track/${encodeURIComponent(orderIdToFetch)}${tokenQuery}`, {
+          headers
+        });
+        if (trackRes.ok) {
+          const trackData = await trackRes.json();
+          if (trackData.success && trackData.order) {
+            setOrderResult(trackData.order as Order);
+            setSearchLoading(false);
+            return;
+          }
+        } else if (trackRes.status === 403) {
+          setSearchError(
+            isAr
+              ? 'يرجى فتح رابط التتبع الرسمي المرسل مع الطلب (يتطلب رمز التتبع للطلبات بدون حساب).'
+              : 'Misafir siparişleri için lütfen siparişle birlikte gönderilen resmi takip bağlantısını (token) kullanın.'
+          );
+          setSearchLoading(false);
+          return;
+        }
+      } catch (err) {
+        console.warn("Server order track lookup failed, trying authenticated Firestore read:", err);
       }
 
       try {
@@ -223,22 +261,28 @@ export const TrackingHub: React.FC<TrackingHubProps> = ({ lang, setPage }) => {
     performTrack(trackingId);
   };
 
-  // Auto-detect ?order=ID or ?tracking=ID from URL search or hash
+  // Auto-detect ?track=ID, ?order=ID, or ?tracking=ID and ?token=TOKEN from URL search or hash
   useEffect(() => {
     try {
       const searchParams = new URLSearchParams(window.location.search);
-      let targetId = searchParams.get('order') || searchParams.get('tracking');
+      let targetId = searchParams.get('track') || searchParams.get('order') || searchParams.get('tracking');
+      let tokenParam = searchParams.get('token') || '';
 
-      if (!targetId && window.location.hash.includes('?')) {
+      if ((!targetId || !tokenParam) && window.location.hash.includes('?')) {
         const hashQuery = window.location.hash.split('?')[1];
         const hashParams = new URLSearchParams(hashQuery);
-        targetId = hashParams.get('order') || hashParams.get('tracking');
+        if (!targetId) {
+          targetId = hashParams.get('track') || hashParams.get('order') || hashParams.get('tracking');
+        }
+        if (!tokenParam) {
+          tokenParam = hashParams.get('token') || '';
+        }
       }
 
       if (targetId && targetId.trim()) {
         const clean = targetId.trim();
         setTrackingId(clean);
-        performTrack(clean);
+        performTrack(clean, tokenParam);
       }
     } catch (err) {
       console.warn('Error reading order parameter from URL:', err);

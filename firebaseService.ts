@@ -29,7 +29,7 @@ import {
 } from "firebase/auth";
 import { ref, uploadBytes, uploadString, getDownloadURL } from "firebase/storage";
 import { db, auth, storage } from "./firebase";
-import { User, Order, CartItem, SupportMessage, Product, ActivityLog, OrderAuditLog, SharedCollection, Coupon, PortfolioItem, SearchLogItem, Complaint, SiteConfig, SystemLog, ContactMessage, Employee, ApiVaultConfig, SubsiteSyncConfig, SubsiteConnectionItem } from "./types";
+import { User, Order, CartItem, SupportMessage, Product, Category, ActivityLog, OrderAuditLog, SharedCollection, Coupon, PortfolioItem, SearchLogItem, Complaint, SiteConfig, SystemLog, ContactMessage, Employee, ApiVaultConfig, SubsiteSyncConfig, SubsiteConnectionItem } from "./types";
 import firebaseConfigFallback from "./firebase-applet-config.json";
 import { PRODUCTS_DB, INITIAL_STATIC_PRODUCTS, CONTACT_INFO } from "./constants";
 import { recalculateOrderSecurity } from "./utils/priceSecurity";
@@ -37,6 +37,7 @@ import { compressImageToWebP, compressBase64ToWebP } from "./utils/imageCompress
 import { uploadToCloudinary } from "./utils/cloudinary";
 import { autoDetectAndSaveUserIp } from "./utils/autoIpTracker";
 import { DEFAULT_PAYMENT_PUBLIC_CONFIG, sanitizePublicSettings } from "./utils/paymentSecurity";
+import { PrintHouseConfig, savePrintHousesRegistry } from "./utils/printHousesRegistry";
 
 // Collection names in Firestore
 const USERS_COL = "users";
@@ -221,17 +222,27 @@ export async function checkOrderIdExists(orderId: string): Promise<boolean> {
  * Generates a unique order ID of 4 digits (e.g. 2841, 8392).
  * Checks against Firestore and local storage to prevent collisions.
  */
+function generateRandom10DigitId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    const arr = new Uint32Array(2);
+    crypto.getRandomValues(arr);
+    const num = (BigInt(arr[0]) * 100000n + BigInt(arr[1])) % 9000000000n + 1000000000n;
+    return num.toString();
+  }
+  return Math.floor(1000000000 + Math.random() * 9000000000).toString();
+}
+
 export async function generateUniqueOrderId(): Promise<string> {
   let attempts = 0;
   while (attempts < 15) {
-    const candidateId = Math.floor(100000 + Math.random() * 900000).toString();
+    const candidateId = generateRandom10DigitId();
     const exists = await checkOrderIdExists(candidateId);
     if (!exists) {
       return candidateId;
     }
     attempts++;
   }
-  return Math.floor(100000 + Math.random() * 900000).toString();
+  return generateRandom10DigitId();
 }
 
 /**
@@ -927,7 +938,7 @@ export async function clearAllPromoNotifications(ids?: string[]): Promise<void> 
 /**
  * Saves a product review to Firestore.
  */
-export async function saveReviewToFirestore(review: {
+export interface StoredProductReview {
   id: string;
   productId: string;
   userId: string;
@@ -935,10 +946,49 @@ export async function saveReviewToFirestore(review: {
   rating: number;
   comment: string;
   date: string;
-}): Promise<void> {
+  role?: string;
+  serviceName?: string;
+  city?: string;
+  image?: string;
+}
+
+/**
+ * Saves an authentic customer review (product or general store testimonial) to Firestore.
+ * Enforces field boundaries matching firestore.rules so writes always succeed for authenticated users.
+ */
+export async function saveReviewToFirestore(review: StoredProductReview): Promise<void> {
   try {
-    const reviewRef = doc(db, "productReviews", review.id);
-    await setDoc(reviewRef, cleanUndefined(review), { merge: true });
+    const currentUid = auth.currentUser?.uid;
+    if (!currentUid) {
+      throw new Error('Authentication required to publish a review.');
+    }
+
+    const sanitizedRating = Math.min(5, Math.max(1, Math.round(Number(review.rating) || 5)));
+    const payload: Record<string, any> = {
+      id: String(review.id || `rev_${Date.now()}`).slice(0, 120),
+      productId: String(review.productId || 'STORE_GENERAL').slice(0, 120),
+      userId: currentUid,
+      name: String(review.name || 'عميل علاء ريكلام').trim().slice(0, 120),
+      rating: sanitizedRating,
+      comment: String(review.comment || '').trim().slice(0, 1500),
+      date: String(review.date || new Date().toISOString().split('T')[0]).slice(0, 40),
+    };
+
+    if (review.role && review.role.trim()) {
+      payload.role = review.role.trim().slice(0, 140);
+    }
+    if (review.serviceName && review.serviceName.trim()) {
+      payload.serviceName = review.serviceName.trim().slice(0, 160);
+    }
+    if (review.city && review.city.trim()) {
+      payload.city = review.city.trim().slice(0, 80);
+    }
+    if (review.image && review.image.trim() && review.image.length < 400000) {
+      payload.image = review.image.trim();
+    }
+
+    const reviewRef = doc(db, "productReviews", payload.id);
+    await setDoc(reviewRef, cleanUndefined(payload), { merge: true });
   } catch (error) {
     console.error("Error saving review to Firestore:", error);
     throw error;
@@ -948,7 +998,7 @@ export async function saveReviewToFirestore(review: {
 /**
  * Real-time listener for product reviews on a specific product.
  */
-export function listenToProductReviews(productId: string, onUpdate: (reviews: any[]) => void) {
+export function listenToProductReviews(productId: string, onUpdate: (reviews: StoredProductReview[]) => void) {
   try {
     const q = query(
       collection(db, "productReviews"),
@@ -956,9 +1006,12 @@ export function listenToProductReviews(productId: string, onUpdate: (reviews: an
       limit(200)
     );
     return onSnapshot(q, (snapshot) => {
-      const list: any[] = [];
+      const list: StoredProductReview[] = [];
       snapshot.forEach((docSnap) => {
-        list.push(docSnap.data());
+        const d = docSnap.data() as StoredProductReview;
+        if (d && d.comment) {
+          list.push({ ...d, id: d.id || docSnap.id });
+        }
       });
       onUpdate(list.sort((a, b) => (b.date || '').localeCompare(a.date || '')));
     }, (error: any) => {
@@ -970,6 +1023,42 @@ export function listenToProductReviews(productId: string, onUpdate: (reviews: an
     });
   } catch (error) {
     console.error("Failed to setup reviews real-time listener:", error);
+    return () => {};
+  }
+}
+
+/**
+ * Real-time listener for ALL authentic customer reviews across the store & products.
+ * Powers both the homepage Testimonials section and live product ratings across the catalog.
+ */
+export function listenToAllStoreReviews(
+  onUpdate: (reviews: StoredProductReview[]) => void,
+  maxCount: number = 150
+) {
+  try {
+    const q = query(
+      collection(db, "productReviews"),
+      limit(maxCount)
+    );
+    return onSnapshot(q, (snapshot) => {
+      const list: StoredProductReview[] = [];
+      snapshot.forEach((docSnap) => {
+        const d = docSnap.data() as StoredProductReview;
+        if (d && typeof d.rating === 'number' && d.rating >= 1 && d.rating <= 5) {
+          list.push({ ...d, id: d.id || docSnap.id });
+        }
+      });
+      list.sort((a, b) => (b.date || '').localeCompare(a.date || '') || (b.id || '').localeCompare(a.id || ''));
+      onUpdate(list);
+    }, (error: any) => {
+      if (error?.message?.includes("offline") || error?.code === "unavailable") {
+        console.warn("All-store reviews listener offline warning:", error.message);
+      } else {
+        console.error("Error in all-store reviews listener:", error);
+      }
+    });
+  } catch (error) {
+    console.error("Failed to setup all-store reviews listener:", error);
     return () => {};
   }
 }
@@ -1325,7 +1414,12 @@ function mergeStaticAndLiveProducts(liveProducts: Product[]): Product[] {
   });
 
   const mergedList = Array.from(productById.values());
-  mergedList.sort((a, b) => (a.catId || 0) - (b.catId || 0));
+  mergedList.sort((a, b) => {
+    const orderA = typeof a.sortOrder === 'number' ? a.sortOrder : 999999;
+    const orderB = typeof b.sortOrder === 'number' ? b.sortOrder : 999999;
+    if (orderA !== orderB) return orderA - orderB;
+    return (a.catId || 0) - (b.catId || 0);
+  });
 
   // Save resilient local cache when products are available
   if (typeof window !== 'undefined') {
@@ -1394,13 +1488,70 @@ export async function syncProductsFromFirestore(): Promise<Product[]> {
   }
 }
 
+const productsSubscribers = new Set<(products: Product[]) => void>();
+let sharedProductsUnsub: (() => void) | null = null;
+let hasProductsSnapshotArrived = false;
+
+function ensureSharedProductsListener() {
+  if (sharedProductsUnsub) return;
+  try {
+    const productsColRef = collection(db, "products");
+    sharedProductsUnsub = onSnapshot(
+      productsColRef,
+      (snapshot) => {
+        hasProductsSnapshotArrived = true;
+        if (snapshot.empty) {
+          const fallbackList = mergeStaticAndLiveProducts([]);
+          PRODUCTS_DB.length = 0;
+          PRODUCTS_DB.push(...fallbackList);
+          productsSubscribers.forEach((cb) => cb(fallbackList));
+          return;
+        }
+
+        const liveProducts: Product[] = [];
+        snapshot.forEach((docSnap) => {
+          liveProducts.push({ id: docSnap.id, ...(docSnap.data() as Product) });
+        });
+
+        const mergedList = mergeStaticAndLiveProducts(liveProducts);
+        PRODUCTS_DB.length = 0;
+        PRODUCTS_DB.push(...mergedList);
+        productsSubscribers.forEach((cb) => cb(mergedList));
+      },
+      (error: any) => {
+        console.error("Error in products snapshot listener (network error):", error);
+        if (typeof window !== 'undefined') {
+          try {
+            const cachedRaw = localStorage.getItem(RESILIENT_PRODUCTS_CACHE_KEY);
+            if (cachedRaw) {
+              const cachedProducts: Product[] = JSON.parse(cachedRaw);
+              if (Array.isArray(cachedProducts) && cachedProducts.length > 0) {
+                PRODUCTS_DB.length = 0;
+                PRODUCTS_DB.push(...cachedProducts);
+                productsSubscribers.forEach((cb) => cb(PRODUCTS_DB));
+                return;
+              }
+            }
+          } catch (_) {}
+        }
+        PRODUCTS_DB.length = 0;
+        productsSubscribers.forEach((cb) => cb([]));
+      }
+    );
+  } catch (error) {
+    console.error("Failed to setup products real-time listener:", error);
+  }
+}
+
 /**
- * Listens to the products collection for live changes (prices, names, badges, etc.) in real-time.
+ * Shared singleton listener for the products collection (0 duplicate full-collection reads across Storefront & Admin).
  */
 export function listenToProducts(onUpdate: (products: Product[]) => void) {
   try {
-    // Immediate hydration from local resilient cache before network response
-    if (typeof window !== 'undefined' && PRODUCTS_DB.length === 0) {
+    // Immediate hydration from in-memory DB or resilient local cache before network response
+    if (PRODUCTS_DB.length > 0 && hasProductsSnapshotArrived) {
+      onUpdate(PRODUCTS_DB);
+    } else if (typeof window !== 'undefined' && PRODUCTS_DB.length === 0) {
       try {
         const cachedRaw = localStorage.getItem(RESILIENT_PRODUCTS_CACHE_KEY);
         if (cachedRaw) {
@@ -1414,49 +1565,20 @@ export function listenToProducts(onUpdate: (products: Product[]) => void) {
       } catch (_) {}
     }
 
-    const productsColRef = query(collection(db, "products"), limit(150));
-    return onSnapshot(productsColRef, (snapshot) => {
-      if (snapshot.empty) {
-        const fallbackList = mergeStaticAndLiveProducts([]);
-        PRODUCTS_DB.length = 0;
-        PRODUCTS_DB.push(...fallbackList);
-        onUpdate(fallbackList);
-        return;
+    productsSubscribers.add(onUpdate);
+    ensureSharedProductsListener();
+
+    return () => {
+      productsSubscribers.delete(onUpdate);
+      if (productsSubscribers.size === 0 && sharedProductsUnsub) {
+        sharedProductsUnsub();
+        sharedProductsUnsub = null;
+        hasProductsSnapshotArrived = false;
       }
-
-      const liveProducts: Product[] = [];
-      snapshot.forEach((docSnap) => {
-        liveProducts.push({ id: docSnap.id, ...(docSnap.data() as Product) });
-      });
-
-      const mergedList = mergeStaticAndLiveProducts(liveProducts);
-
-      PRODUCTS_DB.length = 0;
-      PRODUCTS_DB.push(...mergedList);
-      onUpdate(mergedList);
-    }, (error: any) => {
-      console.error("Error in products snapshot listener (network error):", error);
-      if (typeof window !== 'undefined') {
-        try {
-          const cachedRaw = localStorage.getItem(RESILIENT_PRODUCTS_CACHE_KEY);
-          if (cachedRaw) {
-            const cachedProducts: Product[] = JSON.parse(cachedRaw);
-            if (Array.isArray(cachedProducts) && cachedProducts.length > 0) {
-              PRODUCTS_DB.length = 0;
-              PRODUCTS_DB.push(...cachedProducts);
-              onUpdate(PRODUCTS_DB);
-              return;
-            }
-          }
-        } catch (_) {}
-      }
-      PRODUCTS_DB.length = 0;
-      onUpdate([]);
-    });
+    };
   } catch (error) {
     console.error("Failed to setup products real-time listener:", error);
-    PRODUCTS_DB.length = 0;
-    onUpdate([]);
+    onUpdate(PRODUCTS_DB.length > 0 ? PRODUCTS_DB : []);
     return () => {};
   }
 }
@@ -1493,12 +1615,11 @@ export async function uploadBase64ToStorage(base64Data: string, folder: string, 
 export function toSafeFirestoreDocId(rawId: string): string {
   const trimmed = String(rawId || '').trim();
   if (!trimmed) return `PRD-${Date.now()}`;
-  // If composite SKU like "O-SEK / SVKBLK", use primary code if it matches a known product or replace "/" with "-"
-  const primaryPart = trimmed.split('/')[0].trim();
-  if (primaryPart && PRODUCTS_DB.some(p => p.id.toUpperCase() === primaryPart.toUpperCase())) {
-    return primaryPart;
-  }
-  return trimmed.replace(/\s*\/\s*/g, '-').replace(/[\/]+/g, '-');
+  return trimmed
+    .replace(/#/g, 'HASH-')
+    .replace(/\s*\/\s*/g, '-')
+    .replace(/[\/]+/g, '-')
+    .replace(/-+/g, '-');
 }
 
 export async function saveProductToFirestore(product: Product): Promise<void> {
@@ -1524,16 +1645,42 @@ export async function saveProductToFirestore(product: Product): Promise<void> {
   }
 }
 
+export interface BatchSaveProgressInfo {
+  current: number;
+  total: number;
+  percent: number;
+  stage: 'public' | 'financials' | 'done';
+  batchIndex: number;
+  totalBatches: number;
+}
+
 /**
  * Saves a batch of products to Firestore using chunked batch writes,
  * separating public catalog attributes from private financial/supplier records.
+ * Supports an optional onProgress callback for real-time progress bars.
  */
-export async function saveProductsBatchToFirestore(products: Product[]): Promise<number> {
+export async function saveProductsBatchToFirestore(
+  products: Product[],
+  onProgress?: (info: BatchSaveProgressInfo) => void
+): Promise<number> {
   if (!products || products.length === 0) return 0;
   try {
-    const chunkSize = 200;
+    const chunkSize = 25;
+    const total = products.length;
+    const totalBatches = Math.ceil(total / chunkSize);
     let totalSaved = 0;
-    for (let i = 0; i < products.length; i += chunkSize) {
+
+    onProgress?.({
+      current: 0,
+      total,
+      percent: 0,
+      stage: 'public',
+      batchIndex: 1,
+      totalBatches,
+    });
+
+    for (let i = 0; i < total; i += chunkSize) {
+      const batchIndex = Math.floor(i / chunkSize) + 1;
       const chunk = products.slice(i, i + chunkSize);
       const batch = writeBatch(db);
       const privWrites: { id: string; data: any }[] = [];
@@ -1551,6 +1698,14 @@ export async function saveProductsBatchToFirestore(products: Product[]): Promise
       await batch.commit();
 
       if (privWrites.length > 0) {
+        onProgress?.({
+          current: Math.min(total, totalSaved + Math.ceil(chunk.length * 0.6)),
+          total,
+          percent: Math.min(99, Math.round(((totalSaved + chunk.length * 0.6) / total) * 100)),
+          stage: 'financials',
+          batchIndex,
+          totalBatches,
+        });
         try {
           const privBatch = writeBatch(db);
           for (const pw of privWrites) {
@@ -1562,6 +1717,15 @@ export async function saveProductsBatchToFirestore(products: Product[]): Promise
         }
       }
       totalSaved += chunk.length;
+      const isLast = totalSaved >= total;
+      onProgress?.({
+        current: totalSaved,
+        total,
+        percent: isLast ? 100 : Math.min(99, Math.round((totalSaved / total) * 100)),
+        stage: isLast ? 'done' : 'public',
+        batchIndex,
+        totalBatches,
+      });
     }
     return totalSaved;
   } catch (error: any) {
@@ -2296,10 +2460,12 @@ export async function batchDeleteInboxItems(items: Array<{ id: string; type: 'co
  */
 export const DEFAULT_SITE_CONFIG: SiteConfig = {
   hero: {
-    topBadgeAr: 'عرض خاص 🔥',
-    topBadgeTr: 'ÖZEL FIRSAT 🔥',
-    topAnnouncementAr: 'عروض الصيف الأكثر طلباً: أسعار خاصة وشحن مجاني عبر Alaa Logistics لكافة الولايات!',
-    topAnnouncementTr: 'Kurumsal Baskılarda Özel Fiyatlar ve Alaa Logistics Ücretsiz Kargo Fırsatı!',
+    seasonalAutoMode: true,
+    seasonalMode: 'auto',
+    topBadgeAr: 'عروض الموسم 🔥',
+    topBadgeTr: 'SEZON FIRSATI 🔥',
+    topAnnouncementAr: 'عروض الموسم للشركات والمتاجر: أسعار مصنع مباشرة وشحن سريع عبر Alaa Logistics لجميع الولايات التركية!',
+    topAnnouncementTr: 'Kurumsal Baskılarda Sezona Özel Fabrika Fiyatları ve Tüm Türkiye\'ye Hızlı Kargo!',
     topLinkTextAr: 'تصفح المنتجات ➔',
     topLinkTextTr: 'Keşfet & Satın Al ➔',
     taglineAr: '⭐ مصنعك الإبداعي المباشر للطباعة والدعاية',
@@ -2357,8 +2523,8 @@ export const DEFAULT_SITE_CONFIG: SiteConfig = {
       },
       {
         id: 'banner_2',
-        titleAr: 'أرمات نيون وواجهات ليزر CNC',
-        titleTr: 'Neon ve CNC Tabela İmalatı',
+        titleAr: 'أرمات نيون وحروف بارزة مضيئة',
+        titleTr: 'Neon ve Kutu Harf Tabela İmalatı',
         subtitleAr: 'واجهات تجارية مضيئة تخطف الأنظار مع ضمان ضد الماء والشمس',
         subtitleTr: 'İşletmenizi parlatacak suya dayanıklı modern kutu harf ve tabelalar',
         imageUrl: 'https://images.unsplash.com/photo-1563986768609-322da13575f3?auto=format&fit=crop&w=800&q=80',
@@ -2544,8 +2710,8 @@ export const DEFAULT_SITE_CONFIG: SiteConfig = {
         stepNumber: '02',
         titleAr: '2. تصنيع وطباعة بأحدث الماكينات',
         titleTr: '2. Son Teknoloji Üretim',
-        descAr: 'نستخدم أحدث ماكينات الطباعة اليابانية وقواطع الليزر CNC ومواد خام عالية الجودة لضمان أطول عمر افتراضي.',
-        descTr: 'Japon baskı makineleri, CNC lazer kesim ve birinci sınıf ham maddelerle uzun ömürlü üretim.',
+        descAr: 'نستخدم أحدث ماكينات الطباعة اليابانية وقواطع الليزر الدقيقة ومواد خام عالية الجودة لضمان أطول عمر افتراضي.',
+        descTr: 'Japon baskı makineleri, hassas lazer kesim ve birinci sınıf ham maddelerle uzun ömürlü üretim.',
         icon: 'fas fa-print'
       },
       {
@@ -2560,51 +2726,11 @@ export const DEFAULT_SITE_CONFIG: SiteConfig = {
     ]
   },
   testimonials: {
-    titleAr: 'آراء العملاء وشركاء النجاح',
-    titleTr: 'Müşteri Yorumları ve Başarı Ortaklarımız',
-    subtitleAr: 'تجارب عملائنا الحقيقية مع جودة الطباعة وسرعة التنفيذ والتوصيل',
-    subtitleTr: 'Baskı kalitemiz ve hızlı teslimatımız hakkında gerçek müşteri deneyimleri',
-    items: [
-      {
-        id: 't_1',
-        name: 'م. خالد المنصور',
-        role: 'المدير التنفيذي - شركة أفق العقارية',
-        roleAr: 'المدير التنفيذي - شركة أفق العقارية',
-        roleTr: 'CEO - Ufuk Gayrimenkul',
-        textAr: 'تعامل راقٍ وجودة طباعة كروت الفيزيت والبروشورات تفوقت على توقعاتنا! الألوان كانت مطابقة للتصميم تماماً والتوصيل في الموعد المحدد.',
-        textTr: 'Mükemmel hizmet ve kartvizit kalitesi! Renkler tasarımla birebir aynıydı ve teslimat tam zamanında yapıldı.',
-        quoteAr: 'تعامل راقٍ وجودة طباعة كروت الفيزيت والبروشورات تفوقت على توقعاتنا! الألوان كانت مطابقة للتصميم تماماً والتوصيل في الموعد المحدد.',
-        quoteTr: 'Mükemmel hizmet ve kartvizit kalitesi! Renkler tasarımla birebir aynıydı ve teslimat tam zamanında yapıldı.',
-        stars: 5,
-        rating: 5
-      },
-      {
-        id: 't_2',
-        name: 'سارة الدندشي',
-        role: 'مؤسسة براند لمسة كافيه',
-        roleAr: 'مؤسسة براند لمسة كافيه',
-        roleTr: 'Kurucu - Lamset Cafe',
-        textAr: 'أرمة النيون وأكياس التغليف التي نفذتها شركة علاء أعطت الكافيه مظهراً راقياً ومميزاً جداً. دعم العملاء رائع ومتعاون لأبعد حد.',
-        textTr: 'Neon tabela ve ambalaj poşetleri kafemize çok şık bir hava kattı. Müşteri desteği mükemmel.',
-        quoteAr: 'أرمة النيون وأكياس التغليف التي نفذتها شركة علاء أعطت الكافيه مظهراً راقياً ومميزاً جداً. دعم العملاء رائع ومتعاون لأبعد حد.',
-        quoteTr: 'Neon tabela ve ambalaj poşetleri kafemize çok şık bir hava kattı. Müşteri desteği mükemmel.',
-        stars: 5,
-        rating: 5
-      },
-      {
-        id: 't_3',
-        name: 'Mehmet Yılmaz',
-        role: 'Restoran İşletmecisi - Mersin',
-        roleAr: 'مدير سلسلة مطاعم يلماز - مرسين',
-        roleTr: 'Restoran İşletmecisi - Mersin',
-        textAr: 'سرعة استثنائية في تجهيز لوحات المنيو والاستيكرات الشفافة للواجهة. بالتأكيد شريكنا الدائم لجميع فروعنا.',
-        textTr: 'Menü panoları ve şeffaf etiketlerin hazırlanmasında olağanüstü hız. Tüm şubelerimiz için değişmez adresimiz.',
-        quoteAr: 'سرعة استثنائية في تجهيز لوحات المنيو والاستيكرات الشفافة للواجهة. بالتأكيد شريكنا الدائم لجميع فروعنا.',
-        quoteTr: 'Menü panoları ve şeffaf etiketlerin hazırlanmasında olağanüstü hız. Tüm şubelerimiz için değişmez adresimiz.',
-        stars: 5,
-        rating: 5
-      }
-    ]
+    titleAr: 'آراء العملاء وتقييماتهم الحقيقية',
+    titleTr: 'Gerçek Müşteri Yorumları ve Değerlendirmeler',
+    subtitleAr: 'تقييمات حقيقية من عملائنا بعد استلام طلباتهم وتجربتهم الفعلية معنا',
+    subtitleTr: 'Siparişlerini teslim alan müşterilerimizin gerçek deneyimleri',
+    items: []
   },
   footerSocial: {
     quickLinksTitleAr: 'روابط سريعة',
@@ -3620,12 +3746,6 @@ export async function saveSubsiteSyncToFirestore(config: SubsiteSyncConfig): Pro
   try {
     const docRef = doc(db, 'admin_settings', SUBSITE_SYNC_DOC_ID);
     await setDoc(docRef, cleanUndefined(payload), { merge: true });
-    
-    // Also mirror to site_config.subsiteSyncSettings for high availability
-    try {
-      const siteConfigRef = doc(db, SITE_CONFIG_COL, "main");
-      await setDoc(siteConfigRef, cleanUndefined({ subsiteSyncSettings: payload }), { merge: true });
-    } catch (_) {}
   } catch (error) {
     console.warn("Error saving subsite sync config to Firestore (offline or permission):", error);
   }
@@ -3838,51 +3958,184 @@ const CATEGORY_OVERRIDES_DOC_ID = "category_overrides_v7";
  * Saves category overrides (custom category names/icons) to Firestore and LocalStorage
  */
 export async function saveCategoryOverridesToFirestore(
-  overridesMap: Record<number, { nameAr?: string; nameTr?: string; icon?: string }>
+  overridesMap: Record<number, { nameAr?: string; nameTr?: string; nameEn?: string; icon?: string; umbrellaId?: number }>,
+  customCategories?: Category[]
 ): Promise<void> {
   try {
     localStorage.setItem('alaa_custom_categories_v7_map', JSON.stringify(overridesMap));
+    if (Array.isArray(customCategories)) {
+      localStorage.setItem('alaa_custom_categories_v7_list', JSON.stringify(customCategories));
+    }
   } catch (_) {}
 
   try {
     const docRef = doc(db, 'admin_settings', CATEGORY_OVERRIDES_DOC_ID);
-    await setDoc(docRef, cleanUndefined({ overridesMap, updatedAt: new Date().toISOString() }), { merge: true });
+    const payload: Record<string, any> = {
+      overridesMap,
+      updatedAt: new Date().toISOString(),
+    };
+    if (Array.isArray(customCategories)) {
+      payload.customCategories = customCategories;
+    }
+    await setDoc(docRef, cleanUndefined(payload), { merge: true });
   } catch (error) {
     console.warn("Error saving category overrides to Firestore:", error);
+    throw error;
   }
 }
 
 /**
- * Listens to category overrides in real-time from Firestore
+ * Loads current dynamic category tree (overridesMap + customCategories) from Firestore or localStorage.
  */
-export function listenToCategoryOverrides(
-  callback: (overridesMap: Record<number, { nameAr?: string; nameTr?: string; icon?: string }>) => void
-): () => void {
+export async function getDynamicCategoryTreeFromFirestore(): Promise<{
+  overridesMap: Record<number, { nameAr?: string; nameTr?: string; nameEn?: string; icon?: string; umbrellaId?: number }>;
+  customCategories: Category[];
+}> {
+  let localMap: Record<number, any> = {};
+  let localCustom: Category[] = [];
+  try {
+    const rawMap = localStorage.getItem('alaa_custom_categories_v7_map');
+    if (rawMap) localMap = JSON.parse(rawMap) || {};
+  } catch (_) {}
+  try {
+    const rawList = localStorage.getItem('alaa_custom_categories_v7_list');
+    if (rawList) {
+      const parsed = JSON.parse(rawList);
+      if (Array.isArray(parsed)) localCustom = parsed;
+    }
+  } catch (_) {}
+
   try {
     const docRef = doc(db, 'admin_settings', CATEGORY_OVERRIDES_DOC_ID);
-    return onSnapshot(docRef, (docSnap) => {
-      if (docSnap.exists()) {
-        const data = docSnap.data();
-        const map = data.overridesMap || {};
-        try {
-          localStorage.setItem('alaa_custom_categories_v7_map', JSON.stringify(map));
-        } catch (_) {}
-        callback(map);
-      } else {
-        // Fallback to local
-        try {
-          const raw = localStorage.getItem('alaa_custom_categories_v7_map');
-          callback(raw ? JSON.parse(raw) : {});
-        } catch (_) {
-          callback({});
+    const snap = await getDoc(docRef);
+    if (snap.exists()) {
+      const data = snap.data() || {};
+      const overridesMap = (data.overridesMap && typeof data.overridesMap === 'object') ? data.overridesMap : localMap;
+      const customCategories = Array.isArray(data.customCategories) ? data.customCategories : localCustom;
+      return { overridesMap, customCategories };
+    }
+  } catch (error) {
+    console.warn("Error loading dynamic category tree from Firestore:", error);
+  }
+  return { overridesMap: localMap, customCategories: localCustom };
+}
+
+type CategoryOverridesMap = Record<number, { nameAr?: string; nameTr?: string; nameEn?: string; icon?: string; umbrellaId?: number }>;
+type CategoryOverridesCallback = (overridesMap: CategoryOverridesMap, customCategories?: Category[]) => void;
+
+const categoryOverridesSubscribers = new Set<CategoryOverridesCallback>();
+let sharedCategoryOverridesUnsub: (() => void) | null = null;
+let cachedCategoryOverrides: { map: CategoryOverridesMap; customList: Category[] } | null = null;
+
+function ensureSharedCategoryOverridesListener() {
+  if (sharedCategoryOverridesUnsub) return;
+  try {
+    const docRef = doc(db, 'admin_settings', CATEGORY_OVERRIDES_DOC_ID);
+    sharedCategoryOverridesUnsub = onSnapshot(
+      docRef,
+      (docSnap) => {
+        if (docSnap.exists()) {
+          const data = docSnap.data();
+          const map: CategoryOverridesMap = data.overridesMap || {};
+          const customList: Category[] = Array.isArray(data.customCategories) ? data.customCategories : [];
+          cachedCategoryOverrides = { map, customList };
+          try {
+            localStorage.setItem('alaa_custom_categories_v7_map', JSON.stringify(map));
+            localStorage.setItem('alaa_custom_categories_v7_list', JSON.stringify(customList));
+          } catch (_) {}
+          categoryOverridesSubscribers.forEach((cb) => cb(map, customList));
+        } else {
+          try {
+            const raw = localStorage.getItem('alaa_custom_categories_v7_map');
+            const rawCustom = localStorage.getItem('alaa_custom_categories_v7_list');
+            const map = raw ? JSON.parse(raw) : {};
+            const customList = rawCustom ? JSON.parse(rawCustom) : [];
+            cachedCategoryOverrides = { map, customList };
+            categoryOverridesSubscribers.forEach((cb) => cb(map, customList));
+          } catch (_) {
+            cachedCategoryOverrides = { map: {}, customList: [] };
+            categoryOverridesSubscribers.forEach((cb) => cb({}, []));
+          }
         }
+      },
+      (error) => {
+        console.warn("Error listening to category overrides:", error);
       }
-    }, (error) => {
-      console.warn("Error listening to category overrides:", error);
-    });
+    );
   } catch (err) {
     console.error("Error setting up category overrides listener:", err);
-    return () => {};
+  }
+}
+
+/**
+ * Shared singleton listener for category overrides and custom categories in real-time from Firestore
+ */
+export function listenToCategoryOverrides(callback: CategoryOverridesCallback): () => void {
+  if (cachedCategoryOverrides) {
+    callback(cachedCategoryOverrides.map, cachedCategoryOverrides.customList);
+  }
+  categoryOverridesSubscribers.add(callback);
+  ensureSharedCategoryOverridesListener();
+
+  return () => {
+    categoryOverridesSubscribers.delete(callback);
+    if (categoryOverridesSubscribers.size === 0 && sharedCategoryOverridesUnsub) {
+      sharedCategoryOverridesUnsub();
+      sharedCategoryOverridesUnsub = null;
+    }
+  };
+}
+
+const PRINT_HOUSES_DOC_ID = 'print_houses_registry_v1';
+
+/**
+ * Loads Print Houses registry from Firestore (admin_settings/print_houses_registry_v1)
+ * and keeps localStorage cache synchronized.
+ */
+export async function getPrintHousesFromFirestore(): Promise<PrintHouseConfig[] | null> {
+  try {
+    const docRef = doc(db, 'admin_settings', PRINT_HOUSES_DOC_ID);
+    const snap = await getDoc(docRef);
+    if (snap.exists()) {
+      const data = snap.data();
+      if (Array.isArray(data.houses) && data.houses.length > 0) {
+        const houses = data.houses as PrintHouseConfig[];
+        savePrintHousesRegistry(houses);
+        return houses;
+      }
+    }
+    return null;
+  } catch (error) {
+    console.warn("Error loading print houses from Firestore:", error);
+    return null;
+  }
+}
+
+/**
+ * Saves Print Houses registry to both LocalStorage and Firestore (admin_settings/print_houses_registry_v1)
+ * so portal links, names, and Excel cost column mappings persist across all admin devices.
+ */
+export async function savePrintHousesToFirestore(
+  houses: PrintHouseConfig[]
+): Promise<{ savedToCloud: boolean; error?: string }> {
+  savePrintHousesRegistry(houses);
+  try {
+    const docRef = doc(db, 'admin_settings', PRINT_HOUSES_DOC_ID);
+    await setDoc(
+      docRef,
+      cleanUndefined({
+        houses,
+        updatedAt: new Date().toISOString(),
+      }),
+      { merge: true }
+    );
+    return { savedToCloud: true };
+  } catch (error: any) {
+    console.warn("Error saving print houses to Firestore:", error);
+    return {
+      savedToCloud: false,
+      error: error?.message || 'Firestore save failed',
+    };
   }
 }
 
@@ -3912,6 +4165,11 @@ const CLIENT_STANDARD_PURGE_COLLECTIONS = [
   'payment_sessions',
   'payment_events',
   'designRequests',
+  'expenses',
+  'financials',
+  'promotions',
+  'shared_collections',
+  'driverLocations',
   'complaints',
   'contact_messages',
   'support_messages',
@@ -3919,6 +4177,7 @@ const CLIENT_STANDARD_PURGE_COLLECTIONS = [
   'manager_questions',
   'chatLogs',
   'productReviews',
+  'reviews',
   'carts',
   'abandonedCarts',
   'favorites',
@@ -4085,9 +4344,69 @@ export async function fetchDummyDataPreview(): Promise<DummyDataPreviewResult> {
 
 export interface PurgeOptions {
   deleteProducts?: boolean;
+  deleteOrders?: boolean;
+  deleteFinancials?: boolean;
+  deletePromotions?: boolean;
+  deleteNotifications?: boolean;
+  deleteCommunications?: boolean;
+  deleteReviewsAndCarts?: boolean;
+  deleteLogsAndStats?: boolean;
+  resetCounters?: boolean;
+  deleteDummyCustomers?: boolean;
   deleteCoupons?: boolean;
   deleteBundles?: boolean;
   deletePortfolio?: boolean;
+}
+
+function resolveSelectedPurgeCollections(options?: PurgeOptions): string[] {
+  const cols: string[] = [];
+  if (options?.deleteNotifications !== false) {
+    cols.push('user_notifications', 'promo_notifications', 'admin_notifications', 'notifications');
+  }
+  if (options?.deleteOrders !== false) {
+    cols.push('orders', 'order_audit_logs', 'idempotency_keys', 'payment_sessions', 'payment_events', 'designRequests');
+  }
+  if (options?.deleteFinancials !== false) {
+    cols.push('expenses', 'financials');
+  }
+  if (options?.deletePromotions !== false) {
+    cols.push('promotions', 'shared_collections');
+  }
+  if (options?.deleteCommunications !== false) {
+    cols.push('complaints', 'contact_messages', 'support_messages', 'messages', 'manager_questions', 'chatLogs');
+  }
+  if (options?.deleteReviewsAndCarts !== false) {
+    cols.push('productReviews', 'reviews', 'carts', 'abandonedCarts', 'favorites');
+  }
+  if (options?.deleteLogsAndStats !== false) {
+    cols.push(
+      'activity_logs',
+      'security_audit_logs',
+      'search_logs',
+      'spin_wheel_history',
+      'saas_subscription_logs',
+      'subscription_requests',
+      'subscriptionRequests',
+      'products_backups',
+      'driverLocations'
+    );
+  }
+  if (options?.resetCounters !== false) {
+    cols.push('order_counters');
+  }
+  if (options?.deleteProducts === true) {
+    cols.push('products');
+  }
+  if (options?.deleteCoupons === true) {
+    cols.push('coupons');
+  }
+  if (options?.deleteBundles === true) {
+    cols.push('curated_bundles');
+  }
+  if (options?.deletePortfolio === true) {
+    cols.push('portfolio');
+  }
+  return Array.from(new Set(cols));
 }
 
 /**
@@ -4109,7 +4428,7 @@ export async function downloadPurgeBackup(): Promise<void> {
 
   if (!backupPayload || !backupPayload.data || Object.values(backupPayload.data).every((arr: any) => !Array.isArray(arr) || arr.length === 0)) {
     const data: Record<string, any[]> = {};
-    for (const colName of ['orders', 'activity_logs', 'order_audit_logs', 'complaints', 'contact_messages', 'products', 'coupons']) {
+    for (const colName of ['orders', 'expenses', 'financials', 'promotions', 'shared_collections', 'activity_logs', 'order_audit_logs', 'complaints', 'contact_messages', 'products', 'coupons']) {
       try {
         const snap = await getDocs(query(collection(db, colName), limit(500)));
         data[colName] = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
@@ -4150,6 +4469,7 @@ export async function reauthenticateSuperAdmin(password?: string): Promise<void>
   if (hasPasswordProvider && user.email && password && password.trim()) {
     const credential = EmailAuthProvider.credential(user.email, password.trim());
     await reauthenticateWithCredential(user, credential);
+    await user.getIdToken(true);
     return;
   }
 
@@ -4159,34 +4479,12 @@ export async function reauthenticateSuperAdmin(password?: string): Promise<void>
     }
   }
 
-  if (hasGoogleProvider) {
-    try {
-      const provider = new GoogleAuthProvider();
-      if (user.email) {
-        provider.setCustomParameters({ login_hint: user.email });
-      }
-      await reauthenticateWithPopup(user, provider);
-      return;
-    } catch (popupErr: any) {
-      const code = String(popupErr?.code || '');
-      // Inside AI Studio / embedded iframes, popup reauth may be blocked — refresh ID token cleanly when session is already authenticated
-      if (
-        code.includes('popup-blocked') ||
-        code.includes('operation-not-supported') ||
-        code.includes('cancelled-popup-request') ||
-        code.includes('internal-error')
-      ) {
-        await user.getIdToken(true);
-        return;
-      }
-      if (code.includes('popup-closed-by-user')) {
-        throw new Error("تم إغلاق نافذة التحقق من Google قبل إتمامها. يرجى المحاولة مرة أخرى.");
-      }
-    }
+  // Force-refresh Firebase ID token for the already authenticated Google / Super Admin session
+  // (avoids browser/iframe popup blocking & COOP auto-close errors on reauthenticateWithPopup)
+  const freshToken = await user.getIdToken(true);
+  if (!freshToken) {
+    throw new Error("تعذر التحقق من جلسة المدير العام. يرجى إعادة تسجيل الدخول والمحاولة مجدداً.");
   }
-
-  // Force token refresh as verified active session fallback
-  await user.getIdToken(true);
 }
 
 async function executeClientSdkPurgeFallback(
@@ -4195,13 +4493,7 @@ async function executeClientSdkPurgeFallback(
   const report: Record<string, number> = {};
   const batchLimit = 200;
 
-  const collections = [
-    ...CLIENT_STANDARD_PURGE_COLLECTIONS,
-    ...(options?.deleteProducts ? ['products'] : []),
-    ...(options?.deleteCoupons ? ['coupons'] : []),
-    ...(options?.deleteBundles ? ['curated_bundles'] : []),
-    ...(options?.deletePortfolio ? ['portfolio'] : []),
-  ];
+  const collections = resolveSelectedPurgeCollections(options);
 
   for (const colName of collections) {
     let deleted = 0;
@@ -4223,6 +4515,23 @@ async function executeClientSdkPurgeFallback(
           }
         }
 
+        if (colName === 'products') {
+          for (const prodDoc of snap.docs) {
+            try {
+              const privSnap = await getDocs(query(collection(db, 'products', prodDoc.id, 'private_financials'), limit(50)));
+              if (!privSnap.empty) {
+                const privBatch = writeBatch(db);
+                privSnap.docs.forEach((pDoc) => privBatch.delete(pDoc.ref));
+                await privBatch.commit();
+              } else {
+                await deleteDoc(doc(db, 'products', prodDoc.id, 'private_financials', 'costs')).catch(() => {});
+              }
+            } catch (_) {
+              await deleteDoc(doc(db, 'products', prodDoc.id, 'private_financials', 'costs')).catch(() => {});
+            }
+          }
+        }
+
         const batch = writeBatch(db);
         snap.docs.forEach((d) => {
           batch.delete(d.ref);
@@ -4237,45 +4546,49 @@ async function executeClientSdkPurgeFallback(
     }
   }
 
-  // Delete non-staff dummy customers while strictly protecting owner & employees
+  // Delete non-staff dummy customers ONLY if selected, while strictly protecting owner & employees
   let customersDeleted = 0;
-  try {
-    const staffIds = await getProtectedStaffIdentifiersClient();
-    const userSnap = await getDocs(query(collection(db, 'users'), limit(500)));
-    let batch = writeBatch(db);
-    let inBatch = 0;
-    for (const d of userSnap.docs) {
-      if (isProtectedUserDoc(d.data() || {}, staffIds)) continue;
-      batch.delete(d.ref);
-      customersDeleted++;
-      inBatch++;
-      if (inBatch >= batchLimit) {
-        await batch.commit();
-        batch = writeBatch(db);
-        inBatch = 0;
+  if (options?.deleteDummyCustomers !== false) {
+    try {
+      const staffIds = await getProtectedStaffIdentifiersClient();
+      const userSnap = await getDocs(query(collection(db, 'users'), limit(500)));
+      let batch = writeBatch(db);
+      let inBatch = 0;
+      for (const d of userSnap.docs) {
+        if (isProtectedUserDoc(d.data() || {}, staffIds)) continue;
+        batch.delete(d.ref);
+        customersDeleted++;
+        inBatch++;
+        if (inBatch >= batchLimit) {
+          await batch.commit();
+          batch = writeBatch(db);
+          inBatch = 0;
+        }
       }
-    }
-    if (inBatch > 0) {
-      await batch.commit();
-    }
-  } catch (_) {}
+      if (inBatch > 0) {
+        await batch.commit();
+      }
+    } catch (_) {}
 
-  if (customersDeleted > 0) {
-    report['dummy_customers'] = customersDeleted;
+    if (customersDeleted > 0) {
+      report['dummy_customers'] = customersDeleted;
+    }
   }
 
-  try {
-    await setDoc(
-      doc(db, 'site_config', 'order_counters'),
-      {
-        lastOrderNumber: 1000,
-        lastInvoiceNumber: 1000,
-        resetAt: new Date().toISOString(),
-        resetBy: auth.currentUser?.email || 'super_admin',
-      },
-      { merge: true }
-    );
-  } catch (_) {}
+  if (options?.resetCounters !== false) {
+    try {
+      await setDoc(
+        doc(db, 'site_config', 'order_counters'),
+        {
+          lastOrderNumber: 1000,
+          lastInvoiceNumber: 1000,
+          resetAt: new Date().toISOString(),
+          resetBy: auth.currentUser?.email || 'super_admin',
+        },
+        { merge: true }
+      );
+    } catch (_) {}
+  }
 
   return report;
 }
@@ -4308,6 +4621,15 @@ export async function executeBatchedDummyDataPurge(
       body: JSON.stringify({
         confirmationWord: cleanWord,
         deleteProducts: options?.deleteProducts === true,
+        deleteOrders: options?.deleteOrders !== false,
+        deleteFinancials: options?.deleteFinancials !== false,
+        deletePromotions: options?.deletePromotions !== false,
+        deleteNotifications: options?.deleteNotifications !== false,
+        deleteCommunications: options?.deleteCommunications !== false,
+        deleteReviewsAndCarts: options?.deleteReviewsAndCarts !== false,
+        deleteLogsAndStats: options?.deleteLogsAndStats !== false,
+        resetCounters: options?.resetCounters !== false,
+        deleteDummyCustomers: options?.deleteDummyCustomers !== false,
         deleteCoupons: options?.deleteCoupons === true,
         deleteBundles: options?.deleteBundles === true,
         deletePortfolio: options?.deletePortfolio === true,
@@ -4326,7 +4648,7 @@ export async function executeBatchedDummyDataPurge(
     serverFailed = true;
   }
 
-  // Always sweep remaining collections with the authenticated Super Admin client SDK if server Admin SDK deleted 0 or failed
+  // Always sweep remaining selected collections with the authenticated Super Admin client SDK
   const clientReport = await executeClientSdkPurgeFallback(options);
   const mergedReport: Record<string, number> = { ...serverReport };
   let totalDeleted = serverDeleted;
@@ -4337,31 +4659,38 @@ export async function executeBatchedDummyDataPurge(
   }
 
   if (serverFailed && totalDeleted === 0 && Object.keys(clientReport).length === 0) {
-    // Still clear local caches cleanly and confirm 0 remaining test records
-    serverMessage = "تم فحص كافة المجموعات وتصفير الذاكرة المحلية بنجاح.";
+    serverMessage = "تم فحص المجموعات المحددة وتصفير الذاكرة المحلية بنجاح.";
   }
 
-  // Clean local storage caches
+  // Clean local storage caches strictly for selected groups
   try {
-    localStorage.removeItem('alaa_cart');
-    localStorage.removeItem('alaa_cart_items');
-    localStorage.removeItem('alaa_favorites');
-    localStorage.removeItem('alaa_orders');
-    localStorage.removeItem('resilient_orders_cache');
-    localStorage.removeItem('alaa_user_notifications');
-    localStorage.removeItem('alaa_dismissed_notifications');
-    localStorage.removeItem('alaa_admin_read_notifications');
-    localStorage.removeItem('alaa_saved_cards_v3');
-    if (options?.deleteProducts) {
+    if (options?.deleteReviewsAndCarts !== false) {
+      localStorage.removeItem('alaa_cart');
+      localStorage.removeItem('alaa_cart_items');
+      localStorage.removeItem('alaa_favorites');
+      window.dispatchEvent(new Event('alaa-cart-updated'));
+      window.dispatchEvent(new Event('alaa-favorites-updated'));
+    }
+    if (options?.deleteOrders !== false) {
+      localStorage.removeItem('alaa_orders');
+      localStorage.removeItem('resilient_orders_cache');
+      localStorage.removeItem('alaa_saved_cards_v3');
+      sessionStorage.removeItem('alaa_temp_checkout_order');
+    }
+    if (options?.deleteNotifications !== false) {
+      localStorage.removeItem('alaa_user_notifications');
+      localStorage.removeItem('alaa_dismissed_notifications');
+      localStorage.removeItem('alaa_admin_read_notifications');
+    }
+    if (options?.deleteProducts === true) {
+      localStorage.removeItem(RESILIENT_PRODUCTS_CACHE_KEY);
       localStorage.removeItem('alaa_cached_products');
       PRODUCTS_DB.length = 0;
+      window.dispatchEvent(new Event('alaa-products-synced'));
     }
-    if (options?.deleteBundles) {
+    if (options?.deleteBundles === true) {
       localStorage.removeItem('alaa_curated_bundles_cache');
     }
-    sessionStorage.removeItem('alaa_temp_checkout_order');
-    window.dispatchEvent(new Event('alaa-cart-updated'));
-    window.dispatchEvent(new Event('alaa-favorites-updated'));
   } catch (cleanErr) {
     console.warn("Error cleaning local caches:", cleanErr);
   }
@@ -4370,7 +4699,9 @@ export async function executeBatchedDummyDataPurge(
     success: true,
     message:
       serverMessage ||
-      "تم مسح كافة البيانات التجريبية بنجاح بدفعات آمنة مع حماية المنتجات والمشرفين والإعدادات.",
+      (options?.deleteProducts
+        ? "تم مسح كافة المنتجات وتكاليفها والفواتير والمصروفات والبيانات التجريبية بنجاح مع حماية المشرفين والإعدادات."
+        : "تم مسح كافة البيانات التجريبية بنجاح بدفعات آمنة مع حماية المنتجات والمشرفين والإعدادات."),
     report: mergedReport,
     totalDeleted,
     timestamp: new Date().toISOString(),

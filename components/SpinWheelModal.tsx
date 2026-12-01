@@ -7,6 +7,7 @@ interface SpinWheelModalProps {
   userId: string;
   lang: Lang;
   triggerType: 'afterLogin' | 'afterPurchase';
+  orderId?: string;
   onClose: () => void;
   onCouponWon?: (coupon: Coupon) => void;
 }
@@ -26,6 +27,7 @@ export const SpinWheelModal: React.FC<SpinWheelModalProps> = ({
   userId,
   lang,
   triggerType,
+  orderId,
   onClose,
   onCouponWon
 }) => {
@@ -83,7 +85,7 @@ export const SpinWheelModal: React.FC<SpinWheelModalProps> = ({
       const res = await authFetch('/api/spin-wheel', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ triggerType })
+        body: JSON.stringify({ triggerType, orderId })
       });
       const data = await res.json();
 

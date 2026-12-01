@@ -13,8 +13,8 @@ export const StartupSplashOverlay: React.FC<StartupSplashOverlayProps> = ({ onFi
   useEffect(() => {
     try {
       const savedLogo = localStorage.getItem('alaa_custom_loader_logo');
-      if (savedLogo) {
-        setLogoSrc(savedLogo);
+      if (savedLogo && savedLogo.trim()) {
+        setLogoSrc(savedLogo.trim());
       }
     } catch (_) {}
 
@@ -59,7 +59,7 @@ export const StartupSplashOverlay: React.FC<StartupSplashOverlayProps> = ({ onFi
         <div className="absolute -inset-2 rounded-full border-2 border-amber-500/30 animate-ping opacity-30 pointer-events-none" />
         
         <img
-          src={logoSrc}
+          src={logoSrc || '/loading-logo.svg'}
           alt="Alaa Reklam Logo"
           className="w-full h-full object-contain drop-shadow-[0_0_25px_rgba(245,158,11,0.5)] rounded-2xl"
           loading="eager"

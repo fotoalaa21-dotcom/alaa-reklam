@@ -16,6 +16,7 @@ import {
 } from '../firebaseService';
 import { DEFAULT_COUPONS } from '../src/data/defaultCoupons';
 import { PRODUCTS_DB } from '../constants';
+import { getProductDefaultImage } from '../utils/productImageHelper';
 
 interface AdminCommercialSettingsHubProps {
   lang: Lang;
@@ -630,7 +631,7 @@ export const AdminCommercialSettingsHub: React.FC<AdminCommercialSettingsHubProp
                               }}
                               className="w-4 h-4 rounded accent-brand cursor-pointer"
                             />
-                            <img src={prod.image} alt="" className="w-6 h-6 rounded object-cover border border-slate-200 shrink-0" />
+                            <img src={getProductDefaultImage(prod)} alt="" className="w-6 h-6 rounded object-cover border border-slate-200 shrink-0" />
                             <span className="truncate">{isAr ? prod.nameAr : prod.nameTr}</span>
                           </label>
                         );

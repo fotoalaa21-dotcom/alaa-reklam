@@ -614,9 +614,9 @@ export const QuoteRequestBuilderModal: React.FC<QuoteRequestBuilderModalProps> =
                 />
 
                 <div className="flex flex-wrap items-center gap-2 pt-1">
-                  {attachedImages.map((imgUrl, idx) => (
+                  {attachedImages.filter((u): u is string => typeof u === 'string' && u.trim().length > 0).map((imgUrl, idx) => (
                     <div key={idx} className="relative group w-14 h-14 rounded-lg overflow-hidden border border-slate-300 shadow-2xs">
-                      <img src={imgUrl} alt="Ref" className="w-full h-full object-cover" />
+                      <img src={imgUrl.trim()} alt="Ref" className="w-full h-full object-cover" />
                       <button
                         type="button"
                         onClick={() => handleRemoveImage(idx)}

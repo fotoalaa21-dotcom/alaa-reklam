@@ -15,6 +15,8 @@ import { useCurrency } from '../CurrencyContext';
 import { trackUserBehavior } from '../recommendationEngine';
 import { PWAInstallButton } from './PWAInstallButton';
 import { t, getCategoryName, getProductName, applyPageTranslation } from '../src/utils/translations';
+import { useHorizontalScrollArrows } from '../hooks/useDraggableScroll';
+import { getCategoryUrl, getProductUrl, getPageUrl, isModifiedClick } from '../utils/urlRoutes';
 
 interface NavbarProps {
   lang: Lang;
@@ -80,15 +82,25 @@ const Navbar: React.FC<NavbarProps> = ({
   const [localQuery, setLocalQuery] = useState(searchQuery);
   const [megaMenuSearchQuery, setMegaMenuSearchQuery] = useState("");
   const [showNotificationsDropdown, setShowNotificationsDropdown] = useState(false);
+  const [showLocaleMenu, setShowLocaleMenu] = useState(false);
   const [showSupportDropdown, setShowSupportDropdown] = useState(false);
   const [newSupportMsg, setNewSupportMsg] = useState("");
   const [isSendingSupportMsg, setIsSendingSupportMsg] = useState(false);
 
   const notificationsRef = useRef<HTMLDivElement>(null);
+  const localeMenuRef = useRef<HTMLDivElement>(null);
   const navRef = useRef<HTMLElement>(null);
   const categoryBarRef = useRef<HTMLDivElement>(null);
+  const { canScrollPrev: canScrollCatPrev, canScrollNext: canScrollCatNext } = useHorizontalScrollArrows(categoryBarRef, [lang]);
   const [profileMobileSubTitle, setProfileMobileSubTitle] = useState<string>('');
   const [profileMobileView, setProfileMobileView] = useState<string>('menu');
+  const [, setCategoriesSyncTick] = useState(0);
+
+  useEffect(() => {
+    const onCategoriesUpdated = () => setCategoriesSyncTick((t) => t + 1);
+    window.addEventListener('alaa-categories-updated', onCategoriesUpdated);
+    return () => window.removeEventListener('alaa-categories-updated', onCategoriesUpdated);
+  }, []);
 
   const scrollCategoryBar = (direction: 'prev' | 'next') => {
     const el = categoryBarRef.current;
@@ -141,11 +153,15 @@ const Navbar: React.FC<NavbarProps> = ({
     };
   }, [currentPage, scrolled, mobileMenuOpen]);
 
-  // Close notifications on click outside
+  // Close dropdowns on click outside
   useEffect(() => {
     function handleClickOutside(event: MouseEvent) {
-      if (notificationsRef.current && !notificationsRef.current.contains(event.target as Node)) {
+      const target = event.target as Node;
+      if (notificationsRef.current && !notificationsRef.current.contains(target)) {
         setShowNotificationsDropdown(false);
+      }
+      if (localeMenuRef.current && !localeMenuRef.current.contains(target)) {
+        setShowLocaleMenu(false);
       }
     }
     document.addEventListener("mousedown", handleClickOutside);
@@ -558,22 +574,27 @@ const Navbar: React.FC<NavbarProps> = ({
             </div>
             <div className="flex flex-wrap gap-1">
               {smartSuggestions.categories.map((cat) => (
-                <button
+                <a
                   key={cat.id}
-                  type="button"
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => {
+                  href={getCategoryUrl(cat.id, lang)}
+                  onMouseDown={(e) => {
+                    if (isModifiedClick(e)) return;
+                    e.preventDefault();
+                  }}
+                  onClick={(e) => {
+                    if (isModifiedClick(e)) return;
+                    e.preventDefault();
                     setPage('shop');
                     setSelectedCategory(cat.id);
                     setLocalQuery('');
                     setSearchQuery('');
                     setShowSuggestions(false);
                   }}
-                  className="bg-slate-50 hover:bg-orange-50 text-slate-700 hover:text-orange-600 border border-slate-100 hover:border-orange-200 rounded-lg px-2 py-1 text-[10px] font-bold transition flex items-center gap-1 cursor-pointer"
+                  className="bg-slate-50 hover:bg-orange-50 text-slate-700 hover:text-orange-600 border border-slate-100 hover:border-orange-200 rounded-lg px-2 py-1 text-[10px] font-bold transition flex items-center gap-1 cursor-pointer no-underline"
                 >
                   <i className={`fas ${cat.icon} text-[11px]`}></i>
                   <span>{cat.text}</span>
-                </button>
+                </a>
               ))}
             </div>
           </div>
@@ -589,26 +610,37 @@ const Navbar: React.FC<NavbarProps> = ({
             <div className="grid grid-cols-1 gap-1">
               {smartSuggestions.products.map((prod) => {
                 const actualProduct = PRODUCTS_DB.find(p => p.id === String(prod.id));
+                const prodHref = actualProduct ? getProductUrl(actualProduct, lang) : getCategoryUrl(prod.catId, lang);
                 return (
                   <div
                     key={prod.id}
                     className="w-full flex items-center justify-between p-1 rounded-xl hover:bg-slate-50 border border-transparent hover:border-slate-100 transition group/prod"
                   >
-                    <button
-                      type="button"
-                      onMouseDown={(e) => e.preventDefault()}
-                      onClick={() => {
+                    <a
+                      href={prodHref}
+                      onMouseDown={(e) => {
+                        if (isModifiedClick(e)) return;
+                        e.preventDefault();
+                      }}
+                      onClick={(e) => {
+                        if (isModifiedClick(e)) return;
+                        e.preventDefault();
+                        if (actualProduct && onOpenProductModal) {
+                          onOpenProductModal(actualProduct);
+                          setShowSuggestions(false);
+                          return;
+                        }
                         setLocalQuery(prod.text);
                         setSearchQuery(prod.text);
                         setPage('shop');
                         setSelectedCategory(prod.catId);
                         setShowSuggestions(false);
                       }}
-                      className="text-start text-xs font-black text-slate-700 hover:text-orange-600 transition flex items-center gap-2 flex-grow cursor-pointer min-w-0"
+                      className="text-start text-xs font-black text-slate-700 hover:text-orange-600 transition flex items-center gap-2 flex-grow cursor-pointer min-w-0 no-underline"
                     >
-                      {actualProduct?.image ? (
+                      {actualProduct?.image?.trim() ? (
                         <img 
-                          src={actualProduct.image} 
+                          src={actualProduct.image.trim()} 
                           alt={prod.text} 
                           className="w-8 h-8 rounded-lg object-cover shrink-0 border border-slate-100 shadow-2xs" loading="lazy" decoding="async" />
                       ) : (
@@ -626,7 +658,7 @@ const Navbar: React.FC<NavbarProps> = ({
                           </p>
                         )}
                       </div>
-                    </button>
+                    </a>
 
                     {actualProduct && (
                       <button
@@ -715,10 +747,10 @@ const Navbar: React.FC<NavbarProps> = ({
 
   const SECTORS = [
     {
-      titleAr: "الخدمات البرمجية والحلول الرقمية",
-      titleTr: "Yazılım ve Dijital Hizmetler",
-      icon: "fa-laptop-code text-slate-800 bg-slate-100",
-      categoryIds: [27, 23]
+      titleAr: "اللوحات والآرمات والتركيب الميداني",
+      titleTr: "Tabela, Baskı & Montaj",
+      icon: "fa-sign-hanging text-amber-600 bg-amber-50",
+      categoryIds: [2, 8, 28, 3, 4, 7, 26]
     },
     {
       titleAr: "المطبوعات الورقية والتجارية",
@@ -727,195 +759,177 @@ const Navbar: React.FC<NavbarProps> = ({
       categoryIds: [9, 12, 13, 11]
     },
     {
-      titleAr: "اللوحات والمجسمات واللوجو",
-      titleTr: "Tabela & Reklam Panoları",
-      icon: "fa-sign-hanging text-amber-600 bg-amber-50",
-      categoryIds: [2, 6, 7, 4, 10]
-    },
-    {
       titleAr: "الهدايا الدعائية والتعبئة والتغليف",
       titleTr: "Promosyon, Hediye & Ambalaj",
       icon: "fa-box-open text-emerald-600 bg-emerald-50",
       categoryIds: [14, 18, 19, 20, 22]
     },
     {
-      titleAr: "الملابس والمنسوجات والمطبوعات",
+      titleAr: "الملابس والمنسوجات والرايات",
       titleTr: "Tekstil, Üniforma & Bayrak",
       icon: "fa-tshirt text-slate-800 bg-slate-100",
       categoryIds: [17, 5, 15, 21]
     },
     {
-      titleAr: "الخدمات وتجهيز المعارض والتركيب",
-      titleTr: "Tasarım, Montaj & Kurulum",
-      icon: "fa-tools text-orange-600 bg-orange-50",
-      categoryIds: [1, 24, 26]
+      titleAr: "الوكالة الرقمية والتصميم والتسويق",
+      titleTr: "Dijital Ajans, Web & Tasarım",
+      icon: "fa-laptop-code text-slate-800 bg-slate-100",
+      categoryIds: [27, 1]
+    },
+    {
+      titleAr: "التصوير الفوتوغرافي والإنتاج المرئي",
+      titleTr: "Fotoğrafçılık, Video & Albüm",
+      icon: "fa-camera text-orange-600 bg-orange-50",
+      categoryIds: [24]
     }
   ];
 
   return (
     <nav ref={navRef} className="font-sans antialiased w-full bg-white fixed top-0 left-0 right-0 z-[100] border-b border-slate-200/80 shadow-sm navbar-container">
-      {/* 0. Live Currency Rates Ticker Bar */}
-      {(currentPage === 'home' || currentPage === '' || !currentPage) && (
-        <div className="bg-orange-50/85 text-slate-700 text-[10px] sm:text-[11px] py-1.5 px-3 sm:px-4 border-b border-orange-200/70 font-sans select-none">
-          <div className="container mx-auto max-w-7xl flex items-center justify-between gap-2 overflow-x-auto whitespace-nowrap no-scrollbar">
-            
-            {/* Live Exchange Rates Ticker */}
-            <div className="flex items-center gap-3 shrink-0">
-              <div className="flex items-center gap-3 font-mono font-bold text-slate-700" dir="ltr">
-                <span className="flex items-center gap-1.5">
-                  <i className="fas fa-dollar-sign text-orange-600 text-[10px]"></i>
-                  <span className="text-slate-500">USD:</span>
-                  <span className="text-emerald-700 font-black">{usdToTry.toFixed(2)}</span>
-                  <span className="text-[11px] text-slate-500 font-sans">TL</span>
-                </span>
-                <span className="text-orange-200">|</span>
-                <span className="flex items-center gap-1.5">
-                  <i className="fas fa-euro-sign text-orange-600 text-[10px]"></i>
-                  <span className="text-slate-500">EUR:</span>
-                  <span className="text-emerald-700 font-black">{eurToTry.toFixed(2)}</span>
-                  <span className="text-[11px] text-slate-500 font-sans">TL</span>
-                </span>
-              </div>
-            </div>
+      {/* 1. Compact Pre-Header Utility Bar */}
+      <div className="bg-slate-50/90 border-b border-slate-200/70 py-1.5 px-3 sm:px-5 lg:px-8 text-[11px] text-slate-600 font-medium hidden md:block">
+        <div className="w-full max-w-[1680px] mx-auto flex justify-between items-center gap-4">
+          <div className="flex items-center gap-5">
+            <button
+              type="button"
+              onClick={() => { setPage('about'); setSelectedCategory(null); }}
+              className="hover:text-slate-900 transition font-semibold cursor-pointer whitespace-nowrap"
+            >
+              {t('common.aboutUs', lang, 'About Us')}
+            </button>
 
-            {/* Live Status Indicator Badge */}
-            <div className="flex items-center gap-2 shrink-0">
-              {isLive ? (
-                <span className="inline-flex items-center gap-1.5 bg-emerald-100/90 text-emerald-800 border border-emerald-200 text-[10px] px-2.5 py-0.5 rounded-full font-bold">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-600"></span>
-                  <span>{tr3('مباشر', 'Canlı', 'Live')}</span>
+            <button
+              type="button"
+              onClick={() => { setPage('ai-chat'); setSelectedCategory(null); }}
+              className="hover:text-emerald-700 transition flex items-center gap-1.5 text-emerald-700 font-bold cursor-pointer whitespace-nowrap"
+            >
+              <i className="fas fa-user-tie text-[11px]"></i>
+              <span>{t('common.salesAdvisor', lang, 'Sales Consultant')}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                localStorage.setItem('alaa_active_dashboard_tab', 'support');
+                window.dispatchEvent(new CustomEvent('alaa-switch-profile-tab', { detail: 'support' }));
+                setPage('profile');
+                setSelectedCategory(null);
+              }}
+              className="hover:text-orange-600 transition flex items-center gap-1.5 text-slate-700 font-semibold cursor-pointer whitespace-nowrap"
+            >
+              <i className="fas fa-headset text-orange-500 text-[11px]"></i>
+              <span>{t('common.helpSupport', lang, 'Help & Support')}</span>
+            </button>
+          </div>
+
+          <div className="flex items-center gap-4">
+            <button
+              type="button"
+              onClick={openCameraMeasurer}
+              className="hover:text-orange-600 transition flex items-center gap-1.5 text-slate-700 font-semibold cursor-pointer whitespace-nowrap"
+            >
+              <i className="fas fa-camera-retro text-orange-500 text-[11px]"></i>
+              <span>{t('common.cameraMeasure', lang, 'Measure with Camera')}</span>
+            </button>
+
+            <span className="text-slate-200 select-none">|</span>
+
+            {/* Unified Compact Language & Currency Popover */}
+            <div ref={localeMenuRef} className="relative">
+              <button
+                type="button"
+                onClick={() => setShowLocaleMenu((prev) => !prev)}
+                aria-expanded={showLocaleMenu}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white border border-slate-200 hover:border-orange-300 text-slate-800 font-bold text-[11px] transition cursor-pointer whitespace-nowrap"
+              >
+                <i className="fas fa-globe text-orange-500 text-[11px]"></i>
+                <span>{lang === 'ar' ? 'العربية' : lang === 'en' ? 'English' : 'Türkçe'}</span>
+                <span className="text-slate-300">·</span>
+                <span className="font-mono font-extrabold text-slate-900">
+                  {currency === 'TRY' ? '₺ TRY' : currency === 'USD' ? '$ USD' : '€ EUR'}
                 </span>
-              ) : (
-                <span className="inline-flex items-center gap-1 bg-amber-100 text-amber-800 border border-amber-200 text-[11px] px-2 py-0.5 rounded-full font-bold">
-                  <span className="w-1.5 h-1.5 rounded-full bg-amber-600"></span>
-                  <span>{tr3('افتراضي', 'Çevrimdışı', 'Offline')}</span>
-                </span>
+                <i className={`fas fa-chevron-down text-[9px] text-slate-400 transition-transform ${showLocaleMenu ? 'rotate-180' : ''}`}></i>
+              </button>
+
+              {showLocaleMenu && (
+                <div className="absolute end-0 top-full mt-1.5 w-60 bg-white rounded-xl border border-slate-200 shadow-xl p-3 z-[120] text-start">
+                  {/* Language Selection */}
+                  <div className="mb-3">
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1.5">
+                      {tr3('اللغة', 'Dil', 'Language')}
+                    </p>
+                    <div className="grid grid-cols-3 gap-1">
+                      {([
+                        { code: 'ar' as Lang, label: 'العربية' },
+                        { code: 'tr' as Lang, label: 'Türkçe' },
+                        { code: 'en' as Lang, label: 'English' },
+                      ]).map((item) => (
+                        <button
+                          key={item.code}
+                          type="button"
+                          onClick={() => {
+                            setLang(item.code);
+                            applyPageTranslation(item.code);
+                            setShowLocaleMenu(false);
+                          }}
+                          className={`py-1.5 px-2 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+                            lang === item.code
+                              ? 'bg-orange-600 text-white'
+                              : 'bg-slate-50 text-slate-700 hover:bg-slate-100'
+                          }`}
+                        >
+                          {item.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Currency Selection */}
+                  <div className="pt-2.5 border-t border-slate-100">
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1.5">
+                      {tr3('العملة', 'Para Birimi', 'Currency')}
+                    </p>
+                    <div className="grid grid-cols-3 gap-1">
+                      {(['TRY', 'USD', 'EUR'] as const)
+                        .filter((c) => c === 'TRY' || (visibleCurrencies && visibleCurrencies[c]))
+                        .map((curr) => (
+                          <button
+                            key={curr}
+                            type="button"
+                            onClick={() => {
+                              setCurrency(curr);
+                              setShowLocaleMenu(false);
+                            }}
+                            className={`py-1.5 px-2 rounded-lg text-[11px] font-extrabold font-mono transition cursor-pointer ${
+                              currency === curr
+                                ? 'bg-slate-900 text-white'
+                                : 'bg-slate-50 text-slate-700 hover:bg-slate-100'
+                            }`}
+                          >
+                            {curr === 'TRY' ? '₺ TRY' : curr === 'USD' ? '$ USD' : '€ EUR'}
+                          </button>
+                        ))}
+                    </div>
+                  </div>
+
+                  {/* Live Exchange Rate Footnote (On-demand, no top bar clutter) */}
+                  <div className="mt-2.5 pt-2 border-t border-slate-100 flex items-center justify-between text-[10px] text-slate-500 font-mono" dir="ltr">
+                    <span>$1 = {usdToTry.toFixed(2)} TL</span>
+                    <span>€1 = {eurToTry.toFixed(2)} TL</span>
+                    <span className={`w-1.5 h-1.5 rounded-full ${isLive ? 'bg-emerald-500' : 'bg-amber-500'}`} title={isLive ? 'Live' : 'Offline'}></span>
+                  </div>
+                </div>
               )}
             </div>
-
           </div>
         </div>
-      )}
-
-      {/* 1. Pre-Header Utility Bar */}
-      <div className="bg-slate-50 border-b border-slate-200/60 py-1.5 px-4 text-[11px] text-slate-500 font-medium hidden md:block transition-all duration-300">
-          <div className="container mx-auto max-w-7xl flex justify-between items-center">
-            <div className="flex items-center gap-5">
-              <button onClick={() => { setPage('profile'); setSelectedCategory(null); }} className="hover:text-orange-600 transition flex items-center gap-1 font-extrabold text-orange-600 cursor-pointer">
-                <i className="fas fa-headset text-orange-500 text-xs"></i>
-                <span>{lang === 'ar' ? 'المحادثة والدعم المباشر' : lang === 'en' ? 'Live Chat & Support' : 'Canlı Destek'}</span>
-              </button>
-
-              <button onClick={() => { setPage('about'); setSelectedCategory(null); }} className="hover:text-slate-900 transition font-bold">
-                {t('common.aboutUs', lang, 'About Us')}
-              </button>
-
-
-
-              <button onClick={() => { setPage('ai-chat'); setSelectedCategory(null); }} className="hover:text-emerald-700 transition flex items-center gap-1 text-emerald-700 font-bold">
-                <i className="fas fa-user-tie text-wa-dark"></i>
-                <span>{t('common.salesAdvisor', lang, 'Sales Consultant')}</span>
-              </button>
-
-              <button 
-                onClick={() => { 
-                  localStorage.setItem('alaa_active_dashboard_tab', 'support');
-                  window.dispatchEvent(new CustomEvent('alaa-switch-profile-tab', { detail: 'support' }));
-                  setPage('profile'); 
-                  setSelectedCategory(null); 
-                }} 
-                className="hover:text-slate-900 transition flex items-center gap-1 text-slate-700 font-bold"
-              >
-                <i className="fas fa-headset text-orange-500"></i>
-                <span>{t('common.helpSupport', lang, 'Help & Support')}</span>
-              </button>
-            </div>
-            <div className="flex items-center gap-4">
-              <button onClick={openCameraMeasurer} className="hover:text-orange-600 transition flex items-center gap-1 text-orange-600 font-bold">
-                <i className="fas fa-camera-retro"></i>
-                <span>{t('common.cameraMeasure', lang, 'Measure with Camera')}</span>
-              </button>
-              <span className="text-slate-200">|</span>
-
-              {/* Currency Selector in Pre-Header Utility Bar */}
-              <div className="flex items-center gap-1 bg-white border border-slate-200/90 rounded-lg p-0.5 text-slate-700 font-bold shadow-2xs">
-                <i className="fas fa-coins text-amber-500 text-[10px] ms-1"></i>
-                {(['TRY', 'USD', 'EUR'] as const).filter(c => c === 'TRY' || (visibleCurrencies && visibleCurrencies[c])).map((curr) => (
-                  <button
-                    key={curr}
-                    type="button"
-                    onClick={() => setCurrency(curr)}
-                    className={`px-1.5 py-0.5 rounded text-[10px] font-black transition cursor-pointer ${
-                      currency === curr
-                        ? 'bg-orange-500 text-white shadow-2xs'
-                        : 'bg-transparent text-slate-600 hover:bg-slate-100'
-                    }`}
-                  >
-                    {curr === 'TRY' ? '₺ TRY' : curr === 'USD' ? '$ USD' : '€ EUR'}
-                  </button>
-                ))}
-              </div>
-
-              <span className="text-slate-200">|</span>
-              {/* Segmented Language Selector Group */}
-              <div className="flex items-center bg-orange-50/70 border border-orange-200/80 p-0.5 rounded-lg text-[11px] select-none shadow-3xs shrink-0 font-extrabold">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setLang('ar');
-                    applyPageTranslation('ar');
-                  }}
-                  className={`px-2 py-0.5 rounded transition duration-150 cursor-pointer ${
-                    lang === 'ar'
-                      ? 'bg-orange-600 text-white shadow-xs font-black'
-                      : 'text-slate-600 hover:text-orange-600 hover:bg-orange-100/50'
-                  }`}
-                  title="العربية"
-                >
-                  AR
-                </button>
-                <span className="text-[11px] text-orange-200 select-none">|</span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setLang('en');
-                    applyPageTranslation('en');
-                  }}
-                  className={`px-2 py-0.5 rounded transition duration-150 cursor-pointer ${
-                    lang === 'en'
-                      ? 'bg-orange-600 text-white shadow-xs font-black'
-                      : 'text-slate-600 hover:text-orange-600 hover:bg-orange-100/50'
-                  }`}
-                  title="English"
-                >
-                  EN
-                </button>
-                <span className="text-[11px] text-orange-200 select-none">|</span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setLang('tr');
-                    applyPageTranslation('tr');
-                  }}
-                  className={`px-2 py-0.5 rounded transition duration-150 cursor-pointer ${
-                    lang === 'tr'
-                      ? 'bg-orange-600 text-white shadow-xs font-black'
-                      : 'text-slate-600 hover:text-orange-600 hover:bg-orange-100/50'
-                  }`}
-                  title="Türkçe"
-                >
-                  TR
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
+      </div>
 
       {/* Sticky Header Container (Contains Main Header & Category Row) */}
       <div className="bg-white nav-main-wrapper relative z-30">
         {/* 2. Main Header Bar */}
-        <div className={`bg-white border-b border-slate-100 transition-all duration-300 px-3 sm:px-4 ${currentPage === 'shop' ? 'pt-2.5 pb-3.5 md:py-3.5 shadow-2xs' : (currentPage === 'product' || currentPage === 'product-detail' || currentPage === 'profile' || currentPage === 'profile-page' || currentPage === 'cart-page') ? 'py-2 shadow-2xs' : scrolled ? 'py-2 shadow-md shadow-slate-100/30' : 'py-2 md:py-3.5'}`}>
-        <div className="container mx-auto max-w-7xl">
+        <div className={`bg-white border-b border-slate-100 transition-all duration-300 px-3 sm:px-5 lg:px-8 ${currentPage === 'shop' ? 'pt-2.5 pb-3.5 md:py-3.5 shadow-2xs' : (currentPage === 'product' || currentPage === 'product-detail' || currentPage === 'profile' || currentPage === 'profile-page' || currentPage === 'cart-page') ? 'py-2 shadow-2xs' : scrolled ? 'py-2 shadow-md shadow-slate-100/30' : 'py-2 md:py-3.5'}`}>
+        <div className="w-full max-w-[1680px] mx-auto">
           {/* Mobile Top Header */}
           {currentPage === 'cart-page' ? (
             /* 📱 Mobile Cart Page Header */
@@ -975,7 +989,6 @@ const Navbar: React.FC<NavbarProps> = ({
                     }}
                     onChange={(e) => {
                       setLocalQuery(e.target.value);
-                      setPage('shop');
                       setShowSuggestions(true);
                     }}
                     onKeyDown={(e) => {
@@ -1003,6 +1016,8 @@ const Navbar: React.FC<NavbarProps> = ({
                 {/* Profile Icon */}
                 <button 
                   type="button"
+                  onMouseEnter={() => onPrefetchPage?.('profile')}
+                  onTouchStart={() => onPrefetchPage?.('profile')}
                   onClick={() => setPage('profile')}
                   className="w-8 h-8 flex items-center justify-center rounded-full text-slate-700 hover:text-orange-600 hover:bg-slate-100 transition active:scale-95 cursor-pointer"
                   title={tr3('حسابي', 'Hesabım', 'Account')}
@@ -1013,6 +1028,8 @@ const Navbar: React.FC<NavbarProps> = ({
                 {/* Wishlist / Favorites Icon with Badge */}
                 <button 
                   type="button"
+                  onMouseEnter={() => onPrefetchPage?.('favorites-page')}
+                  onTouchStart={() => onPrefetchPage?.('favorites-page')}
                   onClick={openFav}
                   className="relative w-8 h-8 flex items-center justify-center rounded-full text-slate-700 hover:text-rose-500 hover:bg-slate-100 transition active:scale-95 cursor-pointer"
                   title={tr3('المفضلة', 'Favorilerim', 'Favorites')}
@@ -1328,7 +1345,6 @@ const Navbar: React.FC<NavbarProps> = ({
                     }}
                     onChange={(e) => {
                       setLocalQuery(e.target.value);
-                      setPage('shop');
                       setShowSuggestions(true);
                     }}
                     onKeyDown={(e) => {
@@ -1386,17 +1402,28 @@ const Navbar: React.FC<NavbarProps> = ({
           {/* Desktop Top Header Bar */}
           <div className="hidden md:flex justify-between items-center gap-4 md:gap-8">
           {/* Logo */}
-          <div className="flex items-center gap-2 cursor-pointer group shrink-0" onClick={() => { setPage('home'); setSelectedCategory(null); setLocalQuery(''); setSearchQuery(''); }}>
+          <a
+            href={getPageUrl('home', lang)}
+            onClick={(e) => {
+              if (isModifiedClick(e)) return;
+              e.preventDefault();
+              setPage('home');
+              setSelectedCategory(null);
+              setLocalQuery('');
+              setSearchQuery('');
+            }}
+            className="flex items-center gap-2 cursor-pointer group shrink-0 no-underline"
+          >
             <span className={`font-black tracking-tight text-slate-900 group-hover:text-orange-600 transition-all duration-300 uppercase ${scrolled ? 'text-base md:text-lg' : 'text-lg md:text-xl'}`}>
               {t('common.appShortName', lang, 'Alaa Reklam')}
             </span>
             <span className="bg-orange-500 text-white text-[11px] font-black uppercase px-2 py-0.5 rounded-md shadow-sm transform -rotate-2 group-hover:rotate-0 transition">
               PRO
             </span>
-          </div>
+          </a>
 
           {/* Central Search Bar (Orange touch + AI Smart Search) */}
-          <div className="hidden md:flex flex-1 max-w-2xl relative">
+          <div className="hidden md:flex flex-1 max-w-3xl relative">
             <div className="w-full flex items-center bg-slate-100 hover:bg-slate-200/50 rounded-xl overflow-hidden border border-transparent focus-within:border-orange-500 transition-all duration-300">
               
               {/* AI Smart Search Dedicated Trigger Button */}
@@ -1425,7 +1452,6 @@ const Navbar: React.FC<NavbarProps> = ({
                 }}
                 onChange={(e) => {
                   setLocalQuery(e.target.value);
-                  setPage('shop');
                   setShowSuggestions(true);
                 }}
                 onKeyDown={(e) => {
@@ -1731,6 +1757,8 @@ const Navbar: React.FC<NavbarProps> = ({
             <button 
               id="header-favorites-button"
               aria-label={tr3('عرض المنتجات المفضلة', 'Favori ürünleri görüntüle', 'View Favorite Products')}
+              onMouseEnter={() => onPrefetchPage?.('favorites-page')}
+              onTouchStart={() => onPrefetchPage?.('favorites-page')}
               onClick={() => {
                 if (!currentUser) {
                   showToast(tr3('يرجى تسجيل الدخول أولاً لعرض المفضلة', 'Favorilerinizi görmek için lütfen önce giriş yapın', 'Please log in first to view favorites'), 'info');
@@ -1759,6 +1787,8 @@ const Navbar: React.FC<NavbarProps> = ({
             <button 
               id="header-cart-button"
               aria-label={tr3('عرض سلة المشتريات', 'Alışveriş sepetini görüntüle', 'View Shopping Cart')}
+              onMouseEnter={() => onPrefetchPage?.('cart-page')}
+              onTouchStart={() => onPrefetchPage?.('cart-page')}
               onClick={() => {
                 if (!currentUser) {
                   showToast(tr3('يرجى تسجيل الدخول أولاً لعرض السلة', 'Sepeti görmek için lütfen önce giriş yapın', 'Please log in first to view your cart'), 'info');
@@ -1789,6 +1819,8 @@ const Navbar: React.FC<NavbarProps> = ({
             {/* Elegant Admin Pill Button - Strictly Restricted to Admin / Staff Role */}
             {currentUser && (currentUser.isAdmin || (currentUser.role && ['super_admin', 'sales', 'production', 'finance', 'support', 'content_manager', 'warehouse'].includes(currentUser.role))) && (
               <button 
+                onMouseEnter={() => onPrefetchPage?.('admin')}
+                onTouchStart={() => onPrefetchPage?.('admin')}
                 onClick={() => setPage('admin')}
                 className="flex items-center gap-1.5 text-xs font-black bg-orange-50 hover:bg-orange-100 border border-orange-200 text-orange-700 rounded-full py-2 px-3.5 md:px-4 shadow-2xs hover:shadow-xs transition-all duration-200 cursor-pointer"
                 id="header-admin-pill"
@@ -1802,6 +1834,8 @@ const Navbar: React.FC<NavbarProps> = ({
 
             {currentUser ? (
               <button 
+                onMouseEnter={() => onPrefetchPage?.('profile')}
+                onTouchStart={() => onPrefetchPage?.('profile')}
                 onClick={() => {
                   try {
                     localStorage.setItem('alaa_active_dashboard_tab', 'orders');
@@ -1825,6 +1859,8 @@ const Navbar: React.FC<NavbarProps> = ({
               </button>
             ) : (
               <button 
+                onMouseEnter={() => onPrefetchPage?.('profile')}
+                onTouchStart={() => onPrefetchPage?.('profile')}
                 onClick={handleNavbarLogin}
                 className="flex items-center gap-2 text-xs font-black transition-all duration-300 bg-white border border-slate-200/90 hover:border-orange-500 hover:text-orange-600 rounded-full py-2 px-4.5 text-slate-700 shadow-xs shrink-0 hover:shadow-md hover:scale-[1.02]"
                 id="header-login-pill"
@@ -1907,7 +1943,7 @@ const Navbar: React.FC<NavbarProps> = ({
               onClick={() => setMobileMenuOpen(!mobileMenuOpen)} 
               aria-label={tr3('القائمة الجانبية', 'Menü', 'Toggle Menu')}
               className="md:hidden text-slate-800 text-lg w-10 h-10 flex items-center justify-center rounded-lg active:bg-slate-100"
-              id="mobile-menu-toggle-btn"
+              id="desktop-mobile-menu-toggle-btn"
             >
               <i className={`fas ${mobileMenuOpen ? 'fa-times' : 'fa-bars'}`}></i>
             </button>
@@ -1918,81 +1954,94 @@ const Navbar: React.FC<NavbarProps> = ({
 
       {/* 3. Sub-Header Category Navigation Row (7 Official Umbrellas) */}
       <div 
-        className="bg-white border-b border-slate-200 shadow-sm relative z-40 hidden md:block"
+        className="bg-white border-b border-slate-200/80 relative z-40 hidden md:block"
         onMouseLeave={() => {
           setShowMegaMenu(false);
         }}
       >
-        <div className="container mx-auto max-w-7xl px-4 relative flex items-center gap-1.5">
+        <div className="w-full max-w-[1680px] mx-auto px-3 sm:px-5 lg:px-8 relative flex items-center gap-1.5">
           {/* Previous Scroll Button */}
-          <button
-            type="button"
-            onClick={() => scrollCategoryBar('prev')}
-            aria-label={tr3('تمرير لليمين', 'Sola kaydır', 'Scroll left')}
-            className="w-7 h-7 rounded-full bg-white hover:bg-orange-50 text-slate-600 hover:text-orange-600 border border-slate-200 shadow-2xs flex items-center justify-center shrink-0 transition cursor-pointer"
-          >
-            <i className={`fas ${isAr ? 'fa-chevron-right' : 'fa-chevron-left'} text-[10px]`}></i>
-          </button>
+          {canScrollCatPrev && (
+            <button
+              type="button"
+              onClick={() => scrollCategoryBar('prev')}
+              aria-label={tr3('تمرير لليمين', 'Sola kaydır', 'Scroll left')}
+              className="w-7 h-7 rounded-full bg-white hover:bg-orange-50 text-slate-600 hover:text-orange-600 border border-slate-200 shadow-2xs flex items-center justify-center shrink-0 transition cursor-pointer"
+            >
+              <i className={`fas ${isAr ? 'fa-chevron-right' : 'fa-chevron-left'} text-[10px]`}></i>
+            </button>
+          )}
 
           <div
             ref={categoryBarRef}
-            className="flex-1 min-w-0 flex items-center justify-start gap-2 py-2.5 px-1 whitespace-nowrap overflow-x-auto no-scrollbar scroll-smooth"
+            className="flex-1 min-w-0 flex items-center justify-start gap-1.5 lg:gap-2 py-2 px-1 whitespace-nowrap overflow-x-auto no-scrollbar scroll-smooth"
           >
-            {/* Mega Menu Toggle Button */}
-            <button 
+            {/* Mega Menu Toggle Link */}
+            <a 
+              href={getCategoryUrl(0, lang)}
               onMouseEnter={() => {
                 setShowMegaMenu(true);
                 onPrefetchPage?.('shop');
               }}
-              onClick={() => {
+              onClick={(e) => {
+                if (isModifiedClick(e)) return;
+                e.preventDefault();
                 setPage('shop');
                 setSelectedCategory(0);
                 setShowMegaMenu(false);
               }}
-              className={`px-3 py-1.5 rounded-lg text-xs font-black transition-all duration-200 flex items-center gap-1.5 bg-slate-50 text-slate-700 border border-slate-200 shadow-2xs hover:bg-orange-50 hover:text-orange-600 hover:border-orange-200 cursor-pointer shrink-0 ${
-                showMegaMenu ? 'bg-orange-500 text-white border-orange-500' : ''
+              className={`px-3 py-1.5 rounded-lg text-xs font-extrabold transition-colors duration-200 flex items-center gap-1.5 border cursor-pointer shrink-0 no-underline ${
+                showMegaMenu
+                  ? 'bg-orange-600 text-white border-orange-600'
+                  : 'bg-slate-900 text-white border-slate-900 hover:bg-orange-600 hover:border-orange-600'
               }`}
             >
-              <i className="fas fa-th-large text-xs"></i>
+              <i className="fas fa-bars text-[11px]"></i>
               <span>{tr3('جميع الأقسام', 'Tüm Kategoriler', 'All Categories')}</span>
-            </button>
+            </a>
 
-            {/* Main Category Groups directly on horizontal row */}
+            <span className="h-4 w-px bg-slate-200 mx-1 shrink-0" aria-hidden="true"></span>
+
+            {/* Main Category Groups as clean typographic links */}
             {OFFICIAL_UMBRELLAS.map(umb => {
               const isActive = currentPage === 'shop' && (
                 selectedCategory === -umb.umbrellaId ||
                 (selectedCategory !== null && selectedCategory > 0 && umb.catIds.includes(selectedCategory))
               );
               return (
-                <button 
+                <a 
                   key={umb.id}
-                  onClick={() => {
+                  href={getCategoryUrl(-umb.umbrellaId, lang)}
+                  onClick={(e) => {
+                    if (isModifiedClick(e)) return;
+                    e.preventDefault();
                     setPage('shop');
                     setSelectedCategory(-umb.umbrellaId);
                     setShowMegaMenu(false);
                   }}
-                  className={`px-2.5 py-1.5 rounded-lg text-[11px] lg:text-xs font-extrabold transition-all duration-200 flex items-center gap-1.5 border relative cursor-pointer shrink-0 ${
+                  className={`px-2.5 py-1.5 rounded-lg text-[11.5px] lg:text-xs font-bold transition-colors duration-150 flex items-center gap-1.5 relative cursor-pointer shrink-0 no-underline ${
                     isActive 
-                      ? 'bg-orange-600 border-orange-600 text-white shadow-sm' 
-                      : 'bg-white border-slate-200/80 hover:border-orange-300 text-slate-700 hover:text-orange-600 hover:bg-orange-50/50'
+                      ? 'text-orange-600 bg-orange-50' 
+                      : 'text-slate-700 hover:text-orange-600 hover:bg-slate-50'
                   }`}
                 >
-                  <i className={`fas ${umb.icon} opacity-85 ${isActive ? 'text-white' : 'text-orange-500'}`}></i>
                   <span>{lang === 'ar' ? umb.shortNameAr : lang === 'en' ? umb.nameEn : umb.shortNameTr}</span>
-                </button>
+                </a>
               );
             })}
           </div>
 
           {/* Next Scroll Button */}
-          <button
-            type="button"
-            onClick={() => scrollCategoryBar('next')}
-            aria-label={tr3('تمرير لليسار', 'Sağa kaydır', 'Scroll right')}
-            className="w-7 h-7 rounded-full bg-white hover:bg-orange-50 text-slate-600 hover:text-orange-600 border border-slate-200 shadow-2xs flex items-center justify-center shrink-0 transition cursor-pointer"
-          >
-            <i className={`fas ${isAr ? 'fa-chevron-left' : 'fa-chevron-right'} text-[10px]`}></i>
-          </button>
+          {canScrollCatNext && (
+            <button
+              type="button"
+              onClick={() => scrollCategoryBar('next')}
+              aria-label={tr3('تمرير لليسار', 'Sağa kaydır', 'Scroll right')}
+              className="w-7 h-7 rounded-full bg-white hover:bg-orange-50 text-slate-600 hover:text-orange-600 border border-slate-200 shadow-2xs flex items-center justify-center shrink-0 transition cursor-pointer"
+            >
+              <i className={`fas ${isAr ? 'fa-chevron-left' : 'fa-chevron-right'} text-[10px]`}></i>
+            </button>
+          )}
         </div>
 
         {/* Floating Mega-Menu Panel Dropdown (7 Official Umbrellas & 41 Sub-Categories) */}
@@ -2000,7 +2049,7 @@ const Navbar: React.FC<NavbarProps> = ({
           <div 
             onMouseEnter={() => setShowMegaMenu(true)}
             onMouseLeave={() => setShowMegaMenu(false)}
-            className="absolute top-full left-0 right-0 bg-white border-t border-slate-200 shadow-2xl rounded-b-[24px] p-6 lg:p-8 z-55 animate-fade-in max-w-7xl mx-auto max-h-[78vh] overflow-y-auto"
+            className="absolute top-full left-0 right-0 bg-white border-t border-slate-200 shadow-2xl rounded-b-[24px] p-6 lg:p-8 z-55 animate-fade-in w-full max-w-[1680px] mx-auto max-h-[78vh] overflow-y-auto"
           >
             {/* Header & Quick Search Bar */}
             <div className="flex flex-col sm:flex-row items-center justify-between gap-4 border-b border-slate-100 pb-5 mb-6">
@@ -2061,13 +2110,16 @@ const Navbar: React.FC<NavbarProps> = ({
                   <div key={umb.id} className="bg-slate-50/70 hover:bg-slate-50 border border-slate-200/80 hover:border-orange-200 rounded-2xl p-4 transition duration-200 flex flex-col justify-between group/catcard">
                     <div>
                       {/* Section Header */}
-                      <button
-                        onClick={() => {
+                      <a
+                        href={getCategoryUrl(-umb.umbrellaId, lang)}
+                        onClick={(e) => {
+                          if (isModifiedClick(e)) return;
+                          e.preventDefault();
                           setPage('shop');
                           setSelectedCategory(-umb.umbrellaId);
                           setShowMegaMenu(false);
                         }}
-                        className="w-full text-start flex items-center justify-between gap-2 pb-2.5 mb-2.5 border-b border-slate-200/80 group-hover/catcard:border-orange-200 transition cursor-pointer"
+                        className="w-full text-start flex items-center justify-between gap-2 pb-2.5 mb-2.5 border-b border-slate-200/80 group-hover/catcard:border-orange-200 transition cursor-pointer no-underline"
                       >
                         <div className="flex items-center gap-2.5 min-w-0">
                           <div className="w-8 h-8 rounded-xl bg-white text-orange-600 border border-slate-200/80 group-hover/catcard:border-orange-300 group-hover/catcard:bg-orange-500 group-hover/catcard:text-white transition flex items-center justify-center shrink-0 shadow-2xs">
@@ -2084,39 +2136,45 @@ const Navbar: React.FC<NavbarProps> = ({
                         </div>
                         <i className="fas fa-arrow-left rtl:block ltr:hidden text-[10px] text-slate-300 group-hover/catcard:text-orange-500 group-hover/catcard:-translate-x-1 transition shrink-0"></i>
                         <i className="fas fa-arrow-right ltr:block rtl:hidden text-[10px] text-slate-300 group-hover/catcard:text-orange-500 group-hover/catcard:translate-x-1 transition shrink-0"></i>
-                      </button>
+                      </a>
 
                       {/* Sub-Categories List */}
                       <div className="space-y-1 max-h-60 overflow-y-auto pr-1 custom-scrollbar">
                         {filteredSubCats.map(sc => (
-                          <button
+                          <a
                             key={sc.id}
-                            onClick={() => {
+                            href={getCategoryUrl(sc.id, lang)}
+                            onClick={(e) => {
+                              if (isModifiedClick(e)) return;
+                              e.preventDefault();
                               setPage('shop');
                               setSelectedCategory(sc.id);
                               setShowMegaMenu(false);
                             }}
-                            className="w-full text-start py-1.5 px-2 rounded-lg text-[11px] text-slate-700 hover:text-orange-600 hover:bg-white transition flex items-center gap-2 group/pitem font-bold cursor-pointer"
+                            className="w-full text-start py-1.5 px-2 rounded-lg text-[11px] text-slate-700 hover:text-orange-600 hover:bg-white transition flex items-center gap-2 group/pitem font-bold cursor-pointer no-underline"
                           >
                             <i className={`fas ${sc.icon} text-[10px] text-slate-400 group-hover/pitem:text-orange-500 transition w-3.5 text-center shrink-0`}></i>
                             <span className="leading-snug">{getCategoryName(sc, lang)}</span>
-                          </button>
+                          </a>
                         ))}
                       </div>
                     </div>
 
-                    {/* View Entire Category Group Button */}
-                    <button
-                      onClick={() => {
+                    {/* View Entire Category Group Link */}
+                    <a
+                      href={getCategoryUrl(-umb.umbrellaId, lang)}
+                      onClick={(e) => {
+                        if (isModifiedClick(e)) return;
+                        e.preventDefault();
                         setPage('shop');
                         setSelectedCategory(-umb.umbrellaId);
                         setShowMegaMenu(false);
                       }}
-                      className="mt-3 pt-2 border-t border-slate-200/60 w-full text-start text-[10px] font-extrabold text-orange-600 hover:text-orange-700 flex items-center justify-between gap-1 cursor-pointer"
+                      className="mt-3 pt-2 border-t border-slate-200/60 w-full text-start text-[10px] font-extrabold text-orange-600 hover:text-orange-700 flex items-center justify-between gap-1 cursor-pointer no-underline"
                     >
                       <span>{tr3('تصفح كافة منتجات القسم', `Tüm ${umb.shortNameTr} Ürünleri`, 'Browse All Category Products')}</span>
                       <i className="fas fa-arrow-left rtl:rotate-0 ltr:rotate-180 text-[10px]"></i>
-                    </button>
+                    </a>
                   </div>
                 );
               })}
@@ -2132,13 +2190,20 @@ const Navbar: React.FC<NavbarProps> = ({
                   {tr3('تصفح واطلب جميع أنواع اللوحات، المطبوعات، التغليف، والهدايا بأعلى معايير الجودة', 'Seçilen adet ve özelliklere göre tüm fiyatlar anlık hesaplanır.', 'Browse and order all signage, prints, packaging, and gifts with instant pricing.')}
                 </p>
               </div>
-              <button 
-                onClick={() => { setPage('shop'); setSelectedCategory(0); setShowMegaMenu(false); }}
-                className="bg-orange-600 hover:bg-orange-700 text-white text-xs font-black px-5 py-2.5 rounded-xl transition shadow-xs cursor-pointer shrink-0 flex items-center gap-2"
+              <a 
+                href={getCategoryUrl(0, lang)}
+                onClick={(e) => {
+                  if (isModifiedClick(e)) return;
+                  e.preventDefault();
+                  setPage('shop');
+                  setSelectedCategory(0);
+                  setShowMegaMenu(false);
+                }}
+                className="bg-orange-600 hover:bg-orange-700 text-white text-xs font-black px-5 py-2.5 rounded-xl transition shadow-xs cursor-pointer shrink-0 flex items-center gap-2 no-underline"
               >
                 <span>{tr3('عرض جميع المنتجات في المتجر', 'Tümünü Mağazada Gör', 'View All Products in Shop')}</span>
                 <i className="fas fa-arrow-left rtl:rotate-0 ltr:rotate-180 text-[10px]"></i>
-              </button>
+              </a>
             </div>
           </div>
         )}
@@ -2161,7 +2226,6 @@ const Navbar: React.FC<NavbarProps> = ({
               }}
               onChange={(e) => {
                 setLocalQuery(e.target.value);
-                setPage('shop');
                 setShowSuggestions(true);
               }}
               onKeyDown={(e) => {

@@ -2,27 +2,27 @@ import express from "express";
 import compression from "compression";
 import path from "path";
 import { createServer as createViteServer } from "vite";
-import { GoogleGenAI, Type } from "@google/genai";
-import * as XLSX from "xlsx";
+import { GoogleGenAI, ThinkingLevel, Type } from "@google/genai";
 import { v2 as cloudinary } from "cloudinary";
+
+let cachedXlsxModule: typeof import("xlsx") | null = null;
+async function loadXlsx() {
+  if (!cachedXlsxModule) {
+    cachedXlsxModule = await import("xlsx");
+  }
+  return cachedXlsxModule;
+}
 import { initializeApp as initAdminApp, getApps as getAdminApps } from "firebase-admin/app";
 import { getFirestore as getAdminFirestore, FieldValue as AdminFieldValue } from "firebase-admin/firestore";
 import { getAuth as getAdminAuth } from "firebase-admin/auth";
 import { initializeApp as initWebClientApp, getApps as getWebApps } from "firebase/app";
-import { 
-  getFirestore as getWebFirestore, 
-  doc as webDoc, 
-  setDoc as webSetDoc,
-  getDoc as webGetDoc,
-  getDocs as webGetDocs,
-  collection as webCollection,
-  query as webQuery,
-  where as webWhere,
-  limit as webLimit,
-  addDoc as webAddDoc
+import {
+  getFirestore as getWebFirestore,
+  doc as webDoc,
+  getDoc as webGetDoc
 } from "firebase/firestore";
 import { recalculateOrderSecurity } from "./utils/priceSecurity";
-import { sanitizeDataForAI, checkAndIncrementAIQuota, withAITimeout, recordAIUsage, getAIMetrics } from "./utils/aiSecurity";
+import { sanitizeDataForAI, checkAndIncrementAIQuota, checkAndIncrementAIQuotaAsync, bindAIQuotaFirestore, withAITimeout, recordAIUsage, getAIMetrics } from "./utils/aiSecurity";
 import { getEnabledValidBankAccounts, sanitizePublicSettings, SECRET_KEY_NAMES } from "./utils/paymentSecurity";
 import { getPaymentProvider } from "./server/payments/registry";
 import { PaymentProviderName } from "./server/payments/types";
@@ -55,10 +55,20 @@ const adminDb = adminDatabaseId ? getAdminFirestore(getAdminApps()[0] || undefin
 try {
   adminDb.settings({ ignoreUndefinedProperties: true });
 } catch (_) {}
+bindAIQuotaFirestore(adminDb);
 
 const adminAuth = getAdminAuth();
 
-// 🌐 Client Web SDK fallback instance for environments where GCP admin service account is unlinked
+// 🌐 Public-read-only Client Web SDK fallback (NEVER used for writes or sensitive reads)
+const PUBLIC_READ_WEB_FALLBACK_COLLECTIONS = new Set([
+  "products",
+  "categories",
+  "portfolio",
+  "promotions",
+  "curated_bundles",
+  "productReviews"
+]);
+
 let webServerDb: any = null;
 try {
   const configPath = path.join(process.cwd(), "firebase-applet-config.json");
@@ -68,11 +78,11 @@ try {
     webServerDb = getWebFirestore(webApp, config.firestoreDatabaseId || undefined);
   }
 } catch (webInitErr) {
-  console.warn("⚠️ Failed to initialize Web SDK fallback:", webInitErr);
+  console.warn("⚠️ Failed to initialize Web SDK public read fallback:", webInitErr);
 }
 
-// 🛡️ Reliable Firestore Document Writer (Prefers Admin SDK, seamlessly falls back to Client SDK)
-async function saveDocReliable(collectionName: string, docId: string, data: any, options?: { merge?: boolean }) {
+// 🛡️ Authoritative Admin SDK Document Writer (No Web SDK write fallback — returns true/false explicitly)
+async function saveDocReliable(collectionName: string, docId: string, data: any, options?: { merge?: boolean }): Promise<boolean> {
   const cleanData = cleanUndefined(data);
   try {
     if (options?.merge) {
@@ -80,33 +90,27 @@ async function saveDocReliable(collectionName: string, docId: string, data: any,
     } else {
       await adminDb.collection(collectionName).doc(docId).set(cleanData);
     }
-    return;
+    return true;
   } catch (adminErr: any) {
-    if (webServerDb) {
-      try {
-        await webSetDoc(webDoc(webServerDb, collectionName, docId), cleanData, options?.merge ? { merge: true } : undefined);
-        return;
-      } catch (webErr) {
-        // Fallback handled
-      }
-    }
+    console.warn(`⚠️ [saveDocReliable] Failed writing ${collectionName}/${docId}:`, adminErr?.code || adminErr?.message || adminErr);
+    return false;
   }
 }
 
-// 🛡️ Reliable Firestore Document Reader (Prefers Admin SDK, seamlessly falls back to Client SDK)
+// 🛡️ Firestore Document Reader (Admin SDK primary; Web SDK fallback restricted strictly to public collections)
 async function getDocReliable(collectionName: string, docId: string): Promise<{ exists: boolean; data: () => any } | null> {
   try {
     const snap = await adminDb.collection(collectionName).doc(docId).get();
     return snap;
   } catch (adminErr: any) {
-    if (webServerDb) {
+    if (webServerDb && PUBLIC_READ_WEB_FALLBACK_COLLECTIONS.has(collectionName)) {
       try {
         const snap = await webGetDoc(webDoc(webServerDb, collectionName, docId));
         return {
           exists: snap.exists(),
           data: () => snap.data()
         };
-      } catch (webErr) {
+      } catch {
         return null;
       }
     }
@@ -114,21 +118,14 @@ async function getDocReliable(collectionName: string, docId: string): Promise<{ 
   }
 }
 
-// 🛡️ Reliable Firestore Document Adder (Prefers Admin SDK, seamlessly falls back to Client SDK)
-async function addDocReliable(collectionName: string, data: any) {
+// 🛡️ Authoritative Admin SDK Document Adder (No Web SDK write fallback — returns { id } or null)
+async function addDocReliable(collectionName: string, data: any): Promise<{ id: string } | null> {
   const cleanData = cleanUndefined(data);
   try {
     const docRef = await adminDb.collection(collectionName).add(cleanData);
     return { id: docRef.id };
   } catch (adminErr: any) {
-    if (webServerDb) {
-      try {
-        const docRef = await webAddDoc(webCollection(webServerDb, collectionName), cleanData);
-        return { id: docRef.id };
-      } catch (webErr) {
-        return null;
-      }
-    }
+    console.warn(`⚠️ [addDocReliable] Failed adding doc to ${collectionName}:`, adminErr?.code || adminErr?.message || adminErr);
     return null;
   }
 }
@@ -160,7 +157,7 @@ function cleanUndefined<T extends Record<string, any>>(obj: T): T {
 async function generateServerUniqueOrderId(): Promise<string> {
   let attempts = 0;
   while (attempts < 15) {
-    const candidateId = Math.floor(100000 + Math.random() * 900000).toString();
+    const candidateId = crypto.randomInt(1000000000, 10000000000).toString();
     try {
       const doc = await getDocReliable("orders", candidateId);
       if (!doc || !doc.exists) {
@@ -171,7 +168,18 @@ async function generateServerUniqueOrderId(): Promise<string> {
     }
     attempts++;
   }
-  return Math.floor(100000 + Math.random() * 900000).toString();
+  return crypto.randomInt(1000000000, 10000000000).toString();
+}
+
+function verifyOrderTrackingToken(expectedToken: unknown, providedToken: unknown): boolean {
+  if (typeof expectedToken !== 'string' || typeof providedToken !== 'string') return false;
+  const exp = expectedToken.trim();
+  const prov = providedToken.trim();
+  if (!exp || !prov) return false;
+  const bufExp = Buffer.from(exp, 'utf8');
+  const bufProv = Buffer.from(prov, 'utf8');
+  if (bufExp.length !== bufProv.length) return false;
+  return crypto.timingSafeEqual(bufExp, bufProv);
 }
 
 // 🛡️ Safe Firestore executor (Suppresses noisy PERMISSION_DENIED warnings when Admin SDK is unlinked)
@@ -624,16 +632,120 @@ async function startServer() {
   // Apply Global API rate limiter to all /api/* routes
   app.use("/api", globalApiRateLimiter);
 
-  // 🛡️ Body Parser Middleware: 1mb by default, 25mb for big data catalog sync and image upload
-  app.use((req, res, next) => {
-    const isBigPayloadRoute = req.path === '/api/cloudinary/upload' || req.path === '/api/subsites/sync-catalog';
-    const limit = isBigPayloadRoute ? '25mb' : '1mb';
-    express.json({
-      limit,
-      verify: (req: any, res: any, buf: Buffer) => {
-        req.rawBody = buf;
+  // 🛡️ Body Parser Middleware: 100kb by default (250kb for settings/order/AI routes),
+  // and 25mb ONLY for /api/cloudinary/upload and /api/subsites/sync-catalog AFTER verifying authentication token/key.
+  const MEDIUM_PAYLOAD_PATHS = new Set([
+    '/api/create-order',
+    '/api/subsites/sync-order',
+    '/api/ai-chat',
+    '/api/auto-translate-cms',
+    '/api/ai/localize-and-proofread-products',
+    '/api/ai/full-product-generate',
+    '/api/ai/enhance-product-field',
+    '/api/admin/ai-featured-advisor'
+  ]);
+
+  app.use(async (req, res, next) => {
+    try {
+      if (req.path === '/api/cloudinary/upload') {
+        const authHeader = req.headers.authorization || '';
+        const idToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+        if (!idToken) {
+          return res.status(401).json({ error: "غير مصرح: يجب تسجيل الدخول أولاً لرفع الملفات." });
+        }
+        try {
+          const decoded = await adminAuth.verifyIdToken(idToken);
+          (req as any).user = decoded;
+        } catch {
+          return res.status(401).json({ error: "رمز المصادقة غير صالح أو منتهي." });
+        }
+        return express.json({
+          limit: '25mb',
+          verify: (req: any, _res: any, buf: Buffer) => {
+            req.rawBody = buf;
+          }
+        })(req, res, next);
       }
-    })(req, res, next);
+
+      if (req.path === '/api/subsites/sync-catalog') {
+        const { subsite, error } = await verifySubsiteKey(req);
+        let authorized = !error && !!subsite;
+        if (!authorized) {
+          const authHeader = req.headers.authorization || '';
+          const idToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+          if (idToken) {
+            try {
+              const decoded = await adminAuth.verifyIdToken(idToken);
+              const role = resolveUserRole(decoded);
+              if (decoded.admin === true || role === 'super_admin' || role === 'sales' || role === 'content_manager') {
+                authorized = true;
+                (req as any).user = decoded;
+              }
+            } catch {}
+          }
+        }
+        if (!authorized) {
+          return res.status(401).json({
+            success: false,
+            error: "Unauthorized: Valid Sync API Key or Admin Bearer token required before uploading catalog payload"
+          });
+        }
+        return express.json({
+          limit: '25mb',
+          verify: (req: any, _res: any, buf: Buffer) => {
+            req.rawBody = buf;
+          }
+        })(req, res, next);
+      }
+
+      if (
+        req.path === '/api/ai/ocr-price-extract' ||
+        req.path === '/api/ai/engineer-product' ||
+        req.path === '/api/ai/catalog-consultant'
+      ) {
+        const authHeader = req.headers.authorization || '';
+        const idToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+        if (!idToken) {
+          return res.status(401).json({ error: "غير مصرح: يجب تسجيل الدخول كمسؤول أولاً." });
+        }
+        try {
+          const decoded = await adminAuth.verifyIdToken(idToken);
+          const role = resolveUserRole(decoded);
+          const isAllowed = decoded.admin === true || ['super_admin', 'admin', 'content_manager', 'sales', 'finance'].includes(role);
+          if (!isAllowed) {
+            return res.status(403).json({ error: "غير مصرح: لا تملك صلاحية استخدام أدوات قراءة الفواتير." });
+          }
+          (req as any).user = decoded;
+        } catch {
+          return res.status(401).json({ error: "رمز المصادقة غير صالح أو منتهي." });
+        }
+        return express.json({
+          limit: '25mb',
+          verify: (req: any, _res: any, buf: Buffer) => {
+            req.rawBody = buf;
+          }
+        })(req, res, next);
+      }
+
+      if (req.path === '/api/contact-submit') {
+        return express.json({
+          limit: '15mb',
+          verify: (req: any, _res: any, buf: Buffer) => {
+            req.rawBody = buf;
+          }
+        })(req, res, next);
+      }
+
+      const limit = MEDIUM_PAYLOAD_PATHS.has(req.path) ? '250kb' : '100kb';
+      return express.json({
+        limit,
+        verify: (req: any, _res: any, buf: Buffer) => {
+          req.rawBody = buf;
+        }
+      })(req, res, next);
+    } catch (err) {
+      return next(err);
+    }
   });
 
   // =========================================================================
@@ -685,6 +797,8 @@ async function startServer() {
     return null;
   };
 
+  const WRITE_HTTP_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+
   // 🛡️ Middleware: Enforces that the request has a valid Bearer token with staff/admin role claim
   const requireAdmin = async (req: express.Request, res: express.Response, next: express.NextFunction) => {
     const authHeader = req.headers.authorization || '';
@@ -698,6 +812,10 @@ async function startServer() {
 
       if (!userRole) {
         return res.status(403).json({ error: "تم رفض الوصول: هذا الحساب لا يمتلك صلاحيات إدارية (Custom Claims)." });
+      }
+
+      if (userRole === 'viewer' && WRITE_HTTP_METHODS.has(req.method.toUpperCase())) {
+        return res.status(403).json({ error: "تم رفض الوصول: دور المشاهد (viewer) للعرض فقط ولا يملك صلاحية التعديل أو الحذف." });
       }
 
       (req as any).user = {
@@ -749,6 +867,10 @@ async function startServer() {
         const decoded = await adminAuth.verifyIdToken(idToken);
         const userRole = await resolveUserRoleWithDbFallback(decoded);
 
+        if (userRole === 'viewer' && WRITE_HTTP_METHODS.has(req.method.toUpperCase())) {
+          return res.status(403).json({ error: "تم رفض الوصول: دور المشاهد (viewer) للعرض فقط ولا يملك صلاحية التعديل أو الحذف." });
+        }
+
         if (!userRole || (userRole !== 'super_admin' && !allowedRoles.includes(userRole))) {
           return res.status(403).json({
             error: `تم رفض الوصول: يتطلب إحدى الصلاحيات التالية: [${allowedRoles.join(', ')}]`
@@ -799,6 +921,10 @@ async function startServer() {
         res.status(403).json({ error: "Forbidden. Admin or Staff privileges required." });
         return false;
       }
+      if (userRole === 'viewer' && WRITE_HTTP_METHODS.has(req.method.toUpperCase())) {
+        res.status(403).json({ error: "Forbidden. Viewer role is read-only." });
+        return false;
+      }
       (req as any).user = {
         ...decoded,
         role: userRole,
@@ -811,9 +937,16 @@ async function startServer() {
     }
   }
 
-  // Health check endpoint
-  app.get("/api/health", (req, res) => {
-    res.json({ status: "ok", timestamp: new Date().toISOString() });
+  // Health check endpoint (includes lightweight Firestore Admin SDK read check without sensitive details)
+  app.get("/api/health", async (_req, res) => {
+    let firestore: "ok" | "denied" = "denied";
+    try {
+      await adminDb.collection("site_config").limit(1).get();
+      firestore = "ok";
+    } catch {
+      firestore = "denied";
+    }
+    res.json({ status: "ok", firestore, timestamp: new Date().toISOString() });
   });
 
   // =========================================================================
@@ -906,7 +1039,7 @@ async function startServer() {
     products: any[];
   }> = [];
 
-  const createProductsBackup = async (reason: string, caller: string): Promise<{ id: string; count: number; createdAt: string }> => {
+  const createProductsBackup = async (reason: string, caller: string): Promise<{ id: string; count: number; createdAt: string; persisted: boolean }> => {
     const createdAt = new Date().toISOString();
     const backupId = `backup_${Date.now()}`;
     let currentProducts: any[] = [];
@@ -936,18 +1069,23 @@ async function startServer() {
       recentProductBackups.length = 10;
     }
 
+    let persisted = false;
     try {
-      await saveDocReliable("products_backups", backupId, backupDoc);
-      const backupsSnap = await adminDb.collection("products_backups").orderBy("createdAt", "desc").limit(25).get();
-      if (backupsSnap.size > 10) {
-        const docsToDelete = backupsSnap.docs.slice(10);
-        for (const oldDoc of docsToDelete) {
-          await oldDoc.ref.delete().catch(() => {});
+      persisted = await saveDocReliable("products_backups", backupId, backupDoc);
+      if (persisted) {
+        const backupsSnap = await adminDb.collection("products_backups").orderBy("createdAt", "desc").limit(25).get();
+        if (backupsSnap.size > 10) {
+          const docsToDelete = backupsSnap.docs.slice(10);
+          for (const oldDoc of docsToDelete) {
+            await oldDoc.ref.delete().catch(() => {});
+          }
         }
       }
-    } catch (_) {}
+    } catch (_) {
+      persisted = false;
+    }
 
-    return { id: backupId, count: currentProducts.length, createdAt };
+    return { id: backupId, count: currentProducts.length, createdAt, persisted };
   };
 
   // POST /api/products/backup — Create a backup snapshot before client-side import
@@ -956,6 +1094,9 @@ async function startServer() {
       const caller = (req as any).user?.email || (req as any).user?.uid || 'admin';
       const reason = String(req.body?.reason || 'manual_or_pre_import').slice(0, 120);
       const backupInfo = await createProductsBackup(reason, caller);
+      if (!backupInfo.persisted) {
+        return res.status(503).json({ success: false, error: "تعذر حفظ النسخة الاحتياطية للمنتجات في قاعدة البيانات حالياً." });
+      }
       return res.json({ success: true, backup: backupInfo });
     } catch (err: any) {
       return res.status(500).json({ success: false, error: getFriendlyServerErrorMessage(err, "تعذر إنشاء نسخة احتياطية للمنتجات.") });
@@ -1041,7 +1182,13 @@ async function startServer() {
           for (const prod of chunk) {
             const prodId = String(prod.id || prod.sku || '').trim();
             if (!prodId) continue;
-            await saveDocReliable("products", prodId, prod, { merge: true });
+            const ok = await saveDocReliable("products", prodId, prod, { merge: true });
+            if (!ok) {
+              return res.status(503).json({
+                success: false,
+                error: "تعذر استعادة النسخة الاحتياطية إلى قاعدة البيانات حالياً."
+              });
+            }
             restoredCount++;
           }
         }
@@ -1461,6 +1608,7 @@ async function startServer() {
         });
       }
 
+      const XLSX = await loadXlsx();
       const workbook = XLSX.read(csvText, { type: 'string' });
       const sheetName = workbook.SheetNames[0];
       const sheet = workbook.Sheets[sheetName];
@@ -1707,7 +1855,13 @@ async function startServer() {
             syncedFromGoogleSheets: true
           };
 
-          await saveDocReliable("products", docId, productData, { merge: true });
+          const productSaved = await saveDocReliable("products", docId, productData, { merge: true });
+          if (!productSaved) {
+            return res.status(503).json({
+              success: false,
+              error: "تعذر حفظ بيانات المنتجات المحدثة في قاعدة البيانات حالياً."
+            });
+          }
 
           // Isolate private supplier and cost fields into protected subcollection
           const costPriceTRY = normalizeSyncNumericValue(getVal(costTryIdx, 10));
@@ -1910,7 +2064,7 @@ async function startServer() {
       });
     } catch (err: any) {
       console.error("Error setting user role:", err);
-      return res.status(500).json({ error: err.message || "فشل تعيين الصلاحيات." });
+      return res.status(500).json({ error: "فشل تعيين الصلاحيات. يرجى المحاولة مرة أخرى." });
     }
   });
 
@@ -2218,7 +2372,7 @@ async function startServer() {
       console.error('❌ [SaaS Renew Error]:', err);
       return res.status(500).json({
         success: false,
-        error: err.message || 'Internal Server Error during subscription renewal'
+        error: 'Internal Server Error during subscription renewal'
       });
     }
   };
@@ -2333,18 +2487,28 @@ async function startServer() {
       }
       const orderData = orderDoc.data() as any;
 
-      // Verify ownership if order belongs to a registered user
+      // Verify ownership if order belongs to a registered user, or trackingToken if guest order
       const authHeader = req.headers.authorization || '';
       const idToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : null;
       let callerUid: string | null = null;
+      let isStaffCaller = false;
       if (idToken) {
         try {
           const decoded = await adminAuth.verifyIdToken(idToken);
           callerUid = decoded.uid;
+          const role = resolveUserRole(decoded);
+          isStaffCaller = Boolean(role && VALID_ROLES.has(role));
         } catch (_) {}
       }
-      if (orderData.userId && orderData.userId !== callerUid) {
-        return res.status(403).json({ error: "Forbidden: order ownership mismatch" });
+      if (orderData.userId) {
+        if (orderData.userId !== callerUid && !isStaffCaller) {
+          return res.status(403).json({ error: "Forbidden: order ownership mismatch" });
+        }
+      } else if (!isStaffCaller) {
+        const providedToken = req.body?.token || req.body?.trackingToken || req.query?.token || req.headers['x-order-token'];
+        if (!verifyOrderTrackingToken(orderData.trackingToken, providedToken)) {
+          return res.status(403).json({ error: "Forbidden: valid tracking token required for guest order" });
+        }
       }
 
       // CRITICAL: Ignore any amount sent by the client; strictly use orderData.totalAmount from Firestore
@@ -2354,7 +2518,10 @@ async function startServer() {
       }
 
       await hydrateProviderEnvSecrets(activeProvider, mode);
-      const origin = (req.headers.origin as string) || 'https://alaa-reklam.com';
+      const siteUrl = String(process.env.SITE_URL || 'https://alaa-reklam.com').trim().replace(/\/+$/, '');
+      const returnTokenQuery = (!orderData.userId && orderData.trackingToken)
+        ? `&token=${encodeURIComponent(String(orderData.trackingToken))}`
+        : '';
 
       const session = await provider.createPayment(
         {
@@ -2371,20 +2538,24 @@ async function startServer() {
         {
           ip: req.ip || '127.0.0.1',
           userAgent: String(req.headers['user-agent'] || ''),
-          callbackUrl: `${origin}/api/webhooks/payment/${activeProvider}`,
-          returnUrl: `${origin}/#/payment/result?orderId=${encodeURIComponent(orderId)}`,
+          callbackUrl: `${siteUrl}/api/webhooks/payment/${activeProvider}`,
+          returnUrl: `${siteUrl}/#/payment/result?orderId=${encodeURIComponent(orderId)}${returnTokenQuery}`,
           saveCard: Boolean(callerUid && req.body?.saveCard),
           cardToken: callerUid && req.body?.paymentMethodTokenId ? String(req.body.paymentMethodTokenId) : undefined,
           userRef: callerUid || undefined,
         }
       );
 
-      await safeAdminDb(async () => {
-        await adminDb.collection("orders").doc(orderId).set({
-          paymentProviderRef: session.providerRef,
-          paymentProvider: activeProvider
-        }, { merge: true });
-      });
+      const refSaved = await saveDocReliable("orders", orderId, {
+        paymentProviderRef: session.providerRef,
+        paymentProvider: activeProvider
+      }, { merge: true });
+      if (!refSaved) {
+        return res.status(503).json({
+          success: false,
+          error: "تعذر حفظ مرجع جلسة الدفع في قاعدة البيانات، يرجى المحاولة لاحقاً."
+        });
+      }
 
       return res.json({
         success: true,
@@ -2548,8 +2719,15 @@ async function startServer() {
       }
 
       const isOwner = Boolean(authenticatedUid && orderData.userId && orderData.userId === authenticatedUid);
-      if (orderData.userId && !isOwner && !isStaffCaller) {
-        return res.status(403).json({ error: "Forbidden" });
+      if (orderData.userId) {
+        if (!isOwner && !isStaffCaller) {
+          return res.status(403).json({ error: "Forbidden" });
+        }
+      } else if (!isStaffCaller) {
+        const providedToken = req.query?.token || req.headers['x-order-token'];
+        if (!verifyOrderTrackingToken(orderData.trackingToken, providedToken)) {
+          return res.status(403).json({ error: "Forbidden: valid tracking token required for guest order" });
+        }
       }
 
       return res.json({
@@ -2558,6 +2736,67 @@ async function startServer() {
         status: orderData?.status,
         totalAmount: orderData?.totalAmount,
         paymentProviderRef: orderData?.paymentProviderRef || null
+      });
+    } catch (err: any) {
+      return res.status(500).json({ error: getFriendlyServerErrorMessage(err) });
+    }
+  });
+
+  // 3.5. GET /api/orders/track/:orderId — Secure order tracking endpoint (requires ownership, staff role, or constant-time trackingToken match)
+  app.get("/api/orders/track/:orderId", async (req, res) => {
+    try {
+      const rawOrderId = String(req.params.orderId || '').trim();
+      const cleanId = rawOrderId.replace('#', '');
+      if (!cleanId) {
+        return res.status(400).json({ error: "Order ID is required" });
+      }
+
+      let orderDoc = await adminDb.collection("orders").doc(cleanId).get();
+      if (!orderDoc.exists) {
+        orderDoc = await adminDb.collection("orders").doc(`#${cleanId}`).get();
+      }
+      if (!orderDoc.exists) {
+        return res.status(404).json({ error: "Order not found" });
+      }
+
+      const orderData = orderDoc.data() as any;
+      const authHeader = req.headers.authorization || '';
+      const idToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : null;
+      let authenticatedUid: string | null = null;
+      let isStaffCaller = false;
+
+      if (idToken) {
+        try {
+          const decoded = await adminAuth.verifyIdToken(idToken);
+          authenticatedUid = decoded.uid;
+          const role = resolveUserRole(decoded);
+          isStaffCaller = Boolean(role && VALID_ROLES.has(role));
+        } catch (_) {}
+      }
+
+      const providedToken = req.query?.token || req.headers['x-order-token'];
+      const hasValidToken = verifyOrderTrackingToken(orderData.trackingToken, providedToken);
+      const isOwner = Boolean(authenticatedUid && orderData.userId && orderData.userId === authenticatedUid);
+
+      if (!orderData.userId) {
+        // Guest order: strictly requires orderId + valid trackingToken (unless staff)
+        if (!isStaffCaller && !hasValidToken) {
+          return res.status(403).json({ error: "Forbidden: valid tracking token required for guest order" });
+        }
+      } else {
+        // Registered user order: requires owner, staff, or valid trackingToken
+        if (!isOwner && !isStaffCaller && !hasValidToken) {
+          return res.status(403).json({ error: "Forbidden" });
+        }
+      }
+
+      const { trackingToken: _omitToken, ...safeOrder } = orderData;
+      return res.json({
+        success: true,
+        order: {
+          ...safeOrder,
+          id: orderDoc.id
+        }
       });
     } catch (err: any) {
       return res.status(500).json({ error: getFriendlyServerErrorMessage(err) });
@@ -2648,15 +2887,19 @@ async function startServer() {
       const refundAmount = Number(amount) || orderData.totalAmount;
       const nowIso = new Date().toISOString();
 
-      await safeAdminDb(async () => {
-        await adminDb.collection("orders").doc(cleanOrderId).set({
-          paymentStatus: 'refunded',
-          status: 'cancelled',
-          refundAmount,
-          refundReason: reason || 'طلب الإدارة',
-          refundedAt: nowIso
-        }, { merge: true });
-      });
+      const refundSaved = await saveDocReliable("orders", cleanOrderId, {
+        paymentStatus: 'refunded',
+        status: 'cancelled',
+        refundAmount,
+        refundReason: reason || 'طلب الإدارة',
+        refundedAt: nowIso
+      }, { merge: true });
+      if (!refundSaved) {
+        return res.status(503).json({
+          success: false,
+          error: "تعذر حفظ حالة الاسترجاع في قاعدة البيانات حالياً."
+        });
+      }
 
       return res.status(200).json({
         success: true,
@@ -2713,13 +2956,17 @@ async function startServer() {
         if (reason) updateData.refundReason = String(reason);
       }
 
-      await safeAdminDb(async () => {
-        await adminDb.collection("orders").doc(orderId).set(updateData, { merge: true });
-        await adminDb.collection("activity_logs").add({
-          action: `💳 تم تحديث حالة دفع الطلب #${orderId} إلى [${paymentStatus}] بواسطة الإدارة`,
-          adminEmail: (req as any).user?.email || 'admin',
-          timestamp: nowIso
+      const paymentUpdated = await saveDocReliable("orders", orderId, updateData, { merge: true });
+      if (!paymentUpdated) {
+        return res.status(503).json({
+          success: false,
+          error: "تعذر تحديث حالة الدفع في قاعدة البيانات حالياً."
         });
+      }
+      await addDocReliable("activity_logs", {
+        action: `💳 تم تحديث حالة دفع الطلب #${orderId} إلى [${paymentStatus}] بواسطة الإدارة`,
+        adminEmail: (req as any).user?.email || 'admin',
+        timestamp: nowIso
       });
 
       return res.json({ success: true, orderId, paymentStatus });
@@ -2817,8 +3064,8 @@ async function startServer() {
     }
   });
 
-  // 🛡️ ADMIN SUBSCRIPTION REQUESTS LIST ENDPOINT
-  app.get("/api/admin/subscription-requests", requireAdmin, async (req, res) => {
+  // 🛡️ ADMIN SUBSCRIPTION REQUESTS LIST ENDPOINT (Super Admin Only)
+  app.get("/api/admin/subscription-requests", requireSuperAdmin, async (req, res) => {
     try {
       const snapshot = await safeAdminDb(async () => {
         return await adminDb.collection("subscription_requests")
@@ -2849,7 +3096,7 @@ async function startServer() {
   });
 
   // 🛡️ ADMIN SUBSCRIPTION REQUEST APPROVE ENDPOINT
-  app.post("/api/admin/subscription-requests/:id/approve", requireAdmin, async (req, res) => {
+  app.post("/api/admin/subscription-requests/:id/approve", requireSuperAdmin, async (req, res) => {
     try {
       const { id } = req.params;
       const adminEmail = (req as any).user?.email || 'admin';
@@ -2904,12 +3151,12 @@ async function startServer() {
       return res.json({ success: true, subsiteId: matchedSubsiteId || restaurantId, data: renewResult.data });
     } catch (err: any) {
       console.error("Error approving subscription request:", err);
-      return res.status(400).json({ error: err.message || "Failed to approve subscription request." });
+      return res.status(400).json({ error: "Failed to approve subscription request." });
     }
   });
 
   // 🛡️ ADMIN SUBSCRIPTION REQUEST REJECT ENDPOINT
-  app.post("/api/admin/subscription-requests/:id/reject", requireAdmin, async (req, res) => {
+  app.post("/api/admin/subscription-requests/:id/reject", requireSuperAdmin, async (req, res) => {
     try {
       const { id } = req.params;
       const adminEmail = (req as any).user?.email || 'admin';
@@ -3006,10 +3253,10 @@ async function startServer() {
         subsiteOrderId
       } = req.body || {};
 
-      if (!customer || !items || !Array.isArray(items) || items.length === 0) {
+      if (!customer || typeof customer !== "object" || Array.isArray(customer) || !items || !Array.isArray(items) || items.length === 0) {
         return res.status(400).json({
           success: false,
-          error: "Invalid order payload: customer info and items are required"
+          error: "Invalid order payload: customer info object and items array are required"
         });
       }
 
@@ -3021,35 +3268,48 @@ async function startServer() {
         });
       }
 
+      const sanitizedSyncItems = items.map((item: any) => ({
+        productId: item?.productId ? String(item.productId).trim().slice(0, 100) : undefined,
+        sku: item?.sku ? String(item.sku).trim().slice(0, 100) : undefined,
+        name: String(item?.name || "").trim().slice(0, 200),
+        quantity: Math.max(1, Math.min(100000, Math.floor(Number(item?.quantity) || 1))),
+        note: String(item?.note || "").trim().slice(0, 500),
+        price: null,
+        totalPrice: null
+      }));
+
+      if (sanitizedSyncItems.some((it) => !it.name)) {
+        return res.status(400).json({
+          success: false,
+          error: "Each order item must include a valid name"
+        });
+      }
+
       const orderId = '#SUB-' + crypto.randomBytes(5).toString('hex').toUpperCase();
       
-      // 🛡️ Security Policy: NEVER trust totalAmount or items pricing. 
+      // 🛡️ Security Policy: NEVER trust totalAmount, items pricing, or arbitrary extra fields in item objects.
       // Force status to pending_review and paymentStatus to unverified.
       const orderDoc = {
         id: orderId,
-        customerName: customer.name || "عميل موقع فرعي",
-        customerPhone: customer.phone || "",
-        customerEmail: customer.email || "",
-        customerCity: customer.city || "Mersin",
-        customerDistrict: customer.district || "Toroslar",
-        address: customer.address || "",
-        items: items.map(item => ({
-          ...item,
-          price: null,
-          totalPrice: null
-        })),
+        customerName: String(customer.name || "عميل موقع فرعي").trim().slice(0, 120),
+        customerPhone: String(customer.phone || "").trim().slice(0, 40),
+        customerEmail: String(customer.email || "").trim().slice(0, 150),
+        customerCity: String(customer.city || "Mersin").trim().slice(0, 100),
+        customerDistrict: String(customer.district || "Toroslar").trim().slice(0, 100),
+        address: String(customer.address || "").trim().slice(0, 500),
+        items: sanitizedSyncItems,
         totalAmount: null,
         priceUnverified: true,
-        currency: currency,
+        currency: String(currency || "TRY").trim().slice(0, 10),
         status: "pending_review",
         paymentStatus: "unverified",
         date: new Date().toISOString().split("T")[0],
         createdAt: new Date().toISOString(),
-        note: notes || `طلب مزامنة وارد من موقع: ${subsiteName || subsiteOrigin || 'فرعي'}`,
+        note: String(notes || `طلب مزامنة وارد من موقع: ${subsiteName || subsiteOrigin || 'فرعي'}`).trim().slice(0, 1000),
         source: "subsite_sync",
-        subsiteOrigin: subsiteOrigin || "subsite",
-        subsiteName: subsiteName || "",
-        subsiteExternalId: subsiteOrderId || ""
+        subsiteOrigin: String(subsiteOrigin || "subsite").trim().slice(0, 200),
+        subsiteName: String(subsiteName || "").trim().slice(0, 150),
+        subsiteExternalId: String(subsiteOrderId || "").trim().slice(0, 100)
       };
 
       await safeAdminDb(async () => {
@@ -3180,7 +3440,13 @@ async function startServer() {
       if (Array.isArray(categories) && categories.length > 0) {
         for (const cat of categories) {
           if (cat && cat.id) {
-            await saveDocReliable("categories", String(cat.id), cat, { merge: true });
+            const catSaved = await saveDocReliable("categories", String(cat.id), cat, { merge: true });
+            if (!catSaved) {
+              return res.status(503).json({
+                success: false,
+                error: "تعذر حفظ التصنيفات في قاعدة البيانات حالياً."
+              });
+            }
             updatedCategoriesCount++;
           }
         }
@@ -3269,10 +3535,10 @@ async function startServer() {
             await batch.commit();
             updatedProductsCount += chunk.length;
           } catch (batchErr) {
-            for (const rec of chunk) {
-              await saveDocReliable("products", rec.publicProduct.id, rec.publicProduct, { merge: true });
-              updatedProductsCount++;
-            }
+            return res.status(503).json({
+              success: false,
+              error: "تعذر مزامنة المنتجات مع قاعدة البيانات حالياً."
+            });
           }
         }
       }
@@ -3348,8 +3614,8 @@ async function startServer() {
   // =========================================================================
   // 🌐 SUBSITES REGISTRY ADMINISTRATIVE MANAGEMENT ENDPOINTS (Admin Only)
   // =========================================================================
-  // 1. GET /api/admin/subsites - List all registered subsites (Stripping sensitive keyHash)
-  app.get("/api/admin/subsites", requireAdmin, async (req, res) => {
+  // 1. GET /api/admin/subsites - List all registered subsites (Super Admin Only, stripping sensitive keyHash)
+  app.get("/api/admin/subsites", requireSuperAdmin, async (req, res) => {
     try {
       const subsites = await getSubsitesList();
       const safeSubsites = subsites.map(({ keyHash, ...rest }) => rest);
@@ -3364,7 +3630,7 @@ async function startServer() {
   });
 
   // 2. POST /api/admin/subsites - Create a new subsite registry with generated API key
-  app.post("/api/admin/subsites", requireAdmin, async (req, res) => {
+  app.post("/api/admin/subsites", requireSuperAdmin, async (req, res) => {
     try {
       const { name, origin, restaurantId } = req.body || {};
       if (!name || !origin || !restaurantId) {
@@ -3403,12 +3669,12 @@ async function startServer() {
       });
     } catch (err: any) {
       console.error("Error creating subsite registry:", err);
-      return res.status(500).json({ error: err.message || "Failed to create subsite registry" });
+      return res.status(500).json({ error: "Failed to create subsite registry" });
     }
   });
 
   // 3. POST /api/admin/subsites/:id/regenerate-key - Regenerate a subsite API key
-  app.post("/api/admin/subsites/:id/regenerate-key", requireAdmin, async (req, res) => {
+  app.post("/api/admin/subsites/:id/regenerate-key", requireSuperAdmin, async (req, res) => {
     try {
       const { id } = req.params;
       const subsiteId = String(id);
@@ -3443,12 +3709,12 @@ async function startServer() {
       });
     } catch (err: any) {
       console.error("Error regenerating key:", err);
-      return res.status(500).json({ error: err.message || "Failed to regenerate API key" });
+      return res.status(500).json({ error: "Failed to regenerate API key" });
     }
   });
 
   // 4. POST /api/admin/subsites/:id/toggle - Enable/Disable subsite
-  app.post("/api/admin/subsites/:id/toggle", requireAdmin, async (req, res) => {
+  app.post("/api/admin/subsites/:id/toggle", requireSuperAdmin, async (req, res) => {
     try {
       const { id } = req.params;
       const { status } = req.body;
@@ -3473,12 +3739,12 @@ async function startServer() {
       return res.json({ success: true, status });
     } catch (err: any) {
       console.error("Error toggling subsite status:", err);
-      return res.status(500).json({ error: err.message || "Failed to toggle status" });
+      return res.status(500).json({ error: "Failed to toggle status" });
     }
   });
 
   // 5. DELETE /api/admin/subsites/:id - Delete subsite registry
-  app.delete("/api/admin/subsites/:id", requireAdmin, async (req, res) => {
+  app.delete("/api/admin/subsites/:id", requireSuperAdmin, async (req, res) => {
     try {
       const { id } = req.params;
       const subsiteId = String(id);
@@ -3492,12 +3758,12 @@ async function startServer() {
       return res.json({ success: true, message: "Subsite registry deleted successfully" });
     } catch (err: any) {
       console.error("Error deleting subsite:", err);
-      return res.status(500).json({ error: err.message || "Failed to delete subsite registry" });
+      return res.status(500).json({ error: "Failed to delete subsite registry" });
     }
   });
 
   // 6. POST /api/admin/subsites/:id/renew - Renew subsite's SaaS platform subscription
-  app.post("/api/admin/subsites/:id/renew", requireAdmin, async (req, res) => {
+  app.post("/api/admin/subsites/:id/renew", requireSuperAdmin, async (req, res) => {
     try {
       const { id } = req.params;
       const { durationDays, plan = 'yearly' } = req.body || {};
@@ -3559,7 +3825,7 @@ async function startServer() {
       return res.json({ success: true, newEndDate: newEndDateStr });
     } catch (err: any) {
       console.error("Error renewing subsite subscription:", err);
-      return res.status(500).json({ error: err.message || "Failed to renew subsite subscription" });
+      return res.status(500).json({ error: "Failed to renew subsite subscription" });
     }
   });
 
@@ -3596,50 +3862,162 @@ async function startServer() {
     }
   };
 
+  // 🛡️ Per-User Upload Rate Limiter (Max 10 files per hour per user)
+  const userHourlyUploadMap = new Map<string, { count: number; windowStart: number }>();
+  const UPLOAD_WINDOW_MS = 60 * 60 * 1000; // 1 hour
+  const MAX_UPLOADS_PER_HOUR = 10;
+
+  function verifyFileMagicBytes(base64Payload: string): { valid: boolean; detectedFormat?: string } {
+    try {
+      const headSlice = base64Payload.slice(0, 64);
+      const buf = Buffer.from(headSlice, 'base64');
+      if (buf.length < 4) return { valid: false };
+
+      // JPEG: FF D8 FF
+      if (buf[0] === 0xFF && buf[1] === 0xD8 && buf[2] === 0xFF) {
+        return { valid: true, detectedFormat: 'image/jpeg' };
+      }
+      // PNG: 89 50 4E 47 0D 0A 1A 0A
+      if (
+        buf.length >= 8 &&
+        buf[0] === 0x89 &&
+        buf[1] === 0x50 &&
+        buf[2] === 0x4E &&
+        buf[3] === 0x47 &&
+        buf[4] === 0x0D &&
+        buf[5] === 0x0A &&
+        buf[6] === 0x1A &&
+        buf[7] === 0x0A
+      ) {
+        return { valid: true, detectedFormat: 'image/png' };
+      }
+      // WebP: RIFF....WEBP
+      if (
+        buf.length >= 12 &&
+        buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
+        buf.subarray(8, 12).toString('ascii') === 'WEBP'
+      ) {
+        return { valid: true, detectedFormat: 'image/webp' };
+      }
+      // PDF: %PDF (25 50 44 46)
+      if (buf.subarray(0, 4).toString('ascii') === '%PDF') {
+        return { valid: true, detectedFormat: 'application/pdf' };
+      }
+      return { valid: false };
+    } catch {
+      return { valid: false };
+    }
+  }
+
   // 🚀 HIGH-SPEED CLOUDINARY DIRECT STREAMING/BASE64 UPLOAD ENDPOINT
   app.post("/api/cloudinary/upload", requireAuthUser, async (req, res) => {
     try {
+      const user = (req as any).user;
+      const userRoleForLimit = resolveUserRole(user);
+      const isStaffForLimit = user?.admin === true || (userRoleForLimit !== 'customer' && userRoleForLimit !== 'viewer');
+      const effectiveHourlyLimit = isStaffForLimit ? 500 : MAX_UPLOADS_PER_HOUR;
+      const userKey = String(user?.uid || req.ip || 'anonymous');
+      const now = Date.now();
+      let uploadState = userHourlyUploadMap.get(userKey);
+      if (!uploadState || (now - uploadState.windowStart) > UPLOAD_WINDOW_MS) {
+        uploadState = { count: 0, windowStart: now };
+      }
+      if (uploadState.count >= effectiveHourlyLimit) {
+        return res.status(429).json({
+          error: `تم تجاوز الحد المسموح به لرفع الملفات (${effectiveHourlyLimit} ملف في الساعة). يرجى الانتظار والمحاولة لاحقاً.`
+        });
+      }
+      uploadState.count += 1;
+      userHourlyUploadMap.set(userKey, uploadState);
+
       const client = await getCloudinaryClient();
       if (!client) {
         return res.status(503).json({
-          error: "Cloudinary credentials are not configured on the server. Please add CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, and CLOUDINARY_API_SECRET in the settings menu.",
+          error: "خدمة رفع الملفات غير مهيأة حالياً على الخادم.",
           code: "CLOUDINARY_NOT_CONFIGURED"
         });
       }
 
       const { image, folder = "products", filename, tags = [] } = req.body;
-      if (!image) {
-        return res.status(400).json({ error: "Image data (base64 string or remote URL) is required" });
+      if (!image || typeof image !== 'string') {
+        return res.status(400).json({ error: "بيانات الملف مطلوبة بصيغة صالحة." });
       }
 
       // Check folders and roles
-      const user = (req as any).user;
-      const isAdminOrStaff = user?.admin === true || (user?.role && user.role !== 'customer');
+      const userRole = resolveUserRole(user);
+      const isAdminOrStaff = user?.admin === true || (userRole !== 'customer' && userRole !== 'viewer');
       const allowedCustomerFolders = ['design_requests', 'order_files', 'reviews', 'avatars'];
+      const allowedStaffFolders = [
+        'products',
+        'portfolio',
+        'banners',
+        'categories',
+        'site_assets',
+        'design_proofs',
+        'design_requests',
+        'order_files',
+        'reviews',
+        'avatars',
+        'receipts'
+      ];
 
+      const cleanFolder = String(folder || '').trim();
       if (!isAdminOrStaff) {
-        if (!allowedCustomerFolders.includes(folder)) {
+        if (!allowedCustomerFolders.includes(cleanFolder)) {
           return res.status(403).json({ error: "غير مصرح: لا يملك الزوار أو العملاء صلاحية الرفع لهذا المجلد الإداري." });
+        }
+        // Reject remote URLs for non-staff to prevent SSRF and remote asset ingestion
+        if (!image.startsWith('data:')) {
+          return res.status(400).json({ error: "يُسمح فقط برفع الملفات المباشرة (Base64 data URI) ولا يُسمح بالروابط الخارجية." });
+        }
+      } else {
+        if (!allowedStaffFolders.includes(cleanFolder)) {
+          return res.status(400).json({ error: "اسم المجلد غير مسموح به." });
         }
       }
 
-      // Validate base64 image size (max 8MB)
-      const base64Length = image.length - (image.indexOf(',') + 1);
-      const approxBytes = (base64Length * 3) / 4;
-      if (approxBytes > 8 * 1024 * 1024) {
-        return res.status(400).json({ error: "الحد الأقصى المسموح به لحجم الملف هو 8 ميغابايت." });
+      // Validate tags: max 5 tags, each string <= 30 alphanumeric/dash/underscore chars
+      let sanitizedTags: string[] = [];
+      if (tags !== undefined && tags !== null) {
+        if (!Array.isArray(tags) || tags.length > 5) {
+          return res.status(400).json({ error: "الحد الأقصى للوسوم (tags) هو 5 وسوم." });
+        }
+        for (const tag of tags) {
+          if (typeof tag !== 'string' || !/^[a-zA-Z0-9_-]{1,30}$/.test(tag)) {
+            return res.status(400).json({ error: "صيغة الوسوم غير صالحة (بحد أقصى 30 حرفاً، أحرف وأرقام فقط)." });
+          }
+          sanitizedTags.push(tag);
+        }
       }
 
-      // Validate content type (jpg, jpeg, png, webp, pdf)
-      if (typeof image === 'string' && image.startsWith('data:')) {
-        const mime = image.substring(5, image.indexOf(';'));
+      // Validate base64 image size (max 8MB) & Magic Bytes
+      if (image.startsWith('data:')) {
+        const commaIndex = image.indexOf(',');
+        const semiIndex = image.indexOf(';');
+        if (commaIndex === -1 || semiIndex === -1 || semiIndex > commaIndex) {
+          return res.status(400).json({ error: "تنسيق بيانات الملف غير صالح." });
+        }
+        const mime = image.substring(5, semiIndex);
         const allowedMimes = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'];
         if (!allowedMimes.includes(mime)) {
           return res.status(400).json({ error: "نوع الملف غير مدعوم. الصيغ المسموحة هي: jpeg, png, webp, pdf فقط." });
         }
+
+        const base64Payload = image.substring(commaIndex + 1);
+        const approxBytes = (base64Payload.length * 3) / 4;
+        if (approxBytes > 8 * 1024 * 1024) {
+          return res.status(400).json({ error: "الحد الأقصى المسموح به لحجم الملف هو 8 ميغابايت." });
+        }
+
+        const magicCheck = verifyFileMagicBytes(base64Payload);
+        if (!magicCheck.valid) {
+          return res.status(400).json({ error: "محتوى الملف الفعلي (Magic Bytes) غير مطابق للصيغ المسموحة (JPEG, PNG, WebP, PDF)." });
+        }
+      } else if (!/^https:\/\/[^\s]+$/i.test(image)) {
+        return res.status(400).json({ error: "صيغة الملف أو الرابط غير صالحة." });
       }
 
-      const uploadFolder = `alaa_reklam/${folder}`;
+      const uploadFolder = `alaa_reklam/${cleanFolder}`;
       const uploadOptions: any = {
         folder: uploadFolder,
         resource_type: "auto",
@@ -3649,10 +4027,10 @@ async function startServer() {
       };
 
       if (filename) {
-        uploadOptions.public_id = filename.replace(/\.[^/.]+$/, "").replace(/[^a-zA-Z0-9_-]/g, "_");
+        uploadOptions.public_id = String(filename).replace(/\.[^/.]+$/, "").replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 80);
       }
-      if (tags && Array.isArray(tags) && tags.length > 0) {
-        uploadOptions.tags = tags;
+      if (sanitizedTags.length > 0) {
+        uploadOptions.tags = sanitizedTags;
       }
 
       console.log(`☁️ [Cloudinary] Uploading file to folder '${uploadFolder}'...`);
@@ -3679,8 +4057,7 @@ async function startServer() {
     } catch (err: any) {
       console.error("❌ [Cloudinary] Upload error:", err);
       return res.status(500).json({
-        error: err.message || "Failed to upload image to Cloudinary",
-        details: err.error || err
+        error: "فشل رفع الملف. يرجى التحقق من صيغة وحجم الملف والمحاولة مرة أخرى."
       });
     }
   });
@@ -3694,24 +4071,77 @@ async function startServer() {
   app.post("/api/contact-submit", contactFormRateLimiter, async (req, res) => {
     try {
       const clientIp = req.ip || "unknown";
-      const quotaStatus = checkAndIncrementAIQuota(`contact_${clientIp}`);
+      const quotaStatus = await checkAndIncrementAIQuotaAsync(`contact_${clientIp}`, adminDb);
       if (!quotaStatus.allowed) {
         return res.status(429).json({
           error: "تم تجاوز الحد اليومي المسموح به لإرسال رسائل التواصل. يرجى المحاولة غداً. / Günlük iletişim formu sınırı aşıldı."
         });
       }
 
-      const { name, email, phone, subject, message } = req.body || {};
+      const { name, email, phone, subject, message, userId, attachments } = req.body || {};
       if (!name || !message) {
         return res.status(400).json({ error: "الاسم ونص الرسالة مطلوبان" });
       }
+
+      const escapeHtmlSafe = (val: string) =>
+        val
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;")
+          .replace(/'/g, "&#39;");
 
       const cleanName = String(name).trim().slice(0, 120);
       const cleanEmail = String(email || '').trim().slice(0, 150);
       const cleanPhone = String(phone || '').trim().slice(0, 40);
       const cleanSubject = String(subject || 'استفسار عام').trim().slice(0, 200);
       const cleanMessage = String(message).trim().slice(0, 3000);
+      const cleanUserId = typeof userId === 'string' ? userId.trim().slice(0, 128) : '';
       const nowIso = new Date().toISOString();
+
+      // Process up to 3 optional file/image attachments safely
+      const savedAttachments: Array<{ name: string; url: string; type: string; size: number }> = [];
+      if (Array.isArray(attachments) && attachments.length > 0) {
+        const cloudinaryClient = await getCloudinaryClient().catch(() => null);
+        for (const rawAtt of attachments.slice(0, 3)) {
+          if (!rawAtt || typeof rawAtt !== 'object') continue;
+          const attName = String(rawAtt.name || 'attachment').trim().slice(0, 140);
+          const attType = String(rawAtt.type || 'application/octet-stream').trim().slice(0, 100);
+          const attSize = Number(rawAtt.size) || 0;
+          let finalUrl = '';
+
+          if (typeof rawAtt.url === 'string' && rawAtt.url.startsWith('https://')) {
+            finalUrl = rawAtt.url.slice(0, 1000);
+          } else if (
+            cloudinaryClient &&
+            typeof rawAtt.dataUrl === 'string' &&
+            rawAtt.dataUrl.startsWith('data:') &&
+            rawAtt.dataUrl.length <= 12 * 1024 * 1024
+          ) {
+            try {
+              const uploadRes = await cloudinaryClient.uploader.upload(rawAtt.dataUrl, {
+                folder: 'alaa_reklam/contact_attachments',
+                resource_type: 'auto',
+                use_filename: true,
+                unique_filename: true,
+                tags: ['alaa_reklam', 'contact_form'],
+              });
+              if (uploadRes?.secure_url) {
+                finalUrl = uploadRes.secure_url;
+              }
+            } catch (uploadErr) {
+              console.warn("Contact attachment Cloudinary upload warning:", uploadErr);
+            }
+          }
+
+          savedAttachments.push({
+            name: attName,
+            url: finalUrl,
+            type: attType,
+            size: attSize,
+          });
+        }
+      }
 
       // 1. Log contact message to Firestore contact_messages & activity_logs
       await safeAdminDb(async () => {
@@ -3723,6 +4153,8 @@ async function startServer() {
           phone: cleanPhone,
           subject: cleanSubject,
           message: cleanMessage,
+          ...(cleanUserId ? { userId: cleanUserId } : {}),
+          ...(savedAttachments.length > 0 ? { attachments: savedAttachments } : {}),
           ip: clientIp,
           status: 'unread',
           createdAt: nowIso
@@ -3730,12 +4162,13 @@ async function startServer() {
 
         // Add real-time activity log for the admin dashboard
         const activityRef = adminDb.collection("activity_logs").doc();
+        const attTag = savedAttachments.length > 0 ? ` | 📎 ${savedAttachments.length} مرفق` : '';
         await activityRef.set({
           id: activityRef.id,
           action: `📬 رسالة تواصل جديدة من ${cleanName}: "${cleanSubject}"`,
           user: cleanName,
           timestamp: nowIso,
-          details: `هاتف: ${cleanPhone || 'غير محدد'} | بريد: ${cleanEmail || 'غير محدد'} | نص: ${cleanMessage.slice(0, 100)}`
+          details: `هاتف: ${cleanPhone || 'غير محدد'} | بريد: ${cleanEmail || 'غير محدد'}${attTag} | نص: ${cleanMessage.slice(0, 100)}`
         });
       });
 
@@ -3745,6 +4178,23 @@ async function startServer() {
 
       if (RESEND_API_KEY) {
         try {
+          const attachmentsHtml = savedAttachments.length > 0
+            ? `
+              <tr style="border-top: 1px solid #f1f5f9;">
+                <td style="color: #64748b; font-weight: bold; vertical-align: top;">📎 المرفقات:</td>
+                <td style="color: #27272a;">
+                  ${savedAttachments
+                    .map((att) =>
+                      att.url
+                        ? `<div style="margin-bottom: 4px;"><a href="${escapeHtmlSafe(att.url)}" target="_blank" style="color: #ea580c; font-weight: bold;">${escapeHtmlSafe(att.name)}</a></div>`
+                        : `<div style="margin-bottom: 4px;">${escapeHtmlSafe(att.name)}</div>`
+                    )
+                    .join('')}
+                </td>
+              </tr>
+            `
+            : '';
+
           const emailHtml = `
             <div dir="rtl" style="font-family: Arial, sans-serif; background-color: #f8fafc; padding: 24px; color: #27272a;">
               <div style="max-width: 600px; margin: 0 auto; background: #ffffff; border-radius: 16px; border: 1px solid #e2e8f0; overflow: hidden; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);">
@@ -3756,26 +4206,27 @@ async function startServer() {
                   <table width="100%" cellpadding="8" cellspacing="0" style="border-collapse: collapse; font-size: 14px;">
                     <tr style="border-bottom: 1px solid #f1f5f9;">
                       <td style="color: #64748b; font-weight: bold; width: 120px;">👤 الاسم:</td>
-                      <td style="color: #18181b; font-weight: bold;">${cleanName}</td>
+                      <td style="color: #18181b; font-weight: bold;">${escapeHtmlSafe(cleanName)}</td>
                     </tr>
                     <tr style="border-bottom: 1px solid #f1f5f9;">
                       <td style="color: #64748b; font-weight: bold;">📧 البريد الإلكتروني:</td>
-                      <td style="color: #18181b;">${cleanEmail || 'غير محدد'}</td>
+                      <td style="color: #18181b;">${escapeHtmlSafe(cleanEmail || 'غير محدد')}</td>
                     </tr>
                     <tr style="border-bottom: 1px solid #f1f5f9;">
                       <td style="color: #64748b; font-weight: bold;">📱 الهاتف:</td>
-                      <td style="color: #18181b; direction: ltr; text-align: right;">${cleanPhone || 'غير محدد'}</td>
+                      <td style="color: #18181b; direction: ltr; text-align: right;">${escapeHtmlSafe(cleanPhone || 'غير محدد')}</td>
                     </tr>
                     <tr style="border-bottom: 1px solid #f1f5f9;">
                       <td style="color: #64748b; font-weight: bold;">📌 الموضوع:</td>
-                      <td style="color: #ea580c; font-weight: bold;">${cleanSubject}</td>
+                      <td style="color: #ea580c; font-weight: bold;">${escapeHtmlSafe(cleanSubject)}</td>
                     </tr>
                     <tr>
                       <td style="color: #64748b; font-weight: bold; vertical-align: top;">💬 نص الرسالة:</td>
                       <td style="color: #27272a; line-height: 1.6; background-color: #f8fafc; padding: 12px; border-radius: 8px; border: 1px solid #e2e8f0;">
-                        ${cleanMessage.replace(/\n/g, '<br/>')}
+                        ${escapeHtmlSafe(cleanMessage).replace(/\n/g, '<br/>')}
                       </td>
                     </tr>
+                    ${attachmentsHtml}
                   </table>
                   <div style="margin-top: 24px; padding-top: 16px; border-top: 1px solid #f1f5f9; text-align: center; font-size: 12px; color: #94a3b8;">
                     تم الإرسال تلقائياً في: ${new Date().toLocaleString('ar-EG-u-nu-latn')}
@@ -3802,7 +4253,7 @@ async function startServer() {
           console.warn("Could not dispatch contact email via Resend:", mailErr);
         }
       } else {
-        console.log(`[Contact Form Received] From: ${cleanName} (${cleanEmail} / ${cleanPhone}) | Subject: ${cleanSubject}`);
+        console.log(`[Contact Form Received] From: ${cleanName} (${cleanEmail} / ${cleanPhone}) | Subject: ${cleanSubject} | Attachments: ${savedAttachments.length}`);
       }
 
       return res.json({
@@ -3811,7 +4262,7 @@ async function startServer() {
       });
     } catch (err: any) {
       console.error("Error in /api/contact-submit:", err);
-      return res.status(500).json({ error: err.message || "فشل إرسال الرسالة" });
+      return res.status(500).json({ error: "فشل إرسال الرسالة. يرجى المحاولة مرة أخرى." });
     }
   });
 
@@ -3959,6 +4410,7 @@ async function startServer() {
             const arrayBuf = await response.arrayBuffer();
             if (arrayBuf && arrayBuf.byteLength > 100 && arrayBuf.byteLength <= MAX_BYTES) {
               try {
+                const XLSX = await loadXlsx();
                 const wb = XLSX.read(new Uint8Array(arrayBuf), { type: 'array' });
                 if (wb.SheetNames && wb.SheetNames.length > 0) {
                   const ws = wb.Sheets[wb.SheetNames[0]];
@@ -3991,6 +4443,7 @@ async function startServer() {
                   const rowValues = (r.c || []).map((cell: any) => (cell ? (cell.v !== undefined ? cell.v : (cell.f || '')) : ''));
                   matrix.push(rowValues);
                 });
+                const XLSX = await loadXlsx();
                 const ws = XLSX.utils.aoa_to_sheet(matrix);
                 const csvText = XLSX.utils.sheet_to_csv(ws);
                 if (csvText && csvText.trim().length > 10) {
@@ -4036,7 +4489,7 @@ async function startServer() {
       }
 
       let foundCoupon: Coupon | null = null;
-      await safeAdminDb(async () => {
+      try {
         const qSnap = await adminDb.collection("coupons").where("code", "==", cleanCode).limit(1).get();
         if (!qSnap.empty) {
           foundCoupon = { id: qSnap.docs[0].id, ...qSnap.docs[0].data() } as Coupon;
@@ -4046,7 +4499,14 @@ async function startServer() {
             foundCoupon = { id: docSnap.id, ...docSnap.data() } as Coupon;
           }
         }
-      });
+      } catch (dbErr) {
+        console.warn("⚠️ [Coupons Validate] Firestore read failed:", (dbErr as any)?.message || dbErr);
+        return res.status(503).json({
+          valid: false,
+          messageAr: "تعذر التحقق من الكوبون حالياً، يرجى المحاولة لاحقاً.",
+          messageTr: "Kupon şu anda doğrulanamıyor, lütfen daha sonra tekrar deneyin."
+        });
+      }
 
       if (!foundCoupon || (foundCoupon as Coupon).isActive === false) {
         return res.status(404).json({
@@ -4064,6 +4524,53 @@ async function startServer() {
             valid: false,
             messageAr: "انتهت صلاحية كود الخصم هذا.",
             messageTr: "Bu kupon kodunun süresi dolmuş."
+          });
+        }
+      }
+
+      // Check global usageLimit vs usedCount
+      if (
+        typeof couponObj.usageLimit === 'number' &&
+        couponObj.usageLimit > 0 &&
+        (Number(couponObj.usedCount) || 0) >= couponObj.usageLimit
+      ) {
+        return res.status(400).json({
+          valid: false,
+          messageAr: "تم استنفاد الحد الأقصى لاستخدام كود الخصم هذا.",
+          messageTr: "Bu kupon kodunun kullanım limiti dolmuştur."
+        });
+      }
+
+      // Optional authenticated user extraction for user-bound or perUserLimit coupons
+      let callerUid: string | null = null;
+      const authHeader = req.headers.authorization || '';
+      if (authHeader.startsWith('Bearer ')) {
+        try {
+          const decoded = await adminAuth.verifyIdToken(authHeader.slice(7).trim());
+          callerUid = decoded.uid || null;
+        } catch {}
+      }
+
+      if (couponObj.userId && couponObj.userId !== callerUid) {
+        return res.status(403).json({
+          valid: false,
+          messageAr: "كود الخصم هذا مخصص لحساب مستخدم آخر.",
+          messageTr: "Bu kupon kodu başka bir kullanıcı hesabına özeldir."
+        });
+      }
+
+      if (typeof couponObj.perUserLimit === 'number' && couponObj.perUserLimit > 0) {
+        const usedByMap = (couponObj as any).usedBy || {};
+        const userUsedCount = callerUid ? (Number(usedByMap[callerUid]) || 0) : 0;
+        if (!callerUid || userUsedCount >= couponObj.perUserLimit) {
+          return res.status(400).json({
+            valid: false,
+            messageAr: !callerUid
+              ? "يرجى تسجيل الدخول للتحقق من صلاحية استخدام هذا الكوبون."
+              : "لقد استنفدت الحد الأقصى المسموح به لاستخدام هذا الكوبون.",
+            messageTr: !callerUid
+              ? "Bu kuponu kullanmak için lütfen giriş yapın."
+              : "Bu kupon için kullanıcı başına kullanım limitini doldurdunuz."
           });
         }
       }
@@ -4108,35 +4615,34 @@ async function startServer() {
   app.get("/api/coupons/public", async (_req, res) => {
     try {
       const list: any[] = [];
-      await safeAdminDb(async () => {
-        const snap = await adminDb.collection("coupons").where("isActive", "==", true).limit(30).get();
-        snap.docs.forEach(doc => {
-          const d = doc.data();
-          // Exclude user-specific Spin Wheel coupons from public listing
-          if (d.userId || String(d.code || '').startsWith('SPIN-')) return;
-          list.push({
-            id: doc.id,
-            code: d.code,
-            discountType: d.discountType,
-            discountPercent: d.discountPercent,
-            discountAmount: d.discountAmount,
-            minOrderAmount: d.minOrderAmount,
-            isActive: d.isActive,
-            expiryDate: d.expiryDate,
-            titleAr: d.titleAr,
-            titleTr: d.titleTr,
-            descriptionAr: d.descriptionAr,
-            descriptionTr: d.descriptionTr,
-            badgeAr: d.badgeAr,
-            badgeTr: d.badgeTr,
-            categoryTagAr: d.categoryTagAr,
-            categoryTagTr: d.categoryTagTr
-          });
+      const snap = await adminDb.collection("coupons").where("isActive", "==", true).limit(30).get();
+      snap.docs.forEach(doc => {
+        const d = doc.data();
+        // Exclude user-specific Spin Wheel coupons from public listing
+        if (d.userId || String(d.code || '').startsWith('SPIN-')) return;
+        list.push({
+          id: doc.id,
+          code: d.code,
+          discountType: d.discountType,
+          discountPercent: d.discountPercent,
+          discountAmount: d.discountAmount,
+          minOrderAmount: d.minOrderAmount,
+          isActive: d.isActive,
+          expiryDate: d.expiryDate,
+          titleAr: d.titleAr,
+          titleTr: d.titleTr,
+          descriptionAr: d.descriptionAr,
+          descriptionTr: d.descriptionTr,
+          badgeAr: d.badgeAr,
+          badgeTr: d.badgeTr,
+          categoryTagAr: d.categoryTagAr,
+          categoryTagTr: d.categoryTagTr
         });
       });
       return res.json({ success: true, coupons: list });
-    } catch {
-      return res.json({ success: true, coupons: [] });
+    } catch (err: any) {
+      console.warn("⚠️ [Coupons Public] Firestore read failed:", err?.message || err);
+      return res.status(503).json({ success: false, coupons: [], error: "تعذر جلب الكوبونات حالياً." });
     }
   });
 
@@ -4178,30 +4684,46 @@ async function startServer() {
     return res.json({ success: true, config: memorySpinConfig });
   });
 
-  app.post("/api/spin-wheel-config", requireAdmin, async (req, res) => {
+  app.post("/api/spin-wheel-config", requireSuperAdmin, async (req, res) => {
     try {
       const { config } = req.body;
       if (!config || !Array.isArray(config.prizes)) {
         return res.status(400).json({ error: "Invalid config object" });
       }
+      const saved = await saveDocReliable("spin_wheel_config", "default", config, { merge: true });
+      if (!saved) {
+        return res.status(503).json({ success: false, error: "تعذر حفظ إعدادات عجلة الحظ في قاعدة البيانات حالياً." });
+      }
       memorySpinConfig = { ...memorySpinConfig, ...config };
-      await safeAdminDb(async () => {
-        const docRef = adminDb.collection("spin_wheel_config").doc("default");
-        await docRef.set(config, { merge: true });
-      });
       return res.json({ success: true });
     } catch (err: any) {
-      return res.status(500).json({ error: err.message || "Error saving config" });
+      console.error("Error saving spin wheel config:", err);
+      return res.status(500).json({ error: "Error saving config" });
     }
   });
 
-  // 🎡 SECURE SPIN WHEEL ENDPOINT (Requires user authentication token, extracts uid from token)
+  // 🎡 SECURE SPIN WHEEL ENDPOINT (Requires verified user email, valid triggerType, and paid orderId for afterPurchase)
   app.post("/api/spin-wheel", requireAuth, spinWheelRateLimiter, async (req, res) => {
     try {
-      const userId = (req as any).user?.uid;
-      const { triggerType } = req.body || {};
+      const decodedUser = (req as any).user;
+      const userId = decodedUser?.uid;
+      const { triggerType, orderId } = req.body || {};
       if (!userId) {
         return res.status(401).json({ success: false, reason: "Authentication token with valid uid is required" });
+      }
+
+      if (decodedUser?.email_verified !== true) {
+        return res.status(403).json({
+          success: false,
+          reason: "يرجى تأكيد بريدك الإلكتروني أولاً للاستفادة من جوائز عجلة الحظ."
+        });
+      }
+
+      if (triggerType !== 'afterLogin' && triggerType !== 'afterPurchase') {
+        return res.status(400).json({
+          success: false,
+          reason: "نوع التفعيل غير صالح. القيم المسموحة هي afterLogin أو afterPurchase فقط."
+        });
       }
 
       let config = memorySpinConfig;
@@ -4222,30 +4744,79 @@ async function startServer() {
         return res.status(400).json({ success: false, reason: "Spin wheel is disabled after purchase" });
       }
 
-      // 2. Check spin history for user within periodInDays
-      const periodInDays = Number(config.periodInDays) || 1;
-      const spinsAllowed = Number(config.spinsAllowedPerPeriod) || 10;
+      // If afterPurchase, strictly validate orderId ownership, paymentStatus === 'paid', and !spinWheelUsed
+      let cleanOrderId = '';
+      if (triggerType === 'afterPurchase') {
+        cleanOrderId = String(orderId || '').trim().replace(/^#/, '');
+        if (!cleanOrderId) {
+          return res.status(400).json({
+            success: false,
+            reason: "رقم الطلب مطلوب لتفعيل عجلة الحظ بعد الشراء."
+          });
+        }
+        let orderSnap: FirebaseFirestore.DocumentSnapshot;
+        try {
+          orderSnap = await adminDb.collection("orders").doc(cleanOrderId).get();
+        } catch {
+          return res.status(503).json({
+            success: false,
+            reason: "تعذر التحقق من الطلب في قاعدة البيانات حالياً، يرجى المحاولة لاحقاً."
+          });
+        }
+        if (!orderSnap.exists) {
+          return res.status(404).json({
+            success: false,
+            reason: "لم يتم العثور على الطلب المحدد."
+          });
+        }
+        const orderData = orderSnap.data() || {};
+        if (orderData.userId !== userId) {
+          return res.status(403).json({
+            success: false,
+            reason: "غير مصرح: هذا الطلب لا ينتمي لحسابك."
+          });
+        }
+        if (orderData.paymentStatus !== 'paid') {
+          return res.status(400).json({
+            success: false,
+            reason: "يجب أن يكون الطلب مدفوعاً ومؤكداً لتفعيل عجلة الحظ بعد الشراء."
+          });
+        }
+        if (orderData.spinWheelUsed === true) {
+          return res.status(400).json({
+            success: false,
+            reason: "تم استخدام فرصة عجلة الحظ لهذا الطلب مسبقاً."
+          });
+        }
+      }
+
+      // 2. Check spin history for user within periodInDays (fail-closed if DB unavailable)
+      const periodInDays = triggerType === 'afterLogin' ? 1 : (Number(config.periodInDays) || 1);
+      const spinsAllowed = triggerType === 'afterLogin' ? 1 : (Number(config.spinsAllowedPerPeriod) || 1);
       const cutoffMs = Date.now() - (periodInDays * 24 * 60 * 60 * 1000);
 
       let recentSpinsCount = 0;
-      const historySnap = await safeAdminDb(async () => {
-        return await adminDb
+      let historySnap: FirebaseFirestore.QuerySnapshot;
+      try {
+        historySnap = await adminDb
           .collection("spin_wheel_history")
           .where("userId", "==", userId)
           .get();
-      });
-
-      if (historySnap) {
-        historySnap.forEach((doc) => {
-          const data = doc.data();
-          const ts = data.timestampMs || (data.timestamp ? new Date(data.timestamp).getTime() : 0);
-          if (ts >= cutoffMs) {
-            recentSpinsCount++;
-          }
+      } catch {
+        return res.status(503).json({
+          success: false,
+          reason: "تعذر التحقق من سجل عجلة الحظ حالياً، يرجى المحاولة لاحقاً."
         });
-      } else {
-        recentSpinsCount = memorySpinHistory.filter(h => h.userId === userId && h.timestampMs >= cutoffMs).length;
       }
+
+      historySnap.forEach((doc) => {
+        const data = doc.data();
+        const ts = data.timestampMs || (data.timestamp ? new Date(data.timestamp).getTime() : 0);
+        const sameTrigger = triggerType === 'afterLogin' ? data.triggerType === 'afterLogin' : true;
+        if (ts >= cutoffMs && sameTrigger) {
+          recentSpinsCount++;
+        }
+      });
 
       if (recentSpinsCount >= spinsAllowed) {
         return res.status(429).json({
@@ -4275,8 +4846,8 @@ async function startServer() {
       }
       const winningPrize = prizes[winningIndex];
 
-      // 4. Generate unique coupon
-      const randomSuffix = Math.random().toString(36).substring(2, 8).toUpperCase();
+      // 4. Generate unique single-use user-bound coupon
+      const randomSuffix = crypto.randomBytes(4).toString('hex').toUpperCase();
       const couponCode = `SPIN-${randomSuffix}`;
       const expiryDate = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
 
@@ -4297,26 +4868,42 @@ async function startServer() {
         descriptionAr: `كوبون خصم بقيمة ${winningPrize.discountAmount} TL للطلبات بقيمة ${winningPrize.minOrderValue} TL أو أكثر`,
         descriptionTr: `${winningPrize.minOrderValue} TL üzeri siparişlerde ${winningPrize.discountAmount} TL indirim`,
         userId: userId,
+        usageLimit: 1,
+        perUserLimit: 1,
+        usedCount: 0
       };
 
-      // Save coupon to Firestore if possible
-      await safeAdminDb(async () => {
-        await adminDb.collection("coupons").doc(couponCode).set(newCoupon);
-      });
-
-      // Save spin history record
-      const historyRec = {
+      const historyRec = cleanUndefined({
         userId,
+        orderId: cleanOrderId || undefined,
         timestamp: new Date().toISOString(),
         timestampMs: Date.now(),
         prizeId: winningPrize.id || `prize_${winningIndex}`,
         couponCode,
-        triggerType: triggerType || 'general'
-      };
-      memorySpinHistory.push(historyRec);
-      await safeAdminDb(async () => {
-        await adminDb.collection("spin_wheel_history").add(historyRec);
+        triggerType
       });
+
+      // Persist coupon, spin history, and order spinWheelUsed atomically — fail closed on error
+      try {
+        const batch = adminDb.batch();
+        batch.set(adminDb.collection("coupons").doc(couponCode), newCoupon);
+        batch.set(adminDb.collection("spin_wheel_history").doc(), historyRec);
+        if (triggerType === 'afterPurchase' && cleanOrderId) {
+          batch.set(adminDb.collection("orders").doc(cleanOrderId), {
+            spinWheelUsed: true,
+            spinWheelUsedAt: new Date().toISOString()
+          }, { merge: true });
+        }
+        await batch.commit();
+      } catch (batchErr: any) {
+        console.warn("⚠️ [Spin Wheel] Firestore commit failed:", batchErr?.message || batchErr);
+        return res.status(503).json({
+          success: false,
+          reason: "تعذر حفظ جائزة عجلة الحظ حالياً، يرجى المحاولة لاحقاً."
+        });
+      }
+
+      memorySpinHistory.push(historyRec as any);
 
       return res.json({
         success: true,
@@ -4325,7 +4912,8 @@ async function startServer() {
         coupon: newCoupon
       });
     } catch (err: any) {
-      return res.status(500).json({ success: false, reason: err.message || "Spin processing failed" });
+      console.error("Error in /api/spin-wheel:", err);
+      return res.status(500).json({ success: false, reason: "Spin processing failed" });
     }
   });
 
@@ -4379,16 +4967,845 @@ async function startServer() {
       const metrics = getAIMetrics();
       return res.json({ success: true, metrics });
     } catch (err: any) {
-      return res.status(500).json({ error: err.message || "Failed to fetch AI metrics" });
+      console.error("Error fetching AI metrics:", err);
+      return res.status(500).json({ error: "Failed to fetch AI metrics" });
     }
   });
+
+  // 🤖 Admin AI Featured & Recommendations Advisor Endpoint (One-Click Merchandising)
+  app.post(
+    "/api/admin/ai-featured-advisor",
+    requireRoles(['content_manager', 'sales']),
+    async (req, res) => {
+      try {
+        const apiKey = (await getSecret('GEMINI_API_KEY')) || process.env.GEMINI_API_KEY;
+        if (!apiKey) {
+          return res.status(500).json({
+            error: "مفتاح GEMINI_API_KEY غير مهيأ على الخادم. يرجى التحقق من Settings > Secrets."
+          });
+        }
+
+        const rawProducts = Array.isArray(req.body?.products) ? req.body.products : [];
+        if (rawProducts.length === 0) {
+          return res.status(400).json({
+            error: "لا توجد منتجات في المتجر حالياً ليقوم المستشار الذكي بتحليلها ورفعها."
+          });
+        }
+
+        const activeSectionKey = String(req.body?.activeSectionKey || 'mostRequested');
+        const mode = req.body?.mode === 'all' ? 'all' : 'active';
+        const lang = req.body?.lang === 'tr' ? 'tr' : 'ar';
+        const maxDisplayCount = Math.min(24, Math.max(1, Number(req.body?.maxDisplayCount) || 8));
+
+        const compactCatalog = rawProducts.slice(0, 120).map((p: any) => {
+          const cat = CATEGORIES.find((c) => c.id === Number(p.catId));
+          return {
+            id: String(p.id || '').trim(),
+            name: String(p.nameAr || p.nameTr || p.id || '').slice(0, 90),
+            category: cat ? cat.nameAr : String(p.subCatName || '').slice(0, 50),
+            price: Number(p.price) || 0,
+            cost: Number(p.costPriceTRY) || 0,
+            freeShipping: Boolean(p.freeShipping),
+            hasCoupon: Boolean(p.hasCoupon),
+            isAdvantageous: Boolean(p.isAdvantageous),
+            badges: String(p.marketingBadges || '').slice(0, 60),
+          };
+        }).filter((p: any) => p.id.length > 0);
+
+        const validIdsSet = new Set<string>(compactCatalog.map((p: any) => p.id));
+
+        const ai = new GoogleGenAI({
+          apiKey,
+          httpOptions: {
+            headers: {
+              'User-Agent': 'aistudio-build',
+            },
+          },
+        });
+
+        const sectionGuides: Record<string, string> = {
+          mostRequested: 'الأكثر طلباً (المنتجات الأعلى جاذبية ومبيعاً، تنوع في الفئات الرئيسية، هامش ربح جيد، أسعار واضحة وجاذبة)',
+          similarProducts: 'منتجات مشابهة ومكملة (تناسق بين المطبوعات واللوحات والمنتجات التي يطلبها نفس العميل)',
+          curatedBundles: 'مجموعات قد تعجبك (منتجات مثالية للبيع كباقة متكاملة لتأسيس شركة أو محل)',
+          inspiredByInterests: 'قطع من وحي اهتماماتك (تنوع ذكي يغطي أهم الأقسام لجذب مختلف شرائح العملاء)',
+          shoppersAlsoViewed: 'ما شاهده المتسوقون أيضاً (منتجات مساعدة وسريعة القرار ترفع قيمة السلة)',
+        };
+
+        const systemInstruction =
+          lang === 'ar'
+            ? `أنت مستشار مبيعات وترويج إلكتروني (E-Commerce Merchandising AI Advisor) متخصص في متاجر الطباعة والدعاية والإعلان في تركيا. اختر ورتّب أفضل المنتجات بدقة من قائمة الكتالوج المقدمة فقط بدون اختراع أي معرّف (id) غير موجود. أعطِ ملخصاً تنفيذياً قصيراً (جملتان فقط) يوضح سبب الاختيار والترتيب.`
+            : `Sen baskı ve reklam e-ticaret mağazası için uzman bir Yapay Zeka Mağazacılık Danışmanısın. Yalnızca verilen katalogdaki gerçek ürün kimliklerini (id) seç ve sırala. Kısa (en fazla 2 cümle) bir strateji özeti yaz.`;
+
+        const promptText =
+          mode === 'all'
+            ? `قم بتحليل كتالوج المنتجات التالي واختيار وترتيب أفضل المنتجات (بحد أقصى ${maxDisplayCount} منتج لكل قسم) لجميع الأقسام الخمسة:
+- mostRequested: ${sectionGuides.mostRequested}
+- similarProducts: ${sectionGuides.similarProducts}
+- curatedBundles: ${sectionGuides.curatedBundles}
+- inspiredByInterests: ${sectionGuides.inspiredByInterests}
+- shoppersAlsoViewed: ${sectionGuides.shoppersAlsoViewed}
+
+الكتالوج المتاح:
+${JSON.stringify(compactCatalog)}`
+            : `قم بتحليل كتالوج المنتجات التالي واختيار وترتيب أفضل المنتجات (بحد أقصى ${maxDisplayCount} منتج) للقسم: "${activeSectionKey}" (${sectionGuides[activeSectionKey] || activeSectionKey}).
+الكتالوج المتاح:
+${JSON.stringify(compactCatalog)}`;
+
+        const responseSchema =
+          mode === 'all'
+            ? {
+                type: Type.OBJECT,
+                properties: {
+                  strategySummary: { type: Type.STRING },
+                  sections: {
+                    type: Type.OBJECT,
+                    properties: {
+                      mostRequested: { type: Type.ARRAY, items: { type: Type.STRING } },
+                      similarProducts: { type: Type.ARRAY, items: { type: Type.STRING } },
+                      curatedBundles: { type: Type.ARRAY, items: { type: Type.STRING } },
+                      inspiredByInterests: { type: Type.ARRAY, items: { type: Type.STRING } },
+                      shoppersAlsoViewed: { type: Type.ARRAY, items: { type: Type.STRING } },
+                    },
+                  },
+                },
+              }
+            : {
+                type: Type.OBJECT,
+                properties: {
+                  strategySummary: { type: Type.STRING },
+                  productIds: { type: Type.ARRAY, items: { type: Type.STRING } },
+                },
+              };
+
+        const aiResponse = await withAITimeout(
+          ai.models.generateContent({
+            model: 'gemini-4-hydrogen',
+            contents: sanitizeDataForAI(promptText),
+            config: {
+              systemInstruction,
+              responseMimeType: 'application/json',
+              responseSchema,
+            },
+          }),
+          25000
+        );
+
+        const rawText = (aiResponse?.text || '{}').trim();
+        recordAIUsage('gemini-4-hydrogen', promptText, rawText);
+        const parsed = JSON.parse(rawText);
+
+        const sanitizeIdList = (arr: any): string[] => {
+          if (!Array.isArray(arr)) return [];
+          const seen = new Set<string>();
+          const result: string[] = [];
+          for (const rawId of arr) {
+            const id = String(rawId || '').trim();
+            if (id && validIdsSet.has(id) && !seen.has(id)) {
+              seen.add(id);
+              result.push(id);
+              if (result.length >= maxDisplayCount) break;
+            }
+          }
+          return result;
+        };
+
+        if (mode === 'all') {
+          const secObj = parsed?.sections || {};
+          return res.json({
+            success: true,
+            mode: 'all',
+            strategySummary: String(parsed?.strategySummary || ''),
+            sections: {
+              mostRequested: sanitizeIdList(secObj.mostRequested),
+              similarProducts: sanitizeIdList(secObj.similarProducts),
+              curatedBundles: sanitizeIdList(secObj.curatedBundles),
+              inspiredByInterests: sanitizeIdList(secObj.inspiredByInterests),
+              shoppersAlsoViewed: sanitizeIdList(secObj.shoppersAlsoViewed),
+            },
+          });
+        }
+
+        return res.json({
+          success: true,
+          mode: 'active',
+          activeSectionKey,
+          strategySummary: String(parsed?.strategySummary || ''),
+          productIds: sanitizeIdList(parsed?.productIds),
+        });
+      } catch (err: any) {
+        console.error("Error in /api/admin/ai-featured-advisor:", err);
+        return res.status(500).json({
+          error: getFriendlyServerErrorMessage(
+            err,
+            "تعذر الاتصال بمستشار الذكاء الاصطناعي حالياً. يرجى المحاولة مرة أخرى."
+          ),
+        });
+      }
+    }
+  );
+
+  // ✨ Admin AI Curated Bundles Advisor Endpoint (Auto-Curate Real Catalog Bundles)
+  app.post(
+    "/api/admin/ai-bundles-advisor",
+    requireRoles(['content_manager', 'sales']),
+    async (req, res) => {
+      try {
+        const apiKey = (await getSecret('GEMINI_API_KEY')) || process.env.GEMINI_API_KEY;
+        if (!apiKey) {
+          return res.status(500).json({
+            error: "مفتاح GEMINI_API_KEY غير مهيأ على الخادم. يرجى التحقق من Settings > Secrets."
+          });
+        }
+
+        const rawProducts = Array.isArray(req.body?.products) ? req.body.products : [];
+        if (rawProducts.length < 2) {
+          return res.status(400).json({
+            error: "يجب توفر منتجين على الأقل في المتجر ليقوم المستشار الذكي بتكوين باقات حقيقية."
+          });
+        }
+
+        const mode = req.body?.mode === 'suggest_single' ? 'suggest_single' : 'generate_all';
+        const lang = req.body?.lang === 'tr' ? 'tr' : 'ar';
+        const bundleHint = String(req.body?.bundleHint || '').trim().slice(0, 160);
+        const existingTitles = Array.isArray(req.body?.existingTitles)
+          ? req.body.existingTitles.map((t: any) => String(t || '').trim()).filter(Boolean).slice(0, 12)
+          : [];
+        const bundleCount = Math.min(6, Math.max(2, Number(req.body?.bundleCount) || 4));
+
+        // Build canonical lookup of REAL products in the catalog
+        const canonicalByKey = new Map<string, { id: string; price: number; nameAr: string; nameTr: string; image: string }>();
+        const compactCatalog = rawProducts.slice(0, 220).map((p: any) => {
+          const id = String(p.id || '').trim();
+          const sku = String(p.sku || '').trim();
+          const cat = CATEGORIES.find((c) => c.id === Number(p.catId));
+          const variantPrices = Array.isArray(p.variants)
+            ? p.variants.map((v: any) => Number(v?.price) || 0).filter((n: number) => n > 0)
+            : [];
+          const effectivePrice = Number(p.price) > 0
+            ? Number(p.price)
+            : (variantPrices.length > 0 ? Math.min(...variantPrices) : 0);
+
+          const entry = {
+            id,
+            price: effectivePrice,
+            nameAr: String(p.nameAr || p.nameTr || id).slice(0, 90),
+            nameTr: String(p.nameTr || p.nameAr || id).slice(0, 90),
+            image: String(p.image || ''),
+          };
+          if (id) {
+            canonicalByKey.set(id, entry);
+            canonicalByKey.set(id.toLowerCase(), entry);
+          }
+          if (sku) {
+            canonicalByKey.set(sku, entry);
+            canonicalByKey.set(sku.toLowerCase(), entry);
+          }
+
+          return {
+            id,
+            sku: sku || undefined,
+            nameAr: entry.nameAr,
+            nameTr: entry.nameTr,
+            category: cat ? cat.nameAr : String(p.subCatName || '').slice(0, 50),
+            subCat: String(p.subCatName || '').slice(0, 60),
+            price: effectivePrice,
+            cost: Number(p.costPriceTRY) || 0,
+            hasImage: Boolean(p.image && !String(p.image).includes('unsplash') && !String(p.image).startsWith('data:image/svg')),
+            badges: String(p.marketingBadges || '').slice(0, 50),
+          };
+        }).filter((p: any) => p.id.length > 0);
+
+        const ai = new GoogleGenAI({
+          apiKey,
+          httpOptions: {
+            headers: {
+              'User-Agent': 'aistudio-build',
+            },
+          },
+        });
+
+        const systemInstruction = `أنت مستشار تجاري وترويجي محترف (E-Commerce Merchandising & Bundles Advisor) متخصص في سوق الطباعة والدعاية واللوحات الإعلانية في تركيا (متجر علاء ريكلام).
+مهمتك: تحليل كتالوج المنتجات الحقيقي المرفق وتصميم باقات تجارية متكاملة واقعية (Cross-Sell Bundles) يطلبها التجار وأصحاب المحلات والمطاعم والشركات معاً.
+القواعد الصارمة:
+1. استخدم فقط معرّفات المنتجات (id) الموجودة حرفياً داخل قائمة الكتالوج المرفقة. ممنوع اختراع أي id غير موجود.
+2. اختر في كل باقة 3 إلى 4 منتجات متكاملة منطقياً وتجارياً من الكتالوج (مثلاً: لوحة واجهة + كروت أعمال + ستيكرات/أكياس، أو أدوات مكتب/أختام + فولدرات + مفكرات، أو تجهيز مطعم/كافيه + منيو + علب/أكياس، أو معارض ورايات + رول أب + أعلام).
+3. فضّل المنتجات ذات الأسعار الواضحة (> 0) وتجنب تكرار نفس المنتج داخل نفس الباقة.
+4. حدد نسبة خصم تجارية منطقية بين 10% و 20% تحافظ على ربحية المتجر.
+5. اكتب العناوين والأوصاف والشارات وملخص العناصر باللغتين العربية والتركية بأسلوب تجاري مقنع وواضح.
+6. اكتب سبباً مختصراً (جملة واحدة) لكل باقة يوضح لصاحب المتجر لماذا تم اختيار هذه التوليفة بالذات.`;
+
+        const bundleItemSchema = {
+          type: Type.OBJECT,
+          properties: {
+            titleAr: { type: Type.STRING, description: "Arabic bundle title (concise & commercial)" },
+            titleTr: { type: Type.STRING, description: "Turkish bundle title" },
+            descAr: { type: Type.STRING, description: "Arabic marketing description (1-2 sentences)" },
+            descTr: { type: Type.STRING, description: "Turkish marketing description (1-2 sentences)" },
+            badgeAr: { type: Type.STRING, description: "Short Arabic promotional badge e.g. الأكثر طلباً • وفر 15%" },
+            badgeTr: { type: Type.STRING, description: "Short Turkish promotional badge e.g. Çok Satan • %15 İndirim" },
+            itemsSummaryAr: { type: Type.STRING, description: "Arabic short summary separated by + e.g. لوحة + كروت + أكياس" },
+            itemsSummaryTr: { type: Type.STRING, description: "Turkish short summary separated by +" },
+            discountPercent: { type: Type.INTEGER, description: "Recommended discount percentage between 10 and 20" },
+            productSkus: {
+              type: Type.ARRAY,
+              items: { type: Type.STRING },
+              description: "3 to 4 exact product id strings from the provided catalog",
+            },
+            reasonAr: { type: Type.STRING, description: "1 short sentence explaining why these products pair well commercially" },
+            reasonTr: { type: Type.STRING, description: "1 short Turkish sentence explaining the bundle pairing" },
+          },
+          required: [
+            "titleAr",
+            "titleTr",
+            "descAr",
+            "descTr",
+            "badgeAr",
+            "badgeTr",
+            "itemsSummaryAr",
+            "itemsSummaryTr",
+            "discountPercent",
+            "productSkus",
+            "reasonAr",
+            "reasonTr",
+          ],
+        };
+
+        const promptText =
+          mode === 'suggest_single'
+            ? `قم باقتراح باقة واحدة متكاملة وذكية من كتالوج المنتجات التالي.${
+                bundleHint ? `\nفكرة أو عنوان الباقة المطلوبة من صاحب المتجر: "${bundleHint}"` : '\nاختر أفضل فكرة باقة تجارية مطلوبة في السوق لم تُغطَّ بعد.'
+              }${
+                existingTitles.length > 0 ? `\nالباقات الموجودة حالياً (يفضل التنوع وعدم التكرار): ${existingTitles.join(' | ')}` : ''
+              }\n\nالكتالوج المتاح:\n${JSON.stringify(compactCatalog)}`
+            : `قم بتحليل الكتالوج التالي وابتكار ${bundleCount} باقات تجارية متنوعة وعالية الطلب (تغطي شرائح مختلفة مثل افتتاح متجر/محل، اللوحات والواجهات، تجهيز شركات ومكاتب، مطاعم وتغليف، أو معارض ورايات حسب المنتجات الفعلية المتاحة في الكتالوج).${
+                existingTitles.length > 0 ? `\nالباقات الموجودة حالياً في المتجر: ${existingTitles.join(' | ')}` : ''
+              }\n\nالكتالوج المتاح:\n${JSON.stringify(compactCatalog)}`;
+
+        const responseSchema =
+          mode === 'suggest_single'
+            ? {
+                type: Type.OBJECT,
+                properties: {
+                  advisorSummary: { type: Type.STRING },
+                  bundle: bundleItemSchema,
+                },
+                required: ["advisorSummary", "bundle"],
+              }
+            : {
+                type: Type.OBJECT,
+                properties: {
+                  advisorSummary: { type: Type.STRING },
+                  bundles: {
+                    type: Type.ARRAY,
+                    items: bundleItemSchema,
+                  },
+                },
+                required: ["advisorSummary", "bundles"],
+              };
+
+        const aiResponse = await withAITimeout(
+          ai.models.generateContent({
+            model: 'gemini-4-hydrogen',
+            contents: sanitizeDataForAI(promptText),
+            config: {
+              systemInstruction,
+              responseMimeType: 'application/json',
+              responseSchema,
+            },
+          }),
+          30000
+        );
+
+        const rawText = (aiResponse?.text || '{}').trim();
+        recordAIUsage('gemini-4-hydrogen', promptText, rawText);
+        const parsed = JSON.parse(rawText);
+
+        const sanitizeBundle = (raw: any, idx: number) => {
+          if (!raw || typeof raw !== 'object') return null;
+          const seen = new Set<string>();
+          const validIds: string[] = [];
+          const previewImages: string[] = [];
+
+          for (const candidate of Array.isArray(raw.productSkus) ? raw.productSkus : []) {
+            const key = String(candidate || '').trim();
+            const matched = canonicalByKey.get(key) || canonicalByKey.get(key.toLowerCase());
+            if (matched && !seen.has(matched.id)) {
+              seen.add(matched.id);
+              validIds.push(matched.id);
+              if (matched.image) previewImages.push(matched.image);
+              if (validIds.length >= 5) break;
+            }
+          }
+
+          if (validIds.length === 0) return null;
+
+          const discountPercent = Math.min(25, Math.max(8, Math.round(Number(raw.discountPercent) || 15)));
+
+          return {
+            id: `bundle-ai-${Date.now()}-${idx + 1}`,
+            titleAr: String(raw.titleAr || '').trim() || (lang === 'ar' ? `باقة مقترحة #${idx + 1}` : `Önerilen Paket #${idx + 1}`),
+            titleTr: String(raw.titleTr || raw.titleAr || '').trim(),
+            descAr: String(raw.descAr || '').trim(),
+            descTr: String(raw.descTr || raw.descAr || '').trim(),
+            badgeAr: String(raw.badgeAr || `توصية ذكية • وفر ${discountPercent}%`).trim(),
+            badgeTr: String(raw.badgeTr || `Akıllı Öneri • %${discountPercent} İndirim`).trim(),
+            itemsSummaryAr: String(raw.itemsSummaryAr || '').trim(),
+            itemsSummaryTr: String(raw.itemsSummaryTr || raw.itemsSummaryAr || '').trim(),
+            discountPercent,
+            productsCount: validIds.length,
+            productSkus: validIds,
+            previewImages: previewImages.slice(0, 4),
+            isActive: true,
+            order: idx + 1,
+            featured: true,
+            reasonAr: String(raw.reasonAr || '').trim(),
+            reasonTr: String(raw.reasonTr || raw.reasonAr || '').trim(),
+          };
+        };
+
+        if (mode === 'suggest_single') {
+          const sanitized = sanitizeBundle(parsed?.bundle, 0);
+          if (!sanitized) {
+            return res.status(422).json({
+              error: "لم يتمكن المستشار من مطابقة منتجات صالحة من الكتالوج لهذه الباقة. يرجى المحاولة مرة أخرى.",
+            });
+          }
+          return res.json({
+            success: true,
+            mode: 'suggest_single',
+            advisorSummary: String(parsed?.advisorSummary || '').trim(),
+            bundle: sanitized,
+          });
+        }
+
+        const rawBundles = Array.isArray(parsed?.bundles) ? parsed.bundles : [];
+        const sanitizedBundles = rawBundles
+          .map((b: any, i: number) => sanitizeBundle(b, i))
+          .filter(Boolean);
+
+        if (sanitizedBundles.length === 0) {
+          return res.status(422).json({
+            error: "لم يتمكن المستشار الذكي من تكوين باقات مطابقة للكتالوج الحالي. يرجى المحاولة مرة أخرى.",
+          });
+        }
+
+        return res.json({
+          success: true,
+          mode: 'generate_all',
+          advisorSummary: String(parsed?.advisorSummary || '').trim(),
+          bundles: sanitizedBundles,
+        });
+      } catch (err: any) {
+        console.error("Error in /api/admin/ai-bundles-advisor:", err);
+        return res.status(500).json({
+          error: getFriendlyServerErrorMessage(
+            err,
+            "تعذر الاتصال بمستشار الباقات الذكي حالياً. يرجى المحاولة مرة أخرى."
+          ),
+        });
+      }
+    }
+  );
+
+  // 🏷️ Admin AI Promotional Badges Advisor Endpoint (Smart Commercial Badges — Never Touches Free Shipping)
+  app.post(
+    "/api/admin/ai-badges-advisor",
+    requireRoles(['content_manager', 'sales']),
+    async (req, res) => {
+      try {
+        const apiKey = (await getSecret('GEMINI_API_KEY')) || process.env.GEMINI_API_KEY;
+        if (!apiKey) {
+          return res.status(500).json({
+            error: "مفتاح GEMINI_API_KEY غير مهيأ على الخادم. يرجى التحقق من Settings > Secrets."
+          });
+        }
+
+        const rawProducts = Array.isArray(req.body?.products) ? req.body.products : [];
+        if (rawProducts.length === 0) {
+          return res.status(400).json({
+            error: "لا توجد منتجات في الكتالوج حالياً لتحليل الشارات الترويجية."
+          });
+        }
+
+        const strategy = req.body?.strategy === 'missing_only' ? 'missing_only' : 'smart_selective';
+        const lang = req.body?.lang === 'tr' ? 'tr' : 'ar';
+        const campaignHint = String(req.body?.campaignHint || '').trim().slice(0, 180);
+
+        const candidateProducts = rawProducts
+          .filter((p: any) => {
+            if (!p || !String(p.id || '').trim()) return false;
+            if (strategy === 'missing_only') {
+              const existingBadge = String(p.marketingBadges || '').trim();
+              return existingBadge.length < 2;
+            }
+            return true;
+          })
+          .slice(0, 160);
+
+        if (candidateProducts.length === 0) {
+          return res.json({
+            success: true,
+            strategySummary:
+              lang === 'ar'
+                ? 'جميع منتجات الكتالوج الحالية تحتوي على شارات تسويقية بالفعل.'
+                : 'Tüm ürünlerin pazarlama rozeti zaten mevcut.',
+            suggestions: [],
+          });
+        }
+
+        const validIdsSet = new Set<string>();
+        const compactCatalog = candidateProducts.map((p: any) => {
+          const id = String(p.id || '').trim();
+          validIdsSet.add(id);
+          const cat = CATEGORIES.find((c) => c.id === Number(p.catId));
+          const firstVarPrice = Array.isArray(p.variants)
+            ? Number(p.variants.find((v: any) => Number(v?.price) > 0)?.price) || 0
+            : 0;
+          const effectivePrice = firstVarPrice > 0 ? firstVarPrice : Number(p.price) || 0;
+          return {
+            id,
+            nameAr: String(p.nameAr || '').slice(0, 85),
+            nameTr: String(p.nameTr || '').slice(0, 85),
+            category: cat ? cat.nameAr : String(p.subCatName || '').slice(0, 50),
+            price: effectivePrice,
+            prepTime: String(p.prepTime || p.productionDuration || '').slice(0, 30),
+            currentBadge: String(p.marketingBadges || '').slice(0, 45),
+            bestSeller: Boolean(p.bestSeller),
+            fastDelivery: Boolean(p.fastDelivery),
+            isAdvantageous: Boolean(p.isAdvantageous),
+            hasCoupon: Boolean(p.hasCoupon),
+            localProduction: Boolean(p.localProduction),
+          };
+        });
+
+        const ai = new GoogleGenAI({
+          apiKey,
+          httpOptions: {
+            headers: {
+              'User-Agent': 'aistudio-build',
+            },
+          },
+        });
+
+        const targetCount =
+          strategy === 'missing_only'
+            ? Math.min(24, compactCatalog.length)
+            : Math.min(28, Math.max(8, Math.round(compactCatalog.length * 0.35)));
+
+        const systemInstruction = `أنت مستشار تسويق وتجارة إلكترونية محترف (Promotional Badges Merchandising Advisor) لمتجر «علاء ريكلام» للطباعة والدعاية واللوحات الإعلانية في تركيا.
+مهمتك: تحليل كتالوج المنتجات الحقيقي المرفق واختيار أفضل ${targetCount} منتج تقريباً لوضع شارات ترويجية مميزة ومقنعة عليها ترفع نسبة النقر والمبيعات مع الحفاظ على فخامة ومصداقية المتجر.
+
+قواعد صارمة لا يجوز مخالفتها:
+1. استخدم فقط معرّفات المنتجات (productId) الموجودة حرفياً في القائمة المرفقة.
+2. ممنوع تماماً اقتراح أو ذكر «شحن مجاني» أو «توصيل مجاني» في نص الشارة (marketingBadges) لأن صاحب المتجر يحدد الشحن المجاني يدوياً فقط.
+3. اجعل نص الشارة التسويقية (marketingBadges) قصيراً جداً وجذاباً (من كلمتين إلى 3 كلمات كحد أقصى، بدون إيموجي) ومناسباً لطبيعة كل منتج، أمثلة:
+   - للمنتجات الفاخرة واللوحات المضيئة والمرايا: "تريند إنستغرام #1" أو "جودة ملكية VIP" أو "تصميم فاخر"
+   - للمنتجات ذات الطلب العالي للمحلات والشركات: "خيار الشركات الأول" أو "الأكثر طلباً للمحلات"
+   - للمطبوعات السريعة والملصقات والكروت: "طباعة فورية" أو "تجهيز سريع" أو "عرض الكميات"
+   - للوحات الخارجية والأعلام: "مقاوم للعوامل الجوية" أو "صناعة ورشتنا"
+   - للمنتجات الاقتصادية: "أفضل قيمة" أو "سعر اقتصادي"
+4. لا تفعّل جميع الخصائص المنطقية (bestSeller, fastDelivery, isAdvantageous, hasCoupon, localProduction) معاً لكل منتج! اختر خاصية واحدة أو اثنتين بحد أقصى عندما تنطبق فعلاً على المنتج.
+5. إذا كان للمنتج شارة حالية ممتازة مثل "تريند إنستغرام #1" يمكنك الحفاظ عليها أو تحسينها باقتراح أدق.
+6. السعر القديم المشطوب والسعر الجديد (showDiscountPrice & discountPercent): ممنوع تماماً تفعيله لكل المنتجات! فعّل showDiscountPrice: true (مع discountPercent بين 12 و 22) فقط للمنتجات الأكثر مبيعاً وطلباً فعلياً في السوق التركي والتجاري (مثل كروت الفيزيت التجارية، الفلايرات، الأكياس، العلب، الستاندات، المناديل المعطرة، واللوحات الأكثر مبيعاً للمحلات)، واجعل showDiscountPrice: false لباقي المنتجات لتحافظ على مصداقية الأسعار في المتجر.
+7. اكتب سبباً مختصراً (جملة واحدة) لكل منتج يوضح لماذا تناسبه هذه الشارة (وهل يستحق عرض سعر قديم وجديد).`;
+
+        const promptText = `الوضع المطلوب: ${
+          strategy === 'missing_only'
+            ? 'إكمال الشارات للمنتجات التي لا تملك شارة تسويقية بعد'
+            : 'توزيع ذكي ومتوازن لأبرز المنتجات في الكتالوج'
+        }
+${campaignHint ? `توجيه صاحب المتجر الإضافي: ${campaignHint}` : ''}
+الكتالوج المتاح (${compactCatalog.length} منتج):
+${JSON.stringify(compactCatalog)}`;
+
+        const responseSchema = {
+          type: Type.OBJECT,
+          properties: {
+            strategySummary: {
+              type: Type.STRING,
+              description: "Short 1-2 sentence Arabic summary of the badge distribution strategy",
+            },
+            suggestions: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  productId: { type: Type.STRING },
+                  marketingBadges: { type: Type.STRING },
+                  bestSeller: { type: Type.BOOLEAN },
+                  fastDelivery: { type: Type.BOOLEAN },
+                  isAdvantageous: { type: Type.BOOLEAN },
+                  hasCoupon: { type: Type.BOOLEAN },
+                  localProduction: { type: Type.BOOLEAN },
+                  showDiscountPrice: { type: Type.BOOLEAN },
+                  discountPercent: { type: Type.INTEGER },
+                  reason: { type: Type.STRING },
+                },
+                required: ["productId", "marketingBadges", "showDiscountPrice", "reason"],
+              },
+            },
+          },
+          required: ["strategySummary", "suggestions"],
+        };
+
+        const aiResponse = await withAITimeout(
+          ai.models.generateContent({
+            model: 'gemini-4-hydrogen',
+            contents: sanitizeDataForAI(promptText),
+            config: {
+              systemInstruction,
+              responseMimeType: 'application/json',
+              responseSchema,
+            },
+          }),
+          30000
+        );
+
+        const rawText = (aiResponse?.text || '{}').trim();
+        recordAIUsage('gemini-4-hydrogen', promptText, rawText);
+        const parsed = JSON.parse(rawText);
+
+        const seen = new Set<string>();
+        const sanitizedSuggestions: any[] = [];
+        const rawList = Array.isArray(parsed?.suggestions) ? parsed.suggestions : [];
+
+        const priceById = new Map<string, number>();
+        for (const item of compactCatalog) {
+          priceById.set(item.id, item.price);
+        }
+
+        for (const item of rawList) {
+          const pid = String(item?.productId || '').trim();
+          if (!pid || !validIdsSet.has(pid) || seen.has(pid)) continue;
+          seen.add(pid);
+
+          // Strip stray emojis & forbid any accidental free-shipping phrase
+          let badgeText = String(item?.marketingBadges || '')
+            .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}]/gu, '')
+            .replace(/\s+/g, ' ')
+            .trim()
+            .slice(0, 28);
+          if (/شحن مجاني|توصيل مجاني|kargo bedava|free shipping/i.test(badgeText)) {
+            badgeText = 'الأكثر طلباً للمحلات';
+          }
+
+          const showDiscountPrice = Boolean(item?.showDiscountPrice);
+          const rawPct = Number(item?.discountPercent);
+          const safePct = Number.isFinite(rawPct) ? Math.min(25, Math.max(12, Math.round(rawPct))) : 18;
+          const baseProdPrice = priceById.get(pid) || 0;
+          const computedOldPrice =
+            showDiscountPrice && baseProdPrice > 0
+              ? Math.round(baseProdPrice * (1 + safePct / 100))
+              : undefined;
+
+          sanitizedSuggestions.push({
+            productId: pid,
+            marketingBadges: badgeText,
+            bestSeller: Boolean(item?.bestSeller),
+            fastDelivery: Boolean(item?.fastDelivery),
+            isAdvantageous: Boolean(item?.isAdvantageous),
+            hasCoupon: Boolean(item?.hasCoupon),
+            localProduction: Boolean(item?.localProduction),
+            showDiscountPrice,
+            oldPrice: computedOldPrice,
+            reason: String(item?.reason || '').trim().slice(0, 140),
+          });
+        }
+
+        return res.json({
+          success: true,
+          strategySummary: String(parsed?.strategySummary || '').trim(),
+          suggestions: sanitizedSuggestions,
+        });
+      } catch (err: any) {
+        console.error("Error in /api/admin/ai-badges-advisor:", err);
+        return res.status(500).json({
+          error: getFriendlyServerErrorMessage(
+            err,
+            "تعذر الاتصال بمستشار الشارات الذكي حالياً. يرجى المحاولة مرة أخرى."
+          ),
+        });
+      }
+    }
+  );
+
+  // 🌳 Admin AI Category Tree Auto-Sync Advisor (Automatically creates/updates store categories from Excel uploads)
+  app.post(
+    "/api/admin/ai-category-tree-advisor",
+    requireRoles(['content_manager', 'sales']),
+    async (req, res) => {
+      try {
+        const apiKey = (await getSecret('GEMINI_API_KEY')) || process.env.GEMINI_API_KEY;
+        if (!apiKey) {
+          return res.status(500).json({
+            error: "مفتاح GEMINI_API_KEY غير مهيأ على الخادم. يرجى التحقق من Settings > Secrets."
+          });
+        }
+
+        const missingSections = Array.isArray(req.body?.missingSections) ? req.body.missingSections : [];
+        if (missingSections.length === 0) {
+          return res.json({
+            success: true,
+            summaryAr: 'شجرة الأقسام مكتملة ومطابقة ولا توجد أقسام ناقصة حالياً.',
+            decisions: [],
+          });
+        }
+
+        const existingCategories = Array.isArray(req.body?.existingCategories) && req.body.existingCategories.length > 0
+          ? req.body.existingCategories
+          : CATEGORIES;
+
+        const compactExisting = existingCategories.slice(0, 120).map((c: any) => ({
+          id: Number(c.id),
+          umbrellaId: Number(c.umbrellaId) || 3,
+          nameAr: String(c.nameAr || ''),
+          nameTr: String(c.nameTr || ''),
+        }));
+
+        const compactMissing = missingSections.slice(0, 30).map((s: any) => ({
+          sectionName: String(s.sectionName || '').trim(),
+          subPaths: Array.isArray(s.subPaths) ? s.subPaths.slice(0, 5).map((p: any) => String(p)) : [],
+          rowsCount: Number(s.rowsCount) || 1,
+          sampleProducts: Array.isArray(s.sampleProducts) ? s.sampleProducts.slice(0, 5).map((n: any) => String(n).slice(0, 70)) : [],
+          currentAssignedCatId: Number(s.assignedCatId) || 1,
+          currentAssignedCatNameAr: String(s.assignedCatNameAr || ''),
+        })).filter((s: any) => s.sectionName.length > 0);
+
+        const ai = new GoogleGenAI({
+          apiKey,
+          httpOptions: {
+            headers: {
+              'User-Agent': 'aistudio-build',
+            },
+          },
+        });
+
+        const systemInstruction = `أنت مهندس شجرة أقسام ومستشار تجارة إلكترونية خبير (Store Taxonomy AI Architect) لمتجر «علاء ريكلام» للطباعة والدعاية واللوحات الإعلانية في تركيا.
+مهمتك: تحليل الأقسام الجديدة أو غير المطابقة القادمة من ملف إكسل المنتجات واتخاذ القرار الصحيح فوراً لتحديث شجرة المتجر تلقائياً بما يخدم السوق وتنظيم الكتالوج:
+
+المظلات الـ 7 الرسمية في المتجر:
+1: اللوحات الإعلانية والطباعة الكبرى (آرمات، لوغو داخلي، فلكس، عقارية، لواصق فينيل، ألواح صلبة، بوسترات وكانفاس)
+2: ستاندات العرض والرايات الإعلانية (أعلام، ستاندات رول أب، طاولات ترويج، ستاندات رصيف، مجسمات)
+3: المطبوعات الورقية والشركات (كروت، بروشورات ومنيو وكتالوجات، ملصقات وستيكرات، مغناطيس، فولدرات، فواتير، أختام، سيارات)
+4: التغليف والعلب وحلول المطاعم (أكياس كرتون وكرافت، علب وصناديق، مستلزمات تغليف، أكواب وسكر ومفارش ومناديل المطاعم)
+5: الهدايا الدعائية والملابس والحراري (هدايا ترويجية ومكتبية، دروع وجوائز، زي عمل وملابس، طباعة حرارية)
+6: منتجات الليزر والمناسبات والإيبوكسي (خشب وليزر، أفراح ومناسبات، ريزين وإيبوكسي)
+7: الوكالة الرقمية والإنتاج والتطبيق (مواقع وبرمجة، تصميم وتسويق رقمي، تصوير وإنتاج مرئي، تركيب وصيانة)
+
+لكل قسم في القائمة الواردة اختر أحد 3 إجراءات (action):
+- "create_new": إذا كان القسم يمثل فئة منتجات مستقلة مطلوبة في السوق وتستحق قسماً مستقلاً جديداً في الشجرة (أعطِ اسم عربي واضح وتجاري، ترجمة تركية وإنجليزية دقيقة، رقم المظلة الأنسب 1..7، وأيقونة FontAwesome مثل fa-tags أو fa-utensils أو fa-book-open أو fa-file-invoice).
+- "rename_existing": إذا كان القسم يطابق قسماً موجوداً لكن اسم القسم الحالي في المتجر يحتاج لتوسيع أو تحديث ليعكس المصطلح الجديد بوضوح (حدد targetCatId بدقة من القائمة الحالية + الاسم المحدث).
+- "map_existing": إذا كان القسم مجرد مسمى مرادف أو تجميعة لقسم موجود فعلاً ولا داعي لإنشاء قسم مكرر (حدد targetCatId بدقة من القائمة الحالية).
+
+قواعد مهمة:
+- لا تكرر قسماً موجوداً بالفعل بنفس المعنى.
+- تأكد من أن targetCatId عند استخدام map_existing أو rename_existing موجود حرفياً في existingCategories.
+- اكتب سبباً مختصراً (جملة واحدة واضحة) لكل قرار باللغة العربية.`;
+
+        const promptText = `الأقسام الواردة من ملف الإكسل وتحتاج قراراً وتحديثاً للشجرة:
+${JSON.stringify(compactMissing)}
+
+الأقسام الموجودة حالياً في شجرة المتجر:
+${JSON.stringify(compactExisting)}`;
+
+        const responseSchema = {
+          type: Type.OBJECT,
+          properties: {
+            summaryAr: { type: Type.STRING },
+            decisions: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  sectionName: { type: Type.STRING },
+                  action: { type: Type.STRING, description: "One of: create_new, rename_existing, map_existing" },
+                  targetCatId: { type: Type.INTEGER, description: "Required for map_existing or rename_existing" },
+                  umbrellaId: { type: Type.INTEGER, description: "Umbrella 1..7 for create_new or rename_existing" },
+                  nameAr: { type: Type.STRING },
+                  nameTr: { type: Type.STRING },
+                  nameEn: { type: Type.STRING },
+                  icon: { type: Type.STRING, description: "FontAwesome icon class like fa-tags or fa-book-open" },
+                  reasonAr: { type: Type.STRING },
+                },
+                required: ["sectionName", "action", "umbrellaId", "nameAr", "nameTr", "reasonAr"],
+              },
+            },
+          },
+          required: ["summaryAr", "decisions"],
+        };
+
+        const aiResponse = await withAITimeout(
+          ai.models.generateContent({
+            model: 'gemini-4-hydrogen',
+            contents: sanitizeDataForAI(promptText),
+            config: {
+              systemInstruction,
+              responseMimeType: 'application/json',
+              responseSchema,
+            },
+          }),
+          30000
+        );
+
+        const rawText = (aiResponse?.text || '{}').trim();
+        recordAIUsage('gemini-4-hydrogen', promptText, rawText);
+        const parsed = JSON.parse(rawText);
+
+        const validExistingIds = new Set<number>(compactExisting.map((c: any) => c.id));
+        const rawDecisions = Array.isArray(parsed?.decisions) ? parsed.decisions : [];
+
+        const decisions = rawDecisions.map((d: any) => {
+          const actionRaw = String(d?.action || '').trim();
+          let action: 'create_new' | 'rename_existing' | 'map_existing' =
+            actionRaw === 'create_new' || actionRaw === 'rename_existing' || actionRaw === 'map_existing'
+              ? actionRaw
+              : 'create_new';
+
+          const targetCatId = Number(d?.targetCatId) || 0;
+          if ((action === 'map_existing' || action === 'rename_existing') && !validExistingIds.has(targetCatId)) {
+            action = 'create_new';
+          }
+
+          const umb = Math.min(7, Math.max(1, Number(d?.umbrellaId) || 3));
+          let icon = String(d?.icon || 'fa-folder-open').trim();
+          if (!icon.startsWith('fa-')) icon = 'fa-folder-open';
+
+          return {
+            sectionName: String(d?.sectionName || '').trim(),
+            action,
+            targetCatId: validExistingIds.has(targetCatId) ? targetCatId : undefined,
+            umbrellaId: umb,
+            nameAr: String(d?.nameAr || d?.sectionName || '').trim().slice(0, 75),
+            nameTr: String(d?.nameTr || d?.nameAr || d?.sectionName || '').trim().slice(0, 75),
+            nameEn: String(d?.nameEn || d?.nameTr || d?.nameAr || '').trim().slice(0, 75),
+            icon,
+            reasonAr: String(d?.reasonAr || '').trim().slice(0, 160),
+          };
+        }).filter((d: any) => d.sectionName.length > 0 && d.nameAr.length > 0);
+
+        return res.json({
+          success: true,
+          summaryAr: String(parsed?.summaryAr || '').trim(),
+          decisions,
+        });
+      } catch (err: any) {
+        console.error("Error in /api/admin/ai-category-tree-advisor:", err);
+        return res.status(500).json({
+          error: getFriendlyServerErrorMessage(
+            err,
+            "تعذر تشغيل مستشار شجرة الأقسام الذكي حالياً. يرجى المحاولة مرة أخرى."
+          ),
+        });
+      }
+    }
+  );
 
   // AI Chat proxy endpoint (keeps GEMINI_API_KEY secure on server, rate-limited, length-checked, sanitized)
   app.post("/api/ai-chat", aiChatRateLimiter, async (req, res) => {
     try {
-      // 🛡️ Security Check: Daily Quota Per IP / User Identifier
+      // 🛡️ Security Check: Daily Quota Per IP / User Identifier (Synced with Firestore)
       const clientIdentifier = (req.ip || req.headers['x-forwarded-for'] || 'guest_client').toString();
-      const quotaStatus = checkAndIncrementAIQuota(clientIdentifier);
+      const quotaStatus = await checkAndIncrementAIQuotaAsync(clientIdentifier, adminDb);
 
       if (!quotaStatus.allowed) {
         return res.status(429).json({ 
@@ -4402,16 +5819,52 @@ async function startServer() {
 
       const { prompt, imageBase64, mimeType, history, messages, mode, lang, productsCatalog, customerContext } = cleanBody;
 
-      // 🛡️ Security: Validate max message length (4000 chars) and max conversation history messages (20)
+      // 🛡️ Security: Validate max message length (4000 chars), max conversation history messages (20), and auxiliary fields
       if (typeof prompt === 'string' && prompt.length > 4000) {
         return res.status(400).json({ error: "طول الرسالة يتجاوز الحد الأقصى المسموح به (4000 حرف)" });
       }
-      if (Array.isArray(prompt) && prompt.length > 20) {
-        return res.status(400).json({ error: "عدد رسائل المحادثة يتجاوز الحد الأقصى المسموح به (20 رسالة)" });
+      if (Array.isArray(prompt)) {
+        if (prompt.length > 20) {
+          return res.status(400).json({ error: "عدد رسائل المحادثة يتجاوز الحد الأقصى المسموح به (20 رسالة)" });
+        }
+        for (const item of prompt) {
+          const itemStr = typeof item === 'string' ? item : JSON.stringify(item || '');
+          if (itemStr.length > 4000) {
+            return res.status(400).json({ error: "إحدى رسائل المحادثة تتجاوز الحد الأقصى المسموح به (4000 حرف)" });
+          }
+        }
       }
       const convHistory = history || messages;
-      if (Array.isArray(convHistory) && convHistory.length > 20) {
-        return res.status(400).json({ error: "عدد رسائل سجل المحادثة يتجاوز الحد الأقصى المسموح به (20 رسالة)" });
+      if (Array.isArray(convHistory)) {
+        if (convHistory.length > 20) {
+          return res.status(400).json({ error: "عدد رسائل سجل المحادثة يتجاوز الحد الأقصى المسموح به (20 رسالة)" });
+        }
+        for (const msg of convHistory) {
+          const msgText = typeof msg === 'string'
+            ? msg
+            : typeof msg?.text === 'string'
+              ? msg.text
+              : typeof msg?.content === 'string'
+                ? msg.content
+                : JSON.stringify(msg || '');
+          if (msgText.length > 4000) {
+            return res.status(400).json({ error: "إحدى رسائل سجل المحادثة تتجاوز الحد الأقصى المسموح به (4000 حرف)" });
+          }
+        }
+      }
+
+      if (productsCatalog !== undefined && productsCatalog !== null) {
+        const catalogStr = typeof productsCatalog === 'string' ? productsCatalog : JSON.stringify(productsCatalog);
+        if (catalogStr.length > 8000) {
+          return res.status(400).json({ error: "حجم بيانات كتالوج المنتجات يتجاوز الحد الأقصى المسموح به (8000 حرف)" });
+        }
+      }
+
+      if (customerContext !== undefined && customerContext !== null) {
+        const contextStr = typeof customerContext === 'string' ? customerContext : JSON.stringify(customerContext);
+        if (contextStr.length > 2000) {
+          return res.status(400).json({ error: "حجم سياق العميل يتجاوز الحد الأقصى المسموح به (2000 حرف)" });
+        }
       }
 
       // 🛡️ Security: Validate image size (max 1.5MB base64 length) and mimeType
@@ -4520,7 +5973,7 @@ ${customerContext || ""}
   });
 
   // AI Daily Executive Summary Endpoint (Admin Only)
-  app.post("/api/daily-admin-summary", requireAdmin, async (req, res) => {
+  app.post("/api/daily-admin-summary", requireRoles(['content_manager', 'sales']), async (req, res) => {
     try {
       const { 
         pendingCount = 0, 
@@ -4587,7 +6040,7 @@ ${topComplaints && topComplaints.length > 0 ? `- أهم الشكاوى: ${topCom
   });
 
   // AI Product Description Generation Endpoint (Admin Only - Supports Multi-style Retries & Both Languages)
-  app.post("/api/generate-product-description", requireAdmin, async (req, res) => {
+  app.post("/api/generate-product-description", requireRoles(['content_manager', 'sales']), async (req, res) => {
     try {
       const { productName, category, keywords, lang, retryCount = 0, generateBoth = false } = req.body;
       if (!productName || !productName.trim()) {
@@ -4740,7 +6193,7 @@ ${keywords ? `الكلمات المفتاحية: ${keywords}` : ''}
   });
 
   // AI Product Description Translation Endpoint (Admin Only)
-  app.post("/api/translate-product-description", requireAdmin, async (req, res) => {
+  app.post("/api/translate-product-description", requireRoles(['content_manager', 'sales']), async (req, res) => {
     try {
       const { text, sourceLang, targetLang } = req.body;
       if (!text || !text.trim()) {
@@ -4775,12 +6228,13 @@ ${keywords ? `الكلمات المفتاحية: ${keywords}` : ''}
 
       return res.json({ translatedText: translated });
     } catch (err: any) {
-      return res.status(500).json({ error: err.message || "Translation error" });
+      console.error("Error in /api/translate-product-description:", err);
+      return res.status(500).json({ error: "Translation error" });
     }
   });
 
   // 🎨 AI Portfolio Copywriter Endpoint (Analyzes admin note + optional project photo using Gemini)
-  app.post("/api/ai/generate-portfolio-copy", requireRoles(['super_admin', 'content_manager', 'designer']), async (req, res) => {
+  app.post("/api/ai/generate-portfolio-copy", requireRoles(['content_manager', 'sales']), async (req, res) => {
     try {
       const { userNote, imageBase64, imageMimeType, imageUrl, clientName, category } = req.body || {};
       const cleanNote = typeof userNote === 'string' ? sanitizeDataForAI(userNote.trim()).slice(0, 1500) : '';
@@ -4925,7 +6379,7 @@ ${category ? `- التصنيف المبدئي المختار: ${category}` : ''}
       return res.status(status).json({
         error: err?.status === 429
           ? "تم تجاوز حد الطلبات المؤقت للذكاء الاصطناعي، يرجى المحاولة بعد قليل."
-          : (err?.message || "تعذر توليد الوصف بالذكاء الاصطناعي حالياً.")
+          : "تعذر توليد الوصف بالذكاء الاصطناعي حالياً."
       });
     }
   });
@@ -4933,7 +6387,7 @@ ${category ? `- التصنيف المبدئي المختار: ${category}` : ''}
   // 🌐✨ AI Translator & Proofreader for Products / Excel Rows (Arabic ⇄ Turkish)
   // Guarantees 100% clean, proofread Arabic for the Arabic storefront even if input is Turkish/mixed,
   // clean commercial Turkish for Turkish/other language storefronts, and preserves print-house material specs.
-  app.post("/api/ai/localize-and-proofread-products", requireRoles(['super_admin', 'content_manager', 'designer']), async (req, res) => {
+  app.post("/api/ai/localize-and-proofread-products", requireRoles(['content_manager', 'sales']), async (req, res) => {
     try {
       const rawItems = Array.isArray(req.body?.items) ? req.body.items : [];
       if (rawItems.length === 0) {
@@ -4948,51 +6402,54 @@ ${category ? `- التصنيف المبدئي المختار: ${category}` : ''}
         return res.status(500).json({ error: "مفتاح Gemini API غير مُعدّ على الخادم حالياً." });
       }
 
-      const sanitizedItems = rawItems.map((it: any, idx: number) => ({
-        key: String(it?.key ?? idx),
-        nameAr: typeof it?.nameAr === 'string' ? sanitizeDataForAI(it.nameAr.trim()).slice(0, 300) : '',
-        nameTr: typeof it?.nameTr === 'string' ? sanitizeDataForAI(it.nameTr.trim()).slice(0, 300) : '',
-        subCatName: typeof it?.subCatName === 'string' ? sanitizeDataForAI(it.subCatName.trim()).slice(0, 150) : '',
-        descAr: typeof it?.descAr === 'string' ? sanitizeDataForAI(it.descAr.trim()).slice(0, 1200) : '',
-        descTr: typeof it?.descTr === 'string' ? sanitizeDataForAI(it.descTr.trim()).slice(0, 1200) : '',
-        expandedDescAr: typeof it?.expandedDescAr === 'string' ? sanitizeDataForAI(it.expandedDescAr.trim()).slice(0, 2000) : '',
-        expandedDescTr: typeof it?.expandedDescTr === 'string' ? sanitizeDataForAI(it.expandedDescTr.trim()).slice(0, 2000) : '',
-        material: typeof it?.material === 'string' ? sanitizeDataForAI(it.material.trim()).slice(0, 250) : '',
-        specifications: typeof it?.specifications === 'string' ? sanitizeDataForAI(it.specifications.trim()).slice(0, 1200) : '',
-        fileInstructions: typeof it?.fileInstructions === 'string' ? sanitizeDataForAI(it.fileInstructions.trim()).slice(0, 1200) : '',
-        shippingInfo: typeof it?.shippingInfo === 'string' ? sanitizeDataForAI(it.shippingInfo.trim()).slice(0, 1000) : '',
-        prepTime: typeof it?.prepTime === 'string' ? sanitizeDataForAI(it.prepTime.trim()).slice(0, 150) : '',
-        unitNote: typeof it?.unitNote === 'string' ? sanitizeDataForAI(it.unitNote.trim()).slice(0, 150) : '',
-        seoTitle: typeof it?.seoTitle === 'string' ? sanitizeDataForAI(it.seoTitle.trim()).slice(0, 200) : '',
-        seoMetaDesc: typeof it?.seoMetaDesc === 'string' ? sanitizeDataForAI(it.seoMetaDesc.trim()).slice(0, 350) : '',
-      }));
+      const sanitizedItems = rawItems.map((it: any, idx: number) => {
+        const cleanField = (val: any, maxLen: number) =>
+          typeof val === 'string' ? sanitizeDataForAI(val.trim()).slice(0, maxLen) : '';
+        const item: Record<string, string> = { key: String(it?.key ?? idx) };
+        const fields: Array<[string, any, number]> = [
+          ['nameAr', it?.nameAr, 300],
+          ['nameTr', it?.nameTr, 300],
+          ['subCatName', it?.subCatName, 150],
+          ['descAr', it?.descAr, 1200],
+          ['descTr', it?.descTr, 1200],
+          ['expandedDescAr', it?.expandedDescAr, 2000],
+          ['expandedDescTr', it?.expandedDescTr, 2000],
+          ['material', it?.material, 250],
+          ['specifications', it?.specifications, 1200],
+          ['fileInstructions', it?.fileInstructions, 1200],
+          ['shippingInfo', it?.shippingInfo, 1000],
+          ['prepTime', it?.prepTime, 150],
+          ['unitNote', it?.unitNote, 150],
+          ['seoTitle', it?.seoTitle, 200],
+          ['seoMetaDesc', it?.seoMetaDesc, 350],
+        ];
+        for (const [k, rawVal, maxLen] of fields) {
+          const cleaned = cleanField(rawVal, maxLen);
+          if (cleaned) item[k] = cleaned;
+        }
+        return item;
+      });
 
       const ai = new GoogleGenAI({
         apiKey,
         httpOptions: { headers: { 'User-Agent': 'aistudio-build' } }
       });
 
-      const prompt = `أنت المترجم والمصحح الإملائي الرسمي لكتالوج منتجات شركة "علاء ريكلام" (Alaa Reklam) للطباعة الرقمية والأوفست واللوحات الإعلانية في مرسين - تركيا.
+      const prompt = `أنت المترجم والمصحح الإملائي الرسمي لكتالوج منتجات "علاء ريكلام" (Alaa Reklam) للطباعة والإعلان في مرسين - تركيا.
 
-سيقوم علاء بإدخال بيانات المنتجات أحياناً باللغة التركية (حسب مصطلحات المطابع في تركيا) وأحياناً بالعربية العامية أو مع أخطاء إملائية أو بمزيج عربي وتركي.
+لكل عنصر في المصفوفة (حقول الإدخال الفارغة محذوفة للاختصار):
+1. العربية (نقاء عربي وتدقيق إملائي 100%):
+   - الحقول (nameAr, subCatName, descAr, expandedDescAr, specifications, fileInstructions, shippingInfo, prepTime, unitNote, seoTitle, seoMetaDesc): يجب أن تكون عربية تجارية فصيحة مصححة إملائياً (دون أي كلمات تركية)، مع الحفاظ على الأرقام والمقاسات (مثل 350gr أو 8.5x5 cm أو CMYK أو 1000 قطعة).
+   - إذا توفر nameAr أو nameTr فأعد كليهما مترجمين ومصححين.
+   - إذا توفر descAr أو descTr فأعد كليهما مترجمين ومصححين.
+   - إذا توفر expandedDescAr أو expandedDescTr فأعد كليهما مترجمين ومصححين.
+   - الحقول الاختيارية غير الموجودة في الإدخال لا تخترع لها نصاً ولا تُعدها فارغة.
+2. التركية:
+   - الحقول (nameTr, descTr, expandedDescTr): تركية تجارية طبيعية 100% بمصطلحات المطابع القياسية (Kartvizit, Broşür, Kuşe, Selefon, Vinil Branda, Kutu Harf) وخالية تماماً من أي حرف عربي.
+3. المادة (material): حافظ على مصطلح الخامة المطبعي كما ورد بدقة.
+4. حافظ على key كما هو تماماً وأعد جميع العناصر بنفس العدد والترتيب.
 
-مهمتك الدقيقة لكل عنصر في المصفوفة التالية:
-1. الواجهة العربية (نقاء عربي وتدقيق إملائي 100%):
-   - الحقول (nameAr, subCatName, descAr, expandedDescAr, specifications, fileInstructions, shippingInfo, prepTime, unitNote, seoTitle, seoMetaDesc) يجب أن تكون باللغة العربية التجارية الفصيحة الواضحة والمصححة إملائياً بالكامل.
-   - إذا كان أحد هذه الحقول مكتوباً بالتركية (أو مختلطاً بتركية) أو كان فارغاً مع وجود مقابل تركي في (nameTr / descTr / expandedDescTr)، ترجمه فوراً إلى عربية تجارية احترافية مناسبة لعملاء الطباعة والإعلان.
-   - صحّح جميع الأخطاء الإملائية والمطبعية والعامية (مثل: كرت فزيت -> كرت فيزيت / بطاقة عمل، لوحا -> لوحة، سلوفان، إلخ) مع الحفاظ الكامل على الأرقام والمقاسات (مثل 350gr أو 8.5x5 cm أو CMYK أو 1000 قطعة).
-   - إذا كان حقل اختياري فارغاً في كلا اللغتين (مثل expandedDescAr و expandedDescTr كلاهما فارغ، أو fileInstructions فارغ)، اتركه فارغاً "" ولا تخترع نصوصاً طويلة غير موجودة، باستثناء:
-     * nameAr و nameTr: يجب دائماً تعبئة كليهما بشكل صحيح إذا توفر أحدهما.
-     * descAr و descTr: إذا توفر أحدهما وكان الآخر فارغاً أو كان مجرد نسخة من الاسم، ترجمه للغة المقابلة.
-     * expandedDescAr و expandedDescTr: إذا توفر أحدهما وكان الآخر فارغاً، ترجمه للغة المقابلة.
-2. الواجهة التركية واللغات الأخرى:
-   - الحقول (nameTr, descTr, expandedDescTr) يجب أن تكون باللغة التركية التجارية الاحترافية والطبيعية 100% (مصححة إملائياً وخالية تماماً من أي حروف أو كلمات عربية).
-   - استخدم مصطلحات المطابع التركية القياسية (مثل: Kartvizit, Broşür, Kuşe, Selefon, Yelken Bayrak, Kutu Harf Tabela, Vinil Branda, Ambalaj).
-3. حقل المادة (material):
-   - حافظ على دقة مصطلح الخامة المطبعي كما أدخله علاء (يمكن إبقاء مصطلح الخامة التقني بالتركية مثل "350gr Mat Kuşe + Selefon" أو تنسيقه بوضوح دون فقدان مواصفات المطبعة). إذا كان فارغاً اتركه "".
-4. حافظ على حقل key لكل عنصر كما هو تماماً دون تغيير، وأعد جميع العناصر بنفس العدد والترتيب.
-
-بيانات المنتجات المطلوب ترجمتها وتدقيقها:
+البيانات:
 ${JSON.stringify(sanitizedItems)}`;
 
       const response = await withAITimeout(
@@ -5000,7 +6457,8 @@ ${JSON.stringify(sanitizedItems)}`;
           model: 'gemini-4-hydrogen',
           contents: prompt,
           config: {
-            systemInstruction: "You are a strict bilingual Arabic & Turkish print-industry translator and proofreader for Alaa Reklam. Arabic fields must contain 100% proofread commercial Arabic (zero Turkish words/sentences). Turkish fields must contain 100% proofread commercial Turkish (zero Arabic script). Preserve print-house material specs and all numbers/dimensions accurately. Return strictly valid JSON matching the schema.",
+            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+            systemInstruction: "You are a fast, strict bilingual Arabic & Turkish print-industry translator and proofreader for Alaa Reklam. Arabic fields must contain 100% proofread commercial Arabic (zero Turkish words). Turkish fields must contain 100% proofread commercial Turkish (zero Arabic script). Preserve print-house material specs and all numbers/dimensions accurately. Only include optional fields that were provided or need paired translation. Return strictly valid JSON matching the schema.",
             responseMimeType: "application/json",
             responseSchema: {
               type: Type.OBJECT,
@@ -5035,7 +6493,7 @@ ${JSON.stringify(sanitizedItems)}`;
             }
           }
         }),
-        45000
+        90000
       );
 
       const rawText = (response?.text || '').trim();
@@ -5049,18 +6507,26 @@ ${JSON.stringify(sanitizedItems)}`;
 
       return res.json({ success: true, items: outItems });
     } catch (err: any) {
-      console.error("Error in /api/ai/localize-and-proofread-products:", err?.message || err);
+      const msg = String(err?.message || err || '');
+      console.error("Error in /api/ai/localize-and-proofread-products:", msg);
+      const isTimeout = msg.includes('استغرقت وقتاً أطول') || err?.name === 'AbortError';
+      if (isTimeout) {
+        return res.status(504).json({
+          code: 'AI_TIMEOUT',
+          error: "استجابة الذكاء الاصطناعي استغرقت وقتاً أطول من المسموح به، جاري إعادة المحاولة بدفعة أصغر."
+        });
+      }
       const status = err?.status === 429 ? 429 : 500;
       return res.status(status).json({
         error: err?.status === 429
           ? "تم تجاوز حد الطلبات المؤقت للذكاء الاصطناعي، يرجى الانتظار قليلاً والمحاولة مجدداً."
-          : (err?.message || "تعذر إتمام الترجمة والتدقيق الإملائي حالياً.")
+          : "تعذر إتمام الترجمة والتدقيق الإملائي حالياً."
       });
     }
   });
 
   // 🌟 AI Auto-Pilot: Full Store-Ready Product Generation via Gemini (Admin Only)
-  app.post("/api/ai/full-product-generate", requireAdmin, async (req, res) => {
+  app.post("/api/ai/full-product-generate", requireRoles(['content_manager', 'sales']), async (req, res) => {
     try {
       const { productName, sku, category, material, currentEbat, currentPrice } = req.body;
       if (!productName && !sku) {
@@ -5137,12 +6603,12 @@ ${JSON.stringify(sanitizedItems)}`;
       return res.json({ success: true, data: aiResult });
     } catch (err: any) {
       console.error("Error in /api/ai/full-product-generate:", err);
-      return res.status(500).json({ error: err.message || "حدث خطأ أثناء التوليد الشامل" });
+      return res.status(500).json({ error: "حدث خطأ أثناء التوليد الشامل" });
     }
   });
 
   // 🪄 AI Field Generator / Enhancer (Magic Wand tool) for any product field
-  app.post("/api/ai/enhance-product-field", requireAdmin, async (req, res) => {
+  app.post("/api/ai/enhance-product-field", requireRoles(['content_manager', 'sales']), async (req, res) => {
     try {
       const { field, currentText, productName, category, material, ebat } = req.body;
       const apiKey = (await getSecret('GEMINI_API_KEY')) || process.env.GEMINI_API_KEY;
@@ -5332,12 +6798,622 @@ ${JSON.stringify(sanitizedItems)}`;
       return res.json({ success: true, text: generatedText.trim() });
     } catch (err: any) {
       console.error("Error in /api/ai/enhance-product-field:", err);
-      return res.status(500).json({ error: err.message || "Failed to enhance field" });
+      return res.status(500).json({ error: "Failed to enhance field" });
+    }
+  });
+
+  // 📸 Smart Print-House Invoice & Price-List OCR Matcher (Multimodal Gemini Vision -> Structured JSON)
+  app.post("/api/ai/ocr-price-extract", requireRoles(['super_admin', 'content_manager', 'sales', 'finance']), async (req, res) => {
+    try {
+      const {
+        files = [],
+        rawText = '',
+        supplierName = 'Turmatsan',
+        targetColumn = 'supplierTurmatsanCostTRY',
+        methodology = 'paper_print',
+        scope = 'all',
+        mode = 'ocr',
+        specsPlacement = 'both',
+        defaultCategory = '',
+        catalogSummary = [],
+      } = req.body || {};
+
+      const apiKey = (await getSecret('GEMINI_API_KEY')) || process.env.GEMINI_API_KEY;
+      if (!apiKey) {
+        return res.status(500).json({ error: "مفتاح GEMINI_API_KEY غير مضبوط على الخادم. يرجى التأكد من الإعدادات." });
+      }
+
+      const ALLOWED_MIMES = new Set(['image/png', 'image/jpeg', 'image/jpg', 'image/webp', 'image/gif', 'application/pdf']);
+      const safeFiles = Array.isArray(files) ? files.slice(0, 12) : [];
+      const textChunks: string[] = [];
+      const inlineParts: any[] = [];
+
+      if (typeof rawText === 'string' && rawText.trim()) {
+        textChunks.push(`--- نص مرفق / جدول إكسل ---\n${rawText.trim().slice(0, 28000)}`);
+      }
+
+      for (const f of safeFiles) {
+        if (!f || typeof f !== 'object') continue;
+        const mime = String(f.mimeType || '').toLowerCase().trim();
+        const fileName = String(f.name || 'file').slice(0, 120);
+        if (typeof f.textContent === 'string' && f.textContent.trim()) {
+          textChunks.push(`--- ملف نصي/جدول: ${fileName} ---\n${f.textContent.trim().slice(0, 20000)}`);
+          continue;
+        }
+        const normalizedMime = mime === 'image/jpg' ? 'image/jpeg' : mime;
+        if (ALLOWED_MIMES.has(normalizedMime) && typeof f.base64 === 'string' && f.base64.length > 20) {
+          const cleanBase64 = f.base64.replace(/^data:[^;]+;base64,/, '').trim();
+          inlineParts.push({
+            inlineData: {
+              mimeType: normalizedMime,
+              data: cleanBase64,
+            },
+          });
+        }
+      }
+
+      if (inlineParts.length === 0 && textChunks.length === 0) {
+        return res.status(400).json({ error: "يرجى إرفاق صورة واحدة على الأقل أو ملف PDF/Excel أو نص للتحليل." });
+      }
+
+      // Build compact catalog snapshot (up to 260 rows) so Gemini matches accurately against the store's real products
+      const compactCatalog = (Array.isArray(catalogSummary) ? catalogSummary : []).slice(0, 260).map((r: any) => ({
+        uid: String(r.uid || ''),
+        sku: String(r.sku || ''),
+        parentSku: String(r.parentSku || ''),
+        nameAr: String(r.nameAr || '').slice(0, 90),
+        nameTr: String(r.nameTr || '').slice(0, 90),
+        ebat: String(r.ebat || '').slice(0, 40),
+        material: String(r.material || '').slice(0, 70),
+        unitNote: String(r.unitNote || '').slice(0, 35),
+        subCatName: String(r.subCatName || '').slice(0, 55),
+        curTarget: r.currentTargetCost ?? null,
+        curTRY: r.currentCostTRY ?? null,
+        curUSD: r.currentCostUSD ?? null,
+      }));
+
+      const methodologyInstructions =
+        methodology === 'paper_print'
+          ? `منهجية المطابقة: [مطبوعات ورقية - Paper Offset/Digital Print] (مثل Turmatsan و SENTEZ و Toraman).
+- طابق بدقة حسب: المقاس (Ebat مثل 8.5x5.2, A4, A5, A3)، الكمية (1000 Adet, 2000 Adet, 5000 Adet)، نوع ووزن الورق (350gr Kuşe, 170gr, 135gr, 80gr 1.Hamur)، الأوجه (Tek Yön مقابل Çift Yön)، السلوفان/التشطيب (Mat Selefon, Parlak, Laklı, Kısmi Lak, Kabartma)، وكود المطبعة.
+- الأسعار غالباً بالليرة التركية (TRY).`
+          : `منهجية المطابقة: [الاسم التركي والكود (USD+TRY) - Signage/Wide-Format/Display] (مثل Vinilturk و Prestij و Teknobaskı و Rif).
+- طابق بدقة حسب: كود المنتج (SKU)، الاسم التركي (nameTr)، الاسم العربي (nameAr)، المقاس (Ebat)، نوع الخامة والسماكة/الغرام (مثل 440gr, 510gr, 3mm, 5mm, Dekota, Pleksi, Folyo, Mesh, Roll-Up, Bayrak).
+- اقرأ العملة بدقة تامة: إذا كان السعر بجانبه $ أو USD فاجعل currency="USD"، وإذا كان ₺ أو TL أو بدون رمز دولار فاجعل currency="TRY". يُمنع تماماً تحويل الدولار إلى ليرة تركية!`;
+
+      const scopeInstructions =
+        scope === 'my_products_only' || mode === 'fast_my_products'
+          ? `نطاق الفحص: [منتجاتي فقط - سريع]. استخرج وأرجع فقط البنود التي لها تطابق حقيقي مع أحد منتجات الكتالوج المرفق وتجاهل الأصناف الغريبة تماماً عن الكتالوج.`
+          : mode === 'fill_gaps'
+          ? `الوضع: [تعبئة الفراغات من الصور]. استخرج السعر بالإضافة إلى تفاصيل الخامة (material) والمقاس (ebat) والاسم التركي (nameTr) والمواصفات الناقصة لكل منتج مطابق في الكتالوج.`
+          : `نطاق الفحص: [فحص شامل]. استخرج كل البنود والأسعار الواضحة في الصور/الملفات، وطابق الموجود منها بـ matchedUid، وأرجع غير الموجود بـ matchedUid="" مع اقتراح اسم عربي وتركي وقسم فرعي مناسب.`;
+
+      const systemPrompt = `أنت خبير تسعير ومطابقة فواتير مطابع إعلانية في تركيا لشركة «علاء ريكلام».
+مهمتك: قراءة الصور / ملفات PDF / الجداول المرفقة للمطبعة (${supplierName}) واستخراج كل بند مع سعره ومطابقته بدقة متناهية مع كتالوج منتجات المتجر.
+
+${methodologyInstructions}
+${scopeInstructions}
+
+قواعد منع الخلط الصارمة (إلزامية 100%):
+1. يُمنع خلط تقنيات الطباعة المختلفة: Solvent ≠ UV ≠ DTF ≠ Eko-Solvent ≠ Offset.
+2. يُمنع خلط الأوجه: Tek Yön (وجه واحد) ≠ Çift Yön (وجهين).
+3. يُمنع خلط المقاسات أو الأوزان أو السماكات أو الكميات المختلفة: 3mm ≠ 5mm، 440gr ≠ 510gr، 1000 Adet ≠ 2000 Adet، A4 ≠ A5.
+4. إذا لم تكن متأكداً بنسبة عالية (>75%) أن البند يطابق منتجاً محدداً في الكتالوج، اترك matchedUid فارغاً "" (أي: غير موجود في الكتالوج) بدلاً من ربطه بمنتج خاطئ!
+5. استخرج السعر الصافي كرقم (number) بدون رموز عملات (مثلاً 1450 أو 18.5). إذا كان في الصورة سعر بدون KDV وسعر مع KDV، فضّل السعر الرئيسي الظاهر بوضوح واذكر في notes إن كان بدون/مع KDV.
+6. بالنسبة لـ specsPlacement=${specsPlacement}: اكتب المواصفات التركية (الورق/الأوجه/السماكة) بشكل منظم في حقل material.
+7. الشجرة السبع للأقسام المقترحة عند عدم وجود تطابق:
+   - المظلة 1: اللوحات الإعلانية والطباعة الكبرى (آرمات خارجية، لوغو وديكور داخلي، طباعة الفلكس والشوادر، اللوحات العقارية، لواصق البلور والفينيل والـ Bas-Kes، طباعة الألواح الصلبة ديكوتا وبليكسي وكومبوزيت، البوسترات الطرقية وورق الجدران والكانفاس)
+   - المظلة 2: الأعلام والرايات وستاندات العرض (أعلام الريشة والشاطئ، أعلام المقام، أعلام الطاولات، الرول أب والـ X-Banner، البوب أب والـ Spider، إطارات اللوحات والكليك، ستاندات البروشورات والمنيو)
+   - المظلة 3: المطبوعات الورقية والتجارية (كروت الفيزيت، البروشورات والفلايرات، الكتالوجات والمجلات، الفواتير الرسمية والسندات، الفولدرات والأظرف والورق الرسمي، الكراسات والنوت بوك والروزنامات، الملصقات الورقية والستيكرات، الأختام والأكلاشيهات، التذاكر وكروت الدعوة)
+   - المظلة 4: التغليف والعلب ومستلزمات المطاعم (الأكياس الورقية الفاخرة، الأكياس البلاستيكية والقماشية، علب الكرتون والكرافت، تغليف المواد الغذائية، مطبوعات المطاعم والكافيهات)
+   - المظلة 5: الهدايا الدعائية والملابس (طباعة الملابس والتيشيرتات والقبعات، الأكواب والمجات والترمس، الأقلام والمفكرات والهدايا المكتبية، الميداليات والباجات، الدروع التكريمية واللوحات التذكارية)
+   - المظلة 6: التصميم والهوية البصرية
+   - المظلة 7: خدمات التركيب والصيانة
+
+أرجع JSON مطابقاً للـ Schema المطلوب فقط.`;
+
+      const userPrompt = `المطبعة المستهدفة: ${supplierName}
+عمود السعر المستهدف: ${targetColumn}
+الفئة الافتراضية للمنتجات الجديدة: ${defaultCategory || 'تصنيف ذكي تلقائي حسب الشجرة السبع'}
+
+كتالوج منتجات المتجر الحالي (${compactCatalog.length} صف):
+${JSON.stringify(compactCatalog)}
+
+${textChunks.length > 0 ? textChunks.join('\n\n') : 'استخرج جميع الأصناف والأسعار من الصور/الملفات المرفقة أعلاه بدقة.'}`;
+
+      const ai = new GoogleGenAI({
+        apiKey,
+        httpOptions: {
+          headers: {
+            'User-Agent': 'aistudio-build',
+          },
+        },
+      });
+
+      const responseSchema = {
+        type: Type.OBJECT,
+        properties: {
+          summaryNote: { type: Type.STRING, description: 'ملاحظة سريعة بالعربية عن الفاتورة/الصور المقروءة (مثل العملة، شامل أو غير شامل KDV).' },
+          items: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                sku: { type: Type.STRING, description: 'كود المنتج في الفاتورة أو الكتالوج إن وجد' },
+                nameTr: { type: Type.STRING, description: 'اسم المنتج بالتركية كما في الفاتورة' },
+                nameAr: { type: Type.STRING, description: 'اسم المنتج بالعربية واضح ومهني' },
+                ebat: { type: Type.STRING, description: 'المقاس مثل 8.5x5.2 cm أو 100x200 cm أو Özel Ölçü' },
+                quantity: { type: Type.STRING, description: 'الكمية أو وحدة القياس مثل 1000 Adet أو 1 m²' },
+                material: { type: Type.STRING, description: 'الخامة والمواصفات التركية مثل 350gr Mat Kuşe Çift Yön أو 440gr Avrupa Vinil' },
+                sides: { type: Type.STRING, description: 'Tek Yön أو Çift Yön إن وجد' },
+                price: { type: Type.NUMBER, description: 'السعر المستخرج كرقم صافي' },
+                currency: { type: Type.STRING, description: 'TRY أو USD فقط' },
+                matchedUid: { type: Type.STRING, description: 'قيمة uid الدقيقة من الكتالوج المرفق في حال التطابق الأكيد، أو نص فارغ "" إذا كان غير موجود' },
+                matchConfidence: { type: Type.NUMBER, description: 'نسبة الثقة في المطابقة من 0 إلى 100' },
+                matchReason: { type: Type.STRING, description: 'سبب المطابقة أو سبب عدم المطابقة باختصار بالعربية' },
+                suggestedSubCat: { type: Type.STRING, description: 'القسم الفرعي المقترح من الشجرة السبع في حال عدم وجود تطابق' },
+                notes: { type: Type.STRING, description: 'ملاحظة إضافية مثل +KDV أو تفاصيل خاصة' },
+              },
+              required: ['nameTr', 'nameAr', 'price', 'currency', 'matchedUid'],
+            },
+          },
+        },
+        required: ['items'],
+      };
+
+      const models = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'];
+      let parsedData: any = null;
+      let lastError: any = null;
+
+      for (const model of models) {
+        try {
+          const response: any = await withAITimeout(
+            ai.models.generateContent({
+              model,
+              contents: { parts: [...inlineParts, { text: userPrompt }] },
+              config: {
+                systemInstruction: systemPrompt,
+                responseMimeType: 'application/json',
+                responseSchema,
+              },
+            }),
+            55000
+          );
+          const rawOut = (response?.text || '').trim();
+          if (rawOut) {
+            parsedData = JSON.parse(rawOut);
+            recordAIUsage(model, userPrompt.slice(0, 2000), rawOut);
+            break;
+          }
+        } catch (err: any) {
+          lastError = err;
+          continue;
+        }
+      }
+
+      if (!parsedData) {
+        throw lastError || new Error("تعذر تحليل الصور عبر Gemini حالياً.");
+      }
+
+      const items = Array.isArray(parsedData.items) ? parsedData.items : [];
+      return res.json({
+        success: true,
+        summaryNote: parsedData.summaryNote || '',
+        items,
+      });
+    } catch (err: any) {
+      console.error("Error in /api/ai/ocr-price-extract:", err);
+      return res.status(500).json({
+        error: err?.message || "حدث خطأ أثناء قراءة الصور ومطابقة الأسعار.",
+      });
+    }
+  });
+
+  // 🏗️ Smart Product Engineer (URL / Image / PDF / Raw Text or TSV -> 39-Column Structured Catalog Row)
+  app.post("/api/ai/engineer-product", requireRoles(['super_admin', 'content_manager', 'sales', 'finance']), async (req, res) => {
+    try {
+      const {
+        url = '',
+        rawText = '',
+        files = [],
+        existingSkus = [],
+        existingSeries = [],
+        defaultCategory = '',
+      } = req.body || {};
+
+      const apiKey = (await getSecret('GEMINI_API_KEY')) || process.env.GEMINI_API_KEY;
+      if (!apiKey) {
+        return res.status(500).json({ error: "مفتاح GEMINI_API_KEY غير مضبوط على الخادم." });
+      }
+
+      // Validate URL strictly as metadata text (never fetch server-side to avoid SSRF)
+      let safeUrlText = '';
+      if (typeof url === 'string' && url.trim()) {
+        try {
+          const parsedUrl = new URL(url.trim());
+          if (parsedUrl.protocol === 'http:' || parsedUrl.protocol === 'https:') {
+            safeUrlText = parsedUrl.toString();
+          }
+        } catch {
+          safeUrlText = url.trim().slice(0, 300);
+        }
+      }
+
+      const ALLOWED_MIMES = new Set(['image/png', 'image/jpeg', 'image/jpg', 'image/webp', 'image/gif', 'application/pdf']);
+      const safeFiles = Array.isArray(files) ? files.slice(0, 6) : [];
+      const inlineParts: any[] = [];
+      for (const f of safeFiles) {
+        if (!f || typeof f !== 'object') continue;
+        const mime = String(f.mimeType || '').toLowerCase().trim();
+        const normalizedMime = mime === 'image/jpg' ? 'image/jpeg' : mime;
+        if (ALLOWED_MIMES.has(normalizedMime) && typeof f.base64 === 'string' && f.base64.length > 20) {
+          inlineParts.push({
+            inlineData: {
+              mimeType: normalizedMime,
+              data: f.base64.replace(/^data:[^;]+;base64,/, '').trim(),
+            },
+          });
+        }
+      }
+
+      if (!safeUrlText && !String(rawText || '').trim() && inlineParts.length === 0) {
+        return res.status(400).json({ error: "يرجى إدخال رابط أو نص أو إرفاق صورة/ملف لهندسة المنتج." });
+      }
+
+      const systemPrompt = `أنت «مهندس المنتجات الذكي» لمتجر الطباعة والإعلان «علاء ريكلام» في تركيا.
+مهمتك تحويل المدخلات (رابط/نص/أسطر Excel/صور/PDF) إلى صفوف منتجات منظمة جاهزة للإدراج المباشر في جدول إكسل المنتجات (39 عموداً).
+
+القواعد الصارمة:
+1. هيكل مستويين فقط:
+   - إما منتج مستقل: productTypeLabel="منتج" و parentSku=""
+   - أو عائلة أب ومتغيرات: الأب له productTypeLabel="أب" وكود ينتهي بـ "-SERIES" وسعره price=0 وتكلفته 0، وكل متغير تحته له productTypeLabel="متغير" و parentSku يطابق كود الأب واسمه العربي يبدأ بـ "⬅️ ".
+2. فحص التكرار: قارن ضد الأكواد الموجودة (existingSkus) والعائلات (existingSeries). إذا كان المنتج أو العائلة موجوداً مسبقاً، ضع isDuplicate=true واذكر الكود المشابه في duplicateWarning.
+3. العملات: لا تحوّل الدولار ($) إلى ليرة تركية (₺) أبداً؛ ضع السعر بالدولار في costPriceUSD والسعر بالليرة في costPriceTRY.
+4. وقت التحضير (prepTime) بالعربية دائماً (مثلاً: "2-3 أيام عمل").
+5. المادة (material) بالتركية الاحترافية للطباعة واللوحات (مثلاً: "350gr Mat Kuşe"، "440gr Avrupa Vinil"، "3mm Dökme Pleksi").
+6. اختر القسم الفرعي (subCatName) بدقة من الشجرة السبع المعتمدة (اللوحات الإعلانية، الأعلام وستاندات العرض، المطبوعات الورقية، التغليف والمطاعم، الهدايا والملابس، التصميم، التركيب).`;
+
+      const userPrompt = `الرابط (إن وجد): ${safeUrlText || 'لا يوجد'}
+الفئة الافتراضية المقترحة: ${defaultCategory || 'تصنيف ذكي تلقائي'}
+أكواد موجودة حالياً في الكتالوج (عينة للفحص): ${JSON.stringify((Array.isArray(existingSkus) ? existingSkus : []).slice(0, 220))}
+عائلات الأب (-SERIES) الموجودة: ${JSON.stringify((Array.isArray(existingSeries) ? existingSeries : []).slice(0, 80))}
+
+النص الخام / أسطر TSV:
+${String(rawText || '').trim().slice(0, 20000)}`;
+
+      const ai = new GoogleGenAI({
+        apiKey,
+        httpOptions: {
+          headers: {
+            'User-Agent': 'aistudio-build',
+          },
+        },
+      });
+
+      const responseSchema = {
+        type: Type.OBJECT,
+        properties: {
+          rows: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                subCatName: { type: Type.STRING },
+                nameAr: { type: Type.STRING },
+                nameTr: { type: Type.STRING },
+                sku: { type: Type.STRING },
+                parentSku: { type: Type.STRING },
+                productTypeLabel: { type: Type.STRING, description: 'منتج أو أب أو متغير' },
+                ebat: { type: Type.STRING },
+                unitNote: { type: Type.STRING },
+                material: { type: Type.STRING },
+                price: { type: Type.NUMBER },
+                costPriceTRY: { type: Type.NUMBER },
+                costPriceUSD: { type: Type.NUMBER },
+                prepTime: { type: Type.STRING },
+                weightKg: { type: Type.STRING },
+                descAr: { type: Type.STRING },
+                seoTitle: { type: Type.STRING },
+                keywords: { type: Type.STRING },
+                seoMetaDesc: { type: Type.STRING },
+                supplier: { type: Type.STRING },
+                printType: { type: Type.STRING },
+                specifications: { type: Type.STRING },
+                fileInstructions: { type: Type.STRING },
+                shippingInfo: { type: Type.STRING },
+                marketingBadges: { type: Type.STRING },
+                isDuplicate: { type: Type.BOOLEAN },
+                duplicateWarning: { type: Type.STRING },
+              },
+              required: ['subCatName', 'nameAr', 'nameTr', 'sku', 'productTypeLabel', 'price'],
+            },
+          },
+        },
+        required: ['rows'],
+      };
+
+      const models = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'];
+      let parsedData: any = null;
+      let lastError: any = null;
+
+      for (const model of models) {
+        try {
+          const response: any = await withAITimeout(
+            ai.models.generateContent({
+              model,
+              contents: { parts: [...inlineParts, { text: userPrompt }] },
+              config: {
+                systemInstruction: systemPrompt,
+                responseMimeType: 'application/json',
+                responseSchema,
+              },
+            }),
+            50000
+          );
+          const rawOut = (response?.text || '').trim();
+          if (rawOut) {
+            parsedData = JSON.parse(rawOut);
+            recordAIUsage(model, userPrompt.slice(0, 2000), rawOut);
+            break;
+          }
+        } catch (err: any) {
+          lastError = err;
+          continue;
+        }
+      }
+
+      if (!parsedData) {
+        throw lastError || new Error("تعذر هندسة المنتج عبر Gemini حالياً.");
+      }
+
+      return res.json({
+        success: true,
+        rows: Array.isArray(parsedData.rows) ? parsedData.rows : [],
+      });
+    } catch (err: any) {
+      console.error("Error in /api/ai/engineer-product:", err);
+      return res.status(500).json({ error: err?.message || "تعذر هندسة المنتج حالياً." });
+    }
+  });
+
+  // 💬 Interactive AI Catalog Consultant & Prompt Editor ("مصلّح ومستشار الكتالوج بالبرومبت")
+  app.post("/api/ai/catalog-consultant", requireRoles(['super_admin', 'content_manager', 'sales', 'finance']), async (req, res) => {
+    try {
+      const {
+        messages = [],
+        selectedProduct = null,
+        categories = [],
+        catalogSummary = [],
+        attachments = [],
+        lang = 'ar',
+      } = req.body || {};
+
+      const apiKey = (await getSecret('GEMINI_API_KEY')) || process.env.GEMINI_API_KEY;
+      if (!apiKey) {
+        return res.status(500).json({ error: "مفتاح GEMINI_API_KEY غير مضبوط على الخادم." });
+      }
+
+      const safeMessages = Array.isArray(messages) ? messages.slice(-14) : [];
+      if (safeMessages.length === 0) {
+        return res.status(400).json({ error: "يرجى كتابة رسالة أو سؤال لمستشار الكتالوج." });
+      }
+
+      const ALLOWED_MIMES = new Set(['image/png', 'image/jpeg', 'image/jpg', 'image/webp', 'application/pdf']);
+      const safeAttachments = Array.isArray(attachments) ? attachments.slice(0, 3) : [];
+      const inlineParts: any[] = [];
+      for (const f of safeAttachments) {
+        if (!f || typeof f !== 'object') continue;
+        const mime = String(f.mimeType || '').toLowerCase().trim();
+        const normalizedMime = mime === 'image/jpg' ? 'image/jpeg' : mime;
+        if (ALLOWED_MIMES.has(normalizedMime) && typeof f.base64 === 'string' && f.base64.length > 20) {
+          inlineParts.push({
+            inlineData: {
+              mimeType: normalizedMime,
+              data: f.base64.replace(/^data:[^;]+;base64,/, '').trim(),
+            },
+          });
+        }
+      }
+
+      const categoriesContext = (Array.isArray(categories) ? categories : [])
+        .slice(0, 60)
+        .map((c: any) => ({ id: c.id, nameAr: c.nameAr, nameTr: c.nameTr }));
+
+      const systemInstruction = `أنت «مستشار ومصلّح الكتالوج الذكي» لمتجر الطباعة واللوحات الإعلانية «علاء ريكلام» (Alaa Reklam) في تركيا.
+تتحدث مباشرة مع صاحب المتجر / مدير الكتالوج بلغة ودودة، عملية، واضحة، ومباشرة (${lang === 'tr' ? 'بالتركية' : 'بالعربية'}، أو حسب لغة آخر رسالة من المستخدم).
+
+مهمتك المزدوجة:
+1. **المشاورة والاستشارة العملية (reply)**:
+   - استمع لوصف المستخدم للمنتج أو سؤاله، وجاوبه كخبير مطابع وواجهات ولوحات إعلانية في السوق التركي.
+   - اعرض عليه اقتراحات واضحة حول: تسمية المنتج بالعربية والتركية، هل التسعير الأنسب بالقطعة (unit) أم بالمتر المربع (area)، الخامات الاحترافية، الخيارات/المتغيرات (variants) التي يطلبها الزبائن، الوصف التسويقي والمواصفات الفنية وتعليمات الملفات.
+   - إذا كان هناك تفصيل ناقص أو قرار يحتاج رأيه (مثل السعر الدقيق أو هل الآرمة بأرضية كومبوزيت أم حروف فقط)، اسأله سؤالاً قصيراً ومحدداً لتتشاورا معاً.
+
+2. **توليد تعديلات أو إضافات جاهزة للتطبيق بضغطة زر (proposedActions)**:
+   - عندما يطلب المستخدم تعديل منتج، تحسين أوصافه/أسمائه، إضافة خيارات/متغيرات، تعديل سعر/قسم، أو إنشاء منتج جديد بالكامل — أضف عنصراً منظماً داخل مصفوفة \`proposedActions\` ليراجعه ويضغط «اعتماد وتطبيق في المتجر».
+   - إذا كانت الرسالة مجرد سؤال استشاري عام دون طلب تعديل بعد، يمكنك ترك \`proposedActions\` فارغة \`[]\` أو اقتراح تعديل مبدئي واضح إذا كان مفيداً.
+
+القواعد الصارمة:
+- **ممنوع تماماً** تعديل أو حذف أو الاعتراض على كود SKU لمنتج موجود مسبقاً إلا إذا طلب المستخدم تغييره صراحةً.
+- لا تخترع أرقاماً وهمية لم يذكرها المستخدم دون تنبيهه في الرد أن السعر المقترح استرشادي ويمكن تعديله.
+- في كل تعديل/إضافة منتج، وفّر دائماً الترجمة التركية الدقيقة الاحترافية (nameTr, descTr, material).
+- اختر \`catId\` حصراً من قائمة الأقسام المتاحة أدناه، واذكر اسم القسم الفرعي (\`subCatName\`) بشكل واضح.
+- عند تحديث \`variants\` لمنتج موجود، استخدم \`variantsMode: "merge"\` لإضافة/تحديث خيارات مع الإبقاء على الخيارات القديمة، أو \`variantsMode: "replace"\` فقط إذا طلب استبدال كل الخيارات.
+- أرجع دائماً JSON مطابقاً تماماً للمخطط المطلوب.
+
+الأقسام المتاحة في المتجر:
+${JSON.stringify(categoriesContext)}`;
+
+      const conversationTranscript = safeMessages
+        .map((m: any) => `${m.role === 'assistant' ? 'المستشار' : 'صاحب المتجر'}: ${String(m.text || '').slice(0, 2500)}`)
+        .join('\n\n');
+
+      const contextText = `المنتج المحدد حالياً في الجلسة:
+${selectedProduct ? JSON.stringify(selectedProduct) : 'لا يوجد منتج محدد (استشارة عامة أو إنشاء منتج جديد)'}
+
+عينة من المنتجات ذات الصلة في الكتالوج للاسترشاد بالنمط والأسعار:
+${JSON.stringify((Array.isArray(catalogSummary) ? catalogSummary : []).slice(0, 20))}
+
+سجل المحادثة:
+${conversationTranscript}
+
+أجب على آخر رسالة من صاحب المتجر بدقة وتعاون.`;
+
+      const ai = new GoogleGenAI({
+        apiKey,
+        httpOptions: {
+          headers: {
+            'User-Agent': 'aistudio-build',
+          },
+        },
+      });
+
+      const responseSchema = {
+        type: Type.OBJECT,
+        properties: {
+          reply: {
+            type: Type.STRING,
+            description: 'الرد الاستشاري الواضح والمباشر لصاحب المتجر مع الاقتراحات وأسئلة المتابعة عند الحاجة.',
+          },
+          quickReplies: {
+            type: Type.ARRAY,
+            items: { type: Type.STRING },
+            description: '2 إلى 4 اقتراحات قصيرة قابلة للنقر لمتابعة الحوار.',
+          },
+          proposedActions: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                actionType: {
+                  type: Type.STRING,
+                  description: 'update_product أو create_product',
+                },
+                targetProductId: {
+                  type: Type.STRING,
+                  description: 'معرف المنتج المطلوب تعديله عند actionType=update_product',
+                },
+                summaryAr: {
+                  type: Type.STRING,
+                  description: 'ملخص عربي مختصر في سطر واحد لما سيتم تعديله أو إضافته',
+                },
+                summaryTr: {
+                  type: Type.STRING,
+                  description: 'ملخص تركي مختصر',
+                },
+                fields: {
+                  type: Type.OBJECT,
+                  properties: {
+                    sku: { type: Type.STRING },
+                    nameAr: { type: Type.STRING },
+                    nameTr: { type: Type.STRING },
+                    catId: { type: Type.INTEGER },
+                    subCatName: { type: Type.STRING },
+                    pricingMode: { type: Type.STRING },
+                    price: { type: Type.NUMBER },
+                    costPriceTRY: { type: Type.NUMBER },
+                    descAr: { type: Type.STRING },
+                    descTr: { type: Type.STRING },
+                    expandedDescAr: { type: Type.STRING },
+                    expandedDescTr: { type: Type.STRING },
+                    material: { type: Type.STRING },
+                    prepTime: { type: Type.STRING },
+                    ebat: { type: Type.STRING },
+                    note: { type: Type.STRING },
+                    marketingBadges: { type: Type.STRING },
+                    bestSeller: { type: Type.BOOLEAN },
+                    keywords: { type: Type.STRING },
+                    specifications: {
+                      type: Type.ARRAY,
+                      items: { type: Type.STRING },
+                    },
+                    fileInstructions: {
+                      type: Type.ARRAY,
+                      items: { type: Type.STRING },
+                    },
+                    shippingInfo: {
+                      type: Type.ARRAY,
+                      items: { type: Type.STRING },
+                    },
+                    variantsMode: {
+                      type: Type.STRING,
+                      description: 'merge أو replace',
+                    },
+                    variants: {
+                      type: Type.ARRAY,
+                      items: {
+                        type: Type.OBJECT,
+                        properties: {
+                          id: { type: Type.STRING },
+                          sku: { type: Type.STRING },
+                          nameAr: { type: Type.STRING },
+                          nameTr: { type: Type.STRING },
+                          pricingMode: { type: Type.STRING },
+                          price: { type: Type.NUMBER },
+                          costPriceTRY: { type: Type.NUMBER },
+                          ebat: { type: Type.STRING },
+                          material: { type: Type.STRING },
+                          descAr: { type: Type.STRING },
+                          descTr: { type: Type.STRING },
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+              required: ['actionType', 'summaryAr', 'fields'],
+            },
+          },
+        },
+        required: ['reply', 'quickReplies', 'proposedActions'],
+      };
+
+      const parts: any[] = [...inlineParts, { text: contextText }];
+      const response = await ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: { parts },
+        config: {
+          systemInstruction,
+          responseMimeType: 'application/json',
+          responseSchema,
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        },
+      });
+
+      const rawText = (response.text || '').trim();
+      recordAIUsage('gemini-4-hydrogen', contextText.slice(0, 1200), rawText);
+
+      let parsed: any = null;
+      try {
+        parsed = JSON.parse(rawText);
+      } catch {
+        const jsonMatch = rawText.match(/\{[\s\S]*\}/);
+        if (jsonMatch) {
+          parsed = JSON.parse(jsonMatch[0]);
+        }
+      }
+
+      if (!parsed || typeof parsed.reply !== 'string') {
+        return res.status(502).json({ error: "تعذر قراءة رد المستشار الذكي بشكل منظم. يرجى المحاولة مرة أخرى." });
+      }
+
+      return res.json({
+        success: true,
+        reply: parsed.reply,
+        quickReplies: Array.isArray(parsed.quickReplies) ? parsed.quickReplies.slice(0, 4) : [],
+        proposedActions: Array.isArray(parsed.proposedActions) ? parsed.proposedActions.slice(0, 5) : [],
+      });
+    } catch (err: any) {
+      console.error("Error in /api/ai/catalog-consultant:", err);
+      const status = Number(err?.status || 500);
+      if (status === 429) {
+        return res.status(429).json({ error: "تم بلوغ حد الطلبات المؤقت لخدمة الذكاء الاصطناعي. يرجى الانتظار دقيقة والمحاولة مجدداً." });
+      }
+      return res.status(500).json({ error: err?.message || "تعذر التواصل مع مستشار الكتالوج الذكي حالياً." });
     }
   });
 
   // AI Auto-Translate for Homepage CMS & Content (Admin Only)
-  app.post("/api/auto-translate-cms", requireAdmin, async (req, res) => {
+  app.post("/api/auto-translate-cms", requireRoles(['content_manager', 'sales']), async (req, res) => {
     try {
       const { text, fields, targetLang = 'tr', context } = req.body;
       const apiKey = (await getSecret('GEMINI_API_KEY')) || process.env.GEMINI_API_KEY;
@@ -5404,12 +7480,12 @@ Key rules:
       return res.status(400).json({ error: "Provide either 'text' string or 'fields' object" });
     } catch (err: any) {
       console.error("Error in /api/auto-translate-cms:", err?.message || err);
-      return res.status(500).json({ error: err.message || "Translation service error" });
+      return res.status(500).json({ error: "Translation service error" });
     }
   });
 
   // AI Complaint Reply Suggestion Endpoint (Admin Only)
-  app.post("/api/suggest-complaint-reply", requireAdmin, async (req, res) => {
+  app.post("/api/suggest-complaint-reply", requireRoles(['content_manager', 'sales']), async (req, res) => {
     try {
       const { complaintSubject, complaintMessage, orderDetails } = req.body;
       const apiKey = (await getSecret('GEMINI_API_KEY')) || process.env.GEMINI_API_KEY;
@@ -5456,7 +7532,7 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
   });
 
   // AI Product Image Generation Endpoint (Admin Only)
-  app.post("/api/generate-product-image", requireAdmin, async (req, res) => {
+  app.post("/api/generate-product-image", requireRoles(['content_manager', 'sales']), async (req, res) => {
     try {
       const { productName, productDescription, category, weight, color, type, material, attributes } = req.body;
 
@@ -5625,7 +7701,7 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
       return res.json({ success: true, imageBase64, usedPrompt: fullPrompt });
     } catch (err: any) {
       console.error("Error in /api/generate-product-image:", err);
-      return res.status(500).json({ error: err.message || "Image generation service error" });
+      return res.status(500).json({ error: "Image generation service error" });
     }
   });
 
@@ -5707,7 +7783,7 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
       });
     } catch (err: any) {
       console.error("Error in /api/recalculate-order:", err);
-      return res.status(500).json({ error: err.message || "Failed to recalculate total" });
+      return res.status(500).json({ error: "Failed to recalculate total" });
     }
   });
 
@@ -5735,10 +7811,29 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
         customerReportedIssue,
         customerConfirmedReceipt,
         rating,
-        feedbackComment,
-        ratingSubmittedAt,
-        issueReportedAt
+        feedbackComment
       } = req.body || {};
+
+      const ALLOWED_ORDER_STATUSES = new Set([
+        'pending',
+        'pending_payment',
+        'review',
+        'production',
+        'ready',
+        'packaging',
+        'delivery',
+        'delivered',
+        'cancelled',
+        'approved'
+      ]);
+      const ALLOWED_STATUS_MUTATION_ROLES = new Set([
+        'super_admin',
+        'sales',
+        'cashier',
+        'production',
+        'support',
+        'warehouse'
+      ]);
       
       const orderRef = adminDb.collection("orders").doc(orderId);
       const docSnap = await orderRef.get();
@@ -5755,26 +7850,45 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
       // 1. Customer scope checks
       if (!isStaffMember) {
         if (!isOwner) {
-          await recordSecurityIncident("UNAUTHORIZED_ORDER_UPDATE_ATTEMPT", { orderId, actorUid: user.uid, attemptedFields: Object.keys(req.body) }, req);
+          await recordSecurityIncident("UNAUTHORIZED_ORDER_UPDATE_ATTEMPT", { orderId, actorUid: user.uid, attemptedFields: Object.keys(req.body || {}) }, req);
           return res.status(403).json({ error: "غير مصرح: لا يمكنك تعديل طلب لا يخص حسابك." });
         }
 
         // Customer attempts to modify restricted status or operational fields
         if (status !== undefined || paymentStatus !== undefined || liveLocation !== undefined || driverArrived !== undefined || signatureImage !== undefined) {
-          await recordSecurityIncident("CUSTOMER_ORDER_TAMPERING_ATTEMPT", { orderId, actorUid: user.uid, attemptedFields: Object.keys(req.body) }, req);
+          await recordSecurityIncident("CUSTOMER_ORDER_TAMPERING_ATTEMPT", { orderId, actorUid: user.uid, attemptedFields: Object.keys(req.body || {}) }, req);
           return res.status(403).json({ error: "غير مصرح: العملاء لا يملكون صلاحية تعديل حالة الطلب أو بيانات الشحن والدفع." });
         }
 
         if (customerReportedIssue !== undefined) {
+          if (typeof customerReportedIssue !== 'string' || customerReportedIssue.length > 1000) {
+            return res.status(400).json({ error: "حقل بلاغ المشكلة (customerReportedIssue) يجب أن يكون نصاً بحد أقصى 1000 حرف." });
+          }
           updatePayload.customerReportedIssue = customerReportedIssue;
-          updatePayload.issueReportedAt = issueReportedAt || new Date().toISOString();
+          updatePayload.issueReportedAt = new Date().toISOString();
         }
-        if (customerConfirmedReceipt !== undefined) updatePayload.customerConfirmedReceipt = customerConfirmedReceipt;
-        if (rating !== undefined) updatePayload.rating = Number(rating);
-        if (feedbackComment !== undefined) updatePayload.feedbackComment = String(feedbackComment).slice(0, 1000);
-        if (ratingSubmittedAt !== undefined) updatePayload.ratingSubmittedAt = ratingSubmittedAt;
+        if (customerConfirmedReceipt !== undefined) {
+          updatePayload.customerConfirmedReceipt = Boolean(customerConfirmedReceipt);
+        }
+        if (rating !== undefined) {
+          if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
+            return res.status(400).json({ error: "التقييم (rating) يجب أن يكون عدداً صحيحاً بين 1 و 5." });
+          }
+          updatePayload.rating = rating;
+          updatePayload.ratingSubmittedAt = new Date().toISOString();
+        }
+        if (feedbackComment !== undefined) {
+          if (typeof feedbackComment !== 'string' || feedbackComment.length > 1000) {
+            return res.status(400).json({ error: "تعليق التقييم يجب أن يكون نصاً بحد أقصى 1000 حرف." });
+          }
+          updatePayload.feedbackComment = feedbackComment;
+        }
       } else {
-        // 2. Staff / Admin / Driver scope checks
+        // 2. Staff / Admin scope checks
+        if (userRole === 'viewer') {
+          return res.status(403).json({ error: "غير مصرح: دور المشاهد (viewer) للعرض فقط." });
+        }
+
         if (paymentStatus !== undefined) {
           if (!isFinance) {
             return res.status(403).json({ error: "غير مصرح: تعديل حالة الدفع محصور بقسم المالية والمدير العام." });
@@ -5784,24 +7898,63 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
         }
 
         if (status !== undefined) {
-          // Role-specific workflow status guards
-          if (userRole === 'driver' && !['on_way', 'delivered'].includes(status)) {
-            return res.status(403).json({ error: "غير مصرح للسائق بتعيين هذه الحالة." });
+          if (typeof status !== 'string' || !ALLOWED_ORDER_STATUSES.has(status)) {
+            return res.status(400).json({ error: "قيمة حالة الطلب (status) غير صالحة." });
           }
-          if (userRole === 'production' && !['production', 'ready', 'review'].includes(status)) {
+          const effectiveRole = isSuper ? 'super_admin' : (userRole || '');
+          if (!ALLOWED_STATUS_MUTATION_ROLES.has(effectiveRole)) {
+            return res.status(403).json({ error: "غير مصرح لهذا الدور بتغيير حالة الطلب." });
+          }
+          if (effectiveRole === 'production' && !['production', 'ready', 'review'].includes(status)) {
             return res.status(403).json({ error: "غير مصرح لفريق الإنتاج بتعيين هذه الحالة." });
           }
           oldValues.status = orderData.status;
           updatePayload.status = status;
         }
 
-        if (liveLocation !== undefined) updatePayload.liveLocation = liveLocation;
-        if (driverArrived !== undefined) updatePayload.driverArrived = driverArrived;
-        if (signatureImage !== undefined) updatePayload.signatureImage = signatureImage;
-        if (customerReportedIssue !== undefined) updatePayload.customerReportedIssue = customerReportedIssue;
-        if (customerConfirmedReceipt !== undefined) updatePayload.customerConfirmedReceipt = customerConfirmedReceipt;
-        if (rating !== undefined) updatePayload.rating = rating;
-        if (feedbackComment !== undefined) updatePayload.feedbackComment = feedbackComment;
+        if (liveLocation !== undefined) {
+          if (
+            typeof liveLocation !== 'object' ||
+            liveLocation === null ||
+            typeof liveLocation.lat !== 'number' ||
+            !Number.isFinite(liveLocation.lat) ||
+            typeof liveLocation.lng !== 'number' ||
+            !Number.isFinite(liveLocation.lng)
+          ) {
+            return res.status(400).json({ error: "إحداثيات الموقع المباشر (liveLocation) غير صالحة." });
+          }
+          updatePayload.liveLocation = {
+            lat: liveLocation.lat,
+            lng: liveLocation.lng,
+            lastUpdated: typeof liveLocation.lastUpdated === 'string' ? liveLocation.lastUpdated : new Date().toISOString()
+          };
+        }
+        if (driverArrived !== undefined) updatePayload.driverArrived = Boolean(driverArrived);
+        if (signatureImage !== undefined) {
+          if (typeof signatureImage !== 'string' || Buffer.byteLength(signatureImage, 'utf8') > 300 * 1024) {
+            return res.status(400).json({ error: "حجم صورة التوقيع (signatureImage) يتجاوز الحد الأقصى المسموح به (300KB)." });
+          }
+          updatePayload.signatureImage = signatureImage;
+        }
+        if (customerReportedIssue !== undefined) {
+          if (typeof customerReportedIssue !== 'string' || customerReportedIssue.length > 1000) {
+            return res.status(400).json({ error: "حقل بلاغ المشكلة يجب أن يكون نصاً بحد أقصى 1000 حرف." });
+          }
+          updatePayload.customerReportedIssue = customerReportedIssue;
+        }
+        if (customerConfirmedReceipt !== undefined) updatePayload.customerConfirmedReceipt = Boolean(customerConfirmedReceipt);
+        if (rating !== undefined) {
+          if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
+            return res.status(400).json({ error: "التقييم (rating) يجب أن يكون عدداً صحيحاً بين 1 و 5." });
+          }
+          updatePayload.rating = rating;
+        }
+        if (feedbackComment !== undefined) {
+          if (typeof feedbackComment !== 'string' || feedbackComment.length > 1000) {
+            return res.status(400).json({ error: "تعليق التقييم يجب أن يكون نصاً بحد أقصى 1000 حرف." });
+          }
+          updatePayload.feedbackComment = feedbackComment;
+        }
       }
 
       if (Object.keys(updatePayload).length === 0) {
@@ -5809,9 +7962,9 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
       }
 
       updatePayload.updatedAt = new Date().toISOString();
-      await orderRef.update(updatePayload);
 
-      // 🛡️ Record Backend Order Audit Log
+      // 🛡️ Atomic Order Status Update + Backend Order Audit Log (fail-closed if Firestore unavailable)
+      const auditId = `audit_${orderId}_${Date.now()}`;
       const auditEntry = {
         orderId,
         action: `Order updated: ${Object.keys(updatePayload).join(', ')}`,
@@ -5823,12 +7976,20 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
         timestamp: new Date().toISOString(),
         requestId: (req.headers['x-request-id'] as string) || `req_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`
       };
-      await saveDocReliable("order_audit_logs", `audit_${orderId}_${Date.now()}`, auditEntry).catch(() => {});
+
+      const batch = adminDb.batch();
+      batch.update(orderRef, updatePayload);
+      batch.set(adminDb.collection("order_audit_logs").doc(auditId), auditEntry);
+      await batch.commit();
 
       return res.json({ success: true, message: "Order status updated securely", updatedFields: Object.keys(updatePayload) });
     } catch (err: any) {
       console.error("Error securely updating order status:", err);
-      return res.status(500).json({ error: getFriendlyServerErrorMessage(err) });
+      const isPermOrUnavailable = err?.code === 7 || err?.code === 14 || String(err?.message || '').includes('PERMISSION_DENIED');
+      return res.status(isPermOrUnavailable ? 503 : 500).json({
+        success: false,
+        error: isPermOrUnavailable ? "تعذر تحديث حالة الطلب حالياً، يرجى المحاولة لاحقاً." : getFriendlyServerErrorMessage(err)
+      });
     }
   });
 
@@ -6072,8 +8233,9 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
         console.warn("Could not query Firestore for live products in create-order:", fsErr);
       }
 
-      // 6. Fetch and validate coupon if provided
+      // 6. Fetch and validate coupon if provided (including usageLimit, usedCount, perUserLimit, and userId ownership)
       let verifiedCoupon: Coupon | null = null;
+      let verifiedCouponDocId: string | null = null;
       const targetCouponCode = String(appliedCoupon || couponCode || '').trim().toUpperCase();
       if (targetCouponCode) {
         try {
@@ -6083,11 +8245,40 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
             .get();
           
           if (!couponQuery.empty) {
-            verifiedCoupon = couponQuery.docs[0].data() as Coupon;
+            verifiedCouponDocId = couponQuery.docs[0].id;
+            verifiedCoupon = { id: verifiedCouponDocId, ...couponQuery.docs[0].data() } as Coupon;
           } else {
             const docSnap = await adminDb.collection("coupons").doc(targetCouponCode).get();
             if (docSnap.exists) {
-              verifiedCoupon = docSnap.data() as Coupon;
+              verifiedCouponDocId = docSnap.id;
+              verifiedCoupon = { id: verifiedCouponDocId, ...docSnap.data() } as Coupon;
+            }
+          }
+
+          if (verifiedCoupon) {
+            // Validate userId binding
+            if (verifiedCoupon.userId && verifiedCoupon.userId !== finalUserId) {
+              return res.status(403).json({ error: "كود الخصم هذا مخصص لحساب مستخدم آخر." });
+            }
+            // Validate global usageLimit vs usedCount
+            if (
+              typeof verifiedCoupon.usageLimit === 'number' &&
+              verifiedCoupon.usageLimit > 0 &&
+              (Number(verifiedCoupon.usedCount) || 0) >= verifiedCoupon.usageLimit
+            ) {
+              return res.status(400).json({ error: "تم استنفاد الحد الأقصى لاستخدام كود الخصم هذا." });
+            }
+            // Validate perUserLimit
+            if (typeof verifiedCoupon.perUserLimit === 'number' && verifiedCoupon.perUserLimit > 0) {
+              const usedByMap = (verifiedCoupon as any).usedBy || {};
+              const userUsedCount = finalUserId ? (Number(usedByMap[finalUserId]) || 0) : 0;
+              if (!finalUserId || userUsedCount >= verifiedCoupon.perUserLimit) {
+                return res.status(400).json({
+                  error: !finalUserId
+                    ? "يرجى تسجيل الدخول لاستخدام كود الخصم هذا."
+                    : "لقد استنفدت الحد الأقصى المسموح به لاستخدام كود الخصم هذا."
+                });
+              }
             }
           }
         } catch (cErr) {
@@ -6154,9 +8345,9 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
         }
       }
 
-      // 9. Determine authoritative unique orderId
+      // 9. Determine authoritative unique orderId (minimum 10 characters)
       let finalOrderId = String(id || '').trim().replace('#', '');
-      if (!finalOrderId || finalOrderId.length < 3) {
+      if (!finalOrderId || finalOrderId.length < 10) {
         finalOrderId = await generateServerUniqueOrderId();
       } else {
         try {
@@ -6194,14 +8385,16 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
       const primaryDesignName = primaryFileItem?.fileName || `${finalOrderId}_${cleanCustomerSlug}_design.pdf`;
       const computedAddress = detailedAddress || `${street || ''} ${neighborhood || ''} ${district || ''} ${city || ''}`.trim() || 'العنوان الافتراضي';
 
-      // 11. Build the authentic Order object
+      // 11. Build the authentic Order object with random trackingToken
       const guestSessionId = isGuestOrder ? (orderPayload.guestSessionId || `gst_${Date.now()}_${crypto.randomBytes(6).toString('hex')}`) : undefined;
+      const trackingToken = crypto.randomBytes(16).toString('hex');
 
       const finalOrder: Order = {
         id: finalOrderId,
         userId: finalUserId,
         isGuest: isGuestOrder,
         idempotencyKey: idempotencyKey || undefined,
+        trackingToken,
         customerName: cleanCustName,
         customerPhone: cleanPhone,
         customerEmail: cleanEmail,
@@ -6256,17 +8449,41 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
         (finalOrder as any).guestSessionId = guestSessionId;
       }
 
-      // 12. Write Order + Loyalty Points + Stock Deduction atomically via Firestore Transaction (with fallback)
+      // 12. Write Order + Loyalty Points + Stock Deduction + Coupon Usage Increment atomically via Firestore Transaction (with fallback)
       let transactionSucceeded = false;
+      let couponExhaustedInTx = false;
       try {
         await adminDb.runTransaction(async (t) => {
           const orderRef = adminDb.collection("orders").doc(finalOrderId);
           let userRef: FirebaseFirestore.DocumentReference | null = null;
           let userSnap: FirebaseFirestore.DocumentSnapshot | null = null;
+          let couponRef: FirebaseFirestore.DocumentReference | null = null;
+          let couponSnap: FirebaseFirestore.DocumentSnapshot | null = null;
 
           if (finalUserId && !isGuestOrder) {
             userRef = adminDb.collection("users").doc(String(finalUserId));
             userSnap = await t.get(userRef);
+          }
+
+          if (verifiedCoupon && verifiedCouponDocId && recalc.discountAmount > 0) {
+            couponRef = adminDb.collection("coupons").doc(verifiedCouponDocId);
+            couponSnap = await t.get(couponRef);
+            if (couponSnap.exists) {
+              const cData = couponSnap.data() || {};
+              const currentUsedCount = Number(cData.usedCount) || 0;
+              if (typeof cData.usageLimit === 'number' && cData.usageLimit > 0 && currentUsedCount >= cData.usageLimit) {
+                couponExhaustedInTx = true;
+                throw new Error("COUPON_USAGE_LIMIT_EXCEEDED");
+              }
+              if (typeof cData.perUserLimit === 'number' && cData.perUserLimit > 0) {
+                const usedByMap = cData.usedBy || {};
+                const userUsedCount = finalUserId ? (Number(usedByMap[finalUserId]) || 0) : 0;
+                if (!finalUserId || userUsedCount >= cData.perUserLimit) {
+                  couponExhaustedInTx = true;
+                  throw new Error("COUPON_PER_USER_LIMIT_EXCEEDED");
+                }
+              }
+            }
           }
 
           // Read product docs for stock deduction
@@ -6283,6 +8500,24 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
 
           // Write order
           t.set(orderRef, cleanUndefined(finalOrder));
+
+          // Atomically increment coupon usedCount and usedBy[finalUserId]
+          if (couponRef && couponSnap && couponSnap.exists) {
+            const cData = couponSnap.data() || {};
+            const nextUsedCount = (Number(cData.usedCount) || 0) + 1;
+            const couponUpdates: Record<string, any> = {
+              usedCount: nextUsedCount,
+              lastUsedAt: nowIso
+            };
+            if (finalUserId) {
+              const prevUsedBy = cData.usedBy && typeof cData.usedBy === 'object' ? cData.usedBy : {};
+              couponUpdates.usedBy = {
+                ...prevUsedBy,
+                [finalUserId]: (Number(prevUsedBy[finalUserId]) || 0) + 1
+              };
+            }
+            t.set(couponRef, couponUpdates, { merge: true });
+          }
 
           // Update loyalty points atomically
           if (userRef && userSnap && userSnap.exists) {
@@ -6304,11 +8539,22 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
         });
         transactionSucceeded = true;
       } catch (txErr: any) {
-        // Fallback when running in preview without linked Admin service account:
-        // Flag order with needsStockReview=true and log explicitly so it is NEVER swallowed silently
+        if (couponExhaustedInTx) {
+          return res.status(400).json({
+            error: "تم استنفاد الحد الأقصى لاستخدام كود الخصم هذا قبل إتمام الطلب."
+          });
+        }
+        // Fallback via Admin SDK only if transaction failed transiently (never Web SDK, never silent success)
         finalOrder.needsStockReview = true;
         const txErrorMessage = String(txErr?.message || txErr);
-        console.warn(`⚠️ [Order Transaction Fallback] Order #${finalOrderId} saved with needsStockReview=true:`, txErrorMessage);
+        console.warn(`⚠️ [Order Transaction Fallback] Order #${finalOrderId} attempting direct Admin SDK write:`, txErrorMessage);
+        const directOrderSaved = await saveDocReliable("orders", finalOrderId, finalOrder);
+        if (!directOrderSaved) {
+          return res.status(503).json({
+            success: false,
+            error: "تعذر حفظ الطلب حالياً، يرجى المحاولة لاحقاً"
+          });
+        }
         await recordSecurityIncident("ORDER_TRANSACTION_FALLBACK", {
           orderId: finalOrderId,
           error: txErrorMessage,
@@ -6320,42 +8566,40 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
           user: cleanCustName || "system",
           timestamp: nowIso,
           details: `Order #${finalOrderId} transaction fallback triggered: ${txErrorMessage}`
-        }).catch(() => {});
-        await saveDocReliable("orders", finalOrderId, finalOrder);
+        });
       }
 
-      console.log(`✅ [Server Order] Order #${finalOrderId} securely created in Firestore (tx=${transactionSucceeded}) with total: ${finalOrder.totalAmount} TL`);
+      console.log(`✅ [Server Order] Order #${finalOrderId} securely persisted in Firestore (tx=${transactionSucceeded}) with total: ${finalOrder.totalAmount} TL`);
 
-      // 13. Persist Idempotency Key record
+      // 13. Persist Idempotency Key record ONLY after confirmed Firestore save
       if (idempotencyKey) {
-        idempotencyStore.set(idempotencyKey, {
-          order: finalOrder,
-          orderId: finalOrderId,
-          timestamp: Date.now()
-        });
-        saveDocReliable("idempotency_keys", idempotencyKey, {
+        const idemSaved = await saveDocReliable("idempotency_keys", idempotencyKey, {
           orderId: finalOrderId,
           order: finalOrder,
           createdAt: nowIso
-        }).catch(() => {});
+        });
+        if (idemSaved) {
+          idempotencyStore.set(idempotencyKey, {
+            order: finalOrder,
+            orderId: finalOrderId,
+            timestamp: Date.now()
+          });
+        }
       }
 
-      // 15. Record system activity log
-      try {
-        const actRef = adminDb.collection("activity_logs").doc();
-        await actRef.set({
-          id: actRef.id,
-          action: `🛍️ تم إنشاء طلب جديد #${finalOrderId} بقيمة ${finalOrder.totalAmount} TL${isGuestOrder ? ' (طلب زائر)' : ''}`,
-          user: cleanCustName,
-          timestamp: nowIso,
-          details: `عميل: ${cleanCustName} (${cleanPhone}) | المجموع: ${finalOrder.totalAmount} TL | عناصر: ${processedItems.length}${isGuestOrder ? ' | ضيف' : ''}`
-        });
-      } catch (_) {}
+      // 15. Record system activity log (best-effort after confirmed order save)
+      await addDocReliable("activity_logs", {
+        action: `🛍️ تم إنشاء طلب جديد #${finalOrderId} بقيمة ${finalOrder.totalAmount} TL${isGuestOrder ? ' (طلب زائر)' : ''}`,
+        user: cleanCustName,
+        timestamp: nowIso,
+        details: `عميل: ${cleanCustName} (${cleanPhone}) | المجموع: ${finalOrder.totalAmount} TL | عناصر: ${processedItems.length}${isGuestOrder ? ' | ضيف' : ''}`
+      });
 
       return res.json({
         success: true,
         order: finalOrder,
         orderId: finalOrderId,
+        trackingToken,
         guestSessionId: guestSessionId || undefined
       });
     } catch (err: any) {
@@ -6574,8 +8818,15 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
           return res.status(403).json({ error: "Order confirmation window (15 minutes) has expired." });
         }
 
-        if (orderData.userId && callerUid && orderData.userId !== callerUid) {
-          return res.status(403).json({ error: "Forbidden: Order belongs to another user." });
+        if (orderData.userId) {
+          if (callerUid !== orderData.userId) {
+            return res.status(403).json({ error: "Forbidden: Order belongs to another user." });
+          }
+        } else {
+          const providedToken = req.body?.token || req.body?.trackingToken || req.body?.order?.trackingToken || req.query?.token || req.headers['x-order-token'];
+          if (!verifyOrderTrackingToken(orderData.trackingToken, providedToken)) {
+            return res.status(403).json({ error: "Forbidden: valid tracking token required for guest order." });
+          }
         }
       }
 
@@ -6815,12 +9066,12 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
       return res.json({ success: true, data: sendResult.data, sandboxNotice: sendResult.sandboxNotice });
     } catch (err: any) {
       console.warn("Handled error in send-email API:", err?.message || err);
-      return res.json({ success: false, error: err.message || "Failed to dispatch email" });
+      return res.json({ success: false, error: "Failed to dispatch email" });
     }
   });
 
-  // 🛡️ Admin Order Alert Email Route (separated from public send-email, requires admin privileges)
-  app.post("/api/admin/send-alert", requireAdmin, async (req, res) => {
+  // 🛡️ Admin Order Alert Email Route (separated from public send-email, requires sales/support/super_admin privileges)
+  app.post("/api/admin/send-alert", requireRoles(['sales', 'support']), async (req, res) => {
     try {
       const { order, lang, subject: customSubject } = req.body || {};
       if (!order || !order.id) {
@@ -6853,12 +9104,12 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
       return res.json({ success: sendResult.success, data: sendResult.data });
     } catch (err: any) {
       console.warn("Handled error in /api/admin/send-alert:", err?.message || err);
-      return res.json({ success: false, error: err.message || "Failed to send admin alert" });
+      return res.json({ success: false, error: "Failed to send admin alert" });
     }
   });
 
-  // API Route to send shipping tracking notification via Resend (Admin Only)
-  app.post("/api/send-shipping-email", requireAdmin, async (req, res) => {
+  // API Route to send shipping tracking notification via Resend (Sales/Support/Super Admin Only)
+  app.post("/api/send-shipping-email", requireRoles(['sales', 'support']), async (req, res) => {
     try {
       const { order, lang, carrier, trackingNumber } = req.body;
       if (!order) {
@@ -6997,12 +9248,12 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
       return res.json({ success: true, data: sendResult.data, sandboxNotice: sendResult.sandboxNotice });
     } catch (err: any) {
       console.warn("Handled error in send-shipping-email API:", err?.message || err);
-      return res.json({ success: false, error: err.message || "Failed to dispatch shipping email" });
+      return res.json({ success: false, error: "Failed to dispatch shipping email" });
     }
   });
 
-  // API Route to send order status updates via Resend (Admin Only)
-  app.post("/api/send-status-email", requireAdmin, async (req, res) => {
+  // API Route to send order status updates via Resend (Sales/Support/Super Admin Only)
+  app.post("/api/send-status-email", requireRoles(['sales', 'support']), async (req, res) => {
     try {
       const { order, lang, status } = req.body;
       if (!order) {
@@ -7126,7 +9377,7 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
       return res.json({ success: true, data: sendResult.data, sandboxNotice: sendResult.sandboxNotice });
     } catch (err: any) {
       console.warn("Handled error in send-status-email API:", err?.message || err);
-      return res.json({ success: false, error: err.message || "Failed to dispatch status email" });
+      return res.json({ success: false, error: "Failed to dispatch status email" });
     }
   });
 
@@ -7227,16 +9478,17 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
 
       const standardPurgeCollections = [
         // Notifications
-        'user_notifications', 'promo_notifications', 'admin_notifications',
-        // Orders & Checkout & Payments
+        'user_notifications', 'promo_notifications', 'admin_notifications', 'notifications',
+        // Orders & Checkout & Payments & Financials
         'orders', 'order_audit_logs', 'idempotency_keys', 'payment_sessions', 'payment_events', 'designRequests',
+        'expenses', 'financials', 'promotions', 'shared_collections', 'driverLocations',
         // Communications & Support
-        'complaints', 'contact_messages', 'support_messages', 'manager_questions', 'chatLogs',
+        'complaints', 'contact_messages', 'support_messages', 'messages', 'manager_questions', 'chatLogs',
         // Reviews, Carts, Favorites
-        'productReviews', 'carts', 'favorites',
+        'productReviews', 'reviews', 'carts', 'abandonedCarts', 'favorites',
         // Logs & Analytics
         'activity_logs', 'system_logs', 'security_audit_logs', 'search_logs', 'spin_wheel_history',
-        'saas_subscription_logs', 'subscription_requests', 'site_stats', 'products_backups', 'order_counters'
+        'saas_subscription_logs', 'subscription_requests', 'subscriptionRequests', 'site_stats', 'products_backups', 'order_counters'
       ];
 
       const optionalCollections = ['products', 'coupons', 'curated_bundles', 'portfolio'];
@@ -7343,7 +9595,7 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
       });
     } catch (err: any) {
       console.error("Error generating dummy data preview:", err);
-      return res.status(500).json({ error: err.message || "Failed to preview dummy data" });
+      return res.status(500).json({ error: "Failed to preview dummy data" });
     }
   });
 
@@ -7356,8 +9608,9 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
 
       const collectionsToBackup = [
         'orders', 'order_audit_logs', 'payment_sessions', 'payment_events',
-        'complaints', 'contact_messages', 'support_messages', 'productReviews',
-        'carts', 'favorites', 'activity_logs', 'system_logs', 'site_stats',
+        'expenses', 'financials', 'promotions', 'shared_collections',
+        'complaints', 'contact_messages', 'support_messages', 'productReviews', 'reviews',
+        'carts', 'abandonedCarts', 'favorites', 'activity_logs', 'system_logs', 'site_stats',
         'products', 'coupons', 'curated_bundles', 'portfolio'
       ];
 
@@ -7405,22 +9658,40 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
       const adminOk = await isAdminDbAvailable();
 
       const deleteProducts = req.body?.deleteProducts === true;
+      const deleteOrders = req.body?.deleteOrders !== false;
+      const deleteFinancials = req.body?.deleteFinancials !== false;
+      const deletePromotions = req.body?.deletePromotions !== false;
+      const deleteNotifications = req.body?.deleteNotifications !== false;
+      const deleteCommunications = req.body?.deleteCommunications !== false;
+      const deleteReviewsAndCarts = req.body?.deleteReviewsAndCarts !== false;
+      const deleteLogsAndStats = req.body?.deleteLogsAndStats !== false;
+      const resetCounters = req.body?.resetCounters !== false;
+      const deleteDummyCustomers = req.body?.deleteDummyCustomers !== false;
       const deleteCoupons = req.body?.deleteCoupons === true;
       const deleteBundles = req.body?.deleteBundles === true;
       const deletePortfolio = req.body?.deletePortfolio === true;
 
       const targetCollections = [
         // 1. Notifications
-        'user_notifications', 'promo_notifications', 'admin_notifications',
+        ...(deleteNotifications ? ['user_notifications', 'promo_notifications', 'admin_notifications', 'notifications'] : []),
         // 2. Orders & Checkout & Payments
-        'orders', 'order_audit_logs', 'idempotency_keys', 'payment_sessions', 'payment_events', 'designRequests',
-        // 3. Communications & Messages
-        'complaints', 'contact_messages', 'support_messages', 'manager_questions', 'chatLogs',
-        // 4. Reviews & Carts
-        'productReviews', 'carts', 'favorites',
-        // 5. Logs & History & Analytics
-        'activity_logs', 'system_logs', 'security_audit_logs', 'search_logs', 'spin_wheel_history',
-        'saas_subscription_logs', 'subscription_requests', 'site_stats', 'products_backups', 'order_counters',
+        ...(deleteOrders ? ['orders', 'order_audit_logs', 'idempotency_keys', 'payment_sessions', 'payment_events', 'designRequests'] : []),
+        // 3. Financials & Expenses
+        ...(deleteFinancials ? ['expenses', 'financials'] : []),
+        // 4. Promotions & Shared Collections
+        ...(deletePromotions ? ['promotions', 'shared_collections'] : []),
+        // 5. Communications & Messages
+        ...(deleteCommunications ? ['complaints', 'contact_messages', 'support_messages', 'messages', 'manager_questions', 'chatLogs'] : []),
+        // 6. Reviews & Carts
+        ...(deleteReviewsAndCarts ? ['productReviews', 'reviews', 'carts', 'abandonedCarts', 'favorites'] : []),
+        // 7. Logs & History & Analytics
+        ...(deleteLogsAndStats ? [
+          'activity_logs', 'system_logs', 'security_audit_logs', 'search_logs', 'spin_wheel_history',
+          'saas_subscription_logs', 'subscription_requests', 'subscriptionRequests', 'site_stats', 'products_backups', 'driverLocations'
+        ] : []),
+        // 8. Counters
+        ...(resetCounters ? ['order_counters'] : []),
+        // 9. Catalog / Marketing optional groups
         ...(deleteProducts ? ['products'] : []),
         ...(deleteCoupons ? ['coupons'] : []),
         ...(deleteBundles ? ['curated_bundles'] : []),
@@ -7478,6 +9749,9 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
             if (!restDocs || restDocs.length === 0) break;
             let passDeleted = 0;
             for (const d of restDocs) {
+              if (colName === 'products' && d.resourceName) {
+                await deleteFirestoreResourceViaRest(`${d.resourceName}/private_financials/costs`, callerIdToken).catch(() => {});
+              }
               const ok = await deleteFirestoreResourceViaRest(d.resourceName, callerIdToken);
               if (ok) {
                 colDeleted++;
@@ -7492,93 +9766,95 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
         totalDeleted += colDeleted;
       }
 
-      // B. Purge dummy customer accounts (strictly preserving super_admin, employees, and fotoalaa21@gmail.com)
+      // B. Purge dummy customer accounts ONLY if selected (strictly preserving super_admin, employees, and fotoalaa21@gmail.com)
       let customersDeleted = 0;
       const staffIdentifiers = new Set<string>(['fotoalaa21@gmail.com']);
 
-      if (adminOk) {
-        const empSnap = await safeAdminDb(() => adminDb.collection('employees').get());
-        if (empSnap) {
-          empSnap.docs.forEach(d => {
-            const data = d.data();
-            if (data.email) staffIdentifiers.add(String(data.email).toLowerCase().trim());
-            if (data.phone) staffIdentifiers.add(String(data.phone).trim());
-          });
-        }
-
-        const userSnap = await safeAdminDb(() => adminDb.collection('users').get());
-        if (userSnap) {
-          let batch = adminDb.batch();
-          let inBatch = 0;
-
-          for (const doc of userSnap.docs) {
-            const data = doc.data();
-            const email = String(data.email || '').toLowerCase().trim();
-            const phone = String(data.phone || '').trim();
-            const role = data.role;
-            const isAdmin = data.isAdmin === true || data.admin === true || role === 'super_admin' || role === 'admin';
-            const isStaff = ['super_admin', 'admin', 'sales', 'production', 'finance', 'support', 'content_manager', 'warehouse', 'viewer'].includes(role);
-
-            // 🛡️ STRICT WHITELIST GUARD: Never delete super_admin, staff, employees, or applet owner!
-            if (isAdmin || isStaff || staffIdentifiers.has(email) || (phone && staffIdentifiers.has(phone)) || email === 'fotoalaa21@gmail.com') {
-              continue;
-            }
-
-            batch.delete(doc.ref);
-            customersDeleted++;
-            inBatch++;
-
-            const uid = doc.id || data.uid;
-            if (uid && email !== 'fotoalaa21@gmail.com') {
-              adminAuth.deleteUser(uid).catch(() => {});
-            }
-
-            if (inBatch >= batchLimit) {
-              await batch.commit();
-              batch = adminDb.batch();
-              inBatch = 0;
-            }
+      if (deleteDummyCustomers) {
+        if (adminOk) {
+          const empSnap = await safeAdminDb(() => adminDb.collection('employees').get());
+          if (empSnap) {
+            empSnap.docs.forEach(d => {
+              const data = d.data();
+              if (data.email) staffIdentifiers.add(String(data.email).toLowerCase().trim());
+              if (data.phone) staffIdentifiers.add(String(data.phone).trim());
+            });
           }
 
-          if (inBatch > 0) {
-            await batch.commit();
-          }
-        }
-      } else if (callerIdToken) {
-        const restEmps = await fetchCollectionViaRest('employees', callerIdToken, 300);
-        if (restEmps) {
-          restEmps.forEach(d => {
-            if (d.data.email) staffIdentifiers.add(String(d.data.email).toLowerCase().trim());
-            if (d.data.phone) staffIdentifiers.add(String(d.data.phone).trim());
-          });
-        }
-        const restUsers = await fetchCollectionViaRest('users', callerIdToken, 500);
-        if (restUsers) {
-          for (const d of restUsers) {
-            const data = d.data;
-            const email = String(data.email || '').toLowerCase().trim();
-            const phone = String(data.phone || '').trim();
-            const role = data.role;
-            const isAdmin = data.isAdmin === true || data.admin === true || role === 'super_admin' || role === 'admin';
-            const isStaff = ['super_admin', 'admin', 'sales', 'production', 'finance', 'support', 'content_manager', 'warehouse', 'viewer'].includes(role);
+          const userSnap = await safeAdminDb(() => adminDb.collection('users').get());
+          if (userSnap) {
+            let batch = adminDb.batch();
+            let inBatch = 0;
 
-            if (isAdmin || isStaff || staffIdentifiers.has(email) || (phone && staffIdentifiers.has(phone)) || email === 'fotoalaa21@gmail.com') {
-              continue;
-            }
+            for (const doc of userSnap.docs) {
+              const data = doc.data();
+              const email = String(data.email || '').toLowerCase().trim();
+              const phone = String(data.phone || '').trim();
+              const role = data.role;
+              const isAdmin = data.isAdmin === true || data.admin === true || role === 'super_admin' || role === 'admin';
+              const isStaff = ['super_admin', 'admin', 'sales', 'production', 'finance', 'support', 'content_manager', 'warehouse', 'viewer'].includes(role);
 
-            const ok = await deleteFirestoreResourceViaRest(d.resourceName, callerIdToken);
-            if (ok) {
+              // 🛡️ STRICT WHITELIST GUARD: Never delete super_admin, staff, employees, or applet owner!
+              if (isAdmin || isStaff || staffIdentifiers.has(email) || (phone && staffIdentifiers.has(phone)) || email === 'fotoalaa21@gmail.com') {
+                continue;
+              }
+
+              batch.delete(doc.ref);
               customersDeleted++;
+              inBatch++;
+
+              const uid = doc.id || data.uid;
+              if (uid && email !== 'fotoalaa21@gmail.com') {
+                adminAuth.deleteUser(uid).catch(() => {});
+              }
+
+              if (inBatch >= batchLimit) {
+                await batch.commit();
+                batch = adminDb.batch();
+                inBatch = 0;
+              }
+            }
+
+            if (inBatch > 0) {
+              await batch.commit();
+            }
+          }
+        } else if (callerIdToken) {
+          const restEmps = await fetchCollectionViaRest('employees', callerIdToken, 300);
+          if (restEmps) {
+            restEmps.forEach(d => {
+              if (d.data.email) staffIdentifiers.add(String(d.data.email).toLowerCase().trim());
+              if (d.data.phone) staffIdentifiers.add(String(d.data.phone).trim());
+            });
+          }
+          const restUsers = await fetchCollectionViaRest('users', callerIdToken, 500);
+          if (restUsers) {
+            for (const d of restUsers) {
+              const data = d.data;
+              const email = String(data.email || '').toLowerCase().trim();
+              const phone = String(data.phone || '').trim();
+              const role = data.role;
+              const isAdmin = data.isAdmin === true || data.admin === true || role === 'super_admin' || role === 'admin';
+              const isStaff = ['super_admin', 'admin', 'sales', 'production', 'finance', 'support', 'content_manager', 'warehouse', 'viewer'].includes(role);
+
+              if (isAdmin || isStaff || staffIdentifiers.has(email) || (phone && staffIdentifiers.has(phone)) || email === 'fotoalaa21@gmail.com') {
+                continue;
+              }
+
+              const ok = await deleteFirestoreResourceViaRest(d.resourceName, callerIdToken);
+              if (ok) {
+                customersDeleted++;
+              }
             }
           }
         }
+
+        report['dummy_customers'] = customersDeleted;
+        totalDeleted += customersDeleted;
       }
 
-      report['dummy_customers'] = customersDeleted;
-      totalDeleted += customersDeleted;
-
-      // C. Reset order and invoice counters
-      if (adminOk) {
+      // C. Reset order and invoice counters ONLY if selected
+      if (resetCounters && adminOk) {
         await safeAdminDb(() =>
           adminDb.collection('site_config').doc('order_counters').set({
             lastOrderNumber: 1000,
@@ -7593,14 +9869,16 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
 
       return res.json({
         success: true,
-        message: "تم مسح كافة البيانات التجريبية بنجاح بدفعات آمنة مع حماية المنتجات والمشرفين والإعدادات.",
+        message: deleteProducts
+          ? "تم مسح كافة المنتجات وتكاليفها والفواتير والمصروفات والبيانات التجريبية بنجاح مع حماية المشرفين والإعدادات."
+          : "تم مسح كافة البيانات التجريبية بنجاح بدفعات آمنة مع حماية المنتجات والمشرفين والإعدادات.",
         report,
         totalDeleted,
         timestamp: new Date().toISOString()
       });
     } catch (err: any) {
       console.error("Error purging dummy data:", err);
-      return res.status(500).json({ error: err.message || "Failed to purge dummy data" });
+      return res.status(500).json({ error: "Failed to purge dummy data" });
     }
   });
 
@@ -8076,7 +10354,8 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
           return res.json({ success: true, latency: Date.now() - startTime, message: "تم التحقق بنجاح" });
       }
     } catch (err: any) {
-      return res.status(500).json({ success: false, message: err.message || "خطأ في فحص المفتاح" });
+      console.error("Error testing connection key:", err);
+      return res.status(500).json({ success: false, message: "خطأ في فحص المفتاح" });
     }
   });
 
@@ -8191,7 +10470,7 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
       return await runOsmFallback(lat, lng, res);
     } catch (err: any) {
       console.error("Reverse geocoding error:", err);
-      return res.status(500).json({ success: false, message: err.message || "Geocoding error" });
+      return res.status(500).json({ success: false, message: "Geocoding error" });
     }
   });
 
@@ -8445,19 +10724,35 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
   });
 
   // Vite middleware setup for full development and production support
+  let viteServerRef: Awaited<ReturnType<typeof createViteServer>> | null = null;
+
   if (process.env.NODE_ENV !== "production") {
-    const vite = await createViteServer({
+    const viteReadyPromise = createViteServer({
       server: {
         middlewareMode: true,
         host: HOST,
-        port: PORT,
         allowedHosts: true as const,
         hmr: false,
         ws: false as const,
       },
       appType: "spa",
+    }).then((vite) => {
+      viteServerRef = vite;
+      return vite;
     });
-    app.use(vite.middlewares);
+
+    viteReadyPromise.catch((err) => {
+      console.error("⚠️ Failed to initialize Vite dev middleware:", err);
+    });
+
+    app.use(async (req, res, next) => {
+      try {
+        const vite = viteServerRef || (await viteReadyPromise);
+        return vite.middlewares(req, res, next);
+      } catch (err) {
+        return next(err);
+      }
+    });
   } else {
     const distPath = path.join(process.cwd(), 'dist');
     app.use('/assets', express.static(path.join(distPath, 'assets'), {
@@ -8496,6 +10791,23 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
       console.error("⚠️ Server listen error:", err);
     }
   });
+
+  const gracefulShutdown = async () => {
+    try {
+      if (viteServerRef) {
+        await viteServerRef.close();
+      }
+    } catch (_) {}
+    server.close(() => {
+      process.exit(0);
+    });
+    setTimeout(() => process.exit(0), 2000).unref();
+  };
+
+  process.once('SIGTERM', gracefulShutdown);
+  process.once('SIGINT', gracefulShutdown);
 }
 
-startServer();
+startServer().catch((err) => {
+  console.error("⚠️ Fatal error during startServer:", err);
+});

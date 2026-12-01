@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Lang, SharedCollection, CartItem } from '../types';
 import { getSharedCollectionFromFirestore } from '../firebaseService';
 import { CONTACT_INFO } from '../constants';
+import { getSafeImageSrc } from '../utils/productImageHelper';
 
 interface SharedCartPageProps {
   lang: Lang;
@@ -202,7 +203,7 @@ export const SharedCartPage: React.FC<SharedCartPageProps> = ({
               className="bg-slate-50/80 border border-slate-200/80 rounded-2xl p-3.5 flex items-center gap-3.5 hover:border-slate-300 transition"
             >
               <img 
-                src={item.image} 
+                src={getSafeImageSrc(item.image)} 
                 alt={item.productName} 
                 className="w-16 h-16 sm:w-20 sm:h-20 rounded-xl object-cover border border-slate-200/90 shrink-0 bg-white" loading="lazy" decoding="async" />
 

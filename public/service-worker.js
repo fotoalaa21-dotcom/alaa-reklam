@@ -101,7 +101,10 @@ self.addEventListener('fetch', (event) => {
     url.pathname.includes('hot-update') ||
     url.pathname.includes('__aistudio_internal') ||
     url.pathname.startsWith('/src/') ||
-    url.pathname.startsWith('/node_modules/')
+    url.pathname.startsWith('/node_modules/') ||
+    /\.(tsx?|jsx?|mts)(\?|$)/i.test(url.pathname) ||
+    url.searchParams.has('v') ||
+    url.searchParams.has('t')
   ) {
     return; // Let browser fetch directly from server without SW interference
   }

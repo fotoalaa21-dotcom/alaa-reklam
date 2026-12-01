@@ -5,7 +5,9 @@ import { getSiteConfigFromFirestore } from '../firebaseService';
 interface FAQSectionProps {
   lang: Lang;
   onContactClick?: () => void;
+  onViewAllClick?: () => void;
   siteConfig?: SiteConfig;
+  compact?: boolean;
 }
 
 const FAQ_ITEMS: SiteFAQItem[] = [
@@ -27,14 +29,14 @@ const FAQ_ITEMS: SiteFAQItem[] = [
     id: 'faq-3',
     qAr: 'كم تستغرق عملية التجهيز والطباعة والشحن؟',
     qTr: 'Üretim, baskı ve kargo süreci ne kadar sürer?',
-    aAr: 'تستغرق المراجعة الفنية والطباعة والقص الرقمي من 24 إلى 48 ساعة عمل. بعد التسليم لشركة الشحن أو سائق التوصيل الخاص بِنَا، تصل الطلبات خلال 1 إلى 3 أيام عمل حسب ولايتك ومنطقتك.',
+    aAr: 'تستغرق المراجعة الفنية والطباعة والقص الرقمي من 24 إلى 48 ساعة عمل. بعد التسليم لشركة الشحن أو سائق التوصيل الخاص بنا، تصل الطلبات خلال 1 إلى 3 أيام عمل حسب ولايتك ومنطقتك.',
     aTr: 'Teknik kontrol, baskı ve kesim işlemleri 24-48 iş saati sürer. Kargoya teslim edildikten sonra adresinize ulaşması 1-3 iş günü alır.'
   },
   {
     id: 'faq-4',
     qAr: 'هل توفرون خدمة تصميم الجرافيك واللوغو من الصفر؟',
     qTr: 'Tasarımım yoksa sıfırdan grafik tasarım hizmeti sunuyor musunuz?',
-    aAr: 'نعم! يضم فريق "شركة علاء الإعلانية" مصممين محترفين جاهزين لمساعدتك في ابتشار الهويات البصرية، شعارات الشركات (Logo)، الكروت الشخصية، البروشورات واللوحات النيون من الصفر لتجعل مشروعك يبرز بتميز.',
+    aAr: 'نعم! يضم فريق "شركة علاء الإعلانية" مصممين محترفين جاهزين لمساعدتك في ابتكار الهويات البصرية، شعارات الشركات (Logo)، الكروت الشخصية، البروشورات واللوحات الإعلانية من الصفر لتجعل مشروعك يبرز بتميز.',
     aTr: 'Evet! Alaa Reklam profesyonel tasarım ekibimiz, kurumsal kimlik, logo, kartvizit, broşür ve ışıklı tabela tasarımlarınızı sıfırdan hazırlamak için hazır beklemektedir.'
   },
   {
@@ -63,7 +65,7 @@ const FAQ_ITEMS: SiteFAQItem[] = [
     qAr: 'هل تصدرون فواتير ضريبية رسمية للشركات والأفراد؟',
     qTr: 'Resmi e-Fatura veya e-Arşiv faturası kesiyor musunuz?',
     aAr: 'نعم، شركة علاء ريكلام مسجلة رسمياً، ونقوم بإصدار فاتورة إلكترونية رسمية (e-Fatura / e-Arşiv) معتمدة تتضمن الرقم الضريبي وتصلك إلى بريدك الإلكتروني مع الشحنة.',
-    aTr: 'Evet, Alaa Reklam Türkiye\'de resmi kayıtlı bir limited şirketidir. Tüm siparişleriniz için Vergi Kimlik Numarası içeren resmi e-Fatura / e-Arşiv düzenlenmektedir.'
+    aTr: 'Evet, Alaa Reklam Türkiye\'de resmi kayıtlı bir şirkettir. Tüm siparişleriniz için Vergi Kimlik Numarası içeren resmi e-Fatura / e-Arşiv düzenlenmektedir.'
   },
   {
     id: 'faq-9',
@@ -81,61 +83,191 @@ const FAQ_ITEMS: SiteFAQItem[] = [
   }
 ];
 
-export const FAQSection: React.FC<FAQSectionProps> = ({ lang, onContactClick, siteConfig }) => {
+export const FAQSection: React.FC<FAQSectionProps> = ({
+  lang,
+  onContactClick,
+  onViewAllClick,
+  siteConfig,
+  compact = false,
+}) => {
   const isAr = lang === 'ar';
-  // Default open first item for immediate UX feedback
+  const isEn = lang === 'en';
+  const pick = (ar: string, tr: string, en: string) => (isAr ? ar : isEn ? en : tr);
+
+  const [openId, setOpenId] = useState<string | null>(compact ? 'faq-1' : 'faq-1');
   const [openIds, setOpenIds] = useState<Record<string, boolean>>({ 'faq-1': true });
   const [searchQuery, setSearchQuery] = useState<string>('');
-  const [dynamicFAQs, setDynamicFAQs] = useState<SiteFAQItem[]>(siteConfig?.faq?.items || FAQ_ITEMS);
+  const [dynamicFAQs, setDynamicFAQs] = useState<SiteFAQItem[]>(
+    siteConfig?.faq?.items && siteConfig.faq.items.length > 0 ? siteConfig.faq.items : FAQ_ITEMS
+  );
 
   useEffect(() => {
     if (siteConfig?.faq?.items && siteConfig.faq.items.length > 0) {
       setDynamicFAQs(siteConfig.faq.items);
-    } else {
-      getSiteConfigFromFirestore().then(cfg => {
-        if (cfg?.faq?.items && cfg.faq.items.length > 0) {
-          setDynamicFAQs(cfg.faq.items);
-        }
-      }).catch(() => {});
+    } else if (!siteConfig) {
+      getSiteConfigFromFirestore()
+        .then((cfg) => {
+          if (cfg?.faq?.items && cfg.faq.items.length > 0) {
+            setDynamicFAQs(cfg.faq.items);
+          }
+        })
+        .catch(() => {});
     }
   }, [siteConfig]);
 
   const toggleFAQ = (id: string) => {
-    setOpenIds(prev => ({ ...prev, [id]: !prev[id] }));
+    if (compact) {
+      setOpenId((prev) => (prev === id ? null : id));
+    } else {
+      setOpenIds((prev) => ({ ...prev, [id]: !prev[id] }));
+    }
   };
 
+  const activeList = dynamicFAQs.length > 0 ? dynamicFAQs : FAQ_ITEMS;
+
   const filteredFAQs = useMemo(() => {
-    const activeList = dynamicFAQs.length > 0 ? dynamicFAQs : FAQ_ITEMS;
+    if (compact) {
+      return activeList.slice(0, 5);
+    }
     const query = searchQuery.toLowerCase().trim();
     if (!query) return activeList;
 
-    return activeList.filter(item => {
+    return activeList.filter((item) => {
       const qText = (isAr ? item.qAr : item.qTr).toLowerCase();
       const aText = (isAr ? item.aAr : item.aTr).toLowerCase();
       return qText.includes(query) || aText.includes(query);
     });
-  }, [searchQuery, isAr, dynamicFAQs]);
+  }, [searchQuery, isAr, activeList, compact]);
 
-  return (
-    <div className="bg-white min-h-screen text-slate-900 py-10 md:py-16 animate-fade-in">
-      <div className="w-full max-w-5xl mx-auto px-4 md:px-8 space-y-10">
-        
-        {/* Simple Header */}
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-6 border-b border-slate-100 pb-8">
-          <div>
-            <h1 className="text-3xl md:text-4xl font-black text-slate-900 tracking-tight">
-              {isAr ? 'الأسئلة الشائعة' : 'Sıkça Sorulan Sorular'}
-            </h1>
+  // Compact Mobile-First Homepage FAQ Section
+  if (compact) {
+    return (
+      <section className="py-10 md:py-14 bg-white border-t border-slate-200/80">
+        <div className="w-full max-w-[1680px] mx-auto px-3 sm:px-5 lg:px-8">
+          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 mb-6 md:mb-8 pb-4 border-b border-slate-100">
+            <div className="text-start space-y-1">
+              <h2 className="text-lg sm:text-xl md:text-2xl font-extrabold text-slate-900 tracking-tight">
+                {pick('الأسئلة الشائعة حول الطباعة والطلب', 'Baskı ve Sipariş Hakkında Sık Sorulanlar', 'Frequently Asked Questions')}
+              </h2>
+              <p className="text-xs sm:text-sm text-slate-500">
+                {pick(
+                  'إجابات سريعة وواضحة عن التصميم، مدة التنفيذ، الشحن، والضمان قبل الطلب',
+                  'Tasarım, üretim süresi, kargo ve garanti hakkında hızlı yanıtlar',
+                  'Quick answers on artwork files, production turnaround, shipping, and print guarantee'
+                )}
+              </p>
+            </div>
+
+            {onViewAllClick && (
+              <button
+                type="button"
+                onClick={onViewAllClick}
+                className="inline-flex items-center gap-1.5 text-xs font-bold text-orange-600 hover:text-orange-700 bg-orange-50/80 hover:bg-orange-100/80 border border-orange-200/70 px-3.5 py-2 rounded-xl transition cursor-pointer self-start sm:self-auto shrink-0 whitespace-nowrap"
+              >
+                <span>
+                  {pick(
+                    `عرض جميع الأسئلة (${activeList.length})`,
+                    `Tüm Sorular (${activeList.length})`,
+                    `View All FAQs (${activeList.length})`
+                  )}
+                </span>
+                <i className={`fas ${isAr ? 'fa-arrow-left' : 'fa-arrow-right'} text-[10px]`}></i>
+              </button>
+            )}
           </div>
 
-          {/* Minimalist Standardized Search Bar */}
-          <div className="w-full md:w-80 h-11 flex items-center bg-white hover:bg-slate-50 focus-within:bg-white border border-slate-200/90 focus-within:border-amber-500 focus-within:ring-2 focus-within:ring-amber-500/20 rounded-2xl px-3.5 transition-all duration-200 shadow-2xs">
+          <div className="space-y-2.5 max-w-4xl mx-auto">
+            {filteredFAQs.map((faq) => {
+              const isOpen = openId === faq.id;
+              return (
+                <div
+                  key={faq.id}
+                  className={`rounded-xl border transition-colors duration-200 overflow-hidden ${
+                    isOpen
+                      ? 'bg-orange-50/35 border-orange-200/90'
+                      : 'bg-white border-slate-200/80 hover:border-slate-300'
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => toggleFAQ(faq.id)}
+                    aria-expanded={isOpen}
+                    className="w-full min-h-[50px] px-4 py-3.5 flex items-center justify-between gap-3 text-start cursor-pointer select-none"
+                  >
+                    <span className={`text-[13px] sm:text-sm md:text-[15px] font-bold leading-snug ${isOpen ? 'text-orange-700' : 'text-slate-800'}`}>
+                      {isAr ? faq.qAr : faq.qTr}
+                    </span>
+                    <span
+                      className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 transition-all duration-200 ${
+                        isOpen
+                          ? 'bg-orange-600 text-white rotate-180'
+                          : 'bg-slate-100 text-slate-500'
+                      }`}
+                    >
+                      <i className="fas fa-chevron-down text-[10px]"></i>
+                    </span>
+                  </button>
+
+                  {isOpen && (
+                    <div className="px-4 pb-4 pt-0.5 text-xs sm:text-[13.5px] text-slate-600 leading-relaxed text-start border-t border-orange-100/80">
+                      <p className="pt-2.5">{isAr ? faq.aAr : faq.aTr}</p>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+
+          {onContactClick && (
+            <div className="mt-6 pt-5 border-t border-slate-100 max-w-4xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-3 text-center sm:text-start">
+              <p className="text-xs text-slate-500 font-medium">
+                {pick(
+                  'عندك استفسار خاص عن مقاس أو خامة أو كمية جملة؟',
+                  'Özel ölçü, malzeme veya toptan adet hakkında sorunuz mu var?',
+                  'Need help with custom sizing, materials, or wholesale quantities?'
+                )}
+              </p>
+              <button
+                type="button"
+                onClick={onContactClick}
+                className="inline-flex items-center gap-2 text-xs font-bold text-slate-800 hover:text-orange-600 bg-slate-100 hover:bg-orange-50 px-4 py-2 rounded-xl transition cursor-pointer shrink-0"
+              >
+                <i className="fas fa-headset text-orange-600 text-xs"></i>
+                <span>{pick('تواصل مع فريق المطبعة مباشرة', 'Matbaa Ekibine Ulaşın', 'Contact Our Print Team')}</span>
+              </button>
+            </div>
+          )}
+        </div>
+      </section>
+    );
+  }
+
+  // Full Standalone Searchable FAQ Page
+  return (
+    <div className="bg-white min-h-screen text-slate-900 py-8 md:py-16 animate-fade-in">
+      <div className="w-full max-w-5xl mx-auto px-4 md:px-8 space-y-8 md:space-y-10">
+        {/* Header & Search */}
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 md:gap-6 border-b border-slate-100 pb-6 md:pb-8">
+          <div className="text-start">
+            <h1 className="text-2xl sm:text-3xl md:text-4xl font-black text-slate-900 tracking-tight">
+              {pick('الأسئلة الشائعة', 'Sıkça Sorulan Sorular', 'Frequently Asked Questions')}
+            </h1>
+            <p className="text-xs sm:text-sm text-slate-500 mt-1">
+              {pick(
+                'كل ما تحتاج معرفته عن تجهيز ملفات الطباعة، التنفيذ، الشحن، والدفع الآمن',
+                'Baskı dosyası hazırlama, üretim, kargo ve güvenli ödeme hakkında tüm bilgiler',
+                'Everything you need to know about print files, production, delivery, and secure payment'
+              )}
+            </p>
+          </div>
+
+          <div className="w-full md:w-80 h-11 flex items-center bg-white hover:bg-slate-50 focus-within:bg-white border border-slate-200/90 focus-within:border-orange-500 focus-within:ring-2 focus-within:ring-orange-500/20 rounded-2xl px-3.5 transition-all duration-200 shadow-2xs">
             <i className="fas fa-search text-slate-400 text-xs shrink-0 me-2.5"></i>
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder={isAr ? 'ابحث عن سؤال...' : 'Soru ara...'}
+              placeholder={pick('ابحث عن سؤال...', 'Soru ara...', 'Search questions...')}
               className="w-full bg-transparent text-xs font-bold text-slate-800 placeholder-slate-400 outline-none"
             />
             {searchQuery && (
@@ -150,7 +282,7 @@ export const FAQSection: React.FC<FAQSectionProps> = ({ lang, onContactClick, si
           </div>
         </div>
 
-        {/* Clean Unified Vertical Accordion List */}
+        {/* Mobile-friendly Accordion Cards */}
         <div className="space-y-3">
           {filteredFAQs.length > 0 ? (
             filteredFAQs.map((faq) => {
@@ -158,22 +290,29 @@ export const FAQSection: React.FC<FAQSectionProps> = ({ lang, onContactClick, si
               return (
                 <div
                   key={faq.id}
-                  className="border-b border-slate-100 py-3 transition-colors duration-200"
+                  className={`rounded-xl border transition-colors duration-200 overflow-hidden ${
+                    isOpen ? 'bg-orange-50/30 border-orange-200/90' : 'bg-white border-slate-200/80'
+                  }`}
                 >
                   <button
                     type="button"
                     onClick={() => toggleFAQ(faq.id)}
-                    className="w-full py-2 flex items-center justify-between gap-4 text-start font-bold text-sm md:text-base text-slate-850 hover:text-orange-600 transition cursor-pointer select-none"
+                    aria-expanded={isOpen}
+                    className="w-full min-h-[52px] px-4 py-3.5 flex items-center justify-between gap-4 text-start font-bold text-sm md:text-base text-slate-900 hover:text-orange-600 transition cursor-pointer select-none"
                   >
                     <span>{isAr ? faq.qAr : faq.qTr}</span>
-                    <span className={`text-slate-400 text-xs transition-transform duration-300 shrink-0 ${isOpen ? 'rotate-180 text-orange-600' : ''}`}>
-                      <i className="fas fa-chevron-down"></i>
+                    <span
+                      className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 transition-transform duration-200 ${
+                        isOpen ? 'bg-orange-600 text-white rotate-180' : 'bg-slate-100 text-slate-500'
+                      }`}
+                    >
+                      <i className="fas fa-chevron-down text-[10px]"></i>
                     </span>
                   </button>
 
                   {isOpen && (
-                    <div className="pt-2 pb-4 text-xs md:text-sm text-slate-600 leading-relaxed font-normal animate-fade-in">
-                      <p>{isAr ? faq.aAr : faq.aTr}</p>
+                    <div className="px-4 pb-4 pt-1 text-xs sm:text-sm text-slate-600 leading-relaxed font-normal text-start border-t border-orange-100/70">
+                      <p className="pt-2">{isAr ? faq.aAr : faq.aTr}</p>
                     </div>
                   )}
                 </div>
@@ -182,36 +321,39 @@ export const FAQSection: React.FC<FAQSectionProps> = ({ lang, onContactClick, si
           ) : (
             <div className="text-center py-12 space-y-3">
               <p className="text-slate-500 text-sm font-medium">
-                {isAr ? 'لم نجد أي نتائج تطابق بحثك' : 'Aramanızla eşleşen bir soru bulunamadı'}
+                {pick('لم نجد أي نتائج تطابق بحثك', 'Aramanızla eşleşen bir soru bulunamadı', 'No matching questions found')}
               </p>
               <button
                 type="button"
                 onClick={() => setSearchQuery('')}
                 className="text-xs font-bold text-orange-600 hover:underline cursor-pointer"
               >
-                {isAr ? 'عرض جميع الأسئلة' : 'Tüm soruları göster'}
+                {pick('عرض جميع الأسئلة', 'Tüm soruları göster', 'Show all questions')}
               </button>
             </div>
           )}
         </div>
 
-        {/* Minimalist Support Prompt */}
+        {/* Support Prompt */}
         {onContactClick && (
-          <div className="pt-8 border-t border-slate-100 flex flex-col md:flex-row items-center justify-between gap-4">
-            <p className="text-xs text-slate-500 font-medium text-center md:text-start">
-              {isAr ? 'لم تجد إجابة لسؤالك؟ يمكنك التواصل المباشر مع فريق الدعم.' : 'Sorunuza yanıt bulamadınız mı? Destek ekibimizle iletişime geçebilirsiniz.'}
+          <div className="pt-6 border-t border-slate-100 flex flex-col sm:flex-row items-center justify-between gap-4">
+            <p className="text-xs text-slate-500 font-medium text-center sm:text-start">
+              {pick(
+                'لم تجد إجابة لسؤالك؟ يمكنك التواصل المباشر مع فريق الدعم.',
+                'Sorunuza yanıt bulamadınız mı? Destek ekibimizle iletişime geçebilirsiniz.',
+                "Didn't find your answer? Reach out directly to our support team."
+              )}
             </p>
             <button
               type="button"
               onClick={onContactClick}
-              className="text-xs font-bold text-slate-900 hover:text-orange-600 transition flex items-center gap-1.5 cursor-pointer"
+              className="text-xs font-bold text-white bg-slate-900 hover:bg-orange-600 px-4 py-2.5 rounded-xl transition flex items-center gap-2 cursor-pointer"
             >
-              <span>{isAr ? 'التحدث مع الدعم الفني' : 'Canlı Destekle Görüş'}</span>
-              <i className="fas fa-arrow-left text-[10px]"></i>
+              <span>{pick('التحدث مع الدعم الفني', 'Canlı Destekle Görüş', 'Contact Support')}</span>
+              <i className={`fas ${isAr ? 'fa-arrow-left' : 'fa-arrow-right'} text-[10px]`}></i>
             </button>
           </div>
         )}
-
       </div>
     </div>
   );

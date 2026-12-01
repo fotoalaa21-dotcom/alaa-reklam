@@ -75,10 +75,8 @@ export const FeedbackPage: React.FC<FeedbackPageProps> = ({ lang, orderId, setPa
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          customerReportedIssue: true,
-          customerConfirmedReceipt: false,
-          status: 'issue_reported',
-          issueReportedAt: new Date().toISOString()
+          customerReportedIssue: (comment || '').trim().slice(0, 1000) || 'reported_issue',
+          customerConfirmedReceipt: false
         })
       });
 
@@ -130,10 +128,8 @@ export const FeedbackPage: React.FC<FeedbackPageProps> = ({ lang, orderId, setPa
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           customerConfirmedReceipt: true,
-          rating,
-          feedbackComment: comment,
-          ratingSubmittedAt: new Date().toISOString(),
-          customerReportedIssue: false
+          rating: Math.round(Number(rating)),
+          feedbackComment: (comment || '').slice(0, 1000)
         })
       });
 

@@ -77,6 +77,19 @@ const userQuotaStore = new Map<string, AIUserQuota>();
 const DAILY_MS = 24 * 60 * 60 * 1000;
 const MAX_DAILY_AI_REQUESTS_PER_USER = 100; // Max 100 AI requests per user/IP per 24 hours
 
+let boundFirestoreDb: any = null;
+
+export function bindAIQuotaFirestore(db: any) {
+  boundFirestoreDb = db;
+}
+
+function sanitizeDocId(identifier: string): string {
+  return String(identifier || 'guest_client')
+    .trim()
+    .replace(/[^a-zA-Z0-9_.-]/g, '_')
+    .slice(0, 120) || 'guest_client';
+}
+
 export function checkAndIncrementAIQuota(identifier: string): { allowed: boolean; remaining: number; resetHours: number } {
   const now = Date.now();
   let quota = userQuotaStore.get(identifier);
@@ -101,11 +114,89 @@ export function checkAndIncrementAIQuota(identifier: string): { allowed: boolean
   quota.dailyCount += 1;
   userQuotaStore.set(identifier, quota);
 
+  if (boundFirestoreDb) {
+    const docId = sanitizeDocId(identifier);
+    const snapshotQuota = { ...quota };
+    Promise.resolve()
+      .then(async () => {
+        await boundFirestoreDb.collection('rate_limits').doc(docId).set({
+          identifier,
+          dailyCount: snapshotQuota.dailyCount,
+          lastResetTimestamp: snapshotQuota.lastResetTimestamp,
+          updatedAt: new Date(now).toISOString()
+        }, { merge: true });
+      })
+      .catch(() => {});
+  }
+
   return {
     allowed: true,
     remaining: MAX_DAILY_AI_REQUESTS_PER_USER - quota.dailyCount,
     resetHours: 24
   };
+}
+
+export async function checkAndIncrementAIQuotaAsync(
+  identifier: string,
+  firestoreDb?: any
+): Promise<{ allowed: boolean; remaining: number; resetHours: number }> {
+  const db = firestoreDb || boundFirestoreDb;
+  const now = Date.now();
+  const docId = sanitizeDocId(identifier);
+
+  if (db) {
+    try {
+      const docRef = db.collection('rate_limits').doc(docId);
+      const txResult = await db.runTransaction(async (t: any) => {
+        const snap = await t.get(docRef);
+        let dailyCount = 0;
+        let lastResetTimestamp = now;
+
+        if (snap.exists) {
+          const data = snap.data() || {};
+          if (typeof data.lastResetTimestamp === 'number' && (now - data.lastResetTimestamp) <= DAILY_MS) {
+            dailyCount = Number(data.dailyCount) || 0;
+            lastResetTimestamp = data.lastResetTimestamp;
+          }
+        }
+
+        if (dailyCount >= MAX_DAILY_AI_REQUESTS_PER_USER) {
+          const hoursLeft = Math.ceil((DAILY_MS - (now - lastResetTimestamp)) / (60 * 60 * 1000));
+          userQuotaStore.set(identifier, { dailyCount, lastResetTimestamp, totalTokensEstimated: 0 });
+          return {
+            allowed: false,
+            remaining: 0,
+            resetHours: Math.max(1, hoursLeft)
+          };
+        }
+
+        const nextCount = dailyCount + 1;
+        t.set(docRef, {
+          identifier,
+          dailyCount: nextCount,
+          lastResetTimestamp,
+          updatedAt: new Date(now).toISOString()
+        }, { merge: true });
+
+        userQuotaStore.set(identifier, {
+          dailyCount: nextCount,
+          lastResetTimestamp,
+          totalTokensEstimated: 0
+        });
+
+        return {
+          allowed: true,
+          remaining: MAX_DAILY_AI_REQUESTS_PER_USER - nextCount,
+          resetHours: 24
+        };
+      });
+      return txResult;
+    } catch {
+      // Fallback to in-memory counter if Firestore transaction fails in preview mode
+    }
+  }
+
+  return checkAndIncrementAIQuota(identifier);
 }
 
 // 3. ⏱️ Timeout Wrapper for AI Promises

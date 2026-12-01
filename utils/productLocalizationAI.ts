@@ -100,9 +100,32 @@ export const detectNeedsLocalization = (item: {
   return false;
 };
 
+const estimatePayloadChars = (it: LocalizableProductPayload): number => {
+  return (
+    (it.nameAr?.length || 0) +
+    (it.nameTr?.length || 0) +
+    (it.subCatName?.length || 0) +
+    (it.descAr?.length || 0) +
+    (it.descTr?.length || 0) +
+    (it.expandedDescAr?.length || 0) +
+    (it.expandedDescTr?.length || 0) +
+    (it.material?.length || 0) +
+    (it.specifications?.length || 0) +
+    (it.fileInstructions?.length || 0) +
+    (it.shippingInfo?.length || 0) +
+    (it.prepTime?.length || 0) +
+    (it.unitNote?.length || 0) +
+    (it.seoTitle?.length || 0) +
+    (it.seoMetaDesc?.length || 0)
+  );
+};
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
 /**
- * Calls the server-side Gemini Translator & Proofreader endpoint in batches of up to 10 items.
- * Returns a Map keyed by item.key with proofread & translated fields.
+ * Calls the server-side Gemini Translator & Proofreader endpoint in compact adaptive batches
+ * with automatic split-and-retry on timeouts/transient failures so large catalogs (200+ rows)
+ * complete smoothly and quickly.
  */
 export async function localizeAndProofreadBatch(
   items: LocalizableProductPayload[],
@@ -111,36 +134,125 @@ export async function localizeAndProofreadBatch(
   const resultMap = new Map<string, LocalizableProductPayload>();
   if (!items || items.length === 0) return resultMap;
 
-  const BATCH_SIZE = 10;
+  const normalizedItems: LocalizableProductPayload[] = items.map((it) => ({
+    ...it,
+    specifications: normalizeTextField(it.specifications),
+    fileInstructions: normalizeTextField(it.fileInstructions),
+    shippingInfo: normalizeTextField(it.shippingInfo),
+  }));
+
+  // Build adaptive chunks: max 4 items OR ~5,500 total text chars per request
+  const MAX_BATCH_ITEMS = 4;
+  const MAX_BATCH_CHARS = 5500;
+  const chunks: LocalizableProductPayload[][] = [];
+  let currentChunk: LocalizableProductPayload[] = [];
+  let currentChars = 0;
+
+  for (const item of normalizedItems) {
+    const itemChars = estimatePayloadChars(item);
+    if (
+      currentChunk.length > 0 &&
+      (currentChunk.length >= MAX_BATCH_ITEMS || currentChars + itemChars > MAX_BATCH_CHARS)
+    ) {
+      chunks.push(currentChunk);
+      currentChunk = [];
+      currentChars = 0;
+    }
+    currentChunk.push(item);
+    currentChars += itemChars;
+  }
+  if (currentChunk.length > 0) {
+    chunks.push(currentChunk);
+  }
+
   let processed = 0;
+  const reportDelta = (count: number) => {
+    processed = Math.min(normalizedItems.length, processed + count);
+    if (onProgress) onProgress(processed, normalizedItems.length);
+  };
 
-  for (let i = 0; i < items.length; i += BATCH_SIZE) {
-    const chunk = items.slice(i, i + BATCH_SIZE).map((it) => ({
-      ...it,
-      specifications: normalizeTextField(it.specifications),
-      fileInstructions: normalizeTextField(it.fileInstructions),
-      shippingInfo: normalizeTextField(it.shippingInfo),
-    }));
-    const res = await authFetch('/api/ai/localize-and-proofread-products', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ items: chunk }),
-    });
-
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok || !data?.success || !Array.isArray(data?.items)) {
-      throw new Error(data?.error || 'تعذر إتمام الترجمة والتدقيق الإملائي بالذكاء الاصطناعي.');
+  const requestChunk = async (
+    chunk: LocalizableProductPayload[],
+    attempt = 0
+  ): Promise<LocalizableProductPayload[]> => {
+    let res: Response;
+    try {
+      res = await authFetch('/api/ai/localize-and-proofread-products', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ items: chunk }),
+      });
+    } catch (networkErr: any) {
+      if (chunk.length > 1) {
+        const mid = Math.ceil(chunk.length / 2);
+        const left = await requestChunk(chunk.slice(0, mid), 0);
+        const right = await requestChunk(chunk.slice(mid), 0);
+        return [...left, ...right];
+      }
+      if (attempt < 1) {
+        await sleep(1500);
+        return requestChunk(chunk, attempt + 1);
+      }
+      throw new Error(networkErr?.message || 'تعذر الاتصال بالخادم أثناء الترجمة بالذكاء الاصطناعي.');
     }
 
-    for (const out of data.items) {
-      if (out && out.key !== undefined) {
-        resultMap.set(String(out.key), out);
+    const data = await res.json().catch(() => ({}));
+
+    if (res.ok && data?.success && Array.isArray(data?.items)) {
+      return data.items;
+    }
+
+    // Handle rate limit with brief backoff
+    if (res.status === 429 && attempt < 2) {
+      await sleep(2500 * (attempt + 1));
+      return requestChunk(chunk, attempt + 1);
+    }
+
+    // Handle timeouts / transient server errors by splitting batch in half and retrying
+    const isRetryable =
+      res.status === 504 ||
+      res.status === 408 ||
+      res.status === 502 ||
+      res.status === 503 ||
+      res.status === 500 ||
+      data?.code === 'AI_TIMEOUT';
+
+    if (isRetryable) {
+      if (chunk.length > 1) {
+        const mid = Math.ceil(chunk.length / 2);
+        const left = await requestChunk(chunk.slice(0, mid), 0);
+        const right = await requestChunk(chunk.slice(mid), 0);
+        return [...left, ...right];
+      }
+      if (attempt < 1) {
+        await sleep(1500);
+        return requestChunk(chunk, attempt + 1);
       }
     }
 
-    processed = Math.min(items.length, i + chunk.length);
-    if (onProgress) onProgress(processed, items.length);
-  }
+    throw new Error(data?.error || 'تعذر إتمام الترجمة والتدقيق الإملائي بالذكاء الاصطناعي.');
+  };
+
+  // Process up to 2 small chunks in parallel for fast bulk localization (200+ rows)
+  const CONCURRENCY = 2;
+  let nextIndex = 0;
+
+  const worker = async () => {
+    while (nextIndex < chunks.length) {
+      const idx = nextIndex++;
+      const chunk = chunks[idx];
+      const outItems = await requestChunk(chunk);
+      for (const out of outItems) {
+        if (out && out.key !== undefined) {
+          resultMap.set(String(out.key), out);
+        }
+      }
+      reportDelta(chunk.length);
+    }
+  };
+
+  const workerCount = Math.min(CONCURRENCY, chunks.length);
+  await Promise.all(Array.from({ length: workerCount }, () => worker()));
 
   return resultMap;
 }

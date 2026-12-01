@@ -73,7 +73,7 @@ export const PortfolioGallery: React.FC<PortfolioGalleryProps> = ({ lang, setPag
       <div className="absolute top-0 right-1/4 w-96 h-96 bg-orange-400/10 rounded-full blur-3xl pointer-events-none"></div>
       <div className="absolute bottom-0 left-1/4 w-96 h-96 bg-amber-400/10 rounded-full blur-3xl pointer-events-none"></div>
 
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 relative z-10">
+      <div className="w-full max-w-[1680px] mx-auto px-3 sm:px-5 lg:px-8 relative z-10">
         {/* Navigation Back Bar */}
         <div className="mb-6 flex items-center justify-between">
           <button
@@ -276,7 +276,7 @@ export const PortfolioGallery: React.FC<PortfolioGalleryProps> = ({ lang, setPag
             {/* Modal Image View */}
             <div className="relative max-h-[60vh] bg-slate-100 flex items-center justify-center overflow-hidden">
               <img
-                src={activeModalItem.imageUrl}
+                src={getOptimizedImageUrl(activeModalItem.imageUrl, { width: 1200, quality: 'auto' })}
                 alt={lang === 'ar' ? activeModalItem.titleAr : activeModalItem.titleTr}
                 referrerPolicy="no-referrer"
                 className="w-full max-h-[60vh] object-contain" loading="lazy" decoding="async" />

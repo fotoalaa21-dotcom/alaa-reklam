@@ -145,60 +145,72 @@ export async function saveCommercialSettingsToFirestore(
   return merged;
 }
 
+// Shared ref-counted singleton listener so switching between ProductPage / CartPage / Checkout triggers 0 redundant Firestore reads
+const commercialSubscribers = new Set<(settings: CommercialSettings) => void>();
+let sharedCommercialFirestoreUnsub: (() => void) | null = null;
+let hasCommercialServerSync = false;
+
+function ensureSharedCommercialListener() {
+  if (sharedCommercialFirestoreUnsub) return;
+  try {
+    const ref = doc(db, SETTINGS_COLLECTION, SETTINGS_DOC_ID);
+    sharedCommercialFirestoreUnsub = onSnapshot(
+      ref,
+      (snap) => {
+        hasCommercialServerSync = true;
+        if (snap.exists()) {
+          const merged = pickPublicCommercialFields(snap.data() as Partial<CommercialSettings>);
+          inMemorySettings = merged;
+          try {
+            localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(merged));
+          } catch (_) {}
+          commercialSubscribers.forEach((cb) => cb(merged));
+        }
+      },
+      (err) => {
+        console.warn("Firestore snapshot listener on commercial_settings paused:", err);
+      }
+    );
+  } catch (_) {}
+}
+
 /**
  * Real-time listener for commercial settings changes from Admin Master Settings Hub
  */
 export function listenToCommercialSettings(callback: (settings: CommercialSettings) => void): () => void {
-  // 1. Immediately emit current in-memory value
+  // 1. Immediately emit current in-memory value (0ms latency)
   callback(inMemorySettings);
 
-  // 2. Window event listener for cross-component and local updates
+  // 2. Register in shared singleton subscriber set
+  commercialSubscribers.add(callback);
+  ensureSharedCommercialListener();
+
+  // 3. Window event listener for cross-component and local updates
   const handleLocal = (e: any) => {
     if (e.detail) {
-      callback(pickPublicCommercialFields(e.detail));
+      const merged = pickPublicCommercialFields(e.detail);
+      inMemorySettings = merged;
+      callback(merged);
     }
   };
   window.addEventListener('alaa-commercial-settings-updated', handleLocal);
 
-  // 3. Firestore onSnapshot real-time listener (public fields only)
-  let unsubscribeFirestore = () => {};
-  try {
-    const ref = doc(db, SETTINGS_COLLECTION, SETTINGS_DOC_ID);
-    unsubscribeFirestore = onSnapshot(ref, (snap) => {
-      if (snap.exists()) {
-        const merged = pickPublicCommercialFields(snap.data() as Partial<CommercialSettings>);
-        inMemorySettings = merged;
-        try {
-          localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(merged));
-        } catch (_) {}
-        callback(merged);
-      }
-    }, (err) => {
-      console.warn("Firestore snapshot listener on commercial_settings paused:", err);
-    });
-  } catch (_) {}
-
   return () => {
     window.removeEventListener('alaa-commercial-settings-updated', handleLocal);
-    unsubscribeFirestore();
+    commercialSubscribers.delete(callback);
   };
 }
 
 /**
- * React Hook for dynamic sync with Admin Master Commercial Settings
+ * React Hook for dynamic sync with Admin Master Commercial Settings (Zero redundant reads on product switches)
  */
 export function useCommercialSettings() {
   const [settings, setSettings] = useState<CommercialSettings>(inMemorySettings);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!hasCommercialServerSync);
 
   useEffect(() => {
     const unsubscribe = listenToCommercialSettings((newSettings) => {
       setSettings(newSettings);
-      setLoading(false);
-    });
-
-    fetchCommercialSettingsFromFirestore().then((fetched) => {
-      setSettings(fetched);
       setLoading(false);
     });
 
@@ -223,16 +235,17 @@ export interface ShippingCalculationResult {
 
 export function calculateCommercialShipping(
   orderSubtotal: number,
-  settings: Partial<CommercialSettings> = inMemorySettings
+  settings: Partial<CommercialSettings> = inMemorySettings,
+  explicitAllItemsFreeShipping: boolean = false
 ): ShippingCalculationResult {
   const subtotal = Math.max(0, Number(orderSubtotal) || 0);
-  const threshold = Math.max(0, Number(settings.freeShippingThreshold ?? inMemorySettings.freeShippingThreshold) || 500);
+  const threshold = Math.max(0, Number(settings.freeShippingThreshold ?? inMemorySettings.freeShippingThreshold) || 0);
   const standardFee = Math.max(0, Number(settings.fixedShippingFee ?? inMemorySettings.fixedShippingFee) || 150);
 
-  const isFree = subtotal >= threshold;
-  const remaining = isFree ? 0 : Math.max(0, threshold - subtotal);
+  const isFree = explicitAllItemsFreeShipping === true;
+  const remaining = 0;
   const fee = isFree ? 0 : standardFee;
-  const progress = threshold > 0 ? Math.min(100, Math.round((subtotal / threshold) * 100)) : 100;
+  const progress = isFree ? 100 : 0;
 
   return {
     shippingFee: fee,

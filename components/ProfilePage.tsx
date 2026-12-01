@@ -33,6 +33,7 @@ import {
   listenToUserComplaints
 } from '../firebaseService';
 import { requestFCMPermission, sendOfferFCMNotification } from '../fcm';
+import { getProductDefaultImage } from '../utils/productImageHelper';
 import { playStatusUpdateSound } from '../utils/sound';
 import { checkRateLimit, resetRateLimit, LOGIN_RATE_LIMIT_CONFIG } from '../utils/rateLimiter';
 
@@ -4508,8 +4509,8 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                     <div className="bg-white border border-slate-200/90 rounded-2xl p-3 shadow-2xs flex items-center justify-between gap-3">
                       <div className="flex items-center gap-2.5 min-w-0">
                         <div className="w-10 h-10 rounded-2xl bg-orange-50 border border-orange-200/80 text-orange-600 font-black text-sm flex items-center justify-center shrink-0">
-                          {currentUser.photoUrl ? (
-                            <img src={currentUser.photoUrl} alt={currentUser.name} className="w-full h-full object-cover rounded-2xl" referrerPolicy="no-referrer" loading="lazy" decoding="async" />
+                          {currentUser.photoUrl?.trim() ? (
+                            <img src={currentUser.photoUrl.trim()} alt={currentUser.name} className="w-full h-full object-cover rounded-2xl" referrerPolicy="no-referrer" loading="lazy" decoding="async" />
                           ) : (
                             currentUser.name ? currentUser.name.slice(0, 1).toUpperCase() : 'A'
                           )}
@@ -4664,8 +4665,8 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
               {/* Sidebar Header: User Avatar & Info */}
               <div className="p-3 bg-slate-50/80 rounded-xl border border-slate-100 flex items-center gap-3">
                 <div className="w-11 h-11 rounded-full bg-orange-50 text-orange-600 font-black text-sm flex items-center justify-center shrink-0 border border-orange-200 shadow-2xs">
-                  {currentUser.photoUrl ? (
-                    <img src={currentUser.photoUrl} alt={currentUser.name} className="w-full h-full object-cover rounded-full" referrerPolicy="no-referrer" loading="lazy" decoding="async" />
+                  {currentUser.photoUrl?.trim() ? (
+                    <img src={currentUser.photoUrl.trim()} alt={currentUser.name} className="w-full h-full object-cover rounded-full" referrerPolicy="no-referrer" loading="lazy" decoding="async" />
                   ) : (
                     currentUser.name ? currentUser.name.slice(0, 1).toUpperCase() : 'A'
                   )}
@@ -6729,7 +6730,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
 
                               {/* Image Section - Square 1:1 with badges */}
                               <div className="w-24 h-24 sm:w-28 sm:h-28 bg-slate-100 rounded-2xl overflow-hidden shrink-0 border border-slate-200/80 relative flex items-center justify-center">
-                                <img src={p.image} alt={p.nameAr} className="w-full h-full object-cover group-hover:scale-105 transition duration-500" referrerPolicy="no-referrer" loading="lazy" decoding="async" />
+                                <img src={getProductDefaultImage(p)} alt={p.nameAr} className="w-full h-full object-cover group-hover:scale-105 transition duration-500" referrerPolicy="no-referrer" loading="lazy" decoding="async" />
                                 <span className="absolute bottom-1 right-1 bg-amber-500 text-slate-950 font-black text-[11px] px-1.5 py-0.5 rounded-md shadow-2xs">
                                   {lang === 'ar' ? 'توصيل سريع ⚡' : 'Hızlı Kargo ⚡'}
                                 </span>

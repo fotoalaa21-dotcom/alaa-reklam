@@ -24,6 +24,13 @@ import {
   DEFAULT_SITE_CONFIG,
   listenToProducts
 } from '../firebaseService';
+import { getProductDefaultImage, getSafeImageSrc } from '../utils/productImageHelper';
+import {
+  SEASONAL_PROMO_LIST,
+  resolveTopAnnouncementBar,
+  detectCurrentSeasonalPromoId,
+  SEASONAL_PROMO_CATALOG,
+} from '../utils/seasonalPromoEngine';
 import { PRODUCTS_DB, CATEGORIES } from '../constants';
 import { uploadToCloudinary } from '../utils/cloudinary';
 import { authFetch } from '../utils/authFetch';
@@ -77,9 +84,9 @@ const ImageReplacer: React.FC<ImageReplacerProps> = ({
       </div>
 
       <div className="relative group rounded-xl overflow-hidden border border-slate-200 bg-slate-900/5 flex items-center justify-center min-h-[120px]">
-        {currentUrl ? (
+        {currentUrl?.trim() ? (
           <img 
-            src={currentUrl} 
+            src={currentUrl.trim()} 
             alt={label} 
             className={`w-full ${aspectClass} object-cover rounded-xl transition group-hover:opacity-90`}
           />
@@ -830,44 +837,140 @@ export const AdminHomePageCMS: React.FC<AdminHomePageCMSProps> = ({ lang, produc
         )}
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-          {/* Top Announcement */}
-          <div className="space-y-1.5 md:col-span-2 bg-slate-50 p-4 rounded-2xl border border-slate-200/60">
-            <label className="text-xs font-bold text-slate-700 block">
-              {isAr ? 'شريط الإعلان العلوي (بالعربية)' : 'Üst Duyuru Metni (Arapça)'}
-            </label>
-            <input
-              type="text"
-              value={config.hero?.topAnnouncementAr || ''}
-              onChange={(e) => {
-                const val = e.target.value;
-                setConfig(prev => ({
-                  ...prev,
-                  hero: { ...prev.hero, topAnnouncementAr: val }
-                }));
-              }}
-              className="w-full text-xs bg-white border border-slate-200 rounded-xl p-3 font-medium text-slate-800"
-              placeholder="مثال: خصم 20% على كافة مطبوعات الشركات هذا الأسبوع..."
-            />
+          {/* Top Announcement (Smart Automatic Seasonal & Occasions Bar) */}
+          <div className="space-y-3 md:col-span-2 bg-orange-50/60 p-4 rounded-2xl border border-orange-200/80">
+            {(() => {
+              const currentMode = config.hero?.seasonalMode || (config.hero?.seasonalAutoMode === false ? 'manual' : 'auto');
+              const autoDetected = SEASONAL_PROMO_CATALOG[detectCurrentSeasonalPromoId()];
+              const livePreview = resolveTopAnnouncementBar(config.hero, lang);
+              return (
+                <>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="text-xs font-black text-slate-900 flex items-center gap-1.5">
+                      <i className="fas fa-calendar-star text-orange-600"></i>
+                      <span>{isAr ? 'الشريط البرتقالي العلوي (المواسم والمناسبات التلقائية)' : 'Üst Turuncu Duyuru Şeridi (Otomatik Sezon & Bayram)'}</span>
+                    </label>
+                    <span className="px-2.5 py-0.5 rounded-md bg-emerald-100 text-emerald-800 border border-emerald-200 text-[10.5px] font-black">
+                      {isAr
+                        ? `التاريخ الحالي يطابق: ${autoDetected.badgeAr}`
+                        : `Aktif Sezon: ${autoDetected.badgeTr}`}
+                    </span>
+                  </div>
 
-            {showTurkishOverrides['hero'] && (
-              <div className="pt-2 border-t border-slate-200/60 space-y-1">
-                <label className="text-[11px] font-bold text-slate-500 block">
-                  {isAr ? 'الترجمة التركية (تتولد تلقائياً بالذكاء الاصطناعي أو يمكن تعديلها):' : 'Türkçe Çeviri:'}
-                </label>
-                <input
-                  type="text"
-                  value={config.hero?.topAnnouncementTr || ''}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    setConfig(prev => ({
-                      ...prev,
-                      hero: { ...prev.hero, topAnnouncementTr: val }
-                    }));
-                  }}
-                  className="w-full text-xs bg-white border border-slate-200 rounded-xl p-2.5 text-slate-700"
-                />
-              </div>
-            )}
+                  {/* Mode Selector */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div>
+                      <label className="text-[11px] font-bold text-slate-600 block mb-1">
+                        {isAr ? 'وضع تشغيل الشريط العلوي:' : 'Çalışma Modu:'}
+                      </label>
+                      <select
+                        value={currentMode}
+                        onChange={(e) => {
+                          const mode = e.target.value;
+                          setConfig(prev => ({
+                            ...prev,
+                            hero: {
+                              ...prev.hero,
+                              seasonalMode: mode,
+                              seasonalAutoMode: mode !== 'manual',
+                            }
+                          }));
+                        }}
+                        className="w-full h-9 px-3 bg-white border border-orange-300 rounded-xl text-xs font-black text-slate-800 cursor-pointer focus:outline-hidden focus:border-orange-500"
+                      >
+                        <option value="auto">
+                          {isAr
+                            ? '✨ تلقائي ذكي حسب الموسم والمناسبات (رمضان، الأعياد، رأس السنة، الصيف، الشتاء...)'
+                            : '✨ Otomatik (Ramazan, Bayramlar, Yeni Yıl, Yaz/Kış...)'}
+                        </option>
+                        <optgroup label={isAr ? 'تثبيت مناسبة محددة:' : 'Belirli Bir Özel Gün Sabitle:'}>
+                          {SEASONAL_PROMO_LIST.filter(s => s.category === 'occasion').map(s => (
+                            <option key={s.id} value={s.id}>
+                              {isAr ? `${s.badgeAr} — ${s.labelAr}` : `${s.badgeTr} — ${s.labelTr}`}
+                            </option>
+                          ))}
+                        </optgroup>
+                        <optgroup label={isAr ? 'تثبيت فصل محدد:' : 'Belirli Bir Mevsim Sabitle:'}>
+                          {SEASONAL_PROMO_LIST.filter(s => s.category === 'season').map(s => (
+                            <option key={s.id} value={s.id}>
+                              {isAr ? `${s.badgeAr} — ${s.labelAr}` : `${s.badgeTr} — ${s.labelTr}`}
+                            </option>
+                          ))}
+                        </optgroup>
+                        <option value="manual">
+                          {isAr ? '✏️ نص مخصص يدوي (إيقاف التلقائي)' : '✏️ Manuel Özel Metin'}
+                        </option>
+                      </select>
+                    </div>
+
+                    <div className="flex items-end">
+                      <p className="text-[11px] text-slate-600 font-medium leading-relaxed bg-white/80 border border-orange-200/70 rounded-xl px-3 py-2 w-full">
+                        {isAr
+                          ? 'في الوضع التلقائي يتبدل الشريط وحده طوال السنة: استعدادات رمضان، رمضان، عيد الفطر، عيد الأضحى، العودة للمدارس، نوفمبر، رأس السنة، والشتاء والربيع والصيف والخريف.'
+                          : 'Otomatik modda şerit yıl boyunca Ramazan, Bayramlar, Okula Dönüş, Kasım, Yeni Yıl ve 4 mevsime göre otomatik güncellenir.'}
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Live Preview of the Orange Top Bar */}
+                  <div className="rounded-xl bg-gradient-to-r from-orange-600 via-amber-600 to-orange-700 text-white px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 shadow-xs">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="px-2 py-0.5 rounded-md bg-amber-300 text-slate-950 text-[10px] font-black shrink-0">
+                        {livePreview.badge}
+                      </span>
+                      <span className="text-[11px] font-bold text-orange-50 truncate">
+                        {livePreview.announcement}
+                      </span>
+                    </div>
+                    <span className="px-2 py-0.5 rounded-md bg-black/20 text-amber-200 text-[10px] font-bold shrink-0">
+                      {livePreview.statusPill}
+                    </span>
+                  </div>
+
+                  {/* Manual text inputs shown when manual mode is selected */}
+                  {currentMode === 'manual' && (
+                    <div className="space-y-2 pt-2 border-t border-orange-200/70">
+                      <label className="text-xs font-bold text-slate-700 block">
+                        {isAr ? 'نص الإعلان المخصص (بالعربية)' : 'Özel Duyuru Metni (Arapça)'}
+                      </label>
+                      <input
+                        type="text"
+                        value={config.hero?.topAnnouncementAr || ''}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setConfig(prev => ({
+                            ...prev,
+                            hero: { ...prev.hero, topAnnouncementAr: val }
+                          }));
+                        }}
+                        className="w-full text-xs bg-white border border-slate-200 rounded-xl p-3 font-medium text-slate-800"
+                        placeholder="مثال: خصم 20% على كافة مطبوعات الشركات هذا الأسبوع..."
+                      />
+
+                      {showTurkishOverrides['hero'] && (
+                        <div className="pt-2 border-t border-slate-200/60 space-y-1">
+                          <label className="text-[11px] font-bold text-slate-500 block">
+                            {isAr ? 'الترجمة التركية:' : 'Türkçe Çeviri:'}
+                          </label>
+                          <input
+                            type="text"
+                            value={config.hero?.topAnnouncementTr || ''}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setConfig(prev => ({
+                                ...prev,
+                                hero: { ...prev.hero, topAnnouncementTr: val }
+                              }));
+                            }}
+                            className="w-full text-xs bg-white border border-slate-200 rounded-xl p-2.5 text-slate-700"
+                          />
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </>
+              );
+            })()}
           </div>
 
           {/* Tagline */}
@@ -1847,7 +1950,7 @@ export const AdminHomePageCMS: React.FC<AdminHomePageCMSProps> = ({ lang, produc
                       {/* Product Preview Card */}
                       <div className="flex items-center gap-3 bg-white p-2.5 rounded-xl border border-slate-200">
                         <img
-                          src={item.imageUrl || matchedStoreProd?.image}
+                          src={getSafeImageSrc(item.imageUrl, matchedStoreProd ? getProductDefaultImage(matchedStoreProd) : undefined)}
                           alt={item.titleAr}
                           className="w-14 h-14 rounded-lg object-cover border border-slate-200 shrink-0"
                         />

@@ -8,31 +8,41 @@ import { LayoutProfileSwitcher, LayoutProfile } from './components/LayoutProfile
 import BottomNavigation from './components/BottomNavigation';
 import Hero from './components/Hero';
 import Footer from './components/Footer';
-import About from './components/About';
-import FAQSection from './components/FAQSection';
-import Contact from './components/Contact';
-import CartDrawer from './components/CartDrawer';
-import FavoritesDrawer from './components/FavoritesDrawer';
 import { PRODUCTS_DB, CATEGORIES } from './constants';
 import { FeaturedCategories, Testimonials, LatestProducts, HomeStatisticsWidget, HomeDynamicBanners } from './components/HomeWidgets';
 import ShopSection from './components/ShopSection';
-import ProcessWorkflow from './components/ProcessWorkflow';
 import { Lang, CartItem, Product, SmartCalcResult, User, SiteConfig } from './types';
-import { saveUserToFirestore, saveCartToFirestore, listenToUserCart, signOutUser, saveFavoritesToFirestore, listenToUserFavorites, listenToProducts, getOrdersFromFirestore, listenToOrders, listenToCategoryOverrides } from './firebaseService';
+import { saveUserToFirestore, saveCartToFirestore, listenToUserCart, signOutUser, saveFavoritesToFirestore, listenToUserFavorites, listenToProducts, listenToUserOrders, listenToCategoryOverrides, saveProductsBatchToFirestore } from './firebaseService';
+import { startGlobalReviewsSync } from './ratings';
+import { applyDynamicCategoriesToRuntime } from './utils/categoryTreeSync';
+import { getProductUrl, getCategoryUrl, resolveCategoryFromUrlParam, resolveProductFromUrlParam, safeDecodeParam } from './utils/urlRoutes';
 import { useSiteConfig } from './SiteConfigContext';
 import { playStatusUpdateSound } from './utils/sound';
-import { CompleteProfileModal } from './components/CompleteProfileModal';
 import { motion } from 'motion/react';
 import GlobalErrorBoundary from './components/GlobalErrorBoundary';
 import { listenToForegroundFCM, requestFCMPermission } from './fcm';
 import { useAbandonedCart } from './hooks/useAbandonedCart';
+import {
+  prefetchAIChat,
+  prefetchAboutPage,
+  prefetchAdminDashboard,
+  prefetchCartPage,
+  prefetchCheckout,
+  prefetchContactPage,
+  prefetchFAQPage,
+  prefetchFavoritesPage,
+  prefetchLegalPages,
+  prefetchPortfolioPage,
+  prefetchProductPage,
+  prefetchProfilePage,
+  prefetchTrackingPage,
+  scheduleIdleStorefrontPrefetch,
+} from './utils/prefetch';
 
 const GA_MEASUREMENT_ID = (import.meta as any).env?.VITE_GA_MEASUREMENT_ID || (import.meta as any).env?.VITE_FIREBASE_MEASUREMENT_ID || '';
 
 import { trackUserBehavior } from './recommendationEngine';
 import { CookieBanner } from './components/CookieBanner';
-import { PushNotificationModal } from './components/PushNotificationModal';
-import { Error500Page } from './components/Error500Page';
 import { OfflineBanner } from './components/PWAInstallButton';
 import { applyPageTranslation } from './src/utils/translations';
 
@@ -109,13 +119,22 @@ const HomePortfolioShowcase = safeLazy(() => import('./components/HomePortfolioS
 const SmartRecommendationsWidget = safeLazy(() => import('./components/SmartRecommendationsWidget'));
 const VapiVoiceAssistant = safeLazy(() => import('./components/VapiVoiceAssistant'));
 const LandingPage = safeLazy(() => import('./components/LandingPage'), 'LandingPage');
+const About = safeLazy(() => import('./components/About'));
+const FAQSection = safeLazy(() => import('./components/FAQSection'));
+const Contact = safeLazy(() => import('./components/Contact'));
+const ProcessWorkflow = safeLazy(() => import('./components/ProcessWorkflow'));
+const CartDrawer = safeLazy(() => import('./components/CartDrawer'));
+const FavoritesDrawer = safeLazy(() => import('./components/FavoritesDrawer'));
+const CompleteProfileModal = safeLazy(() => import('./components/CompleteProfileModal'), 'CompleteProfileModal');
+const PushNotificationModal = safeLazy(() => import('./components/PushNotificationModal'), 'PushNotificationModal');
+import { Error500Page } from './components/Error500Page';
 
 import SEOHelmet from './components/SEOHelmet';
 
 const PageLoader: React.FC = () => {
   const [visible, setVisible] = useState(false);
   useEffect(() => {
-    const timer = setTimeout(() => setVisible(true), 400);
+    const timer = setTimeout(() => setVisible(true), 150);
     return () => clearTimeout(timer);
   }, []);
   if (!visible) return <div className="min-h-[350px]" aria-hidden="true" />;
@@ -255,16 +274,10 @@ const getPathForState = (
   const langPrefix = `/${lang}`;
   if (page === 'home' || !page) return `${langPrefix}/`;
   if (page === 'shop') {
-    if (categoryId) {
-      const cat = CATEGORIES.find(c => c.id === categoryId);
-      if (cat) {
-        return `${langPrefix}/category/${slugify(lang === 'ar' ? cat.nameAr : cat.nameTr)}`;
-      }
-    }
-    return `${langPrefix}/shop`;
+    return getCategoryUrl(categoryId, lang);
   }
   if (page === 'product-detail' && product) {
-    return `${langPrefix}/product/${slugify(lang === 'ar' ? product.nameAr : product.nameTr || product.id)}-${product.id}`;
+    return getProductUrl(product, lang);
   }
   if (page === 'portfolio') return `${langPrefix}/portfolio`;
   if (page === 'about') return `${langPrefix}/about`;
@@ -290,7 +303,15 @@ const getPathForState = (
 
 const parseUrlToState = () => {
   if (typeof window === 'undefined') {
-    return { lang: 'ar' as Lang, page: 'home', targetCatId: null as number | null, activeProd: null as Product | null, orderId: null as string | null, legalTab: null as string | null };
+    return {
+      lang: 'ar' as Lang,
+      page: 'home',
+      targetCatId: null as number | null,
+      activeProd: null as Product | null,
+      pendingProdParam: null as string | null,
+      orderId: null as string | null,
+      legalTab: null as string | null
+    };
   }
   const pathname = window.location.pathname;
   const hash = window.location.hash;
@@ -299,6 +320,7 @@ const parseUrlToState = () => {
   let page = 'home';
   let targetCatId: number | null = null;
   let activeProd: Product | null = null;
+  let pendingProdParam: string | null = null;
   let orderId: string | null = null;
   let legalTab: string | null = null;
 
@@ -319,22 +341,29 @@ const parseUrlToState = () => {
     else if (p === 'checkout') page = 'checkout';
     else if (p === 'admin') page = 'admin';
     else if (p === 'tracking') page = 'tracking';
-    else if (p === 'profile') page = 'profile';
+    else if (p === 'orders') {
+      page = 'profile';
+      try { localStorage.setItem('alaa_active_dashboard_tab', 'orders'); } catch (_) {}
+    } else if (p === 'profile') {
+      page = 'profile';
+      if (param) {
+        try { localStorage.setItem('alaa_active_dashboard_tab', param); } catch (_) {}
+      }
+    }
     else if (p === 'product' && param) {
-      const foundId = param.split('-').pop() || '';
-      const prod = PRODUCTS_DB.find(prodItem => prodItem.id === param || prodItem.id === foundId || slugify(prodItem.nameAr) === param || slugify(prodItem.nameTr) === param);
+      const prod = resolveProductFromUrlParam(param, PRODUCTS_DB);
       if (prod) {
         page = 'product-detail';
         activeProd = prod;
+      } else if (PRODUCTS_DB.length === 0) {
+        page = 'product-detail';
+        pendingProdParam = safeDecodeParam(param);
       } else {
         page = 'shop';
       }
     } else if (p === 'category' && param) {
-      const cat = CATEGORIES.find(c => c.id.toString() === param || slugify(c.nameAr) === param || slugify(c.nameTr) === param);
-      if (cat) {
-        page = 'shop';
-        targetCatId = cat.id;
-      }
+      page = 'shop';
+      targetCatId = resolveCategoryFromUrlParam(param);
     } else if (p === 'rate' && param) {
       page = 'rate';
       orderId = param;
@@ -356,9 +385,11 @@ const parseUrlToState = () => {
     const savedLang = localStorage.getItem('alaa_lang') as Lang;
     lang = (savedLang === 'ar' || savedLang === 'tr' || savedLang === 'en') ? savedLang : 'ar';
 
-    const cleanPath = getPathForState(lang, page, targetCatId, activeProd, orderId, legalTab);
-    window.history.replaceState(null, '', cleanPath + window.location.search);
-    return { lang, page, targetCatId, activeProd, orderId, legalTab };
+    if (!pendingProdParam) {
+      const cleanPath = getPathForState(lang, page, targetCatId, activeProd, orderId, legalTab);
+      window.history.replaceState(null, '', cleanPath + window.location.search);
+    }
+    return { lang, page, targetCatId, activeProd, pendingProdParam, orderId, legalTab };
   }
 
   // Parse clean segments
@@ -396,28 +427,28 @@ const parseUrlToState = () => {
     page = 'admin';
   } else if (p === 'tracking') {
     page = 'tracking';
+  } else if (p === 'orders') {
+    page = 'profile';
+    try { localStorage.setItem('alaa_active_dashboard_tab', 'orders'); } catch (_) {}
   } else if (p === 'profile') {
     page = 'profile';
     if (param) {
       try { localStorage.setItem('alaa_active_dashboard_tab', param); } catch (_) {}
     }
   } else if (p === 'product' && param) {
-    const foundId = param.split('-').pop() || '';
-    const prod = PRODUCTS_DB.find(prodItem => prodItem.id === param || prodItem.id === foundId || slugify(prodItem.nameAr) === param || slugify(prodItem.nameTr) === param);
+    const prod = resolveProductFromUrlParam(param, PRODUCTS_DB);
     if (prod) {
       page = 'product-detail';
       activeProd = prod;
+    } else if (PRODUCTS_DB.length === 0) {
+      page = 'product-detail';
+      pendingProdParam = safeDecodeParam(param);
     } else {
       page = 'shop';
     }
   } else if (p === 'category' && param) {
-    const cat = CATEGORIES.find(c => c.id.toString() === param || slugify(c.nameAr) === param || slugify(c.nameTr) === param);
-    if (cat) {
-      page = 'shop';
-      targetCatId = cat.id;
-    } else {
-      page = 'shop';
-    }
+    page = 'shop';
+    targetCatId = resolveCategoryFromUrlParam(param);
   } else if (p === 'rate' && param) {
     page = 'rate';
     orderId = param;
@@ -437,24 +468,17 @@ const parseUrlToState = () => {
     page = 'legal-page';
     legalTab = param || 'privacy';
   } else if (!p) {
-    try {
-      const savedPage = localStorage.getItem('alaa_last_visited_page');
-      if (savedPage && ['shop', 'portfolio', 'about', 'faq', 'contact', 'cart-page', 'favorites-page', 'checkout', 'admin', 'tracking', 'profile', 'landing', 'renew'].includes(savedPage)) {
-        page = savedPage;
-      } else {
-        page = 'home';
-      }
-    } catch (_) {
-      page = 'home';
+    page = 'home';
+  }
+
+  if (!pendingProdParam) {
+    const cleanPath = getPathForState(lang, page, targetCatId, activeProd, orderId, legalTab);
+    if (safeDecodeParam(window.location.pathname) !== safeDecodeParam(cleanPath)) {
+      try { window.history.replaceState(null, '', cleanPath + window.location.search); } catch (_) {}
     }
   }
 
-  const cleanPath = getPathForState(lang, page, targetCatId, activeProd, orderId, legalTab);
-  if (window.location.pathname !== cleanPath) {
-    try { window.history.replaceState(null, '', cleanPath + window.location.search); } catch (_) {}
-  }
-
-  return { lang, page, targetCatId, activeProd, orderId, legalTab };
+  return { lang, page, targetCatId, activeProd, pendingProdParam, orderId, legalTab };
 };
 
 const App: React.FC = () => {
@@ -464,6 +488,7 @@ const App: React.FC = () => {
   const [currentPage, setCurrentPage] = useState<string>(urlInit.page);
   const [targetCategory, setTargetCategory] = useState<number | null>(urlInit.targetCatId);
   const [activeProduct, setActiveProduct] = useState<Product | null>(urlInit.activeProd);
+  const [pendingUrlProductParam, setPendingUrlProductParam] = useState<string | null>(urlInit.pendingProdParam);
   const [rateOrderId, setRateOrderId] = useState<string | null>(urlInit.orderId);
   const [driverOrderId, setDriverOrderId] = useState<string | null>(urlInit.orderId);
   const [invoiceOrderId, setInvoiceOrderId] = useState<string | null>(urlInit.orderId);
@@ -516,13 +541,12 @@ const App: React.FC = () => {
     } catch (_) {}
   }, [currentPage]);
 
+  // Clean up legacy last-visited-page override so root URL always opens Home
   useEffect(() => {
-    if (currentPage) {
-      try {
-        localStorage.setItem('alaa_last_visited_page', currentPage);
-      } catch (_) {}
-    }
-  }, [currentPage]);
+    try {
+      localStorage.removeItem('alaa_last_visited_page');
+    } catch (_) {}
+  }, []);
 
   // Sync HTML direction, lang attribute and Google Translate engine
   useEffect(() => {
@@ -578,6 +602,7 @@ const App: React.FC = () => {
   const [spinWheelModal, setSpinWheelModal] = useState<{
     isOpen: boolean;
     triggerType: 'afterLogin' | 'afterPurchase';
+    orderId?: string;
   }>({
     isOpen: false,
     triggerType: 'afterLogin'
@@ -585,23 +610,19 @@ const App: React.FC = () => {
 
   const [productsSyncVersion, setProductsSyncVersion] = useState(0);
 
-  // Real-time category overrides listener from Firestore
+  // Real-time category overrides & dynamic custom categories listener from Firestore
   useEffect(() => {
-    const unsubscribe = listenToCategoryOverrides((overridesMap) => {
-      if (overridesMap && typeof overridesMap === 'object') {
-        Object.keys(overridesMap).forEach((idStr) => {
-          const catId = Number(idStr);
-          const override = overridesMap[catId];
-          const target = CATEGORIES.find(c => c.id === catId);
-          if (target && override) {
-            if (override.nameAr) target.nameAr = override.nameAr;
-            if (override.nameTr) target.nameTr = override.nameTr;
-            if (override.icon) target.icon = override.icon;
-          }
-        });
-        window.dispatchEvent(new Event('alaa-categories-updated'));
-      }
+    const unsubscribe = listenToCategoryOverrides((overridesMap, customCategories) => {
+      applyDynamicCategoriesToRuntime(overridesMap || {}, customCategories || []);
     });
+    return () => {
+      if (typeof unsubscribe === 'function') unsubscribe();
+    };
+  }, []);
+
+  // Real-time global product reviews sync from Firestore
+  useEffect(() => {
+    const unsubscribe = startGlobalReviewsSync();
     return () => {
       if (typeof unsubscribe === 'function') unsubscribe();
     };
@@ -688,14 +709,20 @@ const App: React.FC = () => {
   const prefetchedPagesRef = React.useRef<Set<string>>(new Set());
   const prefetchedImagesRef = React.useRef<Set<string>>(new Set());
 
+  // Quietly warm ProductPage chunk during browser idle time so first product click is instantaneous
+  useEffect(() => {
+    return scheduleIdleStorefrontPrefetch();
+  }, []);
+
   const prefetchPageData = React.useCallback((pageName: string) => {
     if (!pageName || prefetchedPagesRef.current.has(pageName)) return;
     prefetchedPagesRef.current.add(pageName);
 
     const runIdlePrefetch = () => {
-      // 1. Prefetch ShopSection products & images
+      // 1. Prefetch ShopSection products & ProductPage chunk
       if (pageName === 'shop' || pageName === 'categories') {
-        const prodsToPrefetch = PRODUCTS_DB.slice(0, 8);
+        prefetchProductPage();
+        const prodsToPrefetch = PRODUCTS_DB.slice(0, 6);
         prodsToPrefetch.forEach((prod) => {
           if (prod.image && !prefetchedImagesRef.current.has(prod.image)) {
             prefetchedImagesRef.current.add(prod.image);
@@ -705,16 +732,35 @@ const App: React.FC = () => {
         });
       }
 
-      // 2. Prefetch User Profile & Order History
-      else if (pageName === 'profile' || pageName === 'account') {
-        if (currentUser?.id) {
-          getOrdersFromFirestore().catch(() => {});
-        }
+      // 2. Prefetch Route Chunks by Intent (no un-scoped Firestore collection reads)
+      else if (pageName === 'about') {
+        prefetchAboutPage();
+      } else if (pageName === 'contact') {
+        prefetchContactPage();
+      } else if (pageName === 'faq') {
+        prefetchFAQPage();
+      } else if (pageName === 'tracking') {
+        prefetchTrackingPage();
+      } else if (pageName === 'portfolio') {
+        prefetchPortfolioPage();
+      } else if (pageName === 'cart-page' || pageName === 'cart') {
+        prefetchCartPage();
+      } else if (pageName === 'checkout') {
+        prefetchCheckout();
+      } else if (pageName === 'profile' || pageName === 'orders') {
+        prefetchProfilePage();
+      } else if (pageName === 'ai-chat') {
+        prefetchAIChat();
+      } else if (pageName === 'legal-page' || pageName.startsWith('legal-')) {
+        prefetchLegalPages();
+      } else if (pageName === 'admin') {
+        prefetchAdminDashboard();
       }
 
-      // 3. Prefetch Favorites Page
+      // 3. Prefetch Favorites Page chunk & images
       else if (pageName === 'favorites' || pageName === 'favorites-page') {
-        const favProducts = PRODUCTS_DB.filter(p => favorites.includes(p.id)).slice(0, 8);
+        prefetchFavoritesPage();
+        const favProducts = PRODUCTS_DB.filter(p => favorites.includes(p.id)).slice(0, 6);
         favProducts.forEach(prod => {
           if (prod.image && !prefetchedImagesRef.current.has(prod.image)) {
             prefetchedImagesRef.current.add(prod.image);
@@ -726,11 +772,11 @@ const App: React.FC = () => {
     };
 
     if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
-      (window as any).requestIdleCallback(runIdlePrefetch, { timeout: 2000 });
+      (window as any).requestIdleCallback(runIdlePrefetch, { timeout: 1000 });
     } else {
-      setTimeout(runIdlePrefetch, 500);
+      setTimeout(runIdlePrefetch, 120);
     }
-  }, [currentUser?.id, favorites]);
+  }, [favorites]);
 
   useEffect(() => {
     const handleOnline = () => setIsOnline(true);
@@ -776,7 +822,7 @@ const App: React.FC = () => {
         setCurrentPage('shared-cart');
         return;
       }
-      const trackingParam = params.get('tracking') || params.get('order');
+      const trackingParam = params.get('track') || params.get('tracking') || params.get('order');
       if (trackingParam) {
         setCurrentPage('tracking');
         return;
@@ -1229,13 +1275,7 @@ const initAnalyticsIfAllowed = () => {
       delivered: 'Teslim Edildi ✅'
     };
 
-    const unsubscribe = listenToOrders((allOrders) => {
-      const userOrders = allOrders.filter(o => 
-        (currentUser.phone && o.customerPhone === currentUser.phone) ||
-        (currentUser.email && o.customerEmail === currentUser.email) ||
-        (currentUser.id && (o as any).userId === currentUser.id)
-      );
-
+    const unsubscribe = listenToUserOrders(currentUser.id, (userOrders) => {
       userOrders.forEach(order => {
         const prevStatus = userOrdersPrevStatusRef.current[order.id];
         if (prevStatus && prevStatus !== order.status) {
@@ -1258,7 +1298,7 @@ const initAnalyticsIfAllowed = () => {
     return () => {
       unsubscribe();
     };
-  }, [currentUser, lang]);
+  }, [currentUser?.id, lang]);
 
   // Listen for successful purchases to trigger GA4, Facebook Pixel, and Resend invoice email notifications
   useEffect(() => {
@@ -1270,20 +1310,33 @@ const initAnalyticsIfAllowed = () => {
 
         // Send professional HTML invoice email via Resend API on the backend
         try {
-          fetch("/api/send-email", {
-            method: "POST",
-            headers: {
+          (async () => {
+            const headers: Record<string, string> = {
               "Content-Type": "application/json",
-            },
-            body: JSON.stringify({
-              order: order,
-              lang: lang,
-            }),
-          }).then(res => {
+            };
+            if (auth.currentUser) {
+              try {
+                headers["Authorization"] = `Bearer ${await auth.currentUser.getIdToken()}`;
+              } catch (_) {}
+            }
+            if (order.trackingToken) {
+              headers["x-order-token"] = order.trackingToken;
+            }
+            const res = await fetch("/api/send-email", {
+              method: "POST",
+              headers,
+              body: JSON.stringify({
+                order: order,
+                orderId: order.id,
+                token: order.trackingToken,
+                trackingToken: order.trackingToken,
+                lang: lang,
+              }),
+            });
             if (!res.ok) {
               console.warn("Resend notification API returned non-200 status:", res.status);
             }
-          }).catch(err => {
+          })().catch(err => {
             console.error("Failed to make fetch call to send-email API:", err);
           });
         } catch (emailErr) {
@@ -1750,6 +1803,7 @@ const initAnalyticsIfAllowed = () => {
       setCurrentPage(targetPage);
       setTargetCategory(state.targetCatId);
       setActiveProduct(state.activeProd);
+      setPendingUrlProductParam(state.pendingProdParam);
       setRateOrderId(state.orderId);
       setDriverOrderId(state.orderId);
       setInvoiceOrderId(state.orderId);
@@ -1793,11 +1847,15 @@ const initAnalyticsIfAllowed = () => {
 
   // Sync current active page & activeProduct back to browser address bar pathname (Clean SEO URLs)
   useEffect(() => {
+    // Do not overwrite URL while waiting for a deep-linked product to finish loading from Firestore
+    if (currentPage === 'product-detail' && !activeProduct && pendingUrlProductParam) return;
     const cleanPath = getPathForState(lang, currentPage, targetCategory, activeProduct, rateOrderId || driverOrderId || invoiceOrderId, activeLegalTab);
-    if (window.location.pathname !== cleanPath) {
-      window.history.pushState(null, '', cleanPath + window.location.search + window.location.hash);
+    if (safeDecodeParam(window.location.pathname) !== safeDecodeParam(cleanPath)) {
+      const searchPart = currentPage === 'product-detail' ? '' : window.location.search;
+      const hashPart = currentPage === 'profile' ? window.location.hash : '';
+      window.history.pushState(window.history.state || null, '', cleanPath + searchPart + hashPart);
     }
-  }, [currentPage, activeProduct, activeLegalTab, lang, targetCategory, rateOrderId, driverOrderId, invoiceOrderId]);
+  }, [currentPage, activeProduct, activeLegalTab, lang, targetCategory, rateOrderId, driverOrderId, invoiceOrderId, pendingUrlProductParam]);
 
   // Guard effect for admin page access (waits until Firebase Auth finishes restoring session)
   useEffect(() => {
@@ -1822,6 +1880,7 @@ const initAnalyticsIfAllowed = () => {
   useEffect(() => {
     if (currentPage !== 'product-detail') {
       setActiveProduct(null);
+      setPendingUrlProductParam(null);
       setPrefilledWidth("");
       setPrefilledHeight("");
     }
@@ -1851,6 +1910,84 @@ const initAnalyticsIfAllowed = () => {
       unsubscribeProds();
     };
   }, []);
+
+  // Resolve deep-linked product URL opened in a new tab once PRODUCTS_DB syncs from Firestore
+  useEffect(() => {
+    if (!pendingUrlProductParam) return;
+    if (PRODUCTS_DB.length > 0) {
+      const resolved = resolveProductFromUrlParam(pendingUrlProductParam, PRODUCTS_DB);
+      if (resolved) {
+        setActiveProduct(resolved);
+        setCurrentPage('product-detail');
+        setPendingUrlProductParam(null);
+        return;
+      }
+      if (productsSyncVersion > 0) {
+        setPendingUrlProductParam(null);
+        setCurrentPage('shop');
+      }
+    }
+  }, [pendingUrlProductParam, productsSyncVersion]);
+
+  // Idempotent admin catalog hygiene persist — lazily loads excelProductSync ONLY for signed-in admins
+  // so regular storefront visitors never download the heavy Excel/XLSX utilities.
+  const catalogHygieneInFlightRef = React.useRef(false);
+  const catalogHygieneCompletedCountRef = React.useRef<number>(0);
+  useEffect(() => {
+    if (catalogHygieneInFlightRef.current) return;
+    if (!currentUser?.isAdmin || !auth.currentUser) return;
+    if (productsSyncVersion === 0 || PRODUCTS_DB.length === 0) return;
+    if (catalogHygieneCompletedCountRef.current === PRODUCTS_DB.length) return;
+
+    let cancelled = false;
+    catalogHygieneInFlightRef.current = true;
+
+    import('./utils/excelProductSync')
+      .then(({ buildCatalogHygienePatch }) => {
+        if (cancelled) return;
+        const { changedProducts, nextAllProducts, stats } = buildCatalogHygienePatch(PRODUCTS_DB);
+        catalogHygieneCompletedCountRef.current = nextAllProducts.length;
+        if (changedProducts.length === 0) return;
+
+        // Apply clean state in-memory & localStorage immediately so UI is instant
+        PRODUCTS_DB.length = 0;
+        PRODUCTS_DB.push(...nextAllProducts);
+        try {
+          localStorage.setItem('alaa_cached_products', JSON.stringify(nextAllProducts));
+          localStorage.setItem('alaa_last_sync_timestamp', String(Date.now()));
+        } catch (_) {}
+        setProductsSyncVersion(v => v + 1);
+        window.dispatchEvent(new CustomEvent('alaa-products-synced', { detail: { count: nextAllProducts.length, timestamp: Date.now() } }));
+
+        return saveProductsBatchToFirestore(changedProducts).then(() => {
+          if (cancelled) return;
+          const parts: string[] = [];
+          if (stats.doorHangersMoved > 0) parts.push(`نقل ${stats.doorHangersMoved} كروت أبواب`);
+          if (stats.postersMoved > 0) parts.push(`نقل ${stats.postersMoved} بوسترات`);
+          if (stats.fakeImagesCleared > 0) parts.push(`تنظيف ${stats.fakeImagesCleared} صورة وهمية`);
+          if (stats.parentPricesAligned > 0) parts.push(`توحيد ${stats.parentPricesAligned} أسعار أب`);
+          if (stats.multiCatLinked > 0) parts.push(`ربط ${stats.multiCatLinked} منتج متعدد الأقسام`);
+          if (stats.dirtyBadgesCleaned > 0) parts.push(`تنظيف ${stats.dirtyBadgesCleaned} شارة`);
+          if (parts.length > 0) {
+            showToast(
+              lang === 'ar'
+                ? `✅ تم تطبيق تنظيف وترتيب الكتالوج بالكامل: ${parts.join(' • ')}`
+                : `✅ Katalog düzenleme tamamlandı (${changedProducts.length} ürün)`
+            );
+          }
+        });
+      })
+      .catch((err) => {
+        console.warn('Catalog hygiene auto-sync deferred:', err);
+      })
+      .finally(() => {
+        catalogHygieneInFlightRef.current = false;
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [currentUser?.isAdmin, productsSyncVersion, lang]);
 
   // Re-validate favorites and cart whenever PRODUCTS_DB updates so ghost/deleted products are purged immediately
   useEffect(() => {
@@ -2361,25 +2498,31 @@ const initAnalyticsIfAllowed = () => {
   // When opening shop directly, reset target category unless specific intent
   const handlePageChange = (page: string) => {
     window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
-    setTimeout(() => window.scrollTo(0, 0), 30);
     if (page === 'back' || page === 'previous') {
       if (window.history.length > 1) {
         window.history.back();
       } else {
         setCurrentPage('home');
-        const cleanPath = getPathForState(lang, 'home');
-        window.history.pushState(null, '', cleanPath + window.location.search);
       }
       return;
     }
-    if (page !== currentPage) {
+
+    // Normalize 'orders' pseudo-route to 'profile' with orders tab active
+    let normalizedPage = page;
+    if (page === 'orders') {
+      normalizedPage = 'profile';
+      try { localStorage.setItem('alaa_active_dashboard_tab', 'orders'); } catch (_) {}
+      window.dispatchEvent(new CustomEvent('alaa-switch-profile-tab', { detail: 'orders' }));
+    }
+
+    if (normalizedPage !== currentPage) {
       setPreviousPage(currentPage);
     }
-    if (page !== 'shop') setTargetCategory(null);
+    if (normalizedPage !== 'shop') setTargetCategory(null);
     setIsCartOpen(false);
     setIsFavOpen(false);
 
-    if (page === 'profile' && currentPage !== 'profile') {
+    if (normalizedPage === 'profile' && currentPage !== 'profile' && page !== 'orders') {
       const activeTab = localStorage.getItem('alaa_active_dashboard_tab');
       if (!activeTab) {
         const defaultTab = (typeof window !== 'undefined' && window.innerWidth < 768) ? 'menu' : 'orders';
@@ -2388,20 +2531,16 @@ const initAnalyticsIfAllowed = () => {
       }
     }
 
-    // Guest Restriction: redirect interactive views to profile login
-    if (!currentUser && ['cart-page', 'favorites-page', 'checkout', 'orders', 'tracking', 'rate'].includes(page)) {
+    // Guest Restriction: redirect private interactive views to profile login (tracking & rate remain accessible to guests)
+    if (!currentUser && ['cart-page', 'favorites-page', 'checkout'].includes(normalizedPage)) {
       setToastMsg(lang === 'ar' ? 'يرجى تسجيل الدخول أولاً للوصول إلى هذا القسم! 🔒' : 'Lütfen bu bölüme erişmek için önce giriş yapın! 🔒');
       setToastShow(true);
       setToastKey(prev => prev + 1);
       setCurrentPage('profile');
-      const cleanPath = getPathForState(lang, 'profile');
-      if (window.location.pathname !== cleanPath) {
-        window.history.pushState(null, '', cleanPath + window.location.search);
-      }
       return;
     }
 
-    if (page === 'admin') {
+    if (normalizedPage === 'admin') {
       if (!isAuthLoading) {
         const isAdminUser = Boolean(
           currentUser?.isAdmin || 
@@ -2409,38 +2548,23 @@ const initAnalyticsIfAllowed = () => {
         );
         if (!isAdminUser) {
           setCurrentPage('home');
-          const cleanPath = getPathForState(lang, 'home');
-          if (window.location.pathname !== cleanPath) {
-            window.history.pushState(null, '', cleanPath + window.location.search);
-          }
           return;
         }
       }
     }
 
-    let localLegalTab = activeLegalTab;
-    if (page.startsWith('legal-')) {
-      const sub = page.replace('legal-', '');
+    if (normalizedPage.startsWith('legal-')) {
+      const sub = normalizedPage.replace('legal-', '');
       if (['privacy', 'terms', 'sales', 'pre', 'return', 'kvkk', 'delivery', 'payment'].includes(sub)) {
         setActiveLegalTab(sub as any);
-        localLegalTab = sub as any;
       } else {
         setActiveLegalTab('privacy');
-        localLegalTab = 'privacy';
       }
       setCurrentPage('legal-page');
-      const cleanPath = getPathForState(lang, 'legal-page', null, null, null, localLegalTab);
-      if (window.location.pathname !== cleanPath) {
-        window.history.pushState(null, '', cleanPath + window.location.search);
-      }
       return;
     }
 
-    setCurrentPage(page);
-    const cleanPath = getPathForState(lang, page, targetCategory, activeProduct, rateOrderId || driverOrderId || invoiceOrderId, localLegalTab);
-    if (window.location.pathname !== cleanPath) {
-      window.history.pushState(null, '', cleanPath + window.location.search);
-    }
+    setCurrentPage(normalizedPage);
   };
 
   if (!currentPage) {
@@ -2576,13 +2700,8 @@ const initAnalyticsIfAllowed = () => {
         style={{ paddingTop: ['invoice', 'admin'].includes(currentPage) ? '0px' : 'var(--header-height, 52px)' }}
       >
         <GlobalErrorBoundary key={currentPage} lang={lang}>
-          <motion.div
-            key={currentPage}
-            initial={{ opacity: 0, y: 12, scale: 0.995 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            transition={{ duration: 0.28, ease: "easeOut" }}
-            className="flex-grow flex flex-col w-full"
-          >
+          <React.Suspense fallback={<PageLoader />}>
+          <div className="flex-grow flex flex-col w-full">
           {currentPage === 'home' && (
           <>
             <Hero 
@@ -2604,6 +2723,15 @@ const initAnalyticsIfAllowed = () => {
                 setIsQuoteModalOpen(true);
               }}
               siteConfig={siteConfig}
+            />
+
+            {/* Glowing 3D Circular Category Explorer ("استكشف بالتصنيف") */}
+            <FeaturedCategories
+              lang={lang}
+              onCategoryClick={(catId) => {
+                setTargetCategory(catId);
+                handlePageChange('shop');
+              }}
             />
 
             {/* CMS Dynamic Promotional Banners */}
@@ -2630,17 +2758,38 @@ const initAnalyticsIfAllowed = () => {
             />
 
             {/* Real Projects & Portfolio Showcase */}
-            <HomePortfolioShowcase 
-              lang={lang} 
-              setPage={handlePageChange} 
-              siteConfig={siteConfig}
-            />
+            <React.Suspense fallback={null}>
+              <HomePortfolioShowcase 
+                lang={lang} 
+                setPage={handlePageChange} 
+                siteConfig={siteConfig}
+              />
+            </React.Suspense>
 
             {/* New Interactive Design, Execution, & Shipping Workflow Section */}
-            <ProcessWorkflow lang={lang} siteConfig={siteConfig} />
+            <React.Suspense fallback={null}>
+              <ProcessWorkflow lang={lang} siteConfig={siteConfig} setPage={handlePageChange} />
+            </React.Suspense>
 
             {/* Customer Testimonials Section */}
-            <Testimonials lang={lang} siteConfig={siteConfig} />
+            <Testimonials
+              lang={lang}
+              siteConfig={siteConfig}
+              setPage={handlePageChange}
+              currentUser={currentUser}
+              setCurrentUser={setCurrentUser}
+            />
+
+            {/* Mobile-First Compact FAQ Section on Homepage */}
+            <React.Suspense fallback={null}>
+              <FAQSection
+                lang={lang}
+                siteConfig={siteConfig}
+                compact
+                onViewAllClick={() => handlePageChange('faq')}
+                onContactClick={() => handlePageChange('contact')}
+              />
+            </React.Suspense>
           </>
         )}
 
@@ -2649,6 +2798,7 @@ const initAnalyticsIfAllowed = () => {
             lang={lang} 
             addToCart={addToCart} 
             selectedCategory={targetCategory} 
+            setSelectedCategory={setTargetCategory}
             onOpenModal={handleOpenProductDetail}
             onOpenOptionModal={setQuickAddProduct}
             favorites={favorites}
@@ -2699,9 +2849,21 @@ const initAnalyticsIfAllowed = () => {
             />
           </React.Suspense>
         )}
-        {currentPage === 'about' && <About lang={lang} setPage={handlePageChange} />}
-        {currentPage === 'faq' && <FAQSection lang={lang} onContactClick={() => handlePageChange('contact')} />}
-        {currentPage === 'contact' && <Contact lang={lang} />}
+        {currentPage === 'about' && (
+          <React.Suspense fallback={<PageLoader />}>
+            <About lang={lang} setPage={handlePageChange} />
+          </React.Suspense>
+        )}
+        {currentPage === 'faq' && (
+          <React.Suspense fallback={<PageLoader />}>
+            <FAQSection lang={lang} siteConfig={siteConfig} onContactClick={() => handlePageChange('contact')} />
+          </React.Suspense>
+        )}
+        {currentPage === 'contact' && (
+          <React.Suspense fallback={<PageLoader />}>
+            <Contact lang={lang} currentUser={currentUser} />
+          </React.Suspense>
+        )}
         {currentPage === 'tracking' && (
           <div className="py-8 bg-slate-50 flex-grow">
             <React.Suspense fallback={<PageLoader />}>
@@ -2900,6 +3062,9 @@ const initAnalyticsIfAllowed = () => {
             />
           </React.Suspense>
         )}
+        {currentPage === 'product-detail' && !activeProduct && pendingUrlProductParam && (
+          <PageLoader />
+        )}
 
         {/* 500 Server Error Page */}
         {currentPage === '500' && (
@@ -2922,7 +3087,7 @@ const initAnalyticsIfAllowed = () => {
           'tracking', 'driver-track', 'rate', 'invoice', 'profile', 'checkout',
           'cart-page', 'shared-cart', 'admin', 'legal-page', 'favorites-page',
           'landing', 'promo', 'renew', '500'
-        ].includes(currentPage) && (currentPage !== 'product-detail' || !activeProduct) && (
+        ].includes(currentPage) && !(currentPage === 'product-detail' && (activeProduct || pendingUrlProductParam)) && (
           <React.Suspense fallback={<PageLoader />}>
             <NotFoundPage 
               lang={lang} 
@@ -2934,12 +3099,13 @@ const initAnalyticsIfAllowed = () => {
             />
           </React.Suspense>
         )}
-          </motion.div>
+          </div>
+          </React.Suspense>
         </GlobalErrorBoundary>
       </div>
 
-      {/* Footer: Visible on Home page */}
-      {currentPage === 'home' && (
+      {/* Footer: Visible across standard storefront & informational pages */}
+      {['home', 'about', 'faq', 'contact', 'portfolio', 'tracking', 'legal-page'].includes(currentPage) && (
         <Footer 
           lang={lang} 
           setPage={handlePageChange} 
@@ -3017,28 +3183,36 @@ const initAnalyticsIfAllowed = () => {
         </React.Suspense>
       )}
 
-      {/* Cart Drawer */}
-      <CartDrawer 
-        isOpen={isCartOpen} 
-        onClose={() => setIsCartOpen(false)} 
-        cart={cart} 
-        lang={lang}
-        removeFromCart={removeFromCart}
-        clearCart={clearCart}
-        addToCart={addToCart}
-        updateCartQuantity={updateCartQuantity}
-        setPage={handlePageChange}
-      />
+      {/* Cart Drawer (Lazy-loaded on demand when opened) */}
+      {isCartOpen && (
+        <React.Suspense fallback={null}>
+          <CartDrawer 
+            isOpen={isCartOpen} 
+            onClose={() => setIsCartOpen(false)} 
+            cart={cart} 
+            lang={lang}
+            removeFromCart={removeFromCart}
+            clearCart={clearCart}
+            addToCart={addToCart}
+            updateCartQuantity={updateCartQuantity}
+            setPage={handlePageChange}
+          />
+        </React.Suspense>
+      )}
 
-      {/* Favorites Drawer */}
-      <FavoritesDrawer 
-        isOpen={isFavOpen}
-        onClose={() => setIsFavOpen(false)}
-        favorites={favorites}
-        lang={lang}
-        toggleFavorite={toggleFavorite}
-        onOpenModal={handleOpenProductDetail}
-      />
+      {/* Favorites Drawer (Lazy-loaded on demand when opened) */}
+      {isFavOpen && (
+        <React.Suspense fallback={null}>
+          <FavoritesDrawer 
+            isOpen={isFavOpen}
+            onClose={() => setIsFavOpen(false)}
+            favorites={favorites}
+            lang={lang}
+            toggleFavorite={toggleFavorite}
+            onOpenModal={handleOpenProductDetail}
+          />
+        </React.Suspense>
+      )}
 
       {/* 📝 First-Time Supplementary Profile Details Modal (Disabled in favor of CompleteProfileModal) */}
       {false && currentUser && currentUser.isNewUser && (
@@ -3395,17 +3569,19 @@ const initAnalyticsIfAllowed = () => {
 
       {/* Complete Profile Modal for new users */}
       {currentUser && currentUser.isNewUser && (
-        <CompleteProfileModal
-          currentUser={currentUser}
-          setCurrentUser={setCurrentUser}
-          lang={lang}
-          onClose={() => {
-            const dismissedUser = { ...currentUser, isNewUser: false };
-            setCurrentUser(dismissedUser);
-            localStorage.setItem('alaa_logged_in_user', JSON.stringify(dismissedUser));
-            sessionStorage.setItem('alaa_logged_in_user', JSON.stringify(dismissedUser));
-          }}
-        />
+        <React.Suspense fallback={null}>
+          <CompleteProfileModal
+            currentUser={currentUser}
+            setCurrentUser={setCurrentUser}
+            lang={lang}
+            onClose={() => {
+              const dismissedUser = { ...currentUser, isNewUser: false };
+              setCurrentUser(dismissedUser);
+              localStorage.setItem('alaa_logged_in_user', JSON.stringify(dismissedUser));
+              sessionStorage.setItem('alaa_logged_in_user', JSON.stringify(dismissedUser));
+            }}
+          />
+        </React.Suspense>
       )}
 
       {/* Intelligent Abandoned Cart Push Notification Card */}
@@ -3569,11 +3745,13 @@ const initAnalyticsIfAllowed = () => {
       <OfflineBanner lang={lang} />
 
       {/* Push Notification Request Modal */}
-      <PushNotificationModal 
-        lang={lang} 
-        currentUser={currentUser} 
-        onPermissionGranted={() => requestFCMPermission(currentUser?.id)}
-      />
+      <React.Suspense fallback={null}>
+        <PushNotificationModal 
+          lang={lang} 
+          currentUser={currentUser} 
+          onPermissionGranted={() => requestFCMPermission(currentUser?.id)}
+        />
+      </React.Suspense>
 
       {/* Quote Request Builder Modal */}
       
@@ -3584,6 +3762,7 @@ const initAnalyticsIfAllowed = () => {
             userId={currentUser?.id || 'guest_user'}
             lang={lang}
             triggerType={spinWheelModal.triggerType}
+            orderId={spinWheelModal.orderId}
             onClose={() => setSpinWheelModal(prev => ({ ...prev, isOpen: false }))}
           />
         </React.Suspense>

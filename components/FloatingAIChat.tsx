@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { Lang, ChatMessage, User, Order, Product } from '../types';
 import { CONTACT_INFO, PRODUCTS_DB } from '../constants';
 import { getOrdersFromFirestore, saveChatLogToFirestore } from '../firebaseService';
+import { getProductDefaultImage } from '../utils/productImageHelper';
 
 interface FloatingAIChatProps {
   lang: Lang;
@@ -534,7 +535,7 @@ ${customerContext}
                           return (
                             <div key={prod.id} className="bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg p-2 flex items-center justify-between gap-2 shadow-xs">
                               <div className="flex items-center gap-2 min-w-0">
-                                <img src={prod.image} alt={prodName} className="w-9 h-9 rounded object-cover shrink-0" loading="lazy" decoding="async" />
+                                <img src={getProductDefaultImage(prod)} alt={prodName} className="w-9 h-9 rounded object-cover shrink-0" loading="lazy" decoding="async" />
                                 <div className="min-w-0">
                                   <h4 className="font-extrabold text-slate-900 dark:text-white text-[11px] truncate">{prodName}</h4>
                                   <span className="text-[11px] font-black text-orange-600 bg-orange-50 px-1 py-0.5 rounded">

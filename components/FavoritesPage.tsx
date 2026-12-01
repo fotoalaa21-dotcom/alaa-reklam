@@ -2,8 +2,11 @@ import React, { useState, useMemo, useEffect } from 'react';
 import { Product, Lang, CartItem, User } from '../types';
 import { PRODUCTS_DB, CATEGORIES } from '../constants';
 import ProductCard from './ProductCard';
+import { ProductPromoBadgesStack } from './ProductPromoBadge';
 import { signInWithGoogleAuth } from '../firebaseService';
 import { useCurrency } from '../CurrencyContext';
+import { getProductDefaultImage } from '../utils/productImageHelper';
+import { getProductDisplayOldPrice } from '../utils/productPricingHelper';
 
 interface FavoritesPageProps {
   lang: Lang;
@@ -73,8 +76,7 @@ export const FavoritesPage: React.FC<FavoritesPageProps> = React.memo(({
         return isAdvantage;
       }
       if (activeFilter === 'freeShipping') {
-        const isFree = p.freeShipping === true || p.id === 'NFC-CARD';
-        return isFree;
+        return p.freeShipping === true;
       }
       return true;
     });
@@ -336,7 +338,12 @@ export const FavoritesPage: React.FC<FavoritesPageProps> = React.memo(({
           <div className="md:hidden space-y-3">
             {favoriteProducts.map((product) => {
               const storeName = isAr ? 'شركة العلاء للطباعة الإعلانية' : 'Alâ Print Studio';
-              const originalPrice = Math.round((product.price || 100) * 1.35);
+              const itemPrice = Number(product.price) || 0;
+              const originalPrice = getProductDisplayOldPrice(product, itemPrice);
+              const discountPct =
+                originalPrice && originalPrice > itemPrice && itemPrice > 0
+                  ? Math.round(((originalPrice - itemPrice) / originalPrice) * 100)
+                  : 0;
 
               return (
                 <div 
@@ -378,26 +385,22 @@ export const FavoritesPage: React.FC<FavoritesPageProps> = React.memo(({
                       <span className="text-slate-400 font-mono text-[10px]">(29)</span>
                     </div>
 
-                    <div className="flex items-center gap-1 font-extrabold text-[10px] text-emerald-600">
-                      <i className="fas fa-shipping-fast text-[10px]"></i>
-                      <span>{isAr ? 'يتوفر خيار التسليم السريع!' : 'Hızlı teslimat seçeneği mevcut!'}</span>
-                    </div>
-
-                    <div className="flex items-center gap-1 text-slate-500 font-bold text-[10px]">
-                      <i className="fas fa-box text-slate-400 text-[11px]"></i>
-                      <span>{isAr ? 'شحن مجاني' : 'Kargo Bedava'}</span>
-                    </div>
+                    <ProductPromoBadgesStack product={product} lang={lang} size="sm" maxBadges={2} className="pt-0.5" />
 
                     <div className="pt-1 flex items-center gap-2 flex-wrap">
-                      <span dir="ltr" className="text-xs text-slate-400 line-through font-mono inline-block">
-                        {formatPrice(originalPrice)}
-                      </span>
+                      {originalPrice && originalPrice > itemPrice && (
+                        <span dir="ltr" className="text-xs text-slate-400 line-through font-mono inline-block">
+                          {formatPrice(originalPrice)}
+                        </span>
+                      )}
                       <span dir="ltr" className="text-sm md:text-base font-black text-orange-600 font-mono inline-block">
-                        {formatPrice(product.price || 0)}
+                        {formatPrice(itemPrice)}
                       </span>
-                      <span className="bg-red-500 text-white text-[11px] font-black px-1.5 py-0.5 rounded">
-                        -35%
-                      </span>
+                      {discountPct > 0 && (
+                        <span className="bg-red-500 text-white text-[11px] font-black px-1.5 py-0.5 rounded">
+                          -{discountPct}%
+                        </span>
+                      )}
                     </div>
 
                     <div className="pt-2 flex items-center gap-2">
@@ -418,7 +421,7 @@ export const FavoritesPage: React.FC<FavoritesPageProps> = React.memo(({
                     className="w-24 h-28 sm:w-28 sm:h-32 rounded-xl overflow-hidden border border-slate-100 shrink-0 relative cursor-pointer group bg-slate-50"
                   >
                     <img 
-                      src={product.image} 
+                      src={getProductDefaultImage(product)} 
                       alt={isAr ? product.nameAr : product.nameTr} 
                       className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
                       referrerPolicy="no-referrer" loading="lazy" decoding="async" />

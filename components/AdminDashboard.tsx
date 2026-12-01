@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useDraggableScroll } from '../hooks/useDraggableScroll';
 import { formatOrderId, formatOrderDate } from '../utils/orderUtils';
+import { escapeHtml } from '../utils/escapeHtml';
+import { getSafeImageSrc } from '../utils/productImageHelper';
 import { 
   AreaChart, 
   Area, 
@@ -134,12 +136,20 @@ const AdminLiveNotificationsList = safeAdminLazy(() => import('./AdminLiveNotifi
 const AdminSystemLogs = safeAdminLazy(() => import('./AdminSystemLogs'), 'AdminSystemLogs');
 const OrderAuditLogViewer = safeAdminLazy(() => import('./OrderAuditLogViewer'), 'OrderAuditLogViewer');
 const AdminHomePageCMS = safeAdminLazy(() => import('./AdminHomePageCMS'), 'AdminHomePageCMS');
-const AdminFeaturedProductsManager = safeAdminLazy(() => import('./AdminFeaturedProductsManager'), 'AdminFeaturedProductsManager');
+const adminProductManagerPromise = import('./AdminProductManager');
+const adminFeaturedProductsPromise = import('./AdminFeaturedProductsManager');
+// Also pre-warm Excel sheet chunk in background
+if (typeof window !== 'undefined') {
+  window.setTimeout(() => {
+    import('./AdminProductsExcelSheet').catch(() => {});
+  }, 120);
+}
+const AdminFeaturedProductsManager = safeAdminLazy(() => adminFeaturedProductsPromise, 'AdminFeaturedProductsManager');
 const AdminFinancialPL = safeAdminLazy(() => import('./AdminFinancialPL'), 'AdminFinancialPL');
 const AdminEmployeesRBAC = safeAdminLazy(() => import('./AdminEmployeesRBAC'), 'AdminEmployeesRBAC');
 const AdminAnalyticsHub = safeAdminLazy(() => import('./AdminAnalyticsHub'), 'AdminAnalyticsHub');
 const AdminProductionHub = safeAdminLazy(() => import('./AdminProductionHub'), 'AdminProductionHub');
-const AdminProductManager = safeAdminLazy(() => import('./AdminProductManager'), 'AdminProductManager');
+const AdminProductManager = safeAdminLazy(() => adminProductManagerPromise, 'AdminProductManager');
 const AdminPortfolioManager = safeAdminLazy(() => import('./AdminPortfolioManager'), 'AdminPortfolioManager');
 const AdminMasterSystemSettings = safeAdminLazy(() => import('./AdminMasterSystemSettings'), 'AdminMasterSystemSettings');
 const AdminSettingsPage = safeAdminLazy(() => import('./AdminSettingsPage'), 'AdminSettingsPage');
@@ -563,7 +573,7 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
     }
   }, [activeTab]);
 
-  const [productSubView, setProductSubView] = useState<'catalog' | 'categories' | 'excel_sync' | 'financial' | 'bundles'>('catalog');
+  const [productSubView, setProductSubView] = useState<'catalog' | 'excel_sheet' | 'categories' | 'excel_sync' | 'financial' | 'bundles'>('catalog');
   const [shippingLabelOrder, setShippingLabelOrder] = useState<Order | null>(null);
   const orderStatusTabsRef = useDraggableScroll<HTMLDivElement>();
   const kanbanScrollRef = useDraggableScroll<HTMLDivElement>();
@@ -678,28 +688,29 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
                 <p style="margin:2px 0; font-size:10px;">إيصال مقبوضات وسداد عربون رسمي</p>
               </div>
               <div class="border-b">
-                <div class="flex-between"><span>رقم الطلب:</span><span class="font-bold">#${cleanId}</span></div>
-                <div class="flex-between"><span>العميل:</span><span class="font-bold">${depositModalOrder.customerName}</span></div>
-                <div class="flex-between"><span>التاريخ:</span><span>${new Date().toLocaleString('ar-EG-u-nu-latn')}</span></div>
+                <div class="flex-between"><span>رقم الطلب:</span><span class="font-bold">#${escapeHtml(cleanId)}</span></div>
+                <div class="flex-between"><span>العميل:</span><span class="font-bold">${escapeHtml(depositModalOrder.customerName)}</span></div>
+                <div class="flex-between"><span>التاريخ:</span><span>${escapeHtml(new Date().toLocaleString('ar-EG-u-nu-latn'))}</span></div>
               </div>
               <div class="border-b">
-                <div class="flex-between font-bold" style="font-size:12px;"><span>الدفعة المقبوضة:</span><span dir="ltr">${depositAmount} TL</span></div>
+                <div class="flex-between font-bold" style="font-size:12px;"><span>الدفعة المقبوضة:</span><span dir="ltr">${escapeHtml(depositAmount)} TL</span></div>
                 <div class="flex-between"><span>طريقة الدفع:</span><span>${depositMethod === 'bank_transfer' ? 'حوالة بنكية IBAN' : depositMethod === 'card' ? 'بطاقة' : 'كاش'}</span></div>
-                ${depositRefNumber ? `<div class="flex-between"><span>رقم المرجع:</span><span>${depositRefNumber}</span></div>` : ''}
+                ${depositRefNumber ? `<div class="flex-between"><span>رقم المرجع:</span><span>${escapeHtml(depositRefNumber)}</span></div>` : ''}
               </div>
               <div class="border-b">
-                <div class="flex-between"><span>إجمالي الطلب:</span><span dir="ltr">${depositModalOrder.totalAmount} TL</span></div>
-                <div class="flex-between"><span>إجمالي المدفوع:</span><span dir="ltr" class="font-bold">${newPaid} TL</span></div>
-                <div class="flex-between font-bold" style="font-size:12px; color:#c2410c;"><span>المتبقي عند التسليم:</span><span dir="ltr">${newRemaining} TL</span></div>
+                <div class="flex-between"><span>إجمالي الطلب:</span><span dir="ltr">${escapeHtml(depositModalOrder.totalAmount)} TL</span></div>
+                <div class="flex-between"><span>إجمالي المدفوع:</span><span dir="ltr" class="font-bold">${escapeHtml(newPaid)} TL</span></div>
+                <div class="flex-between font-bold" style="font-size:12px; color:#c2410c;"><span>المتبقي عند التسليم:</span><span dir="ltr">${escapeHtml(newRemaining)} TL</span></div>
               </div>
               <div class="text-center" style="font-size:9px; margin-top:8px;">
                 <p>شكراً لتعاملكم معنا! حفظ هذا الإيصال إثبات رسمي لسداد عربون الطلب.</p>
               </div>
-              <script>window.onload = function() { window.print(); window.close(); }</script>
             </body>
             </html>
           `);
           printWin.document.close();
+          printWin.focus();
+          printWin.print();
         }
       }
 
@@ -2995,8 +3006,9 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
     if (tab === 'sales') return l === 'ar' ? 'السلال المتروكة' : 'Terk Edilen Sepetler';
     if (tab === 'products') {
       if (subView === 'catalog') return l === 'ar' ? 'الكتالوج وإضافة منتج' : 'Katalog & Ürün Ekle';
-      if (subView === 'categories') return l === 'ar' ? 'التصنيفات' : 'Kategoriler';
-      if (subView === 'financial') return l === 'ar' ? 'العرض المالي ومقارنة الموردين' : 'Maliyet & Tedarikçi Karşılaştırma';
+      if (subView === 'excel_sheet') return l === 'ar' ? 'أكسل المنتجات' : 'Ürün Excel Tablosu';
+      if (subView === 'categories') return l === 'ar' ? 'إدارة الأقسام' : 'Bölüm Yönetimi';
+      if (subView === 'financial') return l === 'ar' ? 'العرض المالي والمطابع' : 'Maliyet & Matbaalar';
       return l === 'ar' ? 'استيراد ومزامنة Excel' : 'Excel İçe Aktarma';
     }
     if (tab === 'kanban') return l === 'ar' ? 'مراحل التنفيذ (Kanban)' : 'Kanban Panosu';
@@ -3610,14 +3622,25 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
                         </span>
                         {!isSidebarCollapsed && <span>{lang === 'ar' ? 'الكتالوج' : 'Katalog'}</span>}
                       </div>
-                      {!isSidebarCollapsed && (
-                        <span className={`text-[10px] px-2 py-0.2 rounded-full font-mono font-bold ${(activeTab === 'products' && productSubView === 'catalog') ? 'bg-orange-100 text-orange-700' : 'bg-slate-100 text-slate-500'}`}>
-                          {products.length}
-                        </span>
-                      )}
+                      {!isSidebarCollapsed && (() => {
+                        const totalVariants = products.reduce((sum, p) => sum + (Array.isArray(p.variants) ? p.variants.length : 0), 0);
+                        const totalAllItems = products.length + totalVariants;
+                        return (
+                          <span
+                            title={
+                              lang === 'ar'
+                                ? `${products.length} منتج رئيسي + ${totalVariants} خيار/متغير = ${totalAllItems} صنف إجمالي`
+                                : `${products.length} ana ürün + ${totalVariants} varyant = ${totalAllItems} toplam kalem`
+                            }
+                            className={`text-[10px] px-2 py-0.2 rounded-full font-mono font-bold ${(activeTab === 'products' && productSubView === 'catalog') ? 'bg-orange-100 text-orange-700' : 'bg-slate-100 text-slate-500'}`}
+                          >
+                            {totalVariants > 0 ? `${products.length} (${totalAllItems})` : products.length}
+                          </span>
+                        );
+                      })()}
                     </button>
 
-                    {/* العرض المالي ومقارنة الموردين */}
+                    {/* العرض المالي والمطابع */}
                     <button
                       type="button"
                       onClick={() => { setActiveTab('products'); setProductSubView('financial'); setIsMobileSidebarOpen(false); }}
@@ -3626,17 +3649,17 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
                           ? 'rtl:border-r-3 ltr:border-l-3 border-orange-500 text-orange-600 bg-orange-50/60 font-black' 
                           : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50 font-medium border-s-3 border-transparent'
                       }`}
-                      title={isSidebarCollapsed ? (lang === 'ar' ? 'العرض المالي ومقارنة الموردين' : 'Maliyet & Finans') : undefined}
+                      title={isSidebarCollapsed ? (lang === 'ar' ? 'العرض المالي والمطابع' : 'Maliyet & Matbaalar') : undefined}
                     >
                       <div className="flex items-center gap-2 truncate min-w-0">
                         <span className="w-4 flex items-center justify-center shrink-0 text-slate-400">
                           <i className="fas fa-chart-line text-xs"></i>
                         </span>
-                        {!isSidebarCollapsed && <span>{lang === 'ar' ? 'العرض المالي والموردين' : 'Maliyet & Finans'}</span>}
+                        {!isSidebarCollapsed && <span>{lang === 'ar' ? 'العرض المالي والمطابع' : 'Maliyet & Matbaalar'}</span>}
                       </div>
                     </button>
 
-                    {/* التصنيفات */}
+                    {/* إدارة الأقسام */}
                     <button
                       type="button"
                       onClick={() => { setActiveTab('products'); setProductSubView('categories'); setIsMobileSidebarOpen(false); }}
@@ -3645,13 +3668,13 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
                           ? 'rtl:border-r-3 ltr:border-l-3 border-orange-500 text-orange-600 bg-orange-50/60 font-black' 
                           : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50 font-medium border-s-3 border-transparent'
                       }`}
-                      title={isSidebarCollapsed ? (lang === 'ar' ? 'التصنيفات' : 'Kategoriler') : undefined}
+                      title={isSidebarCollapsed ? (lang === 'ar' ? 'إدارة الأقسام' : 'Bölüm Yönetimi') : undefined}
                     >
                       <div className="flex items-center gap-2 truncate min-w-0">
                         <span className="w-4 flex items-center justify-center shrink-0 text-slate-400">
                           <i className="fas fa-tags text-xs"></i>
                         </span>
-                        {!isSidebarCollapsed && <span>{lang === 'ar' ? 'التصنيفات' : 'Kategoriler'}</span>}
+                        {!isSidebarCollapsed && <span>{lang === 'ar' ? 'إدارة الأقسام' : 'Bölüm Yönetimi'}</span>}
                       </div>
                     </button>
 
@@ -4299,18 +4322,6 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
                   onSwitchTab={(tab) => setActiveTab(tab)} 
                 />
               </React.Suspense>
-
-              {(currentUser?.role === 'super_admin' || currentUser?.role === 'admin' || currentUser?.isAdmin) && (
-                <button
-                  type="button"
-                  onClick={handleOpenCleanLaunchPurge}
-                  className="h-8 px-2.5 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200/80 text-rose-700 flex items-center gap-1.5 text-[11px] font-bold transition cursor-pointer"
-                  title={lang === 'ar' ? 'تصفير البيانات التجريبية والبدء من الصفر' : 'Deneme Verilerini Sıfırla'}
-                >
-                  <i className="fas fa-broom text-xs"></i>
-                  <span className="hidden md:inline">{lang === 'ar' ? 'تصفير التجارب' : 'Sıfırla'}</span>
-                </button>
-              )}
 
               <button
                 type="button"
@@ -5417,7 +5428,7 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
                                           <div key={item.id || `${item.productId || 'item'}-${idx}`} className="bg-white border border-slate-100 rounded-xl p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                                             <div className="flex items-center gap-3">
                                               <img 
-                                                src={item.image} 
+                                                src={getSafeImageSrc(item.image)} 
                                                 alt={item.productName} 
                                                 className="w-12 h-12 rounded-lg object-cover border border-slate-200 shrink-0" 
                                                 referrerPolicy="no-referrer" loading="lazy" decoding="async" />
@@ -5499,7 +5510,7 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
                                                 📷 {lang === 'ar' ? 'صور المحل / نماذج الأمثلة المرفقة من الزبون:' : 'Müşterinin Yüklediği Mağaza / Örnek Görseller:'}
                                               </span>
                                               <div className="flex items-center gap-2 flex-wrap">
-                                                {order.items?.filter(i => i.shopPhotoUrl).map((it, idx) => (
+                                                {order.items?.filter(i => i.shopPhotoUrl?.trim()).map((it, idx) => (
                                                   <a
                                                     key={idx}
                                                     href={it.shopPhotoUrl}
@@ -5507,7 +5518,7 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
                                                     rel="noopener noreferrer"
                                                     className="group relative w-16 h-16 rounded-lg overflow-hidden border-2 border-amber-300 shrink-0 shadow-2xs hover:scale-105 transition"
                                                   >
-                                                    <img src={it.shopPhotoUrl} alt="Shop photo" className="w-full h-full object-cover" loading="lazy" decoding="async" />
+                                                    <img src={getSafeImageSrc(it.shopPhotoUrl)} alt="Shop photo" className="w-full h-full object-cover" loading="lazy" decoding="async" />
                                                     <span className="absolute inset-0 bg-black/40 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 transition text-[11px] font-bold">
                                                       {lang === 'ar' ? 'عرض' : 'Gör'}
                                                     </span>

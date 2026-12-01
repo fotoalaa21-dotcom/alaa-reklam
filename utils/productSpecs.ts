@@ -1,4 +1,5 @@
 import { Product, Variant } from '../types';
+import { formatUnitsLtr } from '../translations';
 
 export interface ProductQuantityRule {
   minQuantity: number;
@@ -14,27 +15,112 @@ export interface ProductQuantityRule {
  * Rule B (Single Items): If 'Unit Note' says 'Adet', 'Piece', 'قطعة' or no number > 1, allow 1, 2, 3...
  */
 export function getProductQuantityRule(unitNote?: string, productNote?: string): ProductQuantityRule {
-  const note = `${unitNote || ''} ${productNote || ''}`.trim();
-  if (!note) {
-    return { minQuantity: 1, step: 1, isFixedPack: false };
-  }
-
-  // Look for any number >= 2 in unit note (e.g., "1000 Adet", "500 adet", "1000 قطعة", "250 Piece")
-  const match = note.match(/(\d+[\d,.]*)\s*(adet|piece|قطع|قطعة|حبة|baskı|kopya)?/i);
-  if (match) {
-    const rawNumStr = match[1].replace(/,/g, '');
-    const num = parseInt(rawNumStr, 10);
-    if (!isNaN(num) && num > 1) {
-      return {
-        minQuantity: num,
-        step: num,
-        isFixedPack: true,
-        packLabel: `${num} ${match[2] || 'قطعة'}`
-      };
+  // Prioritize explicit package count from variant title/note first (e.g., "باقة 500 قطعة" or "1000 Adet Paketi")
+  const primarySources = [unitNote || '', productNote || ''].filter(Boolean);
+  for (const src of primarySources) {
+    const packMatch =
+      src.match(/(?:باقة|عدد|كمية|paket)?\s*(\d+[\d,.]*)\s*(adet|piece|قطع|قطعة|كرت|كروت|ظرف|دفتر|علبة|كيس|ملصق|ستيكر|حبة|baskı|kopya)(?:\s*paketi)?/i) ||
+      src.match(/^(\d+[\d,.]*)\s*(adet|piece|قطع|قطعة|كرت|حبة)?$/i);
+    if (packMatch) {
+      const rawNumStr = packMatch[1].replace(/[,.]/g, '');
+      const num = parseInt(rawNumStr, 10);
+      if (!isNaN(num) && num > 1) {
+        return {
+          minQuantity: num,
+          step: num,
+          isFixedPack: true,
+          packLabel: `${num} ${packMatch[2] || 'قطعة'}`
+        };
+      }
     }
   }
 
   return { minQuantity: 1, step: 1, isFixedPack: false };
+}
+
+/**
+ * Checks whether variants actually have different dimensions (ebat) from each other.
+ * When all variants share the exact same ebat (e.g., quantity tiers 250 / 500 / 1000 / 2000 of a 39x31x14 cm bag),
+ * repeating the identical ebat badge inside every variant button adds visual clutter.
+ */
+export function hasDistinctVariantSizes(variants?: Variant[], parentEbat?: string): boolean {
+  if (!variants || variants.length === 0) return false;
+  const normalizedSizes = variants
+    .map((v) => (v.ebat || '').trim().toLowerCase().replace(/\s+/g, ' '))
+    .filter(Boolean);
+  if (normalizedSizes.length === 0) return false;
+  const uniqueSizes = new Set(normalizedSizes);
+  if (uniqueSizes.size > 1) return true;
+  // All variants have the same size: only show if parent product has no ebat and there's only 1 variant
+  const normParent = (parentEbat || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  if (normParent && uniqueSizes.has(normParent)) return false;
+  return variants.length === 1 && !normParent;
+}
+
+/**
+ * Strips redundant parent product names and verbose prefixes from variant titles so customers
+ * see clean, effortless choices (e.g. "250 قطعة", "500 قطعة", "1000 قطعة", "2000 قطعة").
+ */
+export function getCleanVariantDisplayLabel(
+  variant: Variant | null | undefined,
+  product: Product | null | undefined,
+  isAr: boolean
+): string {
+  if (!variant) return '';
+  const rawName = (isAr ? variant.nameAr : variant.nameTr) || variant.nameAr || variant.nameTr || '';
+  const cleaned = rawName.replace(/^⬅️?\s*/g, '').replace(/^\d+\s*[.\-–]\s*/, '').trim();
+  if (!cleaned) return '';
+
+  // 1. Direct quantity-tier pattern before a dash/separator:
+  // e.g. "باقة 250 قطعة - حقيبة مفارش وأطقم مناشف عريضة 39x31x14 cm" -> "250 قطعة"
+  // e.g. "250 Adet Paketi - 39x31x14 cm Geniş Boy..." -> "250 Adet"
+  const arQtyTierMatch = cleaned.match(
+    /^(?:باقة\s*)?(\d[\d.,]*\s*(?:قطعة|قطع|كرت|كروت|ظرف|أظرف|دفتر|علبة|كيس|أكياس|ملصق|ستيكر|بروشور|فولدر|ورقة|مجموعة|طقم|حبة|متر))(?:\s*[-–—:|]\s*.+)?$/i
+  );
+  if (arQtyTierMatch) {
+    return arQtyTierMatch[1].trim();
+  }
+
+  const trQtyTierMatch = cleaned.match(
+    /^(\d[\d.,]*\s*(?:Adet|Paket|Kutu|Çanta|Kart|Etiket|Yaprak|Takım|Metre))(?:\s*Paketi)?(?:\s*[-–—:|]\s*.+)?$/i
+  );
+  if (trQtyTierMatch) {
+    return trQtyTierMatch[1].trim();
+  }
+
+  // 2. If variant has " - " separator and one side repeats the parent product name or is shared across all variants
+  const sepMatch = cleaned.split(/\s+[-–—|]\s+/);
+  if (sepMatch.length >= 2 && product) {
+    const parentTitle = ((isAr ? product.nameAr : product.nameTr) || '').toLowerCase();
+    const allVars = product.variants || [];
+
+    const firstPart = sepMatch[0].trim();
+    const restPart = sepMatch.slice(1).join(' - ').trim();
+
+    // Check if restPart is shared across all variants or matches parent product title
+    const restSharedByAll =
+      allVars.length > 1 &&
+      allVars.every((v) => {
+        const vn = ((isAr ? v.nameAr : v.nameTr) || '').replace(/^⬅️?\s*/g, '').trim();
+        return vn.endsWith(restPart);
+      });
+
+    const firstSharedByAll =
+      allVars.length > 1 &&
+      allVars.every((v) => {
+        const vn = ((isAr ? v.nameAr : v.nameTr) || '').replace(/^⬅️?\s*/g, '').trim();
+        return vn.startsWith(firstPart);
+      });
+
+    if (restSharedByAll || (restPart.length >= 8 && parentTitle.includes(restPart.toLowerCase().slice(0, 12)))) {
+      return formatUnitsLtr(firstPart.replace(/^باقة\s+(?=\d)/, '').replace(/\s+Paketi$/i, '').trim() || cleaned);
+    }
+    if (firstSharedByAll || (firstPart.length >= 8 && parentTitle.includes(firstPart.toLowerCase().slice(0, 12)))) {
+      return formatUnitsLtr(restPart.replace(/^باقة\s+(?=\d)/, '').replace(/\s+Paketi$/i, '').trim() || cleaned);
+    }
+  }
+
+  return formatUnitsLtr(cleaned);
 }
 
 /**
@@ -69,12 +155,123 @@ export function isMeterBasedProduct(product: Product, selectedVariant?: Variant 
  */
 export function getProductEbat(product: Product, selectedVariant?: Variant | null): string {
   if (selectedVariant?.ebat && selectedVariant.ebat.trim()) {
-    return selectedVariant.ebat.trim();
+    return formatUnitsLtr(selectedVariant.ebat.trim());
   }
   if (product.ebat && product.ebat.trim()) {
-    return product.ebat.trim();
+    return formatUnitsLtr(product.ebat.trim());
   }
   return '';
+}
+
+const HAS_ARABIC_REGEX = /[\u0600-\u06FF]/;
+
+/**
+ * Translates an Arabic production duration string (e.g. "2 - 3 أيام عمل") into Turkish or English.
+ */
+export function localizeDurationString(raw: string, lang: string = 'ar'): string {
+  const clean = (raw || '').trim();
+  if (!clean) return lang === 'ar' ? '2-3 أيام عمل' : lang === 'en' ? '2-3 Business Days' : '2-3 İş Günü';
+  if (lang === 'ar' || !HAS_ARABIC_REGEX.test(clean)) return clean;
+
+  const isEn = lang === 'en';
+  let out = clean
+    .replace(/أيام\s*عمل|ايام\s*عمل|يوم\s*عمل/g, isEn ? 'Business Days' : 'İş Günü')
+    .replace(/أيام|ايام|يوم/g, isEn ? 'Days' : 'Gün')
+    .replace(/ساعة\s*عمل|ساعات\s*عمل/g, isEn ? 'Business Hours' : 'İş Saati')
+    .replace(/ساعة|ساعات/g, isEn ? 'Hours' : 'Saat')
+    .replace(/فوري|نفس\s*اليوم/g, isEn ? 'Same Day' : 'Aynı Gün')
+    .replace(/إلى|الى/g, '-');
+
+  if (HAS_ARABIC_REGEX.test(out)) {
+    const nums = clean.match(/\d+(?:\s*[-–]\s*\d+)?/);
+    if (nums) {
+      return isEn ? `${nums[0]} Business Days` : `${nums[0]} İş Günü`;
+    }
+    return isEn ? '2-3 Business Days' : '2-3 İş Günü';
+  }
+  return formatUnitsLtr(out);
+}
+
+/**
+ * Translates an Arabic unitNote (e.g. "لكل 1 قطعة", "باقة 1000 قطعة", "بالمتر المربع") into Turkish/English.
+ */
+export function localizeUnitNoteString(raw: string, lang: string = 'ar'): string {
+  const clean = (raw || '').trim();
+  if (!clean || lang === 'ar' || !HAS_ARABIC_REGEX.test(clean)) return clean;
+  const isEn = lang === 'en';
+  const numMatch = clean.match(/(\d[\d.,]*)/);
+  if (/متر\s*مربع|م²|m2|m²/i.test(clean)) {
+    return isEn ? 'Per Square Meter (m²)' : 'Metrekare (m²) Bazında';
+  }
+  if (numMatch) {
+    const num = numMatch[1];
+    return isEn ? `${num} Pieces` : `${num} Adet`;
+  }
+  return isEn ? 'Per Piece / Unit' : 'Adet / Paket Bazında';
+}
+
+/**
+ * Generates clean, product-specific localized short & expanded descriptions in Turkish/English
+ * when the Excel sheet only has Arabic text in `descAr` / `expandedDescAr`.
+ */
+export function getLocalizedProductDescriptions(
+  product: Product,
+  selectedVariant?: Variant | null,
+  lang: string = 'ar'
+): { shortDesc: string; expandedDesc: string } {
+  const isAr = lang === 'ar';
+  const targetObj = selectedVariant && (selectedVariant.descAr || selectedVariant.descTr) ? selectedVariant : product;
+
+  if (isAr) {
+    const shortAr = targetObj.descAr || product.descAr || product.nameAr || '';
+    const expandedAr = product.expandedDescAr || '';
+    return {
+      shortDesc: formatUnitsLtr(shortAr),
+      expandedDesc: formatUnitsLtr(expandedAr && expandedAr !== shortAr ? expandedAr : ''),
+    };
+  }
+
+  // Non-Arabic (Turkish or English)
+  const rawShortTr =
+    (targetObj.descTr && !HAS_ARABIC_REGEX.test(targetObj.descTr) ? targetObj.descTr : '') ||
+    (product.descTr && !HAS_ARABIC_REGEX.test(product.descTr) ? product.descTr : '');
+
+  const rawExpandedTr =
+    product.expandedDescTr && !HAS_ARABIC_REGEX.test(product.expandedDescTr) ? product.expandedDescTr : '';
+
+  const titleTr = (selectedVariant?.nameTr && !HAS_ARABIC_REGEX.test(selectedVariant.nameTr)
+    ? `${product.nameTr || ''} - ${selectedVariant.nameTr}`
+    : product.nameTr) || product.nameAr || '';
+  const cleanTitleTr = titleTr.replace(/^⬅️?\s*/g, '').replace(/^\d+\s*[.\-–]\s*/, '').trim();
+  const matTr = getProductMaterial(product, selectedVariant, lang);
+  const ebatTr = getProductEbat(product, selectedVariant);
+  const durTr = getProductProductionDuration(product, selectedVariant, lang);
+
+  if (lang === 'en') {
+    const shortEn =
+      rawShortTr ||
+      `${cleanTitleTr}${ebatTr ? ` (${ebatTr})` : ''} — Crafted with ${matTr} for high-impact commercial branding and long-lasting durability.`;
+    const expandedEn =
+      rawExpandedTr ||
+      `Engineered to professional printing and signage standards using ${matTr}. Features high-resolution CMYK color fidelity, weather and daily-wear resistance, and fast production within ${durTr}.`;
+    return {
+      shortDesc: formatUnitsLtr(shortEn),
+      expandedDesc: formatUnitsLtr(expandedEn !== shortEn ? expandedEn : ''),
+    };
+  }
+
+  const shortTr =
+    rawShortTr ||
+    `${cleanTitleTr}${ebatTr ? ` (${ebatTr})` : ''} — ${matTr} kullanılarak yüksek çözünürlüklü kurumsal baskı ve üretim standartlarında hazırlanmaktadır.`;
+
+  const expandedTr =
+    rawExpandedTr ||
+    `İşletmenizin kurumsal kimliğini en iyi şekilde yansıtmak üzere ${matTr} malzeme ve profesyonel baskı teknolojisi ile üretilmektedir. Canlı CMYK renk doygunluğu, dış etkenlere ve yoğun kullanıma dayanıklı yapısı ile öne çıkar. Tasarım onayının ardından ${durTr} içerisinde titizlikle hazırlanarak kargoya teslim edilir.`;
+
+  return {
+    shortDesc: formatUnitsLtr(shortTr),
+    expandedDesc: formatUnitsLtr(expandedTr !== shortTr ? expandedTr : ''),
+  };
 }
 
 /**
@@ -82,14 +279,20 @@ export function getProductEbat(product: Product, selectedVariant?: Variant | nul
  * Prioritizes explicitly set variant/product material, then falls back to industry-standard specs by category/product ID.
  */
 export function getProductMaterial(product: Product, selectedVariant?: Variant | null, lang: string = 'ar'): string {
+  const isAr = lang === 'ar';
   if (selectedVariant?.material && selectedVariant.material.trim()) {
-    return selectedVariant.material.trim();
+    const vm = selectedVariant.material.trim();
+    if (isAr || !HAS_ARABIC_REGEX.test(vm)) {
+      return formatUnitsLtr(vm);
+    }
   }
   if (product.material && product.material.trim()) {
-    return product.material.trim();
+    const pm = product.material.trim();
+    if (isAr || !HAS_ARABIC_REGEX.test(pm)) {
+      return formatUnitsLtr(pm);
+    }
   }
 
-  const isAr = lang === 'ar';
   const c = Number(product.catId);
   const id = (product.id || '').toUpperCase();
 
@@ -261,7 +464,7 @@ export function getProductMaterial(product: Product, selectedVariant?: Variant |
   if (c === 20) {
     return isAr
       ? "خشب زان / MDF طبيعي مقصوص ومحفور بالليزر بدقة متناهية"
-      : "Hassas CNC Lazer Kesim ve İşlemeli Doğal Ahşap / MDF";
+      : "Hassas Lazer Kesim ve İşlemeli Doğal Ahşap / MDF";
   }
 
   return isAr
@@ -277,14 +480,14 @@ export function getProductProductionDuration(product: Product, selectedVariant?:
   const v = selectedVariant as any;
   const vDuration = v?.productionDuration || v?.prepTime || v?.duration || v?.leadTime || v?.shippingDuration || v?.deliveryTime;
   if (vDuration && typeof vDuration === 'string' && vDuration.trim()) {
-    return vDuration.trim();
+    return localizeDurationString(vDuration.trim(), lang);
   }
 
   // 2. Direct duration from product file (Excel / JSON / DB)
   const p = product as any;
   const pDuration = p?.productionDuration || p?.prepTime || p?.duration || p?.leadTime || p?.shippingDuration || p?.deliveryTime;
   if (pDuration && typeof pDuration === 'string' && pDuration.trim()) {
-    return pDuration.trim();
+    return localizeDurationString(pDuration.trim(), lang);
   }
 
   // 3. Smart category-based fallback if not specified in the product file
@@ -321,7 +524,7 @@ export function formatDurationWithShipping(duration: string, lang: string = 'ar'
   if (!duration || !duration.trim()) {
     return lang === 'ar' ? '2-3 أيام عمل + شحن' : lang === 'en' ? '2-3 Business Days + Shipping' : '2-3 İş Günü + Kargo';
   }
-  const clean = duration.trim();
+  const clean = localizeDurationString(duration.trim(), lang);
   const lower = clean.toLowerCase();
   
   // If the product file already includes + شحن or kargo, return as is
@@ -339,12 +542,14 @@ export function formatDurationWithShipping(duration: string, lang: string = 'ar'
 }
 
 /**
- * Detects whether a product belongs to the Digital Services / Software Solutions category
- * (Category 27: 'الخدمات البرمجية والحلول الرقمية' or software-related keywords).
+ * Detects whether a product belongs to Umbrella 7 (100% Digital Agency Services:
+ * Category 27 Software/Web/QR Menu or Category 1 Graphic Design/Digital Marketing, weight = 0, no shipping).
  */
 export function isDigitalProduct(product?: { catId?: number; subCatName?: string; category?: string; nameAr?: string; nameTr?: string } | null): boolean {
   if (!product) return false;
-  if (Number(product.catId) === 27) return true;
+  const cid = Number(product.catId);
+  if (cid === 27 || cid === 1) return true;
+  if (cid === 24 || cid === 26) return false;
   const combined = `${product.subCatName || ''} ${product.category || ''} ${product.nameAr || ''} ${product.nameTr || ''}`.toLowerCase();
   return (
     combined.includes('برمج') ||
@@ -354,9 +559,12 @@ export function isDigitalProduct(product?: { catId?: number; subCatName?: string
     combined.includes('سيرفر') ||
     combined.includes('تطبيق') ||
     combined.includes('موقع إلكتروني') ||
+    combined.includes('متجر إلكتروني') ||
+    combined.includes('qr منيو') ||
     combined.includes('web sitesi') ||
     combined.includes('seo') ||
-    combined.includes('استضافة')
+    combined.includes('استضافة') ||
+    combined.includes('خرائط جوجل')
   );
 }
 
@@ -369,14 +577,16 @@ export function getProductSpecificationsList(product: Product, selectedVariant?:
   const direct = selectedVariant?.specifications || product.specifications;
   if (direct) {
     if (Array.isArray(direct)) {
-      const list = direct.map(s => String(s).trim()).filter(Boolean);
+      const list = direct
+        .map(s => formatUnitsLtr(String(s).trim()))
+        .filter(s => Boolean(s) && (isAr || !HAS_ARABIC_REGEX.test(s)));
       if (list.length > 0) return list;
     }
     if (typeof direct === 'string' && direct.trim()) {
       const list = direct
         .split(/\r?\n|•|;|\|/)
-        .map(s => s.trim().replace(/^[-*•\d.]+\s*/, ''))
-        .filter(s => s.length > 0);
+        .map(s => formatUnitsLtr(s.trim().replace(/^[-*•\d.]+\s*/, '')))
+        .filter(s => s.length > 0 && (isAr || !HAS_ARABIC_REGEX.test(s)));
       if (list.length > 0) return list;
     }
   }
@@ -396,34 +606,40 @@ export function getProductSpecificationsList(product: Product, selectedVariant?:
     ];
   }
 
-  // Pull directly from specific Excel columns without adding extra placeholder text
+  // Pull directly from localized specs
   const specs: string[] = [];
-  const mat = selectedVariant?.material || product.material;
+  const mat = getProductMaterial(product, selectedVariant, isAr ? 'ar' : 'tr');
   if (mat) {
-    specs.push(isAr ? `المادة والخامة: ${mat}` : `Malzeme: ${mat}`);
+    specs.push(isAr ? `المادة والخامة: ${mat}` : `Malzeme ve Yapı: ${mat}`);
   }
-  const ebat = selectedVariant?.ebat || product.ebat;
+  const ebat = getProductEbat(product, selectedVariant);
   if (ebat) {
     specs.push(isAr ? `المقاس والأبعاد: ${ebat}` : `Ebat ve Boyutlar: ${ebat}`);
   }
   const pType = product.printType;
-  if (pType) {
+  if (pType && (isAr || !HAS_ARABIC_REGEX.test(pType))) {
     specs.push(isAr ? `نوع المطبوعات: ${pType}` : `Baskı Türü: ${pType}`);
+  } else if (!isAr) {
+    specs.push('Baskı Teknolojisi: Yüksek Çözünürlüklü Profesyonel CMYK Dijital / Ofset Baskı');
   }
-  const dur = selectedVariant?.productionDuration || product.productionDuration || selectedVariant?.prepTime || product.prepTime;
+  const dur = getProductProductionDuration(product, selectedVariant, isAr ? 'ar' : 'tr');
   if (dur) {
     specs.push(isAr ? `مدة التحضير والتجهيز: ${dur}` : `Hazırlık ve Üretim Süresi: ${dur}`);
   }
-  const unit = selectedVariant?.unitNote || product.unitNote;
-  if (unit) {
-    specs.push(isAr ? `الوحدة وملاحظة القياس: ${unit}` : `Birim / Paket Notu: ${unit}`);
+  const rawUnit = selectedVariant?.unitNote || product.unitNote;
+  if (rawUnit) {
+    const localizedUnit = localizeUnitNoteString(rawUnit, isAr ? 'ar' : 'tr');
+    specs.push(isAr ? `الوحدة وملاحظة القياس: ${localizedUnit}` : `Birim / Paket Notu: ${localizedUnit}`);
   }
   const weight = product.weightKg;
   if (weight && weight !== '-') {
-    specs.push(isAr ? `الوزن التقريبي: ${weight} كغ` : `Ağırlık: ${weight} kg`);
+    specs.push(isAr ? `الوزن التقريبي: ${weight} كغ` : `Yaklaşık Ağırlık: ${weight} kg`);
+  }
+  if (!isAr && specs.length < 4) {
+    specs.push('Dayanıklılık: Dış mekan koşullarına, UV ışınlarına ve günlük kullanıma tam dayanıklı yapı.');
   }
 
-  return specs;
+  return specs.map(formatUnitsLtr);
 }
 
 /**
@@ -434,9 +650,18 @@ export function getProductSpecificationsList(product: Product, selectedVariant?:
 export function getProductFileInstructions(product: Product, selectedVariant?: Variant | null, isAr: boolean = true): string[] {
   const direct = selectedVariant?.fileInstructions || product.fileInstructions;
   if (direct) {
-    if (Array.isArray(direct)) return direct.filter(Boolean);
+    if (Array.isArray(direct)) {
+      const list = direct
+        .map(s => formatUnitsLtr(String(s)))
+        .filter(s => Boolean(s) && (isAr || !HAS_ARABIC_REGEX.test(s)));
+      if (list.length > 0) return list;
+    }
     if (typeof direct === 'string' && direct.trim()) {
-      return direct.split(/\r?\n|•|;/).map(s => s.trim().replace(/^[-*•\d.]+\s*/, '')).filter(Boolean);
+      const list = direct
+        .split(/\r?\n|•|;/)
+        .map(s => formatUnitsLtr(s.trim().replace(/^[-*•\d.]+\s*/, '')))
+        .filter(s => Boolean(s) && (isAr || !HAS_ARABIC_REGEX.test(s)));
+      if (list.length > 0) return list;
     }
   }
 
@@ -459,7 +684,7 @@ export function getProductFileInstructions(product: Product, selectedVariant?: V
   const c = Number(product.catId);
   if (c === 9 || c === 11 || c === 12) {
     // Business cards, labels, flyers
-    return isAr ? [
+    return (isAr ? [
       "يرجى رفع الملف بصيغة PDF عالية الجودة أو AI أو PSD أو TIFF بدقة 300 DPI.",
       "نظام الألوان المعتمد للطباعة هو CMYK حصراً لضمان مطابقة درجات الألوان.",
       "ترك هامش أمان داخلي للقص لا يقل عن 3 ملم من كل جهة.",
@@ -469,12 +694,12 @@ export function getProductFileInstructions(product: Product, selectedVariant?: V
       "Baskı için renk modu CMYK olmalıdır (RGB renklerde ton farkı oluşabilir).",
       "Her kenardan en az 3 mm kesim güvenlik payı (taşma payı) bırakın.",
       "Tüm metin ve fontları eğriye (Convert to Curves / Outlines) çevirin."
-    ];
+    ]).map(formatUnitsLtr);
   }
 
-  if (c === 2 || c === 3 || c === 4 || c === 7) {
-    // Signage, Vinyl, UV, Wallpapers
-    return isAr ? [
+  if (c === 2 || c === 3 || c === 4 || c === 7 || c === 5 || c === 6) {
+    // Signage, Vinyl, UV, Wallpapers, Flags, Roll-up Stands
+    return (isAr ? [
       "يفضل إرسال التصاميم بصيغ فيكتور (AI, EPS, PDF) لضمان أعلى وضوح في المقاسات الكبيرة.",
       "للصور النقطية (Bitmap): دقة 150 - 300 DPI على المقاس الحقيقي (1:1).",
       "نظام الألوان: CMYK لضمان تشبع لوني تام وثبات في الطباعة الرقمية الخارجية.",
@@ -482,12 +707,12 @@ export function getProductFileInstructions(product: Product, selectedVariant?: V
     ] : [
       "Büyük ebatlı baskılarda en yüksek netlik için vektörel (AI, EPS, PDF) dosyalar tercih edilir.",
       "Piksel tabanlı görsellerde birebir (1:1) ölçüde 150 - 300 DPI çözünürlük önerilir.",
-      "Renk profili CMYK olmalıdır.",
-      "Özel kesim (Baskes) için kesim çizgileri ayrı bir katmanda belirtilmelidir."
-    ];
+      "Dış mekan dijital baskıda tam renk doygunluğu için renk profili CMYK olmalıdır.",
+      "Özel kesim (Baskes) için kesim çizgileri ayrı bir katmanda (CutContour) belirtilmelidir."
+    ]).map(formatUnitsLtr);
   }
 
-  return isAr ? [
+  return (isAr ? [
     "صيغ الملفات المقبولة: PDF, AI, PSD, SVG, أو صور عالية الدقة JPG/PNG.",
     "الدقة الموصى بها: 300 DPI ونظام الألوان CMYK.",
     "التأكد من عدم وجود نصوص ملتصقة بأطراف التصميم."
@@ -495,7 +720,7 @@ export function getProductFileInstructions(product: Product, selectedVariant?: V
     "Kabul edilen dosya formatları: PDF, AI, PSD, SVG veya yüksek çözünürlüklü JPG/PNG.",
     "Önerilen çözünürlük: 300 DPI ve CMYK renk modu.",
     "Kenarlarda metinlerin kesilmemesi için güvenlik mesafesi bırakın."
-  ];
+  ]).map(formatUnitsLtr);
 }
 
 /**
@@ -523,19 +748,24 @@ export function getProductShippingInfo(
 
   if (direct) {
     if (Array.isArray(direct) && direct.length > 0) {
-      customSteps = direct.map((item, idx) => ({
-        title: isAr ? `مرحلة ${idx + 1}` : `Aşama ${idx + 1}`,
-        desc: String(item).trim()
-      }));
-    } else if (typeof direct === 'string' && direct.trim()) {
+      const validItems = direct
+        .map(item => String(item).trim())
+        .filter(item => Boolean(item) && (isAr || !HAS_ARABIC_REGEX.test(item)));
+      if (validItems.length > 0) {
+        customSteps = validItems.map((item, idx) => ({
+          title: isAr ? `مرحلة ${idx + 1}` : `Aşama ${idx + 1}`,
+          desc: formatUnitsLtr(item)
+        }));
+      }
+    } else if (typeof direct === 'string' && direct.trim() && (isAr || !HAS_ARABIC_REGEX.test(direct))) {
       const lines = direct.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
       if (lines.length > 1) {
         customSteps = lines.map((line, idx) => ({
           title: isAr ? `مرحلة ${idx + 1}` : `Aşama ${idx + 1}`,
-          desc: line.replace(/^[-*•\d.]+\s*/, '')
+          desc: formatUnitsLtr(line.replace(/^[-*•\d.]+\s*/, ''))
         }));
       } else {
-        customNotice = direct.trim();
+        customNotice = formatUnitsLtr(direct.trim());
       }
     }
   }
@@ -550,7 +780,7 @@ export function getProductShippingInfo(
       },
       {
         title: isAr ? `2. الطباعة والتصنيع الآلي (${duration})` : `2. Baskı ve İmalat (${duration})`,
-        desc: isAr ? `استخدام خامات معتمدة (${material}) مع آلات طباعة رقمية وتقطيع بالليزر/CNC عالية الدقة.` : `Onaylı malzemeler (${material}) ile yüksek hassasiyetli dijital baskı ve kesim.`
+        desc: isAr ? `استخدام خامات معتمدة (${material}) مع آلات طباعة رقمية وقص دقيق عالي الجودة.` : `Onaylı malzemeler (${material}) ile yüksek hassasiyetli dijital baskı ve kesim.`
       },
       {
         title: isAr ? '3. مراقبة الجودة والتغليف المتين' : '3. Kalite Kontrol & Güvenli Ambalaj',

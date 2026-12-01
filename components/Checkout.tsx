@@ -23,7 +23,9 @@ import { parseTurkishAddressString, syncAddressToDOMInputs } from '../utils/smar
 import { reverseGeocodeCoordinates } from '../utils/accurateGeocoding';
 import UnifiedAddressForm, { UnifiedAddressData } from './UnifiedAddressForm';
 import ShippingDeliveryEstimateBox from './ShippingDeliveryEstimateBox';
+import { getSafeImageSrc } from '../utils/productImageHelper';
 import { sanitizeErrorMessage } from '../utils/errorSanitizer';
+import { extractSafePaymentIframeUrl, isTrustedPaymentUrl } from '../utils/escapeHtml';
 
 interface CheckoutProps {
   lang: Lang;
@@ -687,6 +689,14 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
     const search = window.location.search || '';
     const params = new URLSearchParams(hash.includes('?') ? hash.split('?')[1] : search);
     const resultOrderId = params.get('orderId');
+    let resultToken = params.get('token') || '';
+    if (!resultToken && resultOrderId) {
+      try {
+        const storedTokens = JSON.parse(sessionStorage.getItem('alaa_guest_order_tokens') || '{}');
+        const cleanKey = resultOrderId.replace('#', '').trim();
+        resultToken = storedTokens[cleanKey] || storedTokens[resultOrderId] || '';
+      } catch (_) {}
+    }
     if ((hash.startsWith('#/payment/result') || params.get('paymentResult') === '1') && resultOrderId) {
       (async () => {
         try {
@@ -694,7 +704,11 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
           if (auth.currentUser) {
             headers.Authorization = `Bearer ${await auth.currentUser.getIdToken()}`;
           }
-          const res = await fetch(`/api/payments/status/${encodeURIComponent(resultOrderId)}`, { headers });
+          if (resultToken) {
+            headers['x-order-token'] = resultToken;
+          }
+          const tokenQuery = resultToken ? `?token=${encodeURIComponent(resultToken)}` : '';
+          const res = await fetch(`/api/payments/status/${encodeURIComponent(resultOrderId)}${tokenQuery}`, { headers });
           if (res.ok) {
             const data = await res.json();
             setPaymentResultStatus({
@@ -1186,7 +1200,13 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
 
   // Totals calculations pulling live Firestore data via PRODUCTS_DB lookup
   const rawSubtotal = (cart || []).reduce((sum, item) => sum + getItemPrice(item), 0);
-  const checkoutShipping = calculateCommercialShipping(rawSubtotal, commercialSettings);
+  const allCheckoutItemsExplicitlyFree =
+    Boolean(cart && cart.length > 0) &&
+    (cart || []).every((item) => {
+      const match = PRODUCTS_DB.find((p) => p.id === item.productId);
+      return match?.freeShipping === true;
+    });
+  const checkoutShipping = calculateCommercialShipping(rawSubtotal, commercialSettings, allCheckoutItemsExplicitlyFree);
   const deliveryFee = (cart && cart.length > 0) ? checkoutShipping.shippingFee : 0;
   const isFreeShipping = checkoutShipping.isFreeShipping;
   const freeShippingThreshold = commercialSettings.freeShippingThreshold;
@@ -1598,16 +1618,30 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
       }
 
       newOrder = createOrderData.order;
+      const orderTrackingToken = createOrderData.trackingToken || newOrder.trackingToken;
+      if (orderTrackingToken) {
+        newOrder.trackingToken = orderTrackingToken;
+        try {
+          const storedTokens = JSON.parse(sessionStorage.getItem('alaa_guest_order_tokens') || '{}');
+          const cleanKey = String(newOrder.id || '').replace('#', '').trim();
+          storedTokens[cleanKey] = orderTrackingToken;
+          storedTokens[newOrder.id] = orderTrackingToken;
+          sessionStorage.setItem('alaa_guest_order_tokens', JSON.stringify(storedTokens));
+        } catch (_) {}
+      }
 
       // 🛡️ Provider-Agnostic Payment Session Initiation (when activeProvider !== 'none')
       if (paymentMethod === 'card') {
         const startHeaders: Record<string, string> = { "Content-Type": "application/json" };
         if (idToken) startHeaders["Authorization"] = `Bearer ${idToken}`;
+        if (orderTrackingToken) startHeaders["x-order-token"] = orderTrackingToken;
         const startRes = await fetch("/api/payments/start", {
           method: "POST",
           headers: startHeaders,
           body: JSON.stringify({
             orderId: newOrder.id,
+            token: orderTrackingToken,
+            trackingToken: orderTrackingToken,
             saveCard: Boolean(verifiedAuthUid && saveCardForFuture),
             paymentMethodTokenId: selectedTokenMethodId || undefined
           })
@@ -1877,7 +1911,7 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
           <span className="flex-1">{checkoutError}</span>
         </div>
       )}
-      <div className="container mx-auto max-w-7xl">
+      <div className="w-full max-w-[1680px] mx-auto">
         
         {/* Checkout Header */}
         <div className="bg-orange-50/30 rounded-2xl border border-orange-100/60 p-5 mb-6 shadow-xs flex flex-col md:flex-row items-center justify-between gap-4">
@@ -1924,7 +1958,7 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
                     {cart.slice(0, 4).map((item) => (
                       <img 
                         key={item.id}
-                        src={item.image} 
+                        src={getSafeImageSrc(item.image)} 
                         className="w-5 h-5 rounded-full border border-white object-cover shadow-xs" 
                         alt="" loading="lazy" decoding="async" />
                     ))}
@@ -1940,7 +1974,7 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
                   {cart.map((item) => (
                     <div key={item.id} className="pt-2 first:pt-0 flex items-center justify-between gap-3 text-xs">
                       <div className="flex items-center gap-2.5 min-w-0">
-                        <img src={item.image} alt="" className="w-9 h-9 rounded-xl object-cover border border-slate-200 shrink-0" />
+                        <img src={getSafeImageSrc(item.image)} alt="" className="w-9 h-9 rounded-xl object-cover border border-slate-200 shrink-0" />
                         <div className="truncate">
                           <span className="font-extrabold text-slate-800 block truncate">{item.nameAr || item.name}</span>
                           <span dir="ltr" className="text-[11px] text-slate-500 font-medium">{item.quantity} × {item.price} ₺</span>
@@ -2221,11 +2255,24 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
                         )}
                       </div>
 
-                      {providerCheckoutEmbed?.embedHtml && (
-                        <div className="p-4 bg-white border border-zinc-200 rounded-2xl shadow-sm">
-                          <div dangerouslySetInnerHTML={{ __html: providerCheckoutEmbed.embedHtml }} />
-                        </div>
-                      )}
+                      {providerCheckoutEmbed?.embedHtml && (() => {
+                        const safeSrc =
+                          (providerCheckoutEmbed.redirectUrl && isTrustedPaymentUrl(providerCheckoutEmbed.redirectUrl)
+                            ? providerCheckoutEmbed.redirectUrl
+                            : null) ||
+                          extractSafePaymentIframeUrl(providerCheckoutEmbed.embedHtml);
+                        if (!safeSrc) return null;
+                        return (
+                          <div className="p-4 bg-white border border-zinc-200 rounded-2xl shadow-sm">
+                            <iframe
+                              src={safeSrc}
+                              title="Secure Payment Gateway"
+                              className="w-full min-h-[520px] border-0 rounded-xl"
+                              sandbox="allow-forms allow-scripts allow-same-origin allow-top-navigation"
+                            />
+                          </div>
+                        );
+                      })()}
                     </div>
                   )}
 
@@ -2553,7 +2600,7 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
 
                 <div className="flex justify-between items-center">
                   <span>{isAr ? 'مبلغ الشحن والتوصيل:' : 'Kargo Toplamı:'}</span>
-                  {deliveryFee === 0 ? (
+                  {isFreeShipping && cart && cart.length > 0 ? (
                     <span className="font-mono font-black text-emerald-600 bg-emerald-50 px-2.5 py-0.5 rounded-lg border border-emerald-200">
                       {isAr ? 'شحن مجاني (0 TL)' : 'KARGO BEDAVA (0 TL)'}
                     </span>

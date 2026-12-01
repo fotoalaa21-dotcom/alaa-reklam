@@ -422,7 +422,7 @@ export const AdminEmployeesRBAC: React.FC<AdminEmployeesRBACProps> = ({ lang, cu
                   type="text"
                   value={editingEmployee.department || ''}
                   onChange={(e) => setEditingEmployee({ ...editingEmployee, department: e.target.value })}
-                  placeholder={isAr ? 'مثال: قسم الليزر والـ CNC' : 'Örn: Lazer Departmanı'}
+                  placeholder={isAr ? 'مثال: قسم الليزر والطباعة' : 'Örn: Lazer Departmanı'}
                   className="w-full px-3.5 py-2 border border-slate-300 rounded-xl focus:border-purple-500 focus:outline-none"
                 />
               </div>

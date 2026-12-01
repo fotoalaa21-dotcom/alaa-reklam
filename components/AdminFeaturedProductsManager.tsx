@@ -14,6 +14,8 @@ import {
   listenToProducts 
 } from '../firebaseService';
 import { PRODUCTS_DB, CATEGORIES } from '../constants';
+import { auth } from '../firebase';
+import { getProductDefaultImage } from '../utils/productImageHelper';
 
 interface AdminFeaturedProductsManagerProps {
   lang: Lang;
@@ -28,20 +30,18 @@ export const AdminFeaturedProductsManager: React.FC<AdminFeaturedProductsManager
 
   // Products List State
   const [storeProducts, setStoreProducts] = useState<Product[]>(() => {
-    return (passedProducts && passedProducts.length > 0) ? passedProducts : PRODUCTS_DB;
+    return Array.isArray(passedProducts) ? passedProducts : PRODUCTS_DB;
   });
 
   useEffect(() => {
-    if (passedProducts && passedProducts.length > 0) {
+    if (Array.isArray(passedProducts)) {
       setStoreProducts(passedProducts);
     }
   }, [passedProducts]);
 
   useEffect(() => {
     const unsub = listenToProducts((list) => {
-      if (list && list.length > 0) {
-        setStoreProducts(list);
-      }
+      setStoreProducts(Array.isArray(list) ? list : []);
     });
     return () => {
       if (typeof unsub === 'function') unsub();
@@ -52,6 +52,8 @@ export const AdminFeaturedProductsManager: React.FC<AdminFeaturedProductsManager
   const [siteConfig, setSiteConfig] = useState<SiteConfig>(DEFAULT_SITE_CONFIG);
   const [loading, setLoading] = useState<boolean>(true);
   const [saving, setSaving] = useState<boolean>(false);
+  const [isAiAdvising, setIsAiAdvising] = useState<'active' | 'all' | null>(null);
+  const [aiAdvisorNote, setAiAdvisorNote] = useState<string | null>(null);
   const [syncStatus, setSyncStatus] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
   // Active Target Section Tab
@@ -101,46 +103,51 @@ export const AdminFeaturedProductsManager: React.FC<AdminFeaturedProductsManager
   }, [storeProducts, catalogQuery, catalogCatFilter]);
 
   // Sections Definitions
-  const sectionsList: { key: keyof RecommendationsControlConfig; titleAr: string; titleTr: string; icon: string; color: string; descAr: string }[] = [
+  const sectionsList: { key: keyof RecommendationsControlConfig; titleAr: string; titleTr: string; icon: string; color: string; descAr: string; descTr: string }[] = [
     {
       key: 'mostRequested',
       titleAr: 'الأكثر طلباً 🔥',
-      titleTr: 'En Çok Talep Edilenler',
+      titleTr: 'En Çok Talep Edilenler 🔥',
       icon: 'fa-fire',
       color: 'from-amber-500 to-orange-600',
-      descAr: 'المنتجات والمطبوعات الأكثر مبيعاً ورواجاً في واجهة المتجر الرئيسية'
+      descAr: 'المنتجات والمطبوعات الأكثر مبيعاً ورواجاً في واجهة المتجر الرئيسية',
+      descTr: 'Mağaza ana sayfasında en çok satan ve en popüler baskı ve reklam ürünleri'
     },
     {
       key: 'similarProducts',
       titleAr: 'منتجات مشابهة 📦',
-      titleTr: 'Benzer Ürünler',
+      titleTr: 'Benzer Ürünler 📦',
       icon: 'fa-cubes',
       color: 'from-blue-500 to-indigo-600',
-      descAr: 'مقترحات ذكية لمنتجات مرتبطة تظهر داخل صفحات تفاصيل المنتج'
+      descAr: 'مقترحات ذكية لمنتجات مرتبطة تظهر داخل صفحات تفاصيل المنتج',
+      descTr: 'Ürün detay sayfalarında gösterilen akıllı ilişkili ürün önerileri'
     },
     {
       key: 'curatedBundles',
       titleAr: 'مجموعات قد تعجبك 🎁',
-      titleTr: 'Sizin İçin Paket ve Setler',
+      titleTr: 'Sizin İçin Paket ve Setler 🎁',
       icon: 'fa-boxes-stacked',
       color: 'from-purple-500 to-pink-600',
-      descAr: 'باقات متكاملة وتجهيزات هويات تجارية معروضة كأطقم موفرة'
+      descAr: 'باقات متكاملة وتجهيزات هويات تجارية معروضة كأطقم موفرة',
+      descTr: 'Avantajlı setler halinde sunulan kurumsal kimlik ve baskı paketleri'
     },
     {
       key: 'inspiredByInterests',
       titleAr: 'قطع من وحي اهتماماتك ✨',
-      titleTr: 'İlginizi Çekebilecek Seçimler',
+      titleTr: 'İlginizi Çekebilecek Seçimler ✨',
       icon: 'fa-wand-magic-sparkles',
       color: 'from-indigo-500 to-cyan-600',
-      descAr: 'منتجات مقترحة بناءً على سلوك التصفح وفئات الاهتمام'
+      descAr: 'منتجات مقترحة بناءً على سلوك التصفح وفئات الاهتمام',
+      descTr: 'Gezinme davranışına ve ilgi alanlarına göre önerilen ürünler'
     },
     {
       key: 'shoppersAlsoViewed',
       titleAr: 'ما شاهده المتسوقون أيضاً 👀',
-      titleTr: 'Diğer Müşterilerin İnceledikleri',
+      titleTr: 'Diğer Müşterilerin İnceledikleri 👀',
       icon: 'fa-eye',
       color: 'from-emerald-500 to-teal-600',
-      descAr: 'منتجات قام متسوقون آخرون بتصفحها وشرائها معاّ'
+      descAr: 'منتجات قام متسوقون آخرون بتصفحها وشرائها معاّ',
+      descTr: 'Diğer müşterilerin birlikte incelediği ve satın aldığı ürünler'
     }
   ];
 
@@ -179,20 +186,177 @@ export const AdminFeaturedProductsManager: React.FC<AdminFeaturedProductsManager
     }
   };
 
-  // Get current active section custom SKUs list
+  // Get current active section custom SKUs list (strictly deduplicated shortcut references to the primary catalog)
   const currentSkus: string[] = useMemo(() => {
+    const customList = Array.isArray(currentWidgetConfig.customSkus) ? currentWidgetConfig.customSkus : [];
+    if (customList.length > 0) {
+      return Array.from(new Set(customList.filter(Boolean)));
+    }
     if (activeSectionKey === 'mostRequested' && configHasMostRequestedItems(siteConfig)) {
       const items = siteConfig.mostRequested?.items || [];
       if (items.length > 0) {
-        return items.map((i: any) => i.id || i.sku).filter(Boolean);
+        return Array.from(new Set(items.map((i: any) => i.id || i.sku).filter(Boolean)));
       }
     }
-    return currentWidgetConfig.customSkus || ['CYP', 'ROLLUP', 'MUG', 'LOGO', 'PAPER-BAG', 'KHT-SERIES'];
+    return [];
   }, [siteConfig, activeSectionKey, currentWidgetConfig]);
 
   function configHasMostRequestedItems(cfg: SiteConfig): boolean {
     return Array.isArray(cfg.mostRequested?.items) && cfg.mostRequested.items.length > 0;
   }
+
+  const buildMostRequestedItemsFromIds = (ids: string[]): SiteMostRequestedItem[] => {
+    return ids
+      .map((id) => storeProducts.find((p) => p.id === id || p.sku === id))
+      .filter((p): p is Product => Boolean(p))
+      .map((prod) => {
+        const cat = CATEGORIES.find((c) => c.id === prod.catId);
+        return {
+          id: prod.id,
+          titleAr: prod.nameAr,
+          titleTr: prod.nameTr,
+          categoryNameAr: cat?.nameAr || prod.subCatName || 'منتجات مميزة',
+          categoryNameTr: cat?.nameTr || 'Öne Çıkanlar',
+          imageUrl: prod.image,
+          badgeAr: 'الأكثر مبيعاً 🔥',
+          badgeTr: 'Çok Satan 🔥',
+          price: prod.price ? `${prod.price} ₺` : '',
+        };
+      });
+  };
+
+  // 🤖 One-Click AI Merchandising Advisor (curates, ranks & immediately publishes to Firestore)
+  const handleRunAiAdvisor = async (mode: 'active' | 'all') => {
+    if (storeProducts.length === 0) {
+      setSyncStatus({
+        type: 'error',
+        message: isAr
+          ? 'لا توجد منتجات في المتجر حالياً — أضف منتجاتك أولاً ليقوم المستشار الذكي بترتيبها ورفعها بكبسة زر.'
+          : 'Mağazada henüz ürün yok — önce ürün ekleyin, ardından Yapay Zeka Danışmanı tek tıkla sıralasın.',
+      });
+      return;
+    }
+
+    setIsAiAdvising(mode);
+    setSyncStatus(null);
+    setAiAdvisorNote(null);
+
+    try {
+      const token = await auth.currentUser?.getIdToken();
+      const res = await fetch('/api/admin/ai-featured-advisor', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({
+          products: storeProducts,
+          activeSectionKey,
+          maxDisplayCount: currentWidgetConfig.maxDisplayCount || 8,
+          mode,
+          lang,
+        }),
+      });
+
+      const data = await res.json();
+      if (!res.ok || !data?.success) {
+        throw new Error(data?.error || (isAr ? 'فشل تحليل المستشار الذكي' : 'Yapay zeka analizi başarısız'));
+      }
+
+      const baseRecControl: RecommendationsControlConfig = {
+        ...(DEFAULT_SITE_CONFIG.recommendationsControl!),
+        ...(siteConfig.recommendationsControl || {}),
+      };
+
+      let updatedConfig: SiteConfig;
+
+      if (mode === 'all' && data.sections) {
+        const sectionKeys: Array<keyof RecommendationsControlConfig> = [
+          'mostRequested',
+          'similarProducts',
+          'curatedBundles',
+          'inspiredByInterests',
+          'shoppersAlsoViewed',
+        ];
+        const nextRecControl: RecommendationsControlConfig = { ...baseRecControl };
+        for (const key of sectionKeys) {
+          const pickedIds: string[] = Array.isArray(data.sections[key]) ? data.sections[key] : [];
+          if (pickedIds.length > 0) {
+            const secMeta = sectionsList.find((s) => s.key === key);
+            const existingWidget = baseRecControl[key] || {
+              id: key,
+              enabled: true,
+              titleAr: secMeta?.titleAr || '',
+              titleTr: secMeta?.titleTr || '',
+              maxDisplayCount: 8,
+              selectionMode: 'custom_skus' as const,
+              customSkus: [],
+            };
+            nextRecControl[key] = {
+              ...existingWidget,
+              enabled: true,
+              selectionMode: 'custom_skus',
+              customSkus: pickedIds,
+            };
+          }
+        }
+
+        const mostReqIds: string[] = Array.isArray(data.sections.mostRequested) ? data.sections.mostRequested : [];
+        updatedConfig = {
+          ...siteConfig,
+          recommendationsControl: nextRecControl,
+          ...(mostReqIds.length > 0
+            ? {
+                mostRequested: {
+                  ...(siteConfig.mostRequested || {}),
+                  items: buildMostRequestedItemsFromIds(mostReqIds),
+                },
+              }
+            : {}),
+        };
+      } else {
+        const pickedIds: string[] = Array.isArray(data.productIds) ? data.productIds : [];
+        if (pickedIds.length === 0) {
+          throw new Error(isAr ? 'لم يجد المستشار الذكي منتجات مطابقة للرفع.' : 'Eşleşen ürün bulunamadı.');
+        }
+
+        updatedConfig = {
+          ...siteConfig,
+          recommendationsControl: {
+            ...baseRecControl,
+            [activeSectionKey]: {
+              ...currentWidgetConfig,
+              enabled: true,
+              selectionMode: 'custom_skus',
+              customSkus: pickedIds,
+            },
+          },
+          ...(activeSectionKey === 'mostRequested'
+            ? {
+                mostRequested: {
+                  ...(siteConfig.mostRequested || {}),
+                  items: buildMostRequestedItemsFromIds(pickedIds),
+                },
+              }
+            : {}),
+        };
+      }
+
+      if (data.strategySummary) {
+        setAiAdvisorNote(data.strategySummary);
+      }
+
+      await persistAndSyncConfig(updatedConfig);
+    } catch (err: any) {
+      console.error('AI Featured Advisor error:', err);
+      setSyncStatus({
+        type: 'error',
+        message: err?.message || (isAr ? 'حدث خطأ أثناء تشغيل المستشار الذكي' : 'Yapay zeka hatası oluştu'),
+      });
+    } finally {
+      setIsAiAdvising(null);
+    }
+  };
 
   // Add Product SKU to Active Section
   const handleAddProductToSection = (prod: Product) => {
@@ -417,16 +581,72 @@ export const AdminFeaturedProductsManager: React.FC<AdminFeaturedProductsManager
           </p>
         </div>
 
-        {/* Live Sync Status Indicator */}
-        <div className="flex flex-col sm:flex-row items-start sm:items-center gap-3 shrink-0 z-10">
-          <div className="bg-slate-900/90 border border-slate-700/80 px-4 py-2.5 rounded-2xl flex items-center gap-2.5 shadow-inner">
-            <span className={`w-2.5 h-2.5 rounded-full ${saving ? 'bg-amber-400 animate-ping' : 'bg-emerald-400'}`}></span>
-            <span className="text-xs font-bold text-slate-200">
-              {saving ? (isAr ? 'جاري المزامنة مع Firestore...' : 'Senkronize ediliyor...') : (isAr ? 'مزامنة مباشرة مفعلة ✓' : 'Canlı Senkronizasyon ✓')}
+        {/* 🤖 One-Click AI Merchandising Advisor Controls & Live Sync Indicator */}
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 shrink-0 z-10 w-full md:w-auto">
+          <button
+            type="button"
+            onClick={() => handleRunAiAdvisor('active')}
+            disabled={saving || isAiAdvising !== null || storeProducts.length === 0}
+            className="px-4 py-2.5 bg-gradient-to-r from-amber-400 via-orange-500 to-amber-500 hover:from-amber-300 hover:to-orange-400 disabled:opacity-50 disabled:cursor-not-allowed text-slate-950 font-black text-xs rounded-2xl transition flex items-center justify-center gap-2 shadow-lg shadow-amber-500/25 cursor-pointer"
+            title={isAr ? 'يحلل مستشار الذكاء الاصطناعي منتجاتك ويرفع أفضلها لهذا القسم تلقائياً بكبسة زر' : 'Yapay zeka danışmanı bu bölüm için en iyi ürünleri tek tıkla seçip yayınlar'}
+          >
+            <i className={`fas ${isAiAdvising === 'active' ? 'fa-spinner fa-spin' : 'fa-wand-magic-sparkles'} text-sm`}></i>
+            <span>
+              {isAiAdvising === 'active'
+                ? (isAr ? 'جاري التحليل والرفع...' : 'Analiz Ediliyor...')
+                : (isAr ? 'مستشار الذكاء: رفع هذا القسم بكبسة زر' : 'AI Danışman: Tek Tıkla Yayınla')}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleRunAiAdvisor('all')}
+            disabled={saving || isAiAdvising !== null || storeProducts.length === 0}
+            className="px-3.5 py-2.5 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed text-white font-black text-xs rounded-2xl transition flex items-center justify-center gap-2 border border-indigo-400/40 shadow-md cursor-pointer"
+            title={isAr ? 'توزيع ذكي وتلقائي للمنتجات على كافة الأقسام الـ 5 وحفظها فوراً' : 'Tüm 5 bölümü yapay zeka ile tek tıkla doldur ve yayınla'}
+          >
+            <i className={`fas ${isAiAdvising === 'all' ? 'fa-spinner fa-spin' : 'fa-robot'} text-sm text-indigo-200`}></i>
+            <span>
+              {isAiAdvising === 'all'
+                ? (isAr ? 'جاري التوزيع...' : 'Dağıtılıyor...')
+                : (isAr ? 'رفع كل الأقسام الـ 5 ذكياً' : 'Tüm 5 Bölümü AI ile Doldur')}
+            </span>
+          </button>
+
+          <div className="bg-slate-900/90 border border-slate-700/80 px-3.5 py-2.5 rounded-2xl flex items-center justify-center gap-2 shadow-inner">
+            <span className={`w-2.5 h-2.5 rounded-full ${saving || isAiAdvising ? 'bg-amber-400 animate-ping' : 'bg-emerald-400'}`}></span>
+            <span className="text-[11px] font-bold text-slate-200 whitespace-nowrap">
+              {saving ? (isAr ? 'جاري الحفظ...' : 'Kaydediliyor...') : (isAr ? 'مزامنة مباشرة ✓' : 'Canlı ✓')}
             </span>
           </div>
         </div>
       </div>
+
+      {/* 🤖 AI Advisor Strategy Insight Card */}
+      {aiAdvisorNote && (
+        <div className="p-4 rounded-2xl border border-indigo-200 bg-gradient-to-r from-indigo-50 via-white to-amber-50/70 flex items-start justify-between gap-3 shadow-xs animate-fade-in">
+          <div className="flex items-start gap-3">
+            <div className="w-9 h-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center shrink-0 shadow-xs">
+              <i className="fas fa-robot text-sm"></i>
+            </div>
+            <div>
+              <span className="text-[11px] font-black text-indigo-700 block">
+                {isAr ? 'توصية مستشار الذكاء الاصطناعي (تم الرفع والحفظ تلقائياً ✓)' : 'Yapay Zeka Danışmanı Özeti (Otomatik Yayınlandı ✓)'}
+              </span>
+              <p className="text-xs text-slate-700 font-medium leading-relaxed mt-0.5">
+                {aiAdvisorNote}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setAiAdvisorNote(null)}
+            className="text-slate-400 hover:text-slate-600 text-xs font-bold cursor-pointer p-1"
+          >
+            ✕
+          </button>
+        </div>
+      )}
 
       {/* Sync Status Banner */}
       {syncStatus && (
@@ -472,7 +692,7 @@ export const AdminFeaturedProductsManager: React.FC<AdminFeaturedProductsManager
                 }`}
               >
                 <i className={`fas ${sec.icon} ${isSelected ? 'text-amber-400' : 'text-slate-500'}`}></i>
-                <span>{sec.titleAr}</span>
+                <span>{isAr ? sec.titleAr : sec.titleTr}</span>
                 <span className={`text-[10px] font-mono px-2 py-0.5 rounded-full font-black ${
                   isSelected ? 'bg-amber-400 text-slate-950' : 'bg-slate-200 text-slate-700'
                 }`}>
@@ -492,11 +712,11 @@ export const AdminFeaturedProductsManager: React.FC<AdminFeaturedProductsManager
           </div>
           <div>
             <div className="flex items-center gap-2">
-              <h3 className="text-base font-black text-slate-900">{activeSectionInfo.titleAr}</h3>
+              <h3 className="text-base font-black text-slate-900">{isAr ? activeSectionInfo.titleAr : activeSectionInfo.titleTr}</h3>
               <span className="text-[10px] text-slate-400 font-mono">({activeSectionKey})</span>
             </div>
             <p className="text-xs text-slate-500 mt-0.5 max-w-xl">
-              {activeSectionInfo.descAr}
+              {isAr ? activeSectionInfo.descAr : activeSectionInfo.descTr}
             </p>
           </div>
         </div>
@@ -588,6 +808,7 @@ export const AdminFeaturedProductsManager: React.FC<AdminFeaturedProductsManager
           <div className="space-y-2.5 max-h-[560px] overflow-y-auto pr-1">
             {filteredCatalog.map((prod) => {
               const isAssigned = currentSkus.includes(prod.id);
+              const displayProdTitle = isAr ? prod.nameAr : (prod.nameTr || prod.nameAr);
 
               return (
                 <div
@@ -600,14 +821,14 @@ export const AdminFeaturedProductsManager: React.FC<AdminFeaturedProductsManager
                 >
                   <div className="flex items-center gap-3 min-w-0">
                     <img
-                      src={prod.image}
-                      alt={prod.nameAr}
+                      src={getProductDefaultImage(prod)}
+                      alt={displayProdTitle}
                       className="w-12 h-12 rounded-xl object-cover border border-slate-200/90 shrink-0 bg-white"
                       loading="lazy"
                     />
                     <div className="min-w-0 text-start">
-                      <h5 className="text-xs font-black text-slate-900 truncate" title={prod.nameAr}>
-                        {prod.nameAr}
+                      <h5 className="text-xs font-black text-slate-900 truncate" title={displayProdTitle}>
+                        {displayProdTitle}
                       </h5>
                       <div className="flex items-center gap-2 mt-0.5 text-[10px]">
                         <span className="font-mono text-slate-500 font-bold bg-white px-1.5 py-0.2 rounded-sm border border-slate-200">
@@ -652,7 +873,7 @@ export const AdminFeaturedProductsManager: React.FC<AdminFeaturedProductsManager
             RIGHT PANEL: DRAG AND DROP ASSIGNED LIST (الترتيب بالسحب)
            ======================================================== */}
         <div className="lg:col-span-7 bg-white border border-slate-200/90 rounded-3xl p-5 shadow-xs space-y-4">
-          <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+          <div className="flex items-center justify-between border-b border-slate-100 pb-3 flex-wrap gap-2">
             <div className="flex items-center gap-2">
               <i className="fas fa-grip-vertical text-amber-500 text-sm"></i>
               <h4 className="text-xs font-black text-slate-900">
@@ -660,7 +881,10 @@ export const AdminFeaturedProductsManager: React.FC<AdminFeaturedProductsManager
               </h4>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-lg">
+                🔗 {isAr ? 'اختصار مباشر للمنتج الأساسي (بدون تكرار)' : 'Ana Ürüne Doğrudan Kısayol'}
+              </span>
               <span className="text-[10px] font-bold text-slate-500 bg-slate-100 px-2.5 py-1 rounded-lg">
                 💡 {isAr ? 'اسحب الكروت لإعادة الترتيب' : 'Sürükleyip Bırakın'}
               </span>
@@ -683,6 +907,7 @@ export const AdminFeaturedProductsManager: React.FC<AdminFeaturedProductsManager
                 const prod = storeProducts.find(p => p.id === sku || p.sku === sku);
                 const isDragging = draggedIndex === idx;
                 const isOver = dragOverIndex === idx;
+                const displayAssignedTitle = prod ? (isAr ? prod.nameAr : (prod.nameTr || prod.nameAr)) : `${isAr ? 'منتج رمز:' : 'SKU:'} ${sku}`;
 
                 return (
                   <div
@@ -715,8 +940,8 @@ export const AdminFeaturedProductsManager: React.FC<AdminFeaturedProductsManager
                       {/* Product Thumbnail */}
                       {prod ? (
                         <img
-                          src={prod.image}
-                          alt={prod.nameAr}
+                          src={getProductDefaultImage(prod)}
+                          alt={displayAssignedTitle}
                           className="w-11 h-11 rounded-xl object-cover border border-slate-200 shrink-0 bg-white"
                           loading="lazy"
                         />
@@ -728,12 +953,15 @@ export const AdminFeaturedProductsManager: React.FC<AdminFeaturedProductsManager
 
                       {/* Title & SKU */}
                       <div className="min-w-0 text-start">
-                        <h5 className="text-xs font-black text-slate-900 truncate max-w-[220px]" title={prod?.nameAr || sku}>
-                          {prod ? prod.nameAr : `${isAr ? 'منتج رمز:' : 'SKU:'} ${sku}`}
+                        <h5 className="text-xs font-black text-slate-900 truncate max-w-[220px]" title={displayAssignedTitle}>
+                          {displayAssignedTitle}
                         </h5>
-                        <div className="flex items-center gap-2 mt-0.5 text-[10px]">
+                        <div className="flex items-center gap-2 mt-0.5 text-[10px] flex-wrap">
                           <span className="font-mono text-slate-500 bg-white border border-slate-200 px-1.5 py-0.2 rounded-sm font-bold">
                             {sku}
+                          </span>
+                          <span className="text-[9px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200/80 px-1.5 py-0.2 rounded-sm">
+                            🔗 {isAr ? 'اختصار للمنتج الأساسي' : 'Ana Ürün Kısayolu'}
                           </span>
                           {prod && (
                             <span className="font-mono font-black text-amber-600">

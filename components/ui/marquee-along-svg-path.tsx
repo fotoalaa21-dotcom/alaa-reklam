@@ -22,7 +22,7 @@ const DEFAULT_SERVICES_ROW1: MarqueeItem[] = [
   { id: 1, titleAr: "لوحات نيون ورريدات", titleTr: "Neon & Led Tabela", icon: "fas fa-lightbulb", badgeAr: "الأكثر طلباً", badgeTr: "Çok Satan" },
   { id: 2, titleAr: "طباعة أوفست وديجيتال", titleTr: "Ofset & Dijital Baskı", icon: "fas fa-print", badgeAr: "جودة فائقة", badgeTr: "Yüksek Kalite" },
   { id: 3, titleAr: "كروت فيزيت فاخرة", titleTr: "Lüks Kartvizit", icon: "fas fa-id-card", badgeAr: "تنفيذ 24 ساعة", badgeTr: "24 Saat Teslimat" },
-  { id: 4, titleAr: "تغليف سيارات CNC", titleTr: "Araç Giydirme & CNC", icon: "fas fa-car", badgeAr: "ضمان 100%", badgeTr: "%100 Garanti" },
+  { id: 4, titleAr: "تغليف وستيكرات السيارات", titleTr: "Araç Giydirme & Kaplama", icon: "fas fa-car", badgeAr: "ضمان 100%", badgeTr: "%100 Garanti" },
   { id: 5, titleAr: "هدايا ودروع تذكارية", titleTr: "Promosyon & Plaket", icon: "fas fa-gift", badgeAr: "تصميم خاص", badgeTr: "Özel Tasarım" },
   { id: 6, titleAr: "تطوير مواقع وبرمجيات", titleTr: "Web Tasarım & Yazılım", icon: "fas fa-laptop-code", badgeAr: "Alaa Pro", badgeTr: "Alaa Pro" }
 ];

@@ -91,39 +91,60 @@ export function getLocalBundles(): CuratedBundle[] {
   return [];
 }
 
-/**
- * Real-time listener for curated bundles from Firestore
- */
-export function listenToCuratedBundles(callback: (bundles: CuratedBundle[]) => void): () => void {
+let cachedCuratedBundles: CuratedBundle[] | null = null;
+const curatedBundlesSubscribers = new Set<(bundles: CuratedBundle[]) => void>();
+let sharedCuratedBundlesUnsub: (() => void) | null = null;
+
+function ensureSharedCuratedBundlesListener() {
+  if (sharedCuratedBundlesUnsub) return;
   try {
     const colRef = collection(db, BUNDLES_COLLECTION);
-    const unsubscribe = onSnapshot(colRef, (snapshot) => {
-      if (!snapshot.empty) {
-        const bundles: CuratedBundle[] = [];
-        snapshot.forEach((doc) => {
-          bundles.push({ ...doc.data(), id: doc.id } as CuratedBundle);
-        });
-        bundles.sort((a, b) => (a.order || 99) - (b.order || 99));
-        try {
-          localStorage.setItem(LOCAL_BUNDLES_KEY, JSON.stringify(bundles));
-        } catch (_) {}
-        callback(bundles);
-      } else {
-        try {
-          localStorage.removeItem(LOCAL_BUNDLES_KEY);
-        } catch (_) {}
-        callback([]);
+    sharedCuratedBundlesUnsub = onSnapshot(
+      colRef,
+      (snapshot) => {
+        if (!snapshot.empty) {
+          const bundles: CuratedBundle[] = [];
+          snapshot.forEach((docSnap) => {
+            bundles.push({ ...docSnap.data(), id: docSnap.id } as CuratedBundle);
+          });
+          bundles.sort((a, b) => (a.order || 99) - (b.order || 99));
+          cachedCuratedBundles = bundles;
+          try {
+            localStorage.setItem(LOCAL_BUNDLES_KEY, JSON.stringify(bundles));
+          } catch (_) {}
+          curatedBundlesSubscribers.forEach((cb) => cb(bundles));
+        } else {
+          cachedCuratedBundles = [];
+          try {
+            localStorage.removeItem(LOCAL_BUNDLES_KEY);
+          } catch (_) {}
+          curatedBundlesSubscribers.forEach((cb) => cb([]));
+        }
+      },
+      (err) => {
+        console.warn('Firestore curated bundles listener warning:', err);
+        const fallback = cachedCuratedBundles ?? getLocalBundles();
+        curatedBundlesSubscribers.forEach((cb) => cb(fallback));
       }
-    }, (err) => {
-      console.warn('Firestore curated bundles listener warning:', err);
-      callback(getLocalBundles());
-    });
-    return unsubscribe;
+    );
   } catch (e) {
     console.warn('Failed to attach bundles listener:', e);
-    callback([]);
-    return () => {};
   }
+}
+
+/**
+ * Shared real-time listener for curated bundles from Firestore (0 redundant reads across product pages)
+ */
+export function listenToCuratedBundles(callback: (bundles: CuratedBundle[]) => void): () => void {
+  const initial = cachedCuratedBundles ?? getLocalBundles();
+  if (initial.length > 0 || cachedCuratedBundles !== null) {
+    callback(initial);
+  }
+  curatedBundlesSubscribers.add(callback);
+  ensureSharedCuratedBundlesListener();
+  return () => {
+    curatedBundlesSubscribers.delete(callback);
+  };
 }
 
 /**

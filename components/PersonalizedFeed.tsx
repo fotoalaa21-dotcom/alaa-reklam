@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Lang, Product, CartItem } from '../types';
 import { PRODUCTS_DB } from '../constants';
 import { useCurrency } from '../CurrencyContext';
+import { getProductDefaultImage } from '../utils/productImageHelper';
 
 interface PersonalizedFeedProps {
   lang: Lang;
@@ -177,7 +178,7 @@ export const PersonalizedFeed: React.FC<PersonalizedFeedProps> = React.memo(({
                     >
                       <div className="flex items-center gap-2 min-w-0">
                         <img
-                          src={prod.image}
+                          src={getProductDefaultImage(prod)}
                           alt={prod.nameAr}
                           className="w-7 h-7 object-cover rounded-md border border-slate-100 shrink-0 transition-opacity duration-300"
                           referrerPolicy="no-referrer"

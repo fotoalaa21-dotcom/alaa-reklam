@@ -43,12 +43,7 @@ service cloud.firestore {
       );
     }
 
-    // General Admin alias (backwards-compatible with Super Admin)
-    function isAdmin() {
-      return isSuperAdmin();
-    }
-
-    // Staff check: true if user has any internal staff role
+    // Staff check: true if user has any internal operational staff role (excludes read-only 'viewer')
     function isStaff() {
       return isAuthenticated() && (
         isSuperAdmin() ||
@@ -81,33 +76,16 @@ service cloud.firestore {
           && (!('points' in d) || d.points == 0)
           && (!('loyaltyPoints' in d) || d.loyaltyPoints == 0)
           && (!('walletBalance' in d) || d.walletBalance == 0)
-          && !d.keys().hasAny(['permissions', 'customClaims', 'creditLimit', 'tier', 'vipLevel', 'discountRate', 'totalSpent', 'orderCount']);
-    }
-
-    function isValidEmail(email) {
-      return email is string &&
-        email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
-    }
-
-    function isValidUrl(url) {
-      return url is string &&
-        (url.matches("^https://.*") || url.matches("^http://.*"));
-    }
-
-    function hasOnlyAllowedFields(fields) {
-      return request.resource.data.keys().hasOnly(fields);
+          && !d.keys().hasAny(['permissions', 'customClaims', 'creditLimit', 'tier', 'vipLevel', 'discountRate', 'isVerified', 'accountStatus', 'totalSpent', 'orderCount']);
     }
 
     // ===============================================================
     // Collection Rules
     // ===============================================================
 
-    // 1. Users Collection (Profiles, Addresses, Preferences)
-    // - Super Admin: full read/write (including role assignment)
-    // - Sales / Accountant: read customer profiles to process orders/invoices
-    // - Customer: read/write own profile, CANNOT modify protected privilege/balance fields
+    // 1. Users Collection (Profiles, Addresses, Tokenized Payment Methods)
     match /users/{userId} {
-      allow read: if isOwner(userId) || hasStaffRole(['super_admin', 'sales', 'accountant']);
+      allow read: if isOwner(userId) || hasStaffRole(['super_admin', 'sales', 'accountant', 'finance']);
       allow create: if isSuperAdmin() || (isOwner(userId) && cleanNewUser(request.resource.data));
       allow update: if isSuperAdmin() || (
         isOwner(userId) &&
@@ -115,39 +93,33 @@ service cloud.firestore {
       );
       allow delete: if isSuperAdmin();
 
-      // Tokenized payment methods: owner can read & delete via server API; client direct writes are strictly forbidden
-      match /paymentMethods/{methodId} {
-        allow read: if isOwner(userId) || isSuperAdmin();
-        allow write: if false;
-      }
-
       match /addresses/{addrId} {
         allow read, write: if isOwner(userId) || hasStaffRole(['super_admin', 'sales']);
       }
     }
 
+    // Tokenized payment methods: owner/super_admin can read; client direct writes are strictly forbidden
+    match /users/{userId}/paymentMethods/{methodId} {
+      allow read: if isOwner(userId) || isSuperAdmin();
+      allow write: if false;
+    }
+
     // 2. Orders Collection
-    // - Super Admin: full control including delete
-    // - Sales / Cashier: read & update all fields (prices, status, payment, shipping)
-    // - Designer / Production: read orders, update ONLY production/design status & notes (cannot alter financial totals)
-    // - Accountant: read-only access for financial auditing & invoices
-    // - Customer: read own orders; create happens via hardened backend /api/create-order
     match /orders/{orderId} {
       allow read: if isStaff() || (isAuthenticated() && (
         resource.data.userId == request.auth.uid ||
         resource.data.uid == request.auth.uid
       ));
 
-      // Order creation is strictly handled by the backend server (Admin SDK)
+      // Customer orders are created strictly by the backend server (/api/create-order via Admin SDK)
       allow create: if hasStaffRole(['super_admin', 'sales', 'cashier']);
 
-      // Updates:
-      // - Super Admin & Sales & Cashier can update any order field
-      // - Designer & Production can only update operational status, stage, notes, and design files
+      // Designer & Production can only update operational stage, notes, and design files (no financial or ownership tampering)
       allow update: if hasStaffRole(['super_admin', 'sales', 'cashier']) || (
         hasStaffRole(['designer', 'production']) &&
         !request.resource.data.diff(resource.data).affectedKeys().hasAny([
-          'total', 'subtotal', 'discount', 'tax', 'paymentStatus', 'items', 'userId', 'uid', 'financials'
+          'total', 'totalAmount', 'totalPrice', 'subtotal', 'discount', 'discountAmount',
+          'tax', 'deliveryFee', 'pointsDiscount', 'paymentStatus', 'items', 'userId', 'uid', 'financials'
         ])
       );
 
@@ -160,14 +132,11 @@ service cloud.firestore {
           get(/databases/$(database)/documents/orders/$(orderId)).data.uid == request.auth.uid
         ));
         allow create: if isStaff();
-        allow update, delete: if false; // Audit logs are strictly immutable
+        allow update, delete: if false;
       }
     }
 
     // 3. Products Collection
-    // - Public read
-    // - Super Admin, Content Manager, Sales: create/update products & pricing
-    // - Delete restricted to Super Admin & Content Manager
     match /products/{productId} {
       allow read: if true;
       allow create, update: if hasStaffRole(['super_admin', 'content_manager', 'sales']);
@@ -179,9 +148,10 @@ service cloud.firestore {
       }
     }
 
-    // 3b. Products Backups Collection (Up to 10 snapshots before Excel/Sheets sync)
+    // 3b. Products Backups Collection (Server-managed snapshots; Super Admin read/delete for audit/purge)
     match /products_backups/{backupId} {
-      allow read, create, update, delete: if hasStaffRole(['super_admin', 'content_manager', 'sales']);
+      allow read, delete: if isSuperAdmin();
+      allow create, update: if false;
     }
 
     // 4. Categories Collection
@@ -196,13 +166,7 @@ service cloud.firestore {
       allow write: if hasStaffRole(['super_admin', 'content_manager', 'designer']);
     }
 
-    // 6. Blog Posts & Articles
-    match /posts/{postId} {
-      allow read: if true;
-      allow write: if hasStaffRole(['super_admin', 'content_manager', 'marketing']);
-    }
-
-    // 7. Customer Reviews & Ratings (Product Reviews)
+    // 6. Customer Reviews & Ratings (Product Reviews)
     match /productReviews/{reviewId} {
       allow read: if true;
       allow create: if isAuthenticated()
@@ -216,6 +180,11 @@ service cloud.firestore {
       allow update: if hasStaffRole(['super_admin', 'content_manager', 'sales']) || (
         isAuthenticated()
         && resource.data.userId == request.auth.uid
+        && request.resource.data.rating is int
+        && request.resource.data.rating >= 1
+        && request.resource.data.rating <= 5
+        && request.resource.data.comment is string
+        && request.resource.data.comment.size() <= 1500
         && !request.resource.data.diff(resource.data).affectedKeys().hasAny([
           'userId', 'productId', 'verified', 'isVerifiedPurchase', 'approved', 'featured', 'adminReply', 'helpfulCount', 'createdAt'
         ])
@@ -223,26 +192,15 @@ service cloud.firestore {
       allow delete: if hasStaffRole(['super_admin', 'content_manager']);
     }
 
-    // 8. Legacy/General Reviews Collection
-    match /reviews/{reviewId} {
-      allow read: if true;
-      allow create: if isAuthenticated()
-        && request.resource.data.userId == request.auth.uid
-        && request.resource.data.rating is int
-        && request.resource.data.rating >= 1
-        && request.resource.data.rating <= 5;
-      allow update, delete: if hasStaffRole(['super_admin', 'content_manager']);
-    }
-
-    // 9. Coupons & Promo Codes
-    // Strictly restricted to staff on Firestore; clients validate via POST /api/coupons/validate
+    // 7. Coupons & Promo Codes
+    // Strictly restricted to staff on Firestore; guests validate via POST /api/coupons/validate
     match /coupons/{couponId} {
       allow read: if isStaff();
       allow write: if hasStaffRole(['super_admin', 'sales', 'marketing']);
     }
 
-    // 10. Site Configuration & Settings — Explicit Public Allowlist (Section 2.5)
-    // Vault documents (api_vault, admin_security, financial_secrets) are strictly server-only (deny client read/write).
+    // 8. Site Configuration & Settings — Explicit Public Allowlist
+    // Vault documents (api_vault, admin_security, financial_secrets) are strictly server-only.
     match /settings/api_vault { allow read, write: if false; }
     match /settings/admin_security { allow read, write: if false; }
     match /settings/financial_secrets { allow read, write: if false; }
@@ -271,32 +229,19 @@ service cloud.firestore {
       );
     }
 
-    // 11. Site Config (Primary & Legacy collection support with Explicit Allowlist)
+    // 9. Site Config (Public storefront homepage & CMS documents; order_counters & main restricted to staff)
     match /site_config/{docId} {
-      allow read: if docId in ['homepage', 'main', 'site_config', 'home_cms', 'curated_bundles', 'featured_products'] || isStaff();
-      allow write: if hasStaffRole(['super_admin', 'content_manager', 'sales']);
-    }
-
-    match /siteConfig/{docId} {
-      allow read: if docId in ['homepage', 'main', 'site_config', 'home_cms', 'curated_bundles', 'featured_products'] || isStaff();
+      allow read: if docId in ['homepage', 'site_config', 'home_cms', 'curated_bundles', 'featured_products'] || isStaff();
       allow write: if hasStaffRole(['super_admin', 'content_manager']);
     }
 
-    // 11b. Payment Webhook Events Log (Idempotency & Audit — Server-only write)
+    // 10. Payment Webhook Events Log (Idempotency & Audit — Server-only write)
     match /payment_events/{eventId} {
       allow read: if isSuperAdmin();
       allow write: if false;
     }
 
-    // 12. Admin Inbox & Contact Messages / Inquiries / Quote Requests
-    match /messages/{messageId} {
-      allow read, update: if hasStaffRole(['super_admin', 'sales']);
-      allow delete: if isSuperAdmin();
-      // Creation handled via backend /api/contact-submit with rate limiting, or authenticated user
-      allow create: if isAuthenticated();
-    }
-
-    // 13. Custom Design & Quote Requests
+    // 11. Custom Design & Quote Requests
     match /designRequests/{requestId} {
       allow read: if hasStaffRole(['super_admin', 'sales', 'designer']) || (
         isAuthenticated() && (
@@ -319,25 +264,12 @@ service cloud.firestore {
       allow delete: if isSuperAdmin();
     }
 
-    // 14. Abandoned Carts
-    match /abandonedCarts/{cartId} {
-      allow read: if hasStaffRole(['super_admin', 'sales', 'marketing']);
-      allow create, update: if isOwner(cartId) || isSuperAdmin();
-      allow delete: if isOwner(cartId) || hasStaffRole(['super_admin', 'sales']);
-    }
-
-    // 15. Saved Cards — Strictly Disabled (No raw card data storage allowed)
+    // 12. Saved Cards — Strictly Disabled (No raw card data storage allowed)
     match /savedCards/{cardId} {
       allow read, write: if false;
     }
 
-    // 16. Driver Tracking & Live Locations
-    match /driverLocations/{driverId} {
-      allow read: if true;
-      allow write: if hasStaffRole(['super_admin', 'sales', 'production']) || isOwner(driverId);
-    }
-
-    // 17. Notifications & Push Subscriptions
+    // 13. Notifications & Admin Alerts
     match /notifications/{notificationId} {
       allow read: if isAuthenticated() && (
         resource.data.userId == request.auth.uid ||
@@ -354,31 +286,22 @@ service cloud.firestore {
       allow delete: if isSuperAdmin();
     }
 
-    // 18. Admin Live Notifications & System Alerts
     match /admin_notifications/{notifId} {
-      allow read, update: if isStaff();
-      allow create: if isStaff();
+      allow read, update, create: if isStaff();
       allow delete: if isSuperAdmin();
     }
 
-    // 19. Financial Records, Expenses & P&L Data
+    // 14. Financial Records & Expenses
     match /financials/{docId} {
-      allow read, write: if hasStaffRole(['super_admin', 'accountant']);
+      allow read, write: if hasStaffRole(['super_admin', 'accountant', 'finance']);
     }
 
     match /expenses/{expenseId} {
-      allow read, create, update: if hasStaffRole(['super_admin', 'accountant']);
+      allow read, create, update: if hasStaffRole(['super_admin', 'accountant', 'finance']);
       allow delete: if isSuperAdmin();
     }
 
-    // 20. Subscription Requests & B2B Subsites
-    match /subscriptionRequests/{reqId} {
-      allow read, update: if hasStaffRole(['super_admin', 'sales']);
-      allow create: if isAuthenticated();
-      allow delete: if isSuperAdmin();
-    }
-
-    // 21. System Audit Logs (Strictly Super Admin read, Staff/Authenticated error logging, Immutable)
+    // 15. System Audit Logs (Strictly Super Admin read, Authenticated error logging, Immutable)
     match /system_logs/{logId} {
       allow read: if isSuperAdmin();
       allow create: if isStaff() || (
@@ -392,13 +315,13 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // 22. Curated Bundles
+    // 16. Curated Bundles
     match /curated_bundles/{bundleId} {
       allow read: if true;
       allow write: if hasStaffRole(['super_admin', 'content_manager', 'sales']);
     }
 
-    // 23. Shared Carts / Shared Collections (Publicly readable by link ID, authenticated create)
+    // 17. Shared Carts / Shared Collections (Publicly readable by link ID, authenticated create)
     match /shared_collections/{colId} {
       allow read: if true;
       allow create: if isAuthenticated()
@@ -409,21 +332,23 @@ service cloud.firestore {
       );
     }
 
-    // 24. Search Analytics Logs
+    // 18. Search Analytics Logs
     match /search_logs/{logId} {
       allow read: if isStaff();
-      allow create: if request.resource.data.keys().size() <= 10
-        && (!('query' in request.resource.data) || (request.resource.data.query is string && request.resource.data.query.size() <= 200));
+      allow create: if isAuthenticated()
+        && request.resource.data.keys().hasOnly(['id', 'query', 'resultCount', 'resultsCount', 'timestamp', 'userId', 'userName'])
+        && (!('query' in request.resource.data) || (request.resource.data.query is string && request.resource.data.query.size() <= 200))
+        && (!('userName' in request.resource.data) || (request.resource.data.userName is string && request.resource.data.userName.size() <= 200));
       allow update, delete: if isSuperAdmin();
     }
 
-    // 25. Site Traffic Analytics (Real anonymous visitor counts)
+    // 19. Site Traffic Analytics (Server-only write via Admin SDK)
     match /site_stats/{dateId} {
       allow read: if isStaff();
-      allow write: if false; // Server-only write via Firebase Admin SDK
+      allow write: if false;
     }
 
-    // 26. Persistent User Shopping Carts
+    // 20. Persistent User Shopping Carts
     match /carts/{userId} {
       allow get: if isOwner(userId) || isStaff();
       allow list: if isStaff();
@@ -433,7 +358,7 @@ service cloud.firestore {
       allow delete: if isOwner(userId) || isSuperAdmin();
     }
 
-    // 27. Persistent User Favorites
+    // 21. Persistent User Favorites
     match /favorites/{userId} {
       allow get: if isOwner(userId) || isStaff();
       allow list: if isStaff();
@@ -443,24 +368,22 @@ service cloud.firestore {
       allow delete: if isOwner(userId) || isSuperAdmin();
     }
 
-    // 28. Activity Logs & Order Audit Logs
+    // 22. Activity Logs & Order Audit Logs
     match /activity_logs/{logId} {
-      allow read: if isStaff();
-      allow create: if isStaff();
+      allow read, create: if isStaff();
       allow update, delete: if isSuperAdmin();
     }
 
     match /order_audit_logs/{logId} {
-      allow read: if isStaff();
-      allow create: if isStaff();
+      allow read, create: if isStaff();
       allow update, delete: if isSuperAdmin();
     }
 
-    // 29. Customer Complaints
+    // 23. Customer Complaints
     match /complaints/{complaintId} {
       allow read: if isStaff() || (isAuthenticated() && (
         resource.data.userId == request.auth.uid ||
-        (request.auth.token.email != null && resource.data.customerEmail == request.auth.token.email)
+        (request.auth.token.email != null && request.auth.token.email_verified == true && resource.data.customerEmail == request.auth.token.email)
       ));
       allow create: if isAuthenticated()
         && request.resource.data.userId == request.auth.uid
@@ -469,77 +392,105 @@ service cloud.firestore {
       allow delete: if isSuperAdmin();
     }
 
-    // 30. Contact & Support Messages
+    // 24. Contact & Support Messages
     match /contact_messages/{messageId} {
       allow read, update: if hasStaffRole(['super_admin', 'sales', 'support']);
-      allow create: if request.resource.data.keys().size() <= 15;
+      allow create: if isAuthenticated()
+        && request.resource.data.keys().hasOnly(['id', 'userId', 'name', 'email', 'phone', 'subject', 'message', 'ip', 'createdAt', 'status'])
+        && (!('message' in request.resource.data) || (request.resource.data.message is string && request.resource.data.message.size() <= 2000))
+        && (!('subject' in request.resource.data) || (request.resource.data.subject is string && request.resource.data.subject.size() <= 2000))
+        && (!('name' in request.resource.data) || (request.resource.data.name is string && request.resource.data.name.size() <= 2000))
+        && (!('email' in request.resource.data) || (request.resource.data.email is string && request.resource.data.email.size() <= 320))
+        && (!('phone' in request.resource.data) || (request.resource.data.phone is string && request.resource.data.phone.size() <= 100));
       allow delete: if isSuperAdmin();
     }
 
     match /support_messages/{messageId} {
-      allow read, update: if hasStaffRole(['super_admin', 'sales', 'support']) || (
+      allow read: if hasStaffRole(['super_admin', 'sales', 'support']) || (
         isAuthenticated() && resource.data.userId == request.auth.uid
       );
-      allow create: if isAuthenticated() && request.resource.data.keys().size() <= 15;
+      allow create: if isStaff() || (
+        isAuthenticated()
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.keys().size() <= 15
+      );
+      allow update: if hasStaffRole(['super_admin', 'sales', 'support']) || (
+        isAuthenticated()
+        && resource.data.userId == request.auth.uid
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.keys().size() <= 15
+      );
       allow delete: if isSuperAdmin();
     }
 
-    // 31. Product Manager Questions
+    // 25. Product Manager Questions (Public product Q&A form with strict field/size allowlist)
     match /manager_questions/{questionId} {
       allow read, update: if hasStaffRole(['super_admin', 'sales', 'support']);
       allow create: if request.resource.data.keys().hasAll(['productId', 'question', 'createdAt'])
-        && request.resource.data.keys().size() <= 10
+        && request.resource.data.keys().hasOnly(['productId', 'productName', 'question', 'userEmail', 'userName', 'userId', 'createdAt'])
+        && request.resource.data.productId is string
+        && request.resource.data.productId.size() <= 100
         && request.resource.data.question is string
-        && request.resource.data.question.size() <= 2000;
+        && request.resource.data.question.size() > 0
+        && request.resource.data.question.size() <= 2000
+        && request.resource.data.createdAt is string
+        && request.resource.data.createdAt.size() <= 64
+        && (!('productName' in request.resource.data) || (request.resource.data.productName is string && request.resource.data.productName.size() <= 300))
+        && (!('userEmail' in request.resource.data) || (request.resource.data.userEmail is string && request.resource.data.userEmail.size() <= 320))
+        && (!('userName' in request.resource.data) || (request.resource.data.userName is string && request.resource.data.userName.size() <= 200));
       allow delete: if isSuperAdmin();
     }
 
-    // 32. Customer Support Chat Logs
+    // 26. Customer Support Chat Logs
     match /chatLogs/{chatId} {
       allow read: if isStaff() || (isAuthenticated() && resource.data.userId == request.auth.uid);
-      allow create, update: if isStaff() || (isAuthenticated() && request.resource.data.userId == request.auth.uid);
+      allow create: if isStaff() || (isAuthenticated() && request.resource.data.userId == request.auth.uid);
+      allow update: if isStaff() || (
+        isAuthenticated()
+        && resource.data.userId == request.auth.uid
+        && request.resource.data.userId == request.auth.uid
+      );
       allow delete: if isSuperAdmin();
     }
 
-    // 33. Promotional Notifications
+    // 27. Promotional Notifications
     match /promotions/{promoId} {
       allow read: if true;
       allow write: if hasStaffRole(['super_admin', 'marketing', 'sales']);
     }
 
-    match /promo_notifications/{promoId} {
-      allow read: if true;
-      allow write: if hasStaffRole(['super_admin', 'marketing', 'sales']);
-    }
-
-    // 34. Staff Employees Directory
+    // 28. Staff Employees Directory
     match /employees/{empId} {
       allow read: if isStaff();
       allow write: if isSuperAdmin();
     }
 
-    // 35. Admin Settings & Notification State
+    // 29. Admin Settings & Notification State
+    // subsite_sync contains syncApiKey & subsite tokens — strictly Super Admin only
+    match /admin_settings/subsite_sync {
+      allow read, write: if isSuperAdmin();
+    }
+
     match /admin_settings/{docId} {
-      allow read: if docId == 'category_overrides_v7' || isStaff();
-      allow write: if hasStaffRole(['super_admin', 'content_manager']);
+      allow read: if docId == 'category_overrides_v7' || (docId != 'subsite_sync' && isStaff());
+      allow write: if docId != 'subsite_sync' && hasStaffRole(['super_admin', 'content_manager']);
     }
 
     match /admin_notification_state/{uid} {
       allow read, write: if isOwner(uid) && isStaff();
     }
 
-    // 36. SaaS Subsites & Subscription Requests (Blueprint sync)
+    // 30. SaaS Subsites & Subscription Requests (Super Admin only; submissions via /api/subscription-requests)
     match /subsites_registry/{docId} {
       allow read, write: if isSuperAdmin();
     }
 
     match /subscription_requests/{reqId} {
-      allow read, update: if hasStaffRole(['super_admin', 'sales']);
-      allow create: if isAuthenticated();
-      allow delete: if isSuperAdmin();
+      allow read, update, delete: if isSuperAdmin();
+      allow create: if false;
     }
 
-    // 37. Default Deny-All Safety Net
+    // 31. Default Deny-All Safety Net (covers any unreferenced/legacy/server-only collections)
     match /{document=**} {
       allow read, write: if false;
     }

@@ -49,14 +49,41 @@ const WhatsAppWidget: React.FC<WhatsAppWidgetProps> = ({ lang }) => {
           </div>
 
           {/* Body */}
-          <div className="bg-[#e5ddd5] h-56 p-4 overflow-y-auto bg-opacity-50">
-            <div className="bg-white p-3 rounded-tr-xl rounded-bl-xl rounded-br-xl shadow-xs max-w-[85%] text-xs text-gray-800 mb-2 font-medium">
+          <div className="bg-[#e5ddd5] h-56 p-4 overflow-y-auto bg-opacity-50 space-y-2">
+            <div className="bg-white p-3 rounded-tr-xl rounded-bl-xl rounded-br-xl shadow-xs max-w-[85%] text-xs text-gray-800 font-medium">
               {lang === 'ar' 
                 ? 'مرحباً بك في شركة العلاء! 👋 يمكنك التواصل المباشر معنا الآن عبر الواتساب لأي استفسار أو طلب خاص.' 
                 : 'Alaa Company\'ye hoş geldiniz! 👋 WhatsApp üzerinden bizimle iletişime geçebilirsiniz.'}
               <span className="block text-[10px] text-gray-400 text-end mt-1 font-mono">
                 {new Date().toLocaleTimeString('en-US', {hour: '2-digit', minute:'2-digit'})}
               </span>
+            </div>
+
+            {/* Quick Inquiry Chips */}
+            <div className="pt-1 space-y-1.5">
+              <p className="text-[10px] font-bold text-gray-600 px-1">
+                {lang === 'ar' ? 'اختر استفساراً سريعاً:' : 'Hızlı soru seçin:'}
+              </p>
+              {[
+                { ar: '📇 الاستفسار عن طباعة الكروت والمطبوعات', tr: '📇 Kartvizit ve Basılı Ürünler' },
+                { ar: '🪧 طلب تصميم ولوحات إعلانية', tr: '🪧 Tabela ve Reklam Tasarımı' },
+                { ar: '📦 متابعة حالة طلب أو شحنة', tr: '📦 Sipariş Durumu Takibi' },
+              ].map((chip, idx) => (
+                <button
+                  key={idx}
+                  type="button"
+                  onClick={() => {
+                    const txt = lang === 'ar' ? chip.ar : chip.tr;
+                    const url = `https://wa.me/${CONTACT_INFO.whatsapp}?text=${encodeURIComponent(txt)}`;
+                    window.open(url, '_blank');
+                    setIsOpen(false);
+                  }}
+                  className="w-full text-start bg-white/90 hover:bg-white text-gray-800 text-[11px] font-bold p-2 rounded-xl shadow-2xs border border-gray-200/60 transition active:scale-98 cursor-pointer flex items-center justify-between"
+                >
+                  <span className="truncate">{lang === 'ar' ? chip.ar : chip.tr}</span>
+                  <i className="fas fa-chevron-left rtl:rotate-0 ltr:rotate-180 text-[9px] text-wa-darker shrink-0"></i>
+                </button>
+              ))}
             </div>
           </div>
 

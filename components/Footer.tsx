@@ -32,7 +32,7 @@ const Footer: React.FC<FooterProps> = ({ lang, setPage, onOpenSitemap, currentPa
 
   return (
     <footer className="bg-white text-slate-700 pt-8 md:pt-14 pb-28 md:pb-10 mt-auto border-t border-slate-200/90 font-sans text-start">
-      <div className="container mx-auto px-4">
+      <div className="w-full max-w-[1680px] mx-auto px-3 sm:px-5 lg:px-8">
         {/* Footer Grid */}
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-8 md:gap-10 border-b border-slate-100 pb-8 md:pb-12">
           {/* Column 1: Brand Info */}

@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { Lang, Product } from '../types';
 import { PRODUCTS_DB, CATEGORIES } from '../constants';
 import { logSearchQueryToFirestore } from '../firebaseService';
+import { getProductDefaultImage } from '../utils/productImageHelper';
 
 interface SmartAISearchModalProps {
   isOpen: boolean;
@@ -305,9 +306,9 @@ ${JSON.stringify(categoriesSummary)}
             </div>
 
             {/* Selected Image Preview */}
-            {selectedImage && (
+            {selectedImage?.trim() && (
               <div className="flex items-center gap-3 bg-orange-50/60 border border-orange-200 rounded-2xl p-2.5">
-                <img src={selectedImage} alt="Uploaded" className="w-12 h-12 rounded-xl object-cover border border-orange-200" loading="lazy" decoding="async" />
+                <img src={selectedImage.trim()} alt="Uploaded" className="w-12 h-12 rounded-xl object-cover border border-orange-200" loading="lazy" decoding="async" />
                 <div className="flex-1 min-w-0">
                   <p className="text-xs font-bold text-slate-800 truncate">{isAr ? 'صورة مرفقة للبحث الذكي' : 'Yüklenen Arama Görseli'}</p>
                   <p className="text-[10px] text-slate-500">{isAr ? 'سيقوم النظام بمطابقة أشكال وألوان الصورة بالمنتجات' : 'Görsel ürünlerle eşleştirilecektir'}</p>
@@ -422,7 +423,7 @@ ${JSON.stringify(categoriesSummary)}
                         className="bg-white p-3 rounded-2xl border border-slate-200/90 hover:border-orange-500/80 transition shadow-2xs flex items-center gap-3 group"
                       >
                         <img 
-                          src={product.image} 
+                          src={getProductDefaultImage(product)} 
                           alt={prodName} 
                           className="w-16 h-16 rounded-xl object-cover border border-slate-100 group-hover:scale-105 transition-transform" loading="lazy" decoding="async" />
                         <div className="flex-1 min-w-0">

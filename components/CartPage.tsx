@@ -5,6 +5,7 @@ import { semanticSearchProducts } from '../searchUtils';
 import { saveSharedCollectionToFirestore, signInWithGoogleAuth, saveCartToFirestore, getCouponByCode } from '../firebaseService';
 import { useCurrency } from '../CurrencyContext';
 import { calculateCommercialShipping, useCommercialSettings, FREE_SHIPPING_THRESHOLD, STANDARD_SHIPPING_FEE } from '../utils/commercialLogic';
+import { getProductDefaultImage, getSafeImageSrc } from '../utils/productImageHelper';
 
 interface CartPageProps {
   lang: Lang;
@@ -181,8 +182,14 @@ export const CartPage: React.FC<CartPageProps> = React.memo(({
     return sum + (unitPrice * qty);
   }, 0);
   
-  // Free shipping threshold & Commercial shipping rules (Admin defined in Firestore)
-  const shippingTier = calculateCommercialShipping(subtotal, commercialSettings);
+  // Shipping rules: only free if every selected product is explicitly marked freeShipping by Admin
+  const allSelectedItemsExplicitlyFree =
+    selectedCartItems.length > 0 &&
+    selectedCartItems.every((item) => {
+      const match = PRODUCTS_DB.find((p) => p.id === item.productId);
+      return match?.freeShipping === true;
+    });
+  const shippingTier = calculateCommercialShipping(subtotal, commercialSettings, allSelectedItemsExplicitlyFree);
   const freeShippingThreshold = commercialSettings.freeShippingThreshold;
   const isFreeShipping = shippingTier.isFreeShipping;
   const remainingForFreeShipping = shippingTier.remainingForFreeShipping;
@@ -336,7 +343,7 @@ export const CartPage: React.FC<CartPageProps> = React.memo(({
   };
 
   return (
-    <div className="container mx-auto max-w-7xl px-3 sm:px-4 py-4 sm:py-8 font-sans pb-28 md:pb-12">
+    <div className="w-full max-w-[1680px] mx-auto px-3 sm:px-5 lg:px-8 py-4 sm:py-8 font-sans pb-28 md:pb-12">
 
       {/* Guest Browsing Mode Banner */}
       {!currentUser && (
@@ -444,7 +451,7 @@ export const CartPage: React.FC<CartPageProps> = React.memo(({
                 >
                   <div className="flex items-center gap-3 min-w-0">
                     <img
-                      src={p.image}
+                      src={getProductDefaultImage(p)}
                       alt={isAr ? p.nameAr : p.nameTr}
                       className="w-10 h-10 object-cover rounded-lg border border-slate-100 bg-slate-50 shrink-0" loading="lazy" decoding="async" />
                     <div className="min-w-0">
@@ -729,8 +736,8 @@ export const CartPage: React.FC<CartPageProps> = React.memo(({
 
               <div className="flex justify-between text-slate-500 font-medium">
                 <span>{isAr ? 'تكلفة التوصيل والشحن:' : 'Kargo ve Teslimat:'}</span>
-                <span dir="ltr" className={`font-black ${shippingCost === 0 ? 'text-emerald-600' : 'text-slate-800'}`}>
-                  {shippingCost === 0 ? (isAr ? 'مجاني (0 TL)' : 'Bedava (0 TL)') : formatPrice(shippingCost)}
+                <span dir="ltr" className={`font-black ${isFreeShipping && selectedCartItems.length > 0 ? 'text-emerald-600' : 'text-slate-800'}`}>
+                  {isFreeShipping && selectedCartItems.length > 0 ? (isAr ? 'مجاني (0 TL)' : 'Bedava (0 TL)') : formatPrice(shippingCost)}
                 </span>
               </div>
             </div>
@@ -909,7 +916,7 @@ export const CartPage: React.FC<CartPageProps> = React.memo(({
                         onChange={() => {}} 
                         className="w-4 h-4 rounded text-emerald-600 focus:ring-emerald-500 cursor-pointer accent-emerald-600"
                       />
-                      <img src={item.image} alt={item.productName} className="w-10 h-10 rounded-lg object-cover border border-slate-200 shrink-0" loading="lazy" decoding="async" />
+                      <img src={getSafeImageSrc(item.image)} alt={item.productName} className="w-10 h-10 rounded-lg object-cover border border-slate-200 shrink-0" loading="lazy" decoding="async" />
                       <div className="flex-1 min-w-0 text-start">
                         <p className="text-xs font-black text-slate-800 truncate">{item.productName}</p>
                         <p dir="ltr" className="text-[10px] text-slate-500 font-mono">{(item.price || 0).toLocaleString('en-US')}{''} TL • {item.quantity}x</p>
@@ -1023,7 +1030,7 @@ export const CartPage: React.FC<CartPageProps> = React.memo(({
                   <div className="flex justify-between">
                     <span>{isAr ? 'الشحن والتوصيل:' : 'Kargo:'}</span>
                     <span className="font-bold">
-                      {shippingCost === 0 ? (
+                      {isFreeShipping && selectedCartItems.length > 0 ? (
                         <span className="text-emerald-600 font-bold">{isAr ? 'مجاني' : 'Bedava'}</span>
                       ) : (
                         <span dir="ltr" className="font-mono">{shippingCost.toLocaleString('en-US')}{''} TL</span>

@@ -29,6 +29,7 @@ import {
 } from '../utils/paymentSecurity';
 
 import type { MasterSettingsSubTabId } from '../utils/adminSearchIndex';
+import { escapeHtml } from '../utils/escapeHtml';
 
 interface AdminMasterSystemSettingsProps {
   lang: Lang;
@@ -176,12 +177,17 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
 
   const handleTestPrintReceipt = () => {
     const printWidth = settings.printerSettings?.thermalWidth || '80mm';
-    const headerTitle = isAr 
-      ? (settings.printerSettings?.receiptHeaderTitleAr || 'مطبعة ومصنع شركة العلاء للإعلان - مرسين') 
-      : (settings.printerSettings?.receiptHeaderTitleTr || 'ALAA REKLAM & MATBAA FABRİKASI - MERSİN');
-    const footerText = isAr 
-      ? (settings.printerSettings?.receiptFooterTextAr || 'شكراً لزيارتكم! البضاعة المطبوعة حسب الطلب لا ترجع وتستبدل في حال وجود عيب مصنعي خلال 3 أيام.') 
-      : (settings.printerSettings?.receiptFooterTextTr || 'Bizi tercih ettiğiniz için teşekkür ederiz!');
+    const headerTitle = escapeHtml(
+      isAr 
+        ? (settings.printerSettings?.receiptHeaderTitleAr || 'مطبعة ومصنع شركة العلاء للإعلان - مرسين') 
+        : (settings.printerSettings?.receiptHeaderTitleTr || 'ALAA REKLAM & MATBAA FABRİKASI - MERSİN')
+    );
+    const footerText = escapeHtml(
+      isAr 
+        ? (settings.printerSettings?.receiptFooterTextAr || 'شكراً لزيارتكم! البضاعة المطبوعة حسب الطلب لا ترجع وتستبدل في حال وجود عيب مصنعي خلال 3 أيام.') 
+        : (settings.printerSettings?.receiptFooterTextTr || 'Bizi tercih ettiğiniz için teşekkür ederiz!')
+    );
+    const safeContactWhatsapp = escapeHtml(settings.contactWhatsapp || '0536 061 8314');
 
     const printWin = window.open('', '_blank', 'width=450,height=600');
     if (!printWin) return;
@@ -211,12 +217,12 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
       <body>
         <div class="text-center border-b">
           <h2 style="margin: 0; font-size: 13px;">${headerTitle}</h2>
-          <p style="margin: 2px 0; font-size: 9px;">هاتف / واتساب: ${settings.contactWhatsapp || '0536 061 8314'}</p>
+          <p style="margin: 2px 0; font-size: 9px;">هاتف / واتساب: ${safeContactWhatsapp}</p>
           <p style="margin: 2px 0; font-size: 9px;">العنوان: مرسين - طوروسلار - توركمان كوي</p>
         </div>
         <div class="border-b">
           <div class="flex-between"><span>رقم الفاتورة/الطلب:</span><span class="font-bold">#TEST-9812</span></div>
-          <div class="flex-between"><span>التاريخ والوقت:</span><span>${new Date().toLocaleString('ar-EG-u-nu-latn')}</span></div>
+          <div class="flex-between"><span>التاريخ والوقت:</span><span>${escapeHtml(new Date().toLocaleString('ar-EG-u-nu-latn'))}</span></div>
           <div class="flex-between"><span>العميل:</span><span class="font-bold">تجربة ورشة الطباعة</span></div>
         </div>
         <div class="border-b">
@@ -233,13 +239,12 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
           <p>${footerText}</p>
           <p class="font-bold">*** تجربة طباعة ناجحة 🖨️ ***</p>
         </div>
-        <script>
-          window.onload = function() { window.print(); window.close(); }
-        </script>
       </body>
       </html>
     `);
     printWin.document.close();
+    printWin.focus();
+    printWin.print();
   };
   const [settings, setSettings] = useState<MasterSystemSettings>(DEFAULT_SYSTEM_SETTINGS);
   const [loading, setLoading] = useState<boolean>(true);
@@ -255,11 +260,84 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
   const [dummyConfirmationWord, setDummyConfirmationWord] = useState<string>('');
   const [dummyPurgeReport, setDummyPurgeReport] = useState<DummyDataPurgeResult | null>(null);
   const [purgeError, setPurgeError] = useState<string | null>(null);
-  const [purgeDeleteProducts, setPurgeDeleteProducts] = useState<boolean>(false);
-  const [purgeDeleteCoupons, setPurgeDeleteCoupons] = useState<boolean>(false);
-  const [purgeDeleteBundles, setPurgeDeleteBundles] = useState<boolean>(false);
-  const [purgeDeletePortfolio, setPurgeDeletePortfolio] = useState<boolean>(false);
+  const [purgeSelection, setPurgeSelection] = useState({
+    deleteProducts: true,
+    deleteOrders: true,
+    deleteFinancials: true,
+    deletePromotions: true,
+    deleteNotifications: true,
+    deleteCommunications: true,
+    deleteReviewsAndCarts: true,
+    deleteLogsAndStats: true,
+    resetCounters: true,
+    deleteDummyCustomers: true,
+    deleteCoupons: false,
+    deleteBundles: false,
+    deletePortfolio: false,
+  });
   const [adminPasswordConfirm, setAdminPasswordConfirm] = useState<string>('');
+
+  type PurgeSelectionKey = keyof typeof purgeSelection;
+
+  const togglePurgeOption = (key: PurgeSelectionKey) => {
+    setPurgeSelection((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
+
+  const applyRecommendedPurgeSelection = () => {
+    setPurgeSelection({
+      deleteProducts: true,
+      deleteOrders: true,
+      deleteFinancials: true,
+      deletePromotions: true,
+      deleteNotifications: true,
+      deleteCommunications: true,
+      deleteReviewsAndCarts: true,
+      deleteLogsAndStats: true,
+      resetCounters: true,
+      deleteDummyCustomers: true,
+      deleteCoupons: false,
+      deleteBundles: false,
+      deletePortfolio: false,
+    });
+  };
+
+  const applySelectAllPurgeSelection = () => {
+    setPurgeSelection({
+      deleteProducts: true,
+      deleteOrders: true,
+      deleteFinancials: true,
+      deletePromotions: true,
+      deleteNotifications: true,
+      deleteCommunications: true,
+      deleteReviewsAndCarts: true,
+      deleteLogsAndStats: true,
+      resetCounters: true,
+      deleteDummyCustomers: true,
+      deleteCoupons: true,
+      deleteBundles: true,
+      deletePortfolio: true,
+    });
+  };
+
+  const applyClearAllPurgeSelection = () => {
+    setPurgeSelection({
+      deleteProducts: false,
+      deleteOrders: false,
+      deleteFinancials: false,
+      deletePromotions: false,
+      deleteNotifications: false,
+      deleteCommunications: false,
+      deleteReviewsAndCarts: false,
+      deleteLogsAndStats: false,
+      resetCounters: false,
+      deleteDummyCustomers: false,
+      deleteCoupons: false,
+      deleteBundles: false,
+      deletePortfolio: false,
+    });
+  };
+
+  const selectedPurgeGroupsCount = Object.values(purgeSelection).filter(Boolean).length;
 
   const handleOpenPurgeModal = async () => {
     setShowPurgeDummyModal(true);
@@ -267,10 +345,7 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
     setDummyConfirmationWord('');
     setDummyPurgeReport(null);
     setPurgeError(null);
-    setPurgeDeleteProducts(false);
-    setPurgeDeleteCoupons(false);
-    setPurgeDeleteBundles(false);
-    setPurgeDeletePortfolio(false);
+    applyRecommendedPurgeSelection();
     setAdminPasswordConfirm('');
     try {
       const data = await fetchDummyDataPreview();
@@ -293,6 +368,10 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
   const handleExecutePurgeDummyData = async () => {
     const cleanWord = dummyConfirmationWord.trim();
     if (cleanWord !== 'حذف' && cleanWord !== 'تصفير') return;
+    if (selectedPurgeGroupsCount === 0) {
+      setPurgeError(isAr ? 'يرجى تحديد مجموعة واحدة على الأقل قبل تنفيذ الحذف.' : 'Lütfen en az bir grup seçin.');
+      return;
+    }
     setIsPurgingDummyData(true);
     setPurgeError(null);
     try {
@@ -314,19 +393,14 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
         console.warn('Backup auto-download warning:', backupErr);
       }
 
-      // 3. Execute batched purge
-      const res = await executeBatchedDummyDataPurge(cleanWord, {
-        deleteProducts: purgeDeleteProducts,
-        deleteCoupons: purgeDeleteCoupons,
-        deleteBundles: purgeDeleteBundles,
-        deletePortfolio: purgeDeletePortfolio,
-      });
+      // 3. Execute batched purge strictly for checked groups
+      const res = await executeBatchedDummyDataPurge(cleanWord, purgeSelection);
       setDummyPurgeReport(res);
       if (showToast) {
         showToast(
           isAr 
-            ? `✅ تم مسح ${res.totalDeleted} مستند وتصفير كافة السجلات بنجاح!` 
-            : `✅ ${res.totalDeleted} deneme verisi başarıyla temizlendi ve sıfırlandı!`, 
+            ? `✅ تم مسح ${res.totalDeleted} مستند من المجموعات المحددة بنجاح!` 
+            : `✅ Seçili gruplardan ${res.totalDeleted} kayıt başarıyla temizlendi!`, 
           'success'
         );
       }
@@ -2923,8 +2997,8 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
                       </div>
                       <p className="text-xs text-slate-600 mt-1 leading-relaxed">
                         {isAr 
-                          ? 'يعرض أولاً عدد مستندات كل مجموعة، يطلب كتابة كلمة "حذف"، ثم يمسح الطلبات والإشعارات والشكاوى وسجلات التجارب بدفعات (200 كحد أقصى) مع حماية المنتجات والمشرفين.'
-                          : 'Her tablodaki deneme belgelerini listeler, onay ister ve ürünleri koruyarak 200\'lük partiler halinde temizler.'}
+                          ? 'يعرض عدد المستندات، يطلب كتابة كلمة "تصفير" أو "حذف"، ثم يمسح المنتجات وتكاليفها والطلبات والفواتير والمصروفات المالية والعروض والسلات المشاركة والإشعارات مع حماية المشرفين والتصنيفات والإعدادات.'
+                          : 'Belge sayılarını listeler, onay ister ve yönetici ile ayarları koruyarak ürünleri, siparişleri, finansal kayıtları ve deneme verilerini temizler.'}
                       </p>
                     </div>
                   </div>
@@ -2934,22 +3008,22 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
                     className="py-2.5 px-5 bg-rose-600 hover:bg-rose-700 text-white font-black text-xs rounded-xl transition cursor-pointer flex items-center justify-center gap-2 shadow-sm shrink-0 active:scale-95"
                   >
                     <i className="fas fa-trash-alt text-xs"></i>
-                    <span>{isAr ? 'مسح البيانات التجريبية' : 'Deneme Verilerini Temizle'}</span>
+                    <span>{isAr ? 'تصفير المتجر بالكامل' : 'Mağazayı Sıfırla'}</span>
                   </button>
                 </div>
 
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
                   <div className="p-2 bg-rose-50/70 rounded-lg border border-rose-100 flex items-center gap-2 text-rose-800">
                     <i className="fas fa-times-circle text-rose-500"></i>
-                    <span>{isAr ? 'مسح الطلبات والشكاوى' : 'Siparişler & Şikayetler'}</span>
+                    <span>{isAr ? 'مسح المنتجات والتكاليف' : 'Ürünler & Maliyetler'}</span>
                   </div>
                   <div className="p-2 bg-rose-50/70 rounded-lg border border-rose-100 flex items-center gap-2 text-rose-800">
                     <i className="fas fa-times-circle text-rose-500"></i>
-                    <span>{isAr ? 'مسح الإشعارات والسجلات' : 'Bildirimler & Loglar'}</span>
+                    <span>{isAr ? 'مسح الفواتير والمصروفات' : 'Faturalar & Giderler'}</span>
                   </div>
                   <div className="p-2 bg-emerald-50 rounded-lg border border-emerald-200 flex items-center gap-2 text-emerald-800 font-bold">
                     <i className="fas fa-shield-check text-emerald-600"></i>
-                    <span>{isAr ? 'حماية المنتجات بالكامل' : 'Ürünler Koruma Altında'}</span>
+                    <span>{isAr ? 'حماية المعرض والباقات' : 'Portföy & Paketler Korunur'}</span>
                   </div>
                   <div className="p-2 bg-emerald-50 rounded-lg border border-emerald-200 flex items-center gap-2 text-emerald-800 font-bold">
                     <i className="fas fa-shield-check text-emerald-600"></i>
@@ -3075,19 +3149,226 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
                 </div>
               )}
 
-              {/* State C: Document Counts Preview & Confirmation Step */}
-              {!isLoadingDummyPreview && !dummyPurgeReport && dummyPreview && (
+              {/* State C: Interactive Per-Group Selection & Confirmation Step */}
+              {!isLoadingDummyPreview && !dummyPurgeReport && dummyPreview && (() => {
+                const c = dummyPreview.counts || {};
+                const purgeGroups: Array<{
+                  key: PurgeSelectionKey;
+                  titleAr: string;
+                  titleTr: string;
+                  sub: string;
+                  icon: string;
+                  iconColor: string;
+                  count: number;
+                  section: 'core' | 'keepLater';
+                }> = [
+                  {
+                    key: 'deleteProducts',
+                    titleAr: 'المنتجات والتكاليف المخفية',
+                    titleTr: 'Ürünler & Gizli Maliyetler',
+                    sub: 'products, private_financials',
+                    icon: 'fa-box-open',
+                    iconColor: 'text-rose-600',
+                    count: c['products'] || 0,
+                    section: 'core',
+                  },
+                  {
+                    key: 'deleteOrders',
+                    titleAr: 'الطلبات والمدفوعات والفواتير (POS)',
+                    titleTr: 'Siparişler, Ödemeler & POS Faturaları',
+                    sub: 'orders, audits, payments, sessions, designRequests',
+                    icon: 'fa-shopping-bag',
+                    iconColor: 'text-rose-500',
+                    count: (c['orders'] || 0) + (c['order_audit_logs'] || 0) + (c['idempotency_keys'] || 0) + (c['payment_sessions'] || 0) + (c['payment_events'] || 0) + (c['designRequests'] || 0),
+                    section: 'core',
+                  },
+                  {
+                    key: 'deleteFinancials',
+                    titleAr: 'المصروفات والسجلات المالية',
+                    titleTr: 'Giderler & Finans Kayıtları',
+                    sub: 'expenses, financials',
+                    icon: 'fa-coins',
+                    iconColor: 'text-emerald-600',
+                    count: (c['expenses'] || 0) + (c['financials'] || 0),
+                    section: 'core',
+                  },
+                  {
+                    key: 'deletePromotions',
+                    titleAr: 'العروض والسلات المشاركة',
+                    titleTr: 'Promosyonlar & Paylaşılan Sepetler',
+                    sub: 'promotions, shared_collections',
+                    icon: 'fa-bullhorn',
+                    iconColor: 'text-purple-500',
+                    count: (c['promotions'] || 0) + (c['shared_collections'] || 0),
+                    section: 'core',
+                  },
+                  {
+                    key: 'deleteReviewsAndCarts',
+                    titleAr: 'التقييمات والسلات والمفضلة',
+                    titleTr: 'Yorumlar, Sepetler & Favoriler',
+                    sub: 'productReviews, reviews, carts, abandonedCarts, favorites',
+                    icon: 'fa-star',
+                    iconColor: 'text-amber-500',
+                    count: (c['productReviews'] || 0) + (c['reviews'] || 0) + (c['carts'] || 0) + (c['abandonedCarts'] || 0) + (c['favorites'] || 0),
+                    section: 'core',
+                  },
+                  {
+                    key: 'deleteLogsAndStats',
+                    titleAr: 'السجلات والإحصائيات والنسخ القديمة',
+                    titleTr: 'Sistem Logları, İstatistikler & Yedekler',
+                    sub: 'logs, site_stats, backups, subscriptions, driverLocations',
+                    icon: 'fa-history',
+                    iconColor: 'text-slate-600',
+                    count: (c['activity_logs'] || 0) + (c['system_logs'] || 0) + (c['security_audit_logs'] || 0) + (c['search_logs'] || 0) + (c['spin_wheel_history'] || 0) + (c['saas_subscription_logs'] || 0) + (c['subscription_requests'] || 0) + (c['subscriptionRequests'] || 0) + (c['site_stats'] || 0) + (c['products_backups'] || 0) + (c['driverLocations'] || 0),
+                    section: 'core',
+                  },
+                  {
+                    key: 'deleteNotifications',
+                    titleAr: 'الإشعارات والتنبيهات',
+                    titleTr: 'Bildirimler & Uyarılar',
+                    sub: 'user/promo/admin_notifications, notifications',
+                    icon: 'fa-bell',
+                    iconColor: 'text-amber-500',
+                    count: (c['user_notifications'] || 0) + (c['promo_notifications'] || 0) + (c['admin_notifications'] || 0) + (c['notifications'] || 0),
+                    section: 'core',
+                  },
+                  {
+                    key: 'deleteCommunications',
+                    titleAr: 'الشكاوى والرسائل والدعم',
+                    titleTr: 'Şikayetler, Mesajlar & Destek',
+                    sub: 'complaints, contact, support, messages, chatLogs',
+                    icon: 'fa-comments',
+                    iconColor: 'text-blue-500',
+                    count: (c['complaints'] || 0) + (c['contact_messages'] || 0) + (c['support_messages'] || 0) + (c['messages'] || 0) + (c['manager_questions'] || 0) + (c['chatLogs'] || 0),
+                    section: 'core',
+                  },
+                  {
+                    key: 'resetCounters',
+                    titleAr: 'عداد أرقام الطلبات (إعادة ضبط إلى 1000)',
+                    titleTr: 'Sipariş Sayacı (1000 sıfırlama)',
+                    sub: 'order_counters (reset)',
+                    icon: 'fa-hashtag',
+                    iconColor: 'text-emerald-500',
+                    count: c['order_counters'] || 0,
+                    section: 'core',
+                  },
+                  {
+                    key: 'deleteDummyCustomers',
+                    titleAr: 'العملاء التجريبيون فقط',
+                    titleTr: 'Sadece Deneme Müşterileri',
+                    sub: 'users (customer role only)',
+                    icon: 'fa-user-times',
+                    iconColor: 'text-indigo-500',
+                    count: c['dummy_customers'] || 0,
+                    section: 'core',
+                  },
+                  {
+                    key: 'deleteCoupons',
+                    titleAr: 'كوبونات الخصم',
+                    titleTr: 'İndirim Kuponları',
+                    sub: 'coupons',
+                    icon: 'fa-ticket-alt',
+                    iconColor: 'text-amber-600',
+                    count: c['coupons'] || 0,
+                    section: 'keepLater',
+                  },
+                  {
+                    key: 'deleteBundles',
+                    titleAr: 'الباقات المجمعة',
+                    titleTr: 'Özel Paketler',
+                    sub: 'curated_bundles',
+                    icon: 'fa-layer-group',
+                    iconColor: 'text-amber-600',
+                    count: c['curated_bundles'] || 0,
+                    section: 'keepLater',
+                  },
+                  {
+                    key: 'deletePortfolio',
+                    titleAr: 'معرض الأعمال',
+                    titleTr: 'Portföy Galerisi',
+                    sub: 'portfolio',
+                    icon: 'fa-images',
+                    iconColor: 'text-amber-600',
+                    count: c['portfolio'] || 0,
+                    section: 'keepLater',
+                  },
+                ];
+
+                const selectedDocsTotal = purgeGroups.reduce(
+                  (acc, grp) => acc + (purgeSelection[grp.key] ? grp.count : 0),
+                  0
+                );
+                const coreGroups = purgeGroups.filter((g) => g.section === 'core');
+                const optionalLaterGroups = purgeGroups.filter((g) => g.section === 'keepLater');
+
+                const renderSelectableGroupCard = (grp: typeof purgeGroups[number]) => {
+                  const checked = purgeSelection[grp.key];
+                  return (
+                    <label
+                      key={grp.key}
+                      className={`p-2.5 rounded-xl border-2 flex items-center justify-between gap-2 cursor-pointer transition select-none ${
+                        checked
+                          ? 'bg-rose-50/90 border-rose-400 shadow-2xs'
+                          : 'bg-white border-slate-200 hover:border-slate-300 hover:bg-slate-50/60'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => togglePurgeOption(grp.key)}
+                          disabled={isPurgingDummyData}
+                          className="sr-only"
+                        />
+                        <span
+                          className={`w-5 h-5 rounded-md border-2 flex items-center justify-center shrink-0 transition ${
+                            checked
+                              ? 'bg-rose-600 border-rose-600 text-white'
+                              : 'bg-white border-slate-300 text-transparent'
+                          }`}
+                        >
+                          <i className="fas fa-check text-[10px]"></i>
+                        </span>
+                        <i className={`fas ${grp.icon} ${grp.iconColor} text-xs shrink-0`}></i>
+                        <div className="min-w-0">
+                          <span className={`font-bold block text-[11px] truncate ${checked ? 'text-rose-950' : 'text-slate-900'}`}>
+                            {isAr ? grp.titleAr : grp.titleTr}
+                          </span>
+                          <span className="text-[10px] text-slate-500 font-mono block truncate">{grp.sub}</span>
+                        </div>
+                      </div>
+                      <span
+                        className={`font-black font-mono px-2 py-0.5 rounded border text-[11px] shrink-0 ${
+                          checked && grp.count > 0
+                            ? 'bg-rose-600 border-rose-600 text-white'
+                            : checked
+                            ? 'bg-white border-rose-200 text-rose-700'
+                            : 'bg-slate-50 border-slate-200 text-slate-600'
+                        }`}
+                      >
+                        {grp.count}
+                      </span>
+                    </label>
+                  );
+                };
+
+                return (
                 <div className="space-y-4">
                   
                   {/* Summary Header */}
-                  <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-2xl flex items-center justify-between">
+                  <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-2xl flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <span className="text-[10px] text-slate-500 block font-bold">
-                        {isAr ? 'إجمالي المستندات التجريبية المكتشفة:' : 'Toplam Bulunan Deneme Kaydı:'}
+                        {isAr ? 'المحدد للحذف الآن (لن يُحذف أي شيء غير محدد):' : 'Silinmek Üzere Seçilenler:'}
                       </span>
-                      <span className="text-xl font-black text-rose-600 font-mono">
-                        {dummyPreview.totalDocuments} {isAr ? 'مستند' : 'Kayıt'}
-                      </span>
+                      <div className="flex items-baseline gap-2">
+                        <span className="text-xl font-black text-rose-600 font-mono">
+                          {selectedDocsTotal} {isAr ? 'مستند' : 'Kayıt'}
+                        </span>
+                        <span className="text-[11px] font-bold text-slate-600">
+                          ({selectedPurgeGroupsCount} / {purgeGroups.length} {isAr ? 'مجموعة محددة' : 'grup seçili'})
+                        </span>
+                      </div>
                     </div>
                     <button
                       type="button"
@@ -3099,170 +3380,53 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
                     </button>
                   </div>
 
-                  {/* Targeted Collections Breakdown */}
+                  {/* Unified Selectable Checklist */}
                   <div className="border border-slate-200 rounded-2xl overflow-hidden">
-                    <div className="bg-slate-100/70 px-3.5 py-2 border-b border-slate-200 text-xs font-black text-slate-900 flex items-center justify-between">
-                      <span>{isAr ? 'المجموعات المستهدفة بالمسح الكامل:' : 'Temizlenecek Tablolar:'}</span>
-                      <span className="text-[10px] text-slate-500 font-normal">
-                        {isAr ? 'دفعات writeBatch أقصاها 200' : 'Parti limiti 200'}
+                    <div className="bg-slate-100/80 px-3.5 py-2.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-black text-slate-900">
+                        {isAr ? 'حدّد بالضبط المجموعات التي تريد حذفها:' : 'Silmek istediğiniz grupları seçin:'}
                       </span>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={applyRecommendedPurgeSelection}
+                          disabled={isPurgingDummyData}
+                          className="px-2.5 py-1 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-[10px] font-bold transition cursor-pointer"
+                        >
+                          {isAr ? 'تحديد تصفير المتجر' : 'Önerilen Sıfırlama'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={applySelectAllPurgeSelection}
+                          disabled={isPurgingDummyData}
+                          className="px-2.5 py-1 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 rounded-lg text-[10px] font-bold transition cursor-pointer"
+                        >
+                          {isAr ? 'تحديد الكل' : 'Tümünü Seç'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={applyClearAllPurgeSelection}
+                          disabled={isPurgingDummyData}
+                          className="px-2.5 py-1 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 rounded-lg text-[10px] font-bold transition cursor-pointer"
+                        >
+                          {isAr ? 'إلغاء الكل' : 'Temizle'}
+                        </button>
+                      </div>
                     </div>
 
-                    <div className="p-3 grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs max-h-52 overflow-y-auto">
-                      {/* Notifications */}
-                      <div className="p-2.5 bg-slate-50/80 rounded-xl border border-slate-200/70 flex items-center justify-between">
-                        <div className="flex items-center gap-2">
-                          <i className="fas fa-bell text-amber-500 text-xs"></i>
-                          <div>
-                            <span className="font-bold text-slate-900 block text-[11px]">{isAr ? 'الإشعارات والتنبيهات' : 'Bildirimler'}</span>
-                            <span className="text-[11px] text-slate-500 font-mono">user/promo/admin_notifications</span>
-                          </div>
-                        </div>
-                        <span className="font-black font-mono px-2 py-0.5 rounded bg-white border border-slate-200 text-slate-800 text-[11px]">
-                          {(dummyPreview.counts['user_notifications'] || 0) + (dummyPreview.counts['promo_notifications'] || 0) + (dummyPreview.counts['admin_notifications'] || 0)}
-                        </span>
-                      </div>
-
-                      {/* Orders & Checkout */}
-                      <div className="p-2.5 bg-slate-50/80 rounded-xl border border-slate-200/70 flex items-center justify-between">
-                        <div className="flex items-center gap-2">
-                          <i className="fas fa-shopping-bag text-rose-500 text-xs"></i>
-                          <div>
-                            <span className="font-bold text-slate-900 block text-[11px]">{isAr ? 'الطلبات والمدفوعات والفواتير' : 'Siparişler & Ödemeler'}</span>
-                            <span className="text-[11px] text-slate-500 font-mono">orders, audits, payments, sessions</span>
-                          </div>
-                        </div>
-                        <span className="font-black font-mono px-2 py-0.5 rounded bg-white border border-slate-200 text-slate-800 text-[11px]">
-                          {(dummyPreview.counts['orders'] || 0) + (dummyPreview.counts['order_audit_logs'] || 0) + (dummyPreview.counts['payment_events'] || 0) + (dummyPreview.counts['payment_sessions'] || 0)}
-                        </span>
-                      </div>
-
-                      {/* Communications */}
-                      <div className="p-2.5 bg-slate-50/80 rounded-xl border border-slate-200/70 flex items-center justify-between">
-                        <div className="flex items-center gap-2">
-                          <i className="fas fa-comments text-blue-500 text-xs"></i>
-                          <div>
-                            <span className="font-bold text-slate-900 block text-[11px]">{isAr ? 'الشكاوى والرسائل والدعم' : 'Mesajlar & Şikayetler'}</span>
-                            <span className="text-[11px] text-slate-500 font-mono">complaints, support, chat</span>
-                          </div>
-                        </div>
-                        <span className="font-black font-mono px-2 py-0.5 rounded bg-white border border-slate-200 text-slate-800 text-[11px]">
-                          {(dummyPreview.counts['complaints'] || 0) + (dummyPreview.counts['contact_messages'] || 0) + (dummyPreview.counts['support_messages'] || 0) + (dummyPreview.counts['chatLogs'] || 0)}
-                        </span>
-                      </div>
-
-                      {/* Reviews & Carts */}
-                      <div className="p-2.5 bg-slate-50/80 rounded-xl border border-slate-200/70 flex items-center justify-between">
-                        <div className="flex items-center gap-2">
-                          <i className="fas fa-star text-amber-500 text-xs"></i>
-                          <div>
-                            <span className="font-bold text-slate-900 block text-[11px]">{isAr ? 'التقييمات والسلات والمفضلة' : 'Yorumlar & Sepetler'}</span>
-                            <span className="text-[11px] text-slate-500 font-mono">productReviews, carts, favs</span>
-                          </div>
-                        </div>
-                        <span className="font-black font-mono px-2 py-0.5 rounded bg-white border border-slate-200 text-slate-800 text-[11px]">
-                          {(dummyPreview.counts['productReviews'] || 0) + (dummyPreview.counts['carts'] || 0) + (dummyPreview.counts['favorites'] || 0)}
-                        </span>
-                      </div>
-
-                      {/* System & Stats Logs */}
-                      <div className="p-2.5 bg-slate-50/80 rounded-xl border border-slate-200/70 flex items-center justify-between">
-                        <div className="flex items-center gap-2">
-                          <i className="fas fa-history text-slate-500 text-xs"></i>
-                          <div>
-                            <span className="font-bold text-slate-900 block text-[11px]">{isAr ? 'السجلات والإحصائيات القديمة' : 'Sistem & İstatistik Logları'}</span>
-                            <span className="text-[11px] text-slate-500 font-mono">logs, site_stats, backups</span>
-                          </div>
-                        </div>
-                        <span className="font-black font-mono px-2 py-0.5 rounded bg-white border border-slate-200 text-slate-800 text-[11px]">
-                          {(dummyPreview.counts['activity_logs'] || 0) + (dummyPreview.counts['system_logs'] || 0) + (dummyPreview.counts['security_audit_logs'] || 0) + (dummyPreview.counts['search_logs'] || 0) + (dummyPreview.counts['site_stats'] || 0) + (dummyPreview.counts['products_backups'] || 0)}
-                        </span>
-                      </div>
-
-                      {/* Counters Reset */}
-                      <div className="p-2.5 bg-slate-50/80 rounded-xl border border-slate-200/70 flex items-center justify-between">
-                        <div className="flex items-center gap-2">
-                          <i className="fas fa-hashtag text-emerald-500 text-xs"></i>
-                          <div>
-                            <span className="font-bold text-slate-900 block text-[11px]">{isAr ? 'عداد أرقام الطلبات (إعادة ضبط إلى 1000)' : 'Sipariş Sayacı (1000 sıfırlama)'}</span>
-                            <span className="text-[11px] text-slate-500 font-mono">order_counters (reset)</span>
-                          </div>
-                        </div>
-                        <span className="font-black font-mono px-2 py-0.5 rounded bg-white border border-slate-200 text-emerald-700 text-[11px]">
-                          {dummyPreview.counts['order_counters'] || 0}
-                        </span>
-                      </div>
-
-                      {/* Dummy Customers */}
-                      <div className="p-2.5 bg-slate-50/80 rounded-xl border border-slate-200/70 flex items-center justify-between">
-                        <div className="flex items-center gap-2">
-                          <i className="fas fa-user-times text-indigo-500 text-xs"></i>
-                          <div>
-                            <span className="font-bold text-slate-900 block text-[11px]">{isAr ? 'العملاء التجريبيون فقط' : 'Sadece Deneme Müşterileri'}</span>
-                            <span className="text-[11px] text-slate-500 font-mono">users (customer role only)</span>
-                          </div>
-                        </div>
-                        <span className="font-black font-mono px-2 py-0.5 rounded bg-white border border-slate-200 text-slate-800 text-[11px]">
-                          {dummyPreview.counts['dummy_customers'] || 0}
-                        </span>
-                      </div>
+                    <div className="p-3 grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs max-h-72 overflow-y-auto">
+                      {coreGroups.map(renderSelectableGroupCard)}
                     </div>
                   </div>
 
-                  {/* Optional Deletions (Default unchecked) */}
+                  {/* Secondary Optional Groups (Unchecked by default so you keep them for later) */}
                   <div className="p-3.5 bg-amber-50/80 border border-amber-200 rounded-2xl space-y-2">
                     <div className="flex items-center gap-2 text-amber-900 font-black text-xs">
                       <i className="fas fa-sliders-h text-amber-600"></i>
-                      <span>{isAr ? 'خيارات إضافية اختيارية (غير محددة افتراضياً للحماية):' : 'İsteğe Bağlı Ek Temizleme Seçenekleri:'}</span>
+                      <span>{isAr ? 'مجموعات إضافية (غير محددة افتراضياً للعمل عليها لاحقاً — يمكنك تحديدها إذا أردت):' : 'İsteğe Bağlı Ek Gruplar (Varsayılan olarak korunur):'}</span>
                     </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
-                      <label className="flex items-center gap-2 p-2 bg-white/90 rounded-lg border border-amber-200/80 cursor-pointer hover:bg-white transition">
-                        <input
-                          type="checkbox"
-                          checked={purgeDeleteProducts}
-                          onChange={(e) => setPurgeDeleteProducts(e.target.checked)}
-                          className="w-4 h-4 text-rose-600 rounded"
-                        />
-                        <span className="text-[11px] font-bold text-slate-800">
-                          {isAr ? 'حذف كافة المنتجات والتكاليف (products)' : 'Ürünleri ve maliyetleri sil'}
-                        </span>
-                      </label>
-
-                      <label className="flex items-center gap-2 p-2 bg-white/90 rounded-lg border border-amber-200/80 cursor-pointer hover:bg-white transition">
-                        <input
-                          type="checkbox"
-                          checked={purgeDeleteCoupons}
-                          onChange={(e) => setPurgeDeleteCoupons(e.target.checked)}
-                          className="w-4 h-4 text-rose-600 rounded"
-                        />
-                        <span className="text-[11px] font-bold text-slate-800">
-                          {isAr ? 'حذف كوبونات الخصم (coupons)' : 'Kuponları sil'}
-                        </span>
-                      </label>
-
-                      <label className="flex items-center gap-2 p-2 bg-white/90 rounded-lg border border-amber-200/80 cursor-pointer hover:bg-white transition">
-                        <input
-                          type="checkbox"
-                          checked={purgeDeleteBundles}
-                          onChange={(e) => setPurgeDeleteBundles(e.target.checked)}
-                          className="w-4 h-4 text-rose-600 rounded"
-                        />
-                        <span className="text-[11px] font-bold text-slate-800">
-                          {isAr ? 'حذف الباقات المجمعة (curated_bundles)' : 'Paketleri sil'}
-                        </span>
-                      </label>
-
-                      <label className="flex items-center gap-2 p-2 bg-white/90 rounded-lg border border-amber-200/80 cursor-pointer hover:bg-white transition">
-                        <input
-                          type="checkbox"
-                          checked={purgeDeletePortfolio}
-                          onChange={(e) => setPurgeDeletePortfolio(e.target.checked)}
-                          className="w-4 h-4 text-rose-600 rounded"
-                        />
-                        <span className="text-[11px] font-bold text-slate-800">
-                          {isAr ? 'حذف معرض الأعمال (portfolio)' : 'Portföyü sil'}
-                        </span>
-                      </label>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+                      {optionalLaterGroups.map(renderSelectableGroupCard)}
                     </div>
                   </div>
 
@@ -3274,8 +3438,8 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
                     </div>
                     <p className="text-[11px] text-emerald-800 leading-relaxed">
                       {isAr 
-                        ? 'حساب المدير العام (fotoalaa21@gmail.com)، الموظفون، الصلاحيات، إعدادات المتجر وبوابات الدفع والحسابات البنكية (site_config / settings / api_vault)، والصفحات الثابتة CMS لن تُمس أو تُحذف أبداً.'
-                        : 'Yönetici hesabı (fotoalaa21@gmail.com), çalışanlar, mağaza ayarları, banka hesapları ve CMS içerikleri asla silinmez.'}
+                        ? 'حساب المدير العام (fotoalaa21@gmail.com)، الموظفون، الصلاحيات، التصنيفات، إعدادات المتجر وبوابات الدفع والحسابات البنكية (site_config / settings / api_vault)، والصفحات الثابتة CMS لن تُمس أو تُحذف أبداً.'
+                        : 'Yönetici hesabı (fotoalaa21@gmail.com), çalışanlar, kategoriler, mağaza ayarları, banka hesapları ve CMS içerikleri asla silinmez.'}
                     </p>
                   </div>
 
@@ -3291,8 +3455,8 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
                     </div>
                     <p className="text-[11px] text-rose-700 leading-relaxed font-medium">
                       {isAr 
-                        ? 'سيقوم النظام تلقائياً بتنزيل نسخة احتياطية كاملة JSON قبل المسح. للتأكيد، اكتب كلمة "تصفير" أو "حذف" في الحقل أدناه:' 
-                        : 'Sistem silme öncesinde otomatik olarak tam JSON yedeği indirecektir. Onaylamak için lütfen "تصفير" veya "حذف" yazın:'}
+                        ? 'سيتم حذف المجموعات التي عليها علامة (✓) فقط مع تنزيل نسخة احتياطية JSON تلقائياً قبل التنفيذ. اكتب كلمة "تصفير" أو "حذف" أدناه:' 
+                        : 'Yalnızca işaretli (✓) gruplar silinecek ve öncesinde otomatik JSON yedeği indirilecektir. Onaylamak için "تصفير" veya "حذف" yazın:'}
                     </p>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -3325,20 +3489,23 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
                     <button
                       type="button"
                       onClick={handleExecutePurgeDummyData}
-                      disabled={(dummyConfirmationWord.trim() !== 'حذف' && dummyConfirmationWord.trim() !== 'تصفير') || isPurgingDummyData}
+                      disabled={selectedPurgeGroupsCount === 0 || (dummyConfirmationWord.trim() !== 'حذف' && dummyConfirmationWord.trim() !== 'تصفير') || isPurgingDummyData}
                       className="w-full py-3 bg-rose-600 hover:bg-rose-700 disabled:bg-slate-300 disabled:cursor-not-allowed text-white font-black text-xs sm:text-sm rounded-xl transition cursor-pointer flex items-center justify-center gap-2 shadow-sm"
                     >
                       <i className={`fas ${isPurgingDummyData ? 'fa-spinner fa-spin' : 'fa-trash-alt'} text-xs`}></i>
                       <span>
                         {isPurgingDummyData 
-                          ? (isAr ? '⏳ جاري تنزيل النسخة الاحتياطية والمسح بدفعات 200 مستند...' : '⏳ Yedekleniyor ve partiler halinde siliniyor...') 
-                          : (isAr ? 'تنزيل نسخة احتياطية وتنفيذ مسح وتصفير المتجر الآن' : 'Yedekle ve Deneme Verilerini Kalıcı Olarak Temizle')}
+                          ? (isAr ? '⏳ جاري تنزيل النسخة الاحتياطية ومسح المجموعات المحددة...' : '⏳ Yedekleniyor ve seçili gruplar siliniyor...') 
+                          : selectedPurgeGroupsCount === 0
+                          ? (isAr ? 'حدد مجموعة واحدة على الأقل لتفعيل الحذف' : 'Silmek için en az bir grup seçin')
+                          : (isAr ? `تنزيل نسخة احتياطية وحذف المحدد الآن (${selectedDocsTotal} مستند)` : `Yedekle ve Seçilenleri Sil (${selectedDocsTotal} kayıt)`)}
                       </span>
                     </button>
                   </div>
 
                 </div>
-              )}
+                );
+              })()}
 
             </div>
 

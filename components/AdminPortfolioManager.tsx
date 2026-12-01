@@ -8,6 +8,7 @@ import {
 } from '../firebaseService';
 import { uploadToCloudinary } from '../utils/cloudinary';
 import { authFetch } from '../utils/authFetch';
+import { getSafeImageSrc } from '../utils/productImageHelper';
 
 interface AdminPortfolioManagerProps {
   lang: Lang;
@@ -532,7 +533,7 @@ export const AdminPortfolioManager: React.FC<AdminPortfolioManagerProps> = ({
                   {/* Image Container with Featured Badge & Quick View */}
                   <div className="relative aspect-[4/3] bg-slate-100 overflow-hidden">
                     <img
-                      src={item.imageUrl}
+                      src={getSafeImageSrc(item.imageUrl)}
                       alt={item.titleAr}
                       className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                       loading="lazy"
@@ -878,9 +879,9 @@ export const AdminPortfolioManager: React.FC<AdminPortfolioManagerProps> = ({
                 </div>
 
                 {/* Instant Image Preview */}
-                {imageUrl && (
+                {imageUrl?.trim() && (
                   <div className="mt-2 relative rounded-xl overflow-hidden border border-slate-200 aspect-[16/9] max-h-48 bg-slate-900/5">
-                    <img src={imageUrl} alt="Preview" className="w-full h-full object-cover" />
+                    <img src={imageUrl.trim()} alt="Preview" className="w-full h-full object-cover" />
                     <button
                       type="button"
                       onClick={() => setImageUrl('')}
@@ -968,7 +969,7 @@ export const AdminPortfolioManager: React.FC<AdminPortfolioManagerProps> = ({
           <div className="bg-slate-900 text-white rounded-3xl max-w-3xl w-full overflow-hidden shadow-2xl border border-slate-700/80 animate-scale-up text-start flex flex-col max-h-[90vh]">
             <div className="relative aspect-video bg-black overflow-hidden shrink-0">
               <img
-                src={previewModalItem.imageUrl}
+                src={getSafeImageSrc(previewModalItem.imageUrl)}
                 alt={previewModalItem.titleAr}
                 className="w-full h-full object-contain"
               />

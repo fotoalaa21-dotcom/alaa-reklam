@@ -1,129 +1,77 @@
 /**
- * Professional Printing & Advertising Image Helper for Alaa Reklam
- * Provides high-resolution, professional Unsplash fallback images for products lacking authentic photos.
+ * Product Image Helper for Alaa Reklam
+ * Uses a clean, minimalist branded studio placeholder whenever a product does not yet have
+ * an authentic uploaded photo — never random stock people photos.
  */
 
 import { Product } from '../types';
 
-// Curated high-resolution Unsplash photography assets grouped by advertising & printing domains
-const CATEGORY_UNSPLASH_MAP: Record<number | string, string[]> = {
-  // 9: Business Cards (كروت فيزيت وبطاقات أعمال)
-  9: [
-    'https://images.unsplash.com/photo-1589829545856-d10d557cf95f?auto=format&fit=crop&w=800&q=80',
-    'https://images.unsplash.com/photo-1563231362-e67c824c94c9?auto=format&fit=crop&w=800&q=80',
-    'https://images.unsplash.com/photo-1606857521015-7f9fcf423740?auto=format&fit=crop&w=800&q=80',
-    'https://images.unsplash.com/photo-1572021335469-31706a17aaef?auto=format&fit=crop&w=800&q=80'
-  ],
-  // 2: Signage & Box Letters (أرمات ولوحات)
-  2: [
-    'https://images.unsplash.com/photo-1572949645841-094f3a9c4c94?auto=format&fit=crop&w=800&q=80',
-    'https://images.unsplash.com/photo-1563245372-f21724e3856d?auto=format&fit=crop&w=800&q=80'
-  ],
-  // 3, 11: Stickers & Labels (ستيكرات ولاواصق)
-  3: [
-    'https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?auto=format&fit=crop&w=800&q=80'
-  ],
-  11: [
-    'https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?auto=format&fit=crop&w=800&q=80',
-    'https://images.unsplash.com/photo-1572021335469-31706a17aaef?auto=format&fit=crop&w=800&q=80'
-  ],
-  // 12, 13: Brochures & Corporate Print (بروشورات ومطبوعات)
-  12: [
-    'https://images.unsplash.com/photo-1586281380349-632531db7ed4?auto=format&fit=crop&w=800&q=80',
-    'https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?auto=format&fit=crop&w=800&q=80'
-  ],
-  13: [
-    'https://images.unsplash.com/photo-1586281380349-632531db7ed4?auto=format&fit=crop&w=800&q=80'
-  ],
-  // 14: Packaging & Boxes (علب وتغليف)
-  14: [
-    'https://images.unsplash.com/photo-1589939705384-5185137a7f0f?auto=format&fit=crop&w=800&q=80',
-    'https://images.unsplash.com/photo-1549465220-1a8b9238cd48?auto=format&fit=crop&w=800&q=80'
-  ],
-  // 17: Apparel & Textiles (ملابس وتكستيل)
-  17: [
-    'https://images.unsplash.com/photo-1521572267360-ee0c2909d518?auto=format&fit=crop&w=800&q=80'
-  ],
-  // 18, 19: Promotional Gifts & Mugs (هدايا ترويجية وأكواب)
-  18: [
-    'https://images.unsplash.com/photo-1514432324607-a09d9b4aefdd?auto=format&fit=crop&w=800&q=80',
-    'https://images.unsplash.com/photo-1577083552431-6e5fd01aa342?auto=format&fit=crop&w=800&q=80'
-  ],
-  19: [
-    'https://images.unsplash.com/photo-1514432324607-a09d9b4aefdd?auto=format&fit=crop&w=800&q=80'
-  ],
-  // 5, 6: Banners & Flags (أعلام وستاندات)
-  5: [
-    'https://images.unsplash.com/photo-1541701494587-cb58502866ab?auto=format&fit=crop&w=800&q=80'
-  ],
-  6: [
-    'https://images.unsplash.com/photo-1541701494587-cb58502866ab?auto=format&fit=crop&w=800&q=80'
-  ]
-};
+// Clean, lightweight inline SVG studio placeholder (no external network request, never breaks)
+export const NO_IMAGE_PLACEHOLDER_SVG =
+  "data:image/svg+xml;charset=UTF-8," +
+  encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300" fill="none">
+      <rect width="400" height="300" fill="#F8FAFC"/>
+      <rect x="20" y="20" width="360" height="260" rx="16" stroke="#E2E8F0" stroke-width="1.5" stroke-dasharray="6 6"/>
+      <g transform="translate(172 110)" stroke="#94A3B8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="8" width="48" height="36" rx="6" fill="#FFFFFF"/>
+        <circle cx="19" cy="21" r="4"/>
+        <path d="M52 34L39 21L20 40"/>
+        <path d="M29 31L22 25L4 40"/>
+      </g>
+      <text x="200" y="184" text-anchor="middle" fill="#64748B" font-family="system-ui, -apple-system, sans-serif" font-size="13" font-weight="600">ALAA REKLAM</text>
+      <text x="200" y="204" text-anchor="middle" fill="#94A3B8" font-family="system-ui, -apple-system, sans-serif" font-size="11">بانتظار رفع صورة المنتج</text>
+    </svg>`
+  );
 
-const DEFAULT_PRINTING_FALLBACKS = [
-  'https://images.unsplash.com/photo-1589829545856-d10d557cf95f?auto=format&fit=crop&w=800&q=80',
-  'https://images.unsplash.com/photo-1563231362-e67c824c94c9?auto=format&fit=crop&w=800&q=80',
-  'https://images.unsplash.com/photo-1606857521015-7f9fcf423740?auto=format&fit=crop&w=800&q=80',
-  'https://images.unsplash.com/photo-1586281380349-632531db7ed4?auto=format&fit=crop&w=800&q=80',
-  'https://images.unsplash.com/photo-1572021335469-31706a17aaef?auto=format&fit=crop&w=800&q=80'
+// Known legacy stock Unsplash URLs that were previously injected as default placeholders
+const LEGACY_STOCK_PLACEHOLDER_IDS = [
+  'photo-1572021335469-31706a17aaef',
+  'photo-1588075592446-245ef79787f4',
+  'photo-1533750516457-a7f992034fec',
+  'photo-1586075010923-2dd4570fb338',
 ];
 
 /**
- * Checks whether an image string is invalid or generic placeholder text
+ * Checks whether an image string is empty, invalid, or a legacy auto-assigned stock placeholder.
  */
 export function isPlaceholderImage(imgUrl?: string | null): boolean {
   if (!imgUrl || typeof imgUrl !== 'string') return true;
   const lower = imgUrl.toLowerCase().trim();
   if (lower === '' || lower === 'undefined' || lower === 'null') return true;
-  if (lower.includes('placehold.co') && lower.includes('foto+alaa')) return true;
+  if (lower.startsWith('data:image/svg+xml')) return true;
+  if (lower.includes('placehold.co')) return true;
   if (lower.includes('placeholder')) return true;
+  if (lower.includes('images.unsplash.com')) return true;
+  if (lower.startsWith('/images/products/')) return true;
+  if (LEGACY_STOCK_PLACEHOLDER_IDS.some((id) => lower.includes(id))) return true;
   return false;
 }
 
 /**
- * Gets a professional Unsplash high-resolution photography image for a product
+ * Returns the authentic uploaded product image if present, or the clean branded studio placeholder.
  */
 export function getProductDefaultImage(product?: Partial<Product> | null): string {
-  if (!product) {
-    return DEFAULT_PRINTING_FALLBACKS[0];
-  }
-
-  // If authentic product image exists and is NOT a generic "Foto Alaa" placeholder, return it!
-  if (product.image && !isPlaceholderImage(product.image)) {
+  if (product?.image && !isPlaceholderImage(product.image)) {
     return product.image;
   }
-
-  // Determine fallback based on category
-  const catId = product.catId;
-  if (catId && CATEGORY_UNSPLASH_MAP[catId]) {
-    const list = CATEGORY_UNSPLASH_MAP[catId];
-    // Hash product id/name to pick a stable index
-    const hashKey = (product.id || product.nameAr || '').split('').reduce((acc, c) => acc + c.charCodeAt(0), 0);
-    const index = hashKey % list.length;
-    return list[index];
+  if (Array.isArray(product?.images)) {
+    const firstReal = product.images.find((u) => u && !isPlaceholderImage(u));
+    if (firstReal) return firstReal;
   }
-
-  // Keyword matching based on product name/keywords
-  const text = `${product.nameAr || ''} ${product.nameTr || ''} ${product.keywords || ''}`.toLowerCase();
-
-  if (text.includes('كرت') || text.includes('فيزيت') || text.includes('kartvizit') || text.includes('card')) {
-    return CATEGORY_UNSPLASH_MAP[9][0];
-  }
-  if (text.includes('لوحة') || text.includes('أرمة') || text.includes('tabela')) {
-    return CATEGORY_UNSPLASH_MAP[2][0];
-  }
-  if (text.includes('ستيكر') || text.includes('لاصق') || text.includes('etiket')) {
-    return CATEGORY_UNSPLASH_MAP[11][0];
-  }
-  if (text.includes('علبة') || text.includes('تغليف') || text.includes('kutu')) {
-    return CATEGORY_UNSPLASH_MAP[14][0];
-  }
-  if (text.includes('بروشور') || text.includes('منيو') || text.includes('broşür')) {
-    return CATEGORY_UNSPLASH_MAP[12][0];
-  }
-
-  // General fallback stable hash
-  const genHash = (product.id || 'alaa').split('').reduce((acc, c) => acc + c.charCodeAt(0), 0);
-  return DEFAULT_PRINTING_FALLBACKS[genHash % DEFAULT_PRINTING_FALLBACKS.length];
+  return NO_IMAGE_PLACEHOLDER_SVG;
 }
+
+/**
+ * Guarantees a non-empty src string for <img> elements (prevents React src="" warnings).
+ */
+export function getSafeImageSrc(
+  src?: string | null,
+  fallback: string = NO_IMAGE_PLACEHOLDER_SVG
+): string {
+  if (typeof src === 'string' && src.trim().length > 0) {
+    return src.trim();
+  }
+  return fallback;
+}
+

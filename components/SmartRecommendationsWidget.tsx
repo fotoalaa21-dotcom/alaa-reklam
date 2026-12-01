@@ -7,6 +7,8 @@ import {
   getUserInterestProfile,
   trackUserBehavior
 } from '../recommendationEngine';
+import { getProductUrl, isModifiedClick } from '../utils/urlRoutes';
+import { getProductDefaultImage } from '../utils/productImageHelper';
 
 interface SmartRecommendationsWidgetProps {
   lang: Lang;
@@ -149,21 +151,25 @@ export const SmartRecommendationsWidget: React.FC<SmartRecommendationsWidgetProp
               const isFav = favoriteIds.includes(product.id);
               const title = lang === 'ar' ? product.nameAr : product.nameTr;
               const desc = lang === 'ar' ? product.descAr : (product.descTr || product.descAr);
+              const productUrl = getProductUrl(product, lang);
 
               return (
-                <div
+                <a
                   key={product.id}
-                  onClick={() => {
+                  href={productUrl}
+                  onClick={(e) => {
                     trackUserBehavior({ action: 'view', productId: product.id, catId: product.catId });
+                    if (isModifiedClick(e)) return;
+                    e.preventDefault();
                     onSelectProduct(product);
                   }}
-                  className="bg-slate-800/90 hover:bg-slate-800 border border-slate-700 hover:border-amber-400/60 rounded-2xl p-3 transition-all duration-300 hover:-translate-y-1 hover:shadow-2xl flex flex-col justify-between group cursor-pointer"
+                  className="bg-slate-800/90 hover:bg-slate-800 border border-slate-700 hover:border-amber-400/60 rounded-2xl p-3 transition-all duration-300 hover:-translate-y-1 hover:shadow-2xl flex flex-col justify-between group cursor-pointer no-underline text-inherit"
                 >
                   <div>
                     {/* Image Container */}
                     <div className="relative aspect-4/3 rounded-xl overflow-hidden bg-slate-950 mb-3">
                       <img
-                        src={product.image}
+                        src={getProductDefaultImage(product)}
                         alt={title}
                         className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
                         loading="lazy"
@@ -180,6 +186,7 @@ export const SmartRecommendationsWidget: React.FC<SmartRecommendationsWidgetProp
                         <button
                           type="button"
                           onClick={(e) => {
+                            e.preventDefault();
                             e.stopPropagation();
                             trackUserBehavior({ action: 'favorite', productId: product.id, catId: product.catId });
                             onToggleFavorite(product);
@@ -217,6 +224,7 @@ export const SmartRecommendationsWidget: React.FC<SmartRecommendationsWidgetProp
                       <button
                         type="button"
                         onClick={(e) => {
+                          e.preventDefault();
                           e.stopPropagation();
                           trackUserBehavior({ action: 'add_to_cart', productId: product.id, catId: product.catId });
                           onAddToCart(product);
@@ -228,7 +236,7 @@ export const SmartRecommendationsWidget: React.FC<SmartRecommendationsWidgetProp
                       </button>
                     )}
                   </div>
-                </div>
+                </a>
               );
             })}
           </div>

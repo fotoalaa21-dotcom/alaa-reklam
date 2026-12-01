@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Coupon, Lang, Product } from '../types';
 import { PRODUCTS_DB } from '../constants';
+import { getProductDefaultImage } from '../utils/productImageHelper';
 
 interface CouponsPageProps {
   lang: Lang;
@@ -313,7 +314,7 @@ export const CouponsPage: React.FC<CouponsPageProps> = ({
                         {coveredProducts.slice(0, 5).map((p, idx) => (
                           <img 
                             key={idx} 
-                            src={p.image} 
+                            src={getProductDefaultImage(p)} 
                             alt={p.nameAr} 
                             className="w-8 h-8 rounded-lg border border-slate-200 object-cover shrink-0" 
                             title={p.nameAr} loading="lazy" decoding="async" />

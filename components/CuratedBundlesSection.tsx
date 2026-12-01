@@ -3,6 +3,8 @@ import { CuratedBundle, Product, CartItem, Lang } from '../types';
 import { useCurrency } from '../CurrencyContext';
 import { listenToCuratedBundles, calculateBundlePricing } from '../utils/curatedBundles';
 import { PRODUCTS_DB } from '../constants';
+import { useHorizontalScrollArrows } from '../hooks/useDraggableScroll';
+import { getProductDefaultImage, getSafeImageSrc } from '../utils/productImageHelper';
 
 interface CuratedBundlesSectionProps {
   lang: Lang;
@@ -77,6 +79,7 @@ export const CuratedBundlesSection: React.FC<CuratedBundlesSectionProps> = ({
   };
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const { canScrollPrev, canScrollNext } = useHorizontalScrollArrows(scrollRef, [bundles?.length, lang]);
 
   const scroll = (direction: 'left' | 'right') => {
     if (scrollRef.current) {
@@ -100,23 +103,27 @@ export const CuratedBundlesSection: React.FC<CuratedBundlesSectionProps> = ({
       </div>
 
       {/* Floating Circular Navigation Arrow Buttons (< and >) */}
-      <button
-        type="button"
-        onClick={() => scroll(isAr ? 'right' : 'left')}
-        className="absolute start-2 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full bg-white border border-slate-300 shadow-md text-slate-700 hover:text-orange-600 hover:border-orange-500 hover:shadow-lg flex items-center justify-center z-20 transition duration-200 cursor-pointer"
-        aria-label="Scroll previous"
-      >
-        <i className={`fas fa-chevron-${isAr ? 'right' : 'left'} text-xs`}></i>
-      </button>
+      {canScrollPrev && (
+        <button
+          type="button"
+          onClick={() => scroll(isAr ? 'right' : 'left')}
+          className="absolute start-2 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full bg-white border border-slate-300 shadow-md text-slate-700 hover:text-orange-600 hover:border-orange-500 hover:shadow-lg flex items-center justify-center z-20 transition duration-200 cursor-pointer"
+          aria-label="Scroll previous"
+        >
+          <i className={`fas fa-chevron-${isAr ? 'right' : 'left'} text-xs`}></i>
+        </button>
+      )}
 
-      <button
-        type="button"
-        onClick={() => scroll(isAr ? 'left' : 'right')}
-        className="absolute end-2 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full bg-white border border-slate-300 shadow-md text-slate-700 hover:text-orange-600 hover:border-orange-500 hover:shadow-lg flex items-center justify-center z-20 transition duration-200 cursor-pointer"
-        aria-label="Scroll next"
-      >
-        <i className={`fas fa-chevron-${isAr ? 'left' : 'right'} text-xs`}></i>
-      </button>
+      {canScrollNext && (
+        <button
+          type="button"
+          onClick={() => scroll(isAr ? 'left' : 'right')}
+          className="absolute end-2 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full bg-white border border-slate-300 shadow-md text-slate-700 hover:text-orange-600 hover:border-orange-500 hover:shadow-lg flex items-center justify-center z-20 transition duration-200 cursor-pointer"
+          aria-label="Scroll next"
+        >
+          <i className={`fas fa-chevron-${isAr ? 'left' : 'right'} text-xs`}></i>
+        </button>
+      )}
 
       {/* Horizontal Scrollable Carousel */}
       <div 
@@ -151,7 +158,7 @@ export const CuratedBundlesSection: React.FC<CuratedBundlesSectionProps> = ({
                   {images.map((img, idx) => (
                     <div key={idx} className="aspect-square rounded-lg overflow-hidden bg-slate-100 relative">
                       <img
-                        src={img}
+                        src={getSafeImageSrc(img)}
                         alt="Bundle Product Thumbnail"
                         className="w-full h-full object-cover group-hover/card:scale-105 transition duration-300"
                         loading="lazy"
@@ -244,7 +251,10 @@ export const CuratedBundlesSection: React.FC<CuratedBundlesSectionProps> = ({
                 {bundlePricing.includedProducts.map((prod, idx) => {
                   const prodPrice = Number(prod.price) || (prod.variants && prod.variants[0]?.price) || 250;
                   const discountedProdPrice = Math.round(prodPrice * (1 - (selectedBundle.discountPercent || 15) / 100));
-                  const realImg = prod.image || selectedBundle.previewImages?.[idx] || 'https://images.unsplash.com/photo-1612831455359-970e23a1e4e8?auto=format&fit=crop&w=300&q=80';
+                  const realImg = getSafeImageSrc(
+                    prod.image?.trim() || selectedBundle.previewImages?.[idx]?.trim(),
+                    getProductDefaultImage(prod)
+                  );
 
                   return (
                     <div

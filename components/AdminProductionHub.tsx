@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Lang, Order, OrderStatus } from '../types';
 import { formatOrderId, formatOrderDate } from '../utils/orderUtils';
+import { escapeHtml } from '../utils/escapeHtml';
 
 interface AdminProductionHubProps {
   lang: Lang;
@@ -35,20 +36,25 @@ export const AdminProductionHub: React.FC<AdminProductionHubProps> = ({
       <tr style="border-bottom: 1px solid #e2e8f0;">
         <td style="padding: 12px; font-weight: bold; text-align: center;">${idx + 1}</td>
         <td style="padding: 12px;">
-          <strong style="display: block; font-size: 14px; color: #18181b;">${item.name}</strong>
-          ${item.variantName ? `<span style="font-size: 12px; color: #475569;">المواصفات/الخيار: ${item.variantName}</span>` : ''}
-          ${item.width && item.height ? `<div style="font-size: 12px; color: #2563eb; font-weight: bold; margin-top: 4px;">المقاس المخصص: ${item.width} x ${item.height} cm</div>` : ''}
+          <strong style="display: block; font-size: 14px; color: #18181b;">${escapeHtml(item.name || item.productName || '')}</strong>
+          ${item.variantName ? `<span style="font-size: 12px; color: #475569;">المواصفات/الخيار: ${escapeHtml(item.variantName)}</span>` : ''}
+          ${item.width && item.height ? `<div style="font-size: 12px; color: #2563eb; font-weight: bold; margin-top: 4px;">المقاس المخصص: ${escapeHtml(item.width)} x ${escapeHtml(item.height)} cm</div>` : ''}
         </td>
-        <td style="padding: 12px; text-align: center; font-weight: bold; font-size: 15px; color: #0284c7;">${item.quantity}</td>
-        <td style="padding: 12px; font-size: 12px; color: #334155;">${item.note || '-'}</td>
+        <td style="padding: 12px; text-align: center; font-weight: bold; font-size: 15px; color: #0284c7;">${escapeHtml(item.quantity)}</td>
+        <td style="padding: 12px; font-size: 12px; color: #334155;">${escapeHtml(item.note || '-')}</td>
       </tr>
     `).join('') || '';
 
+    const rawDesignFile = typeof order.designFile === 'string' ? order.designFile.trim() : '';
+    const safeDesignFile = /^https:\/\//i.test(rawDesignFile) ? escapeHtml(rawDesignFile) : '';
+    const safeOrderId = escapeHtml(formatOrderId(order.id));
+    const safeOrderDate = escapeHtml(formatOrderDate(order.createdAt));
+
     printWindow.document.write(`
       <!DOCTYPE html>
-      <html dir="${isAr ? 'rtl' : 'ltr'}" lang="${lang}">
+      <html dir="${isAr ? 'rtl' : 'ltr'}" lang="${escapeHtml(lang)}">
       <head>
-        <title>أمر تصنيع وطباعة - ${formatOrderId(order.id)}</title>
+        <title>أمر تصنيع وطباعة - ${safeOrderId}</title>
         <style>
           body { font-family: 'Cairo', 'Inter', sans-serif; margin: 25px; color: #18181b; }
           .header { display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid #18181b; padding-bottom: 12px; margin-bottom: 20px; }
@@ -63,9 +69,9 @@ export const AdminProductionHub: React.FC<AdminProductionHubProps> = ({
         <div class="header">
           <div>
             <div class="title">مطبعة علاء ريكلام - أمر تشغيل ورشة الطباعة 🖨️</div>
-            <div style="font-size: 12px; color: #64748b; margin-top: 4px;">تاريخ الطلب: ${formatOrderDate(order.createdAt)}</div>
+            <div style="font-size: 12px; color: #64748b; margin-top: 4px;">تاريخ الطلب: ${safeOrderDate}</div>
           </div>
-          <div class="badge">رقم أمر التشغيل: ${formatOrderId(order.id)}</div>
+          <div class="badge">رقم أمر التشغيل: ${safeOrderId}</div>
         </div>
 
         <table>
@@ -82,23 +88,22 @@ export const AdminProductionHub: React.FC<AdminProductionHubProps> = ({
           </tbody>
         </table>
 
-        ${order.designFile ? `
+        ${safeDesignFile ? `
           <div style="margin-top: 25px; padding: 14px; background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 10px; font-size: 12px;">
             <strong>📁 رابط ملف التصميم الفكتور المرفق للطباعة:</strong><br/>
-            <a href="${order.designFile}" target="_blank" rel="noopener noreferrer" style="color: #2563eb; font-weight: bold; word-break: break-all;">${order.designFile}</a>
+            <a href="${safeDesignFile}" target="_blank" rel="noopener noreferrer" style="color: #2563eb; font-weight: bold; word-break: break-all;">${safeDesignFile}</a>
           </div>
         ` : ''}
 
         <div class="footer">
           أمر تشغيل داخلي مخصص لورشة الطباعة والإنتاج فقط - Alâ Reklam Production Slip
         </div>
-        <script>
-          window.onload = function() { window.print(); };
-        </script>
       </body>
       </html>
     `);
     printWindow.document.close();
+    printWindow.focus();
+    printWindow.print();
   };
 
   return (
@@ -116,7 +121,7 @@ export const AdminProductionHub: React.FC<AdminProductionHubProps> = ({
           </div>
           <p className="text-xs text-slate-500 max-w-2xl">
             {activeView === 'manufacturing'
-              ? (isAr ? 'متابعة مباشرة لماكينات الطباعة اليابانية، ليزر الـ CNC، كبائن النيون، ومراحل التجهيز والتغليف.' : 'Japon baskı makineleri, CNC lazer kesim ve neon atölyesi canlı üretim kuyruğu.')
+              ? (isAr ? 'متابعة مباشرة لماكينات الطباعة اليابانية، قص الليزر الدقيق، كبائن النيون، ومراحل التجهيز والتغليف.' : 'Japon baskı makineleri, lazer kesim ve neon atölyesi canlı üretim kuyruğu.')
               : (isAr ? 'استعراض وتحميل ملفات التصاميم، الصور عالية الدقة (DPI)، وملفات الفكتور المرفوعة من العملاء.' : 'Müşterilerin yüklediği yüksek çözünürlüklü baskı ve PDF/AI dosyalarının indirme merkezi.')}
           </p>
         </div>
@@ -149,7 +154,7 @@ export const AdminProductionHub: React.FC<AdminProductionHubProps> = ({
 
             <div className="p-4 bg-white border border-slate-200/90 rounded-2xl shadow-xs space-y-2">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-slate-600">{isAr ? 'ليزر CNC والقص الدقيق' : 'CNC Lazer'}</span>
+                <span className="text-xs font-bold text-slate-600">{isAr ? 'قص وحفر الليزر الدقيق' : 'Lazer Kesim'}</span>
                 <span className="w-2.5 h-2.5 rounded-full bg-emerald-500"></span>
               </div>
               <div className="text-sm font-black text-slate-900 font-mono">Fiber Laser 1500W</div>

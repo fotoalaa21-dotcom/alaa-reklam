@@ -3,285 +3,1426 @@ import React, { useState, useEffect } from 'react';
 import { Lang, Product, CartItem, SiteConfig, User } from '../types';
 import { CATEGORIES, OFFICIAL_UMBRELLAS, TESTIMONIALS, CONTACT_INFO, PRODUCTS_DB } from '../constants';
 import ProductCard from './ProductCard';
-import { DEFAULT_SITE_CONFIG } from '../firebaseService';
+import { DEFAULT_SITE_CONFIG, saveReviewToFirestore, signInWithGoogleAuth, StoredProductReview } from '../firebaseService';
 import { getCategoryName } from '../src/utils/translations';
 import { useSiteConfig } from '../SiteConfigContext';
+import { getCategoryUrl, isModifiedClick } from '../utils/urlRoutes';
+import { getActiveSeasonalPromo } from '../utils/seasonalPromoEngine';
+import { getAllCachedStoreReviews, getCuratedStoreTestimonials, startGlobalReviewsSync } from '../ratings';
+import { auth } from '../firebase';
+
+import { useHorizontalScrollArrows } from '../hooks/useDraggableScroll';
 
 interface HomeWidgetsProps {
   lang: Lang;
   onCategoryClick: (id: number) => void;
 }
 
-const FeaturedCategories: React.FC<HomeWidgetsProps> = React.memo(({ lang, onCategoryClick }) => {
-  return (
-    <div className="py-16 bg-slate-50 border-y border-slate-100/80">
-      <div className="container mx-auto px-4 max-w-6xl">
-        <div className="text-center mb-12">
-          <h2 className="text-lg md:text-xl font-extrabold text-slate-800 tracking-tight">
-            {lang === 'ar' ? 'تصفح أقسام منتجاتنا وخدماتنا' : lang === 'en' ? 'Explore Our Product & Service Categories' : 'Ürün ve Hizmet Kategorilerimiz'}
-          </h2>
-        </div>
+interface NeonCategoryCircleItem {
+  id: string;
+  targetCatId: number;
+  titleAr: string;
+  titleTr: string;
+  titleEn: string;
+  accentTone: 'orange' | 'amber' | 'deepOrange';
+  renderIllustration: () => React.ReactNode;
+}
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6 md:gap-7">
-          {OFFICIAL_UMBRELLAS.map(umb => (
+const BRAND_CATEGORY_CIRCLES: NeonCategoryCircleItem[] = [
+  {
+    id: 'signage-billboards',
+    targetCatId: -1,
+    titleAr: 'لوحات إعلانية',
+    titleTr: 'Tabelalar',
+    titleEn: 'Signage & Billboards',
+    accentTone: 'orange',
+    renderIllustration: () => (
+      <svg viewBox="0 0 120 100" className="w-16 h-14 sm:w-20 sm:h-16 drop-shadow-[0_4px_8px_rgba(234,88,12,0.18)]">
+        <defs>
+          <linearGradient id="brBillboardScreen" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stopColor="#ea580c" />
+            <stop offset="55%" stopColor="#f97316" />
+            <stop offset="100%" stopColor="#f59e0b" />
+          </linearGradient>
+        </defs>
+        <circle cx="38" cy="16" r="2.2" fill="#f59e0b" />
+        <circle cx="62" cy="14" r="2.2" fill="#f59e0b" />
+        <circle cx="86" cy="12" r="2.2" fill="#f59e0b" />
+        <line x1="38" y1="16" x2="38" y2="24" stroke="#64748b" strokeWidth="1.8" />
+        <line x1="62" y1="14" x2="62" y2="22" stroke="#64748b" strokeWidth="1.8" />
+        <line x1="86" y1="12" x2="86" y2="20" stroke="#64748b" strokeWidth="1.8" />
+        <polygon points="22,24 98,18 98,64 22,70" fill="#1e293b" stroke="#ea580c" strokeWidth="2.5" />
+        <polygon points="27,28 93,22 93,60 27,66" fill="url(#brBillboardScreen)" />
+        <polygon points="56,59 93,34 93,60 27,66" fill="#fde68a" opacity="0.35" />
+        <line x1="35" y1="40" x2="68" y2="37" stroke="#ffffff" strokeWidth="3" strokeLinecap="round" />
+        <line x1="35" y1="49" x2="54" y2="47" stroke="#ffedd5" strokeWidth="2" strokeLinecap="round" />
+        <rect x="36" y="69" width="5" height="15" rx="1" fill="#475569" />
+        <rect x="58" y="67" width="5" height="17" rx="1" fill="#475569" />
+        <rect x="80" y="65" width="5" height="19" rx="1" fill="#475569" />
+      </svg>
+    ),
+  },
+  {
+    id: 'business-cards',
+    targetCatId: 9,
+    titleAr: 'كروت وبطاقات',
+    titleTr: 'Kartvizitler',
+    titleEn: 'Business Cards',
+    accentTone: 'amber',
+    renderIllustration: () => (
+      <svg viewBox="0 0 120 100" className="w-16 h-14 sm:w-20 sm:h-16 drop-shadow-[0_4px_8px_rgba(234,88,12,0.18)]">
+        <defs>
+          <linearGradient id="brGoldCard" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stopColor="#fde68a" />
+            <stop offset="50%" stopColor="#f59e0b" />
+            <stop offset="100%" stopColor="#ea580c" />
+          </linearGradient>
+          <linearGradient id="brDarkCard" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stopColor="#334155" />
+            <stop offset="100%" stopColor="#0f172a" />
+          </linearGradient>
+        </defs>
+        <g transform="translate(65, 58) rotate(-22)">
+          <rect x="-26" y="-15" width="52" height="30" rx="4" fill="#ffffff" stroke="#fdba74" strokeWidth="1.5" />
+          <line x1="-18" y1="-5" x2="8" y2="-5" stroke="#ea580c" strokeWidth="2.5" strokeLinecap="round" />
+          <line x1="-18" y1="2" x2="14" y2="2" stroke="#94a3b8" strokeWidth="1.5" strokeLinecap="round" />
+          <line x1="-18" y1="7" x2="4" y2="7" stroke="#cbd5e1" strokeWidth="1.5" strokeLinecap="round" />
+        </g>
+        <g transform="translate(46, 40) rotate(-26)">
+          <rect x="-28" y="-16" width="56" height="32" rx="4" fill="url(#brDarkCard)" stroke="#f59e0b" strokeWidth="1.2" />
+          <path d="M0 -16 L28 -16 L28 16 L-10 16 Z" fill="url(#brGoldCard)" />
+          <line x1="-20" y1="-4" x2="-2" y2="-4" stroke="#fde68a" strokeWidth="2.5" strokeLinecap="round" />
+          <line x1="-20" y1="3" x2="-6" y2="3" stroke="#e2e8f0" strokeWidth="1.5" strokeLinecap="round" />
+        </g>
+      </svg>
+    ),
+  },
+  {
+    id: 'paper-corporate',
+    targetCatId: -3,
+    titleAr: 'مطبوعات ورقية',
+    titleTr: 'Kurumsal Matbaa',
+    titleEn: 'Paper Printing',
+    accentTone: 'deepOrange',
+    renderIllustration: () => (
+      <svg viewBox="0 0 120 100" className="w-16 h-14 sm:w-20 sm:h-16 drop-shadow-[0_4px_8px_rgba(234,88,12,0.18)]">
+        <defs>
+          <linearGradient id="brPrinterBody" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stopColor="#f8fafc" />
+            <stop offset="50%" stopColor="#cbd5e1" />
+            <stop offset="100%" stopColor="#64748b" />
+          </linearGradient>
+          <linearGradient id="brPrintSheet" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stopColor="#fff7ed" />
+            <stop offset="45%" stopColor="#fb923c" />
+            <stop offset="100%" stopColor="#ea580c" />
+          </linearGradient>
+        </defs>
+        <rect x="28" y="14" width="64" height="18" rx="4" fill="#1e293b" />
+        <rect x="16" y="28" width="88" height="32" rx="7" fill="url(#brPrinterBody)" stroke="#94a3b8" strokeWidth="1" />
+        <rect x="22" y="34" width="76" height="10" rx="3" fill="#0f172a" />
+        <circle cx="90" cy="49" r="2.5" fill="#ea580c" />
+        <circle cx="83" cy="49" r="2" fill="#f59e0b" />
+        <rect x="26" y="54" width="68" height="6" rx="2" fill="#0f172a" />
+        <polygon points="32,57 88,57 96,86 24,86" fill="url(#brPrintSheet)" stroke="#fdba74" strokeWidth="1" />
+        <circle cx="66" cy="73" r="8" fill="#1e293b" opacity="0.85" />
+        <path d="M36 78 Q52 62 72 78" stroke="#fef08a" strokeWidth="3" fill="none" strokeLinecap="round" />
+      </svg>
+    ),
+  },
+  {
+    id: 'display-stands',
+    targetCatId: -2,
+    titleAr: 'ستاندات وأعلام',
+    titleTr: 'Stand & Bayrak',
+    titleEn: 'Stands & Flags',
+    accentTone: 'orange',
+    renderIllustration: () => (
+      <svg viewBox="0 0 120 100" className="w-16 h-14 sm:w-20 sm:h-16 drop-shadow-[0_4px_8px_rgba(234,88,12,0.18)]">
+        <defs>
+          <linearGradient id="brRollupBanner" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stopColor="#ea580c" />
+            <stop offset="60%" stopColor="#f97316" />
+            <stop offset="100%" stopColor="#f59e0b" />
+          </linearGradient>
+        </defs>
+        <rect x="30" y="16" width="34" height="58" rx="3" fill="url(#brRollupBanner)" stroke="#1e293b" strokeWidth="1.5" />
+        <line x1="36" y1="28" x2="58" y2="28" stroke="#ffffff" strokeWidth="2.5" strokeLinecap="round" />
+        <line x1="36" y1="36" x2="52" y2="36" stroke="#fef08a" strokeWidth="2" strokeLinecap="round" />
+        <circle cx="47" cy="54" r="8" fill="#ffffff" opacity="0.28" />
+        <polygon points="24,74 70,74 74,81 20,81" fill="#64748b" />
+        <path d="M78,78 L78,16 C96,18 98,38 89,52 C85,58 78,62 78,64" fill="#1e293b" stroke="#f97316" strokeWidth="1.5" />
+        <rect x="73" y="77" width="12" height="4" rx="1.5" fill="#475569" />
+      </svg>
+    ),
+  },
+  {
+    id: 'packaging-boxes',
+    targetCatId: -4,
+    titleAr: 'علب وتغليف',
+    titleTr: 'Kutu & Ambalaj',
+    titleEn: 'Packaging & Boxes',
+    accentTone: 'amber',
+    renderIllustration: () => (
+      <svg viewBox="0 0 120 100" className="w-16 h-14 sm:w-20 sm:h-16 drop-shadow-[0_4px_8px_rgba(234,88,12,0.18)]">
+        <defs>
+          <linearGradient id="brBagFront" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stopColor="#fb923c" />
+            <stop offset="100%" stopColor="#ea580c" />
+          </linearGradient>
+          <linearGradient id="brBagSide" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stopColor="#c2410c" />
+            <stop offset="100%" stopColor="#9a3412" />
+          </linearGradient>
+        </defs>
+        <path d="M44,32 C44,16 62,16 62,32" stroke="#1e293b" strokeWidth="2.5" fill="none" strokeLinecap="round" />
+        <path d="M54,29 C54,15 70,15 70,29" stroke="#475569" strokeWidth="2" fill="none" strokeLinecap="round" />
+        <polygon points="32,32 68,36 68,82 32,76" fill="url(#brBagFront)" />
+        <polygon points="68,36 88,28 88,74 68,82" fill="url(#brBagSide)" />
+        <circle cx="50" cy="56" r="8.5" fill="#fff7ed" />
+        <path d="M46,56 L50,51 L54,56 L50,61 Z" fill="#ea580c" />
+      </svg>
+    ),
+  },
+  {
+    id: 'promo-gifts',
+    targetCatId: -5,
+    titleAr: 'هدايا دعائية',
+    titleTr: 'Promosyon & Hediye',
+    titleEn: 'Promotional Gifts',
+    accentTone: 'deepOrange',
+    renderIllustration: () => (
+      <svg viewBox="0 0 120 100" className="w-16 h-14 sm:w-20 sm:h-16 drop-shadow-[0_4px_8px_rgba(234,88,12,0.18)]">
+        <defs>
+          <linearGradient id="brGiftFront" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stopColor="#f97316" />
+            <stop offset="100%" stopColor="#ea580c" />
+          </linearGradient>
+          <linearGradient id="brGiftSide" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stopColor="#1e293b" />
+            <stop offset="100%" stopColor="#0f172a" />
+          </linearGradient>
+          <linearGradient id="brGoldRibbon" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stopColor="#fef08a" />
+            <stop offset="50%" stopColor="#f59e0b" />
+            <stop offset="100%" stopColor="#b45309" />
+          </linearGradient>
+        </defs>
+        <polygon points="30,44 62,54 62,86 30,74" fill="url(#brGiftFront)" />
+        <polygon points="62,54 92,44 92,74 62,86" fill="url(#brGiftSide)" />
+        <polygon points="26,35 62,25 96,35 62,46" fill="#fed7aa" />
+        <polygon points="26,35 62,46 62,55 26,44" fill="url(#brGiftFront)" />
+        <polygon points="62,46 96,35 96,44 62,55" fill="url(#brGiftSide)" />
+        <polygon points="43,39 50,42 50,81 43,78" fill="url(#brGoldRibbon)" />
+        <polygon points="73,42 80,39 80,78 73,81" fill="url(#brGoldRibbon)" />
+        <ellipse cx="52" cy="24" rx="11" ry="6" transform="rotate(-18 52 24)" fill="url(#brGoldRibbon)" />
+        <ellipse cx="70" cy="24" rx="11" ry="6" transform="rotate(18 70 24)" fill="url(#brGoldRibbon)" />
+        <circle cx="61" cy="26" r="4.5" fill="#fef08a" />
+      </svg>
+    ),
+  },
+  {
+    id: 'laser-events',
+    targetCatId: -6,
+    titleAr: 'ليزر ومناسبات',
+    titleTr: 'Lazer & Organizasyon',
+    titleEn: 'Laser & Events',
+    accentTone: 'amber',
+    renderIllustration: () => (
+      <svg viewBox="0 0 120 100" className="w-16 h-14 sm:w-20 sm:h-16 drop-shadow-[0_4px_8px_rgba(234,88,12,0.18)]">
+        <defs>
+          <linearGradient id="brGoldPlaque" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stopColor="#fde68a" />
+            <stop offset="45%" stopColor="#f59e0b" />
+            <stop offset="100%" stopColor="#b45309" />
+          </linearGradient>
+          <linearGradient id="brDarkAcrylic" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stopColor="#334155" />
+            <stop offset="100%" stopColor="#0f172a" />
+          </linearGradient>
+        </defs>
+        <polygon points="48,18 96,34 74,84 28,66" fill="url(#brGoldPlaque)" stroke="#d97706" strokeWidth="1.2" />
+        <line x1="56" y1="28" x2="86" y2="39" stroke="#78350f" strokeWidth="1.5" strokeDasharray="3 2" />
+        <line x1="52" y1="38" x2="82" y2="49" stroke="#78350f" strokeWidth="1.5" strokeDasharray="3 2" />
+        <line x1="48" y1="48" x2="78" y2="59" stroke="#78350f" strokeWidth="1.5" strokeDasharray="3 2" />
+        <polygon points="36,16 72,26 54,66 18,54" fill="url(#brDarkAcrylic)" stroke="#f59e0b" strokeWidth="1.5" />
+        <line x1="38" y1="28" x2="58" y2="35" stroke="#fde047" strokeWidth="2.5" strokeLinecap="round" />
+        <line x1="34" y1="37" x2="54" y2="44" stroke="#f97316" strokeWidth="2" strokeLinecap="round" />
+        <line x1="30" y1="45" x2="46" y2="51" stroke="#fbbf24" strokeWidth="2" strokeLinecap="round" />
+      </svg>
+    ),
+  },
+  {
+    id: 'stamps-seals',
+    targetCatId: 16,
+    titleAr: 'أختام رسمية',
+    titleTr: 'Kaşe & Mühür',
+    titleEn: 'Official Stamps',
+    accentTone: 'orange',
+    renderIllustration: () => (
+      <svg viewBox="0 0 120 100" className="w-16 h-14 sm:w-20 sm:h-16 drop-shadow-[0_4px_8px_rgba(234,88,12,0.18)]">
+        <defs>
+          <linearGradient id="brStampTop" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stopColor="#ea580c" />
+            <stop offset="100%" stopColor="#c2410c" />
+          </linearGradient>
+        </defs>
+        {/* Stamp Handle & Body */}
+        <ellipse cx="60" cy="24" rx="16" ry="9" fill="url(#brStampTop)" />
+        <path d="M48,28 L72,28 L78,56 L42,56 Z" fill="#1e293b" />
+        <rect x="34" y="54" width="52" height="14" rx="4" fill="url(#brStampTop)" />
+        <rect x="38" y="68" width="44" height="7" rx="2" fill="#475569" />
+        {/* Stamp Impression Ring Below */}
+        <ellipse cx="60" cy="83" rx="24" ry="5" fill="none" stroke="#ea580c" strokeWidth="2" strokeDasharray="4 2" />
+      </svg>
+    ),
+  },
+  {
+    id: 'digital-agency',
+    targetCatId: -7,
+    titleAr: 'تصميم وبرمجة',
+    titleTr: 'Tasarım & Dijital',
+    titleEn: 'Design & Web',
+    accentTone: 'amber',
+    renderIllustration: () => (
+      <svg viewBox="0 0 120 100" className="w-16 h-14 sm:w-20 sm:h-16 drop-shadow-[0_4px_8px_rgba(234,88,12,0.18)]">
+        <defs>
+          <linearGradient id="brScreenGrad" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stopColor="#1e293b" />
+            <stop offset="100%" stopColor="#0f172a" />
+          </linearGradient>
+        </defs>
+        <rect x="22" y="18" width="76" height="50" rx="6" fill="url(#brScreenGrad)" stroke="#f97316" strokeWidth="2" />
+        <rect x="28" y="25" width="26" height="36" rx="3" fill="#ea580c" opacity="0.9" />
+        <rect x="58" y="25" width="34" height="15" rx="3" fill="#f59e0b" />
+        <rect x="58" y="44" width="34" height="17" rx="3" fill="#334155" />
+        <path d="M52,68 L68,68 L72,80 L48,80 Z" fill="#64748b" />
+        <rect x="40" y="80" width="40" height="4" rx="2" fill="#475569" />
+      </svg>
+    ),
+  },
+];
+
+const TONE_RING_STYLES = {
+  orange: {
+    ringColor: '#f97316',
+    glowColor: 'rgba(249, 115, 22, 0.28)',
+    innerBg: 'radial-gradient(circle at 50% 50%, #ffffff 0%, #fff7ed 65%, #ffedd5 100%)',
+  },
+  amber: {
+    ringColor: '#f59e0b',
+    glowColor: 'rgba(245, 158, 11, 0.28)',
+    innerBg: 'radial-gradient(circle at 50% 50%, #ffffff 0%, #fffbeb 65%, #fef3c7 100%)',
+  },
+  deepOrange: {
+    ringColor: '#ea580c',
+    glowColor: 'rgba(234, 88, 12, 0.28)',
+    innerBg: 'radial-gradient(circle at 50% 50%, #ffffff 0%, #fff7ed 60%, #fed7aa 100%)',
+  },
+} as const;
+
+const FeaturedCategories: React.FC<HomeWidgetsProps> = React.memo(({ lang, onCategoryClick }) => {
+  const isAr = lang === 'ar';
+  const scrollRef = React.useRef<HTMLDivElement>(null);
+  const { canScrollPrev, canScrollNext } = useHorizontalScrollArrows(scrollRef, [lang]);
+
+  const scrollByAmount = (direction: 'prev' | 'next') => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const step = 320;
+    const dirMultiplier = isAr ? -1 : 1;
+    const delta = direction === 'next' ? step * dirMultiplier : -step * dirMultiplier;
+    el.scrollBy({ left: delta, behavior: 'smooth' });
+  };
+
+  return (
+    <section className="relative py-5 sm:py-7 bg-transparent overflow-hidden select-none">
+      <div className="relative w-full max-w-[1680px] mx-auto px-3 sm:px-6 lg:px-8">
+        {/* Horizontal Brand-Colored Circles Strip (No title text, transparent background, all store categories) */}
+        <div className="relative group/catstrip">
+          {/* Smart Previous Arrow */}
+          {canScrollPrev && (
             <button
-              key={umb.id}
-              onClick={() => onCategoryClick(-umb.umbrellaId)}
-              className="flex flex-col items-center justify-center p-7 py-9 bg-slate-50/60 hover:bg-white border border-slate-200/60 hover:border-orange-300 rounded-[24px] transition-all duration-300 hover:shadow-xl hover:shadow-slate-100/40 hover:-translate-y-1.5 group cursor-pointer text-center"
+              type="button"
+              onClick={() => scrollByAmount('prev')}
+              aria-label={isAr ? 'السابق' : 'Önceki'}
+              className="hidden md:flex absolute start-0 top-1/2 -translate-y-1/2 z-20 w-9 h-9 rounded-full bg-white hover:bg-orange-600 text-slate-800 hover:text-white border border-orange-200 shadow-lg items-center justify-center transition cursor-pointer"
             >
-              <div className="w-15 h-15 bg-white border border-slate-200/40 rounded-full flex items-center justify-center text-orange-600 shadow-md shadow-orange-100/40 mb-4 group-hover:scale-110 transition-transform duration-300">
-                <i className={`fas ${umb.icon} text-xl`}></i>
-              </div>
-              <span className="font-extrabold text-slate-900 text-sm md:text-base tracking-wide group-hover:text-orange-700 transition-colors mb-1">
-                {lang === 'ar' ? umb.nameAr : lang === 'en' ? umb.nameEn : umb.nameTr}
-              </span>
-              <span className="text-xs font-bold text-slate-400">
-                {lang === 'ar' ? umb.shortNameTr : umb.shortNameAr}
-              </span>
+              <i className={`fas fa-chevron-${isAr ? 'right' : 'left'} text-xs`}></i>
             </button>
-          ))}
+          )}
+
+          {/* Smart Next Arrow */}
+          {canScrollNext && (
+            <button
+              type="button"
+              onClick={() => scrollByAmount('next')}
+              aria-label={isAr ? 'التالي' : 'Sonraki'}
+              className="hidden md:flex absolute end-0 top-1/2 -translate-y-1/2 z-20 w-9 h-9 rounded-full bg-white hover:bg-orange-600 text-slate-800 hover:text-white border border-orange-200 shadow-lg items-center justify-center transition cursor-pointer"
+            >
+              <i className={`fas fa-chevron-${isAr ? 'left' : 'right'} text-xs`}></i>
+            </button>
+          )}
+
+          <div
+            ref={scrollRef}
+            className="flex items-center justify-start 2xl:justify-center gap-3.5 sm:gap-5 overflow-x-auto scrollbar-none py-3 px-1.5"
+          >
+            {BRAND_CATEGORY_CIRCLES.map((item) => {
+              const label = isAr ? item.titleAr : lang === 'en' ? item.titleEn : item.titleTr;
+              const style = TONE_RING_STYLES[item.accentTone];
+              return (
+                <a
+                  key={item.id}
+                  href={getCategoryUrl(item.targetCatId, lang)}
+                  onClick={(e) => {
+                    if (isModifiedClick(e)) return;
+                    e.preventDefault();
+                    onCategoryClick(item.targetCatId);
+                  }}
+                  className="group/circle relative shrink-0 w-28 h-28 sm:w-34 sm:h-34 md:w-36 md:h-36 rounded-full flex flex-col items-center justify-between p-3 sm:p-4 transition-all duration-300 hover:scale-105 hover:-translate-y-1 cursor-pointer no-underline"
+                  style={{
+                    background: style.innerBg,
+                    border: `2.5px solid ${style.ringColor}`,
+                    boxShadow: `0 8px 20px -4px ${style.glowColor}, inset 0 0 18px -4px ${style.glowColor}`,
+                  }}
+                >
+                  {/* Subtle inner ring */}
+                  <div
+                    className="pointer-events-none absolute inset-1.5 rounded-full opacity-35 group-hover/circle:opacity-75 transition-opacity"
+                    style={{
+                      border: `1px solid ${style.ringColor}`,
+                    }}
+                  />
+
+                  {/* 3D Visual Illustration Centerpiece */}
+                  <div className="flex-1 flex items-center justify-center w-full pt-0.5 group-hover/circle:scale-110 transition-transform duration-300">
+                    {item.renderIllustration()}
+                  </div>
+
+                  {/* Category Label Inside Bottom of Circle */}
+                  <span className="relative z-10 text-[10.5px] sm:text-xs font-black text-slate-900 group-hover/circle:text-orange-600 text-center leading-tight tracking-tight pb-0.5 transition-colors">
+                    {label}
+                  </span>
+                </a>
+              );
+            })}
+          </div>
         </div>
       </div>
-    </div>
+    </section>
   );
 });
 
-const Testimonials: React.FC<{ lang: Lang; siteConfig?: SiteConfig }> = React.memo(({ lang, siteConfig }) => {
+const LEGACY_PLACEHOLDER_TESTIMONIAL_IDS = new Set(['t_1', 't_2', 't_3']);
+const LEGACY_PLACEHOLDER_NAMES = new Set(['م. خالد المنصور', 'سارة الدندشي', 'Mehmet Yılmaz']);
+
+interface TrustDetailItem {
+  id: string;
+  category: 'payment' | 'guarantee';
+  titleAr: string;
+  titleTr: string;
+  titleEn: string;
+  subtitleAr: string;
+  subtitleTr: string;
+  subtitleEn: string;
+  detailsAr: string;
+  detailsTr: string;
+  detailsEn: string;
+  targetPage: string;
+  ctaAr: string;
+  ctaTr: string;
+  ctaEn: string;
+  icon: string;
+  accentColor: string;
+}
+
+const TRUST_DETAILS_MAP: Record<string, TrustDetailItem> = {
+  visa: {
+    id: 'visa',
+    category: 'payment',
+    titleAr: 'بطاقات فيزا (Visa)',
+    titleTr: 'Visa Kredi & Banka Kartları',
+    titleEn: 'Visa Credit & Debit Cards',
+    subtitleAr: 'دفع إلكتروني محمي بتقنية 3D Secure',
+    subtitleTr: '3D Secure Korumalı Online Ödeme',
+    subtitleEn: '3D Secure Protected Checkout',
+    detailsAr: 'نقبل جميع بطاقات Visa الائتمانية والبنكية الصادرة في تركيا ودولياً عبر بوابات الدفع المعتمدة مع تحقق فوري عبر رمز SMS البنكي (3D Secure) وبدون تخزين أي بيانات للبطاقة.',
+    detailsTr: 'Türkiye ve yurt dışı tüm Visa banka ve kredi kartlarıyla 3D Secure doğrulaması üzerinden güvenle ödeme yapabilirsiniz. Kart bilgileriniz sistemimizde saklanmaz.',
+    detailsEn: 'All domestic and international Visa cards are supported through encrypted payment gateways with 3D Secure verification. Zero card numbers are stored on our servers.',
+    targetPage: 'legal-payment',
+    ctaAr: 'عرض سياسة الدفع والفوترة',
+    ctaTr: 'Ödeme ve Fatura Politikası',
+    ctaEn: 'View Payment Policy',
+    icon: 'fa-credit-card',
+    accentColor: 'text-blue-700',
+  },
+  mastercard: {
+    id: 'mastercard',
+    category: 'payment',
+    titleAr: 'بطاقات ماستركارد (Mastercard)',
+    titleTr: 'Mastercard Kredi & Banka Kartları',
+    titleEn: 'Mastercard Credit & Debit Cards',
+    subtitleAr: 'حماية Mastercard ID Check وتشفير فوري',
+    subtitleTr: 'Mastercard ID Check & Şifreli Ödeme',
+    subtitleEn: 'Mastercard ID Check Protection',
+    detailsAr: 'تتم معالجة جميع مدفوعات Mastercard عبر قنوات مشفرة متوافقة مع معايير الأمان البنكية الدولية مع إصدار فاتورة ضريبية رسمية تلقائياً لكل طلب.',
+    detailsTr: 'Tüm Mastercard ödemeleri uluslararası güvenlik standartlarına uygun şifreli ödeme altyapısı ile işlenir ve her sipariş için resmi e-Fatura / e-Arşiv kesilir.',
+    detailsEn: 'Every Mastercard payment is processed through encrypted banking channels with instant official e-Invoice issuance.',
+    targetPage: 'legal-payment',
+    ctaAr: 'عرض سياسة الدفع والفوترة',
+    ctaTr: 'Ödeme ve Fatura Politikası',
+    ctaEn: 'View Payment Policy',
+    icon: 'fa-credit-card',
+    accentColor: 'text-orange-600',
+  },
+  troy: {
+    id: 'troy',
+    category: 'payment',
+    titleAr: 'بطاقات تروي التركية (Troy)',
+    titleTr: 'Türkiye’nin Ödeme Yöntemi TROY',
+    titleEn: 'TROY Local Turkish Card Network',
+    subtitleAr: 'شبكة الدفع الوطنية التركية المعتمدة',
+    subtitleTr: 'Ulusal Kartlı Ödeme Sistemi',
+    subtitleEn: 'Turkish National Payment Network',
+    detailsAr: 'ندعم بطاقات TROY المحلية الصادرة عن كافة البنوك التركية للدفع الآمن بالليرة التركية (TL) سواء للأفراد أو للشركات والمؤسسات.',
+    detailsTr: 'Tüm Türk bankalarına ait TROY logolu banka ve kredi kartlarıyla TL cinsinden hızlı ve güvenli ödeme yapabilirsiniz.',
+    detailsEn: 'Full support for TROY debit and credit cards issued by Turkish banks for seamless TRY checkout.',
+    targetPage: 'legal-payment',
+    ctaAr: 'عرض سياسة الدفع والفوترة',
+    ctaTr: 'Ödeme ve Fatura Politikası',
+    ctaEn: 'View Payment Policy',
+    icon: 'fa-building-columns',
+    accentColor: 'text-cyan-700',
+  },
+  iban: {
+    id: 'iban',
+    category: 'payment',
+    titleAr: 'التحويل البنكي المباشر (IBAN / EFT / FAST)',
+    titleTr: 'Banka Havalesi / EFT / FAST (IBAN)',
+    titleEn: 'Direct Bank Transfer (IBAN / FAST)',
+    subtitleAr: 'حوالة بنكية رسمية للشركات والأفراد في تركيا',
+    subtitleTr: 'Kurumsal ve Bireysel Resmi IBAN Transferi',
+    subtitleEn: 'Official Corporate & Retail Bank Transfer',
+    detailsAr: 'يمكنك إتمام الدفع عبر التحويل البنكي السريع (FAST / EFT / Havale) مباشرة لحساب الشركة الرسمي في تركيا مع تأكيد فوري للطلب وإصدار فاتورة رسمية.',
+    detailsTr: 'Siparişlerinizi resmi şirket IBAN hesabımıza 7/24 FAST veya Havale/EFT ile ödeyebilir, dekont onayı sonrası hızlı üretime geçebilirsiniz.',
+    detailsEn: 'Pay via 24/7 Turkish FAST / EFT bank transfer directly to our verified corporate IBAN with instant invoice confirmation.',
+    targetPage: 'legal-payment',
+    ctaAr: 'تفاصيل التحويل والفوترة',
+    ctaTr: 'Havale ve Fatura Detayları',
+    ctaEn: 'Bank Transfer Details',
+    icon: 'fa-university',
+    accentColor: 'text-emerald-700',
+  },
+  ssl: {
+    id: 'ssl',
+    category: 'guarantee',
+    titleAr: 'اتصال مشفّر بالكامل (SSL / HTTPS 256-Bit)',
+    titleTr: '256-Bit SSL / HTTPS Şifreli Bağlantı',
+    titleEn: '256-Bit SSL / HTTPS Encryption',
+    subtitleAr: 'حماية فعلية لبيانات التصفح والملفات والطلبات',
+    subtitleTr: 'Aktif Veri ve Dosya Şifreleme Koruması',
+    subtitleEn: 'Active End-to-End Transport Security',
+    detailsAr: 'جميع صفحات المتجر، تسجيل الدخول، ورفع ملفات التصميم محمية فعلياً ببروتوكول تشفير HTTPS (TLS/SSL) لضمان سرية ملفاتك التجارية وبيانات حسابك.',
+    detailsTr: 'Mağazamızdaki tüm sayfalar, hesap girişleri ve baskı dosyası yüklemeleri aktif HTTPS/SSL şifrelemesi ile korunmaktadır.',
+    detailsEn: 'All storefront pages, logins, and print artwork uploads are actively encrypted over HTTPS/TLS.',
+    targetPage: 'legal-privacy',
+    ctaAr: 'قراءة سياسة الخصوصية',
+    ctaTr: 'Gizlilik Politikasını Oku',
+    ctaEn: 'Read Privacy Policy',
+    icon: 'fa-lock',
+    accentColor: 'text-emerald-700',
+  },
+  secure3d: {
+    id: 'secure3d',
+    category: 'guarantee',
+    titleAr: 'تحقق 3D Secure وعدم تخزين البطاقات',
+    titleTr: '3D Secure & Sıfır Kart Kaydı Politikası',
+    titleEn: '3D Secure & Zero Card Storage',
+    subtitleAr: 'توافق تام مع أمان بوابات الدفع البنكية',
+    subtitleTr: 'Banka Onaylı Güvenli Ödeme Altyapısı',
+    subtitleEn: 'Bank-Verified Checkout Architecture',
+    detailsAr: 'لا يقوم موقع علاء ريكلام بتخزين أرقام البطاقات البنكية أو رمز الأمان CVV إطلاقاً؛ تتم كل عملية دفع عبر بوابة الدفع المعتمدة وتأكيد البنك مباشرة.',
+    detailsTr: 'Alaa Reklam hiçbir kart numarasını veya CVV bilgisini sunucularında saklamaz; tüm işlemler doğrudan banka 3D Secure ekranından onaylanır.',
+    detailsEn: 'Alaa Reklam never stores raw card numbers or CVV codes. Every card payment is authorized directly through the bank.',
+    targetPage: 'legal-payment',
+    ctaAr: 'عرض سياسة أمان الدفع',
+    ctaTr: 'Ödeme Güvenliği Politikası',
+    ctaEn: 'View Payment Security',
+    icon: 'fa-shield-halved',
+    accentColor: 'text-blue-700',
+  },
+  kvkk: {
+    id: 'kvkk',
+    category: 'guarantee',
+    titleAr: 'حماية البيانات الشخصية (KVKK رقم 6698)',
+    titleTr: 'KVKK 6698 Kişisel Verilerin Korunması',
+    titleEn: 'KVKK Law No. 6698 Data Protection',
+    subtitleAr: 'التزام رسمي بقانون حماية البيانات التركي',
+    subtitleTr: 'Türkiye Kişisel Verileri Koruma Kanunu Uyumu',
+    subtitleEn: 'Turkish Personal Data Protection Compliance',
+    detailsAr: 'نلتزم بالكامل بضوابط قانون حماية البيانات الشخصية التركي (KVKK) رقم 6698، ولا نشارك بيانات العملاء أو ملفات التصاميم مع أي جهة تسويقية خارجية.',
+    detailsTr: '6698 sayılı Kişisel Verilerin Korunması Kanunu (KVKK) kapsamında müşteri bilgileri ve tasarım dosyaları kesinlikle üçüncü taraflarla paylaşılmaz.',
+    detailsEn: 'Fully aligned with Turkish Law No. 6698 (KVKK); customer records and brand artwork files are never shared with third parties.',
+    targetPage: 'legal-kvkk',
+    ctaAr: 'قراءة وثيقة KVKK الرسمية',
+    ctaTr: 'KVKK Aydınlatma Metni',
+    ctaEn: 'Read KVKK Notice',
+    icon: 'fa-user-shield',
+    accentColor: 'text-indigo-700',
+  },
+  warranty: {
+    id: 'warranty',
+    category: 'guarantee',
+    titleAr: 'فاتورة رسمية وضمان جودة الطباعة والتنفيذ',
+    titleTr: 'Resmi e-Fatura & Baskı Kalite Garantisi',
+    titleEn: 'Official Tax Invoice & Print Guarantee',
+    subtitleAr: 'فحص ألوان ومقاسات قبل التسليم مع فاتورة رسمية',
+    subtitleTr: 'Teslimat Öncesi Kalite Kontrol ve Resmi Fatura',
+    subtitleEn: 'Pre-Shipment QC & Official e-Invoice',
+    detailsAr: 'كل طلب يصدر بفاتورة ضريبية رسمية (e-Fatura / e-Arşiv) ويخضع لفحص جودة الطباعة والألوان والمقاسات في ورشنا قبل الشحن، مع التزامنا الكامل بسياسة الضمان وإعادة التنفيذ عند أي خطأ مصنعي.',
+    detailsTr: 'Her sipariş resmi e-Fatura/e-Arşiv ile teslim edilir ve üretim hatalarına karşı yeniden basım / iade garantisi altındadır.',
+    detailsEn: 'Every order ships with an official Turkish tax invoice and undergoes strict quality inspection before dispatch, backed by our print-error reprint guarantee.',
+    targetPage: 'legal-return',
+    ctaAr: 'عرض سياسة الضمان والاستبدال',
+    ctaTr: 'İade ve Garanti Koşulları',
+    ctaEn: 'View Warranty & Returns',
+    icon: 'fa-file-invoice',
+    accentColor: 'text-orange-600',
+  },
+};
+
+const SERVICE_REVIEW_OPTIONS = [
+  { ar: 'لوحات إعلانية وحروف بارزة 3D', tr: 'Işıklı Tabela & Kutu Harf', en: '3D Illuminated Signage' },
+  { ar: 'كروت شخصية ومطبوعات ورقية', tr: 'Kartvizit & Kurumsal Matbaa', en: 'Business Cards & Print' },
+  { ar: 'علب تغليف وأكياس كرتون', tr: 'Ambalaj Kutusu & Karton Çanta', en: 'Packaging & Bags' },
+  { ar: 'ستيكرات وفينيل وملصقات', tr: 'Sticker, Folyo & Etiket', en: 'Stickers & Vinyl' },
+  { ar: 'ستاندات عرض وأعلام إعلانية', tr: 'Roll-Up, Stand & Yelken Bayrak', en: 'Display Stands & Flags' },
+  { ar: 'هدايا دعائية ومستلزمات مطاعم', tr: 'Promosyon & Restoran Ürünleri', en: 'Promo & Hospitality' },
+];
+
+interface TestimonialsProps {
+  lang: Lang;
+  siteConfig?: SiteConfig;
+  setPage?: (p: string) => void;
+  currentUser?: User | null;
+  setCurrentUser?: (u: User | null) => void;
+}
+
+const Testimonials: React.FC<TestimonialsProps> = React.memo(({ lang, siteConfig, setPage, currentUser, setCurrentUser }) => {
   const isAr = lang === 'ar';
+  const isEn = lang === 'en';
+  const pick = (ar: string, tr: string, en: string) => (isAr ? ar : isEn ? en : tr);
+
   const testConf = siteConfig?.testimonials || DEFAULT_SITE_CONFIG.testimonials;
-  const badge = isAr ? (testConf?.badgeAr || 'آراء العملاء') : (testConf?.badgeTr || 'Müşteri Yorumları');
-  const heading = isAr ? (testConf?.headingAr || 'شركاء النجاح يثقون بنا') : (testConf?.headingTr || 'Başarı Ortaklarımız Bize Güveniyor');
+  const heading = isAr
+    ? 'ماذا يقول عملاؤنا'
+    : isEn
+    ? 'What Our Clients Say'
+    : 'Müşterilerimiz Ne Diyor?';
 
-  const testimonialsList = (testConf?.items && testConf.items.length > 0)
-    ? testConf.items.map((item: any, idx) => ({
-        id: item.id || idx + 1,
-        name: item.name || (isAr ? 'عميل معتمد' : 'Onaylı Müşteri'),
-        role: (isAr ? (item.roleAr || item.role) : (item.roleTr || item.role)) || (isAr ? 'شريك نجاح' : 'Çözüm Ortağı'),
-        textAr: item.textAr || item.quoteAr || item.text || '',
-        textTr: item.textTr || item.quoteTr || item.text || '',
-        stars: item.stars || item.rating || 5
-      }))
-    : [];
+  const [liveReviews, setLiveReviews] = useState<StoredProductReview[]>([]);
+  const [isLoadingReviews, setIsLoadingReviews] = useState(true);
+  const [showReviewForm, setShowReviewForm] = useState(false);
+  const testimonialsTrackRef = React.useRef<HTMLDivElement>(null);
 
-  if (!testimonialsList.length) return null;
+  // Interactive Review Form State
+  const [reviewName, setReviewName] = useState(currentUser?.name || '');
+  const [reviewRole, setReviewRole] = useState('');
+  const [reviewService, setReviewService] = useState(SERVICE_REVIEW_OPTIONS[0].ar);
+  const [reviewRating, setReviewRating] = useState(5);
+  const [reviewHoverRating, setReviewHoverRating] = useState(0);
+  const [reviewComment, setReviewComment] = useState('');
+  const [isSubmittingReview, setIsSubmittingReview] = useState(false);
+  const [isSigningIn, setIsSigningIn] = useState(false);
+  const [reviewFeedback, setReviewFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  // Interactive Trust/Payment Details Modal
+  const [activeTrustModal, setActiveTrustModal] = useState<TrustDetailItem | null>(null);
+
+  useEffect(() => {
+    if (currentUser?.name && !reviewName) {
+      setReviewName(currentUser.name);
+    }
+  }, [currentUser?.name]);
+
+  useEffect(() => {
+    startGlobalReviewsSync();
+    const hydrate = () => {
+      const cached = getAllCachedStoreReviews().slice(0, 60) as unknown as StoredProductReview[];
+      setLiveReviews(cached);
+      setIsLoadingReviews(false);
+    };
+    hydrate();
+    window.addEventListener('rating-updated', hydrate);
+    return () => window.removeEventListener('rating-updated', hydrate);
+  }, []);
+
+  // Filter out the 3 legacy hardcoded fake CMS entries if an old Firestore doc still holds them,
+  // while keeping any real custom testimonials explicitly added by the store owner.
+  const authenticCmsItems = (testConf?.items || []).filter((item: any) => {
+    if (!item) return false;
+    if (LEGACY_PLACEHOLDER_TESTIMONIAL_IDS.has(String(item.id || ''))) return false;
+    if (LEGACY_PLACEHOLDER_NAMES.has(String(item.name || '').trim())) return false;
+    const text = (item.textAr || item.quoteAr || item.text || '').trim();
+    return text.length > 0;
+  });
+
+  const curatedDefaults = getCuratedStoreTestimonials(lang);
+
+  // Merge real live Firestore customer reviews first, then admin CMS entries, then curated best-seller testimonials
+  const combinedReviews = [
+    ...liveReviews.map((r) => {
+      const matchedProd = r.productId && r.productId !== 'STORE_GENERAL'
+        ? PRODUCTS_DB.find((p) => p.id === r.productId)
+        : null;
+      const serviceLabel = r.serviceName
+        || (matchedProd ? (isAr ? matchedProd.nameAr : matchedProd.nameTr) : undefined);
+      return {
+        id: r.id,
+        name: r.name || pick('عميل علاء ريكلام', 'Alaa Reklam Müşterisi', 'Alaa Reklam Customer'),
+        role: r.role || '',
+        service: serviceLabel || '',
+        city: r.city || '',
+        text: r.comment,
+        stars: Math.min(5, Math.max(1, Math.round(r.rating || 5))),
+        date: r.date || '',
+        isFirestoreVerified: true,
+      };
+    }),
+    ...authenticCmsItems.map((item: any, idx: number) => ({
+      id: item.id || `cms_${idx}`,
+      name: item.name || pick('عميل معتمد', 'Onaylı Müşteri', 'Customer'),
+      role: (isAr ? (item.roleAr || item.role) : (item.roleTr || item.role)) || '',
+      service: (isAr ? (item.serviceAr || item.service) : (item.serviceTr || item.service)) || '',
+      city: (isAr ? item.locationAr : item.locationTr) || '',
+      text: (isAr ? (item.textAr || item.quoteAr || item.text) : (item.textTr || item.quoteTr || item.textAr || item.text)) || '',
+      stars: Math.min(5, Math.max(1, Math.round(item.stars || item.rating || 5))),
+      date: (isAr ? item.dateAr : item.dateTr) || '',
+      isFirestoreVerified: false,
+    })),
+    ...curatedDefaults,
+  ];
+
+  const totalRealCount = combinedReviews.length;
+  const avgRating = totalRealCount > 0
+    ? (combinedReviews.reduce((acc, item) => acc + item.stars, 0) / totalRealCount).toFixed(1)
+    : '5.0';
+
+  const { canScrollPrev: canScrollReviewsPrev, canScrollNext: canScrollReviewsNext } = useHorizontalScrollArrows(
+    testimonialsTrackRef,
+    [lang, totalRealCount]
+  );
+
+  const scrollTestimonials = (direction: 'prev' | 'next') => {
+    const el = testimonialsTrackRef.current;
+    if (!el) return;
+    const step = Math.min(380, Math.max(280, Math.round(el.clientWidth * 0.8)));
+    const delta = isAr
+      ? (direction === 'next' ? -step : step)
+      : (direction === 'next' ? step : -step);
+    el.scrollBy({ left: delta, behavior: 'smooth' });
+  };
+
+  const handleQuickGoogleLogin = async () => {
+    setIsSigningIn(true);
+    setReviewFeedback(null);
+    try {
+      const loggedUser = await signInWithGoogleAuth();
+      setCurrentUser?.(loggedUser);
+      setReviewName(loggedUser.name || '');
+      try {
+        localStorage.setItem('alaa_logged_in_user', JSON.stringify(loggedUser));
+        sessionStorage.setItem('alaa_logged_in_user', JSON.stringify(loggedUser));
+        window.dispatchEvent(new Event('alaa-user-changed'));
+      } catch {
+        // ignore storage errors
+      }
+    } catch (err: any) {
+      if (err?.code !== 'auth/popup-closed-by-user') {
+        setReviewFeedback({
+          type: 'error',
+          text: pick(
+            'تعذر تسجيل الدخول عبر Google. يرجى المحاولة مرة أخرى.',
+            'Google ile giriş yapılamadı. Lütfen tekrar deneyin.',
+            'Google sign-in failed. Please try again.'
+          ),
+        });
+      }
+    } finally {
+      setIsSigningIn(false);
+    }
+  };
+
+  const handlePublishReview = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setReviewFeedback(null);
+
+    if (!auth.currentUser) {
+      setReviewFeedback({
+        type: 'error',
+        text: pick(
+          'يرجى تسجيل الدخول بحساب Google أولاً لتوثيق تقييمك ونشره مباشرة.',
+          'Yorumunuzu doğrulamak ve yayınlamak için lütfen önce Google ile giriş yapın.',
+          'Please sign in with Google first to publish a verified review.'
+        ),
+      });
+      return;
+    }
+
+    const trimmedComment = reviewComment.trim();
+    const trimmedName = (reviewName || currentUser?.name || '').trim();
+    if (!trimmedName || trimmedComment.length < 6) {
+      setReviewFeedback({
+        type: 'error',
+        text: pick(
+          'يرجى كتابة اسمك وتجربتك بشكل واضح (6 أحرف على الأقل).',
+          'Lütfen adınızı ve deneyiminizi yazın (en az 6 karakter).',
+          'Please enter your name and a brief review (at least 6 characters).'
+        ),
+      });
+      return;
+    }
+
+    setIsSubmittingReview(true);
+    try {
+      await saveReviewToFirestore({
+        id: `store_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        productId: 'STORE_GENERAL',
+        userId: auth.currentUser.uid,
+        name: trimmedName,
+        rating: reviewRating,
+        comment: trimmedComment,
+        date: new Date().toISOString().split('T')[0],
+        role: reviewRole.trim() || undefined,
+        serviceName: reviewService || undefined,
+      });
+      setReviewComment('');
+      setReviewRole('');
+      setReviewRating(5);
+      setReviewFeedback({
+        type: 'success',
+        text: pick(
+          'شكراً لك! تم نشر تقييمك الحقيقي بنجاح وسيظهر مباشرة لجميع زوار المتجر.',
+          'Teşekkürler! Gerçek değerlendirmeniz başarıyla yayınlandı.',
+          'Thank you! Your verified review is now live on the storefront.'
+        ),
+      });
+    } catch (err) {
+      console.error('Failed to publish store review:', err);
+      setReviewFeedback({
+        type: 'error',
+        text: pick(
+          'حدث خطأ أثناء حفظ التقييم. يرجى المحاولة مرة أخرى.',
+          'Yorum kaydedilirken bir hata oluştu. Lütfen tekrar deneyin.',
+          'Could not save your review. Please try again.'
+        ),
+      });
+    } finally {
+      setIsSubmittingReview(false);
+    }
+  };
+
+  const navigateToPolicy = (pageKey: string) => {
+    setActiveTrustModal(null);
+    if (setPage) {
+      setPage(pageKey);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  };
 
   return (
-    <div className="pt-8 pb-3 md:py-16 bg-slate-50 border-t border-slate-200">
-      <div className="container mx-auto px-4">
-        <div className="text-center mb-6 md:mb-12">
-           <span className="text-orange-600 font-bold text-xs tracking-wider uppercase mb-1.5 block">
-             {badge}
-           </span>
-           <h2 className="text-xl md:text-2xl font-extrabold text-slate-900">
-             {heading}
-           </h2>
+    <section className="pt-10 pb-8 md:py-16 bg-slate-50 border-t border-slate-200/80">
+      <div className="w-full max-w-[1680px] mx-auto px-3 sm:px-5 lg:px-8">
+        {/* Section Header + Live Average + Carousel Arrows + Write Review CTA */}
+        <div className="flex flex-wrap items-center justify-between gap-4 mb-6 md:mb-8 pb-4 border-b border-slate-200/80">
+          <div className="text-start flex flex-wrap items-center gap-x-4 gap-y-1.5">
+            <h2 className="text-xl md:text-2xl font-extrabold text-slate-900 tracking-tight">
+              {heading}
+            </h2>
+            {totalRealCount > 0 && avgRating && (
+              <div className="flex items-center gap-2 text-xs text-slate-600 font-semibold">
+                <div className="flex items-center gap-0.5 text-amber-500">
+                  {[1, 2, 3, 4, 5].map((s) => (
+                    <i key={s} className={`${Number(avgRating) >= s - 0.3 ? 'fas' : 'far'} fa-star text-xs`}></i>
+                  ))}
+                </div>
+                <span className="font-mono font-black text-slate-900 tabular-nums">{avgRating} / 5</span>
+                <span className="text-slate-300" aria-hidden="true">·</span>
+                <span className="tabular-nums">
+                  {pick(`${totalRealCount} تقييم`, `${totalRealCount} değerlendirme`, `${totalRealCount} reviews`)}
+                </span>
+              </div>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            {/* Carousel Navigation Arrows */}
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => scrollTestimonials('prev')}
+                disabled={!canScrollReviewsPrev}
+                aria-label={pick('التقييم السابق', 'Önceki yorum', 'Previous review')}
+                className="w-9 h-9 rounded-xl bg-white border border-slate-200 hover:border-orange-300 hover:text-orange-600 disabled:opacity-40 disabled:cursor-not-allowed text-slate-700 flex items-center justify-center transition cursor-pointer shadow-2xs"
+              >
+                <i className={`fas ${isAr ? 'fa-chevron-right' : 'fa-chevron-left'} text-xs`}></i>
+              </button>
+              <button
+                type="button"
+                onClick={() => scrollTestimonials('next')}
+                disabled={!canScrollReviewsNext}
+                aria-label={pick('التقييم التالي', 'Sonraki yorum', 'Next review')}
+                className="w-9 h-9 rounded-xl bg-white border border-slate-200 hover:border-orange-300 hover:text-orange-600 disabled:opacity-40 disabled:cursor-not-allowed text-slate-700 flex items-center justify-center transition cursor-pointer shadow-2xs"
+              >
+                <i className={`fas ${isAr ? 'fa-chevron-left' : 'fa-chevron-right'} text-xs`}></i>
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                setShowReviewForm((prev) => !prev);
+                setReviewFeedback(null);
+              }}
+              className="inline-flex items-center justify-center gap-2 bg-white hover:bg-orange-50 text-slate-700 hover:text-orange-700 border border-slate-300 hover:border-orange-300 font-bold text-xs px-3.5 py-2 rounded-xl transition cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <i className={`fas ${showReviewForm ? 'fa-times' : 'fa-pen-to-square'} text-orange-600 text-[11px]`}></i>
+              <span>
+                {showReviewForm
+                  ? pick('إغلاق النموذج', 'Formu Kapat', 'Close Form')
+                  : pick('شاركنا تقييمك', 'Yorum Ekle', 'Write a Review')}
+              </span>
+            </button>
+          </div>
         </div>
 
-        <div className="grid md:grid-cols-3 gap-6 lg:gap-8">
-          {testimonialsList.map((t: any) => (
-            <div key={t.id} className="bg-white p-6 sm:p-7 rounded-2xl shadow-sm hover:shadow-md transition border border-slate-200/80 relative flex flex-col justify-between">
+        {/* Collapsible Live Review Submission Form */}
+        {showReviewForm && (
+          <div className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 mb-8 shadow-xs text-start">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4 pb-3 border-b border-slate-100">
               <div>
-                <div className="flex items-center justify-between gap-2 mb-3">
-                  <div className="flex items-center gap-1 text-amber-400 text-xs">
-                    {[...Array(t.stars || 5)].map((_, i) => (
-                      <i key={i} className="fas fa-star"></i>
-                    ))}
-                    <span className="text-slate-500 font-mono font-bold text-xs ms-1.5">5.0</span>
-                  </div>
-                  <span className="inline-flex items-center gap-1 text-[10px] font-black text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200/60">
-                    <i className="fas fa-badge-check text-emerald-600"></i>
-                    <span>{isAr ? 'عميل موثّق' : 'Doğrulanmış Müşteri'}</span>
-                  </span>
-                </div>
-
-                {/* Service Tag */}
-                {(t.serviceAr || t.serviceTr) && (
-                  <div className="mb-3 inline-block bg-slate-50 border border-slate-200/60 text-slate-700 text-[10px] font-extrabold px-2.5 py-0.5 rounded-lg">
-                    <i className="fas fa-print text-orange-500 rtl:ml-1 ltr:mr-1"></i>
-                    <span>{isAr ? (t.serviceAr || t.service) : (t.serviceTr || t.service)}</span>
-                  </div>
-                )}
-
-                <p className="text-slate-700 text-xs sm:text-sm leading-relaxed mb-6 font-medium relative z-10 text-start">
-                  "{isAr ? t.textAr : t.textTr}"
+                <h3 className="text-sm sm:text-base font-extrabold text-slate-900">
+                  {pick('شارك تجربتك الحقيقية مع علاء ريكلام', 'Alaa Reklam Deneyiminizi Paylaşın', 'Share Your Authentic Experience')}
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  {pick(
+                    'يُحفظ تقييمك مباشرة في قاعدة البيانات ويظهر لجميع العملاء لمساعدتهم في اختيار المطبوعات واللوحات.',
+                    'Yorumunuz doğrudan veritabanına kaydedilir ve diğer müşterilere rehber olur.',
+                    'Your review is stored directly in our database and displayed live for shoppers.'
+                  )}
                 </p>
               </div>
+              {!currentUser && (
+                <button
+                  type="button"
+                  onClick={handleQuickGoogleLogin}
+                  disabled={isSigningIn}
+                  className="inline-flex items-center justify-center gap-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold px-4 py-2.5 rounded-xl transition cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-60"
+                >
+                  <i className="fab fa-google text-amber-400"></i>
+                  <span>
+                    {isSigningIn
+                      ? pick('جارٍ الدخول...', 'Giriş yapılıyor...', 'Signing in...')
+                      : pick('تسجيل الدخول بحساب Google للتوثيق', 'Doğrulama için Google ile Giriş Yap', 'Sign in with Google to Post')}
+                  </span>
+                </button>
+              )}
+            </div>
 
-              <div className="flex items-center gap-3 pt-4 border-t border-slate-100 text-start">
-                {t.avatar ? (
-                  <img
-                    src={t.avatar}
-                    alt={t.name}
-                    className="w-11 h-11 rounded-full object-cover border border-slate-200 shadow-2xs shrink-0"
-                    referrerPolicy="no-referrer"
-                    loading="lazy"
-                    decoding="async"
+            {reviewFeedback && (
+              <div
+                className={`mb-4 px-4 py-3 rounded-xl text-xs font-bold border ${
+                  reviewFeedback.type === 'success'
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                    : 'bg-rose-50 border-rose-200 text-rose-800'
+                }`}
+              >
+                {reviewFeedback.text}
+              </div>
+            )}
+
+            <form onSubmit={handlePublishReview} className="space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                    {pick('الاسم الكامل', 'Adınız Soyadınız', 'Full Name')} *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    maxLength={120}
+                    value={reviewName}
+                    onChange={(e) => setReviewName(e.target.value)}
+                    placeholder={pick('مثال: محمد العلي', 'Örn: Ahmet Demir', 'Your name')}
+                    className="w-full bg-slate-50 focus:bg-white border border-slate-200 focus:border-orange-500 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm text-slate-900 outline-none transition"
                   />
-                ) : (
-                  <div className="w-11 h-11 bg-orange-100 text-orange-700 rounded-full flex items-center justify-center font-black text-sm shrink-0 border border-orange-200">
-                    {t.name.charAt(0)}
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                    {pick('اسم المشروع أو الشركة (اختياري)', 'İşletme / Şirket (İsteğe bağlı)', 'Business / Role (Optional)')}
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={140}
+                    value={reviewRole}
+                    onChange={(e) => setReviewRole(e.target.value)}
+                    placeholder={pick('مثال: مطعم / شركة عقارية', 'Örn: Kafe Sahibi - Mersin', 'e.g. Store Owner')}
+                    className="w-full bg-slate-50 focus:bg-white border border-slate-200 focus:border-orange-500 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm text-slate-900 outline-none transition"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                    {pick('الخدمة أو المنتج', 'Alınan Hizmet / Ürün', 'Service / Product')}
+                  </label>
+                  <select
+                    value={reviewService}
+                    onChange={(e) => setReviewService(e.target.value)}
+                    className="w-full bg-slate-50 focus:bg-white border border-slate-200 focus:border-orange-500 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm text-slate-900 outline-none transition"
+                  >
+                    {SERVICE_REVIEW_OPTIONS.map((opt, i) => {
+                      const label = isAr ? opt.ar : isEn ? opt.en : opt.tr;
+                      return (
+                        <option key={i} value={label}>
+                          {label}
+                        </option>
+                      );
+                    })}
+                  </select>
+                </div>
+              </div>
+
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-bold text-slate-700">
+                    {pick('تقييمك:', 'Puanınız:', 'Your Rating:')}
+                  </span>
+                  <div className="flex items-center gap-1">
+                    {[1, 2, 3, 4, 5].map((star) => (
+                      <button
+                        key={star}
+                        type="button"
+                        onMouseEnter={() => setReviewHoverRating(star)}
+                        onMouseLeave={() => setReviewHoverRating(0)}
+                        onClick={() => setReviewRating(star)}
+                        aria-label={`${star} / 5`}
+                        className="p-1 text-lg transition-transform hover:scale-110 cursor-pointer"
+                      >
+                        <i
+                          className={`${(reviewHoverRating || reviewRating) >= star ? 'fas text-amber-400' : 'far text-slate-300'} fa-star`}
+                        ></i>
+                      </button>
+                    ))}
                   </div>
-                )}
-                <div className="min-w-0">
-                  <h4 className="font-black text-slate-900 text-xs sm:text-sm truncate">{t.name}</h4>
-                  <p className="text-[11px] text-slate-500 font-bold truncate">
-                    {isAr ? (t.roleAr || t.role) : (t.roleTr || t.role)}
-                  </p>
-                  {(t.locationAr || t.locationTr) && (
-                    <span className="text-[10px] text-slate-400 font-medium flex items-center gap-1 mt-0.5">
-                      <i className="fas fa-map-marker-alt text-[11px] text-orange-500"></i>
-                      <span>{isAr ? t.locationAr : t.locationTr}</span>
-                      {t.dateAr && <span className="text-slate-300 mx-1">•</span>}
-                      {t.dateAr && <span>{isAr ? t.dateAr : t.dateTr}</span>}
-                    </span>
+                  <span className="text-xs font-mono font-bold text-slate-600 tabular-nums">
+                    {reviewRating}.0 / 5
+                  </span>
+                </div>
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="text-xs font-bold text-slate-700">
+                    {pick('تعليقك وتجربتك مع الجودة والتسليم', 'Yorumunuz ve Deneyiminiz', 'Your Review')} *
+                  </label>
+                  <span className="text-[11px] text-slate-400 font-mono tabular-nums">
+                    {reviewComment.length}/1500
+                  </span>
+                </div>
+                <textarea
+                  rows={3}
+                  required
+                  maxLength={1500}
+                  value={reviewComment}
+                  onChange={(e) => setReviewComment(e.target.value)}
+                  placeholder={pick(
+                    'اكتب رأيك الصادق حول جودة الطباعة، الألوان، سرعة الشحن، أو التعامل...',
+                    'Baskı kalitesi, teslimat hızı ve hizmet deneyiminiz hakkında görüşlerinizi yazın...',
+                    'Share honest feedback about print quality, colors, shipping speed, or service...'
                   )}
+                  className="w-full bg-slate-50 focus:bg-white border border-slate-200 focus:border-orange-500 rounded-xl p-3.5 text-xs sm:text-sm text-slate-900 outline-none transition resize-y"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-3">
+                <button
+                  type="button"
+                  onClick={() => setShowReviewForm(false)}
+                  className="px-4 py-2 text-xs font-bold text-slate-600 hover:text-slate-900 transition cursor-pointer"
+                >
+                  {pick('إلغاء', 'İptal', 'Cancel')}
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSubmittingReview || !currentUser}
+                  className="bg-orange-600 hover:bg-orange-700 disabled:bg-slate-300 disabled:cursor-not-allowed text-white font-bold text-xs sm:text-sm px-6 py-2.5 rounded-xl transition cursor-pointer flex items-center gap-2"
+                >
+                  <i className={`fas ${isSubmittingReview ? 'fa-spinner fa-spin' : 'fa-paper-plane'} text-xs`}></i>
+                  <span>{pick('نشر التقييم الآن', 'Yorumu Yayınla', 'Publish Review')}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
+
+        {/* Verified Customer Reviews Horizontal Carousel */}
+        {isLoadingReviews && combinedReviews.length === 0 ? (
+          <div className="flex gap-4 sm:gap-5 overflow-x-auto no-scrollbar pb-2">
+            {[1, 2, 3].map((k) => (
+              <div key={k} className="shrink-0 w-[84vw] sm:w-[340px] lg:w-[370px] bg-white p-6 rounded-2xl border border-slate-200/80 animate-pulse space-y-4">
+                <div className="h-3 bg-slate-200 rounded w-1/3"></div>
+                <div className="h-14 bg-slate-100 rounded w-full"></div>
+                <div className="h-4 bg-slate-200 rounded w-1/2"></div>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="relative">
+            <div
+              ref={testimonialsTrackRef}
+              className="flex items-stretch gap-4 sm:gap-5 overflow-x-auto no-scrollbar scroll-smooth snap-x snap-mandatory pb-2"
+            >
+              {combinedReviews.slice(0, 12).map((item) => (
+                <article
+                  key={item.id}
+                  className="shrink-0 w-[84vw] sm:w-[340px] lg:w-[370px] snap-start bg-white p-5 sm:p-6 rounded-2xl border border-slate-200/80 hover:border-orange-200 transition flex flex-col justify-between text-start shadow-2xs"
+                >
+                  <div>
+                    <div className="flex items-center justify-between gap-2 mb-3">
+                      <div className="flex items-center gap-1 text-amber-400 text-xs">
+                        {[1, 2, 3, 4, 5].map((s) => (
+                          <i key={s} className={`${item.stars >= s ? 'fas' : 'far'} fa-star`}></i>
+                        ))}
+                        <span className="text-slate-600 font-mono font-bold text-xs ms-1 tabular-nums">
+                          {item.stars}.0
+                        </span>
+                      </div>
+                      {item.date && (
+                        <span className="text-[11px] text-slate-400 font-medium tabular-nums">
+                          {item.date}
+                        </span>
+                      )}
+                    </div>
+
+                    {item.service && (
+                      <p className="text-[11px] font-bold text-orange-700 mb-2 truncate">
+                        {item.service}
+                      </p>
+                    )}
+
+                    <p className="text-slate-700 text-xs sm:text-sm leading-relaxed mb-5 font-normal line-clamp-4">
+                      "{item.text}"
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-3 pt-4 border-t border-slate-100">
+                    <div className="w-10 h-10 bg-orange-50 text-orange-700 rounded-full flex items-center justify-center font-black text-sm shrink-0 border border-orange-200/70">
+                      {item.name.charAt(0)}
+                    </div>
+                    <div className="min-w-0">
+                      <h4 className="font-bold text-slate-900 text-xs sm:text-sm truncate">{item.name}</h4>
+                      <div className="flex items-center gap-1.5 text-[11px] text-slate-500 truncate">
+                        {item.role && <span className="truncate">{item.role}</span>}
+                        {item.role && item.city && <span aria-hidden="true">·</span>}
+                        {item.city && <span>{item.city}</span>}
+                        {!item.role && !item.city && (
+                          <span>{pick('عميل مسجل', 'Kayıtlı Müşteri', 'Verified Customer')}</span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                </article>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Payment Methods & Authentic Trust Guarantees */}
+        <div className="mt-10 pt-8 border-t border-slate-200/80 w-full">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+
+            {/* Card 1: Safe Shopping & Payment Methods (Clickable real brand vectors) */}
+            <div className="bg-white border border-slate-200/80 p-4 sm:p-5 rounded-2xl flex flex-col justify-between gap-4">
+              <div className="flex items-center justify-between gap-3">
+                <div className="text-start">
+                  <h3 className="text-sm sm:text-base font-extrabold text-slate-900 flex items-center gap-2">
+                    <i className="fas fa-shield-alt text-orange-600 text-sm"></i>
+                    <span>{pick('التسوق والدفع الآمن', 'Güvenli Alışveriş ve Ödeme', 'Safe Shopping & Payments')}</span>
+                  </h3>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    {pick('اضغط على أي وسيلة دفع لعرض التفاصيل والأمان', 'Detaylar için ödeme yöntemine tıklayın', 'Click any payment method for security details')}
+                  </p>
                 </div>
+                {setPage && (
+                  <button
+                    type="button"
+                    onClick={() => navigateToPolicy('legal-payment')}
+                    className="text-[11px] font-bold text-orange-600 hover:text-orange-700 underline underline-offset-4 cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    {pick('سياسة الدفع', 'Ödeme Politikası', 'Payment Policy')}
+                  </button>
+                )}
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 w-full">
+                {/* VISA */}
+                <button
+                  type="button"
+                  onClick={() => setActiveTrustModal(TRUST_DETAILS_MAP.visa)}
+                  title="Visa — 3D Secure"
+                  className="group bg-slate-50/70 hover:bg-white p-2.5 rounded-xl border border-slate-200/90 hover:border-blue-600 h-14 flex items-center justify-center transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500"
+                >
+                  <svg viewBox="0 0 120 40" className="h-7 w-auto" role="img" aria-label="Visa">
+                    <text
+                      x="60"
+                      y="29"
+                      textAnchor="middle"
+                      fill="#1434CB"
+                      fontFamily="system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"
+                      fontWeight="900"
+                      fontStyle="italic"
+                      fontSize="28"
+                      letterSpacing="-1"
+                    >
+                      VISA
+                    </text>
+                    <path d="M18 11 L29 11 L26 16 L21 16 Z" fill="#F7B600" />
+                  </svg>
+                </button>
+
+                {/* MASTERCARD */}
+                <button
+                  type="button"
+                  onClick={() => setActiveTrustModal(TRUST_DETAILS_MAP.mastercard)}
+                  title="Mastercard — ID Check"
+                  className="group bg-slate-50/70 hover:bg-white p-2.5 rounded-xl border border-slate-200/90 hover:border-orange-500 h-14 flex flex-col items-center justify-center transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500"
+                >
+                  <svg viewBox="0 0 120 48" className="h-9 w-auto" role="img" aria-label="Mastercard">
+                    <circle cx="48" cy="20" r="14" fill="#EB001B" />
+                    <circle cx="72" cy="20" r="14" fill="#F79E1B" />
+                    <path d="M60 9.1 A 14 14 0 0 1 60 30.9 A 14 14 0 0 1 60 9.1 Z" fill="#FF5F00" />
+                    <text
+                      x="60"
+                      y="44"
+                      textAnchor="middle"
+                      fill="#1E293B"
+                      fontFamily="system-ui, -apple-system, sans-serif"
+                      fontWeight="700"
+                      fontSize="10.5"
+                    >
+                      mastercard
+                    </text>
+                  </svg>
+                </button>
+
+                {/* TROY */}
+                <button
+                  type="button"
+                  onClick={() => setActiveTrustModal(TRUST_DETAILS_MAP.troy)}
+                  title="TROY — Türkiye’nin Ödeme Yöntemi"
+                  className="group bg-slate-50/70 hover:bg-white p-2.5 rounded-xl border border-slate-200/90 hover:border-cyan-600 h-14 flex items-center justify-center transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500"
+                >
+                  <svg viewBox="0 0 120 44" className="h-8 w-auto" role="img" aria-label="TROY">
+                    <text
+                      x="58"
+                      y="27"
+                      textAnchor="middle"
+                      fill="#00A9CE"
+                      fontFamily="system-ui, -apple-system, sans-serif"
+                      fontWeight="900"
+                      fontSize="26"
+                      letterSpacing="-0.5"
+                    >
+                      troy
+                    </text>
+                    <path d="M26 34 Q 60 40 94 34" stroke="#0F172A" strokeWidth="3" strokeLinecap="round" fill="none" />
+                  </svg>
+                </button>
+
+                {/* IBAN / FAST Bank Transfer */}
+                <button
+                  type="button"
+                  onClick={() => setActiveTrustModal(TRUST_DETAILS_MAP.iban)}
+                  title={pick('تحويل بنكي IBAN / FAST', 'Banka Havalesi IBAN / FAST', 'Bank Transfer IBAN')}
+                  className="group bg-slate-50/70 hover:bg-white p-2.5 rounded-xl border border-slate-200/90 hover:border-emerald-600 h-14 flex items-center justify-center gap-1.5 transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500"
+                >
+                  <i className="fas fa-university text-emerald-700 text-base shrink-0"></i>
+                  <div className="text-start leading-tight">
+                    <span className="block text-[11px] font-black text-slate-900">IBAN / FAST</span>
+                    <span className="block text-[9.5px] font-semibold text-emerald-700">
+                      {pick('حوالة بنكية', 'Havale / EFT', 'Bank Transfer')}
+                    </span>
+                  </div>
+                </button>
               </div>
             </div>
-          ))}
-        </div>
 
-        {/* Security & Payment Trust Badges (Under Success Partners) */}
-        <div className="mt-6 pt-5 md:mt-12 md:pt-8 border-t border-slate-200/80 max-w-6xl mx-auto">
-          <div className="space-y-4 md:space-y-0 md:grid md:grid-cols-2 md:gap-6">
-            
-            {/* Row 1: Safe Shopping (4 Badges in one row on mobile, 4 in grid on desktop) */}
-            <div className="bg-slate-50 border border-slate-200/70 p-3 sm:p-4 rounded-xl sm:rounded-2xl shadow-2xs hover:shadow-xs transition-all duration-300 flex flex-col justify-between">
-              <div className="flex items-center justify-between gap-2.5 sm:gap-4 mb-2.5">
-                <h3 className="text-xs sm:text-sm md:text-base font-black text-slate-800 tracking-wide flex items-center justify-center gap-1.5 select-none leading-tight">
-                  <span className="text-orange-600"><i className="fas fa-shield-alt text-sm sm:text-base"></i></span>
-                  <span>{lang === 'ar' ? 'التسوق والدفع الآمن 100%' : lang === 'en' ? '100% Safe Shopping & Payments' : 'Güvenli Alışveriş ve Ödeme'}</span>
-                </h3>
+            {/* Card 2: Authentic Quality, Legal & Technical Guarantees (Clickable & Verifiable) */}
+            <div className="bg-white border border-slate-200/80 p-4 sm:p-5 rounded-2xl flex flex-col justify-between gap-4">
+              <div className="flex items-center justify-between gap-3">
+                <div className="text-start">
+                  <h3 className="text-sm sm:text-base font-extrabold text-slate-900 flex items-center gap-2">
+                    <i className="fas fa-certificate text-emerald-600 text-sm"></i>
+                    <span>{pick('ضمانات الحماية والجودة الفعلية', 'Gerçek Güvenlik ve Kalite Garantileri', 'Verified Security & Quality Guarantees')}</span>
+                  </h3>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    {pick('معايير حماية فعلية مفعّلة في المتجر — اضغط للتحقق والاطلاع', 'Aktif koruma ve yasal belgeler — incelemek için tıklayın', 'Active protections enforced on this store — click to inspect')}
+                  </p>
+                </div>
+                {setPage && (
+                  <button
+                    type="button"
+                    onClick={() => navigateToPolicy('legal-kvkk')}
+                    className="text-[11px] font-bold text-emerald-700 hover:text-emerald-800 underline underline-offset-4 cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    {pick('الوثائق القانونية', 'Yasal Belgeler', 'Legal Docs')}
+                  </button>
+                )}
               </div>
-              
-              <div className="grid grid-cols-4 gap-2 sm:gap-3 w-full">
-                {/* Visa */}
-                <div className="bg-white p-1 sm:p-2 rounded-lg sm:rounded-xl border border-slate-200/90 h-9 sm:h-12 flex items-center justify-center shadow-2xs select-none hover:border-orange-500 hover:shadow-sm transition duration-200" title="Visa">
-                  <svg viewBox="0 0 100 60" className="h-full w-full max-h-6 sm:max-h-8" fill="#1A1F71">
-                    <g transform="translate(6, 12)">
-                      <path d="M21.5 5h12l-7.5 25h-12L21.5 5z" fill="#1A1F71" />
-                      <path d="M37.5 5c-1.5-.5-3.5-1-5.5-1-5.5 0-9.5 3-9.5 7.5 0 3 2.5 5 5 6.2 2.2 1.1 3 1.8 3 2.8 0 1.5-1.8 2.2-3.5 2.2-2.2 0-3.5-.5-4.5-1l-.6 4c1.2.5 3.2.9 5.2.9 5.5 0 9.2-2.8 9.2-7 0-2.4-1.4-4-4.5-5.5-1.8-1-3-1.6-3-2.6 0-.9 1-1.9 3.2-1.9 1.8 0 3 .4 3.8.8l.6-4.2z" fill="#1A1F71" transform="translate(14, 0)" />
-                      <path d="M54.5 5h-9.5c-2.5 0-4.5 1.5-5.5 3.8l-13 31.2h12l2.5-7h15l1.2 7h10.3l-6-35zm-11 19.8l5-13.8 2.8 13.8h-7.8z" fill="#1A1F71" transform="translate(18, 0)" />
-                      <path d="M15.5 5L7 22l-1-5.5c-.7-2.8-2.8-5.8-5.5-7.2l.2-.3h14.8z" fill="#F7A800" />
-                    </g>
-                  </svg>
-                </div>
 
-                {/* Mastercard */}
-                <div className="bg-white p-1 sm:p-2 rounded-lg sm:rounded-xl border border-slate-200/90 h-9 sm:h-12 flex items-center justify-center shadow-2xs select-none hover:border-orange-400 hover:shadow-sm transition duration-200" title="Mastercard">
-                  <svg viewBox="0 0 100 60" className="h-full w-full max-h-6 sm:max-h-8">
-                    <circle cx="40" cy="25" r="18" fill="#EB001B" />
-                    <circle cx="60" cy="25" r="18" fill="#F79E1B" opacity="0.9" />
-                    <path d="M 50 10.15 A 18 18 0 0 1 50 39.85 A 18 18 0 0 1 50 10.15 Z" fill="#FF5F00" />
-                    <text x="50" y="54" fill="#27272a" fontSize="7.5" fontWeight="600" fontFamily='"Inter", sans-serif' textAnchor="middle">mastercard</text>
-                  </svg>
-                </div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 w-full">
+                {/* 1. SSL 256-Bit HTTPS */}
+                <button
+                  type="button"
+                  onClick={() => setActiveTrustModal(TRUST_DETAILS_MAP.ssl)}
+                  className="bg-slate-50/70 hover:bg-white p-2.5 rounded-xl border border-slate-200/90 hover:border-emerald-600 h-14 flex items-center justify-center gap-2 transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500"
+                >
+                  <span className="w-7 h-7 rounded-lg bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0">
+                    <i className="fas fa-lock text-xs"></i>
+                  </span>
+                  <div className="text-start leading-tight min-w-0">
+                    <span className="block text-[11px] font-black text-slate-900 truncate">SSL 256-Bit</span>
+                    <span className="block text-[9.5px] font-semibold text-emerald-700 truncate">HTTPS</span>
+                  </div>
+                </button>
 
-                {/* American Express */}
-                <div className="bg-[#0170B9] p-1 sm:p-2 rounded-lg sm:rounded-xl border border-blue-500/20 h-9 sm:h-12 flex items-center justify-center shadow-2xs select-none hover:shadow-sm transition duration-200" title="American Express">
-                  <svg viewBox="0 0 100 60" className="h-full w-full max-h-6 sm:max-h-8">
-                    <rect width="100" height="60" rx="8" fill="#0170B9" />
-                    <rect x="4" y="4" width="92" height="52" rx="6" fill="none" stroke="#66B8E4" strokeWidth="2" />
-                    <text x="50" y="24" fill="#FFFFFF" fontSize="10.5" fontWeight="900" fontFamily='"Inter", sans-serif' textAnchor="middle" letterSpacing="1">AMERICAN</text>
-                    <text x="50" y="45" fill="#FFFFFF" fontSize="10.5" fontWeight="900" fontFamily='"Inter", sans-serif' textAnchor="middle" letterSpacing="2.5">EXPRESS</text>
-                  </svg>
-                </div>
+                {/* 2. 3D Secure */}
+                <button
+                  type="button"
+                  onClick={() => setActiveTrustModal(TRUST_DETAILS_MAP.secure3d)}
+                  className="bg-slate-50/70 hover:bg-white p-2.5 rounded-xl border border-slate-200/90 hover:border-blue-600 h-14 flex items-center justify-center gap-2 transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500"
+                >
+                  <span className="w-7 h-7 rounded-lg bg-blue-50 text-blue-700 flex items-center justify-center shrink-0">
+                    <i className="fas fa-shield-halved text-xs"></i>
+                  </span>
+                  <div className="text-start leading-tight min-w-0">
+                    <span className="block text-[11px] font-black text-slate-900 truncate">3D Secure</span>
+                    <span className="block text-[9.5px] font-semibold text-blue-700 truncate">PCI-DSS</span>
+                  </div>
+                </button>
 
-                {/* Troy */}
-                <div className="bg-white p-1 sm:p-2 rounded-lg sm:rounded-xl border border-slate-200/90 h-9 sm:h-12 flex items-center justify-center shadow-2xs select-none hover:border-amber-500 hover:shadow-sm transition duration-200" title="troy">
-                  <svg viewBox="0 0 100 60" className="h-full w-full max-h-6 sm:max-h-8">
-                    <text x="50" y="32" fill="#27272a" fontSize="28" fontWeight="950" fontStyle="italic" fontFamily='"Inter", sans-serif' textAnchor="middle" letterSpacing="-1">troy</text>
-                    <path d="M22 38 C 32 42, 68 42, 78 38" stroke="#F59E0B" strokeWidth="4.5" strokeLinecap="round" fill="none" />
-                  </svg>
-                </div>
-              </div>
-            </div>
+                {/* 3. KVKK 6698 */}
+                <button
+                  type="button"
+                  onClick={() => setActiveTrustModal(TRUST_DETAILS_MAP.kvkk)}
+                  className="bg-slate-50/70 hover:bg-white p-2.5 rounded-xl border border-slate-200/90 hover:border-indigo-600 h-14 flex items-center justify-center gap-2 transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500"
+                >
+                  <span className="w-7 h-7 rounded-lg bg-indigo-50 text-indigo-700 flex items-center justify-center shrink-0">
+                    <i className="fas fa-user-shield text-xs"></i>
+                  </span>
+                  <div className="text-start leading-tight min-w-0">
+                    <span className="block text-[11px] font-black text-slate-900 truncate">KVKK</span>
+                    <span className="block text-[9.5px] font-semibold text-indigo-700 truncate">
+                      {pick('قانون 6698', '6698 Uyumlu', 'Law 6698')}
+                    </span>
+                  </div>
+                </button>
 
-            {/* Row 2: Safety & Security Certificates (4 Badges in one row on mobile, 4 in grid on desktop) */}
-            <div className="bg-slate-50 border border-slate-200/70 p-3 sm:p-4 rounded-xl sm:rounded-2xl shadow-2xs hover:shadow-xs transition-all duration-300 flex flex-col justify-between">
-              <div className="flex items-center justify-between gap-2.5 sm:gap-4 mb-2.5">
-                <h3 className="text-xs sm:text-sm md:text-base font-black text-slate-800 tracking-wide flex items-center justify-center gap-1.5 select-none leading-tight">
-                  <span className="text-emerald-600"><i className="fas fa-stamp text-sm sm:text-base"></i></span>
-                  <span>{lang === 'ar' ? 'شهادات الجودة والحماية والاعتماد' : lang === 'en' ? 'Quality, Security & Trust Certificates' : 'Güvenlik ve Kalite Sertifikaları'}</span>
-                </h3>
-              </div>
-              
-              <div className="grid grid-cols-4 gap-2 sm:gap-3 w-full">
-                {/* TR GO */}
-                <div className="bg-white p-1 sm:p-2 rounded-lg sm:rounded-xl border border-slate-200/90 h-9 sm:h-12 flex items-center justify-center shadow-2xs select-none hover:border-cyan-500 hover:shadow-sm transition duration-200" title="TR-GO">
-                  <svg viewBox="0 0 100 45" className="h-full w-full max-h-6 sm:max-h-8">
-                    <g transform="translate(6, 4)">
-                      <circle cx="18" cy="18" r="15" fill="none" stroke="#0ea5e9" strokeWidth="2.5" />
-                      <circle cx="18" cy="18" r="11" fill="none" stroke="#22d3ee" strokeWidth="1" />
-                      <text x="16" y="24" fill="#0EA5E9" fontSize="11" fontWeight="950" fontFamily="sans-serif" textAnchor="middle">TR</text>
-                      <text x="16" y="13" fill="#0EA5E9" fontSize="6.5" fontWeight="950" fontFamily="sans-serif" textAnchor="middle">GO</text>
-                      <polygon points="27,11 28,13 30,13 28.5,14.5 29,16.5 27,15 25,16.5 25.5,14.5 24,13 26,13" fill="#0EA5E9" />
-                    </g>
-                    <text x="46" y="20" fill="#0ea5e9" fontSize="12" fontWeight="950" fontFamily="sans-serif">GÜVEN</text>
-                    <text x="46" y="32" fill="#4B5563" fontSize="7.5" fontWeight="700" fontFamily="sans-serif">DAMGASI</text>
-                  </svg>
-                </div>
-
-                {/* ETBIS */}
-                <div className="bg-white p-1 sm:p-2 rounded-lg sm:rounded-xl border border-slate-200/90 h-9 sm:h-12 flex items-center justify-center shadow-2xs select-none hover:border-red-500 hover:shadow-sm transition duration-200" title="ETBİS">
-                  <svg viewBox="0 0 100 45" className="h-full w-full max-h-6 sm:max-h-8">
-                    <g transform="translate(6, 4)" fill="#27272a">
-                      <rect width="36" height="36" rx="4" fill="#FFFFFF" stroke="#E2E8F0" strokeWidth="1" />
-                      <rect x="3" y="3" width="9" height="9" />
-                      <rect x="5" y="5" width="5" height="5" fill="#FFFFFF" />
-                      <rect x="24" y="3" width="9" height="9" />
-                      <rect x="26" y="5" width="5" height="5" fill="#FFFFFF" />
-                      <rect x="3" y="24" width="9" height="9" />
-                      <rect x="5" y="26" width="5" height="5" fill="#FFFFFF" />
-                      <rect x="15" y="4" width="6" height="3" />
-                      <rect x="15" y="9" width="3" height="6" />
-                      <rect x="4" y="15" width="6" height="3" />
-                      <rect x="24" y="15" width="3" height="6" />
-                      <rect x="15" y="24" width="6" height="3" />
-                      <rect x="24" y="24" width="9" height="9" fill="#E11D48" />
-                      <g transform="translate(14, 14)" fill="#E11D48">
-                        <path d="M1 1h1.5l1.5 4h3.5l1-3h-5.5" stroke="#E11D48" strokeWidth="1" strokeLinecap="round" strokeLinejoin="round" fill="none" />
-                        <circle cx="3.5" cy="6.5" r="1" />
-                        <circle cx="6.5" cy="6.5" r="1" />
-                      </g>
-                    </g>
-                    <text x="49" y="20" fill="#E11D48" fontSize="13" fontWeight="950" fontFamily="sans-serif">ETBİS</text>
-                    <text x="49" y="32" fill="#4B5563" fontSize="7.5" fontWeight="700" fontFamily="sans-serif">'e Kayıtlıdır.</text>
-                  </svg>
-                </div>
-
-                {/* ISO 27001 */}
-                <div className="bg-white p-1 sm:p-2 rounded-lg sm:rounded-xl border border-slate-200/90 h-9 sm:h-12 flex items-center justify-center shadow-2xs select-none hover:border-orange-500 hover:shadow-sm transition duration-200" title="ISO 27001">
-                  <svg viewBox="0 0 100 45" className="h-full w-full max-h-6 sm:max-h-8">
-                    <g transform="translate(6, 4)">
-                      <polygon points="18,4 21.5,10.5 28.5,11.5 23.5,16.5 25,23.5 18,20 11,23.5 12.5,16.5 7.5,11.5 14.5,10.5" fill="#3B82F6" />
-                      <circle cx="18" cy="18" r="9" fill="#18181b" />
-                      <text x="18" y="20.5" fill="#FFFFFF" fontSize="7.5" fontWeight="950" textAnchor="middle" fontFamily="sans-serif">ISO</text>
-                    </g>
-                    <text x="44" y="20" fill="#18181b" fontSize="10.5" fontWeight="950" fontFamily="sans-serif">ISO 27001</text>
-                    <text x="44" y="32" fill="#3B82F6" fontSize="7.5" fontWeight="700" fontFamily="sans-serif">SECURED</text>
-                  </svg>
-                </div>
-
-                {/* PCI DSS */}
-                <div className="bg-white p-1 sm:p-2 rounded-lg sm:rounded-xl border border-slate-200/90 h-9 sm:h-12 flex items-center justify-center shadow-2xs select-none hover:border-emerald-500 hover:shadow-sm transition duration-200" title="PCI DSS">
-                  <svg viewBox="0 0 100 45" className="h-full w-full max-h-6 sm:max-h-8">
-                    <g transform="translate(6, 4)">
-                      <circle cx="18" cy="18" r="14" fill="#10B981" />
-                      <circle cx="18" cy="18" r="12" fill="none" stroke="#FFFFFF" strokeWidth="1" strokeDasharray="2,2" />
-                      <path d="M12 18 L16 22 L24 13" stroke="#FFFFFF" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" fill="none" />
-                    </g>
-                    <text x="44" y="20" fill="#111827" fontSize="10.5" fontWeight="950" fontFamily="sans-serif">PCI-DSS</text>
-                    <text x="44" y="32" fill="#10B981" fontSize="7.5" fontWeight="700" fontFamily="sans-serif">COMPLIANT</text>
-                  </svg>
-                </div>
+                {/* 4. Official e-Fatura & Print Guarantee */}
+                <button
+                  type="button"
+                  onClick={() => setActiveTrustModal(TRUST_DETAILS_MAP.warranty)}
+                  className="bg-slate-50/70 hover:bg-white p-2.5 rounded-xl border border-slate-200/90 hover:border-orange-500 h-14 flex items-center justify-center gap-2 transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500"
+                >
+                  <span className="w-7 h-7 rounded-lg bg-orange-50 text-orange-600 flex items-center justify-center shrink-0">
+                    <i className="fas fa-file-invoice text-xs"></i>
+                  </span>
+                  <div className="text-start leading-tight min-w-0">
+                    <span className="block text-[11px] font-black text-slate-900 truncate">
+                      {pick('فاتورة رسمية', 'e-Fatura', 'e-Invoice')}
+                    </span>
+                    <span className="block text-[9.5px] font-semibold text-orange-700 truncate">
+                      {pick('ضمان طباعة', 'Kalite Garantisi', 'Print Guarantee')}
+                    </span>
+                  </div>
+                </button>
               </div>
             </div>
 
           </div>
         </div>
       </div>
-    </div>
+
+      {/* Interactive Payment & Trust Verification Modal */}
+      {activeTrustModal && (
+        <div
+          className="fixed inset-0 z-[99999] bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setActiveTrustModal(null)}
+        >
+          <div
+            className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 text-start space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className={`w-11 h-11 rounded-xl bg-slate-100 flex items-center justify-center text-lg shrink-0 ${activeTrustModal.accentColor}`}>
+                  <i className={`fas ${activeTrustModal.icon}`}></i>
+                </div>
+                <div>
+                  <h4 className="text-base font-extrabold text-slate-900 leading-snug">
+                    {pick(activeTrustModal.titleAr, activeTrustModal.titleTr, activeTrustModal.titleEn)}
+                  </h4>
+                  <p className="text-xs font-semibold text-slate-500 mt-0.5">
+                    {pick(activeTrustModal.subtitleAr, activeTrustModal.subtitleTr, activeTrustModal.subtitleEn)}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveTrustModal(null)}
+                aria-label={pick('إغلاق', 'Kapat', 'Close')}
+                className="w-8 h-8 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-500 flex items-center justify-center transition cursor-pointer shrink-0"
+              >
+                <i className="fas fa-times text-xs"></i>
+              </button>
+            </div>
+
+            <p className="text-xs sm:text-sm text-slate-700 leading-relaxed bg-slate-50 border border-slate-200/80 rounded-xl p-4">
+              {pick(activeTrustModal.detailsAr, activeTrustModal.detailsTr, activeTrustModal.detailsEn)}
+            </p>
+
+            {activeTrustModal.id === 'ssl' && typeof window !== 'undefined' && (
+              <div className="flex items-center justify-between text-xs bg-emerald-50 border border-emerald-200 rounded-xl px-3.5 py-2.5 text-emerald-800 font-bold">
+                <span>{pick('حالة الاتصال الحالي:', 'Mevcut Bağlantı:', 'Current Protocol:')}</span>
+                <span className="font-mono uppercase">{window.location.protocol.replace(':', '')} ✓</span>
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setActiveTrustModal(null)}
+                className="px-4 py-2 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100 transition cursor-pointer"
+              >
+                {pick('إغلاق', 'Kapat', 'Close')}
+              </button>
+              {setPage && (
+                <button
+                  type="button"
+                  onClick={() => navigateToPolicy(activeTrustModal.targetPage)}
+                  className="px-4 py-2 rounded-xl text-xs font-bold bg-orange-600 hover:bg-orange-700 text-white transition cursor-pointer flex items-center gap-1.5"
+                >
+                  <span>{pick(activeTrustModal.ctaAr, activeTrustModal.ctaTr, activeTrustModal.ctaEn)}</span>
+                  <i className={`fas fa-arrow-${isAr ? 'left' : 'right'} text-[10px]`}></i>
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </section>
   );
 });
 
@@ -387,17 +1528,21 @@ const SummerOfferWidget: React.FC<{ lang: Lang; onExploreClick?: () => void; sit
     return null;
   }
 
-  const badgeTitle = isAr ? (promos.summerOfferTitleAr || 'عرض الصيف') : (promos.summerOfferTitleTr || 'Yaz Fırsatı');
+  const activeSeason = getActiveSeasonalPromo('auto');
+  const isLegacySummer = !promos.summerOfferTitleAr || promos.summerOfferTitleAr.includes('عرض الصيف');
+  const badgeTitle = isAr
+    ? (!isLegacySummer ? promos.summerOfferTitleAr! : activeSeason.badgeAr)
+    : (!isLegacySummer && promos.summerOfferTitleTr ? promos.summerOfferTitleTr : activeSeason.badgeTr);
   const offerText = isAr 
-    ? (promos.summerOfferTextAr || 'خصم حقيقي 15% على كافة المطبوعات واللوحات الإعلانية وتصاميم الهوية + شحن مجاني لمرسين!')
-    : (promos.summerOfferTextTr || 'Tüm baskı ve tabela ürünlerinde %15 indirim + Mersin içi ücretsiz kargo!');
+    ? (!isLegacySummer && promos.summerOfferTextAr ? promos.summerOfferTextAr : activeSeason.announcementAr)
+    : (!isLegacySummer && promos.summerOfferTextTr ? promos.summerOfferTextTr : activeSeason.announcementTr);
 
   return (
-    <div className="bg-gradient-to-r from-amber-500 via-orange-500 to-amber-600 text-slate-950 shadow-md relative overflow-hidden border-b border-amber-400/40 py-3 px-4 z-20">
-      <div className="container mx-auto flex flex-col sm:flex-row items-center justify-between gap-3 text-center sm:text-start">
+    <div className="bg-gradient-to-r from-amber-500 via-orange-500 to-amber-600 text-slate-950 shadow-md relative overflow-hidden border-b border-amber-400/40 py-3 px-3 sm:px-5 lg:px-8 z-20">
+      <div className="w-full max-w-[1680px] mx-auto flex flex-col sm:flex-row items-center justify-between gap-3 text-center sm:text-start">
         <div className="flex items-center gap-2.5 text-xs sm:text-sm font-black text-slate-950">
           <span className="bg-slate-950 text-amber-400 text-[10px] sm:text-xs uppercase px-2.5 py-1 rounded-lg font-black tracking-wider shrink-0 flex items-center gap-1 shadow-xs">
-            <i className="fas fa-sun text-amber-400"></i>
+            <i className={`fas ${activeSeason.icon} text-amber-400`}></i>
             {badgeTitle}
           </span>
           <p className="leading-snug">
@@ -445,7 +1590,7 @@ const PromoBanner: React.FC<{ lang: Lang; siteConfig?: SiteConfig }> = React.mem
         <div className="absolute top-0 right-0 w-64 h-64 bg-white/10 rounded-full blur-3xl transform translate-x-1/2 -translate-y-1/2"></div>
         <div className="absolute bottom-0 left-0 w-64 h-64 bg-white/10 rounded-full blur-3xl transform -translate-x-1/2 translate-y-1/2"></div>
         
-        <div className="container mx-auto px-4 relative z-10 flex flex-col md:flex-row items-center justify-between gap-6 text-center md:text-start">
+        <div className="w-full max-w-[1680px] mx-auto px-3 sm:px-5 lg:px-8 relative z-10 flex flex-col md:flex-row items-center justify-between gap-6 text-center md:text-start">
             <div>
                 <h2 className="text-xl md:text-2xl font-extrabold mb-1.5 text-white">
                     {title}
@@ -479,7 +1624,7 @@ const HomeStatisticsWidget: React.FC<{ lang: Lang; siteConfig?: SiteConfig }> = 
 
   return (
     <div className="py-6 sm:py-8 bg-orange-50/60 text-slate-800 border-y border-orange-200/60 relative overflow-hidden">
-      <div className="container mx-auto px-2 sm:px-4 max-w-7xl relative z-10">
+      <div className="w-full max-w-[1680px] mx-auto px-3 sm:px-5 lg:px-8 relative z-10">
         <div className="grid grid-cols-4 gap-1.5 sm:gap-4 text-center">
           {(statsConfig.stats || []).map((st) => (
             <div key={st.id} className="p-2 sm:p-4 rounded-xl sm:rounded-2xl bg-white border border-orange-200/70 shadow-2xs transition hover:-translate-y-1">
@@ -508,21 +1653,25 @@ const HomeDynamicBanners: React.FC<{ lang: Lang; siteConfig?: SiteConfig; setPag
 
   return (
     <div className="py-10 bg-slate-50 border-b border-slate-200">
-      <div className="container mx-auto px-4 max-w-7xl">
+      <div className="w-full max-w-[1680px] mx-auto px-3 sm:px-5 lg:px-8">
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
           {banners.map((banner) => (
             <div
               key={banner.id}
-              className="relative rounded-2xl md:rounded-3xl overflow-hidden shadow-md h-44 sm:h-52 md:h-72 border border-slate-200 select-none"
+              className="relative rounded-2xl md:rounded-3xl overflow-hidden shadow-md h-44 sm:h-52 md:h-72 border border-slate-200 bg-slate-900 select-none"
             >
-              <img
-                src={banner.imageUrl}
-                alt={isAr ? banner.titleAr : banner.titleTr}
-                className="w-full h-full object-cover"
-                loading="lazy"
-                decoding="async"
-                referrerPolicy="no-referrer"
-              />
+              {banner.imageUrl?.trim() ? (
+                <img
+                  src={banner.imageUrl.trim()}
+                  alt={isAr ? banner.titleAr : banner.titleTr}
+                  className="w-full h-full object-cover"
+                  loading="lazy"
+                  decoding="async"
+                  referrerPolicy="no-referrer"
+                />
+              ) : (
+                <div className="w-full h-full bg-gradient-to-br from-slate-900 via-slate-800 to-amber-950" />
+              )}
               <div className="absolute inset-0 bg-gradient-to-t from-slate-950/95 via-slate-950/60 to-slate-950/15 flex flex-col justify-end p-4 sm:p-6 md:p-8 text-white">
                 {banner.badgeAr && (
                   <span className="inline-block px-2.5 py-0.5 md:px-3 md:py-1 bg-amber-500 text-slate-950 text-[10px] md:text-xs font-black rounded-lg w-fit mb-2 shadow-sm">
@@ -572,25 +1721,37 @@ const LatestProducts: React.FC<LatestProductsProps> = React.memo(({
 }) => {
     const { siteConfig } = useSiteConfig();
     const catalog = (products && products.length > 0) ? products : PRODUCTS_DB;
+    const mostReqControl = siteConfig?.recommendationsControl?.mostRequested;
+    const isSectionEnabled = mostReqControl ? mostReqControl.enabled !== false : true;
+    const maxDisplayCount = mostReqControl?.maxDisplayCount || 8;
+    const shortcutSkus: string[] = mostReqControl?.customSkus || [];
     const cmsItems = siteConfig?.mostRequested?.items || [];
 
     const seenIds = new Set<string>();
     const matchedProducts: Product[] = [];
 
-    // 1. First add CMS featured items from siteConfig
+    // 1. Resolve live shortcut SKUs from recommendationsControl.mostRequested directly against the master catalog
+    shortcutSkus.forEach((sku: string) => {
+        const found = catalog.find(p => p.id === sku || p.sku === sku || (p.id && String(p.id).toUpperCase() === String(sku).toUpperCase()));
+        if (found && !seenIds.has(found.id)) {
+            seenIds.add(found.id);
+            matchedProducts.push(found);
+        }
+    });
+
+    // 2. Resolve any legacy CMS featured item references directly against the master catalog (never using stale copied fields)
     if (cmsItems.length > 0) {
         cmsItems.forEach((item: any) => {
             const itemId = item.id || item.productId || item.sku;
             const found = catalog.find(p => p.id === itemId || p.sku === itemId || (p.id && String(p.id).toUpperCase() === String(itemId).toUpperCase()));
             if (found && !seenIds.has(found.id)) {
                 seenIds.add(found.id);
-                const enriched = item.badgeAr ? { ...found, marketingBadges: item.badgeAr } : found;
-                matchedProducts.push(enriched);
+                matchedProducts.push(found);
             }
         });
     }
 
-    // 2. Fill remaining slots if < 4
+    // 3. Fill remaining slots from master catalog if < 4
     if (matchedProducts.length < 4) {
         const defaultShowcaseIds = ['CYP', 'ROLLUP', 'MUG', 'LOGO', 'PAPER-BAG', 'KHT-SERIES', 'STICK-SUGAR', 'INVIT'];
         defaultShowcaseIds.forEach(id => {
@@ -601,7 +1762,7 @@ const LatestProducts: React.FC<LatestProductsProps> = React.memo(({
             }
         });
         for (const p of catalog) {
-            if (matchedProducts.length >= 8) break;
+            if (matchedProducts.length >= maxDisplayCount) break;
             if (!seenIds.has(p.id)) {
                 seenIds.add(p.id);
                 matchedProducts.push(p);
@@ -609,7 +1770,7 @@ const LatestProducts: React.FC<LatestProductsProps> = React.memo(({
         }
     }
 
-    const finalDisplay = matchedProducts;
+    const finalDisplay = matchedProducts.slice(0, maxDisplayCount);
 
     const [isLoading, setIsLoading] = useState(true);
 
@@ -620,8 +1781,10 @@ const LatestProducts: React.FC<LatestProductsProps> = React.memo(({
         return () => clearTimeout(timer);
     }, []);
 
+    if (!isSectionEnabled || finalDisplay.length === 0) return null;
+
     return (
-        <div className="container mx-auto px-4 mt-16 mb-12">
+        <div className="w-full max-w-[1680px] mx-auto px-3 sm:px-5 lg:px-8 mt-14 mb-12">
             <div className="text-center mb-10">
                 <h2 className="text-xl md:text-2xl font-extrabold text-slate-900 mb-2">
                     {lang === 'ar' ? 'الأكثر طلباً' : lang === 'en' ? 'Bestsellers' : 'En Çok Satanlar'}
@@ -633,8 +1796,8 @@ const LatestProducts: React.FC<LatestProductsProps> = React.memo(({
             </div>
 
             {isLoading ? (
-                <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 md:gap-6 animate-fade-in">
-                    {Array.from({ length: 4 }).map((_, i) => (
+                <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4 md:gap-5 animate-fade-in">
+                    {Array.from({ length: 5 }).map((_, i) => (
                         <div key={i} className="bg-white rounded-lg md:rounded-xl p-4 border border-gray-100 animate-pulse space-y-4">
                             <div className="h-48 md:h-60 bg-slate-200 rounded-lg w-full"></div>
                             <div className="h-4 bg-slate-200 rounded w-3/4"></div>
@@ -647,7 +1810,7 @@ const LatestProducts: React.FC<LatestProductsProps> = React.memo(({
                     ))}
                 </div>
             ) : (
-                <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 md:gap-6 animate-fade-in">
+                <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4 md:gap-5 animate-fade-in">
                     {finalDisplay.map(product => (
                         <ProductCard 
                             key={product.id} 
@@ -665,13 +1828,18 @@ const LatestProducts: React.FC<LatestProductsProps> = React.memo(({
             )}
 
             <div className="text-center mt-12">
-                <button 
-                    onClick={onViewAll}
-                    className="inline-flex items-center gap-2 bg-white border-2 border-orange-500 text-orange-600 px-8 py-2.5 rounded-full font-bold text-sm hover:bg-orange-600 hover:text-white transition-all duration-300 shadow-xs hover:shadow-md cursor-pointer"
+                <a 
+                    href={getCategoryUrl(0, lang)}
+                    onClick={(e) => {
+                        if (isModifiedClick(e)) return;
+                        e.preventDefault();
+                        onViewAll();
+                    }}
+                    className="inline-flex items-center gap-2 bg-white border-2 border-orange-500 text-orange-600 px-8 py-2.5 rounded-full font-bold text-sm hover:bg-orange-600 hover:text-white transition-all duration-300 shadow-xs hover:shadow-md cursor-pointer no-underline"
                 >
                     {lang === 'ar' ? 'عرض كل المنتجات' : lang === 'en' ? 'View All Products' : 'Tüm Ürünleri Gör'}
                     <i className={`fas ${lang === 'ar' ? 'fa-arrow-left' : 'fa-arrow-right'}`}></i>
-                </button>
+                </a>
             </div>
         </div>
     );

@@ -1,17 +1,18 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { Lang, Product, CartItem, User } from '../types';
 import { PRODUCTS_DB, CATEGORIES, INITIAL_STATIC_PRODUCTS } from '../constants';
-import { LogoVisualizer } from './LogoVisualizer';
 import { getProductRatingData, addProductReview } from '../ratings';
-import { saveUserToFirestore, saveDesignRequestToFirestore, saveProductToFirestore } from '../firebaseService';
+import { saveUserToFirestore, saveDesignRequestToFirestore, saveProductToFirestore, saveProductsBatchToFirestore } from '../firebaseService';
 import { ref, uploadBytes, getDownloadURL } from "firebase/storage";
 import { collection, addDoc } from "firebase/firestore";
 import { db, storage } from "../firebase";
 import { useCurrency } from '../CurrencyContext';
+import { useSiteConfig } from '../SiteConfigContext';
 import DpiCheckerBadge from './DpiCheckerBadge';
 import SEOHelmet from './SEOHelmet';
 import { uploadToCloudinary } from '../utils/cloudinary';
 import { authFetch } from '../utils/authFetch';
+import { parseProductDevNotesDirectives } from '../utils/productDevNotesEngine';
 import { 
   getProductMaterial, 
   getProductProductionDuration, 
@@ -22,13 +23,27 @@ import {
   getProductShippingInfo,
   isDigitalProduct,
   getProductSpecificationsList,
-  formatDurationWithShipping
+  formatDurationWithShipping,
+  getCleanVariantDisplayLabel,
+  hasDistinctVariantSizes,
+  getLocalizedProductDescriptions
 } from '../utils/productSpecs';
 import { getProductExtraDetails, getProductConceptBreakdown } from '../utils/productDetailsHelper';
 import { CuratedBundlesSection } from './CuratedBundlesSection';
 import { TrendyolProductCarousel } from './TrendyolProductCarousel';
 import { TrendyolProductDetailsSection } from './TrendyolProductDetailsSection';
 import ShippingDeliveryEstimateBox from './ShippingDeliveryEstimateBox';
+import { getProductDefaultImage, getSafeImageSrc, isPlaceholderImage, NO_IMAGE_PLACEHOLDER_SVG } from '../utils/productImageHelper';
+import { getProductDisplayOldPrice } from '../utils/productPricingHelper';
+import {
+  isQuantityOnlyVariant,
+  getProductQuantityVariantsInfo,
+  syncImageAcrossQuantityVariants,
+  findQuantitySiblingProducts,
+  findSameModelDifferentSizeProducts,
+} from '../utils/productQuantityFamily';
+import { ProductPromoBadgesStack } from './ProductPromoBadge';
+import { getCategoryUrl, getPageUrl, isModifiedClick } from '../utils/urlRoutes';
 import { 
   calculateBusinessDeliveryDate, 
   calculateCommercialShipping, 
@@ -203,7 +218,7 @@ const getProductSpecs = (productId: string, catId: number, isAr: boolean): strin
         "Dış hava koşullarına, neme ve direkt güneş ışığına tam dayanıklılık.",
         "50.000+ saat ömürlü yüksek parlaklıkta enerji tasarruflu LED aydınlatma.",
         "Rüzgara dayanıklı kalın metal konstrüksiyon ve akrilik gövde yapısı.",
-        "Milimetrik ölçü uyumu için CNC/Lazer hassas kesim teknolojisi."
+        "Milimetrik ölçü uyumu için yüksek hassasiyetli lazer kesim teknolojisi."
       ]
     },
     3: { // Stickers
@@ -322,12 +337,68 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
     setHasUnsavedAdminChanges(true);
   };
 
+  const [isDistributingPhoto, setIsDistributingPhoto] = useState<boolean>(false);
+
+  const quantityVariantsInfo = useMemo(
+    () => getProductQuantityVariantsInfo(product, isAr),
+    [product, isAr]
+  );
+
+  const quantitySiblingProducts = useMemo(
+    () => (isAdminUser && product ? findQuantitySiblingProducts(product, PRODUCTS_DB) : []),
+    [isAdminUser, product]
+  );
+
+  const sameModelDifferentSizeProducts = useMemo(
+    () => (isAdminUser && product ? findSameModelDifferentSizeProducts(product, PRODUCTS_DB) : []),
+    [isAdminUser, product]
+  );
+
+  const applyUnifiedMainImage = (nextMainUrl: string, nextGallery?: string[]) => {
+    setLiveProduct((prev) => {
+      const base = prev || initialProductProp;
+      const synced = syncImageAcrossQuantityVariants(base, nextMainUrl, nextGallery);
+      return synced;
+    });
+    setHasUnsavedAdminChanges(true);
+  };
+
+  const handleDistributeImageToSiblings = async (targets: Product[], label: string) => {
+    const activeUrl = (product?.image || imagesList[0] || '').trim();
+    if (!activeUrl || isPlaceholderImage(activeUrl) || targets.length === 0) return;
+    setIsDistributingPhoto(true);
+    setAdminSaveSuccessMsg('');
+    try {
+      const gallery = (product.images || []).filter((u) => u && !isPlaceholderImage(u));
+      const updatedBatch: Product[] = targets.map((t) =>
+        syncImageAcrossQuantityVariants(t, activeUrl, gallery.length > 0 ? gallery : [activeUrl])
+      );
+      await saveProductsBatchToFirestore(updatedBatch);
+      for (const up of updatedBatch) {
+        const idx = PRODUCTS_DB.findIndex((p) => p.id === up.id);
+        if (idx !== -1) PRODUCTS_DB[idx] = up;
+      }
+      window.dispatchEvent(new Event('alaa-products-updated'));
+      setAdminSaveSuccessMsg(
+        isAr
+          ? `✅ تم تعميم الصورة بنجاح على ${updatedBatch.length} منتج (${label}) وجميع أعدادها!`
+          : `✅ Görsel ${updatedBatch.length} ürüne (${label}) başarıyla uygulandı!`
+      );
+      setTimeout(() => setAdminSaveSuccessMsg(''), 4500);
+    } catch (err) {
+      console.error('Failed to distribute image to siblings:', err);
+      setActionError(isAr ? '⚠️ تعذّر تعميم الصورة على المنتجات المطابقة.' : '⚠️ Görsel dağıtılamadı.');
+    } finally {
+      setIsDistributingPhoto(false);
+    }
+  };
+
   const handleSaveAdminLiveProduct = async () => {
     if (!product) return;
     setIsSavingAdminChanges(true);
     setAdminSaveSuccessMsg('');
     try {
-      const cleanedProduct: Product = {
+      const baseCleaned: Product = {
         ...product,
         nameAr: (product.nameAr || '').trim() || 'منتج بدون اسم',
         nameTr: (product.nameTr || '').trim() || (product.nameAr || '').trim() || 'Ürünsüz',
@@ -335,6 +406,11 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
         prepTime: product.prepTime || product.productionDuration || undefined,
         productionDuration: product.prepTime || product.productionDuration || undefined,
       };
+      const cleanedProduct = syncImageAcrossQuantityVariants(
+        baseCleaned,
+        baseCleaned.image || '',
+        baseCleaned.images
+      );
       await saveProductToFirestore(cleanedProduct);
       const dbIdx = PRODUCTS_DB.findIndex(p => p.id === cleanedProduct.id);
       if (dbIdx !== -1) {
@@ -438,6 +514,7 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
   const [selectedDimensionType, setSelectedDimensionType] = useState<string>('');
   const [selectedPackQty, setSelectedPackQty] = useState<string>('');
   const [selectedFinishType, setSelectedFinishType] = useState<string>('سلفان مطفي فاخر');
+  const [selectedClothingSize, setSelectedClothingSize] = useState<string>('L');
   const [isOptionsDropdownOpen, setIsOptionsDropdownOpen] = useState(false);
   const [addedCrossSellId, setAddedCrossSellId] = useState<string | null>(null);
   const [downloadStatus, setDownloadStatus] = useState<string>('');
@@ -470,47 +547,24 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
     touchEndX.current = null;
   };
 
-  // Dynamic Image List for product gallery
-  const imagesList = React.useMemo(() => {
+  // Real uploaded images only (excludes placeholder SVGs)
+  const realImagesList = React.useMemo(() => {
     const list: string[] = [];
     if (safeProduct.images && safeProduct.images.length > 0) {
-      list.push(...safeProduct.images);
-    } else if (safeProduct.image) {
+      list.push(...safeProduct.images.filter((u) => u && !isPlaceholderImage(u)));
+    } else if (safeProduct.image && !isPlaceholderImage(safeProduct.image)) {
       list.push(safeProduct.image);
     }
     if (customGalleryImages.length > 0) {
-      list.push(...customGalleryImages);
+      list.push(...customGalleryImages.filter((u) => u && !isPlaceholderImage(u)));
     }
-    // High-resolution realistic photography mockups matching the category
-    if (list.length < 4) {
-      if (safeProduct.id === "LOGO" || safeProduct.catId === 1) {
-        list.push(
-          "https://images.unsplash.com/photo-1611162617213-7d7a39e9b1d7?auto=format&fit=crop&w=800&q=80",
-          "https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?auto=format&fit=crop&w=800&q=80",
-          "https://images.unsplash.com/photo-1542744094-3a31f272c490?auto=format&fit=crop&w=800&q=80"
-        );
-      } else if (safeProduct.catId === 14 || safeProduct.id === 'PAPER-BAG' || safeProduct.id === 'BOX-CARTON' || safeProduct.id === 'BOX-CUSTOM') {
-        list.push(
-          "https://images.unsplash.com/photo-1512909006721-3d6018887383?auto=format&fit=crop&w=800&q=80",
-          "https://images.unsplash.com/photo-1541256996761-85df2ea3154e?auto=format&fit=crop&w=800&q=80",
-          "https://images.unsplash.com/photo-1530587191325-3db32d826c18?auto=format&fit=crop&w=800&q=80"
-        );
-      } else if (safeProduct.catId === 2 || (safeProduct.id || '').toLowerCase().includes('tabela') || (safeProduct.id || '').toLowerCase().includes('neon')) {
-        list.push(
-          "https://images.unsplash.com/photo-1563245372-f21724e3856d?auto=format&fit=crop&w=800&q=80",
-          "https://images.unsplash.com/photo-1513519245088-0e12902e5a38?auto=format&fit=crop&w=800&q=80",
-          "https://images.unsplash.com/photo-1567446537708-ac4aa75c9c28?auto=format&fit=crop&w=800&q=80"
-        );
-      } else {
-        list.push(
-          "https://images.unsplash.com/photo-1588075592446-245ef79787f4?auto=format&fit=crop&w=800&q=80",
-          "https://images.unsplash.com/photo-1533750516457-a7f992034fec?auto=format&fit=crop&w=800&q=80",
-          "https://images.unsplash.com/photo-1586075010923-2dd4570fb338?auto=format&fit=crop&w=800&q=80"
-        );
-      }
-    }
-    return list.filter(Boolean);
+    return Array.from(new Set(list.filter(Boolean)));
   }, [safeProduct, customGalleryImages]);
+
+  // Dynamic Image List for product gallery (authentic uploaded images only; clean studio placeholder if none yet)
+  const imagesList = React.useMemo(() => {
+    return realImagesList.length > 0 ? realImagesList : [NO_IMAGE_PLACEHOLDER_SVG];
+  }, [realImagesList]);
 
   // Area Dimensions Popup Modal State
   const [isDimensionsModalOpen, setIsDimensionsModalOpen] = useState(false);
@@ -526,7 +580,7 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
   }, [isDimensionsModalOpen]);
   
   // Rating states
-  const [ratingData, setRatingData] = useState(() => getProductRatingData(safeProduct.id, lang));
+  const [ratingData, setRatingData] = useState(() => getProductRatingData(safeProduct.id, lang, safeProduct));
   const [userRating, setUserRating] = useState(5);
   const [userComment, setUserComment] = useState("");
   const [userName, setUserName] = useState("");
@@ -583,13 +637,18 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
   const displayMaterial = isDigital ? '' : getProductMaterial(safeProduct, selectedVariant, lang);
   const displayEbat = isDigital ? '' : getProductEbat(safeProduct, selectedVariant);
   const displayProductionDuration = getProductProductionDuration(safeProduct, selectedVariant, lang);
-  const activeUnitNote = selectedVariant?.unitNote || safeProduct.unitNote || safeProduct.note || '';
-  const qtyRule = getProductQuantityRule(activeUnitNote);
-  const effectivePricingMode = isMeterBasedProduct(safeProduct, selectedVariant) ? 'area' : 'unit';
+  const activeUnitNote = selectedVariant?.unitNote || selectedVariant?.nameAr || selectedVariant?.nameTr || safeProduct.unitNote || safeProduct.note || '';
+  const qtyRule = getProductQuantityRule(activeUnitNote, safeProduct.unitNote || safeProduct.note || '');
+  const devDirectives = useMemo(() => parseProductDevNotesDirectives(safeProduct), [safeProduct]);
+  const effectivePricingMode = isMeterBasedProduct(safeProduct, selectedVariant) || devDirectives.enableAreaCalculator ? 'area' : 'unit';
 
-  const technicalSpecifications = getProductSpecificationsList(safeProduct, selectedVariant, isAr);
-  const fileInstructions = getProductFileInstructions(safeProduct, selectedVariant, isAr);
-  const shippingInfo = isDigital ? null : getProductShippingInfo(safeProduct, selectedVariant, isAr);
+  const technicalSpecifications = useMemo(() => getProductSpecificationsList(safeProduct, selectedVariant, isAr), [safeProduct, selectedVariant, isAr]);
+  const fileInstructions = useMemo(() => getProductFileInstructions(safeProduct, selectedVariant, isAr), [safeProduct, selectedVariant, isAr]);
+  const shippingInfo = useMemo(() => (isDigital ? null : getProductShippingInfo(safeProduct, selectedVariant, isAr)), [isDigital, safeProduct, selectedVariant, isAr]);
+
+  const isWearableApparelProduct = devDirectives.enableSizes;
+  const [selectedDevColor, setSelectedDevColor] = useState<string>(() => devDirectives.colorOptions[0]?.code || 'أبيض');
+  const [customEngravingText, setCustomEngravingText] = useState<string>('');
 
   // Quantity always starts at 1 (1 pack = 1000 pieces for fixed packs, or 1 unit)
   const [quantity, setQuantity] = useState(1);
@@ -613,10 +672,12 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
   const [isCustomDesignOpen, setIsCustomDesignOpen] = useState(false);
   const [customFileName, setCustomFileName] = useState("");
 
-  // Delivery destination address state (reads from user profile if filled, no hardcoded Mersin/Toroslar)
+  // Delivery destination address state (reads from user profile or explicitly saved choice; empty if customer hasn't selected an address)
   const [destinationCity, setDestinationCity] = useState<string>(() => {
     if (currentUser?.city) return currentUser.city;
     try {
+      const savedCity = localStorage.getItem('alaa_selected_city');
+      if (savedCity) return savedCity;
       const storedUser = localStorage.getItem('alaa_logged_in_user');
       if (storedUser) {
         const parsed = JSON.parse(storedUser);
@@ -628,6 +689,8 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
   const [destinationDistrict, setDestinationDistrict] = useState<string>(() => {
     if (currentUser?.district) return currentUser.district;
     try {
+      const savedDistrict = localStorage.getItem('alaa_selected_district');
+      if (savedDistrict) return savedDistrict;
       const storedUser = localStorage.getItem('alaa_logged_in_user');
       if (storedUser) {
         const parsed = JSON.parse(storedUser);
@@ -638,8 +701,10 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
   });
 
   useEffect(() => {
-    setDestinationCity(currentUser?.city || '');
-    setDestinationDistrict(currentUser?.district || '');
+    if (currentUser?.city) {
+      setDestinationCity(currentUser.city);
+      setDestinationDistrict(currentUser.district || '');
+    }
   }, [currentUser?.city, currentUser?.district]);
 
   const [isCitySelectorOpen, setIsCitySelectorOpen] = useState(false);
@@ -665,13 +730,8 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
     return 'TR';
   }, [currentUser]);
 
-  // Unit label and Price per single unit calculation
-  const unitLabel = useMemo(() => {
-    if (effectivePricingMode === 'area') {
-      return isAr ? '/ م²' : '/ m²';
-    }
-    return '';
-  }, [effectivePricingMode, isAr]);
+  // Clean price display: hide "/ م²" unit suffix and "(سعر المتر المربع: ...)" subtext per merchant preference
+  const unitLabel = '';
 
   const pricePerPiece = useMemo(() => {
     const baseP = selectedVariant?.price || safeProduct.price || 150;
@@ -684,15 +744,7 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
     return baseP;
   }, [effectivePricingMode, qtyRule, selectedVariant, safeProduct.price]);
 
-  const pricePerUnitSubtext = useMemo(() => {
-    if (effectivePricingMode === 'area') {
-      const baseP = selectedVariant?.price || safeProduct.price || 150;
-      return isAr
-        ? `(سعر المتر المربع: ${baseP} TL / m²)`
-        : `(m² birim fiyatı: ${baseP} TL / m²)`;
-    }
-    return null;
-  }, [effectivePricingMode, selectedVariant, safeProduct.price, isAr]);
+  const pricePerUnitSubtext: string | null = null;
 
   // Dynamic calculation: Total delivery time = Production Days + Transit Days (Weekend-Aware: Arab skips Fridays, TR/Western skips Saturdays & Sundays)
   const shippingCalculation = useMemo(() => {
@@ -808,14 +860,20 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
     setCustomFileData("");
     setUploadedFileObj(null);
     setDesignRequestNotes("");
-    setRatingData(getProductRatingData(product.id, lang));
+    setRatingData(getProductRatingData(product.id, lang, product));
     setQuantity(1);
     setRatingSuccess(false);
     setUserComment("");
     setUserName("");
-    // Scroll to top of page on load
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  }, [product?.id, lang]);
+    // Scroll to top of page immediately on product switch for snappy navigation
+    window.scrollTo({ top: 0, left: 0, behavior: 'instant' as ScrollBehavior });
+  }, [product, lang]);
+
+  useEffect(() => {
+    const refreshRatings = () => setRatingData(getProductRatingData(product.id, lang, product));
+    window.addEventListener('rating-updated', refreshRatings);
+    return () => window.removeEventListener('rating-updated', refreshRatings);
+  }, [product, lang]);
 
   // Sync state with prefilled values
   useEffect(() => {
@@ -830,14 +888,28 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
     }
   }, [safeProduct]);
 
-  // Calculate price with reliable fallback
-  const getBasePrice = () => {
-    if (selectedVariant && selectedVariant.price && selectedVariant.price > 0) return selectedVariant.price;
-    if (safeProduct.variants && safeProduct.variants.length > 0) {
-      const vWithPrice = safeProduct.variants.find((v: any) => v.price && v.price > 0);
-      if (vWithPrice) return vWithPrice.price;
+  // Calculate price with reliable numeric parsing
+  const parseNumericPrice = (val: any): number => {
+    if (typeof val === 'number' && !isNaN(val)) return val;
+    if (typeof val === 'string') {
+      const cleaned = val.replace(/[^\d.]/g, '');
+      const n = parseFloat(cleaned);
+      if (!isNaN(n)) return n;
     }
-    if (safeProduct.price && safeProduct.price > 0) return safeProduct.price;
+    return 0;
+  };
+
+  const getBasePrice = () => {
+    const varP = parseNumericPrice(selectedVariant?.price);
+    if (varP > 0) return varP;
+    if (safeProduct.variants && safeProduct.variants.length > 0) {
+      for (const v of safeProduct.variants) {
+        const vp = parseNumericPrice(v.price);
+        if (vp > 0) return vp;
+      }
+    }
+    const prodP = parseNumericPrice(safeProduct.price);
+    if (prodP > 0) return prodP;
     return 150; // Fallback to avoid 0 TL bug
   };
 
@@ -910,13 +982,35 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
     const packNote = qtyRule.isFixedPack
       ? (isAr ? `📦 باقة (${totalPackPieces} قطعة)` : `📦 Paket (${totalPackPieces} Adet)`)
       : '';
-    const finalNote = [packNote, combinedNote].filter(Boolean).join(' | ');
+    const clothingSizeLabel = isWearableApparelProduct
+      ? (selectedClothingSize === 'MIX'
+          ? (isAr ? '👕 المقاس: تشكيلة مقاسات (يكتب التوزيع في الملاحظات)' : '👕 Beden: Karışık Beden (Notlarda belirtilecek)')
+          : (isAr ? `👕 المقاس: ${selectedClothingSize}` : `👕 Beden: ${selectedClothingSize}`))
+      : '';
+    const devColorLabel = devDirectives.enableColors && selectedDevColor
+      ? (isAr ? `🎨 اللون: ${selectedDevColor}` : `🎨 Renk: ${selectedDevColor}`)
+      : '';
+    const customTextLabel = devDirectives.enableCustomTextInput && customEngravingText.trim()
+      ? (isAr ? `✍️ النص المطلوب: ${customEngravingText.trim()}` : `✍️ Yazılacak Metin: ${customEngravingText.trim()}`)
+      : '';
+    const finalNote = [clothingSizeLabel, devColorLabel, customTextLabel, packNote, combinedNote].filter(Boolean).join(' | ');
+
+    const baseVariantLabel = selectedVariant ? getCleanVariantDisplayLabel(selectedVariant, product, isAr) : '';
+    const apparelSizeSuffix = isWearableApparelProduct
+      ? (selectedClothingSize === 'MIX'
+          ? (isAr ? 'مقاسات مشكلة' : 'Karışık Beden')
+          : `${isAr ? 'مقاس' : 'Beden'}: ${selectedClothingSize}`)
+      : '';
+    const colorSuffix = devDirectives.enableColors && selectedDevColor
+      ? `${isAr ? 'لون' : 'Renk'}: ${selectedDevColor}`
+      : '';
+    const finalVariantName = [baseVariantLabel, apparelSizeSuffix, colorSuffix].filter(Boolean).join(' — ') || undefined;
 
     const item: CartItem = {
       id: `CART-${Date.now()}`,
       productId: product.id,
       productName: isAr ? product.nameAr : product.nameTr,
-      variantName: selectedVariant ? (isAr ? selectedVariant.nameAr : selectedVariant.nameTr) : undefined,
+      variantName: finalVariantName,
       price: effectiveUnitPrice,
       unitPrice: effectiveUnitPrice,
       totalPrice: totalCost,
@@ -1001,7 +1095,7 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
 
     addProductReview(product.id, finalName, userRating, userComment.trim(), lang, reviewImage || undefined);
 
-    setRatingData(getProductRatingData(product.id, lang));
+    setRatingData(getProductRatingData(product.id, lang, product));
     setRatingSuccess(true);
     setUserComment("");
     setReviewImage("");
@@ -1034,50 +1128,72 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
     'STAMP': ['RECEIPT', 'NFC-CARD', 'LETTERHEAD']
   };
 
-  // 1. منتجات مشابهة (Similar Products: Same Category or Parallel Category)
+  const { siteConfig } = useSiteConfig();
+
+  // Helper to resolve shortcut SKUs live from the primary catalog without duplicates
+  const resolveShortcutProducts = (
+    sectionKey: 'similarProducts' | 'inspiredByInterests' | 'shoppersAlsoViewed',
+    fallbackCandidates: Product[]
+  ): Product[] => {
+    const widgetCfg = siteConfig?.recommendationsControl?.[sectionKey];
+    if (widgetCfg && widgetCfg.enabled === false) return [];
+    const maxCount = widgetCfg?.maxDisplayCount || 10;
+    const customSkus = widgetCfg?.customSkus || [];
+
+    const seen = new Set<string>([product.id]);
+    const resolved: Product[] = [];
+
+    for (const sku of customSkus) {
+      const found = PRODUCTS_DB.find(
+        p => p.id === sku || p.sku === sku || String(p.id).toUpperCase() === String(sku).toUpperCase()
+      );
+      if (found && !seen.has(found.id)) {
+        seen.add(found.id);
+        resolved.push(found);
+      }
+    }
+
+    for (const candidate of fallbackCandidates) {
+      if (resolved.length >= maxCount) break;
+      if (candidate && !seen.has(candidate.id)) {
+        seen.add(candidate.id);
+        resolved.push(candidate);
+      }
+    }
+
+    return resolved.slice(0, maxCount);
+  };
+
+  // 1. منتجات مشابهة (Similar Products: Shortcut references + Same Category fallback)
   const similarProducts = useMemo(() => {
     const sameCat = PRODUCTS_DB.filter(p => p.catId === product.catId && p.id !== product.id);
-    if (sameCat.length >= 6) return sameCat.slice(0, 10);
     const fallback = PRODUCTS_DB.filter(p => p.id !== product.id && !sameCat.some(s => s.id === p.id));
-    return [...sameCat, ...fallback].slice(0, 10);
-  }, [product.catId, product.id]);
+    return resolveShortcutProducts('similarProducts', [...sameCat, ...fallback]);
+  }, [product.catId, product.id, siteConfig]);
 
-  // 2. قطع من وحي اهتماماتك (Inspired by your interests: Complementary + Cross-Category)
+  // 2. قطع من وحي اهتماماتك (Inspired by your interests: Shortcut references + Complementary fallback)
   const inspiredProducts = useMemo(() => {
     const recommendedIds = complementaryMap[product.id] || ['PAPER-BAG', 'STAMP', 'VINIL-SERIES', 'NEON-CUST'];
     const matched = PRODUCTS_DB.filter(p => recommendedIds.includes(p.id) && p.id !== product.id);
     const otherProducts = PRODUCTS_DB.filter(p => p.id !== product.id && !matched.some(m => m.id === p.id));
-    return [...matched, ...otherProducts].slice(0, 10);
-  }, [product.id]);
+    return resolveShortcutProducts('inspiredByInterests', [...matched, ...otherProducts]);
+  }, [product.id, siteConfig]);
 
-  // 3. ما شاهده المتسوقون أيضاً (What Shoppers Also Viewed: Top trending catalog items)
+  // 3. ما شاهده المتسوقون أيضاً (What Shoppers Also Viewed: Shortcut references + Catalog fallback)
   const shoppersAlsoViewedProducts = useMemo(() => {
-    const shuffled = PRODUCTS_DB.filter(p => p.id !== product.id);
-    return shuffled.slice(0, 10);
-  }, [product.id]);
+    const others = PRODUCTS_DB.filter(p => p.id !== product.id);
+    return resolveShortcutProducts('shoppersAlsoViewed', others);
+  }, [product.id, siteConfig]);
 
   // Legacy reference compatibility
   const relatedProducts = similarProducts;
 
   // Robust bilingual description resolution: Prioritize selected variant's description if available!
-  const resolvedDesc = (() => {
-    const targetObj = (selectedVariant && (selectedVariant.descAr || selectedVariant.descTr)) ? selectedVariant : product;
-    if (isAr) {
-      return targetObj.descAr || targetObj.descTr || product.descAr || product.descTr || '';
-    }
-    const arabicRegex = /[\u0600-\u06FF]/;
-    if (targetObj.descTr && !arabicRegex.test(targetObj.descTr)) {
-      return targetObj.descTr;
-    }
-    if (product.descTr && !arabicRegex.test(product.descTr)) {
-      return product.descTr;
-    }
-    const staticItem = INITIAL_STATIC_PRODUCTS.find(p => p.id === product.id);
-    if (staticItem?.descTr && !arabicRegex.test(staticItem.descTr)) {
-      return staticItem.descTr;
-    }
-    return targetObj.descAr || product.descTr || 'Yüksek kaliteli malzeme ve profesyonel baskı standartları ile işletmenize özel üretilmektedir.';
-  })();
+  const localizedDescriptions = useMemo(
+    () => getLocalizedProductDescriptions(safeProduct, selectedVariant, lang),
+    [safeProduct, selectedVariant, lang]
+  );
+  const resolvedDesc = localizedDescriptions.shortDesc;
 
   // Marketing Badges flags (controlled manually by merchant in Admin panel)
   const isFreeShipping = Boolean(product.freeShipping);
@@ -1085,7 +1201,7 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
   const isAdvantageous = Boolean(product.isAdvantageous);
 
   return (
-    <div className="w-full max-w-[1400px] mx-auto px-2.5 sm:px-6 lg:px-8 pt-1.5 md:pt-6 pb-20 md:pb-12 font-sans relative">
+    <div className="w-full max-w-[1680px] mx-auto px-2.5 sm:px-5 lg:px-8 pt-1.5 md:pt-6 pb-20 md:pb-12 font-sans relative">
       
       {/* 🚀 Dynamic SEO Metadata for Product Page */}
       <SEOHelmet
@@ -1102,12 +1218,12 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
       {/* STICKY TOP HEADER ON SCROLL (Desktop only - hidden when inside Admin Live Preview Modal to avoid overlapping top bar) */}
       {showStickyHeader && !isAdminLiveView && (
         <div className="hidden md:block fixed top-[60px] sm:top-[68px] md:top-[76px] left-0 right-0 z-[90] bg-white/95 backdrop-blur-md border-b border-slate-200 shadow-md py-2 px-3 md:px-6 transition-all duration-300 animate-fade-in">
-          <div className="max-w-7xl mx-auto flex items-center justify-between gap-2.5">
+          <div className="w-full max-w-[1680px] mx-auto flex items-center justify-between gap-2.5">
             
             {/* Right: Product Image + Title + Price */}
             <div className="flex items-center gap-2.5 min-w-0">
               <img 
-                src={product.image} 
+                src={getProductDefaultImage(product)} 
                 alt={isAr ? product.nameAr : product.nameTr} 
                 className="w-9 h-9 md:w-10 md:h-10 object-cover rounded-lg border border-slate-200 shrink-0" loading="lazy" decoding="async" />
               <div className="min-w-0">
@@ -1350,26 +1466,45 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
 
       {/* 1. Breadcrumbs */}
       <nav className="hidden md:flex items-center gap-2 text-xs text-slate-500 mb-4 bg-white p-3 rounded-xl border border-slate-200 shadow-2xs flex-wrap">
-        <button onClick={() => setPage('home')} className="hover:text-orange-600 transition">
+        <a
+          href={getPageUrl('home', lang)}
+          onClick={(e) => {
+            if (isModifiedClick(e)) return;
+            e.preventDefault();
+            setPage('home');
+          }}
+          className="hover:text-orange-600 transition no-underline text-slate-500"
+        >
           <i className="fas fa-home mr-1"></i>
           {isAr ? 'الرئيسية' : 'Ana Sayfa'}
-        </button>
+        </a>
         <i className={`fas fa-chevron-${isAr ? 'left' : 'right'} text-[10px] text-slate-300`}></i>
-        <button onClick={() => { setPage('shop'); }} className="hover:text-orange-600 transition">
+        <a
+          href={getPageUrl('shop', lang)}
+          onClick={(e) => {
+            if (isModifiedClick(e)) return;
+            e.preventDefault();
+            setPage('shop');
+          }}
+          className="hover:text-orange-600 transition no-underline text-slate-500"
+        >
           {isAr ? 'المتجر' : 'Mağaza'}
-        </button>
+        </a>
         {categoryName && (
           <>
             <i className={`fas fa-chevron-${isAr ? 'left' : 'right'} text-[10px] text-slate-300`}></i>
-            <button 
-              onClick={() => {
+            <a
+              href={getCategoryUrl(product.catId, lang)}
+              onClick={(e) => {
+                if (isModifiedClick(e)) return;
+                e.preventDefault();
                 window.dispatchEvent(new CustomEvent('alaa-select-category', { detail: product.catId }));
                 setPage('shop');
-              }} 
-              className="hover:text-orange-600 transition text-slate-500 font-medium truncate"
+              }}
+              className="hover:text-orange-600 transition text-slate-500 font-medium truncate no-underline"
             >
               {categoryName}
-            </button>
+            </a>
           </>
         )}
         <i className={`fas fa-chevron-${isAr ? 'left' : 'right'} text-[10px] text-slate-300`}></i>
@@ -1392,12 +1527,12 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
               </div>
               <div className="flex flex-wrap gap-1.5">
                 {[
-                  { key: 'bestSeller' as const, labelAr: '🔥 الأكثر طلباً', labelTr: '🔥 Çok Satan', active: product.bestSeller !== false },
-                  { key: 'fastDelivery' as const, labelAr: '⚡ توصيل سريع', labelTr: '⚡ Hızlı Teslimat', active: Boolean(product.fastDelivery) },
-                  { key: 'freeShipping' as const, labelAr: '📦 شحن مجاني', labelTr: '📦 Kargo Bedava', active: Boolean(product.freeShipping) },
-                  { key: 'localProduction' as const, labelAr: '🇹🇷 إنتاج محلي', labelTr: '🇹🇷 Yerli Üretim', active: Boolean(product.localProduction) },
-                  { key: 'hasCoupon' as const, labelAr: '🏷️ منتج بكوبون', labelTr: '🏷️ Kuponlu', active: Boolean(product.hasCoupon) },
-                  { key: 'isAdvantageous' as const, labelAr: '⭐ منتج مميز', labelTr: '⭐ Avantajlı', active: Boolean(product.isAdvantageous) },
+                  { key: 'bestSeller' as const, labelAr: 'الأكثر طلباً', labelTr: 'Çok Satan', active: Boolean(product.bestSeller) },
+                  { key: 'fastDelivery' as const, labelAr: 'توصيل سريع', labelTr: 'Hızlı Teslimat', active: Boolean(product.fastDelivery) },
+                  { key: 'freeShipping' as const, labelAr: 'شحن مجاني', labelTr: 'Kargo Bedava', active: Boolean(product.freeShipping) },
+                  { key: 'localProduction' as const, labelAr: 'إنتاج ورشتنا', labelTr: 'Yerli Üretim', active: Boolean(product.localProduction) },
+                  { key: 'hasCoupon' as const, labelAr: 'فرصة كوبون', labelTr: 'Kuponlu', active: Boolean(product.hasCoupon) },
+                  { key: 'isAdvantageous' as const, labelAr: 'سعر مميز', labelTr: 'Avantajlı', active: Boolean(product.isAdvantageous) },
                 ].map((badge) => (
                   <button
                     key={badge.key}
@@ -1413,6 +1548,27 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
                     <i className={`fas ${badge.active ? 'fa-check text-emerald-400' : 'fa-plus text-slate-300'} text-[9px]`}></i>
                   </button>
                 ))}
+              </div>
+
+              {/* Synced Custom Marketing Badge Text (same field shown on cards & product page) */}
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="text"
+                  value={product.marketingBadges || ''}
+                  onChange={(e) => updateLiveField('marketingBadges', e.target.value)}
+                  placeholder={isAr ? 'شارة ترويجية مخصصة (مثال: تريند إنستغرام #1 أو جودة ملكية VIP)...' : 'Özel promosyon rozeti (örn. Instagram Trendi #1)...'}
+                  className="flex-1 bg-white border border-amber-300 rounded-xl px-2.5 py-1.5 text-[11px] font-bold text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-orange-500"
+                />
+                {product.marketingBadges && (
+                  <button
+                    type="button"
+                    onClick={() => updateLiveField('marketingBadges', '')}
+                    className="px-2 py-1.5 rounded-xl bg-white hover:bg-rose-50 border border-amber-300 text-slate-500 hover:text-rose-600 text-[10px] font-bold cursor-pointer"
+                    title={isAr ? 'مسح الشارة' : 'Temizle'}
+                  >
+                    <i className="fas fa-times"></i>
+                  </button>
+                )}
               </div>
 
               {/* Direct Main & Multi-Image URL & Upload */}
@@ -1431,7 +1587,7 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
                     type="url"
                     value={product.image || ''}
                     onChange={(e) => {
-                      updateLiveField('image', e.target.value);
+                      applyUnifiedMainImage(e.target.value);
                       setActiveImageIndex(0);
                     }}
                     placeholder={isAr ? 'ضع رابط صورة أو ارفع صورك..' : 'Görsel URL veya Yükle...'}
@@ -1466,12 +1622,13 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
                               if (url) uploadedUrls.push(url);
                             }
                           }
-                          const existingImages = product.images && product.images.length > 0 ? product.images : (product.image ? [product.image] : []);
+                          const existingImages = (product.images && product.images.length > 0 ? product.images : (product.image ? [product.image] : []))
+                            .filter((u) => u && !isPlaceholderImage(u));
                           const combined = Array.from(new Set([...existingImages, ...uploadedUrls]));
-                          updateLiveField('images', combined);
-                          if (!product.image && combined[0]) {
-                            updateLiveField('image', combined[0]);
-                          }
+                          const nextMain = (!product.image || isPlaceholderImage(product.image))
+                            ? (combined[0] || product.image || '')
+                            : product.image;
+                          applyUnifiedMainImage(nextMain, combined);
                           setActiveImageIndex(0);
                         } finally {
                           setIsUploadingAdminMainImage(false);
@@ -1481,16 +1638,78 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
                   </label>
                 </div>
 
+                {/* Quantity-Tier Automatic Photo Sharing Indicator & Sibling Distribution */}
+                {(quantityVariantsInfo.hasQuantityVariants || quantitySiblingProducts.length > 0 || sameModelDifferentSizeProducts.length > 0) && (
+                  <div className="bg-emerald-50/90 border border-emerald-200 rounded-xl p-2.5 space-y-2 text-[11px]">
+                    {quantityVariantsInfo.hasQuantityVariants && (
+                      <div className="flex items-start gap-2 text-emerald-900 font-bold leading-snug">
+                        <i className="fas fa-link text-emerald-600 mt-0.5 shrink-0"></i>
+                        <span>
+                          {isAr
+                            ? `منتج واحد بـ ${quantityVariantsInfo.quantityVariants.length} أعداد (${quantityVariantsInfo.labels.join(' • ')}) — الصورة تُطبّق تلقائياً على جميع هذه الأعداد معاً.`
+                            : `${quantityVariantsInfo.quantityVariants.length} adet seçeneği (${quantityVariantsInfo.labels.join(' • ')}) tek ürün olarak algılandı — görsel tüm adetlere otomatik uygulanır.`}
+                        </span>
+                      </div>
+                    )}
+
+                    {((product.image && !isPlaceholderImage(product.image)) || imagesList.some((u) => !isPlaceholderImage(u))) &&
+                      (quantitySiblingProducts.length > 0 || sameModelDifferentSizeProducts.length > 0) && (
+                        <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-emerald-200/70">
+                          {quantitySiblingProducts.length > 0 && (
+                            <button
+                              type="button"
+                              disabled={isDistributingPhoto}
+                              onClick={() =>
+                                handleDistributeImageToSiblings(
+                                  quantitySiblingProducts,
+                                  isAr ? 'نفس المنتج بأعداد أخرى' : 'Aynı Ürün Farklı Adetler'
+                                )
+                              }
+                              className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[10px] font-black flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50"
+                            >
+                              <i className={`fas ${isDistributingPhoto ? 'fa-spinner fa-spin' : 'fa-copy'}`}></i>
+                              <span>
+                                {isAr
+                                  ? `تعميم الصورة على ${quantitySiblingProducts.length} منتج مطابق (فرق العدد فقط)`
+                                  : `Aynı ürüne (${quantitySiblingProducts.length}) uygula`}
+                              </span>
+                            </button>
+                          )}
+                          {sameModelDifferentSizeProducts.length > 0 && (
+                            <button
+                              type="button"
+                              disabled={isDistributingPhoto}
+                              onClick={() =>
+                                handleDistributeImageToSiblings(
+                                  sameModelDifferentSizeProducts,
+                                  isAr ? 'نفس الموديل بمقاسات أخرى' : 'Aynı Model Farklı Ebatlar'
+                                )
+                              }
+                              className="px-2.5 py-1 bg-white hover:bg-emerald-100 text-emerald-800 border border-emerald-300 rounded-lg text-[10px] font-black flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50"
+                            >
+                              <i className={`fas ${isDistributingPhoto ? 'fa-spinner fa-spin' : 'fa-layer-group'}`}></i>
+                              <span>
+                                {isAr
+                                  ? `تعميم على نفس الموديل بكل المقاسات (${sameModelDifferentSizeProducts.length})`
+                                  : `Aynı model tüm ebatlara (${sameModelDifferentSizeProducts.length})`}
+                              </span>
+                            </button>
+                          )}
+                        </div>
+                      )}
+                  </div>
+                )}
+
                 {/* Multi-Image Gallery Thumbnails & Quick Delete */}
                 {imagesList.length > 0 && (
                   <div className="flex items-center gap-1.5 overflow-x-auto pt-1 pb-1 scrollbar-thin">
                     {imagesList.map((imgUrl, idx) => (
                       <div key={idx} className="relative group shrink-0">
                         <img
-                          src={imgUrl}
+                          src={getSafeImageSrc(imgUrl)}
                           alt={`Gallery ${idx + 1}`}
                           onClick={() => {
-                            updateLiveField('image', imgUrl);
+                            applyUnifiedMainImage(imgUrl);
                             setActiveImageIndex(idx);
                           }}
                           className={`w-11 h-11 rounded-lg object-cover border-2 cursor-pointer transition ${
@@ -1505,10 +1724,8 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
                             onClick={(ev) => {
                               ev.stopPropagation();
                               const filtered = imagesList.filter((_, i) => i !== idx);
-                              updateLiveField('images', filtered);
-                              if (product.image === imgUrl && filtered[0]) {
-                                updateLiveField('image', filtered[0]);
-                              }
+                              const nextMain = product.image === imgUrl ? (filtered[0] || '') : (product.image || '');
+                              applyUnifiedMainImage(nextMain, filtered);
                               setActiveImageIndex(0);
                             }}
                             className="absolute -top-1 -end-1 w-4 h-4 bg-rose-600 hover:bg-rose-700 text-white rounded-full flex items-center justify-center text-[9px] font-black shadow-xs cursor-pointer"
@@ -1531,39 +1748,20 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
             onTouchEnd={handleTouchEnd}
           >
             <img 
-              src={imagesList[activeImageIndex] || selectedVariant?.image || product.image} 
+              src={getSafeImageSrc(
+                (!isQuantityOnlyVariant(selectedVariant, product) && !isPlaceholderImage(selectedVariant?.image)
+                  ? selectedVariant?.image
+                  : undefined) ||
+                imagesList[activeImageIndex] ||
+                (!isPlaceholderImage(selectedVariant?.image) ? selectedVariant?.image : undefined),
+                NO_IMAGE_PLACEHOLDER_SVG
+              )} 
               alt={isAr ? (selectedVariant?.nameAr ? `${product.nameAr} - ${selectedVariant.nameAr}` : product.nameAr) : product.nameTr} 
-              className="w-full h-full object-cover group-hover:scale-105 transition duration-300 pointer-events-none" loading="lazy" decoding="async" />
+              className="w-full h-full object-contain bg-slate-50 group-hover:scale-105 transition duration-300 pointer-events-none" loading="lazy" decoding="async" />
 
-            {/* Top-Start Badges (Controlled by Admin: الأكثر طلباً, توصيل سريع, شحن مجاني, إنتاج محلي) */}
-            <div className="absolute top-2.5 start-2.5 flex flex-col gap-1.5 items-start z-10 pointer-events-none">
-              {(product.bestSeller || product.bestSeller === undefined) && (
-                <div className="bg-orange-600/95 text-white text-[10px] font-black px-2.5 py-1 rounded-md flex items-center gap-1.5 shadow-md tracking-wider">
-                  <i className="fas fa-fire text-[10px]"></i>
-                  <span>{isAr ? 'الأكثر طلباً' : 'ÇOK SATAN'}</span>
-                </div>
-              )}
-
-              {(product.fastDelivery || product.prepTime?.includes('1')) && (
-                <div className="bg-amber-600/95 text-white text-[10px] font-black px-2.5 py-1 rounded-md flex items-center gap-1.5 shadow-md tracking-wider border border-amber-500/50">
-                  <i className="fas fa-bolt text-[10px]"></i>
-                  <span>{isAr ? 'توصيل سريع' : 'HIZLI TESLİMAT'}</span>
-                </div>
-              )}
-
-              {isFreeShipping && (
-                <div className="bg-emerald-600/95 text-white text-[10px] font-black px-2.5 py-1 rounded-md flex items-center gap-1.5 shadow-md tracking-wider">
-                  <i className="fas fa-box-open text-[10px] text-white"></i>
-                  <span>{isAr ? 'شحن مجاني' : 'KARGO BEDAVA'}</span>
-                </div>
-              )}
-
-              {product.localProduction && (
-                <div className="bg-red-600/95 text-white text-[10px] font-black px-2.5 py-1 rounded-md flex items-center gap-1.5 shadow-md tracking-wider border border-red-500/50">
-                  <i className="fas fa-award text-[10px]"></i>
-                  <span>{isAr ? 'إنتاج محلي' : 'YERLİ ÜRETİM'}</span>
-                </div>
-              )}
+            {/* Top-Start Synced Promotional Badges (Single Source of Truth — Identical to Store Cards) */}
+            <div className="absolute top-3 start-3 z-20 max-w-[calc(100%-4rem)] pointer-events-none">
+              <ProductPromoBadgesStack product={product} lang={lang} size="lg" maxBadges={2} />
             </div>
 
             {/* Top-End Floating Circular Action Buttons */}
@@ -1626,52 +1824,39 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
             </button>
           )}
 
-          {/* Thumbnail row matching image_0d31c698.png with video thumbnail (Desktop only) */}
-          <div className="hidden md:flex items-center gap-2 overflow-x-auto py-1 scrollbar-none">
-            {imagesList.slice(0, 5).map((imgUrl, idx) => {
-              const isActive = activeImageIndex === idx;
-              return (
+          {/* Thumbnail row: only displayed when there are multiple real uploaded images (or admin add-image button) — no fake video or placeholder thumbnails */}
+          {(realImagesList.length > 1 || currentUser?.role === 'admin') && (
+            <div className="hidden md:flex items-center gap-2 overflow-x-auto py-1 scrollbar-none">
+              {realImagesList.length > 1 && realImagesList.slice(0, 6).map((imgUrl, idx) => {
+                const isActive = activeImageIndex === idx;
+                return (
+                  <button
+                    key={idx}
+                    type="button"
+                    onClick={() => setActiveImageIndex(idx)}
+                    className={`w-14 h-14 sm:w-16 sm:h-16 rounded-xl overflow-hidden border-2 transition-all shrink-0 cursor-pointer ${
+                      isActive ? 'border-orange-500 ring-2 ring-orange-200 scale-102 shadow-xs' : 'border-slate-200 hover:border-slate-300 opacity-80 hover:opacity-100'
+                    }`}
+                  >
+                    <img src={getSafeImageSrc(imgUrl)} alt={`Thumbnail ${idx + 1}`} className="w-full h-full object-cover" />
+                  </button>
+                );
+              })}
+
+              {/* Add Image Button - Restricted to Admin strictly */}
+              {currentUser?.role === 'admin' && (
                 <button
-                  key={idx}
                   type="button"
-                  onClick={() => setActiveImageIndex(idx)}
-                  className={`w-14 h-14 sm:w-16 sm:h-16 rounded-xl overflow-hidden border-2 transition-all shrink-0 cursor-pointer ${
-                    isActive ? 'border-orange-500 ring-2 ring-orange-200 scale-102 shadow-xs' : 'border-slate-200 hover:border-slate-300 opacity-80 hover:opacity-100'
-                  }`}
+                  onClick={() => setIsUploadImageModalOpen(true)}
+                  className="w-14 h-14 sm:w-16 sm:h-16 rounded-xl border-2 border-dashed border-slate-300 hover:border-orange-500 hover:bg-orange-50/50 text-slate-500 hover:text-orange-600 flex flex-col items-center justify-center gap-0.5 shrink-0 transition cursor-pointer text-[11px] font-bold"
+                  title={isAr ? 'إضافة صورة للمنتج (خاص بالمدير)' : 'Görsel Ekle (Yönetici)'}
                 >
-                  <img src={imgUrl} alt={`Thumbnail ${idx + 1}`} className="w-full h-full object-cover" />
+                  <i className="fas fa-plus text-xs"></i>
+                  <span>{isAr ? 'إضافة صورة' : 'Foto Ekle'}</span>
                 </button>
-              );
-            })}
-
-            {/* Video Showcase Thumbnail with Play icon */}
-            <button
-              type="button"
-              onClick={() => setIsVideoModalOpen(true)}
-              className="w-14 h-14 sm:w-16 sm:h-16 rounded-xl overflow-hidden border-2 border-slate-800 bg-slate-950 text-white relative flex items-center justify-center shrink-0 cursor-pointer group shadow-xs hover:border-orange-500 transition"
-              title={isAr ? 'فيديو توضيحي للمنتج' : 'Ürün Tanıtım Videosu'}
-            >
-              <img src={imagesList[0] || product.image} alt="Video Thumbnail" className="w-full h-full object-cover opacity-40 group-hover:opacity-30 transition" />
-              <div className="absolute inset-0 flex items-center justify-center">
-                <div className="w-7 h-7 rounded-lg bg-white/95 text-slate-900 flex items-center justify-center shadow-md group-hover:scale-110 transition">
-                  <i className="fas fa-play text-[10px] text-slate-900 ml-0.5"></i>
-                </div>
-              </div>
-            </button>
-
-            {/* Add Image Button - Restricted to Admin strictly */}
-            {currentUser?.role === 'admin' && (
-              <button
-                type="button"
-                onClick={() => setIsUploadImageModalOpen(true)}
-                className="w-14 h-14 sm:w-16 sm:h-16 rounded-xl border-2 border-dashed border-slate-300 hover:border-orange-500 hover:bg-orange-50/50 text-slate-500 hover:text-orange-600 flex flex-col items-center justify-center gap-0.5 shrink-0 transition cursor-pointer text-[11px] font-bold"
-                title={isAr ? 'إضافة صورة للمنتج (خاص بالمدير)' : 'Görsel Ekle (Yönetici)'}
-              >
-                <i className="fas fa-plus text-xs"></i>
-                <span>{isAr ? 'إضافة صورة' : 'Foto Ekle'}</span>
-              </button>
-            )}
-          </div>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Right Column: Details & Customizer (Clean Hierarchy: Title -> Rating -> Description) */}
@@ -1811,7 +1996,7 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
                 onClick={() => {
                   setActiveTab('reviews');
                   setTimeout(() => {
-                    const element = document.getElementById('product-tabs-section');
+                    const element = document.getElementById('product-reviews-section') || document.getElementById('product-tabs-section');
                     if (element) {
                       element.scrollIntoView({ behavior: 'smooth' });
                     }
@@ -1819,18 +2004,27 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
                 }}
                 className="flex items-center gap-1.5 justify-start hover:opacity-80 transition cursor-pointer"
               >
-                <span className="text-xs font-bold text-amber-500 font-mono">{ratingData.average.toFixed(1)}</span>
-                <div className="flex text-yellow-400 text-[10px] gap-0.5">
-                  {[1, 2, 3, 4, 5].map((star) => (
-                    <i 
-                      key={star} 
-                      className={ratingData.average >= star ? 'fas fa-star' : ratingData.average >= star - 0.5 ? 'fas fa-star-half-alt' : 'far fa-star'}
-                    ></i>
-                  ))}
-                </div>
-                <span className="text-xs text-slate-400 font-medium hover:text-orange-600">
-                  ({ratingData.count} {isAr ? 'تقييم' : 'Değerlendirme'})
-                </span>
+                {ratingData.count > 0 ? (
+                  <>
+                    <span className="text-xs font-bold text-amber-500 font-mono">{ratingData.average.toFixed(1)}</span>
+                    <div className="flex text-yellow-400 text-[10px] gap-0.5">
+                      {[1, 2, 3, 4, 5].map((star) => (
+                        <i 
+                          key={star} 
+                          className={ratingData.average >= star ? 'fas fa-star' : ratingData.average >= star - 0.5 ? 'fas fa-star-half-alt' : 'far fa-star'}
+                        ></i>
+                      ))}
+                    </div>
+                    <span className="text-xs text-slate-400 font-medium hover:text-orange-600">
+                      ({ratingData.count} {isAr ? 'تقييم' : 'Değerlendirme'})
+                    </span>
+                  </>
+                ) : (
+                  <span className="text-xs text-slate-500 font-medium hover:text-orange-600 flex items-center gap-1">
+                    <i className="far fa-star text-amber-400 text-[11px]"></i>
+                    <span>{isAr ? 'أضف أول تقييم للمنتج' : 'İlk Değerlendirmeyi Yap'}</span>
+                  </span>
+                )}
               </button>
 
               {/* طرح سؤال للمسؤول next to the rating stars at the end of the line */}
@@ -1947,88 +2141,96 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
               {/* 3. Variant Selector - Clean Options Grid */}
               {((product.variants && product.variants.length > 0) || (isAdminUser && isAdminEditMode)) && (
                 <div className="space-y-3 text-start bg-slate-50/80 p-3.5 sm:p-4.5 rounded-2xl border border-slate-200/90 shadow-2xs">
-                  <div className="flex items-center justify-between gap-2 flex-wrap">
-                    <div className="flex items-center gap-2">
-                      {selectedVariant && (
-                        <span className="text-xs font-bold text-orange-600 bg-orange-50 px-2 py-0.5 rounded-md border border-orange-200 truncate max-w-[180px]">
-                          {(isAr ? selectedVariant.nameAr : selectedVariant.nameTr)?.replace(/^⬅️?\s*/g, '')}
-                        </span>
-                      )}
-                      {isAdminUser && isAdminEditMode && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const nextIdx = (product.variants?.length || 0) + 1;
-                            const newVarId = `${product.sku || product.id}-V${nextIdx}-${Date.now().toString().slice(-3)}`;
-                            const newVar = {
-                              id: newVarId,
-                              sku: newVarId,
-                              nameAr: `خيار جديد ${nextIdx}`,
-                              nameTr: `Yeni Seçenek ${nextIdx}`,
-                              price: product.price || 100,
-                              pricingMode: (product.pricingMode || 'unit') as 'unit' | 'area',
-                              ebat: '',
-                              material: product.material || '',
-                              descAr: '',
-                              descTr: ''
-                            };
-                            const nextVariants = [...(product.variants || []), newVar];
-                            updateLiveField('variants', nextVariants);
-                            setSelectedVariant(newVar);
-                          }}
-                          className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[11px] font-black flex items-center gap-1 transition cursor-pointer shadow-2xs"
-                        >
-                          <i className="fas fa-plus text-[10px]"></i>
-                          <span>{isAr ? 'إضافة خيار جديد' : 'Yeni Seçenek Ekle'}</span>
-                        </button>
-                      )}
+                  {isAdminUser && isAdminEditMode && (
+                    <div className="flex items-center justify-end gap-2 flex-wrap">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const nextIdx = (product.variants?.length || 0) + 1;
+                          const newVarId = `${product.sku || product.id}-V${nextIdx}-${Date.now().toString().slice(-3)}`;
+                          const newVar = {
+                            id: newVarId,
+                            sku: newVarId,
+                            nameAr: `خيار جديد ${nextIdx}`,
+                            nameTr: `Yeni Seçenek ${nextIdx}`,
+                            price: product.price || 100,
+                            pricingMode: (product.pricingMode || 'unit') as 'unit' | 'area',
+                            ebat: '',
+                            material: product.material || '',
+                            descAr: '',
+                            descTr: ''
+                          };
+                          const nextVariants = [...(product.variants || []), newVar];
+                          updateLiveField('variants', nextVariants);
+                          setSelectedVariant(newVar);
+                        }}
+                        className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[11px] font-black flex items-center gap-1 transition cursor-pointer shadow-2xs"
+                      >
+                        <i className="fas fa-plus text-[10px]"></i>
+                        <span>{isAr ? 'إضافة خيار جديد' : 'Yeni Seçenek Ekle'}</span>
+                      </button>
                     </div>
-                  </div>
+                  )}
 
                   {/* Grid of variant buttons */}
-                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 sm:gap-2.5">
-                    {(product.variants || []).map((v) => {
-                      const isSelected = selectedVariant?.id === v.id;
-                      return (
-                        <button
-                          key={v.id}
-                          type="button"
-                          onClick={() => setSelectedVariant(v)}
-                          className={`p-3 rounded-xl border text-start transition-all duration-200 flex flex-col justify-between gap-1.5 cursor-pointer relative group ${
-                            isSelected 
-                              ? 'border-orange-500 bg-orange-500 text-white shadow-md ring-2 ring-orange-200' 
-                              : 'border-slate-200 bg-white text-slate-800 hover:bg-orange-50/50 hover:border-orange-300'
-                          }`}
-                        >
-                          <div className="flex items-start justify-between gap-1 w-full">
-                            <span className="text-xs font-bold leading-tight">
-                              {(isAr ? v.nameAr : v.nameTr)?.replace(/^⬅️?\s*/g, '')}
-                            </span>
-                            {isSelected ? (
-                              <i className="fas fa-check-circle text-xs shrink-0 text-white"></i>
-                            ) : (
-                              <span className="w-2 h-2 rounded-full bg-slate-200 group-hover:bg-orange-300 shrink-0 mt-1"></span>
-                            )}
-                          </div>
+                  {(() => {
+                    const variantsList = product.variants || [];
+                    const showVariantEbat = hasDistinctVariantSizes(variantsList, product.ebat);
+                    const allShortLabels =
+                      variantsList.length > 0 &&
+                      variantsList.every((v) => getCleanVariantDisplayLabel(v, product, isAr).length <= 18);
+                    const gridColsClass =
+                      allShortLabels && variantsList.length === 4
+                        ? 'grid-cols-2 sm:grid-cols-4'
+                        : 'grid-cols-2 sm:grid-cols-3';
 
-                          <div className="flex items-center justify-between gap-1 w-full pt-1 border-t border-current/10">
-                            {v.price ? (
-                              <span dir="ltr" className={`text-[11px] font-mono font-black inline-block ${isSelected ? 'text-white' : 'text-orange-600'}`}>
-                                {formatPrice(v.price)}
-                              </span>
-                            ) : (
-                              <span className="text-[10px] opacity-70">{isAr ? 'السعر حسب الطلب' : 'İsteğe Bağlı'}</span>
-                            )}
-                            {v.ebat && (
-                              <span className={`text-[11px] font-bold px-1.5 py-0.2 rounded ${isSelected ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-600'}`}>
-                                {v.ebat}
-                              </span>
-                            )}
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
+                    return (
+                      <div className={`grid ${gridColsClass} gap-2 sm:gap-2.5`}>
+                        {variantsList.map((v) => {
+                          const isSelected = selectedVariant?.id === v.id;
+                          const cleanLabel = getCleanVariantDisplayLabel(v, product, isAr);
+                          return (
+                            <button
+                              key={v.id}
+                              type="button"
+                              onClick={() => setSelectedVariant(v)}
+                              className={`p-3 rounded-xl border text-start transition-all duration-200 flex flex-col justify-between gap-1.5 cursor-pointer relative group ${
+                                isSelected 
+                                  ? 'border-orange-500 bg-orange-500 text-white shadow-md ring-2 ring-orange-200' 
+                                  : 'border-slate-200 bg-white text-slate-800 hover:bg-orange-50/50 hover:border-orange-300'
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-1.5 w-full">
+                                <span className="text-xs sm:text-sm font-black leading-tight">
+                                  {cleanLabel}
+                                </span>
+                                {isSelected ? (
+                                  <i className="fas fa-check-circle text-xs shrink-0 text-white"></i>
+                                ) : (
+                                  <span className="w-2 h-2 rounded-full bg-slate-200 group-hover:bg-orange-300 shrink-0"></span>
+                                )}
+                              </div>
+
+                              <div className="flex items-center justify-between gap-1 w-full pt-1 border-t border-current/10">
+                                {v.price ? (
+                                  <span dir="ltr" className={`text-xs font-mono font-black inline-block ${isSelected ? 'text-white' : 'text-orange-600'}`}>
+                                    {formatPrice(v.price)}
+                                  </span>
+                                ) : (
+                                  <span className="text-[10px] opacity-70">{isAr ? 'السعر حسب الطلب' : 'İsteğe Bağlı'}</span>
+                                )}
+                                {showVariantEbat && v.ebat && (
+                                  <span className={`text-[11px] font-bold px-1.5 py-0.2 rounded ${isSelected ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-600'}`}>
+                                    {v.ebat}
+                                  </span>
+                                )}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    );
+                  })()}
 
                   {/* 👑 Admin Inline Selected Variant Editor (only when Admin Edit mode is active) */}
                   {isAdminUser && isAdminEditMode && selectedVariant && (
@@ -2124,6 +2326,122 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
                       </div>
                     </div>
                   )}
+                </div>
+              )}
+
+              {/* 👕 Clothing / Uniform / Custom Size Selector (Driven by Excel devNotes or Apparel Category) */}
+              {isWearableApparelProduct && (
+                <div className="bg-white border border-slate-200/90 rounded-2xl p-3.5 sm:p-4 space-y-2.5 shadow-2xs text-start">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <span className="text-xs sm:text-sm font-black text-slate-900 flex items-center gap-1.5">
+                      <i className="fas fa-shirt text-orange-600"></i>
+                      <span>{isAr ? 'اختر القياس المطلوب (Beden Seçimi):' : 'Beden Seçimi:'}</span>
+                    </span>
+                    <span className="text-[11px] font-extrabold text-orange-700 bg-orange-50 px-2.5 py-0.5 rounded-lg border border-orange-200">
+                      {selectedClothingSize === 'MIX'
+                        ? (isAr ? 'تشكيلة مقاسات للكميات' : 'Karışık Beden (Toplu Sipariş)')
+                        : `${isAr ? 'المقاس المحدد:' : 'Seçili Beden:'} ${selectedClothingSize}`}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
+                    {devDirectives.sizeOptions.filter((o) => !o.isMix).map((opt) => {
+                      const sz = opt.code;
+                      const active = selectedClothingSize === sz;
+                      return (
+                        <button
+                          key={sz}
+                          type="button"
+                          onClick={() => setSelectedClothingSize(sz)}
+                          className={`py-2 px-3 rounded-xl border text-xs sm:text-sm font-black font-mono transition-all cursor-pointer flex items-center justify-center gap-1 ${
+                            active
+                              ? 'bg-orange-500 text-white border-orange-500 shadow-sm ring-2 ring-orange-200'
+                              : 'bg-slate-50 hover:bg-orange-50/60 text-slate-800 border-slate-200 hover:border-orange-300'
+                          }`}
+                        >
+                          <span>{isAr ? opt.labelAr : opt.labelTr}</span>
+                          {active && <i className="fas fa-check text-[10px]"></i>}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setSelectedClothingSize('MIX')}
+                    className={`w-full py-2 px-3 rounded-xl border text-xs font-extrabold transition-all cursor-pointer flex items-center justify-between gap-2 ${
+                      selectedClothingSize === 'MIX'
+                        ? 'bg-orange-500 text-white border-orange-500 shadow-sm ring-2 ring-orange-200'
+                        : 'bg-slate-50 hover:bg-orange-50/60 text-slate-700 border-slate-200 hover:border-orange-300'
+                    }`}
+                  >
+                    <span className="flex items-center gap-1.5">
+                      <i className="fas fa-layer-group text-xs"></i>
+                      <span>
+                        {isAr
+                          ? 'تشكيلة مقاسات متعددة للكميات والشركات (اكتب توزيع الأعداد في الملاحظات)'
+                          : 'Toplu Sipariş İçin Karışık Beden Dağılımı (Notlarda belirtiniz)'}
+                      </span>
+                    </span>
+                    {selectedClothingSize === 'MIX' && <i className="fas fa-check-circle text-xs shrink-0"></i>}
+                  </button>
+                </div>
+              )}
+
+              {/* 🎨 Dynamic Color Selector (Activated via Excel devNotes e.g. "اختيار اللون" or "ألوان: أبيض، أسود...") */}
+              {devDirectives.enableColors && (
+                <div className="bg-white border border-slate-200/90 rounded-2xl p-3.5 sm:p-4 space-y-2.5 shadow-2xs text-start">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <span className="text-xs sm:text-sm font-black text-slate-900 flex items-center gap-1.5">
+                      <i className="fas fa-palette text-orange-600"></i>
+                      <span>{isAr ? 'اختر اللون المطلوب:' : 'Renk Seçimi:'}</span>
+                    </span>
+                    <span className="text-[11px] font-extrabold text-orange-700 bg-orange-50 px-2.5 py-0.5 rounded-lg border border-orange-200">
+                      {selectedDevColor}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {devDirectives.colorOptions.map((col) => {
+                      const active = selectedDevColor === col.code;
+                      return (
+                        <button
+                          key={col.code}
+                          type="button"
+                          onClick={() => setSelectedDevColor(col.code)}
+                          className={`py-1.5 px-3 rounded-xl border text-xs font-extrabold transition-all cursor-pointer flex items-center gap-1.5 ${
+                            active
+                              ? 'bg-orange-500 text-white border-orange-500 shadow-sm ring-2 ring-orange-200'
+                              : 'bg-slate-50 hover:bg-orange-50/60 text-slate-800 border-slate-200 hover:border-orange-300'
+                          }`}
+                        >
+                          {col.hex && (
+                            <span
+                              className="w-3.5 h-3.5 rounded-full border border-slate-300 shrink-0"
+                              style={{ backgroundColor: col.hex }}
+                            />
+                          )}
+                          <span>{isAr ? col.labelAr : col.labelTr}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* ✍️ Dynamic Custom Engraving / Printing Text Input (Activated via Excel devNotes e.g. "حفر اسم" / "كتابة نص") */}
+              {devDirectives.enableCustomTextInput && (
+                <div className="bg-white border border-slate-200/90 rounded-2xl p-3.5 sm:p-4 space-y-2 shadow-2xs text-start">
+                  <label className="block text-xs sm:text-sm font-black text-slate-900">
+                    <i className="fas fa-pen-nib text-orange-600 me-1.5"></i>
+                    {isAr ? devDirectives.customTextPromptAr : devDirectives.customTextPromptTr}
+                  </label>
+                  <input
+                    type="text"
+                    value={customEngravingText}
+                    onChange={(e) => setCustomEngravingText(e.target.value)}
+                    placeholder={isAr ? 'مثال: اسم الشركة أو الاسم الشخصي المطلوب...' : 'Örn: Firma adı veya yazılacak isim...'}
+                    className="w-full bg-slate-50 border border-slate-200 focus:border-orange-400 rounded-xl px-3 py-2 text-xs font-bold text-slate-900 outline-none"
+                  />
                 </div>
               )}
 
@@ -2319,7 +2637,6 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
                   <i className="far fa-edit text-slate-400"></i>
                   <span>{isAr ? 'ملاحظات خاصة بالتنفيذ أو تفاصيل التصميم (بدون الحاجة لرفع ملف):' : 'Sipariş Notu & Detaylar (Dosya yüklemeden yazabilirsiniz):'}</span>
                 </span>
-                <span className="text-[10px] text-slate-400 font-normal">{isAr ? 'اختياري' : 'Opsiyonel'}</span>
               </label>
               <textarea
                 rows={2}
@@ -2480,63 +2797,45 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
                 )}
               </div>
 
-              {/* Right side: Clean Options Dropdown Menu + Quantity Selector */}
+              {/* Right side: Quantity Selector */}
               <div className="flex items-center gap-2 flex-wrap">
-                {safeProduct.variants && safeProduct.variants.length > 0 && (
-                  <div className="relative">
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-[11px] font-bold text-slate-600">{isAr ? 'الخيارات:' : 'Seçenek:'}</span>
-                      <select
-                        value={selectedVariant?.id || ''}
-                        onChange={(e) => {
-                          const v = safeProduct.variants?.find(x => x.id === e.target.value);
-                          if (v) setSelectedVariant(v);
-                        }}
-                        className="bg-white border border-slate-300 hover:border-orange-500 rounded-xl px-2.5 py-1 text-[11px] font-bold text-slate-800 outline-none transition cursor-pointer shadow-2xs"
-                      >
-                        {safeProduct.variants.map((v) => (
-                          <option key={v.id} value={v.id}>
-                            {isAr ? v.nameAr : v.nameTr} {v.price ? `(${formatPrice(v.price)})` : ''}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  </div>
-                )}
 
-                {/* Quantity Select Buttons (Clarifies that 1 = 1000 كرت, 2 = 2000 كرت...) */}
-                <div className="flex items-center gap-2">
+                {/* Quantity Select Buttons (Shows total pack pieces under الكمية المطلوبة without '=' prefix) */}
+                <div className="flex items-center gap-2.5 relative z-20">
                   <div className="flex flex-col items-end">
-                    <span className="text-[11px] text-slate-700 font-bold leading-tight">{isAr ? 'الكمية المطلوبة:' : 'Sipariş Adedi:'}</span>
+                    <span className="text-xs text-slate-800 font-extrabold leading-tight">{isAr ? 'الكمية المطلوبة:' : 'Sipariş Adedi:'}</span>
                     {qtyRule.isFixedPack && (() => {
                       const isCardItem = /(كرت|كروت|بطاق|kartvizit)/i.test(`${safeProduct.nameAr || ''} ${safeProduct.nameTr || ''} ${safeProduct.printType || ''}`);
                       const unitWord = isAr ? (isCardItem ? 'كرت' : 'قطعة') : 'Adet';
-                      const currentQty = Math.max(1, quantity || 1);
+                      const currentQty = Math.max(1, Number(quantity) || 1);
                       const totalPackCount = currentQty * qtyRule.step;
                       return (
                         <span className="text-[10px] font-bold text-amber-800 bg-amber-100/90 px-2 py-0.5 rounded-md border border-amber-200/90 whitespace-nowrap mt-0.5">
-                          {isAr
-                            ? `(${currentQty} = ${totalPackCount} ${unitWord})`
-                            : `(${currentQty} = ${totalPackCount} ${unitWord})`}
+                          {`${totalPackCount.toLocaleString('en-US')} ${unitWord}`}
                         </span>
                       );
                     })()}
                   </div>
-                  <div dir="ltr" className="flex items-center bg-white border border-slate-200 rounded-lg overflow-hidden h-8 shadow-2xs">
+                  <div dir="ltr" className="flex items-center bg-white border-2 border-slate-200 hover:border-orange-300 rounded-xl overflow-hidden h-9 shadow-xs">
                     <button
                       type="button"
-                      onClick={() => setQuantity(Math.max(1, (quantity || 1) - 1))}
-                      disabled={(quantity || 1) <= 1}
-                      className="w-7 hover:bg-slate-50 text-slate-500 font-bold text-xs border-r h-full transition disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer flex items-center justify-center"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setQuantity((prev) => Math.max(1, (Number(prev) || 1) - 1));
+                      }}
+                      disabled={(Number(quantity) || 1) <= 1}
+                      aria-label="Decrease quantity"
+                      className="w-9 hover:bg-orange-50 active:bg-orange-100 text-slate-700 hover:text-orange-600 font-black text-sm border-r border-slate-200 h-full transition disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer flex items-center justify-center select-none"
                     >
-                      -
+                      −
                     </button>
                     <input
                       type="number"
                       min={1}
                       step={1}
                       max="999999"
-                      value={quantity || ''}
+                      value={quantity === 0 ? '' : quantity}
                       onFocus={(e) => e.target.select()}
                       onChange={(e) => {
                         const raw = e.target.value;
@@ -2550,16 +2849,19 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
                         }
                       }}
                       onBlur={() => {
-                        if (!quantity || quantity < 1) {
-                          setQuantity(1);
-                        }
+                        setQuantity((prev) => (!prev || Number(prev) < 1 ? 1 : Number(prev)));
                       }}
-                      className="w-12 sm:w-14 text-center font-bold font-mono text-xs text-slate-800 bg-transparent focus:outline-none focus:ring-1 focus:ring-orange-500 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none cursor-text select-all"
+                      className="w-12 sm:w-14 text-center font-black font-mono text-sm text-slate-900 bg-transparent focus:outline-none focus:bg-orange-50/30 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none cursor-text select-all"
                     />
                     <button
                       type="button"
-                      onClick={() => setQuantity((quantity || 1) + 1)}
-                      className="w-7 hover:bg-slate-50 text-slate-500 font-bold text-xs border-l h-full transition cursor-pointer flex items-center justify-center"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setQuantity((prev) => Math.max(1, (Number(prev) || 1) + 1));
+                      }}
+                      aria-label="Increase quantity"
+                      className="w-9 hover:bg-orange-50 active:bg-orange-100 text-slate-700 hover:text-orange-600 font-black text-sm border-l border-slate-200 h-full transition cursor-pointer flex items-center justify-center select-none"
                     >
                       +
                     </button>
@@ -2721,17 +3023,134 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
                   )}
                 </div>
 
-                {/* 2. Textual Mathematical Duration Summary & Exact Layout */}
+                {/* 2. Textual Mathematical Duration Summary & Exact Layout (or Prompt to select address if none chosen) */}
                 <div className="pt-2 border-t border-slate-100">
-                  <ShippingDeliveryEstimateBox
-                    isShipping={!shippingCalculation.isMersin}
-                    daysCount={shippingCalculation.isMersin ? shippingCalculation.productionDays : shippingCalculation.transitDays}
-                    deliveryDateStr={shippingCalculation.deliveryDateText}
-                    lang={lang}
-                  />
+                  {destinationCity.trim() ? (
+                    <ShippingDeliveryEstimateBox
+                      isShipping={!shippingCalculation.isMersin}
+                      daysCount={shippingCalculation.isMersin ? shippingCalculation.productionDays : shippingCalculation.transitDays}
+                      deliveryDateStr={shippingCalculation.deliveryDateText}
+                      lang={lang}
+                    />
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setIsCitySelectorOpen(true)}
+                      className="w-full py-2.5 px-3.5 rounded-xl bg-orange-50/80 hover:bg-orange-100/80 border border-dashed border-orange-300 text-orange-800 flex items-center justify-between gap-2 transition cursor-pointer group"
+                    >
+                      <div className="flex items-center gap-2.5 text-start">
+                        <i className="fas fa-map-location-dot text-orange-600 text-sm shrink-0"></i>
+                        <div>
+                          <span className="text-xs font-black text-slate-900 group-hover:text-orange-700 block">
+                            {isAr ? 'اختر عنوانك لمعرفة تاريخ التسليم!' : 'Teslimat tarihini öğrenmek için adresinizi seçin!'}
+                          </span>
+                          <span className="text-[10px] font-bold text-slate-500 block mt-0.5">
+                            {isAr
+                              ? `مدة التجهيز والإنتاج: ${displayProductionDuration || 'حسب المنتج'} • يُحسب تاريخ التسليم تلقائياً حسب عنوانك`
+                              : `Üretim süresi: ${displayProductionDuration || 'Ürüne göre'} • Adresinize göre otomatik hesaplanır`}
+                          </span>
+                        </div>
+                      </div>
+                      <i className={`fas fa-chevron-${isAr ? 'left' : 'right'} text-xs text-orange-500 shrink-0`}></i>
+                    </button>
+                  )}
                 </div>
               </div>
             )}
+
+            {/* 🛠️ Umbrella 1 Suggested Field Installation & Maintenance Add-on Card */}
+            {(() => {
+              const umbrella1ProductCats = [2, 8, 28, 44, 3, 4, 7];
+              const curCat = Number(safeProduct.catId);
+              if (!umbrella1ProductCats.includes(curCat)) return null;
+
+              const allInstallServices = PRODUCTS_DB.filter((p) => Number(p.catId) === 26);
+              if (allInstallServices.length === 0) return null;
+
+              // Prioritize the most relevant installation service for the current Umbrella 1 category
+              const rankService = (svc: Product): number => {
+                const txt = `${svc.nameAr || ''} ${svc.nameTr || ''}`.toLowerCase();
+                if (curCat === 3 && /فينيل|بلور|زجاج|لصق|folyo|cam/.test(txt)) return 100;
+                if (curCat === 7 && /ورق\s*جدران|جدار|duvar/.test(txt)) return 100;
+                if ((curCat === 2 || curCat === 8 || curCat === 28 || curCat === 44) && /آرم|ارم|لوح|ونش|صيانة|tabela|montaj/.test(txt)) return 100;
+                return 10;
+              };
+
+              const suggestedServices = [...allInstallServices]
+                .sort((a, b) => rankService(b) - rankService(a))
+                .slice(0, 3);
+
+              return (
+                <div className="bg-amber-50/70 border border-amber-200/90 rounded-2xl p-3.5 mt-3 text-start space-y-2.5 shadow-2xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span className="w-7 h-7 rounded-lg bg-amber-500/15 text-amber-700 flex items-center justify-center shrink-0">
+                        <i className="fas fa-tools text-xs"></i>
+                      </span>
+                      <div>
+                        <h4 className="text-xs font-black text-slate-900">
+                          {isAr ? 'خدمة إضافية مقترحة: التركيب والصيانة الميدانية' : 'Önerilen Ek Hizmet: Montaj ve Uygulama'}
+                        </h4>
+                        <p className="text-[10px] text-slate-500 font-medium">
+                          {isAr ? 'يمكنك إضافة خدمة التركيب الميداني لفريقنا مع هذا المنتج' : 'Bu ürünle birlikte yerinde montaj hizmetimizi ekleyebilirsiniz'}
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    {suggestedServices.map((svc) => {
+                      const svcPrice =
+                        (Array.isArray(svc.variants) && svc.variants.find((v) => typeof v.price === 'number' && v.price > 0)?.price) ||
+                        Number(svc.price) ||
+                        0;
+                      return (
+                        <div
+                          key={svc.id}
+                          className="flex items-center justify-between gap-2 bg-white border border-amber-200/70 rounded-xl px-2.5 py-2 hover:border-orange-300 transition"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => onOpenProductModal && onOpenProductModal(svc)}
+                            className="flex-1 text-start min-w-0 cursor-pointer group"
+                          >
+                            <div className="text-[11px] font-bold text-slate-800 group-hover:text-orange-600 truncate">
+                              {isAr ? svc.nameAr : svc.nameTr || svc.nameAr}
+                            </div>
+                            <div className="text-[10px] font-extrabold text-orange-600 font-mono" dir="ltr">
+                              {svcPrice > 0 ? formatPrice(svcPrice) : (isAr ? 'حسب المعاينة' : 'Keşfe Göre')}
+                            </div>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (Array.isArray(svc.variants) && svc.variants.length > 0 && onOpenProductModal) {
+                                onOpenProductModal(svc);
+                              } else {
+                                addToCart({
+                                  id: `CART-ADDON-${Date.now()}-${svc.id}`,
+                                  productId: svc.id,
+                                  productName: isAr ? svc.nameAr : svc.nameTr || svc.nameAr,
+                                  price: svcPrice,
+                                  quantity: 1,
+                                  image: svc.image,
+                                  note: isAr ? `خدمة تركيب إضافية للمنتج: ${safeProduct.nameAr}` : `Ek montaj hizmeti: ${safeProduct.nameTr}`,
+                                });
+                              }
+                            }}
+                            className="px-2.5 py-1.5 rounded-lg bg-orange-50 hover:bg-orange-600 text-orange-700 hover:text-white border border-orange-200 text-[10px] font-black shrink-0 transition cursor-pointer flex items-center gap-1"
+                          >
+                            <i className="fas fa-plus text-[9px]"></i>
+                            <span>{isAr ? 'إضافة' : 'Ekle'}</span>
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })()}
           </div>
 
         </div>
@@ -2894,24 +3313,34 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
         {/* Price & Trendyol Lowest Price Highlight */}
         <div className="text-start shrink-0 min-w-[125px] leading-tight">
           <div className="flex flex-col justify-center">
-            {/* Trendyol Lowest 10-Days Price Highlight in Red */}
-            <div className="flex items-center gap-1 text-[10px] font-black text-rose-600 leading-none mb-1">
-              <span>{isAr ? 'أقل سعر لآخر 10 أيام!' : 'Son 10 Günün En Düşük Fiyatı!'}</span>
-              <i className="fas fa-info-circle text-[11px] text-rose-400"></i>
-            </div>
+            {(() => {
+              const stickyOldPrice = getProductDisplayOldPrice(product, totalCost);
+              return (
+                <>
+                  {stickyOldPrice && stickyOldPrice > totalCost && (
+                    <div className="flex items-center gap-1 text-[10px] font-black text-rose-600 leading-none mb-1">
+                      <span>{isAr ? 'أقل سعر لآخر 10 أيام!' : 'Son 10 Günün En Düşük Fiyatı!'}</span>
+                      <i className="fas fa-info-circle text-[11px] text-rose-400"></i>
+                    </div>
+                  )}
 
-            {/* Price Line: Old Slashed Price + Current Bold Price + Currency + KDV */}
-            <div dir="ltr" className="inline-flex items-baseline gap-1.5 leading-none flex-wrap">
-              <span className="text-[11px] text-slate-400 line-through font-semibold font-mono">
-                {Math.round(totalCost * 1.15)} TL
-              </span>
-              <span className="text-xl sm:text-2xl font-extrabold text-rose-600 font-mono tracking-tight">
-                {totalCost.toLocaleString('tr-TR')}
-              </span>
-              <span className="text-sm font-black text-rose-600 font-sans">
-                TL <span dir="auto" className="text-[10px] font-bold text-slate-500">{unitLabel}</span>
-              </span>
-            </div>
+                  {/* Price Line: Selective Old Slashed Price + Current Bold Price + Currency */}
+                  <div dir="ltr" className="inline-flex items-baseline gap-1.5 leading-none flex-wrap">
+                    {stickyOldPrice && stickyOldPrice > totalCost && (
+                      <span className="text-[11px] text-slate-400 line-through font-semibold font-mono">
+                        {stickyOldPrice.toLocaleString('tr-TR')} TL
+                      </span>
+                    )}
+                    <span className="text-xl sm:text-2xl font-extrabold text-orange-600 font-mono tracking-tight">
+                      {totalCost.toLocaleString('tr-TR')}
+                    </span>
+                    <span className="text-sm font-black text-orange-600 font-sans">
+                      TL <span dir="auto" className="text-[10px] font-bold text-slate-500">{unitLabel}</span>
+                    </span>
+                  </div>
+                </>
+              );
+            })()}
             {pricePerUnitSubtext && (
               <div className="text-[9.5px] font-extrabold text-slate-500 leading-none mt-0.5">
                 {pricePerUnitSubtext}
@@ -3127,7 +3556,7 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
 
             {/* Product summary card */}
             <div className="flex items-center gap-3 bg-slate-50 p-2.5 rounded-xl border border-slate-200/80">
-              <img src={product.image} alt="" className="w-12 h-12 rounded-lg object-cover border border-slate-200 shrink-0" loading="lazy" decoding="async" />
+              <img src={getProductDefaultImage(product)} alt="" className="w-12 h-12 rounded-lg object-cover border border-slate-200 shrink-0" loading="lazy" decoding="async" />
               <div className="flex-1 min-w-0">
                 <p className="text-xs font-bold text-slate-800 truncate">{isAr ? product.nameAr : product.nameTr}</p>
                 <p className="text-[10px] text-slate-500 mt-0.5">{isAr ? 'يرجى كتابة العرض والارتفاع بالسنتمتر (سم)' : 'Lütfen genişlik ve yüksekliği santimetre (cm) giriniz'}</p>
@@ -3354,7 +3783,7 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
 
             <div className="relative aspect-video rounded-2xl overflow-hidden bg-black flex items-center justify-center border border-slate-800">
               <img
-                src={imagesList[0] || product.image}
+                src={getSafeImageSrc(imagesList[0], getProductDefaultImage(product))}
                 alt={product.nameAr}
                 className="w-full h-full object-cover opacity-80"
               />

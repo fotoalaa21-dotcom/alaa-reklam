@@ -340,14 +340,14 @@ export const TRANSLATIONS: any = {
 
   hero: {
     topBadge: {
-      ar: "عرض خاص 🔥",
-      tr: "ÖZEL FIRSAT 🔥",
-      en: "SPECIAL OFFER 🔥"
+      ar: "عروض الموسم 🔥",
+      tr: "SEZON FIRSATI 🔥",
+      en: "SEASONAL OFFER 🔥"
     },
     topAnnouncement: {
-      ar: "عروض الصيف الأكثر طلباً: أسعار خاصة وشحن مجاني عبر Alaa Logistics لكافة الولايات!",
-      tr: "Kurumsal Baskılarda Özel Fiyatlar ve Alaa Logistics Ücretsiz Kargo Fırsatı!",
-      en: "Most popular corporate offers: Special direct factory prices & free express shipping with Alaa Logistics!"
+      ar: "عروض الموسم للشركات والمتاجر: أسعار مصنع مباشرة وشحن سريع عبر Alaa Logistics لجميع الولايات التركية!",
+      tr: "Kurumsal Baskılarda Sezona Özel Fabrika Fiyatları ve Tüm Türkiye'ye Hızlı Kargo!",
+      en: "Seasonal corporate offers: Direct factory prices & fast shipping across Turkey with Alaa Logistics!"
     },
     topLinkText: {
       ar: "تصفح المنتجات ➔",
@@ -355,9 +355,9 @@ export const TRANSLATIONS: any = {
       en: "Explore Products ➔"
     },
     countdownBadge: {
-      ar: "متبقي يومان! ⏳",
-      tr: "SON 2 GÜN! ⏳",
-      en: "2 DAYS LEFT! ⏳"
+      ar: "شحن سريع لجميع الولايات 🚚",
+      tr: "TÜM TÜRKİYE'YE HIZLI KARGO 🚚",
+      en: "FAST NATIONWIDE SHIPPING 🚚"
     },
     tagline: {
       ar: "⭐ مصنعك الإبداعي المباشر للطباعة والدعاية",
@@ -861,40 +861,41 @@ export const CATEGORIES_DICTIONARY: Record<number, { ar: string; tr: string; en:
   // المظلة 1: اللوحات الإعلانية والطباعة الكبرى (Tabela ve Dış Mekan)
   2: { ar: "آرمات خارجية", tr: "Dış Mekan Tabela ve Kutu Harf", en: "Outdoor Signage & 3D Box Letters" },
   8: { ar: "لوغو وديكور داخلي", tr: "İç Mekan Logo ve Dekorasyon", en: "Indoor 3D Logo & Office Decor" },
-  28: { ar: "طباعة الفلكس والشوادر والعقارات", tr: "Vinil Branda ve Emlak Afişi Baskı", en: "Flex Banner, Tarpaulin & Real Estate Signs" },
-  3: { ar: "لواصق البلور والفينيل والـ Bas-Kes", tr: "Cam Folyo, Sticker ve Bas-Kes", en: "Window Graphics, Vinyl & Die-Cut Stickers" },
-  4: { ar: "طباعة الألواح الصلبة ديكوتا وبليكسي وكومبوزيت وماغنيت", tr: "Dekota, Pleksi, Kompozit ve Magnet UV Baskı", en: "Rigid Board UV Print (Forex, Acrylic, Composite, Magnet)" },
-  7: { ar: "البوسترات الطرقية وورق الجدران والكانفاس", tr: "Billboard, Duvar Kağıdı ve Kanvas Tablo", en: "Billboards, Custom Wallpaper & Canvas Prints" },
+  28: { ar: "طباعة الفلكس والشوادر", tr: "Vinil ve Branda Baskı", en: "Flex Banner & Tarpaulin Printing" },
+  44: { ar: "اللوحات العقارية", tr: "Emlak Tabela ve Afişleri", en: "Real Estate Signage & Property Boards" },
+  3: { ar: "لواصق البلور والفينيل", tr: "Cam Folyo, Sticker ve Bas-Kes", en: "Window Graphics, Vinyl & Die-Cut Stickers" },
+  4: { ar: "طباعة الألواح الصلبة (UV)", tr: "Dekota, Pleksi ve Sert Zemin UV Baskı", en: "Rigid Board UV Print (Forex, Acrylic, Composite, Magnet)" },
+  7: { ar: "ورق الجدران والكانفاس والبوسترات", tr: "Billboard, Duvar Kağıdı ve Kanvas Tablo", en: "Billboards, Custom Wallpaper & Canvas Prints" },
 
   // المظلة 2: ستاندات العرض والرايات الإعلانية (Display ve Bayrak)
   5: { ar: "أعلام الريشة والشاطئ", tr: "Yelken ve Plaj Bayrağı (Olta Bayrak)", en: "Feather & Beach Sail Flags" },
   29: { ar: "أعلام المقام الرسمية", tr: "Makam Bayrağı ve Direği", en: "Official Executive Office Flags" },
   30: { ar: "أعلام الطاولات", tr: "Masa Bayrağı", en: "Custom Desk Flags" },
-  31: { ar: "أعلام السواري والسنونو والزينة وطباعة الأقمشة", tr: "Gönder, Kırlangıç, Süsleme Bayrak ve Kumaş Baskı", en: "Flagpole, Swallowtail, Bunting & Fabric Printing" },
-  6: { ar: "ستاندات الرول أب والإكس بنر والمسرح", tr: "Roll-Up, X-Banner ve Örümcek Stand", en: "Roll-Up, X-Banner & Pop-Up Spider Backdrops" },
-  32: { ar: "طاولات الترويج وستاندات المنيو والبروشور", tr: "Tanıtım Standı, Menü Panosu ve Broşürlük", en: "Promo Counters, Menu Stands & Brochure Holders" },
-  33: { ar: "ستاندات الرصيف والدوبا وإطارات البوستر", tr: "Kaldırım Panosu, Reklam Dubası ve Çerçeveler", en: "Pavement A-Boards, Parking Bollards & Snap Frames" },
-  34: { ar: "المجسمات الإعلانية والبالونات الهوائية", tr: "Şişme Reklam Balonu ve Maskot Ürünleri", en: "Inflatable Advertising Balloons & Air Dancers" },
+  31: { ar: "أعلام السواري والزينة والأقمشة", tr: "Gönder, Kırlangıç ve Kumaş Bayrak", en: "Flagpole, Swallowtail, Bunting & Fabric Printing" },
+  6: { ar: "ستاندات الرول أب والمسرح", tr: "Roll-Up, X-Banner ve Örümcek Stand", en: "Roll-Up, X-Banner & Pop-Up Spider Backdrops" },
+  32: { ar: "طاولات الترويج وستاندات العرض", tr: "Tanıtım Standı, Menü Panosu ve Broşürlük", en: "Promo Counters, Menu Stands & Brochure Holders" },
+  33: { ar: "ستاندات الرصيف والدوبا والإطارات", tr: "Kaldırım Panosu, Reklam Dubası ve Çerçeveler", en: "Pavement A-Boards, Parking Bollards & Snap Frames" },
+  34: { ar: "البالونات الهوائية والمجسمات", tr: "Şişme Reklam Balonu ve Maskot Ürünleri", en: "Inflatable Advertising Balloons & Air Dancers" },
 
   // المظلة 3: المطبوعات الورقية والشركات (Matbaa ve Kurumsal)
   9: { ar: "بطاقات العمل والكروت", tr: "Kartvizit Baskı", en: "Business Cards Printing" },
   35: { ar: "كروت تعليق الأبواب", tr: "Kapı Askı Kartı", en: "Door Hanger Cards" },
-  12: { ar: "البروشورات والإعلانات الورقية والكتالوجات", tr: "Broşür, El İlanı ve Katalog Baskı", en: "Brochures, Flyers & Catalogs" },
+  12: { ar: "البروشورات والمنيو والكتالوجات", tr: "Broşür, Menü ve Katalog Baskı", en: "Brochures, Menus & Catalogs" },
   10: { ar: "مغناطيس البراد", tr: "Buzdolabı Magneti Baskı", en: "Fridge Magnets Printing" },
   11: { ar: "الملصقات والستيكرات الورقية", tr: "Kağıt ve Kuşe Etiket / Sticker Baskı", en: "Paper & Roll Labels / Stickers" },
   36: { ar: "الفولدرات وحافظات العقود", tr: "Cepli Sunum Dosyası ve Klasör", en: "Presentation Folders & Document Holders" },
   37: { ar: "أوراق المراسلات والترويسة", tr: "Antetli Kağıt Baskı", en: "Corporate Letterheads" },
   38: { ar: "الأظرف الرسمية", tr: "Kurumsal Diplomat ve Torba Zarf", en: "Official Corporate Envelopes" },
-  39: { ar: "دفاتر الفواتير المكرنبنة", tr: "Otokopili Fatura, İrsaliye ve Makbuz", en: "NCR Carbonless Invoice & Receipt Books" },
+  39: { ar: "دفاتر الفواتير المكربنة", tr: "Otokopili Fatura, İrsaliye ve Makbuz", en: "NCR Carbonless Invoice & Receipt Books" },
   40: { ar: "مكعبات ودفاتر الملاحظات", tr: "Küp Bloknot ve Spiralli Defter", en: "Cube Notepads & Spiral Notebooks" },
   13: { ar: "الأختام والشهادات والتقاويم", tr: "Otomatik Kaşe, Sertifika ve Takvim", en: "Stamps, Certificates & Calendars" },
   16: { ar: "منتجات وخدمات السيارات", tr: "Araç Ürünleri, Plakalık ve Oto Kokusu", en: "Automotive Products, Plate Holders & Air Fresheners" },
 
   // المظلة 4: التغليف والعلب وحلول المطاعم (Ambalaj ve Kutu)
-  41: { ar: "أكياس وحقائب الكرتون", tr: "Karton, Kraft ve Bez Çanta", en: "Paper, Kraft & Tote Shopping Bags" },
-  14: { ar: "علب المنتجات وصناديق الشحن والوجبات والأحذية", tr: "Ürün, Kargo, Gıda ve Ayakkabı Kutusu", en: "Product, Shipping, Food & Shoe Boxes" },
-  42: { ar: "مستلزمات تغليف وأكياس المتجر والقهوة", tr: "Mağaza Poşeti, Kahve Ambalajı ve Paketleme", en: "Store Bags, Coffee Pouches & Wrapping Supplies" },
-  15: { ar: "حلول ومستلزمات المطاعم من أكواب وسكر ومفارش ومناديل معطرة", tr: "Karton Bardak, Stick Şeker, Amerikan Servis ve Islak Mendil", en: "HoReCa Cups, Stick Sugar, Placemats & Wet Wipes" },
+  41: { ar: "الأكياس والحقائب المطبوعة", tr: "Karton, Kraft ve Bez Çanta", en: "Paper, Kraft & Tote Shopping Bags" },
+  14: { ar: "علب المنتجات وصناديق الشحن", tr: "Ürün, Kargo ve Gıda Kutuları", en: "Product, Shipping & Food Boxes" },
+  42: { ar: "مستلزمات التغليف والقهوة", tr: "Mağaza Poşeti, Kahve Ambalajı ve Paketleme", en: "Store Bags, Coffee Pouches & Wrapping Supplies" },
+  15: { ar: "مستلزمات المطاعم والكافيهات", tr: "Restoran ve Kafe Baskılı Ürünleri", en: "Restaurant & Cafe Branded Supplies (HoReCa)" },
 
   // المظلة 5: الهدايا الدعائية والملابس والحراري (Promosyon ve Tekstil)
   18: { ar: "هدايا ترويجية ومكتبية", tr: "Kurumsal ve Ofis Promosyon Ürünleri", en: "Corporate & Office Promotional Gifts" },
@@ -911,8 +912,8 @@ export const CATEGORIES_DICTIONARY: Record<number, { ar: string; tr: string; en:
   27: { ar: "الخدمات البرمجية والمواقع", tr: "Web Tasarım ve Yazılım Hizmetleri", en: "Software, E-Commerce & Web Development" },
   1: { ar: "خدمات التصميم والتسويق الرقمي", tr: "Grafik Tasarım ve Dijital Pazarlama", en: "Graphic Design & Digital Marketing" },
   23: { ar: "خدمات التصميم والتسويق الرقمي", tr: "Grafik Tasarım ve Dijital Pazarlama", en: "Graphic Design & Digital Marketing" },
-  24: { ar: "خدمات التصوير والإنتاج المرئي ومعداته", tr: "Fotoğraf, Video Prodüksiyon ve Ekipman", en: "Photography, Video Production & Equipment" },
-  25: { ar: "خدمات التصوير والإنتاج المرئي ومعداته", tr: "Fotoğraf, Video Prodüksiyon ve Ekipman", en: "Photography, Video Production & Equipment" },
+  24: { ar: "التصوير والإنتاج المرئي", tr: "Fotoğraf ve Video Prodüksiyon", en: "Photography & Video Production" },
+  25: { ar: "التصوير والإنتاج المرئي", tr: "Fotoğraf ve Video Prodüksiyon", en: "Photography & Video Production" },
   26: { ar: "خدمات التركيب والصيانة", tr: "Montaj, Uygulama ve Bakım Hizmetleri", en: "Signage Installation & Maintenance Services" }
 };
 
@@ -1316,13 +1317,37 @@ export function tr(ar: string, trVal: string, en: string, lang: Lang): string {
   return trVal;
 }
 
+/**
+ * Ensures numbers and dimensions always render BEFORE (to the left of) Latin measurement units
+ * (e.g., "50 cm", "150 DPI", "6 cm", "17x25x7 cm", "350 gr", "10 kg") inside Arabic RTL text
+ * by wrapping them with Left-to-Right Marks (\u200E...\u200E) so the browser Bidi algorithm
+ * never flips "50 cm" into "cm 50" or "150 DPI" into "DPI 150".
+ */
+export function formatUnitsLtr(text: string): string {
+  if (!text) return '';
+  let out = text.replace(/\u200E/g, '');
+  // 1. Normalize any reversed unit-before-number strings (e.g. "cm 50" -> "50 cm", "DPI 150" -> "150 DPI")
+  out = out.replace(
+    /\b(cm|mm|dpi|gr|gsm|kg|px|pt|ml|lt|m2|m²)\s+(\d+(?:[.,]\d+)?(?:\s*[x×*]\s*\d+(?:[.,]\d+)?)*)\b/gi,
+    '$2 $1'
+  );
+  // 2. Wrap every <number/dimensions/range> + <Latin unit> in Left-to-Right Marks (\u200E...\u200E)
+  out = out.replace(
+    /(\d+(?:[.,]\d+)?(?:\s*(?:[x×*\-–]\s*\d+(?:[.,]\d+)?)+)?\s*(?:cm|mm|DPI|dpi|gr|gsm|kg|px|pt|ml|lt|m2|m²)(?![a-zA-Z]))/g,
+    '\u200E$1\u200E'
+  );
+  return out;
+}
+
 function stripInternalCustomerPrefixes(text: string): string {
   if (!text) return '';
-  return text
-    .replace(/^⬅️?\s*/g, '')
-    .replace(/^المظلة\s*\d+\s*[:\-–]\s*/i, '')
-    .replace(/^\d+\s*[.\-–]\s*/, '')
-    .trim();
+  return formatUnitsLtr(
+    text
+      .replace(/^⬅️?\s*/g, '')
+      .replace(/^المظلة\s*\d+\s*[:\-–]\s*/i, '')
+      .replace(/^\d+\s*[.\-–]\s*/, '')
+      .trim()
+  );
 }
 
 /**
@@ -1407,8 +1432,8 @@ export function getProductName(prod: Product | { id: string; nameAr: string; nam
  */
 export function getProductDesc(prod: Product | { id: string; descAr: string; descTr?: string }, lang: Lang): string {
   if (!prod) return '';
-  if (lang === 'ar') return prod.descAr;
-  if (lang === 'tr') return prod.descTr || prod.descAr;
+  if (lang === 'ar') return formatUnitsLtr(prod.descAr);
+  if (lang === 'tr') return formatUnitsLtr(prod.descTr || prod.descAr);
 
   if (PRODUCTS_EN_OVERRIDES[prod.id]?.desc) {
     return PRODUCTS_EN_OVERRIDES[prod.id].desc!;
@@ -1425,7 +1450,7 @@ export function getProductDesc(prod: Product | { id: string; descAr: string; des
     return desc;
   }
 
-  return prod.descAr;
+  return formatUnitsLtr(prod.descAr);
 }
 
 /**

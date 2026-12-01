@@ -142,7 +142,7 @@ export function OrbitingCirclesGlobe({ lang = "ar" }: { lang?: "ar" | "tr" }) {
         transition={{ repeat: Infinity, duration: 3.5, delay: 0.5, ease: "easeInOut" }}
       >
         <Sparkles className="w-3 h-3 animate-spin" />
-        {isAr ? "دقة ليزر CNC" : "Lazer Hassasiyeti"}
+        {isAr ? "دقة قص الليزر" : "Lazer Hassasiyeti"}
       </motion.div>
 
       <motion.div
@@ -237,7 +237,7 @@ export function OrbitingCirclesGlobe({ lang = "ar" }: { lang?: "ar" | "tr" }) {
         <motion.div 
           whileHover={{ scale: 1.3 }}
           className="w-10.5 h-10.5 rounded-2xl bg-white dark:bg-slate-800 text-indigo-600 shadow-xl border border-slate-200 dark:border-slate-700 flex items-center justify-center cursor-pointer" 
-          title={isAr ? "قص ليزري وCNC" : "CNC & Lazer Kesim"}
+          title={isAr ? "قص وحفر ليزري دقيق" : "Hassas Lazer Kesim"}
         >
           <Scissors className="w-5.5 h-5.5" />
         </motion.div>
