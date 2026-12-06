@@ -6,7 +6,10 @@ import App from './App';
 import GlobalErrorBoundary from './components/GlobalErrorBoundary';
 import { CurrencyProvider } from './CurrencyContext';
 import { SiteConfigProvider } from './SiteConfigContext';
+import { initWebVitalsReporter } from './utils/webVitalsReporter';
 import './index.css';
+
+initWebVitalsReporter();
 
 const rootElement = document.getElementById('root');
 if (!rootElement) {

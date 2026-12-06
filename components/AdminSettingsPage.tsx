@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { doc, getDoc, setDoc, onSnapshot } from 'firebase/firestore';
+import { isFirestoreQuotaError, isFirestoreQuotaExhaustedNow, warnFirestoreQuotaOnce } from '../firebaseService';
 import { db, auth } from '../firebase';
 import { cleanUndefined } from '../firebaseService';
 import { authFetch } from '../utils/authFetch';
@@ -84,13 +85,13 @@ const getInitialEnvKeys = (): EnvApiKeysSettings => {
     WHATSAPP_BUSINESS_TOKEN: '',
     WHATSAPP_PHONE_NUMBER_ID: env.WHATSAPP_PHONE_NUMBER_ID || env.VITE_WHATSAPP_PHONE_NUMBER_ID || localStorage.getItem('alaa_whatsapp_phone_id') || '',
     WHATSAPP_BUSINESS_ACCOUNT_ID: env.WHATSAPP_BUSINESS_ACCOUNT_ID || localStorage.getItem('alaa_whatsapp_waba_id') || '',
-    VITE_FIREBASE_API_KEY: env.VITE_FIREBASE_API_KEY || firebaseConfigFallback.apiKey || '',
-    VITE_FIREBASE_AUTH_DOMAIN: env.VITE_FIREBASE_AUTH_DOMAIN || firebaseConfigFallback.authDomain || 'alaa-reklam.firebaseapp.com',
-    VITE_FIREBASE_PROJECT_ID: env.VITE_FIREBASE_PROJECT_ID || firebaseConfigFallback.projectId || 'alaa-reklam',
-    VITE_FIREBASE_STORAGE_BUCKET: env.VITE_FIREBASE_STORAGE_BUCKET || firebaseConfigFallback.storageBucket || 'alaa-reklam.firebasestorage.app',
-    VITE_FIREBASE_MESSAGING_SENDER_ID: env.VITE_FIREBASE_MESSAGING_SENDER_ID || firebaseConfigFallback.messagingSenderId || '483590776479',
-    VITE_FIREBASE_APP_ID: env.VITE_FIREBASE_APP_ID || firebaseConfigFallback.appId || '',
-    VITE_FIREBASE_MEASUREMENT_ID: env.VITE_FIREBASE_MEASUREMENT_ID || firebaseConfigFallback.measurementId || 'G-LBQTBMWCYB',
+    VITE_FIREBASE_API_KEY: firebaseConfigFallback.apiKey || env.VITE_FIREBASE_API_KEY || '',
+    VITE_FIREBASE_AUTH_DOMAIN: firebaseConfigFallback.authDomain || env.VITE_FIREBASE_AUTH_DOMAIN || 'alaa-reklam.firebaseapp.com',
+    VITE_FIREBASE_PROJECT_ID: firebaseConfigFallback.projectId || env.VITE_FIREBASE_PROJECT_ID || 'alaa-reklam',
+    VITE_FIREBASE_STORAGE_BUCKET: firebaseConfigFallback.storageBucket || env.VITE_FIREBASE_STORAGE_BUCKET || 'alaa-reklam.firebasestorage.app',
+    VITE_FIREBASE_MESSAGING_SENDER_ID: firebaseConfigFallback.messagingSenderId || env.VITE_FIREBASE_MESSAGING_SENDER_ID || '483590776479',
+    VITE_FIREBASE_APP_ID: firebaseConfigFallback.appId || env.VITE_FIREBASE_APP_ID || '',
+    VITE_FIREBASE_MEASUREMENT_ID: firebaseConfigFallback.measurementId || env.VITE_FIREBASE_MEASUREMENT_ID || 'G-LBQTBMWCYB',
     VITE_VAPI_PUBLIC_KEY: env.VITE_VAPI_PUBLIC_KEY || localStorage.getItem('alaa_vapi_public_key') || '',
     VITE_VAPI_ASSISTANT_ID: env.VITE_VAPI_ASSISTANT_ID || localStorage.getItem('alaa_vapi_assistant_id') || '',
   };
@@ -162,6 +163,7 @@ export const AdminSettingsPage: React.FC<AdminSettingsPageProps> = ({ lang, show
         setLoading(false);
       }
 
+      if (isFirestoreQuotaExhaustedNow()) return;
       try {
         const docRef = doc(db, SETTINGS_COLLECTION, PUBLIC_KEYS_DOC_ID);
         unsubscribe = onSnapshot(docRef, (docSnap) => {
@@ -178,6 +180,12 @@ export const AdminSettingsPage: React.FC<AdminSettingsPageProps> = ({ lang, show
             if (remoteData.lastUpdated) {
               setLastSavedAt(new Date(remoteData.lastUpdated).toLocaleTimeString(isAr ? 'ar-EG-u-nu-latn' : 'tr-TR'));
             }
+          }
+        }, (err) => {
+          if (isFirestoreQuotaError(err)) {
+            warnFirestoreQuotaOnce('admin-settings-public-keys');
+          } else {
+            console.warn("Settings realtime listener warning:", err);
           }
         });
       } catch (err) {

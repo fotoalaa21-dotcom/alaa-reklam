@@ -2,7 +2,7 @@
 @tailwind components;
 @tailwind utilities;
 
-/* Design System Tokens: Crisp 60-30-10 Global Print-House Standard */
+/* Design System Tokens: Editorial Print-House 60-30-10 Standard */
 
 :root, [data-theme="default"] {
   --neu-bg: #fafafa;
@@ -17,59 +17,69 @@
 
   --bg-page: #fafafa;
   --bg-card: #ffffff;
-  --border-card: #e2e8f0;
-  --text-strong: #1e293b;
-  --text-muted: #64748b;
+  --border-card: #e4e4e7;
+  --text-strong: #18181b;
+  --text-muted: #52525b;
   --brand: #ea580c;
   --brand-strong: #c2410c;
   --brand-soft: #fff7ed;
   --brand-border: #fed7aa;
-  --ok: #16a34a;
+  --ok: #15803d;
   --ok-soft: #dcfce7;
   --info: #ea580c;
   --info-soft: #fff7ed;
-  --warn: #d97706;
+  --warn: #b45309;
   --warn-soft: #fef3c7;
   --danger: #dc2626;
   --danger-soft: #fee2e2;
   --danger-border: #fecaca;
-  --radius-card: 20px;
-  --radius-control: 12px;
-  --shadow-card: 0 2px 12px -2px rgba(30, 41, 59, 0.05);
+  --radius-card: 16px;
+  --radius-control: 10px;
+  --shadow-card: 0 1px 2px rgba(24, 24, 27, 0.04);
 }
 
 @layer base {
   html {
-    font-size: 14px;
+    font-size: 14.5px;
   }
 
   @media (min-width: 640px) {
-    html {
-      font-size: 14.5px;
-    }
-  }
-
-  @media (min-width: 1024px) {
     html {
       font-size: 15px;
     }
   }
 
+  @media (min-width: 1024px) {
+    html {
+      font-size: 15.5px;
+    }
+  }
+
   body {
     background-color: #fafafa;
-    color: #334155;
-    font-family: 'Cairo', 'Inter', system-ui, sans-serif;
+    color: #27272a;
+    font-family: 'Cairo', 'Plus Jakarta Sans', system-ui, sans-serif;
     line-height: 1.6;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
   }
 
   [dir="ltr"] body {
-    font-family: 'Inter', 'Cairo', system-ui, sans-serif;
+    font-family: 'Plus Jakarta Sans', 'Cairo', system-ui, sans-serif;
   }
 
   h1, h2, h3, h4 {
     text-wrap: balance;
+    color: #18181b;
+  }
+
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    outline: 2px solid #ea580c;
+    outline-offset: 2px;
   }
 }
 
@@ -95,7 +105,7 @@
 .shadow-erp-card { box-shadow: var(--shadow-card); }
 
 .font-mono {
-  font-family: 'Inter', ui-monospace, SFMono-Regular, monospace;
+  font-family: 'JetBrains Mono', 'Plus Jakarta Sans', ui-monospace, SFMono-Regular, monospace;
   font-variant-numeric: tabular-nums lining-nums;
 }
 
@@ -107,91 +117,97 @@
   background-color: #f4f4f5;
 }
 
+/* Clean Architectural Card Elevation (Single-Elevation Discipline) */
 .depth-card,
 .neumorphic-card {
   background: #ffffff;
-  border-radius: 1.25rem;
+  border-radius: 1rem;
   border: 1px solid #e4e4e7;
-  box-shadow: 0 2px 10px -2px rgba(24, 24, 27, 0.04);
-  transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+  box-shadow: 0 1px 2px rgba(24, 24, 27, 0.03);
+  transition: transform 0.18s cubic-bezier(0.16, 1, 0.3, 1),
+              box-shadow 0.18s cubic-bezier(0.16, 1, 0.3, 1),
+              border-color 0.18s ease;
 }
 
 .depth-card:hover,
 .neumorphic-card:hover,
 .product-card:hover {
-  transform: translateY(-3px);
-  box-shadow: 0 12px 24px -8px rgba(24, 24, 27, 0.08);
+  transform: translateY(-2px);
+  box-shadow: 0 10px 24px -10px rgba(24, 24, 27, 0.1);
 }
 
-/* Neumorphic Inset / Depressed Input Boxes */
+/* Crisp Surface Input (Legacy class preserved for compatibility) */
 .neumorphic-input {
-  background-color: #edf1f5;
-  box-shadow: inset 3px 3px 6px rgba(163, 177, 198, 0.4), inset -3px -3px 6px #ffffff;
-  border: 1px solid rgba(255, 255, 255, 0.6);
-  transition: all 0.2s ease-in-out;
+  background-color: #f4f4f5;
+  border: 1px solid #e4e4e7;
+  transition: border-color 0.18s ease, background-color 0.18s ease, box-shadow 0.18s ease;
 }
 
 .neumorphic-input:focus {
-  box-shadow: inset 4px 4px 8px rgba(163, 177, 198, 0.5), inset -4px -4px 8px #ffffff, 0 0 0 2px rgba(249, 115, 22, 0.4);
+  background-color: #ffffff;
+  border-color: #ea580c;
+  box-shadow: 0 0 0 3px rgba(234, 88, 12, 0.12);
 }
 
-/* Neumorphic Extruded Floating Button */
+/* Crisp Secondary Button (Legacy class preserved for compatibility) */
 .neumorphic-btn {
-  background: linear-gradient(145deg, #f5f9fc, #e2e8f0);
-  border-radius: 1rem;
-  box-shadow: 5px 5px 12px rgba(163, 177, 198, 0.45), -5px -5px 12px #ffffff;
-  border: 1px solid rgba(255, 255, 255, 0.9);
-  transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+  background: #ffffff;
+  border-radius: 0.75rem;
+  border: 1px solid #e4e4e7;
+  box-shadow: 0 1px 2px rgba(24, 24, 27, 0.04);
+  transition: transform 0.18s cubic-bezier(0.16, 1, 0.3, 1),
+              background-color 0.18s ease,
+              border-color 0.18s ease;
 }
 
 .neumorphic-btn:hover {
-  box-shadow: 7px 7px 16px rgba(163, 177, 198, 0.55), -7px -7px 16px #ffffff;
-  transform: translateY(-2px);
+  background: #fafafa;
+  border-color: #d4d4d8;
+  transform: translateY(-1px);
 }
 
 .neumorphic-btn:active {
-  box-shadow: inset 3px 3px 6px rgba(163, 177, 198, 0.5), inset -3px -3px 6px #ffffff;
-  transform: translateY(1px);
+  transform: translateY(0);
 }
 
-/* Neumorphic Primary Accent Button (Orange / Amber Glow) */
+/* Crisp Primary Brand Button (Legacy class preserved for compatibility) */
 .neumorphic-btn-primary {
-  background: linear-gradient(145deg, #fb923c, #ea580c);
+  background: #ea580c;
   color: #ffffff;
-  border-radius: 1rem;
-  box-shadow: 5px 5px 15px rgba(234, 88, 12, 0.35), -5px -5px 12px rgba(255, 255, 255, 0.9);
-  border: 1px solid rgba(255, 255, 255, 0.3);
-  transition: all 0.2s ease;
+  border-radius: 0.75rem;
+  border: 1px solid #ea580c;
+  box-shadow: 0 2px 6px -1px rgba(234, 88, 12, 0.24);
+  transition: transform 0.18s cubic-bezier(0.16, 1, 0.3, 1),
+              background-color 0.18s ease;
 }
 
 .neumorphic-btn-primary:hover {
-  box-shadow: 7px 7px 18px rgba(234, 88, 12, 0.45), -7px -7px 15px #ffffff;
-  transform: translateY(-2px);
+  background: #c2410c;
+  transform: translateY(-1px);
 }
 
 .neumorphic-btn-primary:active {
-  box-shadow: inset 3px 3px 6px rgba(180, 50, 0, 0.4), inset -3px -3px 6px rgba(255, 200, 150, 0.5);
-  transform: translateY(1px);
+  transform: translateY(0);
 }
 
-/* Neumorphic Floating Pill Badge */
+/* Subtle Tag (Legacy class preserved for compatibility) */
 .neumorphic-pill {
-  background: #edf1f5;
-  box-shadow: 3px 3px 7px rgba(163, 177, 198, 0.35), -3px -3px 7px #ffffff;
-  border: 1px solid rgba(255, 255, 255, 0.8);
-  border-radius: 9999px;
+  background: #f4f4f5;
+  border: 1px solid #e4e4e7;
+  border-radius: 0.5rem;
 }
 
 html.dark body,
 .dark body {
-  background-color: #18181b !important;
+  background-color: #18181b;
+  color: #f4f4f5;
 }
 
 .font-cairo {
-  font-family: 'Cairo', sans-serif;
+  font-family: 'Cairo', 'Plus Jakarta Sans', sans-serif;
 }
 
-/* Scrollbar Hide Utility & Sleek Custom Scrollbars */
+/* Sleek Custom Scrollbars */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -200,19 +216,24 @@ html.dark body,
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(203, 213, 225, 0.4);
+  background: rgba(161, 161, 170, 0.35);
   border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(148, 163, 184, 0.7);
+  background: rgba(113, 113, 122, 0.65);
 }
 
 .no-scrollbar::-webkit-scrollbar,
-.scrollbar-none::-webkit-scrollbar {
+.scrollbar-none::-webkit-scrollbar,
+.custom-no-scrollbar::-webkit-scrollbar {
   display: none !important;
+  width: 0 !important;
+  height: 0 !important;
 }
+
 .no-scrollbar,
-.scrollbar-none {
+.scrollbar-none,
+.custom-no-scrollbar {
   -ms-overflow-style: none !important;
   scrollbar-width: none !important;
 }
@@ -227,19 +248,19 @@ html.dark body,
   }
 }
 
-/* Custom layout / animations */
+/* Refined Compositor-Only Motion */
 .hero-gradient {
-  background: linear-gradient(135deg, #18181b 0%, #27272a 50%, #f97316 100%);
+  background: linear-gradient(135deg, #18181b 0%, #27272a 60%, #3f3f46 100%);
 }
 
 .animate-fade-in {
-  animation: fadeIn 0.4s ease-out forwards;
+  animation: fadeIn 0.22s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
 @keyframes fadeIn {
   from {
     opacity: 0;
-    transform: translateY(10px);
+    transform: translateY(6px);
   }
   to {
     opacity: 1;
@@ -247,90 +268,34 @@ html.dark body,
   }
 }
 
-@keyframes blob {
-  0% { transform: translate(0px, 0px) scale(1); }
-  33% { transform: translate(30px, -50px) scale(1.1); }
-  66% { transform: translate(-20px, 20px) scale(0.9); }
-  100% { transform: translate(0px, 0px) scale(1); }
-}
-
-.animate-blob {
-  animation: blob 7s infinite;
-}
-
-.animation-delay-2000 {
-  animation-delay: 2s;
-}
-
-.animate-bounce-slow {
-  animation: bounce 2s infinite;
-}
-
-@keyframes bounce {
-  0%, 100% {
-    transform: translateY(-15%);
-    animation-timing-function: cubic-bezier(0.8,0,1,1);
-  }
-  50% {
-    transform: translateY(0);
-    animation-timing-function: cubic-bezier(0,0,0.2,1);
-  }
-}
-
-
-/* Agentic UI Styles & Animated Input/Chat Enhancements */
-@keyframes agenticGlow {
-  0%, 100% {
-    box-shadow: 0 0 15px rgba(249, 115, 22, 0.25), 0 0 30px rgba(245, 158, 11, 0.15);
-  }
-  50% {
-    box-shadow: 0 0 25px rgba(249, 115, 22, 0.45), 0 0 45px rgba(245, 158, 11, 0.3);
-  }
-}
-
-@keyframes agenticPulse {
-  0% {
-    transform: scale(0.95);
-    box-shadow: 0 0 0 0 rgba(249, 115, 22, 0.7);
-  }
-  70% {
-    transform: scale(1);
-    box-shadow: 0 0 0 10px rgba(249, 115, 22, 0);
-  }
-  100% {
-    transform: scale(0.95);
-    box-shadow: 0 0 0 0 rgba(249, 115, 22, 0);
-  }
-}
-
+/* Restrained Focus Container for AI Chat & Search */
 .agentic-glow {
-  animation: agenticGlow 3s infinite ease-in-out;
+  box-shadow: 0 4px 16px -4px rgba(234, 88, 12, 0.22);
 }
 
 .agentic-pulse-ring {
-  animation: agenticPulse 2s infinite ease-in-out;
+  box-shadow: 0 0 0 3px rgba(234, 88, 12, 0.16);
 }
 
 .agentic-input-container {
   position: relative;
-  background: linear-gradient(135deg, rgba(249, 115, 22, 0.3), rgba(245, 158, 11, 0.3), rgba(249, 115, 22, 0.3));
-  border-radius: 1rem;
+  background: #e4e4e7;
+  border-radius: 0.875rem;
   padding: 1px;
-  transition: all 0.3s ease;
+  transition: background-color 0.18s ease, box-shadow 0.18s ease;
 }
 
 .agentic-input-container:focus-within {
-  background: linear-gradient(135deg, #f97316, #f59e0b, #ea580c);
-  box-shadow: 0 0 20px rgba(249, 115, 22, 0.35);
+  background: #ea580c;
+  box-shadow: 0 0 0 3px rgba(234, 88, 12, 0.14);
 }
 
 .agentic-prompt-chip {
-  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  transition: transform 0.16s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.16s ease, background-color 0.16s ease;
 }
 
 .agentic-prompt-chip:hover {
-  transform: translateY(-2px) scale(1.02);
-  box-shadow: 0 6px 16px rgba(249, 115, 22, 0.18);
+  transform: translateY(-1px);
 }
 
 .custom-select-wrapper {
@@ -350,13 +315,13 @@ select {
 
 /* Animated Toast */
 .animate-toast-center {
-  animation: centerZoomIn 0.32s cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
+  animation: centerZoomIn 0.22s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
 @keyframes centerZoomIn {
   from {
     opacity: 0;
-    transform: scale(0.8);
+    transform: scale(0.95);
   }
   to {
     opacity: 1;
@@ -366,22 +331,22 @@ select {
 
 /* Badge update animation */
 .animate-badge-pop {
-  animation: badgePop 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards;
+  animation: badgePop 0.24s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
 @keyframes badgePop {
   0% {
-    transform: scale(0.6);
+    transform: scale(0.8);
   }
-  50% {
-    transform: scale(1.35);
+  60% {
+    transform: scale(1.15);
   }
   100% {
     transform: scale(1);
   }
 }
 
-/* 🌟 Shimmer Animation for Ultra-Fast Media Optimization */
+/* Subtle Loading Shimmer */
 @keyframes shimmerWave {
   0% {
     background-position: -200% 0;
@@ -392,25 +357,178 @@ select {
 }
 
 .animate-shimmer {
-  background: linear-gradient(90deg, #f1f5f9 25%, #e2e8f0 50%, #f1f5f9 75%);
+  background: linear-gradient(90deg, #f4f4f5 25%, #e4e4e7 50%, #f4f4f5 75%);
   background-size: 200% 100%;
-  animation: shimmerWave 1.5s infinite ease-in-out;
+  animation: shimmerWave 1.4s infinite ease-in-out;
 }
 
-/* 🙈 Global Hide Scrollbars for Smooth Horizontal Drag Scrolling */
-.no-scrollbar::-webkit-scrollbar,
-.scrollbar-none::-webkit-scrollbar,
-.custom-no-scrollbar::-webkit-scrollbar {
-  display: none !important;
-  width: 0 !important;
-  height: 0 !important;
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
 
-.no-scrollbar,
-.scrollbar-none,
-.custom-no-scrollbar {
-  -ms-overflow-style: none !important;
-  scrollbar-width: none !important;
+/* =========================================================================
+   Mobile Safe-Area & Samsung/Android Fixed Bottom Navigation Hardening
+   ========================================================================= */
+.safe-bottom,
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+#bottom-nav-bar {
+  position: fixed !important;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  width: 100%;
+  transform: translate3d(0, 0, 0);
+  -webkit-transform: translate3d(0, 0, 0);
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  will-change: transform;
+  padding-bottom: max(env(safe-area-inset-bottom, 0px), 4px);
+}
+
+/* =========================================================================
+   Apple HIG Refinement Layer (Reversible via data-design-style="classic")
+   ========================================================================= */
+html[data-design-style="apple"] .navbar-container {
+  background-color: rgba(255, 255, 255, 0.88);
+  backdrop-filter: saturate(180%) blur(20px);
+  -webkit-backdrop-filter: saturate(180%) blur(20px);
+  border-bottom-color: rgba(24, 24, 27, 0.08);
+}
+
+html[data-design-style="apple"] #bottom-nav-bar {
+  background-color: rgba(255, 255, 255, 0.92);
+  backdrop-filter: saturate(180%) blur(20px);
+  -webkit-backdrop-filter: saturate(180%) blur(20px);
+  border-top-color: rgba(24, 24, 27, 0.09);
+  box-shadow: 0 -4px 20px -6px rgba(24, 24, 27, 0.08);
+}
+
+html[data-design-style="apple"] .product-card {
+  border-radius: 1.125rem;
+  border-color: rgba(24, 24, 27, 0.08);
+  box-shadow: 0 1px 2px rgba(24, 24, 27, 0.03);
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+              box-shadow 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+              border-color 0.2s ease;
+}
+
+html[data-design-style="apple"] .product-card:hover {
+  transform: translateY(-2px);
+  border-color: rgba(24, 24, 27, 0.14);
+  box-shadow: 0 12px 28px -12px rgba(24, 24, 27, 0.12);
+}
+
+html[data-design-style="apple"] .product-card:active {
+  transform: scale(0.99);
+}
+
+/* Apple HIG Legibility Floor: lift microscopic 9px/10px labels for crisp Arabic readability */
+html[data-design-style="apple"] .navbar-container .text-\[10px\],
+html[data-design-style="apple"] #floating-chat-window .text-\[10px\],
+html[data-design-style="apple"] .admin-workspace .text-\[10px\],
+html[data-design-style="apple"] .admin-workspace .text-\[9px\] {
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+
+/* =========================================================================
+   Admin Dashboard 60-30-10 & Apple HIG Architectural Layer
+   Applies crisp neutral surfaces, hairline borders, and tabular numerals
+   across the Admin shell and all lazy-loaded sub-tabs automatically.
+   ========================================================================= */
+.admin-workspace .font-mono,
+.admin-workspace table td,
+.admin-workspace table th {
+  font-variant-numeric: tabular-nums;
+}
+
+html[data-design-style="apple"] .admin-workspace {
+  background-color: #f7f7f8;
+}
+
+html[data-design-style="apple"] .admin-workspace .admin-topbar {
+  background-color: rgba(255, 255, 255, 0.88);
+  backdrop-filter: saturate(180%) blur(18px);
+  -webkit-backdrop-filter: saturate(180%) blur(18px);
+  border-color: rgba(24, 24, 27, 0.08);
+}
+
+html[data-design-style="apple"] .admin-workspace .admin-sidebar {
+  border-color: rgba(24, 24, 27, 0.08);
+}
+
+/* Calm single-elevation refinement for child admin cards & tables */
+html[data-design-style="apple"] .admin-workspace .bg-white.rounded-2xl,
+html[data-design-style="apple"] .admin-workspace .bg-white.rounded-3xl {
+  border-color: rgba(24, 24, 27, 0.08);
+  box-shadow: 0 1px 2px rgba(24, 24, 27, 0.03);
+}
+
+/* Tame legacy dark gradient banners inside child admin tabs into calm charcoal surfaces */
+html[data-design-style="apple"] .admin-workspace .bg-gradient-to-r.from-slate-900,
+html[data-design-style="apple"] .admin-workspace .bg-gradient-to-l.from-slate-900 {
+  background-image: none;
+  background-color: #18181b;
+}
+
+/* Apple HIG Calm Motion: eliminate perpetual bouncing distractions */
+html[data-design-style="apple"] .animate-bounce,
+html[data-design-style="apple"] .animate-bounce-slow {
+  animation: none !important;
+}
+
+/* =========================================================================
+   WCAG AA Accessibility: Keyboard Focus Rings & Light-Surface Color Contrast
+   ========================================================================= */
+[role="button"]:focus-visible,
+[tabindex="0"]:focus-visible,
+summary:focus-visible {
+  outline: 2px solid #c2410c;
+  outline-offset: 2px;
+}
+
+/* Lift light-gray body/label text on light surfaces to meet WCAG AA >= 4.5:1 */
+body:not(.dark) .bg-white .text-slate-400,
+body:not(.dark) .bg-white .text-zinc-400,
+body:not(.dark) .bg-white .text-gray-400,
+body:not(.dark) .bg-slate-50 .text-slate-400,
+body:not(.dark) .bg-zinc-50 .text-zinc-400 {
+  color: #52525b;
+}
+
+/* Ensure white text on orange-500 buttons passes WCAG AA >= 4.5:1 contrast */
+button.bg-orange-500.text-white,
+a.bg-orange-500.text-white {
+  background-color: #c2410c;
+}
+
+button.bg-orange-500.text-white:hover,
+a.bg-orange-500.text-white:hover {
+  background-color: #9a3412;
+}
+
+/* =========================================================================
+   Arabic Typography Line-Height Guard & Single-Elevation Shadow Discipline
+   ========================================================================= */
+[dir="rtl"] h1,
+[dir="rtl"] h2,
+[dir="rtl"] h3,
+[dir="rtl"] h4 {
+  line-height: 1.4;
+}
+
+/* Prevent muddy drop-shadows on inline non-modal cards inside main content */
+main .bg-white.shadow-2xl:not(.fixed),
+main .bg-white.shadow-xl:not(.fixed) {
+  box-shadow: 0 2px 10px -2px rgba(24, 24, 27, 0.06), 0 1px 2px rgba(24, 24, 27, 0.03);
 }
 
 

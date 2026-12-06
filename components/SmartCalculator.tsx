@@ -383,7 +383,7 @@ const SmartCalculator: React.FC<SmartCalculatorProps> = ({ lang, onAddToCart, on
              {category === 'bags' && (
                  <div className="mb-2">
                      <label className="inline-flex items-center text-xs text-orange-700 cursor-pointer">
-                         <input type="checkbox" checked={filterAddonSizes} onChange={e => setFilterAddonSizes(e.target.checked)} className="mr-1 accent-orange-600" />
+                         <input type="checkbox" checked={filterAddonSizes} onChange={e => setFilterAddonSizes(e.target.checked)} className="me-1 accent-orange-600" />
                          {lang === 'ar' ? 'إظهار المقاسات التي تدعم الإضافات فقط' : 'Sadece ekstralı ölçüleri göster'}
                      </label>
                  </div>
@@ -412,7 +412,7 @@ const SmartCalculator: React.FC<SmartCalculatorProps> = ({ lang, onAddToCart, on
         {/* Custom Search Box */}
         <div className="mb-6 bg-white p-3 rounded-lg border border-dashed border-orange-300">
             <h4 className="text-xs font-bold text-orange-700 mb-2">
-                <i className="fas fa-ruler-combined mr-1"></i>
+                <i className="fas fa-ruler-combined me-1"></i>
                 {lang === 'ar' ? 'أو ابحث عن مقاس خاص:' : 'Veya Özel Ölçü Ara:'}
             </h4>
             <div className="flex gap-2 mb-2">

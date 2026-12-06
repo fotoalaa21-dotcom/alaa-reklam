@@ -1,9 +1,11 @@
 import React, { useState, useEffect } from 'react';
 import { Lang, SiteConfig, MasterSystemSettings, SubSiteConnection, Order, Product, User, BankAccountConfig, WesternUnionConfig } from '../types';
-import { 
-  getSiteConfigFromFirestore, 
-  saveSiteConfigToFirestore, 
-  listenToSiteConfig, 
+import {
+  getSiteConfigFromFirestore,
+  listenToSiteConfig
+} from '../firebaseService';
+import {
+  saveSiteConfigToFirestore,
   fetchFullFirestoreBackup,
   getSheetsAccessToken,
   syncOrdersToGoogleSheets,
@@ -13,7 +15,7 @@ import {
   reauthenticateSuperAdmin,
   DummyDataPreviewResult,
   DummyDataPurgeResult
-} from '../firebaseService';
+} from '../adminFirebaseService';
 import { auth } from '../firebase';
 import { playOrderAlertSound } from '../utils/sound';
 import { downloadFile } from '../utils/downloadHelper';
@@ -83,7 +85,8 @@ const DEFAULT_SYSTEM_SETTINGS: MasterSystemSettings = {
   },
   analytics: {
     gaMeasurementId: (import.meta as any).env?.VITE_GA_MEASUREMENT_ID || '',
-    fbPixelId: (import.meta as any).env?.VITE_FB_PIXEL_ID || ''
+    fbPixelId: (import.meta as any).env?.VITE_FB_PIXEL_ID || '',
+    googleSiteVerification: (import.meta as any).env?.VITE_GOOGLE_SITE_VERIFICATION || ''
   },
   aiConfig: {
     enabled: true,
@@ -251,6 +254,281 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
   const [isSaving, setIsSaving] = useState<boolean>(false);
   const [isSyncingSheets, setIsSyncingSheets] = useState<boolean>(false);
   const [isExportingBackup, setIsExportingBackup] = useState<boolean>(false);
+
+  // 📋 Error Log State (Fetched from /api/admin/observability)
+  const [errorLogEntries, setErrorLogEntries] = useState<Array<{
+    timestamp: string;
+    requestId: string;
+    method: string;
+    route: string;
+    status: number;
+    durationMs: number;
+    message?: string;
+    source?: 'server' | 'client';
+  }>>([]);
+  const [errorLogSummary, setErrorLogSummary] = useState<{
+    total5xx: number;
+    clientErrorReports: number;
+    totalRequests: number;
+  }>({ total5xx: 0, clientErrorReports: 0, totalRequests: 0 });
+  const [isLoadingErrorLog, setIsLoadingErrorLog] = useState<boolean>(false);
+  const [telegramAlertConfigured, setTelegramAlertConfigured] = useState<boolean>(false);
+  const [isTestingTelegramAlert, setIsTestingTelegramAlert] = useState<boolean>(false);
+  const [telegramBotTokenInput, setTelegramBotTokenInput] = useState<string>('');
+  const [telegramMaskedSaved, setTelegramMaskedSaved] = useState<string>('');
+  const [telegramBotUsername, setTelegramBotUsername] = useState<string>('');
+  const [telegramChatIdInput, setTelegramChatIdInput] = useState<string>('5452246348');
+  const [showTelegramBotProfileEditor, setShowTelegramBotProfileEditor] = useState<boolean>(false);
+  const [showTelegramUsersManager, setShowTelegramUsersManager] = useState<boolean>(true);
+  const [isSavingTelegramBotProfile, setIsSavingTelegramBotProfile] = useState<boolean>(false);
+  const [isUpdatingTelegramUserRole, setIsUpdatingTelegramUserRole] = useState<boolean>(false);
+  const [telegramRegisteredUsers, setTelegramRegisteredUsers] = useState<
+    Array<{
+      chatId: string;
+      name: string;
+      username: string;
+      phone: string;
+      lang: string;
+      role: string;
+      isStaffActive: boolean;
+      firstSeenAt: string;
+      lastActiveAt: string;
+    }>
+  >([]);
+  const [newTgUserChatId, setNewTgUserChatId] = useState<string>('');
+  const [newTgUserName, setNewTgUserName] = useState<string>('');
+  const [newTgUserPhone, setNewTgUserPhone] = useState<string>('');
+  const [newTgUserRole, setNewTgUserRole] = useState<string>('sales');
+  const [tgBroadcastTitle, setTgBroadcastTitle] = useState<string>('');
+  const [tgBroadcastMessage, setTgBroadcastMessage] = useState<string>('');
+  const [isSendingTgBroadcast, setIsSendingTgBroadcast] = useState<boolean>(false);
+  const [telegramBotProfile, setTelegramBotProfile] = useState<{
+    botName: string;
+    shortDescription: string;
+    description: string;
+    customWelcomeNote: string;
+  }>({
+    botName: 'ALAA REKLAM | مطبعة ووكالة علاء ريكلام',
+    shortDescription:
+      'ALAA REKLAM | مطبعة ووكالة علاء ريكلام — طباعة رقمية وأوفست، لوحات إعلانية، عروض أسعار وتتبع الطلبات | Baskı & Tabela',
+    description:
+      '🖨️ ALAA REKLAM | مطبعة ووكالة علاء ريكلام\nالمنصة الرسمية للطباعة الرقمية، اللوحات الإعلانية، وخدمات الشركات في تركيا.\n\n✅ تصفح الكتالوج والأسعار المحدثة مباشرة من المتجر\n✅ طلب عرض سعر فوري للمقاسات والكميات الخاصة\n✅ تتبع حالة الطلبات ومراحل الطباعة والشحن لحظة بلحظة\n✅ يدعم العربية والتركية والإنكليزية (AR / TR / EN)\n\n🇹🇷 ALAA REKLAM Resmi Telegram Platformu — Başlamak için START butonuna tıklayın.',
+    customWelcomeNote: '',
+  });
+
+  const fetchAdminErrorLog = async () => {
+    setIsLoadingErrorLog(true);
+    try {
+      const token = await auth.currentUser?.getIdToken();
+      if (!token) return;
+      const res = await fetch('/api/admin/observability', {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (res.ok) {
+        const data = await res.json();
+        const metrics = data?.metrics;
+        const isCfg = Boolean(data?.telegramConfigured);
+        setTelegramAlertConfigured(isCfg);
+        if (typeof data?.telegramBotUsername === 'string') {
+          setTelegramBotUsername(data.telegramBotUsername);
+        }
+        if (typeof data?.telegramMaskedToken === 'string' && data.telegramMaskedToken) {
+          setTelegramMaskedSaved(data.telegramMaskedToken);
+          setTelegramBotTokenInput((prev) => prev || data.telegramMaskedToken);
+        }
+        if (typeof data?.telegramChatId === 'string' && data.telegramChatId) {
+          setTelegramChatIdInput(data.telegramChatId);
+        }
+        if (data?.telegramBotProfile && typeof data.telegramBotProfile === 'object') {
+          setTelegramBotProfile((prev) => ({
+            botName: data.telegramBotProfile.botName || prev.botName,
+            shortDescription: data.telegramBotProfile.shortDescription || prev.shortDescription,
+            description: data.telegramBotProfile.description || prev.description,
+            customWelcomeNote: data.telegramBotProfile.customWelcomeNote ?? prev.customWelcomeNote,
+          }));
+        }
+        if (Array.isArray(data?.telegramRegisteredUsers)) {
+          setTelegramRegisteredUsers(data.telegramRegisteredUsers);
+        }
+        setErrorLogEntries(Array.isArray(metrics?.recentServerErrors) ? metrics.recentServerErrors : []);
+        setErrorLogSummary({
+          total5xx: Number(metrics?.api?.total5xx) || 0,
+          clientErrorReports: Number(metrics?.api?.clientErrorReports) || 0,
+          totalRequests: Number(metrics?.api?.totalRequests) || 0,
+        });
+      }
+    } catch (err) {
+      console.error('Failed to fetch error log:', err);
+    } finally {
+      setIsLoadingErrorLog(false);
+    }
+  };
+
+  const handleSendTelegramBroadcast = async () => {
+    if (!tgBroadcastMessage.trim()) {
+      showToast?.(isAr ? 'يرجى كتابة نص العرض أو الخصم أولاً' : 'Lütfen kampanya mesajını yazın', 'error');
+      return;
+    }
+    setIsSendingTgBroadcast(true);
+    try {
+      const token = await auth.currentUser?.getIdToken();
+      if (!token) return;
+      const res = await fetch('/api/admin/telegram-broadcast', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          title: tgBroadcastTitle.trim() || undefined,
+          message: tgBroadcastMessage.trim(),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data?.success) {
+        setTgBroadcastTitle('');
+        setTgBroadcastMessage('');
+        showToast?.(
+          data.message || (isAr ? 'تم إرسال العرض الجماعي لجميع عملاء البوت بنجاح 🚀' : 'Kampanya mesajı tüm müşterilere gönderildi 🚀'),
+          'success'
+        );
+      } else {
+        showToast?.(data?.error || (isAr ? 'تعذر إرسال العرض الجماعي' : 'Mesaj gönderilemedi'), 'error');
+      }
+    } catch {
+      showToast?.(isAr ? 'تعذر الاتصال بالسيرفر' : 'Sunucu bağlantı hatası', 'error');
+    } finally {
+      setIsSendingTgBroadcast(false);
+    }
+  };
+
+  const handleUpdateTelegramUserRole = async (params: {
+    chatId: string;
+    role: string;
+    isStaffActive: boolean;
+    name?: string;
+    phone?: string;
+  }) => {
+    setIsUpdatingTelegramUserRole(true);
+    try {
+      const token = await auth.currentUser?.getIdToken();
+      if (!token) return;
+      const res = await fetch('/api/admin/telegram-user-role', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify(params),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data?.success) {
+        if (Array.isArray(data.telegramRegisteredUsers)) {
+          setTelegramRegisteredUsers(data.telegramRegisteredUsers);
+        }
+        showToast?.(data.message || (isAr ? 'تم تحديث صلاحية المستخدم بنجاح ✅' : 'Kullanıcı yetkisi güncellendi ✅'), 'success');
+      } else {
+        showToast?.(data?.error || (isAr ? 'تعذر تحديث صلاحية المستخدم' : 'Yetki güncellenemedi'), 'error');
+      }
+    } catch {
+      showToast?.(isAr ? 'تعذر الاتصال بالسيرفر' : 'Sunucu bağlantı hatası', 'error');
+    } finally {
+      setIsUpdatingTelegramUserRole(false);
+    }
+  };
+
+  const handleSaveTelegramBotProfile = async () => {
+    setIsSavingTelegramBotProfile(true);
+    try {
+      const token = await auth.currentUser?.getIdToken();
+      if (!token) return;
+      const res = await fetch('/api/admin/telegram-bot-settings', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify(telegramBotProfile),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data?.success) {
+        showToast?.(
+          data?.message || (isAr ? 'تم حفظ وتحديث معلومات وهوية البوت في تيليجرام فوراً ✅' : 'Bot kimliği ve ayarları güncellendi ✅'),
+          'success'
+        );
+      } else {
+        showToast?.(data?.error || (isAr ? 'تعذر حفظ إعدادات البوت' : 'Bot ayarları kaydedilemedi'), 'error');
+      }
+    } catch {
+      showToast?.(isAr ? 'تعذر الاتصال بالسيرفر لتحديث البوت' : 'Sunucu bağlantı hatası', 'error');
+    } finally {
+      setIsSavingTelegramBotProfile(false);
+    }
+  };
+
+  const handleTestTelegramAlert = async () => {
+    setIsTestingTelegramAlert(true);
+    try {
+      const token = await auth.currentUser?.getIdToken();
+      if (!token) return;
+      const cleanTokenToSend =
+        telegramBotTokenInput.trim() &&
+        !telegramBotTokenInput.includes('•') &&
+        !telegramBotTokenInput.includes('*')
+          ? telegramBotTokenInput.trim()
+          : undefined;
+      const res = await fetch('/api/admin/test-telegram-alert', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          botToken: cleanTokenToSend,
+          chatId: telegramChatIdInput.trim() || undefined,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data?.success) {
+        setTelegramAlertConfigured(true);
+        const masked =
+          typeof data?.telegramMaskedToken === 'string' && data.telegramMaskedToken
+            ? data.telegramMaskedToken
+            : cleanTokenToSend && cleanTokenToSend.length > 6
+            ? `••••••••••••••••••••${cleanTokenToSend.slice(-4)}`
+            : telegramMaskedSaved || '••••••••••••••••••••';
+        setTelegramMaskedSaved(masked);
+        setTelegramBotTokenInput(masked);
+        showToast?.(data?.message || (isAr ? 'تم إرسال رسالة التحقق إلى تيليجرام بنجاح ✅' : 'Telegram test bildirimi gönderildi ✅'), 'success');
+      } else {
+        showToast?.(
+          data?.error || (isAr ? 'يرجى لصق كود البوت (Token) ورقم حسابك (Chat ID) ثم المحاولة مجدداً' : 'Lütfen Bot Token ve Chat ID girip tekrar deneyin'),
+          'error'
+        );
+      }
+    } catch {
+      showToast?.(isAr ? 'تعذر الاتصال بخدمة تيليجرام حالياً' : 'Telegram servisine bağlanılamadı', 'error');
+    } finally {
+      setIsTestingTelegramAlert(false);
+    }
+  };
+
+  const handleClearAdminErrorLog = async () => {
+    try {
+      const token = await auth.currentUser?.getIdToken();
+      if (!token) return;
+      const res = await fetch('/api/admin/observability/clear-errors', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (res.ok) {
+        setErrorLogEntries([]);
+        showToast?.(isAr ? 'تم مسح سجل الأخطاء بنجاح ✅' : 'Hata günlüğü temizlendi ✅', 'success');
+      }
+    } catch (err) {
+      console.error('Failed to clear error log:', err);
+    }
+  };
 
   // 🛡️ SUPER ADMIN ONLY: Dummy Test Data Purge State
   const [showPurgeDummyModal, setShowPurgeDummyModal] = useState<boolean>(false);
@@ -474,7 +752,8 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
     saasSecretKey: '',
   });
 
-  const [vaultStatus, setVaultStatus] = useState<Record<string, { configured: boolean; masked: string }>>({});
+  const [vaultStatus, setVaultStatus] = useState<Record<string, { configured: boolean; masked: string; rotatedAt?: string | null; ageDays?: number | null; needsRotation?: boolean }>>({});
+  const [rotationSummary, setRotationSummary] = useState<{ thresholdDays: number; lastUpdated: string | null; oldestKeyDays: number; needsRotationCount: number; needsRotationKeys: string[] } | null>(null);
   const [isSavingVault, setIsSavingVault] = useState<boolean>(false);
   const [isTestingProvider, setIsTestingProvider] = useState<boolean>(false);
   const [isScrubbingPublicConfig, setIsScrubbingPublicConfig] = useState<boolean>(false);
@@ -491,6 +770,9 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
         const data = await resp.json();
         if (data?.status) {
           setVaultStatus(data.status);
+        }
+        if (data?.rotationSummary) {
+          setRotationSummary(data.rotationSummary);
         }
       }
     } catch (_) {}
@@ -1013,7 +1295,7 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
               <i className="fas fa-credit-card"></i>
             </div>
             <div className="truncate">
-              <div className="text-[11px] text-slate-400 font-bold leading-tight">{isAr ? 'بوابات الدفع' : 'Ödeme Ağ Geçitleri'}</div>
+              <div className="text-[11px] text-slate-400 font-bold leading-snug">{isAr ? 'بوابات الدفع' : 'Ödeme Ağ Geçitleri'}</div>
               <div className="text-[11px] font-black text-slate-800 truncate">
                 {settings.paymentGateways.iyzico.enabled ? 'Iyzico ' : ''}
                 {settings.paymentGateways.bankTransfer.enabled ? '• Havale' : ''}
@@ -1026,7 +1308,7 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
               <i className="fas fa-key"></i>
             </div>
             <div className="truncate">
-              <div className="text-[11px] text-slate-400 font-bold leading-tight">{isAr ? 'مفاتيح API المسجلة' : 'API Anahtarları'}</div>
+              <div className="text-[11px] text-slate-400 font-bold leading-snug">{isAr ? 'مفاتيح API المسجلة' : 'API Anahtarları'}</div>
               <div className="text-[11px] font-black text-slate-800 truncate">
                 {(settings.customApiKeys?.length || 0) + 4} {isAr ? 'خدمات' : 'Servis'}
               </div>
@@ -1038,7 +1320,7 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
               <i className="fas fa-network-wired"></i>
             </div>
             <div className="truncate">
-              <div className="text-[11px] text-slate-400 font-bold leading-tight">{isAr ? 'المواقع الفرعية' : 'Alt Siteler'}</div>
+              <div className="text-[11px] text-slate-400 font-bold leading-snug">{isAr ? 'المواقع الفرعية' : 'Alt Siteler'}</div>
               <div className="text-[11px] font-black text-slate-800 truncate">{settings.subSites.length} {isAr ? 'فروع' : 'Şube'}</div>
             </div>
           </div>
@@ -1048,7 +1330,7 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
               <i className="fas fa-microphone"></i>
             </div>
             <div className="truncate">
-              <div className="text-[11px] text-slate-400 font-bold leading-tight">{isAr ? 'المساعد الصوتي Vapi' : 'Vapi Asistan'}</div>
+              <div className="text-[11px] text-slate-400 font-bold leading-snug">{isAr ? 'المساعد الصوتي Vapi' : 'Vapi Asistan'}</div>
               <div className="text-[11px] font-black text-slate-800 truncate">{settings.vapiVoice.enabled ? (isAr ? 'جاهز ومتصل' : 'Hazır & Aktif') : (isAr ? 'معطل' : 'Devre Dışı')}</div>
             </div>
           </div>
@@ -1056,45 +1338,45 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
       </div>
 
       {/* 🧭 Master Sub-Tabs Navigation (Single Unified Modern Segmented Bar) */}
-      <div className="flex items-center gap-1 p-1 bg-slate-100/90 rounded-xl border border-slate-200/80 overflow-x-auto custom-scrollbar">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-1.5 p-1.5 bg-slate-100/90 rounded-2xl border border-slate-200/80">
         <button
           type="button"
           onClick={() => setActiveSubTab('general')}
-          className={`flex items-center gap-1.5 py-1.5 px-3 rounded-lg font-black text-xs transition cursor-pointer whitespace-nowrap ${
+          className={`flex items-center justify-center sm:justify-start gap-1.5 py-2 px-3 rounded-xl font-black text-xs transition cursor-pointer ${
             activeSubTab === 'general'
-              ? 'bg-white text-slate-900 shadow-2xs border border-slate-200/60'
-              : 'text-slate-600 hover:text-slate-900 hover:bg-white/50'
+              ? 'bg-white text-slate-900 shadow-2xs border border-slate-200/80'
+              : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
           }`}
         >
-          <i className="fas fa-store text-amber-500 text-xs"></i>
-          <span>{isAr ? '1. الهوية والمتجر' : '1. Genel Mağaza'}</span>
+          <i className="fas fa-store text-amber-500 text-xs shrink-0"></i>
+          <span className="truncate">{isAr ? '1. الهوية والمتجر' : '1. Genel Mağaza'}</span>
         </button>
 
         <button
           type="button"
           onClick={() => setActiveSubTab('payments')}
-          className={`flex items-center gap-1.5 py-1.5 px-3 rounded-lg font-black text-xs transition cursor-pointer whitespace-nowrap ${
+          className={`flex items-center justify-center sm:justify-start gap-1.5 py-2 px-3 rounded-xl font-black text-xs transition cursor-pointer ${
             activeSubTab === 'payments'
-              ? 'bg-white text-slate-900 shadow-2xs border border-slate-200/60'
-              : 'text-slate-600 hover:text-slate-900 hover:bg-white/50'
+              ? 'bg-white text-slate-900 shadow-2xs border border-slate-200/80'
+              : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
           }`}
         >
-          <i className="fas fa-credit-card text-emerald-600 text-xs"></i>
-          <span>{isAr ? '2. بوابات وطرق الدفع' : '2. Ödeme Ağ Geçitleri'}</span>
+          <i className="fas fa-credit-card text-emerald-600 text-xs shrink-0"></i>
+          <span className="truncate">{isAr ? '2. بوابات وطرق الدفع' : '2. Ödeme Ağ Geçitleri'}</span>
         </button>
 
         <button
           type="button"
           onClick={() => setActiveSubTab('subsites')}
-          className={`flex items-center gap-1.5 py-1.5 px-3 rounded-lg font-black text-xs transition cursor-pointer whitespace-nowrap ${
+          className={`flex items-center justify-center sm:justify-start gap-1.5 py-2 px-3 rounded-xl font-black text-xs transition cursor-pointer ${
             activeSubTab === 'subsites'
-              ? 'bg-white text-slate-900 shadow-2xs border border-slate-200/60'
-              : 'text-slate-600 hover:text-slate-900 hover:bg-white/50'
+              ? 'bg-white text-slate-900 shadow-2xs border border-slate-200/80'
+              : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
           }`}
         >
-          <i className="fas fa-network-wired text-blue-600 text-xs"></i>
-          <span>{isAr ? '3. المواقع الفرعية والفروع' : '3. Alt Siteler & Şubeler'}</span>
-          <span className="bg-blue-100 text-slate-900 text-[11px] px-1.5 py-0.2 rounded-full font-mono">
+          <i className="fas fa-network-wired text-blue-600 text-xs shrink-0"></i>
+          <span className="truncate">{isAr ? '3. المواقع الفرعية والفروع' : '3. Alt Siteler & Şubeler'}</span>
+          <span className="bg-blue-100 text-slate-900 text-[11px] px-1.5 py-0.2 rounded-full font-mono shrink-0">
             {settings.subSites.length}
           </span>
         </button>
@@ -1102,66 +1384,87 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
         <button
           type="button"
           onClick={() => setActiveSubTab('sync')}
-          className={`flex items-center gap-1.5 py-1.5 px-3 rounded-lg font-black text-xs transition cursor-pointer whitespace-nowrap ${
+          className={`flex items-center justify-center sm:justify-start gap-1.5 py-2 px-3 rounded-xl font-black text-xs transition cursor-pointer ${
             activeSubTab === 'sync'
-              ? 'bg-white text-slate-900 shadow-2xs border border-slate-200/60'
-              : 'text-slate-600 hover:text-slate-900 hover:bg-white/50'
+              ? 'bg-white text-slate-900 shadow-2xs border border-slate-200/80'
+              : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
           }`}
         >
-          <i className="fas fa-sync-alt text-cyan-600 text-xs"></i>
-          <span>{isAr ? '4. المزامنة (Sheets & Vapi)' : '4. Senkronizasyon & Vapi'}</span>
+          <i className="fas fa-sync-alt text-cyan-600 text-xs shrink-0"></i>
+          <span className="truncate">{isAr ? '4. المزامنة (Sheets & Vapi)' : '4. Senkronizasyon & Vapi'}</span>
         </button>
 
         <button
           type="button"
           onClick={() => setActiveSubTab('apikeys')}
-          className={`flex items-center gap-1.5 py-1.5 px-3 rounded-lg font-black text-xs transition cursor-pointer whitespace-nowrap ${
+          className={`flex items-center justify-center sm:justify-start gap-1.5 py-2 px-3 rounded-xl font-black text-xs transition cursor-pointer ${
             activeSubTab === 'apikeys'
-              ? 'bg-white text-slate-900 shadow-2xs border border-slate-200/60'
-              : 'text-slate-600 hover:text-slate-900 hover:bg-white/50'
+              ? 'bg-white text-slate-900 shadow-2xs border border-slate-200/80'
+              : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
           }`}
         >
-          <i className="fas fa-vault text-indigo-600 text-xs"></i>
-          <span>{isAr ? '5. خزنة مفاتيح الـ API' : '5. API Anahtarları'}</span>
+          <i className="fas fa-vault text-indigo-600 text-xs shrink-0"></i>
+          <span className="truncate">{isAr ? '5. خزنة مفاتيح الـ API' : '5. API Anahtarları'}</span>
         </button>
 
         <button
           type="button"
           onClick={() => setActiveSubTab('alerts')}
-          className={`flex items-center gap-1.5 py-1.5 px-3 rounded-lg font-black text-xs transition cursor-pointer whitespace-nowrap ${
+          className={`flex items-center justify-center sm:justify-start gap-1.5 py-2 px-3 rounded-xl font-black text-xs transition cursor-pointer ${
             activeSubTab === 'alerts'
-              ? 'bg-white text-slate-900 shadow-2xs border border-slate-200/60'
-              : 'text-slate-600 hover:text-slate-900 hover:bg-white/50'
+              ? 'bg-white text-slate-900 shadow-2xs border border-slate-200/80'
+              : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
           }`}
         >
-          <i className="fas fa-bell text-rose-500 text-xs"></i>
-          <span>{isAr ? '6. التنبيهات والأصوات' : '6. Bildirim & Ses'}</span>
+          <i className="fas fa-bell text-rose-500 text-xs shrink-0"></i>
+          <span className="truncate">{isAr ? '6. التنبيهات والأصوات' : '6. Bildirim & Ses'}</span>
         </button>
 
         <button
           type="button"
           onClick={() => setActiveSubTab('printer')}
-          className={`flex items-center gap-1.5 py-1.5 px-3 rounded-lg font-black text-xs transition cursor-pointer whitespace-nowrap ${
+          className={`flex items-center justify-center sm:justify-start gap-1.5 py-2 px-3 rounded-xl font-black text-xs transition cursor-pointer ${
             activeSubTab === 'printer'
-              ? 'bg-white text-slate-900 shadow-2xs border border-slate-200/60'
-              : 'text-slate-600 hover:text-slate-900 hover:bg-white/50'
+              ? 'bg-white text-slate-900 shadow-2xs border border-slate-200/80'
+              : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
           }`}
         >
-          <i className="fas fa-print text-amber-500 text-xs"></i>
-          <span>{isAr ? '7. إعدادات الطابعة والطباعة الحرارية' : '7. Yazıcı & Baskı Ayarları'}</span>
+          <i className="fas fa-print text-amber-500 text-xs shrink-0"></i>
+          <span className="truncate">{isAr ? '7. إعدادات الطابعة الحرارية' : '7. Yazıcı & Baskı Ayarları'}</span>
         </button>
 
         <button
           type="button"
           onClick={() => setActiveSubTab('backup')}
-          className={`flex items-center gap-1.5 py-1.5 px-3 rounded-lg font-black text-xs transition cursor-pointer whitespace-nowrap ${
+          className={`flex items-center justify-center sm:justify-start gap-1.5 py-2 px-3 rounded-xl font-black text-xs transition cursor-pointer ${
             activeSubTab === 'backup'
-              ? 'bg-white text-slate-900 shadow-2xs border border-slate-200/60'
-              : 'text-slate-600 hover:text-slate-900 hover:bg-white/50'
+              ? 'bg-white text-slate-900 shadow-2xs border border-slate-200/80'
+              : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
           }`}
         >
-          <i className="fas fa-database text-slate-600 text-xs"></i>
-          <span>{isAr ? '8. النسخ الاحتياطي وتصفير التجارب' : '8. Yedekleme & Sıfırlama'}</span>
+          <i className="fas fa-database text-slate-600 text-xs shrink-0"></i>
+          <span className="truncate">{isAr ? '8. النسخ الاحتياطي وتصفير التجارب' : '8. Yedekleme & Sıfırlama'}</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setActiveSubTab('errors');
+            void fetchAdminErrorLog();
+          }}
+          className={`flex items-center justify-center sm:justify-start gap-1.5 py-2 px-3 rounded-xl font-black text-xs transition cursor-pointer col-span-2 sm:col-span-1 ${
+            activeSubTab === 'errors'
+              ? 'bg-white text-slate-900 shadow-2xs border border-slate-200/80'
+              : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
+          }`}
+        >
+          <i className="fas fa-bug text-rose-600 text-xs shrink-0"></i>
+          <span className="truncate">{isAr ? '9. سجل الأخطاء وتيليجرام' : '9. Hata Günlüğü & Telegram'}</span>
+          {errorLogEntries.length > 0 && (
+            <span className="bg-rose-100 text-rose-700 text-[10px] px-1.5 py-0.2 rounded-full font-mono font-bold shrink-0">
+              {errorLogEntries.length}
+            </span>
+          )}
         </button>
       </div>
 
@@ -2403,7 +2706,7 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
                   </div>
                   <div>
                     <h3 className="text-xs font-black text-slate-900">Google Sheets Live Sync</h3>
-                    <p className="text-[10px] text-slate-500 leading-tight">{isAr ? 'مزامنة الطلبات مع جداول Google' : 'Google E-Tablo senkronizasyonu'}</p>
+                    <p className="text-[10px] text-slate-500 leading-snug">{isAr ? 'مزامنة الطلبات مع جداول Google' : 'Google E-Tablo senkronizasyonu'}</p>
                   </div>
                 </div>
 
@@ -2470,7 +2773,7 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
                   </div>
                   <div>
                     <h3 className="text-xs font-black text-slate-900">Vapi Voice AI Assistant</h3>
-                    <p className="text-[10px] text-slate-500 leading-tight">{isAr ? 'المساعد الصوتي الذكي في الموقع' : 'Sesli yapay zeka asistanı'}</p>
+                    <p className="text-[10px] text-slate-500 leading-snug">{isAr ? 'المساعد الصوتي الذكي في الموقع' : 'Sesli yapay zeka asistanı'}</p>
                   </div>
                 </div>
 
@@ -2516,6 +2819,74 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
                   })}
                   className="w-full bg-white border border-slate-200 rounded-lg px-2.5 py-1 text-xs font-mono text-slate-800"
                 />
+              </div>
+            </div>
+
+            {/* Google Search Console & SEO Indexing Card */}
+            <div className="md:col-span-2 bg-slate-50/80 p-4 rounded-xl border border-slate-200/80 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-8 h-8 rounded-lg bg-blue-500/10 text-blue-600 flex items-center justify-center text-sm font-black">
+                    <i className="fab fa-google"></i>
+                  </div>
+                  <div>
+                    <h3 className="text-xs font-black text-slate-900">
+                      {isAr ? 'ربط Google Search Console وأرشفة محركات البحث' : 'Google Search Console & SEO Doğrulama'}
+                    </h3>
+                    <p className="text-[10px] text-slate-500 leading-snug">
+                      {isAr
+                        ? 'أدخل كود التحقق (HTML tag content) من أدوات مشرفي المواقع في جوجل ليتم حقنه تلقائياً في الموقع.'
+                        : 'Google Search Console HTML doğrulama kodunu (content değeri) buraya girin.'}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-mono">
+                  <a href="/sitemap.xml" target="_blank" rel="noopener noreferrer" className="px-2 py-1 rounded-md bg-white border border-slate-200 text-slate-700 hover:border-blue-400 hover:text-blue-700">
+                    /sitemap.xml
+                  </a>
+                  <a href="/robots.txt" target="_blank" rel="noopener noreferrer" className="px-2 py-1 rounded-md bg-white border border-slate-200 text-slate-700 hover:border-blue-400 hover:text-blue-700">
+                    /robots.txt
+                  </a>
+                  <a href="/llms.txt" target="_blank" rel="noopener noreferrer" className="px-2 py-1 rounded-md bg-white border border-slate-200 text-slate-700 hover:border-blue-400 hover:text-blue-700">
+                    /llms.txt
+                  </a>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-600 mb-0.5">
+                    {isAr ? 'رمز تحقق Google Search Console (google-site-verification):' : 'Google Site Verification Kodu:'}
+                  </label>
+                  <input
+                    type="text"
+                    value={(settings.analytics as any)?.googleSiteVerification || ''}
+                    onChange={(e) => setSettings({
+                      ...settings,
+                      analytics: {
+                        ...settings.analytics,
+                        googleSiteVerification: e.target.value.trim(),
+                      } as any
+                    })}
+                    placeholder="e.g. abc123XYZ_google_verification_token"
+                    className="w-full bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs font-mono text-slate-800"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-600 mb-0.5">
+                    {isAr ? 'معرّف Google Analytics 4 (اختياري):' : 'Google Analytics 4 Measurement ID:'}
+                  </label>
+                  <input
+                    type="text"
+                    value={settings.analytics.gaMeasurementId}
+                    onChange={(e) => setSettings({
+                      ...settings,
+                      analytics: { ...settings.analytics, gaMeasurementId: e.target.value.trim() }
+                    })}
+                    placeholder="G-XXXXXXXXXX"
+                    className="w-full bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs font-mono text-slate-800"
+                  />
+                </div>
               </div>
             </div>
           </div>
@@ -2853,6 +3224,34 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
           )}
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {rotationSummary && (
+              <div className={`col-span-full rounded-xl border p-3 flex items-start justify-between gap-3 ${
+                rotationSummary.needsRotationCount > 0
+                  ? 'bg-amber-50/90 border-amber-200 text-amber-950'
+                  : 'bg-zinc-50 border-zinc-200 text-zinc-800'
+              }`}>
+                <div className="space-y-0.5">
+                  <p className="text-xs font-bold">
+                    {rotationSummary.needsRotationCount > 0
+                      ? (isAr
+                          ? `تنبيه تدوير المفاتيح: يوجد ${rotationSummary.needsRotationCount} مفتاح سري مضى عليه أكثر من ${rotationSummary.thresholdDays} يوماً`
+                          : `Anahtar Rotasyon Uyarısı: ${rotationSummary.needsRotationCount} gizli anahtar ${rotationSummary.thresholdDays} günden eski`)
+                      : (isAr
+                          ? `سياسة تدوير المفاتيح السرية (كل ${rotationSummary.thresholdDays} يوماً): جميع المفاتيح ضمن المدة الآمنة`
+                          : `Anahtar Rotasyon Politikası (${rotationSummary.thresholdDays} gün): Tüm anahtarlar güncel`)}
+                  </p>
+                  <p className="text-[11px] opacity-80">
+                    {rotationSummary.lastUpdated
+                      ? (isAr
+                          ? `آخر تحديث للخزنة: ${new Date(rotationSummary.lastUpdated).toLocaleDateString('ar-EG')} — أقدم مفتاح: ${rotationSummary.oldestKeyDays} يوم`
+                          : `Son güncelleme: ${new Date(rotationSummary.lastUpdated).toLocaleDateString('tr-TR')} — En eski anahtar: ${rotationSummary.oldestKeyDays} gün`)
+                      : (isAr
+                          ? 'أدخل المفاتيح المحدّثة أدناه واضغط حفظ لتسجيل تاريخ التدوير تلقائياً.'
+                          : 'Rotasyon tarihini kaydetmek için güncellenmiş anahtarları aşağıdan kaydedin.')}
+                  </p>
+                </div>
+              </div>
+            )}
             {[
               {
                 key: 'geminiApiKey',
@@ -3037,6 +3436,572 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
       )}
 
       {/* ============================================================== */}
+      {/* 📋 TAB 9: SYSTEM & BROWSER ERROR LOG (سجل الأخطاء فقط) */}
+      {/* ============================================================== */}
+      {activeSubTab === 'errors' && (
+        <div className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200/80 shadow-2xs space-y-4">
+          <div className="border-b border-slate-100 pb-3 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-black text-slate-900 flex items-center gap-2 leading-snug">
+                <i className="fas fa-bug text-rose-600"></i>
+                <span>{isAr ? 'سجل أخطاء النظام والمتصفح (Error Log)' : 'Sistem ve Tarayıcı Hata Günlüğü'}</span>
+              </h2>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                {isAr
+                  ? 'يعرض آخر الأخطاء المسجلة في السيرفر (5xx) أو متصفح الزوار مع رقم الطلب المرجعي والوقت والمسار.'
+                  : 'Sunucu (5xx) ve tarayıcı hatalarını zaman, yol ve referans koduyla listeler.'}
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void fetchAdminErrorLog()}
+                disabled={isLoadingErrorLog}
+                className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl text-xs font-bold transition cursor-pointer flex items-center gap-1.5"
+              >
+                <i className={`fas fa-sync-alt text-xs ${isLoadingErrorLog ? 'fa-spin' : ''}`}></i>
+                <span>{isAr ? 'تحديث السجل' : 'Yenile'}</span>
+              </button>
+              {errorLogEntries.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => void handleClearAdminErrorLog()}
+                  className="px-3 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-xs font-bold transition cursor-pointer flex items-center gap-1.5"
+                >
+                  <i className="fas fa-trash-alt text-xs"></i>
+                  <span>{isAr ? 'مسح السجل' : 'Günlüğü Temizle'}</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Summary Strip */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80 flex items-center justify-between">
+              <span className="text-xs font-bold text-slate-600">{isAr ? 'الأخطاء الحالية في السجل:' : 'Günlükteki Kayıtlar:'}</span>
+              <span className="font-mono font-black text-sm text-slate-900 tabular-nums">{errorLogEntries.length}</span>
+            </div>
+            <div className="p-3 rounded-xl bg-rose-50/60 border border-rose-200/70 flex items-center justify-between">
+              <span className="text-xs font-bold text-rose-800">{isAr ? 'إجمالي أخطاء السيرفر (5xx):' : 'Toplam Sunucu Hatası (5xx):'}</span>
+              <span className="font-mono font-black text-sm text-rose-700 tabular-nums">{errorLogSummary.total5xx}</span>
+            </div>
+            <div className="p-3 rounded-xl bg-amber-50/60 border border-amber-200/70 flex items-center justify-between">
+              <span className="text-xs font-bold text-amber-900">{isAr ? 'بلاغات أخطاء المتصفح:' : 'Tarayıcı Hata Bildirimleri:'}</span>
+              <span className="font-mono font-black text-sm text-amber-800 tabular-nums">{errorLogSummary.clientErrorReports}</span>
+            </div>
+          </div>
+
+          {/* Instant Telegram Alerts Status, Direct Setup & Test Card */}
+          <div className="p-4 rounded-xl bg-sky-50/70 border border-sky-200/80 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-9 h-9 rounded-xl bg-sky-500 text-white flex items-center justify-center shrink-0">
+                  <i className="fab fa-telegram-plane text-base"></i>
+                </div>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-xs font-black text-slate-900">
+                      {isAr ? 'ALAA REKLAM | مطبعة ووكالة علاء ريكلام (منصة تيليجرام للزبائن والموظفين والإدارة)' : 'ALAA REKLAM | Resmi Telegram Platformu (Müşteri, Personel & Yönetim)'}
+                    </span>
+                    <span className={`px-2 py-0.5 rounded-md text-[10px] font-black ${telegramAlertConfigured ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>
+                      {telegramAlertConfigured ? (isAr ? 'متصل وخدمة الزبائن فعّالة ✅' : 'Bağlı & Aktif ✅') : (isAr ? 'بانتظار لصق كود البوت أدناه' : 'Bot Token Bekleniyor')}
+                    </span>
+                    {telegramBotUsername && (
+                      <a
+                        href={`https://t.me/${encodeURIComponent(telegramBotUsername)}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        dir="ltr"
+                        className="px-2 py-0.5 rounded-md text-[10px] font-mono font-bold bg-white text-sky-700 border border-sky-200 hover:bg-sky-100 transition"
+                      >
+                        @{telegramBotUsername} ↗
+                      </a>
+                    )}
+                  </div>
+                  <p className="text-[11px] text-slate-600 mt-0.5">
+                    {isAr
+                      ? 'يرسل لك إشعاراً فورياً بكل طلب جديد، ويرد تلقائياً على الزبائن بالعربية والتركية (الأسعار، المنتجات، وتتبع الطلبات برقم الطلب أو الجوال مع إرسال تحديثات مراحل الطباعة والشحن للزبون).'
+                      : 'Yeni siparişleri size bildirir; müşterilere Arapça ve Türkçe fiyat, ürün ve anlık sipariş durumu yanıtı verir.'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => void handleTestTelegramAlert()}
+                disabled={isTestingTelegramAlert}
+                className="px-4 py-2 bg-sky-600 hover:bg-sky-700 disabled:opacity-60 text-white rounded-xl text-xs font-bold transition cursor-pointer flex items-center gap-1.5 shrink-0"
+              >
+                <i className={`fas ${isTestingTelegramAlert ? 'fa-spinner fa-spin' : 'fa-paper-plane'} text-xs`}></i>
+                <span>{isAr ? 'حفظ واختبار تنبيه تيليجرام' : 'Kaydet ve Telegram Testi Gönder'}</span>
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+              <div>
+                <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                  {isAr ? '1. كود البوت الطويل (TELEGRAM_BOT_TOKEN):' : '1. Bot Token (TELEGRAM_BOT_TOKEN):'}
+                </label>
+                <input
+                  type="text"
+                  dir="ltr"
+                  value={telegramBotTokenInput}
+                  onFocus={() => {
+                    if (telegramBotTokenInput.includes('•')) {
+                      setTelegramBotTokenInput('');
+                    }
+                  }}
+                  onBlur={() => {
+                    if (!telegramBotTokenInput.trim() && telegramMaskedSaved) {
+                      setTelegramBotTokenInput(telegramMaskedSaved);
+                    }
+                  }}
+                  onChange={(e) => setTelegramBotTokenInput(e.target.value)}
+                  placeholder={telegramAlertConfigured ? '•••••••••••••••••••• (محفوظ على السيرفر)' : '9183855353:AAGp...'}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-mono text-slate-900 focus:outline-none focus:border-sky-500"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                  {isAr ? '2. رقم حسابك (TELEGRAM_CHAT_ID):' : '2. Hesap Numaranız (TELEGRAM_CHAT_ID):'}
+                </label>
+                <input
+                  type="text"
+                  dir="ltr"
+                  value={telegramChatIdInput}
+                  onChange={(e) => setTelegramChatIdInput(e.target.value)}
+                  placeholder="5452246348"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-mono text-slate-900 focus:outline-none focus:border-sky-500"
+                />
+              </div>
+            </div>
+
+            {/* Super Admin Direct Control Over Bot Name, Bio, Welcome Description & Custom Banner */}
+            <div className="pt-2 border-t border-sky-200/70">
+              <div className="flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowTelegramBotProfileEditor((prev) => !prev)}
+                  className="text-xs font-black text-sky-900 hover:text-sky-700 flex items-center gap-1.5 cursor-pointer"
+                >
+                  <i className={`fas ${showTelegramBotProfileEditor ? 'fa-chevron-up' : 'fa-sliders-h'} text-sky-600`}></i>
+                  <span>
+                    {isAr
+                      ? '⚙️ التحكم بمعلومات وهوية البوت من المتجر (خاص بالمدير — الاسم، الوصف، ورسالة الترحيب)'
+                      : '⚙️ Mağazadan Telegram Bot Kimliği ve Karşılama Ayarları (Yönetici)'}
+                  </span>
+                </button>
+              </div>
+
+              {showTelegramBotProfileEditor && (
+                <div className="mt-3 p-3.5 rounded-xl bg-white border border-sky-200 space-y-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                        {isAr ? 'اسم البوت الظاهر للزبائن (Bot Name):' : 'Görünür Bot Adı (Name):'}
+                      </label>
+                      <input
+                        type="text"
+                        maxLength={64}
+                        value={telegramBotProfile.botName}
+                        onChange={(e) => setTelegramBotProfile((prev) => ({ ...prev, botName: e.target.value }))}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold text-slate-900 focus:outline-none focus:border-sky-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                        {isAr ? 'تنويه أو عرض ترحيبي أعلى القائمة الرئيسية (/start):' : 'Ana Menü (/start) Üst Duyuru / Kampanya:'}
+                      </label>
+                      <input
+                        type="text"
+                        maxLength={250}
+                        placeholder={isAr ? 'مثال: 🎉 خصم 15% على مطبوعات الشركات هذا الأسبوع!' : 'Örn: 🎉 Kurumsal baskılarda %15 indirim!'}
+                        value={telegramBotProfile.customWelcomeNote}
+                        onChange={(e) => setTelegramBotProfile((prev) => ({ ...prev, customWelcomeNote: e.target.value }))}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs text-slate-900 focus:outline-none focus:border-sky-500"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                      {isAr ? 'النبذة التعريفية في بروفايل البوت (About — حتى 120 حرفاً):' : 'Bot Profil Özeti (About — max 120 karakter):'}
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={120}
+                      value={telegramBotProfile.shortDescription}
+                      onChange={(e) => setTelegramBotProfile((prev) => ({ ...prev, shortDescription: e.target.value }))}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs text-slate-900 focus:outline-none focus:border-sky-500"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                      {isAr ? 'وصف شاشة الدخول قبل ضغط Start (Description — حتى 512 حرفاً):' : 'Giriş Ekranı Açıklaması (Description — max 512 karakter):'}
+                    </label>
+                    <textarea
+                      rows={4}
+                      maxLength={512}
+                      value={telegramBotProfile.description}
+                      onChange={(e) => setTelegramBotProfile((prev) => ({ ...prev, description: e.target.value }))}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs text-slate-900 focus:outline-none focus:border-sky-500"
+                    />
+                  </div>
+
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      onClick={() => void handleSaveTelegramBotProfile()}
+                      disabled={isSavingTelegramBotProfile}
+                      className="px-4 py-2 bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white rounded-xl text-xs font-black transition cursor-pointer flex items-center gap-1.5"
+                    >
+                      <i className={`fas ${isSavingTelegramBotProfile ? 'fa-spinner fa-spin' : 'fa-save'}`}></i>
+                      <span>
+                        {isAr ? 'حفظ وتحديث معلومات البوت في تيليجرام فوراً' : 'Kaydet ve Telegram Botunu Güncelle'}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* 👥 Super Admin Live Directory of Telegram Bot Customers (Phone Numbers) & One-Click Staff Permission Manager */}
+            <div className="pt-2 border-t border-sky-200/70">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <button
+                  type="button"
+                  onClick={() => setShowTelegramUsersManager((prev) => !prev)}
+                  className="text-xs font-black text-sky-900 hover:text-sky-700 flex items-center gap-1.5 cursor-pointer"
+                >
+                  <i className={`fas ${showTelegramUsersManager ? 'fa-chevron-up' : 'fa-users-cog'} text-sky-600`}></i>
+                  <span>
+                    {isAr
+                      ? `👥 سجل عملاء وموظفي البوت (${telegramRegisteredUsers.length}) — الأرقام المسجلة والتحكم بصلاحيات الموظفين بنقرة واحدة`
+                      : `👥 Telegram Bot Müşterileri ve Personel Yetkileri (${telegramRegisteredUsers.length})`}
+                  </span>
+                </button>
+              </div>
+
+              {showTelegramUsersManager && (
+                <div className="mt-3 p-3.5 rounded-xl bg-white border border-sky-200 space-y-3">
+                  {/* 📢 One-Click Broadcast Offer/Discount to All Registered Telegram Customers */}
+                  <div className="p-3 rounded-xl bg-amber-50/70 border border-amber-200 space-y-2">
+                    <div className="text-xs font-black text-amber-950 flex items-center gap-1.5">
+                      <i className="fas fa-bullhorn text-amber-600"></i>
+                      <span>
+                        {isAr
+                          ? `📢 إرسال عرض أو خصم جماعي لكل عملاء البوت (${telegramRegisteredUsers.length} عميل مسجل)`
+                          : `📢 Tüm Bot Müşterilerine Toplu Kampanya Gönder (${telegramRegisteredUsers.length})`}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-4 gap-2 items-end">
+                      <div>
+                        <label className="block text-[10px] font-bold text-slate-700 mb-1">
+                          {isAr ? 'عنوان العرض (اختياري):' : 'Kampanya Başlığı:'}
+                        </label>
+                        <input
+                          type="text"
+                          placeholder={isAr ? 'مثال: 🔥 عرض خاص لنهاية الأسبوع!' : 'Örn: 🔥 Hafta Sonu İndirimi!'}
+                          value={tgBroadcastTitle}
+                          onChange={(e) => setTgBroadcastTitle(e.target.value)}
+                          className="w-full px-2.5 py-1.5 rounded-lg border border-amber-300 bg-white text-xs text-slate-900"
+                        />
+                      </div>
+                      <div className="sm:col-span-2">
+                        <label className="block text-[10px] font-bold text-slate-700 mb-1">
+                          {isAr ? 'نص العرض / الخصم الذي سيصل للزبائن في تيليجرام:' : 'Müşterilere Gönderilecek Mesaj:'}
+                        </label>
+                        <input
+                          type="text"
+                          placeholder={
+                            isAr
+                              ? 'مثال: خصم 20% على جميع الكروت الشخصية واللوحات المضيئة عند الطلب اليوم من المتجر!'
+                              : 'Örn: Bugün verilen tüm kartvizit ve tabela siparişlerinde %20 indirim!'
+                          }
+                          value={tgBroadcastMessage}
+                          onChange={(e) => setTgBroadcastMessage(e.target.value)}
+                          className="w-full px-2.5 py-1.5 rounded-lg border border-amber-300 bg-white text-xs text-slate-900"
+                        />
+                      </div>
+                      <div>
+                        <button
+                          type="button"
+                          disabled={isSendingTgBroadcast || !tgBroadcastMessage.trim()}
+                          onClick={() => void handleSendTelegramBroadcast()}
+                          className="w-full py-1.5 px-3 bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white rounded-lg text-xs font-black transition cursor-pointer flex items-center justify-center gap-1.5"
+                        >
+                          <i className={`fas ${isSendingTgBroadcast ? 'fa-spinner fa-spin' : 'fa-paper-plane'}`}></i>
+                          <span>{isAr ? 'إرسال العرض للجميع 🚀' : 'Herkese Gönder 🚀'}</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <p className="text-[11px] text-slate-600 leading-relaxed">
+                    {isAr
+                      ? 'أي زبون يضغط Start في البوت يُسجل هنا تلقائياً كعميل في المتجر. بصفتك المدير العام الوحيد (علاء)، يمكنك ترقية أي حساب إلى موظف أو إيقاف صلاحيته بنقرة واحدة.'
+                      : 'Bota giren tüm müşteriler otomatik olarak burada listelenir. Tek tıkla personel yetkisi verebilir veya durdurabilirsiniz.'}
+                  </p>
+
+                  {/* Quick Add / Grant Permission by Chat ID & Phone */}
+                  <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 grid grid-cols-1 sm:grid-cols-5 gap-2 items-end">
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-700 mb-1">
+                        {isAr ? 'معرّف تيليجرام (Chat ID):' : 'Telegram Chat ID:'}
+                      </label>
+                      <input
+                        type="text"
+                        dir="ltr"
+                        placeholder="مثال: 681920314"
+                        value={newTgUserChatId}
+                        onChange={(e) => setNewTgUserChatId(e.target.value)}
+                        className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-mono text-slate-900"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-700 mb-1">
+                        {isAr ? 'اسم الموظف / العميل:' : 'Ad Soyad:'}
+                      </label>
+                      <input
+                        type="text"
+                        placeholder={isAr ? 'مثال: أحمد (مبيعات)' : 'Örn: Ahmet'}
+                        value={newTgUserName}
+                        onChange={(e) => setNewTgUserName(e.target.value)}
+                        className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs text-slate-900"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-700 mb-1">
+                        {isAr ? 'رقم الجوال (اختياري):' : 'Telefon:'}
+                      </label>
+                      <input
+                        type="text"
+                        dir="ltr"
+                        placeholder="0536..."
+                        value={newTgUserPhone}
+                        onChange={(e) => setNewTgUserPhone(e.target.value)}
+                        className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-mono text-slate-900"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-700 mb-1">
+                        {isAr ? 'الصلاحية في البوت:' : 'Yetki:'}
+                      </label>
+                      <select
+                        value={newTgUserRole}
+                        onChange={(e) => setNewTgUserRole(e.target.value)}
+                        className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-bold text-slate-900"
+                      >
+                        <option value="sales">{isAr ? '💼 موظف مبيعات (Sales)' : '💼 Satış'}</option>
+                        <option value="designer">{isAr ? '🎨 مصمم جرافيك (Designer)' : '🎨 Tasarımcı'}</option>
+                        <option value="production">{isAr ? '🏭 مسؤول مطبعة وإنتاج' : '🏭 Üretim'}</option>
+                        <option value="support">{isAr ? '🎧 دعم فني وخدمة عملاء' : '🎧 Destek'}</option>
+                        <option value="finance">{isAr ? '💰 محاسب ومالية' : '💰 Muhasebe'}</option>
+                        <option value="customer">{isAr ? '🛍️ زبون عادي (Customer)' : '🛍️ Müşteri'}</option>
+                      </select>
+                    </div>
+                    <div>
+                      <button
+                        type="button"
+                        disabled={isUpdatingTelegramUserRole || !newTgUserChatId.trim()}
+                        onClick={() => {
+                          void handleUpdateTelegramUserRole({
+                            chatId: newTgUserChatId.trim(),
+                            name: newTgUserName.trim() || undefined,
+                            phone: newTgUserPhone.trim() || undefined,
+                            role: newTgUserRole,
+                            isStaffActive: newTgUserRole !== 'customer',
+                          });
+                          setNewTgUserChatId('');
+                          setNewTgUserName('');
+                          setNewTgUserPhone('');
+                        }}
+                        className="w-full py-1.5 px-3 bg-sky-600 hover:bg-sky-700 disabled:opacity-50 text-white rounded-lg text-xs font-black transition cursor-pointer flex items-center justify-center gap-1"
+                      >
+                        <i className="fas fa-user-plus"></i>
+                        <span>{isAr ? 'إضافة / منح صلاحية' : 'Ekle / Yetki Ver'}</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Registered Users & Staff Table */}
+                  <div className="overflow-x-auto border border-slate-200 rounded-xl">
+                    <table className="w-full text-xs text-start border-collapse">
+                      <thead>
+                        <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 font-bold">
+                          <th className="py-2 px-3 text-start">{isAr ? 'الاسم واليوزر' : 'Ad & Kullanıcı'}</th>
+                          <th className="py-2 px-3 text-start">{isAr ? 'رقم الجوال المسجل' : 'Kayıtlı Telefon'}</th>
+                          <th className="py-2 px-3 text-start">{isAr ? 'معرّف تيليجرام (Chat ID)' : 'Chat ID'}</th>
+                          <th className="py-2 px-3 text-start">{isAr ? 'الصلاحية الحالية' : 'Mevcut Yetki'}</th>
+                          <th className="py-2 px-3 text-start">{isAr ? 'تحكم المدير (تغيير أو إيقاف)' : 'Yönetici İşlemi'}</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {telegramRegisteredUsers.map((u) => {
+                          const isPrimaryAdminRow = u.chatId === telegramChatIdInput.trim() || u.role === 'super_admin';
+                          return (
+                            <tr key={u.chatId} className="hover:bg-slate-50/80">
+                              <td className="py-2 px-3 font-bold text-slate-900">
+                                <div>{u.name}</div>
+                                {u.username && (
+                                  <div dir="ltr" className="text-[11px] font-mono text-sky-600">
+                                    @{u.username}
+                                  </div>
+                                )}
+                              </td>
+                              <td dir="ltr" className="py-2 px-3 font-mono text-xs">
+                                {u.phone ? (
+                                  <span className="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200 font-bold">
+                                    📞 {u.phone}
+                                  </span>
+                                ) : (
+                                  <span className="text-slate-400 text-[11px]">
+                                    {isAr ? 'لم يشارك رقمه بعد' : 'Henüz paylaşılmadı'}
+                                  </span>
+                                )}
+                              </td>
+                              <td dir="ltr" className="py-2 px-3 font-mono text-xs text-slate-700">
+                                <code>{u.chatId}</code>
+                              </td>
+                              <td className="py-2 px-3">
+                                {isPrimaryAdminRow ? (
+                                  <span className="px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-900 font-black text-[11px]">
+                                    👑 {isAr ? 'المدير العام (علاء — تحكم كامل)' : 'Süper Yönetici'}
+                                  </span>
+                                ) : u.isStaffActive && u.role !== 'customer' ? (
+                                  <span className="px-2.5 py-0.5 rounded-full bg-sky-100 text-sky-900 font-bold text-[11px]">
+                                    🛡️ {u.role}
+                                  </span>
+                                ) : (
+                                  <span className="px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 font-bold text-[11px]">
+                                    🛍️ {isAr ? 'عميل مسجل بالمتجر' : 'Kayıtlı Müşteri'}
+                                  </span>
+                                )}
+                              </td>
+                              <td className="py-2 px-3">
+                                {isPrimaryAdminRow ? (
+                                  <span className="text-[11px] text-slate-400 font-bold">
+                                    {isAr ? 'صلاحية دائمة غير قابلة للإيقاف' : 'Kalıcı Tam Yetki'}
+                                  </span>
+                                ) : (
+                                  <div className="flex items-center gap-1.5 flex-wrap">
+                                    <select
+                                      value={u.isStaffActive ? u.role : 'customer'}
+                                      disabled={isUpdatingTelegramUserRole}
+                                      onChange={(e) => {
+                                        const nextRole = e.target.value;
+                                        void handleUpdateTelegramUserRole({
+                                          chatId: u.chatId,
+                                          role: nextRole,
+                                          isStaffActive: nextRole !== 'customer',
+                                          name: u.name,
+                                          phone: u.phone,
+                                        });
+                                      }}
+                                      className="px-2 py-1 rounded-lg border border-slate-300 bg-white text-[11px] font-bold text-slate-800"
+                                    >
+                                      <option value="customer">{isAr ? '🛍️ زبون (بدون صلاحية موظف)' : '🛍️ Müşteri'}</option>
+                                      <option value="sales">{isAr ? '💼 موظف مبيعات' : '💼 Satış'}</option>
+                                      <option value="designer">{isAr ? '🎨 مصمم جرافيك' : '🎨 Tasarımcı'}</option>
+                                      <option value="production">{isAr ? '🏭 مسؤول مطبعة' : '🏭 Üretim'}</option>
+                                      <option value="support">{isAr ? '🎧 دعم فني' : '🎧 Destek'}</option>
+                                      <option value="finance">{isAr ? '💰 محاسب' : '💰 Muhasebe'}</option>
+                                    </select>
+                                    {u.isStaffActive && u.role !== 'customer' && (
+                                      <button
+                                        type="button"
+                                        disabled={isUpdatingTelegramUserRole}
+                                        onClick={() =>
+                                          void handleUpdateTelegramUserRole({
+                                            chatId: u.chatId,
+                                            role: 'customer',
+                                            isStaffActive: false,
+                                            name: u.name,
+                                            phone: u.phone,
+                                          })
+                                        }
+                                        className="px-2 py-1 rounded-lg bg-rose-100 hover:bg-rose-200 text-rose-800 text-[11px] font-black transition cursor-pointer"
+                                      >
+                                        {isAr ? '⏸️ إيقاف الموظف' : '⏸️ Yetkiyi Durdur'}
+                                      </button>
+                                    )}
+                                  </div>
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Error Table or Empty State */}
+          {errorLogEntries.length === 0 ? (
+            <div className="p-8 rounded-2xl bg-emerald-50/50 border border-emerald-200/80 text-center space-y-2">
+              <div className="w-11 h-11 rounded-2xl bg-emerald-100 text-emerald-700 flex items-center justify-center mx-auto text-lg">
+                <i className="fas fa-check-circle"></i>
+              </div>
+              <h3 className="text-sm font-black text-emerald-950 leading-snug">
+                {isAr ? 'لا توجد أي أخطاء مسجلة حالياً — النظام يعمل بكفاءة 100% ✅' : 'Kayıtlı hata bulunmuyor — Sistem %100 sorunsuz çalışıyor ✅'}
+              </h3>
+              <p className="text-xs text-emerald-800">
+                {isAr
+                  ? 'أي خطأ يحدث في السيرفر أو المتصفح سيظهر هنا تلقائياً مع وقت حدوثه وتفاصيله.'
+                  : 'Sunucu veya tarayıcıda oluşabilecek herhangi bir hata otomatik olarak burada listelenir.'}
+              </p>
+            </div>
+          ) : (
+            <div className="overflow-x-auto border border-slate-200 rounded-xl">
+              <table className="w-full text-xs text-start border-collapse">
+                <thead>
+                  <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 font-bold">
+                    <th className="py-2.5 px-3 text-start">{isAr ? 'الوقت' : 'Zaman'}</th>
+                    <th className="py-2.5 px-3 text-start">{isAr ? 'المصدر' : 'Kaynak'}</th>
+                    <th className="py-2.5 px-3 text-start">{isAr ? 'المسار / الصفحة' : 'Yol / Sayfa'}</th>
+                    <th className="py-2.5 px-3 text-start">{isAr ? 'رسالة الخطأ' : 'Hata Mesajı'}</th>
+                    <th className="py-2.5 px-3 text-start">{isAr ? 'رقم الطلب (ID)' : 'Request ID'}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {errorLogEntries.map((err, idx) => (
+                    <tr key={`${err.requestId}_${idx}`} className="hover:bg-slate-50/80">
+                      <td dir="ltr" className="py-2.5 px-3 font-mono text-[11px] text-slate-600 whitespace-nowrap tabular-nums">
+                        {new Date(err.timestamp).toLocaleString('en-GB')}
+                      </td>
+                      <td className="py-2.5 px-3 whitespace-nowrap">
+                        {err.source === 'client' || err.method === 'CLIENT' ? (
+                          <span className="px-2 py-0.5 rounded-md bg-amber-100 text-amber-900 font-bold text-[11px]">
+                            {isAr ? 'متصفح' : 'Tarayıcı'}
+                          </span>
+                        ) : (
+                          <span className="px-2 py-0.5 rounded-md bg-rose-100 text-rose-800 font-bold text-[11px]">
+                            {isAr ? `سيرفر (${err.status})` : `Sunucu (${err.status})`}
+                          </span>
+                        )}
+                      </td>
+                      <td dir="ltr" className="py-2.5 px-3 font-mono text-[11px] text-slate-800 whitespace-nowrap">
+                        {err.method !== 'CLIENT' ? `${err.method} ` : ''}{err.route}
+                      </td>
+                      <td className="py-2.5 px-3 text-slate-900 font-medium max-w-md break-words">
+                        {err.message || (isAr ? 'خطأ داخلي في الخادم' : 'Sunucu hatası')}
+                      </td>
+                      <td dir="ltr" className="py-2.5 px-3 font-mono text-[11px] text-slate-500 whitespace-nowrap">
+                        {err.requestId}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ============================================================== */}
       {/* 🛡️ MODAL: SUPER ADMIN DUMMY DATA CLEAN SLATE PURGE */}
       {/* ============================================================== */}
       {showPurgeDummyModal && (
@@ -3130,7 +4095,7 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
                   </div>
 
                   <div className="p-3 bg-blue-50 border border-blue-200 rounded-xl text-slate-900 text-xs leading-relaxed">
-                    <i className="fas fa-info-circle text-blue-600 mr-1.5 ml-1.5"></i>
+                    <i className="fas fa-info-circle text-blue-600 me-1.5 ms-1.5"></i>
                     {isAr 
                       ? 'تم تنظيف ذاكرة المتصفح (localStorage) للإشعارات والسلة والمفضلة والطلبات، وإعادة ضبط عدادات الفواتير. يمكنك الآن بدء استقبال طلبات حقيقية على متجر نظيف.'
                       : 'Tarayıcı önbelleği ve sayaçlar sıfırlandı. Artık mağazanızı sıfırdan kullanabilirsiniz.'}

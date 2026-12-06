@@ -12,10 +12,19 @@ interface Error500PageProps {
 
 export const Error500Page: React.FC<Error500PageProps> = ({
   lang = 'ar',
+  errorId,
   onRetry,
   onGoHome,
+  isAdmin = false,
+  technicalError,
 }) => {
+  const [showDetails, setShowDetails] = React.useState(false);
+
   const handleReload = () => {
+    try {
+      sessionStorage.removeItem('alaa_chunk_reload_attempted');
+      sessionStorage.removeItem('alaa_chunk_reload_meta');
+    } catch (_) {}
     if (onRetry) {
       onRetry();
     } else {
@@ -26,6 +35,7 @@ export const Error500Page: React.FC<Error500PageProps> = ({
   const handleNavigateHome = () => {
     try {
       sessionStorage.removeItem('alaa_chunk_reload_attempted');
+      sessionStorage.removeItem('alaa_chunk_reload_meta');
     } catch (_) {}
     if (onGoHome) {
       onGoHome();
@@ -33,6 +43,12 @@ export const Error500Page: React.FC<Error500PageProps> = ({
       window.location.href = '/';
     }
   };
+
+  const errorMessageText = technicalError
+    ? technicalError instanceof Error
+      ? technicalError.message
+      : String(technicalError)
+    : '';
 
   return (
     <div className="min-h-[75vh] flex items-center justify-center py-12 px-4 sm:px-6 lg:px-8 bg-slate-50/50 text-slate-800 font-sans">
@@ -77,6 +93,34 @@ export const Error500Page: React.FC<Error500PageProps> = ({
             <span>{lang === 'ar' ? 'الصفحة الرئيسية 🏠' : 'Ana Sayfa 🏠'}</span>
           </button>
         </div>
+
+        {/* Admin-only compact diagnostic drawer */}
+        {isAdmin && (errorMessageText || errorId) && (
+          <div className="pt-2 text-start">
+            <button
+              type="button"
+              onClick={() => setShowDetails((prev) => !prev)}
+              className="text-[11px] font-semibold text-slate-400 hover:text-slate-600 cursor-pointer"
+            >
+              {showDetails
+                ? lang === 'ar'
+                  ? 'إخفاء تفاصيل الخطأ التقنية'
+                  : 'Teknik detayları gizle'
+                : lang === 'ar'
+                ? 'عرض تفاصيل الخطأ للمدير'
+                : 'Yönetici için hata detayları'}
+            </button>
+            {showDetails && (
+              <div
+                dir="ltr"
+                className="mt-2 p-3 rounded-xl bg-slate-50 border border-slate-200 text-[11px] font-mono text-slate-700 break-words space-y-1"
+              >
+                {errorId && <div className="font-bold text-slate-900">ID: {errorId}</div>}
+                {errorMessageText && <div>{errorMessageText}</div>}
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Footer Brand Info */}
         <div className="border-t border-slate-100 pt-4 text-[11px] text-slate-400 font-medium">

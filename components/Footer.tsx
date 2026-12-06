@@ -1,240 +1,301 @@
 import React from 'react';
-import { CONTACT_INFO } from '../constants';
+import { CONTACT_INFO, OFFICIAL_UMBRELLAS } from '../constants';
 import { Lang, SiteConfig } from '../types';
 import { DEFAULT_SITE_CONFIG } from '../firebaseService';
 import { PWAInstallButton } from './PWAInstallButton';
-import { t, tr } from '../translations';
+import { t } from '../translations';
+import { getPageUrl, getCategoryUrl } from '../utils/urlRoutes';
 
 interface FooterProps {
   lang: Lang;
   setPage: (p: string) => void;
+  setSelectedCategory?: (catId: number | null) => void;
   onOpenSitemap?: () => void;
   currentPage?: string;
   siteConfig?: SiteConfig;
 }
 
-const Footer: React.FC<FooterProps> = ({ lang, setPage, onOpenSitemap, currentPage, siteConfig }) => {
-  const isShopPage = currentPage === 'shop';
+const SHORT_CAT_NAMES_AR = [
+  'اللوحات والواجهات',
+  'الستاندات والأعلام',
+  'المطبوعات الورقية',
+  'التغليف والعبوات',
+  'الهدايا والملابس',
+  'الليزر والإيبوكسي',
+  'الوكالة الرقمية',
+  'التصوير والمونتاج'
+];
+
+const SHORT_CAT_NAMES_TR = [
+  'Tabela ve Cephe',
+  'Display ve Bayrak',
+  'Matbaa ve Kurumsal',
+  'Ambalaj ve Kutu',
+  'Promosyon ve Tekstil',
+  'Lazer ve Epoksi',
+  'Dijital Ajans',
+  'Fotoğrafçılık ve Video'
+];
+
+const Footer: React.FC<FooterProps> = ({ lang, setPage, setSelectedCategory, siteConfig }) => {
   const footerConf = siteConfig?.footer || DEFAULT_SITE_CONFIG.footer;
-  const brandDesc = lang === 'ar' 
+  const brandDesc = lang === 'ar'
     ? (footerConf?.brandDescAr || t('footer.brandDesc', 'ar'))
     : lang === 'en'
     ? t('footer.brandDesc', 'en')
     : (footerConf?.brandDescTr || t('footer.brandDesc', 'tr'));
 
-  const contactPhone = siteConfig?.contactInfo?.phone || CONTACT_INFO.phone;
-  const contactAddress = (lang === 'ar' ? siteConfig?.contactInfo?.addressAr : lang === 'en' ? (siteConfig?.contactInfo?.addressTr || 'Akdeniz / Mersin, Turkey') : siteConfig?.contactInfo?.addressTr) || CONTACT_INFO.address;
+  const contactAddress = (lang === 'ar'
+    ? siteConfig?.contactInfo?.addressAr
+    : lang === 'en'
+    ? (siteConfig?.contactInfo?.addressTr || 'Akdeniz / Mersin, Turkey')
+    : siteConfig?.contactInfo?.addressTr) || CONTACT_INFO.address;
   const contactEmail = siteConfig?.contactInfo?.email || CONTACT_INFO.email;
   const contactWhatsapp = siteConfig?.contactInfo?.whatsapp || CONTACT_INFO.whatsapp;
 
-  const fbUrl = footerConf?.facebookUrl || 'https://facebook.com/alaareklam';
-  const igUrl = footerConf?.instagramUrl || 'https://instagram.com/alaareklam';
+  const fbUrl = footerConf?.facebookUrl || siteConfig?.contactInfo?.facebookUrl || 'https://facebook.com/fotoalaareklam';
+  const igUrl = footerConf?.instagramUrl || siteConfig?.contactInfo?.instagramUrl || 'https://instagram.com/fotoalaareklam';
+  const tiktokUrl = (footerConf as any)?.tiktokUrl || siteConfig?.contactInfo?.tiktokUrl || 'https://tiktok.com/@fotoalaareklam';
 
   return (
-    <footer className="bg-white text-slate-700 pt-8 md:pt-14 pb-28 md:pb-10 mt-auto border-t border-slate-200/90 font-sans text-start">
-      <div className="w-full max-w-[1680px] mx-auto px-3 sm:px-5 lg:px-8">
-        {/* Footer Grid */}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-8 md:gap-10 border-b border-slate-100 pb-8 md:pb-12">
-          {/* Column 1: Brand Info */}
-          <div className="w-full">
-            <div className="flex items-center gap-3 mb-4 md:mb-6">
-              <div className="w-10 h-10 bg-orange-500 rounded-xl flex items-center justify-center text-white font-black text-xl shadow-md shadow-orange-500/20">A</div>
-              <span className="text-xl font-black text-slate-900">{t('common.appShortName', lang, 'Alaa Reklam')}</span>
+    <footer className="bg-white text-zinc-600 pt-7 md:pt-9 pb-20 md:pb-6 mt-auto border-t border-zinc-200/90 font-sans text-start">
+      <div className="w-full max-w-[1680px] mx-auto px-4 sm:px-6 lg:px-10">
+        {/* Compact Balanced Footer Grid (5 Columns) */}
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-12 gap-6 lg:gap-8 border-b border-zinc-100 pb-6 md:pb-7">
+          {/* Column 1: Brand Info & Prioritized Social Links (3 cols) */}
+          <div className="lg:col-span-3 space-y-3">
+            <div className="flex items-center gap-2.5">
+              <img
+                src="/assets/brand/alaa_brand_icon.jpg?v=royal"
+                alt="ALAA REKLAM MATBAA"
+                referrerPolicy="no-referrer"
+                className="w-9 h-9 rounded-xl object-cover border border-slate-200 shadow-xs shrink-0"
+              />
+              <span className="text-base font-extrabold tracking-tight text-zinc-950">
+                {t('common.appShortName', lang, 'Alaa Reklam')}
+              </span>
             </div>
-            <p className="leading-relaxed mb-4 md:mb-6 text-slate-600 text-xs md:text-sm">
+            <p className="leading-relaxed text-zinc-600 text-xs sm:text-[13px] max-w-xs">
               {brandDesc}
             </p>
-            <div className="flex gap-3">
-              {fbUrl && (
-                <a href={fbUrl} target="_blank" rel="noopener noreferrer" className="w-9 h-9 rounded-xl bg-slate-100 flex items-center justify-center text-slate-700 hover:bg-blue-600 hover:text-white transition cursor-pointer shadow-2xs" title="Facebook"><i className="fab fa-facebook-f text-sm"></i></a>
-              )}
+            {/* Priority order: WhatsApp, Instagram, Facebook, TikTok, Support */}
+            <div className="flex flex-wrap items-center gap-2 pt-0.5">
+              <a
+                href={`https://wa.me/${contactWhatsapp.replace(/\+/g, '')}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="w-9 h-9 rounded-xl bg-emerald-50 border border-emerald-200/80 flex items-center justify-center text-emerald-700 hover:bg-emerald-600 hover:text-white hover:border-emerald-600 active:scale-95 transition-all cursor-pointer"
+                title="WhatsApp"
+                aria-label="WhatsApp"
+              >
+                <i className="fab fa-whatsapp text-sm"></i>
+              </a>
+              <a
+                href="https://t.me/alaa_reklam_bot"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="w-9 h-9 rounded-xl bg-sky-50 border border-sky-200/80 flex items-center justify-center text-sky-700 hover:bg-sky-600 hover:text-white hover:border-sky-600 active:scale-95 transition-all cursor-pointer"
+                title="Telegram Bot (@alaa_reklam_bot)"
+                aria-label="Telegram Bot"
+              >
+                <i className="fab fa-telegram-plane text-sm"></i>
+              </a>
               {igUrl && (
-                <a href={igUrl} target="_blank" rel="noopener noreferrer" className="w-9 h-9 rounded-xl bg-slate-100 flex items-center justify-center text-slate-700 hover:bg-pink-600 hover:text-white transition cursor-pointer shadow-2xs" title="Instagram"><i className="fab fa-instagram text-sm"></i></a>
+                <a
+                  href={igUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="w-9 h-9 rounded-xl bg-zinc-100 border border-zinc-200/80 flex items-center justify-center text-zinc-700 hover:bg-pink-600 hover:text-white hover:border-pink-600 active:scale-95 transition-all cursor-pointer"
+                  title="Instagram"
+                  aria-label="Instagram"
+                >
+                  <i className="fab fa-instagram text-sm"></i>
+                </a>
               )}
-              <button onClick={() => setPage('profile')} className="w-9 h-9 rounded-xl bg-slate-100 flex items-center justify-center text-slate-700 hover:bg-orange-500 hover:text-white transition cursor-pointer shadow-2xs" title={lang === 'ar' ? 'المحادثة والدعم المباشر' : 'Canlı Destek'}><i className="fas fa-headset text-sm"></i></button>
-              <a href={`https://wa.me/${contactWhatsapp.replace(/\+/g, '')}`} target="_blank" rel="noopener noreferrer" className="w-9 h-9 rounded-xl bg-slate-100 flex items-center justify-center text-emerald-600 hover:bg-emerald-600 hover:text-white transition cursor-pointer shadow-2xs" title="WhatsApp"><i className="fab fa-whatsapp text-sm"></i></a>
-            </div>
-          </div>
-          
-          {/* Columns 2 & 3: Quick Links & Legal Section (Side-by-side on mobile in a 2-column grid) */}
-          <div className={`col-span-1 md:col-span-2 lg:col-span-2 grid grid-cols-2 gap-4 sm:gap-6 md:gap-8 lg:gap-10 ${isShopPage ? 'hidden md:grid' : ''}`}>
-            {/* Column 2: Quick Links & Sitemap */}
-            <div>
-              <h3 className="text-slate-900 font-extrabold text-sm md:text-base mb-3 md:mb-6 flex items-center gap-1.5 sm:gap-2">
-                <span className="w-1 h-4 sm:h-5 bg-orange-500 rounded-full shrink-0"></span>
-                <span>{t('footer.quickLinks', lang, 'Hızlı Linkler')}</span>
-              </h3>
-              <ul className="space-y-2.5 md:space-y-3 text-xs md:text-sm">
-                <li>
-                  <button onClick={() => setPage('shop')} className="hover:text-orange-600 transition flex items-center gap-1.5 text-slate-600 cursor-pointer text-start font-medium">
-                    {t('nav.catalog', lang, 'Mağaza')}
-                  </button>
-                </li>
-                <li>
-                  <button onClick={() => setPage('portfolio')} className="hover:text-orange-600 transition flex items-center gap-1.5 text-slate-600 cursor-pointer font-bold text-start">
-                    {t('nav.portfolio', lang, 'Portfolyo')}
-                  </button>
-                </li>
-                <li>
-                  <button onClick={() => setPage('about')} className="hover:text-orange-600 transition flex items-center gap-1.5 text-slate-600 cursor-pointer text-start font-medium">
-                    {t('nav.aboutUs', lang, 'Hakkımızda')}
-                  </button>
-                </li>
-                <li>
-                  <button onClick={() => setPage('faq')} className="hover:text-orange-600 transition flex items-center gap-1.5 text-slate-600 cursor-pointer text-start font-medium">
-                    {t('nav.faq', lang, 'Sıkça Sorulan Sorular')}
-                  </button>
-                </li>
-                <li>
-                  <button onClick={() => setPage('contact')} className="hover:text-orange-600 transition flex items-center gap-1.5 text-slate-600 cursor-pointer text-start font-medium">
-                    {t('nav.contactUs', lang, 'İletişim')}
-                  </button>
-                </li>
-                <li>
-                  <button onClick={() => setPage('tracking')} className="hover:text-orange-600 transition flex items-center gap-1.5 text-slate-600 cursor-pointer text-start font-medium">
-                    {t('nav.trackShipment', lang, 'Kargo Takip')}
-                  </button>
-                </li>
-              </ul>
-            </div>
-
-            {/* Column 3: Legal Section */}
-            <div>
-              <h3 className="text-slate-900 font-extrabold text-sm md:text-base mb-3 md:mb-6 flex items-center gap-1.5 sm:gap-2 leading-tight">
-                <span className="w-1 h-4 sm:h-5 bg-orange-500 rounded-full shrink-0"></span>
-                <span>{t('footer.legalAndPolicies', lang, 'Yasal Şartlar ve Politikalar')}</span>
-              </h3>
-              <ul className="space-y-2 md:space-y-2.5 text-xs md:text-sm">
-                <li>
-                  <button 
-                    type="button"
-                    onClick={() => setPage('legal-privacy')} 
-                    className="hover:text-orange-600 transition flex items-center gap-1.5 text-slate-700 font-bold text-start cursor-pointer"
-                  >
-                    <i className="fas fa-user-shield text-[10px] text-orange-600 shrink-0"></i> 
-                    <span>{t('footer.privacyPolicy', lang, 'Gizlilik Politikası')}</span>
-                  </button>
-                </li>
-                <li>
-                  <button 
-                    type="button"
-                    onClick={() => setPage('legal-terms')} 
-                    className="hover:text-orange-600 transition flex items-center gap-1.5 text-slate-700 font-bold text-start cursor-pointer"
-                  >
-                    <i className="fas fa-scale-balanced text-[10px] text-orange-600 shrink-0"></i> 
-                    <span>{t('footer.termsOfUse', lang, 'Kullanım Koşulları')}</span>
-                  </button>
-                </li>
-                <li>
-                  <button 
-                    type="button"
-                    onClick={() => setPage('legal-sales')} 
-                    className="hover:text-orange-600 transition flex items-center gap-1.5 text-slate-600 text-start cursor-pointer font-medium"
-                  >
-                    <i className="fas fa-file-contract text-[10px] text-orange-500 shrink-0"></i> 
-                    <span>{t('footer.distanceSalesContract', lang, 'Mesafeli Satış Sözleşmesi')}</span>
-                  </button>
-                </li>
-                <li>
-                  <button 
-                    type="button"
-                    onClick={() => setPage('legal-pre')} 
-                    className="hover:text-orange-600 transition flex items-center gap-1.5 text-slate-600 text-start cursor-pointer font-medium"
-                  >
-                    <i className="fas fa-info-circle text-[10px] text-orange-500 shrink-0"></i> 
-                    <span>{t('footer.preliminaryInfoForm', lang, 'Ön Bilgilendirme Formu')}</span>
-                  </button>
-                </li>
-                <li>
-                  <button 
-                    type="button"
-                    onClick={() => setPage('legal-return')} 
-                    className="hover:text-orange-600 transition flex items-center gap-1.5 text-slate-600 text-start cursor-pointer font-medium"
-                  >
-                    <i className="fas fa-undo-alt text-[10px] text-orange-500 shrink-0"></i> 
-                    <span>{t('footer.returnsAndWarranty', lang, 'İade ve İptal Şartları')}</span>
-                  </button>
-                </li>
-                <li>
-                  <button 
-                    type="button"
-                    onClick={() => setPage('legal-delivery')} 
-                    className="hover:text-orange-600 transition flex items-center gap-1.5 text-slate-600 text-start cursor-pointer font-medium"
-                  >
-                    <i className="fas fa-truck text-[10px] text-orange-500 shrink-0"></i> 
-                    <span>{lang === 'ar' ? 'سياسة الشحن والتوصيل' : 'Teslimat ve Kargo Politikası'}</span>
-                  </button>
-                </li>
-                <li>
-                  <button 
-                    type="button"
-                    onClick={() => setPage('legal-payment')} 
-                    className="hover:text-orange-600 transition flex items-center gap-1.5 text-slate-600 text-start cursor-pointer font-medium"
-                  >
-                    <i className="fas fa-credit-card text-[10px] text-orange-500 shrink-0"></i> 
-                    <span>{lang === 'ar' ? 'سياسة الدفع والفوترة' : 'Ödeme ve Fatura Politikası'}</span>
-                  </button>
-                </li>
-                <li>
-                  <button 
-                    type="button"
-                    onClick={() => setPage('legal-kvkk')} 
-                    className="hover:text-orange-600 transition flex items-center gap-1.5 text-slate-600 text-start cursor-pointer font-medium"
-                  >
-                    <i className="fas fa-shield-alt text-[10px] text-orange-500 shrink-0"></i> 
-                    <span>{t('footer.dataProtection', lang, 'KVKK Aydınlatma Metni')}</span>
-                  </button>
-                </li>
-                <li>
-                  <button 
-                    type="button"
-                    onClick={() => window.dispatchEvent(new Event('alaa-open-cookie-settings'))} 
-                    className="hover:text-orange-600 transition flex items-center gap-1.5 text-orange-600 font-extrabold text-start cursor-pointer"
-                    title={lang === 'ar' ? 'فتح إعدادات تفضيلات الخصوصية وملفات الكوكيز' : 'Gizlilik ve Çerez Tercihlerini Düzenle'}
-                  >
-                    <i className="fas fa-cookie-bite text-[10px] text-orange-600 shrink-0"></i> 
-                    <span>{lang === 'ar' ? 'إعدادات الخصوصية' : 'Gizlilik Ayarları'}</span>
-                  </button>
-                </li>
-              </ul>
+              {fbUrl && (
+                <a
+                  href={fbUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="w-9 h-9 rounded-xl bg-zinc-100 border border-zinc-200/80 flex items-center justify-center text-zinc-700 hover:bg-blue-600 hover:text-white hover:border-blue-600 active:scale-95 transition-all cursor-pointer"
+                  title="Facebook"
+                  aria-label="Facebook"
+                >
+                  <i className="fab fa-facebook-f text-xs"></i>
+                </a>
+              )}
+              {tiktokUrl && (
+                <a
+                  href={tiktokUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="w-9 h-9 rounded-xl bg-zinc-100 border border-zinc-200/80 flex items-center justify-center text-zinc-700 hover:bg-zinc-950 hover:text-white hover:border-zinc-950 active:scale-95 transition-all cursor-pointer"
+                  title="TikTok"
+                  aria-label="TikTok"
+                >
+                  <i className="fab fa-tiktok text-xs"></i>
+                </a>
+              )}
+              <a
+                href={getPageUrl('profile', lang)}
+                onClick={(e) => {
+                  if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+                  e.preventDefault();
+                  setPage('profile');
+                }}
+                className="w-9 h-9 rounded-xl bg-zinc-100 border border-zinc-200/80 flex items-center justify-center text-zinc-700 hover:bg-orange-600 hover:text-white hover:border-orange-600 active:scale-95 transition-all cursor-pointer no-underline"
+                title={lang === 'ar' ? 'الدعم المباشر' : lang === 'en' ? 'Support' : 'Canlı Destek'}
+                aria-label={lang === 'ar' ? 'الدعم المباشر' : lang === 'en' ? 'Support' : 'Canlı Destek'}
+              >
+                <i className="fas fa-headset text-xs"></i>
+              </a>
             </div>
           </div>
 
-          {/* Column 4: Contact info */}
-          <div className={isShopPage ? 'hidden md:block' : ''}>
-            <h3 className="text-slate-900 font-extrabold text-sm md:text-base mb-4 md:mb-6 flex items-center gap-2">
-              <span className="w-1 h-5 bg-orange-500 rounded-full"></span>
+          {/* Column 2: Main Categories with exact requested short market names & CSS alignment (2 cols) */}
+          <div className="lg:col-span-2">
+            <h3 className="text-zinc-950 font-bold text-sm mb-2.5">
+              {lang === 'ar' ? 'الأقسام الرئيسية' : lang === 'en' ? 'Main Categories' : 'Ana Kategoriler'}
+            </h3>
+            <ul className="space-y-1.5 text-xs sm:text-[13px] text-start w-full">
+              {OFFICIAL_UMBRELLAS.map((umb, idx) => {
+                const catUrl = getCategoryUrl(-umb.umbrellaId, lang);
+                return (
+                  <li key={umb.id} className="w-full text-start">
+                    <a
+                      href={catUrl}
+                      onClick={(e) => {
+                        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+                        e.preventDefault();
+                        setPage('shop');
+                        if (setSelectedCategory) setSelectedCategory(-umb.umbrellaId);
+                        window.scrollTo({ top: 0, behavior: 'smooth' });
+                      }}
+                      className="hover:text-orange-600 transition-colors text-zinc-600 cursor-pointer text-start block w-full no-underline truncate"
+                      title={lang === 'ar' ? umb.nameAr : umb.nameEn}
+                    >
+                      {lang === 'ar' ? SHORT_CAT_NAMES_AR[idx] : lang === 'en' ? umb.nameEn : SHORT_CAT_NAMES_TR[idx]}
+                    </a>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+
+          {/* Column 3: Quick Links (2 cols) */}
+          <div className="lg:col-span-2">
+            <h3 className="text-zinc-950 font-bold text-sm mb-2.5">
+              {t('footer.quickLinks', lang, 'Hızlı Linkler')}
+            </h3>
+            <ul className="space-y-1.5 text-xs sm:text-[13px] text-start w-full">
+              {[
+                { p: 'shop', labelAr: 'المتجر والمطبوعات', labelTr: 'Mağaza', labelEn: 'Shop' },
+                { p: 'portfolio', labelAr: 'معرض أعمالنا', labelTr: 'Portfolyo', labelEn: 'Portfolio' },
+                { p: 'about', labelAr: 'من نحن', labelTr: 'Hakkımızda', labelEn: 'About Us' },
+                { p: 'faq', labelAr: 'الأسئلة الشائعة', labelTr: 'Sıkça Sorulan Sorular', labelEn: 'FAQ' },
+                { p: 'contact', labelAr: 'اتصل بنا', labelTr: 'İletişim', labelEn: 'Contact' },
+                { p: 'tracking', labelAr: 'تتبع الشحنات', labelTr: 'Kargo Takip', labelEn: 'Order Tracking' }
+              ].map(item => {
+                const pageUrl = getPageUrl(item.p, lang);
+                return (
+                  <li key={item.p} className="w-full text-start">
+                    <a
+                      href={pageUrl}
+                      onClick={(e) => {
+                        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+                        e.preventDefault();
+                        setPage(item.p);
+                        window.scrollTo({ top: 0, behavior: 'smooth' });
+                      }}
+                      className="hover:text-orange-600 transition-colors text-zinc-600 cursor-pointer text-start block w-full no-underline"
+                    >
+                      {lang === 'ar' ? item.labelAr : lang === 'en' ? item.labelEn : item.labelTr}
+                    </a>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+
+          {/* Column 4: Legal & Policies — Clean Single Vertical Column with exact 8 items (2 cols) */}
+          <div className="lg:col-span-2">
+            <h3 className="text-zinc-950 font-bold text-sm mb-2.5">
+              {t('footer.legalAndPolicies', lang, 'Yasal Şartlar ve Politikalar')}
+            </h3>
+            <ul className="space-y-1.5 text-xs sm:text-[13px] text-start w-full">
+              {[
+                { p: 'legal-privacy', labelAr: 'سياسة الخصوصية', labelTr: 'Gizlilik Politikası', labelEn: 'Privacy Policy' },
+                { p: 'legal-terms', labelAr: 'شروط الاستخدام', labelTr: 'Kullanım Koşulları', labelEn: 'Terms of Use' },
+                { p: 'legal-cookies', labelAr: 'سياسة الكوكيز', labelTr: 'Çerez Politikası', labelEn: 'Cookie Policy' },
+                { p: 'legal-sales', labelAr: 'عقد البيع عن بعد', labelTr: 'Mesafeli Satış Sözleşmesi', labelEn: 'Distance Sales Agreement' },
+                { p: 'legal-return', labelAr: 'سياسة الإرجاع والاستبدال', labelTr: 'İade ve İptal Şartları', labelEn: 'Return & Refund Policy' },
+                { p: 'legal-delivery', labelAr: 'سياسة الشحن والتوصيل', labelTr: 'Teslimat ve Kargo Politikası', labelEn: 'Shipping & Delivery' },
+                { p: 'legal-payment', labelAr: 'سياسة الدفع والفوترة', labelTr: 'Ödeme ve Fatura Politikası', labelEn: 'Payment & Billing' },
+                { p: 'legal-kvkk', labelAr: 'KVKK', labelTr: 'KVKK Aydınlatma Metni', labelEn: 'KVKK Notice' }
+              ].map(item => {
+                const pageUrl = getPageUrl(item.p, lang);
+                return (
+                  <li key={item.p} className="w-full text-start">
+                    <a
+                      href={pageUrl}
+                      onClick={(e) => {
+                        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+                        e.preventDefault();
+                        setPage(item.p);
+                        window.scrollTo({ top: 0, behavior: 'smooth' });
+                      }}
+                      className="hover:text-orange-600 transition-colors text-zinc-600 text-start cursor-pointer block w-full no-underline"
+                    >
+                      {lang === 'ar' ? item.labelAr : lang === 'en' ? item.labelEn : item.labelTr}
+                    </a>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+
+          {/* Column 5: Contact info (3 cols) */}
+          <div className="lg:col-span-3">
+            <h3 className="text-zinc-950 font-bold text-sm mb-2.5">
               {t('footer.contactUsTitle', lang, 'Bize Ulaşın')}
             </h3>
-            <ul className="space-y-4 text-xs md:text-sm text-slate-600">
-              <li className="flex items-start gap-3">
-                <div className="w-8 h-8 bg-slate-100 rounded-xl flex items-center justify-center text-orange-600 shrink-0 shadow-2xs"><i className="fas fa-map-marker-alt text-xs"></i></div>
-                <span>{contactAddress}</span>
+            <ul className="space-y-2 text-xs sm:text-[13px] text-zinc-600 text-start w-full">
+              <li className="leading-relaxed">
+                {contactAddress}
               </li>
-              <li className="flex items-start gap-3">
-                <div className="w-8 h-8 bg-emerald-50 rounded-xl flex items-center justify-center text-emerald-600 shrink-0 shadow-2xs"><i className="fab fa-whatsapp text-sm"></i></div>
-                <a href={`https://wa.me/${contactWhatsapp.replace(/\+/g, '')}`} target="_blank" rel="noopener noreferrer" className="hover:text-emerald-600 transition font-medium" dir="ltr">+{contactWhatsapp.replace(/\+/g, '')}</a>
+              <li>
+                <a
+                  href={`https://wa.me/${contactWhatsapp.replace(/\+/g, '')}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="hover:text-orange-600 transition-colors font-mono tabular-nums font-semibold text-zinc-900 inline-block no-underline"
+                  dir="ltr"
+                >
+                  +{contactWhatsapp.replace(/\+/g, '')}
+                </a>
               </li>
-              <li className="flex items-start gap-3">
-                <div className="w-8 h-8 bg-slate-100 rounded-xl flex items-center justify-center text-orange-600 shrink-0 shadow-2xs"><i className="fas fa-envelope text-xs"></i></div>
-                <span>{contactEmail}</span>
+              <li>
+                <a href={`mailto:${contactEmail}`} className="hover:text-orange-600 transition-colors no-underline">
+                  {contactEmail}
+                </a>
               </li>
             </ul>
           </div>
         </div>
 
-        {/* Bottom Bar */}
-        <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-6 text-xs text-slate-500 font-medium border-t border-slate-100 mt-4">
+        {/* Centered Copyright & Privacy Settings Action */}
+        <div className="flex flex-col sm:flex-row items-center justify-center gap-4 pt-4 text-xs text-zinc-500 font-medium text-center">
           <div>
-            {lang === 'ar' ? (
-              <>{footerConf?.copyrightTextAr || t('footer.copyright', 'ar')}</>
-            ) : lang === 'en' ? (
-              <>{t('footer.copyright', 'en')}</>
-            ) : (
-              <>{footerConf?.copyrightTextTr || t('footer.copyright', 'tr')}</>
-            )}
+            {t('footer.copyright', lang)}
           </div>
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center justify-center gap-4">
+            <button
+              type="button"
+              onClick={() => window.dispatchEvent(new Event('alaa-open-cookie-settings'))}
+              className="hover:text-orange-600 transition-colors text-zinc-600 font-medium text-xs cursor-pointer bg-transparent border-none p-0"
+            >
+              {lang === 'ar' ? 'إعدادات الخصوصية' : lang === 'en' ? 'Privacy Settings' : 'Gizlilik Ayarları'}
+            </button>
             <PWAInstallButton lang={lang} />
           </div>
         </div>

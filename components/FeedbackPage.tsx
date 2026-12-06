@@ -3,7 +3,10 @@ import { doc, getDoc, setDoc, getDocs, collection } from 'firebase/firestore';
 import { db } from '../firebase';
 import { Order, Lang } from '../types';
 import { addProductReview } from '../ratings';
-import { getSheetsAccessToken, syncOrdersToGoogleSheets } from '../firebaseService';
+import {
+  getSheetsAccessToken,
+  syncOrdersToGoogleSheets
+} from '../adminFirebaseService';
 import { authFetch } from '../utils/authFetch';
 
 interface FeedbackPageProps {
@@ -266,7 +269,7 @@ export const FeedbackPage: React.FC<FeedbackPageProps> = ({ lang, orderId, setPa
 
                   {/* Coupon Code Copier */}
                   <div className="flex items-center justify-center gap-2 max-w-[240px] mx-auto bg-white rounded-xl border border-slate-200/80 p-1.5 shadow-2xs">
-                    <span className="font-mono text-sm font-black tracking-wider text-orange-600 pl-3">
+                    <span className="font-mono text-sm font-black tracking-wider text-orange-600 ps-3">
                       ALAA10
                     </span>
                     <button

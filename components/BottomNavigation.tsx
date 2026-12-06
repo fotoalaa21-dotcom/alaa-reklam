@@ -1,5 +1,5 @@
 import React from 'react';
-import { motion } from 'motion/react';
+import { createPortal } from 'react-dom';
 import { Lang } from '../types';
 
 interface BottomNavigationProps {
@@ -20,8 +20,6 @@ const BottomNavigation: React.FC<BottomNavigationProps> = ({
   favoritesCount,
   onPrefetchPage,
 }) => {
-  const isAr = lang === 'ar';
-
   const navItems = [
     {
       id: 'home',
@@ -53,7 +51,7 @@ const BottomNavigation: React.FC<BottomNavigationProps> = ({
       labelAr: 'السلة',
       labelTr: 'Sepetim',
       labelEn: 'Cart',
-      icon: 'fa-shopping-cart',
+      icon: 'fa-shopping-bag',
       page: 'cart-page',
       badge: cartCount,
     },
@@ -67,12 +65,14 @@ const BottomNavigation: React.FC<BottomNavigationProps> = ({
     },
   ];
 
-  return (
-    <div 
-      id="bottom-nav-bar" 
-      className="fixed bottom-0 left-0 right-0 z-[1000] bg-white/95 backdrop-blur-md border-t border-slate-200/90 shadow-[0_-4px_20px_rgba(0,0,0,0.06)] md:hidden safe-bottom pb-safe"
+  const navContent = (
+    <nav
+      id="bottom-nav-bar"
+      dir={lang === 'ar' ? 'rtl' : 'ltr'}
+      aria-label="Mobile navigation"
+      className="fixed bottom-0 left-0 right-0 w-full z-[1050] bg-white/95 backdrop-blur-md border-t border-zinc-200/90 md:hidden safe-bottom pb-safe shadow-[0_-4px_16px_rgba(24,24,27,0.06)]"
     >
-      <div className="grid grid-cols-5 h-16 items-center justify-center px-1">
+      <div className="grid grid-cols-5 h-16 items-center justify-center px-1.5">
         {navItems.map((item) => {
           const isActive = currentPage === item.page;
           const label = lang === 'ar' ? item.labelAr : lang === 'en' ? item.labelEn : item.labelTr;
@@ -80,69 +80,55 @@ const BottomNavigation: React.FC<BottomNavigationProps> = ({
           return (
             <button
               key={item.id}
+              type="button"
               onClick={() => setCurrentPage(item.page)}
               onMouseEnter={() => onPrefetchPage?.(item.page)}
               onTouchStart={() => onPrefetchPage?.(item.page)}
               onFocus={() => onPrefetchPage?.(item.page)}
               aria-label={label}
-              className="flex flex-col items-center justify-center h-full w-full relative group cursor-pointer select-none active:scale-95 transition-transform duration-100"
+              aria-current={isActive ? 'page' : undefined}
+              className="flex flex-col items-center justify-center min-h-[44px] min-w-[44px] h-full w-full relative group cursor-pointer select-none transition-transform duration-150 active:scale-95"
             >
-              {/* Animated Top Active Dot / Line */}
               {isActive && (
-                <motion.div
-                  layoutId="activeTabGlow"
-                  className="absolute top-0 w-8 h-1 bg-brand rounded-b-full shadow-xs"
-                  transition={{ type: 'spring', stiffness: 400, damping: 30 }}
-                />
+                <span className="absolute top-0 inset-x-4 h-0.5 bg-orange-600 rounded-b-full" />
               )}
 
-              <div className="relative flex flex-col items-center justify-center">
-                {/* Icon Wrapper with Animated Spring */}
-                <motion.div
-                  animate={{
-                    scale: isActive ? 1.15 : 1,
-                    y: isActive ? -2 : 0,
-                  }}
-                  transition={{ type: 'spring', stiffness: 350, damping: 25 }}
-                  className={`px-2.5 py-0.5 rounded-xl transition-colors duration-200 flex items-center justify-center relative ${
-                    isActive ? 'bg-orange-50 text-brand' : 'text-slate-400 group-hover:text-slate-600'
+              <div className="relative flex flex-col items-center justify-center gap-1">
+                <div
+                  className={`relative flex items-center justify-center transition-colors duration-150 ${
+                    isActive ? 'text-orange-600' : 'text-zinc-500 group-hover:text-zinc-800'
                   }`}
                 >
-                  <i className={`fas ${item.icon} text-base sm:text-lg`} />
+                  <i className={`fas ${item.icon} text-[17px]`} />
 
-                  {/* Animated Badge */}
                   {item.id !== 'account' && item.badge !== undefined && item.badge > 0 && (
-                    <motion.span
-                      key={item.badge}
-                      initial={{ scale: 0.5, opacity: 0 }}
-                      animate={{ scale: 1, opacity: 1 }}
-                      transition={{ type: 'spring', stiffness: 500, damping: 20 }}
-                      className="absolute -top-1.5 -right-2 bg-brand text-white text-[11px] font-black min-w-[1.125rem] h-4 px-1 rounded-full flex items-center justify-center border-2 border-white shadow-xs"
-                    >
-                      {item.badge}
-                    </motion.span>
+                    <span className="absolute -top-1.5 -end-2.5 bg-orange-600 text-white text-[10.5px] font-bold font-mono tabular-nums min-w-[18px] h-[18px] px-1 rounded-full flex items-center justify-center border-2 border-white">
+                      {item.badge > 99 ? '99+' : item.badge}
+                    </span>
                   )}
-                </motion.div>
+                </div>
 
-                {/* Animated Label */}
-                <motion.span
-                  animate={{
-                    fontWeight: isActive ? 800 : 500,
-                  }}
-                  className={`text-[10px] mt-0.5 tracking-tight transition-colors duration-200 ${
-                    isActive ? 'text-brand' : 'text-slate-400'
+                <span
+                  className={`text-[11px] leading-none whitespace-nowrap transition-colors duration-150 ${
+                    isActive ? 'text-orange-600 font-bold' : 'text-zinc-600 font-medium'
                   }`}
                 >
                   {label}
-                </motion.span>
+                </span>
               </div>
             </button>
           );
         })}
       </div>
-    </div>
+    </nav>
   );
+
+  // Portal directly to document.body so Samsung Internet & Android Chrome never clip fixed bottom bars
+  if (typeof document !== 'undefined' && document.body) {
+    return createPortal(navContent, document.body);
+  }
+
+  return navContent;
 };
 
 export default React.memo(BottomNavigation);
-

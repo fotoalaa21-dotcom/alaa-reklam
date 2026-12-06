@@ -269,7 +269,7 @@ export const AdminBadgesAdvisorModal: React.FC<AdminBadgesAdvisorModalProps> = (
               <i className="fas fa-wand-magic-sparkles"></i>
               <span>{isAr ? 'المستشار الذكي للشارات الترويجية' : 'Akıllı Promosyon Rozeti Danışmanı'}</span>
             </div>
-            <h3 className="text-base sm:text-lg font-black text-white leading-tight">
+            <h3 className="text-base sm:text-lg font-black text-white leading-snug">
               {isAr
                 ? 'اقتراح وتوزيع الشارات الترويجية بذكاء مع مزامنة موحّدة'
                 : 'Yapay Zeka ile Promosyon Rozetlerini Akıllı Dağıtın'}
@@ -454,7 +454,7 @@ export const AdminBadgesAdvisorModal: React.FC<AdminBadgesAdvisorModalProps> = (
                               alt={prod.nameAr}
                               className="w-full h-full object-contain"
                               referrerPolicy="no-referrer"
-                            />
+                             loading="lazy" decoding="async" width={400} height={400}/>
                           </div>
                         </div>
 

@@ -7,12 +7,14 @@ import {
   RecommendationWidgetConfig,
   SiteMostRequestedItem 
 } from '../types';
-import { 
-  getSiteConfigFromFirestore, 
-  saveSiteConfigToFirestore, 
+import {
+  getSiteConfigFromFirestore,
   DEFAULT_SITE_CONFIG,
-  listenToProducts 
+  listenToProducts
 } from '../firebaseService';
+import {
+  saveSiteConfigToFirestore
+} from '../adminFirebaseService';
 import { PRODUCTS_DB, CATEGORIES } from '../constants';
 import { auth } from '../firebase';
 import { getProductDefaultImage } from '../utils/productImageHelper';
@@ -805,7 +807,7 @@ export const AdminFeaturedProductsManager: React.FC<AdminFeaturedProductsManager
           </div>
 
           {/* Products List Scroll Box */}
-          <div className="space-y-2.5 max-h-[560px] overflow-y-auto pr-1">
+          <div className="space-y-2.5 max-h-[560px] overflow-y-auto pe-1">
             {filteredCatalog.map((prod) => {
               const isAssigned = currentSkus.includes(prod.id);
               const displayProdTitle = isAr ? prod.nameAr : (prod.nameTr || prod.nameAr);
@@ -825,7 +827,7 @@ export const AdminFeaturedProductsManager: React.FC<AdminFeaturedProductsManager
                       alt={displayProdTitle}
                       className="w-12 h-12 rounded-xl object-cover border border-slate-200/90 shrink-0 bg-white"
                       loading="lazy"
-                    />
+                     decoding="async" width={48} height={48}/>
                     <div className="min-w-0 text-start">
                       <h5 className="text-xs font-black text-slate-900 truncate" title={displayProdTitle}>
                         {displayProdTitle}
@@ -902,7 +904,7 @@ export const AdminFeaturedProductsManager: React.FC<AdminFeaturedProductsManager
               </p>
             </div>
           ) : (
-            <div className="space-y-3 max-h-[580px] overflow-y-auto pr-1">
+            <div className="space-y-3 max-h-[580px] overflow-y-auto pe-1">
               {currentSkus.map((sku, idx) => {
                 const prod = storeProducts.find(p => p.id === sku || p.sku === sku);
                 const isDragging = draggedIndex === idx;
@@ -944,7 +946,7 @@ export const AdminFeaturedProductsManager: React.FC<AdminFeaturedProductsManager
                           alt={displayAssignedTitle}
                           className="w-11 h-11 rounded-xl object-cover border border-slate-200 shrink-0 bg-white"
                           loading="lazy"
-                        />
+                         decoding="async" width={400} height={400}/>
                       ) : (
                         <div className="w-11 h-11 rounded-xl bg-slate-200 flex items-center justify-center text-slate-400 font-mono text-[10px] shrink-0">
                           {sku}

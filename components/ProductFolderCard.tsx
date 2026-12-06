@@ -2,7 +2,7 @@ import React from 'react';
 import { Lang } from '../types';
 import { ProductSubFolder } from '../utils/productFolderGrouping';
 import { useCurrency } from '../CurrencyContext';
-import { getOptimizedImageUrl } from '../utils/cloudinary';
+import { getOptimizedImageUrl, getResponsiveImageSrcSet } from '../utils/cloudinary';
 import { isPlaceholderImage } from '../utils/productImageHelper';
 import { getCategoryUrl, isModifiedClick } from '../utils/urlRoutes';
 
@@ -44,14 +44,19 @@ const ProductFolderCard: React.FC<ProductFolderCardProps> = ({
 
       {/* Main Card Body */}
       <div className="bg-white rounded-2xl shadow-2xs group-hover:shadow-lg transition-all duration-300 border-2 border-orange-300/90 group-hover:border-orange-500 overflow-hidden flex flex-col flex-1 relative">
-        {/* Visual Frame (Matches ProductCard aspect-[4/3]) */}
-        <div className="relative aspect-[4/3] w-full overflow-hidden bg-gradient-to-b from-orange-50/90 via-amber-50/40 to-slate-50 p-2.5 flex flex-col items-center justify-center border-b border-orange-100 group-hover:from-orange-100/70 transition duration-300">
+        {/* Visual Frame (Matches ProductCard aspect-square Full-Bleed) */}
+        <div className={`relative aspect-square w-full overflow-hidden bg-gradient-to-b from-orange-50/90 via-amber-50/40 to-slate-50 ${hasCover ? 'p-0' : 'p-2.5'} flex flex-col items-center justify-center border-b border-orange-100 group-hover:from-orange-100/70 transition duration-300`}>
           {hasCover ? (
             <img
               src={getOptimizedImageUrl(folder.coverImage, { width: 500, quality: 'auto', crop: 'limit' })}
+              srcSet={getResponsiveImageSrcSet(folder.coverImage, [320, 500, 720], { crop: 'limit' })}
+              sizes="(max-width: 640px) 46vw, (max-width: 1024px) 30vw, 250px"
+              width={500}
+              height={500}
               alt={isAr ? folder.titleAr : folder.titleTr}
-              className="w-full h-full object-contain group-hover:scale-105 transition-transform duration-300"
+              className="w-full h-full object-cover object-center block group-hover:scale-105 transition-transform duration-300"
               loading="lazy"
+              decoding="async"
             />
           ) : (
             <div className="w-full h-full rounded-xl border border-dashed border-orange-200/90 bg-white/90 flex flex-col items-center justify-center p-2.5 text-center gap-2.5">

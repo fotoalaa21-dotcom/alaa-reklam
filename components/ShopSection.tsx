@@ -305,6 +305,17 @@ const ShopSection: React.FC<ShopSectionProps> = ({
           return subText && (subText.includes(catAr) || catAr.includes(subText) || subText.includes(catTr));
         });
       }
+      if (products.length === 0) {
+        const group = DEPARTMENT_GROUPS.find(g => g.catIds.includes(activeCat));
+        if (group && group.catIds && group.catIds.length > 0) {
+          products = PRODUCTS_DB.filter(p =>
+            getProductAllCategoryIds(p).some(cid => group.catIds.includes(cid))
+          );
+        }
+        if (products.length === 0) {
+          products = PRODUCTS_DB;
+        }
+      }
     } else if (selectedDept !== 'all') {
       const group = DEPARTMENT_GROUPS.find(g => g.id === selectedDept);
       if (group && group.catIds && group.catIds.length > 0) {
@@ -552,39 +563,34 @@ const ShopSection: React.FC<ShopSectionProps> = ({
       />
 
       <div className="w-full max-w-[1680px] mx-auto px-3 sm:px-5 lg:px-8">
+        <h1 className="sr-only">
+          {activeCat === 0
+            ? (isAr ? 'متجر علاء ريكلام للطباعة واللوحات الإعلانية' : lang === 'en' ? 'Alaa Reklam Print & Signage Store' : 'Alaa Reklam Baskı ve Tabela Mağazası')
+            : getCategoryName(activeCategoryObj, lang)}
+        </h1>
 
         {/* MAIN LAYOUT SPLIT (Desktop vs Mobile) */}
         <div className="flex flex-col md:flex-row items-start gap-4 md:gap-6 mt-1 sm:mt-2">
           
           {/* DESKTOP CATEGORIES SIDEBAR (7 Official Umbrellas & 41 Sub-Categories) */}
-          <aside className={`hidden md:block transition-all duration-300 ease-in-out shrink-0 sticky top-24 z-10 ${
-            isSidebarCollapsed ? 'w-20' : 'w-80'
+          <aside className={`hidden md:block transition-all duration-200 ease-out shrink-0 sticky top-24 z-10 ${
+            isSidebarCollapsed ? 'w-20' : 'w-72 lg:w-80'
           }`}>
-            <div className="bg-white/95 backdrop-blur-sm border border-slate-200/90 rounded-3xl p-3 shadow-sm flex flex-col max-h-[calc(100vh-120px)] overflow-hidden">
+            <div className="bg-white border border-zinc-200/90 rounded-2xl p-3 flex flex-col max-h-[calc(100vh-120px)] overflow-hidden">
               
-              {/* Mac-style Window Controls Header & Collapse Toggle */}
-              <div className="flex items-center justify-between pb-3 mb-2 border-b border-slate-100 px-2 pt-1">
-                {/* Traffic Light Dots */}
-                <div className="flex items-center gap-1.5">
-                  <span className="w-2.5 h-2.5 rounded-full bg-rose-500 inline-block shadow-2xs"></span>
-                  <span className="w-2.5 h-2.5 rounded-full bg-amber-400 inline-block shadow-2xs"></span>
-                  <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 inline-block shadow-2xs"></span>
-                </div>
-
-                {/* Header Title & Brand when expanded */}
+              {/* Clean Editorial Sidebar Header & Collapse Toggle */}
+              <div className="flex items-center justify-between pb-3 mb-2 border-b border-zinc-100 px-1.5 pt-0.5">
                 {!isSidebarCollapsed && (
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs font-black text-slate-800">
-                      {isAr ? 'أقسام المتجر' : 'Mağaza Kategorileri'}
-                    </span>
-                  </div>
+                  <span className="text-xs font-bold text-zinc-900 tracking-tight">
+                    {isAr ? 'أقسام المتجر' : lang === 'en' ? 'Store Categories' : 'Mağaza Kategorileri'}
+                  </span>
                 )}
 
                 {/* Sidebar Collapse/Expand Toggle Button */}
                 <button
                   type="button"
                   onClick={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
-                  className="w-6 h-6 rounded-full bg-slate-100 hover:bg-orange-50 hover:text-orange-600 text-slate-600 flex items-center justify-center text-[10px] transition-all cursor-pointer shadow-2xs"
+                  className={`w-7 h-7 rounded-lg bg-zinc-100 hover:bg-orange-50 hover:text-orange-600 text-zinc-600 flex items-center justify-center text-[11px] transition-colors cursor-pointer ${isSidebarCollapsed ? 'mx-auto' : ''}`}
                   title={isSidebarCollapsed ? (isAr ? 'توسيع القائمة' : lang === 'en' ? 'Expand Menu' : 'Genişlet') : (isAr ? 'طي القائمة' : lang === 'en' ? 'Collapse Menu' : 'Daralt')}
                 >
                   <i className={`fas ${
@@ -739,7 +745,7 @@ const ShopSection: React.FC<ShopSectionProps> = ({
                               </a>
 
                               {/* Nested Groups (together) & Standalone Product Names (together) inside Active Category in Sidebar */}
-                              {isActive && !isSidebarCollapsed && categoryEntries.length > 1 && (
+                              {isActive && !isSidebarCollapsed && folderEntries.length > 0 && (
                                 <div className="ms-3 ps-2.5 border-s-2 border-orange-200/80 space-y-1 py-1">
                                   {/* Groups together first */}
                                   {folderEntries.map((entry) => {
@@ -955,11 +961,11 @@ const ShopSection: React.FC<ShopSectionProps> = ({
 
           {/* MAIN PRODUCTS GRID AREA (Desktop Only `hidden md:block`) */}
           {!isMobileViewport && (
-            <main className="hidden md:block flex-1 w-full min-w-0">
+            <section className="hidden md:block flex-1 w-full min-w-0" aria-label={getCategoryName(activeCategoryObj, lang)}>
 
               {/* WEB/DESKTOP RICH GRID */}
               {activeSubFolder ? (
-                <div className={`grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 ${isSidebarCollapsed ? '2xl:grid-cols-6' : '2xl:grid-cols-5'} gap-3 md:gap-4 pb-16`}>
+                <div className={`grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 ${isSidebarCollapsed ? 'xl:grid-cols-5 2xl:grid-cols-6' : 'xl:grid-cols-4 2xl:grid-cols-5'} gap-4 md:gap-5 pb-16`}>
                   {activeSubFolder.products.map((product) => (
                     <ProductCard
                       key={product.id}
@@ -976,7 +982,7 @@ const ShopSection: React.FC<ShopSectionProps> = ({
                 </div>
               ) : (
                 <>
-                  <div className={`grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 ${isSidebarCollapsed ? '2xl:grid-cols-6' : '2xl:grid-cols-5'} gap-3 md:gap-4 pb-16`}>
+                  <div className={`grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 ${isSidebarCollapsed ? 'xl:grid-cols-5 2xl:grid-cols-6' : 'xl:grid-cols-4 2xl:grid-cols-5'} gap-4 md:gap-5 pb-16`}>
                     {visibleCategoryProducts.map((product) => (
                       <ProductCard
                         key={product.id}
@@ -1007,7 +1013,7 @@ const ShopSection: React.FC<ShopSectionProps> = ({
                 </div>
               )}
 
-            </main>
+            </section>
           )}
 
         </div>

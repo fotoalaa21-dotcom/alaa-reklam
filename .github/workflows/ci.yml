@@ -9,7 +9,7 @@ on:
 
 jobs:
   build-and-verify:
-    name: Pre-Deploy Verification (Install, Lint, Typecheck, Build)
+    name: Pre-Deploy Verification (Lint, Typecheck, Security/Unit Tests, Build & Smoke)
     runs-on: ubuntu-latest
 
     steps:
@@ -25,17 +25,24 @@ jobs:
       - name: 📦 1. Install Dependencies
         run: npm ci || npm install
 
-      - name: 🔍 2. Run Linting Checks
-        run: npm run lint
+      - name: 🔍 2. Run Linting & Strict Typechecking
+        run: |
+          npm run lint
+          npm run typecheck
 
-      - name: 🏷️ 3. Run Strict Typechecking
-        run: npm run typecheck
+      - name: 🛡️ 3. Run Unit, RBAC, Security & Observability Tests
+        run: npm run test:unit
 
       - name: 🏗️ 4. Build Application Production Assets
         run: npm run build
 
-      - name: ✅ Verify Build Output Exists
+      - name: ✅ 5. Verify Build Output Exists
         run: |
           test -d dist || (echo "❌ Build output 'dist' directory missing!" && exit 1)
           test -f dist/server.cjs || (echo "❌ Server output 'dist/server.cjs' missing!" && exit 1)
-          echo "🎉 Pre-Deploy CI Pipeline Passed Successfully!"
+
+      - name: 🧪 6. Run Production Integration & SPA Smoke Test Suite
+        run: npm run test:smoke
+
+      - name: 🎉 Pipeline Complete
+        run: echo "🎉 Pre-Deploy CI Pipeline (Lint + Tests + Build + Smoke) Passed Successfully!"

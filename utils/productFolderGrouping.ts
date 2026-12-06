@@ -313,120 +313,10 @@ const PRODUCT_FAMILY_RULES: FamilyMatchRule[] = [
 
   // ============================================================================
   // المظلة 2: ستاندات العرض والرايات الإعلانية (Umbrella 2)
+  // جميع أقسام المظلة 2 (أعلام الريشة والشاطئ، أعلام المقام الرسمية، أعلام الطاولات،
+  // أعلام السواري والزينة والأقمشة، ستاندات الرول أب والمسرح، طاولات الترويج وستاندات العرض،
+  // ستاندات الرصيف والدوبا والإطارات، البالونات الهوائية والمجسمات) موحدة مباشرة داخل قسمها بدون تقسيم فرعي.
   // ============================================================================
-
-  // --- Cat 5: أعلام الريشة والشاطئ ---
-  {
-    id: 'beach-flags-sets-folder',
-    titleAr: 'أطقم أعلام الريشة والشاطئ والدمعة (Yelken / Olta)',
-    titleTr: 'Yelken, Olta ve Damla Plaj Bayrağı Takımları',
-    subtitleAr: 'أطقم أعلام الريشة الشراعية بجميع المقاسات والارتفاعات شاملة السارية والقاعدة أو القماش فقط',
-    subtitleTr: 'Tüm boylarda yelken ve damla bayrak setleri ve yedek kumaş baskıları',
-    icon: 'fa-flag',
-    match: (p, activeCat) => {
-      if (!hasCat(p, activeCat, [5])) return false;
-      const txt = `${p.nameAr || ''} ${p.nameTr || ''} ${p.subCatName || ''} ${p.sku || ''}`.toLowerCase();
-      return !/قاعد[ةه]\s*فقط|ساري[ةه]\s*فقط|قطع\s*غيار|إكسسوار|اكسسوار|bidon|yedek\s*direk/.test(txt);
-    },
-  },
-  {
-    id: 'flag-bases-poles-folder',
-    titleAr: 'قواعد وسواري وإكسسوارات الأعلام',
-    titleTr: 'Bayrak Bidonu, Su Tankı ve Yedek Direk Aksesuarları',
-    subtitleAr: 'قواعد أعلام مائية وحديدية، سواري فايبر وألمنيوم، وأوتاد تثبيت أرضية',
-    subtitleTr: 'Su bidonu, çapraz demir ayak, burgu kazık ve yedek bayrak direkleri',
-    icon: 'fa-anchor',
-    match: (p, activeCat) => {
-      if (!hasCat(p, activeCat, [5])) return false;
-      const txt = `${p.nameAr || ''} ${p.nameTr || ''} ${p.subCatName || ''} ${p.sku || ''}`.toLowerCase();
-      return /قاعد[ةه]\s*فقط|ساري[ةه]\s*فقط|قطع\s*غيار|إكسسوار|اكسسوار|bidon|yedek\s*direk/.test(txt);
-    },
-  },
-
-  // --- Cat 6: ستاندات الرول أب والمسرح ---
-  {
-    id: 'rollup-xbanner-folder',
-    titleAr: 'ستاندات الرول أب والإكس بنر (Roll-Up & X-Banner)',
-    titleTr: 'Roll-Up Banner ve X-Banner Stand Çeşitleri',
-    subtitleAr: 'ستاندات رول أب ألمنيوم (85×200، 100×200، 120×200، 150×200 سم) وستاندات إكس بنر',
-    subtitleTr: '85x200, 100x200, 120x200, 150x200 cm Roll-Up ve X-Banner modelleri',
-    icon: 'fa-scroll',
-    match: (p, activeCat) => {
-      if (!hasCat(p, activeCat, [6])) return false;
-      const txt = `${p.nameAr || ''} ${p.nameTr || ''} ${p.subCatName || ''} ${p.sku || ''}`.toLowerCase();
-      return /رول\s*أب|رول\s*اب|إكس\s*بنر|اكس\s*بنر|إكس\s*بانر|roll-up|rollup|x-banner|x\s*banner/.test(txt);
-    },
-  },
-  {
-    id: 'spider-backdrop-folder',
-    titleAr: 'ستاندات المسرح والخلفية العنكبوتية (Örümcek Stand)',
-    titleTr: 'Örümcek Stand (Pop-Up Sahne & Fuar Arka Plan)',
-    subtitleAr: 'ستاندات مسرح ومعارض عنكبوتية مستقيمة ومنحنية وكاونترات استقبال المؤتمرات',
-    subtitleTr: 'Düz ve oval örümcek standlar, kumaş backdrop ve fuar karşılama sistemleri',
-    icon: 'fa-chalkboard',
-    match: (p, activeCat) => {
-      if (!hasCat(p, activeCat, [6])) return false;
-      const txt = `${p.nameAr || ''} ${p.nameTr || ''} ${p.subCatName || ''} ${p.sku || ''}`.toLowerCase();
-      if (/رول\s*أب|رول\s*اب|إكس\s*بنر|اكس\s*بنر|roll-up|rollup|x-banner/.test(txt)) return false;
-      return /مسرح|عنكبوت|أورومجيك|اورومجيك|خلفية|بوب\s*أب|örümcek|pop-up|backdrop|sahne/.test(txt);
-    },
-  },
-
-  // --- Cat 32: طاولات الترويج وستاندات العرض ---
-  {
-    id: 'promo-tables-folder',
-    titleAr: 'طاولات الترويج والتذوق للمعارض والمولات',
-    titleTr: 'Tanıtım ve Tadım Standı Masaları (Fasulye / Kare)',
-    subtitleAr: 'طاولات ترويج وتذوق مطبوعة بالكامل مع تاج علوي وحقيبة حمل للمعارض والجمعيات',
-    subtitleTr: 'Çantalı plastik ve alüminyum tanıtım / tadım standı çeşitleri',
-    icon: 'fa-store',
-    match: (p, activeCat) => {
-      if (!hasCat(p, activeCat, [32])) return false;
-      const txt = `${p.nameAr || ''} ${p.nameTr || ''} ${p.subCatName || ''} ${p.sku || ''}`.toLowerCase();
-      return /طاول[ةه]\s*ترويج|تذوق|فاصوليا|كاونتر|tanıtım\s*stand|tadım\s*stand|fasulye/.test(txt);
-    },
-  },
-  {
-    id: 'menu-brochure-stands-folder',
-    titleAr: 'ستاندات المنيو والبروشور والمجسمات الكرتونية',
-    titleTr: 'Menü Panosu, Broşürlük ve Ayaklı Kartonet Standlar',
-    subtitleAr: 'ستاندات عرض الكتالوجات والبروشورات، لوحات المنيو المعدنية، وستاندات المجسمات الكرتونية',
-    subtitleTr: 'Katalog/broşür standları, ayaklı menü panoları ve fotoblok/kartonet maketler',
-    icon: 'fa-book-open-reader',
-    match: (p, activeCat) => {
-      if (!hasCat(p, activeCat, [32])) return false;
-      const txt = `${p.nameAr || ''} ${p.nameTr || ''} ${p.subCatName || ''} ${p.sku || ''}`.toLowerCase();
-      return !/طاول[ةه]\s*ترويج|تذوق|فاصوليا|كاونتر|tanıtım\s*stand|tadım\s*stand|fasulye/.test(txt);
-    },
-  },
-
-  // --- Cat 33: ستاندات الرصيف والدوبا والإطارات ---
-  {
-    id: 'pavement-duba-folder',
-    titleAr: 'ستاندات الرصيف والدوبا الإعلانية وممنوع الوقوف',
-    titleTr: 'Reklam Dubası ve Kaldırım Panoları',
-    subtitleAr: 'دوبات بلاستيك بقاعدة مائية وستاندات رصيف ألمنيوم وكومبوزيت لوجهين',
-    subtitleTr: 'Su bidonlu plastik reklam dubaları ve çift yönlü kaldırım panoları',
-    icon: 'fa-road',
-    match: (p, activeCat) => {
-      if (!hasCat(p, activeCat, [33])) return false;
-      const txt = `${p.nameAr || ''} ${p.nameTr || ''} ${p.subCatName || ''} ${p.sku || ''}`.toLowerCase();
-      return /دوبا|رصيف|ممنوع\s*الوقوف|duba|kaldırım/.test(txt);
-    },
-  },
-  {
-    id: 'snap-frames-folder',
-    titleAr: 'إطارات البوسترات الألمنيوم (تيك تاك Aç-Kapa)',
-    titleTr: 'Alüminyum Aç-Kapa (Tiktak) Afiş Çerçeveleri',
-    subtitleAr: 'إطارات ألمنيوم تيك تاك سهلة الفتح لتبديل البوسترات بمقاسات A4 و A3 و 50×70 و 70×100 سم',
-    subtitleTr: 'A4, A3, 50x70 ve 70x100 cm alüminyum aç-kapa poster çerçeveleri',
-    icon: 'fa-crop-simple',
-    match: (p, activeCat) => {
-      if (!hasCat(p, activeCat, [33])) return false;
-      const txt = `${p.nameAr || ''} ${p.nameTr || ''} ${p.subCatName || ''} ${p.sku || ''}`.toLowerCase();
-      return /إطار|اطار|تيك\s*تاك|برواز|çerçeve|tiktak|aç-kapa|ac-kapa/.test(txt);
-    },
-  },
 
   // ============================================================================
   // المظلة 3: المطبوعات الورقية والشركات (Umbrella 3)
@@ -1192,15 +1082,7 @@ const RULE_CATEGORY_MAP: Record<string, number[]> = {
   'install-signage-maintenance-folder': [26],
   'install-vinyl-decor-folder': [26],
 
-  // Umbrella 2
-  'beach-flags-sets-folder': [5],
-  'flag-bases-poles-folder': [5],
-  'rollup-xbanner-folder': [6],
-  'spider-backdrop-folder': [6],
-  'promo-tables-folder': [32],
-  'menu-brochure-stands-folder': [32],
-  'pavement-duba-folder': [33],
-  'snap-frames-folder': [33],
+  // Umbrella 2 categories are unified directly under their main category (no sub-folder splits)
 
   // Umbrella 3
   'bizcards-standard-folder': [9],
@@ -1252,11 +1134,16 @@ const RULE_CATEGORY_MAP: Record<string, number[]> = {
   'sublimation-textiles-gifts-folder': [19],
 };
 
+// Categories where all products are unified as a single group directly inside the category without sub-folder splits
+const UNIFIED_SINGLE_GROUP_CATEGORY_IDS = new Set<number>([5, 29, 30, 31, 6, 32, 33, 34]);
+
 /**
  * Extracts an explicit custom sub-folder title from a product's `subCatName` (e.g., `القسم > اسم المجموعة`)
  * if the merchant explicitly typed a nested `>` path in the Excel sheet that differs from the main category name.
  */
 function extractExplicitSubFolderFromSubCatName(p: Product): string | null {
+  const catId = Number(p.catId) || 0;
+  if (UNIFIED_SINGLE_GROUP_CATEGORY_IDS.has(catId)) return null;
   const raw = String(p.subCatName || '').trim();
   if (!raw.includes('>')) return null;
   const primarySeg = raw.split(/\s*[,،]\s*/)[0] || '';
@@ -1264,7 +1151,7 @@ function extractExplicitSubFolderFromSubCatName(p: Product): string | null {
   const parts = primarySeg.split('>').map((s) => s.trim()).filter(Boolean);
   if (parts.length < 2) return null;
   const childTitle = parts[parts.length - 1];
-  const cat = CATEGORIES.find((c) => c.id === Number(p.catId));
+  const cat = CATEGORIES.find((c) => c.id === catId);
   if (!childTitle) return null;
   if (cat && (childTitle === cat.nameAr || childTitle === cat.nameTr)) return null;
   if (childTitle === 'كروت العمل الذكية التفاعلية (NFC)') return null;
@@ -1404,11 +1291,10 @@ export function buildCategoryFoldersAndEntries(
   const validFolderMap = new Map<string, ProductSubFolder>();
   const activeBuckets = Array.from(bucketMap.values()).filter((b) => b.products.length >= 2);
 
-  // If there's only 1 bucket and it contains ALL products in the category (and total <= 5), no need to wrap in a single folder
+  // If there's only 1 bucket and it contains ALL products in the category, no need to wrap the whole category in a single redundant sub-folder
   const skipSingleAllEncompassingFolder =
     activeBuckets.length === 1 &&
-    activeBuckets[0].products.length === products.length &&
-    products.length <= 5;
+    activeBuckets[0].products.length === products.length;
 
   if (!skipSingleAllEncompassingFolder) {
     for (const b of activeBuckets) {

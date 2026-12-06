@@ -2,6 +2,10 @@ import React, { ReactNode } from 'react';
 import { logSystemErrorToFirestore } from '../firebaseService';
 import { Error500Page } from './Error500Page';
 import { Lang } from '../types';
+import {
+  isFirestoreStorageQuotaCrash,
+  purgeFirestoreAndBloatedStorage,
+} from '../utils/storageSafety';
 
 export interface Props {
   children?: ReactNode;
@@ -58,8 +62,27 @@ export class GlobalErrorBoundary extends React.Component<Props, State> {
       const reason = event.reason;
       const message = reason instanceof Error ? reason.message : String(reason || 'Unhandled Promise Rejection');
       const stack = reason instanceof Error ? reason.stack : undefined;
-      
-      // Auto-log unhandled promise rejection to system_logs
+      const lowerMsg = message.toLowerCase();
+      const lowerStack = String(stack || '').toLowerCase();
+
+      // Ignore harmless Vite dev-mode HMR WebSocket closures (HMR is intentionally disabled in preview)
+      if (
+        lowerMsg.includes('websocket closed without opened') ||
+        lowerMsg.includes('failed to connect to websocket') ||
+        lowerStack.includes('@vite/client')
+      ) {
+        return;
+      }
+
+      // Auto-recover from browser localStorage QuotaExceededError / Firestore b815 assertion
+      if (isFirestoreStorageQuotaCrash(reason)) {
+        event.preventDefault();
+        purgeFirestoreAndBloatedStorage(true);
+        console.warn('[GlobalErrorBoundary] Cleared bloated localStorage / Firestore keys after QuotaExceededError.');
+        return;
+      }
+
+      // Auto-log genuine unhandled promise rejections to system_logs
       logSystemErrorToFirestore({
         type: 'unhandled_rejection',
         message: message,
@@ -75,25 +98,59 @@ export class GlobalErrorBoundary extends React.Component<Props, State> {
   public override componentDidCatch(error: Error, errorInfo: React.ErrorInfo) {
     console.error("GlobalErrorBoundary captured critical error:", error, errorInfo);
 
-    // If dynamic chunk loading failed (e.g. Vite dev server refresh or network drop), attempt auto-reload once
+    // If dynamic chunk loading or Vite dep re-optimization mismatched React chunks, auto-reload cleanly
     const errMsg = (error?.message || '').toLowerCase();
-    if (
+    const isStaleChunkOrDepHashError =
       errMsg.includes('failed to fetch dynamically imported module') ||
       errMsg.includes('error loading dynamically imported module') ||
       errMsg.includes('loading chunk') ||
+      errMsg.includes('chunkloaderror') ||
       errMsg.includes('importing a module script failed') ||
       errMsg.includes('outdated optimize dep') ||
-      errMsg.includes('unable to preload css')
-    ) {
-      const lastAttempt = sessionStorage.getItem('alaa_chunk_reload_attempted');
-      const now = Date.now();
-      if (!lastAttempt || now - parseInt(lastAttempt, 10) > 10000) {
-        sessionStorage.setItem('alaa_chunk_reload_attempted', now.toString());
-        window.location.reload();
-        return;
+      errMsg.includes('unable to preload css') ||
+      errMsg.includes('invalid hook call') ||
+      errMsg.includes("reading 'usestate'") ||
+      errMsg.includes("reading 'usecontext'") ||
+      errMsg.includes("reading 'useref'") ||
+      errMsg.includes("reading 'useeffect'") ||
+      errMsg.includes("reading 'usememo'") ||
+      errMsg.includes("reading 'usecallback'") ||
+      errMsg.includes("reading 'usereducer'");
+
+    // If Firestore b815 or localStorage QuotaExceededError occurs, purge stale keys & recover automatically
+    if (isFirestoreStorageQuotaCrash(error)) {
+      purgeFirestoreAndBloatedStorage(true);
+      try {
+        const lastRecovery = Number(sessionStorage.getItem('alaa_quota_recovery_ts') || '0');
+        if (Date.now() - lastRecovery > 15000) {
+          sessionStorage.setItem('alaa_quota_recovery_ts', String(Date.now()));
+          window.location.reload();
+          return;
+        }
+      } catch (_) {}
+    }
+
+    if (isStaleChunkOrDepHashError) {
+      try {
+        const raw = sessionStorage.getItem('alaa_chunk_reload_meta');
+        const now = Date.now();
+        let meta = { count: 0, ts: 0 };
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && typeof parsed.ts === 'number' && now - parsed.ts < 60000) {
+            meta = parsed;
+          }
+        }
+        if (meta.count < 2) {
+          sessionStorage.setItem('alaa_chunk_reload_meta', JSON.stringify({ count: meta.count + 1, ts: now }));
+          window.location.reload();
+          return;
+        }
+      } catch (_) {
+        // Fall through to Error500Page if sessionStorage is unavailable
       }
     }
-    
+
     // Automatically log critical error to Firestore 'system_logs' collection
     try {
       logSystemErrorToFirestore({
@@ -113,7 +170,11 @@ export class GlobalErrorBoundary extends React.Component<Props, State> {
 
   private handleReset = () => {
     this.setState({ hasError: false, error: null });
-    sessionStorage.removeItem('alaa_chunk_reload_attempted');
+    purgeFirestoreAndBloatedStorage(true);
+    try {
+      sessionStorage.removeItem('alaa_chunk_reload_attempted');
+      sessionStorage.removeItem('alaa_chunk_reload_meta');
+    } catch (_) {}
     window.location.reload();
   };
 

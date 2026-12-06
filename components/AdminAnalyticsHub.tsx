@@ -153,7 +153,7 @@ export const AdminAnalyticsHub: React.FC<AdminAnalyticsHubProps> = ({
               </span>
               <i className="fas fa-award text-2xl text-amber-200"></i>
             </div>
-            <h3 className="text-xl font-black mt-2 leading-tight">
+            <h3 className="text-xl font-black mt-2 leading-snug">
               {bestSellingProduct.name}
             </h3>
             <p className="text-xs text-amber-100 font-medium">
@@ -176,7 +176,7 @@ export const AdminAnalyticsHub: React.FC<AdminAnalyticsHubProps> = ({
               </span>
               <i className="fas fa-user-tie text-2xl text-blue-200"></i>
             </div>
-            <h3 className="text-xl font-black mt-2 leading-tight">
+            <h3 className="text-xl font-black mt-2 leading-snug">
               {topPayingClient.name}
             </h3>
             <p className="text-xs text-blue-100 font-medium">

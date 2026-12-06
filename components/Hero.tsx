@@ -1,15 +1,15 @@
 import React, { useMemo, useState } from 'react';
 import { Lang, SiteConfig } from '../types';
 import { Button } from './ui/button';
-import { CardContent } from './ui/card';
 import { DEFAULT_SITE_CONFIG } from '../firebaseService';
 import { t, tr } from '../translations';
 import { resolveTopAnnouncementBar } from '../utils/seasonalPromoEngine';
+import { getOptimizedImageUrl } from '../utils/cloudinary';
 
-import heroCommercialPrinting from '../src/assets/images/hero_commercial_printing_1795943803013.jpg';
-import heroBusinessCards from '../src/assets/images/hero_business_cards_1795943803385.jpg';
-import heroSignageStickers from '../src/assets/images/hero_signage_stickers_1795943805675.jpg';
-import heroLuxuryPackaging from '../src/assets/images/hero_luxury_packaging_1795943805969.jpg';
+const heroCommercialPrinting = '/assets/catalog/prod_brosur_kurumsal.jpg?v=royal';
+const heroBusinessCards = '/assets/catalog/prod_kartvizit_cards.jpg?v=v3';
+const heroSignageStickers = '/assets/catalog/prod_tabela_signage.jpg?v=royal';
+const heroLuxuryPackaging = '/assets/catalog/prod_kutu_ambalaj.jpg?v=royal';
 
 interface HeroProps {
   lang: Lang;
@@ -54,28 +54,28 @@ const Hero: React.FC<HeroProps> = ({ lang, setPage, onOpenQuoteModal, siteConfig
     ? t('hero.tagline', lang)
     : (hero.taglineTr || t('hero.tagline', lang));
 
-  const titleMain = isAr 
-    ? (hero.titleAr || t('hero.titleMain', lang)) 
-    : isEn 
-    ? t('hero.titleMain', lang) 
+  const titleMain = isAr
+    ? (hero.titleAr || t('hero.titleMain', lang))
+    : isEn
+    ? t('hero.titleMain', lang)
     : (hero.titleTr || t('hero.titleMain', lang));
 
-  const titleGradient = isAr 
-    ? (hero.titleGradientAr || t('hero.titleGradient', lang)) 
-    : isEn 
-    ? t('hero.titleGradient', lang) 
+  const titleGradient = isAr
+    ? (hero.titleGradientAr || t('hero.titleGradient', lang))
+    : isEn
+    ? t('hero.titleGradient', lang)
     : (hero.titleGradientTr || t('hero.titleGradient', lang));
 
-  const isLegacySubtitle = !hero.subtitleAr || 
-    hero.subtitleAr.includes("نقدم حلولاً طباعية متكاملة") || 
+  const isLegacySubtitle = !hero.subtitleAr ||
+    hero.subtitleAr.includes("نقدم حلولاً طباعية متكاملة") ||
     hero.subtitleAr.includes("Fabrika fiyatlarıyla eksiksiz baskı çözümleri");
-    
-  const isLegacyPrimaryBtn = !hero.primaryButtonTextAr || 
-    hero.primaryButtonTextAr.includes("تصفح المتجر والمطبوعات") || 
+
+  const isLegacyPrimaryBtn = !hero.primaryButtonTextAr ||
+    hero.primaryButtonTextAr.includes("تصفح المتجر والمطبوعات") ||
     hero.primaryButtonTextAr.includes("Ürün Kataloğunu İncele");
 
-  const isLegacySecondaryBtn = !hero.secondaryButtonTextAr || 
-    hero.secondaryButtonTextAr.includes("عروض الأسعار") || 
+  const isLegacySecondaryBtn = !hero.secondaryButtonTextAr ||
+    hero.secondaryButtonTextAr.includes("عروض الأسعار") ||
     hero.secondaryButtonTextAr.includes("Fiyat Teklifleri");
 
   const subtitle = isAr
@@ -84,44 +84,43 @@ const Hero: React.FC<HeroProps> = ({ lang, setPage, onOpenQuoteModal, siteConfig
     ? t('hero.subtitle', lang)
     : (!isLegacySubtitle && hero.subtitleTr ? hero.subtitleTr : t('hero.subtitle', lang));
 
-  const primaryBtnText = isAr 
-    ? (!isLegacyPrimaryBtn ? hero.primaryButtonTextAr : t('hero.primaryBtn', lang)) 
-    : isEn 
-    ? t('hero.primaryBtn', lang) 
+  const primaryBtnText = isAr
+    ? (!isLegacyPrimaryBtn ? hero.primaryButtonTextAr : t('hero.primaryBtn', lang))
+    : isEn
+    ? t('hero.primaryBtn', lang)
     : (!isLegacyPrimaryBtn && hero.primaryButtonTextTr ? hero.primaryButtonTextTr : t('hero.primaryBtn', lang));
 
-  const secondaryBtnText = isAr 
-    ? (!isLegacySecondaryBtn ? hero.secondaryButtonTextAr : t('hero.secondaryBtn', lang)) 
-    : isEn 
-    ? t('hero.secondaryBtn', lang) 
+  const secondaryBtnText = isAr
+    ? (!isLegacySecondaryBtn ? hero.secondaryButtonTextAr : t('hero.secondaryBtn', lang))
+    : isEn
+    ? t('hero.secondaryBtn', lang)
     : (!isLegacySecondaryBtn && hero.secondaryButtonTextTr ? hero.secondaryButtonTextTr : t('hero.secondaryBtn', lang));
 
   const stat1Val = hero.stat1Value || '27+';
-  const stat1Lbl = isAr 
-    ? (hero.stat1LabelAr || t('hero.stat1Label', lang)) 
-    : isEn 
-    ? t('hero.stat1Label', lang) 
+  const stat1Lbl = isAr
+    ? (hero.stat1LabelAr || t('hero.stat1Label', lang))
+    : isEn
+    ? t('hero.stat1Label', lang)
     : (hero.stat1LabelTr || t('hero.stat1Label', lang));
 
   const stat2Val = hero.stat2Value || '100%';
-  const stat2Lbl = isAr 
-    ? (hero.stat2LabelAr || t('hero.stat2Label', lang)) 
-    : isEn 
-    ? t('hero.stat2Label', lang) 
+  const stat2Lbl = isAr
+    ? (hero.stat2LabelAr || t('hero.stat2Label', lang))
+    : isEn
+    ? t('hero.stat2Label', lang)
     : (hero.stat2LabelTr || t('hero.stat2Label', lang));
 
   const stat3Val = hero.stat3Value || '24/7';
-  const stat3Lbl = isAr 
-    ? (hero.stat3LabelAr || t('hero.stat3Label', lang)) 
-    : isEn 
-    ? t('hero.stat3Label', lang) 
+  const stat3Lbl = isAr
+    ? (hero.stat3LabelAr || t('hero.stat3Label', lang))
+    : isEn
+    ? t('hero.stat3Label', lang)
     : (hero.stat3LabelTr || t('hero.stat3Label', lang));
 
   const showcaseCards = [
     {
       id: 'commercial-printing',
       image: heroCommercialPrinting,
-      icon: 'fa-newspaper',
       title: t('hero.feature1Title', lang),
       desc: t('hero.feature1Desc', lang),
       eager: true,
@@ -129,15 +128,13 @@ const Hero: React.FC<HeroProps> = ({ lang, setPage, onOpenQuoteModal, siteConfig
     {
       id: 'business-cards',
       image: heroBusinessCards,
-      icon: 'fa-id-card',
       title: t('hero.feature2Title', lang),
       desc: t('hero.feature2Desc', lang),
-      eager: true,
+      eager: false,
     },
     {
       id: 'signage-stickers',
       image: heroSignageStickers,
-      icon: 'fa-sign-hanging',
       title: t('hero.feature3Title', lang),
       desc: t('hero.feature3Desc', lang),
       eager: false,
@@ -145,7 +142,6 @@ const Hero: React.FC<HeroProps> = ({ lang, setPage, onOpenQuoteModal, siteConfig
     {
       id: 'luxury-packaging',
       image: heroLuxuryPackaging,
-      icon: 'fa-box-open',
       title: t('hero.feature4Title', lang),
       desc: t('hero.feature4Desc', lang),
       eager: false,
@@ -153,29 +149,28 @@ const Hero: React.FC<HeroProps> = ({ lang, setPage, onOpenQuoteModal, siteConfig
   ];
 
   return (
-    <div className="w-full font-sans">
-      {/* Slim Dismissible Seasonal Promotional Strip (Auto Seasons & Occasions) */}
+    <section className="w-full font-sans bg-white border-b border-zinc-200/80">
+      {/* Slim Dismissible Editorial Announcement Strip (<= 36px) */}
       {!isBannerDismissed && (
-        <div className="bg-gradient-to-r from-orange-600 via-orange-600 to-amber-600 text-white py-2 px-3 sm:px-5 lg:px-8 relative overflow-hidden z-30 border-b border-orange-700/30">
-          <div className="w-full max-w-[1680px] mx-auto flex flex-col sm:flex-row justify-between items-center gap-2 text-center sm:text-start">
-            <div className="flex flex-wrap sm:flex-nowrap items-center justify-center sm:justify-start gap-2 min-w-0">
-              <span className="inline-flex items-center gap-1.5 text-[11px] font-black text-amber-200 whitespace-nowrap shrink-0">
-                <i className={`fas ${seasonalBar.icon} text-[11px]`}></i>
-                <span>{topBadge}</span>
+        <div className="bg-[#2A0E4A] text-purple-50 py-2 px-3 sm:px-5 lg:px-8 border-b border-[#3B1464]">
+          <div className="w-full max-w-[1680px] mx-auto flex flex-wrap sm:flex-nowrap justify-between items-center gap-2 text-center sm:text-start">
+            <div className="flex items-center justify-center sm:justify-start gap-2 min-w-0 text-xs">
+              <span className="font-bold text-[#F55628] whitespace-nowrap shrink-0">
+                {topBadge}
               </span>
-              <span className="hidden sm:inline text-orange-200/60" aria-hidden="true">·</span>
-              <span className="tracking-tight text-[11px] md:text-xs font-semibold text-white/95 line-clamp-1">
+              <span className="text-zinc-600 select-none" aria-hidden="true">·</span>
+              <span className="text-zinc-200 font-medium line-clamp-1">
                 {topAnnouncement}
               </span>
             </div>
-            <div className="flex items-center gap-3 shrink-0">
-              <span className="hidden lg:inline text-[11px] font-medium text-amber-100/90 whitespace-nowrap">
+            <div className="flex items-center gap-3 shrink-0 ms-auto">
+              <span className="hidden lg:inline text-xs text-zinc-400 whitespace-nowrap">
                 {topStatusPill}
               </span>
               <button
                 type="button"
                 onClick={() => setPage('shop')}
-                className="text-white hover:text-amber-200 text-[11px] font-extrabold underline underline-offset-4 cursor-pointer whitespace-nowrap shrink-0 transition"
+                className="text-orange-400 hover:text-orange-300 text-xs font-semibold underline underline-offset-4 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
               >
                 {topLinkText}
               </button>
@@ -183,139 +178,141 @@ const Hero: React.FC<HeroProps> = ({ lang, setPage, onOpenQuoteModal, siteConfig
                 type="button"
                 onClick={handleDismissBanner}
                 aria-label={tr('إغلاق الشريط', 'Kapat', 'Dismiss banner', lang)}
-                className="w-6 h-6 rounded-md text-white/80 hover:text-white hover:bg-black/15 flex items-center justify-center transition cursor-pointer shrink-0"
+                className="w-9 h-9 -my-1.5 rounded-lg text-zinc-300 hover:text-white hover:bg-zinc-800 flex items-center justify-center transition-colors cursor-pointer shrink-0 active:scale-95"
               >
-                <i className="fas fa-times text-[10px]"></i>
+                <i className="fas fa-times text-xs"></i>
               </button>
             </div>
           </div>
         </div>
       )}
 
-      {/* Hero Body Section - Clean Minimalist White & Warm Brand Orange */}
+      {/* Editorial Split Hero */}
       <div
-        className="bg-gradient-to-b from-orange-50/45 via-white to-slate-50/60 text-slate-900 py-10 md:py-16 relative overflow-hidden border-b border-slate-200/80"
+        className="bg-[#fafafa] text-zinc-900 py-10 md:py-16 lg:py-20 relative overflow-hidden"
         style={
           hero.bgImageUrl
             ? {
-                backgroundImage: `linear-gradient(to bottom, rgba(255, 255, 255, 0.94), rgba(255, 255, 255, 0.98)), url(${hero.bgImageUrl})`,
+                backgroundImage: `linear-gradient(to bottom, rgba(250, 250, 250, 0.94), rgba(255, 255, 255, 0.97)), url(${getOptimizedImageUrl(hero.bgImageUrl, { width: 1400, quality: 'auto', format: 'auto' })})`,
                 backgroundSize: 'cover',
-                backgroundPosition: 'center'
+                backgroundPosition: 'center',
               }
             : undefined
         }
       >
-        <div className="absolute top-0 right-0 w-96 h-96 bg-orange-500/5 rounded-full filter blur-3xl pointer-events-none" />
-        <div className="absolute bottom-0 left-0 w-96 h-96 bg-amber-500/5 rounded-full filter blur-3xl pointer-events-none" />
+        <div className="w-full max-w-[1680px] mx-auto px-4 sm:px-6 lg:px-10">
+          <div className="grid grid-cols-1 lg:grid-cols-12 items-stretch gap-10 lg:gap-12 xl:gap-16">
+            {/* Editorial Copy & Primary Action Column */}
+            <div className="lg:col-span-5 flex flex-col justify-center text-center lg:text-start space-y-6">
+              <div className="space-y-4">
+                <p className="text-xs sm:text-[13px] font-semibold text-orange-600 tracking-wide">
+                  {tagline}
+                </p>
 
-        <div className="w-full max-w-[1680px] mx-auto px-3 sm:px-5 lg:px-8 flex flex-col lg:flex-row items-center justify-between gap-10 lg:gap-12 xl:gap-16 relative z-10">
-          {/* Left Column: Heading, Value Prop, CTAs */}
-          <div className="lg:w-[48%] text-center lg:text-start space-y-6">
-            <p className="text-xs font-extrabold text-orange-700 tracking-wide">
-              {tagline}
-            </p>
+                <h1 className="text-2xl sm:text-3xl lg:text-[2.1rem] xl:text-[2.35rem] font-extrabold !leading-[1.45] tracking-tight text-zinc-900 [text-wrap:balance]">
+                  <span className="block">{titleMain}</span>
+                  <span className="block mt-2 text-orange-600">
+                    {titleGradient}
+                  </span>
+                </h1>
 
-            <h1 className="text-2xl sm:text-3xl lg:text-[2.6rem] xl:text-[2.85rem] font-extrabold leading-[1.4] tracking-normal text-slate-900 [text-wrap:balance]">
-              <span className="block">{titleMain}</span>
-              <span className="block mt-1.5 sm:mt-2 pb-1 bg-gradient-to-r from-orange-600 via-amber-600 to-orange-500 bg-clip-text text-transparent">
-                {titleGradient}
-              </span>
-            </h1>
-
-            <p className="text-sm sm:text-base lg:text-[17px] text-slate-600 max-w-2xl mx-auto lg:mx-0 leading-relaxed font-normal">
-              {subtitle}
-            </p>
-
-            {/* CTAs */}
-            <div className="flex flex-col sm:flex-row gap-3.5 justify-center lg:justify-start pt-2">
-              <Button
-                size="lg"
-                onClick={() => setPage('shop')}
-                className="bg-orange-600 hover:bg-orange-700 text-white font-extrabold shadow-md shadow-orange-600/20 cursor-pointer rounded-xl px-6 py-3 text-sm flex items-center justify-center gap-2 whitespace-nowrap"
-              >
-                <i className="fas fa-shopping-bag text-sm text-white" />
-                <span>{primaryBtnText}</span>
-              </Button>
-
-              <Button
-                size="lg"
-                type="button"
-                onClick={() => {
-                  if (onOpenQuoteModal) {
-                    onOpenQuoteModal();
-                  } else {
-                    window.dispatchEvent(
-                      new CustomEvent('alaa-open-ai-chat', {
-                        detail: { initialQuery: tr('طلب عرض سعر مخصص', 'Teklif talebi', 'Request custom quote', lang) },
-                      })
-                    );
-                  }
-                }}
-                className="bg-white hover:bg-orange-50 text-orange-700 font-extrabold border border-orange-300 cursor-pointer shadow-2xs rounded-xl px-6 py-3 text-sm flex items-center justify-center gap-2 transition whitespace-nowrap"
-              >
-                <span>{secondaryBtnText}</span>
-              </Button>
-            </div>
-
-            {/* Quick Metrics */}
-            <div className="grid grid-cols-3 gap-4 pt-5 border-t border-slate-200/80 text-center lg:text-start max-w-xl mx-auto lg:mx-0">
-              <div>
-                <div className="text-lg sm:text-xl font-black text-slate-900 tabular-nums">{stat1Val}</div>
-                <div className="text-[11px] font-medium text-slate-500">{stat1Lbl}</div>
+                <p className="text-sm sm:text-base text-zinc-600 max-w-xl mx-auto lg:mx-0 leading-relaxed">
+                  {subtitle}
+                </p>
               </div>
-              <div>
-                <div className="text-lg sm:text-xl font-black text-orange-600 tabular-nums">{stat2Val}</div>
-                <div className="text-[11px] font-medium text-slate-500">{stat2Lbl}</div>
-              </div>
-              <div>
-                <div className="text-lg sm:text-xl font-black text-amber-600 tabular-nums">{stat3Val}</div>
-                <div className="text-[11px] font-medium text-slate-500">{stat3Lbl}</div>
-              </div>
-            </div>
-          </div>
 
-          {/* Right Column: Bespoke Studio Showcase Cards */}
-          <div className="lg:w-[52%] w-full">
-            <div className="grid grid-cols-2 gap-3.5 sm:gap-4 lg:gap-5 w-full">
-              {showcaseCards.map((card) => (
-                <button
-                  key={card.id}
-                  type="button"
+              {/* Action Pair — Single Dominant Focal CTA + Crisp Secondary */}
+              <div className="flex flex-col sm:flex-row gap-3 justify-center lg:justify-start pt-1">
+                <Button
+                  size="lg"
                   onClick={() => setPage('shop')}
-                  className="group relative bg-white border border-slate-200/90 hover:border-orange-500/70 shadow-xs hover:shadow-md overflow-hidden rounded-2xl flex flex-col justify-between text-start cursor-pointer transition-all duration-200 hover:-translate-y-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500"
+                  className="bg-orange-600 hover:bg-orange-700 text-white font-bold shadow-sm cursor-pointer rounded-xl px-6 py-3 h-auto text-sm flex items-center justify-center gap-2 whitespace-nowrap transition-colors duration-150"
                 >
-                  <div className="relative h-28 sm:h-36 lg:h-40 w-full overflow-hidden bg-slate-100 flex items-center justify-center">
+                  <span>{primaryBtnText}</span>
+                  <i className={`fas ${isAr ? 'fa-arrow-left' : 'fa-arrow-right'} text-xs`} />
+                </Button>
+
+                <Button
+                  size="lg"
+                  type="button"
+                  onClick={() => {
+                    if (onOpenQuoteModal) {
+                      onOpenQuoteModal();
+                    } else {
+                      window.dispatchEvent(
+                        new CustomEvent('alaa-open-ai-chat', {
+                          detail: { initialQuery: tr('طلب عرض سعر مخصص', 'Teklif talebi', 'Request custom quote', lang) },
+                        })
+                      );
+                    }
+                  }}
+                  className="bg-white hover:bg-zinc-100 text-zinc-900 font-semibold border border-zinc-300 cursor-pointer rounded-xl px-6 py-3 h-auto text-sm flex items-center justify-center gap-2 transition-colors duration-150 whitespace-nowrap"
+                >
+                  <span>{secondaryBtnText}</span>
+                </Button>
+              </div>
+
+              {/* Clean Tabular Proof Strip */}
+              <div className="grid grid-cols-3 gap-4 pt-6 mt-2 border-t border-zinc-200 text-center lg:text-start max-w-lg mx-auto lg:mx-0">
+                <div>
+                  <div className="text-xl sm:text-2xl font-extrabold text-zinc-900 font-mono tabular-nums">
+                    {stat1Val}
+                  </div>
+                  <div className="text-xs text-zinc-500 mt-0.5 leading-snug">{stat1Lbl}</div>
+                </div>
+                <div className="border-s border-zinc-200 ps-4">
+                  <div className="text-xl sm:text-2xl font-extrabold text-zinc-900 font-mono tabular-nums">
+                    {stat2Val}
+                  </div>
+                  <div className="text-xs text-zinc-500 mt-0.5 leading-snug">{stat2Lbl}</div>
+                </div>
+                <div className="border-s border-zinc-200 ps-4">
+                  <div className="text-xl sm:text-2xl font-extrabold text-orange-600 font-mono tabular-nums">
+                    {stat3Val}
+                  </div>
+                  <div className="text-xs text-zinc-500 mt-0.5 leading-snug">{stat3Lbl}</div>
+                </div>
+              </div>
+            </div>
+
+            {/* Editorial Studio Photography Showcase Grid */}
+            <div className="lg:col-span-7 flex flex-col justify-center">
+              <div className="grid grid-cols-2 gap-4 sm:gap-5 w-full h-full">
+                {showcaseCards.map((card) => (
+                  <button
+                    key={card.id}
+                    type="button"
+                    onClick={() => setPage('shop')}
+                    className="group relative bg-zinc-900 border border-zinc-200 hover:border-zinc-400 overflow-hidden rounded-2xl text-start cursor-pointer transition-all duration-200 hover:-translate-y-0.5 hover:shadow-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-600 aspect-[4/3]"
+                  >
                     <img
                       src={card.image}
                       alt={card.title}
                       width={800}
                       height={600}
                       fetchPriority={card.eager ? 'high' : 'auto'}
-                      className="w-full h-full object-cover transition-transform duration-500 ease-out group-hover:scale-105"
+                      className="w-full h-full object-cover transition-transform duration-300 ease-out group-hover:scale-105"
                       loading={card.eager ? 'eager' : 'lazy'}
                       decoding="async"
                       referrerPolicy="no-referrer"
                     />
-                    <div className="absolute inset-0 bg-gradient-to-t from-slate-950/55 via-slate-900/10 to-transparent pointer-events-none" />
-                    <span className="absolute top-2.5 rtl:right-2.5 ltr:left-2.5 w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-white/95 border border-slate-200/80 text-orange-600 flex items-center justify-center text-xs sm:text-sm shadow-xs z-10">
-                      <i className={`fas ${card.icon}`} />
-                    </span>
-                  </div>
-                  <CardContent className="p-3 sm:p-3.5 bg-white border-t border-slate-100 w-full">
-                    <h3 className="font-extrabold text-slate-900 text-xs sm:text-sm mb-1 line-clamp-1 group-hover:text-orange-600 transition-colors duration-200">
-                      {card.title}
-                    </h3>
-                    <p className="text-[11px] sm:text-xs text-slate-600 leading-snug line-clamp-2">
-                      {card.desc}
-                    </p>
-                  </CardContent>
-                </button>
-              ))}
+                    <div className="absolute inset-0 bg-gradient-to-t from-zinc-950/85 via-zinc-950/30 to-transparent pointer-events-none" />
+                    <div className="absolute inset-x-0 bottom-0 p-3.5 sm:p-4 lg:p-5 text-white">
+                      <h2 className="font-bold text-white text-xs sm:text-sm lg:text-[15px] mb-0.5 line-clamp-1 group-hover:text-orange-300 transition-colors duration-150">
+                        {card.title}
+                      </h2>
+                      <p className="text-[11px] sm:text-xs text-zinc-200/90 leading-snug line-clamp-1 sm:line-clamp-2">
+                        {card.desc}
+                      </p>
+                    </div>
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
         </div>
       </div>
-    </div>
+    </section>
   );
 };
 

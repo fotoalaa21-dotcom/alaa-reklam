@@ -6,13 +6,15 @@ import { useCurrency } from '../CurrencyContext';
 import {
   saveProductToFirestore,
   saveProductsBatchToFirestore,
+  listenToCategoryOverrides
+} from '../firebaseService';
+import {
   deleteProductFromFirestore,
   deleteProductsBatchFromFirestore,
   saveActivityLogToFirestore,
   purgeProductsAndSetupMasterTemplate,
-  saveCategoryOverridesToFirestore,
-  listenToCategoryOverrides
-} from '../firebaseService';
+  saveCategoryOverridesToFirestore
+} from '../adminFirebaseService';
 import {
   generateProductsXlsxBlob,
   generateProductsCsv,
@@ -2568,7 +2570,7 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
                 <i className="fas fa-box-open"></i>
               </div>
               <div>
-                <h2 className="text-base sm:text-lg font-black text-slate-900 leading-tight">
+                <h2 className="text-base sm:text-lg font-black text-slate-900 leading-snug">
                   {editingProduct
                     ? (lang === 'ar' ? `تعديل المنتج: ${editingProduct.nameAr}` : `Ürünü Düzenle: ${editingProduct.nameTr}`)
                     : (lang === 'ar' ? 'إضافة منتج جديد للكتالوج' : 'Yeni Ürün Ekle')}
@@ -3727,7 +3729,7 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
                       src={getOptimizedImageUrl(formImage, { width: 140, height: 140, quality: 'auto' })}
                       alt="Preview"
                       className="w-20 h-20 object-cover rounded-xl border border-slate-300 shrink-0 shadow-2xs"
-                    />
+                     loading="lazy" decoding="async" width={80} height={80}/>
                     <div className="text-xs text-slate-500 overflow-hidden space-y-1">
                       <p className="font-bold text-slate-800">{lang === 'ar' ? 'معاينة الصورة المعتمدة:' : 'Onaylı Görsel Önizleme:'}</p>
                       <p className="truncate font-mono">{formImage}</p>
@@ -4258,7 +4260,7 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
                       <i className="fas fa-box-open"></i>
                     </div>
                     <div>
-                      <p className="font-black text-xs leading-tight">
+                      <p className="font-black text-xs leading-snug">
                         {lang === 'ar' ? 'شحن مجاني' : 'Kargo Bedava'}
                       </p>
                       <p className={`text-[11px] ${formFreeShipping ? 'text-slate-300' : 'text-slate-400'}`}>
@@ -4283,7 +4285,7 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
                       <i className="fas fa-ticket-alt"></i>
                     </div>
                     <div>
-                      <p className="font-black text-xs leading-tight">
+                      <p className="font-black text-xs leading-snug">
                         {lang === 'ar' ? 'منتج بكوبون' : 'Kuponlu Ürün'}
                       </p>
                       <p className={`text-[11px] ${formHasCoupon ? 'text-rose-100' : 'text-slate-400'}`}>
@@ -4308,7 +4310,7 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
                       <i className="fas fa-star"></i>
                     </div>
                     <div>
-                      <p className="font-black text-xs leading-tight">
+                      <p className="font-black text-xs leading-snug">
                         {lang === 'ar' ? 'منتج مميز واقتصادي' : 'Avantajlı Ürün'}
                       </p>
                       <p className={`text-[11px] ${formIsAdvantageous ? 'text-purple-200' : 'text-slate-400'}`}>
@@ -4333,7 +4335,7 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
                       <i className="fas fa-file-download"></i>
                     </div>
                     <div>
-                      <p className="font-black text-xs leading-tight">
+                      <p className="font-black text-xs leading-snug">
                         {lang === 'ar' ? 'تحميل قالب التصميم' : 'Tasarım Şablonu'}
                       </p>
                       <p className={`text-[11px] ${formHasDesignTemplate ? 'text-blue-100' : 'text-slate-400'}`}>
@@ -4358,7 +4360,7 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
                       <i className="fas fa-bolt"></i>
                     </div>
                     <div>
-                      <p className="font-black text-xs leading-tight">
+                      <p className="font-black text-xs leading-snug">
                         {lang === 'ar' ? 'توصيل سريع' : 'Hızlı Teslimat'}
                       </p>
                       <p className={`text-[11px] ${formFastDelivery ? 'text-emerald-100' : 'text-slate-400'}`}>
@@ -4383,7 +4385,7 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
                       <i className="fas fa-fire"></i>
                     </div>
                     <div>
-                      <p className="font-black text-xs leading-tight">
+                      <p className="font-black text-xs leading-snug">
                         {lang === 'ar' ? 'الأكثر مبيعاً' : 'Çok Satan'}
                       </p>
                       <p className={`text-[11px] ${formBestSeller ? 'text-amber-100' : 'text-slate-400'}`}>
@@ -4408,7 +4410,7 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
                       <i className="fas fa-flag"></i>
                     </div>
                     <div>
-                      <p className="font-black text-xs leading-tight">
+                      <p className="font-black text-xs leading-snug">
                         {lang === 'ar' ? 'إنتاج محلي 100%' : 'Yerli Üretim'}
                       </p>
                       <p className={`text-[11px] ${formLocalProduction ? 'text-red-100' : 'text-slate-400'}`}>
@@ -4864,7 +4866,7 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder={lang === 'ar' ? 'بحث فوري باسم المنتج، كود SKU، الخامة، أو الكلمات المفتاحية...' : 'Ürün adı, SKU veya materyal ile anında ara...'}
-              className="w-full pl-9 pr-9 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 placeholder:text-slate-400 focus:outline-hidden focus:bg-white focus:border-emerald-500 transition shadow-2xs"
+              className="w-full ps-9 pe-9 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 placeholder:text-slate-400 focus:outline-hidden focus:bg-white focus:border-emerald-500 transition shadow-2xs"
             />
             {searchQuery && (
               <button
@@ -5224,7 +5226,7 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
                                   >
                                     <div className="flex items-center gap-2 overflow-hidden">
                                       {p.image && !isPlaceholderImage(p.image) ? (
-                                        <img src={p.image} alt={p.nameAr} className="w-7 h-7 object-cover rounded-md shrink-0 border border-slate-200" referrerPolicy="no-referrer" />
+                                        <img src={p.image} alt={p.nameAr} className="w-7 h-7 object-cover rounded-md shrink-0 border border-slate-200" referrerPolicy="no-referrer"  loading="lazy" decoding="async" width={28} height={28}/>
                                       ) : (
                                         <div className="w-7 h-7 bg-slate-100 rounded-md flex items-center justify-center text-slate-400 text-xs shrink-0"><i className="fas fa-box"></i></div>
                                       )}
@@ -5523,7 +5525,7 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
                                 alt={prod.nameAr}
                                 className="w-full h-full object-cover"
                                 loading="lazy"
-                              />
+                               decoding="async" width={400} height={400}/>
                             </div>
                           </td>
 
@@ -6035,6 +6037,9 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
                                       alt={prod.nameAr}
                                       className="w-full h-full object-cover"
                                       loading="lazy"
+                                      decoding="async"
+                                      width={48}
+                                      height={48}
                                       onError={(e) => {
                                         (e.target as HTMLImageElement).src = NO_IMAGE_PLACEHOLDER_SVG;
                                       }}
@@ -6999,7 +7004,7 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
                         src={getOptimizedImageUrl(formImage, { width: 120, height: 120, quality: 'auto' })}
                         alt="Preview"
                         className="w-16 h-16 object-cover rounded-xl border border-slate-300 shrink-0"
-                      />
+                       loading="lazy" decoding="async" width={64} height={64}/>
                       <div className="text-[11px] text-slate-500 overflow-hidden space-y-1">
                         <p className="font-bold text-slate-800">{lang === 'ar' ? 'معاينة الصورة المعتمدة:' : 'Onaylı Görsel Önizleme:'}</p>
                         <p className="truncate font-mono">{formImage}</p>
@@ -7593,7 +7598,7 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
                         <i className="fas fa-box-open"></i>
                       </div>
                       <div>
-                        <p className="font-black text-xs leading-tight">
+                        <p className="font-black text-xs leading-snug">
                           {lang === 'ar' ? 'شحن مجاني' : 'Kargo Bedava'}
                         </p>
                         <p className={`text-[10px] ${formFreeShipping ? 'text-slate-300' : 'text-slate-400'}`}>
@@ -7618,7 +7623,7 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
                         <i className="fas fa-ticket-alt"></i>
                       </div>
                       <div>
-                        <p className="font-black text-xs leading-tight">
+                        <p className="font-black text-xs leading-snug">
                           {lang === 'ar' ? 'منتج بكوبون' : 'Kuponlu Ürün'}
                         </p>
                         <p className={`text-[10px] ${formHasCoupon ? 'text-rose-100' : 'text-slate-400'}`}>
@@ -7643,7 +7648,7 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
                         <i className="fas fa-star"></i>
                       </div>
                       <div>
-                        <p className="font-black text-xs leading-tight">
+                        <p className="font-black text-xs leading-snug">
                           {lang === 'ar' ? 'منتج مميز واقتصادي' : 'Avantajlı Ürün'}
                         </p>
                         <p className={`text-[10px] ${formIsAdvantageous ? 'text-purple-200' : 'text-slate-400'}`}>

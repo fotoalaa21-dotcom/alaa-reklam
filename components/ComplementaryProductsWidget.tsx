@@ -49,12 +49,16 @@ export const ComplementaryProductsWidget: React.FC<ComplementaryProductsWidgetPr
               className="bg-white border border-amber-200/80 hover:border-amber-400 rounded-2xl p-2.5 transition duration-200 hover:shadow-md cursor-pointer flex flex-col justify-between group"
             >
               <div>
-                <div className="relative aspect-square rounded-xl overflow-hidden bg-slate-100 mb-2">
+                <div className="relative aspect-square w-full p-0 rounded-xl overflow-hidden bg-slate-100 mb-2">
                   <img
                     src={getProductDefaultImage(product)}
                     alt={title}
-                    className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
+                    className="w-full h-full object-cover object-center block group-hover:scale-105 transition duration-300"
                     loading="lazy"
+                    decoding="async"
+                    referrerPolicy="no-referrer"
+                    width={400}
+                    height={400}
                   />
                 </div>
                 <h5 className="font-extrabold text-slate-800 text-xs line-clamp-1 group-hover:text-amber-600 transition">

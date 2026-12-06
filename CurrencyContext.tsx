@@ -1,10 +1,13 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
+import { doc, getDoc, setDoc } from 'firebase/firestore';
+import { db, auth } from './firebase';
 
-export type CurrencyCode = 'TRY' | 'USD' | 'EUR';
+export type CurrencyCode = 'TRY' | 'USD' | 'EUR' | 'SYP';
 
 export interface ExchangeRates {
   usdToTry: number;
   eurToTry: number;
+  tryToSyp: number;
   isLive: boolean;
   lastUpdated: string;
   isOfflineFallback?: boolean;
@@ -14,12 +17,14 @@ export interface VisibleCurrencies {
   TRY: boolean;
   USD: boolean;
   EUR: boolean;
+  SYP: boolean;
 }
 
 export interface CurrencySettings {
   isManualOverride: boolean;
   manualUsdToTry: number;
   manualEurToTry: number;
+  manualTryToSyp: number;
   visibleCurrencies: VisibleCurrencies;
 }
 
@@ -33,12 +38,14 @@ interface CurrencyContextType {
   formatPriceVal: (priceInTRY: number) => { amount: number; formatted: string; symbol: string; currency: CurrencyCode };
   usdToTry: number;
   eurToTry: number;
+  tryToSyp: number;
   isLive: boolean;
   refetchRates: () => Promise<void>;
   // Currency Hub controls
   isManualOverride: boolean;
   manualUsdToTry: number;
   manualEurToTry: number;
+  manualTryToSyp: number;
   visibleCurrencies: VisibleCurrencies;
   updateCurrencySettings: (settings: Partial<CurrencySettings>) => void;
 }
@@ -46,6 +53,7 @@ interface CurrencyContextType {
 const DEFAULT_RATES: ExchangeRates = {
   usdToTry: 34.00,
   eurToTry: 37.00,
+  tryToSyp: 380,
   isLive: false,
   lastUpdated: '',
   isOfflineFallback: true,
@@ -55,10 +63,12 @@ const DEFAULT_SETTINGS: CurrencySettings = {
   isManualOverride: false,
   manualUsdToTry: 34.50,
   manualEurToTry: 37.80,
+  manualTryToSyp: 380,
   visibleCurrencies: {
     TRY: true,
     USD: true,
-    EUR: true
+    EUR: true,
+    SYP: false, // Syrian Pound is disabled by default until explicitly enabled by Admin
   }
 };
 
@@ -72,44 +82,87 @@ const CurrencyContext = createContext<CurrencyContextType>({
   formatPriceVal: (p) => ({ amount: Math.round(p), formatted: `${Math.round(p).toLocaleString('en-US')} TL`, symbol: 'TL', currency: 'TRY' }),
   usdToTry: 34.00,
   eurToTry: 37.00,
+  tryToSyp: 380,
   isLive: false,
   refetchRates: async () => {},
   isManualOverride: false,
   manualUsdToTry: 34.50,
   manualEurToTry: 37.80,
-  visibleCurrencies: { TRY: true, USD: true, EUR: true },
+  manualTryToSyp: 380,
+  visibleCurrencies: { TRY: true, USD: true, EUR: true, SYP: false },
   updateCurrencySettings: () => {},
 });
 
-export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [currency, setCurrencyState] = useState<CurrencyCode>(() => {
-    try {
-      const saved = localStorage.getItem('alaa_currency');
-      if (saved === 'USD' || saved === 'EUR' || saved === 'TRY') return saved;
-    } catch (_) {}
-    return 'TRY';
-  });
+const sanitizeSettings = (raw: any): CurrencySettings => ({
+  isManualOverride: Boolean(raw?.isManualOverride),
+  manualUsdToTry: Number(raw?.manualUsdToTry) > 0 ? Number(raw.manualUsdToTry) : DEFAULT_SETTINGS.manualUsdToTry,
+  manualEurToTry: Number(raw?.manualEurToTry) > 0 ? Number(raw.manualEurToTry) : DEFAULT_SETTINGS.manualEurToTry,
+  manualTryToSyp: Number(raw?.manualTryToSyp) > 0 ? Number(raw.manualTryToSyp) : DEFAULT_SETTINGS.manualTryToSyp,
+  visibleCurrencies: {
+    TRY: true,
+    USD: raw?.visibleCurrencies?.USD !== undefined ? Boolean(raw.visibleCurrencies.USD) : true,
+    EUR: raw?.visibleCurrencies?.EUR !== undefined ? Boolean(raw.visibleCurrencies.EUR) : true,
+    SYP: raw?.visibleCurrencies?.SYP === true, // Strictly false unless explicitly enabled
+  }
+});
 
+export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [settings, setSettings] = useState<CurrencySettings>(() => {
     try {
       const saved = localStorage.getItem('alaa_currency_settings');
       if (saved) {
-        const parsed = JSON.parse(saved);
-        return {
-          ...DEFAULT_SETTINGS,
-          ...parsed,
-          visibleCurrencies: {
-            ...DEFAULT_SETTINGS.visibleCurrencies,
-            ...(parsed.visibleCurrencies || {})
-          }
-        };
+        return sanitizeSettings(JSON.parse(saved));
       }
     } catch (_) {}
     return DEFAULT_SETTINGS;
   });
 
+  const [currency, setCurrencyState] = useState<CurrencyCode>(() => {
+    try {
+      const saved = localStorage.getItem('alaa_currency');
+      if (saved === 'USD' || saved === 'EUR' || saved === 'TRY' || saved === 'SYP') {
+        if (saved === 'SYP' && !settings.visibleCurrencies.SYP) return 'TRY';
+        return saved;
+      }
+    } catch (_) {}
+    return 'TRY';
+  });
+
   const [liveRates, setLiveRates] = useState<ExchangeRates>(DEFAULT_RATES);
   const [loading, setLoading] = useState(true);
+
+  // Keep active currency valid if admin disables a currency
+  useEffect(() => {
+    if (currency !== 'TRY' && !settings.visibleCurrencies[currency]) {
+      setCurrencyState('TRY');
+      try {
+        localStorage.setItem('alaa_currency', 'TRY');
+      } catch (_) {}
+    }
+  }, [currency, settings.visibleCurrencies]);
+
+  // Load persisted currency settings from Firestore (settings/currency_settings)
+  useEffect(() => {
+    let active = true;
+    const loadRemoteSettings = async () => {
+      try {
+        const snap = await getDoc(doc(db, 'settings', 'currency_settings'));
+        if (active && snap.exists()) {
+          const remote = sanitizeSettings(snap.data());
+          setSettings(remote);
+          try {
+            localStorage.setItem('alaa_currency_settings', JSON.stringify(remote));
+          } catch (_) {}
+        }
+      } catch (_) {
+        // Fallback silently to localStorage/defaults
+      }
+    };
+    loadRemoteSettings();
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const setCurrency = (c: CurrencyCode) => {
     // If the currency is hidden by settings, keep TRY
@@ -124,17 +177,30 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   const updateCurrencySettings = (newSettings: Partial<CurrencySettings>) => {
     setSettings(prev => {
-      const updated: CurrencySettings = {
+      const updated = sanitizeSettings({
         ...prev,
         ...newSettings,
         visibleCurrencies: {
           ...prev.visibleCurrencies,
           ...(newSettings.visibleCurrencies || {})
         }
-      };
+      });
       try {
         localStorage.setItem('alaa_currency_settings', JSON.stringify(updated));
       } catch (_) {}
+      // Persist to Firestore if authenticated admin so all storefronts sync
+      if (auth.currentUser) {
+        setDoc(
+          doc(db, 'settings', 'currency_settings'),
+          {
+            ...updated,
+            updatedAt: new Date().toISOString(),
+          },
+          { merge: true }
+        ).catch((err) => {
+          console.warn('Could not sync currency settings to Firestore:', err?.message || err);
+        });
+      }
       return updated;
     });
   };
@@ -149,6 +215,7 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           setLiveRates({
             usdToTry: data.usdToTry,
             eurToTry: data.eurToTry,
+            tryToSyp: Number(data.tryToSyp) > 0 ? Math.round(Number(data.tryToSyp)) : 380,
             isLive: true,
             lastUpdated: new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }),
             isOfflineFallback: false,
@@ -163,6 +230,7 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       setLiveRates({
         usdToTry: 34.20,
         eurToTry: 37.30,
+        tryToSyp: 380,
         isLive: false,
         lastUpdated: new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }),
         isOfflineFallback: true,
@@ -177,17 +245,22 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   }, []);
 
   // Compute effective rates depending on manual override
-  const effectiveUsdToTry = settings.isManualOverride 
-    ? (settings.manualUsdToTry || 34.50) 
+  const effectiveUsdToTry = settings.isManualOverride
+    ? (settings.manualUsdToTry || 34.50)
     : (liveRates.usdToTry || 34.00);
 
-  const effectiveEurToTry = settings.isManualOverride 
-    ? (settings.manualEurToTry || 37.80) 
+  const effectiveEurToTry = settings.isManualOverride
+    ? (settings.manualEurToTry || 37.80)
     : (liveRates.eurToTry || 37.00);
+
+  const effectiveTryToSyp = settings.isManualOverride
+    ? (settings.manualTryToSyp || 380)
+    : (liveRates.tryToSyp || 380);
 
   const effectiveRates: ExchangeRates = {
     usdToTry: effectiveUsdToTry,
     eurToTry: effectiveEurToTry,
+    tryToSyp: effectiveTryToSyp,
     isLive: settings.isManualOverride ? false : liveRates.isLive,
     lastUpdated: settings.isManualOverride ? 'يدوي (Fixed Override)' : liveRates.lastUpdated,
     isOfflineFallback: liveRates.isOfflineFallback,
@@ -213,6 +286,16 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         formatted: `${converted.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`,
         symbol: '€',
         currency: 'EUR' as CurrencyCode
+      };
+    }
+
+    if (currency === 'SYP' && settings.visibleCurrencies.SYP) {
+      const converted = Math.round(raw * (effectiveTryToSyp || 380));
+      return {
+        amount: converted,
+        formatted: `${converted.toLocaleString('en-US')} ل.س`,
+        symbol: 'ل.س',
+        currency: 'SYP' as CurrencyCode
       };
     }
 
@@ -242,11 +325,13 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         formatPriceVal,
         usdToTry: effectiveUsdToTry,
         eurToTry: effectiveEurToTry,
+        tryToSyp: effectiveTryToSyp,
         isLive: effectiveRates.isLive,
         refetchRates: fetchRates,
         isManualOverride: settings.isManualOverride,
         manualUsdToTry: settings.manualUsdToTry,
         manualEurToTry: settings.manualEurToTry,
+        manualTryToSyp: settings.manualTryToSyp,
         visibleCurrencies: settings.visibleCurrencies,
         updateCurrencySettings,
       }}
@@ -257,4 +342,3 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 };
 
 export const useCurrency = () => useContext(CurrencyContext);
-

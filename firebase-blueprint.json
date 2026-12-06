@@ -126,6 +126,23 @@
         "createdAt": { "type": "string", "description": "Creation timestamp" }
       },
       "required": ["id", "restaurantId", "email", "plan", "status", "createdAt"]
+    },
+    "ReviewReport": {
+      "title": "ReviewReport",
+      "description": "User-submitted moderation report for an offensive, spam, or misleading product review",
+      "type": "object",
+      "properties": {
+        "reviewId": { "type": "string", "maxLength": 128, "description": "Identifier of the reported review" },
+        "productId": { "type": "string", "maxLength": 128, "description": "Associated product ID or STORE_GENERAL" },
+        "reviewerName": { "type": "string", "maxLength": 120, "description": "Display name of the review author" },
+        "reviewSnippet": { "type": "string", "maxLength": 400, "description": "Short excerpt of the reported comment" },
+        "reason": { "type": "string", "enum": ["spam", "offensive", "misleading", "inappropriate", "other"], "description": "Report reason category" },
+        "details": { "type": "string", "maxLength": 500, "description": "Optional additional context from reporter" },
+        "reporterUid": { "type": "string", "maxLength": 128, "description": "Optional authenticated reporter UID" },
+        "status": { "type": "string", "enum": ["open", "reviewed", "dismissed", "removed"], "description": "Moderation status" },
+        "createdAt": { "type": "string", "maxLength": 64, "description": "ISO timestamp when report was submitted" }
+      },
+      "required": ["reviewId", "productId", "reason", "status", "createdAt"]
     }
   },
   "firestore": {
@@ -148,6 +165,10 @@
     "/productReviews/{reviewId}": {
       "schema": "ProductReview",
       "description": "Authentic product reviews"
+    },
+    "/review_reports/{reportId}": {
+      "schema": "ReviewReport",
+      "description": "User-submitted reports on product reviews for staff moderation"
     },
     "/carts/{userId}": {
       "description": "Persistent user shopping carts"

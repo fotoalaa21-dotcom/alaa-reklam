@@ -404,7 +404,7 @@ ${bankAccountsInfoText}
                               <img
                                 src={getProductDefaultImage(prod)}
                                 alt={prodName}
-                                className="w-12 h-12 rounded-lg object-cover border border-slate-200 dark:border-slate-700 shrink-0" loading="lazy" decoding="async" />
+                                className="w-12 h-12 rounded-lg object-cover border border-slate-200 dark:border-slate-700 shrink-0" loading="lazy" decoding="async"  width={48} height={48}/>
                               <div>
                                 <h4 className="font-extrabold text-slate-900 dark:text-white text-xs line-clamp-1">{prodName}</h4>
                                 <p className="text-[10px] text-slate-500 dark:text-slate-400 line-clamp-1">{prodDesc}</p>
@@ -455,7 +455,7 @@ ${bankAccountsInfoText}
                           disabled={isTyping}
                           className="agentic-prompt-chip w-full text-start bg-gradient-to-r from-orange-50/80 via-amber-50/60 to-orange-50/80 hover:from-orange-500 hover:to-amber-500 text-slate-800 hover:text-white dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-orange-500 disabled:opacity-50 text-xs font-black px-3.5 py-2.5 rounded-xl border border-orange-200/80 dark:border-slate-700 transition-all shadow-xs flex items-center justify-between cursor-pointer group"
                         >
-                          <span className="truncate pr-1">{opt.text}</span>
+                          <span className="truncate pe-1">{opt.text}</span>
                           <i className="fas fa-arrow-left text-[10px] opacity-60 group-hover:opacity-100 group-hover:-translate-x-1 transition-transform"></i>
                         </button>
                       ))}

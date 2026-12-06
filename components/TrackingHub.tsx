@@ -3,6 +3,7 @@ import { db } from '../firebase';
 import { doc, getDoc } from 'firebase/firestore';
 import { Order, Lang } from '../types';
 import { CONTACT_INFO } from '../constants';
+import velvetCardsSampleImg from '../src/assets/images/after_cards_gold_1796294376860.jpg';
 import { 
   Search, 
   Truck, 
@@ -172,7 +173,7 @@ export const TrackingHub: React.FC<TrackingHubProps> = ({ lang, setPage }) => {
               productName: isAr ? 'كرت فيزيت مخملي فاخر' : 'Lüks Kadife Kartvizit',
               price: 450,
               quantity: 1,
-              image: 'https://images.unsplash.com/photo-1589330694653-ded6df03f754?auto=format&fit=crop&w=400&q=80'
+              image: velvetCardsSampleImg
             }
           ],
           totalAmount: 450,
@@ -295,16 +296,16 @@ export const TrackingHub: React.FC<TrackingHubProps> = ({ lang, setPage }) => {
     if (!city) return;
 
     let baseCost = 65;
-    let days = '2-3 أيام عمل / İş Günü';
+    let days = isAr ? '2-3 أيام عمل' : lang === 'en' ? '2-3 Business Days' : '2-3 İş Günü';
     let carrierName = 'Yurtiçi / MNG Kargo';
 
     if (city.local) {
       baseCost = 0; // Free local driver shipping
-      days = isAr ? 'خلال 24 ساعة (توصيل سريع مجاني)' : '24 Saat İçinde (Hızlı ve Ücretsiz)';
+      days = isAr ? 'خلال 24 ساعة (توصيل سريع مجاني)' : lang === 'en' ? 'Within 24 Hours (Fast & Free)' : '24 Saat İçinde (Hızlı ve Ücretsiz)';
       carrierName = isAr ? 'مندوب علاء ريكلام (Alaa Delivery)' : 'Alaa Kurye Dağıtım';
     } else if (city.international) {
       baseCost = 550;
-      days = '3-5 أيام عمل / İş Günü';
+      days = isAr ? '3-5 أيام عمل' : lang === 'en' ? '3-5 Business Days' : '3-5 İş Günü';
       carrierName = 'FedEx / DHL Express';
     } else {
       // Scale by weight
@@ -556,7 +557,7 @@ export const TrackingHub: React.FC<TrackingHubProps> = ({ lang, setPage }) => {
                             <p className="text-xs text-slate-500">
                               {isAr ? 'العميل:' : 'Müşteri:'} <span className="font-bold text-slate-700">{orderResult.customerName}</span> | {isAr ? 'التاريخ:' : 'Tarih:'} <span className="font-bold text-slate-700">{orderResult.date}</span>
                             </p>
-                            <p className="text-xs text-slate-500 leading-tight">
+                            <p className="text-xs text-slate-500 leading-snug">
                               {isAr ? 'العنوان:' : 'Adres:'} <span className="font-bold text-slate-600">{orderResult.detailedAddress || orderResult.city}</span>
                             </p>
                             <div className="pt-2 border-t border-orange-200/60 mt-2">
@@ -1011,7 +1012,7 @@ export const TrackingHub: React.FC<TrackingHubProps> = ({ lang, setPage }) => {
                         src="https://images.unsplash.com/photo-1566576912321-d58def7a6088?auto=format&fit=crop&w=600&q=80" 
                         alt="Alaa Logistics" 
                         referrerPolicy="no-referrer"
-                        className="w-full h-full object-cover" loading="lazy" decoding="async" />
+                        className="w-full h-full object-cover" loading="lazy" decoding="async"  width={400} height={400}/>
                       <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-transparent to-transparent flex items-end p-5">
                         <p className="text-xs text-white font-bold">
                           {isAr ? 'الشريك اللوجستي الموثوق لنمو علامتك التجارية في تركيا.' : 'Türkiye genelinde kurumsal büyümeniz için güvenilir lojistik ortağınız.'}

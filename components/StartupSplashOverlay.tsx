@@ -63,7 +63,7 @@ export const StartupSplashOverlay: React.FC<StartupSplashOverlayProps> = ({ onFi
           alt="Alaa Reklam Logo"
           className="w-full h-full object-contain drop-shadow-[0_0_25px_rgba(245,158,11,0.5)] rounded-2xl"
           loading="eager"
-        />
+         decoding="async" width={400} height={400}/>
       </div>
 
       {/* Connection retry button fallback */}
@@ -73,7 +73,18 @@ export const StartupSplashOverlay: React.FC<StartupSplashOverlayProps> = ({ onFi
           onClick={() => window.location.reload()}
           className="pointer-events-auto mt-6 inline-flex items-center gap-2 px-6 py-2.5 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-600 hover:to-amber-700 text-slate-950 font-black text-xs md:text-sm rounded-xl shadow-lg shadow-amber-500/20 transition transform active:scale-95"
         >
-          <span>إعادة تحميل الصفحة 🔄</span>
+          <span>
+            {(() => {
+              try {
+                const l = localStorage.getItem('alaa_lang') || document.documentElement.lang || 'tr';
+                if (l === 'ar') return 'إعادة تحميل الصفحة';
+                if (l === 'en') return 'Reload Page';
+                return 'Sayfayı Yenile';
+              } catch {
+                return 'Sayfayı Yenile';
+              }
+            })()}
+          </span>
         </button>
       )}
     </div>

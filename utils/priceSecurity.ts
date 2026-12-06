@@ -24,7 +24,8 @@ export function getCategoryDesignFee(catId?: number, customFee?: number): number
  */
 export function calculateSecureItemPrice(
   product: Product,
-  item: Partial<CartItem>
+  item: Partial<CartItem>,
+  commercialCustomDesignFee?: number
 ): { unitPrice: number; totalPrice: number; basePrice: number; designFee: number } {
   const quantity = Math.max(1, Number(item.quantity) || 1);
 
@@ -78,7 +79,7 @@ export function calculateSecureItemPrice(
     basePrice = Math.round(rawUnitPrice * quantity);
   }
 
-  // 5. Design Service Fee (+150 TL for professional custom design)
+  // 5. Design Service Fee (Authoritative: derived strictly from product/category/commercial settings, never client item.designFee)
   let designFee = 0;
   const isRequestingDesign = (item as any).designOption === 'request_service' ||
                              item.isCustomizationPending === true ||
@@ -87,8 +88,13 @@ export function calculateSecureItemPrice(
                              (typeof item.note === 'string' && (item.note.includes('تصميم') || item.note.includes('Tasarım')));
 
   if (isRequestingDesign) {
-    const customFee = (item as any).designFee;
-    designFee = typeof customFee === 'number' ? Math.max(0, customFee) : 150;
+    const authoritativeOverride =
+      typeof (product as any).customDesignFee === 'number' && (product as any).customDesignFee > 0
+        ? (product as any).customDesignFee
+        : (typeof commercialCustomDesignFee === 'number' && commercialCustomDesignFee > 0
+            ? commercialCustomDesignFee
+            : undefined);
+    designFee = getCategoryDesignFee(product.catId, authoritativeOverride);
   }
 
   const totalPrice = basePrice + designFee;
@@ -206,7 +212,11 @@ export function recalculateOrderSecurity(
 
   for (const item of items) {
     const product = getProduct(item.productId);
-    const { unitPrice, totalPrice } = calculateSecureItemPrice(product, item);
+    const { unitPrice, totalPrice } = calculateSecureItemPrice(
+      product,
+      item,
+      commercialSettings?.customDesignFee
+    );
 
     verifiedItems.push({
       ...item,
@@ -226,7 +236,7 @@ export function recalculateOrderSecurity(
   // Calculate discount from coupon
   const verifiedDiscount = calculateSecureCouponDiscount(coupon, subtotal, itemsSummaryForCoupon);
 
-  // Delivery fee rules: Admin defined in Firestore
+  // Delivery fee rules: Admin defined floor in Firestore (client can never undercut standardFee)
   const threshold = typeof commercialSettings?.freeShippingThreshold === 'number'
     ? commercialSettings.freeShippingThreshold
     : 500;
@@ -236,10 +246,19 @@ export function recalculateOrderSecurity(
 
   const isFree = subtotal >= threshold;
   const defaultCommercialShipping = isFree ? 0 : standardFee;
-  const validDeliveryFee = isFree ? 0 : (Number(deliveryFee) > 0 ? Number(deliveryFee) : defaultCommercialShipping);
+  const requestedDeliveryFee = Number(deliveryFee);
+  const validDeliveryFee = isFree
+    ? 0
+    : Math.max(
+        defaultCommercialShipping,
+        Number.isFinite(requestedDeliveryFee) && requestedDeliveryFee > 0 ? Math.round(requestedDeliveryFee) : defaultCommercialShipping
+      );
 
-  // Loyalty points discount verification
-  const validPointsDiscount = Math.max(0, Number(pointsDiscount) || 0);
+  // Loyalty points discount verification (caller must pre-verify against user's Firestore balance; clamped to subtotal)
+  const rawPts = Number(pointsDiscount);
+  const validPointsDiscount = Number.isFinite(rawPts) && rawPts > 0
+    ? Math.min(Math.floor(rawPts), Math.max(0, subtotal - verifiedDiscount))
+    : 0;
 
   // Final Total calculation
   const finalTotal = Math.max(0, subtotal + validDeliveryFee - verifiedDiscount - validPointsDiscount);

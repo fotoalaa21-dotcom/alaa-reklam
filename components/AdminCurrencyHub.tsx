@@ -1,12 +1,9 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { 
   Coins, 
-  DollarSign, 
   RefreshCw, 
   Sliders, 
-  Check, 
   CheckCircle2, 
-  AlertCircle, 
   Eye, 
   EyeOff, 
   ArrowLeftRight, 
@@ -25,10 +22,10 @@ export const AdminCurrencyHub: React.FC<AdminCurrencyHubProps> = ({ lang, onShow
   const isAr = lang === 'ar';
   const { 
     liveRates, 
-    rates, 
     isManualOverride, 
     manualUsdToTry, 
     manualEurToTry, 
+    manualTryToSyp,
     visibleCurrencies, 
     updateCurrencySettings, 
     refetchRates,
@@ -39,15 +36,28 @@ export const AdminCurrencyHub: React.FC<AdminCurrencyHubProps> = ({ lang, onShow
   const [overrideEnabled, setOverrideEnabled] = useState<boolean>(isManualOverride);
   const [customUsd, setCustomUsd] = useState<number>(manualUsdToTry || 34.50);
   const [customEur, setCustomEur] = useState<number>(manualEurToTry || 37.80);
-  const [visibilities, setVisibilities] = useState<VisibleCurrencies>(visibleCurrencies || { TRY: true, USD: true, EUR: true });
+  const [customSyp, setCustomSyp] = useState<number>(manualTryToSyp || 380);
+  const [visibilities, setVisibilities] = useState<VisibleCurrencies>(
+    visibleCurrencies || { TRY: true, USD: true, EUR: true, SYP: false }
+  );
   const [testAmountTry, setTestAmountTry] = useState<number>(1000);
   const [savedSuccess, setSavedSuccess] = useState<boolean>(false);
+
+  // Keep local state synchronized if remote Firestore settings finish loading
+  useEffect(() => {
+    setOverrideEnabled(isManualOverride);
+    setCustomUsd(manualUsdToTry || 34.50);
+    setCustomEur(manualEurToTry || 37.80);
+    setCustomSyp(manualTryToSyp || 380);
+    setVisibilities(visibleCurrencies || { TRY: true, USD: true, EUR: true, SYP: false });
+  }, [isManualOverride, manualUsdToTry, manualEurToTry, manualTryToSyp, visibleCurrencies]);
 
   const handleSave = () => {
     updateCurrencySettings({
       isManualOverride: overrideEnabled,
       manualUsdToTry: Number(customUsd) > 0 ? Number(customUsd) : 34.50,
       manualEurToTry: Number(customEur) > 0 ? Number(customEur) : 37.80,
+      manualTryToSyp: Number(customSyp) > 0 ? Math.round(Number(customSyp)) : 380,
       visibleCurrencies: visibilities
     });
 
@@ -62,16 +72,36 @@ export const AdminCurrencyHub: React.FC<AdminCurrencyHubProps> = ({ lang, onShow
 
   const handleToggleCurrency = (curr: keyof VisibleCurrencies) => {
     if (curr === 'TRY') return; // TRY is the base currency
-    setVisibilities(prev => ({
-      ...prev,
-      [curr]: !prev[curr]
-    }));
+    setVisibilities(prev => {
+      const next = {
+        ...prev,
+        [curr]: !prev[curr]
+      };
+      // Apply visibility change immediately so toggling SYP on/off works right away and persists
+      updateCurrencySettings({ visibleCurrencies: next });
+      if (onShowToast) {
+        const label =
+          curr === 'SYP'
+            ? (isAr ? 'الليرة السورية (SYP)' : 'Suriye Lirası (SYP)')
+            : curr === 'USD'
+            ? (isAr ? 'الدولار الأمريكي (USD)' : 'ABD Doları (USD)')
+            : (isAr ? 'اليورو الأوروبي (EUR)' : 'Euro (EUR)');
+        onShowToast(
+          next[curr]
+            ? (isAr ? `تم تفعيل ${label} في المتجر بنجاح.` : `${label} mağazada aktifleştirildi.`)
+            : (isAr ? `تم إخفاء ${label} عن الزبائن.` : `${label} müşterilerden gizlendi.`),
+          next[curr] ? 'success' : 'info'
+        );
+      }
+      return next;
+    });
   };
 
   const handleResetToLive = () => {
     setOverrideEnabled(false);
     if (liveRates.usdToTry) setCustomUsd(liveRates.usdToTry);
     if (liveRates.eurToTry) setCustomEur(liveRates.eurToTry);
+    if (liveRates.tryToSyp) setCustomSyp(liveRates.tryToSyp);
     updateCurrencySettings({
       isManualOverride: false,
     });
@@ -82,8 +112,10 @@ export const AdminCurrencyHub: React.FC<AdminCurrencyHubProps> = ({ lang, onShow
   // Preview conversion
   const activeUsdRate = overrideEnabled ? customUsd : (liveRates.usdToTry || 34.00);
   const activeEurRate = overrideEnabled ? customEur : (liveRates.eurToTry || 37.00);
+  const activeSypRate = overrideEnabled ? customSyp : (liveRates.tryToSyp || 380);
   const convertedUsd = activeUsdRate > 0 ? (testAmountTry / activeUsdRate).toFixed(2) : '0.00';
   const convertedEur = activeEurRate > 0 ? (testAmountTry / activeEurRate).toFixed(2) : '0.00';
+  const convertedSyp = activeSypRate > 0 ? Math.round(testAmountTry * activeSypRate).toLocaleString('en-US') : '0';
 
   return (
     <div className="space-y-6 font-['Cairo'] text-slate-800">
@@ -105,7 +137,7 @@ export const AdminCurrencyHub: React.FC<AdminCurrencyHubProps> = ({ lang, onShow
               </div>
               <p className="text-xs text-slate-500 mt-0.5 leading-relaxed">
                 {isAr 
-                  ? 'إدارة أسعار تحويل العملات الحية، التثبيت اليدوي للأسعار، والتحكم بالعملات المعروضة للزبائن.'
+                  ? 'إدارة أسعار تحويل العملات الحية، التثبيت اليدوي للأسعار، والتحكم بتفعيل أو إخفاء العملات (بما فيها الليرة السورية) للزبائن.'
                   : 'Canlı kurları görüntüleyin, sabit fiyat belirleyin ve müşterilere sunulan para birimlerini yönetin.'}
               </p>
             </div>
@@ -201,6 +233,27 @@ export const AdminCurrencyHub: React.FC<AdminCurrencyHubProps> = ({ lang, onShow
                   </span>
                 </div>
               </div>
+
+              {/* SYP Rate */}
+              <div className={`p-3.5 rounded-xl border flex items-center justify-between ${visibilities.SYP ? 'border-emerald-200 bg-emerald-50/30' : 'border-slate-100 bg-slate-50/60'}`}>
+                <div className="flex items-center gap-2.5">
+                  <div className="w-8 h-8 rounded-lg bg-teal-50 border border-teal-100 flex items-center justify-center text-teal-700 font-black text-[11px]">
+                    ل.س
+                  </div>
+                  <div>
+                    <div className="text-xs font-bold text-slate-900">TRY / SYP</div>
+                    <div className="text-[10px] text-slate-400">{isAr ? 'الليرة السورية (1 ₺ =)' : 'Suriye Lirası (1 ₺ =)'}</div>
+                  </div>
+                </div>
+                <div className="text-end">
+                  <div dir="ltr" className="text-base font-black font-mono text-slate-900">
+                    {Math.round(liveRates.tryToSyp || 380).toLocaleString('en-US')} ل.س
+                  </div>
+                  <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md ${visibilities.SYP ? 'text-emerald-700 bg-emerald-100' : 'text-slate-500 bg-slate-200/80'}`}>
+                    {visibilities.SYP ? (isAr ? 'مفعلة' : 'Aktif') : (isAr ? 'غير مفعلة' : 'Pasif')}
+                  </span>
+                </div>
+              </div>
             </div>
           </div>
 
@@ -286,6 +339,30 @@ export const AdminCurrencyHub: React.FC<AdminCurrencyHubProps> = ({ lang, onShow
                 </span>
               </div>
             </div>
+
+            <div>
+              <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                {isAr ? 'سعر صرف الليرة السورية (1 TRY = ? SYP)' : 'Sabit Suriye Lirası Kuru (1 TL = ? SYP)'}
+              </label>
+              <div className="relative">
+                <input 
+                  type="number"
+                  step="1"
+                  disabled={!overrideEnabled}
+                  value={customSyp}
+                  onChange={(e) => setCustomSyp(parseFloat(e.target.value) || 0)}
+                  className={`w-full px-3 py-2 text-xs font-mono font-bold rounded-xl border ${
+                    overrideEnabled 
+                      ? 'border-orange-300 bg-white text-slate-900 focus:ring-2 focus:ring-orange-400 focus:outline-hidden' 
+                      : 'border-slate-200 bg-slate-50 text-slate-400 cursor-not-allowed'
+                  }`}
+                  placeholder="380"
+                />
+                <span className="absolute inset-y-0 end-3 flex items-center text-xs font-bold text-slate-400">
+                  ل.س
+                </span>
+              </div>
+            </div>
           </div>
 
           {overrideEnabled && (
@@ -316,8 +393,8 @@ export const AdminCurrencyHub: React.FC<AdminCurrencyHubProps> = ({ lang, onShow
 
           <p className="text-xs text-slate-500">
             {isAr 
-              ? 'حدد العملات التي يمكن للزبائن اختيارها في متجرك لتحويل الأسعار.' 
-              : 'Müşterilerinizin sitede seçebileceği para birimlerini belirleyin.'}
+              ? 'اضغط على أي عملة لتفعيلها أو إخفائها فوراً في واجهة المتجر (الليرة السورية مطفأة افتراضياً حتى تفعّلها).' 
+              : 'Müşterilerinizin sitede seçebileceği para birimlerini anında açıp kapatabilirsiniz.'}
           </p>
 
           <div className="space-y-2.5">
@@ -338,12 +415,13 @@ export const AdminCurrencyHub: React.FC<AdminCurrencyHubProps> = ({ lang, onShow
             </div>
 
             {/* USD Toggle */}
-            <div 
+            <button
+              type="button"
               onClick={() => handleToggleCurrency('USD')}
-              className={`p-3 rounded-xl border transition cursor-pointer flex items-center justify-between ${
+              className={`w-full text-start p-3 rounded-xl border transition cursor-pointer flex items-center justify-between ${
                 visibilities.USD 
-                  ? 'border-orange-200 bg-orange-50/30' 
-                  : 'border-slate-200 bg-white opacity-60'
+                  ? 'border-emerald-200 bg-emerald-50/40' 
+                  : 'border-slate-200 bg-white opacity-70 hover:opacity-100'
               }`}
             >
               <div className="flex items-center gap-2.5">
@@ -370,15 +448,16 @@ export const AdminCurrencyHub: React.FC<AdminCurrencyHubProps> = ({ lang, onShow
                   </span>
                 )}
               </div>
-            </div>
+            </button>
 
             {/* EUR Toggle */}
-            <div 
+            <button
+              type="button"
               onClick={() => handleToggleCurrency('EUR')}
-              className={`p-3 rounded-xl border transition cursor-pointer flex items-center justify-between ${
+              className={`w-full text-start p-3 rounded-xl border transition cursor-pointer flex items-center justify-between ${
                 visibilities.EUR 
-                  ? 'border-orange-200 bg-orange-50/30' 
-                  : 'border-slate-200 bg-white opacity-60'
+                  ? 'border-blue-200 bg-blue-50/40' 
+                  : 'border-slate-200 bg-white opacity-70 hover:opacity-100'
               }`}
             >
               <div className="flex items-center gap-2.5">
@@ -405,7 +484,47 @@ export const AdminCurrencyHub: React.FC<AdminCurrencyHubProps> = ({ lang, onShow
                   </span>
                 )}
               </div>
-            </div>
+            </button>
+
+            {/* SYP Toggle (Syrian Pound — disabled by default) */}
+            <button
+              type="button"
+              onClick={() => handleToggleCurrency('SYP')}
+              className={`w-full text-start p-3 rounded-xl border transition cursor-pointer flex items-center justify-between ${
+                visibilities.SYP 
+                  ? 'border-teal-300 bg-teal-50/50' 
+                  : 'border-dashed border-slate-300 bg-slate-50/60 opacity-80 hover:opacity-100 hover:border-teal-300'
+              }`}
+            >
+              <div className="flex items-center gap-2.5">
+                <span className={`w-7 h-7 rounded-lg font-bold text-[11px] flex items-center justify-center ${
+                  visibilities.SYP ? 'bg-teal-600 text-white' : 'bg-slate-200 text-slate-600'
+                }`}>
+                  ل.س
+                </span>
+                <div>
+                  <div className="text-xs font-black text-slate-900">SYP (ل.س)</div>
+                  <div className="text-[10px] text-slate-500">
+                    {isAr
+                      ? (visibilities.SYP ? 'الليرة السورية (ظاهرة للزبائن)' : 'الليرة السورية (موقفة — اضغط للتفعيل)')
+                      : (visibilities.SYP ? 'Suriye Lirası (Açık)' : 'Suriye Lirası (Kapalı - Tıkla Aç)')}
+                  </div>
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                {visibilities.SYP ? (
+                  <span className="text-[11px] font-bold text-teal-700 flex items-center gap-1">
+                    <Eye className="w-3.5 h-3.5" />
+                    <span>{isAr ? 'مفعلة' : 'Açık'}</span>
+                  </span>
+                ) : (
+                  <span className="text-[11px] font-bold text-slate-400 flex items-center gap-1">
+                    <EyeOff className="w-3.5 h-3.5" />
+                    <span>{isAr ? 'مخفية' : 'Kapalı'}</span>
+                  </span>
+                )}
+              </div>
+            </button>
           </div>
         </div>
 
@@ -420,7 +539,7 @@ export const AdminCurrencyHub: React.FC<AdminCurrencyHubProps> = ({ lang, onShow
           </h3>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-center">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 items-center">
           <div>
             <label className="block text-[11px] font-bold text-slate-600 mb-1">
               {isAr ? 'سعر المنتج بالليرة التركية (TRY)' : 'Ürün Fiyatı (TL)'}
@@ -446,7 +565,7 @@ export const AdminCurrencyHub: React.FC<AdminCurrencyHubProps> = ({ lang, onShow
               {convertedUsd} $
             </div>
             <div dir="ltr" className="text-[10px] text-slate-400 font-mono mt-0.5">
-              1 USD = {activeUsdRate.toFixed(2)} {overrideEnabled ? `(${isAr ? 'مثبت' : 'Sabit'} ₺)` : ''}
+              1 USD = {activeUsdRate.toFixed(2)} {overrideEnabled ? `(${isAr ? 'مثبت' : 'Sabit'} ₺)` : '₺'}
             </div>
           </div>
 
@@ -458,7 +577,26 @@ export const AdminCurrencyHub: React.FC<AdminCurrencyHubProps> = ({ lang, onShow
               {convertedEur} €
             </div>
             <div dir="ltr" className="text-[10px] text-slate-400 font-mono mt-0.5">
-              1 EUR = {activeEurRate.toFixed(2)} {overrideEnabled ? `(${isAr ? 'مثبت' : 'Sabit'} ₺)` : ''}
+              1 EUR = {activeEurRate.toFixed(2)} {overrideEnabled ? `(${isAr ? 'مثبت' : 'Sabit'} ₺)` : '₺'}
+            </div>
+          </div>
+
+          <div className={`p-3.5 rounded-xl border ${visibilities.SYP ? 'border-teal-200 bg-teal-50/40' : 'border-dashed border-slate-200 bg-slate-50/40 opacity-80'}`}>
+            <div className="flex items-center justify-between gap-1">
+              <span className="text-[11px] font-bold text-slate-500">
+                {isAr ? 'بالليرة السورية (ل.س)' : 'Suriye Lirası (SYP)'}
+              </span>
+              {!visibilities.SYP && (
+                <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-slate-200 text-slate-600">
+                  {isAr ? 'مخفية' : 'Kapalı'}
+                </span>
+              )}
+            </div>
+            <div dir="ltr" className="text-lg font-black font-mono text-teal-700 mt-1">
+              {convertedSyp} ل.س
+            </div>
+            <div dir="ltr" className="text-[10px] text-slate-400 font-mono mt-0.5">
+              1 TRY = {Math.round(activeSypRate).toLocaleString('en-US')} ل.س {overrideEnabled ? `(${isAr ? 'مثبت' : 'Sabit'})` : ''}
             </div>
           </div>
         </div>

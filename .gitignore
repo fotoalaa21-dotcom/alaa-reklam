@@ -1,12 +1,17 @@
 # Environment and Secrets
 .env
 .env.local
+.env.*
+!.env.example
 /subsites_registry.json
 /subscription_requests.json
-.env.*.local
+*firebase-adminsdk*.json
+serviceAccount*.json
+.backup_before_redesign/
 *.pem
 *.key
 *.p12
+*.pfx
 
 # Logs
 logs
@@ -36,4 +41,6 @@ dist-ssr
 # Temporary dev assets
 .aistudio/
 public/assets/aistudio/
+server/data/
+
 

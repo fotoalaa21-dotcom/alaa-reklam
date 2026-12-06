@@ -122,7 +122,7 @@ export const AdminSubscriptionRequests: React.FC<AdminSubscriptionRequestsProps>
           disabled={loading}
           className="rounded-xl border-slate-200 text-slate-700 font-bold text-xs"
         >
-          <i className={`fas fa-sync-alt mr-1.5 ${loading ? 'fa-spin' : ''}`}></i>
+          <i className={`fas fa-sync-alt me-1.5 ${loading ? 'fa-spin' : ''}`}></i>
           <span>{isAr ? 'تحديث القائمة' : 'Yenile'}</span>
         </Button>
       </div>
@@ -193,7 +193,7 @@ export const AdminSubscriptionRequests: React.FC<AdminSubscriptionRequestsProps>
                       </Button>
                     ) : (
                       <span className="text-slate-400 text-[11px] font-bold">
-                        <i className="fas fa-check-circle text-emerald-500 mr-1"></i>
+                        <i className="fas fa-check-circle text-emerald-500 me-1"></i>
                         {isAr ? `فُعّل بـ ${req.approvedAt ? new Date(req.approvedAt).toLocaleDateString('en-US') : ''}` : 'Tamamlandı'}
                       </span>
                     )}

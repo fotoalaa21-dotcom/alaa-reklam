@@ -31,38 +31,87 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const [submitSuccess, setSubmitSuccess] = useState(false);
   const [submitError, setSubmitError] = useState('');
 
-  // Countdown Timer State (Urgency & CRO)
-  const [timeLeft, setTimeLeft] = useState({ hours: 14, minutes: 32, seconds: 45 });
+  const [privacyAccepted, setPrivacyAccepted] = useState(false);
+  const [fallbackWhatsappUrl, setFallbackWhatsappUrl] = useState<string | null>(null);
+
+  // Real Offer End Date (calendar-anchored, never resets on page reload; hides cleanly once expired)
+  const offerEndTimestamp = React.useMemo(() => {
+    const configuredEnd = (siteConfig as any)?.promoBanner?.endsAt || (siteConfig as any)?.campaignEndsAt;
+    if (configuredEnd) {
+      const parsed = Date.parse(String(configuredEnd));
+      if (!Number.isNaN(parsed)) return parsed;
+    }
+    const now = new Date();
+    // Real end of current calendar month at 23:59:59 local time
+    return new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59).getTime();
+  }, [siteConfig]);
+
+  const offerEndDateFormatted = React.useMemo(() => {
+    try {
+      return new Intl.DateTimeFormat(isAr ? 'ar-EG' : 'tr-TR', {
+        day: '2-digit',
+        month: '2-digit',
+        year: 'numeric',
+      }).format(new Date(offerEndTimestamp));
+    } catch {
+      return new Date(offerEndTimestamp).toISOString().split('T')[0];
+    }
+  }, [offerEndTimestamp, isAr]);
+
+  const computeRemaining = React.useCallback(() => {
+    const diff = offerEndTimestamp - Date.now();
+    if (diff <= 0) {
+      return { expired: true, days: 0, hours: 0, minutes: 0, seconds: 0 };
+    }
+    const totalSeconds = Math.floor(diff / 1000);
+    const days = Math.floor(totalSeconds / 86400);
+    const hours = Math.floor((totalSeconds % 86400) / 3600);
+    const minutes = Math.floor((totalSeconds % 3600) / 60);
+    const seconds = totalSeconds % 60;
+    return { expired: false, days, hours, minutes, seconds };
+  }, [offerEndTimestamp]);
+
+  const [timeLeft, setTimeLeft] = useState(() => computeRemaining());
 
   useEffect(() => {
+    setTimeLeft(computeRemaining());
     const timer = setInterval(() => {
-      setTimeLeft(prev => {
-        if (prev.seconds > 0) return { ...prev, seconds: prev.seconds - 1 };
-        if (prev.minutes > 0) return { ...prev, minutes: prev.minutes - 1, seconds: 59 };
-        if (prev.hours > 0) return { ...prev, hours: prev.hours - 1, minutes: 59, seconds: 59 };
-        return { hours: 24, minutes: 0, seconds: 0 };
-      });
+      setTimeLeft(computeRemaining());
     }, 1000);
     return () => clearInterval(timer);
-  }, []);
+  }, [computeRemaining]);
 
   // Handle Lead Form Submission
   const handleSubmitLead = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!leadName.trim() || !leadPhone.trim()) {
       setSubmitError(
-        isAr 
-          ? 'يرجى كتابة الاسم ورقم الهاتف/الواتساب لإرسال العرض المخصص!' 
+        isAr
+          ? 'يرجى كتابة الاسم ورقم الهاتف/الواتساب لإرسال العرض المخصص!'
           : 'Lütfen teklif alabilmek için Ad ve Telefon/WhatsApp bilginizi giriniz!'
+      );
+      return;
+    }
+
+    if (!privacyAccepted) {
+      setSubmitError(
+        isAr
+          ? 'يرجى الموافقة على سياسة الخصوصية وحماية البيانات (KVKK) قبل إرسال الطلب.'
+          : 'Lütfen formu göndermeden önce Gizlilik Politikası ve KVKK aydınlatma metnini onaylayınız.'
       );
       return;
     }
 
     setIsSubmitting(true);
     setSubmitError('');
+    setFallbackWhatsappUrl(null);
+
+    const waMsg = encodeURIComponent(
+      `Hello Alaa Reklam! I requested a quote via Campaign Landing Page:\n- Name: ${leadName}\n- Phone: ${leadPhone}\n- Service: ${selectedService}\n- Notes: ${leadNotes || 'N/A'}`
+    );
+    const directWaLink = `https://wa.me/${CONTACT_INFO.whatsapp}?text=${waMsg}`;
 
     try {
-      // Send email via Resend API
       const res = await authFetch('/api/send-email', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -75,6 +124,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             email: leadEmail,
             service: selectedService,
             notes: leadNotes,
+            privacyConsent: true,
             submittedAt: new Date().toISOString()
           }
         })
@@ -83,19 +133,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       if (res.ok) {
         setSubmitSuccess(true);
       } else {
-        // Fallback to direct WhatsApp redirect
-        const waMsg = encodeURIComponent(
-          `Hello Alaa Reklam! I requested a quote via Campaign Landing Page:\n- Name: ${leadName}\n- Phone: ${leadPhone}\n- Service: ${selectedService}\n- Notes: ${leadNotes || 'N/A'}`
-        );
-        window.open(`https://wa.me/${CONTACT_INFO.whatsapp}?text=${waMsg}`, '_blank');
+        setFallbackWhatsappUrl(directWaLink);
         setSubmitSuccess(true);
       }
-    } catch (err) {
-      // Fallback
-      const waMsg = encodeURIComponent(
-        `Hello Alaa Reklam! I requested a quote via Campaign Landing Page:\n- Name: ${leadName}\n- Phone: ${leadPhone}\n- Service: ${selectedService}\n- Notes: ${leadNotes || 'N/A'}`
-      );
-      window.open(`https://wa.me/${CONTACT_INFO.whatsapp}?text=${waMsg}`, '_blank');
+    } catch {
+      setFallbackWhatsappUrl(directWaLink);
       setSubmitSuccess(true);
     } finally {
       setIsSubmitting(false);
@@ -119,24 +161,29 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         }
       />
 
-      {/* 🏷️ Top Sticky Urgency Offer Bar */}
-      <div className="bg-gradient-to-r from-orange-600 via-amber-500 to-orange-600 text-slate-950 font-black text-xs md:text-sm py-2.5 px-4 text-center shadow-lg sticky top-0 z-[100] flex items-center justify-center gap-3">
-        <span className="flex items-center gap-1.5 animate-pulse">
-          <i className="fas fa-fire-alt text-base"></i>
-          <span>
-            {isAr 
-              ? '🔥 خصم حصري 25% للطلبات الجديدة فقط لفترة محدودة!' 
-              : '🔥 Yeni Kurumsal Siparişlerde %25 İndirim Fırsatı!'}
+      {/* Real Calendar-Anchored Offer Bar (automatically hides once real end date passes) */}
+      {!timeLeft.expired && (
+        <div className="bg-gradient-to-r from-orange-600 via-amber-500 to-orange-600 text-slate-950 font-black text-xs md:text-sm py-2.5 px-4 text-center shadow-lg sticky top-0 z-[100] flex flex-wrap items-center justify-center gap-3">
+          <span className="flex items-center gap-1.5">
+            <i className="fas fa-tag text-sm"></i>
+            <span>
+              {isAr
+                ? `عرض الشهر للشركات: خصم 25% للطلبات الجديدة — ساري حتى ${offerEndDateFormatted}`
+                : `Ayın Kurumsal Kampanyası: Yeni Siparişlerde %25 İndirim — Bitiş: ${offerEndDateFormatted}`}
+            </span>
           </span>
-        </span>
 
-        {/* Countdown Timer */}
-        <div className="hidden sm:flex items-center gap-1 bg-slate-950/90 text-amber-400 px-2.5 py-1 rounded-full text-xs font-mono font-bold shadow-inner">
-          <span>{String(timeLeft.hours).padStart(2, '0')}h</span>:
-          <span>{String(timeLeft.minutes).padStart(2, '0')}m</span>:
-          <span>{String(timeLeft.seconds).padStart(2, '0')}s</span>
+          <div
+            className="hidden sm:flex items-center gap-1 bg-slate-950/90 text-amber-300 px-2.5 py-1 rounded-full text-xs font-mono font-bold shadow-inner"
+            aria-label={isAr ? 'الوقت المتبقي الفعلي لنهاية العرض' : 'Kampanyanın bitimine kalan gerçek süre'}
+          >
+            {timeLeft.days > 0 && <span>{timeLeft.days}{isAr ? 'ي' : 'g'}</span>}
+            <span>{String(timeLeft.hours).padStart(2, '0')}h</span>:
+            <span>{String(timeLeft.minutes).padStart(2, '0')}m</span>:
+            <span>{String(timeLeft.seconds).padStart(2, '0')}s</span>
+          </div>
         </div>
-      </div>
+      )}
 
       {/* 🌟 HERO SECTION - HIGH CONVERTING */}
       <section className="relative pt-12 pb-20 px-4 md:px-8 max-w-7xl mx-auto overflow-hidden">
@@ -155,7 +202,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               </span>
             </div>
 
-            <h1 className="text-3xl sm:text-4xl md:text-5xl font-black text-white leading-tight tracking-tight">
+            <h1 className="text-3xl sm:text-4xl md:text-5xl font-black text-white leading-snug tracking-tight">
               {isAr ? (
                 <>
                   ارتقِ بهوية شركتك مع <span className="text-transparent bg-clip-text bg-gradient-to-r from-orange-400 via-amber-300 to-orange-500">أرقى حلول الطباعة والدعاية</span> واللوحات
@@ -240,7 +287,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 <i className="fas fa-star"></i>
                 <i className="fas fa-star"></i>
                 <i className="fas fa-star"></i>
-                <span className="text-white ml-1 font-black">4.9/5</span>
+                <span className="text-white ms-1 font-black">4.9/5</span>
               </div>
               <span className="text-slate-600">|</span>
               <p className="text-slate-300">
@@ -281,6 +328,17 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                       ? 'قام مستشار المطبوعات بتلقي بياناتك وسيتواصل معك عبر الواتساب/الهاتف خلال دقائق معدودة.' 
                       : 'Uzman müşteri temsilcimiz talebinizi inceleyip en kısa sürede sizinle iletişime geçecektir.'}
                   </p>
+                  {fallbackWhatsappUrl && (
+                    <a
+                      href={fallbackWhatsappUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs px-4 py-2.5 rounded-xl transition"
+                    >
+                      <i className="fab fa-whatsapp"></i>
+                      <span>{isAr ? 'إرسال الطلب عبر واتساب مباشرة' : 'Talebi WhatsApp ile Gönder'}</span>
+                    </a>
+                  )}
                   <button
                     type="button"
                     onClick={() => setSubmitSuccess(false)}
@@ -354,6 +412,41 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                       className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-orange-500 transition resize-none"
                     ></textarea>
                   </div>
+
+                  <label className="flex items-start gap-2.5 text-xs text-slate-300 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={privacyAccepted}
+                      onChange={(e) => setPrivacyAccepted(e.target.checked)}
+                      className="mt-0.5 w-4 h-4 rounded border-slate-600 accent-orange-500 shrink-0 cursor-pointer"
+                    />
+                    <span className="leading-relaxed">
+                      {isAr ? (
+                        <>
+                          أوافق على معالجة بياناتي للتواصل وتقديم عرض السعر وفق{' '}
+                          <button type="button" onClick={() => setPage('legal-privacy')} className="text-orange-400 underline hover:text-orange-300 cursor-pointer">
+                            سياسة الخصوصية
+                          </button>{' '}
+                          و{' '}
+                          <button type="button" onClick={() => setPage('legal-kvkk')} className="text-orange-400 underline hover:text-orange-300 cursor-pointer">
+                            حماية البيانات (KVKK)
+                          </button>.
+                        </>
+                      ) : (
+                        <>
+                          Fiyat teklifi ve iletişim amacıyla verilerimin{' '}
+                          <button type="button" onClick={() => setPage('legal-privacy')} className="text-orange-400 underline hover:text-orange-300 cursor-pointer">
+                            Gizlilik Politikası
+                          </button>{' '}
+                          ve{' '}
+                          <button type="button" onClick={() => setPage('legal-kvkk')} className="text-orange-400 underline hover:text-orange-300 cursor-pointer">
+                            KVKK Aydınlatma Metni
+                          </button>{' '}
+                          kapsamında işlenmesini kabul ediyorum.
+                        </>
+                      )}
+                    </span>
+                  </label>
 
                   {submitError && (
                     <div className="p-3 bg-rose-500/10 border border-rose-500/30 rounded-xl text-rose-400 text-xs font-bold">

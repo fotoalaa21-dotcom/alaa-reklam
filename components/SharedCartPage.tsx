@@ -167,7 +167,7 @@ export const SharedCartPage: React.FC<SharedCartPageProps> = ({
           </div>
 
           {/* Collection Title */}
-          <h1 className="text-xl sm:text-2xl font-black leading-tight tracking-tight text-white">
+          <h1 className="text-xl sm:text-2xl font-black leading-snug tracking-tight text-white">
             {collectionData.name}
           </h1>
 
@@ -205,7 +205,7 @@ export const SharedCartPage: React.FC<SharedCartPageProps> = ({
               <img 
                 src={getSafeImageSrc(item.image)} 
                 alt={item.productName} 
-                className="w-16 h-16 sm:w-20 sm:h-20 rounded-xl object-cover border border-slate-200/90 shrink-0 bg-white" loading="lazy" decoding="async" />
+                className="w-16 h-16 sm:w-20 sm:h-20 rounded-xl object-cover border border-slate-200/90 shrink-0 bg-white" loading="lazy" decoding="async"  width={64} height={64}/>
 
               <div className="flex-1 min-w-0 space-y-1">
                 <h3 className="text-xs sm:text-sm font-black text-slate-800 truncate">

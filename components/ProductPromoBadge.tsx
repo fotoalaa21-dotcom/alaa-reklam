@@ -15,55 +15,55 @@ const TONE_STYLES: Record<
   }
 > = {
   trend: {
-    wrapper: 'bg-orange-600 text-white border border-orange-400/50 shadow-xs',
-    icon: 'text-white',
+    wrapper: 'bg-zinc-900/90 text-white border border-zinc-800/60',
+    icon: 'text-orange-400',
   },
   vip: {
-    wrapper: 'bg-orange-600 text-white border border-orange-400/50 shadow-xs',
-    icon: 'text-white',
+    wrapper: 'bg-zinc-900/90 text-white border border-zinc-800/60',
+    icon: 'text-amber-400',
   },
   shipping: {
-    wrapper: 'bg-emerald-600 text-white border border-emerald-400/50 shadow-xs',
-    icon: 'text-white',
+    wrapper: 'bg-white/95 text-emerald-800 border border-emerald-200',
+    icon: 'text-emerald-600',
   },
   bestseller: {
-    wrapper: 'bg-orange-600 text-white border border-orange-400/50 shadow-xs',
-    icon: 'text-white',
+    wrapper: 'bg-white/95 text-zinc-900 border border-zinc-200',
+    icon: 'text-orange-600',
   },
   fast: {
-    wrapper: 'bg-amber-600 text-white border border-amber-400/50 shadow-xs',
-    icon: 'text-white',
+    wrapper: 'bg-white/95 text-zinc-900 border border-zinc-200',
+    icon: 'text-amber-600',
   },
   coupon: {
-    wrapper: 'bg-orange-600 text-white border border-orange-400/50 shadow-xs',
+    wrapper: 'bg-orange-600 text-white border border-orange-600',
     icon: 'text-white',
   },
   value: {
-    wrapper: 'bg-amber-600 text-white border border-amber-400/50 shadow-xs',
-    icon: 'text-white',
+    wrapper: 'bg-white/95 text-zinc-900 border border-zinc-200',
+    icon: 'text-orange-600',
   },
   craft: {
-    wrapper: 'bg-amber-600 text-white border border-amber-400/50 shadow-xs',
-    icon: 'text-white',
+    wrapper: 'bg-white/95 text-zinc-900 border border-zinc-200',
+    icon: 'text-zinc-700',
   },
   promo: {
-    wrapper: 'bg-orange-600 text-white border border-orange-400/50 shadow-xs',
+    wrapper: 'bg-orange-600 text-white border border-orange-600',
     icon: 'text-white',
   },
 };
 
 const SIZE_CLASSES = {
   sm: {
-    wrapper: 'px-1.5 py-0.5 gap-1 text-[8.5px] rounded-md',
-    icon: 'text-[8px]',
-  },
-  md: {
-    wrapper: 'px-2 py-0.5 gap-1 text-[10px] rounded-md',
+    wrapper: 'px-2 py-0.5 gap-1 text-[10.5px] rounded-md',
     icon: 'text-[9.5px]',
   },
-  lg: {
+  md: {
     wrapper: 'px-2.5 py-1 gap-1.5 text-[11px] rounded-md',
-    icon: 'text-[10.5px]',
+    icon: 'text-[10px]',
+  },
+  lg: {
+    wrapper: 'px-3 py-1 gap-1.5 text-xs rounded-lg',
+    icon: 'text-[11px]',
   },
 } as const;
 
@@ -73,10 +73,9 @@ export const ProductPromoBadge: React.FC<ProductPromoBadgeProps> = ({ badge, siz
 
   return (
     <span
-      className={`inline-flex items-center font-bold tracking-tight leading-none select-none max-w-full ${tone.wrapper} ${dim.wrapper}`}
+      className={`inline-flex items-center font-semibold tracking-tight leading-none select-none max-w-full backdrop-blur-xs shadow-2xs ${tone.wrapper} ${dim.wrapper}`}
     >
-      <i className={`fas ${badge.icon} shrink-0 ${tone.icon} ${dim.icon}`}></i>
-      <span className="truncate leading-tight">{badge.text}</span>
+      <span className="truncate leading-snug">{badge.text}</span>
     </span>
   );
 };
@@ -93,7 +92,7 @@ export const ProductPromoBadgesStack: React.FC<ProductPromoBadgesStackProps> = (
   product,
   lang,
   size = 'md',
-  maxBadges = 2,
+  maxBadges = 1,
   className = '',
 }) => {
   const badges = resolveProductPromoBadges(product, lang, { maxBadges });

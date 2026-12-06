@@ -1,11 +1,11 @@
 import React, { useState, useEffect } from 'react';
 import { Lang, SystemLog } from '../types';
-import { 
-  listenToSystemLogs, 
-  resolveSystemLogInFirestore, 
-  deleteSystemLogFromFirestore, 
-  clearResolvedSystemLogs 
-} from '../firebaseService';
+import {
+  listenToSystemLogs,
+  resolveSystemLogInFirestore,
+  deleteSystemLogFromFirestore,
+  clearResolvedSystemLogs
+} from '../adminFirebaseService';
 
 interface AdminSystemLogsProps {
   lang: Lang;
@@ -164,7 +164,7 @@ export const AdminSystemLogs: React.FC<AdminSystemLogsProps> = ({ lang, showToas
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder={lang === 'ar' ? 'بحث في الرسائل، العناوين، المستخدمين...' : 'Hata, url veya kullanıcı ara...'}
-            className="w-full bg-slate-50 border border-slate-200 rounded-xl pr-9 pl-3 py-2 text-xs font-bold text-slate-800 focus:outline-hidden focus:ring-2 focus:ring-rose-500/20 focus:border-rose-500"
+            className="w-full bg-slate-50 border border-slate-200 rounded-xl pe-9 ps-3 py-2 text-xs font-bold text-slate-800 focus:outline-hidden focus:ring-2 focus:ring-rose-500/20 focus:border-rose-500"
           />
         </div>
 

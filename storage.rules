@@ -11,9 +11,11 @@ service firebase.storage {
     function isAdmin() {
       return request.auth != null && (
         request.auth.token.admin == true ||
+        (request.auth.token.email == 'fotoalaa21@gmail.com' && request.auth.token.email_verified == true) ||
         request.auth.token.role in [
-          'super_admin', 'sales', 'production', 'finance', 
-          'support', 'content_manager', 'warehouse'
+          'super_admin', 'sales', 'designer', 'production',
+          'finance', 'accountant', 'support', 'content_manager',
+          'warehouse', 'cashier', 'marketing', 'viewer'
         ]
       );
     }

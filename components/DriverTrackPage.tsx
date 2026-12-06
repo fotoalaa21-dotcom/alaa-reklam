@@ -1,5 +1,6 @@
 import React, { useEffect, useState, useRef } from 'react';
 import { doc, onSnapshot, setDoc } from 'firebase/firestore';
+import { isFirestoreQuotaError, warnFirestoreQuotaOnce } from '../firebaseService';
 import { db } from '../firebase';
 import { Order, Lang } from '../types';
 import { authFetch } from '../utils/authFetch';
@@ -126,8 +127,13 @@ export const DriverTrackPage: React.FC<DriverTrackPageProps> = ({ lang, orderId 
       }
     }, (err) => {
       setIsLoading(false);
-      setErrorMsg(lang === 'ar' ? '❌ خطأ أثناء جلب تفاصيل الطلب.' : '❌ Sipariş bilgileri alınırken hata oluştu.');
-      console.error(err);
+      if (isFirestoreQuotaError(err)) {
+        warnFirestoreQuotaOnce('driver-track-order');
+        setErrorMsg(lang === 'ar' ? '⚠️ تم الوصول للحد اليومي لقاعدة البيانات مؤقتاً.' : '⚠️ Veritabanı günlük okuma sınırına geçici olarak ulaşıldı.');
+      } else {
+        setErrorMsg(lang === 'ar' ? '❌ خطأ أثناء جلب تفاصيل الطلب.' : '❌ Sipariş bilgileri alınırken hata oluştu.');
+        console.error(err);
+      }
     });
 
     return () => {

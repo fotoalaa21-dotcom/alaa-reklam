@@ -5,6 +5,7 @@ import { CuratedBundlesSection } from './CuratedBundlesSection';
 import { PRODUCTS_DB } from '../constants';
 import { formatUnitsLtr } from '../translations';
 import { getLocalizedProductDescriptions } from '../utils/productSpecs';
+import { submitReviewReport, ReviewReportReason } from '../firebaseService';
 
 interface TrendyolProductDetailsSectionProps {
   product: Product;
@@ -44,6 +45,7 @@ interface TrendyolProductDetailsSectionProps {
   updateLiveField?: (field: keyof Product, val: any) => void;
   onAiEnhanceField?: (fieldKey: string, currentVal?: string) => void;
   aiLoadingField?: string | null;
+  openReviewFormSignal?: number;
 }
 
 export const TrendyolProductDetailsSection: React.FC<TrendyolProductDetailsSectionProps> = ({
@@ -84,9 +86,77 @@ export const TrendyolProductDetailsSection: React.FC<TrendyolProductDetailsSecti
   updateLiveField,
   onAiEnhanceField,
   aiLoadingField,
+  openReviewFormSignal,
 }) => {
   const isAr = lang === 'ar';
   const [isReviewFormOpen, setIsReviewFormOpen] = useState(false);
+
+  React.useEffect(() => {
+    if (openReviewFormSignal && openReviewFormSignal > 0) {
+      setIsReviewFormOpen(true);
+    }
+  }, [openReviewFormSignal]);
+  const [reportingReviewKey, setReportingReviewKey] = useState<string | null>(null);
+  const [reportReason, setReportReason] = useState<ReviewReportReason>('offensive');
+  const [reportDetails, setReportDetails] = useState('');
+  const [isSubmittingReport, setIsSubmittingReport] = useState(false);
+  const [reportedReviewKeys, setReportedReviewKeys] = useState<string[]>([]);
+  const [reportFeedback, setReportFeedback] = useState<string | null>(null);
+  const [blockedReviewers, setBlockedReviewers] = useState<string[]>(() => {
+    try {
+      const saved = localStorage.getItem('alaa_blocked_reviewers');
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const handleBlockReviewer = (reviewerKey: string) => {
+    const clean = reviewerKey.trim().toLowerCase();
+    if (!clean) return;
+    setBlockedReviewers((prev) => {
+      if (prev.includes(clean)) return prev;
+      const next = [...prev, clean];
+      try { localStorage.setItem('alaa_blocked_reviewers', JSON.stringify(next)); } catch {}
+      return next;
+    });
+  };
+
+  const handleClearBlockedReviewers = () => {
+    setBlockedReviewers([]);
+    try { localStorage.removeItem('alaa_blocked_reviewers'); } catch {}
+  };
+
+  const handleSendReviewReport = async (rev: any, key: string) => {
+    setIsSubmittingReport(true);
+    setReportFeedback(null);
+    try {
+      await submitReviewReport({
+        reviewId: String(rev.id || `${product.id}_${key}`),
+        productId: product.id,
+        reviewerName: rev.name || '',
+        reviewSnippet: rev.comment || '',
+        reason: reportReason,
+        details: reportDetails,
+      });
+      setReportedReviewKeys((prev) => (prev.includes(key) ? prev : [...prev, key]));
+      setReportingReviewKey(null);
+      setReportDetails('');
+      setReportFeedback(
+        isAr
+          ? 'تم استلام بلاغك بنجاح، وسيقوم فريق الإشراف بمراجعته.'
+          : 'Bildiriminiz alındı. Moderasyon ekibimiz en kısa sürede inceleyecektir.'
+      );
+    } catch (err: any) {
+      setReportFeedback(
+        err?.message === 'RATE_LIMITED'
+          ? (isAr ? 'تم إرسال عدة بلاغات مؤخراً. يرجى المحاولة لاحقاً.' : 'Çok fazla bildirim gönderildi. Lütfen daha sonra tekrar deneyin.')
+          : (isAr ? 'تعذّر إرسال البلاغ حالياً. حاول مرة أخرى.' : 'Bildirim şu anda gönderilemedi. Lütfen tekrar deneyin.')
+      );
+    } finally {
+      setIsSubmittingReport(false);
+    }
+  };
   const isDigital = product.catId === 999;
   const hasArabicRegex = /[\u0600-\u06FF]/;
 
@@ -125,7 +195,7 @@ export const TrendyolProductDetailsSection: React.FC<TrendyolProductDetailsSecti
     <div className="space-y-5 mt-8">
 
       {/* 🌟 1. وصف المنتج (Product Written Description) */}
-      <div id="product-description-section" className="bg-white rounded-2xl border border-slate-200/90 p-4 sm:p-6 shadow-xs text-start space-y-4">
+      <div id="product-description-section" className="scroll-mt-36 bg-white rounded-2xl border border-slate-200/90 p-4 sm:p-6 shadow-xs text-start space-y-4">
         <div className="flex items-center justify-between border-b border-slate-100 pb-2 flex-wrap gap-2">
           <h3 className="text-base sm:text-lg font-black text-slate-900">
             {isAr ? 'وصف المنتج' : 'Ürün Açıklaması'}
@@ -301,7 +371,7 @@ export const TrendyolProductDetailsSection: React.FC<TrendyolProductDetailsSecti
 
       {/* 🌟 2. المواصفات الفنية الخاصة بالمنتج: */}
       {(!isDigital || product.specifications) && specItems.length > 0 && (
-        <div id="product-details-section" className="bg-white rounded-2xl border border-slate-200/90 p-4 sm:p-6 shadow-xs text-start space-y-3">
+        <div id="product-details-section" className="scroll-mt-36 bg-white rounded-2xl border border-slate-200/90 p-4 sm:p-6 shadow-xs text-start space-y-3">
           <h3 className="text-base sm:text-lg font-black text-slate-900 flex items-center gap-2 border-b border-slate-100 pb-2.5">
             <span>📋</span>
             <span>{isAr ? 'المواصفات الفنية الخاصة بالمنتج:' : 'Ürüne Özel Teknik Özellikler:'}</span>
@@ -412,7 +482,7 @@ export const TrendyolProductDetailsSection: React.FC<TrendyolProductDetailsSecti
       </div>
 
       {/* 🌟 6. تعليقات المنتج (Product Reviews) */}
-      <div id="product-reviews-section" className="bg-white rounded-2xl border border-slate-200/90 p-4 sm:p-6 shadow-xs text-start space-y-4">
+      <div id="product-reviews-section" className="scroll-mt-36 bg-white rounded-2xl border border-slate-200/90 p-4 sm:p-6 shadow-xs text-start space-y-4">
         <div className="flex items-center justify-between flex-wrap gap-2 border-b border-slate-100 pb-3">
           <div className="flex items-center gap-2">
             <h3 className="text-base sm:text-lg font-black text-slate-900">
@@ -430,6 +500,37 @@ export const TrendyolProductDetailsSection: React.FC<TrendyolProductDetailsSecti
           </button>
         </div>
 
+        {reportFeedback && (
+          <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold px-3.5 py-2.5 rounded-xl flex items-center justify-between gap-2">
+            <span>{reportFeedback}</span>
+            <button
+              type="button"
+              onClick={() => setReportFeedback(null)}
+              className="text-emerald-600 hover:text-emerald-900 cursor-pointer"
+              aria-label={isAr ? 'إغلاق' : 'Kapat'}
+            >
+              <i className="fas fa-times text-xs"></i>
+            </button>
+          </div>
+        )}
+
+        {blockedReviewers.length > 0 && (
+          <div className="bg-slate-50 border border-slate-200 text-slate-600 text-[11px] font-semibold px-3 py-2 rounded-xl flex items-center justify-between gap-2">
+            <span>
+              {isAr
+                ? `تم إخفاء تعليقات (${blockedReviewers.length}) مستخدم محجوب لديك.`
+                : `Engellediğiniz (${blockedReviewers.length}) kullanıcının yorumları gizlendi.`}
+            </span>
+            <button
+              type="button"
+              onClick={handleClearBlockedReviewers}
+              className="text-orange-600 hover:text-orange-700 font-bold underline cursor-pointer shrink-0"
+            >
+              {isAr ? 'إظهار الكل' : 'Tümünü Göster'}
+            </button>
+          </div>
+        )}
+
         {/* Empty state when no reviews */}
         {(!ratingData?.reviews || ratingData.reviews.length === 0) ? (
           <div className="py-6 text-center space-y-1.5 bg-slate-50/70 rounded-xl border border-slate-100">
@@ -443,33 +544,135 @@ export const TrendyolProductDetailsSection: React.FC<TrendyolProductDetailsSecti
           </div>
         ) : (
           <div className="space-y-3">
-            {ratingData.reviews.map((rev: any, index: number) => (
-              <div key={index} className="bg-slate-50 border border-slate-100 rounded-xl p-3.5 space-y-1.5 text-start">
-                <div className="flex justify-between items-center">
-                  <span className="font-extrabold text-slate-800 text-xs flex items-center gap-1">
-                    <i className="far fa-user text-[10px] text-slate-400"></i>
-                    {rev.name}
-                  </span>
-                  <div className="flex text-amber-400 text-[10px] gap-0.5">
-                    {[1, 2, 3, 4, 5].map((s) => (
-                      <i key={s} className={`${rev.rating >= s ? 'fas' : 'far'} fa-star`}></i>
-                    ))}
+            {ratingData.reviews
+              .filter((rev: any) => {
+                const authorKey = String(rev.userId || rev.name || '').trim().toLowerCase();
+                return !authorKey || !blockedReviewers.includes(authorKey);
+              })
+              .map((rev: any, index: number) => {
+                const reviewKey = String(rev.id || index);
+                const authorKey = String(rev.userId || rev.name || '').trim().toLowerCase();
+                const isAlreadyReported = reportedReviewKeys.includes(reviewKey);
+                const isReportingThis = reportingReviewKey === reviewKey;
+
+                return (
+                  <div key={reviewKey} className="bg-slate-50 border border-slate-100 rounded-xl p-3.5 space-y-2 text-start">
+                    <div className="flex justify-between items-center gap-2 flex-wrap">
+                      <span className="font-extrabold text-slate-800 text-xs flex items-center gap-1">
+                        <i className="far fa-user text-[10px] text-slate-400"></i>
+                        {rev.name}
+                      </span>
+                      <div className="flex items-center gap-2.5">
+                        <div className="flex text-amber-400 text-[10px] gap-0.5">
+                          {[1, 2, 3, 4, 5].map((s) => (
+                            <i key={s} className={`${rev.rating >= s ? 'fas' : 'far'} fa-star`}></i>
+                          ))}
+                        </div>
+                        <div className="flex items-center gap-1.5 border-s border-slate-200 ps-2">
+                          <button
+                            type="button"
+                            disabled={isAlreadyReported}
+                            onClick={() => {
+                              setReportingReviewKey(isReportingThis ? null : reviewKey);
+                              setReportReason('offensive');
+                              setReportDetails('');
+                            }}
+                            className="text-[10px] font-bold text-slate-400 hover:text-rose-600 disabled:text-emerald-600 transition cursor-pointer inline-flex items-center gap-1"
+                            title={isAr ? 'إبلاغ عن تعليق مخالف' : 'Uygunsuz yorumu bildir'}
+                          >
+                            <i className={`fas ${isAlreadyReported ? 'fa-check' : 'fa-flag'} text-[9px]`}></i>
+                            <span>
+                              {isAlreadyReported
+                                ? (isAr ? 'تم الإبلاغ' : 'Bildirildi')
+                                : (isAr ? 'إبلاغ' : 'Bildir')}
+                            </span>
+                          </button>
+                          {authorKey && (
+                            <button
+                              type="button"
+                              onClick={() => handleBlockReviewer(authorKey)}
+                              className="text-[10px] font-bold text-slate-400 hover:text-slate-700 transition cursor-pointer inline-flex items-center gap-1"
+                              title={isAr ? 'إخفاء تعليقات هذا المستخدم' : 'Bu kullanıcının yorumlarını gizle'}
+                            >
+                              <i className="fas fa-eye-slash text-[9px]"></i>
+                              <span>{isAr ? 'حجب' : 'Gizle'}</span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                    {rev.comment && <p className="text-xs text-slate-600 leading-relaxed">{rev.comment}</p>}
+                    {rev.image?.trim() && (
+                      <div className="mt-2">
+                        <img 
+                          src={rev.image.trim()} 
+                          alt="Customer review photo" 
+                          className="w-16 h-16 rounded-lg object-cover border border-slate-200" 
+                          loading="lazy" 
+                          referrerPolicy="no-referrer"
+                         decoding="async" width={64} height={64}/>
+                      </div>
+                    )}
+
+                    {/* Inline Report Reason Form */}
+                    {isReportingThis && (
+                      <div className="mt-2 pt-2.5 border-t border-slate-200/80 space-y-2 animate-fade-in">
+                        <div className="flex flex-wrap gap-1.5">
+                          {(
+                            [
+                              { id: 'offensive', ar: 'محتوى مسيء', tr: 'Hakaret / Küfür' },
+                              { id: 'spam', ar: 'إعلان أو سبام', tr: 'Spam / Reklam' },
+                              { id: 'misleading', ar: 'معلومات مضللة', tr: 'Yanıltıcı Bilgi' },
+                              { id: 'inappropriate', ar: 'محتوى غير لائق', tr: 'Uygunsuz İçerik' },
+                              { id: 'other', ar: 'سبب آخر', tr: 'Diğer' },
+                            ] as const
+                          ).map((opt) => (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() => setReportReason(opt.id)}
+                              className={`px-2.5 py-1 rounded-lg text-[10px] font-bold border transition cursor-pointer ${
+                                reportReason === opt.id
+                                  ? 'bg-rose-600 text-white border-rose-600'
+                                  : 'bg-white text-slate-600 border-slate-200 hover:border-rose-300'
+                              }`}
+                            >
+                              {isAr ? opt.ar : opt.tr}
+                            </button>
+                          ))}
+                        </div>
+                        <input
+                          type="text"
+                          maxLength={300}
+                          value={reportDetails}
+                          onChange={(e) => setReportDetails(e.target.value)}
+                          placeholder={isAr ? 'ملاحظة إضافية (اختياري)...' : 'Ek açıklama (isteğe bağlı)...'}
+                          className="w-full bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-[11px] outline-none focus:border-rose-400"
+                        />
+                        <div className="flex items-center justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setReportingReviewKey(null)}
+                            className="px-2.5 py-1 rounded-lg bg-slate-200/70 text-slate-600 text-[10px] font-bold cursor-pointer"
+                          >
+                            {isAr ? 'إلغاء' : 'İptal'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isSubmittingReport}
+                            onClick={() => handleSendReviewReport(rev, reviewKey)}
+                            className="px-3 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white text-[10px] font-black cursor-pointer"
+                          >
+                            {isSubmittingReport
+                              ? (isAr ? 'جارٍ الإرسال...' : 'Gönderiliyor...')
+                              : (isAr ? 'إرسال البلاغ' : 'Bildirimi Gönder')}
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </div>
-                </div>
-                {rev.comment && <p className="text-xs text-slate-600 leading-relaxed">{rev.comment}</p>}
-                {rev.image?.trim() && (
-                  <div className="mt-2">
-                    <img 
-                      src={rev.image.trim()} 
-                      alt="Customer review photo" 
-                      className="w-16 h-16 rounded-lg object-cover border border-slate-200" 
-                      loading="lazy" 
-                      referrerPolicy="no-referrer"
-                    />
-                  </div>
-                )}
-              </div>
-            ))}
+                );
+              })}
           </div>
         )}
 
@@ -544,15 +747,17 @@ export const TrendyolProductDetailsSection: React.FC<TrendyolProductDetailsSecti
       </div>
 
       {/* 🌟 7. المنتجات الأكثر طلباً والمقترحة والمجموعات (Carousels & Curated Bundles) */}
-      <TrendyolProductCarousel
-        title={isAr ? 'المنتجات الأكثر طلباً ومنتجات مشابهة' : 'En Çok Tercih Edilen ve Benzer Ürünler'}
-        products={similarProducts}
-        lang={lang}
-        onOpenProductModal={onOpenProductModal}
-        addToCart={addToCart}
-        toggleFavorite={toggleFavorite}
-        favorites={favorites}
-      />
+      <div id="section-similar" className="scroll-mt-36">
+        <TrendyolProductCarousel
+          title={isAr ? 'المنتجات الأكثر طلباً ومنتجات مشابهة' : 'En Çok Tercih Edilen ve Benzer Ürünler'}
+          products={similarProducts}
+          lang={lang}
+          onOpenProductModal={onOpenProductModal}
+          addToCart={addToCart}
+          toggleFavorite={toggleFavorite}
+          favorites={favorites}
+        />
+      </div>
 
       <TrendyolProductCarousel
         title={isAr ? 'قطع من وحي اهتماماتك' : 'İlginizi Çekebilecek Ürünler'}
@@ -564,15 +769,17 @@ export const TrendyolProductDetailsSection: React.FC<TrendyolProductDetailsSecti
         favorites={favorites}
       />
 
-      <TrendyolProductCarousel
-        title={isAr ? 'ما شاهده المتسوقون أيضاً' : 'Müşterilerin Baktığı Diğer Ürünler'}
-        products={shoppersAlsoViewedProducts}
-        lang={lang}
-        onOpenProductModal={onOpenProductModal}
-        addToCart={addToCart}
-        toggleFavorite={toggleFavorite}
-        favorites={favorites}
-      />
+      <div id="section-shoppers-viewed" className="scroll-mt-36">
+        <TrendyolProductCarousel
+          title={isAr ? 'ما شاهده المتسوقون أيضاً' : 'Müşterilerin Baktığı Diğer Ürünler'}
+          products={shoppersAlsoViewedProducts}
+          lang={lang}
+          onOpenProductModal={onOpenProductModal}
+          addToCart={addToCart}
+          toggleFavorite={toggleFavorite}
+          favorites={favorites}
+        />
+      </div>
 
       <CuratedBundlesSection
         lang={lang}

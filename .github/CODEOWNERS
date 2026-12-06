@@ -1,0 +1,11 @@
+# Enforce owner review on all core, security, database rules, and CI/CD files
+* @fotoalaa21
+
+# Critical security & infrastructure boundaries
+/server.ts @fotoalaa21
+/firestore.rules @fotoalaa21
+/firebase-blueprint.json @fotoalaa21
+/utils/serverSecurity.ts @fotoalaa21
+/utils/paymentSecurity.ts @fotoalaa21
+/utils/observability.ts @fotoalaa21
+/.github/workflows/ @fotoalaa21

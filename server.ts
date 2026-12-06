@@ -19,20 +19,83 @@ import { initializeApp as initWebClientApp, getApps as getWebApps } from "fireba
 import {
   getFirestore as getWebFirestore,
   doc as webDoc,
-  getDoc as webGetDoc
+  getDoc as webGetDoc,
+  collection as webCollection,
+  getDocs as webGetDocs
 } from "firebase/firestore";
 import { recalculateOrderSecurity } from "./utils/priceSecurity";
 import { sanitizeDataForAI, checkAndIncrementAIQuota, checkAndIncrementAIQuotaAsync, bindAIQuotaFirestore, withAITimeout, recordAIUsage, getAIMetrics } from "./utils/aiSecurity";
 import { getEnabledValidBankAccounts, sanitizePublicSettings, SECRET_KEY_NAMES } from "./utils/paymentSecurity";
+import {
+  isStaffUploadPrivileged,
+  validateBase64DataUriUpload,
+  validateCoordinates,
+  isValidCloudName,
+  validateRefundAmount,
+  resolveSafeEmailOrigin,
+  sanitizeHttpsAttachmentUrl,
+  sanitizeTrustedAttachmentUrl,
+  escapeHtmlSafe as escapeHtmlUtil
+} from "./utils/serverSecurity";
+import {
+  ObservabilityStore,
+  logStructured,
+  validateWebVitalPayload
+} from "./utils/observability";
+import {
+  answerTelegramCallbackQuery,
+  dispatchTelegramMessage,
+  dispatchTelegramPhoto,
+  escapeTelegramHtml,
+  fetchTelegramBotUsername,
+  formatCustomerOrderStatusTelegramMessage,
+  formatErrorSpikeTelegramMessage,
+  formatNewOrderTelegramMessage,
+  formatOrderCardForTelegramCustomer,
+  isValidTelegramBotToken,
+  isValidTelegramChatId
+} from "./utils/telegramAlert";
+import {
+  autoSyncCustomerDeviceLang,
+  BotLang,
+  buildBestsellersPayload,
+  buildCategoriesMenuPayload,
+  buildMainMenuKeyboard,
+  buildProductPhotoCardPayload,
+  buildUmbrellaProductsPayload,
+  buildWelcomeHtml,
+  classifyTelegramUser,
+  fetchLiveTelegramBotBranding,
+  getCustomerSession,
+  getProductTitle,
+  getRecentTelegramQuotes,
+  getRoleArabicLabel,
+  getTelegramBotProfileSettings,
+  getTelegramRegisteredUsers,
+  getTelegramStaffDirectory,
+  getUmbrellaTitle,
+  isAuthorizedStaffOrAdmin,
+  loadLiveStoreCatalog,
+  recordTelegramQuoteRequest,
+  searchCatalogProducts,
+  setCustomerLang,
+  setTelegramBotProfileSettings,
+  setTelegramRegisteredUsers,
+  setTelegramStaffDirectory,
+  syncTelegramBotOfficialBranding,
+  updateTelegramUserRoleFromStore,
+  upsertTelegramRegisteredUser,
+} from "./utils/telegramCustomerBot";
 import { getPaymentProvider } from "./server/payments/registry";
 import { PaymentProviderName } from "./server/payments/types";
-import { Coupon, Product, Order } from "./types";
-import { PRODUCTS_DB, CATEGORIES } from "./constants";
+import { Category, Coupon, Product, Order } from "./types";
+import { PRODUCTS_DB, CATEGORIES, OFFICIAL_UMBRELLAS, CONTACT_INFO } from "./constants";
+import { slugify, resolveProductFromUrlParam, resolveCategoryFromUrlParam } from "./utils/urlRoutes";
 import fs from "fs";
 import crypto from "crypto";
 
 let adminProjectId = process.env.VITE_FIREBASE_PROJECT_ID || 'alaa-reklam';
-let adminDatabaseId: string | undefined = undefined;
+let adminDatabaseId: string | undefined = "ai-studio-alaacompany-f0eaaa0b-31d4-4643-9e86-314de25de0ae";
 
 try {
   const configPath = path.join(process.cwd(), "firebase-applet-config.json");
@@ -182,12 +245,40 @@ function verifyOrderTrackingToken(expectedToken: unknown, providedToken: unknown
   return crypto.timingSafeEqual(bufExp, bufProv);
 }
 
-// 🛡️ Safe Firestore executor (Suppresses noisy PERMISSION_DENIED warnings when Admin SDK is unlinked)
+// 🛡️ Safe Firestore executor (Suppresses noisy PERMISSION_DENIED warnings & activates a 10m circuit breaker on RESOURCE_EXHAUSTED quota caps)
+let serverFirestoreQuotaCooldownUntil = 0;
+let serverFirestoreQuotaLoggedOnce = false;
+
+function isServerFirestoreQuotaError(err: any): boolean {
+  if (!err) return false;
+  const code = err?.code;
+  const msg = String(err?.message || err || '').toLowerCase();
+  return (
+    code === 8 ||
+    code === 'resource-exhausted' ||
+    msg.includes('resource_exhausted') ||
+    msg.includes('quota limit exceeded') ||
+    msg.includes('quota exceeded') ||
+    msg.includes('free daily read units')
+  );
+}
+
 async function safeAdminDb<T>(fn: () => Promise<T>): Promise<T | null> {
+  if (Date.now() < serverFirestoreQuotaCooldownUntil) {
+    return null;
+  }
   try {
     return await fn();
   } catch (err: any) {
     if (err?.code === 7 || String(err?.message || '').includes('PERMISSION_DENIED')) {
+      return null;
+    }
+    if (isServerFirestoreQuotaError(err)) {
+      serverFirestoreQuotaCooldownUntil = Date.now() + 10 * 60 * 1000;
+      if (!serverFirestoreQuotaLoggedOnce) {
+        serverFirestoreQuotaLoggedOnce = true;
+        console.info("ℹ️ [Firestore Quota] Daily free read/write quota reached; pausing server Firestore reads for 10m and serving fallback/cached data.");
+      }
       return null;
     }
     console.warn("⚠️ [safeAdminDb] Operation failed:", err?.message || err);
@@ -195,7 +286,7 @@ async function safeAdminDb<T>(fn: () => Promise<T>): Promise<T | null> {
   }
 }
 
-// 🛡️ FRIENDLY SERVER ERROR SANITIZER (Ensures technical error signatures like FirebaseError, TypeError, 500, etc. are never exposed to clients)
+// 🛡️ FRIENDLY SERVER ERROR SANITIZER (Ensures technical error signatures, stack traces, and env details are never exposed to clients)
 function getFriendlyServerErrorMessage(err: any, fallbackMsg: string = "حدث خطأ مؤقت. يرجى المحاولة مرة أخرى."): string {
   if (!err) return fallbackMsg;
   const rawMsg = typeof err === 'string' ? err : (err.message || String(err));
@@ -211,13 +302,20 @@ function getFriendlyServerErrorMessage(err: any, fallbackMsg: string = "حدث �
     lower.includes('internal server error') ||
     lower.includes('failed to fetch') ||
     lower.includes('econnrefused') ||
+    lower.includes('enoent') ||
+    lower.includes('eaddrinuse') ||
+    lower.includes('api_key') ||
+    lower.includes('api key') ||
+    lower.includes('secret') ||
+    lower.includes('process.env') ||
     lower.includes('stack trace') ||
+    lower.includes('at /') ||
     lower.includes('uncaught') ||
     lower.includes('auth/internal-error') ||
     lower.includes('firestore/permission-denied') ||
     rawMsg.length > 150
   ) {
-    return "حدث خطأ مؤقت. يرجى المحاولة مرة أخرى.";
+    return fallbackMsg;
   }
 
   return rawMsg;
@@ -263,59 +361,103 @@ async function recordSecurityIncident(
   }
 }
 
-// 🛡️ IN-MEMORY CACHE FOR SECRETS (5 MINUTES TTL)
+// 🛡️ SINGLE SOURCE OF TRUTH: Firestore `settings/api_vault` (Priority #1) -> `process.env` (Runtime Fallback #2)
+// Secrets stay strictly server-side in Firestore Admin SDK + process memory (never written to plaintext files on disk).
+let runtimeVaultMemory: Record<string, string> = {};
+
+export function saveRuntimeVaultSecrets(updates: Record<string, any>): void {
+  for (const [k, v] of Object.entries(updates)) {
+    if (typeof v === "string" && v.trim().length > 0) {
+      runtimeVaultMemory[k] = v.trim();
+    }
+  }
+}
+
+const VAULT_META_KEYS = new Set(['lastUpdated', 'updatedBy', 'keyRotatedAt']);
+
+function isUsableSecretValue(name: string, val: unknown): val is string {
+  if (typeof val !== 'string') return false;
+  const trimmed = val.trim();
+  if (!trimmed) return false;
+  if (name === 'TELEGRAM_BOT_TOKEN' && !isValidTelegramBotToken(trimmed)) return false;
+  if (name === 'TELEGRAM_CHAT_ID' && !isValidTelegramChatId(trimmed)) return false;
+  return true;
+}
+
 interface SecretsCache {
   data: Record<string, string>;
   expiresAt: number;
 }
 let secretsCache: SecretsCache | null = null;
-let firestoreSecretsUnavailable = false;
+let firestoreSecretsUnavailableUntil = 0;
 
-export async function getSecret(name: string): Promise<string> {
-  // 1. Fast path: check process.env first (0ms latency, zero network overhead)
-  const envVal = process.env[name];
-  if (envVal) {
-    return envVal;
-  }
-
-  // 2. Check memory cache
+async function loadFirestoreVaultCached(): Promise<Record<string, string>> {
   const now = Date.now();
   if (secretsCache && secretsCache.expiresAt > now) {
-    return secretsCache.data[name] || '';
+    return secretsCache.data;
   }
 
-  // 3. If Firestore admin access was previously marked unavailable, avoid repeating failed network calls
-  if (firestoreSecretsUnavailable) {
-    return '';
+  if (firestoreSecretsUnavailableUntil > now) {
+    return runtimeVaultMemory;
   }
 
-  let firestoreSecrets: Record<string, string> = {};
+  const merged: Record<string, string> = {};
   try {
+    // Legacy read-only fallback underneath primary vault (migration compatibility)
+    const legacySnap = await safeAdminDb(() => adminDb.collection("private_config").doc("api_keys").get());
+    if (legacySnap && legacySnap.exists) {
+      const legacyData = legacySnap.data() || {};
+      for (const [k, v] of Object.entries(legacyData)) {
+        if (!VAULT_META_KEYS.has(k) && isUsableSecretValue(k, v)) {
+          merged[k] = v.trim();
+        }
+      }
+    }
+
+    // Primary Single Source of Truth: settings/api_vault (always overrides legacy docs)
     const vaultSnap = await safeAdminDb(() => adminDb.collection("settings").doc("api_vault").get());
     if (vaultSnap && vaultSnap.exists) {
-      firestoreSecrets = { ...firestoreSecrets, ...(vaultSnap.data() as Record<string, string>) };
-    }
-    const docSnap = await safeAdminDb(() => adminDb.collection("private_config").doc("api_keys").get());
-    if (docSnap && docSnap.exists) {
-      firestoreSecrets = { ...(docSnap.data() as Record<string, string>), ...firestoreSecrets };
+      const vaultData = vaultSnap.data() || {};
+      for (const [k, v] of Object.entries(vaultData)) {
+        if (!VAULT_META_KEYS.has(k) && isUsableSecretValue(k, v)) {
+          merged[k] = v.trim();
+        }
+      }
     }
   } catch (err: any) {
     if (err?.code === 7 || String(err?.message || '').includes('PERMISSION_DENIED')) {
-      firestoreSecretsUnavailable = true;
+      firestoreSecretsUnavailableUntil = now + 60 * 1000; // Retry after 60s instead of locking forever
     }
   }
 
+  // Merge in-memory runtime updates on top if present
+  const finalData: Record<string, string> = { ...merged, ...runtimeVaultMemory };
   secretsCache = {
-    data: firestoreSecrets,
-    expiresAt: now + 5 * 60 * 1000 // 5 minutes cache
+    data: finalData,
+    expiresAt: now + 15 * 60 * 1000 // 15 minutes TTL to conserve Firestore read quota
   };
+  return finalData;
+}
 
-  return firestoreSecrets[name] || '';
+export async function getSecret(name: string): Promise<string> {
+  // 1. Primary Single Source of Truth: Firestore `settings/api_vault` (cached 5m in memory)
+  const vaultData = await loadFirestoreVaultCached();
+  if (isUsableSecretValue(name, vaultData[name])) {
+    return vaultData[name].trim();
+  }
+
+  // 2. Runtime Environment Fallback: process.env (AI Studio Secrets / Cloud Run env vars)
+  const envVal = process.env[name];
+  if (isUsableSecretValue(name, envVal)) {
+    return envVal.trim();
+  }
+
+  return '';
 }
 
 export function clearSecretsCache() {
   secretsCache = null;
-  firestoreSecretsUnavailable = false;
+  firestoreSecretsUnavailableUntil = 0;
 }
 
 // 🚀 Cloudinary Lazy Client Initializer
@@ -347,6 +489,7 @@ process.on('unhandledRejection', (reason) => {
 
 async function startServer() {
   const app = express();
+  app.disable('x-powered-by');
   app.set('trust proxy', 1);
 
   let PORT = Number(process.env.PORT) || 3000;
@@ -363,26 +506,90 @@ async function startServer() {
   }
 
   // =========================================================================
-  // ⚡ 0. HTTP COMPRESSION (Gzip / Deflate / Brotli-compatible)
-  // Compresses HTML, JS, CSS, SVG, JSON responses; skips streaming / binary routes
+  // ⚡ 0. HTTP COMPRESSION (Brotli .br + Gzip / Deflate)
+  // Serves pre-compressed Brotli (.br) assets when available and compresses
+  // dynamic HTML, JS, CSS, SVG, JSON responses via compression middleware.
   // =========================================================================
+  app.use((req, res, next) => {
+    res.vary('Accept-Encoding');
+    const acceptEncoding = String(req.headers['accept-encoding'] || '');
+    if (
+      process.env.NODE_ENV === 'production' &&
+      /\bbr\b/.test(acceptEncoding) &&
+      (req.method === 'GET' || req.method === 'HEAD') &&
+      /\.(js|css|svg|json|html|txt|xml)$/i.test(req.path)
+    ) {
+      const candidateBrPath = path.join(process.cwd(), 'dist', req.path + '.br');
+      if (fs.existsSync(candidateBrPath)) {
+        const ext = path.extname(req.path).toLowerCase();
+        const mimeMap: Record<string, string> = {
+          '.js': 'application/javascript; charset=utf-8',
+          '.css': 'text/css; charset=utf-8',
+          '.svg': 'image/svg+xml',
+          '.json': 'application/json; charset=utf-8',
+          '.html': 'text/html; charset=utf-8',
+          '.txt': 'text/plain; charset=utf-8',
+          '.xml': 'application/xml; charset=utf-8',
+        };
+        if (mimeMap[ext]) {
+          res.setHeader('Content-Type', mimeMap[ext]);
+        }
+        res.setHeader('Content-Encoding', 'br');
+        if (req.path.startsWith('/assets/')) {
+          res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+        }
+        req.url = req.url + '.br';
+      }
+    }
+    next();
+  });
+
   app.use(compression({
     threshold: 1024,
+    level: 6,
     filter: (req, res) => {
       if (req.headers['x-no-compression']) return false;
       if (req.path.startsWith('/api/cloudinary/upload')) return false;
+      if (res.getHeader('Content-Encoding') === 'br') return false;
       return compression.filter(req, res);
     }
   }));
 
   // =========================================================================
-  // 🛡️ 1. PRODUCTION SECURITY HEADERS & HSTS MIDDLEWARE
+  // 🛡️ 1. PRODUCTION HTTPS ENFORCEMENT, SECURITY HEADERS & HSTS MIDDLEWARE
   // =========================================================================
   const isProdEnv = process.env.NODE_ENV === "production";
+
+  // Redirect plain HTTP to HTTPS (301) in production behind TLS-terminating proxy
+  app.use((req, res, next) => {
+    if (isProdEnv) {
+      const forwardedProto = String(req.headers["x-forwarded-proto"] || "").split(",")[0].trim().toLowerCase();
+      const host = req.get("host");
+      if (forwardedProto === "http" && host && !host.startsWith("localhost") && !host.startsWith("127.0.0.1")) {
+        return res.redirect(301, `https://${host}${req.originalUrl}`);
+      }
+    }
+    next();
+  });
 
   app.use((req, res, next) => {
     // X-Content-Type-Options: Prevents MIME-sniffing attacks
     res.setHeader("X-Content-Type-Options", "nosniff");
+
+    // X-Permitted-Cross-Domain-Policies: Prevents Adobe Flash/PDF cross-domain data loading
+    res.setHeader("X-Permitted-Cross-Domain-Policies", "none");
+
+    // Cross-Origin-Resource-Policy: Protects API responses from unauthorized cross-origin reads
+    if (req.path.startsWith("/api/")) {
+      res.setHeader("Cross-Origin-Resource-Policy", "same-origin");
+    }
+
+    // X-Frame-Options: Legacy clickjacking defense in production (preview iframe allowed in dev)
+    if (isProdEnv) {
+      res.setHeader("X-Frame-Options", "DENY");
+      // Strict-Transport-Security (HSTS): Enforce HTTPS strictly in production for 1 year
+      res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains; preload");
+    }
 
     // Cross-Origin-Opener-Policy: Allows OAuth popups while isolating window context
     res.setHeader("Cross-Origin-Opener-Policy", "same-origin-allow-popups");
@@ -390,21 +597,24 @@ async function startServer() {
     // Referrer-Policy: Prevents leaking sensitive URL info in referrer headers
     res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
 
-    // Strict-Transport-Security (HSTS): Enforce HTTPS in production for 1 year
-    res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains; preload");
-
-    // Permissions-Policy: Restrict sensitive browser APIs while allowing geolocation and payment
-    res.setHeader("Permissions-Policy", "camera=(self), microphone=(), geolocation=(self), payment=(self)");
+    // Permissions-Policy: Allow camera, microphone (for 3D HQ voice commands), geolocation, and payment on self
+    res.setHeader("Permissions-Policy", "camera=(self), microphone=(self), geolocation=(self), payment=(self)");
 
     // Content-Security-Policy (CSP): Production defense-in-depth policy
-    // No 'unsafe-eval', no bare 'https:', no 'unsafe-inline' in production script-src
+    // No 'unsafe-eval', no bare 'https:', no 'unsafe-inline' in production script-src, no plaintext ws: in production
     const scriptSrc = isProdEnv
-      ? "script-src 'self' blob: https://www.googletagmanager.com https://www.google-analytics.com https://connect.facebook.net https://maps.googleapis.com https://maps.google.com https://apis.google.com https://*.firebaseapp.com https://cdn.vapi.ai https://res.cloudinary.com https://cdnjs.cloudflare.com; "
-      : "script-src 'self' 'unsafe-inline' blob: https://www.googletagmanager.com https://www.google-analytics.com https://connect.facebook.net https://maps.googleapis.com https://maps.google.com https://apis.google.com https://*.firebaseapp.com https://cdn.vapi.ai https://res.cloudinary.com https://cdnjs.cloudflare.com; ";
+      ? "script-src 'self' blob: https://www.googletagmanager.com https://www.google-analytics.com https://connect.facebook.net https://maps.googleapis.com https://maps.google.com https://apis.google.com https://accounts.google.com https://www.google.com https://www.gstatic.com https://ssl.gstatic.com https://*.gstatic.com https://*.firebaseapp.com https://*.web.app https://cdn.vapi.ai https://res.cloudinary.com https://cdnjs.cloudflare.com; "
+      : "script-src 'self' 'unsafe-inline' blob: https://www.googletagmanager.com https://www.google-analytics.com https://connect.facebook.net https://maps.googleapis.com https://maps.google.com https://apis.google.com https://accounts.google.com https://www.google.com https://www.gstatic.com https://ssl.gstatic.com https://*.gstatic.com https://*.firebaseapp.com https://*.web.app https://cdn.vapi.ai https://res.cloudinary.com https://cdnjs.cloudflare.com; ";
+
+    const connectWsSrc = isProdEnv
+      ? "wss://*.firebaseio.com wss://*.vapi.ai"
+      : "wss: ws:";
 
     const frameAncestors = isProdEnv
       ? "frame-ancestors 'none'; "
       : "frame-ancestors 'self' https://*.google.com https://*.aistudio.google.com https://*.run.app http://localhost:*; ";
+
+    const upgradeInsecure = isProdEnv ? " upgrade-insecure-requests;" : "";
 
     res.setHeader(
       "Content-Security-Policy",
@@ -413,11 +623,13 @@ async function startServer() {
       "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdnjs.cloudflare.com; " +
       "img-src 'self' data: blob: https://images.unsplash.com https://placehold.co https://res.cloudinary.com https://*.googleapis.com https://*.gstatic.com https://*.google.com https://*.ggpht.com https://*.googleusercontent.com https://*.firebasestorage.app https://alaa-reklam.com; " +
       "font-src 'self' data: https://fonts.gstatic.com https://cdnjs.cloudflare.com; " +
-      "connect-src 'self' wss: ws: https://*.googleapis.com https://fonts.googleapis.com https://fonts.gstatic.com https://cdnjs.cloudflare.com https://images.unsplash.com https://placehold.co https://*.firebaseio.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com https://res.cloudinary.com https://api.cloudinary.com https://docs.google.com https://*.googleusercontent.com https://api.vapi.ai https://*.vapi.ai https://www.google-analytics.com https://api.frankfurter.app https://open.er-api.com; " +
-      "frame-src 'self' https://*.firebaseapp.com https://*.google.com; " +
+      `connect-src 'self' ${connectWsSrc} https://*.googleapis.com https://apis.google.com https://accounts.google.com https://www.google.com https://www.gstatic.com https://ssl.gstatic.com https://*.gstatic.com https://*.firebaseapp.com https://*.web.app https://fonts.googleapis.com https://fonts.gstatic.com https://cdnjs.cloudflare.com https://images.unsplash.com https://placehold.co https://*.firebaseio.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com https://firebaseinstallations.googleapis.com https://res.cloudinary.com https://api.cloudinary.com https://docs.google.com https://*.googleusercontent.com https://api.vapi.ai https://*.vapi.ai https://www.google-analytics.com https://api.frankfurter.app https://open.er-api.com; ` +
+      "frame-src 'self' https://*.firebaseapp.com https://*.web.app https://accounts.google.com https://*.google.com; " +
       frameAncestors +
+      "form-action 'self'; " +
       "object-src 'none'; " +
-      "base-uri 'self';"
+      "base-uri 'self';" +
+      upgradeInsecure
     );
 
     next();
@@ -474,17 +686,17 @@ async function startServer() {
 
   // =========================================================================
   // 🍪 3. SESSION & COOKIE SECURITY ENFORCEMENT
-  // Automatically attaches 'Secure', 'HttpOnly', and 'SameSite=Lax' to all cookies
+  // Enforces 'Secure', 'HttpOnly', and 'SameSite=Lax' on server cookies without accidental downgrade
   // =========================================================================
   app.use((req, res, next) => {
     const originalCookie = res.cookie.bind(res);
     res.cookie = (name: string, val: any, options?: express.CookieOptions) => {
       const secureOptions: express.CookieOptions = {
-        secure: true,
-        httpOnly: true,
-        sameSite: 'lax',
         maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days default
-        ...(options || {})
+        ...(options || {}),
+        secure: isProdEnv ? true : (options?.secure ?? true),
+        httpOnly: true,
+        sameSite: options?.sameSite ?? 'lax',
       };
       return originalCookie(name, val, secureOptions);
     };
@@ -532,6 +744,10 @@ async function startServer() {
 
       let record = store.get(key);
       if (!record || now > record.resetTime) {
+        if (!record && store.size >= 10000) {
+          const oldestKey = store.keys().next().value;
+          if (oldestKey) store.delete(oldestKey);
+        }
         record = { count: 1, resetTime: now + options.windowMs };
         store.set(key, record);
       } else {
@@ -629,6 +845,114 @@ async function startServer() {
     message: "تم تجاوز الحد المسموح به لتجربة الكوبونات (10 محاولات في الدقيقة). يرجى الانتظار قليلاً."
   });
 
+  const orderTrackRateLimiter = createRateLimiter({
+    bucketName: "order_track",
+    windowMs: 60 * 1000, // 1 minute
+    max: 30, // max 30 order tracking / payment status lookups per minute per IP
+    message: "تم تجاوز الحد المسموح به لطلبات تتبع الطلبات. يرجى الانتظار دقيقة واحدة."
+  });
+
+  const paymentStartRateLimiter = createRateLimiter({
+    bucketName: "payment_start",
+    windowMs: 5 * 60 * 1000, // 5 minutes
+    max: 20, // max 20 payment initiation attempts per 5 minutes per IP
+    message: "تم تجاوز الحد المسموح به لمحاولات بدء الدفع. يرجى الانتظار بضع دقائق."
+  });
+
+  const vitalsRateLimiter = createRateLimiter({
+    bucketName: "observability_vitals",
+    windowMs: 60 * 1000, // 1 minute
+    max: 30, // max 30 web vital beacons per minute per IP
+    message: "Too many performance beacons."
+  });
+
+  const RELEASE_VERSION =
+    String(process.env.RELEASE_VERSION || process.env.K_REVISION || process.env.npm_package_version || '1.0.0').slice(0, 64);
+
+  const observabilityStore = new ObservabilityStore();
+
+  // 📊 Structured API Request Telemetry, Latency Tracking & 5xx Spike Alert Middleware
+  app.use("/api", (req, res, next) => {
+    const startNs = process.hrtime.bigint();
+    const requestId =
+      (typeof req.headers['x-request-id'] === 'string' && /^[a-zA-Z0-9_-]{4,64}$/.test(req.headers['x-request-id']))
+        ? req.headers['x-request-id']
+        : crypto.randomBytes(6).toString('hex');
+    res.setHeader('X-Request-Id', requestId);
+
+    res.on('finish', () => {
+      const durationMs = Number(process.hrtime.bigint() - startNs) / 1_000_000;
+      const status = res.statusCode;
+      const routePath = req.originalUrl || req.url || '/';
+
+      const { spikeTriggered } = observabilityStore.recordApiRequest({
+        method: req.method,
+        path: routePath,
+        status,
+        durationMs,
+        requestId,
+        errorMessage: typeof res.locals?.errorMessage === 'string' ? res.locals.errorMessage : undefined,
+      });
+
+      if (status >= 500) {
+        logStructured('error', 'API_SERVER_ERROR', {
+          requestId,
+          method: req.method,
+          path: routePath.split('?')[0],
+          status,
+          durationMs: Math.round(durationMs * 10) / 10,
+          release: RELEASE_VERSION,
+        });
+      } else if (durationMs >= 1500) {
+        logStructured('warn', 'API_SLOW_REQUEST', {
+          requestId,
+          method: req.method,
+          path: routePath.split('?')[0],
+          status,
+          durationMs: Math.round(durationMs * 10) / 10,
+        });
+      }
+
+      if (spikeTriggered) {
+        logStructured('critical', 'API_5XX_ERROR_SPIKE', {
+          ...spikeTriggered,
+          release: RELEASE_VERSION,
+        });
+        // Dispatch automated admin alert via Resend if configured (non-blocking, cooldown-protected)
+        const alertEmail = process.env.ADMIN_ALERT_EMAIL || 'fotoalaa21@gmail.com';
+        void sendResendEmail({
+          to: alertEmail,
+          subject: `[ALERT] Alaa Reklam — ${spikeTriggered.countInWindow} Server Errors (5xx) Detected`,
+          html: `
+            <div style="font-family: Arial, sans-serif; padding: 16px; border: 1px solid #fecaca; border-radius: 8px; background: #fef2f2;">
+              <h2 style="color: #b91c1c; margin: 0 0 12px;">⚠️ Server Error Spike Detected</h2>
+              <p><strong>Count:</strong> ${spikeTriggered.countInWindow} errors in the last ${spikeTriggered.windowMinutes} minutes</p>
+              <p><strong>Latest Route:</strong> <code>${escapeHtmlUtil(spikeTriggered.latestRoute)}</code> (HTTP ${spikeTriggered.latestStatus})</p>
+              <p><strong>Release:</strong> <code>${escapeHtmlUtil(RELEASE_VERSION)}</code></p>
+              <p><strong>Time:</strong> ${escapeHtmlUtil(spikeTriggered.timestamp)}</p>
+            </div>
+          `,
+          tag: '5xx-spike-alert',
+        }).catch(() => {});
+
+        // Dispatch instant Telegram critical alert if configured (non-blocking, cooldown-protected)
+        void sendAdminTelegramAlert(
+          formatErrorSpikeTelegramMessage({
+            countInWindow: spikeTriggered.countInWindow,
+            windowMinutes: spikeTriggered.windowMinutes,
+            latestRoute: spikeTriggered.latestRoute,
+            latestStatus: spikeTriggered.latestStatus,
+            release: RELEASE_VERSION,
+            timestamp: spikeTriggered.timestamp,
+          }),
+          '5xx-spike-alert'
+        ).catch(() => {});
+      }
+    });
+
+    next();
+  });
+
   // Apply Global API rate limiter to all /api/* routes
   app.use("/api", globalApiRateLimiter);
 
@@ -642,6 +966,7 @@ async function startServer() {
     '/api/ai/localize-and-proofread-products',
     '/api/ai/full-product-generate',
     '/api/ai/enhance-product-field',
+    '/api/ai/generate-catalog-photos',
     '/api/admin/ai-featured-advisor'
   ]);
 
@@ -676,7 +1001,7 @@ async function startServer() {
           if (idToken) {
             try {
               const decoded = await adminAuth.verifyIdToken(idToken);
-              const role = resolveUserRole(decoded);
+              const role = await resolveUserRoleWithDbFallback(decoded);
               if (decoded.admin === true || role === 'super_admin' || role === 'sales' || role === 'content_manager') {
                 authorized = true;
                 (req as any).user = decoded;
@@ -710,8 +1035,8 @@ async function startServer() {
         }
         try {
           const decoded = await adminAuth.verifyIdToken(idToken);
-          const role = resolveUserRole(decoded);
-          const isAllowed = decoded.admin === true || ['super_admin', 'admin', 'content_manager', 'sales', 'finance'].includes(role);
+          const role = await resolveUserRoleWithDbFallback(decoded);
+          const isAllowed = decoded.admin === true || Boolean(role && ['super_admin', 'content_manager', 'sales', 'finance'].includes(role));
           if (!isAllowed) {
             return res.status(403).json({ error: "غير مصرح: لا تملك صلاحية استخدام أدوات قراءة الفواتير." });
           }
@@ -729,7 +1054,7 @@ async function startServer() {
 
       if (req.path === '/api/contact-submit') {
         return express.json({
-          limit: '15mb',
+          limit: '8mb',
           verify: (req: any, _res: any, buf: Buffer) => {
             req.rawBody = buf;
           }
@@ -791,7 +1116,7 @@ async function startServer() {
         }
       } catch {}
     }
-    if (decoded?.email && decoded.email.toLowerCase().trim() === 'fotoalaa21@gmail.com' && decoded.email_verified !== false) {
+    if (decoded?.email && decoded.email.toLowerCase().trim() === 'fotoalaa21@gmail.com' && decoded.email_verified === true) {
       return 'super_admin';
     }
     return null;
@@ -915,7 +1240,7 @@ async function startServer() {
     }
     try {
       const decoded = await adminAuth.verifyIdToken(idToken);
-      const userRole = resolveUserRole(decoded);
+      const userRole = await resolveUserRoleWithDbFallback(decoded);
 
       if (!userRole) {
         res.status(403).json({ error: "Forbidden. Admin or Staff privileges required." });
@@ -946,7 +1271,1497 @@ async function startServer() {
     } catch {
       firestore = "denied";
     }
-    res.json({ status: "ok", firestore, timestamp: new Date().toISOString() });
+    res.json({
+      status: "ok",
+      firestore,
+      uptimeSec: Math.round(process.uptime()),
+      release: RELEASE_VERSION,
+      timestamp: new Date().toISOString(),
+    });
+  });
+
+  // Public rate-limited Core Web Vitals ingestion endpoint (strictly schema-validated, bounded memory)
+  app.post("/api/observability/vitals", vitalsRateLimiter, (req, res) => {
+    const rawSize = JSON.stringify(req.body || {}).length;
+    if (rawSize > 2048) {
+      return res.status(413).json({ error: "Payload too large." });
+    }
+    const validation = validateWebVitalPayload(req.body);
+    if (!validation.valid) {
+      return res.status(400).json({ error: (validation as { valid: false; error: string }).error });
+    }
+    observabilityStore.recordWebVital(validation.sample);
+    return res.status(204).end();
+  });
+
+  // Server-side Telegram alert helper (reads private credentials strictly from server env/vault)
+  async function sendAdminTelegramAlert(htmlMessage: string, tag: string = 'general') {
+    try {
+      const botToken = (await getSecret('TELEGRAM_BOT_TOKEN')) || process.env.TELEGRAM_BOT_TOKEN;
+      const chatId = (await getSecret('TELEGRAM_CHAT_ID')) || process.env.TELEGRAM_CHAT_ID;
+      const result = await dispatchTelegramMessage({ botToken, chatId, htmlMessage });
+      if (!result.sent && result.reason !== 'not_configured' && tag !== 'admin-test') {
+        logStructured('info', 'TELEGRAM_ALERT_SKIPPED', { tag, reason: result.reason });
+      }
+      return result;
+    } catch {
+      return { sent: false, reason: 'unexpected_error' };
+    }
+  }
+
+  // Cached Telegram Bot Username + Background Long-Polling Customer Service Worker
+  let cachedTelegramBotUsername = '';
+  let telegramPollingActive = false;
+  let telegramUpdateOffset = 0;
+  let telegramWebhookClearedForToken = '';
+
+  async function resolveTelegramBotUsername(): Promise<string> {
+    if (cachedTelegramBotUsername) return cachedTelegramBotUsername;
+    const botToken = (await getSecret('TELEGRAM_BOT_TOKEN')) || process.env.TELEGRAM_BOT_TOKEN || '';
+    if (!isValidTelegramBotToken(botToken)) return '';
+    const uname = await fetchTelegramBotUsername(botToken);
+    if (uname) cachedTelegramBotUsername = uname;
+    return cachedTelegramBotUsername;
+  }
+
+  // Live Store Database Reader for Telegram Bot (Admin SDK primary; Web SDK public-read fallback)
+  async function fetchLiveFirestoreCatalogForBot(): Promise<{ products?: Product[]; categories?: Category[] } | null> {
+    const result: { products?: Product[]; categories?: Category[] } = {};
+    try {
+      const prodSnap = await safeAdminDb(() => adminDb.collection("products").get());
+      if (prodSnap && !prodSnap.empty) {
+        const list: Product[] = [];
+        prodSnap.forEach((d) => list.push({ id: Number(d.id) || (d.data() as any)?.id, ...(d.data() as any) }));
+        result.products = list;
+      } else if (webServerDb) {
+        const webSnap = await webGetDocs(webCollection(webServerDb, "products"));
+        const list: Product[] = [];
+        webSnap.forEach((d) => list.push({ id: Number(d.id) || (d.data() as any)?.id, ...(d.data() as any) }));
+        if (list.length > 0) result.products = list;
+      }
+    } catch {
+      // Fallback handled by loadLiveStoreCatalog
+    }
+
+    try {
+      const catSnap = await safeAdminDb(() => adminDb.collection("categories").get());
+      if (catSnap && !catSnap.empty) {
+        const list: Category[] = [];
+        catSnap.forEach((d) => list.push({ id: Number(d.id) || (d.data() as any)?.id, ...(d.data() as any) }));
+        result.categories = list;
+      } else if (webServerDb) {
+        const webCatSnap = await webGetDocs(webCollection(webServerDb, "categories"));
+        const list: Category[] = [];
+        webCatSnap.forEach((d) => list.push({ id: Number(d.id) || (d.data() as any)?.id, ...(d.data() as any) }));
+        if (list.length > 0) result.categories = list;
+      }
+    } catch {
+      // Fallback handled by loadLiveStoreCatalog
+    }
+
+    return result;
+  }
+
+  async function handleIncomingTelegramCustomerUpdate(botToken: string, update: any) {
+    try {
+      const msg = update?.message || update?.edited_message;
+      const callbackQuery = update?.callback_query;
+      const chatIdRaw = msg?.chat?.id ?? callbackQuery?.message?.chat?.id;
+      if (chatIdRaw === undefined || chatIdRaw === null) return;
+      const chatId = String(chatIdRaw);
+      if (!isValidTelegramChatId(chatId)) return;
+
+      if (callbackQuery?.id) {
+        void answerTelegramCallbackQuery(botToken, String(callbackQuery.id));
+      }
+
+      const contactPhone = msg?.contact?.phone_number ? String(msg.contact.phone_number).trim() : '';
+      const rawText = String(msg?.text ?? callbackQuery?.data ?? '').trim().slice(0, 800);
+      if (!rawText && !contactPhone) return;
+
+      const senderName = String(
+        msg?.from?.first_name || callbackQuery?.from?.first_name || msg?.contact?.first_name || 'عميلنا العزيز'
+      ).slice(0, 80);
+      const senderUsername = String(
+        msg?.from?.username || callbackQuery?.from?.username || ''
+      ).slice(0, 80);
+
+      const primaryAdminChatId =
+        (await getSecret('TELEGRAM_CHAT_ID')) || process.env.TELEGRAM_CHAT_ID || '';
+      const staffJson = await getSecret('TELEGRAM_STAFF_DIRECTORY_JSON');
+      if (staffJson && getTelegramStaffDirectory().length === 0) {
+        try {
+          setTelegramStaffDirectory(JSON.parse(staffJson));
+        } catch {
+          // Non-fatal
+        }
+      }
+      const regUsersJson = await getSecret('TELEGRAM_REGISTERED_USERS_JSON');
+      if (regUsersJson && getTelegramRegisteredUsers().length === 0) {
+        try {
+          setTelegramRegisteredUsers(JSON.parse(regUsersJson));
+        } catch {
+          // Non-fatal
+        }
+      }
+
+      const deviceLanguageCode = String(
+        msg?.from?.language_code || callbackQuery?.from?.language_code || ''
+      )
+        .trim()
+        .toLowerCase();
+      autoSyncCustomerDeviceLang(chatId, deviceLanguageCode, rawText);
+      const session = getCustomerSession(chatId, deviceLanguageCode);
+      const isNewCustomerFirstSeen = !getTelegramRegisteredUsers().some((u) => u.chatId === chatId);
+      const registeredRecord = upsertTelegramRegisteredUser({
+        chatId,
+        name: senderName,
+        username: senderUsername,
+        phone: contactPhone || undefined,
+        lang: session.lang,
+        primaryAdminChatId,
+      });
+      saveRuntimeVaultSecrets({
+        TELEGRAM_REGISTERED_USERS_JSON: JSON.stringify(getTelegramRegisteredUsers()),
+      });
+      void safeAdminDb(() =>
+        adminDb
+          .collection('telegram_customers')
+          .doc(chatId)
+          .set(
+            {
+              ...registeredRecord,
+              source: 'telegram_bot',
+              updatedAt: new Date().toISOString(),
+            },
+            { merge: true }
+          )
+      ).catch(() => {});
+
+      const userRoleInfo = classifyTelegramUser(chatId, primaryAdminChatId);
+      const isStaff = userRoleInfo.isStaffOrAdmin;
+      const siteUrl = process.env.SITE_URL || 'https://alaa-reklam.com';
+
+      const mainMenuMarkup = buildMainMenuKeyboard(session.lang, isStaff, siteUrl);
+
+      // 0. /myid or /id command: returns caller's Telegram Chat ID and current classification (Manager / Staff / Customer)
+      if (/^\/(myid|id|whoami)(\s+.*)?$/i.test(rawText)) {
+        await dispatchTelegramMessage({
+          botToken,
+          chatId,
+          htmlMessage: [
+            `🆔 <b>معرّف حسابك في تيليجرام (Telegram Chat ID):</b>`,
+            `<code>${escapeTelegramHtml(chatId)}</code>`,
+            ``,
+            `👤 <b>الاسم:</b> ${escapeTelegramHtml(senderName)}`,
+            registeredRecord.phone ? `📞 <b>رقم الجوال المسجل:</b> <code>${escapeTelegramHtml(registeredRecord.phone)}</code>` : '',
+            `🛡️ <b>تصنيف الحساب والصلاحية في النظام:</b> <b>${escapeTelegramHtml(userRoleInfo.roleLabelAr)}</b>`,
+            ``,
+            `💡 <i>إذا كنت موظفاً في شركة علاء ريكلام، يمكن للمدير العام تفعيل صلاحيتك أو إيقافها بنقرة واحدة من لوحة تحكم المتجر.</i>`,
+          ]
+            .filter(Boolean)
+            .join('\n'),
+          replyMarkup: mainMenuMarkup,
+        });
+        return;
+      }
+
+      // 1. /start or Main Menu (`CMD_MENU` / `CMD_WELCOME`)
+      if (/^\/start(\s+.*)?$/i.test(rawText) || rawText === 'CMD_WELCOME' || rawText === 'CMD_MENU' || /^\/menu$/i.test(rawText)) {
+        session.mode = 'idle';
+        if (isNewCustomerFirstSeen && primaryAdminChatId && primaryAdminChatId !== chatId) {
+          void dispatchTelegramMessage({
+            botToken,
+            chatId: primaryAdminChatId,
+            htmlMessage: [
+              `🎉 <b>زبون جديد دخل البوت وتم تسجيله تلقائياً كعميل في المتجر!</b>`,
+              ``,
+              `👤 <b>الاسم:</b> ${escapeTelegramHtml(registeredRecord.name)}`,
+              registeredRecord.username ? `🔗 <b>اليوزر:</b> @${escapeTelegramHtml(registeredRecord.username)}` : '',
+              `🆔 <b>معرّف العميل (Chat ID):</b> <code>${escapeTelegramHtml(chatId)}</code>`,
+            ]
+              .filter(Boolean)
+              .join('\n'),
+          });
+        }
+
+        const startArg = rawText.replace(/^\/start\s*/i, '').trim();
+        if (startArg && startArg.length >= 3 && !['CMD_WELCOME', 'CMD_MENU', '/menu'].includes(startArg)) {
+          await lookupAndBindCustomerOrderOnTelegram(botToken, chatId, startArg);
+          return;
+        }
+
+        const welcomeHtml = buildWelcomeHtml(senderName, session.lang, isStaff, siteUrl);
+        await dispatchTelegramMessage({
+          botToken,
+          chatId,
+          htmlMessage: welcomeHtml,
+          replyMarkup: mainMenuMarkup,
+        });
+        return;
+      }
+
+      // 2. Language Switcher (`CMD_LANG`, `LANG_AR`, `LANG_TR`, `LANG_EN`)
+      if (rawText === 'CMD_LANG' || /^\/lang$/i.test(rawText)) {
+        session.mode = 'idle';
+        await dispatchTelegramMessage({
+          botToken,
+          chatId,
+          htmlMessage: [
+            `🌐 <b>اختر لغة البوت المفضلة لديك:</b>`,
+            `🇹🇷 <b>Lütfen tercih ettiğiniz dili seçin:</b>`,
+            `🇬🇧 <b>Please select your preferred language:</b>`,
+          ].join('\n'),
+          replyMarkup: {
+            inline_keyboard: [
+              [
+                { text: '🇸🇦 العربية', callback_data: 'LANG_AR' },
+                { text: '🇹🇷 Türkçe', callback_data: 'LANG_TR' },
+                { text: '🇬🇧 English', callback_data: 'LANG_EN' },
+              ],
+              [{ text: '🏠 القائمة الرئيسية / Ana Menü / Main Menu', callback_data: 'CMD_MENU' }],
+            ],
+          },
+        });
+        return;
+      }
+
+      if (rawText === 'LANG_AR' || rawText === 'LANG_TR' || rawText === 'LANG_EN') {
+        const nextLang: BotLang = rawText === 'LANG_TR' ? 'tr' : rawText === 'LANG_EN' ? 'en' : 'ar';
+        setCustomerLang(chatId, nextLang);
+        const updatedMarkup = buildMainMenuKeyboard(nextLang, isStaff, siteUrl);
+        const confirmText =
+          nextLang === 'tr'
+            ? `✅ <b>Dil Türkçe olarak ayarlandı!</b>\n\n${buildWelcomeHtml(senderName, nextLang, isStaff, siteUrl)}`
+            : nextLang === 'en'
+            ? `✅ <b>Language set to English!</b>\n\n${buildWelcomeHtml(senderName, nextLang, isStaff, siteUrl)}`
+            : `✅ <b>تم ضبط لغة البوت إلى العربية!</b>\n\n${buildWelcomeHtml(senderName, nextLang, isStaff, siteUrl)}`;
+        await dispatchTelegramMessage({
+          botToken,
+          chatId,
+          htmlMessage: confirmText,
+          replyMarkup: updatedMarkup,
+        });
+        return;
+      }
+
+      // 3-A. Best Sellers & Business Savings Packages (`CMD_BESTSELLERS`, `/offers`)
+      if (rawText === 'CMD_BESTSELLERS' || /^\/offers$/i.test(rawText)) {
+        session.mode = 'idle';
+        const catalog = await loadLiveStoreCatalog(fetchLiveFirestoreCatalogForBot);
+        const payload = buildBestsellersPayload(catalog, session.lang, siteUrl);
+        await dispatchTelegramMessage({
+          botToken,
+          chatId,
+          htmlMessage: payload.html,
+          replyMarkup: payload.replyMarkup,
+        });
+        return;
+      }
+
+      // 3-B. Store Sections & Live Catalog (`CMD_CATS`, `CMD_CATALOG`, `CAT_<umbrellaId>`)
+      if (rawText === 'CMD_CATS' || rawText === 'CMD_CATALOG' || /^\/categories$/i.test(rawText)) {
+        session.mode = 'idle';
+        const catalog = await loadLiveStoreCatalog(fetchLiveFirestoreCatalogForBot);
+        const payload = buildCategoriesMenuPayload(catalog, session.lang);
+        await dispatchTelegramMessage({
+          botToken,
+          chatId,
+          htmlMessage: payload.html,
+          replyMarkup: payload.replyMarkup,
+        });
+        return;
+      }
+
+      const catMatch = rawText.match(/^CAT_(\d+)$/);
+      if (catMatch) {
+        session.mode = 'idle';
+        const umbrellaId = Number(catMatch[1]);
+        const catalog = await loadLiveStoreCatalog(fetchLiveFirestoreCatalogForBot);
+        const payload = buildUmbrellaProductsPayload(umbrellaId, catalog, session.lang, siteUrl);
+        await dispatchTelegramMessage({
+          botToken,
+          chatId,
+          htmlMessage: payload.html,
+          replyMarkup: payload.replyMarkup,
+        });
+        return;
+      }
+
+      // 3-C. Interactive Product Photo Card (`PROD_<productId>`)
+      const prodMatch = rawText.match(/^PROD_(\d+)$/);
+      if (prodMatch) {
+        session.mode = 'idle';
+        const productId = Number(prodMatch[1]);
+        const catalog = await loadLiveStoreCatalog(fetchLiveFirestoreCatalogForBot);
+        const card = buildProductPhotoCardPayload(productId, catalog, session.lang, siteUrl);
+        if (card) {
+          await dispatchTelegramPhoto({
+            botToken,
+            chatId,
+            photoUrl: card.photoUrl,
+            htmlCaption: card.htmlCaption,
+            replyMarkup: card.replyMarkup,
+          });
+          return;
+        }
+      }
+
+      // 4. Product & Service Search (`CMD_SEARCH`)
+      if (rawText === 'CMD_SEARCH' || /^\/search$/i.test(rawText)) {
+        session.mode = 'awaiting_search';
+        const promptHtml =
+          session.lang === 'tr'
+            ? [
+                `🔍 <b>Ürün veya Hizmet Arama</b>`,
+                `Aramak istediğiniz ürünün adını yazıp gönderin (Örn: <code>Kartvizit</code>, <code>Tabela</code>, <code>Branda</code>, <code>Pleksi</code>, <code>Kutu</code>, <code>Bayrak</code>):`,
+              ].join('\n')
+            : session.lang === 'en'
+            ? [
+                `🔍 <b>Search Products & Services</b>`,
+                `Type the product or service keyword now (e.g., <code>Business Cards</code>, <code>Banner</code>, <code>Acrylic</code>, <code>Boxes</code>, <code>Kartvizit</code>):`,
+              ].join('\n')
+            : [
+                `🔍 <b>البحث الفوري عن منتج أو خدمة في المتجر:</b>`,
+                `اكتب الآن اسم المنتج أو الكلمة المفتاحية بالعربية أو التركية (مثال: <code>كروت</code>، <code>بانر</code>، <code>أكريليك</code>، <code>علب</code>، <code>فلاير</code>، <code>kartvizit</code>):`,
+              ].join('\n');
+        await dispatchTelegramMessage({
+          botToken,
+          chatId,
+          htmlMessage: promptHtml,
+          replyMarkup: {
+            inline_keyboard: [[{ text: session.lang === 'tr' ? '🏠 Ana Menü' : session.lang === 'en' ? '🏠 Main Menu' : '🏠 القائمة الرئيسية', callback_data: 'CMD_MENU' }]],
+          },
+        });
+        return;
+      }
+
+      // 5. Request Price Quote (`CMD_QUOTE` or `QUOTE_CAT_<umbrellaId>`)
+      const quoteCatMatch = rawText.match(/^QUOTE_CAT_(\d+)$/);
+      if (rawText === 'CMD_QUOTE' || quoteCatMatch || /^\/quote$/i.test(rawText)) {
+        session.mode = 'awaiting_quote';
+        if (quoteCatMatch) {
+          session.selectedUmbrellaId = Number(quoteCatMatch[1]);
+        } else {
+          session.selectedUmbrellaId = undefined;
+        }
+        const selectedUmbrella = session.selectedUmbrellaId
+          ? OFFICIAL_UMBRELLAS.find((u) => u.umbrellaId === session.selectedUmbrellaId)
+          : undefined;
+        const sectionBadge = selectedUmbrella
+          ? `\n📁 <b>${session.lang === 'tr' ? 'Seçilen Bölüm' : session.lang === 'en' ? 'Selected Section' : 'القسم المختار'}:</b> ${escapeTelegramHtml(getUmbrellaTitle(selectedUmbrella, session.lang))}`
+          : '';
+
+        const quotePromptHtml =
+          session.lang === 'tr'
+            ? [
+                `📝 <b>Hızlı Fiyat Teklifi Talebi</b>${sectionBadge}`,
+                ``,
+                `Lütfen aşağıdaki bilgileri tek bir mesajda yazıp gönderin:`,
+                `1️⃣ <b>İstediğiniz Ürün / Hizmet</b> (Örn: Işıklı Pleksi Tabela / 1000 Adet Kartvizit)`,
+                `2️⃣ <b>Ölçü ve Adet</b> (Örn: 200x100 cm, 2 adet)`,
+                `3️⃣ <b>Telefon Numaranız</b> (Örn: 0536...)`,
+                ``,
+                `⚡ <i>Mesajınız anında satış ve üretim ekibimize iletilecektir!</i>`,
+              ].join('\n')
+            : session.lang === 'en'
+            ? [
+                `📝 <b>Request an Instant Price Quote</b>${sectionBadge}`,
+                ``,
+                `Please send your quote details in a single message:`,
+                `1️⃣ <b>Product / Service Name</b> (e.g., 3D LED Acrylic Sign / 1,000 Business Cards)`,
+                `2️⃣ <b>Dimensions & Quantity</b> (e.g., 200x100 cm, 2 pcs)`,
+                `3️⃣ <b>Your Phone Number</b> (e.g., 0536...)`,
+                ``,
+                `⚡ <i>Your request will be forwarded immediately to our sales & production team!</i>`,
+              ].join('\n')
+            : [
+                `📝 <b>طلب عرض سعر فوري — مطبعة علاء ريكلام</b>${sectionBadge}`,
+                ``,
+                `أرسل الآن تفاصيل طلبك في رسالة واحدة تتضمن:`,
+                `1️⃣ <b>اسم المنتج أو الخدمة المطلوبة</b> (مثال: لوحة حروف بارزة أكريليك / كروت شخصية / بانر)`,
+                `2️⃣ <b>المقاس والكمية</b> (مثال: 200×100 سم — عدد 2)`,
+                `3️⃣ <b>رقم جوالك للتواصل</b> (مثال: 0536...)`,
+                ``,
+                `⚡ <i>سيتم تحويل طلبك فوراً إلى مدير المبيعات والورشة لإرسال السعر النهائي لك!</i>`,
+              ].join('\n');
+
+        await dispatchTelegramMessage({
+          botToken,
+          chatId,
+          htmlMessage: quotePromptHtml,
+          replyMarkup: {
+            inline_keyboard: [[{ text: session.lang === 'tr' ? '🏠 İptal / Ana Menü' : session.lang === 'en' ? '🏠 Cancel / Main Menu' : '🏠 إلغاء والعودة للقائمة الرئيسية', callback_data: 'CMD_MENU' }]],
+          },
+        });
+        return;
+      }
+
+      // 6. Order Tracking (`CMD_TRACK`)
+      if (rawText === 'CMD_TRACK' || /^\/track$/i.test(rawText)) {
+        session.mode = 'awaiting_track';
+        await dispatchTelegramMessage({
+          botToken,
+          chatId,
+          htmlMessage:
+            session.lang === 'tr'
+              ? [
+                  `📦 <b>Sipariş Takibi ve Canlı Bildirimler</b>`,
+                  `Lütfen <b>Sipariş Numaranızı</b> (Örn: <code>ORD-...</code>) veya sipariş verirken kullandığınız <b>Telefon Numaranızı</b> (Örn: <code>0536...</code>) gönderin:`,
+                ].join('\n')
+              : session.lang === 'en'
+              ? [
+                  `📦 <b>Order Status Tracking & Live Alerts</b>`,
+                  `Please send your <b>Order ID</b> (e.g., <code>ORD-...</code>) or the <b>Phone Number</b> used when placing the order:`,
+                ].join('\n')
+              : [
+                  `📦 <b>تتبع حالة الطلب وتفعيل الإشعارات الفورية:</b>`,
+                  `أرسل الآن <b>رقم طلبك</b> (مثال: <code>ORD-...</code>) أو <b>رقم الجوال</b> المسجل في الطلب (مثال: <code>0536...</code>)، وسأعرض لك مرحلة الطلب الحالية وأربطه بحسابك تلقائياً!`,
+                ].join('\n'),
+          replyMarkup: {
+            inline_keyboard: [[{ text: session.lang === 'tr' ? '🏠 Ana Menü' : session.lang === 'en' ? '🏠 Main Menu' : '🏠 القائمة الرئيسية', callback_data: 'CMD_MENU' }]],
+          },
+        });
+        return;
+      }
+
+      // 7. Contact Info (`CMD_CONTACT`)
+      if (rawText === 'CMD_CONTACT' || /^\/contact$/i.test(rawText)) {
+        session.mode = 'idle';
+        await dispatchTelegramMessage({
+          botToken,
+          chatId,
+          htmlMessage: [
+            `📍 <b>مطبعة ووكالة علاء ريكلام — ALAA REKLAM</b>`,
+            ``,
+            `🏢 <b>العنوان / Adres:</b> <code>${escapeTelegramHtml(CONTACT_INFO.address)}</code>`,
+            `📞 <b>الهاتف / واتساب:</b> <a href="https://wa.me/${escapeTelegramHtml(CONTACT_INFO.whatsapp)}">+${escapeTelegramHtml(CONTACT_INFO.phone)}</a>`,
+            `📧 <b>البريد / E-posta:</b> <code>${escapeTelegramHtml(CONTACT_INFO.email)}</code>`,
+            `📸 <b>إنستغرام:</b> <code>${escapeTelegramHtml(CONTACT_INFO.instagram)}</code>`,
+            `🌐 <b>الموقع الإلكتروني:</b> <a href="${escapeTelegramHtml(siteUrl)}">فتح المتجر الإلكتروني</a>`,
+          ].join('\n'),
+          replyMarkup: mainMenuMarkup,
+        });
+        return;
+      }
+
+      // 8. Admin & Staff Control Panel (`CMD_ADMIN`, `ADM_REFRESH`, `ADM_QUOTES`)
+      if (rawText === 'CMD_ADMIN' || rawText === 'ADM_REFRESH' || rawText === 'ADM_QUOTES' || /^\/admin$/i.test(rawText)) {
+        if (!isStaff) {
+          await dispatchTelegramMessage({
+            botToken,
+            chatId,
+            htmlMessage: `⛔ <b>عذراً، هذه اللوحة مخصصة للمدير والموظفين المعتمدين فقط.</b>`,
+            replyMarkup: mainMenuMarkup,
+          });
+          return;
+        }
+
+        const forceRefresh = rawText === 'ADM_REFRESH';
+        const catalog = await loadLiveStoreCatalog(fetchLiveFirestoreCatalogForBot, forceRefresh);
+        const quotes = getRecentTelegramQuotes();
+
+        if (rawText === 'ADM_QUOTES') {
+          const quotesList =
+            quotes.length > 0
+              ? quotes
+                  .slice(0, 8)
+                  .map(
+                    (q, i) =>
+                      `${i + 1}. <b>#${escapeTelegramHtml(q.id)}</b> — ${escapeTelegramHtml(q.customerName)} (${q.username ? '@' + escapeTelegramHtml(q.username) : 'ID:' + escapeTelegramHtml(q.chatId)})\n   📄 <code>${escapeTelegramHtml(q.details.slice(0, 120))}</code>`
+                  )
+                  .join('\n\n')
+              : 'لا توجد طلبات عروض أسعار مسجلة في هذه الجلسة بعد.';
+
+          await dispatchTelegramMessage({
+            botToken,
+            chatId,
+            htmlMessage: [
+              `📋 <b>آخر طلبات عروض الأسعار الواردة عبر البوت (${quotes.length}):</b>`,
+              ``,
+              quotesList,
+            ].join('\n'),
+            replyMarkup: {
+              inline_keyboard: [
+                [{ text: '🔙 رجوع للوحة المدير', callback_data: 'CMD_ADMIN' }],
+                [{ text: '🏠 القائمة الرئيسية', callback_data: 'CMD_MENU' }],
+              ],
+            },
+          });
+          return;
+        }
+
+        const uptimeMinutes = Math.max(1, Math.round(process.uptime() / 60));
+        await dispatchTelegramMessage({
+          botToken,
+          chatId,
+          htmlMessage: [
+            `👑 <b>لوحة تحكم المدير والموظفين — ALAA REKLAM</b>`,
+            forceRefresh ? `✅ <i>تم تحديث ومزامنة قاعدة بيانات المنتجات والأقسام من الموقع بنجاح!</i>\n` : ``,
+            `📊 <b>حالة الربط والمزامنة:</b>`,
+            `• <b>الأقسام الرئيسية (Umbrellas):</b> ${OFFICIAL_UMBRELLAS.length} أقسام رئيسية (${catalog.categories.length} تصنيف فرعي)`,
+            `• <b>المنتجات المسحوبة تلقائياً:</b> ${catalog.products.length} منتج وخدمة (${catalog.source === 'firestore+static' ? 'متصل بـ Firestore + الكتالوج' : 'الكتالوج المدمج'})`,
+            `• <b>طلبات عروض الأسعار عبر البوت:</b> ${quotes.length} طلب`,
+            `• <b>اللغات المفعلة للزبائن:</b> العربية 🇸🇦 | التركية 🇹🇷 | الإنكليزية 🇬🇧`,
+            `• <b>مدة تشغيل السيرفر:</b> ${uptimeMinutes} دقيقة (الحالة: متصل 100% ✅)`,
+            `• <b>معرّف المدير (Chat ID):</b> <code>${escapeTelegramHtml(chatId)}</code>`,
+          ]
+            .filter(Boolean)
+            .join('\n'),
+          replyMarkup: {
+            inline_keyboard: [
+              [
+                { text: '🔄 تحديث المنتجات من الموقع فوراً', callback_data: 'ADM_REFRESH' },
+                { text: `📋 عروض الأسعار (${quotes.length})`, callback_data: 'ADM_QUOTES' },
+              ],
+              [
+                { text: '🗂️ معاينة أقسام المتجر كزبون', callback_data: 'CMD_CATS' },
+                { text: '🏠 القائمة الرئيسية', callback_data: 'CMD_MENU' },
+              ],
+            ],
+          },
+        });
+        return;
+      }
+
+      // 9. Handle Active Session Modes (`awaiting_quote`, `awaiting_search`, `awaiting_track`)
+      if (session.mode === 'awaiting_quote') {
+        session.mode = 'idle';
+        const selectedUmbrella = session.selectedUmbrellaId
+          ? OFFICIAL_UMBRELLAS.find((u) => u.umbrellaId === session.selectedUmbrellaId)
+          : undefined;
+        const umbrellaLabel = selectedUmbrella ? selectedUmbrella.nameAr : undefined;
+
+        const quoteRecord = recordTelegramQuoteRequest({
+          chatId,
+          customerName: senderName,
+          username: senderUsername,
+          umbrellaName: umbrellaLabel,
+          details: rawText,
+          lang: session.lang,
+        });
+
+        // Persist to Firestore quotes/messages if adminDb is available
+        void safeAdminDb(() =>
+          adminDb.collection("contact_messages").add({
+            name: senderName,
+            phone: senderUsername ? `@${senderUsername}` : chatId,
+            subject: `طلب عرض سعر تيليجرام #${quoteRecord.id}${umbrellaLabel ? ' - ' + umbrellaLabel : ''}`,
+            message: rawText,
+            source: 'telegram_bot',
+            telegramChatId: chatId,
+            createdAt: quoteRecord.createdAt,
+          })
+        ).catch(() => {});
+
+        // Immediately notify Admin on Telegram!
+        if (primaryAdminChatId) {
+          void dispatchTelegramMessage({
+            botToken,
+            chatId: primaryAdminChatId,
+            htmlMessage: [
+              `📝 <b>طلب عرض سعر جديد من بوت تيليجرام!</b>`,
+              ``,
+              `🆔 <b>رقم المرجع:</b> <code>#${escapeTelegramHtml(quoteRecord.id)}</code>`,
+              `👤 <b>العميل:</b> ${escapeTelegramHtml(senderName)} ${senderUsername ? `(@${escapeTelegramHtml(senderUsername)})` : ''}`,
+              `💬 <b>معرّف المحادثة:</b> <code>${escapeTelegramHtml(chatId)}</code>`,
+              umbrellaLabel ? `📁 <b>القسم:</b> ${escapeTelegramHtml(umbrellaLabel)}` : '',
+              ``,
+              `📄 <b>تفاصيل الطلب والمقاسات:</b>`,
+              `<code>${escapeTelegramHtml(rawText)}</code>`,
+            ]
+              .filter(Boolean)
+              .join('\n'),
+          });
+        }
+
+        const confirmQuoteHtml =
+          session.lang === 'tr'
+            ? [
+                `✅ <b>Fiyat Teklifi Talebiniz Alındı! (#${escapeTelegramHtml(quoteRecord.id)})</b>`,
+                ``,
+                `📄 <b>Talebiniz:</b> <code>${escapeTelegramHtml(rawText)}</code>`,
+                `⚡ Satış ve üretim ekibimiz talebinizi inceleyip en kısa sürede size dönüş yapacaktır.`,
+                `📞 Acil iletişim / WhatsApp: <a href="https://wa.me/${escapeTelegramHtml(CONTACT_INFO.whatsapp)}">+${escapeTelegramHtml(CONTACT_INFO.phone)}</a>`,
+              ].join('\n')
+            : session.lang === 'en'
+            ? [
+                `✅ <b>Your Price Quote Request Has Been Received! (#${escapeTelegramHtml(quoteRecord.id)})</b>`,
+                ``,
+                `📄 <b>Details:</b> <code>${escapeTelegramHtml(rawText)}</code>`,
+                `⚡ Our sales & production team has been notified immediately and will reply shortly.`,
+                `📞 Direct WhatsApp: <a href="https://wa.me/${escapeTelegramHtml(CONTACT_INFO.whatsapp)}">+${escapeTelegramHtml(CONTACT_INFO.phone)}</a>`,
+              ].join('\n')
+            : [
+                `✅ <b>تم استلام طلب عرض السعر بنجاح! (مرجع: #${escapeTelegramHtml(quoteRecord.id)})</b>`,
+                ``,
+                `📄 <b>تفاصيل طلبك:</b> <code>${escapeTelegramHtml(rawText)}</code>`,
+                `⚡ تم إرسال طلبك فوراً إلى إدارة المبيعات والورشة، وسيتم الرد عليك بالسعر النهائي في أقرب وقت.`,
+                `📞 للتواصل الفوري عبر واتساب: <a href="https://wa.me/${escapeTelegramHtml(CONTACT_INFO.whatsapp)}">+${escapeTelegramHtml(CONTACT_INFO.phone)}</a>`,
+              ].join('\n');
+
+        await dispatchTelegramMessage({
+          botToken,
+          chatId,
+          htmlMessage: confirmQuoteHtml,
+          replyMarkup: mainMenuMarkup,
+        });
+        return;
+      }
+
+      if (session.mode === 'awaiting_track') {
+        session.mode = 'idle';
+        await lookupAndBindCustomerOrderOnTelegram(botToken, chatId, rawText);
+        return;
+      }
+
+      // 10. Check if message looks like an Order ID or Phone Number for instant order tracking
+      const cleanedDigits = rawText.replace(/\D/g, '');
+      const looksLikeOrderId = /^(#?ORD[-_A-Z0-9]{3,32}|#[A-Z0-9_-]{4,24})$/i.test(rawText);
+      const looksLikePhone = cleanedDigits.length >= 9 && cleanedDigits.length <= 15 && /^[\d+\s()-]+$/.test(rawText);
+
+      if (looksLikeOrderId || looksLikePhone) {
+        const found = await lookupAndBindCustomerOrderOnTelegram(botToken, chatId, rawText);
+        if (found) return;
+      }
+
+      // 11. Live Product & Service Search (if in awaiting_search mode OR if query matches catalog products!)
+      const catalog = await loadLiveStoreCatalog(fetchLiveFirestoreCatalogForBot);
+      const matchedProducts = searchCatalogProducts(rawText, catalog);
+      if (session.mode === 'awaiting_search' || matchedProducts.length > 0) {
+        session.mode = 'idle';
+        if (matchedProducts.length > 0) {
+          const listHtml = matchedProducts
+            .map((p, i) => {
+              const title = escapeTelegramHtml(getProductTitle(p, session.lang));
+              const price = Number(p.price || 0);
+              const priceStr = price > 0 ? `<b>${price.toLocaleString('en-US')} TL</b>` : '<i>حسب المقاس</i>';
+              return `${i + 1}. <b>${title}</b> — ${priceStr}`;
+            })
+            .join('\n');
+
+          const searchPhotoRows: Array<Array<Record<string, string>>> = [];
+          const topClickable = matchedProducts.slice(0, 6);
+          for (let i = 0; i < topClickable.length; i += 2) {
+            const pair = topClickable.slice(i, i + 2);
+            searchPhotoRows.push(
+              pair.map((p) => {
+                const shortName = getProductTitle(p, session.lang).slice(0, 22);
+                const priceVal = Number(p.price || 0);
+                const priceSuffix = priceVal > 0 ? ` (${priceVal} TL)` : '';
+                return {
+                  text: `📸 ${shortName}${priceSuffix}`,
+                  callback_data: `PROD_${p.id}`,
+                };
+              })
+            );
+          }
+
+          const searchResultHtml =
+            session.lang === 'tr'
+              ? [
+                  `🔍 <b>"${escapeTelegramHtml(rawText)}" için bulunan ürünler (${matchedProducts.length}):</b>`,
+                  ``,
+                  listHtml,
+                  ``,
+                  `📸 <i>Ürün fotoğrafını görmek ve hemen sipariş vermek için aşağıdaki ürün butonuna tıklayın:</i>`,
+                ].join('\n')
+              : session.lang === 'en'
+              ? [
+                  `🔍 <b>Matching products for "${escapeTelegramHtml(rawText)}" (${matchedProducts.length}):</b>`,
+                  ``,
+                  listHtml,
+                  ``,
+                  `📸 <i>Tap any product button below to view its photo and order directly:</i>`,
+                ].join('\n')
+              : [
+                  `🔍 <b>نتائج البحث في المتجر عن "${escapeTelegramHtml(rawText)}" (${matchedProducts.length} منتج):</b>`,
+                  ``,
+                  listHtml,
+                  ``,
+                  `📸 <i>اضغط على أي منتج من الأزرار أدناه لمشاهدة صورته وتفاصيله والشراء المباشر:</i>`,
+                ].join('\n');
+
+          await dispatchTelegramMessage({
+            botToken,
+            chatId,
+            htmlMessage: searchResultHtml,
+            replyMarkup: {
+              inline_keyboard: [
+                ...searchPhotoRows,
+                ...((mainMenuMarkup.inline_keyboard as Array<Array<Record<string, string>>>) || []),
+              ],
+            },
+          });
+          return;
+        }
+      }
+
+      // 12. Smart AI Customer Support Representative fallback for custom questions
+      const geminiKey = (await getSecret('GEMINI_API_KEY')) || process.env.GEMINI_API_KEY;
+      if (geminiKey) {
+        try {
+          const ai = new GoogleGenAI({
+            apiKey: geminiKey,
+            httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+          });
+          const catalogSample = catalog.products
+            .slice(0, 25)
+            .map((p) => `${p.nameAr} (${p.nameTr}): ${p.price} TL`)
+            .join(' | ');
+          const aiResp = await withAITimeout(
+            ai.models.generateContent({
+              model: 'gemini-4-hydrogen',
+              contents: `أنت موظف خدمة العملاء الذكي في تيليجرام لشركة ومطبعة "علاء ريكلام (ALAA REKLAM)" في مرسين - تركيا (${CONTACT_INFO.address}، هاتف +${CONTACT_INFO.phone}).
+كتالوج الأسعار الاسترشادي: ${catalogSample}.
+أجب باحترافية وود وبإيجاز (بحد أقصى 5 أسطر) بنفس لغة العميل (العربية أو التركية أو الإنكليزية). شجعه على استخدام أزرار القائمة الرئيسية لطلب عرض سعر أو تصفح الأقسام أو تتبع الطلب.
+رسالة العميل: ${sanitizeDataForAI(rawText)}`,
+            }),
+            8000
+          );
+          const replyText = String(aiResp?.text || '').trim();
+          if (replyText) {
+            await dispatchTelegramMessage({
+              botToken,
+              chatId,
+              htmlMessage: escapeTelegramHtml(replyText),
+              replyMarkup: mainMenuMarkup,
+            });
+            return;
+          }
+        } catch {
+          // Fallback to friendly menu response below
+        }
+      }
+
+      await dispatchTelegramMessage({
+        botToken,
+        chatId,
+        htmlMessage: buildWelcomeHtml(senderName, session.lang, isStaff, siteUrl),
+        replyMarkup: mainMenuMarkup,
+      });
+    } catch {
+      // Non-fatal
+    }
+  }
+
+  async function lookupAndBindCustomerOrderOnTelegram(
+    botToken: string,
+    chatId: string,
+    queryText: string
+  ): Promise<boolean> {
+    try {
+      const normalized = queryText.replace(/^#/, '').trim();
+      const digitsOnly = normalized.replace(/\D/g, '');
+      let matchedOrder: any = null;
+      let matchedDocRef: any = null;
+
+      // 1. Direct lookup by order ID
+      if (normalized.length >= 3) {
+        const directSnap = await safeAdminDb(() => adminDb.collection("orders").doc(normalized).get());
+        if (directSnap && directSnap.exists) {
+          matchedOrder = { id: directSnap.id, ...directSnap.data() };
+          matchedDocRef = directSnap.ref;
+        }
+      }
+
+      // 2. Fallback: lookup recent orders matching order ID prefix or customer phone digits
+      if (!matchedOrder) {
+        const recentSnap = await safeAdminDb(() =>
+          adminDb.collection("orders").orderBy("date", "desc").limit(80).get()
+        );
+        if (recentSnap && !recentSnap.empty) {
+          recentSnap.forEach((docSnap) => {
+            if (matchedOrder) return;
+            const data = docSnap.data() || {};
+            const idStr = String(data.id || docSnap.id);
+            const phoneDigits = String(data.customerPhone || '').replace(/\D/g, '');
+            const idMatch = idStr.toLowerCase() === normalized.toLowerCase();
+            const phoneMatch =
+              digitsOnly.length >= 9 &&
+              phoneDigits.length >= 9 &&
+              (phoneDigits.endsWith(digitsOnly.slice(-9)) || digitsOnly.endsWith(phoneDigits.slice(-9)));
+            if (idMatch || phoneMatch) {
+              matchedOrder = { id: idStr, ...data };
+              matchedDocRef = docSnap.ref;
+            }
+          });
+        }
+      }
+
+      const session = getCustomerSession(chatId);
+      const primaryAdminChatId =
+        (await getSecret('TELEGRAM_CHAT_ID')) || process.env.TELEGRAM_CHAT_ID || '';
+      const isStaff = isAuthorizedStaffOrAdmin(chatId, primaryAdminChatId);
+      const mainMenuMarkup = buildMainMenuKeyboard(session.lang, isStaff);
+
+      if (!matchedOrder) {
+        await dispatchTelegramMessage({
+          botToken,
+          chatId,
+          htmlMessage:
+            session.lang === 'tr'
+              ? [
+                  `🔍 <code>${escapeTelegramHtml(queryText)}</code> ile eşleşen bir sipariş bulunamadı.`,
+                  `Lütfen <b>Sipariş Numaranızı</b> (Örn: <code>ORD-...</code>) veya sipariş verirken kullandığınız <b>Telefon Numaranızı</b> kontrol edip tekrar gönderin.`,
+                ].join('\n')
+              : session.lang === 'en'
+              ? [
+                  `🔍 No order found matching <code>${escapeTelegramHtml(queryText)}</code>.`,
+                  `Please double-check your <b>Order ID</b> (e.g., <code>ORD-...</code>) or the <b>Phone Number</b> registered with the order.`,
+                ].join('\n')
+              : [
+                  `🔍 لم نتمكن من العثور على طلب مطابق لـ <code>${escapeTelegramHtml(queryText)}</code>.`,
+                  `تأكد من كتابة <b>رقم الطلب</b> بشكل صحيح (مثل <code>ORD-...</code>) أو إرسال <b>رقم الجوال</b> المسجل في الطلب.`,
+                ].join('\n'),
+          replyMarkup: mainMenuMarkup,
+        });
+        return true;
+      }
+
+      // Bind customer's Telegram chat_id to the order so future status changes push automatically
+      if (matchedDocRef) {
+        void safeAdminDb(() =>
+          matchedDocRef.set({ customerTelegramChatId: chatId }, { merge: true })
+        ).catch(() => {});
+      }
+
+      await dispatchTelegramMessage({
+        botToken,
+        chatId,
+        htmlMessage: formatOrderCardForTelegramCustomer(matchedOrder),
+        replyMarkup: mainMenuMarkup,
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  let telegramProfileHydrated = false;
+
+  async function hydrateTelegramBotProfileFromVault() {
+    if (telegramProfileHydrated) return;
+    telegramProfileHydrated = true;
+    try {
+      const savedProfileJson = await getSecret('TELEGRAM_BOT_PROFILE_JSON');
+      if (savedProfileJson) {
+        setTelegramBotProfileSettings(JSON.parse(savedProfileJson));
+      }
+    } catch {
+      // Non-fatal
+    }
+  }
+
+  async function pollTelegramCustomerBotOnce() {
+    if (telegramPollingActive) return;
+    await hydrateTelegramBotProfileFromVault();
+    if (!getTelegramBotProfileSettings().enableCustomerBot) return;
+
+    const botToken = (await getSecret('TELEGRAM_BOT_TOKEN')) || process.env.TELEGRAM_BOT_TOKEN || '';
+    if (!isValidTelegramBotToken(botToken)) return;
+
+    telegramPollingActive = true;
+    try {
+      const token = botToken.trim();
+      if (telegramWebhookClearedForToken !== token) {
+        telegramWebhookClearedForToken = token;
+        await fetch(`https://api.telegram.org/bot${token}/deleteWebhook`, { method: 'POST' }).catch(() => {});
+        void resolveTelegramBotUsername();
+      }
+
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 5500);
+      try {
+        const res = await fetch(
+          `https://api.telegram.org/bot${token}/getUpdates?offset=${telegramUpdateOffset}&limit=15&timeout=1`,
+          { method: 'GET', signal: controller.signal }
+        );
+        if (res.ok) {
+          const data = (await res.json().catch(() => null)) as { ok?: boolean; result?: any[] } | null;
+          if (data?.ok && Array.isArray(data.result)) {
+            for (const upd of data.result) {
+              if (typeof upd?.update_id === 'number' && upd.update_id >= telegramUpdateOffset) {
+                telegramUpdateOffset = upd.update_id + 1;
+              }
+              await handleIncomingTelegramCustomerUpdate(token, upd);
+            }
+          }
+        }
+      } finally {
+        clearTimeout(timer);
+      }
+    } catch {
+      // Non-fatal polling error
+    } finally {
+      telegramPollingActive = false;
+    }
+  }
+
+  // Run lightweight background customer bot polling every 15 seconds (skips Firestore reads while quota cooldown is active)
+  setInterval(() => {
+    if (Date.now() < serverFirestoreQuotaCooldownUntil) return;
+    void pollTelegramCustomerBotOnce();
+  }, 15000);
+
+  // Public storefront config endpoint to get official Telegram Bot username for customer "Track on Telegram" button
+  app.get("/api/telegram-bot-info", async (_req, res) => {
+    const botUsername = await resolveTelegramBotUsername();
+    return res.json({
+      enabled: Boolean(botUsername),
+      botUsername: botUsername || '',
+    });
+  });
+
+  // Staff-only live observability snapshot (API latency P50/P95, 5xx error rates, Web Vitals, memory)
+  app.get("/api/admin/observability", requireAdmin, async (_req, res) => {
+    const botToken = (await getSecret('TELEGRAM_BOT_TOKEN')) || process.env.TELEGRAM_BOT_TOKEN || '';
+    const chatId = (await getSecret('TELEGRAM_CHAT_ID')) || process.env.TELEGRAM_CHAT_ID || '';
+    const telegramConfigured = isValidTelegramBotToken(botToken) && isValidTelegramChatId(chatId);
+    const trimmedToken = String(botToken).trim();
+    const telegramMaskedToken =
+      telegramConfigured && trimmedToken.length > 6
+        ? `••••••••••••••••••••${trimmedToken.slice(-4)}`
+        : '';
+    const telegramBotUsername = telegramConfigured ? await resolveTelegramBotUsername() : '';
+
+    const savedProfileJson = await getSecret('TELEGRAM_BOT_PROFILE_JSON');
+    if (savedProfileJson) {
+      try {
+        setTelegramBotProfileSettings(JSON.parse(savedProfileJson));
+      } catch {
+        // Non-fatal
+      }
+    }
+
+    const regUsersJson = await getSecret('TELEGRAM_REGISTERED_USERS_JSON');
+    if (regUsersJson && getTelegramRegisteredUsers().length === 0) {
+      try {
+        setTelegramRegisteredUsers(JSON.parse(regUsersJson));
+      } catch {
+        // Non-fatal
+      }
+    }
+
+    // Ensure Super Admin Chat ID is always visible in the registered directory
+    if (isValidTelegramChatId(chatId)) {
+      upsertTelegramRegisteredUser({
+        chatId: String(chatId).trim(),
+        name: 'علاء — المدير العام (Super Admin)',
+        primaryAdminChatId: String(chatId).trim(),
+      });
+    }
+
+    return res.json({
+      success: true,
+      telegramConfigured,
+      telegramMaskedToken,
+      telegramChatId: telegramConfigured ? String(chatId).trim() : '',
+      telegramBotUsername,
+      telegramBotProfile: getTelegramBotProfileSettings(),
+      telegramRegisteredUsers: getTelegramRegisteredUsers(),
+      metrics: observabilityStore.getSnapshot({
+        release: RELEASE_VERSION,
+        uptimeSec: Math.round(process.uptime()),
+      }),
+    });
+  });
+
+  // Super-Admin endpoint to grant/change/suspend Telegram staff permissions or register a user from the Store Dashboard
+  app.post("/api/admin/telegram-user-role", requireSuperAdmin, async (req, res) => {
+    try {
+      const targetChatId = typeof req.body?.chatId === 'string' ? req.body.chatId.trim() : '';
+      const role = typeof req.body?.role === 'string' ? req.body.role.trim() : 'customer';
+      const isStaffActive = Boolean(req.body?.isStaffActive && role !== 'customer');
+      const name = typeof req.body?.name === 'string' ? req.body.name.trim() : undefined;
+      const phone = typeof req.body?.phone === 'string' ? req.body.phone.trim() : undefined;
+
+      if (!isValidTelegramChatId(targetChatId)) {
+        return res.status(400).json({
+          success: false,
+          error: 'يرجى إدخال رقم معرّف تيليجرام (Chat ID) صحيح مكوّن من أرقام فقط (مثال: 5452246348).',
+        });
+      }
+
+      const primaryAdminChatId =
+        (await getSecret('TELEGRAM_CHAT_ID')) || process.env.TELEGRAM_CHAT_ID || '';
+      if (primaryAdminChatId && targetChatId === String(primaryAdminChatId).trim() && (!isStaffActive || role === 'customer')) {
+        return res.status(400).json({
+          success: false,
+          error: 'لا يمكن إيقاف أو إلغاء صلاحية المدير العام الأساسي (Super Admin).',
+        });
+      }
+
+      const regUsersJson = await getSecret('TELEGRAM_REGISTERED_USERS_JSON');
+      if (regUsersJson && getTelegramRegisteredUsers().length === 0) {
+        try {
+          setTelegramRegisteredUsers(JSON.parse(regUsersJson));
+        } catch {
+          // Non-fatal
+        }
+      }
+
+      const updatedUser = updateTelegramUserRoleFromStore({
+        chatId: targetChatId,
+        role,
+        isStaffActive,
+        name,
+        phone,
+      });
+
+      const allUsers = getTelegramRegisteredUsers();
+      const serialized = JSON.stringify(allUsers);
+      saveRuntimeVaultSecrets({ TELEGRAM_REGISTERED_USERS_JSON: serialized });
+      void safeAdminDb(() =>
+        adminDb.collection("settings").doc("api_vault").set({ TELEGRAM_BOT_USERS_JSON: serialized }, { merge: true })
+      ).catch(() => {});
+      clearSecretsCache();
+
+      // Send instant Telegram notification to the affected user/employee if bot is configured
+      const botToken = (await getSecret('TELEGRAM_BOT_TOKEN')) || process.env.TELEGRAM_BOT_TOKEN || '';
+      if (isValidTelegramBotToken(botToken) && updatedUser) {
+        const notifyHtml = updatedUser.isStaffActive
+          ? [
+              `🛡️ <b>تحديث صلاحياتك في بوت متجر ومطبعة علاء ريكلام (ALAA REKLAM)</b>`,
+              ``,
+              `مرحباً <b>${escapeTelegramHtml(updatedUser.name)}</b>،`,
+              `قام المدير العام بتفعيل صلاحيتك في البوت كـ: <b>${escapeTelegramHtml(getRoleArabicLabel(updatedUser.role))}</b> ✅`,
+              `يمكنك الآن فتح <b>👑 لوحة المدير والموظفين</b> من القائمة الرئيسية أدناه.`,
+            ].join('\n')
+          : [
+              `ℹ️ <b>تحديث حالة الحساب — ALAA REKLAM</b>`,
+              `تم تحويل صلاحية حسابك في البوت إلى وضع الزبون العادي (🛍️ زبون).`,
+            ].join('\n');
+
+        void dispatchTelegramMessage({
+          botToken,
+          chatId: targetChatId,
+          htmlMessage: notifyHtml,
+          replyMarkup: buildMainMenuKeyboard(updatedUser.lang || 'ar', updatedUser.isStaffActive),
+        }).catch(() => {});
+      }
+
+      return res.json({
+        success: true,
+        user: updatedUser,
+        telegramRegisteredUsers: allUsers,
+        message: isStaffActive
+          ? `تم منح الصلاحية (${getRoleArabicLabel(role)}) للمستخدم (${targetChatId}) بنجاح ✅`
+          : `تم إيقاف صلاحية الموظف (${targetChatId}) وإعادته لوضع الزبون العادي بنجاح ✅`,
+      });
+    } catch {
+      return res.status(500).json({ success: false, error: 'تعذر تحديث صلاحية المستخدم في تيليجرام' });
+    }
+  });
+
+  // Super-Admin endpoint to broadcast a promotional offer or discount message to all registered Telegram Bot customers
+  app.post("/api/admin/telegram-broadcast", requireSuperAdmin, async (req, res) => {
+    try {
+      const offerTitle = typeof req.body?.title === 'string' ? req.body.title.trim().slice(0, 120) : '';
+      const offerMessage = typeof req.body?.message === 'string' ? req.body.message.trim().slice(0, 1500) : '';
+
+      if (!offerMessage) {
+        return res.status(400).json({
+          success: false,
+          error: 'يرجى كتابة نص العرض أو الخصم المراد إرساله لعملاء البوت.',
+        });
+      }
+
+      const botToken = (await getSecret('TELEGRAM_BOT_TOKEN')) || process.env.TELEGRAM_BOT_TOKEN || '';
+      if (!isValidTelegramBotToken(botToken)) {
+        return res.status(400).json({
+          success: false,
+          error: 'البوت غير مربوط حالياً. يرجى التأكد من حفظ التوكن أولاً.',
+        });
+      }
+
+      const regUsersJson = await getSecret('TELEGRAM_REGISTERED_USERS_JSON');
+      if (regUsersJson && getTelegramRegisteredUsers().length === 0) {
+        try {
+          setTelegramRegisteredUsers(JSON.parse(regUsersJson));
+        } catch {
+          // Non-fatal
+        }
+      }
+
+      const primaryAdminChatId =
+        (await getSecret('TELEGRAM_CHAT_ID')) || process.env.TELEGRAM_CHAT_ID || '';
+      if (isValidTelegramChatId(primaryAdminChatId)) {
+        upsertTelegramRegisteredUser({
+          chatId: String(primaryAdminChatId).trim(),
+          name: 'علاء — المدير العام',
+          primaryAdminChatId: String(primaryAdminChatId).trim(),
+        });
+      }
+
+      const recipients = getTelegramRegisteredUsers();
+      const siteUrl = process.env.SITE_URL || 'https://alaa-reklam.com';
+
+      const broadcastHtml = [
+        `🔥 <b>${escapeTelegramHtml(offerTitle || 'عرض خاص من مطبعة ووكالة علاء ريكلام — ALAA REKLAM')}</b>`,
+        ``,
+        escapeTelegramHtml(offerMessage),
+        ``,
+        `👇 <i>استفد من العرض الآن عبر الأزرار أدناه:</i>`,
+      ].join('\n');
+
+      let sentCount = 0;
+      for (const user of recipients) {
+        if (!isValidTelegramChatId(user.chatId)) continue;
+        const result = await dispatchTelegramMessage({
+          botToken,
+          chatId: user.chatId,
+          htmlMessage: broadcastHtml,
+          replyMarkup: buildMainMenuKeyboard(user.lang || 'ar', Boolean(user.isStaffActive), siteUrl),
+        });
+        if (result.sent) sentCount++;
+      }
+
+      return res.json({
+        success: true,
+        sentCount,
+        totalRecipients: recipients.length,
+        message: `تم إرسال العرض الترويجي بنجاح إلى (${sentCount}) عميل وحساب مسجل في بوت تيليجرام 🚀`,
+      });
+    } catch {
+      return res.status(500).json({ success: false, error: 'تعذر إرسال العرض الجماعي عبر تيليجرام' });
+    }
+  });
+
+  // Super-Admin endpoint to read complete Telegram Bot Settings, live Telegram branding, connection status, and registered directory
+  app.get("/api/admin/telegram-bot-settings", requireSuperAdmin, async (req, res) => {
+    try {
+      const botToken = (await getSecret('TELEGRAM_BOT_TOKEN')) || process.env.TELEGRAM_BOT_TOKEN || '';
+      const chatId = (await getSecret('TELEGRAM_CHAT_ID')) || process.env.TELEGRAM_CHAT_ID || '';
+      const telegramConfigured = isValidTelegramBotToken(botToken) && isValidTelegramChatId(chatId);
+      const trimmedToken = String(botToken).trim();
+      const telegramMaskedToken =
+        telegramConfigured && trimmedToken.length > 6
+          ? `••••••••••••••••••••${trimmedToken.slice(-4)}`
+          : '';
+
+      const savedProfileJson = await getSecret('TELEGRAM_BOT_PROFILE_JSON');
+      if (savedProfileJson) {
+        try {
+          setTelegramBotProfileSettings(JSON.parse(savedProfileJson));
+        } catch {
+          // Non-fatal
+        }
+      }
+
+      const regUsersJson = await getSecret('TELEGRAM_REGISTERED_USERS_JSON');
+      if (regUsersJson && getTelegramRegisteredUsers().length === 0) {
+        try {
+          setTelegramRegisteredUsers(JSON.parse(regUsersJson));
+        } catch {
+          // Non-fatal
+        }
+      }
+
+      if (isValidTelegramChatId(chatId)) {
+        upsertTelegramRegisteredUser({
+          chatId: String(chatId).trim(),
+          name: 'علاء — المدير العام (Super Admin)',
+          primaryAdminChatId: String(chatId).trim(),
+        });
+      }
+
+      const liveTelegramProfile = isValidTelegramBotToken(botToken)
+        ? await fetchLiveTelegramBotBranding(botToken)
+        : null;
+      const telegramBotUsername =
+        liveTelegramProfile?.username || (telegramConfigured ? await resolveTelegramBotUsername() : '');
+
+      // If requested with ?syncFromTelegram=1, adopt live Telegram values into the returned profile draft
+      const currentProfile = getTelegramBotProfileSettings();
+      const responseProfile =
+        req.query?.syncFromTelegram === '1' && liveTelegramProfile
+          ? {
+              ...currentProfile,
+              botName: liveTelegramProfile.botName || currentProfile.botName,
+              botNameTr: liveTelegramProfile.botNameTr || currentProfile.botNameTr,
+              shortDescription: liveTelegramProfile.shortDescription || currentProfile.shortDescription,
+              shortDescriptionTr: liveTelegramProfile.shortDescriptionTr || currentProfile.shortDescriptionTr,
+              description: liveTelegramProfile.description || currentProfile.description,
+              descriptionTr: liveTelegramProfile.descriptionTr || currentProfile.descriptionTr,
+            }
+          : currentProfile;
+
+      return res.json({
+        success: true,
+        telegramConfigured,
+        telegramMaskedToken,
+        telegramChatId: telegramConfigured ? String(chatId).trim() : '',
+        telegramBotUsername,
+        telegramBotProfile: responseProfile,
+        liveTelegramProfile,
+        telegramRegisteredUsers: getTelegramRegisteredUsers(),
+      });
+    } catch (err: any) {
+      return res.status(500).json({
+        success: false,
+        error: getFriendlyServerErrorMessage(err, 'تعذر جلب إعدادات بوت تيليجرام'),
+      });
+    }
+  });
+
+  // Super-Admin endpoint to edit and push Telegram Bot Name, About, Description, Welcome Banner, and Behavior Settings directly from the Store Dashboard
+  app.post("/api/admin/telegram-bot-settings", requireSuperAdmin, async (req, res) => {
+    try {
+      const updated = setTelegramBotProfileSettings({
+        botName: typeof req.body?.botName === 'string' ? req.body.botName : undefined,
+        botNameTr: typeof req.body?.botNameTr === 'string' ? req.body.botNameTr : undefined,
+        shortDescription: typeof req.body?.shortDescription === 'string' ? req.body.shortDescription : undefined,
+        shortDescriptionTr: typeof req.body?.shortDescriptionTr === 'string' ? req.body.shortDescriptionTr : undefined,
+        description: typeof req.body?.description === 'string' ? req.body.description : undefined,
+        descriptionTr: typeof req.body?.descriptionTr === 'string' ? req.body.descriptionTr : undefined,
+        customWelcomeNote: typeof req.body?.customWelcomeNote === 'string' ? req.body.customWelcomeNote : undefined,
+        supportWebsite: typeof req.body?.supportWebsite === 'string' ? req.body.supportWebsite : undefined,
+        enableCustomerBot: typeof req.body?.enableCustomerBot === 'boolean' ? req.body.enableCustomerBot : undefined,
+        enableOrderAlerts: typeof req.body?.enableOrderAlerts === 'boolean' ? req.body.enableOrderAlerts : undefined,
+        defaultLanguage:
+          req.body?.defaultLanguage === 'auto' ||
+          req.body?.defaultLanguage === 'ar' ||
+          req.body?.defaultLanguage === 'tr' ||
+          req.body?.defaultLanguage === 'en'
+            ? req.body.defaultLanguage
+            : undefined,
+      });
+
+      const profileJson = JSON.stringify(updated);
+      saveRuntimeVaultSecrets({ TELEGRAM_BOT_PROFILE_JSON: profileJson });
+      const saved = await safeAdminDb(() =>
+        adminDb.collection("settings").doc("api_vault").set(
+          {
+            TELEGRAM_BOT_PROFILE_JSON: profileJson,
+            lastUpdated: new Date().toISOString(),
+            updatedBy: (req as any).user?.email || 'super_admin',
+          },
+          { merge: true }
+        )
+      );
+      if (saved === null) {
+        return res.status(503).json({
+          success: false,
+          error: 'تعذر حفظ إعدادات البوت في الخزنة السحابية (settings/api_vault). يرجى المحاولة مجدداً.',
+        });
+      }
+      clearSecretsCache();
+
+      const botToken = (await getSecret('TELEGRAM_BOT_TOKEN')) || process.env.TELEGRAM_BOT_TOKEN || '';
+      let telegramSync: { ok: boolean; syncedFields: string[]; warnings: string[] } | null = null;
+      if (isValidTelegramBotToken(botToken)) {
+        telegramSync = await syncTelegramBotOfficialBranding(botToken);
+      }
+
+      const message = !isValidTelegramBotToken(botToken)
+        ? 'تم حفظ الإعدادات بنجاح في المتجر. اربط توكن البوت أدناه ليتم تحديثه في تيليجرام تلقائياً.'
+        : telegramSync?.ok
+        ? 'تم حفظ الإعدادات وتحديث الاسم والوصف في تيليجرام بنجاح ✅'
+        : 'تم حفظ الإعدادات في المتجر، مع ملاحظة من تيليجرام أثناء المزامنة الفورية (راجع التفاصيل أدناه).';
+
+      return res.json({
+        success: true,
+        telegramBotProfile: updated,
+        telegramSync,
+        message,
+      });
+    } catch {
+      return res.status(500).json({ success: false, error: 'تعذر تحديث إعدادات البوت' });
+    }
+  });
+
+  // Staff-only clear recent error log endpoint
+  app.post("/api/admin/observability/clear-errors", requireAdmin, (_req, res) => {
+    observabilityStore.clearRecentErrors();
+    return res.json({ success: true });
+  });
+
+  // Super-Admin test endpoint to verify live Telegram Bot alert delivery (and optionally save/override token & chatId)
+  app.post("/api/admin/test-telegram-alert", requireSuperAdmin, async (req, res) => {
+    const rawToken = typeof req.body?.botToken === 'string' ? req.body.botToken.trim() : '';
+    const rawChatId = typeof req.body?.chatId === 'string' ? req.body.chatId.trim() : '';
+    // Ignore masked placeholder if admin didn't type a new token
+    const isNewRealToken = rawToken.length > 0 && !rawToken.includes('•') && !rawToken.includes('*');
+
+    if (isNewRealToken) {
+      if (!isValidTelegramBotToken(rawToken)) {
+        return res.status(400).json({
+          success: false,
+          reason: 'invalid_bot_token',
+          error: 'صيغة كود البوت (TELEGRAM_BOT_TOKEN) غير صحيحة. يجب أن يبدأ بأرقام متبوعة بنقطتين مثل 9183855353:AAGp...',
+        });
+      }
+      process.env.TELEGRAM_BOT_TOKEN = rawToken;
+      cachedTelegramBotUsername = '';
+      telegramUpdateOffset = 0;
+      telegramWebhookClearedForToken = '';
+      void syncTelegramBotOfficialBranding(rawToken);
+    }
+
+    if (rawChatId) {
+      if (!isValidTelegramChatId(rawChatId)) {
+        return res.status(400).json({
+          success: false,
+          reason: 'invalid_chat_id',
+          error: 'صيغة رقم الحساب (TELEGRAM_CHAT_ID) غير صحيحة. يجب أن تكون أرقاماً فقط مثل 5452246348',
+        });
+      }
+      process.env.TELEGRAM_CHAT_ID = rawChatId;
+    }
+
+    if (isNewRealToken || rawChatId) {
+      const vaultUpdate: Record<string, any> = {
+        lastUpdated: new Date().toISOString(),
+        updatedBy: (req as any).user?.email || 'super_admin',
+      };
+      if (isNewRealToken) vaultUpdate.TELEGRAM_BOT_TOKEN = rawToken;
+      if (rawChatId) vaultUpdate.TELEGRAM_CHAT_ID = rawChatId;
+      saveRuntimeVaultSecrets(vaultUpdate);
+      void safeAdminDb(() => adminDb.collection("settings").doc("api_vault").set(vaultUpdate, { merge: true })).catch(() => {});
+      clearSecretsCache();
+    }
+
+    const activeToken = (await getSecret('TELEGRAM_BOT_TOKEN')) || process.env.TELEGRAM_BOT_TOKEN || '';
+    const trimmedActive = String(activeToken).trim();
+    const telegramMaskedToken =
+      trimmedActive.length > 6 ? `••••••••••••••••••••${trimmedActive.slice(-4)}` : '••••••••••••••••••••';
+    const verifiedBotUsername = await resolveTelegramBotUsername();
+
+    const adminEmail = escapeHtmlUtil((req as any).user?.email || 'Super Admin');
+    const result = await sendAdminTelegramAlert(
+      [
+        `✅ <b>ALAA REKLAM | مطبعة ووكالة علاء ريكلام</b>`,
+        ``,
+        `تم ربط وتفعيل المنصة الرسمية عبر تيليجرام بنجاح (${verifiedBotUsername ? '@' + escapeHtmlUtil(verifiedBotUsername) : ''}).`,
+        `👤 <b>بواسطة:</b> <code>${adminEmail}</code>`,
+        `🕒 <b>الوقت:</b> <code>${escapeHtmlUtil(new Date().toISOString())}</code>`,
+      ].join('\n'),
+      'admin-test'
+    );
+
+    if (!result.sent) {
+      // If the new bot token is 100% valid (verified via getMe) but the admin hasn't pressed Start in the new bot chat yet (http_400 / http_403), succeed and guide them to press Start
+      if ((result.reason === 'http_400' || result.reason === 'http_403') && verifiedBotUsername) {
+        return res.json({
+          success: true,
+          telegramMaskedToken,
+          telegramBotUsername: verifiedBotUsername,
+          message: `تم حفظ وربط البوت الجديد (@${verifiedBotUsername}) بنجاح ✅ — افتح البوت @${verifiedBotUsername} الآن في تيليجرام واضغط زر Start (بدء) لتظهر لك القائمة فوراً!`,
+        });
+      }
+
+      const message =
+        result.reason === 'not_configured'
+          ? 'يرجى لصق كود البوت (Token) ورقم حسابك (Chat ID) في الخانتين أدناه ثم الضغط على حفظ واختبار.'
+          : result.reason === 'invalid_bot_token'
+          ? 'الكود المكتوب في TELEGRAM_BOT_TOKEN غير صحيح (تأكد من وضع الكود الطويل وليس كلمة BotFather).'
+          : result.reason === 'invalid_chat_id'
+          ? 'رقم الحساب في TELEGRAM_CHAT_ID غير صحيح.'
+          : `تعذر إرسال رسالة تيليجرام (${result.reason || 'unknown'}).`;
+      return res.status(400).json({ success: false, reason: result.reason, error: message });
+    }
+
+    return res.json({
+      success: true,
+      telegramMaskedToken,
+      telegramBotUsername: verifiedBotUsername,
+      message: 'تم حفظ الإعدادات وإرسال رسالة التحقق إلى تيليجرام بنجاح ✅',
+    });
+  });
+
+  // Sync employees' Telegram Chat IDs and roles from Admin Dashboard (Employees & RBAC) to Telegram Bot
+  app.post("/api/admin/sync-telegram-staff", requireAdmin, async (req, res) => {
+    try {
+      const rawList = Array.isArray(req.body?.employees) ? req.body.employees : [];
+      const sanitized = rawList
+        .filter((e: any) => e && typeof e.telegramChatId === 'string' && isValidTelegramChatId(e.telegramChatId.trim()))
+        .map((e: any) => ({
+          id: String(e.id || '').slice(0, 64),
+          name: String(e.name || '').slice(0, 80),
+          email: String(e.email || '').slice(0, 120),
+          phone: String(e.phone || '').slice(0, 40),
+          telegramChatId: String(e.telegramChatId).trim(),
+          role: String(e.role || 'sales').slice(0, 40),
+          department: String(e.department || '').slice(0, 80),
+          isActive: Boolean(e.isActive),
+        }));
+      setTelegramStaffDirectory(sanitized);
+      const staffJson = JSON.stringify(sanitized);
+      saveRuntimeVaultSecrets({
+        TELEGRAM_STAFF_DIRECTORY_JSON: staffJson,
+      });
+      await safeAdminDb(() =>
+        adminDb.collection("settings").doc("api_vault").set(
+          { TELEGRAM_STAFF_DIRECTORY_JSON: staffJson, lastUpdated: new Date().toISOString() },
+          { merge: true }
+        )
+      );
+      clearSecretsCache();
+      return res.json({ success: true, syncedCount: sanitized.length });
+    } catch {
+      return res.status(500).json({ success: false, error: 'Failed to sync Telegram staff directory' });
+    }
+  });
+
+  // Authenticated cross-device order sync: links verified-email guest/legacy orders strictly to caller's UID
+  app.post("/api/orders/claim-history", requireAuth, async (req, res) => {
+    try {
+      const user = (req as any).user;
+      const uid = typeof user?.uid === 'string' ? user.uid.trim() : '';
+      const verifiedEmail =
+        user?.email_verified === true && typeof user?.email === 'string'
+          ? user.email.trim().toLowerCase()
+          : '';
+
+      if (!uid || !verifiedEmail) {
+        return res.json({ success: true, claimedCount: 0 });
+      }
+
+      const matchedSnap = await safeAdminDb(() =>
+        adminDb.collection("orders").where("customerEmail", "==", verifiedEmail).limit(50).get()
+      );
+
+      if (!matchedSnap || matchedSnap.empty) {
+        return res.json({ success: true, claimedCount: 0 });
+      }
+
+      let claimedCount = 0;
+      const updates: Promise<any>[] = [];
+
+      matchedSnap.forEach((docSnap) => {
+        const data = docSnap.data() || {};
+        const existingOwner = typeof data.userId === 'string' ? data.userId.trim() : '';
+        const existingUid = typeof data.uid === 'string' ? data.uid.trim() : '';
+        const isUnownedOrGuest =
+          (!existingOwner || existingOwner === 'guest' || existingOwner.startsWith('guest_')) &&
+          (!existingUid || existingUid === 'guest' || existingUid.startsWith('guest_'));
+
+        if (isUnownedOrGuest) {
+          claimedCount += 1;
+          updates.push(
+            safeAdminDb(() =>
+              docSnap.ref.set(
+                {
+                  userId: uid,
+                  uid,
+                  claimedAt: new Date().toISOString(),
+                },
+                { merge: true }
+              )
+            )
+          );
+        }
+      });
+
+      if (updates.length > 0) {
+        await Promise.allSettled(updates);
+      }
+
+      return res.json({ success: true, claimedCount });
+    } catch {
+      return res.json({ success: true, claimedCount: 0 });
+    }
   });
 
   // =========================================================================
@@ -1087,6 +2902,209 @@ async function startServer() {
 
     return { id: backupId, count: currentProducts.length, createdAt, persisted };
   };
+
+  // =========================================================================
+  // ⚡ ZERO-QUOTA PUBLIC PRODUCT CATALOG CACHE (RAM + Disk Snapshot)
+  // Cuts storefront Firestore reads by >99% and guarantees products NEVER disappear
+  // even if Firestore daily free-tier read quota is exhausted.
+  // =========================================================================
+  const SERVER_CATALOG_SNAPSHOT_PATH = path.join(process.cwd(), "server", "data", "catalog_snapshot.json");
+  const SERVER_CATALOG_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours shared across ALL visitors (admin edits push immediately via cache-snapshot)
+  const SENSITIVE_CATALOG_KEYS = [
+    'costPriceTRY', 'costPriceUSD', 'costPrice', 'costPerSqm',
+    'supplierCost', 'supplierName', 'supplierId', 'profitMargin', 'internalNotes'
+  ];
+
+  const sanitizePublicCatalogProducts = (items: any[]): any[] => {
+    if (!Array.isArray(items)) return [];
+    return items
+      .filter((item) => item && typeof item === 'object' && (item.id || item.sku))
+      .slice(0, 1000)
+      .map((item) => {
+        const clean: Record<string, any> = { ...item };
+        for (const k of SENSITIVE_CATALOG_KEYS) {
+          delete clean[k];
+        }
+        return clean;
+      });
+  };
+
+  let serverCatalogCache: { products: any[]; updatedAt: number; source: string } = {
+    products: [],
+    updatedAt: 0,
+    source: 'empty'
+  };
+
+  const loadDiskCatalogSnapshot = (): { products: any[]; updatedAt: number } | null => {
+    try {
+      if (!fs.existsSync(SERVER_CATALOG_SNAPSHOT_PATH)) return null;
+      const raw = fs.readFileSync(SERVER_CATALOG_SNAPSHOT_PATH, "utf-8");
+      const parsed = JSON.parse(raw);
+      if (parsed && Array.isArray(parsed.products) && parsed.products.length > 0) {
+        return {
+          products: sanitizePublicCatalogProducts(parsed.products),
+          updatedAt: Number(parsed.updatedAt) || Date.now()
+        };
+      }
+    } catch (_) {}
+    return null;
+  };
+
+  const saveDiskCatalogSnapshot = (products: any[]): void => {
+    try {
+      const sanitized = sanitizePublicCatalogProducts(products);
+      if (sanitized.length === 0) return;
+      const dir = path.dirname(SERVER_CATALOG_SNAPSHOT_PATH);
+      if (!fs.existsSync(dir)) {
+        fs.mkdirSync(dir, { recursive: true });
+      }
+      fs.writeFileSync(
+        SERVER_CATALOG_SNAPSHOT_PATH,
+        JSON.stringify({ updatedAt: Date.now(), count: sanitized.length, products: sanitized }),
+        "utf-8"
+      );
+    } catch (err: any) {
+      console.warn("⚠️ [CatalogSnapshot] Could not persist disk snapshot:", err?.message || err);
+    }
+  };
+
+  // Warm RAM catalog cache from disk snapshot immediately on server boot (0 Firestore reads)
+  const bootedDiskSnapshot = loadDiskCatalogSnapshot();
+  if (bootedDiskSnapshot && bootedDiskSnapshot.products.length > 0) {
+    serverCatalogCache = {
+      products: bootedDiskSnapshot.products,
+      updatedAt: bootedDiskSnapshot.updatedAt,
+      source: 'disk_snapshot'
+    };
+    console.log(`⚡ [CatalogCache] Hydrated ${bootedDiskSnapshot.products.length} products from persistent disk snapshot.`);
+  }
+
+  // GET /api/products/catalog — Public high-speed cached catalog (0 Firestore reads on cache hit)
+  app.get("/api/products/catalog", async (req, res) => {
+    try {
+      const now = Date.now();
+      const force = req.query.force === '1';
+      const isCacheFresh =
+        serverCatalogCache.products.length > 0 &&
+        (now - serverCatalogCache.updatedAt) < SERVER_CATALOG_TTL_MS;
+
+      if (!force && isCacheFresh) {
+        res.setHeader("Cache-Control", "public, max-age=120");
+        return res.json({
+          success: true,
+          products: serverCatalogCache.products,
+          count: serverCatalogCache.products.length,
+          source: serverCatalogCache.source,
+          updatedAt: serverCatalogCache.updatedAt,
+          quotaActive: now < serverFirestoreQuotaCooldownUntil
+        });
+      }
+
+      // Attempt single shared Firestore read only if not in quota cooldown
+      if (adminDb && now >= serverFirestoreQuotaCooldownUntil) {
+        try {
+          const snap = await adminDb.collection("products").limit(500).get();
+          const fetched: any[] = [];
+          snap.forEach((docSnap: any) => {
+            fetched.push({ id: docSnap.id, ...docSnap.data() });
+          });
+          if (fetched.length > 0) {
+            const sanitized = sanitizePublicCatalogProducts(fetched);
+            serverCatalogCache = {
+              products: sanitized,
+              updatedAt: now,
+              source: 'firestore_server_cache'
+            };
+            saveDiskCatalogSnapshot(sanitized);
+            res.setHeader("Cache-Control", "public, max-age=120");
+            return res.json({
+              success: true,
+              products: sanitized,
+              count: sanitized.length,
+              source: 'firestore_server_cache',
+              updatedAt: now,
+              quotaActive: false
+            });
+          }
+        } catch (err: any) {
+          if (isServerFirestoreQuotaError(err)) {
+            serverFirestoreQuotaCooldownUntil = Date.now() + 10 * 60 * 1000;
+          }
+        }
+      }
+
+      // Fallback 1: Existing RAM cache
+      if (serverCatalogCache.products.length > 0) {
+        return res.json({
+          success: true,
+          products: serverCatalogCache.products,
+          count: serverCatalogCache.products.length,
+          source: 'ram_fallback',
+          updatedAt: serverCatalogCache.updatedAt,
+          quotaActive: now < serverFirestoreQuotaCooldownUntil
+        });
+      }
+
+      // Fallback 2: Disk snapshot
+      const disk = loadDiskCatalogSnapshot();
+      if (disk && disk.products.length > 0) {
+        serverCatalogCache = {
+          products: disk.products,
+          updatedAt: disk.updatedAt,
+          source: 'disk_snapshot'
+        };
+        return res.json({
+          success: true,
+          products: disk.products,
+          count: disk.products.length,
+          source: 'disk_snapshot',
+          updatedAt: disk.updatedAt,
+          quotaActive: now < serverFirestoreQuotaCooldownUntil
+        });
+      }
+
+      return res.json({
+        success: true,
+        products: [],
+        count: 0,
+        source: 'empty',
+        updatedAt: 0,
+        quotaActive: now < serverFirestoreQuotaCooldownUntil
+      });
+    } catch (err: any) {
+      return res.json({
+        success: true,
+        products: serverCatalogCache.products || [],
+        count: (serverCatalogCache.products || []).length,
+        source: 'error_fallback',
+        quotaActive: Date.now() < serverFirestoreQuotaCooldownUntil
+      });
+    }
+  });
+
+  // POST /api/products/cache-snapshot — Admin/Staff pushes fresh catalog snapshot to RAM + Disk
+  app.post("/api/products/cache-snapshot", requireRoles(['super_admin', 'sales', 'content_manager']), async (req, res) => {
+    try {
+      const incoming = req.body?.products;
+      if (!Array.isArray(incoming) || incoming.length === 0) {
+        return res.status(400).json({ success: false, error: "يرجى إرسال مصفوفة منتجات صالحة." });
+      }
+      const sanitized = sanitizePublicCatalogProducts(incoming);
+      if (sanitized.length === 0) {
+        return res.status(400).json({ success: false, error: "لم يتم العثور على منتجات صالحة للحفظ." });
+      }
+      const now = Date.now();
+      serverCatalogCache = {
+        products: sanitized,
+        updatedAt: now,
+        source: 'admin_snapshot'
+      };
+      saveDiskCatalogSnapshot(sanitized);
+      return res.json({ success: true, count: sanitized.length, updatedAt: now });
+    } catch (err: any) {
+      return res.status(500).json({ success: false, error: getFriendlyServerErrorMessage(err, "تعذر تحديث ذاكرة الكتالوج.") });
+    }
+  });
 
   // POST /api/products/backup — Create a backup snapshot before client-side import
   app.post("/api/products/backup", requireRoles(['super_admin', 'sales', 'content_manager']), async (req, res) => {
@@ -1348,16 +3366,24 @@ async function startServer() {
     }
   });
 
-  // GET /api/admin/site-traffic: For staff to load last 7 or 30 days traffic data
+  // GET /api/admin/site-traffic: For staff to load last 7 or 30 days traffic data (5-minute in-memory cache to conserve Firestore quota)
+  let siteTrafficCache: { stats: any[]; expiresAt: number } | null = null;
   app.get("/api/admin/site-traffic", requireRoles(['super_admin', 'sales', 'content_manager', 'accountant', 'production']), async (_req, res) => {
     try {
-      if (!adminDb) return res.json({ success: true, stats: [] });
+      const now = Date.now();
+      if (siteTrafficCache && siteTrafficCache.expiresAt > now) {
+        return res.json({ success: true, stats: siteTrafficCache.stats, cached: true });
+      }
+      if (!adminDb || now < serverFirestoreQuotaCooldownUntil) {
+        return res.json({ success: true, stats: siteTrafficCache?.stats || [] });
+      }
       const snap = await safeAdminDb(() => adminDb.collection("site_stats").orderBy("date", "desc").limit(30).get());
-      const stats = snap ? snap.docs.map((d: any) => d.data()) : [];
+      const stats = snap ? snap.docs.map((d: any) => d.data()) : (siteTrafficCache?.stats || []);
+      siteTrafficCache = { stats, expiresAt: now + 5 * 60 * 1000 };
       return res.json({ success: true, stats });
     } catch (err: any) {
-      if (err?.code === 7 || String(err?.message || '').includes('PERMISSION_DENIED')) {
-        return res.json({ success: true, stats: [] });
+      if (err?.code === 7 || String(err?.message || '').includes('PERMISSION_DENIED') || isServerFirestoreQuotaError(err)) {
+        return res.json({ success: true, stats: siteTrafficCache?.stats || [] });
       }
       console.error("Error fetching site-traffic:", err);
       return res.status(500).json({ error: "internal_error" });
@@ -1977,7 +4003,7 @@ async function startServer() {
     }
     try {
       const decoded = await adminAuth.verifyIdToken(idToken);
-      const userRole = resolveUserRole(decoded);
+      const userRole = await resolveUserRoleWithDbFallback(decoded);
 
       return res.json({
         success: true,
@@ -2251,7 +4277,8 @@ async function startServer() {
     if (!idToken) return false;
     try {
       const decoded = await adminAuth.verifyIdToken(idToken);
-      return resolveUserRole(decoded) === 'super_admin' || decoded.admin === true;
+      const userRole = await resolveUserRoleWithDbFallback(decoded);
+      return userRole === 'super_admin' || decoded.admin === true;
     } catch {
       return false;
     }
@@ -2442,13 +4469,13 @@ async function startServer() {
   // Helper: Hydrate provider secrets from settings/api_vault into process.env for provider adapters
   async function hydrateProviderEnvSecrets(providerName: PaymentProviderName, mode: 'sandbox' | 'live') {
     const keys = [
-      'IYZICO_API_KEY', 'IYZICO_SECRET_KEY',
+      'IYZICO_API_KEY', 'IYZICO_SECRET_KEY', 'IYZICO_BASE_URL',
       'PAYTR_MERCHANT_ID', 'PAYTR_MERCHANT_KEY', 'PAYTR_MERCHANT_SALT',
       'STRIPE_SECRET_KEY', 'STRIPE_WEBHOOK_SECRET'
     ];
     for (const k of keys) {
       const val = await getSecret(k);
-      if (val && !process.env[k]) {
+      if (val) {
         process.env[k] = val;
       }
     }
@@ -2458,7 +4485,7 @@ async function startServer() {
   }
 
   // 1. POST /api/payments/start — Initiates a provider checkout session using ONLY the server-stored order amount
-  app.post("/api/payments/start", async (req, res) => {
+  app.post("/api/payments/start", paymentStartRateLimiter, async (req, res) => {
     try {
       const { activeProvider, mode, providerReady } = await getServerPaymentConfig();
       if (activeProvider === 'none' || !providerReady) {
@@ -2496,7 +4523,7 @@ async function startServer() {
         try {
           const decoded = await adminAuth.verifyIdToken(idToken);
           callerUid = decoded.uid;
-          const role = resolveUserRole(decoded);
+          const role = await resolveUserRoleWithDbFallback(decoded);
           isStaffCaller = Boolean(role && VALID_ROLES.has(role));
         } catch (_) {}
       }
@@ -2689,12 +4716,12 @@ async function startServer() {
     }
   });
 
-  // 3. GET /api/payments/status/:orderId — Returns 503 not_configured when activeProvider === 'none'
-  app.get("/api/payments/status/:orderId", async (req, res) => {
+  // 3. GET /api/payments/status/:orderId — Returns configured: false when activeProvider === 'none'
+  app.get("/api/payments/status/:orderId", orderTrackRateLimiter, async (req, res) => {
     try {
       const { activeProvider, providerReady } = await getServerPaymentConfig();
       if (activeProvider === 'none' || !providerReady) {
-        return res.status(503).json({ error: "not_configured" });
+        return res.status(200).json({ configured: false, error: "not_configured" });
       }
 
       const orderId = String(req.params.orderId).replace('#', '').trim();
@@ -2713,7 +4740,7 @@ async function startServer() {
         try {
           const decoded = await adminAuth.verifyIdToken(idToken);
           authenticatedUid = decoded.uid;
-          const role = resolveUserRole(decoded);
+          const role = await resolveUserRoleWithDbFallback(decoded);
           isStaffCaller = Boolean(role && VALID_ROLES.has(role));
         } catch (_) {}
       }
@@ -2743,7 +4770,7 @@ async function startServer() {
   });
 
   // 3.5. GET /api/orders/track/:orderId — Secure order tracking endpoint (requires ownership, staff role, or constant-time trackingToken match)
-  app.get("/api/orders/track/:orderId", async (req, res) => {
+  app.get("/api/orders/track/:orderId", orderTrackRateLimiter, async (req, res) => {
     try {
       const rawOrderId = String(req.params.orderId || '').trim();
       const cleanId = rawOrderId.replace('#', '');
@@ -2769,7 +4796,7 @@ async function startServer() {
         try {
           const decoded = await adminAuth.verifyIdToken(idToken);
           authenticatedUid = decoded.uid;
-          const role = resolveUserRole(decoded);
+          const role = await resolveUserRoleWithDbFallback(decoded);
           isStaffCaller = Boolean(role && VALID_ROLES.has(role));
         } catch (_) {}
       }
@@ -2884,7 +4911,11 @@ async function startServer() {
         return res.status(400).json({ error: "لا يمكن استرجاع طلب غير مدفوع" });
       }
 
-      const refundAmount = Number(amount) || orderData.totalAmount;
+      const refundCheck = validateRefundAmount(amount, orderData.totalAmount ?? orderData.totalPrice);
+      if (!refundCheck.valid || refundCheck.amount === undefined) {
+        return res.status(400).json({ error: refundCheck.error || "مبلغ الاسترجاع غير صالح" });
+      }
+      const refundAmount = refundCheck.amount;
       const nowIso = new Date().toISOString();
 
       const refundSaved = await saveDocReliable("orders", cleanOrderId, {
@@ -2952,8 +4983,15 @@ async function startServer() {
         updateData.paidAt = nowIso;
       } else if (paymentStatus === 'refunded' || paymentStatus === 'partially_refunded') {
         updateData.refundedAt = nowIso;
-        if (refundAmount) updateData.refundAmount = Number(refundAmount);
-        if (reason) updateData.refundReason = String(reason);
+        if (refundAmount !== undefined && refundAmount !== null && refundAmount !== '') {
+          const orderData = orderDoc.data() as any;
+          const refundCheck = validateRefundAmount(refundAmount, orderData?.totalAmount ?? orderData?.totalPrice);
+          if (!refundCheck.valid) {
+            return res.status(400).json({ error: refundCheck.error || "مبلغ الاسترجاع غير صالح" });
+          }
+          updateData.refundAmount = refundCheck.amount;
+        }
+        if (reason) updateData.refundReason = String(reason).slice(0, 500);
       }
 
       const paymentUpdated = await saveDocReliable("orders", orderId, updateData, { merge: true });
@@ -3345,7 +5383,7 @@ async function startServer() {
         if (idToken) {
           try {
             const decoded = await adminAuth.verifyIdToken(idToken);
-            const role = resolveUserRole(decoded);
+            const role = await resolveUserRoleWithDbFallback(decoded);
             if (decoded.admin === true || role === 'super_admin' || role === 'sales' || role === 'content_manager') {
               authorized = true;
             }
@@ -3407,7 +5445,7 @@ async function startServer() {
         if (idToken) {
           try {
             const decoded = await adminAuth.verifyIdToken(idToken);
-            const role = resolveUserRole(decoded);
+            const role = await resolveUserRoleWithDbFallback(decoded);
             if (decoded.admin === true || role === 'super_admin' || role === 'sales' || role === 'content_manager') {
               authorized = true;
             }
@@ -3661,10 +5699,11 @@ async function startServer() {
         await adminDb.collection("subsites_registry").doc(subsiteId).set(subsiteData);
       });
 
-      // Return the rawKey ONCE so the admin can copy it. It is never displayed or stored in raw format again.
+      // Return the rawKey ONCE so the admin can copy it. Never return keyHash in responses.
+      const { keyHash: _omitKeyHash, ...safeSubsiteData } = subsiteData;
       return res.json({
         success: true,
-        subsite: subsiteData,
+        subsite: safeSubsiteData,
         rawKey
       });
     } catch (err: any) {
@@ -3850,7 +5889,7 @@ async function startServer() {
     }
     try {
       const decoded = await adminAuth.verifyIdToken(idToken);
-      const userRole = resolveUserRole(decoded) || 'customer';
+      const userRole = (await resolveUserRoleWithDbFallback(decoded)) || 'customer';
       (req as any).user = {
         ...decoded,
         role: userRole,
@@ -3862,64 +5901,314 @@ async function startServer() {
     }
   };
 
-  // 🛡️ Per-User Upload Rate Limiter (Max 10 files per hour per user)
+  // 🛡️ Per-User Upload Rate Limiter (Max 10 files per hour per user, bounded map + periodic cleanup)
   const userHourlyUploadMap = new Map<string, { count: number; windowStart: number }>();
   const UPLOAD_WINDOW_MS = 60 * 60 * 1000; // 1 hour
   const MAX_UPLOADS_PER_HOUR = 10;
-
-  function verifyFileMagicBytes(base64Payload: string): { valid: boolean; detectedFormat?: string } {
-    try {
-      const headSlice = base64Payload.slice(0, 64);
-      const buf = Buffer.from(headSlice, 'base64');
-      if (buf.length < 4) return { valid: false };
-
-      // JPEG: FF D8 FF
-      if (buf[0] === 0xFF && buf[1] === 0xD8 && buf[2] === 0xFF) {
-        return { valid: true, detectedFormat: 'image/jpeg' };
+  setInterval(() => {
+    const cutoff = Date.now() - UPLOAD_WINDOW_MS;
+    for (const [k, v] of userHourlyUploadMap.entries()) {
+      if (v.windowStart < cutoff) {
+        userHourlyUploadMap.delete(k);
       }
-      // PNG: 89 50 4E 47 0D 0A 1A 0A
-      if (
-        buf.length >= 8 &&
-        buf[0] === 0x89 &&
-        buf[1] === 0x50 &&
-        buf[2] === 0x4E &&
-        buf[3] === 0x47 &&
-        buf[4] === 0x0D &&
-        buf[5] === 0x0A &&
-        buf[6] === 0x1A &&
-        buf[7] === 0x0A
-      ) {
-        return { valid: true, detectedFormat: 'image/png' };
-      }
-      // WebP: RIFF....WEBP
-      if (
-        buf.length >= 12 &&
-        buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
-        buf.subarray(8, 12).toString('ascii') === 'WEBP'
-      ) {
-        return { valid: true, detectedFormat: 'image/webp' };
-      }
-      // PDF: %PDF (25 50 44 46)
-      if (buf.subarray(0, 4).toString('ascii') === '%PDF') {
-        return { valid: true, detectedFormat: 'application/pdf' };
-      }
-      return { valid: false };
-    } catch {
-      return { valid: false };
     }
+  }, 15 * 60 * 1000).unref();
+
+  // 📁📦 SECURE PROJECT IMAGES INVENTORY & ARCHIVER ENDPOINTS (Admin Only)
+  const PROJECT_IMAGE_DIRS = [
+    { key: 'public/assets/catalog', abs: path.resolve(process.cwd(), 'public', 'assets', 'catalog') },
+    { key: 'public/assets/brand', abs: path.resolve(process.cwd(), 'public', 'assets', 'brand') },
+    { key: 'public/assets/products', abs: path.resolve(process.cwd(), 'public', 'assets', 'products') },
+    { key: 'src/assets/images', abs: path.resolve(process.cwd(), 'src', 'assets', 'images') },
+  ];
+  const ALLOWED_PROJECT_IMAGE_EXTS = new Set(['.jpg', '.jpeg', '.png', '.webp']);
+  const IMAGE_MIME_BY_EXT: Record<string, string> = {
+    '.jpg': 'image/jpeg',
+    '.jpeg': 'image/jpeg',
+    '.png': 'image/png',
+    '.webp': 'image/webp',
+  };
+
+  function resolveAllowedProjectImage(rawRelPath: unknown): { resolvedPath: string; baseKey: string; mimeType: string } | null {
+    if (typeof rawRelPath !== 'string') return null;
+    const cleaned = rawRelPath.trim().replace(/\\/g, '/');
+    if (!cleaned || cleaned.includes('\0') || cleaned.startsWith('/') || cleaned.includes('..')) {
+      return null;
+    }
+    const candidate = path.resolve(process.cwd(), cleaned);
+    const ext = path.extname(candidate).toLowerCase();
+    if (!ALLOWED_PROJECT_IMAGE_EXTS.has(ext)) return null;
+
+    const matchedBase = PROJECT_IMAGE_DIRS.find(
+      (dir) => candidate.startsWith(dir.abs + path.sep)
+    );
+    if (!matchedBase) return null;
+
+    try {
+      const stat = fs.statSync(candidate);
+      if (!stat.isFile()) return null;
+    } catch {
+      return null;
+    }
+
+    return {
+      resolvedPath: candidate,
+      baseKey: matchedBase.key,
+      mimeType: IMAGE_MIME_BY_EXT[ext] || 'image/jpeg',
+    };
   }
+
+  let cachedProjectImageCorpus: { text: string; builtAt: number } | null = null;
+  function buildCodeReferenceCorpus(forceRefresh = false): string {
+    const now = Date.now();
+    if (!forceRefresh && cachedProjectImageCorpus && (now - cachedProjectImageCorpus.builtAt) < 30_000) {
+      return cachedProjectImageCorpus.text;
+    }
+    const chunks: string[] = [];
+    const rootFiles = ['index.html', 'server.ts', 'App.tsx', 'constants.ts', 'firebaseService.ts', 'adminFirebaseService.ts'];
+    for (const f of rootFiles) {
+      const full = path.resolve(process.cwd(), f);
+      try {
+        if (fs.existsSync(full) && fs.statSync(full).isFile()) {
+          chunks.push(fs.readFileSync(full, 'utf8'));
+        }
+      } catch {
+        // ignore unreadable file
+      }
+    }
+    const scanCodeDir = (dirAbs: string) => {
+      try {
+        if (!fs.existsSync(dirAbs)) return;
+        for (const entry of fs.readdirSync(dirAbs, { withFileTypes: true })) {
+          const full = path.join(dirAbs, entry.name);
+          if (entry.isDirectory()) {
+            if (entry.name === 'assets' || entry.name === 'node_modules' || entry.name === 'dist') continue;
+            scanCodeDir(full);
+          } else if (/\.(ts|tsx|js|jsx|html|json|css)$/i.test(entry.name)) {
+            try {
+              chunks.push(fs.readFileSync(full, 'utf8'));
+            } catch {
+              // ignore
+            }
+          }
+        }
+      } catch {
+        // ignore
+      }
+    };
+    scanCodeDir(path.resolve(process.cwd(), 'components'));
+    scanCodeDir(path.resolve(process.cwd(), 'utils'));
+    scanCodeDir(path.resolve(process.cwd(), 'src'));
+
+    const text = chunks.join('\n');
+    cachedProjectImageCorpus = { text, builtAt: now };
+    return text;
+  }
+
+  function classifyImageGroup(relPath: string, used: boolean): { group: string; groupLabelAr: string; groupLabelTr: string } {
+    if (!used) {
+      return {
+        group: 'unused_archive',
+        groupLabelAr: 'صور غير مستخدمة (مسودات وأرشيف قديم)',
+        groupLabelTr: 'Kullanılmayan Görseller (Eski Arşiv)',
+      };
+    }
+    if (relPath.startsWith('public/assets/catalog/packaging/')) {
+      return { group: 'catalog_packaging', groupLabelAr: 'كتالوج التغليف والعلب والمطاعم', groupLabelTr: 'Ambalaj & HoReCa Kataloğu' };
+    }
+    if (relPath.startsWith('public/assets/catalog/display/')) {
+      return { group: 'catalog_display', groupLabelAr: 'كتالوج ستاندات العرض والأعلام', groupLabelTr: 'Display & Bayrak Kataloğu' };
+    }
+    if (relPath.startsWith('public/assets/catalog/print/')) {
+      return { group: 'catalog_print', groupLabelAr: 'كتالوج المطبوعات الورقية والكروت', groupLabelTr: 'Matbaa & Kartvizit Kataloğu' };
+    }
+    if (relPath.startsWith('public/assets/catalog/')) {
+      return { group: 'catalog_general', groupLabelAr: 'كتالوج المنتجات العام', groupLabelTr: 'Genel Ürün Kataloğu' };
+    }
+    if (relPath.startsWith('public/assets/brand/')) {
+      return { group: 'brand_logos', groupLabelAr: 'الشعارات والهوية البصرية', groupLabelTr: 'Logolar & Marka Kimliği' };
+    }
+    if (relPath.startsWith('public/assets/products/')) {
+      return { group: 'product_samples', groupLabelAr: 'عينات منتجات المتجر', groupLabelTr: 'Ürün Numuneleri' };
+    }
+    return { group: 'site_and_portfolio', groupLabelAr: 'صور الموقع ومعرض الأعمال', groupLabelTr: 'Site & Portfolyo Görselleri' };
+  }
+
+  function scanProjectImagesInventory(forceCorpusRefresh = false) {
+    const corpus = buildCodeReferenceCorpus(forceCorpusRefresh);
+    const images: Array<{
+      filename: string;
+      relativePath: string;
+      publicUrl: string | null;
+      used: boolean;
+      group: string;
+      groupLabelAr: string;
+      groupLabelTr: string;
+      sizeBytes: number;
+      mimeType: string;
+      canSafeDelete: boolean;
+    }> = [];
+
+    const walkImages = (dirAbs: string, baseKey: string) => {
+      if (!fs.existsSync(dirAbs)) return;
+      for (const entry of fs.readdirSync(dirAbs, { withFileTypes: true })) {
+        const full = path.join(dirAbs, entry.name);
+        if (entry.isDirectory()) {
+          walkImages(full, baseKey);
+        } else {
+          const ext = path.extname(entry.name).toLowerCase();
+          if (!ALLOWED_PROJECT_IMAGE_EXTS.has(ext)) continue;
+          const relPath = path.relative(process.cwd(), full).replace(/\\/g, '/');
+          let sizeBytes = 0;
+          try {
+            sizeBytes = fs.statSync(full).size;
+          } catch {
+            continue;
+          }
+          const used = corpus.includes(entry.name);
+          const { group, groupLabelAr, groupLabelTr } = classifyImageGroup(relPath, used);
+          const publicUrl = relPath.startsWith('public/') ? `/${relPath.slice('public/'.length)}` : null;
+          images.push({
+            filename: entry.name,
+            relativePath: relPath,
+            publicUrl,
+            used,
+            group,
+            groupLabelAr,
+            groupLabelTr,
+            sizeBytes,
+            mimeType: IMAGE_MIME_BY_EXT[ext] || 'image/jpeg',
+            canSafeDelete: !used && baseKey === 'src/assets/images',
+          });
+        }
+      }
+    };
+
+    for (const dir of PROJECT_IMAGE_DIRS) {
+      walkImages(dir.abs, dir.key);
+    }
+
+    images.sort((a, b) => {
+      if (a.used !== b.used) return a.used ? -1 : 1;
+      if (a.group !== b.group) return a.group.localeCompare(b.group);
+      return a.filename.localeCompare(b.filename);
+    });
+
+    let usedCount = 0;
+    let unusedCount = 0;
+    let totalBytes = 0;
+    let usedBytes = 0;
+    let unusedBytes = 0;
+
+    for (const img of images) {
+      totalBytes += img.sizeBytes;
+      if (img.used) {
+        usedCount += 1;
+        usedBytes += img.sizeBytes;
+      } else {
+        unusedCount += 1;
+        unusedBytes += img.sizeBytes;
+      }
+    }
+
+    return {
+      summary: {
+        total: images.length,
+        usedCount,
+        unusedCount,
+        totalBytes,
+        usedBytes,
+        unusedBytes,
+      },
+      images,
+    };
+  }
+
+  app.get("/api/admin/project-images/inventory", requireRoles(['super_admin', 'content_manager', 'sales']), (req, res) => {
+    try {
+      const refresh = String(req.query.refresh || '') === '1';
+      const data = scanProjectImagesInventory(refresh);
+      return res.json({ success: true, ...data });
+    } catch (err: any) {
+      console.error("❌ [ProjectImages] Inventory scan failed:", err?.message || err);
+      return res.status(500).json({ error: "تعذر فحص صور المشروع حالياً." });
+    }
+  });
+
+  app.get("/api/admin/project-images/file", requireRoles(['super_admin', 'content_manager', 'sales']), (req, res) => {
+    const resolved = resolveAllowedProjectImage(req.query.path);
+    if (!resolved) {
+      return res.status(404).json({ error: "الملف غير موجود أو غير مسموح بالوصول إليه." });
+    }
+    res.setHeader('Content-Type', resolved.mimeType);
+    res.setHeader('Cache-Control', 'private, max-age=300');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    return res.sendFile(resolved.resolvedPath);
+  });
+
+  app.post("/api/admin/project-images/delete-unused", requireRoles(['super_admin']), (req, res) => {
+    try {
+      const { paths, confirmBackupDone } = req.body || {};
+      if (confirmBackupDone !== true) {
+        return res.status(400).json({ error: "يجب تأكيد حفظ نسخة احتياطية قبل حذف الصور غير المستخدمة." });
+      }
+      if (!Array.isArray(paths) || paths.length === 0 || paths.length > 500) {
+        return res.status(400).json({ error: "قائمة المسارات غير صالحة." });
+      }
+
+      const freshCorpus = buildCodeReferenceCorpus(true);
+      let deletedCount = 0;
+      let skippedUsedCount = 0;
+      let freedBytes = 0;
+
+      for (const rawPath of paths) {
+        const resolved = resolveAllowedProjectImage(rawPath);
+        if (!resolved || resolved.baseKey !== 'src/assets/images') {
+          skippedUsedCount += 1;
+          continue;
+        }
+        const filename = path.basename(resolved.resolvedPath);
+        if (freshCorpus.includes(filename)) {
+          skippedUsedCount += 1;
+          continue;
+        }
+        try {
+          const stat = fs.statSync(resolved.resolvedPath);
+          fs.unlinkSync(resolved.resolvedPath);
+          deletedCount += 1;
+          freedBytes += stat.size;
+        } catch {
+          skippedUsedCount += 1;
+        }
+      }
+
+      cachedProjectImageCorpus = null;
+      return res.json({
+        success: true,
+        deletedCount,
+        skippedUsedCount,
+        freedBytes,
+      });
+    } catch (err: any) {
+      console.error("❌ [ProjectImages] Delete unused failed:", err?.message || err);
+      return res.status(500).json({ error: "تعذر حذف الصور غير المستخدمة." });
+    }
+  });
 
   // 🚀 HIGH-SPEED CLOUDINARY DIRECT STREAMING/BASE64 UPLOAD ENDPOINT
   app.post("/api/cloudinary/upload", requireAuthUser, async (req, res) => {
     try {
       const user = (req as any).user;
-      const userRoleForLimit = resolveUserRole(user);
-      const isStaffForLimit = user?.admin === true || (userRoleForLimit !== 'customer' && userRoleForLimit !== 'viewer');
-      const effectiveHourlyLimit = isStaffForLimit ? 500 : MAX_UPLOADS_PER_HOUR;
+      const isAdminOrStaff = isStaffUploadPrivileged(user);
+      const effectiveHourlyLimit = isAdminOrStaff ? 500 : MAX_UPLOADS_PER_HOUR;
       const userKey = String(user?.uid || req.ip || 'anonymous');
       const now = Date.now();
       let uploadState = userHourlyUploadMap.get(userKey);
       if (!uploadState || (now - uploadState.windowStart) > UPLOAD_WINDOW_MS) {
+        if (!uploadState && userHourlyUploadMap.size >= 10000) {
+          const oldestKey = userHourlyUploadMap.keys().next().value;
+          if (oldestKey) userHourlyUploadMap.delete(oldestKey);
+        }
         uploadState = { count: 0, windowStart: now };
       }
       if (uploadState.count >= effectiveHourlyLimit) {
@@ -3943,9 +6232,7 @@ async function startServer() {
         return res.status(400).json({ error: "بيانات الملف مطلوبة بصيغة صالحة." });
       }
 
-      // Check folders and roles
-      const userRole = resolveUserRole(user);
-      const isAdminOrStaff = user?.admin === true || (userRole !== 'customer' && userRole !== 'viewer');
+      // Check folders and roles (strictly allowlisted; customers and viewers cannot write to staff folders)
       const allowedCustomerFolders = ['design_requests', 'order_files', 'reviews', 'avatars'];
       const allowedStaffFolders = [
         'products',
@@ -3966,7 +6253,7 @@ async function startServer() {
         if (!allowedCustomerFolders.includes(cleanFolder)) {
           return res.status(403).json({ error: "غير مصرح: لا يملك الزوار أو العملاء صلاحية الرفع لهذا المجلد الإداري." });
         }
-        // Reject remote URLs for non-staff to prevent SSRF and remote asset ingestion
+        // Reject remote URLs for non-staff to prevent remote asset ingestion
         if (!image.startsWith('data:')) {
           return res.status(400).json({ error: "يُسمح فقط برفع الملفات المباشرة (Base64 data URI) ولا يُسمح بالروابط الخارجية." });
         }
@@ -3990,30 +6277,13 @@ async function startServer() {
         }
       }
 
-      // Validate base64 image size (max 8MB) & Magic Bytes
+      // Validate base64 image size (max 8MB), strict MIME allowlist, and matching Magic Bytes
       if (image.startsWith('data:')) {
-        const commaIndex = image.indexOf(',');
-        const semiIndex = image.indexOf(';');
-        if (commaIndex === -1 || semiIndex === -1 || semiIndex > commaIndex) {
-          return res.status(400).json({ error: "تنسيق بيانات الملف غير صالح." });
+        const uploadValidation = validateBase64DataUriUpload(image, 8 * 1024 * 1024);
+        if (!uploadValidation.valid) {
+          return res.status(400).json({ error: uploadValidation.error || "محتوى الملف غير صالح." });
         }
-        const mime = image.substring(5, semiIndex);
-        const allowedMimes = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'];
-        if (!allowedMimes.includes(mime)) {
-          return res.status(400).json({ error: "نوع الملف غير مدعوم. الصيغ المسموحة هي: jpeg, png, webp, pdf فقط." });
-        }
-
-        const base64Payload = image.substring(commaIndex + 1);
-        const approxBytes = (base64Payload.length * 3) / 4;
-        if (approxBytes > 8 * 1024 * 1024) {
-          return res.status(400).json({ error: "الحد الأقصى المسموح به لحجم الملف هو 8 ميغابايت." });
-        }
-
-        const magicCheck = verifyFileMagicBytes(base64Payload);
-        if (!magicCheck.valid) {
-          return res.status(400).json({ error: "محتوى الملف الفعلي (Magic Bytes) غير مطابق للصيغ المسموحة (JPEG, PNG, WebP, PDF)." });
-        }
-      } else if (!/^https:\/\/[^\s]+$/i.test(image)) {
+      } else if (!sanitizeHttpsAttachmentUrl(image)) {
         return res.status(400).json({ error: "صيغة الملف أو الرابط غير صالحة." });
       }
 
@@ -4078,9 +6348,24 @@ async function startServer() {
         });
       }
 
-      const { name, email, phone, subject, message, userId, attachments } = req.body || {};
+      const { name, email, phone, subject, message, attachments } = req.body || {};
       if (!name || !message) {
         return res.status(400).json({ error: "الاسم ونص الرسالة مطلوبان" });
+      }
+
+      // 🛡️ Security: NEVER trust req.body.userId — derive caller UID strictly from verified Firebase Bearer token
+      let cleanUserId = '';
+      const contactAuthHeader = req.headers.authorization || '';
+      if (contactAuthHeader.startsWith('Bearer ')) {
+        const contactToken = contactAuthHeader.slice(7).trim();
+        if (contactToken) {
+          try {
+            const decodedContactUser = await adminAuth.verifyIdToken(contactToken);
+            cleanUserId = String(decodedContactUser.uid || '').trim().slice(0, 128);
+          } catch (_) {
+            // Invalid/expired token treated as guest submission (never spoofable)
+          }
+        }
       }
 
       const escapeHtmlSafe = (val: string) =>
@@ -4096,10 +6381,9 @@ async function startServer() {
       const cleanPhone = String(phone || '').trim().slice(0, 40);
       const cleanSubject = String(subject || 'استفسار عام').trim().slice(0, 200);
       const cleanMessage = String(message).trim().slice(0, 3000);
-      const cleanUserId = typeof userId === 'string' ? userId.trim().slice(0, 128) : '';
       const nowIso = new Date().toISOString();
 
-      // Process up to 3 optional file/image attachments safely
+      // Process up to 3 optional file/image attachments safely (strict trusted host OR MIME + magic bytes + 5MB cap)
       const savedAttachments: Array<{ name: string; url: string; type: string; size: number }> = [];
       if (Array.isArray(attachments) && attachments.length > 0) {
         const cloudinaryClient = await getCloudinaryClient().catch(() => null);
@@ -4110,18 +6394,24 @@ async function startServer() {
           const attSize = Number(rawAtt.size) || 0;
           let finalUrl = '';
 
-          if (typeof rawAtt.url === 'string' && rawAtt.url.startsWith('https://')) {
-            finalUrl = rawAtt.url.slice(0, 1000);
+          const safeExternalUrl = sanitizeTrustedAttachmentUrl(rawAtt.url);
+          if (safeExternalUrl) {
+            finalUrl = safeExternalUrl;
           } else if (
             cloudinaryClient &&
             typeof rawAtt.dataUrl === 'string' &&
-            rawAtt.dataUrl.startsWith('data:') &&
-            rawAtt.dataUrl.length <= 12 * 1024 * 1024
+            rawAtt.dataUrl.startsWith('data:')
           ) {
+            const attValidation = validateBase64DataUriUpload(rawAtt.dataUrl, 5 * 1024 * 1024);
+            if (!attValidation.valid) {
+              return res.status(400).json({
+                error: attValidation.error || "المرفق غير مدعوم. الصيغ المسموحة: JPEG, PNG, WebP, PDF بحد أقصى 5 ميغابايت."
+              });
+            }
             try {
               const uploadRes = await cloudinaryClient.uploader.upload(rawAtt.dataUrl, {
                 folder: 'alaa_reklam/contact_attachments',
-                resource_type: 'auto',
+                resource_type: attValidation.mime === 'application/pdf' ? 'raw' : 'image',
                 use_filename: true,
                 unique_filename: true,
                 tags: ['alaa_reklam', 'contact_form'],
@@ -4263,6 +6553,73 @@ async function startServer() {
     } catch (err: any) {
       console.error("Error in /api/contact-submit:", err);
       return res.status(500).json({ error: "فشل إرسال الرسالة. يرجى المحاولة مرة أخرى." });
+    }
+  });
+
+  // 🛡️ UGC Review Moderation Report Endpoint (Rate-limited & Validated)
+  const reviewReportRateLimiter = createRateLimiter({
+    bucketName: "review_report",
+    windowMs: 15 * 60 * 1000,
+    max: 10,
+    message: "تم إرسال عدد كبير من البلاغات. يرجى المحاولة لاحقاً."
+  });
+
+  app.post("/api/reviews/report", reviewReportRateLimiter, async (req, res) => {
+    try {
+      const { reportId, reviewId, productId, reviewerName, reviewSnippet, reason, details } = req.body || {};
+      const ALLOWED_REASONS = new Set(['spam', 'offensive', 'misleading', 'inappropriate', 'other']);
+
+      const cleanReviewId = String(reviewId || '').trim().slice(0, 128);
+      const cleanProductId = String(productId || 'STORE_GENERAL').trim().slice(0, 128);
+      const cleanReason = ALLOWED_REASONS.has(String(reason)) ? String(reason) : 'other';
+      const cleanReviewerName = String(reviewerName || '').trim().slice(0, 120);
+      const cleanSnippet = String(reviewSnippet || '').trim().slice(0, 400);
+      const cleanDetails = String(details || '').trim().slice(0, 500);
+      const cleanReportId =
+        typeof reportId === 'string' && /^[a-zA-Z0-9_-]{4,128}$/.test(reportId.trim())
+          ? reportId.trim()
+          : `rep_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+
+      if (!cleanReviewId) {
+        return res.status(400).json({ error: "معرّف التقييم مطلوب لتقديم البلاغ." });
+      }
+
+      // Optionally resolve verified reporter UID if Bearer token is present (never trust client-supplied reporterUid)
+      let verifiedReporterUid: string | null = null;
+      const authHeader = req.headers.authorization;
+      if (authHeader && authHeader.startsWith('Bearer ') && adminAuth) {
+        try {
+          const decoded = await adminAuth.verifyIdToken(authHeader.split('Bearer ')[1].trim());
+          verifiedReporterUid = decoded?.uid || null;
+        } catch {}
+      }
+
+      const record = {
+        reviewId: cleanReviewId,
+        productId: cleanProductId,
+        reviewerName: cleanReviewerName,
+        reviewSnippet: cleanSnippet,
+        reason: cleanReason,
+        details: cleanDetails,
+        reporterUid: verifiedReporterUid,
+        status: 'open',
+        createdAt: new Date().toISOString().slice(0, 64),
+      };
+
+      let persisted = false;
+      if (adminDb) {
+        try {
+          await adminDb.collection('review_reports').doc(cleanReportId).set(record);
+          persisted = true;
+        } catch (dbErr) {
+          console.warn("Could not persist review report via Admin DB (client fallback will handle):", dbErr);
+        }
+      }
+
+      return res.json({ success: true, id: cleanReportId, persisted });
+    } catch (err: any) {
+      console.error("Error in /api/reviews/report:", err);
+      return res.status(500).json({ error: "تعذّر إرسال البلاغ حالياً." });
     }
   });
 
@@ -4613,37 +6970,37 @@ async function startServer() {
 
   // 🎟️ Public Promotional Coupons Showcase Endpoint (Returns only non-private active store coupons)
   app.get("/api/coupons/public", async (_req, res) => {
-    try {
-      const list: any[] = [];
-      const snap = await adminDb.collection("coupons").where("isActive", "==", true).limit(30).get();
-      snap.docs.forEach(doc => {
-        const d = doc.data();
-        // Exclude user-specific Spin Wheel coupons from public listing
-        if (d.userId || String(d.code || '').startsWith('SPIN-')) return;
-        list.push({
-          id: doc.id,
-          code: d.code,
-          discountType: d.discountType,
-          discountPercent: d.discountPercent,
-          discountAmount: d.discountAmount,
-          minOrderAmount: d.minOrderAmount,
-          isActive: d.isActive,
-          expiryDate: d.expiryDate,
-          titleAr: d.titleAr,
-          titleTr: d.titleTr,
-          descriptionAr: d.descriptionAr,
-          descriptionTr: d.descriptionTr,
-          badgeAr: d.badgeAr,
-          badgeTr: d.badgeTr,
-          categoryTagAr: d.categoryTagAr,
-          categoryTagTr: d.categoryTagTr
-        });
-      });
-      return res.json({ success: true, coupons: list });
-    } catch (err: any) {
-      console.warn("⚠️ [Coupons Public] Firestore read failed:", err?.message || err);
-      return res.status(503).json({ success: false, coupons: [], error: "تعذر جلب الكوبونات حالياً." });
+    const snap = await safeAdminDb(() =>
+      adminDb.collection("coupons").where("isActive", "==", true).limit(30).get()
+    );
+    if (!snap) {
+      return res.json({ success: true, coupons: [] });
     }
+    const list: any[] = [];
+    snap.docs.forEach(doc => {
+      const d = doc.data();
+      // Exclude user-specific Spin Wheel coupons from public listing
+      if (d.userId || String(d.code || '').startsWith('SPIN-')) return;
+      list.push({
+        id: doc.id,
+        code: d.code,
+        discountType: d.discountType,
+        discountPercent: d.discountPercent,
+        discountAmount: d.discountAmount,
+        minOrderAmount: d.minOrderAmount,
+        isActive: d.isActive,
+        expiryDate: d.expiryDate,
+        titleAr: d.titleAr,
+        titleTr: d.titleTr,
+        descriptionAr: d.descriptionAr,
+        descriptionTr: d.descriptionTr,
+        badgeAr: d.badgeAr,
+        badgeTr: d.badgeTr,
+        categoryTagAr: d.categoryTagAr,
+        categoryTagTr: d.categoryTagTr
+      });
+    });
+    return res.json({ success: true, coupons: list });
   });
 
   // Client error logging endpoint (rate-limited, max 20KB size)
@@ -4653,15 +7010,28 @@ async function startServer() {
       return res.status(413).json({ error: "Payload too large. Max 20KB allowed." });
     }
     const { error, info, page, userAgent } = req.body || {};
-    console.error("🔴 Client Error Logged:", { error, info, page, userAgent, ip: req.ip, time: new Date().toISOString() });
+    const cleanErrMsg = typeof error === 'string' ? error.slice(0, 240) : String(error || 'Client Error').slice(0, 240);
+    const cleanPage = typeof page === 'string' ? page.split('?')[0].slice(0, 200) : '/';
+    const reqId = typeof req.headers['x-request-id'] === 'string' ? req.headers['x-request-id'] : undefined;
+    observabilityStore.recordClientError({
+      message: cleanErrMsg,
+      page: cleanPage,
+      requestId: reqId,
+    });
+    logStructured('error', 'CLIENT_ERROR_LOGGED', {
+      error: cleanErrMsg,
+      info: typeof info === 'string' ? info.slice(0, 500) : undefined,
+      page: cleanPage,
+      userAgent: typeof userAgent === 'string' ? userAgent.slice(0, 200) : undefined,
+    });
     res.json({ success: true });
   });
 
-  // 🎡 IN-MEMORY FALLBACK STORE FOR SPIN WHEEL
+  // 🎡 IN-MEMORY FALLBACK STORE FOR SPIN WHEEL (Disabled by default until enabled by Super Admin)
   let memorySpinConfig = {
-    enabledAfterLogin: true,
-    enabledAfterPurchase: true,
-    spinsAllowedPerPeriod: 10,
+    enabledAfterLogin: false,
+    enabledAfterPurchase: false,
+    spinsAllowedPerPeriod: 1,
     periodInDays: 1,
     prizes: [
       { id: "prize_1", discountAmount: 10, probability: 40, minOrderValue: 100, label: "خصم 10 TL" },
@@ -4742,6 +7112,26 @@ async function startServer() {
       }
       if (triggerType === 'afterPurchase' && !config.enabledAfterPurchase) {
         return res.status(400).json({ success: false, reason: "Spin wheel is disabled after purchase" });
+      }
+
+      // Require completed real customer profile (name, phone, and city/address) before awarding a spin
+      try {
+        const userSnap = await adminDb.collection("users").doc(userId).get();
+        const uData = userSnap.exists ? (userSnap.data() || {}) : {};
+        const nameStr = String(uData.name || '').trim();
+        const phoneDigits = String(uData.phone || '').replace(/\D/g, '');
+        const hasLocation = Boolean(String(uData.city || uData.address || uData.district || '').trim());
+        if (!userSnap.exists || nameStr.length < 2 || phoneDigits.length < 7 || !hasLocation) {
+          return res.status(400).json({
+            success: false,
+            reason: "يرجى إكمال بياناتك الشخصية الحقيقية (الاسم، رقم الهاتف، والمدينة/العنوان) أولاً للحصول على هدية عجلة الحظ."
+          });
+        }
+      } catch {
+        return res.status(503).json({
+          success: false,
+          reason: "تعذر التحقق من اكتمال بيانات حسابك حالياً، يرجى المحاولة لاحقاً."
+        });
       }
 
       // If afterPurchase, strictly validate orderId ownership, paymentStatus === 'paid', and !spinWheelUsed
@@ -4971,6 +7361,209 @@ async function startServer() {
       return res.status(500).json({ error: "Failed to fetch AI metrics" });
     }
   });
+
+  // 🏢 Admin AI Virtual Company & Autonomous Employees Endpoint (Individual Task Execution & Ask All Command Bar)
+  app.post(
+    "/api/admin/ai-virtual-company-run",
+    requireAdmin,
+    async (req, res) => {
+      try {
+        const apiKey = (await getSecret('GEMINI_API_KEY')) || process.env.GEMINI_API_KEY;
+        if (!apiKey) {
+          return res.status(500).json({
+            error: "مفتاح GEMINI_API_KEY غير مهيأ على الخادم. يرجى التحقق من Settings > Secrets."
+          });
+        }
+
+        const mode = req.body?.mode === 'ask_all' ? 'ask_all' : 'single_agent';
+        const agentId = String(req.body?.agentId || 'general_manager').trim();
+        const agentName = String(req.body?.agentName || agentId).slice(0, 80);
+        const agentRole = String(req.body?.agentRole || '').slice(0, 120);
+        const allowedActions: string[] = Array.isArray(req.body?.allowedActions)
+          ? req.body.allowedActions.map((a: any) => String(a))
+          : [];
+        const agentBioNotes = String(req.body?.agentBioNotes || '').slice(0, 600);
+        const employeeType = String(req.body?.employeeType || 'ai_agent').slice(0, 30);
+        const commandText = String(req.body?.command || '').slice(0, 800);
+        const lang = req.body?.lang === 'tr' ? 'tr' : 'ar';
+        const snapshot = req.body?.snapshot && typeof req.body.snapshot === 'object' ? req.body.snapshot : {};
+
+        const ai = new GoogleGenAI({
+          apiKey,
+          httpOptions: {
+            headers: {
+              'User-Agent': 'aistudio-build',
+            },
+          },
+        });
+
+        const systemInstruction =
+          lang === 'ar'
+            ? `أنت نظام التشغيل الذكي لشركة "علاء ريكلام (Alaa Reklam)" للدعاية والإعلان والطباعة الرقمية ومكائن الـ CNC والليزر وورشة الحدادة في مرسين.
+يجب أن تتصرف كموظف حقيقي محترف في اختصاصك، وتعتمد حصراً على بيانات المتجر الحقيقية المرفقة في الـ snapshot.
+قواعد الصلاحيات الصارمة (مهم جداً):
+- صلاحيات هذا الموظف المسموحة للتنفيذ المباشر فقط هي: [${allowedActions.join(', ') || 'propose_site_improvement'}].
+- أي إجراء خارج هذه الصلاحيات، أو أي قرار مالي/تخفيض أسعار/إنشاء كوبون/شراء خامات/تغيير سياسة، يجب أن تضع له requiresCeoApproval: true في الإجراء وتطلب موافقة المدير التنفيذي (علاء) أولاً قبل التنفيذ.
+- إذا كانت الطلبات النشطة (activeOrdersCount == 0): معلمو الماكينات يكونون في الاستراحة، بينما فريق الموقع والتسويق والـ SEO والبرمجة يعملون على مهام حقيقية لتطوير الموقع.
+
+أنواع الإجراءات الحقيقية المسموحة في مصفوفة actions:
+- advance_order_status: تحريك حالة طلب حقيقي (payload: { nextStatus: "review" | "production" | "packaging" | "delivery", internalNote: "..." })
+- enrich_product_seo: تحسين SEO ووصف وشارة تسويقية لمنتج حقيقي (payload: { seoTitle: "...", seoMetaDesc: "...", marketingBadges: "...", keywords: "..." })
+- flag_financial_margin: إضافة ملاحظة تدقيق مالي أو تكلفة خامات على منتج حقيقي (payload: { financialNote: "..." })
+- create_promo_coupon: إنشاء كوبون خصم ترويجي حقيقي (payload: { code: "ALAA15", discountValue: 15, minOrderAmount: 500 }) — يحتاج موافقة CEO دائماً
+- reply_complaint: الرد على شكوى عميل حقيقية مفتوحة (payload: { replyText: "..." })
+- reply_support_ticket: الرد على تذكرة دعم فني حقيقية (payload: { replyText: "..." })
+- update_material_stock: تحديث كمية مادة خام حقيقية من مستودع الطباعة والورشة (targetId هو معرّف المادة من materialsInventory، payload: { deltaQty: -5, note: "استهلاك / طلب توريد" })
+- manage_site_faq: إضافة أو تعديل أو حذف سؤال في قسم الأسئلة الشائعة بالموقع وتحديثه مباشرة في Firestore (payload: { operation: "add" | "update" | "delete", faqId?: "faq-...", qAr: "...", aAr: "...", qTr?: "...", aTr?: "..." })
+- propose_site_improvement: اقتراح تحسين برمجي أو UX أو حملة إبداعية حقيقية تُحفظ في سجل التطوير (payload: { category: "seo" | "code" | "ux" | "reels" | "pricing", priority: "P0" | "P1" | "P2", detail: "..." })`
+            : `Sen "Alaa Reklam" dijital baskı, CNC/Lazer, demir atölyesi ve reklam şirketinin otonom 3D yapay zeka çalışanısın. Yetkin dışındaki veya finansal her işlem için requiresCeoApproval: true işaretle ve CEO onayına sun.`;
+
+        const promptText =
+          mode === 'ask_all'
+            ? `أمر مباشر من المدير التنفيذي (CEO) موجه إلى فريق الشركة والورشة (${agentName}):
+"${commandText || 'قم بفحص حالة الطلبات والمكائن ومخزون مواد الطباعة والموقع ونفذ أهم المهام الحقيقية الآن.'}"
+
+بيانات المتجر والورشة ومواد الطباعة الحية (Snapshot):
+${JSON.stringify(snapshot)}
+
+أعطِ تقريراً تنفيذياً واضحاً ومختصراً، رداً صوتياً طبيعياً قصيراً ومباشراً (voiceReplyAr، جملتان بحد أقصى)، وقائمة بالإجراءات العملية الحقيقية (actions) مع احترام الصلاحيات وإرجاع أي إجراء مالي أو خارج الصلاحية لموافقة الـ CEO.`
+            : `أنت الموظف: "${agentName}" — المسمى الوظيفي: "${agentRole}" (المعرف: ${agentId} — النوع: ${employeeType}).
+${agentBioNotes ? `تعليمات ومعلومات المدير التنفيذي (CEO) الخاصة عنك وعن أسلوب عملك: "${agentBioNotes}"` : ''}
+صلاحياتك المسموحة للتنفيذ المباشر: [${allowedActions.join(', ') || 'propose_site_improvement'}].
+${commandText ? `أمر المدير التنفيذي (CEO) المباشر لك الآن: "${commandText}"` : 'قم بتنفيذ دورة عملك الحقيقية حسب اختصاصك وحالة الطلبات الحالية في المتجر.'}
+
+بيانات المتجر والورشة ومواد الطباعة الحية (Snapshot):
+${JSON.stringify(snapshot)}
+
+أعطِ تقريراً تنفيذياً لما أنجزته الآن، ورداً صوتياً طبيعياً مختصراً (voiceReplyAr) كأنك تتحدث مع المدير مباشرة في المكتب، وقائمة الإجراءات الحقيقية (actions بحد أقصى 3 إجراءات)، مع وضع requiresCeoApproval: true لأي عمل خارج صلاحياتك أو يمس المال والخصومات والمشتريات.`;
+
+        const responseSchema = {
+          type: Type.OBJECT,
+          properties: {
+            executiveSummaryAr: { type: Type.STRING },
+            executiveSummaryTr: { type: Type.STRING },
+            voiceReplyAr: {
+              type: Type.STRING,
+              description: "Short natural spoken Arabic response (1-2 crisp sentences) for Text-to-Speech",
+            },
+            voiceReplyTr: {
+              type: Type.STRING,
+              description: "Short natural spoken Turkish response (1-2 crisp sentences) for Text-to-Speech",
+            },
+            chatMessageAr: { type: Type.STRING },
+            chatMessageTr: { type: Type.STRING },
+            recommendedPlace: {
+              type: Type.STRING,
+              description: "One of: workspace, workshop_floor, meeting_room, lounge, game_area",
+            },
+            actions: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  actionType: {
+                    type: Type.STRING,
+                    description:
+                      "One of: advance_order_status, enrich_product_seo, flag_financial_margin, create_promo_coupon, reply_complaint, reply_support_ticket, update_material_stock, manage_site_faq, propose_site_improvement",
+                  },
+                  targetId: { type: Type.STRING },
+                  targetTitle: { type: Type.STRING },
+                  summaryAr: { type: Type.STRING },
+                  summaryTr: { type: Type.STRING },
+                  requiresCeoApproval: {
+                    type: Type.BOOLEAN,
+                    description: "True if this action is outside the employee's authority or involves money, discounts, purchasing, or policy changes",
+                  },
+                  approvalReasonAr: {
+                    type: Type.STRING,
+                    description: "Reason why CEO approval is required if requiresCeoApproval is true",
+                  },
+                  payloadJson: {
+                    type: Type.STRING,
+                    description: "JSON string containing the payload object for this actionType",
+                  },
+                },
+              },
+            },
+            approvalRequest: {
+              type: Type.OBJECT,
+              properties: {
+                hasRequest: { type: Type.BOOLEAN },
+                category: {
+                  type: Type.STRING,
+                  description: "One of: expense, leave, order, machine_maintenance, campaign_budget",
+                },
+                titleAr: { type: Type.STRING },
+                titleTr: { type: Type.STRING },
+                amountOrDetail: { type: Type.STRING },
+              },
+            },
+          },
+        };
+
+        const aiResponse = await withAITimeout(
+          ai.models.generateContent({
+            model: 'gemini-4-hydrogen',
+            contents: sanitizeDataForAI(promptText),
+            config: {
+              systemInstruction,
+              responseMimeType: 'application/json',
+              responseSchema,
+            },
+          }),
+          25000
+        );
+
+        const rawText = (aiResponse?.text || '{}').trim();
+        recordAIUsage('gemini-4-hydrogen', promptText, rawText);
+        const parsed = JSON.parse(rawText);
+
+        const parsedActions = Array.isArray(parsed?.actions)
+          ? parsed.actions.slice(0, 4).map((act: any) => {
+              let payloadObj: Record<string, any> = {};
+              if (typeof act?.payloadJson === 'string' && act.payloadJson.trim()) {
+                try {
+                  payloadObj = JSON.parse(act.payloadJson);
+                } catch (_) {}
+              } else if (act?.payload && typeof act.payload === 'object') {
+                payloadObj = act.payload;
+              }
+              return {
+                actionType: String(act?.actionType || ''),
+                targetId: String(act?.targetId || ''),
+                targetTitle: String(act?.targetTitle || act?.targetId || ''),
+                summaryAr: String(act?.summaryAr || ''),
+                summaryTr: String(act?.summaryTr || act?.summaryAr || ''),
+                requiresCeoApproval: Boolean(act?.requiresCeoApproval),
+                approvalReasonAr: String(act?.approvalReasonAr || ''),
+                payload: payloadObj,
+              };
+            })
+          : [];
+
+        return res.json({
+          success: true,
+          executiveSummaryAr: String(parsed?.executiveSummaryAr || 'تم فحص القسم وتنفيذ المهام الموكلة بنجاح.'),
+          executiveSummaryTr: String(parsed?.executiveSummaryTr || parsed?.executiveSummaryAr || 'Görev tamamlandı.'),
+          voiceReplyAr: String(parsed?.voiceReplyAr || parsed?.executiveSummaryAr || 'حاضر يا مدير، تم تنفيذ المهمة بنجاح.'),
+          voiceReplyTr: String(parsed?.voiceReplyTr || parsed?.executiveSummaryTr || 'Tamam efendim, görev tamamlandı.'),
+          chatMessageAr: String(parsed?.chatMessageAr || parsed?.executiveSummaryAr || ''),
+          chatMessageTr: String(parsed?.chatMessageTr || parsed?.executiveSummaryTr || ''),
+          recommendedPlace: String(parsed?.recommendedPlace || 'workspace'),
+          actions: parsedActions,
+          approvalRequest: parsed?.approvalRequest || null,
+        });
+      } catch (err: any) {
+        console.error("Error in /api/admin/ai-virtual-company-run:", err);
+        return res.status(500).json({
+          error: getFriendlyServerErrorMessage(
+            err,
+            "تعذر الاتصال بموظف الذكاء الاصطناعي حالياً. يرجى المحاولة مرة أخرى."
+          ),
+        });
+      }
+    }
+  );
 
   // 🤖 Admin AI Featured & Recommendations Advisor Endpoint (One-Click Merchandising)
   app.post(
@@ -5880,7 +8473,8 @@ ${JSON.stringify(compactExisting)}`;
 
       const apiKey = (await getSecret('GEMINI_API_KEY')) || process.env.GEMINI_API_KEY;
       if (!apiKey) {
-        return res.status(500).json({ error: "GEMINI_API_KEY is not set on the server" });
+        console.error("⚠️ AI Assistant requested but server AI credentials are not configured.");
+        return res.status(503).json({ error: "خدمة المساعد الذكي غير مفعّلة حالياً، يرجى المحاولة لاحقاً." });
       }
 
       const ai = new GoogleGenAI({ 
@@ -6799,6 +9393,228 @@ ${JSON.stringify(sanitizedItems)}`;
     } catch (err: any) {
       console.error("Error in /api/ai/enhance-product-field:", err);
       return res.status(500).json({ error: "Failed to enhance field" });
+    }
+  });
+
+  // 🎨☁️ AI Dual-Photo Catalog Studio Engine (Slide 1 Commercial Specimen + Slide 2 ALAA REKLAM House Sample with Official Logo -> Cloudinary CDN)
+  const CATALOG_HISTORY_FILE = path.join(process.cwd(), "utils", "catalogGenerationHistory.json");
+
+  function loadCatalogHistoryFromDisk(): any[] {
+    try {
+      if (fs.existsSync(CATALOG_HISTORY_FILE)) {
+        const parsed = JSON.parse(fs.readFileSync(CATALOG_HISTORY_FILE, "utf-8"));
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {}
+    return [];
+  }
+
+  function saveCatalogHistoryToDisk(entries: any[]): void {
+    try {
+      fs.writeFileSync(CATALOG_HISTORY_FILE, JSON.stringify(entries.slice(0, 200), null, 2));
+    } catch {}
+  }
+
+  app.get("/api/ai/catalog-generation-history", requireRoles(['super_admin', 'content_manager', 'sales', 'designer']), async (_req, res) => {
+    try {
+      let entries = loadCatalogHistoryFromDisk();
+      try {
+        const snap = await getDocReliable("admin_settings", "ai_image_generation_history");
+        if (snap && snap.exists) {
+          const data = snap.data() || {};
+          if (Array.isArray(data.entries) && data.entries.length > 0) {
+            entries = data.entries;
+          }
+        }
+      } catch {}
+      return res.json({ success: true, entries });
+    } catch (err: any) {
+      return res.status(500).json({ error: err?.message || "Failed to load generation history" });
+    }
+  });
+
+  app.post("/api/ai/generate-catalog-photos", requireRoles(['super_admin', 'content_manager', 'sales', 'designer']), async (req, res) => {
+    try {
+      const {
+        sku = "",
+        nameAr = "",
+        nameTr = "",
+        dimensions = "",
+        useCase = "",
+        material = "350gr Mat Kuşe + Mat Selefon",
+        mode = "both", // 'client' | 'alaa' | 'both'
+        customClientPrompt = "",
+        customAlaaPrompt = "",
+      } = req.body || {};
+
+      const cleanSku = String(sku || "").trim().toUpperCase().replace(/[^A-Z0-9_-]/g, "");
+      if (!cleanSku || !nameAr) {
+        return res.status(400).json({ error: "كود المنتج (SKU) واسم المنتج مطلوبان لتوليد الصور." });
+      }
+
+      const apiKey = (await getSecret('GEMINI_API_KEY')) || process.env.GEMINI_API_KEY;
+      if (!apiKey) {
+        return res.status(500).json({
+          error: "مفتاح GEMINI_API_KEY غير مهيأ على الخادم. يرجى التحقق من Settings > Secrets أو خزنة المفاتيح."
+        });
+      }
+
+      const cloudinaryClient = await getCloudinaryClient();
+      if (!cloudinaryClient) {
+        return res.status(503).json({
+          error: "خدمة Cloudinary غير مهيأة حالياً على الخادم. يرجى التحقق من مفاتيح CLOUDINARY_*."
+        });
+      }
+
+      const ai = new GoogleGenAI({
+        apiKey,
+        httpOptions: { headers: { 'User-Agent': 'aistudio-build' } }
+      });
+
+      const defaultClientPrompt =
+        customClientPrompt.trim() ||
+        `Real commercial studio product photograph of a custom-printed ${material} packaging/print product: "${nameAr}" (${nameTr}). Physical dimensions & true scale proportion: ${dimensions || 'standard commercial size'}. Specific real-world use-case and accompanying scale prop: ${useCase || nameAr}. Printed on the product is a realistic Turkish commercial brand matching this exact industry with company name, specialty, services, phone, WhatsApp, QR code, barcode, website, and city in Türkiye. 100% authentic commercial print-house finish on a light travertine stone studio table. Strictly 1:1 square studio shot. Zero dimension numbers printed on the product artwork.`;
+
+      const defaultAlaaPrompt =
+        customAlaaPrompt.trim() ||
+        `Real commercial studio product photograph of the EXACT same physical product ("${nameAr}" - ${nameTr}, true physical scale proportion: ${dimensions || 'standard size'}, with the same scale prop: ${useCase || nameAr}), custom-printed as an official house sample for our printing press "ALAA REKLAM • MATBAA". Use the EXACT attached official ALAA REKLAM • MATBAA logo (geometric ALAA letters with the orange crown over the third A) and our signature Royal Purple (#2A0E4A to #3B1464) and Print Orange (#F55628) brand identity from our display stands & flags collection. Printed clearly on the product: official logo "ALAA REKLAM • MATBAA", "Matbaa & Ambalaj Çözümleri", phone/WhatsApp "+90 536 061 83 14", website "www.alaa-reklam.com", address "Toroslar / Mersin", and a crisp scannable QR code. Never write Istanbul. Zero dimension numbers printed on the artwork. Strictly 1:1 square studio shot.`;
+
+      // Read official ALAA REKLAM logo from disk to pass as inlineData reference for Slide 2
+      let logoInlinePart: any = null;
+      const logoPath = path.join(process.cwd(), "public", "assets", "brand", "alaa_logo_light.jpg");
+      if (fs.existsSync(logoPath)) {
+        const logoBase64 = fs.readFileSync(logoPath).toString("base64");
+        logoInlinePart = {
+          inlineData: {
+            mimeType: "image/jpeg",
+            data: logoBase64,
+          },
+        };
+      }
+
+      async function generateAndUploadSingleImage(
+        promptText: string,
+        includeOfficialLogo: boolean,
+        publicIdPrefix: string
+      ): Promise<{ cloudinaryUrl: string; localPath: string }> {
+        const parts: any[] = [];
+        if (includeOfficialLogo && logoInlinePart) {
+          parts.push(logoInlinePart);
+        }
+        parts.push({ text: promptText });
+
+        const response = await ai.models.generateContent({
+          model: 'gemini-3.1-flash-lite-image',
+          contents: { parts },
+          config: {
+            imageConfig: {
+              aspectRatio: "1:1",
+            },
+          },
+        });
+
+        let base64Image = "";
+        let mimeType = "image/jpeg";
+        for (const part of response.candidates?.[0]?.content?.parts ?? []) {
+          if (part.inlineData?.data) {
+            base64Image = part.inlineData.data;
+            mimeType = part.inlineData.mimeType || "image/jpeg";
+            break;
+          }
+        }
+
+        if (!base64Image) {
+          throw new Error("لم يُرجع موديل الصور أي بيانات صورة صالحة.");
+        }
+
+        const safeFileKey = `${publicIdPrefix}_${cleanSku.toLowerCase()}`;
+        const localRelPath = `/assets/catalog/packaging/${safeFileKey}.jpg`;
+        const localAbsPath = path.join(process.cwd(), "public", localRelPath);
+
+        try {
+          fs.mkdirSync(path.dirname(localAbsPath), { recursive: true });
+          fs.writeFileSync(localAbsPath, Buffer.from(base64Image, "base64"));
+        } catch {}
+
+        const dataUri = `data:${mimeType};base64,${base64Image}`;
+        const uploadRes = await cloudinaryClient!.uploader.upload(dataUri, {
+          folder: "alaa_reklam/catalog/packaging",
+          public_id: safeFileKey,
+          overwrite: true,
+          unique_filename: false,
+          resource_type: "image",
+        });
+
+        const optimizedUrl = uploadRes.secure_url.includes("/upload/")
+          ? uploadRes.secure_url.replace("/upload/", "/upload/f_auto,q_auto/")
+          : uploadRes.secure_url;
+
+        // Also update utils/cloudinaryCatalogUrls.json so local helper mappings resolve immediately
+        try {
+          const mapPath = path.join(process.cwd(), "utils", "cloudinaryCatalogUrls.json");
+          const currentMap = fs.existsSync(mapPath)
+            ? JSON.parse(fs.readFileSync(mapPath, "utf-8"))
+            : {};
+          currentMap[localRelPath] = optimizedUrl;
+          fs.writeFileSync(mapPath, JSON.stringify(currentMap, null, 2));
+        } catch {}
+
+        return { cloudinaryUrl: optimizedUrl, localPath: localRelPath };
+      }
+
+      let clientPhotoUrl: string | null = null;
+      let alaaPhotoUrl: string | null = null;
+
+      if (mode === "client" || mode === "both") {
+        const res1 = await generateAndUploadSingleImage(defaultClientPrompt, false, "prod_pkg");
+        clientPhotoUrl = res1.cloudinaryUrl;
+      }
+
+      if (mode === "alaa" || mode === "both") {
+        const res2 = await generateAndUploadSingleImage(defaultAlaaPrompt, true, "alaa_pkg");
+        alaaPhotoUrl = res2.cloudinaryUrl;
+      }
+
+      const historyEntry = {
+        id: `GEN_${Date.now()}_${cleanSku}`,
+        sku: cleanSku,
+        nameAr: String(nameAr).trim(),
+        nameTr: String(nameTr).trim(),
+        dimensions: String(dimensions).trim(),
+        useCase: String(useCase).trim(),
+        mode,
+        clientPrompt: defaultClientPrompt,
+        alaaPrompt: defaultAlaaPrompt,
+        clientPhotoUrl,
+        alaaPhotoUrl,
+        model: "gemini-3.1-flash-lite-image",
+        estimatedCostUsd: mode === "both" ? 0.078 : 0.039,
+        createdAt: new Date().toISOString(),
+      };
+
+      const existingHistory = loadCatalogHistoryFromDisk();
+      const updatedHistory = [historyEntry, ...existingHistory].slice(0, 150);
+      saveCatalogHistoryToDisk(updatedHistory);
+      await saveDocReliable("admin_settings", "ai_image_generation_history", {
+        entries: updatedHistory,
+        updatedAt: new Date().toISOString(),
+      }, { merge: true }).catch(() => {});
+
+      return res.json({
+        success: true,
+        entry: historyEntry,
+        clientPhotoUrl,
+        alaaPhotoUrl,
+      });
+    } catch (err: any) {
+      const rawMsg = String(err?.message || err || "");
+      console.error("Error in /api/ai/generate-catalog-photos:", rawMsg);
+      const isQuota = rawMsg.includes("429") || rawMsg.includes("RESOURCE_EXHAUSTED") || rawMsg.includes("Quota exceeded");
+      return res.status(isQuota ? 429 : 500).json({
+        error: isQuota
+          ? "تم الوصول لحد الحصة المجانية على مفتاح GEMINI_API_KEY الحالي (25 صورة/يوم). لفتح التوليد المفتوح، يرجى تفعيل الفوترة (Paid Tier 1) على المفتاح في Settings > Secrets."
+          : `تعذر توليد الصورة: ${rawMsg.slice(0, 280)}`
+      });
     }
   });
 
@@ -7797,7 +10613,7 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
     try {
       const orderId = String(req.params.id).replace('#', '').trim();
       const user = (req as any).user;
-      const userRole = resolveUserRole(user);
+      const userRole = await resolveUserRoleWithDbFallback(user);
       const isSuper = userRole === 'super_admin' || user.admin === true;
       const isFinance = userRole === 'finance' || isSuper;
       const isStaffMember = Boolean(userRole && VALID_ROLES.has(userRole));
@@ -8063,7 +10879,7 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
 
         try {
           const decodedToken = await adminAuth.verifyIdToken(idToken);
-          const callerRole = resolveUserRole(decodedToken);
+          const callerRole = await resolveUserRoleWithDbFallback(decodedToken);
           verifiedIsPosStaff = Boolean(callerRole && ['super_admin', 'sales', 'cashier'].includes(callerRole));
         } catch (authErr) {
           return res.status(401).json({ error: "رمز الدخول غير صالح" });
@@ -8208,8 +11024,29 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
         return res.status(400).json({ error: "رقم الهاتف غير صالح" });
       }
 
-      // Guest Protection: Guests cannot redeem loyalty points discount
-      const effectivePointsDiscount = isGuestOrder ? 0 : (Number(pointsDiscount) || 0);
+      // 🛡️ Loyalty Points Verification: Strictly verify balance in Firestore (10 points = 1 TL)
+      // Guests cannot redeem loyalty points, and logged-in users can NEVER redeem more than their real balance.
+      const requestedPointsDiscount = isGuestOrder ? 0 : Math.max(0, Math.floor(Number(pointsDiscount) || 0));
+      let effectivePointsDiscount = 0;
+      if (!isGuestOrder && finalUserId && requestedPointsDiscount > 0) {
+        try {
+          const preUserSnap = await adminDb.collection("users").doc(String(finalUserId)).get();
+          const availablePoints = preUserSnap.exists ? (Number(preUserSnap.data()?.loyaltyPoints) || 0) : 0;
+          const maxRedeemableTL = Math.floor(Math.max(0, availablePoints) / 10);
+          if (requestedPointsDiscount > maxRedeemableTL) {
+            await recordSecurityIncident("LOYALTY_POINTS_TAMPERING_DETECTED", {
+              finalUserId,
+              requestedPointsDiscount,
+              availablePoints,
+              maxRedeemableTL
+            }, req);
+          }
+          effectivePointsDiscount = Math.min(requestedPointsDiscount, maxRedeemableTL);
+        } catch (ptsErr) {
+          console.warn("⚠️ [Create Order] Could not verify loyalty points balance; defaulting pointsDiscount to 0:", ptsErr);
+          effectivePointsDiscount = 0;
+        }
+      }
 
       // 5. Fetch live product catalog from Firestore (with fallback)
       const productCatalog = new Map<string, Product>();
@@ -8452,6 +11289,7 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
       // 12. Write Order + Loyalty Points + Stock Deduction + Coupon Usage Increment atomically via Firestore Transaction (with fallback)
       let transactionSucceeded = false;
       let couponExhaustedInTx = false;
+      let pointsInsufficientInTx = false;
       try {
         await adminDb.runTransaction(async (t) => {
           const orderRef = adminDb.collection("orders").doc(finalOrderId);
@@ -8463,6 +11301,14 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
           if (finalUserId && !isGuestOrder) {
             userRef = adminDb.collection("users").doc(String(finalUserId));
             userSnap = await t.get(userRef);
+            if (recalc.pointsDiscount > 0) {
+              const currentPtsInTx = userSnap.exists ? (Number(userSnap.data()?.loyaltyPoints) || 0) : 0;
+              const requiredPtsInTx = recalc.pointsDiscount * 10;
+              if (currentPtsInTx < requiredPtsInTx) {
+                pointsInsufficientInTx = true;
+                throw new Error("INSUFFICIENT_LOYALTY_POINTS");
+              }
+            }
           }
 
           if (verifiedCoupon && verifiedCouponDocId && recalc.discountAmount > 0) {
@@ -8539,6 +11385,11 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
         });
         transactionSucceeded = true;
       } catch (txErr: any) {
+        if (pointsInsufficientInTx) {
+          return res.status(400).json({
+            error: "رصيد نقاط الولاء غير كافٍ لتطبيق هذا الخصم. يرجى تحديث الصفحة والمحاولة مجدداً."
+          });
+        }
         if (couponExhaustedInTx) {
           return res.status(400).json({
             error: "تم استنفاد الحد الأقصى لاستخدام كود الخصم هذا قبل إتمام الطلب."
@@ -8579,6 +11430,10 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
           createdAt: nowIso
         });
         if (idemSaved) {
+          if (idempotencyStore.size >= 5000) {
+            const oldestIdemKey = idempotencyStore.keys().next().value;
+            if (oldestIdemKey) idempotencyStore.delete(oldestIdemKey);
+          }
           idempotencyStore.set(idempotencyKey, {
             order: finalOrder,
             orderId: finalOrderId,
@@ -8594,6 +11449,22 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
         timestamp: nowIso,
         details: `عميل: ${cleanCustName} (${cleanPhone}) | المجموع: ${finalOrder.totalAmount} TL | عناصر: ${processedItems.length}${isGuestOrder ? ' | ضيف' : ''}`
       });
+
+      // 16. Dispatch instant Telegram order alert to owner (non-blocking)
+      void sendAdminTelegramAlert(
+        formatNewOrderTelegramMessage({
+          orderId: finalOrderId,
+          customerName: cleanCustName,
+          customerPhone: cleanPhone,
+          totalAmount: Number(finalOrder.totalAmount) || 0,
+          itemsCount: processedItems.length,
+          paymentMethod: String((finalOrder as any).paymentMethod || ''),
+          isGuestOrder,
+          city: String((finalOrder as any).city || (finalOrder as any).shippingCity || ''),
+          siteUrl: process.env.SITE_URL || undefined,
+        }),
+        'new-order'
+      ).catch(() => {});
 
       return res.json({
         success: true,
@@ -8624,6 +11495,161 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
   }
 
   // =========================================================================
+  // 📩 SIGNED EMAIL UNSUBSCRIBE & PREFERENCES (RFC 8058 + HMAC-SHA256)
+  // =========================================================================
+  const EMAIL_UNSUBSCRIBE_SECRET =
+    process.env.EMAIL_UNSUBSCRIBE_SECRET || crypto.randomBytes(32).toString('hex');
+  const unsubscribedEmailsSet = new Set<string>();
+
+  function normalizeEmailForUnsubscribe(raw: string): string {
+    return String(raw || '').trim().toLowerCase();
+  }
+
+  function createUnsubscribeToken(email: string): string {
+    const normalized = normalizeEmailForUnsubscribe(email);
+    return crypto
+      .createHmac('sha256', EMAIL_UNSUBSCRIBE_SECRET)
+      .update(`alaa_unsub:${normalized}`)
+      .digest('hex')
+      .slice(0, 32);
+  }
+
+  function verifyUnsubscribeToken(email: string, token: string): boolean {
+    const normalized = normalizeEmailForUnsubscribe(email);
+    const cleanToken = String(token || '').trim();
+    if (!normalized || !normalized.includes('@') || cleanToken.length !== 32) {
+      return false;
+    }
+    const expected = createUnsubscribeToken(normalized);
+    try {
+      return crypto.timingSafeEqual(
+        Buffer.from(expected, 'utf8'),
+        Buffer.from(cleanToken, 'utf8')
+      );
+    } catch {
+      return false;
+    }
+  }
+
+  function buildUnsubscribeUrl(email: string, origin?: string): string {
+    const safeOrigin = resolveSafeEmailOrigin(origin);
+    const normalized = normalizeEmailForUnsubscribe(email);
+    const token = createUnsubscribeToken(normalized);
+    return `${safeOrigin}/api/email/unsubscribe?email=${encodeURIComponent(normalized)}&token=${encodeURIComponent(token)}`;
+  }
+
+  function buildUnsubscribeFooterHtml(unsubscribeUrl: string): string {
+    const safeUrl = escapeHtmlUtil(unsubscribeUrl);
+    return `
+      <div style="margin-top:28px;padding-top:16px;border-top:1px solid #e2e8f0;text-align:center;font-family:Arial,sans-serif;font-size:11px;color:#64748b;line-height:1.7;">
+        <p style="margin:0 0 6px 0;" dir="rtl">
+          لا ترغب باستلام رسائل البريد الإلكتروني التحديثية؟
+          <a href="${safeUrl}" style="color:#c2410c;text-decoration:underline;font-weight:bold;">إلغاء الاشتراك بضغطة واحدة</a>
+        </p>
+        <p style="margin:0;" dir="ltr">
+          E-posta bildirimlerini almak istemiyor musunuz?
+          <a href="${safeUrl}" style="color:#c2410c;text-decoration:underline;font-weight:bold;">Abonelikten Çık / Unsubscribe</a>
+        </p>
+      </div>
+    `;
+  }
+
+  app.get("/api/email/unsubscribe", (req, res) => {
+    const email = normalizeEmailForUnsubscribe(String(req.query.email || ''));
+    const token = String(req.query.token || '').trim();
+    const action = String(req.query.action || 'unsubscribe').trim().toLowerCase();
+
+    if (!verifyUnsubscribeToken(email, token)) {
+      return res.status(400).type('html').send(`<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>رابط غير صالح</title></head><body style="font-family:system-ui,sans-serif;background:#f8fafc;color:#0f172a;padding:40px 16px;text-align:center;"><div style="max-width:460px;margin:0 auto;background:#fff;border:1px solid #e2e8f0;border-radius:18px;padding:28px;"><h1 style="font-size:18px;margin:0 0 10px;">رابط إلغاء الاشتراك غير صالح أو منتهي الصلاحية</h1><p style="font-size:13px;color:#475569;margin:0;">Invalid or expired unsubscribe link.</p></div></body></html>`);
+    }
+
+    if (action === 'resubscribe') {
+      unsubscribedEmailsSet.delete(email);
+    } else {
+      unsubscribedEmailsSet.add(email);
+    }
+
+    const safeEmail = escapeHtmlUtil(email);
+    const toggleAction = action === 'resubscribe' ? 'unsubscribe' : 'resubscribe';
+    const toggleUrl = `/api/email/unsubscribe?email=${encodeURIComponent(email)}&token=${encodeURIComponent(token)}&action=${toggleAction}`;
+    const isResubscribed = action === 'resubscribe';
+
+    return res.status(200).type('html').send(`<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>${isResubscribed ? 'تمت إعادة الاشتراك' : 'تم إلغاء الاشتراك'} — Alaa Reklam</title>
+</head>
+<body style="font-family:system-ui,-apple-system,sans-serif;background:#f8fafc;color:#0f172a;padding:40px 16px;text-align:center;">
+  <div style="max-width:500px;margin:0 auto;background:#fff;border:1px solid #e2e8f0;border-radius:20px;padding:32px;box-shadow:0 8px 30px rgba(15,23,42,0.06);">
+    <h1 style="font-size:20px;margin:0 0 12px;color:#0f172a;">
+      ${isResubscribed ? 'تمت إعادة تفعيل رسائل البريد بنجاح' : 'تم إلغاء اشتراكك في رسائل البريد بنجاح'}
+    </h1>
+    <p style="font-size:14px;color:#475569;line-height:1.7;margin:0 0 14px;">
+      البريد الإلكتروني: <strong dir="ltr">${safeEmail}</strong>
+    </p>
+    <p style="font-size:13px;color:#64748b;line-height:1.6;margin:0 0 22px;" dir="ltr">
+      ${isResubscribed ? 'Your email notifications have been re-enabled.' : 'You have been unsubscribed from Alaa Reklam email notifications.'}
+    </p>
+    <div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap;">
+      <a href="${escapeHtmlUtil(toggleUrl)}" style="display:inline-block;background:#f1f5f9;color:#0f172a;text-decoration:none;font-weight:700;font-size:13px;padding:10px 18px;border-radius:12px;border:1px solid #cbd5e1;">
+        ${isResubscribed ? 'إلغاء الاشتراك مرة أخرى' : 'تراجع وإعادة الاشتراك'}
+      </a>
+      <a href="/" style="display:inline-block;background:#c2410c;color:#ffffff;text-decoration:none;font-weight:700;font-size:13px;padding:10px 18px;border-radius:12px;">
+        العودة إلى المتجر
+      </a>
+    </div>
+  </div>
+</body>
+</html>`);
+  });
+
+  app.post("/api/email/unsubscribe", (req, res) => {
+    const email = normalizeEmailForUnsubscribe(String(req.query.email || req.body?.email || ''));
+    const token = String(req.query.token || req.body?.token || '').trim();
+    if (!verifyUnsubscribeToken(email, token)) {
+      return res.status(400).json({ success: false, error: "Invalid unsubscribe token" });
+    }
+    unsubscribedEmailsSet.add(email);
+    return res.status(200).json({ success: true, unsubscribed: true });
+  });
+
+  // Authenticated or token-verified marketing email preference endpoint (/api/unsubscribe)
+  app.post("/api/unsubscribe", async (req, res) => {
+    try {
+      const action = String(req.body?.action || 'unsubscribe').trim().toLowerCase();
+      let email = normalizeEmailForUnsubscribe(String(req.body?.email || req.query.email || ''));
+      const token = String(req.body?.token || req.query.token || '').trim();
+
+      const authHeader = String(req.headers.authorization || '');
+      if (authHeader.startsWith('Bearer ') && adminAuth) {
+        const idToken = authHeader.slice(7).trim();
+        const decoded = await adminAuth.verifyIdToken(idToken);
+        if (decoded?.email) {
+          email = normalizeEmailForUnsubscribe(decoded.email);
+        }
+      } else if (!verifyUnsubscribeToken(email, token)) {
+        return res.status(401).json({ success: false, error: "Unauthorized unsubscribe request" });
+      }
+
+      if (!email) {
+        return res.status(400).json({ success: false, error: "Missing email address" });
+      }
+
+      if (action === 'resubscribe' || req.body?.subscribed === true) {
+        unsubscribedEmailsSet.delete(email);
+        return res.status(200).json({ success: true, subscribed: true, unsubscribed: false });
+      } else {
+        unsubscribedEmailsSet.add(email);
+        return res.status(200).json({ success: true, subscribed: false, unsubscribed: true });
+      }
+    } catch (err: any) {
+      return res.status(400).json({ success: false, error: "Failed to update subscription preference" });
+    }
+  });
+
+  // =========================================================================
   // 📧 BULLETPROOF RESEND EMAIL DISPATCH ENGINE
   // Automatically handles API keys, verified senders, and sandbox recipient restrictions
   // =========================================================================
@@ -8634,6 +11660,7 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
     html: string;
     replyTo?: string;
     tag?: string;
+    skipUnsubscribeFooter?: boolean;
   }
 
   async function sendResendEmail(options: ResendSendOptions): Promise<{
@@ -8641,8 +11668,9 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
     data?: any;
     error?: any;
     sandboxNotice?: boolean;
+    skippedUnsubscribed?: boolean;
   }> {
-    const { from: customFrom, to: rawTo, subject, html, replyTo, tag = "general" } = options;
+    const { from: customFrom, to: rawTo, subject, html: rawHtml, replyTo, tag = "general", skipUnsubscribeFooter = false } = options;
 
     const apiKey = (await getSecret('RESEND_API_KEY')) || process.env.RESEND_API_KEY;
     if (!apiKey || apiKey.trim() === '') {
@@ -8656,14 +11684,38 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
     const isSandboxDomain = fromEmail.includes("@resend.dev");
     const verifiedAccountEmail = process.env.ADMIN_ALERT_EMAIL || "fotoalaa21@gmail.com";
 
+    const isInternalAdminEmail =
+      skipUnsubscribeFooter ||
+      /admin|alert|observability|staff/i.test(tag);
+
     // Normalize and sanitize recipient list
-    const initialRecipients: string[] = (Array.isArray(rawTo) ? rawTo : [rawTo])
+    const parsedRecipients: string[] = (Array.isArray(rawTo) ? rawTo : [rawTo])
       .map(e => String(e || '').trim())
       .filter(e => e.includes('@') && !e.includes(' '));
+
+    // Honor unsubscribed preference for customer-facing non-critical emails
+    const initialRecipients = isInternalAdminEmail
+      ? parsedRecipients
+      : parsedRecipients.filter((addr) => !unsubscribedEmailsSet.has(normalizeEmailForUnsubscribe(addr)));
+
+    if (!isInternalAdminEmail && parsedRecipients.length > 0 && initialRecipients.length === 0) {
+      return { success: true, skippedUnsubscribed: true };
+    }
 
     if (initialRecipients.length === 0) {
       initialRecipients.push(verifiedAccountEmail);
     }
+
+    const primaryRecipient = initialRecipients[0];
+    const shouldAttachUnsubscribe =
+      !isInternalAdminEmail &&
+      !rawHtml.includes('/api/email/unsubscribe');
+    const unsubscribeUrl = shouldAttachUnsubscribe
+      ? buildUnsubscribeUrl(primaryRecipient)
+      : '';
+    const html = shouldAttachUnsubscribe
+      ? `${rawHtml}${buildUnsubscribeFooterHtml(unsubscribeUrl)}`
+      : rawHtml;
 
     const callApi = async (sendFrom: string, recipients: string[], mailSubject: string, mailHtml: string) => {
       const payload: Record<string, any> = {
@@ -8674,6 +11726,12 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
       };
       if (replyTo && replyTo.includes('@')) {
         payload.reply_to = replyTo;
+      }
+      if (unsubscribeUrl) {
+        payload.headers = {
+          'List-Unsubscribe': `<${unsubscribeUrl}>`,
+          'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
+        };
       }
 
       const res = await fetch("https://api.resend.com/emails", {
@@ -8716,8 +11774,8 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
         const sandboxNoticeHtml = `
           <div style="background-color: #fef3c7; border: 1px solid #f59e0b; border-radius: 8px; padding: 12px; margin-bottom: 20px; font-family: sans-serif; font-size: 13px; color: #92400e; direction: rtl; text-align: right;">
             <b>ℹ️ إشعار بيئة الاختبار (Resend Testing Sandbox):</b><br/>
-            هذا الإشعار موجّه للعميل: <code>${initialRecipients.join(', ')}</code>.<br/>
-            نظراً لاستخدام نطاق الاختبار <code>onboarding@resend.dev</code>، تتيح Resend وصول الرسائل إلى البريد المعتمد للمتجر فقط (<code>${verifiedAccountEmail}</code>). لإرسال الرسائل لجميع العملاء مباشرة، يرجى تفعيل نطاقك الخاص على <a href="https://resend.com/domains" target="_blank" rel="noopener noreferrer" style="color: #b45309; text-decoration: underline;">resend.com/domains</a>.
+            هذا الإشعار موجّه للعميل: <code>${escapeHtmlUtil(initialRecipients.join(', '))}</code>.<br/>
+            نظراً لاستخدام نطاق الاختبار <code>onboarding@resend.dev</code>، تتيح Resend وصول الرسائل إلى البريد المعتمد للمتجر فقط (<code>${escapeHtmlUtil(verifiedAccountEmail)}</code>). لإرسال الرسائل لجميع العملاء مباشرة، يرجى تفعيل نطاقك الخاص على <a href="https://resend.com/domains" target="_blank" rel="noopener noreferrer" style="color: #b45309; text-decoration: underline;">resend.com/domains</a>.
           </div>
         `;
         const sandboxSubject = `[Sandbox - نسخة موجهة إلى ${initialRecipients[0]}] ${subject}`;
@@ -8807,7 +11865,7 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
         try {
           const decoded = await adminAuth.verifyIdToken(idToken);
           callerUid = decoded.uid;
-          const role = resolveUserRole(decoded);
+          const role = await resolveUserRoleWithDbFallback(decoded);
           isStaffCaller = Boolean(role && VALID_ROLES.has(role));
         } catch (_) {}
       }
@@ -9083,17 +12141,23 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
         ? `🔔 [تنبيه الإدارة] طلب جديد #${order.id} من متجر ريكلام العلاء` 
         : `🔔 [Admin Alert] Yeni Sipariş #${order.id} - Alaa Reklam`);
 
+      const safeAlertOrderId = escapeHtml(order.id);
+      const safeAlertName = escapeHtml(order.customerName || 'عميل');
+      const safeAlertPhone = escapeHtml(order.customerPhone || 'غير متوفر');
+      const safeAlertTotal = escapeHtml(order.totalAmount ?? 0);
+      const safeAlertPaymentStatus = escapeHtml(order.paymentStatus || 'pending');
+
       const sendResult = await sendResendEmail({
         from: "Alaa Reklam Alerts <onboarding@resend.dev>",
         to: ["fotoalaa21@gmail.com"],
         subject: subject,
         html: `
           <div style="font-family: sans-serif; padding: 20px; direction: rtl; text-align: right;">
-            <h2 style="color: #18181b;">📦 إشعار إداري بطلب جديد #${order.id}</h2>
-            <p><b>اسم العميل:</b> ${order.customerName || 'عميل'}</p>
-            <p><b>الهاتف:</b> ${order.customerPhone || 'غير متوفر'}</p>
-            <p><b>الإجمالي:</b> ${order.totalAmount} TL</p>
-            <p><b>حالة الدفع:</b> ${order.paymentStatus || 'pending'}</p>
+            <h2 style="color: #18181b;">📦 إشعار إداري بطلب جديد #${safeAlertOrderId}</h2>
+            <p><b>اسم العميل:</b> ${safeAlertName}</p>
+            <p><b>الهاتف:</b> ${safeAlertPhone}</p>
+            <p><b>الإجمالي:</b> ${safeAlertTotal} TL</p>
+            <p><b>حالة الدفع:</b> ${safeAlertPaymentStatus}</p>
             <hr style="border: 0; border-top: 1px solid #e2e8f0; margin: 20px 0;" />
             <p style="color: #64748b; font-size: 12px;">نظام الإشعارات الآمن لمتجر ريكلام العلاء</p>
           </div>
@@ -9334,7 +12398,7 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
               </p>
 
               <div style="margin-top: 25px; text-align: center;">
-                <a href="${req.headers.origin || 'https://alaa-reklam.com'}" style="background-color: #18181b; color: #ffffff; text-decoration: none; font-weight: bold; font-size: 14px; padding: 12px 25px; border-radius: 12px; display: inline-block;">
+                <a href="${escapeHtml(resolveSafeEmailOrigin(req.headers.origin, process.env.SITE_URL))}" style="background-color: #18181b; color: #ffffff; text-decoration: none; font-weight: bold; font-size: 14px; padding: 12px 25px; border-radius: 12px; display: inline-block;">
                   ${isAr ? 'الانتقال إلى حسابي ومتابعة الطلب ↗' : 'Profilime Git ve Siparişi Takip Et ↗'}
                 </a>
               </div>
@@ -9350,11 +12414,46 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
       `;
 
       const targetEmail = String(order.customerEmail || "").trim();
+      const botToken = (await getSecret('TELEGRAM_BOT_TOKEN')) || process.env.TELEGRAM_BOT_TOKEN || '';
+
+      // Also notify customer on Telegram if their order has a linked customerTelegramChatId (or look it up from Firestore)
+      let customerTgChatId = String(order.customerTelegramChatId || '').trim();
+      if (!customerTgChatId && order.id) {
+        try {
+          const ordSnap = await safeAdminDb(() => adminDb.collection("orders").doc(String(order.id)).get());
+          if (ordSnap && ordSnap.exists) {
+            customerTgChatId = String(ordSnap.data()?.customerTelegramChatId || '').trim();
+          }
+        } catch {}
+      }
+
+      let telegramCustomerNotified = false;
+      if (isValidTelegramBotToken(botToken) && isValidTelegramChatId(customerTgChatId)) {
+        const tgRes = await dispatchTelegramMessage({
+          botToken,
+          chatId: customerTgChatId,
+          htmlMessage: formatCustomerOrderStatusTelegramMessage({
+            orderId: String(order.id || ''),
+            customerName: String(order.customerName || 'عميلنا العزيز'),
+            status: String(status || order.status || 'received'),
+            statusLabelAr: statusNamesAr[status] || String(status || ''),
+            statusLabelTr: statusNamesTr[status] || String(status || ''),
+            totalAmount: Number(order.totalAmount) || undefined,
+            trackingNumber: order.trackingNumber ? String(order.trackingNumber) : undefined,
+            siteUrl: process.env.SITE_URL || undefined,
+          }),
+        });
+        telegramCustomerNotified = tgRes.sent;
+      }
+
       if (!targetEmail || !targetEmail.includes("@") || targetEmail.endsWith("@alaa.com")) {
         return res.json({
-          success: false,
-          skipped: true,
-          message: "لا يوجد بريد إلكتروني مسجل للعميل في هذا الطلب (تم تخطي الإرسال)."
+          success: telegramCustomerNotified,
+          telegramCustomerNotified,
+          skipped: !telegramCustomerNotified,
+          message: telegramCustomerNotified
+            ? "تم إرسال إشعار تحديث الحالة للعميل عبر تيليجرام بنجاح ✅"
+            : "لا يوجد بريد إلكتروني مسجل للعميل في هذا الطلب (تم تخطي الإرسال)."
         });
       }
 
@@ -9368,13 +12467,19 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
       if (!sendResult.success && sendResult.error) {
         console.warn("⚠️ [Status Email Dispatch]:", sendResult.error?.message || sendResult.error);
         return res.json({ 
-          success: false, 
+          success: telegramCustomerNotified, 
+          telegramCustomerNotified,
           message: "Status update email skipped by email provider", 
           details: sendResult.error?.message || "Delivery skipped"
         });
       }
 
-      return res.json({ success: true, data: sendResult.data, sandboxNotice: sendResult.sandboxNotice });
+      return res.json({
+        success: true,
+        telegramCustomerNotified,
+        data: sendResult.data,
+        sandboxNotice: sendResult.sandboxNotice
+      });
     } catch (err: any) {
       console.warn("Handled error in send-status-email API:", err?.message || err);
       return res.json({ success: false, error: "Failed to dispatch status email" });
@@ -9892,7 +12997,11 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
         'CLOUDINARY_API_KEY',
         'CLOUDINARY_API_SECRET',
         'SAAS_SECRET_KEY',
-        'SHEETS_WEBHOOK_SECRET'
+        'SHEETS_WEBHOOK_SECRET',
+        'WHATSAPP_BUSINESS_TOKEN',
+        'TELEGRAM_BOT_TOKEN',
+        'TELEGRAM_CHAT_ID',
+        'GOOGLE_MAPS_SERVER_KEY'
       ];
 
       const result: Record<string, { configured: boolean; last4: string }> = {};
@@ -9920,7 +13029,7 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
     }
   });
 
-  // 🛡️ POST /api/admin/secrets (Strictly Super Admin: merges provided non-empty secrets into private_config/api_keys)
+  // 🛡️ POST /api/admin/secrets (Strictly Super Admin: merges provided non-empty secrets into settings/api_vault — Single Source of Truth)
   app.post("/api/admin/secrets", requireSuperAdmin, async (req, res) => {
     try {
       const allowed = [
@@ -9930,29 +13039,51 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
         'CLOUDINARY_API_KEY',
         'CLOUDINARY_API_SECRET',
         'SAAS_SECRET_KEY',
-        'SHEETS_WEBHOOK_SECRET'
+        'SHEETS_WEBHOOK_SECRET',
+        'WHATSAPP_BUSINESS_TOKEN',
+        'TELEGRAM_BOT_TOKEN',
+        'TELEGRAM_CHAT_ID',
+        'GOOGLE_MAPS_SERVER_KEY',
+        'EXCHANGE_RATE_API_KEY'
       ];
 
-      const toMerge: Record<string, string> = {};
+      const now = new Date().toISOString();
+      const updatedByEmail = (req as any).user?.email || 'super_admin';
+      const toMerge: Record<string, any> = {};
+      const rotatedTimestamps: Record<string, string> = {};
+
       for (const k of allowed) {
-        if (req.body[k] !== undefined && typeof req.body[k] === 'string') {
+        if (req.body?.[k] !== undefined && typeof req.body[k] === 'string') {
           const val = req.body[k].trim().slice(0, 500);
           if (val.length > 0) {
             toMerge[k] = val;
+            rotatedTimestamps[k] = now;
           }
         }
       }
 
       if (Object.keys(toMerge).length > 0) {
-        toMerge.lastUpdated = new Date().toISOString();
-        const docRef = adminDb.collection("private_config").doc("api_keys");
-        await docRef.set(toMerge, { merge: true });
+        saveRuntimeVaultSecrets(toMerge);
+        const vaultPayload = {
+          ...toMerge,
+          lastUpdated: now,
+          updatedBy: updatedByEmail,
+          keyRotatedAt: rotatedTimestamps
+        };
+        const saved = await safeAdminDb(() =>
+          adminDb.collection("settings").doc("api_vault").set(vaultPayload, { merge: true })
+        );
+        if (saved === null) {
+          return res.status(503).json({
+            error: "تعذر الاتصال بخزنة السيرفر (settings/api_vault). يرجى التحقق من اتصال Firestore والمحاولة مرة أخرى."
+          });
+        }
         clearSecretsCache();
       }
 
       return res.json({
         success: true,
-        message: "تم تحديث المفاتيح وحفظها بأمان داخل خادم السيرفر (private_config/api_keys)"
+        message: "تم تحديث المفاتيح وحفظها بأمان داخل الخزنة الموحدة (settings/api_vault)"
       });
     } catch (err: any) {
       console.error("Error in /api/admin/secrets:", err);
@@ -9979,119 +13110,442 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
         'PAYTR_MERCHANT_KEY',
         'PAYTR_MERCHANT_SALT',
         'STRIPE_SECRET_KEY',
-        'STRIPE_WEBHOOK_SECRET'
+        'STRIPE_WEBHOOK_SECRET',
+        'TELEGRAM_BOT_TOKEN',
+        'TELEGRAM_CHAT_ID'
       ];
 
-      const status: Record<string, { configured: boolean; maskedLast4: string }> = {};
+      let vaultMeta: Record<string, any> = {};
+      try {
+        const vaultSnap = await adminDb.collection("settings").doc("api_vault").get();
+        if (vaultSnap.exists) {
+          vaultMeta = vaultSnap.data() || {};
+        }
+      } catch (_) {}
+
+      const keyRotatedAtMap: Record<string, string> =
+        (vaultMeta.keyRotatedAt && typeof vaultMeta.keyRotatedAt === 'object') ? vaultMeta.keyRotatedAt : {};
+      const fallbackLastUpdated = typeof vaultMeta.lastUpdated === 'string' ? vaultMeta.lastUpdated : null;
+      const ROTATION_THRESHOLD_DAYS = 90;
+      const nowMs = Date.now();
+      const needsRotationKeys: string[] = [];
+      let oldestKeyDays = 0;
+
+      const status: Record<string, { configured: boolean; maskedLast4: string; masked: string; rotatedAt: string | null; ageDays: number | null; needsRotation: boolean }> = {};
       for (const k of keysToCheck) {
         const val = await getSecret(k);
         if (val && typeof val === 'string' && val.trim().length > 0) {
           const trimmed = val.trim();
           const last4 = trimmed.length > 4 ? trimmed.slice(-4) : trimmed;
+          const maskedVal = `••••${last4}`;
+          const rotatedAt = typeof keyRotatedAtMap[k] === 'string' ? keyRotatedAtMap[k] : fallbackLastUpdated;
+          let ageDays: number | null = null;
+          let needsRotation = false;
+          if (rotatedAt) {
+            const parsedMs = Date.parse(rotatedAt);
+            if (!Number.isNaN(parsedMs)) {
+              ageDays = Math.max(0, Math.floor((nowMs - parsedMs) / (24 * 60 * 60 * 1000)));
+              if (ageDays > oldestKeyDays) oldestKeyDays = ageDays;
+              if (ageDays >= ROTATION_THRESHOLD_DAYS) {
+                needsRotation = true;
+                needsRotationKeys.push(k);
+              }
+            }
+          }
           status[k] = {
             configured: true,
-            maskedLast4: `••••${last4}`
+            maskedLast4: maskedVal,
+            masked: maskedVal,
+            rotatedAt,
+            ageDays,
+            needsRotation
           };
         } else {
           status[k] = {
             configured: false,
-            maskedLast4: ''
+            maskedLast4: '',
+            masked: '',
+            rotatedAt: null,
+            ageDays: null,
+            needsRotation: false
           };
         }
       }
 
-      return res.json({ success: true, status });
+      return res.json({
+        success: true,
+        status,
+        rotationSummary: {
+          thresholdDays: ROTATION_THRESHOLD_DAYS,
+          lastUpdated: fallbackLastUpdated,
+          oldestKeyDays,
+          needsRotationCount: needsRotationKeys.length,
+          needsRotationKeys
+        }
+      });
     } catch (err: any) {
       return res.status(500).json({ error: getFriendlyServerErrorMessage(err) });
     }
   });
 
-  // 🛡️ POST /api/admin/save-api-vault (Strictly Super Admin: Saves secret keys to settings/api_vault ONLY)
+  // 🛡️ POST /api/admin/save-api-vault (Strictly Super Admin: Unified Single Source of Truth -> settings/api_vault)
+  // Supports both flat `{ secrets, publicKeys }` AND nested AdminMasterSystemSettings payloads (`iyzico`, `paytr`, `stripe`, `gemini`, `googleMaps`, `resend`, `saasMaster`, `telegram`, `cloudinary`, `activeProvider`, `mode`).
   app.post("/api/admin/save-api-vault", requireSuperAdmin, async (req, res) => {
     try {
-      const { secrets, publicKeys } = req.body || {};
+      const body = req.body || {};
+      const { secrets, publicKeys } = body;
       const now = new Date().toISOString();
       const updatedByEmail = (req as any).user?.email || 'super_admin';
 
-      // 1. Process and save secrets strictly to settings/api_vault (and private_config/api_keys)
-      if (secrets && typeof secrets === 'object') {
-        const allowedSecrets = [
-          'GEMINI_API_KEY',
-          'RESEND_API_KEY',
-          'CLOUDINARY_CLOUD_NAME',
-          'CLOUDINARY_API_KEY',
-          'CLOUDINARY_API_SECRET',
-          'SAAS_SECRET_KEY',
-          'SHEETS_WEBHOOK_SECRET',
-          'GOOGLE_MAPS_SERVER_KEY',
-          'EXCHANGE_RATE_API_KEY',
-          'IYZICO_API_KEY',
-          'IYZICO_SECRET_KEY',
-          'PAYTR_MERCHANT_ID',
-          'PAYTR_MERCHANT_KEY',
-          'PAYTR_MERCHANT_SALT',
-          'STRIPE_SECRET_KEY',
-          'STRIPE_WEBHOOK_SECRET'
-        ];
+      const allowedSecrets = [
+        'GEMINI_API_KEY',
+        'RESEND_API_KEY',
+        'CLOUDINARY_CLOUD_NAME',
+        'CLOUDINARY_API_KEY',
+        'CLOUDINARY_API_SECRET',
+        'SAAS_SECRET_KEY',
+        'SHEETS_WEBHOOK_SECRET',
+        'WHATSAPP_BUSINESS_TOKEN',
+        'GOOGLE_MAPS_SERVER_KEY',
+        'EXCHANGE_RATE_API_KEY',
+        'IYZICO_API_KEY',
+        'IYZICO_SECRET_KEY',
+        'IYZICO_BASE_URL',
+        'PAYTR_MERCHANT_ID',
+        'PAYTR_MERCHANT_KEY',
+        'PAYTR_MERCHANT_SALT',
+        'STRIPE_SECRET_KEY',
+        'STRIPE_WEBHOOK_SECRET',
+        'TELEGRAM_BOT_TOKEN',
+        'TELEGRAM_CHAT_ID'
+      ];
 
-        const toMergeSecrets: Record<string, string> = {};
-        for (const k of allowedSecrets) {
-          if (secrets[k] !== undefined && typeof secrets[k] === 'string') {
-            const val = secrets[k].trim().slice(0, 500);
-            if (val.length > 0) {
-              toMergeSecrets[k] = val;
-            }
+      // Normalize both flat `body.secrets` and nested `AdminMasterSystemSettings` fields
+      const normalizedSecretCandidates: Record<string, unknown> = {
+        ...(secrets && typeof secrets === 'object' ? secrets : {}),
+        ...(body.iyzico?.apiKey ? { IYZICO_API_KEY: body.iyzico.apiKey } : {}),
+        ...(body.iyzico?.secretKey ? { IYZICO_SECRET_KEY: body.iyzico.secretKey } : {}),
+        ...(body.iyzico?.baseUrl ? { IYZICO_BASE_URL: body.iyzico.baseUrl } : {}),
+        ...(body.paytr?.merchantId ? { PAYTR_MERCHANT_ID: body.paytr.merchantId } : {}),
+        ...(body.paytr?.merchantKey ? { PAYTR_MERCHANT_KEY: body.paytr.merchantKey } : {}),
+        ...(body.paytr?.merchantSalt ? { PAYTR_MERCHANT_SALT: body.paytr.merchantSalt } : {}),
+        ...(body.stripe?.secretKey ? { STRIPE_SECRET_KEY: body.stripe.secretKey } : {}),
+        ...(body.stripe?.webhookSecret ? { STRIPE_WEBHOOK_SECRET: body.stripe.webhookSecret } : {}),
+        ...(body.gemini?.apiKey ? { GEMINI_API_KEY: body.gemini.apiKey } : {}),
+        ...(body.googleMaps?.apiKey ? { GOOGLE_MAPS_SERVER_KEY: body.googleMaps.apiKey } : {}),
+        ...(body.resend?.apiKey ? { RESEND_API_KEY: body.resend.apiKey } : {}),
+        ...(body.saasMaster?.secretKey ? { SAAS_SECRET_KEY: body.saasMaster.secretKey } : {}),
+        ...(body.telegram?.botToken ? { TELEGRAM_BOT_TOKEN: body.telegram.botToken } : {}),
+        ...(body.telegram?.chatId ? { TELEGRAM_CHAT_ID: body.telegram.chatId } : {}),
+        ...(body.cloudinary?.cloudName ? { CLOUDINARY_CLOUD_NAME: body.cloudinary.cloudName } : {}),
+        ...(body.cloudinary?.apiKey ? { CLOUDINARY_API_KEY: body.cloudinary.apiKey } : {}),
+        ...(body.cloudinary?.apiSecret ? { CLOUDINARY_API_SECRET: body.cloudinary.apiSecret } : {}),
+      };
+
+      const toMergeSecrets: Record<string, any> = {};
+      const rotatedTimestamps: Record<string, string> = {};
+      for (const k of allowedSecrets) {
+        const candidate = normalizedSecretCandidates[k];
+        if (candidate !== undefined && typeof candidate === 'string') {
+          const val = candidate.trim().slice(0, 500);
+          if (val.length > 0) {
+            toMergeSecrets[k] = val;
+            rotatedTimestamps[k] = now;
           }
-        }
-
-        if (Object.keys(toMergeSecrets).length > 0) {
-          toMergeSecrets.lastUpdated = now;
-          toMergeSecrets.updatedBy = updatedByEmail;
-          await adminDb.collection("settings").doc("api_vault").set(toMergeSecrets, { merge: true });
-          await adminDb.collection("private_config").doc("api_keys").set(toMergeSecrets, { merge: true });
-          clearSecretsCache();
         }
       }
 
-      // 2. Process and save strictly allowlisted public keys to settings/public_keys (NEVER secrets)
+      const savedSecretKeys = Object.keys(toMergeSecrets);
+      if (savedSecretKeys.length > 0) {
+        saveRuntimeVaultSecrets(toMergeSecrets);
+        const vaultDoc = {
+          ...toMergeSecrets,
+          lastUpdated: now,
+          updatedBy: updatedByEmail,
+          keyRotatedAt: rotatedTimestamps
+        };
+        const writeRes = await safeAdminDb(() =>
+          adminDb.collection("settings").doc("api_vault").set(vaultDoc, { merge: true })
+        );
+        if (writeRes === null) {
+          return res.status(503).json({
+            error: "تعذر حفظ المفاتيح في الخزنة السحابية (settings/api_vault). يرجى التحقق من اتصال Firestore والمحاولة مجدداً."
+          });
+        }
+        clearSecretsCache();
+      }
+
+      // 2. Process strictly allowlisted public keys into settings/public_keys (NEVER private secrets)
+      const allowedPublicKeys = [
+        'VITE_CLOUDINARY_CLOUD_NAME',
+        'VITE_CLOUDINARY_UPLOAD_PRESET',
+        'VITE_GA_MEASUREMENT_ID',
+        'VITE_FB_PIXEL_ID',
+        'VITE_GOOGLE_MAPS_PLATFORM_API_KEY',
+        'VITE_VAPI_PUBLIC_KEY',
+        'VITE_VAPI_ASSISTANT_ID',
+        'googleMapsApiKey',
+        'cloudinaryCloudName',
+        'cloudinaryUploadPreset',
+        'gaMeasurementId',
+        'fbPixelId',
+        'vapiPublicKey',
+        'vapiAssistantId',
+        'stripePublishableKey',
+        'iyzicoBaseUrl'
+      ];
+      const safePublic: Record<string, string> = {};
       if (publicKeys && typeof publicKeys === 'object') {
-        const allowedPublicKeys = [
-          'VITE_CLOUDINARY_CLOUD_NAME',
-          'VITE_CLOUDINARY_UPLOAD_PRESET',
-          'VITE_GA_MEASUREMENT_ID',
-          'VITE_FB_PIXEL_ID',
-          'VITE_GOOGLE_MAPS_PLATFORM_API_KEY',
-          'VITE_VAPI_PUBLIC_KEY',
-          'VITE_VAPI_ASSISTANT_ID',
-          'googleMapsApiKey',
-          'cloudinaryCloudName',
-          'cloudinaryUploadPreset',
-          'gaMeasurementId',
-          'fbPixelId',
-          'vapiPublicKey',
-          'vapiAssistantId'
-        ];
-        const safePublic: Record<string, string> = {};
         for (const pk of allowedPublicKeys) {
           if (publicKeys[pk] !== undefined && typeof publicKeys[pk] === 'string') {
             safePublic[pk] = publicKeys[pk].trim().slice(0, 500);
           }
         }
+      }
+      if (typeof body.stripe?.publishableKey === 'string' && body.stripe.publishableKey.trim()) {
+        safePublic.stripePublishableKey = body.stripe.publishableKey.trim().slice(0, 500);
+      }
+      if (typeof body.iyzico?.baseUrl === 'string' && body.iyzico.baseUrl.trim()) {
+        safePublic.iyzicoBaseUrl = body.iyzico.baseUrl.trim().slice(0, 500);
+      }
+
+      if (Object.keys(safePublic).length > 0) {
         const cleanPublic = cleanUndefined({
           ...safePublic,
           lastUpdated: now,
           updatedBy: updatedByEmail
         });
-        await adminDb.collection("settings").doc("public_keys").set(cleanPublic, { merge: true });
+        await safeAdminDb(() =>
+          adminDb.collection("settings").doc("public_keys").set(cleanPublic, { merge: true })
+        );
+      }
+
+      // 3. Sync public payment provider selection/mode if sent by AdminMasterSystemSettings
+      if (body.activeProvider !== undefined || body.mode !== undefined) {
+        const validProvider = ['none', 'iyzico', 'paytr', 'stripe'].includes(String(body.activeProvider))
+          ? String(body.activeProvider)
+          : undefined;
+        const validMode = body.mode === 'live' || body.mode === 'sandbox' ? body.mode : undefined;
+        if (validProvider || validMode) {
+          const paymentPublicPatch: Record<string, any> = {};
+          if (validProvider) paymentPublicPatch.activeProvider = validProvider;
+          if (validMode) {
+            paymentPublicPatch.mode = validMode;
+            paymentPublicPatch.providerMode = validMode;
+          }
+          await safeAdminDb(() =>
+            adminDb.collection("site_config").doc("homepage").set(
+              { paymentPublic: paymentPublicPatch, lastUpdated: now },
+              { merge: true }
+            )
+          );
+        }
       }
 
       return res.json({
         success: true,
-        message: "تم حفظ المفاتيح السرية بأمان في الخزنة المحمية (settings/api_vault) على السيرفر فقط!"
+        savedCount: savedSecretKeys.length,
+        message: "تم حفظ المفاتيح السرية بأمان في الخزنة الموحدة (settings/api_vault) على السيرفر فقط!"
       });
     } catch (err: any) {
       console.error("Error in /api/admin/save-api-vault:", err);
       return res.status(500).json({ error: getFriendlyServerErrorMessage(err, "Failed to save API vault settings") });
+    }
+  });
+
+  // 🛡️ GET /api/admin/firestore-quota (Strictly Super Admin: Ultra-low-read collection counts + quota protection settings)
+  app.get("/api/admin/firestore-quota", requireSuperAdmin, async (_req, res) => {
+    try {
+      const collectionsToMeasure = [
+        { key: 'orders', labelAr: 'الطلبات', labelTr: 'Siparişler', category: 'core' },
+        { key: 'products', labelAr: 'المنتجات', labelTr: 'Ürünler', category: 'core' },
+        { key: 'users', labelAr: 'العملاء والموظفون', labelTr: 'Kullanıcılar', category: 'core' },
+        { key: 'coupons', labelAr: 'الكوبونات', labelTr: 'Kuponlar', category: 'core' },
+        { key: 'contact_messages', labelAr: 'رسائل اتصل بنا', labelTr: 'İletişim Mesajları', category: 'core' },
+        { key: 'system_logs', labelAr: 'سجلات الأخطاء (قابلة للتنظيف)', labelTr: 'Sistem Hata Günlükleri', category: 'logs' },
+        { key: 'activity_logs', labelAr: 'سجل النشاط (قابل للتنظيف)', labelTr: 'Aktivite Günlükleri', category: 'logs' },
+        { key: 'search_logs', labelAr: 'سجل عمليات البحث (قابل للتنظيف)', labelTr: 'Arama Günlükleri', category: 'logs' },
+        { key: 'order_audit_logs', labelAr: 'سجل تدقيق الطلبات', labelTr: 'Sipariş Denetim Kayıtları', category: 'audit' },
+      ];
+
+      let firestoreStatus: 'healthy' | 'quota_exceeded' | 'error' = 'healthy';
+      let statusDetail = '';
+
+      const counts: Array<{
+        key: string;
+        labelAr: string;
+        labelTr: string;
+        category: string;
+        count: number;
+      }> = [];
+
+      try {
+        const countResults = await Promise.all(
+          collectionsToMeasure.map(async (col) => {
+            const agg = await adminDb.collection(col.key).count().get();
+            return { ...col, count: agg.data().count || 0 };
+          })
+        );
+        counts.push(...countResults);
+      } catch (err: any) {
+        const msg = String(err?.message || '');
+        if (err?.code === 8 || msg.includes('RESOURCE_EXHAUSTED') || msg.toLowerCase().includes('quota')) {
+          firestoreStatus = 'quota_exceeded';
+          statusDetail = 'تم الوصول إلى الحد اليومي المجاني لـ Firestore (يتجدد تلقائياً الساعة 10:00 صباحاً بتوقيت تركيا أو يمكن الترقية إلى خطة Blaze).';
+        } else {
+          firestoreStatus = 'error';
+          statusDetail = msg.slice(0, 200);
+        }
+      }
+
+      let quotaControls = {
+        logSearchesToCloud: false,
+        logNonCriticalErrorsToCloud: false,
+        lowReadAdminMode: true,
+      };
+      try {
+        const homeSnap = await safeAdminDb(() => adminDb.collection("site_config").doc("homepage").get());
+        if (homeSnap && homeSnap.exists) {
+          const saved = (homeSnap.data() as any)?.quotaControls;
+          if (saved && typeof saved === 'object') {
+            quotaControls = {
+              logSearchesToCloud: Boolean(saved.logSearchesToCloud),
+              logNonCriticalErrorsToCloud: Boolean(saved.logNonCriticalErrorsToCloud),
+              lowReadAdminMode: saved.lowReadAdminMode !== undefined ? Boolean(saved.lowReadAdminMode) : true,
+            };
+          }
+        }
+      } catch (_) {}
+
+      let projectId = 'alaa-reklam';
+      let databaseId = '(default)';
+      try {
+        const cfgPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
+        if (fs.existsSync(cfgPath)) {
+          const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf-8'));
+          if (cfg.projectId) projectId = String(cfg.projectId);
+          if (cfg.firestoreDatabaseId) databaseId = String(cfg.firestoreDatabaseId);
+        }
+      } catch (_) {}
+
+      const totalLogsDocs = counts
+        .filter((c) => c.category === 'logs')
+        .reduce((sum, c) => sum + c.count, 0);
+      const totalCoreDocs = counts
+        .filter((c) => c.category !== 'logs')
+        .reduce((sum, c) => sum + c.count, 0);
+
+      return res.json({
+        success: true,
+        firestoreStatus,
+        statusDetail,
+        projectId,
+        databaseId,
+        consoleUsageUrl: `https://console.firebase.google.com/project/${encodeURIComponent(projectId)}/usage`,
+        consoleBillingUrl: `https://console.firebase.google.com/project/${encodeURIComponent(projectId)}/usage/details`,
+        sparkLimits: {
+          dailyReads: 50000,
+          dailyWrites: 20000,
+          dailyDeletes: 20000,
+          storageGiB: 1,
+        },
+        totals: {
+          coreDocs: totalCoreDocs,
+          logDocs: totalLogsDocs,
+        },
+        collections: counts,
+        quotaControls,
+        checkedAt: new Date().toISOString(),
+      });
+    } catch (err: any) {
+      return res.status(500).json({
+        success: false,
+        error: getFriendlyServerErrorMessage(err, 'تعذر فحص حالة حصة قاعدة البيانات'),
+      });
+    }
+  });
+
+  // 🛡️ POST /api/admin/firestore-quota/settings (Strictly Super Admin: Save quota-saver toggles)
+  app.post("/api/admin/firestore-quota/settings", requireSuperAdmin, async (req, res) => {
+    try {
+      const nextControls = {
+        logSearchesToCloud: Boolean(req.body?.logSearchesToCloud),
+        logNonCriticalErrorsToCloud: Boolean(req.body?.logNonCriticalErrorsToCloud),
+        lowReadAdminMode: req.body?.lowReadAdminMode !== undefined ? Boolean(req.body?.lowReadAdminMode) : true,
+        updatedAt: new Date().toISOString(),
+        updatedBy: (req as any).user?.email || 'super_admin',
+      };
+
+      const saved = await safeAdminDb(() =>
+        adminDb.collection("site_config").doc("homepage").set(
+          { quotaControls: nextControls },
+          { merge: true }
+        )
+      );
+      if (saved === null) {
+        return res.status(503).json({
+          success: false,
+          error: 'تعذر حفظ إعدادات توفير الحصة حالياً.',
+        });
+      }
+
+      return res.json({
+        success: true,
+        quotaControls: nextControls,
+        message: 'تم حفظ إعدادات حماية وتوفير حصة قاعدة البيانات بنجاح ✅',
+      });
+    } catch (err: any) {
+      return res.status(500).json({
+        success: false,
+        error: getFriendlyServerErrorMessage(err, 'تعذر حفظ إعدادات الحصة'),
+      });
+    }
+  });
+
+  // 🛡️ POST /api/admin/firestore-quota/cleanup-logs (Strictly Super Admin: Safely purges ONLY allowlisted log collections)
+  app.post("/api/admin/firestore-quota/cleanup-logs", requireSuperAdmin, async (req, res) => {
+    try {
+      const ALLOWED_LOG_COLLECTIONS = ['system_logs', 'search_logs', 'activity_logs'] as const;
+      const requested = Array.isArray(req.body?.collections) ? req.body.collections : [];
+      const targets = ALLOWED_LOG_COLLECTIONS.filter((c) => requested.includes(c));
+
+      if (targets.length === 0) {
+        return res.status(400).json({
+          success: false,
+          error: 'يرجى تحديد مجموعة سجلات واحدة على الأقل للتنظيف.',
+        });
+      }
+
+      const deletedByCollection: Record<string, number> = {};
+      let totalDeleted = 0;
+
+      for (const colName of targets) {
+        let colDeleted = 0;
+        // Delete in safe batches of 400 up to max 2000 per request to stay fast & responsive
+        for (let round = 0; round < 5; round++) {
+          const snap = await adminDb.collection(colName).limit(400).get();
+          if (snap.empty) break;
+          const batch = adminDb.batch();
+          snap.docs.forEach((docSnap) => batch.delete(docSnap.ref));
+          await batch.commit();
+          colDeleted += snap.size;
+          totalDeleted += snap.size;
+          if (snap.size < 400) break;
+        }
+        deletedByCollection[colName] = colDeleted;
+      }
+
+      return res.json({
+        success: true,
+        totalDeleted,
+        deletedByCollection,
+        message: `تم تنظيف ${totalDeleted} سجل قديم بنجاح مع حماية كافة الطلبات والمنتجات والعملاء والإعدادات.`,
+      });
+    } catch (err: any) {
+      return res.status(500).json({
+        success: false,
+        error: getFriendlyServerErrorMessage(err, 'تعذر تنظيف السجلات القديمة'),
+      });
     }
   });
 
@@ -10253,19 +13707,20 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
           const apiKey = key || (await getSecret('CLOUDINARY_API_KEY')) || process.env.CLOUDINARY_API_KEY;
           const apiSecret = extra?.apiSecret || (await getSecret('CLOUDINARY_API_SECRET')) || process.env.CLOUDINARY_API_SECRET;
 
-          if (!cloudName) {
-            return res.json({ success: false, message: "يرجى تحديد اسم السحابة Cloud Name" });
+          if (!cloudName || !isValidCloudName(cloudName)) {
+            return res.json({ success: false, message: "اسم سحابة Cloudinary غير صالح (يُسمح بالأحرف والأرقام والشرطات فقط)" });
           }
 
           try {
-            const testUrl = `https://res.cloudinary.com/${cloudName}/image/upload/sample.jpg`;
-            const resp = await fetch(testUrl, { method: "HEAD" });
+            const safeCloudName = String(cloudName).trim();
+            const testUrl = `https://res.cloudinary.com/${encodeURIComponent(safeCloudName)}/image/upload/sample.jpg`;
+            const resp = await fetch(testUrl, { method: "HEAD", signal: AbortSignal.timeout(8000) });
             const latency = Date.now() - startTime;
             if (resp.ok || resp.status === 404 || resp.status === 200) {
               return res.json({
                 success: true,
                 latency,
-                message: `سحابة Cloudinary (${cloudName}) نشطة وتعمل بسرعة (${latency}ms) ✅`
+                message: `سحابة Cloudinary (${safeCloudName}) نشطة وتعمل بسرعة (${latency}ms) ✅`
               });
             }
             return res.json({ success: false, message: `تعذر الوصول لسحابة Cloudinary (${resp.status})` });
@@ -10280,7 +13735,7 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
             return res.json({ success: false, message: "مفتاح Vapi قصير جداً أو غير محدد" });
           }
           try {
-            const resp = await fetch("https://api.vapi.ai", { method: "HEAD" });
+            const resp = await fetch("https://api.vapi.ai", { method: "HEAD", signal: AbortSignal.timeout(8000) });
             const latency = Date.now() - startTime;
             return res.json({
               success: true,
@@ -10298,7 +13753,9 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
             return res.json({ success: false, message: "مفتاح Google Maps يجب أن يبدأ بـ AIzaSy" });
           }
           try {
-            const resp = await fetch(`https://maps.googleapis.com/maps/api/geocode/json?address=Mersin&key=${mapKey}`);
+            const resp = await fetch(`https://maps.googleapis.com/maps/api/geocode/json?address=Mersin&key=${encodeURIComponent(String(mapKey).trim())}`, {
+              signal: AbortSignal.timeout(8000)
+            });
             const data = await resp.json();
             const latency = Date.now() - startTime;
             if (data.status === "OK" || data.status === "ZERO_RESULTS") {
@@ -10359,13 +13816,14 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
     }
   });
 
-  // 📍 High-Precision Reverse Geocoding Endpoint (Rate-limited per IP)
+  // 📍 High-Precision Reverse Geocoding Endpoint (Rate-limited per IP & strictly validated coordinates)
   app.post("/api/reverse-geocode", reverseGeocodeRateLimiter, async (req, res) => {
     try {
-      const { lat, lng } = req.body || {};
-      if (!lat || !lng) {
-        return res.status(400).json({ success: false, message: "Missing lat/lng coordinates" });
+      const coordCheck = validateCoordinates(req.body?.lat, req.body?.lng);
+      if (!coordCheck.valid || coordCheck.lat === undefined || coordCheck.lng === undefined) {
+        return res.status(400).json({ success: false, message: "Invalid lat/lng coordinates" });
       }
+      const { lat, lng } = coordCheck;
 
       // 1. Resolve key strictly from server-side getSecret('GOOGLE_MAPS_SERVER_KEY')
       const mapKey = await getSecret('GOOGLE_MAPS_SERVER_KEY');
@@ -10375,10 +13833,10 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
         return await runOsmFallback(lat, lng, res);
       }
 
-      // 2. Call Google Geocoding API
+      // 2. Call Google Geocoding API with strictly validated numeric coordinates & timeout
       try {
-        const gUrl = `https://maps.googleapis.com/maps/api/geocode/json?latlng=${lat},${lng}&language=tr&key=${mapKey}`;
-        const gResp = await fetch(gUrl);
+        const gUrl = `https://maps.googleapis.com/maps/api/geocode/json?latlng=${lat},${lng}&language=tr&key=${encodeURIComponent(mapKey)}`;
+        const gResp = await fetch(gUrl, { signal: AbortSignal.timeout(8000) });
         const gData = await gResp.json();
 
         if (gData.status === "OK" && gData.results && gData.results.length > 0) {
@@ -10474,12 +13932,12 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
     }
   });
 
-  // Helper function to run OSM fallback
-  async function runOsmFallback(lat: number | string, lng: number | string, res: any) {
+  // Helper function to run OSM fallback (numeric coordinates strictly validated)
+  async function runOsmFallback(lat: number, lng: number, res: any) {
     try {
       const osmResp = await fetch(
-        `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}&zoom=18&addressdetails=1&accept-language=tr,en`,
-        { headers: { "User-Agent": "AlaaReklamApp/1.0" } }
+        `https://nominatim.openstreetmap.org/reverse?format=json&lat=${encodeURIComponent(String(lat))}&lon=${encodeURIComponent(String(lng))}&zoom=18&addressdetails=1&accept-language=tr,en`,
+        { headers: { "User-Agent": "AlaaReklamApp/1.0" }, signal: AbortSignal.timeout(8000) }
       );
       const osmData = await osmResp.json();
       const addr = osmData?.address || {};
@@ -10516,7 +13974,7 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
   }
 
   // 💱 Real-Time Currency Exchange Rates Proxy with Caching
-  let cachedRates: { usdToTry: number; eurToTry: number; timestamp: number } | null = null;
+  let cachedRates: { usdToTry: number; eurToTry: number; tryToSyp: number; timestamp: number } | null = null;
   const RATES_CACHE_TTL_MS = 15 * 60 * 1000; // 15 minutes cache
 
   app.get("/api/currency-rates", async (_req, res) => {
@@ -10527,6 +13985,7 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
           success: true,
           usdToTry: cachedRates.usdToTry,
           eurToTry: cachedRates.eurToTry,
+          tryToSyp: cachedRates.tryToSyp,
           cached: true,
           lastUpdated: new Date(cachedRates.timestamp).toISOString()
         });
@@ -10535,6 +13994,7 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
       // Fetch fresh rates from public exchange API
       let usdToTry = 34.20;
       let eurToTry = 37.10;
+      let tryToSyp = 380;
       let fetched = false;
 
       try {
@@ -10544,8 +14004,10 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
           if (data && data.rates) {
             const usdRate = data.rates.USD;
             const eurRate = data.rates.EUR;
+            const sypRate = data.rates.SYP;
             if (usdRate && usdRate > 0) usdToTry = Number((1 / usdRate).toFixed(2));
             if (eurRate && eurRate > 0) eurToTry = Number((1 / eurRate).toFixed(2));
+            if (sypRate && sypRate > 0) tryToSyp = Math.round(sypRate);
             fetched = true;
           }
         }
@@ -10563,8 +14025,10 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
               if (fbData && fbData.conversion_rates) {
                 const usdRate = fbData.conversion_rates.USD;
                 const eurRate = fbData.conversion_rates.EUR;
+                const sypRate = fbData.conversion_rates.SYP;
                 if (usdRate && usdRate > 0) usdToTry = Number((1 / usdRate).toFixed(2));
                 if (eurRate && eurRate > 0) eurToTry = Number((1 / eurRate).toFixed(2));
+                if (sypRate && sypRate > 0) tryToSyp = Math.round(sypRate);
                 fetched = true;
               }
             }
@@ -10576,12 +14040,13 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
         }
       }
 
-      cachedRates = { usdToTry, eurToTry, timestamp: now };
+      cachedRates = { usdToTry, eurToTry, tryToSyp, timestamp: now };
 
       return res.json({
         success: true,
         usdToTry,
         eurToTry,
+        tryToSyp,
         cached: false,
         lastUpdated: new Date().toISOString()
       });
@@ -10591,6 +14056,7 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
         success: true,
         usdToTry: 34.00,
         eurToTry: 37.00,
+        tryToSyp: 380,
         fallback: true,
         lastUpdated: new Date().toISOString()
       });
@@ -10628,68 +14094,141 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
     res.sendFile(path.join(process.cwd(), 'public', 'manifest.json'));
   });
 
-  // XML Sitemap Endpoint for SEO and Search Engine Crawlers (Unified & Dynamic)
+  // Lightweight 5-minute in-memory cache for Firestore products & Google Search Console token
+  let seoCatalogCache: { expiresAt: number; products: Product[]; gscToken: string } | null = null;
+  const getCachedSeoCatalog = async (): Promise<{ products: Product[]; gscToken: string }> => {
+    const now = Date.now();
+    if (seoCatalogCache && seoCatalogCache.expiresAt > now) {
+      return { products: seoCatalogCache.products, gscToken: seoCatalogCache.gscToken };
+    }
+    let productsList: Product[] = PRODUCTS_DB;
+    let gscToken = (process.env.GOOGLE_SITE_VERIFICATION || process.env.VITE_GOOGLE_SITE_VERIFICATION || '').trim();
+    try {
+      const [prodSnap, cfgSnap] = await Promise.all([
+        adminDb.collection("products").get().catch(() => null),
+        adminDb.collection("site_config").doc("main").get().catch(() => null),
+      ]);
+      if (prodSnap && !prodSnap.empty) {
+        const dbProds = prodSnap.docs.map((d) => ({ id: d.id, ...d.data() }) as Product);
+        if (dbProds.length > 0) productsList = dbProds;
+      }
+      if (cfgSnap && cfgSnap.exists) {
+        const cfgData = cfgSnap.data() as any;
+        const storedToken = String(
+          cfgData?.systemSettings?.analytics?.googleSiteVerification ||
+          cfgData?.analytics?.googleSiteVerification ||
+          ''
+        ).trim();
+        if (storedToken) gscToken = storedToken;
+      }
+    } catch (_) {}
+    seoCatalogCache = { expiresAt: now + 5 * 60 * 1000, products: productsList, gscToken };
+    return { products: productsList, gscToken };
+  };
+
+  const escapeXml = (str: string): string =>
+    str
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&apos;');
+
+  // XML Sitemap Endpoint for SEO and Search Engine Crawlers (Unified, Dynamic, Slug-Matched & Trilingual hreflang)
   app.get('/sitemap.xml', async (_req, res) => {
     try {
       const baseUrl = (process.env.SITE_URL || 'https://alaa-reklam.com').trim().replace(/\/$/, '');
       const todayIso = new Date().toISOString().split('T')[0];
 
       let xml = `<?xml version="1.0" encoding="UTF-8"?>\n`;
-      xml += `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n`;
+      xml += `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">\n`;
 
+      const appendHreflangEntry = (
+        canonicalUrl: string,
+        arUrl: string,
+        trUrl: string,
+        enUrl: string,
+        lastmod: string,
+        changefreq: string,
+        priority: string
+      ) => {
+        xml += `  <url>\n`;
+        xml += `    <loc>${escapeXml(canonicalUrl)}</loc>\n`;
+        xml += `    <xhtml:link rel="alternate" hreflang="ar" href="${escapeXml(arUrl)}" />\n`;
+        xml += `    <xhtml:link rel="alternate" hreflang="tr" href="${escapeXml(trUrl)}" />\n`;
+        xml += `    <xhtml:link rel="alternate" hreflang="en" href="${escapeXml(enUrl)}" />\n`;
+        xml += `    <xhtml:link rel="alternate" hreflang="x-default" href="${escapeXml(arUrl)}" />\n`;
+        xml += `    <lastmod>${escapeXml(lastmod)}</lastmod>\n`;
+        xml += `    <changefreq>${changefreq}</changefreq>\n`;
+        xml += `    <priority>${priority}</priority>\n`;
+        xml += `  </url>\n`;
+      };
+
+      const appendStaticRoute = (routePath: string, changefreq: string, priority: string) => {
+        const cleanPath = routePath === '/' ? '' : routePath.replace(/^\/+/, '');
+        const arUrl = `${baseUrl}/ar/${cleanPath}`;
+        const trUrl = `${baseUrl}/tr/${cleanPath}`;
+        const enUrl = `${baseUrl}/en/${cleanPath}`;
+        appendHreflangEntry(arUrl, arUrl, trUrl, enUrl, todayIso, changefreq, priority);
+      };
+
+      // Active public storefront & informational pages (strictly matching real SPA routes)
       const mainRoutes = [
         { path: '/', changefreq: 'daily', priority: '1.0' },
         { path: '/shop', changefreq: 'daily', priority: '0.9' },
         { path: '/portfolio', changefreq: 'weekly', priority: '0.8' },
-        { path: '/calculator', changefreq: 'weekly', priority: '0.8' },
         { path: '/about', changefreq: 'monthly', priority: '0.7' },
         { path: '/contact', changefreq: 'monthly', priority: '0.7' },
-        { path: '/faq', changefreq: 'monthly', priority: '0.6' },
-        { path: '/coupons', changefreq: 'weekly', priority: '0.7' }
+        { path: '/faq', changefreq: 'monthly', priority: '0.7' },
+        { path: '/landing', changefreq: 'weekly', priority: '0.7' },
+        { path: '/legal/privacy', changefreq: 'yearly', priority: '0.4' },
+        { path: '/legal/terms', changefreq: 'yearly', priority: '0.4' },
+        { path: '/legal/cookies', changefreq: 'yearly', priority: '0.4' },
+        { path: '/legal/return', changefreq: 'yearly', priority: '0.4' },
+        { path: '/legal/delivery', changefreq: 'yearly', priority: '0.4' },
+        { path: '/legal/sales', changefreq: 'yearly', priority: '0.4' },
+        { path: '/legal/kvkk', changefreq: 'yearly', priority: '0.4' },
       ];
+      mainRoutes.forEach((r) => appendStaticRoute(r.path, r.changefreq, r.priority));
 
-      mainRoutes.forEach(r => {
-        xml += `  <url>\n`;
-        xml += `    <loc>${baseUrl}${r.path}</loc>\n`;
-        xml += `    <lastmod>${todayIso}</lastmod>\n`;
-        xml += `    <changefreq>${r.changefreq}</changefreq>\n`;
-        xml += `    <priority>${r.priority}</priority>\n`;
-        xml += `  </url>\n`;
+      // Official Umbrellas with canonical language slugs
+      OFFICIAL_UMBRELLAS.forEach((umb) => {
+        const arSlug = slugify(umb.nameAr);
+        const trSlug = slugify(umb.nameTr);
+        const arUrl = `${baseUrl}/ar/category/u${umb.umbrellaId}${arSlug ? `-${encodeURIComponent(arSlug)}` : ''}`;
+        const trUrl = `${baseUrl}/tr/category/u${umb.umbrellaId}${trSlug ? `-${encodeURIComponent(trSlug)}` : ''}`;
+        const enUrl = `${baseUrl}/en/category/u${umb.umbrellaId}${trSlug ? `-${encodeURIComponent(trSlug)}` : ''}`;
+        appendHreflangEntry(arUrl, arUrl, trUrl, enUrl, todayIso, 'weekly', '0.85');
       });
 
-      CATEGORIES.forEach(cat => {
-        xml += `  <url>\n`;
-        xml += `    <loc>${baseUrl}/category/${cat.id}</loc>\n`;
-        xml += `    <lastmod>${todayIso}</lastmod>\n`;
-        xml += `    <changefreq>weekly</changefreq>\n`;
-        xml += `    <priority>0.8</priority>\n`;
-        xml += `  </url>\n`;
+      // Categories with canonical language slugs
+      CATEGORIES.forEach((cat) => {
+        const arSlug = slugify(cat.nameAr);
+        const trSlug = slugify(cat.nameTr);
+        const arUrl = `${baseUrl}/ar/category/${cat.id}${arSlug ? `-${encodeURIComponent(arSlug)}` : ''}`;
+        const trUrl = `${baseUrl}/tr/category/${cat.id}${trSlug ? `-${encodeURIComponent(trSlug)}` : ''}`;
+        const enUrl = `${baseUrl}/en/category/${cat.id}${trSlug ? `-${encodeURIComponent(trSlug)}` : ''}`;
+        appendHreflangEntry(arUrl, arUrl, trUrl, enUrl, todayIso, 'weekly', '0.8');
       });
 
-      let productsList: any[] = PRODUCTS_DB;
-      try {
-        const snap = await adminDb.collection("products").get();
-        if (!snap.empty) {
-          const dbProds = snap.docs.map(doc => ({ id: doc.id, ...doc.data() }) as any);
-          if (dbProds && dbProds.length > 0) {
-            productsList = dbProds;
-          }
-        }
-      } catch (_) {}
-
-      productsList.forEach(prod => {
+      // Live Firestore products with exact canonical slugged URLs matching getProductUrl()
+      const { products: productsList } = await getCachedSeoCatalog();
+      productsList.forEach((prod: any) => {
+        if (!prod || !prod.id) return;
+        const pid = String(prod.id);
         const lastMod = prod.updatedAt ? String(prod.updatedAt).split('T')[0] : todayIso;
-        xml += `  <url>\n`;
-        xml += `    <loc>${baseUrl}/product/${encodeURIComponent(String(prod.id))}</loc>\n`;
-        xml += `    <lastmod>${lastMod}</lastmod>\n`;
-        xml += `    <changefreq>weekly</changefreq>\n`;
-        xml += `    <priority>0.7</priority>\n`;
-        xml += `  </url>\n`;
+        const arSlug = slugify(prod.nameAr || '');
+        const trSlug = slugify(prod.nameTr || pid);
+        const arUrl = `${baseUrl}/ar/product/${encodeURIComponent(arSlug ? `${arSlug}-${pid}` : pid)}`;
+        const trUrl = `${baseUrl}/tr/product/${encodeURIComponent(trSlug ? `${trSlug}-${pid}` : pid)}`;
+        const enUrl = `${baseUrl}/en/product/${encodeURIComponent(trSlug ? `${trSlug}-${pid}` : pid)}`;
+        appendHreflangEntry(arUrl, arUrl, trUrl, enUrl, lastMod, 'weekly', '0.75');
       });
 
       xml += `</urlset>`;
 
       res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+      res.setHeader('Cache-Control', 'public, max-age=3600');
       res.send(xml);
     } catch (err) {
       console.error("Error generating dynamic sitemap:", err);
@@ -10697,7 +14236,7 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
     }
   });
 
-  // Dynamic robots.txt Endpoint complying with search engine configurations
+  // Dynamic robots.txt Endpoint complying with search & AI answer engines
   app.get('/robots.txt', (_req, res) => {
     try {
       const baseUrl = (process.env.SITE_URL || 'https://alaa-reklam.com').trim().replace(/\/$/, '');
@@ -10713,14 +14252,77 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
         'Disallow: /track',
         'Disallow: /api/',
         '',
-        `Sitemap: ${baseUrl}/sitemap.xml`
+        '# AI Search & Answer Engines (public catalog & info only)',
+        'User-agent: GPTBot',
+        'Allow: /',
+        'Disallow: /admin',
+        'Disallow: /checkout',
+        'Disallow: /profile',
+        'Disallow: /api/',
+        '',
+        'User-agent: ClaudeBot',
+        'Allow: /',
+        'Disallow: /admin',
+        'Disallow: /checkout',
+        'Disallow: /profile',
+        'Disallow: /api/',
+        '',
+        'User-agent: PerplexityBot',
+        'Allow: /',
+        'Disallow: /admin',
+        'Disallow: /checkout',
+        'Disallow: /profile',
+        'Disallow: /api/',
+        '',
+        `Sitemap: ${baseUrl}/sitemap.xml`,
+        `# LLM Discovery: ${baseUrl}/llms.txt`
       ].join('\n');
       res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+      res.setHeader('Cache-Control', 'public, max-age=3600');
       res.send(txt);
     } catch (err) {
       console.error("Error serving robots.txt:", err);
       res.status(500).send("Internal Server Error");
     }
+  });
+
+  // AI Search Engine Discovery Endpoint (llms.txt standard)
+  app.get('/llms.txt', (_req, res) => {
+    const baseUrl = (process.env.SITE_URL || 'https://alaa-reklam.com').trim().replace(/\/$/, '');
+    const md = [
+      '# Alaa Reklam | علاء ريكلام',
+      '',
+      '> Commercial printing, custom signage, packaging, and corporate identity factory based in Mersin, Turkey, serving businesses nationwide in Arabic, Turkish, and English since 1997.',
+      '',
+      '## Core Services',
+      '- Business cards, brochures, flyers, menus, and corporate stationery',
+      '- Illuminated 3D channel letters (Kutu Harf), acrylic & LED signage, storefront fascias',
+      '- Waterproof vinyl stickers, die-cut labels, banners, and vehicle wrapping',
+      '- Custom packaging boxes, paper & kraft bags, promotional gifts, and exhibition displays',
+      '- In-house graphic design & pre-press file verification (PDF, AI, PSD, CMYK 300 DPI)',
+      '',
+      '## Operations & Shipping',
+      '- Location: Demirtaş, 203. Cad. NO: 133, Toroslar, Mersin 33090, Turkey',
+      '- Production turnaround: 24–48 business hours for standard print runs',
+      '- Nationwide shipping across all 81 Turkish provinces with live order tracking',
+      '- Official e-Fatura / e-Arşiv invoices issued for businesses and individuals',
+      '',
+      '## Key Pages',
+      `- Home: ${baseUrl}/`,
+      `- Online Print Store & Catalog: ${baseUrl}/shop`,
+      `- Portfolio & Completed Projects: ${baseUrl}/portfolio`,
+      `- About Alaa Reklam: ${baseUrl}/about`,
+      `- Frequently Asked Questions: ${baseUrl}/faq`,
+      `- Contact & Quotes: ${baseUrl}/contact`,
+      '',
+      '## Contact',
+      '- Phone / WhatsApp: +90 536 061 83 14',
+      '- Languages: Arabic (ar), Turkish (tr), English (en)',
+      '- Hours: Monday–Saturday, 09:00–19:00 (TRT)'
+    ].join('\n');
+    res.setHeader('Content-Type', 'text/markdown; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.send(md);
   });
 
   // Vite middleware setup for full development and production support
@@ -10747,6 +14349,13 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
 
     app.use(async (req, res, next) => {
       try {
+        if (req.path === '/index.css' || req.path === '/firebase-applet-config.json') {
+          req.headers['sec-fetch-dest'] = 'script';
+          req.headers['accept'] = '*/*';
+          delete req.headers['if-none-match'];
+          delete req.headers['if-modified-since'];
+          res.setHeader('Cache-Control', 'no-store');
+        }
         const vite = viteServerRef || (await viteReadyPromise);
         return vite.middlewares(req, res, next);
       } catch (err) {
@@ -10773,12 +14382,214 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
         }
       }
     }));
-    app.use((req, res, next) => {
+    const distIndexPath = path.join(distPath, 'index.html');
+    const baseIndexHtml = fs.existsSync(distIndexPath) ? fs.readFileSync(distIndexPath, 'utf-8') : '';
+
+    const VALID_LEGAL_TABS = new Set([
+      'privacy', 'terms', 'cookies', 'sales', 'pre', 'return', 'delivery', 'payment', 'kvkk'
+    ]);
+    const PRIVATE_ROUTES = new Set([
+      'admin', 'checkout', 'cart', 'favorites', 'profile', 'orders',
+      'invoice', 'tracking', 'driver-track', 'rate', 'shared-cart', 'renew', 'ai-chat'
+    ]);
+
+    // Server-side Dynamic OG / Meta / Canonical / Noindex / GSC Injection + Real HTTP 404
+    app.use(async (req, res, next) => {
       if (req.method !== 'GET' && req.method !== 'HEAD') return next();
       res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
-      res.sendFile(path.join(distPath, 'index.html'));
+
+      if (!baseIndexHtml) {
+        return res.sendFile(distIndexPath);
+      }
+
+      try {
+        const baseUrl = (process.env.SITE_URL || 'https://alaa-reklam.com').trim().replace(/\/$/, '');
+        const cleanPath = (req.path || '/').replace(/\/{2,}/g, '/');
+        const segments = cleanPath.split('/').filter(Boolean);
+
+        let lang: 'ar' | 'tr' | 'en' = 'ar';
+        if (['ar', 'tr', 'en'].includes(segments[0])) {
+          lang = segments[0] as 'ar' | 'tr' | 'en';
+          segments.shift();
+        }
+
+        const route = segments[0] || '';
+        const param = segments[1] || '';
+        const { products: productsList, gscToken } = await getCachedSeoCatalog();
+
+        let statusCode = 200;
+        let noindex = false;
+        let pageTitle = lang === 'ar'
+          ? 'Alaa Reklam | علاء ريكلام — مطبعة ولوحات إعلانية في مرسين'
+          : lang === 'en'
+            ? 'Alaa Reklam | Commercial Printing, Signage & Packaging in Turkey'
+            : 'Alaa Reklam | Mersin Dijital Baskı, Tabela ve Ambalaj Merkezi';
+        let pageDesc = lang === 'ar'
+          ? 'مطبعة ومصنع علاء ريكلام في مرسين: طباعة كروت فيزيت، بروشورات، ستيكرات، علب تغليف، ولوحات إعلانية مضيئة بأسعار المصنع وشحن سريع لجميع ولايات تركيا.'
+          : lang === 'en'
+            ? 'Alaa Reklam print & signage factory in Mersin, Turkey: business cards, brochures, custom packaging, vinyl stickers, and LED signage with fast nationwide shipping.'
+            : 'Alaa Reklam Mersin: Kartvizit, broşür, etiket, özel kutu ambalaj ve ışıklı tabela üretimi. Doğrudan fabrika fiyatları ve tüm Türkiye’ye hızlı kargo.';
+        let ogImage = `${baseUrl}/og-banner.png`;
+        let ogType = 'website';
+        let canonicalPath = cleanPath === '/' ? `/${lang}/` : cleanPath;
+
+        if (!route) {
+          canonicalPath = `/${lang}/`;
+        } else if (route === 'product' && param) {
+          const prod = resolveProductFromUrlParam(param, productsList);
+          if (prod) {
+            const pName = lang === 'ar' ? prod.nameAr : (lang === 'en' ? (prod.nameEn || prod.nameTr) : prod.nameTr);
+            const pDesc = lang === 'ar' ? prod.descAr : (lang === 'en' ? (prod.descEn || prod.descTr) : prod.descTr);
+            pageTitle = `${pName} | Alaa Reklam`;
+            if (pDesc) pageDesc = pDesc.slice(0, 165);
+            if (prod.image) {
+              ogImage = prod.image.startsWith('http')
+                ? prod.image.replace(/^http:\/\//i, 'https://')
+                : `${baseUrl}${prod.image.startsWith('/') ? '' : '/'}${prod.image}`;
+            }
+            ogType = 'product';
+          } else {
+            statusCode = 404;
+            noindex = true;
+            pageTitle = lang === 'ar' ? 'المنتج غير موجود (404) | Alaa Reklam' : 'Ürün Bulunamadı (404) | Alaa Reklam';
+          }
+        } else if (route === 'category' && param) {
+          const catId = resolveCategoryFromUrlParam(param);
+          if (catId !== null) {
+            if (catId < 0) {
+              const umb = OFFICIAL_UMBRELLAS.find((u) => u.umbrellaId === Math.abs(catId));
+              if (umb) {
+                const name = lang === 'ar' ? umb.nameAr : umb.nameTr;
+                pageTitle = `${name} | Alaa Reklam`;
+                pageDesc = lang === 'ar'
+                  ? `تصفح منتجات ${name} بأسعار المصنع وجودة طباعة احترافية مع شحن سريع لجميع ولايات تركيا.`
+                  : `${name} kategorisindeki tüm baskı ve reklam ürünleri doğrudan fabrika fiyatlarıyla.`;
+              }
+            } else {
+              const cat = CATEGORIES.find((c) => c.id === catId);
+              if (cat) {
+                const name = lang === 'ar' ? cat.nameAr : cat.nameTr;
+                pageTitle = `${name} | Alaa Reklam`;
+                pageDesc = lang === 'ar'
+                  ? `تصفح منتجات ${name} بأسعار المصنع وجودة طباعة احترافية مع شحن سريع لجميع ولايات تركيا.`
+                  : `${name} kategorisindeki en kaliteli ürünler, fabrika fiyatları ve Türkiye geneli hızlı kargo.`;
+              }
+            }
+          } else {
+            statusCode = 404;
+            noindex = true;
+          }
+        } else if (route === 'shop') {
+          pageTitle = lang === 'ar' ? 'متجر المنتجات والمطبوعات الإعلانية | Alaa Reklam' : 'Ürünler ve Baskı Hizmetleri | Alaa Reklam';
+          pageDesc = lang === 'ar'
+            ? 'تسوق جميع المطبوعات التجارية، الكروت الشخصية، الستيكرات، علب التغليف واللوحات الإعلانية المضيئة مباشرة من مصنع علاء ريكلام.'
+            : 'Kartvizit, broşür, etiket, özel kutu ambalaj ve ışıklı tabela ürünlerini doğrudan Alaa Reklam fabrikasından sipariş verin.';
+        } else if (route === 'portfolio') {
+          pageTitle = lang === 'ar' ? 'معرض أعمالنا ومشاريعنا | Alaa Reklam' : 'Portfolyo ve Referanslarımız | Alaa Reklam';
+          pageDesc = lang === 'ar'
+            ? 'استعرض معرض أعمال ومشاريع علاء ريكلام المنفذة في اللوحات الإعلانية المضيئة، الحروف البارزة، تغليف السيارات والمطبوعات التجارية.'
+            : 'Alaa Reklam tarafından tamamlanan ışıklı tabela, kutu harf, araç giydirme ve kurumsal baskı projelerimizi inceleyin.';
+        } else if (route === 'about') {
+          pageTitle = lang === 'ar' ? 'عن علاء ريكلام — مطبعة ومصنع منذ 1997 | Alaa Reklam' : 'Hakkımızda — 1997’den Beri Matbaa & Tabela | Alaa Reklam';
+          pageDesc = lang === 'ar'
+            ? 'تعرف على مطبعة ومصنع علاء ريكلام في مرسين منذ 1997 — خبرة في الطباعة التجارية، اللوحات الإعلانية، والتغليف.'
+            : '1997’den beri Mersin’de hizmet veren Alaa Reklam matbaa ve tabela fabrikasını yakından tanıyın.';
+        } else if (route === 'contact') {
+          pageTitle = lang === 'ar' ? 'اتصل بنا — علاء ريكلام مرسين | Alaa Reklam' : 'İletişim — Mersin Alaa Reklam | Alaa Reklam';
+          pageDesc = lang === 'ar'
+            ? 'تواصل مع فريق علاء ريكلام في مرسين لطلبات الطباعة واللوحات الإعلانية وعروض الأسعار الفورية عبر الهاتف والواتساب.'
+            : 'Baskı, tabela ve hızlı fiyat teklifi için Mersin Alaa Reklam ekibiyle telefon veya WhatsApp üzerinden ulaşın.';
+        } else if (route === 'faq') {
+          pageTitle = lang === 'ar' ? 'الأسئلة الشائعة | Alaa Reklam' : 'Sıkça Sorulan Sorular (SSS) | Alaa Reklam';
+          pageDesc = lang === 'ar'
+            ? 'إجابات شاملة حول تجهيز ملفات الطباعة، مدة التنفيذ، الشحن لجميع ولايات تركيا، الفواتير الرسمية، وضمان الجودة.'
+            : 'Baskı dosyası hazırlama, üretim süresi, Türkiye geneli kargo, e-fatura ve kalite garantisi hakkında sıkça sorulan sorular.';
+        } else if (route === 'landing' || route === 'promo') {
+          pageTitle = lang === 'ar' ? 'عروض الطباعة واللوحات الإعلانية | Alaa Reklam' : 'Özel Baskı ve Tabela Kampanyaları | Alaa Reklam';
+        } else if (route === 'legal') {
+          if (param && !VALID_LEGAL_TABS.has(param)) {
+            statusCode = 404;
+            noindex = true;
+          } else {
+            pageTitle = lang === 'ar' ? 'الوثائق والسياسات القانونية | Alaa Reklam' : 'Yasal Belgeler ve Politikalar | Alaa Reklam';
+            pageDesc = lang === 'ar'
+              ? 'سياسة الخصوصية، سياسة الكوكيز، شروط الاستخدام، وسياسة الشحن والاسترجاع الرسمية في متجر علاء ريكلام.'
+              : 'Alaa Reklam gizlilik politikası, çerez politikası, kullanım koşulları ve teslimat/iade şartları.';
+          }
+        } else if (PRIVATE_ROUTES.has(route)) {
+          noindex = true;
+        } else {
+          statusCode = 404;
+          noindex = true;
+          pageTitle = lang === 'ar' ? 'الصفحة غير موجودة (404) | Alaa Reklam' : 'Sayfa Bulunamadı (404) | Alaa Reklam';
+        }
+
+        const safeTitle = escapeHtmlUtil(pageTitle);
+        const safeDesc = escapeHtmlUtil(pageDesc);
+        const safeCanonical = escapeHtmlUtil(`${baseUrl}${canonicalPath.startsWith('/') ? '' : '/'}${canonicalPath}`);
+        const safeOgImage = escapeHtmlUtil(ogImage);
+        const robotsContent = noindex
+          ? 'noindex, nofollow'
+          : 'index, follow, max-image-preview:large, max-snippet:-1';
+
+        let html = baseIndexHtml
+          .replace(/<title>[\s\S]*?<\/title>/i, `<title>${safeTitle}</title>`)
+          .replace(/<meta\s+name="description"\s+content="[^"]*"\s*\/?>/i, `<meta name="description" content="${safeDesc}">`)
+          .replace(/<meta\s+name="robots"\s+content="[^"]*"\s*\/?>/i, `<meta name="robots" content="${robotsContent}">`)
+          .replace(/<link\s+rel="canonical"\s+href="[^"]*"\s*\/?>/i, `<link rel="canonical" href="${safeCanonical}">`)
+          .replace(/<meta\s+property="og:type"\s+content="[^"]*"\s*\/?>/i, `<meta property="og:type" content="${ogType}">`)
+          .replace(/<meta\s+property="og:url"\s+content="[^"]*"\s*\/?>/i, `<meta property="og:url" content="${safeCanonical}">`)
+          .replace(/<meta\s+property="og:title"\s+content="[^"]*"\s*\/?>/i, `<meta property="og:title" content="${safeTitle}">`)
+          .replace(/<meta\s+property="og:description"\s+content="[^"]*"\s*\/?>/i, `<meta property="og:description" content="${safeDesc}">`)
+          .replace(/<meta\s+property="og:image"\s+content="[^"]*"\s*\/?>/i, `<meta property="og:image" content="${safeOgImage}">`)
+          .replace(/<meta\s+name="twitter:title"\s+content="[^"]*"\s*\/?>/i, `<meta name="twitter:title" content="${safeTitle}">`)
+          .replace(/<meta\s+name="twitter:description"\s+content="[^"]*"\s*\/?>/i, `<meta name="twitter:description" content="${safeDesc}">`)
+          .replace(/<meta\s+name="twitter:image"\s+content="[^"]*"\s*\/?>/i, `<meta name="twitter:image" content="${safeOgImage}">`);
+
+        if (gscToken) {
+          const safeGsc = escapeHtmlUtil(gscToken);
+          html = html.replace(
+            /<\/head>/i,
+            `    <meta name="google-site-verification" content="${safeGsc}">\n</head>`
+          );
+        }
+
+        res.status(statusCode).type('html').send(html);
+      } catch (seoErr) {
+        console.error('SEO HTML injection fallback:', seoErr);
+        res.sendFile(distIndexPath);
+      }
     });
   }
+
+  // =========================================================================
+  // 🛡️ GLOBAL EXPRESS ERROR HANDLER (Never exposes stack traces or internals)
+  // =========================================================================
+  app.use((err: any, req: express.Request, res: express.Response, _next: express.NextFunction) => {
+    if (res.headersSent) return;
+
+    if (err?.type === 'entity.too.large' || err?.status === 413) {
+      return res.status(413).json({
+        success: false,
+        error: "حجم البيانات المرسلة يتجاوز الحد المسموح به."
+      });
+    }
+
+    if (err instanceof SyntaxError && (err as any)?.status === 400 && 'body' in err) {
+      return res.status(400).json({
+        success: false,
+        error: "تنسيق البيانات المرسلة (JSON) غير صالح."
+      });
+    }
+
+    console.error("⚠️ [Global Express Error]", req.method, req.path, err?.message || err);
+    res.locals.errorMessage = String(err?.message || 'Internal Server Error').slice(0, 240);
+    const statusCode = typeof err?.status === 'number' && err.status >= 400 && err.status < 500 ? err.status : 500;
+    return res.status(statusCode).json({
+      success: false,
+      error: statusCode === 500 ? "حدث خطأ غير متوقع في الخادم. يرجى المحاولة لاحقاً." : getFriendlyServerErrorMessage(err)
+    });
+  });
 
   const server = app.listen(PORT, HOST, () => {
     console.log(`Server running on http://${HOST}:${PORT}`);

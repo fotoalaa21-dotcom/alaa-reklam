@@ -40,10 +40,21 @@ if (messaging) {
   });
 }
 
-// Notification click event handler
+// Notification click event handler (strictly restricted to same-origin paths)
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  const urlToOpen = event.notification?.data?.url || '/';
+  const rawUrl = event.notification?.data?.url;
+  let urlToOpen = '/';
+  if (typeof rawUrl === 'string' && rawUrl.trim() && !rawUrl.trim().startsWith('//')) {
+    try {
+      const resolved = new URL(rawUrl.trim(), self.location.origin);
+      if (resolved.origin === self.location.origin && (resolved.protocol === 'https:' || resolved.protocol === 'http:')) {
+        urlToOpen = resolved.pathname + resolved.search + resolved.hash;
+      }
+    } catch (_) {
+      urlToOpen = '/';
+    }
+  }
 
   event.waitUntil(
     clients.matchAll({ type: 'window', includeUncontrolled: true }).then((windowClients) => {

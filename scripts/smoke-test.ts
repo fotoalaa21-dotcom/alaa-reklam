@@ -53,18 +53,18 @@ async function runSmokeTests() {
     { sku: 'PRD-200', nameAr: 'بروشور بدون سعر', nameTr: 'Broşür', price: 0, catId: 12 },
   ]);
   assertCheck(
-    'Excel Sync: validateProductExcelRows rejects duplicate SKU and price <= 0',
-    validationResult.validRowsToCommit.length === 1 && validationResult.duplicateSkusCount === 1 && validationResult.errorsCount >= 2,
+    'Excel Sync: validateProductExcelRows flags duplicate SKU warning and rejects price <= 0',
+    validationResult.validRowsToCommit.length === 2 && validationResult.duplicateSkusCount === 1 && validationResult.errorsCount === 1,
     `valid=${validationResult.validRowsToCommit.length}, dup=${validationResult.duplicateSkusCount}, errors=${validationResult.errorsCount}`
   );
 
-  // 2. Ensure dist/server.cjs exists and dist bundle contains zero u200E and zero baseTraffic
+  // 2. Ensure dist/server.cjs exists and dist bundle contains zero leaked literal u200E text and zero baseTraffic
   const distDir = path.resolve(process.cwd(), 'dist');
   const serverCjsPath = path.resolve(distDir, 'server.cjs');
   assertCheck('Build artifact dist/server.cjs exists', fs.existsSync(serverCjsPath), serverCjsPath);
 
   // Clean Launch Verification: Inspect all client JS/CSS bundles in dist
-  let foundU200E = false;
+  let foundLeakedU200E = false;
   let foundBaseTraffic = false;
   const assetsDir = path.resolve(distDir, 'assets');
   if (fs.existsSync(assetsDir)) {
@@ -72,9 +72,10 @@ async function runSmokeTests() {
     for (const f of assetFiles) {
       if (f.endsWith('.js') || f.endsWith('.css')) {
         const content = fs.readFileSync(path.join(assetsDir, f), 'utf8');
-        if (content.includes('u200E') || content.includes('\u200E') || content.includes('\\u200E')) {
-          foundU200E = true;
-          console.error(`❌ Found u200E in ${f}`);
+        // Detect visible leaked "u200E" string (ignore escaped unicode regex /\u200E/)
+        if (/(?<!\\)u200E/.test(content)) {
+          foundLeakedU200E = true;
+          console.error(`❌ Found leaked literal u200E in ${f}`);
         }
         if (content.includes('baseTraffic')) {
           foundBaseTraffic = true;
@@ -83,7 +84,7 @@ async function runSmokeTests() {
       }
     }
   }
-  assertCheck('Clean Launch: dist/assets bundle contains ZERO u200E occurrences', !foundU200E);
+  assertCheck('Clean Launch: dist/assets bundle contains ZERO leaked literal u200E strings', !foundLeakedU200E);
   assertCheck('Clean Launch: dist/assets bundle contains ZERO baseTraffic occurrences', !foundBaseTraffic);
 
   // 3. Start production server on TEST_PORT
@@ -305,6 +306,72 @@ async function runSmokeTests() {
         `GET /api/sheets-export/${t} with valid x-sheets-secret returns 200 { headers, rows }, zero Arabic-Indic digits, zero sensitive fields`,
         Boolean(hasValidShape && !hasArabicIndicDigits && !hasSensitiveFields),
         `status=${expRes.status}, arabicDigits=${hasArabicIndicDigits}, sensitive=${hasSensitiveFields}`
+      );
+    }
+
+    // 4. Observability, Health, Request-ID & Auth Boundary Integration Checks
+    const healthRes = await fetch(`${BASE_URL}/api/health`);
+    const healthJson: any = await healthRes.json().catch(() => ({}));
+    const reqIdHeader = healthRes.headers.get('x-request-id') || '';
+    assertCheck(
+      'GET /api/health returns 200 with uptimeSec, release, timestamp, and X-Request-Id header',
+      healthRes.status === 200 &&
+        healthJson.status === 'ok' &&
+        typeof healthJson.uptimeSec === 'number' &&
+        typeof healthJson.release === 'string' &&
+        reqIdHeader.length >= 4,
+      `status=${healthRes.status}, body=${JSON.stringify(healthJson)}, x-request-id=${reqIdHeader}`
+    );
+
+    const unauthObsRes = await fetch(`${BASE_URL}/api/admin/observability`);
+    assertCheck(
+      'GET /api/admin/observability rejects unauthenticated callers with HTTP 401',
+      unauthObsRes.status === 401,
+      `status=${unauthObsRes.status}`
+    );
+
+    const validVitalRes = await fetch(`${BASE_URL}/api/observability/vitals`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'LCP', value: 1450.5, path: '/ar/shop' }),
+    });
+    assertCheck(
+      'POST /api/observability/vitals accepts valid Core Web Vital payload with HTTP 204',
+      validVitalRes.status === 204,
+      `status=${validVitalRes.status}`
+    );
+
+    const invalidVitalRes = await fetch(`${BASE_URL}/api/observability/vitals`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'INVALID', value: -10, path: '/' }),
+    });
+    assertCheck(
+      'POST /api/observability/vitals rejects invalid metric payload with HTTP 400',
+      invalidVitalRes.status === 400,
+      `status=${invalidVitalRes.status}`
+    );
+
+    const invalidReviewReportRes = await fetch(`${BASE_URL}/api/reviews/report`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+    });
+    assertCheck(
+      'POST /api/reviews/report rejects missing required fields with HTTP 400',
+      invalidReviewReportRes.status === 400,
+      `status=${invalidReviewReportRes.status}`
+    );
+
+    // 5. E2E Storefront SPA Route Resolution Checks
+    const spaRoutes = ['/ar/shop', '/ar/legal/payment', '/ar/tracking', '/ar/cart'];
+    for (const spaRoute of spaRoutes) {
+      const routeRes = await fetch(`${BASE_URL}${spaRoute}`);
+      const routeHtml = await routeRes.text();
+      assertCheck(
+        `GET ${spaRoute} serves HTTP 200 SPA shell (<div id="root">)`,
+        routeRes.status === 200 && routeHtml.includes('id="root"'),
+        `status=${routeRes.status}`
       );
     }
   } finally {

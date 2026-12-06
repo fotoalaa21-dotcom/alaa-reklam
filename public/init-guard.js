@@ -15,27 +15,53 @@ window.addEventListener('unhandledrejection', function (e) {
   }
 });
 
-// Service Worker Registration
+// Service Worker Registration & Stale Cache Recovery
 if ('serviceWorker' in navigator) {
-  window.addEventListener('load', function () {
-    navigator.serviceWorker.register('/service-worker.js')
-      .then(function (reg) {
-        console.log('[PWA] Service Worker registered with scope:', reg.scope);
-        if (reg && typeof reg.update === 'function') {
-          reg.update().catch(function () {});
+  // Immediately purge legacy v1/v2/v3 caches that may hold stale HTML or CSS MIME types
+  if ('caches' in window) {
+    caches.keys().then(function (keys) {
+      keys.forEach(function (key) {
+        if (key.indexOf('-v4') === -1) {
+          caches.delete(key).catch(function () {});
         }
-      })
-      .catch(function (err) {
-        console.warn('[PWA] Service Worker registration skipped/failed:', err);
       });
-  });
+    }).catch(function () {});
+  }
+
+  var isPreviewHost =
+    window.location.hostname === 'localhost' ||
+    window.location.hostname === '127.0.0.1' ||
+    window.location.hostname.indexOf('ais-dev-') === 0 ||
+    window.location.hostname.indexOf('ais-pre-') === 0;
+
+  if (isPreviewHost) {
+    // Unregister any active service worker on dev/preview hosts so Vite modules load directly
+    navigator.serviceWorker.getRegistrations().then(function (regs) {
+      regs.forEach(function (reg) {
+        reg.unregister().catch(function () {});
+      });
+    }).catch(function () {});
+  } else {
+    window.addEventListener('load', function () {
+      navigator.serviceWorker.register('/service-worker.js')
+        .then(function (reg) {
+          if (reg && typeof reg.update === 'function') {
+            reg.update().catch(function () {});
+          }
+        })
+        .catch(function (err) {
+          console.warn('[PWA] Service Worker registration skipped/failed:', err);
+        });
+    });
+  }
 }
 
 // Legacy Google Translate Artifact Cleanup
 try {
-  document.cookie = "googtrans=; expires=Thu, 01 Jan 1970 00:00:00 UTC; path=/;";
-  document.cookie = "googtrans=; expires=Thu, 01 Jan 1970 00:00:00 UTC; path=/; domain=" + window.location.hostname + ";";
-  document.cookie = "googtrans=; expires=Thu, 01 Jan 1970 00:00:00 UTC; path=/; domain=." + window.location.hostname + ";";
+  var cookieFlags = "; expires=Thu, 01 Jan 1970 00:00:00 UTC; path=/; SameSite=Lax" + (window.location.protocol === 'https:' ? "; Secure" : "");
+  document.cookie = "googtrans=" + cookieFlags;
+  document.cookie = "googtrans=" + cookieFlags + "; domain=" + window.location.hostname;
+  document.cookie = "googtrans=" + cookieFlags + "; domain=." + window.location.hostname;
   var removeFrames = function () {
     var frames = document.querySelectorAll('.goog-te-banner-frame, iframe.skiptranslate, #goog-gt-tt, .goog-te-balloon-frame');
     frames.forEach(function (f) {

@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { formatOrderId } from '../utils/orderUtils';
+import defaultPrintFallbackImg from '../src/assets/images/portfolio_corporate_offset_print_1796293618848.jpg';
 import { auth } from '../firebase';
 import { authFetch } from '../utils/authFetch';
 import { Lang, Order, OrderStatus, CartItem, PaymentStatus, User, TokenizedPaymentMethod, SupportMessage, Complaint } from '../types';
@@ -16,13 +17,17 @@ import {
   deleteOrderFromFirestore, 
   listenToOrders,
   listenToUserOrders,
+  syncUserOrdersFromFirestore,
   listenToUsers,
   signUpWithAuth,
   signInWithAuth,
   resetPasswordWithAuth,
   signOutUser,
+  clearLocalSessionCache,
+  deleteCurrentUserAccount,
   updateUserPasswordInAuth,
   signInWithGoogleAuth,
+  getGoogleAuthErrorMessage,
   saveSupportMessage,
   listenToSupportMessages,
   listenToPromoNotifications,
@@ -367,7 +372,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
   };
 
   const initialTabFromStorage = getInitialActiveTab();
-  const { currency, setCurrency, usdToTry, eurToTry, isLive } = useCurrency();
+  const { currency, setCurrency, usdToTry, eurToTry, isLive, visibleCurrencies } = useCurrency();
 
   const [mobileActiveView, setMobileActiveView] = useState<'menu' | string>('menu');
 
@@ -409,8 +414,12 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
     try {
       const loggedUser = await signInWithGoogleAuth();
       setCurrentUser(loggedUser);
-      localStorage.setItem('alaa_logged_in_user', JSON.stringify(loggedUser));
-      sessionStorage.setItem('alaa_logged_in_user', JSON.stringify(loggedUser));
+      try {
+        localStorage.setItem('alaa_logged_in_user', JSON.stringify(loggedUser));
+      } catch (_) {}
+      try {
+        sessionStorage.setItem('alaa_logged_in_user', JSON.stringify(loggedUser));
+      } catch (_) {}
       window.dispatchEvent(new Event('alaa-user-changed'));
       
       const welcomeAr = `مرحباً بك ${loggedUser.name}! تم تسجيل الدخول بواسطة Google بنجاح.`;
@@ -423,11 +432,51 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
       );
     } catch (err: any) {
       console.error(err);
-      if (err?.code !== 'auth/popup-closed-by-user') {
-        setAuthError(lang === 'ar' ? 'فشل تسجيل الدخول بواسطة Google. يرجى المحاولة لاحقاً.' : 'Google ile giriş başarısız. Lütfen tekrar deneyin.');
+      if (err?.code !== 'auth/popup-closed-by-user' && err?.code !== 'auth/cancelled-popup-request') {
+        setAuthError(getGoogleAuthErrorMessage(err, lang));
       }
     } finally {
       setIsAuthLoading(false);
+    }
+  };
+
+  // Marketing Emails Opt-in / Unsubscribe Toggle State
+  const [marketingEmailsEnabled, setMarketingEmailsEnabled] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('alaa_marketing_emails_opt_out') !== '1';
+    } catch {
+      return true;
+    }
+  });
+  const [isTogglingMarketingEmails, setIsTogglingMarketingEmails] = useState(false);
+
+  const handleToggleMarketingEmails = async () => {
+    const nextState = !marketingEmailsEnabled;
+    setMarketingEmailsEnabled(nextState);
+    setIsTogglingMarketingEmails(true);
+    try {
+      localStorage.setItem('alaa_marketing_emails_opt_out', nextState ? '0' : '1');
+      await authFetch('/api/unsubscribe', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: currentUser?.email || '',
+          subscribed: nextState,
+          action: nextState ? 'resubscribe' : 'unsubscribe',
+        }),
+      });
+      addToast(
+        nextState
+          ? '✅ تم تفعيل استلام العروض والبريد التسويقي بنجاح'
+          : '🔕 تم إلغاء الاشتراك من رسائل العروض التسويقية بنجاح',
+        nextState
+          ? '✅ Kampanya ve pazarlama e-postaları etkinleştirildi'
+          : '🔕 Pazarlama e-postası aboneliğiniz iptal edildi'
+      );
+    } catch (err) {
+      console.error('Failed to update marketing email preference:', err);
+    } finally {
+      setIsTogglingMarketingEmails(false);
     }
   };
 
@@ -438,9 +487,25 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
   
   // Selected Order for Live Tracking Tab
   const [selectedTrackingOrderId, setSelectedTrackingOrderId] = useState('');
+  const [telegramBotUsername, setTelegramBotUsername] = useState<string>('');
+
+  useEffect(() => {
+    fetch('/api/telegram-bot-info')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d?.enabled && typeof d?.botUsername === 'string') {
+          setTelegramBotUsername(d.botUsername.trim());
+        }
+      })
+      .catch(() => {});
+  }, []);
+
   useEffect(() => {
     const userOrders = orders.filter(o => {
       if (!currentUser) return false;
+      if ((o.userId && o.userId === currentUser.id) || ((o as any).uid && (o as any).uid === currentUser.id)) {
+        return true;
+      }
       const userEmail = currentUser.email?.toLowerCase() || '';
       const userPhone = currentUser.phone || '';
       const userName = currentUser.name?.toLowerCase() || '';
@@ -490,6 +555,13 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
   const [profileNotice, setProfileNotice] = useState<string | null>(null);
   const [copiedTrackingId, setCopiedTrackingId] = useState<string | null>(null);
 
+  // Account Deletion Modal States
+  const [showDeleteAccountModal, setShowDeleteAccountModal] = useState(false);
+  const [deleteConfirmText, setDeleteConfirmText] = useState('');
+  const [deleteAccountPassword, setDeleteAccountPassword] = useState('');
+  const [isDeletingAccount, setIsDeletingAccount] = useState(false);
+  const [deleteAccountError, setDeleteAccountError] = useState<string | null>(null);
+
   useEffect(() => {
     const handleSwitchTab = (e: any) => {
       if (e.detail) setDashboardTab(e.detail);
@@ -524,11 +596,16 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
   // Sales Consultant States
   const [isSalesConsultantOpen, setIsSalesConsultantOpen] = useState(false);
   const [salesOperationId] = useState(() => 'Ref: #AR-' + Date.now().toString().slice(-4));
-  const [salesMessages, setSalesMessages] = useState<Array<{ id: string; sender: 'user' | 'agent'; text: string; time: string }>>([
+  const [salesMessages, setSalesMessages] = useState<Array<{ id: string; sender: 'user' | 'agent'; text: string; time: string }>>(() => [
     {
       id: '1',
       sender: 'agent',
-      text: 'مرحباً بك في خدمة مستشار المبيعات المباشر من علاء ريكلام 🎧\nأنا هنا لمساعدتك في تحديد تفاصيل المطبوعات والتصاميم وحساب أسعار وتكاليف الكميات فوراً.',
+      text:
+        lang === 'ar'
+          ? 'مرحباً بك في خدمة مستشار المبيعات المباشر من علاء ريكلام 🎧\nأنا هنا لمساعدتك في تحديد تفاصيل المطبوعات والتصاميم وحساب أسعار وتكاليف الكميات فوراً.'
+          : lang === 'en'
+            ? 'Welcome to Alaa Reklam Direct Sales Advisory 🎧\nI am here to help you with print specifications, custom designs, and instant volume quotes.'
+            : 'Alaa Reklam Canlı Satış Danışmanlığına hoş geldiniz 🎧\nBaskı ve tabela özellikleri, tasarım detayları ve anlık adet fiyatlandırması için size yardımcı olabilirim.',
       time: new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })
     }
   ]);
@@ -1229,6 +1306,22 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
       unsubOrders = listenToOrders(handleOrdersReceived);
     } else if (currentUser?.id) {
       unsubOrders = listenToUserOrders(currentUser.id, handleOrdersReceived);
+      // Silent cross-device order history claim & refresh once per browser session
+      const claimSessionKey = `alaa_orders_claimed_${currentUser.id}`;
+      let alreadyClaimed = false;
+      try {
+        alreadyClaimed = sessionStorage.getItem(claimSessionKey) === '1';
+      } catch {}
+      if (!alreadyClaimed) {
+        try { sessionStorage.setItem(claimSessionKey, '1'); } catch {}
+        void syncUserOrdersFromFirestore(currentUser.id)
+          .then(({ orders: syncedOrders }) => {
+            if (syncedOrders.length > 0) {
+              handleOrdersReceived(syncedOrders);
+            }
+          })
+          .catch(() => {});
+      }
     }
 
     // Security cleanup: Remove legacy cached cards and orders
@@ -1248,8 +1341,10 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
   useEffect(() => {
     if (!currentUser || orders.length === 0) return;
 
-    const myOrders = orders.filter(o => 
-      o.customerPhone === currentUser.phone || 
+    const myOrders = orders.filter(o =>
+      (o.userId && o.userId === currentUser.id) ||
+      ((o as any).uid && (o as any).uid === currentUser.id) ||
+      (currentUser.phone && o.customerPhone === currentUser.phone) ||
       (currentUser.email && o.customerEmail?.toLowerCase() === currentUser.email.toLowerCase())
     );
 
@@ -1467,7 +1562,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
     });
 
     return () => unsubscribe();
-  }, [currentUser]);
+  }, [currentUser?.id]);
 
   // Mark messages as read when on support tab
   useEffect(() => {
@@ -2294,16 +2389,80 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
     } catch (err) {
       console.error("Error signing out:", err);
     }
+    setAuthSuccess('');
+    setAuthError('');
+    setAuthTab('login');
     setCurrentUser(null);
-    localStorage.removeItem('alaa_logged_in_user');
-    sessionStorage.removeItem('alaa_logged_in_user');
-    localStorage.removeItem('alaa_cart');
-    sessionStorage.removeItem('alaa_cart');
+    clearLocalSessionCache();
     setSearchedOrder(null);
+    window.dispatchEvent(new Event('alaa-user-changed'));
     addToast(
       '🔒 تم تسجيل الخروج بنجاح. نراك قريباً!',
       '🔒 Başarıyla çıkış yapıldı. Tekrar görüşmek üzere!'
     );
+    setPage('home');
+  };
+
+  // Handle Permanent Account Deletion
+  const handleConfirmDeleteAccount = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setDeleteAccountError(null);
+    const normalizedConfirm = deleteConfirmText.trim().toUpperCase();
+    if (normalizedConfirm !== 'DELETE' && deleteConfirmText.trim() !== 'حذف' && normalizedConfirm !== 'SIL' && normalizedConfirm !== 'SİL') {
+      setDeleteAccountError(
+        lang === 'ar'
+          ? 'يرجى كتابة كلمة "حذف" أو "DELETE" لتأكيد حذف الحساب نهائياً.'
+          : 'Kalıcı silme işlemini onaylamak için lütfen "SİL" veya "DELETE" yazınız.'
+      );
+      return;
+    }
+
+    setIsDeletingAccount(true);
+    try {
+      await deleteCurrentUserAccount(deleteAccountPassword.trim() || undefined);
+      setShowDeleteAccountModal(false);
+      setDeleteConfirmText('');
+      setDeleteAccountPassword('');
+      setAuthSuccess('');
+      setAuthError('');
+      setAuthTab('login');
+      setCurrentUser(null);
+      setSearchedOrder(null);
+      window.dispatchEvent(new Event('alaa-user-changed'));
+      addToast(
+        '🗑️ تم حذف حسابك وبياناتك الشخصية بنجاح.',
+        '🗑️ Hesabınız ve kişisel verileriniz kalıcı olarak silindi.'
+      );
+      setPage('home');
+    } catch (err: any) {
+      if (err?.message === 'STAFF_ACCOUNT_PROTECTED') {
+        setDeleteAccountError(
+          lang === 'ar'
+            ? 'لا يمكن حذف حسابات الموظفين والإدارة ذاتياً. يرجى التواصل مع المدير العام.'
+            : 'Personel ve yönetici hesapları kendi kendine silinemez. Lütfen Süper Yönetici ile iletişime geçin.'
+        );
+      } else if (err?.code === 'auth/wrong-password' || err?.code === 'auth/invalid-credential') {
+        setDeleteAccountError(
+          lang === 'ar'
+            ? 'كلمة المرور غير صحيحة. يرجى التحقق والمحاولة مرة أخرى.'
+            : 'Şifre hatalı. Lütfen kontrol edip tekrar deneyin.'
+        );
+      } else if (err?.code === 'auth/requires-recent-login') {
+        setDeleteAccountError(
+          lang === 'ar'
+            ? 'لدواعي أمنية، يرجى تسجيل الخروج ثم تسجيل الدخول مجدداً أو إدخال كلمة المرور الحالية لإتمام الحذف.'
+            : 'Güvenlik nedeniyle lütfen çıkış yapıp tekrar giriş yapın veya mevcut şifrenizi girerek tekrar deneyin.'
+        );
+      } else {
+        setDeleteAccountError(
+          lang === 'ar'
+            ? 'تعذّر إتمام حذف الحساب حالياً. يرجى المحاولة مرة أخرى.'
+            : 'Hesap silme işlemi şu anda tamamlanamadı. Lütfen tekrar deneyin.'
+        );
+      }
+    } finally {
+      setIsDeletingAccount(false);
+    }
   };
 
   const handleSaveRating = async () => {
@@ -3234,10 +3393,10 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
     return idStr.includes(query) || nameStr.includes(query) || phoneStr.includes(query) || emailStr.includes(query);
   });
 
-  // Get orders belonging strictly to the logged-in user (match userId primarily, fallback for legacy orders)
+  // Get orders belonging strictly to the logged-in user (match userId/uid primarily, fallback for legacy orders)
   const myPersonalOrders = (currentUser && Array.isArray(orders)) ? orders.filter(o => {
     if (!o) return false;
-    if (o.userId && o.userId === currentUser.id) return true;
+    if ((o.userId && o.userId === currentUser.id) || ((o as any).uid && (o as any).uid === currentUser.id)) return true;
     
     const userEmail = currentUser.email ? currentUser.email.toLowerCase().trim() : '';
     const userPhoneDigits = currentUser.phone ? currentUser.phone.replace(/\D/g, '') : '';
@@ -3419,7 +3578,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                   value={adminSearchQuery}
                   onChange={(e) => setAdminSearchQuery(e.target.value)}
                   placeholder={lang === 'ar' ? 'ابحث باسم الزبون، الهاتف، البريد أو رقم الطلب...' : 'Müşteri, e-posta, tel veya sipariş no ile ara...'}
-                  className="w-full bg-white text-xs rounded-xl border border-slate-200 p-2.5 pl-8 focus:border-blue-600 focus:ring-1 focus:ring-blue-600 outline-none transition"
+                  className="w-full bg-white text-xs rounded-xl border border-slate-200 p-2.5 ps-8 focus:border-blue-600 focus:ring-1 focus:ring-blue-600 outline-none transition"
                 />
                 <i className="fas fa-search absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-xs"></i>
               </div>
@@ -3608,7 +3767,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                 {/* Auth Feedback Alerts */}
                 {authError && (
                   <div className="p-3.5 bg-red-50 border border-red-100 rounded-xl text-red-600 text-xs leading-relaxed">
-                    <i className="fas fa-exclamation-circle ml-1.5 font-bold"></i>
+                    <i className="fas fa-exclamation-circle ms-1.5 font-bold"></i>
                     {authError}
                   </div>
                 )}
@@ -3671,7 +3830,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                         placeholder={lang === 'ar' ? 'البريد الإلكتروني' : 'E-posta Adresi'}
                         value={loginIdentifier}
                         onChange={(e) => setLoginIdentifier(e.target.value)}
-                        className={`w-full bg-white text-xs md:text-sm rounded-lg border border-slate-200 p-3 outline-none focus:border-blue-600 focus:ring-1 focus:ring-blue-600 transition text-left ${lang === 'ar' ? 'placeholder:text-right' : 'placeholder:text-left'}`}
+                        className={`w-full bg-white text-xs md:text-sm rounded-lg border border-slate-200 p-3 outline-none focus:border-blue-600 focus:ring-1 focus:ring-blue-600 transition text-left ${lang === 'ar' ? 'placeholder:text-start' : 'placeholder:text-left'}`}
                       />
                     </div>
 
@@ -3686,7 +3845,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                         placeholder={lang === 'ar' ? 'كلمة المرور' : 'Şifre'}
                         value={loginPassword}
                         onChange={(e) => setLoginPassword(e.target.value)}
-                        className={`w-full bg-white text-xs md:text-sm rounded-lg border border-slate-200 p-3 outline-none focus:border-blue-600 focus:ring-1 focus:ring-blue-600 transition text-left ${lang === 'ar' ? 'placeholder:text-right' : 'placeholder:text-left'}`}
+                        className={`w-full bg-white text-xs md:text-sm rounded-lg border border-slate-200 p-3 outline-none focus:border-blue-600 focus:ring-1 focus:ring-blue-600 transition text-left ${lang === 'ar' ? 'placeholder:text-start' : 'placeholder:text-left'}`}
                       />
                     </div>
 
@@ -3748,7 +3907,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                       type="button"
                       disabled={isAuthLoading}
                       onClick={handleGoogleSignIn}
-                      className="w-full bg-white hover:bg-slate-50 text-slate-700 font-bold py-3.5 px-6 rounded-xl border border-slate-200 hover:border-slate-300 transition text-center text-xs md:text-sm shadow-xs flex items-center justify-center gap-2 cursor-pointer"
+                      className="w-full bg-white hover:bg-slate-50 text-slate-700 font-bold py-3.5 px-4 rounded-xl border border-slate-200 hover:border-slate-300 transition text-center text-xs md:text-sm shadow-xs flex items-center justify-center gap-2 cursor-pointer"
                     >
                       <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none">
                         <path d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" fill="#4285F4"/>
@@ -3756,7 +3915,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                         <path d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z" fill="#FBBC05"/>
                         <path d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z" fill="#EA4335"/>
                       </svg>
-                      <span>{lang === 'ar' ? 'تسجيل الدخول بواسطة Google' : 'Google ile Giriş Yap'}</span>
+                      <span>{lang === 'ar' ? 'الدخول بواسطة Google' : lang === 'en' ? 'Sign in with Google' : 'Google ile Giriş Yap'}</span>
                     </button>
                   </form>
                 )}
@@ -3954,7 +4113,9 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                       {/* 2. Currency Switcher Tile */}
                       <div 
                         onClick={() => {
-                          const nextCurr = currency === 'TRY' ? 'USD' : currency === 'USD' ? 'EUR' : 'TRY';
+                          const available = (['TRY', 'USD', 'EUR', 'SYP'] as const).filter(c => c === 'TRY' || Boolean(visibleCurrencies?.[c]));
+                          const idx = available.indexOf(currency);
+                          const nextCurr = available[(idx + 1) % available.length] || 'TRY';
                           setCurrency(nextCurr);
                           localStorage.setItem('alaa_currency', nextCurr);
                         }}
@@ -3979,8 +4140,9 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                             className="bg-transparent border-none text-[11px] font-black text-slate-800 focus:outline-none cursor-pointer p-0"
                           >
                             <option value="TRY">₺ TRY</option>
-                            <option value="USD">$ USD</option>
-                            <option value="EUR">€ EUR</option>
+                            {visibleCurrencies?.USD && <option value="USD">$ USD</option>}
+                            {visibleCurrencies?.EUR && <option value="EUR">€ EUR</option>}
+                            {visibleCurrencies?.SYP && <option value="SYP">ل.س SYP</option>}
                           </select>
                         </div>
                       </div>
@@ -3997,7 +4159,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                         <div className="w-9 h-9 rounded-xl bg-orange-50 border border-orange-100/80 text-orange-600 flex items-center justify-center text-sm mb-1 group-hover:scale-105 transition">
                           <i className="far fa-envelope"></i>
                         </div>
-                        <span className="text-[10px] font-extrabold text-slate-800 leading-tight truncate max-w-full">
+                        <span className="text-[10px] font-extrabold text-slate-800 leading-snug truncate max-w-full">
                           {lang === 'ar' ? 'أسئلتي' : 'Sorularım'}
                         </span>
                       </button>
@@ -4011,7 +4173,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                         <div className="w-9 h-9 rounded-xl bg-amber-50 border border-amber-100/80 text-amber-600 flex items-center justify-center text-sm mb-1 group-hover:scale-105 transition">
                           <i className="fas fa-robot"></i>
                         </div>
-                        <span className="text-[10px] font-extrabold text-slate-800 leading-tight truncate max-w-full">
+                        <span className="text-[10px] font-extrabold text-slate-800 leading-snug truncate max-w-full">
                           {lang === 'ar' ? 'مساعد علاء' : 'Asistan'}
                         </span>
                       </button>
@@ -4026,7 +4188,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                           <div className="w-9 h-9 rounded-xl bg-amber-100/90 border border-amber-200/80 text-amber-700 flex items-center justify-center text-sm mb-1 group-hover:scale-105 transition">
                             <i className="fas fa-crown text-amber-600"></i>
                           </div>
-                          <span className="text-[10px] font-extrabold text-amber-900 leading-tight truncate max-w-full">
+                          <span className="text-[10px] font-extrabold text-amber-900 leading-snug truncate max-w-full">
                             {lang === 'ar' ? 'لوحة الإدارة' : 'Yönetim'}
                           </span>
                         </button>
@@ -4039,7 +4201,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                           <div className="w-9 h-9 rounded-xl bg-rose-50 border border-rose-100/80 text-rose-600 flex items-center justify-center text-sm mb-1 group-hover:scale-105 transition">
                             <i className="fas fa-ticket-alt"></i>
                           </div>
-                          <span className="text-[10px] font-extrabold text-slate-800 leading-tight truncate max-w-full">
+                          <span className="text-[10px] font-extrabold text-slate-800 leading-snug truncate max-w-full">
                             {lang === 'ar' ? 'كوبوناتي' : 'Kuponlarım'}
                           </span>
                         </button>
@@ -4058,7 +4220,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                           <i className="fas fa-headset"></i>
                           <span className="absolute -top-0.5 -right-0.5 bg-emerald-500 w-2 h-2 rounded-full ring-2 ring-white animate-pulse"></span>
                         </div>
-                        <span className="text-[10px] font-extrabold text-slate-800 leading-tight truncate max-w-full">
+                        <span className="text-[10px] font-extrabold text-slate-800 leading-snug truncate max-w-full">
                           {lang === 'ar' ? 'مستشار المبيعات' : 'Danışman'}
                         </span>
                       </button>
@@ -4165,10 +4327,10 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                         <span className="inline-block bg-white/20 text-white font-black text-[10px] px-2 py-0.5 rounded-md uppercase tracking-wider">
                           Paylaş Kazan / شارك واربح
                         </span>
-                        <h3 className="font-black text-xs sm:text-sm leading-tight">
+                        <h3 className="font-black text-xs sm:text-sm leading-snug">
                           {lang === 'ar' ? 'شارك المطبوعات واكسب خصومات 10%!' : 'Baskı Ürünlerini Paylaş, %10 Kazan!'}
                         </h3>
-                        <p className="text-[10px] text-white/90 leading-tight line-clamp-1">
+                        <p className="text-[10px] text-white/90 leading-snug line-clamp-1">
                           {lang === 'ar' ? 'أرسل رابط المتجر لأصدقائك واحصل على مكافأة عند أول طلب لهم.' : 'Arkadaşlarına davet gönder, ilk siparişte indirim kazan.'}
                         </p>
                       </div>
@@ -4204,7 +4366,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                               <i className="fas fa-sliders-h"></i>
                             </span>
                             <div>
-                              <span className="font-bold text-slate-800 block leading-tight">
+                              <span className="font-bold text-slate-800 block leading-snug">
                                 {lang === 'ar' ? 'تفضيلات الإشعارات' : 'Bildirim Tercihlerim'}
                               </span>
                               <span className="text-[10px] text-slate-400 block font-normal">
@@ -4454,7 +4616,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                               <i className="fas fa-headset"></i>
                             </span>
                             <div>
-                              <span className="font-extrabold text-slate-800 block leading-tight">
+                              <span className="font-extrabold text-slate-800 block leading-snug">
                                 {lang === 'ar' ? 'نظام المحادثة والدعم الفني المباشر' : 'Canlı Destek & İletişim'}
                               </span>
                               <span className="text-[10px] text-blue-600 font-extrabold block">
@@ -4510,7 +4672,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                       <div className="flex items-center gap-2.5 min-w-0">
                         <div className="w-10 h-10 rounded-2xl bg-orange-50 border border-orange-200/80 text-orange-600 font-black text-sm flex items-center justify-center shrink-0">
                           {currentUser.photoUrl?.trim() ? (
-                            <img src={currentUser.photoUrl.trim()} alt={currentUser.name} className="w-full h-full object-cover rounded-2xl" referrerPolicy="no-referrer" loading="lazy" decoding="async" />
+                            <img src={currentUser.photoUrl.trim()} alt={currentUser.name} className="w-full h-full object-cover rounded-2xl" referrerPolicy="no-referrer" loading="lazy" decoding="async"  width={400} height={400}/>
                           ) : (
                             currentUser.name ? currentUser.name.slice(0, 1).toUpperCase() : 'A'
                           )}
@@ -4652,21 +4814,38 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                       <i className="fas fa-sign-out-alt text-rose-500 text-xs"></i>
                     </button>
 
+                    {/* Delete Account Button (Mobile Account Settings) */}
+                    {!(currentUser.isAdmin || (currentUser.role && ['super_admin', 'admin', 'sales', 'production', 'finance', 'support', 'content_manager', 'warehouse', 'accountant', 'cashier', 'designer', 'marketing'].includes(currentUser.role))) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDeleteAccountError(null);
+                          setDeleteConfirmText('');
+                          setDeleteAccountPassword('');
+                          setShowDeleteAccountModal(true);
+                        }}
+                        className="w-full py-2.5 px-3.5 rounded-2xl bg-white hover:bg-rose-50 text-slate-600 hover:text-rose-700 font-bold text-xs flex items-center justify-between transition cursor-pointer border border-slate-200 hover:border-rose-200"
+                      >
+                        <span>{lang === 'ar' ? 'حذف الحساب نهائياً' : 'Hesabı Kalıcı Olarak Sil'}</span>
+                        <i className="fas fa-trash-alt text-rose-500 text-xs"></i>
+                      </button>
+                    )}
+
                   </div>
                 )}
               </div>
               )}
 
           {/* DESKTOP & MOBILE CONTENT VIEW CONTAINER */}
-          <div className="flex flex-col md:flex-row md:gap-6 md:items-start w-full">
-            {/* Left/Start Fixed Vertical Sidebar Menu (Desktop Only) */}
-            <div className="hidden md:block w-72 shrink-0 bg-white border border-slate-50 rounded-2xl p-4 space-y-4 text-start sticky top-24 max-h-[calc(100vh-7rem)] overflow-y-auto scrollbar-none shadow-2xs">
+          <div className="flex flex-col md:flex-row md:gap-5 lg:gap-6 md:items-start w-full">
+            {/* Left/Start Fixed Vertical Sidebar Menu (Tablet & Desktop) */}
+            <div className="hidden md:block md:w-56 lg:w-64 xl:w-72 shrink-0 bg-white border border-slate-50 rounded-2xl p-3.5 lg:p-4 space-y-4 text-start sticky top-24 max-h-[calc(100vh-7rem)] overflow-y-auto scrollbar-none shadow-2xs">
               
               {/* Sidebar Header: User Avatar & Info */}
               <div className="p-3 bg-slate-50/80 rounded-xl border border-slate-100 flex items-center gap-3">
                 <div className="w-11 h-11 rounded-full bg-orange-50 text-orange-600 font-black text-sm flex items-center justify-center shrink-0 border border-orange-200 shadow-2xs">
                   {currentUser.photoUrl?.trim() ? (
-                    <img src={currentUser.photoUrl.trim()} alt={currentUser.name} className="w-full h-full object-cover rounded-full" referrerPolicy="no-referrer" loading="lazy" decoding="async" />
+                    <img src={currentUser.photoUrl.trim()} alt={currentUser.name} className="w-full h-full object-cover rounded-full" referrerPolicy="no-referrer" loading="lazy" decoding="async"  width={400} height={400}/>
                   ) : (
                     currentUser.name ? currentUser.name.slice(0, 1).toUpperCase() : 'A'
                   )}
@@ -5028,7 +5207,9 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                     <span>{lang === 'ar' ? 'العملة' : 'Para Birimi'}</span>
                   </div>
                   <div className="flex items-center gap-0.5 bg-slate-100 p-0.5 rounded-lg border border-slate-200">
-                    {(['TRY', 'USD', 'EUR'] as const).map((curr) => (
+                    {(['TRY', 'USD', 'EUR', 'SYP'] as const)
+                      .filter((curr) => curr === 'TRY' || Boolean(visibleCurrencies?.[curr]))
+                      .map((curr) => (
                       <button
                         key={curr}
                         type="button"
@@ -5077,7 +5258,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
             </div>
 
             {/* Right Canvas: Content Area (Visible on Desktop always, on Mobile when mobileActiveView is not 'menu' or 'account-settings') */}
-             <div className={`flex-1 bg-transparent border-0 p-0 shadow-none md:bg-white md:border md:border-slate-50 md:rounded-2xl md:p-6 min-h-0 md:min-h-[500px] text-start md:shadow-2xs ${(mobileActiveView === 'menu' || mobileActiveView === 'account-settings') ? 'hidden md:block' : 'block'}`}>
+             <div className={`flex-1 min-w-0 overflow-x-hidden bg-transparent border-0 p-0 shadow-none md:bg-white md:border md:border-slate-50 md:rounded-2xl md:p-5 lg:p-6 min-h-0 md:min-h-[500px] text-start md:shadow-2xs ${(mobileActiveView === 'menu' || mobileActiveView === 'account-settings') ? 'hidden md:block' : 'block'}`}>
 
               {/* 1. ORDERS / OVERVIEW TAB PANEL */}
               {(dashboardTab === 'orders' || dashboardTab === 'buy-again' || dashboardTab === 'reviews') && (
@@ -5336,7 +5517,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                                         }`}>
                                           <i className={`fas ${isPassed ? 'fa-check' : stage.icon}`}></i>
                                         </div>
-                                        <span className={`text-[10px] md:text-[11px] max-w-[90px] leading-tight ${
+                                        <span className={`text-[10px] md:text-[11px] max-w-[90px] leading-snug ${
                                           isCurrent ? 'font-black text-amber-600' : isPassed ? 'font-extrabold text-slate-800' : 'font-medium text-slate-400'
                                         }`}>
                                           {lang === 'ar' ? stage.labelAr : stage.labelTr}
@@ -5365,11 +5546,15 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                                 <div className="flex items-center gap-3.5 min-w-0">
                                   <div className="w-16 h-16 md:w-20 md:h-20 rounded-xl border border-slate-200 overflow-hidden bg-slate-50 shrink-0 flex items-center justify-center p-1">
                                     <img 
-                                      src={item.image || 'https://images.unsplash.com/photo-1542744094-3a317272018a?auto=format&fit=crop&w=300&q=80'} 
+                                      src={item.image || defaultPrintFallbackImg} 
                                       alt={item.productName}
                                       className="w-full h-full object-cover rounded-lg"
+                                      loading="lazy"
+                                      decoding="async"
+                                      width={80}
+                                      height={80}
                                       onError={(e) => {
-                                        (e.target as HTMLElement).setAttribute('src', 'https://images.unsplash.com/photo-1542744094-3a317272018a?auto=format&fit=crop&w=300&q=80');
+                                        (e.target as HTMLElement).setAttribute('src', defaultPrintFallbackImg);
                                       }}
                                     />
                                   </div>
@@ -5493,8 +5678,20 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                                     <span className="font-mono font-black text-xs text-slate-800">{order.id}</span>
                                     <span className="text-[10px] text-slate-400 font-mono">{formatDateArTr(order.date, lang)}</span>
                                   </div>
-                                  <div className="flex items-center gap-2">
+                                  <div className="flex items-center gap-2 flex-wrap">
                                     <span dir="ltr" className="font-mono font-black text-orange-600 text-xs">{order.totalAmount} ₺</span>
+                                    {telegramBotUsername && (
+                                      <a
+                                        href={`https://t.me/${encodeURIComponent(telegramBotUsername)}?start=${encodeURIComponent(order.id)}`}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="bg-sky-50 hover:bg-sky-100 text-sky-700 border border-sky-200 font-bold text-[11px] px-2.5 py-1 rounded-lg transition flex items-center gap-1 cursor-pointer"
+                                        title={lang === 'ar' ? 'استلام تحديثات هذا الطلب فوراً عبر بوت تيليجرام' : 'Telegram üzerinden anlık sipariş bildirimi al'}
+                                      >
+                                        <i className="fab fa-telegram-plane text-xs"></i>
+                                        <span>{lang === 'ar' ? 'إشعارات تيليجرام' : 'Telegram Takip'}</span>
+                                      </a>
+                                    )}
                                     <button
                                       type="button"
                                       onClick={() => setSelectedOrderDetail(order)}
@@ -5509,9 +5706,9 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                                   {order.items?.map((item, idx) => (
                                     <div key={idx} className="flex items-center gap-2 shrink-0 bg-slate-50 p-1.5 rounded-lg border border-slate-150">
                                       <img
-                                        src={item.image || 'https://images.unsplash.com/photo-1542744094-3a317272018a?auto=format&fit=crop&w=300&q=80'}
+                                        src={item.image || defaultPrintFallbackImg}
                                         alt={item.productName}
-                                        className="w-8 h-8 object-cover rounded" loading="lazy" decoding="async" />
+                                        className="w-8 h-8 object-cover rounded" loading="lazy" decoding="async"  width={32} height={32}/>
                                       <span className="text-[10px] font-bold text-slate-700 truncate max-w-[100px]">{item.productName}</span>
                                     </div>
                                   ))}
@@ -5601,7 +5798,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                           <h4 className="text-xs font-black text-slate-800 uppercase tracking-wider">
                             {lang === 'ar' ? 'تاريخ التحديثات المباشرة للطلب' : 'Sipariş Süreç Detayları'}
                           </h4>
-                          <div className="space-y-4 relative border-r border-slate-200 pr-5">
+                          <div className="space-y-4 relative border-r border-slate-200 pe-5">
                             {CUSTOMER_STATUS_STAGES.map((stage, idx) => {
                               const activeIdx = getCustomerStageIndex(searchedOrder.status);
                               const isPastOrCurrent = idx <= activeIdx;
@@ -5734,7 +5931,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                             value={notifSearchQuery}
                             onChange={(e) => setNotifSearchQuery(e.target.value)}
                             placeholder={lang === 'ar' ? 'ابحث برقم الطلب (مثل 934018)، أو النص، أو كود الخصم...' : 'Sipariş no, metin veya kupon kodu ile ara...'}
-                            className="w-full text-xs bg-slate-50 border border-slate-200 rounded-xl pr-9 pl-8 py-2.5 focus:bg-white focus:border-orange-500 focus:outline-none transition shadow-2xs placeholder:text-slate-400"
+                            className="w-full text-xs bg-slate-50 border border-slate-200 rounded-xl pe-9 ps-8 py-2.5 focus:bg-white focus:border-orange-500 focus:outline-none transition shadow-2xs placeholder:text-slate-400"
                           />
                           {notifSearchQuery && (
                             <button
@@ -5838,7 +6035,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                                     </div>
                                     <div className="min-w-0">
                                       <div className="flex items-center gap-2 flex-wrap">
-                                        <h4 className="text-xs sm:text-sm font-black text-slate-800 leading-tight">
+                                        <h4 className="text-xs sm:text-sm font-black text-slate-800 leading-snug">
                                           {lang === 'ar' ? promo.titleAr : (promo.titleTr || promo.titleAr)}
                                         </h4>
                                         {promo.scheduledTime && (
@@ -5901,7 +6098,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                                         className="px-2.5 py-1 bg-orange-500 hover:bg-orange-600 text-white text-xs font-bold rounded-lg transition cursor-pointer"
                                       >
                                         <i className="fas fa-copy text-[10px]"></i>
-                                        <span className="ml-1 rtl:mr-1">{lang === 'ar' ? 'نسخ' : 'Kopyala'}</span>
+                                        <span className="ms-1 rtl:mr-1">{lang === 'ar' ? 'نسخ' : 'Kopyala'}</span>
                                       </button>
                                     </div>
                                   ) : (
@@ -5958,7 +6155,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                     </div>
 
                     {/* Chat Messages Log */}
-                    <div className="flex-1 overflow-y-auto space-y-4 pr-2 text-start min-h-0 py-2">
+                    <div className="flex-1 overflow-y-auto space-y-4 pe-2 text-start min-h-0 py-2">
                       {supportMessages.length === 0 ? (
                         <div className="text-center py-20 text-slate-400 space-y-3">
                           <div className="w-16 h-16 bg-slate-50 text-slate-300 rounded-full flex items-center justify-center mx-auto border border-dashed border-slate-200">
@@ -6091,6 +6288,76 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                           <div>{profileError}</div>
                         </div>
                       )}
+                    </div>
+
+                    {/* Marketing Emails Opt-in / Unsubscribe Toggle */}
+                    <div className="mt-6 pt-5 border-t border-slate-200/80">
+                      <div className="bg-slate-50 border border-slate-200/80 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div className="space-y-1 text-start">
+                          <h4 className="text-xs sm:text-sm font-black text-slate-900 flex items-center gap-1.5 leading-snug">
+                            <i className="fas fa-envelope-open-text text-orange-600 text-xs"></i>
+                            <span>{lang === 'ar' ? 'استلام العروض والبريد التسويقي' : 'Kampanya ve Pazarlama E-postaları'}</span>
+                          </h4>
+                          <p className="text-[11px] text-slate-600 leading-relaxed max-w-xl">
+                            {lang === 'ar'
+                              ? 'يمكنك تفعيل أو إلغاء اشتراكك في رسائل العروض الترويجية في أي وقت (إشعارات الطلبات والفواتير الأساسية تبقى مفعلة).'
+                              : 'Promosyon ve indirim e-postaları aboneliğinizi istediğiniz زمان açıp kapatabilirsiniz.'}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={isTogglingMarketingEmails}
+                          onClick={handleToggleMarketingEmails}
+                          className={`shrink-0 px-4 py-2.5 rounded-xl font-bold text-xs transition cursor-pointer inline-flex items-center justify-center gap-1.5 border ${
+                            marketingEmailsEnabled
+                              ? 'bg-white hover:bg-slate-100 text-slate-800 border-slate-300'
+                              : 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-600'
+                          }`}
+                        >
+                          <i className={`fas ${marketingEmailsEnabled ? 'fa-bell-slash text-rose-500' : 'fa-bell'} text-[11px]`}></i>
+                          <span>
+                            {marketingEmailsEnabled
+                              ? (lang === 'ar' ? 'إلغاء الاشتراك (Unsubscribe)' : 'Aboneliği İptal Et')
+                              : (lang === 'ar' ? 'إعادة تفعيل الاشتراك' : 'Aboneliği Etkinleştir')}
+                          </span>
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Account Deletion Danger Zone */}
+                    <div className="mt-4 pt-4 border-t border-slate-200/80">
+                      <div className="bg-rose-50/70 border border-rose-200/80 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div className="space-y-1 text-start">
+                          <h4 className="text-xs sm:text-sm font-black text-rose-900 flex items-center gap-1.5">
+                            <i className="fas fa-user-slash text-rose-600 text-xs"></i>
+                            <span>{lang === 'ar' ? 'إدارة الحساب — حذف الحساب نهائياً' : 'Hesap Yönetimi — Hesabı Kalıcı Olarak Sil'}</span>
+                          </h4>
+                          <p className="text-[11px] text-rose-800/80 leading-relaxed max-w-xl">
+                            {currentUser.isAdmin || (currentUser.role && ['super_admin', 'admin', 'sales', 'production', 'finance', 'support', 'content_manager', 'warehouse', 'accountant', 'cashier', 'designer', 'marketing'].includes(currentUser.role))
+                              ? (lang === 'ar'
+                                  ? 'حسابات الإدارة والموظفين محمية من الحذف الذاتي. لإغلاق الحساب يرجى التواصل مع المدير العام.'
+                                  : 'Yönetici ve personel hesapları kendi kendine silmeye karşı korumalıdır.')
+                              : (lang === 'ar'
+                                  ? 'سيؤدي هذا الإجراء إلى حذف حسابك، ملفك الشخصي، السلة، والمفضلة نهائياً ولا يمكن التراجع عنه.'
+                                  : 'Bu işlem hesabınızı, profilinizi, sepetinizi ve favorilerinizi kalıcı olarak siler ve geri alınamaz.')}
+                          </p>
+                        </div>
+                        {!(currentUser.isAdmin || (currentUser.role && ['super_admin', 'admin', 'sales', 'production', 'finance', 'support', 'content_manager', 'warehouse', 'accountant', 'cashier', 'designer', 'marketing'].includes(currentUser.role))) && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setDeleteAccountError(null);
+                              setDeleteConfirmText('');
+                              setDeleteAccountPassword('');
+                              setShowDeleteAccountModal(true);
+                            }}
+                            className="shrink-0 px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-black text-xs transition cursor-pointer shadow-2xs inline-flex items-center justify-center gap-1.5"
+                          >
+                            <i className="fas fa-trash-alt text-[11px]"></i>
+                            <span>{lang === 'ar' ? 'حذف حسابي' : 'Hesabımı Sil'}</span>
+                          </button>
+                        )}
+                      </div>
                     </div>
                   </div>
                 )}
@@ -6300,13 +6567,13 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
 
                     {passwordError && (
                       <div className="p-3.5 bg-red-50 border border-red-100 rounded-xl text-red-600 text-xs leading-relaxed font-bold">
-                        <i className="fas fa-exclamation-circle ml-1.5"></i>
+                        <i className="fas fa-exclamation-circle ms-1.5"></i>
                         {passwordError}
                       </div>
                     )}
                     {passwordSuccess && (
                       <div className="p-3.5 bg-emerald-50 border border-emerald-100 rounded-xl text-emerald-700 text-xs leading-relaxed font-bold">
-                        <i className="fas fa-check-circle ml-1.5"></i>
+                        <i className="fas fa-check-circle ms-1.5"></i>
                         {passwordSuccess}
                       </div>
                     )}
@@ -6730,14 +6997,14 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
 
                               {/* Image Section - Square 1:1 with badges */}
                               <div className="w-24 h-24 sm:w-28 sm:h-28 bg-slate-100 rounded-2xl overflow-hidden shrink-0 border border-slate-200/80 relative flex items-center justify-center">
-                                <img src={getProductDefaultImage(p)} alt={p.nameAr} className="w-full h-full object-cover group-hover:scale-105 transition duration-500" referrerPolicy="no-referrer" loading="lazy" decoding="async" />
+                                <img src={getProductDefaultImage(p)} alt={p.nameAr} className="w-full h-full object-cover group-hover:scale-105 transition duration-500" referrerPolicy="no-referrer" loading="lazy" decoding="async"  width={400} height={400}/>
                                 <span className="absolute bottom-1 right-1 bg-amber-500 text-slate-950 font-black text-[11px] px-1.5 py-0.5 rounded-md shadow-2xs">
                                   {lang === 'ar' ? 'توصيل سريع ⚡' : 'Hızlı Kargo ⚡'}
                                 </span>
                               </div>
 
                               {/* Details Column - Image 3 Layout Match */}
-                              <div className="flex flex-col justify-between items-start flex-grow min-w-0 pr-1">
+                              <div className="flex flex-col justify-between items-start flex-grow min-w-0 pe-1">
                                 <div>
                                   <div className="flex items-center gap-1.5">
                                     <span className="text-[10px] font-black text-slate-400 uppercase tracking-wider">
@@ -6770,7 +7037,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                                     <span className="text-[10px] text-slate-400 line-through font-mono block leading-none">
                                       {(p.price * 1.25).toFixed(0)} TL
                                     </span>
-                                    <span className="text-sm font-black text-slate-900 font-mono leading-tight block">
+                                    <span className="text-sm font-black text-slate-900 font-mono leading-snug block">
                                       {p.price} TL
                                     </span>
                                   </div>
@@ -7332,7 +7599,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                   rows={4}
                   className="w-full text-xs p-3.5 rounded-2xl border border-slate-200 focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20 outline-none transition resize-none font-sans"
                 />
-                <div className="text-[10px] text-slate-400 text-right font-mono">
+                <div className="text-[10px] text-slate-400 text-start font-mono">
                   {ratingComment.length}/500
                 </div>
               </div>
@@ -7480,10 +7747,10 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                 {viewingOrderItems.items?.map((item, idx) => (
                   <div key={item.id || idx} className="py-4 first:pt-0 last:pb-0 flex gap-4 items-start text-start">
                     <img 
-                      src={item.image || "https://placehold.co/100x100?text=Foto+Alaa"} 
+                      src={item.image || defaultPrintFallbackImg} 
                       alt={item.productName} 
                       className="w-14 h-14 rounded-xl object-cover bg-slate-100 border border-slate-200/60 shrink-0"
-                      referrerPolicy="no-referrer" loading="lazy" decoding="async" />
+                      referrerPolicy="no-referrer" loading="lazy" decoding="async"  width={56} height={56}/>
                     <div className="flex-1 min-w-0 space-y-1 text-start">
                       <h5 className="text-xs font-black text-slate-800 truncate text-start">
                         {item.productName}
@@ -7502,7 +7769,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                       )}
                       {item.note && (
                         <p className="text-[10px] bg-amber-50 text-amber-800 p-2 rounded-lg border border-amber-100/60 leading-normal text-start">
-                          <i className="fas fa-comment-alt text-[11px] mr-1 text-amber-500"></i>
+                          <i className="fas fa-comment-alt text-[11px] me-1 text-amber-500"></i>
                           {item.note}
                         </p>
                       )}
@@ -7520,7 +7787,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                         </div>
                       )}
                     </div>
-                    <div dir="ltr" className="text-end shrink-0 pl-2">
+                    <div dir="ltr" className="text-end shrink-0 ps-2">
                       <span className="text-xs font-black text-slate-900 block font-mono text-end">
                         {((item.price || 0) * (item.quantity || 1)).toLocaleString('en-US')} ₺
                       </span>
@@ -8062,6 +8329,104 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                 <span>{lang === 'ar' ? 'إرسال' : 'Gönder'}</span>
                 <i className="fas fa-paper-plane text-xs"></i>
               </button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Permanent Account Deletion Confirmation Modal (Accessible from both Mobile Settings & Desktop Profile) */}
+      {showDeleteAccountModal && (
+        <div className="fixed inset-0 z-[1200] bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl border border-slate-200 max-w-md w-full p-5 sm:p-6 shadow-2xl space-y-4 text-start animate-fade-in">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <span className="w-10 h-10 rounded-2xl bg-rose-100 text-rose-600 flex items-center justify-center shrink-0">
+                  <i className="fas fa-exclamation-triangle text-base"></i>
+                </span>
+                <div>
+                  <h3 className="text-sm sm:text-base font-black text-slate-900">
+                    {lang === 'ar' ? 'تأكيد حذف الحساب نهائياً' : 'Hesabı Kalıcı Silme Onayı'}
+                  </h3>
+                  <p className="text-[11px] text-slate-500">
+                    {lang === 'ar' ? 'لا يمكن استرجاع الحساب بعد الحذف.' : 'Bu işlem geri alınamaz.'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => !isDeletingAccount && setShowDeleteAccountModal(false)}
+                className="w-8 h-8 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-500 flex items-center justify-center cursor-pointer"
+                aria-label={lang === 'ar' ? 'إغلاق' : 'Kapat'}
+              >
+                <i className="fas fa-times text-xs"></i>
+              </button>
+            </div>
+
+            <form onSubmit={handleConfirmDeleteAccount} className="space-y-3.5">
+              {auth.currentUser?.providerData?.some((p) => p.providerId === 'password') && (
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    {lang === 'ar' ? 'كلمة المرور الحالية (للتحقق الأمني):' : 'Mevcut Şifreniz (Güvenlik Doğrulaması):'}
+                  </label>
+                  <input
+                    type="password"
+                    value={deleteAccountPassword}
+                    onChange={(e) => setDeleteAccountPassword(e.target.value)}
+                    placeholder="••••••••"
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-xs outline-none focus:border-rose-500"
+                  />
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  {lang === 'ar'
+                    ? 'اكتب كلمة "حذف" أو "DELETE" للمتابعة:'
+                    : 'Devam etmek için "SİL" veya "DELETE" yazınız:'}
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={deleteConfirmText}
+                  onChange={(e) => setDeleteConfirmText(e.target.value)}
+                  placeholder={lang === 'ar' ? 'حذف' : 'SİL'}
+                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-xs font-bold outline-none focus:border-rose-500"
+                />
+              </div>
+
+              {deleteAccountError && (
+                <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-rose-700 text-xs font-bold">
+                  {deleteAccountError}
+                </div>
+              )}
+
+              <div className="flex items-center justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  disabled={isDeletingAccount}
+                  onClick={() => setShowDeleteAccountModal(false)}
+                  className="px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs transition cursor-pointer"
+                >
+                  {lang === 'ar' ? 'إلغاء' : 'Vazgeç'}
+                </button>
+                <button
+                  type="submit"
+                  disabled={isDeletingAccount}
+                  className="px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-60 text-white font-black text-xs transition cursor-pointer inline-flex items-center gap-1.5"
+                >
+                  {isDeletingAccount ? (
+                    <>
+                      <i className="fas fa-spinner fa-spin text-xs"></i>
+                      <span>{lang === 'ar' ? 'جارٍ الحذف...' : 'Siliniyor...'}</span>
+                    </>
+                  ) : (
+                    <>
+                      <i className="fas fa-trash-alt text-xs"></i>
+                      <span>{lang === 'ar' ? 'تأكيد الحذف النهائي' : 'Kalıcı Olarak Sil'}</span>
+                    </>
+                  )}
+                </button>
+              </div>
             </form>
           </div>
         </div>

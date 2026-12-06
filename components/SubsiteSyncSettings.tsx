@@ -1,12 +1,12 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useDraggableScroll } from '../hooks/useDraggableScroll';
 import { Lang, SubsiteSyncConfig, SubsiteConnectionItem } from '../types';
-import { 
-  getSubsiteSyncFromFirestore, 
-  saveSubsiteSyncToFirestore, 
-  listenToSubsiteSync, 
-  DEFAULT_SUBSITE_SYNC_CONFIG 
-} from '../firebaseService';
+import {
+  getSubsiteSyncFromFirestore,
+  saveSubsiteSyncToFirestore,
+  listenToSubsiteSync,
+  DEFAULT_SUBSITE_SYNC_CONFIG
+} from '../adminFirebaseService';
 import { authFetch } from '../utils/authFetch';
 
 interface SubsiteSyncSettingsProps {
@@ -729,7 +729,7 @@ export async function pushOrderToParentFactory(orderPayload: any) {
                 onClick={onClose}
                 className="px-4 py-2.5 rounded-xl bg-slate-800/80 hover:bg-slate-700 text-slate-300 border border-slate-700 font-bold text-xs cursor-pointer transition-all"
               >
-                <i className="fas fa-arrow-right ml-1.5"></i>
+                <i className="fas fa-arrow-right ms-1.5"></i>
                 {isAr ? 'رجوع' : 'Geri'}
               </button>
             )}
@@ -956,7 +956,7 @@ export async function pushOrderToParentFactory(orderPayload: any) {
                   onClick={() => copyToClipboard(config.syncApiKey, 'Sync API Key')}
                   className="px-3 py-1 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 rounded-lg text-xs font-bold cursor-pointer"
                 >
-                  <i className="fas fa-copy ml-1"></i>
+                  <i className="fas fa-copy ms-1"></i>
                   {isAr ? 'نسخ' : 'Kopyala'}
                 </button>
               </div>
@@ -1003,7 +1003,7 @@ export async function pushOrderToParentFactory(orderPayload: any) {
                   onClick={() => copyToClipboard(resolvedParentUrl, 'ParentSiteURL')}
                   className="px-3 py-1 bg-cyan-50 hover:bg-cyan-100 text-cyan-800 border border-cyan-200 rounded-lg text-xs font-bold cursor-pointer"
                 >
-                  <i className="fas fa-copy ml-1"></i>
+                  <i className="fas fa-copy ms-1"></i>
                   {isAr ? 'نسخ' : 'Kopyala'}
                 </button>
               </div>
@@ -1263,7 +1263,7 @@ export async function pushOrderToParentFactory(orderPayload: any) {
                     onClick={() => copyToClipboard(config.parentSiteUrl, 'Parent URL')}
                     className="px-4 py-3 bg-cyan-600 hover:bg-cyan-700 text-white font-bold rounded-xl text-xs cursor-pointer"
                   >
-                    <i className="fas fa-copy ml-1"></i>
+                    <i className="fas fa-copy ms-1"></i>
                     {isAr ? 'نسخ' : 'Kopyala'}
                   </button>
                 </div>
@@ -1286,7 +1286,7 @@ export async function pushOrderToParentFactory(orderPayload: any) {
                     }));
                     showToast(isAr ? '🧪 تم اختيار رابط بيئة التطوير (Development)' : '🧪 Development adresi seçildi', 'info');
                   }}
-                  className="p-3 text-right bg-slate-50 hover:bg-amber-50 border border-slate-200 hover:border-amber-300 rounded-2xl cursor-pointer transition-all"
+                  className="p-3 text-start bg-slate-50 hover:bg-amber-50 border border-slate-200 hover:border-amber-300 rounded-2xl cursor-pointer transition-all"
                 >
                   <span className="text-[11px] font-black text-amber-700 block">🧪 {isAr ? 'بيئة التطوير (Dev URL)' : 'Geliştirme'}</span>
                   <span className="text-[10px] text-slate-500 font-mono truncate block mt-0.5">
@@ -1304,7 +1304,7 @@ export async function pushOrderToParentFactory(orderPayload: any) {
                     }));
                     showToast(isAr ? '👁️ تم اختيار رابط بيئة المعاينة (Preview)' : '👁️ Preview adresi seçildi', 'info');
                   }}
-                  className="p-3 text-right bg-slate-50 hover:bg-blue-50 border border-slate-200 hover:border-blue-300 rounded-2xl cursor-pointer transition-all"
+                  className="p-3 text-start bg-slate-50 hover:bg-blue-50 border border-slate-200 hover:border-blue-300 rounded-2xl cursor-pointer transition-all"
                 >
                   <span className="text-[11px] font-black text-blue-700 block">👁️ {isAr ? 'بيئة المعاينة المشتركة (Shared)' : 'Önizleme'}</span>
                   <span className="text-[10px] text-slate-500 font-mono truncate block mt-0.5">
@@ -1322,7 +1322,7 @@ export async function pushOrderToParentFactory(orderPayload: any) {
                     }));
                     showToast(isAr ? '🌐 تم اختيار الدومين الرسمي (Production)' : '🌐 Production adresi seçildi', 'info');
                   }}
-                  className="p-3 text-right bg-slate-50 hover:bg-emerald-50 border border-slate-200 hover:border-emerald-300 rounded-2xl cursor-pointer transition-all"
+                  className="p-3 text-start bg-slate-50 hover:bg-emerald-50 border border-slate-200 hover:border-emerald-300 rounded-2xl cursor-pointer transition-all"
                 >
                   <span className="text-[11px] font-black text-emerald-700 block">🌐 {isAr ? 'الدومين الرسمي (alaa-reklam.com)' : 'Canlı Alan Adı'}</span>
                   <span className="text-[10px] text-slate-500 font-mono truncate block mt-0.5">
@@ -1347,7 +1347,7 @@ export async function pushOrderToParentFactory(orderPayload: any) {
                 onClick={() => copyToClipboard(resolvedParentUrl, 'Resolved ParentSiteURL')}
                 className="px-3 py-1.5 bg-cyan-600 hover:bg-cyan-700 text-white font-bold rounded-xl text-xs cursor-pointer"
               >
-                <i className="fas fa-copy ml-1"></i>
+                <i className="fas fa-copy ms-1"></i>
                 {isAr ? 'نسخ' : 'Kopyala'}
               </button>
             </div>
@@ -1448,19 +1448,19 @@ export async function pushOrderToParentFactory(orderPayload: any) {
                     <span className={`px-2 py-0.5 rounded-md font-bold ${
                       sub.allowLoginSync ? 'bg-blue-100 text-blue-800' : 'bg-slate-200 text-slate-500'
                     }`}>
-                      <i className="fas fa-user-check ml-1"></i>
+                      <i className="fas fa-user-check ms-1"></i>
                       SSO
                     </span>
                     <span className={`px-2 py-0.5 rounded-md font-bold ${
                       sub.allowOrderSync ? 'bg-amber-100 text-amber-800' : 'bg-slate-200 text-slate-500'
                     }`}>
-                      <i className="fas fa-box ml-1"></i>
+                      <i className="fas fa-box ms-1"></i>
                       {isAr ? 'طلبات' : 'Sipariş'}
                     </span>
                     <span className={`px-2 py-0.5 rounded-md font-bold ${
                       sub.allowStockSync ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-500'
                     }`}>
-                      <i className="fas fa-tag ml-1"></i>
+                      <i className="fas fa-tag ms-1"></i>
                       {isAr ? 'أسعار' : 'Fiyat'}
                     </span>
                   </div>

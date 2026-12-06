@@ -1,5 +1,4 @@
 import React, { useState, useEffect, useRef } from 'react';
-import Vapi from '@vapi-ai/web';
 import { Lang } from '../types';
 
 interface VapiVoiceAssistantProps {
@@ -53,7 +52,7 @@ export const VapiVoiceAssistant: React.FC<VapiVoiceAssistantProps> = ({ lang }) 
   const [inputId, setInputId] = useState<string>('');
   const [settingsError, setSettingsError] = useState<string | null>(null);
 
-  const vapiRef = useRef<Vapi | null>(null);
+  const vapiRef = useRef<any | null>(null);
   const synthRef = useRef<SpeechSynthesisUtterance | null>(null);
 
   useEffect(() => {
@@ -191,7 +190,8 @@ export const VapiVoiceAssistant: React.FC<VapiVoiceAssistantProps> = ({ lang }) 
         }
       }
 
-      // Initialize Vapi SDK with Public Key
+      // Dynamically load Vapi WebRTC SDK only when user actually starts a voice call
+      const { default: Vapi } = await import('@vapi-ai/web');
       const vapi = new Vapi(activePubKey);
       vapiRef.current = vapi;
 

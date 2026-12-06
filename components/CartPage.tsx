@@ -104,20 +104,20 @@ export const CartPage: React.FC<CartPageProps> = React.memo(({
   if (!currentUser) {
     return (
       <div className="container mx-auto max-w-xl px-4 py-12 md:py-20 text-start">
-        <div className="bg-white rounded-3xl p-6 sm:p-8 border border-slate-200/80 shadow-xl space-y-6 text-center">
-          <div className="w-20 h-20 bg-orange-50 text-orange-600 rounded-full flex items-center justify-center text-3xl mx-auto shadow-inner">
+        <div className="bg-white rounded-2xl p-6 sm:p-8 border border-zinc-200 space-y-6 text-center">
+          <div className="w-16 h-16 bg-zinc-100 text-zinc-900 rounded-2xl flex items-center justify-center text-2xl mx-auto">
             <i className="fas fa-shopping-basket"></i>
           </div>
           <div className="space-y-2">
-            <h2 className="text-lg sm:text-xl font-extrabold text-slate-900">
+            <h2 className="text-lg sm:text-xl font-extrabold text-zinc-950">
               {lang === 'ar' ? 'تسجيل الدخول مطلوب لعرض السلة' : lang === 'en' ? 'Log In Required to View Cart' : 'Giriş Yapmanız Gerekiyor'}
             </h2>
-            <p className="text-xs text-slate-500 leading-relaxed max-w-md mx-auto">
+            <p className="text-xs text-zinc-500 leading-relaxed max-w-md mx-auto">
               {lang === 'ar' 
-                ? 'سلة المشتريات مخصصة لحسابك المسجل لتتمكن من إضافة المنتجات وتخصيصها وإتمام الطلب بنجاح.' 
+                ? 'سلة المشتريات مرتبطة بحسابك لحفظ منتجاتك ومقاساتك ومتابعة الطلبات بسهولة.' 
                 : lang === 'en'
-                  ? 'Your shopping cart is linked to your account. Please log in to customize products and proceed to checkout.'
-                  : 'Sepet bilgilerinize erişmek ve sipariş vermek için lütfen giriş yapın.'}
+                  ? 'Your shopping cart is linked to your account so your print specs and orders stay saved.'
+                  : 'Ürün ölçülerinizin ve siparişlerinizin kaybolmaması için lütfen giriş yapın.'}
             </p>
           </div>
           <button
@@ -129,7 +129,7 @@ export const CartPage: React.FC<CartPageProps> = React.memo(({
                 setPage('profile');
               }
             }}
-            className="w-full bg-white hover:bg-orange-50 text-slate-800 border-2 border-slate-200 hover:border-orange-400 font-black text-xs sm:text-sm py-3.5 px-6 rounded-2xl shadow-sm transition duration-200 flex items-center justify-center gap-3 cursor-pointer"
+            className="w-full bg-white hover:bg-zinc-50 text-zinc-900 border border-zinc-300 hover:border-zinc-900 font-bold text-xs sm:text-sm py-3.5 px-6 rounded-xl transition duration-200 flex items-center justify-center gap-3 cursor-pointer"
           >
             <svg className="w-5 h-5 shrink-0" viewBox="0 0 24 24">
               <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/>
@@ -376,8 +376,8 @@ export const CartPage: React.FC<CartPageProps> = React.memo(({
       )}
       
       {/* 1. CLEAN CART HEADER (Desktop only, mobile uses Navbar sticky header) */}
-      <div className="hidden md:flex border-b border-slate-200/80 pb-4 mb-6 justify-between items-center gap-4">
-        <h1 className="text-lg md:text-xl font-extrabold text-slate-900 tracking-tight flex items-center gap-2">
+      <div className="hidden md:flex border-b border-zinc-200 pb-4 mb-6 justify-between items-center gap-4">
+        <h1 className="text-xl md:text-2xl font-extrabold text-zinc-950 tracking-tight flex items-center gap-2">
           <span>{isAr ? `سلة مشترياتي (${cart.length} منتجات)` : `Sepetim (${cart.length} Ürün)`}</span>
         </h1>
 
@@ -389,18 +389,18 @@ export const CartPage: React.FC<CartPageProps> = React.memo(({
               setShareSelectedIds(cart.map(i => i.id));
               setShowShareModal(true);
             }}
-            className="w-9 h-9 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center transition cursor-pointer shadow-2xs"
+            className="w-9 h-9 rounded-xl bg-zinc-100 hover:bg-zinc-200 text-zinc-700 flex items-center justify-center transition cursor-pointer"
             title={isAr ? 'مشاركة السلة' : 'Sepeti Paylaş'}
           >
-            <i className="fas fa-share-alt text-sm text-slate-700"></i>
+            <i className="fas fa-share-alt text-sm text-zinc-700"></i>
           </button>
         )}
       </div>
 
       {/* 2. MINIMALIST QUICK ADD PRODUCT SEARCH BAR */}
       <div ref={quickAddRef} className="relative mt-3 md:mt-0 mb-6 z-30">
-        <div className="relative flex items-center bg-white border border-slate-200 hover:border-slate-300 focus-within:border-orange-500 focus-within:ring-2 focus-within:ring-orange-100/60 rounded-xl px-3.5 py-2.5 shadow-2xs transition duration-200">
-          <i className="fas fa-search text-slate-400 text-xs me-2.5 shrink-0"></i>
+        <div className="relative flex items-center bg-white border border-zinc-200 hover:border-zinc-300 focus-within:border-zinc-900 rounded-xl px-3.5 py-2.5 transition duration-200">
+          <i className="fas fa-search text-zinc-400 text-xs me-2.5 shrink-0"></i>
           <input
             type="text"
             value={quickAddSearch}
@@ -415,10 +415,10 @@ export const CartPage: React.FC<CartPageProps> = React.memo(({
             }}
             placeholder={
               isAr
-                ? 'اكتب اسم المنتج أو رمزه للإضافة...'
-                : 'Eklemek için ürün adı veya kodu yazın...'
+                ? 'اكتب اسم المنتج أو رمزه للإضافة السريعة...'
+                : 'Hızlı eklemek için ürün adı veya kodu yazın...'
             }
-            className="w-full text-xs md:text-sm text-slate-800 placeholder-slate-400 bg-transparent outline-none font-medium"
+            className="w-full text-xs md:text-sm text-zinc-900 placeholder-zinc-400 bg-transparent outline-none font-medium"
           />
           {quickAddSearch ? (
             <button
@@ -427,13 +427,13 @@ export const CartPage: React.FC<CartPageProps> = React.memo(({
                 setQuickAddSearch('');
                 setQuickAddDropdownOpen(false);
               }}
-              className="text-slate-400 hover:text-slate-600 text-xs px-1.5 cursor-pointer shrink-0"
+              className="text-zinc-400 hover:text-zinc-700 text-xs px-1.5 cursor-pointer shrink-0"
             >
               <i className="fas fa-times"></i>
             </button>
           ) : (
-            <span className="text-[10px] font-bold text-orange-600 bg-orange-50/80 border border-orange-100 px-2 py-0.5 rounded-md shrink-0 flex items-center gap-1.5">
-              <i className="fas fa-plus text-[11px]"></i>
+            <span className="text-[10px] font-bold text-orange-600 bg-orange-50 border border-orange-200/80 px-2 py-0.5 rounded-md shrink-0 flex items-center gap-1.5">
+              <i className="fas fa-plus text-[10px]"></i>
               <span>{isAr ? 'إضافة' : 'Ekle'}</span>
             </span>
           )}
@@ -441,36 +441,36 @@ export const CartPage: React.FC<CartPageProps> = React.memo(({
 
         {/* DROPDOWN RESULTS */}
         {quickAddDropdownOpen && quickAddSearch.trim().length > 0 && (
-          <div className="absolute left-0 right-0 top-full mt-1.5 bg-white border border-slate-200 rounded-xl shadow-xl z-50 max-h-72 overflow-y-auto divide-y divide-slate-100 animate-fade-in custom-scrollbar">
+          <div className="absolute left-0 right-0 top-full mt-1.5 bg-white border border-zinc-200 rounded-xl shadow-lg z-50 max-h-72 overflow-y-auto divide-y divide-zinc-100 animate-fade-in custom-scrollbar">
             {quickAddFilteredProducts.length > 0 ? (
               quickAddFilteredProducts.map((p) => (
                 <div
                   key={p.id}
                   onClick={() => handleQuickAddProduct(p)}
-                  className="flex items-center justify-between p-3 hover:bg-orange-50/50 transition cursor-pointer group gap-3"
+                  className="flex items-center justify-between p-3 hover:bg-zinc-50 transition cursor-pointer group gap-3"
                 >
                   <div className="flex items-center gap-3 min-w-0">
                     <img
                       src={getProductDefaultImage(p)}
                       alt={isAr ? p.nameAr : p.nameTr}
-                      className="w-10 h-10 object-cover rounded-lg border border-slate-100 bg-slate-50 shrink-0" loading="lazy" decoding="async" />
+                      className="w-10 h-10 object-cover rounded-lg border border-zinc-200/80 bg-[#fafafa] shrink-0" loading="lazy" decoding="async"  width={40} height={40}/>
                     <div className="min-w-0">
-                      <p className="text-xs font-bold text-slate-800 group-hover:text-orange-600 transition truncate">
+                      <p className="text-xs font-bold text-zinc-900 group-hover:text-orange-600 transition truncate">
                         {isAr ? p.nameAr : p.nameTr}
                       </p>
-                      <p className="text-[10px] text-slate-400 font-medium truncate">
+                      <p className="text-[10px] text-zinc-500 font-medium truncate">
                         {p.id} • {isAr ? (p.pricingMode === 'area' ? 'حسب المساحة' : 'بالقطعة') : (p.pricingMode === 'area' ? 'm² bazlı' : 'Adet')}
                       </p>
                     </div>
                   </div>
 
                   <div className="flex items-center gap-2.5 shrink-0">
-                    <span className="text-xs font-black text-slate-900">
+                    <span className="text-xs font-bold tabular-nums text-zinc-950">
                       {(p.price || 150).toLocaleString('en-US')}{''} ₺
                     </span>
                     <button
                       type="button"
-                      className="bg-orange-500 group-hover:bg-orange-600 text-white text-xs font-extrabold px-3 py-1.5 rounded-lg transition duration-200 flex items-center gap-1 shadow-2xs cursor-pointer"
+                      className="bg-zinc-950 group-hover:bg-orange-600 text-white text-xs font-bold px-3 py-1.5 rounded-lg transition duration-200 flex items-center gap-1 cursor-pointer"
                     >
                       <i className="fas fa-plus text-[10px]"></i>
                       <span className="hidden sm:inline">{isAr ? 'إضافة' : 'Ekle'}</span>
@@ -479,7 +479,7 @@ export const CartPage: React.FC<CartPageProps> = React.memo(({
                 </div>
               ))
             ) : (
-              <div className="p-4 text-center text-xs text-slate-400 font-medium">
+              <div className="p-4 text-center text-xs text-zinc-400 font-medium">
                 {isAr ? 'لم نجد أي منتج يطابق بحثك' : 'Aramanızla eşleşen ürün bulunamadı'}
               </div>
             )}
@@ -495,21 +495,21 @@ export const CartPage: React.FC<CartPageProps> = React.memo(({
           <div className="w-full space-y-3">
             
             {cart.length === 0 ? (
-              <div className="py-12 text-center bg-white rounded-2xl border border-slate-200/80 p-6 shadow-2xs">
-                <div className="w-16 h-16 bg-slate-50 text-slate-300 rounded-full flex items-center justify-center text-2xl mx-auto mb-4">
+              <div className="py-12 text-center bg-white rounded-2xl border border-zinc-200 p-6">
+                <div className="w-14 h-14 bg-zinc-100 text-zinc-400 rounded-2xl flex items-center justify-center text-xl mx-auto mb-4">
                   <i className="fas fa-shopping-basket"></i>
                 </div>
-                <p className="text-sm font-bold text-slate-600">
+                <p className="text-sm font-bold text-zinc-900">
                   {isAr ? 'سلة التسوق فارغة حالياً' : 'Sepetiniz şu anda boş'}
                 </p>
-                <p className="text-xs text-slate-400 mt-1 max-w-sm mx-auto leading-relaxed">
+                <p className="text-xs text-zinc-500 mt-1 max-w-sm mx-auto leading-relaxed">
                   {isAr 
-                    ? 'تصفح المتجر وأضف تصاميمك، لوحاتك، أو مطبوعاتك الإعلانية المفضلة وسهّل إدارة أعمالك.' 
-                    : 'Mağazamızı ziyaret ederek dilediğiniz reklam, tabela veya kurumsal baskı ürününü sepetinize ekleyebilirsiniz.'}
+                    ? 'تصفح الكتالوج واختر المطبوعات أو اللوحات الإعلانية المناسبة لمشروعك.' 
+                    : 'Kataloğumuzu inceleyerek işletmenize uygun baskı, etiket veya tabela ürününü seçebilirsiniz.'}
                 </p>
                 <button 
                   onClick={() => setPage('shop')} 
-                  className="mt-5 bg-orange-600 hover:bg-orange-700 text-white font-extrabold text-xs px-6 py-3 rounded-xl shadow-md transition cursor-pointer inline-flex items-center gap-2"
+                  className="mt-5 bg-zinc-950 hover:bg-orange-600 text-white font-bold text-xs px-6 py-3 rounded-xl transition cursor-pointer inline-flex items-center gap-2"
                 >
                   <span>{isAr ? 'تصفح كافة الأقسام والمنتجات' : 'Tüm Ürünleri İncele'}</span>
                   <i className={`fas ${isAr ? 'fa-arrow-left' : 'fa-arrow-right'} text-[11px]`}></i>
@@ -520,7 +520,7 @@ export const CartPage: React.FC<CartPageProps> = React.memo(({
 
 
                 {/* Select All Toggle Bar */}
-                <div className="flex items-center justify-between bg-slate-50 border border-slate-200/60 rounded-xl p-3 mb-3 text-xs font-bold text-slate-700">
+                <div className="flex items-center justify-between bg-[#fafafa] border border-zinc-200 rounded-xl p-3 mb-3 text-xs font-semibold text-zinc-700">
                   <label className="flex items-center gap-2.5 cursor-pointer">
                     <input
                       type="checkbox"
@@ -530,11 +530,11 @@ export const CartPage: React.FC<CartPageProps> = React.memo(({
                         const updatedCart = cart.map(item => ({ ...item, selected: checked }));
                         setCart(updatedCart);
                       }}
-                      className="w-4 h-4 rounded border-slate-300 text-orange-500 focus:ring-orange-500 cursor-pointer accent-orange-500"
+                      className="w-4 h-4 rounded border-zinc-300 text-orange-600 focus:ring-orange-500 cursor-pointer accent-orange-600"
                     />
                     <span>{isAr ? 'تحديد الكل' : 'Tümünü Seç'}</span>
                   </label>
-                  <span className="text-slate-400 font-medium text-[11px]">
+                  <span className="text-zinc-500 font-medium text-[11px] tabular-nums">
                     {isAr ? `${selectedCartItems.length} من ${cart.length} محددة` : `${selectedCartItems.length} / ${cart.length} seçildi`}
                   </span>
                 </div>
@@ -542,6 +542,9 @@ export const CartPage: React.FC<CartPageProps> = React.memo(({
                 {/* ITEM CARDS */}
                 {cart.map((item) => {
                   const matchingProduct = PRODUCTS_DB.find(p => p.id === item.productId);
+                  const resolvedItemImage = getSafeImageSrc(
+                    item.image || (matchingProduct ? getProductDefaultImage(matchingProduct) : '')
+                  );
 
                   // Clean integer quantity (default 1, up to 99999)
                   const displayQty = Math.max(1, Math.min(99999, Math.floor(Number(item.quantity) || 1)));
@@ -558,7 +561,7 @@ export const CartPage: React.FC<CartPageProps> = React.memo(({
                   return (
                     <div 
                       key={item.id} 
-                      className="bg-white border border-slate-200/90 hover:border-orange-200/80 shadow-2xs hover:shadow-xs rounded-2xl p-3.5 sm:p-4.5 transition duration-200 text-start w-full overflow-hidden"
+                      className="bg-white border border-zinc-200 hover:border-zinc-300 rounded-2xl p-3.5 sm:p-4.5 transition duration-200 text-start w-full overflow-hidden"
                     >
                       <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-3 md:gap-4">
                         
@@ -574,19 +577,25 @@ export const CartPage: React.FC<CartPageProps> = React.memo(({
                               );
                               setCart(updatedCart);
                             }}
-                            className="w-5 h-5 rounded-md border-slate-300 text-orange-500 focus:ring-orange-500 cursor-pointer accent-orange-500 shrink-0 mt-2"
+                            className="w-5 h-5 rounded-md border-zinc-300 text-orange-600 focus:ring-orange-500 cursor-pointer accent-orange-600 shrink-0 mt-2"
                           />
 
                           {/* Product Image (Fixed 80x80px = w-20 h-20) */}
                           <div 
                             onClick={() => matchingProduct && onOpenProductModal && onOpenProductModal(matchingProduct)}
-                            className="w-20 h-20 bg-slate-50 rounded-xl overflow-hidden border border-slate-200/80 shrink-0 relative cursor-pointer group shadow-2xs"
+                            className="w-20 h-20 bg-[#fafafa] rounded-xl overflow-hidden border border-zinc-200/80 shrink-0 relative cursor-pointer group"
                           >
                             <img 
-                              src={item.image || matchingProduct?.image || "https://images.unsplash.com/photo-1592322306352-78d122e11893?auto=format&fit=crop&w=600&q=80"} 
+                              src={resolvedItemImage} 
                               alt={item.productName} 
+                              loading="lazy"
+                              decoding="async"
+                              width={80}
+                              height={80}
                               onError={(e) => {
-                                (e.currentTarget as HTMLImageElement).src = matchingProduct?.image || "https://images.unsplash.com/photo-1592322306352-78d122e11893?auto=format&fit=crop&w=600&q=80";
+                                (e.currentTarget as HTMLImageElement).src = getSafeImageSrc(
+                                  matchingProduct ? getProductDefaultImage(matchingProduct) : ''
+                                );
                               }}
                               className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
                               referrerPolicy="no-referrer"
@@ -598,32 +607,32 @@ export const CartPage: React.FC<CartPageProps> = React.memo(({
                             {/* Product Name */}
                             <h3 
                               onClick={() => matchingProduct && onOpenProductModal && onOpenProductModal(matchingProduct)}
-                              className="font-black text-slate-800 text-sm sm:text-base leading-snug hover:text-orange-600 transition cursor-pointer line-clamp-2"
+                              className="font-bold text-zinc-950 text-sm sm:text-base leading-snug hover:text-orange-600 transition cursor-pointer line-clamp-2"
                             >
                               {item.productName}
                             </h3>
 
                             {/* Short Description / Specs (Size, Material, Option) */}
                             {(item.variantName || (item.width && item.height)) ? (
-                              <p className="text-xs text-slate-500 font-medium line-clamp-1">
+                              <p className="text-xs text-zinc-500 font-medium line-clamp-1">
                                 {item.variantName} {item.width && item.height ? `(${item.width}×${item.height} cm)` : ''}
                               </p>
                             ) : (
-                              <p className="text-xs text-slate-500 font-medium line-clamp-1">
-                                {isAr ? 'خامة ممتازة وتصنيع عالي الدقة' : 'Kaliteli malzeme ve yüksek hassasiyetli baskı'}
+                              <p className="text-xs text-zinc-500 font-medium line-clamp-1">
+                                {isAr ? 'خامة معتمدة وجودة طباعة دقيقة' : 'Kaliteli malzeme ve hassas baskı'}
                               </p>
                             )}
 
                             {/* Badges: Free Shipping & Shipping Time & Design Service */}
                             <div className="flex flex-wrap items-center gap-1.5 pt-1">
                               {item.designOption === 'request_service' ? (
-                                <span className="bg-amber-100/90 text-amber-950 border border-amber-300/80 px-2 py-0.5 rounded-md font-extrabold text-[10px] flex items-center gap-1 shrink-0 shadow-2xs">
-                                  <i className="fas fa-magic text-[11px] text-amber-700"></i>
+                                <span className="bg-amber-50 text-amber-950 border border-amber-200 px-2 py-0.5 rounded-md font-bold text-[10px] flex items-center gap-1 shrink-0">
+                                  <i className="fas fa-pen-nib text-[10px] text-amber-700"></i>
                                   <span>{isAr ? `خدمة تصميم العلاء (+${item.designFee || 150} ₺)` : `Alaa Tasarım Hizmeti (+${item.designFee || 150} ₺)`}</span>
                                 </span>
                               ) : (
-                                <span className="bg-slate-100 text-slate-700 border border-slate-200 px-2 py-0.5 rounded-md font-bold text-[10px] flex items-center gap-1 shrink-0">
-                                  <i className="fas fa-file-upload text-[11px] text-slate-500"></i>
+                                <span className="bg-zinc-100 text-zinc-700 border border-zinc-200 px-2 py-0.5 rounded-md font-semibold text-[10px] flex items-center gap-1 shrink-0">
+                                  <i className="fas fa-file-upload text-[10px] text-zinc-500"></i>
                                   <span>{isAr ? 'تصميم جاهز (طباعة فقط)' : 'Hazır Tasarım (Sadece Baskı)'}</span>
                                 </span>
                               )}
@@ -632,14 +641,14 @@ export const CartPage: React.FC<CartPageProps> = React.memo(({
                         </div>
 
                         {/* 2. MIDDLE & LEFT SECTION: Quantity Counter (Center) + Trash Icon & Big Orange Price (Left) */}
-                        <div className="flex items-center justify-between md:justify-end gap-3 md:gap-6 w-full md:w-auto pt-2.5 md:pt-0 border-t md:border-t-0 border-slate-100 shrink-0">
+                        <div className="flex items-center justify-between md:justify-end gap-3 md:gap-6 w-full md:w-auto pt-2.5 md:pt-0 border-t md:border-t-0 border-zinc-100 shrink-0">
                           
                           {/* CENTER: Quantity Counter (- number +) */}
-                          <div dir="ltr" className="inline-flex items-center bg-slate-100/90 border border-slate-200/90 rounded-xl p-1 gap-1.5 shrink-0 shadow-2xs">
+                          <div dir="ltr" className="inline-flex items-center bg-[#fafafa] border border-zinc-200 rounded-xl p-1 gap-1.5 shrink-0">
                             <button 
                               type="button"
                               onClick={() => updateQuantity(item.id, displayQty - 1)}
-                              className="w-8 h-8 bg-white hover:bg-slate-200 text-slate-800 rounded-lg flex items-center justify-center transition active:scale-95 cursor-pointer text-sm font-black shadow-2xs shrink-0"
+                              className="w-8 h-8 bg-white hover:bg-zinc-100 text-zinc-900 rounded-lg flex items-center justify-center transition active:scale-95 cursor-pointer text-sm font-bold border border-zinc-200/80 shrink-0"
                               title={isAr ? 'إنقاص الكمية' : 'Azalt'}
                             >
                               -
@@ -667,32 +676,32 @@ export const CartPage: React.FC<CartPageProps> = React.memo(({
                                   updateQuantity(item.id, 1);
                                 }
                               }}
-                              className="w-16 sm:w-20 text-center text-slate-900 font-mono font-black text-sm bg-white border border-slate-200/80 rounded-lg py-1 px-1 focus:outline-none focus:ring-2 focus:ring-orange-500 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none cursor-text select-all"
+                              className="w-16 sm:w-20 text-center text-zinc-950 tabular-nums font-bold text-sm bg-white border border-zinc-200 rounded-lg py-1 px-1 focus:outline-none focus:ring-2 focus:ring-orange-500 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none cursor-text select-all"
                             />
                             <button 
                               type="button"
                               onClick={() => updateQuantity(item.id, displayQty + 1)}
-                              className="w-8 h-8 bg-white hover:bg-slate-200 text-slate-800 rounded-lg flex items-center justify-center transition active:scale-95 cursor-pointer text-sm font-black shadow-2xs shrink-0"
+                              className="w-8 h-8 bg-white hover:bg-zinc-100 text-zinc-900 rounded-lg flex items-center justify-center transition active:scale-95 cursor-pointer text-sm font-bold border border-zinc-200/80 shrink-0"
                               title={isAr ? 'زيادة الكمية' : 'Artır'}
                             >
                               +
                             </button>
                           </div>
 
-                          {/* LEFT: Trash Icon (Top) & Big Bold Orange Price (Bottom) */}
+                          {/* LEFT: Trash Icon (Top) & Big Bold Price (Bottom) */}
                           <div className="flex flex-col items-end justify-between gap-1.5 shrink-0 text-end">
                             {/* Trash Icon */}
                             <button 
                               type="button"
                               onClick={() => setConfirmDeleteId(item.id)}
-                              className="text-slate-400 hover:text-red-600 hover:bg-red-50 w-8 h-8 rounded-xl flex items-center justify-center transition cursor-pointer border border-slate-200/80 active:scale-95"
+                              className="text-zinc-400 hover:text-red-600 hover:bg-red-50 w-8 h-8 rounded-xl flex items-center justify-center transition cursor-pointer border border-zinc-200 active:scale-95"
                               title={isAr ? 'حذف من السلة' : 'Sil'}
                             >
                               <i className="far fa-trash-alt text-xs"></i>
                             </button>
 
-                            {/* Price in Big Prominent Orange Font */}
-                            <div dir="ltr" className="font-black text-lg sm:text-xl text-orange-600 font-mono leading-tight tracking-tight">
+                            {/* Price in Prominent Editorial Font */}
+                            <div dir="ltr" className="font-extrabold text-lg sm:text-xl text-zinc-950 tabular-nums leading-snug tracking-tight">
                               {formatPrice(effectivePrice)}
                             </div>
                           </div>
@@ -713,30 +722,28 @@ export const CartPage: React.FC<CartPageProps> = React.memo(({
 
         {/* RIGHT COLUMN: Order Summary & Coupon (Hidden on Mobile, Visible on Desktop md+) */}
         <div className="hidden md:block space-y-6">
-          <div className="bg-white rounded-2xl shadow-sm border border-slate-100 p-5 sm:p-6 sticky top-24 text-start">
-            <h2 className="text-base font-extrabold text-slate-900 border-b border-slate-100 pb-3 mb-4">
+          <div className="bg-[#fafafa] rounded-2xl border border-zinc-200 p-5 sm:p-6 sticky top-24 text-start">
+            <h2 className="text-base font-extrabold text-zinc-950 border-b border-zinc-200 pb-3 mb-4">
               {isAr ? 'ملخص الفاتورة والطلب' : 'Sipariş Özeti'}
             </h2>
 
             {/* Price lines */}
-            <div className="space-y-2.5 font-sans text-xs border-b border-slate-100 pb-4 mb-4">
-              <div className="flex justify-between text-slate-500 font-medium">
+            <div className="space-y-2.5 font-sans text-xs border-b border-zinc-200 pb-4 mb-4">
+              <div className="flex justify-between text-zinc-600 font-medium">
                 <span>{isAr ? 'المجموع الفرعي لمنتجاتك:' : 'Ürünler Toplamı:'}</span>
-                <span dir="ltr" className="font-bold">{formatPrice(subtotal)}</span>
+                <span dir="ltr" className="font-bold text-zinc-950 tabular-nums">{formatPrice(subtotal)}</span>
               </div>
               
               {discountAmount > 0 && (
-                <div className="flex justify-between text-emerald-600 font-bold bg-emerald-50 px-2 py-1.5 rounded">
-                  <span>{isAr ? 'الخصم الكود المطبق:' : 'Kupon İndirimi:'}</span>
-                  <span dir="ltr">-{formatPrice(discountAmount)}</span>
+                <div className="flex justify-between text-emerald-700 font-bold bg-emerald-50 border border-emerald-200/80 px-2.5 py-1.5 rounded-lg">
+                  <span>{isAr ? 'خصم الكوبون المطبق:' : 'Kupon İndirimi:'}</span>
+                  <span dir="ltr" className="tabular-nums">-{formatPrice(discountAmount)}</span>
                 </div>
               )}
 
-
-
-              <div className="flex justify-between text-slate-500 font-medium">
+              <div className="flex justify-between text-zinc-600 font-medium">
                 <span>{isAr ? 'تكلفة التوصيل والشحن:' : 'Kargo ve Teslimat:'}</span>
-                <span dir="ltr" className={`font-black ${isFreeShipping && selectedCartItems.length > 0 ? 'text-emerald-600' : 'text-slate-800'}`}>
+                <span dir="ltr" className={`font-bold tabular-nums ${isFreeShipping && selectedCartItems.length > 0 ? 'text-emerald-600' : 'text-zinc-950'}`}>
                   {isFreeShipping && selectedCartItems.length > 0 ? (isAr ? 'مجاني (0 TL)' : 'Bedava (0 TL)') : formatPrice(shippingCost)}
                 </span>
               </div>
@@ -744,9 +751,9 @@ export const CartPage: React.FC<CartPageProps> = React.memo(({
 
             {/* Total */}
             <div className="flex justify-between items-center mb-6 font-sans">
-              <span className="text-sm font-black text-slate-800">{isAr ? 'المجموع الإجمالي الكلي:' : 'Ödenecek Tutar:'}</span>
+              <span className="text-sm font-extrabold text-zinc-950">{isAr ? 'المجموع الإجمالي الكلي:' : 'Ödenecek Tutar:'}</span>
               <div className="text-right">
-                <span dir="ltr" className="text-xl font-black text-orange-600">{formatPrice(finalTotalWithTaxAndShipping || 0)}</span>
+                <span dir="ltr" className="text-xl font-extrabold text-orange-600 tabular-nums">{formatPrice(finalTotalWithTaxAndShipping || 0)}</span>
               </div>
             </div>
 
@@ -757,15 +764,15 @@ export const CartPage: React.FC<CartPageProps> = React.memo(({
                   <button
                     type="button"
                     onClick={() => setShowCouponInput(true)}
-                    className="w-full bg-white hover:bg-slate-50 border border-slate-200 rounded-xl py-2.5 px-4 text-center transition flex items-center justify-center gap-1.5 text-xs font-black text-orange-600 hover:text-orange-700 cursor-pointer shadow-2xs"
+                    className="w-full bg-white hover:bg-zinc-50 border border-zinc-200 hover:border-zinc-300 rounded-xl py-2.5 px-4 text-center transition flex items-center justify-center gap-1.5 text-xs font-bold text-zinc-900 hover:text-orange-600 cursor-pointer"
                   >
-                    <span className="text-sm font-black">+</span>
+                    <span className="text-sm font-bold">+</span>
                     <span>{isAr ? 'أدخل رمز الخصم' : 'İndirim Kuponu Gir'}</span>
                   </button>
                 ) : (
-                  <form onSubmit={handleApplyCoupon} className="bg-slate-50/80 border border-slate-200 rounded-xl p-3 space-y-2">
+                  <form onSubmit={handleApplyCoupon} className="bg-white border border-zinc-200 rounded-xl p-3 space-y-2">
                     <div className="flex justify-between items-center">
-                      <label className="block text-[11px] font-black text-slate-700">
+                      <label className="block text-[11px] font-bold text-zinc-800">
                         {isAr ? 'رمز الخصم' : 'Kupon Kodu'}
                       </label>
                       <button
@@ -774,7 +781,7 @@ export const CartPage: React.FC<CartPageProps> = React.memo(({
                           setShowCouponInput(false);
                           setCouponError('');
                         }}
-                        className="text-[10px] text-slate-400 hover:text-slate-600 font-bold"
+                        className="text-[10px] text-zinc-400 hover:text-zinc-700 font-bold"
                       >
                         {isAr ? 'إغلاق ✕' : 'Kapat ✕'}
                       </button>
@@ -785,41 +792,37 @@ export const CartPage: React.FC<CartPageProps> = React.memo(({
                         value={couponCode}
                         onChange={(e) => setCouponCode(e.target.value)}
                         placeholder={isAr ? "أدخل رمز الخصم" : "Kupon kodunu girin"}
-                        className="flex-1 text-xs rounded-xl bg-white border border-slate-200 px-3 py-2.5 focus:border-orange-500 focus:ring-1 focus:ring-orange-500 outline-none uppercase font-bold text-slate-800 placeholder:text-slate-400"
+                        className="flex-1 text-xs rounded-xl bg-[#fafafa] border border-zinc-200 px-3 py-2.5 focus:border-zinc-900 outline-none uppercase font-bold text-zinc-900 placeholder:text-zinc-400"
                       />
                       <button 
                         type="submit"
-                        className="bg-slate-800 hover:bg-slate-900 text-white font-black text-xs px-4 py-2.5 rounded-xl transition cursor-pointer"
+                        className="bg-zinc-950 hover:bg-orange-600 text-white font-bold text-xs px-4 py-2.5 rounded-xl transition cursor-pointer"
                       >
-                        {isAr ? 'قدم' : 'Uygula'}
+                        {isAr ? 'تطبيق' : 'Uygula'}
                       </button>
                     </div>
-                    {couponError && <p className="text-[10px] text-red-500 font-bold mt-1">{couponError}</p>}
+                    {couponError && <p className="text-[10px] text-red-600 font-bold mt-1">{couponError}</p>}
                     {couponSuccess && <p className="text-[10px] text-emerald-600 font-bold mt-1">{couponSuccess}</p>}
                   </form>
                 )}
               </div>
             )}
 
-
-
             {/* Desktop Action Button */}
             {cart.length > 0 ? (
               <div className="space-y-3 font-sans">
                 <button 
                   onClick={handleProceedToCheckout}
-                  className="w-full bg-orange-600 hover:bg-orange-700 text-white py-3.5 px-4 rounded-xl font-extrabold text-sm flex items-center justify-center gap-2.5 shadow-md transition active:scale-95 cursor-pointer"
+                  className="w-full bg-orange-600 hover:bg-orange-700 text-white py-3.5 px-4 rounded-xl font-bold text-sm flex items-center justify-center gap-2.5 transition active:scale-95 cursor-pointer"
                 >
-                  <div className="w-5 h-5 rounded-full bg-white/20 text-white flex items-center justify-center text-xs">
-                    <i className={`fas ${isAr ? 'fa-arrow-left' : 'fa-arrow-right'}`}></i>
-                  </div>
                   <span>{isAr ? 'متابعة وإتمام الدفع' : 'Ödeme Yap'}</span>
+                  <i className={`fas ${isAr ? 'fa-arrow-left' : 'fa-arrow-right'} text-xs`}></i>
                 </button>
               </div>
             ) : (
               <button 
                 onClick={() => setPage('shop')}
-                className="w-full bg-slate-100 hover:bg-slate-200 text-slate-700 py-3 rounded-xl font-bold text-xs transition"
+                className="w-full bg-zinc-200 hover:bg-zinc-300 text-zinc-800 py-3 rounded-xl font-bold text-xs transition"
               >
                 {isAr ? 'أضف منتجات للتفعيل' : 'Ödeme için Ürün Ekleyin'}
               </button>
@@ -842,7 +845,7 @@ export const CartPage: React.FC<CartPageProps> = React.memo(({
                   <i className="fas fa-folder-plus"></i>
                 </div>
                 <div>
-                  <h3 className="text-sm font-black text-slate-900 leading-tight">
+                  <h3 className="text-sm font-black text-slate-900 leading-snug">
                     {isAr ? 'مشاركة السلة / عرض سعر' : 'Koleksiyon Oluştur & Paylaş'}
                   </h3>
                   <p className="text-[10px] text-slate-400 font-medium">
@@ -916,7 +919,7 @@ export const CartPage: React.FC<CartPageProps> = React.memo(({
                         onChange={() => {}} 
                         className="w-4 h-4 rounded text-emerald-600 focus:ring-emerald-500 cursor-pointer accent-emerald-600"
                       />
-                      <img src={getSafeImageSrc(item.image)} alt={item.productName} className="w-10 h-10 rounded-lg object-cover border border-slate-200 shrink-0" loading="lazy" decoding="async" />
+                      <img src={getSafeImageSrc(item.image)} alt={item.productName} className="w-10 h-10 rounded-lg object-cover border border-slate-200 shrink-0" loading="lazy" decoding="async"  width={40} height={40}/>
                       <div className="flex-1 min-w-0 text-start">
                         <p className="text-xs font-black text-slate-800 truncate">{item.productName}</p>
                         <p dir="ltr" className="text-[10px] text-slate-500 font-mono">{(item.price || 0).toLocaleString('en-US')}{''} TL • {item.quantity}x</p>

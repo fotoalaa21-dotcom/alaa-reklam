@@ -1,13 +1,13 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import { onAuthStateChanged } from 'firebase/auth';
 import { SupportMessage, Complaint, ContactMessage } from '../types';
-import { 
-  listenToAllSupportMessages, 
-  listenToAllComplaints, 
+import {
+  listenToAllSupportMessages,
+  listenToAllComplaints,
   listenToContactMessages,
   listenToAdminNotificationState,
   saveAdminNotificationState
-} from '../firebaseService';
+} from '../adminFirebaseService';
 import { auth } from '../firebase';
 import { triggerNewSupportAlert } from '../utils/adminAlerts';
 
@@ -111,83 +111,106 @@ export const AdminInboxProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     };
   }, []);
 
-  // Main subscriptions to support, complaints, contact (Single Source of Truth)
+  // Main subscriptions to support, complaints, contact (gated on Firebase Auth readiness)
   useEffect(() => {
     let mounted = true;
-    setLoading(true);
+    let unsubSupport: (() => void) | null = null;
+    let unsubComplaints: (() => void) | null = null;
+    let unsubContact: (() => void) | null = null;
 
-    const unsubSupport = listenToAllSupportMessages(
-      (msgs) => {
-        if (!mounted) return;
-        if (knownSupportIdsRef.current === null) {
-          knownSupportIdsRef.current = new Set(msgs.map((m) => m.id));
-        } else {
-          const newMsgs = msgs.filter((m) => !knownSupportIdsRef.current!.has(m.id));
-          newMsgs.forEach((newMsg) => {
-            knownSupportIdsRef.current!.add(newMsg.id);
-            if (newMsg.recipientId === 'admin' && newMsg.senderId !== 'admin' && (newMsg as any).sender !== 'admin') {
-              triggerNewSupportAlert(newMsg).catch((err) =>
-                console.error('Error triggering support alert:', err)
-              );
-            }
+    const cleanupListeners = () => {
+      if (unsubSupport) { try { unsubSupport(); } catch (_) {} unsubSupport = null; }
+      if (unsubComplaints) { try { unsubComplaints(); } catch (_) {} unsubComplaints = null; }
+      if (unsubContact) { try { unsubContact(); } catch (_) {} unsubContact = null; }
+    };
+
+    const unsubAuth = onAuthStateChanged(auth, (fbUser) => {
+      cleanupListeners();
+      if (!mounted) return;
+
+      if (!fbUser) {
+        setLoading(false);
+        return;
+      }
+
+      setInboxError(null);
+      setLoading(true);
+
+      unsubSupport = listenToAllSupportMessages(
+        (msgs) => {
+          if (!mounted) return;
+          if (knownSupportIdsRef.current === null) {
+            knownSupportIdsRef.current = new Set(msgs.map((m) => m.id));
+          } else {
+            const newMsgs = msgs.filter((m) => !knownSupportIdsRef.current!.has(m.id));
+            newMsgs.forEach((newMsg) => {
+              knownSupportIdsRef.current!.add(newMsg.id);
+              if (newMsg.recipientId === 'admin' && newMsg.senderId !== 'admin' && (newMsg as any).sender !== 'admin') {
+                triggerNewSupportAlert(newMsg).catch((err) =>
+                  console.error('Error triggering support alert:', err)
+                );
+              }
+            });
+          }
+          setSupportMessages(msgs);
+          setInboxError((prev) => (prev?.collectionName.includes('support_messages') ? null : prev));
+          setLoading(false);
+        },
+        (err) => {
+          if (!mounted) return;
+          console.warn('Support messages listener error:', err);
+          setInboxError({
+            code: err.code || 'unknown',
+            message: err.message || 'Error loading support messages',
+            collectionName: 'رسائل الدعم الفني (support_messages)'
           });
+          setLoading(false);
         }
-        setSupportMessages(msgs);
-        setLoading(false);
-      },
-      (err) => {
-        if (!mounted) return;
-        console.error('Support messages listener error:', err);
-        setInboxError({
-          code: err.code || 'unknown',
-          message: err.message || 'Error loading support messages',
-          collectionName: 'رسائل الدعم الفني (support_messages)'
-        });
-        setLoading(false);
-      }
-    );
+      );
 
-    const unsubComplaints = listenToAllComplaints(
-      (cmps) => {
-        if (!mounted) return;
-        setComplaints(cmps);
-        setLoading(false);
-      },
-      (err) => {
-        if (!mounted) return;
-        console.error('Complaints listener error:', err);
-        setInboxError({
-          code: err.code || 'unknown',
-          message: err.message || 'Error loading complaints',
-          collectionName: 'الشكاوى والتذاكر (complaints)'
-        });
-        setLoading(false);
-      }
-    );
+      unsubComplaints = listenToAllComplaints(
+        (cmps) => {
+          if (!mounted) return;
+          setComplaints(cmps);
+          setInboxError((prev) => (prev?.collectionName.includes('complaints') ? null : prev));
+          setLoading(false);
+        },
+        (err) => {
+          if (!mounted) return;
+          console.warn('Complaints listener error:', err);
+          setInboxError({
+            code: err.code || 'unknown',
+            message: err.message || 'Error loading complaints',
+            collectionName: 'الشكاوى والتذاكر (complaints)'
+          });
+          setLoading(false);
+        }
+      );
 
-    const unsubContact = listenToContactMessages(
-      (cMsgs) => {
-        if (!mounted) return;
-        setContactMessages(cMsgs);
-        setLoading(false);
-      },
-      (err) => {
-        if (!mounted) return;
-        console.error('Contact messages listener error:', err);
-        setInboxError({
-          code: err.code || 'unknown',
-          message: err.message || 'Error loading contact messages',
-          collectionName: 'رسائل اتصل بنا (contact_messages)'
-        });
-        setLoading(false);
-      }
-    );
+      unsubContact = listenToContactMessages(
+        (cMsgs) => {
+          if (!mounted) return;
+          setContactMessages(cMsgs);
+          setInboxError((prev) => (prev?.collectionName.includes('contact_messages') ? null : prev));
+          setLoading(false);
+        },
+        (err) => {
+          if (!mounted) return;
+          console.warn('Contact messages listener error:', err);
+          setInboxError({
+            code: err.code || 'unknown',
+            message: err.message || 'Error loading contact messages',
+            collectionName: 'رسائل اتصل بنا (contact_messages)'
+          });
+          setLoading(false);
+        }
+      );
+    });
 
     return () => {
       mounted = false;
-      unsubSupport();
-      unsubComplaints();
-      unsubContact();
+      unsubAuth();
+      cleanupListeners();
     };
   }, [listenTrigger]);
 

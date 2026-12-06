@@ -10,93 +10,92 @@ export const ProcessWorkflow: React.FC<{
   setPage?: (page: string) => void;
 }> = React.memo(({ lang, siteConfig, setPage }) => {
   const isAr = lang === 'ar';
+  const isEn = lang === 'en';
   const cj = siteConfig?.customerJourney || DEFAULT_SITE_CONFIG.customerJourney;
   const contactPhone = siteConfig?.contactInfo?.phone || CONTACT_INFO.phone;
 
   const sectionHeading = isAr
-    ? (cj?.headingAr || 'كيف نعمل؟ من الفكرة إلى باب بيتك')
+    ? (cj?.headingAr || 'كيف نعمل؟ من الفكرة إلى التسليم')
+    : isEn
+    ? 'How We Work: From Artwork to Delivery'
     : (cj?.headingTr || 'Nasıl Çalışıyoruz? Fikirden Kapınıza');
 
   const steps = [
     {
-      num: '1',
-      titleAr: '1. تخصيص وطلب',
-      titleTr: '1. Özelleştir ve Sipariş Ver',
+      num: '01',
+      titleAr: 'تخصيص وطلب',
+      titleTr: 'Özelleştir ve Sipariş Ver',
+      titleEn: 'Configure & Order',
       descAr: 'اختر المنتج والمقاس والكمية المطلوبة، وارفع تصميمك الجاهز أو اطلب خدمة التصميم الاحترافي بسهولة.',
       descTr: 'Ürünü, ölçüyü ve adedi seçin; hazır tasarımınızı yükleyin veya profesyonel tasarım desteği talep edin.',
-      icon: 'fa-sliders',
-      iconBoxClass: 'bg-orange-50 text-orange-600 border-orange-200/80 group-hover:bg-orange-600 group-hover:text-white',
+      descEn: 'Select your product, dimensions, and quantity. Upload print-ready artwork or request custom design.',
     },
     {
-      num: '2',
-      titleAr: '2. مراجعة وتجهيز الملفات',
-      titleTr: '2. Dosya Kontrolü ve Hazırlık',
+      num: '02',
+      titleAr: 'مراجعة وتجهيز الملفات',
+      titleTr: 'Dosya Kontrolü ve Hazırlık',
+      titleEn: 'Pre-Press Verification',
       descAr: 'فحص وتدقيق دقة الألوان بنظام CMYK وتأكيد أمان المقاسات وهوامش القص بواسطة فريقنا الفني المتخصص.',
       descTr: 'Uzman grafik ekibimiz tarafından CMYK renk profili, çözünürlük ve kesim payı kontrolleri titizlikle yapılır.',
-      icon: 'fa-file-circle-check',
-      iconBoxClass: 'bg-amber-50 text-amber-600 border-amber-200/80 group-hover:bg-amber-500 group-hover:text-white',
+      descEn: 'Our pre-press technicians inspect CMYK color profiles, resolution, and bleed margins before printing.',
     },
     {
-      num: '3',
-      titleAr: '3. إنتاج وطباعة فائقة',
-      titleTr: '3. Yüksek Kaliteli Baskı ve Üretim',
+      num: '03',
+      titleAr: 'إنتاج وطباعة فائقة',
+      titleTr: 'Yüksek Kaliteli Baskı ve Üretim',
+      titleEn: 'Precision Production',
       descAr: 'تنفيذ وطباعة طلبك بأحدث ماكينات الطباعة الرقمية والليزر وخامات تركية معتمدة بأعلى معايير الإتقان.',
       descTr: 'Son teknoloji dijital baskı ve lazer makineleriyle birinci sınıf malzemeler kullanılarak kusursuz üretim.',
-      icon: 'fa-print',
-      iconBoxClass: 'bg-orange-100/70 text-orange-700 border-orange-200/90 group-hover:bg-orange-600 group-hover:text-white',
+      descEn: 'Produced on industrial digital, offset, and laser machinery with certified commercial materials.',
     },
     {
-      num: '4',
-      titleAr: '4. شحن وتسليم آمن',
-      titleTr: '4. Güvenli Kargo ve Teslimat',
-      descAr: 'تغليف متين مقاوم للصدمات وشحن سريع وموثوق من ورشتنا مباشرة إلى عنوانك في كافة الولايات والعالم.',
+      num: '04',
+      titleAr: 'شحن وتسليم آمن',
+      titleTr: 'Güvenli Kargo ve Teslimat',
+      titleEn: 'Protected Delivery',
+      descAr: 'تغليف متين مقاوم للصدمات وشحن سريع وموثوق من ورشتنا مباشرة إلى عنوانك في كافة الولايات.',
       descTr: 'Darbeye dayanıklı özel ambalajlama ile atölyemizden doğrudan adresinize hızlı ve güvenli sevkiyat.',
-      icon: 'fa-truck-fast',
-      iconBoxClass: 'bg-slate-100 text-slate-800 border-slate-200/90 group-hover:bg-slate-900 group-hover:text-amber-400',
+      descEn: 'Impact-protected packaging dispatched directly from our facility to your address nationwide.',
     },
   ];
 
   return (
-    <section className="py-12 sm:py-16 bg-gradient-to-b from-white to-slate-50/70 overflow-hidden border-t border-slate-200/70">
-      <div className="w-full max-w-[1440px] mx-auto px-3 sm:px-6 lg:px-8">
-        {/* Section Header */}
-        <div className="text-center mb-8 sm:mb-10">
-          <h2 className="text-xl sm:text-2xl md:text-3xl font-black text-slate-900 tracking-tight">
+    <section className="py-14 md:py-20 bg-white border-t border-zinc-200/80">
+      <div className="w-full max-w-[1680px] mx-auto px-4 sm:px-6 lg:px-10">
+        {/* Clean Editorial Header */}
+        <div className="max-w-2xl mx-auto mb-10 md:mb-12 text-center space-y-1.5">
+          <p className="text-xs font-semibold text-orange-600">
+            {isAr ? 'خطوات التنفيذ' : isEn ? 'Production Process' : 'Üretim Süreci'}
+          </p>
+          <h2 className="text-2xl sm:text-3xl font-extrabold text-zinc-950 tracking-tight">
             {sectionHeading}
           </h2>
-          <div className="w-16 h-1 bg-gradient-to-r from-orange-600 to-amber-500 mx-auto rounded-full mt-3"></div>
         </div>
 
-        {/* 4 Steps Grid (Matching image_a7c5c59d.png in Alaa Reklam brand palette) */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-5 relative z-10">
+        {/* 4 Editorial Numbered Steps */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
           {steps.map((step) => (
             <div
               key={step.num}
-              className="group bg-white px-5 py-6 sm:p-7 rounded-2xl border border-slate-200/90 hover:border-orange-400 shadow-2xs hover:shadow-xl hover:-translate-y-1 transition-all duration-300 flex flex-col items-center text-center"
+              className="group bg-[#fafafa] hover:bg-white p-6 rounded-2xl border border-zinc-200/90 hover:border-zinc-300 transition-all duration-200 flex flex-col justify-between text-start"
             >
-              {/* Centered Rounded Square Icon Badge */}
-              <div
-                className={`w-13 h-13 sm:w-14 sm:h-14 rounded-2xl border flex items-center justify-center mb-4 transition-all duration-300 shadow-2xs group-hover:scale-110 ${step.iconBoxClass}`}
-              >
-                <i className={`fas ${step.icon} text-lg sm:text-xl`}></i>
+              <div>
+                <div className="font-mono tabular-nums text-xs font-bold text-orange-600 mb-4">
+                  {step.num}
+                </div>
+                <h3 className="text-base font-bold text-zinc-950 mb-2">
+                  {isAr ? step.titleAr : isEn ? step.titleEn : step.titleTr}
+                </h3>
+                <p className="text-zinc-600 text-sm leading-relaxed">
+                  {isAr ? step.descAr : isEn ? step.descEn : step.descTr}
+                </p>
               </div>
-
-              {/* Step Title */}
-              <h3 className="text-sm sm:text-base font-black text-slate-900 group-hover:text-orange-600 transition-colors mb-2">
-                {isAr ? step.titleAr : step.titleTr}
-              </h3>
-
-              {/* Step Description */}
-              <p className="text-slate-500 text-xs sm:text-[13px] leading-relaxed font-bold">
-                {isAr ? step.descAr : step.descTr}
-              </p>
             </div>
           ))}
         </div>
 
-        {/* 2 Sleek Bottom Action Banner Cards Side-by-Side (Matching image_a7c5c59d.png in site colors) */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-5 mt-5 sm:mt-6">
-          {/* Card 1: Ready-to-Print Design CTA */}
+        {/* 2 Crisp Action Cards */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-5 mt-6">
           <a
             href={getPageUrl('shop', lang)}
             onClick={(e) => {
@@ -106,32 +105,38 @@ export const ProcessWorkflow: React.FC<{
                 setPage('shop');
               }
             }}
-            className="group relative rounded-2xl overflow-hidden bg-slate-900 hover:bg-slate-800 text-white px-6 py-5 sm:py-6 border border-slate-800 hover:border-orange-500/60 shadow-lg hover:shadow-xl transition-all duration-300 flex flex-col items-center justify-center text-center no-underline cursor-pointer"
+            className="group rounded-2xl bg-zinc-950 hover:bg-zinc-900 text-white px-6 py-6 border border-zinc-800 transition-colors duration-150 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 text-start no-underline cursor-pointer"
           >
-            <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_top_right,rgba(249,115,22,0.16),transparent_65%)]" />
-            <h4 className="relative z-10 text-sm sm:text-base font-black text-white group-hover:text-amber-300 transition-colors mb-1">
-              {isAr ? 'لديك تصميم جاهز للطباعة؟' : 'Baskıya Hazır Tasarımınız Var mı?'}
-            </h4>
-            <p className="relative z-10 text-xs sm:text-sm font-bold text-orange-400 flex items-center gap-1.5">
-              <i className="fas fa-cloud-arrow-up text-xs"></i>
-              <span>{isAr ? 'أرسل ملفاتك الآن ودع الباقي علينا!' : 'Dosyalarınızı hemen yükleyin, gerisini bize bırakın!'}</span>
-            </p>
+            <div className="space-y-1">
+              <h4 className="text-base font-bold text-white">
+                {isAr ? 'لديك تصميم جاهز للطباعة؟' : isEn ? 'Have print-ready artwork?' : 'Baskıya Hazır Tasarımınız Var mı?'}
+              </h4>
+              <p className="text-xs sm:text-sm text-zinc-400">
+                {isAr ? 'اختر المنتج وارفع ملفاتك مباشرة وسنتولى الفحص والتنفيذ.' : isEn ? 'Upload your files on any product page and we handle pre-press.' : 'Dosyalarınızı hemen yükleyin, gerisini bize bırakın.'}
+              </p>
+            </div>
+            <span className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-orange-600 group-hover:bg-orange-500 text-white text-xs font-semibold whitespace-nowrap shrink-0 transition-colors">
+              <span>{isAr ? 'ابدأ الطلب' : isEn ? 'Start Order' : 'Siparişe Başla'}</span>
+              <i className={`fas ${isAr ? 'fa-arrow-left' : 'fa-arrow-right'} text-[11px]`}></i>
+            </span>
           </a>
 
-          {/* Card 2: Consult an Expert Now CTA */}
           <a
             href={`tel:${contactPhone}`}
-            className="group relative rounded-2xl overflow-hidden bg-slate-900 hover:bg-slate-800 text-white px-6 py-5 sm:py-6 border border-slate-800 hover:border-orange-500/60 shadow-lg hover:shadow-xl transition-all duration-300 flex flex-col items-center justify-center text-center no-underline cursor-pointer"
+            className="group rounded-2xl bg-[#fafafa] hover:bg-zinc-100 text-zinc-900 px-6 py-6 border border-zinc-200 transition-colors duration-150 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 text-start no-underline cursor-pointer"
           >
-            <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_bottom_left,rgba(245,158,11,0.16),transparent_65%)]" />
-            <h4 className="relative z-10 text-sm sm:text-base font-black text-white group-hover:text-amber-300 transition-colors mb-1">
-              {isAr ? 'الخبرة والإتقان معاً في كل خدمة نقدمها' : 'Sunduğumuz Her Hizmette Deneyim ve Ustalık Bir Arada'}
-            </h4>
-            <p className="relative z-10 text-xs sm:text-sm font-bold text-amber-400 flex items-center gap-2">
-              <i className="fas fa-phone-volume text-orange-500 text-xs animate-pulse"></i>
-              <span>{isAr ? 'استشر خبيراً الآن' : 'Hemen Uzmanımıza Danışın'}</span>
-              <i className="fas fa-phone text-orange-500 text-xs"></i>
-            </p>
+            <div className="space-y-1">
+              <h4 className="text-base font-bold text-zinc-950">
+                {isAr ? 'تحتاج استشارة حول الخامات أو المقاسات؟' : isEn ? 'Need guidance on materials or sizing?' : 'Malzeme veya Ölçü Desteği mi Lazım?'}
+              </h4>
+              <p className="text-xs sm:text-sm text-zinc-600">
+                {isAr ? 'تواصل مباشرة مع فريق المطبعة للحصول على توصية فنية دقيقة.' : isEn ? 'Speak directly with our production team for technical advice.' : 'Teknik ekibimizle doğrudan görüşüp en doğru çözümü seçin.'}
+              </p>
+            </div>
+            <span className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-white border border-zinc-300 group-hover:border-zinc-900 text-zinc-900 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors">
+              <i className="fas fa-phone text-[11px] text-orange-600"></i>
+              <span>{isAr ? 'استشر خبيراً' : isEn ? 'Call Expert' : 'Uzmana Danış'}</span>
+            </span>
           </a>
         </div>
       </div>
@@ -140,4 +145,3 @@ export const ProcessWorkflow: React.FC<{
 });
 
 export default ProcessWorkflow;
-

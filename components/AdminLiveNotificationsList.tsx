@@ -1,7 +1,13 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { Order, User, Lang, SupportMessage, Complaint, ContactMessage } from '../types';
 import { buildAdminNotifications, AdminNotification } from '../utils/adminNotificationBuilder';
 import { useAdminInbox } from '../context/AdminInboxContext';
+import {
+  listenToReviewReports,
+  updateReviewReportStatus,
+  deleteProductReviewFromFirestore,
+  ReviewReportRecord
+} from '../adminFirebaseService';
 
 interface AdminLiveNotificationsListProps {
   orders: Order[];
@@ -31,6 +37,45 @@ export const AdminLiveNotificationsList: React.FC<AdminLiveNotificationsListProp
   const isAr = lang === 'ar';
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedType, setSelectedType] = useState<'all' | 'order' | 'user' | 'support' | 'complaint' | 'contact'>('all');
+  const [reviewReports, setReviewReports] = useState<ReviewReportRecord[]>([]);
+  const [moderatingReportId, setModeratingReportId] = useState<string | null>(null);
+
+  useEffect(() => {
+    const unsubscribe = listenToReviewReports((items) => setReviewReports(items));
+    return () => unsubscribe();
+  }, []);
+
+  const openReviewReports = useMemo(
+    () => reviewReports.filter((r) => r.status === 'open'),
+    [reviewReports]
+  );
+
+  const handleDismissReport = async (report: ReviewReportRecord) => {
+    setModeratingReportId(report.id);
+    try {
+      await updateReviewReportStatus(report.id, 'dismissed');
+      showToast?.(isAr ? 'تم تجاهل البلاغ وإغلاقه.' : 'Bildirim reddedildi ve kapatıldı.', 'info');
+    } catch {
+      showToast?.(isAr ? 'تعذّر تحديث حالة البلاغ.' : 'Bildirim durumu güncellenemedi.', 'error');
+    } finally {
+      setModeratingReportId(null);
+    }
+  };
+
+  const handleRemoveReportedReview = async (report: ReviewReportRecord) => {
+    setModeratingReportId(report.id);
+    try {
+      if (report.reviewId) {
+        await deleteProductReviewFromFirestore(report.reviewId).catch(() => {});
+      }
+      await updateReviewReportStatus(report.id, 'removed');
+      showToast?.(isAr ? 'تم حذف التقييم المخالف وإغلاق البلاغ.' : 'Uygunsuz yorum silindi ve bildirim kapatıldı.', 'success');
+    } catch {
+      showToast?.(isAr ? 'تعذّر حذف التقييم.' : 'Yorum silinemedi.', 'error');
+    } finally {
+      setModeratingReportId(null);
+    }
+  };
 
   const inbox = useAdminInbox();
   const effectiveSupport = inbox.supportMessages;
@@ -107,6 +152,71 @@ export const AdminLiveNotificationsList: React.FC<AdminLiveNotificationsListProp
           >
             {isAr ? 'إعادة المحاولة 🔄' : 'Tekrar Dene 🔄'}
           </button>
+        </div>
+      )}
+
+      {/* 🛡️ Open Reported Reviews Moderation Panel */}
+      {openReviewReports.length > 0 && (
+        <div className="bg-rose-50/70 border border-rose-200 rounded-3xl p-5 space-y-3 shadow-xs">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <h3 className="text-sm font-black text-rose-950 flex items-center gap-2">
+              <i className="fas fa-flag text-rose-600"></i>
+              <span>
+                {isAr
+                  ? `بلاغات التقييمات والمحتوى (${openReviewReports.length})`
+                  : `Bildirilen Yorumlar (${openReviewReports.length})`}
+              </span>
+            </h3>
+            <span className="text-[11px] font-bold text-rose-700">
+              {isAr ? 'تحتاج مراجعة الإدارة' : 'Yönetici incelemesi bekliyor'}
+            </span>
+          </div>
+          <div className="space-y-2.5">
+            {openReviewReports.map((rep) => (
+              <div
+                key={rep.id}
+                className="bg-white border border-rose-200/80 rounded-2xl p-3.5 flex flex-col md:flex-row md:items-center justify-between gap-3"
+              >
+                <div className="space-y-1 min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap text-[11px]">
+                    <span className="px-2 py-0.5 rounded-md bg-rose-100 text-rose-800 font-black uppercase">
+                      {rep.reason}
+                    </span>
+                    <span className="font-bold text-slate-700">{rep.reviewerName || (isAr ? 'مستخدم' : 'Kullanıcı')}</span>
+                    <span className="text-slate-400 font-mono">#{rep.productId}</span>
+                  </div>
+                  {rep.reviewSnippet && (
+                    <p className="text-xs text-slate-700 bg-slate-50 border border-slate-100 rounded-xl p-2 leading-relaxed">
+                      "{rep.reviewSnippet}"
+                    </p>
+                  )}
+                  {rep.details && (
+                    <p className="text-[11px] text-rose-700 font-semibold">
+                      {isAr ? 'ملاحظة المبلّغ:' : 'Bildirim notu:'} {rep.details}
+                    </p>
+                  )}
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    disabled={moderatingReportId === rep.id}
+                    onClick={() => handleDismissReport(rep)}
+                    className="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition cursor-pointer disabled:opacity-50"
+                  >
+                    {isAr ? 'تجاهل البلاغ' : 'Reddet'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={moderatingReportId === rep.id}
+                    onClick={() => handleRemoveReportedReview(rep)}
+                    className="px-3 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-black transition cursor-pointer disabled:opacity-50"
+                  >
+                    {isAr ? 'حذف التقييم' : 'Yorumu Sil'}
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
         </div>
       )}
 
@@ -246,7 +356,7 @@ export const AdminLiveNotificationsList: React.FC<AdminLiveNotificationsListProp
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder={isAr ? 'بحث في الإشعارات...' : 'Bildirimlerde ara...'}
-              className="w-full pl-9 pr-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-900 outline-none focus:ring-2 focus:ring-amber-500/20"
+              className="w-full ps-9 pe-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-900 outline-none focus:ring-2 focus:ring-amber-500/20"
             />
           </div>
         </div>

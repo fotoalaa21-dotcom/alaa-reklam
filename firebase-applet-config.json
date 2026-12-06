@@ -3,10 +3,10 @@
   "appId": "1:483590776479:web:e9a5a6654669368265a4aa",
   "apiKey": "AIzaSyDFoYu8jVW-OpIAV9KkX4od204KZ1vrNyo",
   "authDomain": "alaa-reklam.firebaseapp.com",
-  "firestoreDatabaseId": "ai-studio-alaacompany-f0eaaa0b-31d4-4643-9e86-314de25de0ae",
   "storageBucket": "alaa-reklam.firebasestorage.app",
   "messagingSenderId": "483590776479",
   "measurementId": "G-LBQTBMWCYB",
   "oAuthClientId": "483590776479-2mmmog4281u395dpt24a5l4m4u5grsu5.apps.googleusercontent.com",
-  "recaptchaSiteKey": ""
+  "recaptchaSiteKey": "",
+  "firestoreDatabaseId": "ai-studio-alaacompany-f0eaaa0b-31d4-4643-9e86-314de25de0ae"
 }

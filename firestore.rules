@@ -47,7 +47,7 @@ service cloud.firestore {
     function isStaff() {
       return isAuthenticated() && (
         isSuperAdmin() ||
-        getUserRole() in ['admin', 'sales', 'designer', 'production', 'content_manager', 'accountant', 'finance', 'support', 'warehouse', 'cashier', 'marketing']
+        getUserRole() in ['sales', 'designer', 'production', 'content_manager', 'accountant', 'finance', 'support', 'warehouse', 'cashier', 'marketing']
       );
     }
 
@@ -79,6 +79,24 @@ service cloud.firestore {
           && !d.keys().hasAny(['permissions', 'customClaims', 'creditLimit', 'tier', 'vipLevel', 'discountRate', 'isVerified', 'accountStatus', 'totalSpent', 'orderCount']);
     }
 
+    function isValidId(docId) {
+      return docId is string && docId.size() > 0 && docId.size() <= 128 && docId.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidReviewReportCreate(d) {
+      return d.keys().hasAll(['reviewId', 'productId', 'reason', 'status', 'createdAt'])
+        && d.keys().hasOnly(['reviewId', 'productId', 'reviewerName', 'reviewSnippet', 'reason', 'details', 'reporterUid', 'status', 'createdAt'])
+        && d.reviewId is string && d.reviewId.size() > 0 && d.reviewId.size() <= 128
+        && d.productId is string && d.productId.size() > 0 && d.productId.size() <= 128
+        && d.reason is string && d.reason in ['spam', 'offensive', 'misleading', 'inappropriate', 'other']
+        && d.status == 'open'
+        && d.createdAt is string && d.createdAt.size() > 0 && d.createdAt.size() <= 64
+        && (!('reviewerName' in d) || (d.reviewerName is string && d.reviewerName.size() <= 120))
+        && (!('reviewSnippet' in d) || (d.reviewSnippet is string && d.reviewSnippet.size() <= 400))
+        && (!('details' in d) || (d.details is string && d.details.size() <= 500))
+        && (!('reporterUid' in d) || d.reporterUid == null || (isAuthenticated() && d.reporterUid == request.auth.uid));
+    }
+
     // ===============================================================
     // Collection Rules
     // ===============================================================
@@ -91,7 +109,7 @@ service cloud.firestore {
         isOwner(userId) &&
         !request.resource.data.diff(resource.data).affectedKeys().hasAny(userProtectedKeys())
       );
-      allow delete: if isSuperAdmin();
+      allow delete: if isSuperAdmin() || (isOwner(userId) && !isStaff());
 
       match /addresses/{addrId} {
         allow read, write: if isOwner(userId) || hasStaffRole(['super_admin', 'sales']);
@@ -104,9 +122,9 @@ service cloud.firestore {
       allow write: if false;
     }
 
-    // 2. Orders Collection
+    // 2. Orders Collection (Scoped to operational/financial staff roles; excludes content_manager & marketing)
     match /orders/{orderId} {
-      allow read: if isStaff() || (isAuthenticated() && (
+      allow read: if hasStaffRole(['super_admin', 'sales', 'designer', 'production', 'finance', 'accountant', 'support', 'warehouse', 'cashier']) || (isAuthenticated() && (
         resource.data.userId == request.auth.uid ||
         resource.data.uid == request.auth.uid
       ));
@@ -127,11 +145,11 @@ service cloud.firestore {
 
       // Order Audit Logs Subcollection (Immutable history of order changes)
       match /audit_logs/{logId} {
-        allow read: if isStaff() || (isAuthenticated() && (
+        allow read: if hasStaffRole(['super_admin', 'sales', 'designer', 'production', 'finance', 'accountant', 'support', 'warehouse', 'cashier']) || (isAuthenticated() && (
           get(/databases/$(database)/documents/orders/$(orderId)).data.userId == request.auth.uid ||
           get(/databases/$(database)/documents/orders/$(orderId)).data.uid == request.auth.uid
         ));
-        allow create: if isStaff();
+        allow create: if hasStaffRole(['super_admin', 'sales', 'designer', 'production', 'finance', 'accountant', 'support', 'warehouse', 'cashier']);
         allow update, delete: if false;
       }
     }
@@ -193,9 +211,9 @@ service cloud.firestore {
     }
 
     // 7. Coupons & Promo Codes
-    // Strictly restricted to staff on Firestore; guests validate via POST /api/coupons/validate
+    // Strictly restricted to sales/marketing/finance staff on Firestore; guests validate via POST /api/coupons/validate
     match /coupons/{couponId} {
-      allow read: if isStaff();
+      allow read: if hasStaffRole(['super_admin', 'sales', 'marketing', 'finance', 'accountant', 'cashier']);
       allow write: if hasStaffRole(['super_admin', 'sales', 'marketing']);
     }
 
@@ -321,12 +339,15 @@ service cloud.firestore {
       allow write: if hasStaffRole(['super_admin', 'content_manager', 'sales']);
     }
 
-    // 17. Shared Carts / Shared Collections (Publicly readable by link ID, authenticated create)
+    // 17. Shared Carts / Shared Collections (Publicly readable by direct link ID only; listing restricted to staff)
     match /shared_collections/{colId} {
-      allow read: if true;
+      allow get: if true;
+      allow list: if isStaff();
       allow create: if isAuthenticated()
         && request.resource.data.creatorId == request.auth.uid
-        && request.resource.data.keys().size() <= 20;
+        && request.resource.data.keys().size() <= 20
+        && (!('name' in request.resource.data) || (request.resource.data.name is string && request.resource.data.name.size() <= 200))
+        && (!('items' in request.resource.data) || (request.resource.data.items is list && request.resource.data.items.size() <= 50));
       allow update, delete: if isSuperAdmin() || (
         isAuthenticated() && resource.data.creatorId == request.auth.uid
       );
@@ -337,6 +358,7 @@ service cloud.firestore {
       allow read: if isStaff();
       allow create: if isAuthenticated()
         && request.resource.data.keys().hasOnly(['id', 'query', 'resultCount', 'resultsCount', 'timestamp', 'userId', 'userName'])
+        && (!('userId' in request.resource.data) || request.resource.data.userId == null || request.resource.data.userId == request.auth.uid)
         && (!('query' in request.resource.data) || (request.resource.data.query is string && request.resource.data.query.size() <= 200))
         && (!('userName' in request.resource.data) || (request.resource.data.userName is string && request.resource.data.userName.size() <= 200));
       allow update, delete: if isSuperAdmin();
@@ -350,8 +372,8 @@ service cloud.firestore {
 
     // 20. Persistent User Shopping Carts
     match /carts/{userId} {
-      allow get: if isOwner(userId) || isStaff();
-      allow list: if isStaff();
+      allow get: if isOwner(userId) || hasStaffRole(['super_admin', 'sales', 'support']);
+      allow list: if hasStaffRole(['super_admin', 'sales', 'support']);
       allow create, update: if isOwner(userId)
         && request.resource.data.keys().hasOnly(['items', 'updatedAt'])
         && (!('items' in request.resource.data) || (request.resource.data.items is list && request.resource.data.items.size() <= 200));
@@ -360,8 +382,8 @@ service cloud.firestore {
 
     // 21. Persistent User Favorites
     match /favorites/{userId} {
-      allow get: if isOwner(userId) || isStaff();
-      allow list: if isStaff();
+      allow get: if isOwner(userId) || hasStaffRole(['super_admin', 'sales', 'support']);
+      allow list: if hasStaffRole(['super_admin', 'sales', 'support']);
       allow create, update: if isOwner(userId)
         && request.resource.data.keys().hasOnly(['productIds', 'updatedAt'])
         && (!('productIds' in request.resource.data) || (request.resource.data.productIds is list && request.resource.data.productIds.size() <= 500));
@@ -381,13 +403,14 @@ service cloud.firestore {
 
     // 23. Customer Complaints
     match /complaints/{complaintId} {
-      allow read: if isStaff() || (isAuthenticated() && (
+      allow read: if hasStaffRole(['super_admin', 'sales', 'support']) || (isAuthenticated() && (
         resource.data.userId == request.auth.uid ||
         (request.auth.token.email != null && request.auth.token.email_verified == true && resource.data.customerEmail == request.auth.token.email)
       ));
       allow create: if isAuthenticated()
         && request.resource.data.userId == request.auth.uid
-        && request.resource.data.keys().size() <= 25;
+        && request.resource.data.keys().size() <= 25
+        && (!('status' in request.resource.data) || request.resource.data.status in ['open', 'pending', 'new']);
       allow update: if hasStaffRole(['super_admin', 'sales', 'support']);
       allow delete: if isSuperAdmin();
     }
@@ -397,6 +420,8 @@ service cloud.firestore {
       allow read, update: if hasStaffRole(['super_admin', 'sales', 'support']);
       allow create: if isAuthenticated()
         && request.resource.data.keys().hasOnly(['id', 'userId', 'name', 'email', 'phone', 'subject', 'message', 'ip', 'createdAt', 'status'])
+        && (!('userId' in request.resource.data) || request.resource.data.userId == null || request.resource.data.userId == request.auth.uid)
+        && (!('status' in request.resource.data) || request.resource.data.status in ['new', 'unread', 'open'])
         && (!('message' in request.resource.data) || (request.resource.data.message is string && request.resource.data.message.size() <= 2000))
         && (!('subject' in request.resource.data) || (request.resource.data.subject is string && request.resource.data.subject.size() <= 2000))
         && (!('name' in request.resource.data) || (request.resource.data.name is string && request.resource.data.name.size() <= 2000))
@@ -413,17 +438,18 @@ service cloud.firestore {
         isAuthenticated()
         && request.resource.data.userId == request.auth.uid
         && request.resource.data.keys().size() <= 15
+        && (!('isAdminReply' in request.resource.data) || request.resource.data.isAdminReply == false)
       );
       allow update: if hasStaffRole(['super_admin', 'sales', 'support']) || (
         isAuthenticated()
         && resource.data.userId == request.auth.uid
-        && request.resource.data.userId == request.auth.uid
-        && request.resource.data.keys().size() <= 15
+        && request.resource.data.userId == resource.data.userId
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read', 'updatedAt'])
       );
       allow delete: if isSuperAdmin();
     }
 
-    // 25. Product Manager Questions (Public product Q&A form with strict field/size allowlist)
+    // 25. Product Manager Questions (Public product Q&A form with strict field/size/UID allowlist)
     match /manager_questions/{questionId} {
       allow read, update: if hasStaffRole(['super_admin', 'sales', 'support']);
       allow create: if request.resource.data.keys().hasAll(['productId', 'question', 'createdAt'])
@@ -435,6 +461,7 @@ service cloud.firestore {
         && request.resource.data.question.size() <= 2000
         && request.resource.data.createdAt is string
         && request.resource.data.createdAt.size() <= 64
+        && (!('userId' in request.resource.data) || request.resource.data.userId == null || (isAuthenticated() && request.resource.data.userId == request.auth.uid))
         && (!('productName' in request.resource.data) || (request.resource.data.productName is string && request.resource.data.productName.size() <= 300))
         && (!('userEmail' in request.resource.data) || (request.resource.data.userEmail is string && request.resource.data.userEmail.size() <= 320))
         && (!('userName' in request.resource.data) || (request.resource.data.userName is string && request.resource.data.userName.size() <= 200));
@@ -443,9 +470,9 @@ service cloud.firestore {
 
     // 26. Customer Support Chat Logs
     match /chatLogs/{chatId} {
-      allow read: if isStaff() || (isAuthenticated() && resource.data.userId == request.auth.uid);
-      allow create: if isStaff() || (isAuthenticated() && request.resource.data.userId == request.auth.uid);
-      allow update: if isStaff() || (
+      allow read: if hasStaffRole(['super_admin', 'sales', 'support']) || (isAuthenticated() && resource.data.userId == request.auth.uid);
+      allow create: if hasStaffRole(['super_admin', 'sales', 'support']) || (isAuthenticated() && request.resource.data.userId == request.auth.uid);
+      allow update: if hasStaffRole(['super_admin', 'sales', 'support']) || (
         isAuthenticated()
         && resource.data.userId == request.auth.uid
         && request.resource.data.userId == request.auth.uid
@@ -490,7 +517,13 @@ service cloud.firestore {
       allow create: if false;
     }
 
-    // 31. Default Deny-All Safety Net (covers any unreferenced/legacy/server-only collections)
+    // 31. Customer Review Moderation Reports (UGC Report Tool)
+    match /review_reports/{reportId} {
+      allow read, update, delete: if hasStaffRole(['super_admin', 'sales', 'support', 'content_manager']);
+      allow create: if isValidId(reportId) && isValidReviewReportCreate(request.resource.data);
+    }
+
+    // 32. Default Deny-All Safety Net (covers any unreferenced/legacy/server-only collections)
     match /{document=**} {
       allow read, write: if false;
     }

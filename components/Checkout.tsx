@@ -711,11 +711,13 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
           const res = await fetch(`/api/payments/status/${encodeURIComponent(resultOrderId)}${tokenQuery}`, { headers });
           if (res.ok) {
             const data = await res.json();
-            setPaymentResultStatus({
-              orderId: resultOrderId,
-              paymentStatus: data.paymentStatus || 'pending',
-              totalAmount: data.totalAmount
-            });
+            if (data && data.configured !== false) {
+              setPaymentResultStatus({
+                orderId: resultOrderId,
+                paymentStatus: data.paymentStatus || 'pending',
+                totalAmount: data.totalAmount
+              });
+            }
           }
         } catch (_) {}
       })();
@@ -1898,15 +1900,15 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
   }
 
   return (
-    <div className="bg-slate-50 min-h-screen py-8 px-4 font-sans text-start relative">
+    <div className="bg-[#fafafa] min-h-screen py-8 px-4 font-sans text-start relative">
       {toastMsg && (
-        <div className="fixed bottom-24 left-1/2 -translate-x-1/2 z-[9999] bg-slate-900/95 text-white text-xs font-black px-5 py-3 rounded-2xl shadow-2xl flex items-center gap-2 border border-slate-700/50 backdrop-blur-md animate-slide-up">
+        <div className="fixed bottom-24 left-1/2 -translate-x-1/2 z-[9999] bg-zinc-950/95 text-white text-xs font-bold px-5 py-3 rounded-xl shadow-xl flex items-center gap-2 border border-zinc-800 backdrop-blur-md animate-slide-up">
           <i className="fas fa-check-circle text-emerald-400 text-sm"></i>
           <span>{toastMsg}</span>
         </div>
       )}
       {checkoutError && (
-        <div className="fixed bottom-24 left-1/2 -translate-x-1/2 z-[9999] bg-rose-950/95 text-white text-xs font-black px-5 py-3.5 rounded-2xl shadow-2xl flex items-center gap-2.5 border border-rose-500/30 backdrop-blur-md animate-slide-up w-full max-w-xs ring-4 ring-rose-500/10">
+        <div className="fixed bottom-24 left-1/2 -translate-x-1/2 z-[9999] bg-rose-950/95 text-white text-xs font-bold px-5 py-3.5 rounded-xl shadow-xl flex items-center gap-2.5 border border-rose-500/30 backdrop-blur-md animate-slide-up w-full max-w-xs">
           <i className="fas fa-exclamation-circle text-rose-400 text-sm shrink-0"></i>
           <span className="flex-1">{checkoutError}</span>
         </div>
@@ -1914,23 +1916,23 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
       <div className="w-full max-w-[1680px] mx-auto">
         
         {/* Checkout Header */}
-        <div className="bg-orange-50/30 rounded-2xl border border-orange-100/60 p-5 mb-6 shadow-xs flex flex-col md:flex-row items-center justify-between gap-4">
+        <div className="bg-white rounded-2xl border border-zinc-200 p-5 mb-6 flex flex-col md:flex-row items-center justify-between gap-4">
           <div className="flex items-center gap-3 text-start">
-            <span className="w-9 h-9 bg-orange-100 text-orange-600 rounded-full flex items-center justify-center font-bold text-sm">
+            <span className="w-10 h-10 bg-zinc-950 text-white rounded-xl flex items-center justify-center font-bold text-sm shrink-0">
               <i className="fas fa-shield-alt"></i>
             </span>
             <div>
-              <h1 className="font-extrabold text-sm md:text-base text-slate-800 flex items-center gap-2">
+              <h1 className="font-extrabold text-base md:text-lg text-zinc-950 tracking-tight">
                 {isAr ? 'معلومات التوصيل والدفع الآمن' : 'Teslimat ve Güvenli Ödeme'}
-                <span className="bg-emerald-100 text-emerald-800 text-[11px] px-2 py-0.5 rounded-full font-mono font-bold uppercase tracking-wide flex items-center gap-1">
-                  <span className="h-1.5 w-1.5 bg-emerald-600 rounded-full"></span>
-                  SECURED
-                </span>
               </h1>
-              <p className="text-[10px] text-slate-400">
-                {isAr ? 'إتمام الطلب والدفع المباشر وتأكيده في المنصة بخطوة واحدة' : 'Siparişi tamamlayın, havale bilgilerinizi girin ve platformda anında onaylatın.'}
+              <p className="text-xs text-zinc-500 mt-0.5">
+                {isAr ? 'أدخل عنوان التوصيل واختر وسيلة الدفع لتأكيد طلبك مباشرة' : 'Teslimat adresini girin ve ödeme yöntemini seçerek siparişinizi onaylayın.'}
               </p>
             </div>
+          </div>
+          <div className="flex items-center gap-2 text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-3 py-1.5 rounded-lg shrink-0">
+            <i className="fas fa-lock text-[11px]"></i>
+            <span>{isAr ? 'دفع مشفر وآمن' : 'Güvenli Ödeme'}</span>
           </div>
         </div>
 
@@ -1941,26 +1943,26 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
           <form onSubmit={handlePaymentSubmit} className="lg:col-span-8 space-y-6">
             
             {/* COLLAPSIBLE CART PREVIEW CARD (Visible for quick reference) */}
-            <div className="bg-white rounded-3xl border border-slate-200/80 shadow-md overflow-hidden">
+            <div className="bg-white rounded-2xl border border-zinc-200 overflow-hidden">
               <button
                 type="button"
                 onClick={() => setShowCartSummary(!showCartSummary)}
-                className="w-full p-4 bg-slate-50 hover:bg-slate-100/70 border-b flex items-center justify-between transition"
+                className="w-full p-4 bg-[#fafafa] hover:bg-zinc-100/70 border-b border-zinc-200/80 flex items-center justify-between transition cursor-pointer"
               >
-                <div className="flex items-center gap-2 text-xs font-extrabold text-slate-700">
-                  <i className="fas fa-shopping-basket text-orange-500"></i>
+                <div className="flex items-center gap-2 text-xs font-bold text-zinc-900">
+                  <i className="fas fa-shopping-basket text-orange-600"></i>
                   <span>
                     {isAr 
                       ? `المنتجات في سلة التسوق الخاصة بي (${cart.length} منتجات)` 
                       : `Alışveriş Sepetimdeki Ürünler (${cart.length} Ürün)`}
                   </span>
-                  <div className="flex -space-x-1.5 overflow-hidden ml-2">
+                  <div className="flex -space-x-1.5 overflow-hidden ms-2">
                     {cart.slice(0, 4).map((item) => (
                       <img 
                         key={item.id}
                         src={getSafeImageSrc(item.image)} 
                         className="w-5 h-5 rounded-full border border-white object-cover shadow-xs" 
-                        alt="" loading="lazy" decoding="async" />
+                        alt="" loading="lazy" decoding="async"  width={20} height={20}/>
                     ))}
                   </div>
                 </div>
@@ -1974,7 +1976,7 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
                   {cart.map((item) => (
                     <div key={item.id} className="pt-2 first:pt-0 flex items-center justify-between gap-3 text-xs">
                       <div className="flex items-center gap-2.5 min-w-0">
-                        <img src={getSafeImageSrc(item.image)} alt="" className="w-9 h-9 rounded-xl object-cover border border-slate-200 shrink-0" />
+                        <img src={getSafeImageSrc(item.image)} alt="" className="w-9 h-9 rounded-xl object-cover border border-slate-200 shrink-0"  loading="lazy" decoding="async" width={36} height={36}/>
                         <div className="truncate">
                           <span className="font-extrabold text-slate-800 block truncate">{item.nameAr || item.name}</span>
                           <span dir="ltr" className="text-[11px] text-slate-500 font-medium">{item.quantity} × {item.price} ₺</span>
@@ -2164,17 +2166,17 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
                   {/* TAB 1: PROVIDER-AGNOSTIC EMBEDDED CARD CONTAINER (Only when cardGatewayReady) */}
                   {cardGatewayReady && paymentMethod === 'card' && (
                     <div className="space-y-4 animate-fade-in text-start">
-                      <div className="p-5 bg-orange-50/60 text-slate-800 rounded-3xl border border-orange-200/80 space-y-4">
+                      <div className="p-5 bg-[#fafafa] text-zinc-900 rounded-2xl border border-zinc-200 space-y-4">
                         <div className="flex items-center justify-between gap-3">
                           <div className="flex items-center gap-3">
-                            <div className="w-10 h-10 rounded-2xl bg-emerald-100 border border-emerald-200 flex items-center justify-center text-emerald-600 shrink-0">
-                              <i className="fas fa-lock text-lg"></i>
+                            <div className="w-10 h-10 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-center text-emerald-700 shrink-0">
+                              <i className="fas fa-lock text-base"></i>
                             </div>
                             <div>
-                              <h4 className="text-sm font-black text-slate-800">
+                              <h4 className="text-sm font-bold text-zinc-950">
                                 {isAr ? `الدفع الإلكتروني الآمن (${activeProvider.toUpperCase()})` : `Güvenli Online Ödeme (${activeProvider.toUpperCase()})`}
                               </h4>
-                              <p className="text-[11px] text-slate-600 mt-0.5 leading-relaxed">
+                              <p className="text-xs text-zinc-600 mt-0.5 leading-relaxed">
                                 {isAr
                                   ? 'تتم معالجة الدفع مباشرة داخل نافذة المزود الرسمية المشفرة دون تخزين أو تمرير بيانات البطاقة على خوادمنا.'
                                   : 'Ödeme işlemi kart bilgileriniz sunucularımıza iletilmeden doğrudan lisanslı ödeme sağlayıcısı üzerinden gerçekleştirilir.'}
@@ -2182,7 +2184,7 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
                             </div>
                           </div>
                           {paymentMode === 'sandbox' && (
-                            <span className="text-[10px] font-mono bg-amber-500/20 text-amber-300 border border-amber-500/40 px-2.5 py-1 rounded-lg">
+                            <span className="text-[10px] font-mono font-bold bg-amber-100 text-amber-900 border border-amber-300 px-2.5 py-1 rounded-lg">
                               SANDBOX
                             </span>
                           )}
@@ -2190,18 +2192,18 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
 
                         {/* Tokenized Saved Cards Selector (Logged-in users only) */}
                         {Boolean(auth.currentUser) && tokenizedMethods.length > 0 && (
-                          <div className="space-y-2 pt-2 border-t border-white/10">
-                            <p className="text-[11px] font-bold text-zinc-300">
+                          <div className="space-y-2 pt-3 border-t border-zinc-200">
+                            <p className="text-xs font-bold text-zinc-700">
                               {isAr ? 'اختر بطاقة محفوظة (مشفرة لدى المزود):' : 'Kayıtlı Kart Seçin:'}
                             </p>
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                               {tokenizedMethods.map((tm) => (
                                 <label
                                   key={tm.id}
-                                  className={`flex items-center justify-between p-2.5 rounded-xl border cursor-pointer text-xs ${
+                                  className={`flex items-center justify-between p-2.5 rounded-xl border cursor-pointer text-xs transition ${
                                     selectedTokenMethodId === tm.id
-                                      ? 'border-orange-500 bg-orange-500/10 text-white'
-                                      : 'border-zinc-700 bg-zinc-800/60 text-zinc-300'
+                                      ? 'border-orange-600 bg-orange-50/70 text-zinc-950 font-bold'
+                                      : 'border-zinc-200 bg-white text-zinc-700 hover:border-zinc-400'
                                   }`}
                                 >
                                   <div className="flex items-center gap-2">
@@ -2210,20 +2212,20 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
                                       name="tokenized_card"
                                       checked={selectedTokenMethodId === tm.id}
                                       onChange={() => setSelectedTokenMethodId(tm.id)}
-                                      className="accent-orange-500"
+                                      className="accent-orange-600"
                                     />
-                                    <span className="font-mono font-bold uppercase">{tm.brand} •••• {tm.last4}</span>
+                                    <span className="font-mono font-bold uppercase tabular-nums">{tm.brand} •••• {tm.last4}</span>
                                   </div>
-                                  <span className="text-[10px] font-mono text-zinc-400">
+                                  <span className="text-[10px] font-mono text-zinc-500 tabular-nums">
                                     {String(tm.expMonth).padStart(2, '0')}/{String(tm.expYear).slice(-2)}
                                   </span>
                                 </label>
                               ))}
                               <label
-                                className={`flex items-center gap-2 p-2.5 rounded-xl border cursor-pointer text-xs ${
+                                className={`flex items-center gap-2 p-2.5 rounded-xl border cursor-pointer text-xs transition ${
                                   selectedTokenMethodId === ''
-                                    ? 'border-orange-500 bg-orange-500/10 text-white'
-                                    : 'border-zinc-700 bg-zinc-800/60 text-zinc-300'
+                                    ? 'border-orange-600 bg-orange-50/70 text-zinc-950 font-bold'
+                                    : 'border-zinc-200 bg-white text-zinc-700 hover:border-zinc-400'
                                 }`}
                               >
                                 <input
@@ -2231,7 +2233,7 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
                                   name="tokenized_card"
                                   checked={selectedTokenMethodId === ''}
                                   onChange={() => setSelectedTokenMethodId('')}
-                                  className="accent-orange-500"
+                                  className="accent-orange-600"
                                 />
                                 <span>{isAr ? 'استخدام بطاقة جديدة عبر البوابة' : 'Yeni Kart Kullan'}</span>
                               </label>
@@ -2241,12 +2243,12 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
 
                         {/* Save Card Option (Only for authenticated users, hidden for guests) */}
                         {Boolean(auth.currentUser) && !selectedTokenMethodId && (
-                          <label className="flex items-center gap-2 pt-2 border-t border-white/10 text-xs text-zinc-200 cursor-pointer select-none">
+                          <label className="flex items-center gap-2 pt-3 border-t border-zinc-200 text-xs font-medium text-zinc-700 cursor-pointer select-none">
                             <input
                               type="checkbox"
                               checked={saveCardForFuture}
                               onChange={(e) => setSaveCardForFuture(e.target.checked)}
-                              className="h-4 w-4 accent-orange-500 rounded"
+                              className="h-4 w-4 accent-orange-600 rounded"
                             />
                             <span>
                               {isAr ? 'احفظ بطاقتي للمرات القادمة (عبر رمز مشفر لدى المزود)' : 'Kartımı sonraki alışverişler için güvenle sakla'}
@@ -2499,17 +2501,17 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
               )}
 
               {/* ⚖️ Turkey Legal Compliance Checkboxes */}
-              <div className="bg-slate-50/90 rounded-2xl p-3.5 border border-slate-200 space-y-2.5 my-4 text-start">
-                <div className="flex items-center justify-between border-b border-slate-200/80 pb-2">
-                  <p className="text-[11px] text-slate-800 font-black flex items-center gap-1.5">
+              <div className="bg-[#fafafa] rounded-xl p-4 border border-zinc-200 space-y-2.5 my-4 text-start">
+                <div className="flex items-center justify-between border-b border-zinc-200 pb-2">
+                  <p className="text-xs text-zinc-900 font-bold flex items-center gap-1.5">
                     <i className="fas fa-check-circle text-emerald-600 text-xs"></i>
-                    {isAr ? 'الموافقات والإقرارات القانونية (مفعلة تلقائياً):' : 'Yasal Onaylar ve Beyanlar (Aktif):'}
+                    {isAr ? 'الموافقات والإقرارات القانونية:' : 'Yasal Onaylar ve Beyanlar:'}
                   </p>
                 </div>
 
                 <div className="space-y-2 text-[11px]">
                   {/* Unified Master Checkbox 1: Contract & KVKK */}
-                  <label className="flex gap-2 text-slate-700 leading-relaxed cursor-pointer select-none items-start text-start group">
+                  <label className="flex gap-2 text-zinc-700 leading-relaxed cursor-pointer select-none items-start text-start group">
                     <input
                       type="checkbox"
                       checked={legalSalesAccepted && legalKvkkAccepted}
@@ -2517,9 +2519,9 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
                         setLegalSalesAccepted(e.target.checked);
                         setLegalKvkkAccepted(e.target.checked);
                       }}
-                      className="h-4 w-4 mt-0.5 accent-emerald-600 border-slate-300 rounded focus:ring-emerald-500 shrink-0 cursor-pointer"
+                      className="h-4 w-4 mt-0.5 accent-emerald-600 border-zinc-300 rounded focus:ring-emerald-500 shrink-0 cursor-pointer"
                     />
-                    <span className="font-bold text-slate-800">
+                    <span className="font-semibold text-zinc-800">
                       {isAr ? (
                         <>
                           أوافق على <a href="#/legal/sales" target="_blank" rel="noopener noreferrer" onClick={(e) => { e.stopPropagation(); }} className="underline font-bold text-orange-600 hover:text-orange-700">عقد البيع عن بعد</a>، <a href="#/legal/pre" target="_blank" rel="noopener noreferrer" onClick={(e) => { e.stopPropagation(); }} className="underline font-bold text-orange-600 hover:text-orange-700">النموذج الأولي</a>، <a href="#/legal/delivery" target="_blank" rel="noopener noreferrer" onClick={(e) => { e.stopPropagation(); }} className="underline font-bold text-orange-600 hover:text-orange-700">سياسة الشحن</a>، <a href="#/legal/payment" target="_blank" rel="noopener noreferrer" onClick={(e) => { e.stopPropagation(); }} className="underline font-bold text-orange-600 hover:text-orange-700">سياسة الدفع</a>، و<a href="#/legal/kvkk" target="_blank" rel="noopener noreferrer" onClick={(e) => { e.stopPropagation(); }} className="underline font-bold text-orange-600 hover:text-orange-700">بيان KVKK</a>.
@@ -2533,7 +2535,7 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
                   </label>
 
                   {/* Unified Master Checkbox 2: Design Verification & Custom Print Policy */}
-                  <label className="flex gap-2 text-slate-700 leading-relaxed cursor-pointer select-none items-start text-start group">
+                  <label className="flex gap-2 text-zinc-700 leading-relaxed cursor-pointer select-none items-start text-start group">
                     <input
                       type="checkbox"
                       checked={legalDesignAccepted && legalReturnAccepted}
@@ -2541,9 +2543,9 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
                         setLegalDesignAccepted(e.target.checked);
                         setLegalReturnAccepted(e.target.checked);
                       }}
-                      className="h-4 w-4 mt-0.5 accent-emerald-600 border-slate-300 rounded focus:ring-emerald-500 shrink-0 cursor-pointer"
+                      className="h-4 w-4 mt-0.5 accent-emerald-600 border-zinc-300 rounded focus:ring-emerald-500 shrink-0 cursor-pointer"
                     />
-                    <span className="font-bold text-slate-800">
+                    <span className="font-semibold text-zinc-800">
                       {isAr ? (
                         <>
                           أقر بمراجعة التصميم وأعلم أن المنتجات المخصصة بالطباعة مستثناة من الإرجاع بعد بدء التصنيع (مادة 15/1-ب).
@@ -2559,7 +2561,7 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
               </div>
 
               {checkoutError && (
-                <div className="p-4 bg-rose-50 border border-rose-100 rounded-2xl text-rose-700 text-xs leading-relaxed font-bold shadow-xs animate-shake flex items-start gap-2.5 mt-4">
+                <div className="p-4 bg-rose-50 border border-rose-200 rounded-xl text-rose-700 text-xs leading-relaxed font-bold animate-shake flex items-start gap-2.5 mt-4">
                   <i className="fas fa-exclamation-circle text-sm shrink-0 mt-0.5"></i>
                   <div>{checkoutError}</div>
                 </div>
@@ -2573,14 +2575,14 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
           <div className="lg:col-span-4 space-y-4 lg:sticky lg:top-24">
             
             {/* STICKY CARD */}
-            <div className="bg-slate-50/80 rounded-3xl border border-slate-200/60 p-5 shadow-lg space-y-4">
-              <h3 className="font-black text-slate-800 text-sm md:text-base border-b pb-3 flex items-center gap-1.5">
-                <i className="fas fa-file-invoice text-orange-500"></i>
+            <div className="bg-white rounded-2xl border border-zinc-200 p-5 space-y-4">
+              <h3 className="font-extrabold text-zinc-950 text-sm md:text-base border-b border-zinc-200 pb-3 flex items-center gap-2">
+                <i className="fas fa-file-invoice text-orange-600"></i>
                 {isAr ? 'ملخص الطلب والرسوم' : 'Sipariş Özeti'}
               </h3>
 
               {/* Estimated Delivery Date Banner */}
-              <div className="bg-white border border-slate-200/90 rounded-2xl p-3.5 shadow-2xs text-start">
+              <div className="bg-[#fafafa] border border-zinc-200/90 rounded-xl p-3.5 text-start">
                 <ShippingDeliveryEstimateBox
                   isShipping={!(city || '').toLowerCase().includes('mersin') && !(city || '').toLowerCase().includes('مرسين')}
                   daysCount={deliveryEstimation.totalBusinessDays || 1}
@@ -2590,22 +2592,20 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
               </div>
 
               {/* Price Details */}
-              <div className="space-y-3.5 text-xs text-slate-600 border-b pb-4 border-slate-100">
+              <div className="space-y-3 text-xs text-zinc-600 border-b pb-4 border-zinc-200">
                 <div className="flex justify-between items-center">
                   <span>{isAr ? 'المجموع الفرعي للمواد:' : 'Ürünlerin Toplamı:'}</span>
-                  <span dir="ltr" className="font-mono font-bold text-slate-800">{rawSubtotal} TL</span>
+                  <span dir="ltr" className="tabular-nums font-bold text-zinc-950">{rawSubtotal} TL</span>
                 </div>
-
-
 
                 <div className="flex justify-between items-center">
                   <span>{isAr ? 'مبلغ الشحن والتوصيل:' : 'Kargo Toplamı:'}</span>
                   {isFreeShipping && cart && cart.length > 0 ? (
-                    <span className="font-mono font-black text-emerald-600 bg-emerald-50 px-2.5 py-0.5 rounded-lg border border-emerald-200">
+                    <span className="tabular-nums font-bold text-emerald-700 bg-emerald-50 px-2.5 py-0.5 rounded-lg border border-emerald-200">
                       {isAr ? 'شحن مجاني (0 TL)' : 'KARGO BEDAVA (0 TL)'}
                     </span>
                   ) : (
-                    <span dir="ltr" className="font-mono font-bold text-slate-800">{deliveryFee} TL</span>
+                    <span dir="ltr" className="tabular-nums font-bold text-zinc-950">{deliveryFee} TL</span>
                   )}
                 </div>
 
@@ -2615,25 +2615,25 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
                       <i className="fas fa-tag text-[10px]"></i>
                       <span>{isAr ? `كود خصم (${appliedCoupon}):` : `Kupon İndirimi (${appliedCoupon}):`}</span>
                     </span>
-                    <span dir="ltr" className="font-mono">-{discountValue} TL</span>
+                    <span dir="ltr" className="tabular-nums">-{discountValue} TL</span>
                   </div>
                 )}
 
                 {useLoyaltyPoints && pointsDiscount > 0 && (
-                  <div className="flex justify-between items-center text-amber-600 font-bold">
+                  <div className="flex justify-between items-center text-amber-700 font-bold">
                     <span className="flex items-center gap-1.5">
                       <i className="fas fa-gift text-[10px]"></i>
                       <span>{isAr ? 'خصم نقاط الولاء:' : 'Sadakat Puan İndirimi:'}</span>
                     </span>
-                    <span dir="ltr" className="font-mono">-{pointsDiscount} TL</span>
+                    <span dir="ltr" className="tabular-nums">-{pointsDiscount} TL</span>
                   </div>
                 )}
               </div>
 
               {/* Total Row */}
-              <div className="flex justify-between items-center text-base font-black text-slate-900 pt-1 border-t border-slate-100">
+              <div className="flex justify-between items-center text-base font-extrabold text-zinc-950 pt-1">
                 <span>{isAr ? 'الإجمالي النهائي:' : 'Ödenecek Toplam:'}</span>
-                <span dir="ltr" className="text-lg text-orange-600 font-extrabold font-mono">{finalTotal} TL</span>
+                <span dir="ltr" className="text-xl text-orange-600 font-extrabold tabular-nums">{finalTotal} TL</span>
               </div>
 
               {/* Coupon input (Collapsible) */}

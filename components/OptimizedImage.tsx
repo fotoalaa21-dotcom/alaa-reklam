@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { getOptimizedImageUrl, ImageOptimizationOptions } from '../utils/cloudinary';
+import { getOptimizedImageUrl, getResponsiveImageSrcSet, ImageOptimizationOptions } from '../utils/cloudinary';
+import defaultBrandFallbackImg from '../src/assets/images/portfolio_corporate_offset_print_1796293618848.jpg';
 
 interface OptimizedImageProps extends React.ImgHTMLAttributes<HTMLImageElement> {
   src?: string | null;
@@ -17,8 +18,12 @@ export const OptimizedImage: React.FC<OptimizedImageProps> = ({
   className = 'w-full h-full object-cover',
   containerClassName = 'relative overflow-hidden',
   optimizationOptions,
-  fallbackSrc = 'https://images.unsplash.com/photo-1589829545856-d10d557cf95f?auto=format&fit=crop&w=800&q=80',
+  fallbackSrc = defaultBrandFallbackImg,
   showShimmer = true,
+  width,
+  height,
+  srcSet,
+  sizes,
   onLoad,
   onError,
   ...rest
@@ -26,7 +31,11 @@ export const OptimizedImage: React.FC<OptimizedImageProps> = ({
   const [isLoaded, setIsLoaded] = useState(false);
   const [hasError, setHasError] = useState(false);
 
-  const optimizedSrc = getOptimizedImageUrl(hasError ? fallbackSrc : src, optimizationOptions);
+  const activeRawSrc = hasError ? fallbackSrc : src;
+  const optimizedSrc = getOptimizedImageUrl(activeRawSrc, optimizationOptions);
+  const autoSrcSet = srcSet || getResponsiveImageSrcSet(activeRawSrc, [360, 640, 1024], optimizationOptions);
+  const resolvedWidth = width ?? optimizationOptions?.width ?? 600;
+  const resolvedHeight = height ?? optimizationOptions?.height ?? 600;
 
   return (
     <div className={`${containerClassName} relative overflow-hidden bg-slate-100/70`}>
@@ -40,6 +49,10 @@ export const OptimizedImage: React.FC<OptimizedImageProps> = ({
       {/* 🖼️ High-Speed Image */}
       <img
         src={optimizedSrc}
+        srcSet={autoSrcSet}
+        sizes={sizes || '(max-width: 640px) 92vw, (max-width: 1024px) 48vw, 400px'}
+        width={resolvedWidth}
+        height={resolvedHeight}
         alt={alt}
         loading="lazy"
         decoding="async"

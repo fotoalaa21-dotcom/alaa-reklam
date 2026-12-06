@@ -175,6 +175,8 @@ const Contact: React.FC<ContactProps> = ({ lang, currentUser }) => {
       return;
     }
 
+
+
     // Client-side rate limit check
     const rateCheck = checkRateLimit(formData.email || formData.phone || 'client_contact', CONTACT_RATE_LIMIT_CONFIG, lang);
     if (!rateCheck.allowed) {
@@ -222,13 +224,23 @@ const Contact: React.FC<ContactProps> = ({ lang, currentUser }) => {
 
       const payload = {
         ...formData,
-        userId: resolvedUser?.id || undefined,
+        privacyConsent: true,
         attachments: preparedAttachments,
       };
 
+      const requestHeaders: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (auth.currentUser) {
+        try {
+          const idToken = await auth.currentUser.getIdToken();
+          if (idToken) {
+            requestHeaders.Authorization = `Bearer ${idToken}`;
+          }
+        } catch (_) {}
+      }
+
       const res = await fetch('/api/contact-submit', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: requestHeaders,
         body: JSON.stringify(payload)
       });
 
@@ -288,9 +300,9 @@ const Contact: React.FC<ContactProps> = ({ lang, currentUser }) => {
         {/* Contact Info */}
         <div className="space-y-8">
           <div>
-            <h2 className="text-2xl md:text-3xl font-extrabold text-slate-800 mb-3">
+            <h1 className="text-2xl md:text-3xl font-extrabold text-slate-800 mb-3">
               {tr3('تواصل معنا', 'İletişime Geçin', 'Contact Us')}
-            </h2>
+            </h1>
             <p className="text-base md:text-lg text-slate-600">
               {tr3('نحن هنا لمساعدتك في أي وقت. لا تتردد في الاتصال بنا.', 'Size her zaman yardımcı olmak için buradayız.', 'We are here to help you anytime. Feel free to contact us.')}
             </p>
@@ -302,7 +314,7 @@ const Contact: React.FC<ContactProps> = ({ lang, currentUser }) => {
                 <i className="fas fa-headset"></i>
               </div>
               <div>
-                <h3 className="font-bold text-slate-800 text-base">{tr3('المحادثة المباشرة والدعم الفني', 'Canlı Destek & İletişim', 'Live Support & Chat')}</h3>
+                <h2 className="font-bold text-slate-800 text-base">{tr3('المحادثة المباشرة والدعم الفني', 'Canlı Destek & İletişim', 'Live Support & Chat')}</h2>
                 <p className="text-slate-500 text-xs mb-1">{tr3('تواصل مباشر ومتابعة لحالة الطلب داخل حسابك', 'Hesabınız üzerinden anlık destek', 'Instant internal support inside your account')}</p>
                 <span className="text-orange-600 font-extrabold block text-sm">
                   {tr3('متاح 24/7 داخل منصتنا', '7/24 Platform İçi Canlı Destek', '24/7 Live Support On Platform')}
@@ -315,7 +327,7 @@ const Contact: React.FC<ContactProps> = ({ lang, currentUser }) => {
                 <i className="fab fa-whatsapp"></i>
               </div>
               <div>
-                <h3 className="font-bold text-slate-800 text-base">{tr3('واتساب المباشر', 'Müşteri WhatsApp', 'Direct WhatsApp')}</h3>
+                <h2 className="font-bold text-slate-800 text-base">{tr3('واتساب المباشر', 'Müşteri WhatsApp', 'Direct WhatsApp')}</h2>
                 <p className="text-slate-500 text-xs mb-1">{tr3('للاستفسارات والطلب الفوري عبر الواتساب', 'Hızlı whatsapp iletişimi için', 'For instant WhatsApp inquiries')}</p>
                 <a href={`https://wa.me/${CONTACT_INFO.whatsapp}`} target="_blank" rel="noopener noreferrer" className="text-emerald-600 font-extrabold hover:underline dir-ltr block text-sm">
                   +{CONTACT_INFO.whatsapp}
@@ -328,7 +340,7 @@ const Contact: React.FC<ContactProps> = ({ lang, currentUser }) => {
                 <i className="fas fa-map-marker-alt"></i>
               </div>
               <div>
-                <h3 className="font-bold text-slate-800 text-base">{tr3('موقعنا', 'Konum', 'Our Location')}</h3>
+                <h2 className="font-bold text-slate-800 text-base">{tr3('موقعنا', 'Konum', 'Our Location')}</h2>
                 <p className="text-slate-500 text-xs mb-1">{tr3('تفضل بزيارتنا في مقر الشركة', 'Ofisimizi ziyaret edin', 'Visit our main office')}</p>
                 <p className="text-slate-700 text-xs font-medium leading-relaxed">{CONTACT_INFO.address}</p>
               </div>
@@ -339,7 +351,7 @@ const Contact: React.FC<ContactProps> = ({ lang, currentUser }) => {
                 <i className="fab fa-instagram"></i>
               </div>
               <div>
-                <h3 className="font-bold text-slate-800 text-base">Instagram</h3>
+                <h2 className="font-bold text-slate-800 text-base">Instagram</h2>
                 <p className="text-slate-500 text-xs mb-1">{tr3('تابع أحدث أعمالنا', 'Çalışmalarımızı takip edin', 'Follow our latest work')}</p>
                 <a href={`https://instagram.com/${CONTACT_INFO.instagram.replace('@', '')}`} target="_blank" rel="noopener noreferrer" className="text-orange-600 font-bold hover:underline dir-ltr block text-sm">
                   {CONTACT_INFO.instagram}
@@ -373,9 +385,9 @@ const Contact: React.FC<ContactProps> = ({ lang, currentUser }) => {
         <div className="bg-white rounded-3xl p-6 sm:p-8 shadow-lg border border-slate-200/80 flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between mb-2 flex-wrap gap-2">
-              <h3 className="text-xl md:text-2xl font-extrabold text-slate-800 flex items-center gap-2">
+              <h2 className="text-xl md:text-2xl font-extrabold text-slate-800 flex items-center gap-2">
                 <span>{tr3('أرسل لنا رسالة مباشرة', 'Bize Doğrudan Mesaj Gönderin', 'Send Us a Direct Message')}</span>
-              </h3>
+              </h2>
               {isDraftSaved && (
                 <span className="text-[11px] bg-emerald-50 text-emerald-700 font-bold px-2.5 py-1 rounded-full border border-emerald-200 inline-flex items-center gap-1 animate-fade-in">
                   <i className="fas fa-cloud text-emerald-600"></i>
@@ -550,7 +562,7 @@ const Contact: React.FC<ContactProps> = ({ lang, currentUser }) => {
                               src={att.previewUrl}
                               alt={att.name}
                               className="w-10 h-10 rounded-lg object-cover border border-slate-200 shrink-0"
-                            />
+                             loading="lazy" decoding="async" width={40} height={40}/>
                           ) : (
                             <div className="w-10 h-10 rounded-lg bg-orange-50 text-orange-600 border border-orange-200/70 flex items-center justify-center shrink-0">
                               {att.type.startsWith('image/') ? (
@@ -578,6 +590,8 @@ const Contact: React.FC<ContactProps> = ({ lang, currentUser }) => {
                   )}
                 </div>
               </div>
+
+
 
               <button
                 type="submit"

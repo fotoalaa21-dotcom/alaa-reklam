@@ -2,11 +2,11 @@ import React, { useState, useEffect } from 'react';
 import { Lang, Employee, EmployeeRole, AdminRole } from '../types';
 import { CONTACT_INFO } from '../constants';
 import { ALL_PERMISSIONS, AdminPermission } from '../utils/permissions';
-import { 
-  listenToEmployees, 
-  saveEmployeeToFirestore, 
-  deleteEmployeeFromFirestore 
-} from '../firebaseService';
+import {
+  listenToEmployees,
+  saveEmployeeToFirestore,
+  deleteEmployeeFromFirestore
+} from '../adminFirebaseService';
 import { auth } from '../firebase';
 import { AdminRBACSecurityTester } from './AdminRBACSecurityTester';
 
@@ -20,10 +20,11 @@ const DEFAULT_EMPLOYEES: Employee[] = [
   {
     id: 'emp_1',
     name: 'علاء المدير العام',
-    email: 'admin@alaareklam.com',
+    email: 'fotoalaa21@gmail.com',
     role: 'super_admin',
     department: 'الإدارة العامة والتنفيذية',
     phone: CONTACT_INFO.phone,
+    telegramChatId: '5452246348',
     isActive: true,
     createdAt: new Date().toISOString()
   },
@@ -31,9 +32,10 @@ const DEFAULT_EMPLOYEES: Employee[] = [
     id: 'emp_2',
     name: 'م. أحمد المصمم والإنتاج',
     email: 'design@alaareklam.com',
-    role: 'production',
+    role: 'designer',
     department: 'قسم التصميم والإنتاج والمطبعة',
     phone: '+90 530 000 00 01',
+    telegramChatId: '',
     isActive: true,
     createdAt: new Date().toISOString()
   },
@@ -44,6 +46,7 @@ const DEFAULT_EMPLOYEES: Employee[] = [
     role: 'sales',
     department: 'المبيعات وخدمة العملاء وPOS',
     phone: '+90 530 000 00 03',
+    telegramChatId: '',
     isActive: true,
     createdAt: new Date().toISOString()
   },
@@ -54,6 +57,7 @@ const DEFAULT_EMPLOYEES: Employee[] = [
     role: 'finance',
     department: 'الإدارة المالية والفواتير',
     phone: '+90 530 000 00 04',
+    telegramChatId: '',
     isActive: true,
     createdAt: new Date().toISOString()
   }
@@ -69,14 +73,40 @@ export const AdminEmployeesRBAC: React.FC<AdminEmployeesRBACProps> = ({ lang, cu
   const [saveError, setSaveError] = useState<string | null>(null);
   const [subTab, setSubTab] = useState<'employees' | 'security_tester'>('employees');
 
+  const syncTelegramStaffToBackend = async (staffList: Employee[]) => {
+    try {
+      const idToken = await auth.currentUser?.getIdToken();
+      if (!idToken) return;
+      await fetch('/api/admin/sync-telegram-staff', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${idToken}`
+        },
+        body: JSON.stringify({
+          employees: staffList.map((emp) => ({
+            id: emp.id,
+            name: emp.name,
+            email: emp.email,
+            phone: emp.phone || '',
+            telegramChatId: (emp.telegramChatId || '').trim(),
+            role: emp.role,
+            department: emp.department || '',
+            isActive: Boolean(emp.isActive)
+          }))
+        })
+      });
+    } catch {
+      // Non-fatal background sync
+    }
+  };
+
   useEffect(() => {
     const unsub = listenToEmployees((list) => {
-      if (list && list.length > 0) {
-        setEmployees(list);
-      } else {
-        setEmployees(DEFAULT_EMPLOYEES);
-      }
+      const effectiveList = list && list.length > 0 ? list : DEFAULT_EMPLOYEES;
+      setEmployees(effectiveList);
       setLoading(false);
+      void syncTelegramStaffToBackend(effectiveList);
     });
     return () => unsub();
   }, []);
@@ -89,6 +119,7 @@ export const AdminEmployeesRBAC: React.FC<AdminEmployeesRBACProps> = ({ lang, cu
       role: 'sales',
       department: '',
       phone: '',
+      telegramChatId: '',
       isActive: true,
       createdAt: new Date().toISOString()
     });
@@ -100,10 +131,19 @@ export const AdminEmployeesRBAC: React.FC<AdminEmployeesRBACProps> = ({ lang, cu
     if (!editingEmployee || !editingEmployee.name || !editingEmployee.email) return;
     setSaving(true);
     try {
+      const cleanedEmployee: Employee = {
+        ...editingEmployee,
+        telegramChatId: (editingEmployee.telegramChatId || '').trim()
+      };
       // 1. Save to Firestore
-      await saveEmployeeToFirestore(editingEmployee);
+      await saveEmployeeToFirestore(cleanedEmployee);
 
-      // 2. Sync Custom Claims on Firebase Auth via backend API
+      // 2. Sync Custom Claims & Telegram Bot Staff Directory on backend API
+      const updatedList = employees.some((emp) => emp.id === cleanedEmployee.id)
+        ? employees.map((emp) => (emp.id === cleanedEmployee.id ? cleanedEmployee : emp))
+        : [...employees, cleanedEmployee];
+      void syncTelegramStaffToBackend(updatedList);
+
       try {
         const idToken = await auth.currentUser?.getIdToken();
         if (idToken) {
@@ -114,8 +154,8 @@ export const AdminEmployeesRBAC: React.FC<AdminEmployeesRBACProps> = ({ lang, cu
               'Authorization': `Bearer ${idToken}`
             },
             body: JSON.stringify({
-              email: editingEmployee.email.trim().toLowerCase(),
-              role: editingEmployee.role
+              email: cleanedEmployee.email.trim().toLowerCase(),
+              role: cleanedEmployee.role
             })
           });
         }
@@ -138,6 +178,8 @@ export const AdminEmployeesRBAC: React.FC<AdminEmployeesRBACProps> = ({ lang, cu
     if (!window.confirm(isAr ? 'هل أنت متأكد من حذف هذا الموظف؟' : 'Bu çalışanı silmek istediğinize emin misiniz?')) return;
     try {
       await deleteEmployeeFromFirestore(id);
+      const remaining = employees.filter((emp) => emp.id !== id);
+      void syncTelegramStaffToBackend(remaining);
     } catch (err) {
       console.error("Error deleting employee:", err);
     }
@@ -291,6 +333,7 @@ export const AdminEmployeesRBAC: React.FC<AdminEmployeesRBACProps> = ({ lang, cu
                 <th className="p-3.5 text-start">{isAr ? 'القسم' : 'Departman'}</th>
                 <th className="p-3.5 text-start">{isAr ? 'الدور والصلاحية' : 'Rol / Yetki'}</th>
                 <th className="p-3.5 text-start">{isAr ? 'الهاتف' : 'Telefon'}</th>
+                <th className="p-3.5 text-start">{isAr ? 'معرّف تيليجرام (Chat ID)' : 'Telegram Chat ID'}</th>
                 <th className="p-3.5 text-start">{isAr ? 'الحالة' : 'Durum'}</th>
                 <th className="p-3.5 text-end">{isAr ? 'الإجراءات' : 'İşlemler'}</th>
               </tr>
@@ -312,6 +355,16 @@ export const AdminEmployeesRBAC: React.FC<AdminEmployeesRBACProps> = ({ lang, cu
                   <td className="p-3.5 text-slate-600 font-medium">{emp.department || '-'}</td>
                   <td className="p-3.5">{getRoleBadge(emp.role)}</td>
                   <td className="p-3.5 text-slate-600 font-mono text-[11px]">{emp.phone || '-'}</td>
+                  <td className="p-3.5">
+                    {emp.telegramChatId ? (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-sky-50 text-sky-700 border border-sky-200">
+                        <i className="fab fa-telegram-plane"></i>
+                        {emp.telegramChatId}
+                      </span>
+                    ) : (
+                      <span className="text-[10px] text-slate-400">{isAr ? 'غير مربوط' : 'Bağlı değil'}</span>
+                    )}
+                  </td>
                   <td className="p-3.5">
                     <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${emp.isActive ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-500'}`}>
                       {emp.isActive ? (isAr ? 'نشط' : 'Aktif') : (isAr ? 'معطل' : 'Pasif')}
@@ -352,7 +405,7 @@ export const AdminEmployeesRBAC: React.FC<AdminEmployeesRBACProps> = ({ lang, cu
       {/* Employee Modal */}
       {isModalOpen && editingEmployee && (
         <div className="fixed inset-0 bg-black/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl p-6 max-w-md w-full shadow-2xl space-y-4 text-start">
+          <div className="bg-white rounded-3xl p-6 max-w-md w-full shadow-2xl space-y-4 text-start max-h-[92vh] overflow-y-auto">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <h3 className="text-base font-black text-slate-900">
                 {editingEmployee.name ? (isAr ? 'تعديل بيانات موظف' : 'Çalışanı Düzenle') : (isAr ? 'إضافة موظف جديد' : 'Yeni Çalışan')}
@@ -375,7 +428,7 @@ export const AdminEmployeesRBAC: React.FC<AdminEmployeesRBACProps> = ({ lang, cu
               </div>
 
               <div>
-                <label className="text-slate-700 font-bold block mb-1">{isAr ? 'البريد الإلكتروني' : 'E-posta'}</label>
+                <label className="text-slate-700 font-bold block mb-1">{isAr ? 'البريد الإلكتروني (لدخول لوحة الإدارة)' : 'E-posta'}</label>
                 <input
                   type="email"
                   required
@@ -394,11 +447,12 @@ export const AdminEmployeesRBAC: React.FC<AdminEmployeesRBACProps> = ({ lang, cu
                     className="w-full px-3 py-2 border border-slate-300 rounded-xl focus:border-purple-500 focus:outline-none bg-white font-bold"
                   >
                     <option value="super_admin">👑 {isAr ? 'مدير عام (Super Admin)' : 'Genel Müdür'}</option>
+                    <option value="sales">💼 {isAr ? 'موظف مبيعات (Sales)' : 'Satış'}</option>
                     <option value="cashier">💼 {isAr ? 'كاشير ومبيعات (Cashier / POS)' : 'Kasiyer & POS'}</option>
-                    <option value="sales">💼 {isAr ? 'مبيعات (Sales)' : 'Satış'}</option>
-                    <option value="production">🏭 {isAr ? 'الإنتاج والمطبعة (Production)' : 'Üretim & Baskı'}</option>
+                    <option value="designer">🎨 {isAr ? 'مصمم جرافيك (Designer)' : 'Tasarımcı'}</option>
+                    <option value="production">🏭 {isAr ? 'مسؤول المطبعة والإنتاج (Production)' : 'Üretim & Baskı'}</option>
+                    <option value="support">🎧 {isAr ? 'دعم فني وخدمة عملاء (Support)' : 'Müşteri Hizmetleri'}</option>
                     <option value="finance">💰 {isAr ? 'المالية والحسابات (Finance)' : 'Finans & Muhasebe'}</option>
-                    <option value="support">🎧 {isAr ? 'الدعم الفني والعملاء (Support)' : 'Müşteri Hizmetleri'}</option>
                     <option value="content_manager">📝 {isAr ? 'إدارة المنتجات والمحتوى (Content)' : 'İçerik Yöneticisi'}</option>
                     <option value="warehouse">📦 {isAr ? 'المستودع والمخزون (Warehouse)' : 'Depo & Lojistik'}</option>
                     <option value="viewer">👁️ {isAr ? 'مشاهد فقط (Viewer)' : 'Görüntüleyici'}</option>
@@ -414,6 +468,21 @@ export const AdminEmployeesRBAC: React.FC<AdminEmployeesRBACProps> = ({ lang, cu
                     className="w-full px-3.5 py-2 border border-slate-300 rounded-xl focus:border-purple-500 focus:outline-none font-mono"
                   />
                 </div>
+              </div>
+
+              <div>
+                <label className="text-slate-700 font-bold block mb-1 flex items-center justify-between">
+                  <span><i className="fab fa-telegram-plane text-sky-600 me-1"></i>{isAr ? 'معرّف تيليجرام الموظف (Telegram Chat ID)' : 'Telegram Chat ID'}</span>
+                  <span className="text-[10px] text-slate-400 font-normal">{isAr ? 'يرسل الموظف /myid في البوت لمعرفة رقمه' : 'Botta /myid yazarak öğrenilir'}</span>
+                </label>
+                <input
+                  type="text"
+                  dir="ltr"
+                  value={editingEmployee.telegramChatId || ''}
+                  onChange={(e) => setEditingEmployee({ ...editingEmployee, telegramChatId: e.target.value })}
+                  placeholder="مثال: 5452246348"
+                  className="w-full px-3.5 py-2 border border-sky-200 bg-sky-50/40 rounded-xl focus:border-sky-500 focus:outline-none font-mono"
+                />
               </div>
 
               <div>

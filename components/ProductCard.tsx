@@ -1,8 +1,8 @@
-import React, { useState, useEffect, useMemo, memo } from 'react';
+import React, { useState, useMemo, memo } from 'react';
 import { Lang, Product, CartItem, User } from '../types';
 import { getProductRatingData } from '../ratings';
 import { useCurrency } from '../CurrencyContext';
-import { getOptimizedImageUrl } from '../utils/cloudinary';
+import { getOptimizedImageUrl, getResponsiveImageSrcSet } from '../utils/cloudinary';
 import { getProductName } from '../src/utils/translations';
 import { getProductDefaultImage, isPlaceholderImage, NO_IMAGE_PLACEHOLDER_SVG } from '../utils/productImageHelper';
 import { getProductDisplayOldPrice } from '../utils/productPricingHelper';
@@ -49,7 +49,6 @@ const ProductCard: React.FC<ProductCardProps> = ({
   const variantsCount = Array.isArray(product.variants) ? product.variants.length : 0;
   const requiresSpecs = variantsCount > 0 || product.pricingMode === 'area';
 
-  // Calculate price display: use the FIRST variant's price (matching table order & ProductPage default)
   let basePrice = 0;
   if (variantsCount > 0) {
     const firstPricedVariant = product.variants!.find(
@@ -65,14 +64,16 @@ const ProductCard: React.FC<ProductCardProps> = ({
   }
 
   const formattedBase = formatPrice(basePrice);
-  // Selective old strikethrough price — ONLY for qualifying best-sellers & commercial offers
   const displayOldPrice = getProductDisplayOldPrice(product, basePrice);
   const formattedOldPrice = displayOldPrice ? formatPrice(displayOldPrice) : '';
 
   const productImage = getProductDefaultImage(product);
   const displayImgSrc = hasRealImage
-    ? getOptimizedImageUrl(productImage, { width: 500, quality: 'auto', crop: 'limit' })
+    ? getOptimizedImageUrl(productImage, { width: 520, quality: 'auto', crop: 'limit' })
     : productImage;
+  const displayImgSrcSet = hasRealImage
+    ? getResponsiveImageSrcSet(productImage, [320, 520, 760], { crop: 'limit' })
+    : undefined;
   const productUrl = getProductUrl(product, lang);
 
   const handleImageError = (e: React.SyntheticEvent<HTMLImageElement, Event>) => {
@@ -119,82 +120,87 @@ const ProductCard: React.FC<ProductCardProps> = ({
       onClick={handleCardClick}
       onMouseEnter={prefetchProductPage}
       onTouchStart={prefetchProductPage}
-      className="bg-white border border-slate-200/90 hover:border-orange-400/70 rounded-2xl p-2.5 shadow-2xs hover:shadow-md transition duration-200 flex flex-col justify-between relative group cursor-pointer no-underline text-inherit h-full product-card"
+      className="bg-white border border-zinc-200/90 hover:border-zinc-300 rounded-2xl p-3 flex flex-col justify-between relative group cursor-pointer no-underline text-inherit h-full product-card"
     >
-      {/* Heart Favorite Button (Top End) */}
-      {toggleFavorite && (
-        <button
-          type="button"
-          aria-label={isAr ? 'إضافة إلى المفضلة' : lang === 'en' ? 'Toggle Favorite' : 'Favorilere Ekle'}
-          onClick={(e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            toggleFavorite(product.id);
-          }}
-          className="absolute top-3 end-3 w-7 h-7 rounded-full bg-white/95 backdrop-blur-xs border border-slate-200 shadow-xs flex items-center justify-center text-slate-400 hover:text-rose-500 hover:scale-105 transition z-20 cursor-pointer"
-          title={isAr ? 'إضافة للمفضلة' : lang === 'en' ? 'Add to Favorites' : 'Favorilere Ekle'}
-        >
-          <i className={`${isFavorite ? 'fas text-rose-500' : 'far text-slate-400'} fa-heart text-xs`}></i>
-        </button>
-      )}
-
       <div>
-        {/* Clean Square Thumbnail Frame (Approved Card Layout) */}
-        <div className="aspect-square rounded-xl bg-slate-50 overflow-hidden mb-2 relative">
+        {/* Product Photography Stage — Full-Bleed Square Frame (Fills 100% Top-to-Bottom, Zero White Gap) */}
+        <div className="aspect-square w-full rounded-xl bg-zinc-100 overflow-hidden mb-3 relative border border-zinc-100 p-0">
           <img
             src={displayImgSrc}
+            srcSet={displayImgSrcSet}
+            sizes="(max-width: 640px) 46vw, (max-width: 1024px) 30vw, 260px"
+            width={520}
+            height={520}
             alt={getProductName(product, lang)}
             onError={handleImageError}
             referrerPolicy="no-referrer"
             loading="lazy"
             decoding="async"
-            className={`w-full h-full ${hasRealImage ? 'object-contain p-1.5' : 'object-cover'} group-hover:scale-105 transition duration-300 select-none`}
+            className="w-full h-full object-cover object-center block group-hover:scale-[1.03] transition-transform duration-200 ease-out select-none"
           />
 
-          {/* Top-Start Synced Promotional Badges (Single Source of Truth) */}
-          <div className="absolute top-1.5 start-1.5 z-10 max-w-[calc(100%-2.5rem)] pointer-events-none">
-            <ProductPromoBadgesStack product={product} lang={lang} size="sm" maxBadges={2} />
+          {/* Single Restrained Promo Tag (Strictly Inside Image Bounds) */}
+          <div className="absolute top-2.5 start-2.5 z-10 max-w-[calc(100%-3.75rem)] pointer-events-none">
+            <ProductPromoBadgesStack product={product} lang={lang} size="sm" maxBadges={1} />
           </div>
+
+          {/* Favorite Heart Control (Strictly Inside Image Bounds with Frosted Surface) */}
+          {toggleFavorite && (
+            <button
+              type="button"
+              aria-label={isAr ? 'إضافة إلى المفضلة' : lang === 'en' ? 'Toggle Favorite' : 'Favorilere Ekle'}
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                toggleFavorite(product.id);
+              }}
+              className="absolute top-2.5 end-2.5 w-9 h-9 rounded-full bg-white/92 backdrop-blur-md border border-zinc-200/80 shadow-xs flex items-center justify-center text-zinc-600 hover:text-rose-600 hover:border-rose-200 active:scale-90 transition-all duration-150 z-20 cursor-pointer"
+              title={isAr ? 'إضافة للمفضلة' : lang === 'en' ? 'Add to Favorites' : 'Favorilere Ekle'}
+            >
+              <i className={`${isFavorite ? 'fas text-rose-500' : 'far text-zinc-600'} fa-heart text-sm`}></i>
+            </button>
+          )}
         </div>
 
-        {/* Product Name */}
-        <h3 className="text-[11px] font-semibold text-slate-800 line-clamp-2 leading-[1.4] mb-1 group-hover:text-orange-600 transition min-h-[2.8em] text-start">
+        {/* Product Title — Legible Retail Scale */}
+        <h3
+          title={getProductName(product, lang)}
+          className="text-[13px] sm:text-[14px] font-semibold text-zinc-900 line-clamp-2 leading-[1.45] mb-1.5 group-hover:text-orange-600 transition-colors duration-150 min-h-[2.9em] text-start"
+        >
           {getProductName(product, lang)}
         </h3>
 
-        {/* Compact Star Rating Row — shown only when product has real/popular reviews */}
-        <div className="flex items-center gap-1 text-[9.5px] mb-1.5 min-h-[15px]">
+        {/* Quiet Inline Rating Metadata */}
+        <div className="flex items-center gap-1.5 text-xs mb-2 min-h-[18px]">
           {ratingData?.count > 0 && (
             <>
-              <div className="flex text-amber-400">
-                <i className="fas fa-star text-[9px]"></i>
-              </div>
-              <span className="font-bold text-slate-700 text-[9.5px] font-mono">
+              <i className="fas fa-star text-amber-500 text-[11px]" aria-hidden="true"></i>
+              <span className="font-semibold text-zinc-800 font-mono tabular-nums">
                 {ratingData.average.toFixed(1)}
               </span>
-              <span className="text-slate-400 text-[9.5px] font-mono">({ratingData.count})</span>
+              <span className="text-zinc-500 font-mono tabular-nums">({ratingData.count})</span>
             </>
           )}
         </div>
       </div>
 
-      {/* Price & Full-Width Add-to-Cart Button */}
-      <div className="pt-1.5 border-t border-slate-100 mt-auto">
-        <div className="flex items-baseline justify-start gap-1.5 mb-1.5 flex-wrap">
+      {/* Price Baseline & Action */}
+      <div className="pt-2.5 border-t border-zinc-100 mt-auto">
+        <div className="flex items-baseline justify-start gap-2 mb-2.5 flex-wrap">
           {basePrice > 0 ? (
             <>
-              <span dir="ltr" className="text-[11.5px] sm:text-[12.5px] font-extrabold text-orange-600 font-mono">
+              <span dir="ltr" className="text-[14px] sm:text-[15.5px] font-bold text-zinc-900 font-mono tabular-nums">
                 {formattedBase}
               </span>
               {displayOldPrice && displayOldPrice > basePrice && (
-                <span dir="ltr" className="text-[9.5px] text-slate-400 line-through font-mono">
+                <span dir="ltr" className="text-xs text-zinc-400 line-through font-mono tabular-nums">
                   {formattedOldPrice}
                 </span>
               )}
             </>
           ) : (
-            <span className="text-[10.5px] font-bold text-slate-500">
-              {isAr ? 'حسب الطلب' : lang === 'en' ? 'Quote' : 'Fiyat Sorun'}
+            <span className="text-xs font-semibold text-zinc-600">
+              {isAr ? 'حسب الطلب' : lang === 'en' ? 'Custom Quote' : 'Fiyat Sorun'}
             </span>
           )}
         </div>
@@ -202,18 +208,20 @@ const ProductCard: React.FC<ProductCardProps> = ({
         <button
           type="button"
           onClick={handleCartClick}
-          className={`w-full py-1 px-2 rounded-lg border text-[10px] font-bold transition cursor-pointer flex items-center justify-center gap-1.5 active:scale-98 ${
+          className={`w-full min-h-[40px] py-2 px-3 rounded-xl border text-xs font-semibold transition-all duration-150 active:scale-[0.98] cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap ${
             justAdded
               ? 'bg-emerald-600 text-white border-emerald-600'
-              : 'bg-orange-50 hover:bg-orange-600 text-orange-700 hover:text-white border-orange-200'
+              : 'bg-zinc-50 hover:bg-orange-600 text-zinc-800 hover:text-white border-zinc-200 hover:border-orange-600'
           }`}
           title={isAr ? 'إضافة إلى السلة' : lang === 'en' ? 'Add to Cart' : 'Sepete Ekle'}
         >
-          <i className={`fas ${justAdded ? 'fa-check' : 'fa-shopping-cart'} text-[10px]`}></i>
+          <i className={`fas ${justAdded ? 'fa-check' : 'fa-shopping-bag'} text-xs`}></i>
           <span>
             {justAdded
               ? (isAr ? 'تمت الإضافة' : lang === 'en' ? 'Added' : 'Eklendi')
-              : (isAr ? 'إضافة إلى السلة' : lang === 'en' ? 'Add to Cart' : 'Sepete Ekle')}
+              : requiresSpecs
+                ? (isAr ? 'اختر المواصفات' : lang === 'en' ? 'Select Options' : 'Seçenekleri Gör')
+                : (isAr ? 'إضافة للسلة' : lang === 'en' ? 'Add to Cart' : 'Sepete Ekle')}
           </span>
         </button>
       </div>

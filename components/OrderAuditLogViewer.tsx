@@ -88,7 +88,7 @@ export const OrderAuditLogViewer: React.FC<OrderAuditLogViewerProps> = ({
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
             placeholder={lang === 'ar' ? 'ابحث برقم الطلب، اسم المنفذ، أو الإجراء...' : 'Sipariş No veya kullanıcı ile ara...'}
-            className="w-full pl-9 rtl:pl-3 rtl:pr-9 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold focus:outline-hidden focus:ring-2 focus:ring-amber-500/20"
+            className="w-full ps-9 rtl:pl-3 rtl:pr-9 pe-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold focus:outline-hidden focus:ring-2 focus:ring-amber-500/20"
           />
         </div>
 
@@ -106,7 +106,7 @@ export const OrderAuditLogViewer: React.FC<OrderAuditLogViewerProps> = ({
             onClick={() => setFilterType('webhook')}
             className={`py-1.5 px-3 rounded-lg text-xs font-black transition cursor-pointer ${filterType === 'webhook' ? 'bg-amber-500 text-slate-950 font-black shadow-xs' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}
           >
-            <i className="fas fa-bolt text-[10px] ml-1"></i>
+            <i className="fas fa-bolt text-[10px] ms-1"></i>
             {lang === 'ar' ? 'تعديلات الـ Webhook تلقائياً' : 'Webhook Değişiklikleri'}
           </button>
 
@@ -115,7 +115,7 @@ export const OrderAuditLogViewer: React.FC<OrderAuditLogViewerProps> = ({
             onClick={() => setFilterType('admin')}
             className={`py-1.5 px-3 rounded-lg text-xs font-black transition cursor-pointer ${filterType === 'admin' ? 'bg-amber-500 text-slate-950 font-black shadow-xs' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}
           >
-            <i className="fas fa-user-shield text-[10px] ml-1"></i>
+            <i className="fas fa-user-shield text-[10px] ms-1"></i>
             {lang === 'ar' ? 'تعديلات الفريق الإداري' : 'Yönetici Değişiklikleri'}
           </button>
 
@@ -124,7 +124,7 @@ export const OrderAuditLogViewer: React.FC<OrderAuditLogViewerProps> = ({
             onClick={() => setFilterType('whatsapp')}
             className={`py-1.5 px-3 rounded-lg text-xs font-black transition cursor-pointer ${filterType === 'whatsapp' ? 'bg-emerald-600 text-white font-black shadow-xs' : 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100'}`}
           >
-            <i className="fab fa-whatsapp text-xs ml-1"></i>
+            <i className="fab fa-whatsapp text-xs ms-1"></i>
             {lang === 'ar' ? 'إشعارات واتساب' : 'WhatsApp Bildirimleri'}
           </button>
         </div>

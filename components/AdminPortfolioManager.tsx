@@ -1,11 +1,13 @@
 import React, { useState, useEffect } from 'react';
 import { Lang, PortfolioItem } from '../types';
-import { 
-  listenToPortfolio, 
-  savePortfolioItemToFirestore, 
-  deletePortfolioItemFromFirestore, 
-  DEFAULT_PORTFOLIO_ITEMS 
+import {
+  listenToPortfolio,
+  DEFAULT_PORTFOLIO_ITEMS
 } from '../firebaseService';
+import {
+  savePortfolioItemToFirestore,
+  deletePortfolioItemFromFirestore
+} from '../adminFirebaseService';
 import { uploadToCloudinary } from '../utils/cloudinary';
 import { authFetch } from '../utils/authFetch';
 import { getSafeImageSrc } from '../utils/productImageHelper';
@@ -537,7 +539,7 @@ export const AdminPortfolioManager: React.FC<AdminPortfolioManagerProps> = ({
                       alt={item.titleAr}
                       className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                       loading="lazy"
-                    />
+                     decoding="async" width={400} height={400}/>
 
                     {/* Gradient shade */}
                     <div className="absolute inset-0 bg-gradient-to-t from-slate-950/70 via-transparent to-transparent opacity-60 group-hover:opacity-80 transition-opacity"></div>
@@ -573,7 +575,7 @@ export const AdminPortfolioManager: React.FC<AdminPortfolioManagerProps> = ({
                     {item.clientName && (
                       <div className="absolute bottom-3 right-3 rtl:right-3 rtl:left-auto ltr:left-3 ltr:right-auto max-w-[80%]">
                         <span className="px-2.5 py-1 rounded-lg bg-slate-950/80 backdrop-blur-md text-amber-300 text-[10px] font-black truncate block">
-                          <i className="fas fa-user-tie text-[11px] mr-1 rtl:ml-1 rtl:mr-0"></i>
+                          <i className="fas fa-user-tie text-[11px] me-1 rtl:ml-1 rtl:mr-0"></i>
                           {item.clientName}
                         </span>
                       </div>
@@ -697,7 +699,7 @@ export const AdminPortfolioManager: React.FC<AdminPortfolioManagerProps> = ({
                   </div>
                   {(aiImageBase64 || imageUrl) && (
                     <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md">
-                      <i className="fas fa-eye mr-1 rtl:ml-1 rtl:mr-0"></i>
+                      <i className="fas fa-eye me-1 rtl:ml-1 rtl:mr-0"></i>
                       {isAr ? 'سيتم تحليل الصورة أيضاً' : 'Görsel de analiz edilecek'}
                     </span>
                   )}
@@ -881,7 +883,7 @@ export const AdminPortfolioManager: React.FC<AdminPortfolioManagerProps> = ({
                 {/* Instant Image Preview */}
                 {imageUrl?.trim() && (
                   <div className="mt-2 relative rounded-xl overflow-hidden border border-slate-200 aspect-[16/9] max-h-48 bg-slate-900/5">
-                    <img src={imageUrl.trim()} alt="Preview" className="w-full h-full object-cover" />
+                    <img src={imageUrl.trim()} alt="Preview" className="w-full h-full object-cover"  loading="lazy" decoding="async" width={400} height={400}/>
                     <button
                       type="button"
                       onClick={() => setImageUrl('')}
@@ -972,7 +974,7 @@ export const AdminPortfolioManager: React.FC<AdminPortfolioManagerProps> = ({
                 src={getSafeImageSrc(previewModalItem.imageUrl)}
                 alt={previewModalItem.titleAr}
                 className="w-full h-full object-contain"
-              />
+               loading="lazy" decoding="async" width={400} height={400}/>
               <button
                 type="button"
                 onClick={() => setPreviewModalItem(null)}
@@ -990,7 +992,7 @@ export const AdminPortfolioManager: React.FC<AdminPortfolioManagerProps> = ({
                   </h3>
                   {previewModalItem.clientName && (
                     <p className="text-xs text-amber-400 font-bold mt-1">
-                      <i className="fas fa-user-tie mr-1 rtl:ml-1 rtl:mr-0"></i>
+                      <i className="fas fa-user-tie me-1 rtl:ml-1 rtl:mr-0"></i>
                       {previewModalItem.clientName}
                     </p>
                   )}
@@ -1006,7 +1008,7 @@ export const AdminPortfolioManager: React.FC<AdminPortfolioManagerProps> = ({
                     }}
                     className="px-3.5 py-1.5 rounded-xl bg-amber-500 text-slate-950 text-xs font-bold hover:bg-amber-400"
                   >
-                    <i className="fas fa-edit mr-1 rtl:ml-1 rtl:mr-0"></i>
+                    <i className="fas fa-edit me-1 rtl:ml-1 rtl:mr-0"></i>
                     {isAr ? 'تعديل' : 'Düzenle'}
                   </button>
                 </div>

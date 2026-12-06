@@ -1,6 +1,7 @@
 import { CuratedBundle, Product, CartItem } from '../types';
 import { db } from '../firebase';
-import { collection, doc, setDoc, deleteDoc, onSnapshot, getDocs } from 'firebase/firestore';
+import { collection, doc, setDoc, deleteDoc, onSnapshot, getDocs, query, limit } from 'firebase/firestore';
+import { isFirestoreQuotaError, isFirestoreQuotaExhaustedNow, warnFirestoreQuotaOnce } from '../firebaseService';
 
 export const BUNDLES_COLLECTION = 'curated_bundles';
 export const LOCAL_BUNDLES_KEY = 'alaa_curated_bundles_cache';
@@ -97,8 +98,13 @@ let sharedCuratedBundlesUnsub: (() => void) | null = null;
 
 function ensureSharedCuratedBundlesListener() {
   if (sharedCuratedBundlesUnsub) return;
+  if (isFirestoreQuotaExhaustedNow()) {
+    const fallback = cachedCuratedBundles ?? getLocalBundles();
+    curatedBundlesSubscribers.forEach((cb) => cb(fallback));
+    return;
+  }
   try {
-    const colRef = collection(db, BUNDLES_COLLECTION);
+    const colRef = query(collection(db, BUNDLES_COLLECTION), limit(50));
     sharedCuratedBundlesUnsub = onSnapshot(
       colRef,
       (snapshot) => {
@@ -122,7 +128,12 @@ function ensureSharedCuratedBundlesListener() {
         }
       },
       (err) => {
-        console.warn('Firestore curated bundles listener warning:', err);
+        sharedCuratedBundlesUnsub = null;
+        if (isFirestoreQuotaError(err)) {
+          warnFirestoreQuotaOnce('curated_bundles');
+        } else {
+          console.warn('Firestore curated bundles listener warning:', err);
+        }
         const fallback = cachedCuratedBundles ?? getLocalBundles();
         curatedBundlesSubscribers.forEach((cb) => cb(fallback));
       }

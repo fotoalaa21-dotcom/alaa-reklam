@@ -90,7 +90,7 @@ export function MarqueeAlongSvgPath({
         {/* ROW 1: Moving Left-to-Right */}
         <div className="flex overflow-hidden [mask-image:linear-gradient(to_right,transparent,black_8%,black_92%,transparent)]">
           <motion.div
-            className="flex shrink-0 items-center gap-3 sm:gap-4 pr-4"
+            className="flex shrink-0 items-center gap-3 sm:gap-4 pe-4"
             animate={{ x: isAr ? ["0%", "50%"] : ["0%", "-50%"] }}
             transition={{
               ease: "linear",
@@ -125,7 +125,7 @@ export function MarqueeAlongSvgPath({
         {/* ROW 2: Moving Right-to-Left (Reverse Direction) */}
         <div className="flex overflow-hidden [mask-image:linear-gradient(to_right,transparent,black_8%,black_92%,transparent)]">
           <motion.div
-            className="flex shrink-0 items-center gap-3 sm:gap-4 pr-4"
+            className="flex shrink-0 items-center gap-3 sm:gap-4 pe-4"
             animate={{ x: isAr ? ["-50%", "0%"] : ["-50%", "0%"] }}
             transition={{
               ease: "linear",

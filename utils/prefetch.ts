@@ -24,6 +24,9 @@ function prefetchOnce(key: string, loader: () => Promise<unknown>): void {
   });
 }
 
+export const prefetchShopSection = () =>
+  prefetchOnce('ShopSection', () => import('../components/ShopSection'));
+
 export const prefetchProductPage = () =>
   prefetchOnce('ProductPage', () => import('../components/ProductPage'));
 
@@ -76,8 +79,9 @@ export const prefetchAdminDashboard = () =>
   prefetchOnce('AdminDashboard', () => import('../components/AdminDashboard'));
 
 /**
- * Quietly warms the primary storefront route chunks during browser idle time after initial render
- * so the user's page transitions and first product click open with zero chunk-download delay.
+ * Lightly warms only the two most common next-click chunks (Shop + ProductPage)
+ * well after initial paint & interaction, avoiding CPU/network contention.
+ * All other pages are prefetched on hover/touch intent.
  */
 export function scheduleIdleStorefrontPrefetch(): () => void {
   if (typeof window === 'undefined' || shouldSkipPrefetch()) return () => {};
@@ -92,7 +96,7 @@ export function scheduleIdleStorefrontPrefetch(): () => void {
   const scheduleStep = (fn: () => void, delayMs: number) => {
     const t = window.setTimeout(() => {
       if (typeof ric === 'function') {
-        const id = ric(fn, { timeout: 3000 });
+        const id = ric(fn, { timeout: 4000 });
         idleIds.push(id);
       } else {
         fn();
@@ -101,28 +105,15 @@ export function scheduleIdleStorefrontPrefetch(): () => void {
     timers.push(t);
   };
 
-  // Tier 1: Product detail & homepage lazy sections
   scheduleStep(() => {
+    prefetchShopSection();
     prefetchProductPage();
-    prefetchHomePortfolioShowcase();
-    prefetchFAQPage();
   }, 1200);
 
-  // Tier 2: High-traffic navigation pages (Cart, Favorites, Profile)
   scheduleStep(() => {
-    prefetchCartPage();
-    prefetchFavoritesPage();
     prefetchProfilePage();
+    prefetchCartPage();
   }, 2400);
-
-  // Tier 3: Informational & utility pages (About, Contact, Portfolio, Tracking, Checkout)
-  scheduleStep(() => {
-    prefetchAboutPage();
-    prefetchContactPage();
-    prefetchPortfolioPage();
-    prefetchTrackingPage();
-    prefetchCheckout();
-  }, 3800);
 
   return () => {
     timers.forEach((t) => window.clearTimeout(t));
@@ -131,4 +122,5 @@ export function scheduleIdleStorefrontPrefetch(): () => void {
     }
   };
 }
+
 

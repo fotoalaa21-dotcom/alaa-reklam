@@ -3,7 +3,17 @@ import { downloadFile } from './downloadHelper';
 import { authFetch } from './authFetch';
 import { Product, Variant, Category, Order, User } from '../types';
 import { CATEGORIES, PRODUCTS_DB } from '../constants';
-import { saveProductsBatchToFirestore, saveProductToFirestore, deleteProductFromFirestore, deleteCategoryProductsFromFirestore } from '../firebaseService';
+import {
+  saveProductsBatchToFirestore,
+  saveProductToFirestore,
+  isFirestoreQuotaExhaustedNow,
+  pushCatalogSnapshotToServer
+} from '../firebaseService';
+import { saveProductsToIdb } from './productsIdbCache';
+import {
+  deleteProductFromFirestore,
+  deleteCategoryProductsFromFirestore
+} from '../adminFirebaseService';
 import { lookupDynamicCategoryAlias } from './categoryTreeSync';
 import { getProductSubFolderTitleAr } from './productFolderGrouping';
 
@@ -67,7 +77,10 @@ export const resolveEnrichedSubCatTreePath = (p: Product): string => {
     if (raw.includes('كروت العمل الذكية التفاعلية (NFC)')) {
       return catNameAr || 'بطاقات العمل والكروت';
     }
-    const cleanPrimary = segments[0] || raw || catNameAr;
+    const isUnifiedUmbrella2Cat = [5, 29, 30, 31, 6, 32, 33, 34].includes(primaryCatId);
+    const cleanPrimary = (isUnifiedUmbrella2Cat && catNameAr)
+      ? catNameAr
+      : (segments[0] || raw || catNameAr);
     const validSecondary = segments.slice(1).filter((seg) => {
       const cid = inferCategoryIdFromSubCat(seg);
       return Boolean(cid && cid > 0 && cid !== primaryCatId);
@@ -3488,11 +3501,13 @@ export const processProductImport = async (
     PRODUCTS_DB.push(...finalProdsToSave);
 
     try {
-      localStorage.setItem('alaa_cached_products', JSON.stringify(PRODUCTS_DB));
       localStorage.setItem('alaa_last_sync_timestamp', String(Date.now()));
     } catch (e) {}
 
-    if (changedProducts.length > 0) {
+    void saveProductsToIdb(finalProdsToSave);
+    void pushCatalogSnapshotToServer(finalProdsToSave);
+
+    if (changedProducts.length > 0 && !isFirestoreQuotaExhaustedNow()) {
       try {
         await saveProductsBatchToFirestore(changedProducts);
       } catch (fsErr) {
@@ -3789,18 +3804,23 @@ export const syncAndApplyGoogleSheet = async (
       PRODUCTS_DB.push(...finalProdsToSave);
 
       try {
-        localStorage.setItem('alaa_cached_products', JSON.stringify(PRODUCTS_DB));
         localStorage.setItem('alaa_last_sync_timestamp', String(Date.now()));
       } catch (e) {}
 
-      // G. Incremental Firestore write: Save ONLY the changed/new products!
-      if (changedProducts.length > 0) {
+      // Persist immediately to IndexedDB & server RAM/disk snapshot so ALL visitors see products with 0 Firestore reads!
+      void saveProductsToIdb(finalProdsToSave);
+      void pushCatalogSnapshotToServer(finalProdsToSave);
+
+      // G. Incremental Firestore write: Save ONLY the changed/new products when Firestore quota is available
+      if (changedProducts.length > 0 && !isFirestoreQuotaExhaustedNow()) {
         try {
           await saveProductsBatchToFirestore(changedProducts);
           console.log(`✅ [IncrementalSync] Successfully saved ${changedProducts.length} changed products to Firestore.`);
         } catch (fsErr) {
           console.warn('Firestore incremental batch save note:', fsErr);
         }
+      } else if (changedProducts.length > 0) {
+        console.warn(`⚠️ [IncrementalSync] Firestore quota cooldown active — serving ${finalProdsToSave.length} synced products from IndexedDB & server cache.`);
       } else {
         console.log(`⚡ [IncrementalSync] 0 products changed compared to Firestore. Skipped unnecessary database writes.`);
       }

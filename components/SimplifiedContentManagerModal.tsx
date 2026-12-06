@@ -1,7 +1,13 @@
 import React, { useState, useRef } from 'react';
 import { Product, User, Lang } from '../types';
 import { CATEGORIES } from '../constants';
-import { saveProductToFirestore, saveActivityLogToFirestore, uploadBase64ToStorage } from '../firebaseService';
+import {
+  saveProductToFirestore
+} from '../firebaseService';
+import {
+  saveActivityLogToFirestore,
+  uploadBase64ToStorage
+} from '../adminFirebaseService';
 
 interface SimplifiedContentManagerModalProps {
   isOpen: boolean;
@@ -221,7 +227,7 @@ export const SimplifiedContentManagerModal: React.FC<SimplifiedContentManagerMod
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <h3 className="text-base sm:text-lg font-black text-white leading-tight">
+                <h3 className="text-base sm:text-lg font-black text-white leading-snug">
                   {isAr ? '📝 واجهة إدخال مدير المحتوى المبسطة' : '📝 İçerik Yöneticisi Hızlı Ürün Girişi'}
                 </h3>
                 <span className="bg-indigo-500/30 text-indigo-200 border border-indigo-400/40 text-[10px] font-black px-2 py-0.5 rounded-full uppercase">
@@ -470,7 +476,7 @@ export const SimplifiedContentManagerModal: React.FC<SimplifiedContentManagerMod
                       src={imagePreview} 
                       alt="AI Draft Preview" 
                       className="w-full h-full object-cover"
-                    />
+                     loading="lazy" decoding="async" width={400} height={400}/>
                     <div className="absolute inset-0 bg-slate-900/40 opacity-0 group-hover:opacity-100 transition flex items-center justify-center gap-2">
                       <button
                         type="button"

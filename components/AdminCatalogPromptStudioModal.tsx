@@ -842,7 +842,7 @@ export const AdminCatalogPromptStudioModal: React.FC<AdminCatalogPromptStudioMod
                                 src={att.previewUrl}
                                 alt={att.name}
                                 className="w-16 h-16 rounded-lg object-cover border border-white/20"
-                              />
+                               loading="lazy" decoding="async" width={64} height={64}/>
                             ) : (
                               <span
                                 key={i}
@@ -1049,7 +1049,7 @@ export const AdminCatalogPromptStudioModal: React.FC<AdminCatalogPromptStudioMod
                       className="flex items-center gap-2 bg-white border border-slate-200 rounded-xl p-1.5 pe-2.5 text-xs"
                     >
                       {att.previewUrl ? (
-                        <img src={att.previewUrl} alt={att.name} className="w-8 h-8 rounded-lg object-cover" />
+                        <img src={att.previewUrl} alt={att.name} className="w-8 h-8 rounded-lg object-cover"  loading="lazy" decoding="async" width={32} height={32}/>
                       ) : (
                         <Paperclip className="w-4 h-4 text-orange-600 ms-1" />
                       )}

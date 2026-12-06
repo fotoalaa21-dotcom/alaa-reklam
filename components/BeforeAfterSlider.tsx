@@ -1,5 +1,11 @@
 import React, { useState, useRef, useCallback, useEffect } from 'react';
 import { Lang } from '../types';
+import beforeFacadeRawImg from '../src/assets/images/before_facade_raw_1796294374351.jpg';
+import afterFacadeLedImg from '../src/assets/images/after_facade_led_1796294372302.jpg';
+import beforeCardsPlainImg from '../src/assets/images/before_cards_plain_1796294371635.jpg';
+import afterCardsGoldImg from '../src/assets/images/after_cards_gold_1796294376860.jpg';
+import beforeVanPlainImg from '../src/assets/images/before_van_plain_1796294372728.jpg';
+import afterVanWrappedImg from '../src/assets/images/after_van_wrapped_1796294375043.jpg';
 
 interface ComparisonCase {
   id: string;
@@ -20,8 +26,8 @@ const COMPARISON_CASES: ComparisonCase[] = [
     titleTr: 'Mağaza Dış Cephe 3D LED Işıklı Kutu Harf Tabela',
     descAr: 'تحويل واجهة مبنى قديمة إلى واجهة عصرية بستانلس ستيل ذهبي وإضاءة خلفية دافئة.',
     descTr: 'Eski bina cephesinin paslanmaz gold ve arkadan aydınlatmalı LED tabela ile modernleşmesi.',
-    beforeImg: 'https://images.unsplash.com/photo-1541888946425-d0fbb186a5b7?auto=format&fit=crop&w=1200&q=80',
-    afterImg: 'https://images.unsplash.com/photo-1555396273-367ea4eb4db5?auto=format&fit=crop&w=1200&q=80',
+    beforeImg: beforeFacadeRawImg,
+    afterImg: afterFacadeLedImg,
     categoryAr: 'أرمات وواجهات',
     categoryTr: 'Tabela & Cephe',
   },
@@ -31,8 +37,8 @@ const COMPARISON_CASES: ComparisonCase[] = [
     titleTr: 'Mat Selefonlu ve Altın Yaldızlı Lüks Kartvizit Baskısı',
     descAr: 'المقارنة بين الكرت العادي والكرت الفاخر المعالج بالحرارة وبصمة الذهب البارزة.',
     descTr: 'Standart ham kağıt ile 350gr mat selefon + kabartma lak altın yaldız farkı.',
-    beforeImg: 'https://images.unsplash.com/photo-1589829545856-d10d557cf95f?auto=format&fit=crop&w=1200&q=80',
-    afterImg: 'https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?auto=format&fit=crop&w=1200&q=80',
+    beforeImg: beforeCardsPlainImg,
+    afterImg: afterCardsGoldImg,
     categoryAr: 'مطبوعات تجارية',
     categoryTr: 'Kurumsal Baskı',
   },
@@ -42,8 +48,8 @@ const COMPARISON_CASES: ComparisonCase[] = [
     titleTr: 'Ticari Araç Giydirme ve Güneş Korumalı Cast Folyo',
     descAr: 'تغليف كامل لسيارة الشحن بشعار الشركة وتفاصيل التواصل بألوان حادة ومقاومة للخدش.',
     descTr: 'Şirket dağıtım aracının full dijital baskı cast folyo ile kaplanması.',
-    beforeImg: 'https://images.unsplash.com/photo-1533473359331-0135ef1b58bf?auto=format&fit=crop&w=1200&q=80',
-    afterImg: 'https://images.unsplash.com/photo-1617814076367-b759c7d7e738?auto=format&fit=crop&w=1200&q=80',
+    beforeImg: beforeVanPlainImg,
+    afterImg: afterVanWrappedImg,
     categoryAr: 'تغليف سيارات',
     categoryTr: 'Araç Giydirme',
   }
@@ -149,7 +155,7 @@ export const BeforeAfterSlider: React.FC<BeforeAfterSliderProps> = ({ lang, onOr
             <img
               src={activeCase.afterImg}
               alt="After Print"
-              className="absolute inset-0 w-full h-full object-cover pointer-events-none" loading="lazy" decoding="async" />
+              className="absolute inset-0 w-full h-full object-cover pointer-events-none" loading="lazy" decoding="async"  width={400} height={400}/>
             {/* Badge AFTER */}
             <div className="absolute top-4 right-4 z-20 bg-emerald-600/90 backdrop-blur-md text-white px-3.5 py-1.5 rounded-xl font-black text-xs shadow-lg border border-emerald-400/30 flex items-center gap-1.5">
               <span>✨ {lang === 'ar' ? 'بعد التنفيذ (النتيجة النهائية)' : 'Sonra (Alaa Kalitesi)'}</span>
@@ -164,7 +170,7 @@ export const BeforeAfterSlider: React.FC<BeforeAfterSliderProps> = ({ lang, onOr
                 src={activeCase.beforeImg}
                 alt="Before Print"
                 className="absolute inset-0 h-full max-w-none object-cover"
-                style={{ width: containerRef.current ? `${containerRef.current.clientWidth}px` : '100%' }} loading="lazy" decoding="async" />
+                style={{ width: containerRef.current ? `${containerRef.current.clientWidth}px` : '100%' }} loading="lazy" decoding="async"  width={400} height={400}/>
               {/* Badge BEFORE */}
               <div className="absolute top-4 left-4 z-20 bg-slate-900/90 backdrop-blur-md text-slate-200 px-3.5 py-1.5 rounded-xl font-black text-xs shadow-lg border border-slate-700 flex items-center gap-1.5">
                 <span>📷 {lang === 'ar' ? 'قبل التنفيذ (الخام)' : 'Önce (Ham Hali)'}</span>

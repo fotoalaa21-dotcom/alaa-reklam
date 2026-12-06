@@ -484,7 +484,7 @@ export const UnifiedAddressForm: React.FC<UnifiedAddressFormProps> = ({
             {isAr ? 'الاسم الكامل *' : isTr ? 'Ad Soyad *' : 'Full Name *'}
           </label>
           <div className="relative">
-            <span className="absolute inset-y-0 left-0 pl-3.5 flex items-center text-slate-400 pointer-events-none">
+            <span className="absolute inset-y-0 left-0 ps-3.5 flex items-center text-slate-400 pointer-events-none">
               <i className="fas fa-user text-xs"></i>
             </span>
             <input
@@ -493,7 +493,7 @@ export const UnifiedAddressForm: React.FC<UnifiedAddressFormProps> = ({
               disabled={disabled}
               value={values.fullName || ''}
               onChange={(e) => updateField('fullName', e.target.value)}
-              className="w-full bg-slate-50/70 border border-slate-200 rounded-xl py-2 sm:py-2.5 pl-9 pr-3 text-xs text-slate-900 font-semibold outline-none focus:border-amber-500 focus:bg-white focus:ring-2 focus:ring-amber-500/20 transition"
+              className="w-full bg-slate-50/70 border border-slate-200 rounded-xl py-2 sm:py-2.5 ps-9 pe-3 text-xs text-slate-900 font-semibold outline-none focus:border-amber-500 focus:bg-white focus:ring-2 focus:ring-amber-500/20 transition"
             />
           </div>
         </div>
@@ -519,7 +519,7 @@ export const UnifiedAddressForm: React.FC<UnifiedAddressFormProps> = ({
             {isAr ? 'البريد الإلكتروني *' : isTr ? 'E-posta Adresi *' : 'Email Address *'}
           </label>
           <div className="relative">
-            <span className="absolute inset-y-0 left-0 pl-3.5 flex items-center text-slate-400 pointer-events-none">
+            <span className="absolute inset-y-0 left-0 ps-3.5 flex items-center text-slate-400 pointer-events-none">
               <i className="fas fa-envelope text-xs"></i>
             </span>
             <input
@@ -528,7 +528,7 @@ export const UnifiedAddressForm: React.FC<UnifiedAddressFormProps> = ({
               disabled={disabled || isEmailReadOnly}
               value={values.email || ''}
               onChange={(e) => updateField('email', e.target.value)}
-              className={`w-full border rounded-xl py-2 sm:py-2.5 pl-9 pr-3 text-xs text-slate-900 font-semibold outline-none transition ${
+              className={`w-full border rounded-xl py-2 sm:py-2.5 ps-9 pe-3 text-xs text-slate-900 font-semibold outline-none transition ${
                 isEmailReadOnly 
                   ? 'bg-slate-100/80 border-slate-200 text-slate-600 cursor-not-allowed' 
                   : 'bg-slate-50/70 border-slate-200 focus:border-amber-500 focus:bg-white focus:ring-2 focus:ring-amber-500/20'
@@ -579,7 +579,7 @@ export const UnifiedAddressForm: React.FC<UnifiedAddressFormProps> = ({
             {isAr ? 'المدينة / الولاية (İl) *' : isTr ? 'İl *' : 'City / Province *'}
           </label>
           <div className="relative">
-            <span className="absolute inset-y-0 left-0 pl-3 flex items-center text-slate-400 pointer-events-none">
+            <span className="absolute inset-y-0 left-0 ps-3 flex items-center text-slate-400 pointer-events-none">
               <i className="fas fa-city text-xs"></i>
             </span>
             <input
@@ -607,14 +607,14 @@ export const UnifiedAddressForm: React.FC<UnifiedAddressFormProps> = ({
                 setStreetSearch('');
                 setCityDropdownOpen(true);
               }}
-              className="w-full bg-slate-50/70 border border-slate-200 rounded-xl py-2 sm:py-2.5 pl-8 pr-8 text-xs text-slate-900 font-semibold outline-none focus:border-amber-500 focus:bg-white focus:ring-2 focus:ring-amber-500/20 transition"
+              className="w-full bg-slate-50/70 border border-slate-200 rounded-xl py-2 sm:py-2.5 ps-8 pe-8 text-xs text-slate-900 font-semibold outline-none focus:border-amber-500 focus:bg-white focus:ring-2 focus:ring-amber-500/20 transition"
             />
             <button
               type="button"
               tabIndex={-1}
               disabled={disabled}
               onClick={() => setCityDropdownOpen(!cityDropdownOpen)}
-              className="absolute inset-y-0 right-0 pr-3 flex items-center text-slate-400 hover:text-slate-600 cursor-pointer disabled:opacity-40"
+              className="absolute inset-y-0 right-0 pe-3 flex items-center text-slate-400 hover:text-slate-600 cursor-pointer disabled:opacity-40"
             >
               <i className={`fas fa-chevron-down text-2xs transition-transform duration-200 ${cityDropdownOpen ? 'rotate-180 text-amber-500' : ''}`}></i>
             </button>
@@ -663,7 +663,7 @@ export const UnifiedAddressForm: React.FC<UnifiedAddressFormProps> = ({
             {isAr ? 'المقاطعة / المنطقة (İlçe) *' : isTr ? 'İlçe *' : 'District *'}
           </label>
           <div className="relative">
-            <span className="absolute inset-y-0 left-0 pl-3 flex items-center text-slate-400 pointer-events-none">
+            <span className="absolute inset-y-0 left-0 ps-3 flex items-center text-slate-400 pointer-events-none">
               <i className="fas fa-map text-xs"></i>
             </span>
             <input
@@ -678,14 +678,14 @@ export const UnifiedAddressForm: React.FC<UnifiedAddressFormProps> = ({
                 updateField('district', text);
                 setDistrictDropdownOpen(true);
               }}
-              className="w-full bg-slate-50/70 border border-slate-200 rounded-xl py-2 sm:py-2.5 pl-8 pr-8 text-xs text-slate-900 font-semibold outline-none focus:border-amber-500 focus:bg-white focus:ring-2 focus:ring-amber-500/20 transition"
+              className="w-full bg-slate-50/70 border border-slate-200 rounded-xl py-2 sm:py-2.5 ps-8 pe-8 text-xs text-slate-900 font-semibold outline-none focus:border-amber-500 focus:bg-white focus:ring-2 focus:ring-amber-500/20 transition"
             />
             <button
               type="button"
               tabIndex={-1}
               disabled={disabled}
               onClick={() => setDistrictDropdownOpen(!districtDropdownOpen)}
-              className="absolute inset-y-0 right-0 pr-3 flex items-center text-slate-400 hover:text-slate-600 cursor-pointer disabled:opacity-40"
+              className="absolute inset-y-0 right-0 pe-3 flex items-center text-slate-400 hover:text-slate-600 cursor-pointer disabled:opacity-40"
             >
               <i className={`fas fa-chevron-down text-2xs transition-transform duration-200 ${districtDropdownOpen ? 'rotate-180 text-amber-500' : ''}`}></i>
             </button>
@@ -735,7 +735,7 @@ export const UnifiedAddressForm: React.FC<UnifiedAddressFormProps> = ({
             {isAr ? 'الحي / المحلة (Mahalle) *' : isTr ? 'Mahalle *' : 'Neighborhood *'}
           </label>
           <div className="relative">
-            <span className="absolute inset-y-0 left-0 pl-3 flex items-center text-slate-400 pointer-events-none">
+            <span className="absolute inset-y-0 left-0 ps-3 flex items-center text-slate-400 pointer-events-none">
               <i className="fas fa-home text-xs"></i>
             </span>
             <input
@@ -750,14 +750,14 @@ export const UnifiedAddressForm: React.FC<UnifiedAddressFormProps> = ({
                 updateField('neighborhood', text);
                 setNeighborhoodDropdownOpen(true);
               }}
-              className="w-full bg-slate-50/70 border border-slate-200 rounded-xl py-2 sm:py-2.5 pl-8 pr-8 text-xs text-slate-900 font-semibold outline-none focus:border-amber-500 focus:bg-white focus:ring-2 focus:ring-amber-500/20 transition"
+              className="w-full bg-slate-50/70 border border-slate-200 rounded-xl py-2 sm:py-2.5 ps-8 pe-8 text-xs text-slate-900 font-semibold outline-none focus:border-amber-500 focus:bg-white focus:ring-2 focus:ring-amber-500/20 transition"
             />
             <button
               type="button"
               tabIndex={-1}
               disabled={disabled}
               onClick={() => setNeighborhoodDropdownOpen(!neighborhoodDropdownOpen)}
-              className="absolute inset-y-0 right-0 pr-3 flex items-center text-slate-400 hover:text-slate-600 cursor-pointer disabled:opacity-40"
+              className="absolute inset-y-0 right-0 pe-3 flex items-center text-slate-400 hover:text-slate-600 cursor-pointer disabled:opacity-40"
             >
               <i className={`fas fa-chevron-down text-2xs transition-transform duration-200 ${neighborhoodDropdownOpen ? 'rotate-180 text-amber-500' : ''}`}></i>
             </button>
@@ -800,7 +800,7 @@ export const UnifiedAddressForm: React.FC<UnifiedAddressFormProps> = ({
             {isAr ? 'الشارع (Cadde / Sokak)' : isTr ? 'Cadde / Sokak' : 'Street'}
           </label>
           <div className="relative">
-            <span className="absolute inset-y-0 left-0 pl-3 flex items-center text-slate-400 pointer-events-none">
+            <span className="absolute inset-y-0 left-0 ps-3 flex items-center text-slate-400 pointer-events-none">
               <i className="fas fa-road text-xs"></i>
             </span>
             <input
@@ -814,14 +814,14 @@ export const UnifiedAddressForm: React.FC<UnifiedAddressFormProps> = ({
                 updateField('street', text);
                 setStreetDropdownOpen(true);
               }}
-              className="w-full bg-slate-50/70 border border-slate-200 rounded-xl py-2 sm:py-2.5 pl-8 pr-8 text-xs text-slate-900 font-semibold outline-none focus:border-amber-500 focus:bg-white focus:ring-2 focus:ring-amber-500/20 transition"
+              className="w-full bg-slate-50/70 border border-slate-200 rounded-xl py-2 sm:py-2.5 ps-8 pe-8 text-xs text-slate-900 font-semibold outline-none focus:border-amber-500 focus:bg-white focus:ring-2 focus:ring-amber-500/20 transition"
             />
             <button
               type="button"
               tabIndex={-1}
               disabled={disabled}
               onClick={() => setStreetDropdownOpen(!streetDropdownOpen)}
-              className="absolute inset-y-0 right-0 pr-3 flex items-center text-slate-400 hover:text-slate-600 cursor-pointer disabled:opacity-40"
+              className="absolute inset-y-0 right-0 pe-3 flex items-center text-slate-400 hover:text-slate-600 cursor-pointer disabled:opacity-40"
             >
               <i className={`fas fa-chevron-down text-2xs transition-transform duration-200 ${streetDropdownOpen ? 'rotate-180 text-amber-500' : ''}`}></i>
             </button>

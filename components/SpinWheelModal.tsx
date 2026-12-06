@@ -60,10 +60,10 @@ export const SpinWheelModal: React.FC<SpinWheelModalProps> = ({
   }, []);
 
   const prizes = config?.prizes && config.prizes.length > 0 ? config.prizes : [
-    { id: 'prize_1', label: 'خصم 10 TL', discountAmount: 10, probability: 40, minOrderValue: 100 },
-    { id: 'prize_2', label: 'خصم 25 TL', discountAmount: 25, probability: 30, minOrderValue: 250 },
-    { id: 'prize_3', label: 'خصم 50 TL', discountAmount: 50, probability: 20, minOrderValue: 500 },
-    { id: 'prize_4', label: 'خصم 100 TL', discountAmount: 100, probability: 10, minOrderValue: 1000 },
+    { id: 'prize_1', label: lang === 'ar' ? 'خصم 10 TL' : lang === 'en' ? '10 TL Off' : '10 TL İndirim', discountAmount: 10, probability: 40, minOrderValue: 100 },
+    { id: 'prize_2', label: lang === 'ar' ? 'خصم 25 TL' : lang === 'en' ? '25 TL Off' : '25 TL İndirim', discountAmount: 25, probability: 30, minOrderValue: 250 },
+    { id: 'prize_3', label: lang === 'ar' ? 'خصم 50 TL' : lang === 'en' ? '50 TL Off' : '50 TL İndirim', discountAmount: 50, probability: 20, minOrderValue: 500 },
+    { id: 'prize_4', label: lang === 'ar' ? 'خصم 100 TL' : lang === 'en' ? '100 TL Off' : '100 TL İndirim', discountAmount: 100, probability: 10, minOrderValue: 1000 },
   ];
 
   const handleSpin = async () => {
@@ -250,7 +250,7 @@ export const SpinWheelModal: React.FC<SpinWheelModalProps> = ({
 
               {/* Center Hub */}
               <div className="absolute inset-0 m-auto w-10 h-10 bg-amber-400 rounded-full border-2 border-white shadow-md flex items-center justify-center font-black text-slate-900 text-[10px]">
-                {isSpinning ? '⏳' : 'أدر!'}
+                {isSpinning ? '⏳' : lang === 'ar' ? 'أدر!' : lang === 'en' ? 'Spin!' : 'Çevir!'}
               </div>
             </div>
           </div>

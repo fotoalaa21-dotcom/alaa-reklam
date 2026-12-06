@@ -70,7 +70,7 @@ export const NotFoundPage: React.FC<NotFoundPageProps> = ({ lang, setPage, onSea
             value={searchVal}
             onChange={(e) => setSearchVal(e.target.value)}
             placeholder={lang === 'ar' ? 'ابحث عن كروت، بروشورات، لوحات...' : 'Ürün, kartvizit, tabela ara...'}
-            className="w-full bg-slate-50 hover:bg-slate-100/80 focus:bg-white text-xs sm:text-sm font-medium py-3.5 pr-11 pl-24 rounded-2xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-orange-500/20 focus:border-orange-500 transition-all text-start"
+            className="w-full bg-slate-50 hover:bg-slate-100/80 focus:bg-white text-xs sm:text-sm font-medium py-3.5 pe-11 ps-24 rounded-2xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-orange-500/20 focus:border-orange-500 transition-all text-start"
           />
           <button
             type="submit"

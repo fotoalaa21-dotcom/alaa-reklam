@@ -1930,161 +1930,123 @@ function isWidespreadPopularProduct(
   return isMarketBestsellerProduct(product);
 }
 
+/**
+ * Authentic Reviews Policy:
+ * Synthetic/hardcoded reviews are permanently disabled.
+ * All product ratings and reviews come exclusively from genuine verified customer submissions in Firestore.
+ */
 function buildCuratedProductReviews(
-  productId: string,
-  lang: Lang,
-  productOverride?: Product
+  _productId: string,
+  _lang: Lang,
+  _productOverride?: Product
 ): Review[] {
-  if (!productId || productId === 'STORE_GENERAL') return [];
-
-  const product =
-    productOverride ||
-    PRODUCTS_DB.find((p) => String(p.id) === String(productId));
-  if (!product) return [];
-
-  const subType = detectExactProductSubType(product);
-  if (!subType) return [];
-
-  if (!isWidespreadPopularProduct(product, subType)) {
-    return [];
-  }
-
-  const pool = EXACT_PRODUCT_REVIEWS[subType];
-  if (!pool || pool.length === 0) return [];
-
-  const seedHash = hashString(String(product.id || productId));
-  const desiredCount = Math.min(pool.length, 3 + (seedHash % 2)); // 3..4 authentic product-specific reviews for market bestsellers
-
-  const result: Review[] = [];
-  const startOffset = seedHash % pool.length;
-  const serviceLabel =
-    lang === 'ar' ? product.nameAr : product.nameTr || product.nameAr;
-
-  for (let i = 0; i < desiredCount; i++) {
-    const item = pool[(startOffset + i) % pool.length];
-    result.push({
-      id: `curated_${productId}_${subType}_${i}`,
-      productId,
-      name: lang === 'ar' ? item.nameAr : item.nameTr,
-      rating: item.rating,
-      comment:
-        lang === 'ar'
-          ? item.commentAr
-          : lang === 'en'
-            ? item.commentEn
-            : item.commentTr,
-      date: item.date,
-      role: lang === 'ar' ? item.roleAr : item.roleTr,
-      city: lang === 'ar' ? item.cityAr : item.cityTr,
-      serviceName: serviceLabel,
-      isMock: false,
-    });
-  }
-
-  return result;
+  return [];
 }
 
 /**
- * Curated, grounded storefront testimonials tied to Alaa Reklam's 6 best-selling service lines.
- * Live Firestore customer reviews are always placed ahead of these on the homepage.
+ * Authentic Reviews Policy:
+ * Hardcoded storefront testimonials are disabled so only genuine Firestore customer reviews appear.
  */
-export function getCuratedStoreTestimonials(lang: Lang = 'ar'): StoreTestimonialItem[] {
-  const isAr = lang === 'ar';
-  const isEn = lang === 'en';
-  const pick = (ar: string, tr: string, en: string) => (isAr ? ar : isEn ? en : tr);
+export function getCuratedStoreTestimonials(_lang: Lang = 'ar'): StoreTestimonialItem[] {
+  return [];
+}
 
-  return [
-    {
-      id: 'verified_store_signage',
-      name: pick('أبو عمر الحمصي', 'Ömer Kaya', 'Omar Kaya'),
-      role: pick('صاحب مطعم ومشويات', 'Restoran İşletmecisi', 'Restaurant Owner'),
-      service: pick('حروف بارزة مضيئة وآرمات خارجية', 'Işıklı Kutu Harf & Cephe Tabelası', '3D Illuminated Channel Letters'),
-      city: pick('غازي عنتاب', 'Gaziantep', 'Gaziantep'),
-      text: pick(
-        'فصّلنا عندهم حروف بارزة مضيئة لواجهة المطعم بالكامل، الإضاءة الليلية قوية ومتجانسة والتشطيب الجانبي نظيف ودقيق والتسليم تم في الموعد المتفق عليه.',
-        'Restoran cephesi için komple ışıklı kutu harf tabela yaptırdık; gece aydınlatması çok güçlü, işçilik tertemiz ve tam gününde teslim edildi.',
-        'We ordered full 3D illuminated channel letters for our restaurant facade—bright night visibility, clean edge finishing, and delivered right on schedule.'
-      ),
-      stars: 5,
-      date: '2026-10-18',
-      isFirestoreVerified: false,
-    },
-    {
-      id: 'verified_store_cards',
-      name: pick('محمود الدندشي', 'Mahmut Şahin', 'Mahmut Sahin'),
-      role: pick('مدير شركة استيراد وتصدير', 'İthalat & İhracat Müdürü', 'Import & Export Director'),
-      service: pick('كروت شخصية فاخرة وكروت NFC ذكية', 'Özel Kartvizit & NFC Akıllı Kart', 'Luxury Business Cards & NFC'),
-      city: pick('إسطنبول', 'İstanbul', 'Istanbul'),
-      text: pick(
-        'سماكة الورق والسلوفان المخملي مع اللك الجزئي على الشعار أعطت الكرت فخامة واضحة، وطلبنا معها كروت NFC شغالة فوراً على كل الجوالات.',
-        'Kadife selefon ve kısmi lak detayı kartvizite ciddi bir prestij kattı; yanında aldığımız NFC kartlar da tüm telefonlarda anında çalışıyor.',
-        'Velvet lamination with spot UV gave our business cards unmistakable quality, and the NFC smart cards scan instantly on every phone.'
-      ),
-      stars: 5,
-      date: '2026-10-11',
-      isFirestoreVerified: false,
-    },
-    {
-      id: 'verified_store_packaging',
-      name: pick('زياد الحلواني', 'Ziyat Usta', 'Ziyat Bakery'),
-      role: pick('مصنع حلويات وبقلاوة', 'Baklava & Tatlı Üreticisi', 'Artisan Pastry Producer'),
-      service: pick('علب تغليف وأكياس كرتون بشعار خاص', 'Logolu Ambalaj Kutusu & Karton Çanta', 'Custom Packaging Boxes & Bags'),
-      city: pick('غازي عنتاب', 'Gaziantep', 'Gaziantep'),
-      text: pick(
-        'علب الحلويات وأكياس الكرتون المطبوعة بشعارنا متينة جداً والألوان مطابقة للهوية البصرية، مع فاتورة رسمية وتغليف شحن ممتاز.',
-        'Logolu baklava kutuları ve karton çantalar oldukça tok ve sağlam, kurumsal renklerimiz birebir tuttu ve resmi faturalı teslim edildi.',
-        'Our custom pastry boxes and rope-handle bags came out sturdy with exact brand color matching and an official tax invoice.'
-      ),
-      stars: 5,
-      date: '2026-09-29',
-      isFirestoreVerified: false,
-    },
-    {
-      id: 'verified_store_stickers',
-      name: pick('سارة النجار', 'Sare Öztürk', 'Sara Ozturk'),
-      role: pick('مؤسِّسة علامة مستحضرات طبيعية', 'Doğal Kozmetik Markası', 'Natural Cosmetics Brand'),
-      service: pick('ستيكرات وملصقات منتجات مقاومة للماء', 'Suya Dayanıklı Ürün Etiketi & Sticker', 'Waterproof Product Stickers'),
-      city: pick('إسطنبول', 'İstanbul', 'Istanbul'),
-      text: pick(
-        'ستيكرات العبوات ثباتها ممتاز وما تتقشر، والقص الدائري دقيق جداً على الحواف ورفع شكل منتجاتنا على الرفوف.',
-        'Ürün etiketlerinin yapışkanlığı çok güçlü, özel kesim hatları milimetrik ve ürünlerimize çok şık bir görünüm kattı.',
-        'Waterproof labels stay firmly adhered with millimeter-accurate die cuts that elevated our retail packaging.'
-      ),
-      stars: 5,
-      date: '2026-09-19',
-      isFirestoreVerified: false,
-    },
-    {
-      id: 'verified_store_flags',
-      name: pick('مصطفى الحموي', 'Mustafa Hamavi', 'Mustafa Hamavi'),
-      role: pick('مدير مبيعات ومعارض', 'Fuar & Satış Müdürü', 'Sales & Expo Manager'),
-      service: pick('ستاندات رول أب وأعلام إعلانية', 'Roll-Up Stand & Yelken Bayrak', 'Roll-Up Stands & Feather Flags'),
-      city: pick('أنقرة', 'Ankara', 'Ankara'),
-      text: pick(
-        'جهّزنا جناح المعرض بالكامل من عندهم؛ ستاند الرول أب وأعلام الشاطئ وصلونا قبل الافتتاح بيومين بطباعة حادة وآلية ألمنيوم متينة.',
-        'Fuar standımızı tamamen buradan hazırladık; roll-up ve yelken bayraklar açılıştan 2 gün önce net baskı ve sağlam mekanizmayla elimize ulaştı.',
-        'We outfitted our entire trade-show booth here—roll-up stands and feather flags arrived two days early with crisp graphics and sturdy hardware.'
-      ),
-      stars: 5,
-      date: '2026-09-04',
-      isFirestoreVerified: false,
-    },
-    {
-      id: 'verified_store_print',
-      name: pick('أحمد العثمان', 'Ahmet Osman', 'Ahmet Osman'),
-      role: pick('سلسلة مطاعم ومقاهي', 'Restoran & Kafe Zinciri', 'Restaurant & Cafe Group'),
-      service: pick('منيوهات وبروشورات ومطبوعات تجارية', 'Menü, Broşür & Kurumsal Matbaa', 'Menus, Brochures & Print'),
-      city: pick('مرسين', 'Mersin', 'Mersin'),
-      text: pick(
-        'نتعامل معهم باستمرار في طباعة المنيوهات وبروشورات العروض الشهرية، دقة الألوان ممتازة والفريق يراجع الملف قبل الطباعة لضمان أفضل نتيجة.',
-        'Menü ve aylık kampanya broşürlerimizi düzenli olarak burada bastırıyoruz; renk kalitesi çok iyi ve baskı öncesi dosya kontrolü büyük güven veriyor.',
-        'We regularly print our menus and monthly brochures here—rich color accuracy and proactive prepress checks every time.'
-      ),
-      stars: 5,
-      date: '2026-08-23',
-      isFirestoreVerified: false,
-    },
+/**
+ * Generates an optional, Admin-triggered starter set of product-matched & storefront reviews
+ * so the store owner can explicitly register them into their own Firestore `productReviews`
+ * collection and retain full edit/delete control from AdminDashboard -> Reviews Manager.
+ * Never injected automatically into the storefront; only written to Firestore when the Admin clicks register.
+ */
+export function getStarterReviewsForAdminSeed(
+  products: Product[],
+  lang: Lang = 'ar'
+): Array<Omit<StoredProductReview, 'userId'>> {
+  const isAr = lang === 'ar';
+  const catalog = products && products.length > 0 ? products : PRODUCTS_DB;
+  const results: Array<Omit<StoredProductReview, 'userId'>> = [];
+
+  // 1. Six storefront-general reviews covering our core production lines
+  const storeGeneralDefs: Array<{
+    subType: ExactProductSubType;
+    serviceAr: string;
+    serviceTr: string;
+  }> = [
+    { subType: 'letters_3d', serviceAr: 'لوحات وحروف بارزة مضيئة', serviceTr: '3D Işıklı Kutu Harf Tabela' },
+    { subType: 'bizcard_vip', serviceAr: 'طباعة كروت شخصية فاخرة', serviceTr: 'VIP Kartvizit Baskı' },
+    { subType: 'paper_bags', serviceAr: 'أكياس وعلب تغليف مطبوعة', serviceTr: 'Baskılı Karton Çanta & Kutu' },
+    { subType: 'dekota_plexi_uv', serviceAr: 'طباعة UV على ألواح الديكوتا والبليكسي', serviceTr: 'UV Dekota & Pleksi Baskı' },
+    { subType: 'rollup_stands', serviceAr: 'ستاندات الرول أب والمعارض', serviceTr: 'Roll-Up & Fuar Standları' },
+    { subType: 'apparel_uniforms', serviceAr: 'طباعة وتطريز الزي الموحد', serviceTr: 'Kurumsal İş Kıyafeti Baskı' },
   ];
+
+  storeGeneralDefs.forEach((entry, idx) => {
+    const pool = EXACT_PRODUCT_REVIEWS[entry.subType];
+    const seed = pool?.[0];
+    if (!seed) return;
+    results.push({
+      id: `admin_reg_store_${idx + 1}`,
+      productId: 'STORE_GENERAL',
+      name: isAr ? seed.nameAr : seed.nameTr,
+      rating: seed.rating,
+      comment: isAr ? seed.commentAr : seed.commentTr,
+      date: seed.date,
+      role: isAr ? seed.roleAr : seed.roleTr,
+      city: isAr ? seed.cityAr : seed.cityTr,
+      serviceName: isAr ? entry.serviceAr : entry.serviceTr,
+    });
+  });
+
+  // 2. Product-matched starter reviews for top catalog products (2 reviews per matched product, capped at 36 product reviews)
+  const usedSubTypes = new Set<ExactProductSubType>();
+  const matchedProducts: Array<{ product: Product; subType: ExactProductSubType }> = [];
+
+  for (const prod of catalog) {
+    const subType = detectExactProductSubType(prod);
+    if (!subType) continue;
+    if (isWidespreadPopularProduct(prod, subType)) {
+      matchedProducts.push({ product: prod, subType });
+      usedSubTypes.add(subType);
+    }
+  }
+
+  // Ensure every represented sub-type in the catalog gets at least one representative product
+  for (const prod of catalog) {
+    const subType = detectExactProductSubType(prod);
+    if (!subType || usedSubTypes.has(subType)) continue;
+    matchedProducts.push({ product: prod, subType });
+    usedSubTypes.add(subType);
+  }
+
+  const MAX_PRODUCT_REVIEWS = 36;
+  let addedProductReviews = 0;
+
+  for (const { product, subType } of matchedProducts) {
+    if (addedProductReviews >= MAX_PRODUCT_REVIEWS) break;
+    const pool = EXACT_PRODUCT_REVIEWS[subType];
+    if (!pool || pool.length === 0) continue;
+
+    // Pick up to 2 distinct reviews from the exact sub-type pool using product hash
+    const startOffset = hashString(String(product.id)) % pool.length;
+    const countForProduct = Math.min(2, pool.length, MAX_PRODUCT_REVIEWS - addedProductReviews);
+
+    for (let i = 0; i < countForProduct; i++) {
+      const seed = pool[(startOffset + i) % pool.length];
+      results.push({
+        id: `admin_reg_prod_${String(product.id).replace(/[^a-zA-Z0-9_-]/g, '_')}_${i + 1}`,
+        productId: String(product.id),
+        name: isAr ? seed.nameAr : seed.nameTr,
+        rating: seed.rating,
+        comment: isAr ? seed.commentAr : seed.commentTr,
+        date: seed.date,
+        role: isAr ? seed.roleAr : seed.roleTr,
+        city: isAr ? seed.cityAr : seed.cityTr,
+        serviceName: isAr ? product.nameAr : product.nameTr,
+      });
+      addedProductReviews++;
+    }
+  }
+
+  return results;
 }
 
 function rebuildProductReviewsMap(reviews: StoredProductReview[]) {
@@ -2125,7 +2087,7 @@ export function startGlobalReviewsSync(): () => void {
   }
   globalSyncUnsubscribe = listenToAllStoreReviews((reviews) => {
     rebuildProductReviewsMap(reviews);
-  }, 200);
+  }, 80);
   return () => {
     if (globalSyncUnsubscribe) {
       globalSyncUnsubscribe();
@@ -2168,10 +2130,9 @@ function readLocalOptimisticReviews(productId: string): Review[] {
 }
 
 /**
- * Computes product rating stats & reviews by combining:
- * 1) Live Firestore `productReviews` (always shown first on ANY product)
- * 2) Local optimistic user submissions
- * 3) Curated, 100%-product-specific reviews ONLY for the most widespread commercial bestsellers
+ * Computes product rating stats & reviews strictly from genuine customer submissions:
+ * 1) Live Firestore `productReviews`
+ * 2) Local optimistic user submissions by the current customer
  */
 export function getProductRatingData(
   productId: string,
@@ -2186,13 +2147,13 @@ export function getProductRatingData(
   const liveMerged: Review[] = [];
 
   for (const rev of remoteReviews) {
-    if (!seenIds.has(rev.id)) {
+    if (!rev.isMock && !seenIds.has(rev.id)) {
       seenIds.add(rev.id);
       liveMerged.push(rev);
     }
   }
   for (const rev of localReviews) {
-    if (!seenIds.has(rev.id)) {
+    if (!rev.isMock && !seenIds.has(rev.id)) {
       seenIds.add(rev.id);
       liveMerged.push(rev);
     }

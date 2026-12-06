@@ -57,20 +57,35 @@ export interface ParsedDevNotesDirectives {
 }
 
 /**
- * Detects whether a product is wearable apparel (T-shirts, polos, shirts, hoodies, sweaters, vests, jackets, aprons, workwear)
- * excluding caps/hats/towels/bags unless explicitly enabled via `devNotes`.
+ * Detects whether a product is wearable sized apparel (T-shirts, polos, shirts, hoodies, sweaters, vests, jackets, overalls/workwear, sports jerseys)
+ * strictly excluding free-size/non-sized textiles and accessories (aprons, barber capes, caps, towels, bags, flags, umbrellas, etc.).
  */
 export function isWearableApparelByMetadata(product?: Product | null): boolean {
   if (!product) return false;
+  const idUpper = String(product.id || '').trim().toUpperCase();
   const txt = `${product.nameAr || ''} ${product.nameTr || ''} ${product.subCatName || ''}`.toLowerCase();
-  if (/قبعة|كاب|كاسكيت|طاقية|منشفة|مناشف|بشكير|حقيبة|كيس|شمسية|مظلة|şapka|kep|havlu|çanta|şemsiye/.test(txt)) {
-    return false;
-  }
-  return (
-    Number(product.catId) === 17 ||
-    /تيشيرت|تيشرت|بولو|قميص|قمصان|كنز[ةه]|كنزات|هودي|سويت\s*شيرت|جاكيت|فيست|سترة|بلوز[ةه]|مريول|مرايل|بدل[ةه]\s*عمل|أفرهول|افرهول|زي\s*عمل|زي\s*موحد|ملابس\s*عمل|tişört|t-shirt|polo|gömlek|sweatshirt|hoodie|ceket|yelek|önlük|iş\s*elbisesi|tulum/.test(
+
+  // Explicit free-size or non-garment exclusions
+  if (
+    idUpper === 'APRON-K' ||
+    idUpper === 'BARBER' ||
+    idUpper === 'CAP' ||
+    idUpper === 'TOWEL' ||
+    idUpper === 'CLOTHES-PRINT' ||
+    /قبعة|كاب|كاسكيت|طاقية|منشفة|مناشف|بشكير|حقيبة|كيس|شمسية|مظلة|مريول\s*مطبخ|مريول\s*حلاق|مرايل|وسادة|مخدة|غطاء|شرشف|مفرش|كمامة|حبل|وشاح|طباعة\s*على\s*ملابسك|şapka|kep|havlu|çanta|şemsiye|mutfak\s*önlüğü|berber\s*(?:önlüğü|pelerini)|yastık|masa\s*örtüsü|çarşaf|kıyafet\s*baskı/.test(
       txt
     )
+  ) {
+    return false;
+  }
+
+  // Only actual sized garments / uniforms / sportswear
+  if (['POLO', 'TSHIRT', 'SHIRT', 'POLAR', 'VEST', 'SAFE', 'APRON-W', 'JERSEY'].includes(idUpper)) {
+    return true;
+  }
+
+  return /تيشيرت|تيشرت|بولو|قميص|قمصان|كنز[ةه]|كنزات|هودي|سويت\s*شيرت|جاكيت|فيست|جيليه|سترة|بلوز[ةه]|أفرهول|افرهول|طقم\s*رياضي|بدل[ةه]\s*عمل|زي\s*عمل|زي\s*موحد|ملابس\s*عمل|tişört|t-shirt|polo\s*yaka|gömlek|sweatshirt|hoodie|polar\s*ceket|ceket|yelek|spor\s*forma|iş\s*elbisesi|tulum/.test(
+    txt
   );
 }
 
@@ -153,12 +168,21 @@ export function parseProductDevNotesDirectives(product?: Product | null): Parsed
   const rawNote = String(product?.devNotes || '').trim();
   const noteLower = rawNote.toLowerCase();
 
+  // Strip auto-generated boilerplate before checking manual explicit size requests
+  const manualNoteOnly = rawNote
+    .split(/\s*\|\s*/)
+    .map((s) => s.trim())
+    .filter((s) => !/^تفعيل اختيار القياسات\s*\(S,\s*M,\s*L/i.test(s))
+    .join(' | ');
+
+  const isExplicitlyDisabled = /بدون\s*(?:ال)?(?:قياسات|مقاسات)|beden\s*yok/i.test(rawNote);
+
   // 1. Clothing / Custom Sizes Directive
-  const hasExplicitSizesNote =
-    /تفعيل.*(?:القياسات|المقاسات)|اختيار\s*(?:القياس|المقاس)|قياسات\s*الملابس|مقاسات\s*الملابس|قياسات\s*[:(]|مقاسات\s*[:(]|\bs\s*[,،/-]\s*m\s*[,،/-]\s*l\b|2xl|3xl|beden\s*seçimi/i.test(
-      rawNote
+  const hasManualSizesNote =
+    /(?:قياسات|مقاسات|bedenler)\s*:\s*[^|\n]+|قياسات\s*الملابس|مقاسات\s*الملابس|beden\s*seçimi/i.test(
+      manualNoteOnly
     );
-  const enableSizes = hasExplicitSizesNote || isWearableApparelByMetadata(product);
+  const enableSizes = !isExplicitlyDisabled && (hasManualSizesNote || isWearableApparelByMetadata(product));
 
   let sizeOptions: ClothingSizeOption[] = DEFAULT_APPAREL_SIZE_OPTIONS;
   const customSizeMatch = rawNote.match(/(?:قياسات|مقاسات|bedenler)\s*:\s*([^|\n]+)/i);

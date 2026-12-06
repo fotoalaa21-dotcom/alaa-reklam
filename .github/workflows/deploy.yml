@@ -1,0 +1,80 @@
+name: Production Deployment (CD)
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      release_version:
+        description: 'Release version tag (e.g. v2026.12.1)'
+        required: false
+        default: ''
+
+jobs:
+  verify-before-deploy:
+    name: Pre-Deploy Quality & Security Gate
+    runs-on: ubuntu-latest
+    steps:
+      - name: 📥 Checkout Codebase
+        uses: actions/checkout@v4
+
+      - name: 🟢 Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'npm'
+
+      - name: 📦 Install Dependencies
+        run: npm ci || npm install
+
+      - name: 🔍 Lint, Typecheck & Unit/Security/Observability Tests
+        run: |
+          npm run lint
+          npm run typecheck
+          npm run test:unit
+
+      - name: 🏗️ Build Production Bundle
+        run: npm run build
+
+      - name: 🧪 Run Production Smoke & Integration Suite
+        run: npm run test:smoke
+
+  deploy-cloud-run:
+    name: Deploy to Google Cloud Run
+    needs: verify-before-deploy
+    runs-on: ubuntu-latest
+    if: ${{ secrets.GCP_PROJECT_ID != '' && secrets.GCP_SA_KEY != '' }}
+    permissions:
+      contents: read
+      id-token: write
+
+    steps:
+      - name: 📥 Checkout Codebase
+        uses: actions/checkout@v4
+
+      - name: 🔐 Authenticate to Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.GCP_SA_KEY }}
+
+      - name: ☁️ Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: 🚀 Deploy Service with Release Version Tag
+        id: deploy
+        env:
+          RELEASE_TAG: ${{ github.event.inputs.release_version || github.ref_name }}
+        run: |
+          gcloud run deploy "${{ secrets.CLOUD_RUN_SERVICE || 'alaa-reklam' }}" \
+            --source . \
+            --region "${{ secrets.CLOUD_RUN_REGION || 'europe-west2' }}" \
+            --project "${{ secrets.GCP_PROJECT_ID }}" \
+            --set-env-vars "NODE_ENV=production,RELEASE_VERSION=${RELEASE_TAG}" \
+            --allow-unauthenticated
+
+      - name: 🩺 Post-Deploy Health Verification
+        if: ${{ secrets.PRODUCTION_SITE_URL != '' }}
+        run: |
+          curl --fail --silent --show-error "${{ secrets.PRODUCTION_SITE_URL }}/api/health"
+          echo "✅ Post-deploy health check succeeded."

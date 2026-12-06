@@ -627,7 +627,7 @@ export const AdminCuratedBundlesManager: React.FC<AdminCuratedBundlesManagerProp
                               src={getProductDefaultImage(prod)}
                               alt={prod.nameAr}
                               className="w-8 h-8 rounded-lg object-cover border border-slate-200 shrink-0 bg-white"
-                            />
+                             loading="lazy" decoding="async" width={32} height={32}/>
                             <span className="text-[11px] font-bold text-slate-800 truncate">
                               {isAr ? prod.nameAr : prod.nameTr}
                             </span>
@@ -740,7 +740,7 @@ export const AdminCuratedBundlesManager: React.FC<AdminCuratedBundlesManagerProp
                 <div className="grid grid-cols-4 gap-1.5 my-3">
                   {thumbs.filter((img): img is string => typeof img === 'string' && img.trim().length > 0).map((img, idx) => (
                     <div key={idx} className="aspect-square rounded-lg overflow-hidden bg-slate-100 border border-slate-200">
-                      <img src={img.trim()} alt="Thumbnail" className="w-full h-full object-cover" />
+                      <img src={img.trim()} alt="Thumbnail" className="w-full h-full object-cover"  loading="lazy" decoding="async" width={400} height={400}/>
                     </div>
                   ))}
                 </div>
@@ -1066,7 +1066,7 @@ export const AdminCuratedBundlesManager: React.FC<AdminCuratedBundlesManagerProp
                       : 'Henüz ürün seçilmedi. Akıllı seçim yapın veya aşağıdan seçin.'}
                   </div>
                 ) : (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2.5 max-h-48 overflow-y-auto pr-1">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2.5 max-h-48 overflow-y-auto pe-1">
                     {selectedProductsObjects.map((prod) => (
                       <div
                         key={prod.id}
@@ -1077,7 +1077,7 @@ export const AdminCuratedBundlesManager: React.FC<AdminCuratedBundlesManagerProp
                             src={getProductDefaultImage(prod)}
                             alt={prod.nameAr}
                             className="w-10 h-10 rounded-lg object-cover border border-slate-200 shrink-0"
-                          />
+                           loading="lazy" decoding="async" width={40} height={40}/>
                           <div className="truncate">
                             <p className="font-bold text-[11px] text-slate-800 truncate">
                               {isAr ? prod.nameAr : prod.nameTr}
@@ -1188,12 +1188,12 @@ export const AdminCuratedBundlesManager: React.FC<AdminCuratedBundlesManagerProp
                             alt={p.nameAr}
                             className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                             loading="lazy"
-                          />
+                           decoding="async" width={400} height={400}/>
                         </div>
 
                         {/* Info */}
                         <div className="space-y-0.5">
-                          <p className="font-black text-[11px] text-slate-800 line-clamp-2 leading-tight">
+                          <p className="font-black text-[11px] text-slate-800 line-clamp-2 leading-snug">
                             {isAr ? p.nameAr : p.nameTr}
                           </p>
                           <div className="flex items-center justify-between text-[10px] text-slate-500 pt-1">

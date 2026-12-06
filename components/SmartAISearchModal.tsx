@@ -109,16 +109,16 @@ ${JSON.stringify(productsSummary)}
 قائمة الأقسام:
 ${JSON.stringify(categoriesSummary)}
 
-أرجع كائن JSON بالهيكل التالي فقط:
+أرجع كائن JSON بالهيكل التالي فقط (يجب أن تكون جميع القيم النصية باللغة ${lang === 'ar' ? 'العربية' : lang === 'en' ? 'الإنجليزية (English)' : 'التركية (Türkçe)'}):
 {
-  "understoodIntent": "ملخص وفهم دقيق لما يبحث عنه العميل",
-  "recommendedCategoryName": "اسم القسم الأنسب باللغة العربية",
+  "understoodIntent": "${lang === 'ar' ? 'ملخص وفهم دقيق لما يبحث عنه العميل' : lang === 'en' ? 'Concise summary of what the customer is looking for' : 'Müşterinin aradığı ürün/hizmetin net özeti'}",
+  "recommendedCategoryName": "${lang === 'ar' ? 'اسم القسم الأنسب باللغة العربية' : lang === 'en' ? 'Most suitable category name in English' : 'En uygun kategori adı (Türkçe)'}",
   "recommendedCatId": 1,
-  "material": "نوع الورق/المادة الموصى بها (مثال: كرتون مقوى 350غ / أكرليك 3ملم / فلكس بريميوم)",
-  "dimensions": "المقاس الاستStandard الموصى به (مثال: 9x5 سم / 85x200 سم)",
-  "estimatedTurnaround": "مدة الإنفيذ والتجهيز المتوقعة (مثال: 2-3 أيام عمل)",
+  "material": "${lang === 'ar' ? 'نوع الورق/المادة الموصى بها' : lang === 'en' ? 'Recommended material/stock' : 'Önerilen malzeme/kağıt türü'}",
+  "dimensions": "${lang === 'ar' ? 'المقاس القياسي الموصى به' : lang === 'en' ? 'Recommended standard dimensions' : 'Önerilen standart ölçü'}",
+  "estimatedTurnaround": "${lang === 'ar' ? 'مدة التنفيذ والتجهيز المتوقعة' : lang === 'en' ? 'Estimated production turnaround' : 'Tahmini üretim ve teslim süresi'}",
   "matchedProductIds": [1, 2, 3],
-  "printingAdvice": "نصيحة فنية واحترافية للعميل للحصول على أفضل جودة طباعة"
+  "printingAdvice": "${lang === 'ar' ? 'نصيحة فنية واحترافية للعميل للحصول على أفضل جودة طباعة' : lang === 'en' ? 'Practical printing tip for best results' : 'En iyi baskı kalitesi için kısa teknik tavsiye'}"
 }`;
 
       const res = await fetch("/api/ai-chat", {
@@ -141,15 +141,21 @@ ${JSON.stringify(categoriesSummary)}
 
       setAnalysisResult({
         understoodIntent: parsed.understoodIntent || trimmed,
-        recommendedCategory: parsed.recommendedCategoryName || 'عام',
+        recommendedCategory: parsed.recommendedCategoryName || (lang === 'ar' ? 'عام' : lang === 'en' ? 'General' : 'Genel'),
         recommendedCatId: parsed.recommendedCatId || null,
         suggestedSpecs: {
-          material: parsed.material || 'طباعة رقمية فاخرة',
-          dimensions: parsed.dimensions || 'حسب الطلب',
-          estimatedTurnaround: parsed.estimatedTurnaround || '1-2 أيام',
+          material: parsed.material || (lang === 'ar' ? 'طباعة رقمية فاخرة' : lang === 'en' ? 'Premium Digital Print' : 'Yüksek Kalite Dijital Baskı'),
+          dimensions: parsed.dimensions || (lang === 'ar' ? 'حسب الطلب' : lang === 'en' ? 'Custom Size' : 'Özel Ölçü'),
+          estimatedTurnaround: parsed.estimatedTurnaround || (lang === 'ar' ? '1-2 أيام عمل' : lang === 'en' ? '1-2 Business Days' : '1-2 İş Günü'),
         },
         matchingProducts: matchedProducts.length > 0 ? matchedProducts : PRODUCTS_DB.slice(0, 4),
-        printingAdvice: parsed.printingAdvice || 'يمكنك تحديد التفاصيل والمقاسات بدقة عند خيارات المنتج.',
+        printingAdvice:
+          parsed.printingAdvice ||
+          (lang === 'ar'
+            ? 'يمكنك تحديد التفاصيل والمقاسات بدقة عند خيارات المنتج.'
+            : lang === 'en'
+              ? 'You can specify exact dimensions and finishes in the product options.'
+              : 'Ürün seçeneklerinden ölçü ve baskı detaylarını net olarak belirleyebilirsiniz.'),
       });
 
       logSearchQueryToFirestore(trimmed, (parsed.matchedProductIds || []).length);
@@ -308,7 +314,7 @@ ${JSON.stringify(categoriesSummary)}
             {/* Selected Image Preview */}
             {selectedImage?.trim() && (
               <div className="flex items-center gap-3 bg-orange-50/60 border border-orange-200 rounded-2xl p-2.5">
-                <img src={selectedImage.trim()} alt="Uploaded" className="w-12 h-12 rounded-xl object-cover border border-orange-200" loading="lazy" decoding="async" />
+                <img src={selectedImage.trim()} alt="Uploaded" className="w-12 h-12 rounded-xl object-cover border border-orange-200" loading="lazy" decoding="async"  width={48} height={48}/>
                 <div className="flex-1 min-w-0">
                   <p className="text-xs font-bold text-slate-800 truncate">{isAr ? 'صورة مرفقة للبحث الذكي' : 'Yüklenen Arama Görseli'}</p>
                   <p className="text-[10px] text-slate-500">{isAr ? 'سيقوم النظام بمطابقة أشكال وألوان الصورة بالمنتجات' : 'Görsel ürünlerle eşleştirilecektir'}</p>
@@ -425,7 +431,7 @@ ${JSON.stringify(categoriesSummary)}
                         <img 
                           src={getProductDefaultImage(product)} 
                           alt={prodName} 
-                          className="w-16 h-16 rounded-xl object-cover border border-slate-100 group-hover:scale-105 transition-transform" loading="lazy" decoding="async" />
+                          className="w-16 h-16 rounded-xl object-cover border border-slate-100 group-hover:scale-105 transition-transform" loading="lazy" decoding="async"  width={64} height={64}/>
                         <div className="flex-1 min-w-0">
                           <h6 className="text-xs font-extrabold text-slate-800 truncate group-hover:text-orange-600 transition">
                             {prodName}

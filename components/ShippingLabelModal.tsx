@@ -239,7 +239,7 @@ export const ShippingLabelModal: React.FC<ShippingLabelModalProps> = ({
               alt="Tracking QR Code"
               className="w-14 h-14"
               loading="eager"
-            />
+             decoding="async" width={56} height={56}/>
           ) : (
             <div className="w-14 h-14 bg-slate-100 flex items-center justify-center text-[11px]">QR</div>
           )}

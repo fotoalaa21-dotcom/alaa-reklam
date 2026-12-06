@@ -10,7 +10,6 @@ import Hero from './components/Hero';
 import Footer from './components/Footer';
 import { PRODUCTS_DB, CATEGORIES } from './constants';
 import { FeaturedCategories, Testimonials, LatestProducts, HomeStatisticsWidget, HomeDynamicBanners } from './components/HomeWidgets';
-import ShopSection from './components/ShopSection';
 import { Lang, CartItem, Product, SmartCalcResult, User, SiteConfig } from './types';
 import { saveUserToFirestore, saveCartToFirestore, listenToUserCart, signOutUser, saveFavoritesToFirestore, listenToUserFavorites, listenToProducts, listenToUserOrders, listenToCategoryOverrides, saveProductsBatchToFirestore } from './firebaseService';
 import { startGlobalReviewsSync } from './ratings';
@@ -18,9 +17,7 @@ import { applyDynamicCategoriesToRuntime } from './utils/categoryTreeSync';
 import { getProductUrl, getCategoryUrl, resolveCategoryFromUrlParam, resolveProductFromUrlParam, safeDecodeParam } from './utils/urlRoutes';
 import { useSiteConfig } from './SiteConfigContext';
 import { playStatusUpdateSound } from './utils/sound';
-import { motion } from 'motion/react';
 import GlobalErrorBoundary from './components/GlobalErrorBoundary';
-import { listenToForegroundFCM, requestFCMPermission } from './fcm';
 import { useAbandonedCart } from './hooks/useAbandonedCart';
 import {
   prefetchAIChat,
@@ -35,6 +32,7 @@ import {
   prefetchPortfolioPage,
   prefetchProductPage,
   prefetchProfilePage,
+  prefetchShopSection,
   prefetchTrackingPage,
   scheduleIdleStorefrontPrefetch,
 } from './utils/prefetch';
@@ -93,6 +91,7 @@ const safeLazy = <T extends Record<string, any>>(
   });
 
 // 🚀 Dynamic Lazy-Loaded Heavy Components & Pages (Code Splitting)
+const ShopSection = safeLazy(() => import('./components/ShopSection'));
 const ProductPage = safeLazy(() => import('./components/ProductPage'), 'ProductPage');
 const ProductDetailModal = safeLazy(() => import('./components/ProductDetailModal'));
 const AdminDashboard = safeLazy(() => import('./components/AdminDashboard'));
@@ -139,7 +138,7 @@ const PageLoader: React.FC = () => {
   }, []);
   if (!visible) return <div className="min-h-[350px]" aria-hidden="true" />;
   return (
-    <div className="container mx-auto max-w-7xl px-4 py-8 min-h-[350px]" role="status" aria-label="جاري التحميل">
+    <div className="w-full max-w-[1680px] mx-auto px-4 sm:px-6 lg:px-10 py-8 min-h-[350px]" role="status" aria-label="جاري التحميل">
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
         {Array.from({ length: 8 }).map((_, idx) => (
           <div key={idx} className="bg-white border border-zinc-200/80 rounded-2xl p-3 space-y-3 animate-pulse">
@@ -467,11 +466,15 @@ const parseUrlToState = () => {
   } else if (p === 'legal') {
     page = 'legal-page';
     legalTab = param || 'privacy';
+  } else if (p === 'ai-chat') {
+    page = 'ai-chat';
   } else if (!p) {
     page = 'home';
+  } else {
+    page = '404';
   }
 
-  if (!pendingProdParam) {
+  if (!pendingProdParam && page !== '404') {
     const cleanPath = getPathForState(lang, page, targetCatId, activeProd, orderId, legalTab);
     if (safeDecodeParam(window.location.pathname) !== safeDecodeParam(cleanPath)) {
       try { window.history.replaceState(null, '', cleanPath + window.location.search); } catch (_) {}
@@ -492,7 +495,7 @@ const App: React.FC = () => {
   const [rateOrderId, setRateOrderId] = useState<string | null>(urlInit.orderId);
   const [driverOrderId, setDriverOrderId] = useState<string | null>(urlInit.orderId);
   const [invoiceOrderId, setInvoiceOrderId] = useState<string | null>(urlInit.orderId);
-  const [activeLegalTab, setActiveLegalTab] = useState<'privacy' | 'terms' | 'sales' | 'pre' | 'return' | 'kvkk' | 'delivery' | 'payment'>(
+  const [activeLegalTab, setActiveLegalTab] = useState<'privacy' | 'terms' | 'cookies' | 'sales' | 'pre' | 'return' | 'kvkk' | 'delivery' | 'payment'>(
     (urlInit.legalTab as any) || 'privacy'
   );
 
@@ -670,6 +673,37 @@ const App: React.FC = () => {
     return () => window.removeEventListener('alaa-open-layout-switcher', handleOpenSwitcher);
   }, []);
 
+  // 🍎 Reversible Apple HIG Design Style State ('apple' | 'classic')
+  const [designStyle, setDesignStyle] = useState<'apple' | 'classic'>(() => {
+    try {
+      const saved = localStorage.getItem('alaa_design_style');
+      return saved === 'classic' ? 'classic' : 'apple';
+    } catch (_) {
+      return 'apple';
+    }
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('alaa_design_style', designStyle);
+      document.documentElement.setAttribute('data-design-style', designStyle);
+      window.dispatchEvent(new CustomEvent('alaa-design-style-changed', { detail: { style: designStyle } }));
+    } catch (_) {}
+  }, [designStyle]);
+
+  useEffect(() => {
+    const handleToggleDesignStyle = (e: Event) => {
+      const custom = e as CustomEvent<{ style?: 'apple' | 'classic' }>;
+      if (custom.detail?.style === 'apple' || custom.detail?.style === 'classic') {
+        setDesignStyle(custom.detail.style);
+      } else {
+        setDesignStyle((prev) => (prev === 'apple' ? 'classic' : 'apple'));
+      }
+    };
+    window.addEventListener('alaa-toggle-design-style', handleToggleDesignStyle);
+    return () => window.removeEventListener('alaa-toggle-design-style', handleToggleDesignStyle);
+  }, []);
+
   // 🎨 Site Visual Theme State (Default / Emerald / Violet / Dark-Neon)
   const [siteTheme, setSiteTheme] = useState<string>(() => {
     try {
@@ -719,8 +753,9 @@ const App: React.FC = () => {
     prefetchedPagesRef.current.add(pageName);
 
     const runIdlePrefetch = () => {
-      // 1. Prefetch ShopSection products & ProductPage chunk
+      // 1. Prefetch ShopSection & ProductPage chunks on intent
       if (pageName === 'shop' || pageName === 'categories') {
+        prefetchShopSection();
         prefetchProductPage();
         const prodsToPrefetch = PRODUCTS_DB.slice(0, 6);
         prodsToPrefetch.forEach((prod) => {
@@ -1012,10 +1047,37 @@ const initAnalyticsIfAllowed = () => {
   }
 };
 
-  // Initialize Analytics conditionally and listen for consent event
-  useEffect(() => {
-    initAnalyticsIfAllowed();
+  // Defer non-critical third-party widgets (Vapi Voice AI, Push Modal, Analytics) until browser idle
+  const [isIdleWidgetsReady, setIsIdleWidgetsReady] = useState(false);
 
+  useEffect(() => {
+    const win = window as any;
+    let timeoutId: ReturnType<typeof setTimeout> | null = null;
+    let idleId: number | null = null;
+
+    const onIdle = () => {
+      setIsIdleWidgetsReady(true);
+      initAnalyticsIfAllowed();
+    };
+
+    if (typeof win.requestIdleCallback === 'function') {
+      idleId = win.requestIdleCallback(onIdle, { timeout: 2200 });
+    } else {
+      timeoutId = setTimeout(onIdle, 1800);
+    }
+
+    return () => {
+      if (idleId !== null && typeof win.cancelIdleCallback === 'function') {
+        win.cancelIdleCallback(idleId);
+      }
+      if (timeoutId !== null) {
+        clearTimeout(timeoutId);
+      }
+    };
+  }, []);
+
+  // Listen for runtime cookie consent event
+  useEffect(() => {
     const handleConsentAccepted = () => {
       initAnalyticsIfAllowed();
       // Record initial single page view on first consent accept (if analytics allowed)
@@ -1221,30 +1283,41 @@ const initAnalyticsIfAllowed = () => {
     };
   }, []);
 
-  // Initialize FCM Foreground Push Notification Listener & Auto Registration
+  // Initialize FCM Foreground Push Notification Listener & Auto Registration (Deferred until idle)
   useEffect(() => {
+    if (!isIdleWidgetsReady) return;
+    let isCancelled = false;
     let cleanupFn: any;
-    try {
-      listenToForegroundFCM(({ title, body }) => {
-        showToast(title ? `${title}: ${body || ''}` : (body || ''));
-      }).then(unsubscribe => {
-        cleanupFn = unsubscribe;
-      });
-    } catch (err) {
-      console.warn("FCM Listener init error:", err);
-    }
+    import('./fcm')
+      .then(({ listenToForegroundFCM, requestFCMPermission }) => {
+        if (isCancelled) return;
+        listenToForegroundFCM(({ title, body }) => {
+          showToast(title ? `${title}: ${body || ''}` : (body || ''));
+        })
+          .then((unsubscribe) => {
+            if (isCancelled) {
+              if (typeof unsubscribe === 'function') unsubscribe();
+            } else {
+              cleanupFn = unsubscribe;
+            }
+          })
+          .catch(() => {});
 
-    if (currentUser?.id) {
-      // Auto register token silently if permission is already granted
-      if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
-        requestFCMPermission(currentUser.id).catch(() => {});
-      }
-    }
+        if (currentUser?.id) {
+          if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
+            requestFCMPermission(currentUser.id).catch(() => {});
+          }
+        }
+      })
+      .catch((err) => {
+        console.warn("FCM Listener init error:", err);
+      });
 
     return () => {
+      isCancelled = true;
       if (typeof cleanupFn === 'function') cleanupFn();
     };
-  }, [currentUser?.id]);
+  }, [currentUser?.id, isIdleWidgetsReady]);
 
   // Real-time Customer Order Status Notifications
   const userOrdersPrevStatusRef = React.useRef<Record<string, string>>({});
@@ -1375,13 +1448,82 @@ const initAnalyticsIfAllowed = () => {
       } catch (trackErr) {
         console.error("Error sending purchase event:", trackErr);
       }
+
+      // 🎡 Trigger Spin Wheel after purchase if enabled and customer has completed real profile data
+      try {
+        const orderObj = (e as CustomEvent)?.detail?.order;
+        const phoneDigits = String(currentUser?.phone || '').replace(/\D/g, '');
+        const hasRealProfile = Boolean(
+          currentUser?.id &&
+          !currentUser.isNewUser &&
+          String(currentUser.name || '').trim().length >= 2 &&
+          phoneDigits.length >= 7 &&
+          String(currentUser.city || currentUser.address || currentUser.district || '').trim().length > 0
+        );
+        if (hasRealProfile && orderObj?.id) {
+          fetch('/api/spin-wheel-config')
+            .then((r) => r.json().catch(() => null))
+            .then((cfgData) => {
+              if (cfgData?.success && cfgData?.config?.enabledAfterPurchase) {
+                setTimeout(() => {
+                  setSpinWheelModal({
+                    isOpen: true,
+                    triggerType: 'afterPurchase',
+                    orderId: String(orderObj.id)
+                  });
+                }, 1200);
+              }
+            })
+            .catch(() => {});
+        }
+      } catch (_) {}
     };
 
     window.addEventListener('alaa-purchase', handlePurchaseEvent);
     return () => {
       window.removeEventListener('alaa-purchase', handlePurchaseEvent);
     };
-  }, [lang]);
+  }, [lang, currentUser?.id, currentUser?.isNewUser, currentUser?.name, currentUser?.phone, currentUser?.city, currentUser?.address, currentUser?.district]);
+
+  // 🎡 Trigger Spin Wheel after login / profile completion (ONLY when admin enables it AND customer completed real profile data)
+  useEffect(() => {
+    if (!currentUser?.id || currentPage === 'admin' || currentUser.isNewUser) return;
+    const phoneDigits = String(currentUser.phone || '').replace(/\D/g, '');
+    const hasRealProfile = Boolean(
+      String(currentUser.name || '').trim().length >= 2 &&
+      phoneDigits.length >= 7 &&
+      String(currentUser.city || currentUser.address || currentUser.district || '').trim().length > 0
+    );
+    if (!hasRealProfile) return;
+
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch('/api/spin-wheel-config');
+        const data = await res.json().catch(() => null);
+        if (cancelled || !data?.success || !data?.config?.enabledAfterLogin) return;
+
+        const periodDays = Math.max(1, Number(data.config.periodInDays) || 1);
+        const periodMs = periodDays * 24 * 60 * 60 * 1000;
+        const storageKey = `alaa_spin_login_prompted_${currentUser.id}`;
+        const lastShown = Number(localStorage.getItem(storageKey) || '0');
+        if (Date.now() - lastShown < periodMs) return;
+
+        localStorage.setItem(storageKey, String(Date.now()));
+        setTimeout(() => {
+          if (!cancelled) {
+            setSpinWheelModal({
+              isOpen: true,
+              triggerType: 'afterLogin'
+            });
+          }
+        }, 1500);
+      } catch (_) {}
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [currentUser?.id, currentUser?.isNewUser, currentUser?.name, currentUser?.phone, currentUser?.city, currentUser?.address, currentUser?.district]);
 
   // Restore product detail page after successful login
   useEffect(() => {
@@ -1847,7 +1989,8 @@ const initAnalyticsIfAllowed = () => {
 
   // Sync current active page & activeProduct back to browser address bar pathname (Clean SEO URLs)
   useEffect(() => {
-    // Do not overwrite URL while waiting for a deep-linked product to finish loading from Firestore
+    // Do not overwrite URL while waiting for a deep-linked product or displaying a 404 page
+    if (currentPage === '404') return;
     if (currentPage === 'product-detail' && !activeProduct && pendingUrlProductParam) return;
     const cleanPath = getPathForState(lang, currentPage, targetCategory, activeProduct, rateOrderId || driverOrderId || invoiceOrderId, activeLegalTab);
     if (safeDecodeParam(window.location.pathname) !== safeDecodeParam(cleanPath)) {
@@ -1949,11 +2092,11 @@ const initAnalyticsIfAllowed = () => {
         catalogHygieneCompletedCountRef.current = nextAllProducts.length;
         if (changedProducts.length === 0) return;
 
-        // Apply clean state in-memory & localStorage immediately so UI is instant
+        // Apply clean state in-memory immediately (do NOT dump full product catalog into localStorage)
         PRODUCTS_DB.length = 0;
         PRODUCTS_DB.push(...nextAllProducts);
         try {
-          localStorage.setItem('alaa_cached_products', JSON.stringify(nextAllProducts));
+          localStorage.removeItem('alaa_cached_products');
           localStorage.setItem('alaa_last_sync_timestamp', String(Date.now()));
         } catch (_) {}
         setProductsSyncVersion(v => v + 1);
@@ -2046,7 +2189,7 @@ const initAnalyticsIfAllowed = () => {
     return () => {
       unsubscribe();
     };
-  }, [currentUser]);
+  }, [currentUser?.id]);
 
   // Synchronize cart with Firestore in real-time when user is logged in
   useEffect(() => {
@@ -2112,7 +2255,7 @@ const initAnalyticsIfAllowed = () => {
     return () => {
       unsubscribe();
     };
-  }, [currentUser, isAuthLoading]);
+  }, [currentUser?.id, isAuthLoading]);
 
   const safeAddToCart = (item: Partial<CartItem> & { productId: string; productName: string; price: number; quantity: number }) => {
     try {
@@ -2152,7 +2295,7 @@ const initAnalyticsIfAllowed = () => {
         unitPrice: unitPrice,
         totalPrice: unitPrice * itemQty,
         quantity: itemQty,
-        image: item.image || "https://placehold.co/600x400/f1f5f9/1e3a8a?text=Foto+Alaa",
+        image: item.image || "https://placehold.co/600x400/f8fafc/18181b?text=Alaa+Reklam",
         variantName: item.variantName || undefined,
         width: item.width || undefined,
         height: item.height || undefined,
@@ -2488,11 +2631,13 @@ const initAnalyticsIfAllowed = () => {
     'legal-page': '#/legal/privacy',
     'legal-privacy': '#/legal/privacy',
     'legal-terms': '#/legal/terms',
+    'legal-cookies': '#/legal/cookies',
     'legal-sales': '#/legal/sales',
     'legal-pre': '#/legal/pre',
     'legal-return': '#/legal/return',
     'legal-kvkk': '#/legal/kvkk',
     'legal-delivery': '#/legal/delivery',
+    'legal-payment': '#/legal/payment',
   };
 
   // When opening shop directly, reset target category unless specific intent
@@ -2555,7 +2700,7 @@ const initAnalyticsIfAllowed = () => {
 
     if (normalizedPage.startsWith('legal-')) {
       const sub = normalizedPage.replace('legal-', '');
-      if (['privacy', 'terms', 'sales', 'pre', 'return', 'kvkk', 'delivery', 'payment'].includes(sub)) {
+      if (['privacy', 'terms', 'cookies', 'sales', 'pre', 'return', 'kvkk', 'delivery', 'payment'].includes(sub)) {
         setActiveLegalTab(sub as any);
       } else {
         setActiveLegalTab('privacy');
@@ -2566,6 +2711,36 @@ const initAnalyticsIfAllowed = () => {
 
     setCurrentPage(normalizedPage);
   };
+
+  const handlePageChangeRef = React.useRef(handlePageChange);
+  handlePageChangeRef.current = handlePageChange;
+
+  // Global keyboard Escape dismissal for open modals/drawers + SPA navigation event listener
+  useEffect(() => {
+    const handleGlobalKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (quickAddProduct) { setQuickAddProduct(null); return; }
+      if (isAISearchOpen) { setIsAISearchOpen(false); return; }
+      if (isQuoteModalOpen) { setIsQuoteModalOpen(false); return; }
+      if (isCameraMeasurerOpen) { setIsCameraMeasurerOpen(false); return; }
+      if (isLayoutSwitcherOpen) { setIsLayoutSwitcherOpen(false); return; }
+      if (isCartOpen) { setIsCartOpen(false); return; }
+      if (isFavOpen) { setIsFavOpen(false); return; }
+      if (spinWheelModal.isOpen) { setSpinWheelModal(prev => ({ ...prev, isOpen: false })); return; }
+    };
+    const handleNavigateEvent = (ev: Event) => {
+      const targetPage = (ev as CustomEvent<string>)?.detail;
+      if (typeof targetPage === 'string' && targetPage.trim()) {
+        handlePageChangeRef.current(targetPage.trim());
+      }
+    };
+    window.addEventListener('keydown', handleGlobalKeyDown);
+    window.addEventListener('alaa-navigate-page', handleNavigateEvent);
+    return () => {
+      window.removeEventListener('keydown', handleGlobalKeyDown);
+      window.removeEventListener('alaa-navigate-page', handleNavigateEvent);
+    };
+  }, [quickAddProduct, isAISearchOpen, isQuoteModalOpen, isCameraMeasurerOpen, isLayoutSwitcherOpen, isCartOpen, isFavOpen, spinWheelModal.isOpen]);
 
   if (!currentPage) {
     return (
@@ -2579,7 +2754,13 @@ const initAnalyticsIfAllowed = () => {
   }
 
   return (
-    <div dir={lang === 'ar' ? 'rtl' : 'ltr'} className={`min-h-screen flex flex-col ${lang === 'tr' ? 'font-sans' : 'font-cairo'} text-slate-800 dark:text-slate-100 bg-slate-100 dark:bg-slate-950 transition-colors duration-300`}>
+    <div dir={lang === 'ar' ? 'rtl' : 'ltr'} className={`min-h-screen min-h-[100dvh] flex flex-col ${lang === 'tr' ? 'font-sans' : 'font-cairo'} text-slate-800 dark:text-slate-100 bg-slate-100 dark:bg-slate-950 transition-colors duration-300`}>
+      <a
+        href="#main-content"
+        className="skip-to-content sr-only focus:not-sr-only focus:fixed focus:top-3 focus:start-3 focus:z-[999999] focus:bg-orange-700 focus:text-white focus:px-4 focus:py-2.5 focus:rounded-xl focus:text-xs focus:font-extrabold focus:shadow-lg"
+      >
+        {lang === 'ar' ? 'تخطي إلى المحتوى الرئيسي' : lang === 'en' ? 'Skip to main content' : 'Ana içeriğe geç'}
+      </a>
       {/* 🚀 Dynamic SEO Helmet with automatic Page & Category Metadata */}
       <SEOHelmet 
         lang={lang} 
@@ -2601,6 +2782,7 @@ const initAnalyticsIfAllowed = () => {
           if (currentPage === 'legal-page') {
             if (activeLegalTab === 'terms') return lang === 'ar' ? 'شروط وأحكام الاستخدام' : 'Kullanım Koşulları';
             if (activeLegalTab === 'privacy') return lang === 'ar' ? 'سياسة الخصوصية وحماية البيانات' : 'Gizlilik Politikası';
+            if (activeLegalTab === 'cookies') return lang === 'ar' ? 'سياسة ملفات تعريف الارتباط (الكوكيز)' : 'Çerez Politikası';
             if (activeLegalTab === 'sales') return lang === 'ar' ? 'عقد البيع عن بعد' : 'Mesafeli Satış Sözleşmesi';
             if (activeLegalTab === 'pre') return lang === 'ar' ? 'نموذج المعلومات الأولية' : 'Ön Bilgilendirme Formu';
             if (activeLegalTab === 'return') return lang === 'ar' ? 'سياسة الإرجاع والإلغاء' : 'İade ve İptal Şartları';
@@ -2618,11 +2800,63 @@ const initAnalyticsIfAllowed = () => {
           if (currentPage === 'product-detail' && activeProduct) {
             return lang === 'ar' ? activeProduct.descAr : activeProduct.descTr;
           }
-          if (currentPage === 'shop' && targetCategory) {
-            const cat = CATEGORIES.find(c => c.id === targetCategory);
-            if (cat) return lang === 'ar' 
-              ? `تصفح أرقى منتجات ${cat.nameAr} بأفضل الأسعار وأحدث تقنيات الطباعة في مرسين وتركيا.` 
-              : `${cat.nameTr} kategorisindeki en kaliteli ürünler ve uygun fiyatlı baskı çözümleri.`;
+          if (currentPage === 'shop') {
+            if (targetCategory) {
+              const cat = CATEGORIES.find(c => c.id === targetCategory);
+              if (cat) return lang === 'ar' 
+                ? `تصفح منتجات ${cat.nameAr} بأسعار المصنع وجودة طباعة احترافية مع شحن سريع من مرسين لجميع ولايات تركيا.` 
+                : `${cat.nameTr} kategorisindeki en kaliteli ürünler, fabrika fiyatları ve Türkiye geneli hızlı kargo.`;
+            }
+            return lang === 'ar'
+              ? 'تسوق جميع المطبوعات التجارية، الكروت الشخصية، الستيكرات، علب التغليف واللوحات الإعلانية المضيئة مباشرة من مصنع علاء ريكلام.'
+              : 'Kartvizit, broşür, etiket, özel kutu ambalaj ve ışıklı tabela ürünlerini doğrudan Alaa Reklam fabrikasından sipariş verin.';
+          }
+          if (currentPage === 'portfolio') {
+            return lang === 'ar'
+              ? 'استعرض معرض أعمال ومشاريع علاء ريكلام المنفذة في اللوحات الإعلانية المضيئة، الحروف البارزة، تغليف السيارات والمطبوعات التجارية في تركيا.'
+              : 'Alaa Reklam tarafından tamamlanan ışıklı tabela, kutu harf, araç giydirme ve kurumsal baskı projelerimizi inceleyin.';
+          }
+          if (currentPage === 'about') {
+            return lang === 'ar'
+              ? 'تعرف على مطبعة ومصنع علاء ريكلام في مرسين منذ 1997 — خبرة في الطباعة التجارية، اللوحات الإعلانية، والتغليف بأحدث التقنيات.'
+              : '1997’den beri Mersin’de hizmet veren Alaa Reklam matbaa ve tabela fabrikasını yakından tanıyın.';
+          }
+          if (currentPage === 'contact') {
+            return lang === 'ar'
+              ? 'تواصل مع فريق علاء ريكلام في مرسين لطلبات الطباعة واللوحات الإعلانية وعروض الأسعار الفورية عبر الهاتف، الواتساب، أو النموذج المباشر.'
+              : 'Baskı, tabela ve hızlı fiyat teklifi için Mersin Alaa Reklam ekibiyle telefon, WhatsApp veya iletişim formu üzerinden ulaşın.';
+          }
+          if (currentPage === 'faq') {
+            return lang === 'ar'
+              ? 'إجابات شاملة حول تجهيز ملفات الطباعة، مدة التنفيذ، الشحن لجميع ولايات تركيا، الفواتير الرسمية، وضمان الجودة في علاء ريكلام.'
+              : 'Baskı dosyası hazırlama, üretim süresi, Türkiye geneli kargo, e-fatura ve kalite garantisi hakkında sıkça sorulan sorular.';
+          }
+          if (currentPage === 'landing' || currentPage === 'promo') {
+            return lang === 'ar'
+              ? 'عروض وباقات الطباعة واللوحات الإعلانية الخاصة بالشركات والمطاعم والمتاجر بأسعار المصنع المباشرة من علاء ريكلام.'
+              : 'İşletmeler, restoranlar ve mağazalar için özel baskı ve tabela kampanyaları doğrudan fabrika fiyatlarıyla.';
+          }
+          if (currentPage === 'legal-page') {
+            if (activeLegalTab === 'privacy' || activeLegalTab === 'kvkk') {
+              return lang === 'ar'
+                ? 'سياسة الخصوصية وحماية البيانات الشخصية (KVKK) في متجر علاء ريكلام، وحقوقك في إدارة وحذف بياناتك.'
+                : 'Alaa Reklam gizlilik politikası, KVKK aydınlatma metni ve kişisel veri haklarınız.';
+            }
+            if (activeLegalTab === 'cookies') {
+              return lang === 'ar'
+                ? 'سياسة ملفات تعريف الارتباط (الكوكيز) وكيفية التحكم في تفضيلات التتبع والتحليلات في منصة علاء ريكلام.'
+                : 'Alaa Reklam çerez politikası ve çerez tercihlerinizi nasıl yönetebileceğiniz hakkında detaylı bilgi.';
+            }
+            if (activeLegalTab === 'terms' || activeLegalTab === 'sales' || activeLegalTab === 'pre') {
+              return lang === 'ar'
+                ? 'شروط الاستخدام وعقد البيع عن بعد والمعلومات الأولية لطلبات الطباعة والتصميم في علاء ريكلام وفق القانون التركي.'
+                : 'Alaa Reklam kullanım koşulları, mesafeli satış sözleşmesi ve ön bilgilendirme formu.';
+            }
+            if (activeLegalTab === 'return' || activeLegalTab === 'delivery' || activeLegalTab === 'payment') {
+              return lang === 'ar'
+                ? 'سياسة الشحن والتوصيل والدفع الآمن والاسترجاع وإعادة الطباعة المضمونة في مطبعة علاء ريكلام.'
+                : 'Alaa Reklam kargo teslimat koşulları, güvenli ödeme yöntemleri ve iade/yeniden baskı garantisi.';
+            }
           }
           return undefined;
         })()}
@@ -2630,6 +2864,23 @@ const initAnalyticsIfAllowed = () => {
         productObj={activeProduct}
         price={activeProduct?.price}
         image={activeProduct?.image}
+        noindex={[
+          'admin',
+          'checkout',
+          'cart-page',
+          'favorites-page',
+          'profile',
+          'invoice',
+          'tracking',
+          'driver-track',
+          'rate',
+          'shared-cart',
+          'renew',
+          'ai-chat',
+          '500',
+          '404',
+        ].includes(currentPage)}
+        googleSiteVerification={siteConfig?.systemSettings?.analytics?.googleSiteVerification}
       />
       
       {/* Offline Status Full-Screen Overlay Modal */}
@@ -2696,12 +2947,12 @@ const initAnalyticsIfAllowed = () => {
       )}
       
       <div 
-        className={`flex-grow ${['invoice', 'admin', 'home'].includes(currentPage) ? 'pb-0' : 'pb-16 md:pb-0'} bg-slate-100 flex flex-col transition-colors duration-300`}
+        className={`flex-grow ${['invoice', 'admin', 'home'].includes(currentPage) ? 'pb-0' : 'pb-24 md:pb-0'} bg-slate-100 flex flex-col transition-colors duration-300`}
         style={{ paddingTop: ['invoice', 'admin'].includes(currentPage) ? '0px' : 'var(--header-height, 52px)' }}
       >
         <GlobalErrorBoundary key={currentPage} lang={lang}>
           <React.Suspense fallback={<PageLoader />}>
-          <div className="flex-grow flex flex-col w-full">
+          <main id="main-content" tabIndex={-1} className="flex-grow flex flex-col w-full outline-none">
           {currentPage === 'home' && (
           <>
             <Hero 
@@ -3099,7 +3350,7 @@ const initAnalyticsIfAllowed = () => {
             />
           </React.Suspense>
         )}
-          </div>
+          </main>
           </React.Suspense>
         </GlobalErrorBoundary>
       </div>
@@ -3109,6 +3360,7 @@ const initAnalyticsIfAllowed = () => {
         <Footer 
           lang={lang} 
           setPage={handlePageChange} 
+          setSelectedCategory={setTargetCategory}
           currentPage={currentPage}
           siteConfig={siteConfig}
         />
@@ -3259,7 +3511,7 @@ const initAnalyticsIfAllowed = () => {
                     {lang === 'ar' ? 'الاسم الأول:' : 'Adı:'}
                   </label>
                   <div className="relative">
-                    <span className="absolute inset-y-0 left-0 pl-3.5 flex items-center text-slate-400">
+                    <span className="absolute inset-y-0 left-0 ps-3.5 flex items-center text-slate-400">
                       <i className="fas fa-user text-[11px]"></i>
                     </span>
                     <input
@@ -3268,7 +3520,7 @@ const initAnalyticsIfAllowed = () => {
                       placeholder={lang === 'ar' ? 'أحمد' : 'Ahmet'}
                       value={subName}
                       onChange={(e) => setSubName(e.target.value)}
-                      className="w-full bg-slate-50 border border-slate-200 rounded-xl py-2.5 pl-9 pr-3 outline-none focus:border-orange-600 focus:bg-white focus:ring-1 focus:ring-orange-600 transition text-xs text-slate-800"
+                      className="w-full bg-slate-50 border border-slate-200 rounded-xl py-2.5 ps-9 pe-3 outline-none focus:border-orange-600 focus:bg-white focus:ring-1 focus:ring-orange-600 transition text-xs text-slate-800"
                     />
                   </div>
                 </div>
@@ -3278,7 +3530,7 @@ const initAnalyticsIfAllowed = () => {
                     {lang === 'ar' ? 'الكنية / اسم العائلة:' : 'Soyadı:'}
                   </label>
                   <div className="relative">
-                    <span className="absolute inset-y-0 left-0 pl-3.5 flex items-center text-slate-400">
+                    <span className="absolute inset-y-0 left-0 ps-3.5 flex items-center text-slate-400">
                       <i className="fas fa-user text-[11px]"></i>
                     </span>
                     <input
@@ -3287,7 +3539,7 @@ const initAnalyticsIfAllowed = () => {
                       placeholder={lang === 'ar' ? 'الجاسم' : 'Yılmaz'}
                       value={subLastName}
                       onChange={(e) => setSubLastName(e.target.value)}
-                      className="w-full bg-slate-50 border border-slate-200 rounded-xl py-2.5 pl-9 pr-3 outline-none focus:border-orange-600 focus:bg-white focus:ring-1 focus:ring-orange-600 transition text-xs text-slate-800"
+                      className="w-full bg-slate-50 border border-slate-200 rounded-xl py-2.5 ps-9 pe-3 outline-none focus:border-orange-600 focus:bg-white focus:ring-1 focus:ring-orange-600 transition text-xs text-slate-800"
                     />
                   </div>
                 </div>
@@ -3299,7 +3551,7 @@ const initAnalyticsIfAllowed = () => {
                   {lang === 'ar' ? 'البريد الإلكتروني:' : 'E-posta Adresi:'}
                 </label>
                 <div className="relative">
-                  <span className="absolute inset-y-0 left-0 pl-3.5 flex items-center text-slate-400">
+                  <span className="absolute inset-y-0 left-0 ps-3.5 flex items-center text-slate-400">
                     <i className="fas fa-envelope text-[11px]"></i>
                   </span>
                   <input
@@ -3308,7 +3560,7 @@ const initAnalyticsIfAllowed = () => {
                     placeholder="your.email@example.com"
                     value={subEmail}
                     onChange={(e) => setSubEmail(e.target.value)}
-                    className="w-full bg-slate-50 border border-slate-200 rounded-xl py-2.5 pl-9 pr-3 outline-none focus:border-orange-600 focus:bg-white focus:ring-1 focus:ring-orange-600 transition text-xs text-slate-800"
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl py-2.5 ps-9 pe-3 outline-none focus:border-orange-600 focus:bg-white focus:ring-1 focus:ring-orange-600 transition text-xs text-slate-800"
                   />
                 </div>
               </div>
@@ -3320,7 +3572,7 @@ const initAnalyticsIfAllowed = () => {
                     {lang === 'ar' ? 'رقم الهاتف (واتساب للتنبيهات):' : 'Telefon Numarası (WhatsApp):'}
                   </label>
                   <div className="relative">
-                    <span className="absolute inset-y-0 left-0 pl-3.5 flex items-center text-slate-400">
+                    <span className="absolute inset-y-0 left-0 ps-3.5 flex items-center text-slate-400">
                       <i className="fas fa-phone text-[11px]"></i>
                     </span>
                     <input
@@ -3329,7 +3581,7 @@ const initAnalyticsIfAllowed = () => {
                       placeholder="05xxxxxxxxx"
                       value={subPhone}
                       onChange={(e) => setSubPhone(e.target.value)}
-                      className="w-full bg-slate-50 border border-slate-200 rounded-xl py-2.5 pl-9 pr-3 outline-none focus:border-orange-600 focus:bg-white focus:ring-1 focus:ring-orange-600 transition text-xs font-mono text-slate-800"
+                      className="w-full bg-slate-50 border border-slate-200 rounded-xl py-2.5 ps-9 pe-3 outline-none focus:border-orange-600 focus:bg-white focus:ring-1 focus:ring-orange-600 transition text-xs font-mono text-slate-800"
                     />
                   </div>
                 </div>
@@ -3445,7 +3697,7 @@ const initAnalyticsIfAllowed = () => {
                     placeholder={lang === 'ar' ? 'اسم الشارع، رقم البناء، الطابق، المحلة...' : 'Mahalle, Sokak, Bina No, Daire No...'}
                     value={subAddress}
                     onChange={(e) => setSubAddress(e.target.value)}
-                    className="w-full bg-slate-50 border border-slate-200 rounded-xl py-2.5 pl-9 pr-3 outline-none focus:border-orange-600 focus:bg-white focus:ring-1 focus:ring-orange-600 transition text-xs text-slate-800 resize-none"
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl py-2.5 ps-9 pe-3 outline-none focus:border-orange-600 focus:bg-white focus:ring-1 focus:ring-orange-600 transition text-xs text-slate-800 resize-none"
                   />
                 </div>
               </div>
@@ -3472,11 +3724,11 @@ const initAnalyticsIfAllowed = () => {
 
               {/* Notification Toggle (WhatsApp) */}
               <div className="flex items-center justify-between p-3 bg-slate-50 border border-slate-100 rounded-xl mt-1">
-                <div className="text-start pr-2">
+                <div className="text-start pe-2">
                   <span className="text-[11px] font-bold text-slate-800 block">
                     {lang === 'ar' ? 'تفعيل إشعارات واتساب الفورية' : 'WhatsApp Bildirimlerini Etkinleştir'}
                   </span>
-                  <span className="text-[11px] text-slate-400 mt-0.5 block leading-tight">
+                  <span className="text-[11px] text-slate-400 mt-0.5 block leading-snug">
                     {lang === 'ar' ? 'تنبيهك مباشرة بتغيرات حالة التصميم والطباعة والشحن.' : 'Tasarım, baskı ve kargo güncellemelerini anında öğrenin.'}
                   </span>
                 </div>
@@ -3543,7 +3795,7 @@ const initAnalyticsIfAllowed = () => {
               <i className="fas fa-check text-emerald-400 text-sm"></i>
             </div>
             <div className="flex-1 min-w-0">
-              <p className="text-xs font-black leading-tight">
+              <p className="text-xs font-black leading-snug">
                 {lang === 'ar' ? 'العملية تمت بنجاح!' : 'İşlem Başarıyla Tamamlandı!'}
               </p>
               <p className="text-[10px] text-slate-300 leading-normal mt-0.5 break-words max-w-full">
@@ -3744,14 +3996,18 @@ const initAnalyticsIfAllowed = () => {
       {/* PWA Offline Persistent Banner */}
       <OfflineBanner lang={lang} />
 
-      {/* Push Notification Request Modal */}
-      <React.Suspense fallback={null}>
-        <PushNotificationModal 
-          lang={lang} 
-          currentUser={currentUser} 
-          onPermissionGranted={() => requestFCMPermission(currentUser?.id)}
-        />
-      </React.Suspense>
+      {/* Push Notification Request Modal (Deferred until browser idle) */}
+      {isIdleWidgetsReady && (
+        <React.Suspense fallback={null}>
+          <PushNotificationModal 
+            lang={lang} 
+            currentUser={currentUser} 
+            onPermissionGranted={() => {
+              import('./fcm').then(({ requestFCMPermission }) => requestFCMPermission(currentUser?.id)).catch(() => {});
+            }}
+          />
+        </React.Suspense>
+      )}
 
       {/* Quote Request Builder Modal */}
       
@@ -3789,8 +4045,8 @@ const initAnalyticsIfAllowed = () => {
         onChangeLayout={(l) => setLayoutProfile(l)}
       />
 
-      {/* 🎙️ Vapi.ai Voice AI Assistant Floating Widget (Storefront Only — hidden on Admin & Invoice) */}
-      {!['admin', 'invoice'].includes(currentPage) && (
+      {/* 🎙️ Vapi.ai Voice AI Assistant Floating Widget (Deferred until browser idle; Storefront Only — hidden on Admin & Invoice) */}
+      {isIdleWidgetsReady && !['admin', 'invoice'].includes(currentPage) && (
         <React.Suspense fallback={null}>
           <VapiVoiceAssistant lang={lang} />
         </React.Suspense>

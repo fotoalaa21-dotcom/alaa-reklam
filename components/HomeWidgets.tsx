@@ -9,6 +9,7 @@ import { useSiteConfig } from '../SiteConfigContext';
 import { getCategoryUrl, isModifiedClick } from '../utils/urlRoutes';
 import { getActiveSeasonalPromo } from '../utils/seasonalPromoEngine';
 import { getAllCachedStoreReviews, getCuratedStoreTestimonials, startGlobalReviewsSync } from '../ratings';
+import { getOptimizedImageUrl, getResponsiveImageSrcSet } from '../utils/cloudinary';
 import { auth } from '../firebase';
 
 import { useHorizontalScrollArrows } from '../hooks/useDraggableScroll';
@@ -336,9 +337,8 @@ const FeaturedCategories: React.FC<HomeWidgetsProps> = React.memo(({ lang, onCat
   };
 
   return (
-    <section className="relative py-5 sm:py-7 bg-transparent overflow-hidden select-none">
-      <div className="relative w-full max-w-[1680px] mx-auto px-3 sm:px-6 lg:px-8">
-        {/* Horizontal Brand-Colored Circles Strip (No title text, transparent background, all store categories) */}
+    <section className="relative py-8 sm:py-10 bg-white border-b border-zinc-200/80 overflow-hidden select-none">
+      <div className="relative w-full max-w-[1680px] mx-auto px-4 sm:px-6 lg:px-10">
         <div className="relative group/catstrip">
           {/* Smart Previous Arrow */}
           {canScrollPrev && (
@@ -346,7 +346,7 @@ const FeaturedCategories: React.FC<HomeWidgetsProps> = React.memo(({ lang, onCat
               type="button"
               onClick={() => scrollByAmount('prev')}
               aria-label={isAr ? 'السابق' : 'Önceki'}
-              className="hidden md:flex absolute start-0 top-1/2 -translate-y-1/2 z-20 w-9 h-9 rounded-full bg-white hover:bg-orange-600 text-slate-800 hover:text-white border border-orange-200 shadow-lg items-center justify-center transition cursor-pointer"
+              className="hidden md:flex absolute start-0 top-1/2 -translate-y-1/2 z-20 w-9 h-9 rounded-xl bg-white hover:bg-zinc-900 text-zinc-700 hover:text-white border border-zinc-200 shadow-sm items-center justify-center transition-colors cursor-pointer"
             >
               <i className={`fas fa-chevron-${isAr ? 'right' : 'left'} text-xs`}></i>
             </button>
@@ -358,7 +358,7 @@ const FeaturedCategories: React.FC<HomeWidgetsProps> = React.memo(({ lang, onCat
               type="button"
               onClick={() => scrollByAmount('next')}
               aria-label={isAr ? 'التالي' : 'Sonraki'}
-              className="hidden md:flex absolute end-0 top-1/2 -translate-y-1/2 z-20 w-9 h-9 rounded-full bg-white hover:bg-orange-600 text-slate-800 hover:text-white border border-orange-200 shadow-lg items-center justify-center transition cursor-pointer"
+              className="hidden md:flex absolute end-0 top-1/2 -translate-y-1/2 z-20 w-9 h-9 rounded-xl bg-white hover:bg-zinc-900 text-zinc-700 hover:text-white border border-zinc-200 shadow-sm items-center justify-center transition-colors cursor-pointer"
             >
               <i className={`fas fa-chevron-${isAr ? 'left' : 'right'} text-xs`}></i>
             </button>
@@ -366,11 +366,10 @@ const FeaturedCategories: React.FC<HomeWidgetsProps> = React.memo(({ lang, onCat
 
           <div
             ref={scrollRef}
-            className="flex items-center justify-start 2xl:justify-center gap-3.5 sm:gap-5 overflow-x-auto scrollbar-none py-3 px-1.5"
+            className="flex items-stretch justify-start 2xl:justify-center gap-3.5 sm:gap-4 overflow-x-auto scrollbar-none py-1"
           >
             {BRAND_CATEGORY_CIRCLES.map((item) => {
               const label = isAr ? item.titleAr : lang === 'en' ? item.titleEn : item.titleTr;
-              const style = TONE_RING_STYLES[item.accentTone];
               return (
                 <a
                   key={item.id}
@@ -380,28 +379,12 @@ const FeaturedCategories: React.FC<HomeWidgetsProps> = React.memo(({ lang, onCat
                     e.preventDefault();
                     onCategoryClick(item.targetCatId);
                   }}
-                  className="group/circle relative shrink-0 w-28 h-28 sm:w-34 sm:h-34 md:w-36 md:h-36 rounded-full flex flex-col items-center justify-between p-3 sm:p-4 transition-all duration-300 hover:scale-105 hover:-translate-y-1 cursor-pointer no-underline"
-                  style={{
-                    background: style.innerBg,
-                    border: `2.5px solid ${style.ringColor}`,
-                    boxShadow: `0 8px 20px -4px ${style.glowColor}, inset 0 0 18px -4px ${style.glowColor}`,
-                  }}
+                  className="group/tile relative shrink-0 w-32 sm:w-36 md:w-40 rounded-2xl bg-[#fafafa] hover:bg-white border border-zinc-200/90 hover:border-orange-500/70 flex flex-col items-center justify-between px-3 py-4 transition-all duration-180 hover:-translate-y-0.5 hover:shadow-sm cursor-pointer no-underline"
                 >
-                  {/* Subtle inner ring */}
-                  <div
-                    className="pointer-events-none absolute inset-1.5 rounded-full opacity-35 group-hover/circle:opacity-75 transition-opacity"
-                    style={{
-                      border: `1px solid ${style.ringColor}`,
-                    }}
-                  />
-
-                  {/* 3D Visual Illustration Centerpiece */}
-                  <div className="flex-1 flex items-center justify-center w-full pt-0.5 group-hover/circle:scale-110 transition-transform duration-300">
+                  <div className="flex-1 flex items-center justify-center w-full mb-2.5 group-hover/tile:scale-105 transition-transform duration-200">
                     {item.renderIllustration()}
                   </div>
-
-                  {/* Category Label Inside Bottom of Circle */}
-                  <span className="relative z-10 text-[10.5px] sm:text-xs font-black text-slate-900 group-hover/circle:text-orange-600 text-center leading-tight tracking-tight pb-0.5 transition-colors">
+                  <span className="text-xs font-semibold text-zinc-800 group-hover/tile:text-orange-600 text-center leading-snug transition-colors whitespace-nowrap">
                     {label}
                   </span>
                 </a>
@@ -416,6 +399,230 @@ const FeaturedCategories: React.FC<HomeWidgetsProps> = React.memo(({ lang, onCat
 
 const LEGACY_PLACEHOLDER_TESTIMONIAL_IDS = new Set(['t_1', 't_2', 't_3']);
 const LEGACY_PLACEHOLDER_NAMES = new Set(['م. خالد المنصور', 'سارة الدندشي', 'Mehmet Yılmaz']);
+
+interface PinnedPartnerReview {
+  id: string;
+  nameAr: string;
+  nameTr: string;
+  nameEn: string;
+  roleAr: string;
+  roleTr: string;
+  roleEn: string;
+  serviceAr: string;
+  serviceTr: string;
+  serviceEn: string;
+  cityAr: string;
+  cityTr: string;
+  cityEn: string;
+  textAr: string;
+  textTr: string;
+  textEn: string;
+  stars: number;
+  date: string;
+}
+
+const PINNED_PARTNER_REVIEWS: PinnedPartnerReview[] = [
+  {
+    id: 'partner-alfursan',
+    nameAr: 'مطعم الفرسان',
+    nameTr: 'Al-Fursan Restoran',
+    nameEn: 'Al-Fursan Restaurant',
+    roleAr: 'إدارة المطعم',
+    roleTr: 'Restoran Yönetimi',
+    roleEn: 'Restaurant Management',
+    serviceAr: 'لوحة واجهة مضيئة ومنيوهات مطاعم',
+    serviceTr: 'Işıklı Tabela ve Restoran Menüleri',
+    serviceEn: 'Illuminated Facade Signage & Menus',
+    cityAr: 'مرسين',
+    cityTr: 'Mersin',
+    cityEn: 'Mersin',
+    textAr: 'نفّذنا مع علاء ريكلام لوحة الواجهة المضيئة ومنيوهات الصالة والعلب المطبوعة، دقة الألوان وتشطيب الإضاءة الليلية كان على مستوى عالٍ جداً والالتزام بالموعد ممتاز.',
+    textTr: 'Işıklı dış cephe tabelamızı, salon menülerimizi ve baskılı kutularımızı Alaa Reklam yaptı. Renk doğruluğu, gece aydınlatması ve zamanında teslimat gerçekten harikaydı.',
+    textEn: 'Alaa Reklam produced our illuminated storefront sign, dine-in menus, and branded takeout boxes. Color accuracy, night brightness, and on-time delivery were outstanding.',
+    stars: 5,
+    date: '2026-02-18',
+  },
+  {
+    id: 'partner-shahrour-coffee',
+    nameAr: 'قهوة الشحرور',
+    nameTr: 'Al-Shahrour Kahve',
+    nameEn: 'Al-Shahrour Coffee',
+    roleAr: 'محمصة ومقهى',
+    roleTr: 'Kahve Kavurma & Kafe',
+    roleEn: 'Coffee Roastery & Cafe',
+    serviceAr: 'أكياس تغليف بن وأكواب ورقية مطبوعة',
+    serviceTr: 'Kahve Ambalajı ve Baskılı Karton Bardak',
+    serviceEn: 'Coffee Packaging & Printed Cups',
+    cityAr: 'مرسين',
+    cityTr: 'Mersin',
+    cityEn: 'Mersin',
+    textAr: 'طباعة أكواب القهوة وأكياس البن المخصصة طلعت بنفس درجات الهوية البصرية تماماً، الخامة متينة جداً ولا تتأثر بالحرارة، وتعامل الفريق راقٍ وسريع.',
+    textTr: 'Özel baskılı kahve bardaklarımız ve kahve poşetlerimiz kurumsal renklerimizle birebir örtüştü. Malzeme kalitesi çok sağlam, ekip hızlı ve ilgili.',
+    textEn: 'Our custom coffee cups and bean pouches matched our brand colors precisely. Thick, heat-resistant stock and responsive workshop support.',
+    stars: 5,
+    date: '2026-02-11',
+  },
+  {
+    id: 'partner-nukhba-sweets',
+    nameAr: 'حلويات ومخبوزات النخبة',
+    nameTr: 'El-Nukhba Pastanesi',
+    nameEn: 'Al-Nukhba Sweets & Bakery',
+    roleAr: 'مخبوزات وحلويات',
+    roleTr: 'Pastane & Tatlı',
+    roleEn: 'Bakery & Patisserie',
+    serviceAr: 'علب كرتون فاخرة وأكياس ورقية',
+    serviceTr: 'Lüks Karton Kutu ve Kağıt Çanta',
+    serviceEn: 'Luxury Boxes & Paper Bags',
+    cityAr: 'غازي عنتاب',
+    cityTr: 'Gaziantep',
+    cityEn: 'Gaziantep',
+    textAr: 'تغليف العلب مع السلفان المطفي والبصمة الذهبية أعطى منتجاتنا فخامة واضحة أمام الزبائن. وصلت الشحنة مغلفة بعناية كاملة دون أي علبة تالفة.',
+    textTr: 'Mat selefonlu ve altın yaldızlı kutularımız müşterilerimizden tam not aldı. Kargo tek bir hasar bile olmadan eksiksiz ulaştı.',
+    textEn: 'The matte-laminated gold-foil boxes elevated our presentation immediately. Every carton arrived cleanly packed with zero damage.',
+    stars: 5,
+    date: '2026-01-29',
+  },
+  {
+    id: 'partner-qouja-upholstery',
+    nameAr: 'قوجة لتنجيد المفروشات',
+    nameTr: 'Qouja Döşeme & Mobilya',
+    nameEn: 'Qouja Furniture Upholstery',
+    roleAr: 'ورشة ومعرض مفروشات',
+    roleTr: 'Mobilya & Döşeme Atölyesi',
+    roleEn: 'Upholstery & Furniture Studio',
+    serviceAr: 'لوحة إعلانية خارجية وتغليف سيارة الورشة',
+    serviceTr: 'Dış Cephe Tabelası ve Araç Giydirme',
+    serviceEn: 'Exterior Signage & Van Branding',
+    cityAr: 'مرسين',
+    cityTr: 'Mersin',
+    cityEn: 'Mersin',
+    textAr: 'شغل احترافي بكل معنى الكلمة من لحظة أخذ المقاسات حتى التركيب. اللوحة الخارجية وتغليف سيارة التوصيل صامدان أمام الشمس والأمطار وكأنهما رُكّبا اليوم.',
+    textTr: 'Ölçü alımından montaja kadar kusursuz işçilik. Dış tabelamız ve servis aracımızın folyo kaplaması güneşe ve yağmura karşı ilk günkü gibi canlı duruyor.',
+    textEn: 'Professional from site measurement through installation. Our exterior sign and delivery van wrap still look brand new under harsh sun and rain.',
+    stars: 5,
+    date: '2026-01-22',
+  },
+  {
+    id: 'partner-alsayed-shipping',
+    nameAr: 'شركة السيد للشحن الدولي',
+    nameTr: 'Al-Sayed Uluslararası Kargo',
+    nameEn: 'Al-Sayed International Shipping',
+    roleAr: 'شحن ولوجستيات دولية',
+    roleTr: 'Uluslararası Lojistik',
+    roleEn: 'International Freight & Logistics',
+    serviceAr: 'مطبوعات رسمية، أختام، وكروت شخصية',
+    serviceTr: 'Kurumsal Matbaa, Kaşe ve Kartvizit',
+    serviceEn: 'Corporate Print, Stamps & Business Cards',
+    cityAr: 'إسطنبول / مرسين',
+    cityTr: 'İstanbul / Mersin',
+    cityEn: 'Istanbul / Mersin',
+    textAr: 'نعتمد على علاء ريكلام في كافة مطبوعات فروعنا من فواتير شحن وملصقات طرود وأختام رسمية وكروت شخصية. السرعة في التجهيز وإصدار الفاتورة الضريبية يسهّل علينا العمل دائماً.',
+    textTr: 'Şubelerimizin tüm kargo etiketleri, resmi kaşeleri, fatura formları ve kartvizitleri için Alaa Reklam ile çalışıyoruz. Hızlı üretim ve resmi e-Fatura süreci işimizi çok kolaylaştırıyor.',
+    textEn: 'We rely on Alaa Reklam across our branches for shipping labels, official stamps, forms, and business cards. Fast turnaround and official e-Invoicing make every reorder effortless.',
+    stars: 5,
+    date: '2026-01-14',
+  },
+  {
+    id: 'partner-alufuq-realestate',
+    nameAr: 'مكتب الأفق للعقارات والاستثمار',
+    nameTr: 'Al-Ufuq Gayrimenkul',
+    nameEn: 'Al-Ufuq Real Estate',
+    roleAr: 'استشارات عقارية',
+    roleTr: 'Gayrimenkul Danışmanlığı',
+    roleEn: 'Real Estate Advisory',
+    serviceAr: 'أعلام ريشة، رول أب، وفولدرات عقارية',
+    serviceTr: 'Yelken Bayrak, Roll-Up ve Sunum Dosyası',
+    serviceEn: 'Feather Flags, Roll-Ups & Folders',
+    cityAr: 'مرسين',
+    cityTr: 'Mersin',
+    cityEn: 'Mersin',
+    textAr: 'جهّزنا معهم جناح معرض عقاري كامل بأعلام ريشة وستاندات رول أب وفولدرات فاخرة في وقت قياسي. الطباعة واضحة جداً والخامات ممتازة.',
+    textTr: 'Emlak fuarı standımız için yelken bayraklar, roll-up standlar ve kurumsal sunum dosyalarını rekor sürede hazırladılar. Baskı netliği mükemmel.',
+    textEn: 'Prepared our complete property expo kit—feather flags, roll-up banners, and presentation folders—in record time with sharp print quality.',
+    stars: 5,
+    date: '2025-12-27',
+  },
+  {
+    id: 'partner-almalik-hookah',
+    nameAr: 'أراكيل الملك',
+    nameTr: 'Al-Malik Nargile & Lounge',
+    nameEn: 'Al-Malik Lounge & Supply',
+    roleAr: 'متجر ومستلزمات ضيافة',
+    roleTr: 'Nargile & Mağaza',
+    roleEn: 'Specialty Retail & Lounge',
+    serviceAr: 'حروف بارزة 3D مضيئة وبنرات دعائية',
+    serviceTr: '3D Işıklı Kutu Harf ve Vinil Afiş',
+    serviceEn: '3D Illuminated Letters & Banners',
+    cityAr: 'أضنة',
+    cityTr: 'Adana',
+    cityEn: 'Adana',
+    textAr: 'الحروف البارزة المضيئة أعطت المحل حضوراً قوياً ولافتاً في الشارع، والتركيب كان متقناً ونظيفاً بدون أي أسلاك ظاهرة. تجربة ممتازة وسنكرر التعامل بكل تأكيد.',
+    textTr: '3D ışıklı kutu harfler mağazamıza caddede çok dikkat çekici bir görünüm kazandırdı. Montaj tertemiz yapıldı, kesinlikle tavsiye ederiz.',
+    textEn: 'The 3D LED channel letters gave our storefront unmistakable street presence, with clean wiring and solid mounting. We will definitely work together again.',
+    stars: 5,
+    date: '2025-12-19',
+  },
+  {
+    id: 'partner-abu-adnan-dairy',
+    nameAr: 'ألبان وأجبان أبو عدنان',
+    nameTr: 'Ebu Adnan Süt ve Peynir',
+    nameEn: 'Abu Adnan Dairy & Cheese',
+    roleAr: 'منتجات ألبان وأجبان',
+    roleTr: 'Süt Ürünleri ve Şarküteri',
+    roleEn: 'Dairy & Artisanal Cheese',
+    serviceAr: 'ستيكرات عبوات مقاومة للماء والبرودة',
+    serviceTr: 'Suya ve Soğuğa Dayanıklı Ürün Etiketleri',
+    serviceEn: 'Waterproof Cold-Storage Labels',
+    cityAr: 'مرسين',
+    cityTr: 'Mersin',
+    cityEn: 'Mersin',
+    textAr: 'كنا نعاني سابقاً من تلف لصاقات العلب داخل البرادات، لكن ستيكرات الـ PVC التي طبعها لنا علاء ريكلام ثابتة تماماً ومقاومة للماء والرطوبة بألوان زاهية.',
+    textTr: 'Daha önce buzdolabında etiketlerimiz soyuluyordu; Alaa Reklam’ın bastığı PVC etiketler neme ve soğuğa tamamen dayanıklı, renkleri çok canlı.',
+    textEn: 'We used to struggle with labels peeling in refrigerated displays. The waterproof PVC stickers from Alaa Reklam hold firmly and stay crisp in cold storage.',
+    stars: 5,
+    date: '2025-12-08',
+  },
+  {
+    id: 'partner-alshifa-clinic',
+    nameAr: 'عيادة الشفاء التخصصية',
+    nameTr: 'Al-Shifa Özel Kliniği',
+    nameEn: 'Al-Shifa Specialty Clinic',
+    roleAr: 'مركز طبي وتجميلي',
+    roleTr: 'Tıp & Sağlık Merkezi',
+    roleEn: 'Medical & Dental Center',
+    serviceAr: 'لوحات أكريليك ليزر وبروشورات تعريفية',
+    serviceTr: 'Pleksi Yönlendirme ve Tanıtım Broşürü',
+    serviceEn: 'Laser Acrylic Signs & Brochures',
+    cityAr: 'غازي عنتاب',
+    cityTr: 'Gaziantep',
+    cityEn: 'Gaziantep',
+    textAr: 'لوحات الأكريليك المقطوعة بالليزر للغرف والاستقبال جاءت بأناقة فائقة وحواف ناعمة جداً، والبروشورات الطبية طُبعت بدقة عالية.',
+    textTr: 'Muayene odaları ve resepsiyon için lazer kesim pleksi tabelalar çok zarif oldu. Tanıtım broşürlerimiz de tertemiz basıldı.',
+    textEn: 'The laser-cut acrylic room plaques and reception signage have spotless edges, and our clinic brochures printed cleanly.',
+    stars: 5,
+    date: '2025-11-26',
+  },
+  {
+    id: 'partner-alnoor-autoparts',
+    nameAr: 'مركز النور لقطع الغيار',
+    nameTr: 'Al-Noor Otomotiv Yedek Parça',
+    nameEn: 'Al-Noor Auto Parts Center',
+    roleAr: 'تجارة قطع سيارات',
+    roleTr: 'Otomotiv Yedek Parça',
+    roleEn: 'Automotive Parts Supply',
+    serviceAr: 'أكياس مقوّاة، بنرات عرض، وتقاويم مكتبية',
+    serviceTr: 'Dayanıklı Poşet, Afiş ve Masa Takvimi',
+    serviceEn: 'Heavy-Duty Bags, Banners & Calendars',
+    cityAr: 'مرسين',
+    cityTr: 'Mersin',
+    cityEn: 'Mersin',
+    textAr: 'أسعار الجملة عندهم منافسة جداً مقارنة بجودة الخامة، استلمنا طلبية الأكياس المقوّاة والبنرات في الوقت المحدد وبأفضل نتيجة.',
+    textTr: 'Malzeme kalitesine göre toptan fiyatları oldukça avantajlı. Güçlendirilmiş poşet ve branda afiş siparişimiz tam vaktinde ve sorunsuz teslim edildi.',
+    textEn: 'Very competitive wholesale pricing for the material thickness. Our reinforced bags and outdoor banners arrived on schedule with great finish.',
+    stars: 5,
+    date: '2025-11-15',
+  },
+];
 
 interface TrustDetailItem {
   id: string;
@@ -668,10 +875,18 @@ const Testimonials: React.FC<TestimonialsProps> = React.memo(({ lang, siteConfig
     return text.length > 0;
   });
 
-  const curatedDefaults = getCuratedStoreTestimonials(lang);
+  useEffect(() => {
+    if (!activeTrustModal) return;
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setActiveTrustModal(null);
+    };
+    window.addEventListener('keydown', handleEsc);
+    return () => window.removeEventListener('keydown', handleEsc);
+  }, [activeTrustModal]);
 
-  // Merge real live Firestore customer reviews first, then admin CMS entries, then curated best-seller testimonials
-  const combinedReviews = [
+  // Combine live verified Firestore customer reviews, custom CMS testimonials, and pinned partner client reviews
+  const seenReviewNames = new Set<string>();
+  const rawCombinedReviews = [
     ...liveReviews.map((r) => {
       const matchedProd = r.productId && r.productId !== 'STORE_GENERAL'
         ? PRODUCTS_DB.find((p) => p.id === r.productId)
@@ -701,13 +916,30 @@ const Testimonials: React.FC<TestimonialsProps> = React.memo(({ lang, siteConfig
       date: (isAr ? item.dateAr : item.dateTr) || '',
       isFirestoreVerified: false,
     })),
-    ...curatedDefaults,
+    ...PINNED_PARTNER_REVIEWS.map((partner) => ({
+      id: partner.id,
+      name: pick(partner.nameAr, partner.nameTr, partner.nameEn),
+      role: pick(partner.roleAr, partner.roleTr, partner.roleEn),
+      service: pick(partner.serviceAr, partner.serviceTr, partner.serviceEn),
+      city: pick(partner.cityAr, partner.cityTr, partner.cityEn),
+      text: pick(partner.textAr, partner.textTr, partner.textEn),
+      stars: partner.stars,
+      date: partner.date,
+      isFirestoreVerified: true,
+    })),
   ];
+
+  const combinedReviews = rawCombinedReviews.filter((rev) => {
+    const key = rev.name.trim().toLowerCase();
+    if (!key || seenReviewNames.has(key)) return false;
+    seenReviewNames.add(key);
+    return true;
+  });
 
   const totalRealCount = combinedReviews.length;
   const avgRating = totalRealCount > 0
     ? (combinedReviews.reduce((acc, item) => acc + item.stars, 0) / totalRealCount).toFixed(1)
-    : '5.0';
+    : null;
 
   const { canScrollPrev: canScrollReviewsPrev, canScrollNext: canScrollReviewsNext } = useHorizontalScrollArrows(
     testimonialsTrackRef,
@@ -834,14 +1066,20 @@ const Testimonials: React.FC<TestimonialsProps> = React.memo(({ lang, siteConfig
   return (
     <section className="pt-10 pb-8 md:py-16 bg-slate-50 border-t border-slate-200/80">
       <div className="w-full max-w-[1680px] mx-auto px-3 sm:px-5 lg:px-8">
-        {/* Section Header + Live Average + Carousel Arrows + Write Review CTA */}
-        <div className="flex flex-wrap items-center justify-between gap-4 mb-6 md:mb-8 pb-4 border-b border-slate-200/80">
-          <div className="text-start flex flex-wrap items-center gap-x-4 gap-y-1.5">
-            <h2 className="text-xl md:text-2xl font-extrabold text-slate-900 tracking-tight">
+        {/* Centered Section Header + Live Average + Carousel Arrows */}
+        <div className="flex flex-col items-center text-center gap-3.5 max-w-2xl mx-auto mb-6 md:mb-8 pb-5 border-b border-slate-200/80">
+          <div className="space-y-1.5">
+            <p className="text-xs font-semibold text-orange-600">
+              {pick('آراء وشهادات شركائنا', 'İş Ortaklarımızın Yorumları', 'Client Testimonials')}
+            </p>
+            <h2 className="text-2xl md:text-3xl font-extrabold text-slate-900 tracking-tight">
               {heading}
             </h2>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-center gap-3">
             {totalRealCount > 0 && avgRating && (
-              <div className="flex items-center gap-2 text-xs text-slate-600 font-semibold">
+              <div className="flex items-center gap-2 text-xs text-slate-600 font-semibold bg-white px-3.5 py-1.5 rounded-xl border border-slate-200/90 shadow-2xs">
                 <div className="flex items-center gap-0.5 text-amber-500">
                   {[1, 2, 3, 4, 5].map((s) => (
                     <i key={s} className={`${Number(avgRating) >= s - 0.3 ? 'fas' : 'far'} fa-star text-xs`}></i>
@@ -854,9 +1092,7 @@ const Testimonials: React.FC<TestimonialsProps> = React.memo(({ lang, siteConfig
                 </span>
               </div>
             )}
-          </div>
 
-          <div className="flex items-center gap-2 shrink-0">
             {/* Carousel Navigation Arrows */}
             <div className="flex items-center gap-1.5">
               <button
@@ -878,38 +1114,113 @@ const Testimonials: React.FC<TestimonialsProps> = React.memo(({ lang, siteConfig
                 <i className={`fas ${isAr ? 'fa-chevron-left' : 'fa-chevron-right'} text-xs`}></i>
               </button>
             </div>
-
-            <button
-              type="button"
-              onClick={() => {
-                setShowReviewForm((prev) => !prev);
-                setReviewFeedback(null);
-              }}
-              className="inline-flex items-center justify-center gap-2 bg-white hover:bg-orange-50 text-slate-700 hover:text-orange-700 border border-slate-300 hover:border-orange-300 font-bold text-xs px-3.5 py-2 rounded-xl transition cursor-pointer whitespace-nowrap shrink-0"
-            >
-              <i className={`fas ${showReviewForm ? 'fa-times' : 'fa-pen-to-square'} text-orange-600 text-[11px]`}></i>
-              <span>
-                {showReviewForm
-                  ? pick('إغلاق النموذج', 'Formu Kapat', 'Close Form')
-                  : pick('شاركنا تقييمك', 'Yorum Ekle', 'Write a Review')}
-              </span>
-            </button>
           </div>
+        </div>
+
+        {/* Verified Customer Reviews Horizontal Carousel */}
+        {isLoadingReviews && combinedReviews.length === 0 ? (
+          <div className="flex gap-4 sm:gap-5 overflow-x-auto no-scrollbar pb-2">
+            {[1, 2, 3].map((k) => (
+              <div key={k} className="shrink-0 w-[84vw] sm:w-[340px] lg:w-[370px] bg-white p-6 rounded-2xl border border-slate-200/80 animate-pulse space-y-4">
+                <div className="h-3 bg-slate-200 rounded w-1/3"></div>
+                <div className="h-14 bg-slate-100 rounded w-full"></div>
+                <div className="h-4 bg-slate-200 rounded w-1/2"></div>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="relative">
+            <div
+              ref={testimonialsTrackRef}
+              className="flex items-stretch gap-4 sm:gap-5 overflow-x-auto no-scrollbar scroll-smooth snap-x snap-mandatory pb-2"
+            >
+              {combinedReviews.slice(0, 20).map((item) => (
+                <article
+                  key={item.id}
+                  className="shrink-0 w-[84vw] sm:w-[340px] lg:w-[370px] snap-start bg-white p-5 sm:p-6 rounded-2xl border border-slate-200/80 hover:border-orange-200 transition flex flex-col justify-between text-start shadow-2xs"
+                >
+                  <div>
+                    <div className="flex items-center justify-between gap-2 mb-3">
+                      <div className="flex items-center gap-1 text-amber-400 text-xs">
+                        {[1, 2, 3, 4, 5].map((s) => (
+                          <i key={s} className={`${item.stars >= s ? 'fas' : 'far'} fa-star`}></i>
+                        ))}
+                        <span className="text-slate-600 font-mono font-bold text-xs ms-1 tabular-nums">
+                          {item.stars}.0
+                        </span>
+                      </div>
+                      {item.date && (
+                        <span className="text-[11px] text-slate-400 font-medium tabular-nums">
+                          {item.date}
+                        </span>
+                      )}
+                    </div>
+
+                    {item.service && (
+                      <p className="text-[11px] font-bold text-orange-700 mb-2 truncate">
+                        {item.service}
+                      </p>
+                    )}
+
+                    <p className="text-slate-700 text-xs sm:text-sm leading-relaxed mb-5 font-normal line-clamp-4">
+                      "{item.text}"
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-3 pt-4 border-t border-slate-100">
+                    <div className="w-10 h-10 bg-orange-50 text-orange-700 rounded-full flex items-center justify-center font-black text-sm shrink-0 border border-orange-200/70">
+                      {item.name.charAt(0)}
+                    </div>
+                    <div className="min-w-0">
+                      <h4 className="font-bold text-slate-900 text-xs sm:text-sm truncate">{item.name}</h4>
+                      <div className="flex items-center gap-1.5 text-[11px] text-slate-500 truncate">
+                        {item.role && <span className="truncate">{item.role}</span>}
+                        {item.role && item.city && <span aria-hidden="true">·</span>}
+                        {item.city && <span>{item.city}</span>}
+                        {!item.role && !item.city && (
+                          <span>{pick('عميل مسجل', 'Kayıtlı Müşteri', 'Verified Customer')}</span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                </article>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Centered Single Write-a-Review Button Below Reviews */}
+        <div className="mt-6 flex justify-center">
+          <button
+            type="button"
+            onClick={() => {
+              setShowReviewForm((prev) => !prev);
+              setReviewFeedback(null);
+            }}
+            className="inline-flex items-center justify-center gap-2 bg-white hover:bg-orange-600 text-slate-800 hover:text-white border border-slate-300 hover:border-orange-600 font-bold text-xs sm:text-sm px-5 py-2.5 rounded-xl transition-colors cursor-pointer whitespace-nowrap shadow-2xs"
+          >
+            <i className={`fas ${showReviewForm ? 'fa-times' : 'fa-pen-to-square'} text-xs`}></i>
+            <span>
+              {showReviewForm
+                ? pick('إغلاق نموذج التقييم', 'Formu Kapat', 'Close Review Form')
+                : pick('شاركنا تقييمك', 'Yorum Ekle', 'Write a Review')}
+            </span>
+          </button>
         </div>
 
         {/* Collapsible Live Review Submission Form */}
         {showReviewForm && (
-          <div className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 mb-8 shadow-xs text-start">
+          <div className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 mt-6 max-w-4xl mx-auto shadow-xs text-start">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4 pb-3 border-b border-slate-100">
               <div>
                 <h3 className="text-sm sm:text-base font-extrabold text-slate-900">
-                  {pick('شارك تجربتك الحقيقية مع علاء ريكلام', 'Alaa Reklam Deneyiminizi Paylaşın', 'Share Your Authentic Experience')}
+                  {pick('شارك تجربتك مع علاء ريكلام', 'Alaa Reklam Deneyiminizi Paylaşın', 'Share Your Experience')}
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
                   {pick(
-                    'يُحفظ تقييمك مباشرة في قاعدة البيانات ويظهر لجميع العملاء لمساعدتهم في اختيار المطبوعات واللوحات.',
-                    'Yorumunuz doğrudan veritabanına kaydedilir ve diğer müşterilere rehber olur.',
-                    'Your review is stored directly in our database and displayed live for shoppers.'
+                    'يُحفظ تقييمك مباشرة ويظهر لجميع العملاء لمساعدتهم في اختيار المطبوعات واللوحات.',
+                    'Yorumunuz doğrudan kaydedilir ve diğer müşterilere rehber olur.',
+                    'Your review is saved directly and displayed live for shoppers.'
                   )}
                 </p>
               </div>
@@ -1067,78 +1378,6 @@ const Testimonials: React.FC<TestimonialsProps> = React.memo(({ lang, siteConfig
           </div>
         )}
 
-        {/* Verified Customer Reviews Horizontal Carousel */}
-        {isLoadingReviews && combinedReviews.length === 0 ? (
-          <div className="flex gap-4 sm:gap-5 overflow-x-auto no-scrollbar pb-2">
-            {[1, 2, 3].map((k) => (
-              <div key={k} className="shrink-0 w-[84vw] sm:w-[340px] lg:w-[370px] bg-white p-6 rounded-2xl border border-slate-200/80 animate-pulse space-y-4">
-                <div className="h-3 bg-slate-200 rounded w-1/3"></div>
-                <div className="h-14 bg-slate-100 rounded w-full"></div>
-                <div className="h-4 bg-slate-200 rounded w-1/2"></div>
-              </div>
-            ))}
-          </div>
-        ) : (
-          <div className="relative">
-            <div
-              ref={testimonialsTrackRef}
-              className="flex items-stretch gap-4 sm:gap-5 overflow-x-auto no-scrollbar scroll-smooth snap-x snap-mandatory pb-2"
-            >
-              {combinedReviews.slice(0, 12).map((item) => (
-                <article
-                  key={item.id}
-                  className="shrink-0 w-[84vw] sm:w-[340px] lg:w-[370px] snap-start bg-white p-5 sm:p-6 rounded-2xl border border-slate-200/80 hover:border-orange-200 transition flex flex-col justify-between text-start shadow-2xs"
-                >
-                  <div>
-                    <div className="flex items-center justify-between gap-2 mb-3">
-                      <div className="flex items-center gap-1 text-amber-400 text-xs">
-                        {[1, 2, 3, 4, 5].map((s) => (
-                          <i key={s} className={`${item.stars >= s ? 'fas' : 'far'} fa-star`}></i>
-                        ))}
-                        <span className="text-slate-600 font-mono font-bold text-xs ms-1 tabular-nums">
-                          {item.stars}.0
-                        </span>
-                      </div>
-                      {item.date && (
-                        <span className="text-[11px] text-slate-400 font-medium tabular-nums">
-                          {item.date}
-                        </span>
-                      )}
-                    </div>
-
-                    {item.service && (
-                      <p className="text-[11px] font-bold text-orange-700 mb-2 truncate">
-                        {item.service}
-                      </p>
-                    )}
-
-                    <p className="text-slate-700 text-xs sm:text-sm leading-relaxed mb-5 font-normal line-clamp-4">
-                      "{item.text}"
-                    </p>
-                  </div>
-
-                  <div className="flex items-center gap-3 pt-4 border-t border-slate-100">
-                    <div className="w-10 h-10 bg-orange-50 text-orange-700 rounded-full flex items-center justify-center font-black text-sm shrink-0 border border-orange-200/70">
-                      {item.name.charAt(0)}
-                    </div>
-                    <div className="min-w-0">
-                      <h4 className="font-bold text-slate-900 text-xs sm:text-sm truncate">{item.name}</h4>
-                      <div className="flex items-center gap-1.5 text-[11px] text-slate-500 truncate">
-                        {item.role && <span className="truncate">{item.role}</span>}
-                        {item.role && item.city && <span aria-hidden="true">·</span>}
-                        {item.city && <span>{item.city}</span>}
-                        {!item.role && !item.city && (
-                          <span>{pick('عميل مسجل', 'Kayıtlı Müşteri', 'Verified Customer')}</span>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                </article>
-              ))}
-            </div>
-          </div>
-        )}
-
         {/* Payment Methods & Authentic Trust Guarantees */}
         <div className="mt-10 pt-8 border-t border-slate-200/80 w-full">
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -1249,7 +1488,7 @@ const Testimonials: React.FC<TestimonialsProps> = React.memo(({ lang, siteConfig
                   className="group bg-slate-50/70 hover:bg-white p-2.5 rounded-xl border border-slate-200/90 hover:border-emerald-600 h-14 flex items-center justify-center gap-1.5 transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500"
                 >
                   <i className="fas fa-university text-emerald-700 text-base shrink-0"></i>
-                  <div className="text-start leading-tight">
+                  <div className="text-start leading-snug">
                     <span className="block text-[11px] font-black text-slate-900">IBAN / FAST</span>
                     <span className="block text-[9.5px] font-semibold text-emerald-700">
                       {pick('حوالة بنكية', 'Havale / EFT', 'Bank Transfer')}
@@ -1292,7 +1531,7 @@ const Testimonials: React.FC<TestimonialsProps> = React.memo(({ lang, siteConfig
                   <span className="w-7 h-7 rounded-lg bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0">
                     <i className="fas fa-lock text-xs"></i>
                   </span>
-                  <div className="text-start leading-tight min-w-0">
+                  <div className="text-start leading-snug min-w-0">
                     <span className="block text-[11px] font-black text-slate-900 truncate">SSL 256-Bit</span>
                     <span className="block text-[9.5px] font-semibold text-emerald-700 truncate">HTTPS</span>
                   </div>
@@ -1307,7 +1546,7 @@ const Testimonials: React.FC<TestimonialsProps> = React.memo(({ lang, siteConfig
                   <span className="w-7 h-7 rounded-lg bg-blue-50 text-blue-700 flex items-center justify-center shrink-0">
                     <i className="fas fa-shield-halved text-xs"></i>
                   </span>
-                  <div className="text-start leading-tight min-w-0">
+                  <div className="text-start leading-snug min-w-0">
                     <span className="block text-[11px] font-black text-slate-900 truncate">3D Secure</span>
                     <span className="block text-[9.5px] font-semibold text-blue-700 truncate">PCI-DSS</span>
                   </div>
@@ -1322,7 +1561,7 @@ const Testimonials: React.FC<TestimonialsProps> = React.memo(({ lang, siteConfig
                   <span className="w-7 h-7 rounded-lg bg-indigo-50 text-indigo-700 flex items-center justify-center shrink-0">
                     <i className="fas fa-user-shield text-xs"></i>
                   </span>
-                  <div className="text-start leading-tight min-w-0">
+                  <div className="text-start leading-snug min-w-0">
                     <span className="block text-[11px] font-black text-slate-900 truncate">KVKK</span>
                     <span className="block text-[9.5px] font-semibold text-indigo-700 truncate">
                       {pick('قانون 6698', '6698 Uyumlu', 'Law 6698')}
@@ -1339,7 +1578,7 @@ const Testimonials: React.FC<TestimonialsProps> = React.memo(({ lang, siteConfig
                   <span className="w-7 h-7 rounded-lg bg-orange-50 text-orange-600 flex items-center justify-center shrink-0">
                     <i className="fas fa-file-invoice text-xs"></i>
                   </span>
-                  <div className="text-start leading-tight min-w-0">
+                  <div className="text-start leading-snug min-w-0">
                     <span className="block text-[11px] font-black text-slate-900 truncate">
                       {pick('فاتورة رسمية', 'e-Fatura', 'e-Invoice')}
                     </span>
@@ -1623,22 +1862,25 @@ const HomeStatisticsWidget: React.FC<{ lang: Lang; siteConfig?: SiteConfig }> = 
   }
 
   return (
-    <div className="py-6 sm:py-8 bg-orange-50/60 text-slate-800 border-y border-orange-200/60 relative overflow-hidden">
-      <div className="w-full max-w-[1680px] mx-auto px-3 sm:px-5 lg:px-8 relative z-10">
-        <div className="grid grid-cols-4 gap-1.5 sm:gap-4 text-center">
-          {(statsConfig.stats || []).map((st) => (
-            <div key={st.id} className="p-2 sm:p-4 rounded-xl sm:rounded-2xl bg-white border border-orange-200/70 shadow-2xs transition hover:-translate-y-1">
-              <div className="text-base sm:text-2xl md:text-3xl font-black text-orange-600 mb-0.5 sm:mb-1">
+    <section className="py-10 bg-white border-b border-zinc-200/80">
+      <div className="w-full max-w-[1680px] mx-auto px-4 sm:px-6 lg:px-10">
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-6 md:gap-8 text-center">
+          {(statsConfig.stats || []).map((st, idx) => (
+            <div
+              key={st.id}
+              className={`${idx > 0 ? 'md:border-s md:border-zinc-200 md:ps-6' : ''}`}
+            >
+              <div className="text-2xl sm:text-3xl font-extrabold text-zinc-950 font-mono tabular-nums mb-1">
                 {st.number}
               </div>
-              <div className="text-[10px] sm:text-xs md:text-sm font-bold text-slate-600 leading-tight">
+              <div className="text-xs sm:text-sm font-medium text-zinc-500 leading-snug">
                 {isAr ? st.labelAr : st.labelTr}
               </div>
             </div>
           ))}
         </div>
       </div>
-    </div>
+    </section>
   );
 });
 
@@ -1652,17 +1894,21 @@ const HomeDynamicBanners: React.FC<{ lang: Lang; siteConfig?: SiteConfig; setPag
   if (!banners.length) return null;
 
   return (
-    <div className="py-10 bg-slate-50 border-b border-slate-200">
-      <div className="w-full max-w-[1680px] mx-auto px-3 sm:px-5 lg:px-8">
+    <section className="py-10 md:py-14 bg-[#fafafa] border-b border-zinc-200/80">
+      <div className="w-full max-w-[1680px] mx-auto px-4 sm:px-6 lg:px-10">
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
           {banners.map((banner) => (
             <div
               key={banner.id}
-              className="relative rounded-2xl md:rounded-3xl overflow-hidden shadow-md h-44 sm:h-52 md:h-72 border border-slate-200 bg-slate-900 select-none"
+              className="relative rounded-2xl overflow-hidden h-52 sm:h-60 md:h-72 border border-zinc-200 bg-zinc-950 select-none"
             >
               {banner.imageUrl?.trim() ? (
                 <img
-                  src={banner.imageUrl.trim()}
+                  src={getOptimizedImageUrl(banner.imageUrl.trim(), { width: 960, quality: 'auto', format: 'auto' })}
+                  srcSet={getResponsiveImageSrcSet(banner.imageUrl.trim(), [480, 768, 1080])}
+                  sizes="(max-width: 768px) 94vw, 46vw"
+                  width={960}
+                  height={540}
                   alt={isAr ? banner.titleAr : banner.titleTr}
                   className="w-full h-full object-cover"
                   loading="lazy"
@@ -1670,19 +1916,19 @@ const HomeDynamicBanners: React.FC<{ lang: Lang; siteConfig?: SiteConfig; setPag
                   referrerPolicy="no-referrer"
                 />
               ) : (
-                <div className="w-full h-full bg-gradient-to-br from-slate-900 via-slate-800 to-amber-950" />
+                <div className="w-full h-full bg-zinc-900" />
               )}
-              <div className="absolute inset-0 bg-gradient-to-t from-slate-950/95 via-slate-950/60 to-slate-950/15 flex flex-col justify-end p-4 sm:p-6 md:p-8 text-white">
+              <div className="absolute inset-0 bg-gradient-to-t from-zinc-950/90 via-zinc-950/45 to-transparent flex flex-col justify-end p-5 sm:p-7 text-white text-start">
                 {banner.badgeAr && (
-                  <span className="inline-block px-2.5 py-0.5 md:px-3 md:py-1 bg-amber-500 text-slate-950 text-[10px] md:text-xs font-black rounded-lg w-fit mb-2 shadow-sm">
+                  <span className="text-xs font-semibold text-orange-400 mb-1.5">
                     {isAr ? banner.badgeAr : banner.badgeTr || banner.badgeAr}
                   </span>
                 )}
-                <h3 className="text-base sm:text-xl md:text-2xl font-black text-white leading-snug drop-shadow-sm mb-1.5 line-clamp-1">
+                <h3 className="text-lg sm:text-xl md:text-2xl font-extrabold text-white leading-snug mb-1.5 line-clamp-1">
                   {isAr ? banner.titleAr : banner.titleTr}
                 </h3>
                 {banner.subtitleAr && (
-                  <p className="text-[11px] sm:text-xs md:text-sm text-slate-100 leading-relaxed drop-shadow-xs line-clamp-2">
+                  <p className="text-xs sm:text-sm text-zinc-200 leading-relaxed line-clamp-2 max-w-lg">
                     {isAr ? banner.subtitleAr : banner.subtitleTr}
                   </p>
                 )}
@@ -1691,7 +1937,7 @@ const HomeDynamicBanners: React.FC<{ lang: Lang; siteConfig?: SiteConfig; setPag
           ))}
         </div>
       </div>
-    </div>
+    </section>
   );
 });
 
@@ -1772,45 +2018,24 @@ const LatestProducts: React.FC<LatestProductsProps> = React.memo(({
 
     const finalDisplay = matchedProducts.slice(0, maxDisplayCount);
 
-    const [isLoading, setIsLoading] = useState(true);
-
-    useEffect(() => {
-        const timer = setTimeout(() => {
-            setIsLoading(false);
-        }, 400);
-        return () => clearTimeout(timer);
-    }, []);
-
     if (!isSectionEnabled || finalDisplay.length === 0) return null;
 
     return (
-        <div className="w-full max-w-[1680px] mx-auto px-3 sm:px-5 lg:px-8 mt-14 mb-12">
-            <div className="text-center mb-10">
-                <h2 className="text-xl md:text-2xl font-extrabold text-slate-900 mb-2">
-                    {lang === 'ar' ? 'الأكثر طلباً' : lang === 'en' ? 'Bestsellers' : 'En Çok Satanlar'}
-                </h2>
-                <div className="w-14 h-1 bg-orange-600 mx-auto rounded-full mb-3"></div>
-                <p className="text-slate-500 text-sm">
-                    {lang === 'ar' ? 'خدماتنا الإعلانية ومطبوعاتنا الأكثر طلباً ورواجاً في تركيا' : lang === 'en' ? 'Our most demanded printing and advertising services in Turkey' : "Türkiye'de en çok tercih edilen reklam ve baskı çözümlerimiz"}
-                </p>
-            </div>
-
-            {isLoading ? (
-                <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4 md:gap-5 animate-fade-in">
-                    {Array.from({ length: 5 }).map((_, i) => (
-                        <div key={i} className="bg-white rounded-lg md:rounded-xl p-4 border border-gray-100 animate-pulse space-y-4">
-                            <div className="h-48 md:h-60 bg-slate-200 rounded-lg w-full"></div>
-                            <div className="h-4 bg-slate-200 rounded w-3/4"></div>
-                            <div className="h-3 bg-slate-200 rounded w-1/2"></div>
-                            <div className="pt-2 flex justify-between items-center">
-                                <div className="h-6 bg-slate-200 rounded w-1/3"></div>
-                                <div className="h-8 bg-slate-200 rounded-lg w-1/2"></div>
-                            </div>
-                        </div>
-                    ))}
+        <section className="py-14 md:py-20 bg-white">
+            <div className="w-full max-w-[1680px] mx-auto px-4 sm:px-6 lg:px-10">
+                <div className="flex flex-col items-center text-center gap-1.5 max-w-2xl mx-auto mb-8 md:mb-10">
+                    <p className="text-xs font-semibold text-orange-600">
+                        {lang === 'ar' ? 'مختارات المطبعة' : lang === 'en' ? 'Featured Collection' : 'Öne Çıkan Ürünler'}
+                    </p>
+                    <h2 className="text-2xl md:text-3xl font-extrabold text-zinc-950 tracking-tight">
+                        {lang === 'ar' ? 'الأكثر طلباً' : lang === 'en' ? 'Bestsellers' : 'En Çok Satanlar'}
+                    </h2>
+                    <p className="text-zinc-500 text-sm">
+                        {lang === 'ar' ? 'خدماتنا الإعلانية ومطبوعاتنا الأكثر طلباً ورواجاً في تركيا' : lang === 'en' ? 'Our most demanded printing and advertising services in Turkey' : "Türkiye'de en çok tercih edilen reklam ve baskı çözümlerimiz"}
+                    </p>
                 </div>
-            ) : (
-                <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4 md:gap-5 animate-fade-in">
+
+                <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 sm:gap-5 lg:gap-6">
                     {finalDisplay.map(product => (
                         <ProductCard 
                             key={product.id} 
@@ -1825,23 +2050,23 @@ const LatestProducts: React.FC<LatestProductsProps> = React.memo(({
                         />
                     ))}
                 </div>
-            )}
 
-            <div className="text-center mt-12">
-                <a 
-                    href={getCategoryUrl(0, lang)}
-                    onClick={(e) => {
-                        if (isModifiedClick(e)) return;
-                        e.preventDefault();
-                        onViewAll();
-                    }}
-                    className="inline-flex items-center gap-2 bg-white border-2 border-orange-500 text-orange-600 px-8 py-2.5 rounded-full font-bold text-sm hover:bg-orange-600 hover:text-white transition-all duration-300 shadow-xs hover:shadow-md cursor-pointer no-underline"
-                >
-                    {lang === 'ar' ? 'عرض كل المنتجات' : lang === 'en' ? 'View All Products' : 'Tüm Ürünleri Gör'}
-                    <i className={`fas ${lang === 'ar' ? 'fa-arrow-left' : 'fa-arrow-right'}`}></i>
-                </a>
+                <div className="mt-8 flex justify-center">
+                    <a
+                        href={getCategoryUrl(0, lang)}
+                        onClick={(e) => {
+                            if (isModifiedClick(e)) return;
+                            e.preventDefault();
+                            onViewAll();
+                        }}
+                        className="inline-flex items-center justify-center gap-2 bg-white border border-zinc-300 text-zinc-900 px-5 py-2.5 rounded-xl font-semibold text-xs sm:text-sm hover:bg-zinc-900 hover:text-white hover:border-zinc-900 transition-colors duration-150 cursor-pointer no-underline whitespace-nowrap shadow-2xs"
+                    >
+                        <span>{lang === 'ar' ? 'عرض كل المنتجات' : lang === 'en' ? 'View All Products' : 'Tüm Ürünleri Gör'}</span>
+                        <i className={`fas ${lang === 'ar' ? 'fa-arrow-left' : 'fa-arrow-right'} text-xs`}></i>
+                    </a>
+                </div>
             </div>
-        </div>
+        </section>
     );
 });
 

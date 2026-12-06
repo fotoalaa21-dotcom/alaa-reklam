@@ -26,7 +26,14 @@ import {
   splitEffectiveCategoryPath,
   inferCategoryIdFromSubCat
 } from '../utils/excelProductSync';
-import { saveProductsBatchToFirestore, saveActivityLogToFirestore, purgeProductsAndSetupMasterTemplate, purgeAllProductsCompletely } from '../firebaseService';
+import {
+  saveProductsBatchToFirestore
+} from '../firebaseService';
+import {
+  saveActivityLogToFirestore,
+  purgeProductsAndSetupMasterTemplate,
+  purgeAllProductsCompletely
+} from '../adminFirebaseService';
 import { auth } from '../firebase';
 import { authFetch } from '../utils/authFetch';
 import { detectNeedsLocalization, localizeAndProofreadBatch, LocalizableProductPayload } from '../utils/productLocalizationAI';
@@ -2659,7 +2666,7 @@ function pullFromSite() {
 
                   {/* Missing Sections Cards */}
                   {categoryTreeAudit.missingSections.length > 0 && (
-                    <div className="space-y-1.5 max-h-48 overflow-y-auto custom-scrollbar pr-1">
+                    <div className="space-y-1.5 max-h-48 overflow-y-auto custom-scrollbar pe-1">
                       {categoryTreeAudit.missingSections.map((sec, idx) => (
                         <div
                           key={`missing-${idx}-${sec.sectionName}`}
@@ -2696,7 +2703,7 @@ function pullFromSite() {
 
                   {/* Collapsible Full Tree Distribution */}
                   {showAllTreeSections && (
-                    <div className="pt-2 border-t border-slate-200/70 space-y-1.5 max-h-56 overflow-y-auto custom-scrollbar pr-1">
+                    <div className="pt-2 border-t border-slate-200/70 space-y-1.5 max-h-56 overflow-y-auto custom-scrollbar pe-1">
                       {categoryTreeAudit.allSections.map((sec, idx) => (
                         <div
                           key={`all-sec-${idx}-${sec.sectionName}`}
@@ -2747,7 +2754,7 @@ function pullFromSite() {
                       {lang === 'ar' ? '✅ مشمول في النشر' : '✅ Yayına Dahil'}
                     </span>
                   </div>
-                  <div className="max-h-32 overflow-y-auto custom-scrollbar space-y-1.5 pr-1">
+                  <div className="max-h-32 overflow-y-auto custom-scrollbar space-y-1.5 pe-1">
                     {validationSummary.duplicateSkuWarnings.map((warn, idx) => (
                       <div key={idx} className="bg-white border border-amber-200 rounded-xl px-3 py-2 text-xs flex items-center justify-between gap-2">
                         <div className="flex items-center gap-2">
@@ -2790,7 +2797,7 @@ function pullFromSite() {
                       : 'Eksik ad, SKU veya geçersiz fiyat içeren aşağıdaki satırlar hariç tutuldu:'}
                   </p>
 
-                  <div className="max-h-48 overflow-y-auto custom-scrollbar space-y-2 pr-1">
+                  <div className="max-h-48 overflow-y-auto custom-scrollbar space-y-2 pe-1">
                     {validationSummary.errors.map((err, idx) => (
                       <div
                         key={idx}
@@ -3179,6 +3186,10 @@ function pullFromSite() {
                                 src={diff.row.image}
                                 alt="thumb"
                                 className="w-8 h-8 rounded-lg object-cover border border-slate-200"
+                                loading="lazy"
+                                decoding="async"
+                                width={32}
+                                height={32}
                                 onError={(e) => {
                                   (e.target as any).src = NO_IMAGE_PLACEHOLDER_SVG;
                                 }}

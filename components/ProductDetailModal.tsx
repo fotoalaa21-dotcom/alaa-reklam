@@ -33,7 +33,7 @@ import {
   getLocalizedProductDescriptions
 } from '../utils/productSpecs';
 import { calculateBusinessDeliveryDate, PROFESSIONAL_DESIGN_FEE } from '../utils/commercialLogic';
-import { getProductDefaultImage, isPlaceholderImage } from '../utils/productImageHelper';
+import { getProductDefaultImage, isPlaceholderImage, resolveVariantBrandedPhoto } from '../utils/productImageHelper';
 import ShippingDeliveryEstimateBox from './ShippingDeliveryEstimateBox';
 import { ProductPromoBadgesStack } from './ProductPromoBadge';
 
@@ -121,12 +121,14 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
     });
   };
   
-  // Dynamic images list for carousel — authentic product photos only (never fake stock Unsplash photos)
+  // Dynamic images list for carousel — authentic product photos + per-variant branded photos
   const imagesList = React.useMemo(() => {
     const defaultImg = getProductDefaultImage(product);
     const authenticImages: string[] = [];
     if (product.image && !isPlaceholderImage(product.image)) {
       authenticImages.push(product.image);
+    } else if (defaultImg && !isPlaceholderImage(defaultImg)) {
+      authenticImages.push(defaultImg);
     }
     if (Array.isArray(product.images)) {
       for (const img of product.images) {
@@ -135,8 +137,25 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
         }
       }
     }
+    if (Array.isArray(product.variants)) {
+      for (const v of product.variants) {
+        const vp = resolveVariantBrandedPhoto(product, v);
+        if (vp && !isPlaceholderImage(vp) && !authenticImages.includes(vp)) {
+          authenticImages.push(vp);
+        }
+      }
+    }
     return authenticImages.length > 0 ? authenticImages : [defaultImg];
   }, [product]);
+
+  useEffect(() => {
+    const vp = resolveVariantBrandedPhoto(product, selectedVariant);
+    if (!vp) return;
+    const idx = imagesList.indexOf(vp);
+    if (idx >= 0) {
+      setActiveImageIndex(idx);
+    }
+  }, [product, selectedVariant, imagesList]);
 
   const draftKey = `alaa_quote_draft_${product?.id || 'general'}`;
 
@@ -593,7 +612,7 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
               <i className={`fas ${quickOnly ? 'fa-sliders-h text-orange-600' : 'fa-info-circle text-orange-600'} text-sm`}></i>
             </div>
             <div className="min-w-0">
-              <h3 className="font-bold text-base sm:text-lg leading-tight truncate text-slate-900">
+              <h3 className="font-bold text-base sm:text-lg leading-snug truncate text-slate-900">
                 {quickOnly 
                   ? tr3('اختصارات التخصيص والطلب السريع', 'Hızlı Özelleştirme Kısayolu', 'Quick Customization') : getProductName(product, lang)}
               </h3>
@@ -606,7 +625,7 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
           </div>
           <button 
             onClick={onClose} 
-            className="text-slate-400 hover:text-slate-800 hover:bg-slate-100 w-8 h-8 flex items-center justify-center rounded-full transition cursor-pointer shrink-0 ml-2"
+            className="text-slate-400 hover:text-slate-800 hover:bg-slate-100 w-8 h-8 flex items-center justify-center rounded-full transition cursor-pointer shrink-0 ms-2"
             aria-label="Close modal"
           >
             <i className="fas fa-times text-base"></i>
@@ -650,7 +669,7 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
           
           {/* Product Image Carousel - Hidden in quick options mode for fast compact ordering */}
           {!quickOnly && (
-            <div className="relative w-full aspect-[16/10] sm:aspect-[16/9] rounded-2xl overflow-hidden border border-slate-100 bg-slate-100 shadow-md group select-none">
+            <div className="relative w-full aspect-square p-0 rounded-2xl overflow-hidden border border-slate-100 bg-slate-100 shadow-md group select-none">
               {/* Slide Image */}
               <img 
                 src={getOptimizedImageUrl(imagesList[activeImageIndex], { width: 1000, quality: 'auto' })} 
@@ -659,7 +678,9 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                 referrerPolicy="no-referrer"
                 loading="eager"
                 decoding="async"
-                className="w-full h-full object-cover cursor-zoom-in transition-transform duration-300 hover:scale-105" 
+                width={1000}
+                height={1000}
+                className="w-full h-full object-cover object-center block cursor-zoom-in transition-transform duration-300 hover:scale-105" 
                 onClick={() => setIsZoomed(true)}
               />
               
@@ -807,7 +828,7 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                             className="flex items-center gap-2.5 px-3 py-2 text-xs text-slate-700 hover:bg-slate-50 font-bold transition-colors"
                           >
                             <i className="fab fa-telegram text-[#0088cc] text-sm"></i>
-                            <span>تيليجرام / Telegram</span>
+                            <span>{tr3('تيليجرام', 'Telegram', 'Telegram')}</span>
                           </a>
 
                           {/* Facebook Option */}
@@ -821,7 +842,7 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                             className="flex items-center gap-2.5 px-3 py-2 text-xs text-slate-700 hover:bg-slate-50 font-bold transition-colors"
                           >
                             <i className="fab fa-facebook-f text-[#1877F2] text-xs w-4 text-center"></i>
-                            <span>فيسبوك / Facebook</span>
+                            <span>{tr3('فيسبوك', 'Facebook', 'Facebook')}</span>
                           </a>
 
                           {/* Copy Link Option */}
@@ -1085,7 +1106,7 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                     <i className="fas fa-user-tie text-xs"></i>
                   </div>
                   <div>
-                    <h5 className="font-extrabold text-xs sm:text-sm text-slate-900 leading-tight">
+                    <h5 className="font-extrabold text-xs sm:text-sm text-slate-900 leading-snug">
                       {tr3('خدمة التصميم الاحترافية', 'Profesyonel Tasarım Hizmeti', 'Professional Design Service')}
                     </h5>
                     <p className="text-[11px] text-slate-700 mt-1 leading-relaxed">
@@ -1216,7 +1237,7 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                     </h4>
                     {width && height && parseFloat(width) > 0 && parseFloat(height) > 0 && (
                       <span className="text-[11px] font-mono font-bold bg-orange-100 text-slate-900 px-2.5 py-0.5 rounded-lg border border-orange-200">
-                        {((parseFloat(width) * parseFloat(height)) / 10000).toFixed(2)} م²
+                        {((parseFloat(width) * parseFloat(height)) / 10000).toFixed(2)} {tr3('م²', 'm²', 'm²')}
                       </span>
                     )}
                   </div>
@@ -1296,7 +1317,7 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                               }`}
                             >
                               <div className="flex items-center justify-between gap-1 w-full">
-                                <span className="font-black text-xs sm:text-sm leading-tight">
+                                <span className="font-black text-xs sm:text-sm leading-snug">
                                   {cleanLabel}
                                 </span>
                                 {isSelected ? (
@@ -1758,7 +1779,7 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                     <span className="text-xs font-bold text-slate-500">
                       / 5.0
                     </span>
-                    <span className="text-xs text-slate-400 font-medium ml-1">
+                    <span className="text-xs text-slate-400 font-medium ms-1">
                       ({ratingData.count} {tr3('تقييم تاريخي', 'Geçmiş Değerlendirme', 'reviews')})
                     </span>
                   </div>
@@ -1829,7 +1850,7 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                             ></i>
                           </button>
                         ))}
-                        <span className="text-xs font-bold text-amber-600 ml-1 font-mono">
+                        <span className="text-xs font-bold text-amber-600 ms-1 font-mono">
                           {selectedRating}.0
                         </span>
                       </div>
@@ -1872,7 +1893,7 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                   <span>{tr3('تعليقات وآراء الزبائن', 'Müşteri Yorumları', 'Customer Reviews')}</span>
                 </h4>
                 
-                <div className="space-y-2 max-h-[160px] overflow-y-auto pr-1 custom-scrollbar">
+                <div className="space-y-2 max-h-[160px] overflow-y-auto pe-1 custom-scrollbar">
                   {!ratingData?.reviews || ratingData.reviews.length === 0 ? (
                     <p className="text-[11px] text-slate-400 text-center py-2">
                       {tr3('لا توجد تعليقات بعد لهذا المنتج.', 'Bu ürün için henüz yorum yapılmamış.', 'No reviews yet for this product.')}
@@ -1971,7 +1992,7 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                 <i className="fas fa-bolt text-xs sm:text-sm text-orange-600"></i>
                 <span>{tr3('اشتري الآن', 'Hemen Satın Al', 'Buy Now')}</span>
                 {totalPrice !== null && (
-                  <span className="font-mono bg-orange-600/10 text-orange-800 px-2 py-0.5 rounded-lg text-xs font-bold mr-0.5" dir="ltr">
+                  <span className="font-mono bg-orange-600/10 text-orange-800 px-2 py-0.5 rounded-lg text-xs font-bold me-0.5" dir="ltr">
                     {totalPrice.toLocaleString('en-US')} TL
                   </span>
                 )}
@@ -2002,7 +2023,7 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
               alt={`${getProductName(product, lang)} - ${tr3('عرض مكبر', 'büyütülmüş', 'zoomed')}`}
               onError={handleImageError}
               referrerPolicy="no-referrer"
-              className="max-w-[95vw] max-h-[85vh] rounded-2xl object-contain shadow-2xl transition-all duration-300 ring-4 ring-white/10" loading="lazy" decoding="async" />
+              className="max-w-[95vw] max-h-[85vh] rounded-2xl object-contain shadow-2xl transition-all duration-300 ring-4 ring-white/10" loading="lazy" decoding="async"  width={400} height={400}/>
             
             {/* Gallery Info over zoomed image */}
             <div className="absolute -bottom-10 left-1/2 -translate-x-1/2 bg-black/60 backdrop-blur-md px-4 py-1.5 rounded-full text-xs text-white/90 border border-white/10 font-sans tracking-wide">

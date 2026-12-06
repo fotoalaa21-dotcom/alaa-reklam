@@ -2,6 +2,7 @@ import React, { useState, useRef, useMemo, useEffect } from 'react';
 import { Lang, Product, User } from '../types';
 import { PRODUCTS_DB, CONTACT_INFO } from '../constants';
 import { semanticSearchProducts } from '../searchUtils';
+import defaultPrintFallbackImg from '../src/assets/images/portfolio_corporate_offset_print_1796293618848.jpg';
 import {
   Dialog,
   DialogContent,
@@ -93,6 +94,7 @@ export const QuoteRequestBuilderModal: React.FC<QuoteRequestBuilderModalProps> =
   // Success / Feedback State
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const [privacyAccepted, setPrivacyAccepted] = useState(false);
 
   // Filter products by search query using central smart search engine
   const searchResults = useMemo(() => {
@@ -248,6 +250,15 @@ export const QuoteRequestBuilderModal: React.FC<QuoteRequestBuilderModalProps> =
         onClose();
         onOpenAuth();
       }
+      return;
+    }
+
+    if (!privacyAccepted) {
+      setFormError(
+        isAr
+          ? 'يرجى الموافقة على سياسة الخصوصية وحماية البيانات (KVKK) قبل إرسال طلب عرض السعر.'
+          : 'Lütfen teklif talebini göndermeden önce Gizlilik Politikası ve KVKK onayını işaretleyiniz.'
+      );
       return;
     }
 
@@ -502,17 +513,18 @@ export const QuoteRequestBuilderModal: React.FC<QuoteRequestBuilderModalProps> =
                       <span>{searchResults.length} {isAr ? 'نتائج' : 'sonuç'}</span>
                     </div>
                     {searchResults.map((prod) => (
-                      <div
+                      <button
+                        type="button"
                         key={prod.id}
                         onClick={() => handleSelectProduct(prod)}
-                        className="p-2.5 hover:bg-amber-50/70 dark:hover:bg-slate-800 cursor-pointer flex items-center gap-3 transition"
+                        className="w-full text-start p-2.5 hover:bg-amber-50/70 dark:hover:bg-slate-800 cursor-pointer flex items-center gap-3 transition"
                       >
                         <img
-                          src={prod.image || prod.images?.[0] || 'https://images.unsplash.com/photo-1563245372-f21724e3856d?auto=format&fit=crop&w=400&q=80'}
+                          src={prod.image || prod.images?.[0] || defaultPrintFallbackImg}
                           alt={prod.nameAr}
                           referrerPolicy="no-referrer"
                           className="w-9 h-9 object-cover rounded-lg bg-slate-100 shrink-0 border border-slate-200"
-                        />
+                         loading="lazy" decoding="async" width={36} height={36}/>
                         <div className="flex-1 min-w-0">
                           <p className="text-xs font-bold text-slate-800 dark:text-white truncate">
                             {isAr ? prod.nameAr : prod.nameTr}
@@ -524,14 +536,15 @@ export const QuoteRequestBuilderModal: React.FC<QuoteRequestBuilderModalProps> =
                         <span dir="ltr" className="text-xs font-extrabold text-amber-600 shrink-0 font-mono inline-block">
                           {prod.price} TL
                         </span>
-                      </div>
+                      </button>
                     ))}
-                    <div
+                    <button
+                      type="button"
                       onClick={() => setIsSearchingOpen(false)}
-                      className="p-2 bg-slate-50 dark:bg-slate-800/50 text-center text-[11px] font-bold text-amber-600 hover:text-amber-700 cursor-pointer"
+                      className="w-full p-2 bg-slate-50 dark:bg-slate-800/50 text-center text-[11px] font-bold text-amber-700 hover:text-amber-800 cursor-pointer"
                     >
                       {isAr ? `✓ اعتماد "${searchQuery}" كطلب مخصص حر` : `✓ "${searchQuery}" olarak özel kaydet`}
-                    </div>
+                    </button>
                   </div>
                 )}
               </div>
@@ -616,7 +629,7 @@ export const QuoteRequestBuilderModal: React.FC<QuoteRequestBuilderModalProps> =
                 <div className="flex flex-wrap items-center gap-2 pt-1">
                   {attachedImages.filter((u): u is string => typeof u === 'string' && u.trim().length > 0).map((imgUrl, idx) => (
                     <div key={idx} className="relative group w-14 h-14 rounded-lg overflow-hidden border border-slate-300 shadow-2xs">
-                      <img src={imgUrl.trim()} alt="Ref" className="w-full h-full object-cover" />
+                      <img src={imgUrl.trim()} alt="Ref" className="w-full h-full object-cover"  loading="lazy" decoding="async" width={400} height={400}/>
                       <button
                         type="button"
                         onClick={() => handleRemoveImage(idx)}
@@ -715,7 +728,7 @@ export const QuoteRequestBuilderModal: React.FC<QuoteRequestBuilderModalProps> =
                         </div>
                         <p className="text-[10px] text-slate-500 font-semibold truncate mt-0.5">
                           {item.specs ? `${item.specs} ` : ''}
-                          {item.width ? `(${item.width}×${item.height || item.width} سم)` : ''}
+                          {item.width ? `(${item.width}×${item.height || item.width} ${isAr ? 'سم' : 'cm'})` : ''}
                           {item.notes ? ` • ${item.notes}` : ''}
                         </p>
                       </div>
@@ -758,26 +771,91 @@ export const QuoteRequestBuilderModal: React.FC<QuoteRequestBuilderModalProps> =
         </div>
 
         {/* Modal Footer (Authenticated Only) */}
-        <div className="bg-slate-50 dark:bg-slate-850 p-4 md:p-5 border-t border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row items-center justify-between gap-3 shrink-0">
-          <div className="text-xs text-slate-500 font-semibold flex items-center gap-1.5">
-            <i className="fab fa-whatsapp text-emerald-600 text-base"></i>
-            <span>
-              {isAr
-                ? 'سيتم حفظ عرض السعر في حسابك وإرسال نسخة مباشرة لفريق المبيعات عبر الواتساب'
-                : 'Talep detayları hesabınıza kaydedilecek ve WhatsApp üzerinden satış ekibine iletilecektir.'}
+        <div className="bg-slate-50 dark:bg-slate-850 p-4 md:p-5 border-t border-slate-200 dark:border-slate-800 space-y-3 shrink-0" dir={isAr ? 'rtl' : 'ltr'}>
+          <label className="flex items-start gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer select-none text-start">
+            <input
+              type="checkbox"
+              checked={privacyAccepted}
+              onChange={(e) => setPrivacyAccepted(e.target.checked)}
+              className="mt-0.5 w-4 h-4 rounded border-slate-300 accent-orange-600 shrink-0 cursor-pointer"
+            />
+            <span className="leading-relaxed">
+              {isAr ? (
+                <>
+                  أوافق على معالجة بيانات عرض السعر والتواصل معي وفق{' '}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      window.dispatchEvent(new CustomEvent('alaa-navigate-page', { detail: 'legal-privacy' }));
+                    }}
+                    className="text-orange-700 font-bold underline cursor-pointer"
+                  >
+                    سياسة الخصوصية
+                  </button>{' '}
+                  و{' '}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      window.dispatchEvent(new CustomEvent('alaa-navigate-page', { detail: 'legal-kvkk' }));
+                    }}
+                    className="text-orange-700 font-bold underline cursor-pointer"
+                  >
+                    حماية البيانات (KVKK)
+                  </button>.
+                </>
+              ) : (
+                <>
+                  Teklif ve iletişim amacıyla verilerimin{' '}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      window.dispatchEvent(new CustomEvent('alaa-navigate-page', { detail: 'legal-privacy' }));
+                    }}
+                    className="text-orange-700 font-bold underline cursor-pointer"
+                  >
+                    Gizlilik Politikası
+                  </button>{' '}
+                  ve{' '}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      window.dispatchEvent(new CustomEvent('alaa-navigate-page', { detail: 'legal-kvkk' }));
+                    }}
+                    className="text-orange-700 font-bold underline cursor-pointer"
+                  >
+                    KVKK Metni
+                  </button>{' '}
+                  kapsamında işlenmesini kabul ediyorum.
+                </>
+              )}
             </span>
-          </div>
+          </label>
 
-          <Button
-            type="button"
-            disabled={quoteItems.length === 0 || isSubmitting}
-            onClick={handleSendQuoteToPlatform}
-            size="lg"
-            className="w-full sm:w-auto font-black shadow-md shadow-amber-500/20 cursor-pointer"
-          >
-            <i className="fab fa-whatsapp text-base"></i>
-            <span>{isAr ? 'إرسال وتثبيت طلب عرض السعر 📤' : 'Fiyat Teklifi Gönder 📤'}</span>
-          </Button>
+          <div className="flex flex-col sm:flex-row items-center justify-between gap-3">
+            <div className="text-xs text-slate-600 font-semibold flex items-center gap-1.5">
+              <i className="fab fa-whatsapp text-emerald-600 text-base"></i>
+              <span>
+                {isAr
+                  ? 'سيتم حفظ عرض السعر في حسابك وإرسال نسخة مباشرة لفريق المبيعات عبر الواتساب'
+                  : 'Talep detayları hesabınıza kaydedilecek ve WhatsApp üzerinden satış ekibine iletilecektir.'}
+              </span>
+            </div>
+
+            <Button
+              type="button"
+              disabled={quoteItems.length === 0 || isSubmitting}
+              onClick={handleSendQuoteToPlatform}
+              size="lg"
+              className="w-full sm:w-auto font-black shadow-md shadow-amber-500/20 cursor-pointer"
+            >
+              <i className="fab fa-whatsapp text-base"></i>
+              <span>{isAr ? 'إرسال وتثبيت طلب عرض السعر 📤' : 'Fiyat Teklifi Gönder 📤'}</span>
+            </Button>
+          </div>
         </div>
       </>
     )}

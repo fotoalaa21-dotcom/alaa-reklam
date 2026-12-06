@@ -29,6 +29,8 @@ export const SECRET_KEY_NAMES = new Set<string>([
   'PAYTR_MERCHANT_SALT',
   'STRIPE_SECRET_KEY',
   'STRIPE_WEBHOOK_SECRET',
+  'TELEGRAM_BOT_TOKEN',
+  'TELEGRAM_CHAT_ID',
   'apiKey',
   'secretKey',
   'merchantKey',
@@ -418,6 +420,7 @@ export function sanitizePublicSettings(rawInput: any): Record<string, any> {
       googleAdsId: String(rawSettings.analytics?.googleAdsId || ''),
       clarityProjectId: String(rawSettings.analytics?.clarityProjectId || ''),
       gtmContainerId: String(rawSettings.analytics?.gtmContainerId || ''),
+      googleSiteVerification: String(rawSettings.analytics?.googleSiteVerification || ''),
       enableAutoEvents: Boolean(rawSettings.analytics?.enableAutoEvents ?? true),
     },
     aiConfig: {

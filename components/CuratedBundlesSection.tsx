@@ -5,6 +5,11 @@ import { listenToCuratedBundles, calculateBundlePricing } from '../utils/curated
 import { PRODUCTS_DB } from '../constants';
 import { useHorizontalScrollArrows } from '../hooks/useDraggableScroll';
 import { getProductDefaultImage, getSafeImageSrc } from '../utils/productImageHelper';
+import { getOptimizedImageUrl } from '../utils/cloudinary';
+import bundleSignageImg from '../src/assets/images/portfolio_led_channel_letters_1796293614537.jpg';
+import bundlePackagingImg from '../src/assets/images/portfolio_luxury_packaging_boxes_1796293617354.jpg';
+import bundlePrintImg from '../src/assets/images/portfolio_corporate_offset_print_1796293618848.jpg';
+import bundleFleetImg from '../src/assets/images/portfolio_fleet_vehicle_wrap_1796293617301.jpg';
 
 interface CuratedBundlesSectionProps {
   lang: Lang;
@@ -135,10 +140,10 @@ export const CuratedBundlesSection: React.FC<CuratedBundlesSectionProps> = ({
           const pricing = calculateBundlePricing(bundle, allProducts);
           const realProductImages = pricing.includedProducts.map(p => p.image).filter((img): img is string => Boolean(img && img.trim() !== ''));
           const defaultFallbackImages = [
-            'https://images.unsplash.com/photo-1612831455359-970e23a1e4e8?auto=format&fit=crop&w=300&q=80',
-            'https://images.unsplash.com/photo-1622557404176-13a8634842d2?auto=format&fit=crop&w=300&q=80',
-            'https://images.unsplash.com/photo-1606166325683-e6deb697d301?auto=format&fit=crop&w=300&q=80',
-            'https://images.unsplash.com/photo-1628146927515-d72562479f97?auto=format&fit=crop&w=300&q=80'
+            bundlePrintImg,
+            bundlePackagingImg,
+            bundleSignageImg,
+            bundleFleetImg
           ];
           const images = Array.from({ length: 4 }, (_, idx) => realProductImages[idx] || bundle.previewImages?.[idx] || defaultFallbackImages[idx]);
 
@@ -158,10 +163,13 @@ export const CuratedBundlesSection: React.FC<CuratedBundlesSectionProps> = ({
                   {images.map((img, idx) => (
                     <div key={idx} className="aspect-square rounded-lg overflow-hidden bg-slate-100 relative">
                       <img
-                        src={getSafeImageSrc(img)}
+                        src={getOptimizedImageUrl(getSafeImageSrc(img), { width: 260, quality: 'auto', crop: 'limit' })}
+                        width={260}
+                        height={260}
                         alt="Bundle Product Thumbnail"
                         className="w-full h-full object-cover group-hover/card:scale-105 transition duration-300"
                         loading="lazy"
+                        decoding="async"
                         referrerPolicy="no-referrer"
                       />
                     </div>
@@ -269,8 +277,12 @@ export const CuratedBundlesSection: React.FC<CuratedBundlesSectionProps> = ({
                     >
                       <div className="flex items-center gap-3">
                         <img
-                          src={realImg}
+                          src={getOptimizedImageUrl(realImg, { width: 120, quality: 'auto', crop: 'limit' })}
+                          width={96}
+                          height={96}
                           alt={prod.nameAr}
+                          loading="lazy"
+                          decoding="async"
                           className="w-12 h-12 rounded-xl object-cover border border-slate-200 shrink-0 group-hover:scale-105 transition"
                           referrerPolicy="no-referrer"
                         />

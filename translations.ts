@@ -19,9 +19,9 @@ export const TRANSLATIONS: any = {
       en: "Alaa Reklam"
     },
     appSubtitle: {
-      ar: "مصنعك الإبداعي المباشر للطباعة واللوحات في تركيا",
-      tr: "Türkiye'de Doğrudan Dijital Baskı ve Reklam Üretim Merkeziniz",
-      en: "Your Direct Creative Factory for Printing & Signage in Turkey"
+      ar: "طباعة تجارية ولوحات إعلانية مباشرة من المطبعة في مرسين",
+      tr: "Mersin'den Doğrudan Ticari Baskı ve Tabela Üretimi",
+      en: "Direct-from-Factory Commercial Printing & Signage in Mersin"
     },
     loading: {
       ar: "جاري التحميل...",
@@ -345,9 +345,9 @@ export const TRANSLATIONS: any = {
       en: "SEASONAL OFFER 🔥"
     },
     topAnnouncement: {
-      ar: "عروض الموسم للشركات والمتاجر: أسعار مصنع مباشرة وشحن سريع عبر Alaa Logistics لجميع الولايات التركية!",
-      tr: "Kurumsal Baskılarda Sezona Özel Fabrika Fiyatları ve Tüm Türkiye'ye Hızlı Kargo!",
-      en: "Seasonal corporate offers: Direct factory prices & fast shipping across Turkey with Alaa Logistics!"
+      ar: "أسعار المطبعة المباشرة للشركات والمتاجر مع شحن سريع لجميع الولايات التركية",
+      tr: "İşletmelere Doğrudan Atölye Fiyatları ve 81 İle Hızlı Kargo",
+      en: "Direct workshop pricing for businesses with fast delivery across Turkey"
     },
     topLinkText: {
       ar: "تصفح المنتجات ➔",
@@ -360,9 +360,9 @@ export const TRANSLATIONS: any = {
       en: "FAST NATIONWIDE SHIPPING 🚚"
     },
     tagline: {
-      ar: "⭐ مصنعك الإبداعي المباشر للطباعة والدعاية",
-      tr: "⭐ Doğrudan Baskı ve Reklam Üretim Merkeziniz",
-      en: "⭐ Your Direct Creative Factory for Printing & Advertising"
+      ar: "إنتاج مباشر من المطبعة منذ 1997",
+      tr: "1997'den Beri Doğrudan Atölyeden Üretim",
+      en: "Direct In-House Print Production Since 1997"
     },
     titleMain: {
       ar: "شريكك الموثوق في عالم",
@@ -375,9 +375,9 @@ export const TRANSLATIONS: any = {
       en: "Digital Printing & Signage"
     },
     subtitle: {
-      ar: "من الفكرة إلى الواقع، نقدم لك خدمات طباعة متكاملة، لوحات إعلانية، وتجهيزات معارض بأعلى جودة وأسرع وقت للتنفيذ.",
-      tr: "Fikirden gerçeğe; eksiksiz baskı hizmetleri, reklam tabelaları ve fuar stantlarını en yüksek kalite ve en hızlı sürede sunuyoruz.",
-      en: "From idea to reality, we provide complete printing services, advertising signs, and exhibition setups with top quality and fastest delivery."
+      ar: "نطبع الكروت، البروشورات، علب التغليف، واللوحات الإعلانية داخل ورشتنا مباشرة — بسعر واضح وتسليم سريع لجميع الولايات التركية.",
+      tr: "Kartvizit, broşür, ambalaj kutusu ve tabelalarınızı doğrudan kendi atölyemizde net fiyat ve hızlı teslimatla üretiyoruz.",
+      en: "We print business cards, brochures, custom packaging, and signage in-house—with clear pricing and fast shipping across Turkey."
     },
     primaryBtn: {
       ar: "تصفح خدماتنا",
@@ -448,9 +448,9 @@ export const TRANSLATIONS: any = {
 
   footer: {
     brandDesc: {
-      ar: "شركة العلاء الإعلانية وجهتك الأولى لخدمات الطباعة، الدعاية، والإعلان بأعلى معايير الجودة والاحترافية في تركيا.",
-      tr: "Alaa Reklam Şirketi. Yüksek kalite ve profesyonellik standartlarında baskı ve reklam hizmetleri için ilk adresiniz.",
-      en: "Alaa Reklam Advertising Co. Your premier destination for top-quality printing, signs, promotional gifts, and advertising solutions in Turkey."
+      ar: "مطبعة ومصنع علاء ريكلام في مرسين — طباعة تجارية، لوحات مضيئة، وتغليف مخصص مع شحن لجميع الولايات التركية منذ 1997.",
+      tr: "Mersin merkezli Alaa Reklam — 1997'den beri ticari matbaa, ışıklı tabela ve özel ambalaj üretimiyle tüm Türkiye'ye hizmet.",
+      en: "Alaa Reklam in Mersin, Turkey — in-house commercial printing, illuminated signage, and custom packaging shipping nationwide since 1997."
     },
     quickLinks: {
       ar: "روابط سريعة",
@@ -503,9 +503,9 @@ export const TRANSLATIONS: any = {
       en: "Call Directly"
     },
     copyright: {
-      ar: `© ${new Date().getFullYear()} شركة علاء ريكلام للدعاية والإعلان. جميع الحقوق محفوظة. | مرسين، تركيا`,
-      tr: `© ${new Date().getFullYear()} Alaa Reklam & Advertising Co. Tüm Hakları Saklıdır. | Mersin, Türkiye`,
-      en: `© ${new Date().getFullYear()} Alaa Reklam & Advertising Co. All Rights Reserved. | Mersin, Turkey`
+      ar: "© 2026 - 2027 جميع الحقوق محفوظة لشركة العلاء للدعاية والإعلان (Alaa Reklam).",
+      tr: "© 2026 - 2027 Alaa Reklam & Matbaa Şirketi. Tüm Hakları Saklıdır.",
+      en: "© 2026 - 2027 Alaa Reklam & Printing Co. All Rights Reserved."
     }
   },
 
@@ -669,9 +669,9 @@ export const TRANSLATIONS: any = {
       en: "Click to choose file (PDF, AI, PSD, CDR, JPG, PNG)"
     },
     proDesignWelcome: {
-      ar: "مرحباً بك! فريقنا الإبداعي جاهز لتحويل فكرتك إلى واقع وتجهيز المقاسات والقوالب الاحترافية.",
-      tr: "Hoş geldiniz! Yaratıcı ekibimiz fikrinizi gerçeğe dönüştürmeye ve profesyonel baskı kalıplarını hazırlamaya hazır.",
-      en: "Welcome! Our creative team is ready to bring your vision to life and prepare professional printing templates."
+      ar: "أرسل تفاصيل التصميم المطلوب وسيجهز مصممونا البروفا ويرسلونها لك للمراجعة قبل الطباعة.",
+      tr: "İstediğiniz detayları yazın; tasarımcılarımız baskı öncesi onayınız için provayı hazırlasın.",
+      en: "Share your design details and our designers will prepare a print-ready proof for your approval before production."
     },
     designNotesLabel: {
       ar: "وصف وتفاصيل التصميم المطلوب:",
@@ -1471,10 +1471,11 @@ export function applyPageTranslation(targetLang: Lang) {
     }
 
     // Clear legacy Google Translate cookies & remove artifacts
-    document.cookie = "googtrans=; expires=Thu, 01 Jan 1970 00:00:00 UTC; path=/;";
+    const cookieFlags = `; expires=Thu, 01 Jan 1970 00:00:00 UTC; path=/; SameSite=Lax${window.location.protocol === 'https:' ? '; Secure' : ''}`;
+    document.cookie = `googtrans=${cookieFlags}`;
     if (window.location.hostname) {
-      document.cookie = `googtrans=; expires=Thu, 01 Jan 1970 00:00:00 UTC; path=/; domain=${window.location.hostname};`;
-      document.cookie = `googtrans=; expires=Thu, 01 Jan 1970 00:00:00 UTC; path=/; domain=.${window.location.hostname};`;
+      document.cookie = `googtrans=${cookieFlags}; domain=${window.location.hostname}`;
+      document.cookie = `googtrans=${cookieFlags}; domain=.${window.location.hostname}`;
     }
 
     const banner = document.querySelector('.goog-te-banner-frame');

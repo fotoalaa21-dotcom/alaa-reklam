@@ -1,10 +1,9 @@
-const CACHE_NAME = 'alaa-reklam-v3';
-const STATIC_CACHE_NAME = 'alaa-static-v3';
-const IMAGE_CACHE_NAME = 'alaa-images-v3';
+const CACHE_NAME = 'alaa-reklam-v4';
+const STATIC_CACHE_NAME = 'alaa-static-v4';
+const IMAGE_CACHE_NAME = 'alaa-images-v4';
 
 // Essential Static Assets to Cache (same-origin only)
 const CORE_STATIC_ASSETS = [
-  '/',
   '/manifest.json',
   '/icon.svg'
 ];
@@ -29,7 +28,7 @@ async function trimCache(cacheName, maxItems) {
 self.addEventListener('install', (event) => {
   event.waitUntil(
     (async () => {
-      console.log('[SW] Installing enhanced Service Worker v3...');
+      console.log('[SW] Installing enhanced Service Worker v4...');
       const cache = await caches.open(STATIC_CACHE_NAME);
       
       await Promise.allSettled(
@@ -92,8 +91,16 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // CRITICAL: NEVER intercept Vite dev server, HMR, or AI Studio control plane requests
+  // CRITICAL: NEVER intercept Vite dev server, ES module scripts, CSS/JSON module imports, or AI Studio preview requests
+  // Intercepting ES module imports (/index.css, /firebase-applet-config.json, /*.tsx) strips Sec-Fetch-Dest: script
   if (
+    url.hostname === 'localhost' ||
+    url.hostname === '127.0.0.1' ||
+    url.hostname.startsWith('ais-dev-') ||
+    url.hostname.startsWith('ais-pre-') ||
+    request.destination === 'script' ||
+    request.destination === 'worker' ||
+    request.destination === 'style' ||
     url.pathname.startsWith('/@') ||
     url.pathname.includes('/@vite/') ||
     url.pathname.includes('/@fs/') ||
@@ -101,10 +108,14 @@ self.addEventListener('fetch', (event) => {
     url.pathname.includes('hot-update') ||
     url.pathname.includes('__aistudio_internal') ||
     url.pathname.startsWith('/src/') ||
+    url.pathname.startsWith('/components/') ||
+    url.pathname.startsWith('/utils/') ||
+    url.pathname.startsWith('/hooks/') ||
     url.pathname.startsWith('/node_modules/') ||
-    /\.(tsx?|jsx?|mts)(\?|$)/i.test(url.pathname) ||
+    /\.(tsx?|jsx?|mts|css|json)(\?|$)/i.test(url.pathname) ||
     url.searchParams.has('v') ||
-    url.searchParams.has('t')
+    url.searchParams.has('t') ||
+    url.searchParams.has('import')
   ) {
     return; // Let browser fetch directly from server without SW interference
   }
@@ -218,7 +229,24 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Strategy D: Other standard assets (Network First with fallback)
+  // Strategy D1: Immutable Hashed Build Assets (/assets/*.js, /assets/*.css, /assets/*.webp) — Cache-First
+  if (url.origin === self.location.origin && url.pathname.startsWith('/assets/')) {
+    event.respondWith(
+      (async () => {
+        const cache = await caches.open(STATIC_CACHE_NAME);
+        const cached = await cache.match(request);
+        if (cached) return cached;
+        const networkResponse = await fetch(request);
+        if (networkResponse && networkResponse.status === 200) {
+          cache.put(request, networkResponse.clone());
+        }
+        return networkResponse;
+      })()
+    );
+    return;
+  }
+
+  // Strategy D2: Other standard assets (Network First with fallback)
   event.respondWith(
     fetch(request).catch(() => caches.match(request))
   );

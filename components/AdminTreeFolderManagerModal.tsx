@@ -11,8 +11,8 @@ import {
 } from '../utils/categoryTreeSync';
 import {
   getDynamicCategoryTreeFromFirestore,
-  saveCategoryOverridesToFirestore,
-} from '../firebaseService';
+  saveCategoryOverridesToFirestore
+} from '../adminFirebaseService';
 import {
   getCuratedSubFoldersForCategory,
   CuratedSubFolderMeta,
@@ -350,7 +350,7 @@ export const AdminTreeFolderGuideModal: React.FC<AdminTreeFolderGuideModalProps>
           <div className="flex flex-wrap items-center justify-between gap-2 bg-blue-50/80 border border-blue-200 rounded-xl px-3.5 py-2 text-xs text-blue-950">
             <div className="flex items-center gap-2 flex-wrap">
               <span className="font-black text-blue-800">
-                <i className="fas fa-circle-info ml-1"></i>
+                <i className="fas fa-circle-info ms-1"></i>
                 {lang === 'ar' ? 'قاعدة عمود «القسم الفرعي»:' : 'Alt Kategori Sütunu Kuralı:'}
               </span>
               <span className="px-2 py-0.5 rounded-md bg-slate-800 text-white font-bold text-[11px]">
@@ -376,7 +376,7 @@ export const AdminTreeFolderGuideModal: React.FC<AdminTreeFolderGuideModalProps>
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder={lang === 'ar' ? 'ابحث باسم الشجرة أو المجلد الفرعي...' : 'Kategori veya klasör ara...'}
-                className="w-full h-9 pr-9 pl-3 bg-white border border-slate-300 rounded-xl text-xs font-bold text-slate-800 focus:outline-hidden focus:border-orange-500"
+                className="w-full h-9 pe-9 ps-3 bg-white border border-slate-300 rounded-xl text-xs font-bold text-slate-800 focus:outline-hidden focus:border-orange-500"
               />
             </div>
 
@@ -583,7 +583,7 @@ export const AdminTreeFolderGuideModal: React.FC<AdminTreeFolderGuideModalProps>
 
                           {/* Curated Sub-Folders inside this Tree Category */}
                           {curatedFolders.length > 0 && (
-                            <div className="mt-2.5 mr-6 pl-2 border-r-2 border-orange-200 pr-3 space-y-1.5">
+                            <div className="mt-2.5 me-6 ps-2 border-r-2 border-orange-200 pe-3 space-y-1.5">
                               {curatedFolders.map((folder) => {
                                 const fullPath = `${cat.nameAr} > ${folder.titleAr}`;
                                 const fCount = folderProductCounts.get(`${cat.id}::${folder.titleAr}`) || 0;
@@ -1012,7 +1012,7 @@ export const AdminSubCatCellPickerModal: React.FC<AdminSubCatCellPickerModalProp
             }}
             className="h-9 px-3 rounded-xl bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 text-xs font-bold cursor-pointer"
           >
-            <i className="fas fa-keyboard ml-1"></i>
+            <i className="fas fa-keyboard ms-1"></i>
             {lang === 'ar' ? 'تعديل نصي يدوي' : 'Manuel Metin Düzenle'}
           </button>
 
@@ -1047,7 +1047,7 @@ export const AdminSubCatCellPickerModal: React.FC<AdminSubCatCellPickerModalProp
               }}
               className="h-9 px-4 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-xs font-black cursor-pointer shadow-2xs"
             >
-              <i className="fas fa-check ml-1"></i>
+              <i className="fas fa-check ms-1"></i>
               {lang === 'ar' ? 'تطبيق على هذا الصف' : 'Bu Satıra Uygula'}
             </button>
           </div>

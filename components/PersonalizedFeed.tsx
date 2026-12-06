@@ -183,7 +183,7 @@ export const PersonalizedFeed: React.FC<PersonalizedFeedProps> = React.memo(({
                           className="w-7 h-7 object-cover rounded-md border border-slate-100 shrink-0 transition-opacity duration-300"
                           referrerPolicy="no-referrer"
                           loading="lazy"
-                        />
+                         decoding="async" width={28} height={28}/>
                         <span className="font-bold text-[10px] text-slate-700 truncate min-w-0">
                           {isAr ? prod.nameAr : prod.nameTr}
                         </span>

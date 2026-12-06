@@ -167,12 +167,16 @@ export const SmartRecommendationsWidget: React.FC<SmartRecommendationsWidgetProp
                 >
                   <div>
                     {/* Image Container */}
-                    <div className="relative aspect-4/3 rounded-xl overflow-hidden bg-slate-950 mb-3">
+                    <div className="relative aspect-square w-full p-0 rounded-xl overflow-hidden bg-slate-950 mb-3">
                       <img
                         src={getProductDefaultImage(product)}
                         alt={title}
-                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+                        className="w-full h-full object-cover object-center block group-hover:scale-105 transition-transform duration-500"
                         loading="lazy"
+                        decoding="async"
+                        referrerPolicy="no-referrer"
+                        width={400}
+                        height={400}
                       />
 
                       {/* Card Tag */}

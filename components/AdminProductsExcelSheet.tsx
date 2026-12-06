@@ -23,11 +23,13 @@ import { isQuantityOnlyVariant } from '../utils/productQuantityFamily';
 import { isPlaceholderImage } from '../utils/productImageHelper';
 import { runCategoryTreeAutoSyncAdvisor } from '../utils/aiCategoryTreeHelper';
 import {
-  saveProductsBatchToFirestore,
+  saveProductsBatchToFirestore
+} from '../firebaseService';
+import {
   deleteProductFromFirestore,
   getPrintHousesFromFirestore,
-  savePrintHousesToFirestore,
-} from '../firebaseService';
+  savePrintHousesToFirestore
+} from '../adminFirebaseService';
 import { downloadFile } from '../utils/downloadHelper';
 import {
   PrintHouseConfig,
@@ -3634,7 +3636,7 @@ export const AdminProductsExcelSheet: React.FC<AdminProductsExcelSheetProps> = (
             value={localSearch}
             onChange={(e) => setLocalSearch(e.target.value)}
             placeholder={lang === 'ar' ? 'بحث سريع...' : 'Hızlı ara...'}
-            className="h-7 w-36 sm:w-44 pr-7 pl-2 bg-slate-50 border border-slate-200 rounded-md text-[11px] font-semibold text-slate-800 focus:outline-hidden focus:bg-white focus:border-emerald-500"
+            className="h-7 w-36 sm:w-44 pe-7 ps-2 bg-slate-50 border border-slate-200 rounded-md text-[11px] font-semibold text-slate-800 focus:outline-hidden focus:bg-white focus:border-emerald-500"
           />
         </div>
       </div>
@@ -3643,7 +3645,7 @@ export const AdminProductsExcelSheet: React.FC<AdminProductsExcelSheetProps> = (
       {showFindReplace && (
         <div className="bg-blue-50/80 border-b border-blue-200 px-3 py-2 flex flex-wrap items-center gap-2 text-xs">
           <span className="font-black text-blue-900 text-[11px]">
-            <i className="fas fa-exchange-alt ml-1"></i>
+            <i className="fas fa-exchange-alt ms-1"></i>
             {lang === 'ar' ? 'بحث واستبدال:' : 'Bul & Değiştir:'}
           </span>
           <input

@@ -2,7 +2,9 @@ import React, { useState } from 'react';
 import { Product, Order, CartItem, Lang, User } from '../types';
 import { PRODUCTS_DB } from '../constants';
 import { auth } from '../firebase';
-import { saveOrderToFirestore } from '../firebaseService';
+import {
+  saveOrderToFirestore
+} from '../adminFirebaseService';
 import { formatOrderId } from '../utils/orderUtils';
 import { getProductDefaultImage } from '../utils/productImageHelper';
 
@@ -677,7 +679,7 @@ export const PersonalInvoicePOS: React.FC<PersonalInvoicePOSProps> = ({
                                 className="p-2.5 rounded-xl hover:bg-amber-50 cursor-pointer flex items-center justify-between transition gap-2 border border-transparent hover:border-amber-200"
                               >
                                 <div className="flex items-center gap-2.5 min-w-0">
-                                  <img src={getProductDefaultImage(p)} alt={p.nameAr} className="w-8 h-8 rounded-lg object-cover border border-slate-200 shrink-0" loading="lazy" decoding="async" />
+                                  <img src={getProductDefaultImage(p)} alt={p.nameAr} className="w-8 h-8 rounded-lg object-cover border border-slate-200 shrink-0" loading="lazy" decoding="async"  width={32} height={32}/>
                                   <div className="min-w-0">
                                     <div className="text-xs font-black text-slate-800 truncate">{isAr ? p.nameAr : p.nameTr}</div>
                                     <div className="text-[10px] text-slate-400 font-mono">#{p.id}</div>
@@ -723,7 +725,7 @@ export const PersonalInvoicePOS: React.FC<PersonalInvoicePOSProps> = ({
                         <img
                           src={getProductDefaultImage(selectedProd)}
                           alt={isAr ? selectedProd.nameAr : selectedProd.nameTr}
-                          className="w-12 h-12 rounded-xl object-cover border border-slate-200 shrink-0" loading="lazy" decoding="async" />
+                          className="w-12 h-12 rounded-xl object-cover border border-slate-200 shrink-0" loading="lazy" decoding="async"  width={48} height={48}/>
                         <div className="flex-1 min-w-0">
                           <span className="text-[10px] font-black text-amber-600 bg-amber-50 px-2 py-0.5 rounded border border-amber-200">
                             {isAr ? 'المنتج المحدد' : 'Seçilen Ürün'}
@@ -1188,7 +1190,7 @@ export const PersonalInvoicePOS: React.FC<PersonalInvoicePOSProps> = ({
                 </label>
 
                 {paymentMethod === 'deposit' && (
-                  <div className="pl-6 rtl:pr-6 pt-1">
+                  <div className="ps-6 rtl:pr-6 pt-1">
                     <input
                       type="number"
                       value={depositAmount || ''}

@@ -25,19 +25,25 @@ if [ -n "$FOUND_HARDCODED_PHONES" ]; then
 fi
 echo "✅ No hardcoded company phone numbers found in application source."
 
-echo "📦 Step 2/5: Installing Dependencies (npm install)..."
+echo "📦 Step 2/7: Installing Dependencies (npm install)..."
 npm install
 
-echo "🔍 Step 3/5: Linting Codebase (npm run lint)..."
+echo "🔍 Step 3/7: Linting Codebase (npm run lint)..."
 npm run lint
 
-echo "🏷️ Step 4/5: Typechecking Codebase (npm run typecheck)..."
+echo "🏷️ Step 4/7: Typechecking Codebase (npm run typecheck)..."
 npm run typecheck
 
-echo "🏗️ Step 5/5: Building Production Bundle (npm run build)..."
+echo "🛡️ Step 5/7: Running Unit, RBAC, Security & Observability Tests (npm run test:unit)..."
+npm run test:unit
+
+echo "🏗️ Step 6/7: Building Production Bundle (npm run build)..."
 npm run build
 
+echo "🧪 Step 7/7: Running Production Integration & SPA Smoke Suite (npm run test:smoke)..."
+npm run test:smoke
+
 echo "=========================================="
-echo "✅ SUCCESS: All Pre-Deploy CI Checks Passed!"
+echo "✅ SUCCESS: All Pre-Deploy CI Checks & Tests Passed!"
 echo "Ready for Production Deployment."
 echo "=========================================="

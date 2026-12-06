@@ -461,7 +461,7 @@ export const CameraMeasurer: React.FC<CameraMeasurerProps> = ({ lang, onClose, o
                     }`}
                   >
                     <i className={`fas ${preset.icon} text-sm ${selectedPresetId === preset.id ? 'text-white' : 'text-slate-400'}`}></i>
-                    <span className="font-bold text-[10.5px] leading-tight mt-1">
+                    <span className="font-bold text-[10.5px] leading-snug mt-1">
                       {lang === 'ar' ? preset.nameAr.split('(')[0] : preset.nameTr.split('(')[0]}
                     </span>
                     <span className="text-[11px] opacity-80 font-mono">
@@ -512,7 +512,7 @@ export const CameraMeasurer: React.FC<CameraMeasurerProps> = ({ lang, onClose, o
                   referrerPolicy="no-referrer"
                   src={capturedImage} 
                   alt="Capture Calibration" 
-                  className="w-full h-full object-cover select-none pointer-events-none" loading="lazy" decoding="async" />
+                  className="w-full h-full object-cover select-none pointer-events-none" loading="lazy" decoding="async"  width={400} height={400}/>
 
                 {/* Draggable Reference Box (Yellow) */}
                 <div 
@@ -725,9 +725,9 @@ export const CameraMeasurer: React.FC<CameraMeasurerProps> = ({ lang, onClose, o
                     className="p-3.5 bg-white rounded-xl border border-slate-200 hover:border-orange-400 hover:shadow-md transition text-start flex items-center justify-between group"
                   >
                     <div className="flex items-center gap-3">
-                      <img referrerPolicy="no-referrer" src={getProductDefaultImage(p)} alt={p.nameAr} className="w-12 h-12 rounded-lg object-cover shrink-0" loading="lazy" decoding="async" />
+                      <img referrerPolicy="no-referrer" src={getProductDefaultImage(p)} alt={p.nameAr} className="w-12 h-12 rounded-lg object-cover shrink-0" loading="lazy" decoding="async"  width={48} height={48}/>
                       <div>
-                        <h6 className="font-bold text-slate-800 text-xs md:text-sm group-hover:text-orange-600 transition leading-tight">
+                        <h6 className="font-bold text-slate-800 text-xs md:text-sm group-hover:text-orange-600 transition leading-snug">
                           {lang === 'ar' ? p.nameAr : p.nameTr}
                         </h6>
                         <span className="text-[10px] text-slate-400 mt-0.5 block font-mono">

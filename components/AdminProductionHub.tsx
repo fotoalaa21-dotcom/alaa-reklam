@@ -288,7 +288,7 @@ export const AdminProductionHub: React.FC<AdminProductionHubProps> = ({
                     <div className="space-y-2 pt-2 border-t border-slate-200">
                       <div className="h-28 w-full bg-white rounded-xl border border-slate-200 overflow-hidden flex items-center justify-center p-1">
                         {fileUrl.match(/\.(jpeg|jpg|png|webp|gif)$/i) || fileUrl.startsWith('data:image') || fileUrl.includes('unsplash') ? (
-                          <img src={fileUrl} alt="Artwork" className="max-h-full max-w-full object-contain" referrerPolicy="no-referrer" />
+                          <img src={fileUrl} alt="Artwork" className="max-h-full max-w-full object-contain" referrerPolicy="no-referrer"  loading="lazy" decoding="async" width={400} height={400}/>
                         ) : (
                           <div className="flex flex-col items-center justify-center text-slate-400 gap-1">
                             <i className="fas fa-file-pdf text-3xl text-rose-500"></i>

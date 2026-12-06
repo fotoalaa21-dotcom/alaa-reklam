@@ -4,7 +4,7 @@ import react from '@vitejs/plugin-react';
 
 const gKey = process.env.GOOGLE_MAPS_PLATFORM_KEY || process.env.GOOGLE_MAPS_PLATFORM_API_KEY || process.env.VITE_GOOGLE_MAPS_PLATFORM_API_KEY || process.env.VITE_GOOGLE_MAPS_PLATFORM_KEY || '';
 
-export default defineConfig(() => {
+export default defineConfig(({ command }) => {
   return {
     server: {
       port: 3000,
@@ -15,9 +15,9 @@ export default defineConfig(() => {
       ws: false as const,
     },
     plugins: [react()],
-    esbuild: {
-      drop: ['console' as const, 'debugger' as const],
-    },
+    esbuild: command === 'build'
+      ? { drop: ['console' as const, 'debugger' as const] }
+      : undefined,
     define: {
       'process.env.GOOGLE_MAPS_PLATFORM_KEY': JSON.stringify(gKey),
       'process.env.GOOGLE_MAPS_PLATFORM_API_KEY': JSON.stringify(gKey),
@@ -39,19 +39,59 @@ export default defineConfig(() => {
         'react/jsx-runtime',
         'react/jsx-dev-runtime',
         'react-router-dom',
+        'react-helmet-async',
+        'firebase/app',
+        'firebase/auth',
+        'firebase/firestore',
+        'firebase/storage',
+        'firebase/analytics',
+        'firebase/messaging',
+        'motion/react',
         'lucide-react',
         'clsx',
         'tailwind-merge',
+        'class-variance-authority',
+        'recharts',
+        'html2canvas',
+        'jsbarcode',
+        'jspdf',
+        'qrcode',
+        'xlsx',
+        'three',
+        '@vapi-ai/web',
+        '@vis.gl/react-google-maps',
       ],
-      holdUntilCrawlEnd: false,
+      holdUntilCrawlEnd: true,
     },
     build: {
       target: 'es2020',
       cssCodeSplit: true,
       chunkSizeWarningLimit: 900,
+      modulePreload: {
+        resolveDependencies(_filename, deps) {
+          return deps.filter(
+            (dep) =>
+              !dep.includes('vendor-pdf') &&
+              !dep.includes('vendor-charts') &&
+              !dep.includes('vendor-three') &&
+              !dep.includes('vendor-vapi') &&
+              !dep.includes('vendor-xlsx')
+          );
+        },
+      },
       rollupOptions: {
         output: {
           manualChunks(id) {
+            // Pin Rollup/Vite virtual runtime helpers & tiny UI utilities to core vendor-react
+            // so lazy heavy chunks (vendor-pdf, vendor-charts) are NEVER pulled into entry
+            if (
+              id.includes('vite/preload-helper') ||
+              id.includes('commonjsHelpers') ||
+              id.includes('/clsx/') ||
+              id.includes('/tailwind-merge/')
+            ) {
+              return 'vendor-react';
+            }
             if (id.includes('node_modules')) {
               if (id.includes('/react/') || id.includes('/react-dom/') || id.includes('/react-router') || id.includes('/scheduler/')) {
                 return 'vendor-react';
@@ -59,7 +99,7 @@ export default defineConfig(() => {
               if (id.includes('/firebase/') || id.includes('/@firebase/')) {
                 return 'vendor-firebase';
               }
-              if (id.includes('/recharts/') || id.includes('/d3-')) {
+              if (id.includes('/recharts/') || id.includes('/d3-') || id.includes('/victory-vendor/')) {
                 return 'vendor-charts';
               }
               if (id.includes('/motion/') || id.includes('/framer-motion/')) {
@@ -70,6 +110,12 @@ export default defineConfig(() => {
               }
               if (id.includes('/xlsx')) {
                 return 'vendor-xlsx';
+              }
+              if (id.includes('/three/') || id.includes('/@react-three/') || id.includes('/three-stdlib/') || id.includes('/troika-')) {
+                return 'vendor-three';
+              }
+              if (id.includes('/@vapi-ai/') || id.includes('/@daily-co/')) {
+                return 'vendor-vapi';
               }
               if (id.includes('/lucide-react')) {
                 return 'vendor-icons';

@@ -6,7 +6,7 @@ export const CONTACT_INFO: ContactInfo = {
   whatsapp: "905360618314",
   email: "info@alaareklam.com",
   address: "Demirtaş, 203. Cad. NO: 133, 33090 Toroslar/Mersin",
-  instagram: "@alaareklam"
+  instagram: "@fotoalaareklam"
 };
 
 export const OFFICIAL_UMBRELLAS: UmbrellaGroup[] = [
@@ -409,7 +409,7 @@ export const LEGACY_PRODUCTS_BACKUP: Product[] = [];
   { id: "DUBA-PLAS", catId: 6, nameAr: "ستاند دوبا بلاستيك", nameTr: "Plastik Duba", descAr: "ستاند رصيف بلاستيكي جاهز، قوي ومقاوم للرياح، يمكن لصق الإعلان عليه من الوجهين.", descTr: "Rüzgara dayanıklı, çift yönlü reklam alanı sunan plastik duba.", image: "https://images.unsplash.com/photo-1572021335469-31706a17aaef?auto=format&fit=crop&w=600&q=80", pricingMode: 'unit' },
   
   { id: "X-BANNER", catId: 6, nameAr: "إكس بانر 80x180", nameTr: "X-Banner", descAr: "أخف وسيلة عرض! هيكل X سهل التركيب مع طباعة عالية الجودة، ممتاز للمعارض.", descTr: "En pratik sergileme ürünü! 80x180 cm X ayaklı banner.", image: "https://images.unsplash.com/photo-1632213702844-1e0615781374?auto=format&fit=crop&w=600&q=80", pricingMode: 'unit' },
-  { id: "ROLLUP", catId: 6, nameAr: "رول أب 85x200", nameTr: "Roll-Up Banner", descAr: "احترافية في ثوانٍ! ستاند ينسحب للأعلى، سهل الحمل والتخزين، واجهة إعلانية مميزة.", descTr: "Kurulumu saniyeler sürer! Makaralı mekanizmalı 85x200 cm Roll-Up.", image: "https://images.unsplash.com/photo-1560130958-30c5e3f3b146?auto=format&fit=crop&w=600&q=80", pricingMode: 'unit' },
+  { id: "ROLLUP", catId: 6, nameAr: "رول أب 85x200", nameTr: "Roll-Up Banner", descAr: "احترافية في ثوانٍ! ستاند ينسحب للأعلى، سهل الحمل والتخزين، واجهة إعلانية مميزة.", descTr: "Kurulumu saniyeler sürer! Makaralı mekanizmalı 85x200 cm Roll-Up.", image: "/assets/products/rollup_alaa_sample.jpg", pricingMode: 'unit' },
   { id: "PROMO", catId: 6, nameAr: "طاولة ترويج (فاصوليا)", nameTr: "Tadım Standı", descAr: "نقطة تذوق وعرض! طاولة بلاستيكية خفيفة ومطبعة بالكامل للترويج في المولات.", descTr: "Ürün tanıtım ve tadım masası (Fasulye Stand).", image: "https://images.unsplash.com/photo-1441986300917-64674bd600d8?auto=format&fit=crop&w=600&q=80", pricingMode: 'unit' },
   { id: "CUTOUT", catId: 6, nameAr: "ستاند مجسم كرتوني", nameTr: "Ayaklı Kartonet", descAr: "شخصيتك في الواقع! مجسمات كرتونية مقصوصة بالحجم الطبيعي (Cut-out) للتصوير والدعاية.", descTr: "Gerçek boyutlu, özel kesim ayaklı kartonet maketler.", image: "https://images.unsplash.com/photo-1616075152862-233519c72e21?auto=format&fit=crop&w=600&q=80", pricingMode: 'unit' },
   { id: "CUST-STAND", catId: 6, nameAr: "ستاند عرض خاص", nameTr: "Özel Ürün Standı", descAr: "صمم مساحتك! ستاندات عرض منتجات تفصيل حسب الطلب (خشب، معدن، بليكسي).", descTr: "Ürünlerinize özel tasarlanmış teşhir standları.", image: "https://images.unsplash.com/photo-1608688407421-2a5c889a7444?auto=format&fit=crop&w=600&q=80", pricingMode: 'unit' },

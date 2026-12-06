@@ -389,7 +389,7 @@ export default function LiveTrackingMap({ order, lang }: LiveTrackingMapProps) {
               <span className="w-2 h-2 bg-brand rounded-full animate-ping"></span>
               <span>{isAr ? 'كابتن التوصيل في طريقه إلى موقعك' : 'Kurye adresinize doğru hareket halinde'}</span>
             </div>
-            <div className="flex items-center gap-2.5 text-xs text-slate-400 font-medium pl-4">
+            <div className="flex items-center gap-2.5 text-xs text-slate-400 font-medium ps-4">
               <span className="w-1.5 h-1.5 bg-slate-300 rounded-full"></span>
               <span>{isAr ? 'الوصول إلى حي السكن المحدد' : 'Belirtilen mahallenize ulaşıldı'}</span>
             </div>

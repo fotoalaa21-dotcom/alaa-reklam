@@ -274,7 +274,7 @@ export const AIImageStudioModal: React.FC<AIImageStudioModalProps> = ({
                 <img
                   src={generatedImage}
                   alt={productName || 'Generated product'}
-                  className="w-full h-auto object-cover" loading="lazy" decoding="async" />
+                  className="w-full h-auto object-cover" loading="lazy" decoding="async"  width={400} height={400}/>
               </div>
 
               <div className="flex flex-wrap items-center justify-center gap-2 pt-2">

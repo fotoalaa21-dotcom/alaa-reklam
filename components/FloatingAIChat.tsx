@@ -438,11 +438,11 @@ ${customerContext}
   };
 
   return (
-    <div className="fixed bottom-20 md:bottom-6 left-4 md:left-6 z-[9999] font-sans flex flex-col items-start">
+    <div className="fixed bottom-[88px] md:bottom-6 left-4 md:left-6 z-[1040] font-sans flex flex-col items-start">
       
       {/* Toast popup when adding to cart / fav */}
       {toastMessage && (
-        <div className="mb-2 bg-slate-900/95 text-white text-[11px] font-black px-3.5 py-2 rounded-xl shadow-2xl border border-amber-400/40 animate-bounce flex items-center gap-1.5 pointer-events-none">
+        <div className="mb-2 bg-zinc-900/95 backdrop-blur-md text-white text-xs font-bold px-3.5 py-2 rounded-xl shadow-xl border border-zinc-700/80 animate-fade-in flex items-center gap-2 pointer-events-none">
           <i className="fas fa-check-circle text-emerald-400"></i>
           <span>{toastMessage}</span>
         </div>
@@ -451,20 +451,19 @@ ${customerContext}
       {/* Floating Button */}
       {!isOpen && (
         <button
+          type="button"
           onClick={handleToggleWidget}
           id="floating-chat-bubble"
           aria-label={lang === 'ar' ? 'مستشار المبيعات الذكي' : 'Akıllı Satış Danışmanı'}
-          className="relative bg-gradient-to-tr from-slate-900 via-orange-600 to-amber-500 hover:scale-105 active:scale-95 text-white w-14 h-14 rounded-full flex items-center justify-center shadow-2xl transition-all duration-300 ring-4 ring-orange-500/30 cursor-pointer group agentic-glow"
+          className="relative bg-zinc-900 hover:bg-orange-600 active:scale-95 text-white w-14 h-14 rounded-full flex items-center justify-center shadow-xl border border-white/15 transition-all duration-200 cursor-pointer group"
         >
-          <span className="absolute top-0 left-0 w-3.5 h-3.5 bg-emerald-400 rounded-full border-2 border-slate-900 animate-pulse z-10"></span>
-          
           {showNotificationBadge && (
-            <span className="absolute -top-1 -right-1 bg-rose-500 text-white text-[11px] font-black w-5 h-5 rounded-full flex items-center justify-center animate-bounce shadow">
+            <span className="absolute -top-1 -end-1 bg-orange-600 text-white text-[11px] font-bold font-mono tabular-nums min-w-[20px] h-5 px-1 rounded-full flex items-center justify-center border-2 border-white shadow-xs">
               1
             </span>
           )}
 
-          <i className="fas fa-robot text-2xl group-hover:rotate-12 transition"></i>
+          <i className="fas fa-robot text-xl transition-transform duration-200 group-hover:scale-105"></i>
         </button>
       )}
 
@@ -472,38 +471,36 @@ ${customerContext}
       {isOpen && (
         <div 
           id="floating-chat-window"
-          className="bg-white dark:bg-slate-900 rounded-3xl border border-orange-500/30 shadow-2xl w-[calc(100vw-2rem)] sm:w-[380px] h-[520px] max-h-[80vh] flex flex-col overflow-hidden animate-fade-in"
+          className="bg-white dark:bg-slate-900 rounded-3xl border border-zinc-200/90 shadow-2xl w-[calc(100vw-2rem)] sm:w-[380px] h-[520px] max-h-[76dvh] flex flex-col overflow-hidden animate-fade-in"
         >
           {/* Header */}
-          <div className="bg-gradient-to-r from-slate-900 via-slate-800 to-slate-950 p-3.5 sm:p-4 text-white flex items-center justify-between shrink-0 shadow-md border-b border-orange-500/30">
+          <div className="bg-zinc-900 p-3.5 sm:p-4 text-white flex items-center justify-between shrink-0 border-b border-zinc-800">
             <div className="flex items-center gap-3">
-              <div className="w-10 h-10 bg-gradient-to-tr from-orange-500 to-amber-500 rounded-xl flex items-center justify-center border border-orange-400/30 relative shrink-0 shadow-md shadow-orange-500/20">
+              <div className="w-10 h-10 bg-orange-600 rounded-xl flex items-center justify-center relative shrink-0">
                 <i className="fas fa-robot text-white text-lg"></i>
-                <div className="absolute bottom-0 right-0 w-2.5 h-2.5 bg-emerald-400 rounded-full border-2 border-slate-900"></div>
               </div>
               <div>
-                <h3 className="text-xs sm:text-sm font-black tracking-tight text-white flex items-center gap-1.5">
-                  <span>{lang === 'ar' ? 'المساعد علاء - Agentic AI' : 'Alaa AI Sales Agent'}</span>
+                <h3 className="text-sm font-bold tracking-tight text-white">
+                  {lang === 'ar' ? 'المساعد الذكي — علاء ريكلام' : 'Alaa Reklam AI Asistan'}
                 </h3>
-                <p className="text-orange-200/90 text-[10px] font-semibold flex items-center gap-1 opacity-90 mt-0.5">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
-                  {lang === 'ar' ? 'متصل الآن' : 'Çevrimiçi'}
+                <p className="text-zinc-300 text-xs font-medium mt-0.5">
+                  {lang === 'ar' ? 'جاهز لمساعدتك الآن' : 'Size yardımcı olmaya hazır'}
                 </p>
               </div>
             </div>
             
             <button 
+              type="button"
               onClick={handleToggleWidget}
-              className="text-white/70 hover:text-white hover:bg-white/10 w-8 h-8 rounded-full flex items-center justify-center transition cursor-pointer"
+              aria-label={lang === 'ar' ? 'إغلاق المحادثة' : 'Kapat'}
+              className="text-zinc-300 hover:text-white hover:bg-white/10 w-10 h-10 rounded-full flex items-center justify-center transition cursor-pointer active:scale-95"
             >
-              <i className="fas fa-times"></i>
+              <i className="fas fa-times text-sm"></i>
             </button>
           </div>
 
           {/* Messages Area */}
-          <div className="flex-1 bg-slate-50 dark:bg-slate-950 p-3 overflow-y-auto custom-scrollbar space-y-3 relative">
-            <div className="absolute inset-0 opacity-[0.03] pointer-events-none bg-[radial-gradient(#f97316_1px,transparent_1px)] [background-size:16px_16px]"></div>
-
+          <div className="flex-1 bg-zinc-50 dark:bg-slate-950 p-3.5 overflow-y-auto custom-scrollbar space-y-3 relative">
             {messages.map((msg) => {
               const isUser = msg.sender === 'user';
               const parsed = !isUser ? parseMessageProducts(msg.text) : { cleanText: msg.text, products: [] };
@@ -511,7 +508,7 @@ ${customerContext}
               return (
                 <div key={msg.id} className={`flex ${isUser ? 'justify-end' : 'justify-start items-start gap-2'} relative z-10`}>
                   {!isUser && (
-                    <div className="w-7 h-7 rounded-xl bg-gradient-to-tr from-orange-500 to-amber-500 text-white font-extrabold flex items-center justify-center text-[10px] shrink-0 border border-orange-400/30 mt-1 shadow-sm">
+                    <div className="w-8 h-8 rounded-xl bg-orange-600 text-white font-bold flex items-center justify-center text-[11px] shrink-0 mt-0.5">
                       علاء
                     </div>
                   )}
@@ -535,7 +532,7 @@ ${customerContext}
                           return (
                             <div key={prod.id} className="bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg p-2 flex items-center justify-between gap-2 shadow-xs">
                               <div className="flex items-center gap-2 min-w-0">
-                                <img src={getProductDefaultImage(prod)} alt={prodName} className="w-9 h-9 rounded object-cover shrink-0" loading="lazy" decoding="async" />
+                                <img src={getProductDefaultImage(prod)} alt={prodName} className="w-9 h-9 rounded object-cover shrink-0" loading="lazy" decoding="async"  width={36} height={36}/>
                                 <div className="min-w-0">
                                   <h4 className="font-extrabold text-slate-900 dark:text-white text-[11px] truncate">{prodName}</h4>
                                   <span className="text-[11px] font-black text-orange-600 bg-orange-50 px-1 py-0.5 rounded">
@@ -579,7 +576,7 @@ ${customerContext}
                               disabled={isTyping}
                               className="agentic-prompt-chip w-full text-start bg-gradient-to-r from-orange-50/80 via-amber-50/60 to-orange-50/80 hover:from-orange-500 hover:to-amber-500 text-slate-800 hover:text-white dark:bg-slate-800 dark:text-slate-100 disabled:opacity-50 text-[11px] font-bold px-2.5 py-1.5 rounded-lg border border-orange-200/80 dark:border-slate-700 transition shadow-xs flex items-center justify-between cursor-pointer group"
                             >
-                              <span className="truncate pr-1">{opt.text}</span>
+                              <span className="truncate pe-1">{opt.text}</span>
                               <i className="fas fa-arrow-left text-[11px] opacity-40 group-hover:opacity-100 group-hover:-translate-x-0.5 transition-transform"></i>
                             </button>
                           ))}

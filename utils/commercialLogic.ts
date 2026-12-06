@@ -17,6 +17,7 @@
 
 import { useState, useEffect } from 'react';
 import { doc, getDoc, setDoc, onSnapshot } from 'firebase/firestore';
+import { isFirestoreQuotaError, isFirestoreQuotaExhaustedNow, warnFirestoreQuotaOnce } from '../firebaseService';
 import { db, auth } from '../firebase';
 
 export interface CommercialSettings {
@@ -151,7 +152,7 @@ let sharedCommercialFirestoreUnsub: (() => void) | null = null;
 let hasCommercialServerSync = false;
 
 function ensureSharedCommercialListener() {
-  if (sharedCommercialFirestoreUnsub) return;
+  if (sharedCommercialFirestoreUnsub || isFirestoreQuotaExhaustedNow()) return;
   try {
     const ref = doc(db, SETTINGS_COLLECTION, SETTINGS_DOC_ID);
     sharedCommercialFirestoreUnsub = onSnapshot(
@@ -168,7 +169,12 @@ function ensureSharedCommercialListener() {
         }
       },
       (err) => {
-        console.warn("Firestore snapshot listener on commercial_settings paused:", err);
+        sharedCommercialFirestoreUnsub = null;
+        if (isFirestoreQuotaError(err)) {
+          warnFirestoreQuotaOnce('commercial_settings');
+        } else {
+          console.warn("Firestore snapshot listener on commercial_settings paused:", err);
+        }
       }
     );
   } catch (_) {}

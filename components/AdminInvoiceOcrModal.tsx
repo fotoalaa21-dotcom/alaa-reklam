@@ -1241,7 +1241,7 @@ const AdminInvoiceOcrModal: React.FC<AdminInvoiceOcrModalProps> = ({
                               src={f.previewUrl}
                               alt={f.name}
                               className="w-full h-full object-cover rounded"
-                            />
+                             loading="lazy" decoding="async" width={400} height={400}/>
                           ) : (
                             <div className="text-center px-1">
                               <i className="fas fa-file-lines text-blue-600 text-lg mb-1"></i>

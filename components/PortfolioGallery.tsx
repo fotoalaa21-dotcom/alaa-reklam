@@ -1,8 +1,9 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { Lang, PortfolioItem } from '../types';
 import { listenToPortfolio, DEFAULT_PORTFOLIO_ITEMS } from '../firebaseService';
-import { CONTACT_INFO } from '../constants';
-import { getOptimizedImageUrl } from '../utils/cloudinary';
+import { getOptimizedImageUrl, getResponsiveImageSrcSet } from '../utils/cloudinary';
+import { NO_IMAGE_PLACEHOLDER_SVG } from '../utils/productImageHelper';
+import SEOHelmet from './SEOHelmet';
 
 interface PortfolioGalleryProps {
   lang: Lang;
@@ -11,11 +12,15 @@ interface PortfolioGalleryProps {
 }
 
 export const PortfolioGallery: React.FC<PortfolioGalleryProps> = ({ lang, setPage }) => {
+  const isAr = lang === 'ar';
+  const isEn = lang === 'en';
+  const pick = (ar: string, tr: string, en: string) => (isAr ? ar : isEn ? en : tr);
+
   const [items, setItems] = useState<PortfolioItem[]>(DEFAULT_PORTFOLIO_ITEMS);
   const [loading, setLoading] = useState<boolean>(true);
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
-  const [activeModalItem, setActiveModalItem] = useState<PortfolioItem | null>(null);
+  const [activeModalIndex, setActiveModalIndex] = useState<number | null>(null);
 
   useEffect(() => {
     const unsubscribe = listenToPortfolio((data) => {
@@ -25,311 +30,441 @@ export const PortfolioGallery: React.FC<PortfolioGalleryProps> = ({ lang, setPag
     return () => unsubscribe();
   }, []);
 
-  const categories = [
-    { id: 'all', nameAr: 'جميع الأعمال', nameTr: 'Tüm Çalışmalar', icon: 'fas fa-th-large' },
-    { id: 'signage', nameAr: 'لوحات وأرمات', nameTr: 'Tabela & Kutu Harf', icon: 'fas fa-store' },
-    { id: 'printing', nameAr: 'مطبوعات تجارية', nameTr: 'Kurumsal Baskı', icon: 'fas fa-print' },
-    { id: 'vehicles', nameAr: 'تغليف سيارات', nameTr: 'Araç Giydirme', icon: 'fas fa-truck' },
-    { id: 'packaging', nameAr: 'علب وأكياس', nameTr: 'Ambalaj & Poşet', icon: 'fas fa-box-open' },
-    { id: 'gifts', nameAr: 'هدايا ودروع', nameTr: 'Plaket & Promosyon', icon: 'fas fa-award' },
-    { id: 'other', nameAr: 'معارض وإكسسوارات', nameTr: 'Fuar & Stant', icon: 'fas fa-flag' },
-  ];
+  const categories = useMemo(
+    () => [
+      { id: 'all', label: pick('جميع الأعمال', 'Tüm Çalışmalar', 'All Projects') },
+      { id: 'signage', label: pick('لوحات وواجهات', 'Tabela & Cephe', 'Signage & Facades') },
+      { id: 'vehicles', label: pick('تغليف مركبات', 'Araç Giydirme', 'Vehicle Wraps') },
+      { id: 'packaging', label: pick('علب وأكياس', 'Ambalaj & Kutu', 'Packaging') },
+      { id: 'printing', label: pick('مطبوعات تجارية', 'Kurumsal Baskı', 'Commercial Print') },
+      { id: 'gifts', label: pick('هدايا ودروع', 'Plaket & Promosyon', 'Corporate Gifts') },
+      { id: 'other', label: pick('معارض وإكسسوارات', 'Fuar & Stant', 'Displays & Stands') },
+    ],
+    [lang]
+  );
 
-  const filteredItems = items.filter((item) => {
-    const matchesCategory = selectedCategory === 'all' || item.category === selectedCategory;
+  // Show 'all' plus categories that have items (or the 4 core showcase categories)
+  const visibleCategories = useMemo(() => {
+    const populated = new Set<string>(items.map((it) => it.category));
+    const core = new Set<string>(['all', 'signage', 'vehicles', 'packaging', 'printing']);
+    return categories.filter((c) => core.has(c.id) || populated.has(c.id));
+  }, [categories, items]);
+
+  const filteredItems = useMemo(() => {
     const q = searchQuery.toLowerCase().trim();
-    if (!q) return matchesCategory;
+    return items.filter((item) => {
+      const matchesCategory = selectedCategory === 'all' || item.category === selectedCategory;
+      if (!matchesCategory) return false;
+      if (!q) return true;
 
-    const title = (lang === 'ar' ? item.titleAr : item.titleTr) || '';
-    const desc = (lang === 'ar' ? item.descAr : item.descTr) || '';
-    const client = item.clientName || '';
-    const tags = item.tags?.join(' ') || '';
+      const title = (isAr ? item.titleAr : item.titleTr || item.titleAr) || '';
+      const desc = (isAr ? item.descAr : item.descTr || item.descAr) || '';
+      const client = item.clientName || '';
+      const tags = item.tags?.join(' ') || '';
 
-    const matchesSearch =
-      title.toLowerCase().includes(q) ||
-      desc.toLowerCase().includes(q) ||
-      client.toLowerCase().includes(q) ||
-      tags.toLowerCase().includes(q);
+      return (
+        title.toLowerCase().includes(q) ||
+        desc.toLowerCase().includes(q) ||
+        client.toLowerCase().includes(q) ||
+        tags.toLowerCase().includes(q)
+      );
+    });
+  }, [items, selectedCategory, searchQuery, isAr]);
 
-    return matchesCategory && matchesSearch;
-  });
+  const activeModalItem =
+    activeModalIndex !== null && filteredItems[activeModalIndex]
+      ? filteredItems[activeModalIndex]
+      : null;
 
-  const getCategoryLabel = (catId: string) => {
+  // Keyboard Escape + Arrow navigation inside lightbox
+  useEffect(() => {
+    if (activeModalIndex === null) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setActiveModalIndex(null);
+      } else if (e.key === 'ArrowRight' && filteredItems.length > 1) {
+        setActiveModalIndex((prev) =>
+          prev === null ? null : (prev + (isAr ? -1 : 1) + filteredItems.length) % filteredItems.length
+        );
+      } else if (e.key === 'ArrowLeft' && filteredItems.length > 1) {
+        setActiveModalIndex((prev) =>
+          prev === null ? null : (prev + (isAr ? 1 : -1) + filteredItems.length) % filteredItems.length
+        );
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [activeModalIndex, filteredItems.length, isAr]);
+
+  const getCategoryLabel = (catId?: string) => {
     const found = categories.find((c) => c.id === catId);
-    if (!found) return catId;
-    return lang === 'ar' ? found.nameAr : found.nameTr;
+    if (found) return found.label;
+    return pick('مشروع منفذ', 'Gerçek Proje', 'Completed Project');
   };
 
-  const handleOrderSimilar = (item: PortfolioItem) => {
-    setActiveModalItem(null);
+  const handleRequestSimilar = () => {
+    setActiveModalIndex(null);
     if (setPage) {
       setPage('contact');
+    } else {
+      window.location.hash = '#/contact';
     }
   };
 
   return (
-    <section className="py-10 md:py-16 bg-gradient-to-b from-orange-50/40 via-white to-slate-50/80 text-slate-800 min-h-screen relative overflow-hidden">
-      {/* Glow Effects */}
-      <div className="absolute top-0 right-1/4 w-96 h-96 bg-orange-400/10 rounded-full blur-3xl pointer-events-none"></div>
-      <div className="absolute bottom-0 left-1/4 w-96 h-96 bg-amber-400/10 rounded-full blur-3xl pointer-events-none"></div>
+    <section className="min-h-screen bg-[#fafafa] text-zinc-900 py-8 md:py-14 animate-fade-in">
+      <SEOHelmet
+        lang={lang}
+        title={pick(
+          'معرض أعمالنا — علاء ريكلام للطباعة واللوحات الإعلانية',
+          'Projelerimiz ve Referanslarımız — Alaa Reklam',
+          'Our Portfolio — Alaa Reklam Print & Signage'
+        )}
+        description={pick(
+          'تصفح نماذج من أعمالنا المنفذة في اللوحات المضيئة، تغليف السيارات، واجهات الألكوبوند، العلب الفاخرة والمطبوعات التجارية.',
+          'Işıklı kutu harf tabela, araç giydirme, kompozit cephe, özel ambalaj ve kurumsal matbaa referanslarımızı inceleyin.',
+          'Browse our completed signage, vehicle wrap, Alucobond facade, luxury packaging, and commercial offset print projects.'
+        )}
+      />
 
-      <div className="w-full max-w-[1680px] mx-auto px-3 sm:px-5 lg:px-8 relative z-10">
-        {/* Navigation Back Bar */}
+      <div className="w-full max-w-[1680px] mx-auto px-4 sm:px-6 lg:px-10">
+        {/* Top Back Navigation */}
         <div className="mb-6 flex items-center justify-between">
           <button
             type="button"
-            onClick={() => {
-              if (setPage) {
-                setPage('home');
-              }
-            }}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-white hover:bg-orange-50 text-slate-700 hover:text-orange-600 border border-slate-200 hover:border-orange-300 text-xs font-bold transition cursor-pointer shadow-2xs"
+            onClick={() => (setPage ? setPage('home') : (window.location.hash = '#/'))}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-white hover:bg-zinc-950 text-zinc-800 hover:text-white border border-zinc-200 hover:border-zinc-950 text-xs font-semibold transition-colors duration-150 cursor-pointer whitespace-nowrap"
           >
-            <i className={`fas ${lang === 'ar' ? 'fa-arrow-right' : 'fa-arrow-left'} text-xs`}></i>
-            <span>{lang === 'ar' ? 'رجوع' : 'Geri'}</span>
+            <i className={`fas ${isAr ? 'fa-arrow-right' : 'fa-arrow-left'} text-[11px]`}></i>
+            <span>{pick('العودة للرئيسية', 'Ana Sayfaya Dön', 'Back to Home')}</span>
           </button>
+
+          <span className="text-xs text-zinc-500 font-medium tabular-nums">
+            {pick(
+              `${filteredItems.length} عمل منفذ`,
+              `${filteredItems.length} Proje`,
+              `${filteredItems.length} Projects`
+            )}
+          </span>
         </div>
 
-        {/* Header Title Section */}
-        <div className="text-center max-w-3xl mx-auto mb-8 md:mb-10">
-          <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-orange-50 border border-orange-200 text-orange-700 text-xs font-black tracking-wide uppercase mb-3">
-            <i className="fas fa-camera text-orange-600"></i>
-            <span>{lang === 'ar' ? 'أعمالنا وشركاء النجاح' : 'Referanslarımız ve Başarı Ortaklarımız'}</span>
-          </div>
-          <h1 className="text-xl sm:text-2xl md:text-3xl font-extrabold text-slate-800 tracking-tight mb-2 leading-tight">
-            {lang === 'ar' ? 'أعمالنا وشركاء النجاح' : 'Projelerimiz ve Referanslarımız'}
+        {/* Clean Editorial Page Header */}
+        <div className="text-center max-w-2xl mx-auto mb-8 md:mb-10 space-y-2">
+          <p className="text-xs font-semibold text-orange-600">
+            {pick('معرض الأعمال المنفذة', 'Seçkin Referanslar', 'Selected Showcase')}
+          </p>
+          <h1 className="text-2xl sm:text-3xl md:text-4xl font-extrabold text-zinc-950 tracking-tight leading-snug text-balance">
+            {pick('بعض من أعمالنا ومشاريعنا', 'Projelerimiz ve Referanslarımız', 'Some of Our Work')}
           </h1>
+          <p className="text-sm text-zinc-600 leading-relaxed">
+            {pick(
+              'نماذج حقيقية من خطوط الإنتاج والتركيب في ورشة علاء ريكلام — من اللوحات المضيئة وتغليف الأساطيل حتى العلب الفاخرة.',
+              'Alaa Reklam atölyesinden çıkan ışıklı tabela, araç giydirme, cephe kaplama ve kurumsal baskı uygulamalarımız.',
+              'Selected signage, fleet wrap, architectural cladding, luxury packaging, and commercial printing delivered by our workshop.'
+            )}
+          </p>
         </div>
 
-        {/* Filter Bar & Category Pills */}
-        <div className="mb-6 space-y-4">
-          <div className="max-w-md mx-auto relative">
-            <i className="fas fa-search absolute ltr:left-4 rtl:right-4 top-1/2 -translate-y-1/2 text-slate-400 text-sm"></i>
+        {/* Unified Filter Bar & Search Toolbar */}
+        <div className="mb-8 md:mb-10 flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-4 border-b border-zinc-200/80 pb-5">
+          {/* Interactive Category Filter Buttons */}
+          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1 lg:pb-0">
+            {visibleCategories.map((cat) => {
+              const isActive = selectedCategory === cat.id;
+              return (
+                <button
+                  key={cat.id}
+                  type="button"
+                  onClick={() => {
+                    setSelectedCategory(cat.id);
+                    setActiveModalIndex(null);
+                  }}
+                  className={`px-4 py-2 rounded-xl text-xs font-semibold transition-colors duration-150 whitespace-nowrap shrink-0 cursor-pointer border ${
+                    isActive
+                      ? 'bg-zinc-950 text-white border-zinc-950 shadow-xs'
+                      : 'bg-white text-zinc-700 border-zinc-200 hover:border-orange-400 hover:text-orange-600'
+                  }`}
+                >
+                  {cat.label}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Compact Search Input */}
+          <div className="relative w-full lg:w-72 shrink-0">
+            <i className="fas fa-search absolute ltr:left-3.5 rtl:right-3.5 top-1/2 -translate-y-1/2 text-zinc-400 text-xs pointer-events-none"></i>
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder={lang === 'ar' ? 'ابحث في معرض الأعمال والمشاريع...' : 'Galeride ve projelerde ara...'}
-              className="w-full bg-white border border-slate-200 rounded-2xl py-2.5 rtl:pr-11 rtl:pl-4 ltr:pl-11 ltr:pr-4 text-xs md:text-sm text-slate-800 placeholder-slate-400 focus:outline-none focus:border-orange-500 focus:ring-2 focus:ring-orange-500/20 transition shadow-2xs"
+              placeholder={pick('ابحث في الأعمال...', 'Projelerde ara...', 'Search projects...')}
+              className="w-full bg-white border border-zinc-200 rounded-xl py-2.5 rtl:pr-9 rtl:pl-8 ltr:pl-9 ltr:pr-8 text-xs text-zinc-900 placeholder-zinc-400 focus:outline-none focus:border-orange-500 focus:ring-2 focus:ring-orange-500/15 transition"
             />
             {searchQuery && (
               <button
+                type="button"
                 onClick={() => setSearchQuery('')}
-                className="absolute ltr:right-3 rtl:left-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 p-1"
+                aria-label={pick('مسح البحث', 'Aramayı temizle', 'Clear search')}
+                className="absolute ltr:right-2.5 rtl:left-2.5 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-800 p-1 cursor-pointer"
               >
                 <i className="fas fa-times text-xs"></i>
               </button>
             )}
           </div>
-
-          {/* Category Filter Pills */}
-          <div className="flex items-center justify-start sm:justify-center gap-1.5 sm:gap-2 overflow-x-auto no-scrollbar pb-1 px-1">
-            {categories.map((cat) => (
-              <button
-                key={cat.id}
-                onClick={() => setSelectedCategory(cat.id)}
-                className={`px-3 py-1.5 rounded-xl text-[11px] sm:text-xs font-black transition-all flex items-center gap-1.5 whitespace-nowrap cursor-pointer shrink-0 active:scale-95 ${
-                  selectedCategory === cat.id
-                    ? 'bg-orange-600 text-white shadow-sm shadow-orange-500/20'
-                    : 'bg-white hover:bg-orange-50 text-slate-600 border border-slate-200 hover:border-orange-200 hover:text-orange-600'
-                }`}
-              >
-                <i className={`${cat.icon} text-[10px]`}></i>
-                <span>{lang === 'ar' ? cat.nameAr : cat.nameTr}</span>
-              </button>
-            ))}
-          </div>
         </div>
 
-        {/* Portfolio Items Grid - 2-Column Mobile Grid & Compact Minimalist Cards */}
+        {/* Tall Full-Bleed Vertical Showcase Cards Grid */}
         {loading ? (
-          <div className="grid grid-cols-2 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4 lg:gap-5">
-            {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => (
-              <div key={n} className="bg-white rounded-xl sm:rounded-2xl overflow-hidden border border-slate-200/80 animate-pulse h-60 sm:h-72">
-                <div className="h-32 sm:h-44 bg-slate-100"></div>
-                <div className="p-3 space-y-2">
-                  <div className="h-3.5 bg-slate-200 rounded w-3/4"></div>
-                  <div className="h-2.5 bg-slate-100 rounded w-1/2"></div>
-                </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5 lg:gap-6">
+            {[1, 2, 3, 4, 5, 6].map((n) => (
+              <div
+                key={n}
+                className="h-[400px] sm:h-[430px] lg:h-[460px] rounded-[24px] bg-zinc-200/70 animate-pulse relative overflow-hidden"
+              >
+                <div className="absolute bottom-3.5 inset-x-3.5 h-24 rounded-[18px] bg-white/80" />
               </div>
             ))}
           </div>
         ) : filteredItems.length === 0 ? (
-          <div className="text-center py-16 bg-white rounded-3xl border border-slate-200 p-8 max-w-lg mx-auto shadow-xs">
-            <i className="fas fa-images text-4xl text-slate-300 mb-3 block"></i>
-            <h3 className="text-lg font-bold text-slate-700">
-              {lang === 'ar' ? 'لم نجد أعمالاً تطابق بحثك' : 'Aramanıza uygun çalışma bulunamadı'}
-            </h3>
-            <p className="text-xs text-slate-500 mt-1">
-              {lang === 'ar' ? 'جرّب البحث بكلمة أخرى أو اختر تصنيفاً مختلفاً.' : 'Farklı bir arama kelimesi veya kategori deneyin.'}
+          <div className="text-center py-16 bg-white rounded-3xl border border-zinc-200 p-8 max-w-lg mx-auto">
+            <i className="fas fa-images text-3xl text-zinc-300 mb-3 block"></i>
+            <h2 className="text-lg font-bold text-zinc-900">
+              {pick('لم نجد أعمالاً تطابق بحثك', 'Aramanıza uygun çalışma bulunamadı', 'No matching projects found')}
+            </h2>
+            <p className="text-xs text-zinc-500 mt-1.5">
+              {pick(
+                'جرّب البحث بكلمة أخرى أو اختر تصنيفاً مختلفاً.',
+                'Farklı bir arama kelimesi veya kategori seçmeyi deneyin.',
+                'Try another keyword or reset the category filter.'
+              )}
             </p>
             <button
+              type="button"
               onClick={() => {
                 setSelectedCategory('all');
                 setSearchQuery('');
               }}
-              className="mt-4 px-4 py-2 bg-orange-50 hover:bg-orange-100 text-orange-700 border border-orange-200 rounded-xl text-xs font-bold transition cursor-pointer"
+              className="mt-5 px-5 py-2.5 bg-zinc-950 hover:bg-zinc-800 text-white rounded-xl text-xs font-semibold transition-colors cursor-pointer"
             >
-              {lang === 'ar' ? 'إعادة ضبط الفلاتر' : 'Filtreleri Sıfırla'}
+              {pick('عرض جميع الأعمال', 'Tüm Çalışmaları Göster', 'Show All Projects')}
             </button>
           </div>
         ) : (
-          <div className="grid grid-cols-2 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4 lg:gap-5">
-            {filteredItems.map((item) => {
-              const title = lang === 'ar' ? item.titleAr : item.titleTr;
-              const desc = lang === 'ar' ? item.descAr : item.descTr;
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5 lg:gap-6">
+            {filteredItems.map((item, idx) => {
+              const title = isAr ? item.titleAr : item.titleTr || item.titleAr;
+              const desc = isAr ? item.descAr : item.descTr || item.descAr;
+              const isLocalAsset = typeof item.imageUrl === 'string' && !item.imageUrl.startsWith('http');
 
               return (
-                <div
+                <article
                   key={item.id}
-                  onClick={() => setActiveModalItem(item)}
-                  className="group bg-white hover:bg-orange-50/20 border border-slate-200/80 hover:border-orange-300 rounded-xl sm:rounded-2xl overflow-hidden shadow-xs hover:shadow-md transition-all duration-300 hover:-translate-y-1 cursor-pointer flex flex-col justify-between"
+                  onClick={() => setActiveModalIndex(idx)}
+                  className="group relative h-[400px] sm:h-[430px] lg:h-[460px] rounded-[24px] overflow-hidden bg-zinc-200 border border-zinc-200/80 shadow-xs hover:shadow-xl transition-all duration-300 cursor-pointer select-none"
                 >
-                  {/* Image Container with compact 4:3 ratio */}
-                  <div className="relative aspect-[4/3] w-full overflow-hidden bg-slate-100">
-                    <img
-                      src={getOptimizedImageUrl(item.imageUrl, { width: 600, quality: 'auto' })}
-                      alt={title}
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105" 
-                      loading="lazy" 
-                      decoding="async" 
-                    />
-                    <div className="absolute inset-0 bg-gradient-to-t from-black/45 via-transparent to-transparent opacity-70 group-hover:opacity-50 transition-opacity"></div>
+                  {/* Full-Bleed Vertical Background Photo */}
+                  <img
+                    src={isLocalAsset ? item.imageUrl : getOptimizedImageUrl(item.imageUrl, { width: 800, quality: 'auto' })}
+                    srcSet={isLocalAsset ? undefined : getResponsiveImageSrcSet(item.imageUrl, [480, 768, 1080])}
+                    sizes="(max-width: 640px) 94vw, (max-width: 1024px) 47vw, 31vw"
+                    width={600}
+                    height={800}
+                    alt={title}
+                    referrerPolicy="no-referrer"
+                    onError={(e) => {
+                      e.currentTarget.onerror = null;
+                      e.currentTarget.src = NO_IMAGE_PLACEHOLDER_SVG;
+                    }}
+                    className="absolute inset-0 w-full h-full object-cover transition-transform duration-500 ease-out group-hover:scale-105"
+                    loading="lazy"
+                    decoding="async"
+                  />
 
-                    {/* Featured Tag */}
-                    {item.featured && (
-                      <span className="absolute top-2 rtl:right-2 ltr:left-2 bg-amber-500 text-white font-black text-[11px] sm:text-[10px] px-2 py-0.5 rounded-full uppercase shadow-xs flex items-center gap-1">
-                        <i className="fas fa-star text-[11px]"></i>
-                        <span>{lang === 'ar' ? 'مميز' : 'Öne Çıkan'}</span>
-                      </span>
-                    )}
+                  {/* Subtle Measured Bottom Scrim */}
+                  <div className="absolute inset-0 bg-gradient-to-t from-black/35 via-transparent to-transparent pointer-events-none" />
 
-                    {/* Category Badge */}
-                    <span className="absolute bottom-2 rtl:right-2 ltr:left-2 bg-white/95 backdrop-blur-md text-orange-700 border border-orange-200 text-[11px] sm:text-[10px] font-bold px-2 py-0.5 rounded-md shadow-2xs">
-                      {getCategoryLabel(item.category)}
-                    </span>
-
-                    {/* Zoom Icon Overlay */}
-                    <div className="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity bg-black/25 backdrop-blur-2xs">
-                      <span className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-orange-600 text-white flex items-center justify-center text-xs sm:text-sm font-bold shadow-lg transform scale-75 group-hover:scale-100 transition-transform">
-                        <i className="fas fa-search-plus"></i>
-                      </span>
+                  {/* Floating Frosted-White Text Overlay Box at Bottom (Matching Homepage Showcase) */}
+                  <div className="absolute bottom-3.5 inset-x-3.5 rounded-[18px] bg-white/92 backdrop-blur-md p-4 sm:p-5 border border-white/80 shadow-[0_8px_28px_rgba(0,0,0,0.12)] transition-transform duration-300 ease-out group-hover:-translate-y-1 text-start">
+                    <div className="flex items-center gap-1.5 text-[11px] font-semibold text-zinc-500 mb-1 truncate">
+                      <span className="text-orange-600">{getCategoryLabel(item.category)}</span>
+                      {item.clientName && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="truncate">{item.clientName}</span>
+                        </>
+                      )}
                     </div>
-                  </div>
 
-                  {/* Body Content - Clean Gallery Caption */}
-                  <div className="p-3 sm:p-4 flex-grow flex flex-col justify-start space-y-1.5">
-                    <h3 className="font-bold text-xs sm:text-sm text-slate-900 group-hover:text-orange-600 transition-colors line-clamp-1 sm:line-clamp-2 leading-snug">
+                    <h2 className="font-extrabold text-sm sm:text-base text-zinc-950 group-hover:text-orange-600 transition-colors duration-200 leading-snug line-clamp-1">
                       {title}
-                    </h3>
-                    {item.clientName && (
-                      <p className="text-[10px] sm:text-[11px] text-orange-600 flex items-center gap-1 font-semibold line-clamp-1">
-                        <i className="fas fa-building text-[10px]"></i>
-                        <span>{item.clientName}</span>
+                    </h2>
+
+                    {desc && (
+                      <p className="text-xs sm:text-[13px] text-zinc-700 leading-relaxed line-clamp-2 mt-1.5 font-medium">
+                        {desc}
                       </p>
                     )}
-                    {desc && <p className="text-[11px] sm:text-xs text-slate-500 line-clamp-2 leading-relaxed">{desc}</p>}
                   </div>
-                </div>
+                </article>
               );
             })}
           </div>
         )}
 
-        {/* CTA Footer Banner */}
-        <div className="mt-16 bg-gradient-to-r from-orange-50 via-amber-50/70 to-orange-50 rounded-3xl p-8 border border-orange-200/80 text-center relative overflow-hidden shadow-sm">
-          <div className="relative z-10 max-w-2xl mx-auto space-y-4">
-            <h2 className="text-xl md:text-2xl font-extrabold text-slate-800">
-              {lang === 'ar' ? 'هل تريد تنفيذ لوحة أو تصميم مماثل لشركتك؟' : 'Şirketiniz İçin Benzer Bir Proje mi İstiyorsunuz?'}
+        {/* Clean Consultation CTA Banner */}
+        <div className="mt-14 md:mt-16 bg-white border border-zinc-200 rounded-2xl p-6 md:p-8 flex flex-col md:flex-row items-center justify-between gap-6">
+          <div className="space-y-1.5 text-center md:text-start max-w-2xl">
+            <h2 className="text-xl md:text-2xl font-extrabold text-zinc-950 tracking-tight">
+              {pick(
+                'هل تريد تنفيذ لوحة أو مشروع مماثل لعلامتك التجارية؟',
+                'Markanız İçin Benzer Bir Proje mi İstiyorsunuz?',
+                'Want a Similar Signage or Print Project for Your Brand?'
+              )}
             </h2>
-            <p className="text-slate-600 text-xs sm:text-sm">
-              {lang === 'ar'
-                ? 'فريق علاء ريكلام جاهز لمعاينة موقعك، تقديم استشارة هندسية مجانية، وتصميم لافتتك بأرقى الخامات.'
-                : 'Alaa Reklam ekibi yerinde keşif, ücretsiz tasarım danışmanlığı ve en kaliteli malzemelerle hizmetinizde.'}
+            <p className="text-zinc-600 text-sm leading-relaxed">
+              {pick(
+                'فريق علاء ريكلام جاهز لمعاينة مشروعك وتقديم استشارة وتصميماً مبدئياً بأعلى جودة خامات وبسعر الورشة المباشر.',
+                'Alaa Reklam ekibi keşif, tasarım danışmanlığı ve doğrudan atölye üretimiyle projenizi en iyi kaliteyle hayata geçirir.',
+                'Our workshop team provides layout consultation, material advice, and direct factory production shipped across Turkey.'
+              )}
             </p>
-            <div className="flex flex-wrap justify-center gap-3 pt-2">
-              <button
-                onClick={() => setPage && setPage('contact')}
-                className="bg-orange-600 hover:bg-orange-700 text-white font-black text-xs md:text-sm px-6 py-3 rounded-2xl shadow-md shadow-orange-600/20 transition cursor-pointer flex items-center gap-2"
-              >
-                <i className="fas fa-paper-plane"></i>
-                <span>{lang === 'ar' ? 'اطلب استشارة وتصميم مجاني' : 'Ücretsiz Tasarım & Teklif Al'}</span>
-              </button>
-            </div>
           </div>
+          <button
+            type="button"
+            onClick={handleRequestSimilar}
+            className="bg-orange-600 hover:bg-orange-700 text-white font-bold text-xs sm:text-sm px-6 py-3.5 rounded-xl transition-colors cursor-pointer whitespace-nowrap shrink-0"
+          >
+            {pick('اطلب عرض سعر واستشارة مجانية', 'Ücretsiz Teklif & Tasarım Al', 'Request Free Quote')}
+          </button>
         </div>
       </div>
 
-      {/* Lightbox / Details Modal */}
-      {activeModalItem && (
-        <div className="fixed inset-0 z-[999999] bg-black/75 backdrop-blur-md flex items-center justify-center p-3 sm:p-6 animate-fade-in">
-          <div className="bg-white border border-slate-200 rounded-3xl max-w-3xl w-full overflow-hidden shadow-2xl relative my-auto max-h-[90vh] flex flex-col">
-            {/* Modal Close Button */}
+      {/* Fullscreen Lightbox Modal with Prev/Next Navigation */}
+      {activeModalItem && activeModalIndex !== null && (
+        <div
+          className="fixed inset-0 z-[999999] bg-zinc-950/75 backdrop-blur-xs flex items-center justify-center p-4 sm:p-6 animate-fade-in"
+          onClick={() => setActiveModalIndex(null)}
+        >
+          <div
+            className="bg-white border border-zinc-200 rounded-2xl max-w-3xl w-full overflow-hidden shadow-2xl relative my-auto max-h-[90vh] flex flex-col"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Close Button */}
             <button
-              onClick={() => setActiveModalItem(null)}
-              className="absolute top-4 rtl:left-4 ltr:right-4 z-20 w-10 h-10 rounded-full bg-white/95 hover:bg-orange-600 hover:text-white text-slate-700 flex items-center justify-center transition cursor-pointer shadow-md border border-slate-200"
+              type="button"
+              onClick={() => setActiveModalIndex(null)}
+              aria-label={pick('إغلاق', 'Kapat', 'Close')}
+              className="absolute top-3.5 ltr:right-3.5 rtl:left-3.5 z-20 w-9 h-9 rounded-lg bg-white/95 border border-zinc-200 text-zinc-700 hover:text-zinc-950 flex items-center justify-center shadow-sm cursor-pointer transition-colors"
             >
-              <i className="fas fa-times text-base"></i>
+              <i className="fas fa-times text-sm"></i>
             </button>
 
-            {/* Modal Image View */}
-            <div className="relative max-h-[60vh] bg-slate-100 flex items-center justify-center overflow-hidden">
+            {/* Lightbox Media Preview with Prev/Next Controls */}
+            <div className="relative bg-zinc-100 flex items-center justify-center max-h-[58vh] min-h-[260px] overflow-hidden">
               <img
-                src={getOptimizedImageUrl(activeModalItem.imageUrl, { width: 1200, quality: 'auto' })}
-                alt={lang === 'ar' ? activeModalItem.titleAr : activeModalItem.titleTr}
+                src={
+                  typeof activeModalItem.imageUrl === 'string' && !activeModalItem.imageUrl.startsWith('http')
+                    ? activeModalItem.imageUrl
+                    : getOptimizedImageUrl(activeModalItem.imageUrl, { width: 1200, quality: 'auto' })
+                }
+                width={1200}
+                height={900}
+                alt={isAr ? activeModalItem.titleAr : activeModalItem.titleTr || activeModalItem.titleAr}
                 referrerPolicy="no-referrer"
-                className="w-full max-h-[60vh] object-contain" loading="lazy" decoding="async" />
-              <span className="absolute bottom-4 rtl:right-4 ltr:left-4 bg-white/95 border border-orange-200 text-orange-700 text-xs font-bold px-3 py-1.5 rounded-xl shadow-xs">
-                {getCategoryLabel(activeModalItem.category)}
-              </span>
+                onError={(e) => {
+                  e.currentTarget.onerror = null;
+                  e.currentTarget.src = NO_IMAGE_PLACEHOLDER_SVG;
+                }}
+                className="w-full max-h-[58vh] object-contain"
+                loading="lazy"
+                decoding="async"
+              />
+
+              {filteredItems.length > 1 && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setActiveModalIndex((activeModalIndex - 1 + filteredItems.length) % filteredItems.length)
+                    }
+                    aria-label={pick('العمل السابق', 'Önceki Proje', 'Previous Project')}
+                    className="absolute top-1/2 -translate-y-1/2 ltr:left-3 rtl:right-3 z-20 w-10 h-10 rounded-full bg-white/95 hover:bg-zinc-950 text-zinc-800 hover:text-white border border-zinc-200 shadow-md flex items-center justify-center transition-colors cursor-pointer"
+                  >
+                    <i className={`fas ${isAr ? 'fa-chevron-right' : 'fa-chevron-left'} text-xs`}></i>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveModalIndex((activeModalIndex + 1) % filteredItems.length)}
+                    aria-label={pick('العمل التالي', 'Sonraki Proje', 'Next Project')}
+                    className="absolute top-1/2 -translate-y-1/2 ltr:right-3 rtl:left-3 z-20 w-10 h-10 rounded-full bg-white/95 hover:bg-zinc-950 text-zinc-800 hover:text-white border border-zinc-200 shadow-md flex items-center justify-center transition-colors cursor-pointer"
+                  >
+                    <i className={`fas ${isAr ? 'fa-chevron-left' : 'fa-chevron-right'} text-xs`}></i>
+                  </button>
+                </>
+              )}
             </div>
 
-            {/* Modal Content */}
-            <div className="p-6 md:p-8 space-y-4 overflow-y-auto flex-1 custom-scrollbar">
-              <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-4">
-                <div>
-                  <h2 className="text-xl sm:text-2xl font-extrabold text-slate-800 leading-snug">
-                    {lang === 'ar' ? activeModalItem.titleAr : activeModalItem.titleTr}
-                  </h2>
-                  {activeModalItem.clientName && (
-                    <p className="text-xs text-orange-600 font-bold flex items-center gap-2 mt-1">
-                      <i className="fas fa-building"></i>
-                      <span>{lang === 'ar' ? `العميل: ${activeModalItem.clientName}` : `Müşteri: ${activeModalItem.clientName}`}</span>
-                    </p>
-                  )}
-                </div>
+            {/* Modal Details Body */}
+            <div className="p-6 space-y-3 overflow-y-auto flex-1 custom-scrollbar text-start">
+              <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-500 font-medium">
+                <span className="text-orange-600 font-semibold">{getCategoryLabel(activeModalItem.category)}</span>
+                {activeModalItem.clientName && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span>{activeModalItem.clientName}</span>
+                  </>
+                )}
                 {activeModalItem.createdAt && (
-                  <span className="text-[11px] text-slate-500 font-mono bg-slate-50 px-3 py-1 rounded-full border border-slate-200">
-                    {activeModalItem.createdAt}
-                  </span>
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="font-mono tabular-nums">{activeModalItem.createdAt}</span>
+                  </>
                 )}
               </div>
 
-              {/* Description */}
-              <p className="text-sm text-slate-600 leading-relaxed">
-                {(lang === 'ar' ? activeModalItem.descAr : activeModalItem.descTr) ||
-                  (lang === 'ar' ? 'تم تنفيذ هذا المشروع بجودة عالية وفق المواصفات المطلوبة.' : 'Bu proje yüksek kalite standartlarında tamamlanmıştır.')}
+              <h2 className="text-lg md:text-xl font-extrabold text-zinc-950 leading-snug">
+                {isAr ? activeModalItem.titleAr : activeModalItem.titleTr || activeModalItem.titleAr}
+              </h2>
+
+              <p className="text-sm text-zinc-600 leading-relaxed">
+                {(isAr ? activeModalItem.descAr : activeModalItem.descTr || activeModalItem.descAr) ||
+                  pick(
+                    'تم تنفيذ هذا المشروع بجودة عالية وفق المواصفات المطلوبة داخل ورشة علاء ريكلام.',
+                    'Bu proje Alaa Reklam üretim standartlarında yüksek kaliteyle tamamlanmıştır.',
+                    'Completed to exact specifications at the Alaa Reklam production workshop.'
+                  )}
               </p>
 
-              {/* Tags */}
               {activeModalItem.tags && activeModalItem.tags.length > 0 && (
-                <div className="flex flex-wrap gap-1.5 pt-2">
-                  {activeModalItem.tags.map((tag, idx) => (
-                    <span key={idx} className="text-xs bg-orange-50 text-orange-700 border border-orange-200/80 px-2.5 py-1 rounded-lg">
-                      #{tag}
-                    </span>
+                <div className="flex flex-wrap gap-2 pt-1 text-xs text-zinc-500">
+                  {activeModalItem.tags.map((tag, i) => (
+                    <span key={i}>#{tag}</span>
                   ))}
                 </div>
               )}
 
-              {/* Actions */}
-              <div className="pt-4 border-t border-slate-100 flex justify-end">
+              <div className="pt-4 border-t border-zinc-100 flex flex-wrap items-center justify-between gap-3">
                 <button
-                  onClick={() => setActiveModalItem(null)}
-                  className="px-6 py-2.5 rounded-xl text-xs font-bold text-slate-700 hover:text-slate-900 bg-slate-100 hover:bg-slate-200 transition cursor-pointer"
+                  type="button"
+                  onClick={handleRequestSimilar}
+                  className="px-5 py-2.5 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-xs font-bold transition-colors cursor-pointer whitespace-nowrap"
                 >
-                  {lang === 'ar' ? 'إغلاق المعرض' : 'Kapat'}
+                  {pick('اطلب عمل مشابه لمشروعك', 'Benzer Proje Talep Et', 'Request Similar Project')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveModalIndex(null)}
+                  className="px-5 py-2.5 rounded-xl bg-zinc-100 hover:bg-zinc-200 text-zinc-800 text-xs font-semibold transition-colors cursor-pointer"
+                >
+                  {pick('إغلاق', 'Kapat', 'Close')}
                 </button>
               </div>
             </div>

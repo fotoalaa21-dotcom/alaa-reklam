@@ -17,25 +17,30 @@ import {
   Bar, 
   Legend 
 } from 'recharts';
-import { 
-  getOrdersFromFirestore, 
-  getUsersFromFirestore, 
+import {
+  getOrdersFromFirestore,
   saveUserToFirestore,
-  saveOrderToFirestore, 
   listenToOrders,
-  listenToChatLogs,
   listenToPromoNotifications,
-  savePromoNotification,
   deletePromoNotification,
-  listenToAllSupportMessages,
   saveSupportMessage,
+  saveProductToFirestore,
+  listenToProducts,
+  listenToPortfolio,
+  updateOrderFieldsInFirestore,
+  getFirestoreQuotaControls
+} from '../firebaseService';
+import {
+  getUsersFromFirestore,
+  saveOrderToFirestore,
+  listenToChatLogs,
+  savePromoNotification,
+  listenToAllSupportMessages,
   signInWithGoogleForSheets,
   syncOrdersToGoogleSheets,
   getSheetsAccessToken,
   setSheetsAccessToken,
-  saveProductToFirestore,
   deleteProductFromFirestore,
-  listenToProducts,
   saveActivityLogToFirestore,
   listenToActivityLogs,
   saveOrderAuditLogToFirestore,
@@ -43,7 +48,6 @@ import {
   listenToCoupons,
   saveCouponToFirestore,
   deleteCouponFromFirestore,
-  listenToPortfolio,
   savePortfolioItemToFirestore,
   deletePortfolioItemFromFirestore,
   listenToSearchLogs,
@@ -51,9 +55,8 @@ import {
   updateComplaintInFirestore,
   uploadBase64ToStorage,
   fetchFullFirestoreBackup,
-  listenToContactMessages,
-  updateOrderFieldsInFirestore
-} from '../firebaseService';
+  listenToContactMessages
+} from '../adminFirebaseService';
 import { AdminInboxProvider, useAdminInbox } from '../context/AdminInboxContext';
 import { Order, User, OrderStatus, PaymentStatus, Lang, SupportMessage, Product, Variant, ActivityLog, OrderAuditLog, Coupon, PortfolioItem, SearchLogItem, Complaint, SpinWheelConfig, SpinWheelPrize, ContactMessage, EmployeeRole } from '../types';
 import { sendOrderStatusFCMNotification, sendOfferFCMNotification } from '../fcm';
@@ -132,10 +135,14 @@ const safeAdminLazy = <T extends Record<string, any>>(
 
 const AdminNotificationCenter = safeAdminLazy(() => import('./AdminNotificationCenter'), 'AdminNotificationCenter');
 const AdminAlertSettings = safeAdminLazy(() => import('./AdminAlertSettings'), 'AdminAlertSettings');
+const AdminTelegramSettings = safeAdminLazy(() => import('./AdminTelegramSettings'), 'AdminTelegramSettings');
+const AdminFirestoreQuota = safeAdminLazy(() => import('./AdminFirestoreQuota'), 'AdminFirestoreQuota');
+const AdminBrandStudio = safeAdminLazy(() => import('./AdminBrandStudio'), 'AdminBrandStudio');
 const AdminLiveNotificationsList = safeAdminLazy(() => import('./AdminLiveNotificationsList'), 'AdminLiveNotificationsList');
 const AdminSystemLogs = safeAdminLazy(() => import('./AdminSystemLogs'), 'AdminSystemLogs');
 const OrderAuditLogViewer = safeAdminLazy(() => import('./OrderAuditLogViewer'), 'OrderAuditLogViewer');
 const AdminHomePageCMS = safeAdminLazy(() => import('./AdminHomePageCMS'), 'AdminHomePageCMS');
+const AdminReviewsManager = safeAdminLazy(() => import('./AdminReviewsManager'), 'AdminReviewsManager');
 const adminProductManagerPromise = import('./AdminProductManager');
 const adminFeaturedProductsPromise = import('./AdminFeaturedProductsManager');
 // Also pre-warm Excel sheet chunk in background
@@ -158,6 +165,7 @@ const AdminSubscriptionRequests = safeAdminLazy(() => import('./AdminSubscriptio
 const AdminCurrencyHub = safeAdminLazy(() => import('./AdminCurrencyHub'), 'AdminCurrencyHub');
 const AdminCommercialSettingsHub = safeAdminLazy(() => import('./AdminCommercialSettingsHub'), 'AdminCommercialSettingsHub');
 const MessageInbox = safeAdminLazy(() => import('./MessageInbox'), 'MessageInbox');
+const AdminAIVirtualCompany = safeAdminLazy(() => import('./AdminAIVirtualCompany'), 'AdminAIVirtualCompany');
 
 class AdminTabErrorBoundary extends React.Component<
   { children: React.ReactNode; tabName: string },
@@ -487,10 +495,8 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
       } catch (_) {}
     };
     loadTraffic();
-    const interval = setInterval(loadTraffic, 60000);
     return () => {
       isMounted = false;
-      clearInterval(interval);
     };
   }, []);
 
@@ -531,6 +537,7 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
     | 'products'
     | 'portfolio'
     | 'homepage_cms'
+    | 'reviews'
     | 'system_settings'
     | 'subsite_sync'
     | 'subscription_requests'
@@ -538,6 +545,9 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
     | 'system_logs'
     | 'live_notifications'
     | 'alert_settings'
+    | 'telegram_settings'
+    | 'firestore_quota'
+    | 'brand_studio'
     | 'audit'
     | 'featured_products'
     | 'featured_manager'
@@ -548,6 +558,7 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
     | 'sales'
     | 'analytics_hub'
     | 'employees_management'
+    | 'ai_virtual_company'
     | 'coupons'
     | 'spin_wheel'
     | 'notifications'
@@ -555,9 +566,33 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
     | 'activity_log'
   >('dashboard');
 
-  // Auto-restore & persist activeTab on refresh
+  // Auto-restore & persist activeTab on refresh (URL ?adminTab= takes priority for Open-in-New-Tab!)
   React.useEffect(() => {
     try {
+      const params = new URLSearchParams(window.location.search);
+      const urlTab = params.get('adminTab') || params.get('tab');
+      const urlSub = params.get('subView') || params.get('sub');
+      if (urlTab) {
+        setActiveTab(urlTab as any);
+        if (urlSub && ['catalog', 'excel_sheet', 'categories', 'excel_sync', 'financial', 'bundles'].includes(urlSub)) {
+          setProductSubView(urlSub as any);
+        }
+        // Auto-expand the matching sidebar section for the opened tab
+        if (['orders', 'invoices', 'personal_invoice', 'financial_reports', 'users', 'sales'].includes(urlTab)) {
+          setOpenSections((prev) => ({ ...prev, sales: true }));
+        } else if (['products', 'featured_products', 'featured_manager'].includes(urlTab)) {
+          setOpenSections((prev) => ({ ...prev, products: true }));
+        } else if (['kanban', 'print_files', 'manufacturing'].includes(urlTab)) {
+          setOpenSections((prev) => ({ ...prev, production: true }));
+        } else if (['coupons', 'spin_wheel', 'homepage_cms', 'reviews', 'portfolio', 'analytics_hub'].includes(urlTab)) {
+          setOpenSections((prev) => ({ ...prev, marketing: true }));
+        } else if (['messages', 'chats', 'complaints', 'live_notifications'].includes(urlTab)) {
+          setOpenSections((prev) => ({ ...prev, support: true }));
+        } else if (['currency_hub', 'employees_management', 'api_vault', 'telegram_settings', 'firestore_quota', 'brand_studio', 'subscription_requests', 'subsite_sync', 'system_settings', 'system_logs'].includes(urlTab)) {
+          setOpenSections((prev) => ({ ...prev, system: true }));
+        }
+        return;
+      }
       const savedTab = localStorage.getItem('alaa_admin_active_tab');
       if (savedTab) {
         setActiveTab(savedTab as any);
@@ -565,10 +600,36 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
     } catch (_) {}
   }, []);
 
+  const [tabHistory, setTabHistory] = useState<Array<{ tab: string; subView?: string }>>([]);
+  const [isBreadcrumbGroupMenuOpen, setIsBreadcrumbGroupMenuOpen] = useState(false);
+  const breadcrumbMenuRef = React.useRef<HTMLDivElement | null>(null);
+  const lastTrackedTabRef = React.useRef<{ tab: string; subView: string }>({ tab: 'dashboard', subView: 'catalog' });
+  const isPoppingHistoryRef = React.useRef(false);
+
+  React.useEffect(() => {
+    const handleOutsideClick = (e: MouseEvent) => {
+      if (breadcrumbMenuRef.current && !breadcrumbMenuRef.current.contains(e.target as Node)) {
+        setIsBreadcrumbGroupMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutsideClick);
+    return () => document.removeEventListener('mousedown', handleOutsideClick);
+  }, []);
+
   React.useEffect(() => {
     if (activeTab) {
+      const prev = lastTrackedTabRef.current;
+      if (!isPoppingHistoryRef.current && prev.tab && prev.tab !== activeTab) {
+        setTabHistory((hist) => [...hist.slice(-19), prev]);
+      }
+      isPoppingHistoryRef.current = false;
+      lastTrackedTabRef.current = { tab: activeTab, subView: productSubView };
+      setIsBreadcrumbGroupMenuOpen(false);
       try {
         localStorage.setItem('alaa_admin_active_tab', activeTab);
+        const url = new URL(window.location.href);
+        url.searchParams.set('adminTab', activeTab);
+        window.history.replaceState({ adminTab: activeTab, page: 'admin' }, '', url.pathname + url.search);
       } catch (_) {}
     }
   }, [activeTab]);
@@ -750,10 +811,10 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
   const knownOrderIdsRef = React.useRef<Set<string> | null>(null);
   const [latestOrderToast, setLatestOrderToast] = useState<Order | null>(null);
-  // Spin Wheel Admin States
+  // Spin Wheel Admin States (disabled by default until explicitly turned on)
   const [spinConfig, setSpinConfig] = useState<SpinWheelConfig>({
-    enabledAfterLogin: true,
-    enabledAfterPurchase: true,
+    enabledAfterLogin: false,
+    enabledAfterPurchase: false,
     spinsAllowedPerPeriod: 1,
     periodInDays: 1,
     prizes: [
@@ -1554,8 +1615,34 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
     }
   };
 
+  const [firebaseAuthUid, setFirebaseAuthUid] = useState<string | null>(() => auth.currentUser?.uid || null);
+
   useEffect(() => {
-    // Set up real-time listener for orders to keep the admin board alive
+    const unsub = auth.onAuthStateChanged((fbUser) => {
+      setFirebaseAuthUid(fbUser?.uid || null);
+    });
+    return () => unsub();
+  }, []);
+
+  useEffect(() => {
+    // Public catalog listener can attach immediately
+    const unsubscribeProducts = listenToProducts((liveProducts) => {
+      setProducts(liveProducts);
+    });
+
+    // Safety fallback so dashboard never hangs forever on skeleton loaders if auth/network is delayed
+    const loadingSafetyTimer = window.setTimeout(() => {
+      setLoading(false);
+    }, 3500);
+
+    if (!firebaseAuthUid) {
+      return () => {
+        window.clearTimeout(loadingSafetyTimer);
+        unsubscribeProducts();
+      };
+    }
+
+    // Core authenticated real-time listeners needed across the admin workspace
     const unsubscribeOrders = listenToOrders((updatedOrders) => {
       if (knownOrderIdsRef.current === null) {
         knownOrderIdsRef.current = new Set(updatedOrders.map(o => o.id));
@@ -1572,47 +1659,7 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
       setLoading(false);
     });
 
-    // Set up real-time listener for chat logs
-    const unsubscribeChats = listenToChatLogs((logs) => {
-      setChatLogs(logs);
-    });
-
-    // Set up real-time listener for promotional notifications
-    const unsubscribePromos = listenToPromoNotifications((promos) => {
-      setPromoNotifications(promos);
-    });
-
-    // Set up real-time listener for products catalog
-    const unsubscribeProducts = listenToProducts((liveProducts) => {
-      setProducts(liveProducts);
-    });
-
-    // Set up real-time listener for admin activity logs
-    const unsubscribeActivityLogs = listenToActivityLogs((logs) => {
-      setActivityLogs(logs);
-    });
-
-    // Set up real-time listener for order audit logs
-    const unsubscribeOrderAuditLogs = listenToOrderAuditLogs((logs) => {
-      setOrderAuditLogs(logs);
-    });
-
-    // Set up real-time listener for coupons
-    const unsubscribeCoupons = listenToCoupons((liveCoupons) => {
-      setCoupons(liveCoupons);
-    });
-
-    // Set up real-time listener for portfolio items
-    const unsubscribePortfolio = listenToPortfolio((livePortfolio) => {
-      setPortfolioItems(livePortfolio);
-    });
-
-    // Set up real-time listener for search analytics logs
-    const unsubscribeSearchLogs = listenToSearchLogs((liveSearchLogs) => {
-      setSearchLogs(liveSearchLogs);
-    });
-
-    // Fetch users
+    // One-time fetch for users list
     const fetchUsers = async () => {
       try {
         const fetchedUsers = await getUsersFromFirestore();
@@ -1621,21 +1668,44 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
         console.error("Error fetching users for admin:", err);
       }
     };
-
     fetchUsers();
 
     return () => {
+      window.clearTimeout(loadingSafetyTimer);
       unsubscribeOrders();
-      unsubscribeChats();
-      unsubscribePromos();
       unsubscribeProducts();
-      unsubscribeActivityLogs();
-      unsubscribeOrderAuditLogs();
-      unsubscribeCoupons();
-      unsubscribePortfolio();
-      unsubscribeSearchLogs();
     };
-  }, []);
+  }, [firebaseAuthUid]);
+
+  // On-demand scoped Firestore listeners: subscribe ONLY when Firebase Auth is ready and active tab needs the data
+  useEffect(() => {
+    const unsubs: Array<() => void> = [];
+
+    if (activeTab === 'portfolio') {
+      unsubs.push(listenToPortfolio((livePortfolio) => setPortfolioItems(livePortfolio)));
+    }
+
+    if (firebaseAuthUid) {
+      if (activeTab === 'coupons' || activeTab === 'ai_virtual_company' || activeTab === 'dashboard') {
+        unsubs.push(listenToCoupons((liveCoupons) => setCoupons(liveCoupons)));
+      }
+      if (activeTab === 'system_logs' || (activeTab === 'dashboard' && !getFirestoreQuotaControls().lowReadAdminMode)) {
+        unsubs.push(listenToActivityLogs((logs) => setActivityLogs(logs)));
+      }
+      if (activeTab === 'orders' || activeTab === 'system_logs') {
+        unsubs.push(listenToOrderAuditLogs((logs) => setOrderAuditLogs(logs)));
+      }
+      if (activeTab === 'analytics_hub') {
+        unsubs.push(listenToSearchLogs((liveSearchLogs) => setSearchLogs(liveSearchLogs)));
+      }
+    }
+
+    return () => {
+      unsubs.forEach((fn) => {
+        try { fn(); } catch (_) {}
+      });
+    };
+  }, [activeTab, firebaseAuthUid]);
 
   // Real-time Auto-sync to Google Sheets when orders are modified/added
   useEffect(() => {
@@ -2973,26 +3043,98 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
     setProdVariants(prev => prev.filter((_, i) => i !== index));
   };
 
-  const getTabCategoryName = (tab: string, l: Lang) => {
+  const getBreadcrumbGroupConfig = (tab: string, l: Lang) => {
+    const isAr = l === 'ar';
     if (['orders', 'invoices', 'personal_invoice', 'financial_reports', 'users', 'sales'].includes(tab)) {
-      return l === 'ar' ? 'المبيعات والـ POS' : 'Satış & POS';
+      return {
+        sectionKey: 'sales' as const,
+        label: isAr ? 'المبيعات والـ POS' : 'Satış & POS',
+        defaultTab: 'orders',
+        items: [
+          { tab: 'personal_invoice', label: isAr ? 'نقطة البيع POS / الكاشير' : 'Kasa / POS', icon: 'fa-cash-register' },
+          { tab: 'orders', label: isAr ? 'الطلبات' : 'Siparişler', icon: 'fa-shopping-bag' },
+          { tab: 'invoices', label: isAr ? 'قائمة الفواتير' : 'Faturalar', icon: 'fa-file-invoice-dollar' },
+          { tab: 'financial_reports', label: isAr ? 'الأرباح والمالية (P&L)' : 'Kâr & Finans (P&L)', icon: 'fa-chart-line' },
+          { tab: 'users', label: isAr ? 'قاعدة العملاء (CRM)' : 'Müşteriler (CRM)', icon: 'fa-users' },
+          { tab: 'sales', label: isAr ? 'السلال المتروكة' : 'Terk Edilen Sepetler', icon: 'fa-shopping-cart' },
+        ],
+      };
     }
-    if (['products'].includes(tab)) {
-      return l === 'ar' ? 'المنتجات' : 'Ürünler';
+    if (['products', 'featured_products', 'featured_manager'].includes(tab)) {
+      return {
+        sectionKey: 'products' as const,
+        label: isAr ? 'المنتجات والكتالوج' : 'Ürünler & Katalog',
+        defaultTab: 'products',
+        items: [
+          { tab: 'products', subView: 'catalog', label: isAr ? 'الكتالوج وإضافة منتج' : 'Katalog & Ürün Ekle', icon: 'fa-box-open' },
+          { tab: 'products', subView: 'financial', label: isAr ? 'العرض المالي والمطابع' : 'Maliyet & Matbaalar', icon: 'fa-chart-bar' },
+          { tab: 'products', subView: 'categories', label: isAr ? 'إدارة الأقسام' : 'Bölüm Yönetimi', icon: 'fa-tags' },
+          { tab: 'products', subView: 'excel_sheet', label: isAr ? 'أكسل المنتجات' : 'Ürün Excel Tablosu', icon: 'fa-table' },
+          { tab: 'products', subView: 'excel_sync', label: isAr ? 'استيراد ومزامنة Excel' : 'Excel İçe Aktarma', icon: 'fa-file-excel' },
+        ],
+      };
     }
     if (['kanban', 'print_files', 'manufacturing'].includes(tab)) {
-      return l === 'ar' ? 'الإنتاج والورشة' : 'Üretim & Atölye';
+      return {
+        sectionKey: 'production' as const,
+        label: isAr ? 'الإنتاج والورشة' : 'Üretim & Atölye',
+        defaultTab: 'kanban',
+        items: [
+          { tab: 'kanban', label: isAr ? 'مراحل التنفيذ (Kanban)' : 'Kanban Panosu', icon: 'fa-columns' },
+          { tab: 'print_files', label: isAr ? 'جاهز وملفات الطباعة' : 'Baskı Dosyaları', icon: 'fa-print' },
+        ],
+      };
     }
-    if (['coupons', 'homepage_cms', 'portfolio', 'analytics_hub'].includes(tab)) {
-      return l === 'ar' ? 'التسويق والمحتوى' : 'Pazarlama & CMS';
+    if (['coupons', 'spin_wheel', 'homepage_cms', 'reviews', 'portfolio', 'analytics_hub'].includes(tab)) {
+      return {
+        sectionKey: 'marketing' as const,
+        label: isAr ? 'التسويق والمحتوى' : 'Pazarlama & CMS',
+        defaultTab: 'homepage_cms',
+        items: [
+          { tab: 'coupons', label: isAr ? 'الكوبونات وأكواد الخصم' : 'Kuponlar & Kampanyalar', icon: 'fa-ticket-alt' },
+          { tab: 'spin_wheel', label: isAr ? 'عجلة الحظ والهدايا' : 'Şans Çarkı Ayarları', icon: 'fa-dharmachakra' },
+          { tab: 'homepage_cms', label: isAr ? 'محتوى الرئيسية (CMS)' : 'Ana Sayfa CMS', icon: 'fa-feather-alt' },
+          { tab: 'reviews', label: isAr ? 'تقييمات العملاء والمنتجات' : 'Müşteri Değerlendirmeleri', icon: 'fa-star' },
+          { tab: 'portfolio', label: isAr ? 'معرض الأعمال' : 'Portfolyo', icon: 'fa-images' },
+          { tab: 'analytics_hub', label: isAr ? 'التحليلات والمؤشرات' : 'Analizler', icon: 'fa-chart-pie' },
+        ],
+      };
     }
     if (['complaints', 'chats', 'messages', 'live_notifications'].includes(tab)) {
-      return l === 'ar' ? 'الدعم الفني والرسائل' : 'Destek & Mesajlar';
+      return {
+        sectionKey: 'support' as const,
+        label: isAr ? 'الدعم والشكاوى' : 'Destek & Mesajlar',
+        defaultTab: 'messages',
+        items: [
+          { tab: 'messages', label: isAr ? 'صندوق الرسائل والدعم' : 'Gelen Kutusu & Mesajlar', icon: 'fa-inbox' },
+          { tab: 'complaints', label: isAr ? 'تذاكر الشكاوى والدعم' : 'Destek Talepleri', icon: 'fa-ticket-alt' },
+          { tab: 'live_notifications', label: isAr ? 'سجل الإشعارات والتنبيهات' : 'Canlı Bildirimler', icon: 'fa-bell' },
+        ],
+      };
     }
-    if (tab === 'currency_hub') {
-      return l === 'ar' ? 'إعدادات العملات والصرف' : 'Döviz ve Kur Ayarları';
-    }
-    return l === 'ar' ? 'النظام والإعدادات' : 'Sistem & Ayarlar';
+    return {
+      sectionKey: 'system' as const,
+      label: isAr ? 'النظام والإعدادات' : 'Sistem & Ayarlar',
+      defaultTab: 'system_settings',
+      items: [
+        { tab: 'system_settings', label: isAr ? 'إعدادات المنظومة الماستر' : 'Genel Ayarlar', icon: 'fa-sliders-h' },
+        { tab: 'telegram_settings', label: isAr ? 'إعدادات بوت تيليجرام' : 'Telegram Bot Ayarları', icon: 'fa-paper-plane' },
+        { tab: 'firestore_quota', label: isAr ? 'حصة قاعدة البيانات' : 'Veritabanı Kotası', icon: 'fa-database' },
+        { tab: 'brand_studio', label: isAr ? 'معرض الهوية واللوغو' : 'Marka & Logo Stüdyosu', icon: 'fa-crown' },
+        { tab: 'ai_virtual_company', label: isAr ? 'الشركة الافتراضية الذكية (AI Company)' : 'AI Sanal Şirket', icon: 'fa-robot' },
+        { tab: 'currency_hub', label: isAr ? 'إعدادات العملات والصرف' : 'Döviz ve Kur Ayarları', icon: 'fa-coins' },
+        { tab: 'commercial_settings', label: isAr ? 'التحكم التجاري والأسعار' : 'Ticari & KDV Hub', icon: 'fa-calculator' },
+        { tab: 'employees_management', label: isAr ? 'المستخدمون والصلاحيات' : 'Kullanıcılar & Roller', icon: 'fa-user-friends' },
+        { tab: 'api_vault', label: isAr ? 'مفاتيح الـ API والتكاملات' : 'API Anahtarları', icon: 'fa-key' },
+        { tab: 'subscription_requests', label: isAr ? 'طلبات SaaS والاشتراكات' : 'SaaS Yenileme', icon: 'fa-calendar-check' },
+        { tab: 'subsite_sync', label: isAr ? 'المواقع الفرعية والربط' : 'Alt Siteler & SSO', icon: 'fa-network-wired' },
+        { tab: 'system_logs', label: isAr ? 'سجل التدقيق والعمليات' : 'Denetim Günlüğü', icon: 'fa-history' },
+      ],
+    };
+  };
+
+  const getTabCategoryName = (tab: string, l: Lang) => {
+    return getBreadcrumbGroupConfig(tab, l).label;
   };
 
   const getTabLabel = (tab: string, subView: string, l: Lang) => {
@@ -3015,74 +3157,56 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
     if (tab === 'print_files') return l === 'ar' ? 'جاهز وملفات الطباعة' : 'Baskı Dosyaları';
     if (tab === 'commercial_settings') return l === 'ar' ? 'التحكم التجاري والأسعار' : 'Ticari & KDV Hub';
     if (tab === 'coupons') return l === 'ar' ? 'الكوبونات وأكواد الخصم' : 'Kuponlar & Kampanyalar';
+    if (tab === 'spin_wheel') return l === 'ar' ? 'عجلة الحظ والهدايا' : 'Şans Çarkı Ayarları';
     if (tab === 'homepage_cms') return l === 'ar' ? 'محتوى الرئيسية (CMS)' : 'Ana Sayfa CMS';
+    if (tab === 'reviews') return l === 'ar' ? 'تقييمات العملاء والمنتجات' : 'Müşteri Değerlendirmeleri';
     if (tab === 'portfolio') return l === 'ar' ? 'معرض الأعمال' : 'Portfolyo';
     if (tab === 'analytics_hub') return l === 'ar' ? 'التحليلات والمؤشرات' : 'Analizler';
     if (tab === 'complaints') return l === 'ar' ? 'تذاكر الشكاوى' : 'Destek Talepleri';
     if (tab === 'chats' || tab === 'messages') return l === 'ar' ? 'صندوق الرسائل والشكاوى' : 'Gelen Kutusu & Mesajlar';
+    if (tab === 'live_notifications') return l === 'ar' ? 'سجل الإشعارات والتنبيهات' : 'Canlı Bildirimler';
     if (tab === 'employees_management') return l === 'ar' ? 'المستخدمون والصلاحيات' : 'Kullanıcılar & Roller';
+    if (tab === 'ai_virtual_company') return l === 'ar' ? 'الشركة الافتراضية الذكية (AI Company)' : 'AI Sanal Şirket';
     if (tab === 'api_vault') return l === 'ar' ? 'مفاتيح API والتكاملات' : 'API Anahtarları';
     if (tab === 'subsite_sync') return l === 'ar' ? 'المواقع الفرعية والربط' : 'Alt Siteler & SSO';
     if (tab === 'subscription_requests') return l === 'ar' ? 'اشتراكات SaaS' : 'SaaS Yenileme';
     if (tab === 'system_settings') return l === 'ar' ? 'إعدادات المنظومة الماستر' : 'Genel Ayarlar';
+    if (tab === 'telegram_settings') return l === 'ar' ? 'إعدادات بوت تيليجرام' : 'Telegram Bot Ayarları';
+    if (tab === 'firestore_quota') return l === 'ar' ? 'حصة قاعدة البيانات' : 'Veritabanı Kotası';
+    if (tab === 'brand_studio') return l === 'ar' ? 'معرض الهوية واللوغو' : 'Marka & Logo Stüdyosu';
     if (tab === 'system_logs') return l === 'ar' ? 'سجل التدقيق والعمليات' : 'Denetim Günlüğü';
     return tab;
   };
 
-  const handleCategoryBreadcrumbClick = (tab: string) => {
-    if (['orders', 'invoices', 'personal_invoice', 'financial_reports', 'users', 'sales'].includes(tab)) {
-      setOpenSections(prev => ({ ...prev, sales: true }));
-      if (!['orders', 'invoices', 'personal_invoice', 'financial_reports', 'users', 'sales'].includes(activeTab)) {
-        const possibleTabs = ['orders', 'personal_invoice', 'invoices', 'financial_reports', 'users', 'sales'];
-        for (const t of possibleTabs) {
-          if (t === 'personal_invoice' || t === 'sales' || hasPermission(currentUser, t === 'orders' ? 'orders.read' : t === 'invoices' ? 'finance.read' : t === 'financial_reports' ? 'finance.read' : 'users.read')) {
-            setActiveTab(t as any);
-            break;
-          }
-        }
+  const handleGoBackTab = () => {
+    setIsBreadcrumbGroupMenuOpen(false);
+    if (tabHistory.length > 0) {
+      const previous = tabHistory[tabHistory.length - 1];
+      setTabHistory((hist) => hist.slice(0, -1));
+      isPoppingHistoryRef.current = true;
+      setActiveTab(previous.tab as any);
+      if (previous.subView) {
+        setProductSubView(previous.subView as any);
       }
-    } else if (['products'].includes(tab)) {
-      setOpenSections(prev => ({ ...prev, products: true }));
-      setActiveTab('products');
-    } else if (['kanban', 'print_files', 'manufacturing'].includes(tab)) {
-      setOpenSections(prev => ({ ...prev, production: true }));
-      if (!['kanban', 'print_files', 'manufacturing'].includes(activeTab)) {
-        if (hasPermission(currentUser, 'orders.update')) {
-          setActiveTab('kanban');
-        } else {
-          setActiveTab('print_files');
-        }
-      }
-    } else if (['coupons', 'homepage_cms', 'portfolio', 'analytics_hub'].includes(tab)) {
-      setOpenSections(prev => ({ ...prev, marketing: true }));
-      if (!['coupons', 'homepage_cms', 'portfolio', 'analytics_hub'].includes(activeTab)) {
-        const possibleTabs = ['coupons', 'homepage_cms', 'portfolio', 'analytics_hub'];
-        for (const t of possibleTabs) {
-          const perm = t === 'coupons' ? 'products.write' : t === 'homepage_cms' ? 'settings.write' : t === 'portfolio' ? 'settings.write' : 'finance.read';
-          if (hasPermission(currentUser, perm)) {
-            setActiveTab(t as any);
-            break;
-          }
-        }
-      }
-    } else if (['complaints', 'chats', 'live_notifications'].includes(tab)) {
-      setOpenSections(prev => ({ ...prev, support: true }));
-      if (!['complaints', 'chats', 'live_notifications'].includes(activeTab)) {
-        setActiveTab('complaints');
-      }
-    } else {
-      setOpenSections(prev => ({ ...prev, system: true }));
-      if (!['employees_management', 'api_vault', 'subscription_requests', 'subsite_sync', 'system_settings', 'system_logs'].includes(activeTab)) {
-        const possibleTabs = ['employees_management', 'api_vault', 'subscription_requests', 'subsite_sync', 'system_settings', 'system_logs'];
-        for (const t of possibleTabs) {
-          const perm = t === 'employees_management' ? 'users.read' : t === 'api_vault' ? 'settings.write' : t === 'subscription_requests' ? 'settings.write' : t === 'subsite_sync' ? 'settings.write' : t === 'system_settings' ? 'settings.write' : 'settings.write';
-          if (hasPermission(currentUser, perm)) {
-            setActiveTab(t as any);
-            break;
-          }
-        }
-      }
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
     }
+    setActiveTab('dashboard');
+    setProductSubView('catalog');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleCategoryBreadcrumbClick = (tab: string) => {
+    const group = getBreadcrumbGroupConfig(tab, lang);
+    setOpenSections((prev) => ({ ...prev, [group.sectionKey]: true }));
+    setIsBreadcrumbGroupMenuOpen((open) => !open);
+  };
+
+  const getAdminTabUrl = (tab: string, subView?: string) => {
+    const params = new URLSearchParams();
+    params.set('adminTab', tab);
+    if (subView) params.set('subView', subView);
+    return `/${lang}/admin?${params.toString()}`;
   };
 
   const navigateToTab = (tab: any, subView?: any) => {
@@ -3092,6 +3216,74 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
     }
     setIsMobileSidebarOpen(false);
     window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const renderSidebarNavItem = (opts: {
+    tab: string;
+    subView?: 'catalog' | 'excel_sheet' | 'categories' | 'excel_sync' | 'financial' | 'bundles';
+    isActive: boolean;
+    labelAr: string;
+    labelTr: string;
+    iconClass?: string;
+    customIcon?: React.ReactNode;
+    badge?: React.ReactNode;
+    textSizeClass?: string;
+    extraClass?: string;
+    collapsedTitleAr?: string;
+    collapsedTitleTr?: string;
+  }) => {
+    const href = getAdminTabUrl(opts.tab, opts.subView);
+    const label = lang === 'ar' ? opts.labelAr : opts.labelTr;
+    const title = isSidebarCollapsed
+      ? lang === 'ar'
+        ? opts.collapsedTitleAr || opts.labelAr
+        : opts.collapsedTitleTr || opts.labelTr
+      : undefined;
+
+    return (
+      <div className="group/nav relative flex items-center">
+        <a
+          href={href}
+          onClick={(e) => {
+            if (e.metaKey || e.ctrlKey || e.shiftKey || e.button === 1) return;
+            e.preventDefault();
+            navigateToTab(opts.tab, opts.subView);
+          }}
+          className={`w-full flex items-center justify-between px-3 py-2 rounded-xl ${opts.textSizeClass || 'text-[12.5px]'} transition-colors duration-150 cursor-pointer ${
+            opts.isActive
+              ? 'bg-orange-50 text-orange-800 font-bold'
+              : 'text-zinc-600 hover:text-zinc-950 hover:bg-zinc-100/75 font-medium'
+          } ${opts.extraClass || ''}`}
+          title={title}
+        >
+          <div className="flex items-center gap-2.5 truncate min-w-0">
+            <span className="w-4 flex items-center justify-center shrink-0">
+              {opts.customIcon ? (
+                opts.customIcon
+              ) : (
+                <i className={`fas ${opts.iconClass} text-xs ${opts.isActive ? 'text-orange-600' : 'text-zinc-400'}`}></i>
+              )}
+            </span>
+            {!isSidebarCollapsed && <span className="truncate">{label}</span>}
+          </div>
+          {!isSidebarCollapsed && opts.badge && (
+            <span className="shrink-0 group-hover/nav:opacity-0 transition-opacity">{opts.badge}</span>
+          )}
+        </a>
+        {!isSidebarCollapsed && (
+          <a
+            href={href}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={(e) => e.stopPropagation()}
+            title={lang === 'ar' ? 'فتح في تبويب جديد' : 'Yeni sekmede aç'}
+            className="opacity-0 group-hover/nav:opacity-100 focus:opacity-100 absolute end-1.5 top-1/2 -translate-y-1/2 h-6 w-6 rounded-lg bg-white hover:bg-orange-600 text-zinc-500 hover:text-white border border-zinc-200 hover:border-orange-600 flex items-center justify-center text-[10px] shadow-sm transition-all z-10"
+          >
+            <i className="fas fa-arrow-up-right-from-square"></i>
+          </a>
+        )}
+      </div>
+    );
   };
 
   const handleNavigateFromSearch = (entry: AdminSearchEntry) => {
@@ -3111,17 +3303,26 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
       setOpenSections((prev) => ({ ...prev, products: true }));
     } else if (['kanban', 'print_files', 'manufacturing'].includes(entry.tab)) {
       setOpenSections((prev) => ({ ...prev, production: true }));
-    } else if (['coupons', 'homepage_cms', 'portfolio', 'analytics_hub'].includes(entry.tab)) {
+    } else if (['coupons', 'spin_wheel', 'homepage_cms', 'reviews', 'portfolio', 'analytics_hub'].includes(entry.tab)) {
       setOpenSections((prev) => ({ ...prev, marketing: true }));
     } else if (['messages', 'complaints', 'live_notifications'].includes(entry.tab)) {
       setOpenSections((prev) => ({ ...prev, support: true }));
-    } else if (['currency_hub', 'employees_management', 'api_vault', 'subscription_requests', 'subsite_sync', 'system_settings', 'system_logs'].includes(entry.tab)) {
+    } else if (['currency_hub', 'employees_management', 'api_vault', 'telegram_settings', 'firestore_quota', 'brand_studio', 'subscription_requests', 'subsite_sync', 'system_settings', 'system_logs'].includes(entry.tab)) {
       setOpenSections((prev) => ({ ...prev, system: true }));
     }
     setActiveTab(entry.tab as any);
     setSidebarSearchQuery('');
     setIsMobileSidebarOpen(false);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    if (entry.tab === 'homepage_cms' && entry.cmsSection) {
+      try {
+        sessionStorage.setItem('alaa_cms_target_section', entry.cmsSection);
+      } catch (_) {}
+      setTimeout(() => {
+        window.dispatchEvent(new CustomEvent('alaa-cms-scroll-section', { detail: entry.cmsSection }));
+      }, 150);
+    } else {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
   };
 
   const handleOpenCleanLaunchPurge = () => {
@@ -3147,19 +3348,19 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
   }, [sidebarSearchQuery, currentUser]);
 
   return (
-      <div className="min-h-screen bg-erp-page p-3 sm:p-5 md:p-6 font-cairo text-slate-800 w-full min-w-0 overflow-x-hidden">
+      <div className="admin-workspace min-h-screen bg-[#F7F7F8] p-3 sm:p-5 md:p-6 font-cairo text-zinc-900 w-full min-w-0 overflow-x-hidden">
       {/* 🛡️ Rule 4: Viewer Read-Only Notification Banner */}
       {currentUser?.role === 'viewer' && (
-        <div className="mb-4 p-3.5 bg-amber-50 border border-amber-300 rounded-2xl flex items-center justify-between text-amber-950 text-xs font-black shadow-xs">
-          <div className="flex items-center gap-2.5">
-            <span className="text-base">👁️</span>
-            <span>
+        <div className="mb-4 max-w-[1600px] mx-auto px-4 py-3 bg-white border border-amber-300/80 rounded-2xl flex items-center justify-between gap-3 text-amber-950 text-xs font-semibold shadow-[0_1px_2px_rgba(24,24,27,0.04)]">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <i className="fas fa-eye text-amber-600 text-sm shrink-0"></i>
+            <span className="leading-relaxed">
               {lang === 'ar' 
                 ? 'أنت تتصفح حالياً بصفة (مشاهد فقط - Viewer) — كافة عمليات الحفظ والإضافة والتعديل والحذف مقفلة تماماً.' 
                 : 'Şu an (Görüntüleyici - Viewer) olarak görüntülüyorsunuz — tüm düzenleme, ekleme ve silme işlemleri kilitlidir.'}
             </span>
           </div>
-          <span className="px-2.5 py-1 bg-amber-200 text-amber-900 rounded-lg text-[10px] font-mono font-bold shrink-0">
+          <span className="text-[11px] font-mono font-bold text-amber-700 shrink-0">
             READ-ONLY
           </span>
         </div>
@@ -3167,11 +3368,17 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
 
       {/* Visual Toast Notification Banner */}
       {toast && (
-        <div className="fixed bottom-24 right-6 left-6 md:left-auto md:w-96 z-50 p-4 rounded-2xl shadow-2xl border flex items-center gap-3 animate-bounce transition-all duration-300 bg-white text-slate-800 border-slate-200">
-          <div className="text-xl">
-            {toast.type === 'success' ? '🎉' : toast.type === 'error' ? '⚠️' : '💡'}
-          </div>
-          <p className="text-xs font-bold leading-relaxed">{toast.message}</p>
+        <div className="fixed bottom-24 right-6 left-6 md:left-auto md:w-96 z-50 px-4 py-3.5 rounded-2xl shadow-[0_12px_32px_-8px_rgba(24,24,27,0.18)] border flex items-center gap-3 transition-all duration-200 bg-white text-zinc-900 border-zinc-200/90">
+          <span className={`w-7 h-7 rounded-xl flex items-center justify-center shrink-0 text-xs ${
+            toast.type === 'success'
+              ? 'bg-emerald-50 text-emerald-700'
+              : toast.type === 'error'
+              ? 'bg-rose-50 text-rose-700'
+              : 'bg-zinc-100 text-zinc-700'
+          }`}>
+            <i className={`fas ${toast.type === 'success' ? 'fa-check' : toast.type === 'error' ? 'fa-exclamation-triangle' : 'fa-info'}`}></i>
+          </span>
+          <p className="text-xs font-semibold leading-relaxed text-zinc-800">{toast.message}</p>
         </div>
       )}
 
@@ -3181,33 +3388,32 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
         {/* Mobile Drawer Backdrop */}
         {isMobileSidebarOpen && (
           <div 
-            className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-40 lg:hidden"
+            className="fixed inset-0 bg-zinc-950/45 backdrop-blur-xs z-40 lg:hidden"
             onClick={() => setIsMobileSidebarOpen(false)}
           />
         )}
 
         {/* Fixed Collapsible Pure White Minimalist ERP Sidebar */}
         <aside className={`
-          fixed lg:sticky top-0 lg:top-4 bottom-0 rtl:right-0 ltr:left-0 h-full lg:h-auto lg:max-h-[calc(100vh-2rem)] z-50 lg:z-30
-          ${isSidebarCollapsed ? 'w-20' : 'w-72 lg:w-64 xl:w-72'}
-          bg-white text-slate-800 rounded-none lg:rounded-[24px] border-l rtl:border-r ltr:border-l lg:border border-slate-200/80 p-3 sm:p-3.5 shadow-xl lg:shadow-sm font-cairo
-          transition-all duration-300 ease-in-out shrink-0 overflow-y-auto custom-scrollbar flex flex-col
+          admin-sidebar fixed lg:sticky top-0 lg:top-4 bottom-0 rtl:right-0 ltr:left-0 h-full lg:h-auto lg:max-h-[calc(100vh-2rem)] z-50 lg:z-30
+          ${isSidebarCollapsed ? 'w-20' : 'w-72 lg:w-64 xl:w-[272px]'}
+          bg-white text-zinc-800 rounded-none lg:rounded-2xl border-l rtl:border-r ltr:border-l lg:border border-zinc-200/80 p-3.5 shadow-xl lg:shadow-[0_1px_2px_rgba(24,24,27,0.03)] font-cairo
+          transition-all duration-200 ease-out shrink-0 overflow-y-auto custom-scrollbar flex flex-col
           ${isMobileSidebarOpen ? 'translate-x-0' : 'rtl:translate-x-full ltr:-translate-x-full lg:translate-x-0 lg:rtl:translate-x-0 lg:ltr:translate-x-0 lg:transform-none'}
         `}>
           {/* Sleek Compact Brand Header */}
-          <div className="flex items-center justify-between gap-2 pb-2.5 mb-2.5 border-b border-slate-100">
+          <div className="flex items-center justify-between gap-2 pb-3 mb-3 border-b border-zinc-100">
             <div className="flex items-center gap-2.5 min-w-0">
-              <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-brand to-brand-strong text-white flex items-center justify-center font-extrabold text-xs shadow-sm shrink-0">
-                <i className="fas fa-layer-group"></i>
+              <div className="w-8 h-8 rounded-xl bg-zinc-900 text-white flex items-center justify-center font-bold text-xs shrink-0">
+                <i className="fas fa-layer-group text-orange-400"></i>
               </div>
               {!isSidebarCollapsed && (
                 <div className="truncate text-start">
-                  <h3 className="font-extrabold text-xs text-slate-900 leading-tight truncate">
+                  <h3 className="font-bold text-[13px] text-zinc-950 leading-snug truncate tracking-tight">
                     Alaa Reklam
                   </h3>
-                  <p className="text-[10px] text-slate-400 font-mono flex items-center gap-1 leading-none mt-0.5">
-                    <span>ERP Control</span>
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0"></span>
+                  <p className="text-[11px] text-zinc-500 font-mono leading-none mt-1">
+                    ERP Console
                   </p>
                 </div>
               )}
@@ -3217,7 +3423,7 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
               <button
                 type="button"
                 onClick={() => setIsSidebarCollapsed(prev => !prev)}
-                className="hidden lg:flex w-7 h-7 rounded-lg bg-slate-50 hover:bg-slate-100 text-slate-500 hover:text-slate-800 items-center justify-center text-xs transition cursor-pointer border border-slate-200/80 shadow-2xs"
+                className="hidden lg:flex w-7 h-7 rounded-lg bg-zinc-50 hover:bg-zinc-100 text-zinc-500 hover:text-zinc-900 items-center justify-center text-xs transition-colors cursor-pointer border border-zinc-200/80"
                 title={isSidebarCollapsed ? (lang === 'ar' ? 'توسيع القائمة' : 'Genişlet') : (lang === 'ar' ? 'طي القائمة' : 'Daralt')}
               >
                 <i className={`fas fa-chevron-${isSidebarCollapsed ? (lang === 'ar' ? 'left' : 'right') : (lang === 'ar' ? 'right' : 'left')} text-[10px]`}></i>
@@ -3225,7 +3431,7 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
               <button 
                 type="button"
                 onClick={() => setIsMobileSidebarOpen(false)}
-                className="lg:hidden w-7 h-7 rounded-lg bg-slate-100 text-slate-600 hover:text-slate-900 flex items-center justify-center hover:bg-slate-200 cursor-pointer"
+                className="lg:hidden w-7 h-7 rounded-lg bg-zinc-100 text-zinc-600 hover:text-zinc-950 flex items-center justify-center hover:bg-zinc-200 transition-colors cursor-pointer"
               >
                 <i className="fas fa-times text-xs"></i>
               </button>
@@ -3234,11 +3440,11 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
 
           {/* Smart Sidebar & Master Settings Quick Search Box */}
           {!isSidebarCollapsed && (
-            <div className="relative mb-2.5">
-              <i className="fas fa-search absolute rtl:right-3 ltr:left-3 top-2.5 text-slate-400 text-xs pointer-events-none"></i>
+            <div className="relative mb-3">
+              <i className="fas fa-search absolute rtl:right-3 ltr:left-3 top-2.5 text-zinc-400 text-xs pointer-events-none"></i>
               <input
                 type="text"
-                placeholder={lang === 'ar' ? 'بحث ذكي: دفع، تصفير، طابعة، طلبات...' : 'Akıllı ara: ödeme, sıfırla, yazıcı...'}
+                placeholder={lang === 'ar' ? 'بحث سريع: طلبات، دفع، طابعة...' : 'Hızlı ara: sipariş, ödeme, yazıcı...'}
                 value={sidebarSearchQuery}
                 onChange={(e) => setSidebarSearchQuery(e.target.value)}
                 onKeyDown={(e) => {
@@ -3249,14 +3455,14 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
                     handleNavigateFromSearch(sidebarSearchResults[0]);
                   }
                 }}
-                className="w-full bg-slate-50/90 hover:bg-slate-100/80 focus:bg-white border border-slate-200/90 rounded-xl py-2 rtl:pr-8 rtl:pl-7 ltr:pl-8 ltr:pr-7 text-xs font-semibold text-slate-800 placeholder-slate-400 outline-none focus:ring-1 focus:ring-orange-400 transition"
+                className="w-full bg-zinc-50 hover:bg-zinc-100/80 focus:bg-white border border-zinc-200/80 focus:border-zinc-400 rounded-xl py-2 rtl:pr-8 rtl:pl-7 ltr:pl-8 ltr:pr-7 text-xs font-medium text-zinc-900 placeholder-zinc-400 outline-none focus:ring-2 focus:ring-orange-600/15 transition"
               />
               {sidebarSearchQuery && (
                 <button
                   type="button"
                   onClick={() => setSidebarSearchQuery('')}
                   aria-label={lang === 'ar' ? 'مسح البحث' : 'Temizle'}
-                  className="absolute rtl:left-2.5 ltr:right-2.5 top-2 text-slate-400 hover:text-slate-700 text-xs font-bold cursor-pointer"
+                  className="absolute rtl:left-2.5 ltr:right-2.5 top-2 text-zinc-400 hover:text-zinc-700 text-xs font-bold cursor-pointer"
                 >
                   ✕
                 </button>
@@ -3301,962 +3507,662 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
             </div>
           )}
 
-          {/* Navigation Items */}
-          <div className="space-y-1.5 text-start">
+          {/* Navigation Items (Every item supports right-click, Ctrl+click & 1-click ↗ Open in New Tab!) */}
+          <div className="space-y-1 text-start">
+            {renderSidebarNavItem({
+              tab: 'dashboard',
+              isActive: activeTab === 'dashboard',
+              iconClass: 'fa-th-large',
+              labelAr: 'اللوحة الرئيسية',
+              labelTr: 'Ana Panel',
+              textSizeClass: 'text-[13px]',
+            })}
 
-            {/* Main Welcome Dashboard Button */}
-            <button
-              onClick={() => navigateToTab('dashboard')}
-              className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs transition-all cursor-pointer ${
-                activeTab === 'dashboard'
-                  ? 'text-orange-600 bg-brand-soft font-black shadow-2xs'
-                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50 font-bold'
-              }`}
-              title={isSidebarCollapsed ? (lang === 'ar' ? 'اللوحة الرئيسية' : 'Ana Panel') : undefined}
-            >
-              <div className="flex items-center gap-2.5 truncate min-w-0">
-                <span className="w-5 flex items-center justify-center shrink-0">
-                  <i className={`fas fa-th-large text-sm ${activeTab === 'dashboard' ? 'text-orange-500' : 'text-slate-400'}`}></i>
+            {renderSidebarNavItem({
+              tab: 'ai_virtual_company',
+              isActive: activeTab === 'ai_virtual_company',
+              customIcon: (
+                <i className={`fas fa-robot text-xs ${activeTab === 'ai_virtual_company' ? 'text-orange-600' : 'text-indigo-600'}`}></i>
+              ),
+              labelAr: 'الشركة الذكية (موظفو AI)',
+              labelTr: 'AI Sanal Şirket',
+              textSizeClass: 'text-[13px]',
+              extraClass: activeTab === 'ai_virtual_company' ? 'border border-orange-200' : 'font-bold text-zinc-700',
+              badge: (
+                <span className="px-1.5 py-0.5 rounded-md bg-indigo-100 text-indigo-800 text-[10px] font-black">
+                  17 AI
                 </span>
-                {!isSidebarCollapsed && <span>{lang === 'ar' ? 'اللوحة الرئيسية' : 'Ana Panel'}</span>}
-              </div>
-              {!isSidebarCollapsed && (
-                <i className="fas fa-chevron-left text-[10px] opacity-50 rtl:rotate-0 ltr:rotate-180"></i>
-              )}
-            </button>
+              ),
+            })}
 
-            {/* Currency & Exchange Hub Button */}
-            <button
-              onClick={() => navigateToTab('currency_hub')}
-              className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs transition-all cursor-pointer ${
-                activeTab === 'currency_hub'
-                  ? 'rtl:border-r-3 ltr:border-l-3 border-orange-500 text-orange-600 bg-orange-50/60 font-black'
-                  : 'text-slate-700 hover:text-slate-900 hover:bg-slate-50 font-bold'
-              }`}
-              title={isSidebarCollapsed ? (lang === 'ar' ? 'إعدادات العملات والصرف' : 'Döviz & Kurlar') : undefined}
-            >
-              <div className="flex items-center gap-2.5 truncate min-w-0">
-                <span className="w-5 flex items-center justify-center shrink-0">
-                  <LucideCoins className={`w-4 h-4 ${activeTab === 'currency_hub' ? 'text-orange-500' : 'text-slate-400'}`} />
-                </span>
-                {!isSidebarCollapsed && <span>{lang === 'ar' ? 'إعدادات العملات والصرف' : 'Döviz & Kur Hub'}</span>}
-              </div>
-              {!isSidebarCollapsed && (
-                <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-full bg-orange-100/90 text-orange-700">
-                  TRY/USD
-                </span>
-              )}
-            </button>
+            {renderSidebarNavItem({
+              tab: 'currency_hub',
+              isActive: activeTab === 'currency_hub',
+              customIcon: (
+                <LucideCoins className={`w-3.5 h-3.5 ${activeTab === 'currency_hub' ? 'text-orange-600' : 'text-zinc-400'}`} />
+              ),
+              labelAr: 'العملات والصرف',
+              labelTr: 'Döviz & Kurlar',
+              textSizeClass: 'text-[13px]',
+              badge: <span className="text-[11px] font-mono tabular-nums text-zinc-400">TRY/USD</span>,
+            })}
 
-            {/* Master Commercial Settings Hub (KDV, Shipping, Design Fee) */}
-            <button
-              onClick={() => navigateToTab('commercial_settings')}
-              className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs transition-all cursor-pointer ${
-                activeTab === 'commercial_settings'
-                  ? 'rtl:border-r-3 ltr:border-l-3 border-orange-500 text-orange-600 bg-orange-50/60 font-black'
-                  : 'text-slate-700 hover:text-slate-900 hover:bg-slate-50 font-bold'
-              }`}
-              title={isSidebarCollapsed ? (lang === 'ar' ? 'التحكم التجاري والأسعار (الضرائب والشحن والتصميم)' : 'Ticari Ayarlar & KDV') : undefined}
-            >
-              <div className="flex items-center gap-2.5 truncate min-w-0">
-                <span className="w-5 flex items-center justify-center shrink-0">
-                  <i className={`fas fa-calculator text-sm ${activeTab === 'commercial_settings' ? 'text-orange-500' : 'text-slate-400'}`}></i>
-                </span>
-                {!isSidebarCollapsed && <span>{lang === 'ar' ? 'التحكم التجاري والأسعار' : 'Ticari & KDV Hub'}</span>}
-              </div>
-              {!isSidebarCollapsed && (
-                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700">
-                  {lang === 'ar' ? 'ماستر' : 'Master'}
-                </span>
-              )}
-            </button>
+            {renderSidebarNavItem({
+              tab: 'commercial_settings',
+              isActive: activeTab === 'commercial_settings',
+              iconClass: 'fa-calculator',
+              labelAr: 'التحكم التجاري والأسعار',
+              labelTr: 'Ticari & KDV',
+              textSizeClass: 'text-[13px]',
+            })}
 
-            {/* Dedicated Coupons & Promo Codes Hub */}
-            <button
-              onClick={() => navigateToTab('coupons')}
-              className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs transition-all cursor-pointer ${
-                activeTab === 'coupons'
-                  ? 'rtl:border-r-3 ltr:border-l-3 border-orange-500 text-orange-600 bg-orange-50/60 font-black'
-                  : 'text-slate-700 hover:text-slate-900 hover:bg-slate-50 font-bold'
-              }`}
-              title={isSidebarCollapsed ? (lang === 'ar' ? 'الكوبونات وأكواد الخصم' : 'Kuponlar & İndirim Kodları') : undefined}
-            >
-              <div className="flex items-center gap-2.5 truncate min-w-0">
-                <span className="w-5 flex items-center justify-center shrink-0">
-                  <i className={`fas fa-ticket-alt text-sm ${activeTab === 'coupons' ? 'text-orange-500' : 'text-slate-400'}`}></i>
-                </span>
-                {!isSidebarCollapsed && <span>{lang === 'ar' ? 'الكوبونات وأكواد الخصم' : 'Kuponlar & Kodlar'}</span>}
-              </div>
-              {!isSidebarCollapsed && (
-                <span className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded-full ${activeTab === 'coupons' ? 'bg-orange-100 text-orange-700' : 'bg-slate-100 text-slate-600'}`}>
+            {renderSidebarNavItem({
+              tab: 'coupons',
+              isActive: activeTab === 'coupons',
+              iconClass: 'fa-ticket-alt',
+              labelAr: 'الكوبونات وأكواد الخصم',
+              labelTr: 'Kuponlar & Kodlar',
+              textSizeClass: 'text-[13px]',
+              badge: (
+                <span className={`text-[11px] font-mono tabular-nums font-semibold ${activeTab === 'coupons' ? 'text-orange-700' : 'text-zinc-400'}`}>
                   {coupons.length}
                 </span>
-              )}
-            </button>
+              ),
+            })}
 
-            {/* Master System & Settings Hub */}
-            <button
-              onClick={() => navigateToTab('system_settings')}
-              className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs transition-all cursor-pointer ${
-                activeTab === 'system_settings'
-                  ? 'rtl:border-r-3 ltr:border-l-3 border-orange-500 text-orange-600 bg-orange-50/60 font-black'
-                  : 'text-slate-700 hover:text-slate-900 hover:bg-slate-50 font-bold'
-              }`}
-              title={isSidebarCollapsed ? (lang === 'ar' ? 'إعدادات المنظومة والمزامنة الشاملة' : 'Ana Sistem Ayarları') : undefined}
-            >
-              <div className="flex items-center gap-2.5 truncate min-w-0">
-                <span className="w-5 flex items-center justify-center shrink-0">
-                  <i className={`fas fa-sliders-h text-sm ${activeTab === 'system_settings' ? 'text-orange-500' : 'text-slate-400'}`}></i>
-                </span>
-                {!isSidebarCollapsed && (
-                  <span className="truncate">{lang === 'ar' ? 'إعدادات المنظومة الماستر' : 'Ana Sistem & Ayarlar'}</span>
-                )}
-              </div>
-              {!isSidebarCollapsed && (
-                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700">
-                  {lang === 'ar' ? 'ماستر' : 'Master'}
-                </span>
-              )}
-            </button>
+            {renderSidebarNavItem({
+              tab: 'system_settings',
+              isActive: activeTab === 'system_settings',
+              iconClass: 'fa-sliders-h',
+              labelAr: 'إعدادات المنظومة',
+              labelTr: 'Ana Sistem Ayarları',
+              textSizeClass: 'text-[13px]',
+            })}
 
-            <div className="h-px bg-slate-200/80 my-2"></div>
+            {hasPermission(currentUser, 'settings.write') &&
+              renderSidebarNavItem({
+                tab: 'telegram_settings',
+                isActive: activeTab === 'telegram_settings',
+                customIcon: (
+                  <i className={`fab fa-telegram-plane text-xs ${activeTab === 'telegram_settings' ? 'text-orange-600' : 'text-sky-500'}`}></i>
+                ),
+                labelAr: 'إعدادات بوت تيليجرام',
+                labelTr: 'Telegram Bot Ayarları',
+                textSizeClass: 'text-[13px]',
+              })}
+
+            {hasPermission(currentUser, 'settings.write') &&
+              renderSidebarNavItem({
+                tab: 'firestore_quota',
+                isActive: activeTab === 'firestore_quota',
+                iconClass: 'fa-database',
+                labelAr: 'حصة قاعدة البيانات',
+                labelTr: 'Veritabanı Kotası',
+                textSizeClass: 'text-[13px]',
+              })}
+
+            {hasPermission(currentUser, 'settings.write') &&
+              renderSidebarNavItem({
+                tab: 'brand_studio',
+                isActive: activeTab === 'brand_studio',
+                customIcon: (
+                  <i className={`fas fa-crown text-xs ${activeTab === 'brand_studio' ? 'text-orange-600' : 'text-amber-500'}`}></i>
+                ),
+                labelAr: 'معرض الهوية واللوغو',
+                labelTr: 'Marka & Logo Stüdyosu',
+                textSizeClass: 'text-[13px]',
+              })}
+
+            <div className="h-px bg-zinc-100 my-2.5"></div>
 
             {/* 🛒 Group 1: المبيعات (Sales) */}
             {(hasPermission(currentUser, 'orders.read') || hasPermission(currentUser, 'users.read')) && (
-              <div className="space-y-1 my-1">
+              <div className="space-y-0.5 py-0.5">
                 <button
                   type="button"
                   onClick={() => toggleSection('sales')}
-                  className="w-full flex items-center justify-between py-2 px-2.5 my-0.5 text-xs font-black uppercase tracking-wide text-brand-strong bg-brand-soft/90 hover:bg-orange-100/90 border rtl:border-r-4 ltr:border-l-4 border-brand rounded-xl shadow-2xs cursor-pointer transition"
+                  className="w-full flex items-center justify-between py-1.5 px-2.5 text-[11px] font-bold tracking-wide text-zinc-500 hover:text-zinc-900 hover:bg-zinc-50 rounded-lg cursor-pointer transition-colors"
                 >
                   <span className="flex items-center gap-2 truncate min-w-0">
-                    <span className="w-5 h-5 rounded-lg bg-brand text-white flex items-center justify-center shrink-0 shadow-2xs">
-                      <i className="fas fa-shopping-cart text-[11px]"></i>
-                    </span>
-                    {!isSidebarCollapsed && <span>{lang === 'ar' ? 'المبيعات والـ POS' : 'Satış & POS'}</span>}
+                    <i className="fas fa-shopping-cart text-[11px] text-zinc-400 w-4 text-center shrink-0"></i>
+                    {!isSidebarCollapsed && <span className="truncate">{lang === 'ar' ? 'المبيعات والـ POS' : 'Satış & POS'}</span>}
                   </span>
                   {!isSidebarCollapsed && (
-                    <i className={`fas fa-chevron-down text-[11px] text-brand-strong transition-transform ${openSections.sales ? 'rotate-180' : ''}`}></i>
+                    <i className={`fas fa-chevron-down text-[10px] text-zinc-400 transition-transform duration-150 ${openSections.sales ? 'rotate-180' : ''}`}></i>
                   )}
                 </button>
 
                 {(openSections.sales || isSidebarCollapsed) && (
-                  <div className="space-y-0.5 ps-2 rtl:border-r-2 ltr:border-l-2 border-orange-200/60 my-1">
-                    {/* نقطة البيع POS / الكاشير */}
-                    {(hasPermission(currentUser, 'orders.update') || (currentUser as any)?.role === 'cashier' || currentUser?.isAdmin) && (
-                      <button
-                        type="button"
-                        onClick={() => navigateToTab('personal_invoice')}
-                        className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs transition-all cursor-pointer ${
-                          activeTab === 'personal_invoice' 
-                            ? 'rtl:border-r-3 ltr:border-l-3 border-orange-500 text-orange-600 bg-orange-50/60 font-black' 
-                            : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50 font-medium border-s-3 border-transparent'
-                        }`}
-                        title={isSidebarCollapsed ? (lang === 'ar' ? 'نقطة البيع POS / الكاشير' : 'POS / Kasa') : undefined}
-                      >
-                        <div className="flex items-center gap-2 truncate min-w-0">
-                          <span className="w-4 flex items-center justify-center shrink-0 text-slate-400">
-                            <i className="fas fa-cash-register text-xs"></i>
-                          </span>
-                          {!isSidebarCollapsed && <span>{lang === 'ar' ? 'نقطة البيع POS' : 'POS / Kasa'}</span>}
-                        </div>
-                      </button>
-                    )}
+                  <div className="space-y-0.5 pt-0.5">
+                    {(hasPermission(currentUser, 'orders.update') || (currentUser as any)?.role === 'cashier' || currentUser?.isAdmin) &&
+                      renderSidebarNavItem({
+                        tab: 'personal_invoice',
+                        isActive: activeTab === 'personal_invoice',
+                        iconClass: 'fa-cash-register',
+                        labelAr: 'نقطة البيع POS',
+                        labelTr: 'POS / Kasa',
+                      })}
 
-                    {/* الطلبات */}
-                    {hasPermission(currentUser, 'orders.read') && (
-                      <button
-                        type="button"
-                        onClick={() => navigateToTab('orders')}
-                        className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs transition-all cursor-pointer ${
-                          activeTab === 'orders' 
-                            ? 'rtl:border-r-3 ltr:border-l-3 border-orange-500 text-orange-600 bg-orange-50/60 font-black' 
-                            : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50 font-medium border-s-3 border-transparent'
-                        }`}
-                        title={isSidebarCollapsed ? (lang === 'ar' ? 'الطلبات' : 'Siparişler') : undefined}
-                      >
-                        <div className="flex items-center gap-2 truncate min-w-0">
-                          <span className="w-4 flex items-center justify-center shrink-0 text-slate-400">
-                            <i className="fas fa-shipping-fast text-xs"></i>
-                          </span>
-                          {!isSidebarCollapsed && <span>{lang === 'ar' ? 'الطلبات' : 'Siparişler'}</span>}
-                        </div>
-                        {!isSidebarCollapsed && (
-                          <span className={`text-[10px] px-2 py-0.2 rounded-full font-mono font-bold ${activeTab === 'orders' ? 'bg-orange-100 text-orange-700' : 'bg-slate-100 text-slate-500'}`}>
+                    {hasPermission(currentUser, 'orders.read') &&
+                      renderSidebarNavItem({
+                        tab: 'orders',
+                        isActive: activeTab === 'orders',
+                        iconClass: 'fa-shipping-fast',
+                        labelAr: 'الطلبات',
+                        labelTr: 'Siparişler',
+                        badge: (
+                          <span className={`text-[11px] font-mono tabular-nums font-semibold ${activeTab === 'orders' ? 'text-orange-700' : 'text-zinc-400'}`}>
                             {orders.length}
                           </span>
-                        )}
-                      </button>
-                    )}
+                        ),
+                      })}
 
-                    {/* الفواتير */}
-                    {hasPermission(currentUser, 'orders.read') && (
-                      <button
-                        type="button"
-                        onClick={() => navigateToTab('invoices')}
-                        className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs transition-all cursor-pointer ${
-                          activeTab === 'invoices' 
-                            ? 'rtl:border-r-3 ltr:border-l-3 border-orange-500 text-orange-600 bg-orange-50/60 font-black' 
-                            : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50 font-medium border-s-3 border-transparent'
-                        }`}
-                        title={isSidebarCollapsed ? (lang === 'ar' ? 'قائمة الفواتير' : 'Faturalar') : undefined}
-                      >
-                        <div className="flex items-center gap-2 truncate min-w-0">
-                          <span className="w-4 flex items-center justify-center shrink-0 text-slate-400">
-                            <i className="fas fa-file-invoice-dollar text-xs"></i>
-                          </span>
-                          {!isSidebarCollapsed && <span>{lang === 'ar' ? 'قائمة الفواتير' : 'Faturalar'}</span>}
-                        </div>
-                      </button>
-                    )}
+                    {hasPermission(currentUser, 'orders.read') &&
+                      renderSidebarNavItem({
+                        tab: 'invoices',
+                        isActive: activeTab === 'invoices',
+                        iconClass: 'fa-file-invoice-dollar',
+                        labelAr: 'قائمة الفواتير',
+                        labelTr: 'Faturalar',
+                      })}
 
-                    {/* الأرباح والمالية P&L */}
-                    {canAccessFinance(currentUser) && (
-                      <button
-                        type="button"
-                        onClick={() => navigateToTab('financial_reports')}
-                        className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs transition-all cursor-pointer ${
-                          activeTab === 'financial_reports' 
-                            ? 'rtl:border-r-3 ltr:border-l-3 border-orange-500 text-orange-600 bg-orange-50/60 font-black' 
-                            : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50 font-medium border-s-3 border-transparent'
-                        }`}
-                        title={isSidebarCollapsed ? (lang === 'ar' ? 'الأرباح والمالية' : 'Kâr & Finans') : undefined}
-                      >
-                        <div className="flex items-center gap-2 truncate min-w-0">
-                          <span className="w-4 flex items-center justify-center shrink-0 text-slate-400">
-                            <i className="fas fa-chart-pie text-xs"></i>
-                          </span>
-                          {!isSidebarCollapsed && <span>{lang === 'ar' ? 'الأرباح والمالية (P&L)' : 'Kâr & Finans'}</span>}
-                        </div>
-                      </button>
-                    )}
+                    {canAccessFinance(currentUser) &&
+                      renderSidebarNavItem({
+                        tab: 'financial_reports',
+                        isActive: activeTab === 'financial_reports',
+                        iconClass: 'fa-chart-pie',
+                        labelAr: 'الأرباح والمالية (P&L)',
+                        labelTr: 'Kâr & Finans',
+                      })}
 
-                    {/* العملاء */}
-                    {hasPermission(currentUser, 'users.read') && (
-                      <button
-                        type="button"
-                        onClick={() => navigateToTab('users')}
-                        className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs transition-all cursor-pointer ${
-                          activeTab === 'users' 
-                            ? 'rtl:border-r-3 ltr:border-l-3 border-orange-500 text-orange-600 bg-orange-50/60 font-black' 
-                            : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50 font-medium border-s-3 border-transparent'
-                        }`}
-                        title={isSidebarCollapsed ? (lang === 'ar' ? 'العملاء (CRM)' : 'Müşteriler') : undefined}
-                      >
-                        <div className="flex items-center gap-2 truncate min-w-0">
-                          <span className="w-4 flex items-center justify-center shrink-0 text-slate-400">
-                            <i className="fas fa-users text-xs"></i>
-                          </span>
-                          {!isSidebarCollapsed && <span>{lang === 'ar' ? 'العملاء (CRM)' : 'Müşteriler'}</span>}
-                        </div>
-                        {!isSidebarCollapsed && (
-                          <span className={`text-[10px] px-2 py-0.2 rounded-full font-mono font-bold ${activeTab === 'users' ? 'bg-orange-100 text-orange-700' : 'bg-slate-100 text-slate-500'}`}>
+                    {hasPermission(currentUser, 'users.read') &&
+                      renderSidebarNavItem({
+                        tab: 'users',
+                        isActive: activeTab === 'users',
+                        iconClass: 'fa-users',
+                        labelAr: 'العملاء (CRM)',
+                        labelTr: 'Müşteriler',
+                        badge: (
+                          <span className={`text-[11px] font-mono tabular-nums font-semibold ${activeTab === 'users' ? 'text-orange-700' : 'text-zinc-400'}`}>
                             {users.length}
                           </span>
-                        )}
-                      </button>
-                    )}
+                        ),
+                      })}
 
-                    {/* السلال المتروكة */}
-                    {hasPermission(currentUser, 'orders.read') && (
-                      <button
-                        type="button"
-                        onClick={() => navigateToTab('sales')}
-                        className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs transition-all cursor-pointer ${
-                          activeTab === 'sales' 
-                            ? 'rtl:border-r-3 ltr:border-l-3 border-orange-500 text-orange-600 bg-orange-50/60 font-black' 
-                            : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50 font-medium border-s-3 border-transparent'
-                        }`}
-                        title={isSidebarCollapsed ? (lang === 'ar' ? 'السلال المتروكة' : 'Terk Edilen Sepetler') : undefined}
-                      >
-                        <div className="flex items-center gap-2 truncate min-w-0">
-                          <span className="w-4 flex items-center justify-center shrink-0 text-slate-400">
-                            <i className="fas fa-shopping-basket text-xs"></i>
-                          </span>
-                          {!isSidebarCollapsed && <span>{lang === 'ar' ? 'السلال المتروكة' : 'Terk Edilen Sepetler'}</span>}
-                        </div>
-                      </button>
-                    )}
+                    {hasPermission(currentUser, 'orders.read') &&
+                      renderSidebarNavItem({
+                        tab: 'sales',
+                        isActive: activeTab === 'sales',
+                        iconClass: 'fa-shopping-basket',
+                        labelAr: 'السلال المتروكة',
+                        labelTr: 'Terk Edilen Sepetler',
+                      })}
                   </div>
                 )}
               </div>
             )}
 
-            <div className="h-px bg-slate-200/80 my-1.5"></div>
+            <div className="h-px bg-zinc-100 my-2"></div>
 
             {/* 📦 Group 2: المنتجات (Products) */}
             {(hasPermission(currentUser, 'products.read') || hasPermission(currentUser, 'products.write')) && (
-              <div className="space-y-1 my-1">
+              <div className="space-y-0.5 py-0.5">
                 <button
                   type="button"
                   onClick={() => toggleSection('products')}
-                  className="w-full flex items-center justify-between py-2 px-2.5 my-0.5 text-xs font-black uppercase tracking-wide text-brand-strong bg-brand-soft hover:bg-orange-100/90 border rtl:border-r-4 ltr:border-l-4 border-brand rounded-xl shadow-2xs cursor-pointer transition"
+                  className="w-full flex items-center justify-between py-1.5 px-2.5 text-[11px] font-bold tracking-wide text-zinc-500 hover:text-zinc-900 hover:bg-zinc-50 rounded-lg cursor-pointer transition-colors"
                 >
                   <span className="flex items-center gap-2 truncate min-w-0">
-                    <span className="w-5 h-5 rounded-lg bg-brand text-white flex items-center justify-center shrink-0 shadow-2xs">
-                      <i className="fas fa-boxes text-[11px]"></i>
-                    </span>
-                    {!isSidebarCollapsed && <span>{lang === 'ar' ? 'المنتجات والكتالوج' : 'Ürünler & Katalog'}</span>}
+                    <i className="fas fa-boxes text-[11px] text-zinc-400 w-4 text-center shrink-0"></i>
+                    {!isSidebarCollapsed && <span className="truncate">{lang === 'ar' ? 'المنتجات والكتالوج' : 'Ürünler & Katalog'}</span>}
                   </span>
                   {!isSidebarCollapsed && (
-                    <i className={`fas fa-chevron-down text-[11px] text-brand-strong transition-transform ${openSections.products ? 'rotate-180' : ''}`}></i>
+                    <i className={`fas fa-chevron-down text-[10px] text-zinc-400 transition-transform duration-150 ${openSections.products ? 'rotate-180' : ''}`}></i>
                   )}
                 </button>
 
                 {(openSections.products || isSidebarCollapsed) && (
-                  <div className="space-y-0.5 ps-2 rtl:border-r-2 ltr:border-l-2 border-orange-200/60 my-1">
-                    {/* الكتالوج */}
-                    <button
-                      type="button"
-                      onClick={() => { setActiveTab('products'); setProductSubView('catalog'); setIsMobileSidebarOpen(false); }}
-                      className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs transition-all cursor-pointer ${
-                        (activeTab === 'products' && productSubView === 'catalog') 
-                          ? 'rtl:border-r-3 ltr:border-l-3 border-orange-500 text-orange-600 bg-orange-50/60 font-black' 
-                          : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50 font-medium border-s-3 border-transparent'
-                      }`}
-                      title={isSidebarCollapsed ? (lang === 'ar' ? 'الكتالوج' : 'Katalog') : undefined}
-                    >
-                      <div className="flex items-center gap-2 truncate min-w-0">
-                        <span className="w-4 flex items-center justify-center shrink-0 text-slate-400">
-                          <i className="fas fa-book-open text-xs"></i>
-                        </span>
-                        {!isSidebarCollapsed && <span>{lang === 'ar' ? 'الكتالوج' : 'Katalog'}</span>}
-                      </div>
-                      {!isSidebarCollapsed && (() => {
+                  <div className="space-y-0.5 pt-0.5">
+                    {renderSidebarNavItem({
+                      tab: 'products',
+                      subView: 'catalog',
+                      isActive: activeTab === 'products' && productSubView === 'catalog',
+                      iconClass: 'fa-book-open',
+                      labelAr: 'الكتالوج',
+                      labelTr: 'Katalog',
+                      badge: (() => {
                         const totalVariants = products.reduce((sum, p) => sum + (Array.isArray(p.variants) ? p.variants.length : 0), 0);
                         const totalAllItems = products.length + totalVariants;
                         return (
-                          <span
-                            title={
-                              lang === 'ar'
-                                ? `${products.length} منتج رئيسي + ${totalVariants} خيار/متغير = ${totalAllItems} صنف إجمالي`
-                                : `${products.length} ana ürün + ${totalVariants} varyant = ${totalAllItems} toplam kalem`
-                            }
-                            className={`text-[10px] px-2 py-0.2 rounded-full font-mono font-bold ${(activeTab === 'products' && productSubView === 'catalog') ? 'bg-orange-100 text-orange-700' : 'bg-slate-100 text-slate-500'}`}
-                          >
+                          <span className={`text-[11px] font-mono tabular-nums font-semibold ${(activeTab === 'products' && productSubView === 'catalog') ? 'text-orange-700' : 'text-zinc-400'}`}>
                             {totalVariants > 0 ? `${products.length} (${totalAllItems})` : products.length}
                           </span>
                         );
-                      })()}
-                    </button>
+                      })(),
+                    })}
 
-                    {/* العرض المالي والمطابع */}
-                    <button
-                      type="button"
-                      onClick={() => { setActiveTab('products'); setProductSubView('financial'); setIsMobileSidebarOpen(false); }}
-                      className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs transition-all cursor-pointer ${
-                        (activeTab === 'products' && productSubView === 'financial') 
-                          ? 'rtl:border-r-3 ltr:border-l-3 border-orange-500 text-orange-600 bg-orange-50/60 font-black' 
-                          : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50 font-medium border-s-3 border-transparent'
-                      }`}
-                      title={isSidebarCollapsed ? (lang === 'ar' ? 'العرض المالي والمطابع' : 'Maliyet & Matbaalar') : undefined}
-                    >
-                      <div className="flex items-center gap-2 truncate min-w-0">
-                        <span className="w-4 flex items-center justify-center shrink-0 text-slate-400">
-                          <i className="fas fa-chart-line text-xs"></i>
-                        </span>
-                        {!isSidebarCollapsed && <span>{lang === 'ar' ? 'العرض المالي والمطابع' : 'Maliyet & Matbaalar'}</span>}
-                      </div>
-                    </button>
+                    {renderSidebarNavItem({
+                      tab: 'products',
+                      subView: 'financial',
+                      isActive: activeTab === 'products' && productSubView === 'financial',
+                      iconClass: 'fa-chart-line',
+                      labelAr: 'العرض المالي والمطابع',
+                      labelTr: 'Maliyet & Matbaalar',
+                    })}
 
-                    {/* إدارة الأقسام */}
-                    <button
-                      type="button"
-                      onClick={() => { setActiveTab('products'); setProductSubView('categories'); setIsMobileSidebarOpen(false); }}
-                      className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs transition-all cursor-pointer ${
-                        (activeTab === 'products' && productSubView === 'categories') 
-                          ? 'rtl:border-r-3 ltr:border-l-3 border-orange-500 text-orange-600 bg-orange-50/60 font-black' 
-                          : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50 font-medium border-s-3 border-transparent'
-                      }`}
-                      title={isSidebarCollapsed ? (lang === 'ar' ? 'إدارة الأقسام' : 'Bölüm Yönetimi') : undefined}
-                    >
-                      <div className="flex items-center gap-2 truncate min-w-0">
-                        <span className="w-4 flex items-center justify-center shrink-0 text-slate-400">
-                          <i className="fas fa-tags text-xs"></i>
-                        </span>
-                        {!isSidebarCollapsed && <span>{lang === 'ar' ? 'إدارة الأقسام' : 'Bölüm Yönetimi'}</span>}
-                      </div>
-                    </button>
+                    {renderSidebarNavItem({
+                      tab: 'products',
+                      subView: 'categories',
+                      isActive: activeTab === 'products' && productSubView === 'categories',
+                      iconClass: 'fa-tags',
+                      labelAr: 'إدارة الأقسام',
+                      labelTr: 'Bölüm Yönetimi',
+                    })}
 
-                    {/* مجموعات قد تعجبك (Curated Bundles) */}
-                    <button
-                      type="button"
-                      onClick={() => { setActiveTab('products'); setProductSubView('bundles'); setIsMobileSidebarOpen(false); }}
-                      className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs transition-all cursor-pointer ${
-                        (activeTab === 'products' && productSubView === 'bundles') 
-                          ? 'rtl:border-r-3 ltr:border-l-3 border-orange-500 text-orange-600 bg-orange-50/60 font-black' 
-                          : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50 font-medium border-s-3 border-transparent'
-                      }`}
-                      title={isSidebarCollapsed ? (lang === 'ar' ? 'مجموعات قد تعجبك (الباقات)' : 'Özel Paketler') : undefined}
-                    >
-                      <div className="flex items-center gap-2 truncate min-w-0">
-                        <span className="w-4 flex items-center justify-center shrink-0 text-orange-500">
-                          <i className="fas fa-layer-group text-xs"></i>
-                        </span>
-                        {!isSidebarCollapsed && <span>{lang === 'ar' ? 'مجموعات قد تعجبك' : 'Özel Paketler'}</span>}
-                      </div>
-                      {!isSidebarCollapsed && (
-                        <span className="text-[11px] font-bold px-1.5 py-0.5 rounded-full bg-orange-100 text-orange-700">
-                          Hub
-                        </span>
-                      )}
-                    </button>
+                    {renderSidebarNavItem({
+                      tab: 'products',
+                      subView: 'bundles',
+                      isActive: activeTab === 'products' && productSubView === 'bundles',
+                      iconClass: 'fa-layer-group',
+                      labelAr: 'مجموعات قد تعجبك',
+                      labelTr: 'Özel Paketler',
+                    })}
 
-                    {/* إدارة المنتجات المميزة ⭐ */}
-                    <button
-                      type="button"
-                      onClick={() => { setActiveTab('featured_products'); setIsMobileSidebarOpen(false); }}
-                      className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs transition-all cursor-pointer ${
-                        (activeTab === 'featured_products' || activeTab === 'featured_manager') 
-                          ? 'rtl:border-r-3 ltr:border-l-3 border-orange-500 text-orange-600 bg-orange-50/60 font-black' 
-                          : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50 font-medium border-s-3 border-transparent'
-                      }`}
-                      title={isSidebarCollapsed ? (lang === 'ar' ? 'إدارة المنتجات المميزة' : 'Öne Çıkanlar') : undefined}
-                    >
-                      <div className="flex items-center gap-2 truncate min-w-0">
-                        <span className="w-4 flex items-center justify-center shrink-0 text-amber-500">
-                          <i className="fas fa-star text-xs"></i>
-                        </span>
-                        {!isSidebarCollapsed && <span>{lang === 'ar' ? 'إدارة المنتجات المميزة ⭐' : 'Öne Çıkan Ürünler'}</span>}
-                      </div>
-                      {!isSidebarCollapsed && (
-                        <span className="text-[11px] font-black px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800">
-                          جديد
-                        </span>
-                      )}
-                    </button>
+                    {renderSidebarNavItem({
+                      tab: 'featured_products',
+                      isActive: activeTab === 'featured_products' || activeTab === 'featured_manager',
+                      iconClass: 'fa-star',
+                      labelAr: 'المنتجات المميزة',
+                      labelTr: 'Öne Çıkan Ürünler',
+                    })}
 
-                    {/* الاستيراد والمزامنة */}
-                    {hasPermission(currentUser, 'products.write') && (
-                      <button
-                        type="button"
-                        onClick={() => { setActiveTab('products'); setProductSubView('excel_sync'); setIsMobileSidebarOpen(false); }}
-                        className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs transition-all cursor-pointer ${
-                          (activeTab === 'products' && productSubView === 'excel_sync') 
-                            ? 'rtl:border-r-3 ltr:border-l-3 border-orange-500 text-orange-600 bg-orange-50/60 font-black' 
-                            : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50 font-medium border-s-3 border-transparent'
-                        }`}
-                        title={isSidebarCollapsed ? (lang === 'ar' ? 'الاستيراد والتحديث' : 'İçe Aktarma') : undefined}
-                      >
-                        <div className="flex items-center gap-2 truncate min-w-0">
-                          <span className="w-4 flex items-center justify-center shrink-0 text-slate-400">
-                            <i className="fas fa-file-excel text-xs"></i>
-                          </span>
-                          {!isSidebarCollapsed && <span>{lang === 'ar' ? 'مزامنة Excel' : 'İçe Aktarma'}</span>}
-                        </div>
-                      </button>
-                    )}
+                    {hasPermission(currentUser, 'products.write') &&
+                      renderSidebarNavItem({
+                        tab: 'products',
+                        subView: 'excel_sync',
+                        isActive: activeTab === 'products' && productSubView === 'excel_sync',
+                        iconClass: 'fa-file-excel',
+                        labelAr: 'مزامنة Excel',
+                        labelTr: 'İçe Aktarma',
+                      })}
                   </div>
                 )}
               </div>
             )}
 
-            <div className="h-px bg-slate-100 my-1"></div>
+            <div className="h-px bg-zinc-100 my-2"></div>
 
             {/* 🏭 Group 3: الإنتاج والورشة (Production) */}
             {hasPermission(currentUser, 'orders.read') && (
-              <div className="space-y-1 my-1">
+              <div className="space-y-0.5 py-0.5">
                 <button
                   type="button"
                   onClick={() => toggleSection('production')}
-                  className="w-full flex items-center justify-between py-2 px-2.5 my-0.5 text-xs font-black uppercase tracking-wide text-brand-strong bg-brand-soft hover:bg-orange-100/90 border rtl:border-r-4 ltr:border-l-4 border-brand rounded-xl shadow-2xs cursor-pointer transition"
+                  className="w-full flex items-center justify-between py-1.5 px-2.5 text-[11px] font-bold tracking-wide text-zinc-500 hover:text-zinc-900 hover:bg-zinc-50 rounded-lg cursor-pointer transition-colors"
                 >
                   <span className="flex items-center gap-2 truncate min-w-0">
-                    <span className="w-5 h-5 rounded-lg bg-brand text-white flex items-center justify-center shrink-0 shadow-2xs">
-                      <i className="fas fa-industry text-[11px]"></i>
-                    </span>
-                    {!isSidebarCollapsed && <span>{lang === 'ar' ? 'الإنتاج والورشة' : 'Üretim'}</span>}
+                    <i className="fas fa-industry text-[11px] text-zinc-400 w-4 text-center shrink-0"></i>
+                    {!isSidebarCollapsed && <span className="truncate">{lang === 'ar' ? 'الإنتاج والورشة' : 'Üretim'}</span>}
                   </span>
                   {!isSidebarCollapsed && (
-                    <i className={`fas fa-chevron-down text-[11px] text-brand-strong transition-transform ${openSections.production ? 'rotate-180' : ''}`}></i>
+                    <i className={`fas fa-chevron-down text-[10px] text-zinc-400 transition-transform duration-150 ${openSections.production ? 'rotate-180' : ''}`}></i>
                   )}
                 </button>
 
                 {(openSections.production || isSidebarCollapsed) && (
-                  <div className="space-y-0.5 ps-2 rtl:border-r-2 ltr:border-l-2 border-orange-200/60 my-1">
-                    {/* قيد التنفيذ Kanban */}
-                    <button
-                      type="button"
-                      onClick={() => navigateToTab('kanban')}
-                      className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs transition-all cursor-pointer ${
-                        (activeTab === 'kanban' || activeTab === 'manufacturing') 
-                          ? 'rtl:border-r-3 ltr:border-l-3 border-orange-500 text-orange-600 bg-orange-50/60 font-black' 
-                          : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50 font-medium border-s-3 border-transparent'
-                      }`}
-                      title={isSidebarCollapsed ? (lang === 'ar' ? 'قيد التنفيذ (Kanban)' : 'Kanban') : undefined}
-                    >
-                      <div className="flex items-center gap-2 truncate min-w-0">
-                        <span className="w-4 flex items-center justify-center shrink-0 text-slate-400">
-                          <i className="fas fa-cogs text-xs"></i>
-                        </span>
-                        {!isSidebarCollapsed && <span>{lang === 'ar' ? 'قيد التنفيذ (Kanban)' : 'Devam Eden'}</span>}
-                      </div>
-                    </button>
+                  <div className="space-y-0.5 pt-0.5">
+                    {renderSidebarNavItem({
+                      tab: 'kanban',
+                      isActive: activeTab === 'kanban' || activeTab === 'manufacturing',
+                      iconClass: 'fa-cogs',
+                      labelAr: 'قيد التنفيذ (Kanban)',
+                      labelTr: 'Devam Eden',
+                    })}
 
-                    {/* جاهز وملفات الطباعة */}
-                    <button
-                      type="button"
-                      onClick={() => navigateToTab('print_files')}
-                      className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs transition-all cursor-pointer ${
-                        activeTab === 'print_files' 
-                          ? 'rtl:border-r-3 ltr:border-l-3 border-orange-500 text-orange-600 bg-orange-50/60 font-black' 
-                          : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50 font-medium border-s-3 border-transparent'
-                      }`}
-                      title={isSidebarCollapsed ? (lang === 'ar' ? 'ملفات الطباعة' : 'Baskı Dosyaları') : undefined}
-                    >
-                      <div className="flex items-center gap-2 truncate min-w-0">
-                        <span className="w-4 flex items-center justify-center shrink-0 text-slate-400">
-                          <i className="fas fa-check-circle text-xs"></i>
-                        </span>
-                        {!isSidebarCollapsed && <span>{lang === 'ar' ? 'جاهز وملفات الطباعة' : 'Baskı Dosyaları'}</span>}
-                      </div>
-                    </button>
+                    {renderSidebarNavItem({
+                      tab: 'print_files',
+                      isActive: activeTab === 'print_files',
+                      iconClass: 'fa-check-circle',
+                      labelAr: 'جاهز وملفات الطباعة',
+                      labelTr: 'Baskı Dosyaları',
+                    })}
                   </div>
                 )}
               </div>
             )}
 
-            <div className="h-px bg-slate-200/80 my-1.5"></div>
+            <div className="h-px bg-zinc-100 my-2"></div>
 
             {/* 📣 Group 4: التسويق والمحتوى (Marketing) */}
             {(hasPermission(currentUser, 'products.write') || hasPermission(currentUser, 'settings.write') || hasPermission(currentUser, 'finance.read')) && (
-              <div className="space-y-1 my-1">
+              <div className="space-y-0.5 py-0.5">
                 <button
                   type="button"
                   onClick={() => toggleSection('marketing')}
-                  className="w-full flex items-center justify-between py-2 px-2.5 my-0.5 text-xs font-black uppercase tracking-wide text-brand-strong bg-brand-soft hover:bg-orange-100/90 border rtl:border-r-4 ltr:border-l-4 border-brand rounded-xl shadow-2xs cursor-pointer transition"
+                  className="w-full flex items-center justify-between py-1.5 px-2.5 text-[11px] font-bold tracking-wide text-zinc-500 hover:text-zinc-900 hover:bg-zinc-50 rounded-lg cursor-pointer transition-colors"
                 >
                   <span className="flex items-center gap-2 truncate min-w-0">
-                    <span className="w-5 h-5 rounded-lg bg-brand text-white flex items-center justify-center shrink-0 shadow-2xs">
-                      <i className="fas fa-bullhorn text-[11px]"></i>
-                    </span>
-                    {!isSidebarCollapsed && <span>{lang === 'ar' ? 'التسويق والمحتوى' : 'Pazarlama'}</span>}
+                    <i className="fas fa-bullhorn text-[11px] text-zinc-400 w-4 text-center shrink-0"></i>
+                    {!isSidebarCollapsed && <span className="truncate">{lang === 'ar' ? 'التسويق والمحتوى' : 'Pazarlama'}</span>}
                   </span>
                   {!isSidebarCollapsed && (
-                    <i className={`fas fa-chevron-down text-[11px] text-brand-strong transition-transform ${openSections.marketing ? 'rotate-180' : ''}`}></i>
+                    <i className={`fas fa-chevron-down text-[10px] text-zinc-400 transition-transform duration-150 ${openSections.marketing ? 'rotate-180' : ''}`}></i>
                   )}
                 </button>
 
                 {(openSections.marketing || isSidebarCollapsed) && (
-                  <div className="space-y-0.5 ps-2 rtl:border-r-2 ltr:border-l-2 border-orange-200/60 my-1">
-                    {/* العروض والكوبونات */}
-                    {hasPermission(currentUser, 'products.write') && (
-                      <button
-                        type="button"
-                        onClick={() => navigateToTab('coupons')}
-                        className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs transition-all cursor-pointer ${
-                          activeTab === 'coupons' 
-                            ? 'rtl:border-r-3 ltr:border-l-3 border-orange-500 text-orange-600 bg-orange-50/60 font-black' 
-                            : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50 font-medium border-s-3 border-transparent'
-                        }`}
-                        title={isSidebarCollapsed ? (lang === 'ar' ? 'العروض والكوبونات' : 'Kuponlar') : undefined}
-                      >
-                        <div className="flex items-center gap-2 truncate min-w-0">
-                          <span className="w-4 flex items-center justify-center shrink-0 text-slate-400">
-                            <i className="fas fa-ticket-alt text-xs"></i>
-                          </span>
-                          {!isSidebarCollapsed && <span>{lang === 'ar' ? 'العروض والكوبونات' : 'Kuponlar'}</span>}
-                        </div>
-                        {!isSidebarCollapsed && (
-                          <span className={`text-[10px] px-2 py-0.2 rounded-full font-mono font-bold ${activeTab === 'coupons' ? 'bg-orange-100 text-orange-700' : 'bg-slate-100 text-slate-500'}`}>
+                  <div className="space-y-0.5 pt-0.5">
+                    {hasPermission(currentUser, 'products.write') &&
+                      renderSidebarNavItem({
+                        tab: 'coupons',
+                        isActive: activeTab === 'coupons',
+                        iconClass: 'fa-ticket-alt',
+                        labelAr: 'العروض والكوبونات',
+                        labelTr: 'Kuponlar',
+                        badge: (
+                          <span className={`text-[11px] font-mono tabular-nums font-semibold ${activeTab === 'coupons' ? 'text-orange-700' : 'text-zinc-400'}`}>
                             {coupons.length}
                           </span>
-                        )}
-                      </button>
-                    )}
+                        ),
+                      })}
 
-                    {/* محتوى الرئيسية CMS */}
-                    {hasPermission(currentUser, 'settings.write') && (
-                      <button
-                        type="button"
-                        onClick={() => navigateToTab('homepage_cms')}
-                        className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs transition-all cursor-pointer ${
-                          activeTab === 'homepage_cms' 
-                            ? 'rtl:border-r-3 ltr:border-l-3 border-orange-500 text-orange-600 bg-orange-50/60 font-black' 
-                            : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50 font-medium border-s-3 border-transparent'
-                        }`}
-                        title={isSidebarCollapsed ? (lang === 'ar' ? 'محتوى الرئيسية' : 'Ana Sayfa CMS') : undefined}
-                      >
-                        <div className="flex items-center gap-2 truncate min-w-0">
-                          <span className="w-4 flex items-center justify-center shrink-0 text-slate-400">
-                            <i className="fas fa-feather-alt text-xs"></i>
+                    {hasPermission(currentUser, 'settings.write') &&
+                      renderSidebarNavItem({
+                        tab: 'spin_wheel',
+                        isActive: activeTab === 'spin_wheel',
+                        iconClass: 'fa-dharmachakra',
+                        labelAr: 'عجلة الحظ والهدايا',
+                        labelTr: 'Şans Çarkı Ayarları',
+                        badge: (
+                          <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${(spinConfig.enabledAfterLogin || spinConfig.enabledAfterPurchase) ? 'bg-emerald-50 text-emerald-700' : 'bg-zinc-100 text-zinc-500'}`}>
+                            {(spinConfig.enabledAfterLogin || spinConfig.enabledAfterPurchase) ? (lang === 'ar' ? 'مفعلة' : 'Aktif') : (lang === 'ar' ? 'متوقفة' : 'Pasif')}
                           </span>
-                          {!isSidebarCollapsed && <span>{lang === 'ar' ? 'محتوى الرئيسية (CMS)' : 'Ana Sayfa CMS'}</span>}
-                        </div>
-                      </button>
-                    )}
+                        ),
+                      })}
 
-                    {/* معرض الأعمال */}
-                    {hasPermission(currentUser, 'settings.write') && (
-                      <button
-                        type="button"
-                        onClick={() => navigateToTab('portfolio')}
-                        className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs transition-all cursor-pointer ${
-                          activeTab === 'portfolio' 
-                            ? 'rtl:border-r-3 ltr:border-l-3 border-orange-500 text-orange-600 bg-orange-50/60 font-black' 
-                            : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50 font-medium border-s-3 border-transparent'
-                        }`}
-                        title={isSidebarCollapsed ? (lang === 'ar' ? 'معرض الأعمال' : 'Portfolyo') : undefined}
-                      >
-                        <div className="flex items-center gap-2 truncate min-w-0">
-                          <span className="w-4 flex items-center justify-center shrink-0 text-slate-400">
-                            <i className="fas fa-images text-xs"></i>
-                          </span>
-                          {!isSidebarCollapsed && <span>{lang === 'ar' ? 'معرض الأعمال' : 'Portfolyo'}</span>}
-                        </div>
-                      </button>
-                    )}
+                    {hasPermission(currentUser, 'settings.write') &&
+                      renderSidebarNavItem({
+                        tab: 'homepage_cms',
+                        isActive: activeTab === 'homepage_cms',
+                        iconClass: 'fa-feather-alt',
+                        labelAr: 'محتوى الرئيسية (CMS)',
+                        labelTr: 'Ana Sayfa CMS',
+                      })}
 
-                    {/* التحليلات والمؤشرات */}
-                    {hasPermission(currentUser, 'finance.read') && (
-                      <button
-                        type="button"
-                        onClick={() => navigateToTab('analytics_hub')}
-                        className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs transition-all cursor-pointer ${
-                          activeTab === 'analytics_hub' 
-                            ? 'rtl:border-r-3 ltr:border-l-3 border-orange-500 text-orange-600 bg-orange-50/60 font-black' 
-                            : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50 font-medium border-s-3 border-transparent'
-                        }`}
-                        title={isSidebarCollapsed ? (lang === 'ar' ? 'التحليلات والمؤشرات' : 'Analizler') : undefined}
-                      >
-                        <div className="flex items-center gap-2 truncate min-w-0">
-                          <span className="w-4 flex items-center justify-center shrink-0 text-slate-400">
-                            <i className="fas fa-chart-pie text-xs"></i>
-                          </span>
-                          {!isSidebarCollapsed && <span>{lang === 'ar' ? 'التحليلات والمؤشرات' : 'Analizler'}</span>}
-                        </div>
-                      </button>
-                    )}
+                    {hasPermission(currentUser, 'settings.write') &&
+                      renderSidebarNavItem({
+                        tab: 'reviews',
+                        isActive: activeTab === 'reviews',
+                        iconClass: 'fa-star',
+                        labelAr: 'تقييمات العملاء والمنتجات',
+                        labelTr: 'Müşteri Değerlendirmeleri',
+                      })}
+
+                    {hasPermission(currentUser, 'settings.write') &&
+                      renderSidebarNavItem({
+                        tab: 'portfolio',
+                        isActive: activeTab === 'portfolio',
+                        iconClass: 'fa-images',
+                        labelAr: 'معرض الأعمال',
+                        labelTr: 'Portfolyo',
+                      })}
+
+                    {hasPermission(currentUser, 'finance.read') &&
+                      renderSidebarNavItem({
+                        tab: 'analytics_hub',
+                        isActive: activeTab === 'analytics_hub',
+                        iconClass: 'fa-chart-pie',
+                        labelAr: 'التحليلات والمؤشرات',
+                        labelTr: 'Analizler',
+                      })}
                   </div>
                 )}
               </div>
             )}
 
-            <div className="h-px bg-slate-200/80 my-1.5"></div>
+            <div className="h-px bg-zinc-100 my-2"></div>
 
             {/* 💬 Group 5: الدعم والشكاوى (Support) */}
             {(hasPermission(currentUser, 'users.read') || hasPermission(currentUser, 'orders.read')) && (
-              <div className="space-y-1 my-1">
+              <div className="space-y-0.5 py-0.5">
                 <button
                   type="button"
                   onClick={() => toggleSection('support')}
-                  className="w-full flex items-center justify-between py-2 px-2.5 my-0.5 text-xs font-black uppercase tracking-wide text-brand-strong bg-brand-soft hover:bg-orange-100/90 border rtl:border-r-4 ltr:border-l-4 border-brand rounded-xl shadow-2xs cursor-pointer transition"
+                  className="w-full flex items-center justify-between py-1.5 px-2.5 text-[11px] font-bold tracking-wide text-zinc-500 hover:text-zinc-900 hover:bg-zinc-50 rounded-lg cursor-pointer transition-colors"
                 >
                   <span className="flex items-center gap-2 truncate min-w-0">
-                    <span className="w-5 h-5 rounded-lg bg-brand text-white flex items-center justify-center shrink-0 shadow-2xs">
-                      <i className="fas fa-headset text-[11px]"></i>
-                    </span>
-                    {!isSidebarCollapsed && <span>{lang === 'ar' ? 'الدعم والشكاوى' : 'Destek'}</span>}
+                    <i className="fas fa-headset text-[11px] text-zinc-400 w-4 text-center shrink-0"></i>
+                    {!isSidebarCollapsed && <span className="truncate">{lang === 'ar' ? 'الدعم والشكاوى' : 'Destek'}</span>}
                   </span>
                   {!isSidebarCollapsed && (
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex items-center gap-2">
                       {complaints.filter(c => c.status === 'open').length > 0 && (
-                        <span className="px-1.5 py-0.2 rounded-full text-[11px] font-bold bg-white text-orange-600 shadow-2xs">
+                        <span className="text-[11px] font-mono tabular-nums font-bold text-rose-600">
                           {complaints.filter(c => c.status === 'open').length}
                         </span>
                       )}
-                      <i className={`fas fa-chevron-down text-[11px] text-brand-strong transition-transform ${openSections.support ? 'rotate-180' : ''}`}></i>
+                      <i className={`fas fa-chevron-down text-[10px] text-zinc-400 transition-transform duration-150 ${openSections.support ? 'rotate-180' : ''}`}></i>
                     </div>
                   )}
                 </button>
 
                 {(openSections.support || isSidebarCollapsed) && (
-                  <div className="space-y-0.5 ps-2 rtl:border-r-2 ltr:border-l-2 border-orange-200/60 my-1">
-                    {/* 1. صندوق الرسائل والمحادثات */}
-                    <button
-                      type="button"
-                      onClick={() => navigateToTab('messages')}
-                      className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs transition-all cursor-pointer ${
-                        (activeTab === 'messages' || activeTab === 'chats') 
-                          ? 'rtl:border-r-3 ltr:border-l-3 border-orange-500 text-orange-600 bg-orange-50/60 font-black' 
-                          : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50 font-medium border-s-3 border-transparent'
-                      }`}
-                      title={isSidebarCollapsed ? (lang === 'ar' ? 'صندوق الرسائل والمحادثات' : 'Gelen Kutusu') : undefined}
-                    >
-                      <div className="flex items-center gap-2 truncate min-w-0">
-                        <span className="w-4 flex items-center justify-center shrink-0 text-slate-400">
-                          <i className="fas fa-inbox text-xs"></i>
-                        </span>
-                        {!isSidebarCollapsed && <span>{lang === 'ar' ? 'صندوق الرسائل والدعم' : 'Gelen Kutusu & Mesajlar'}</span>}
-                      </div>
-                      {!isSidebarCollapsed && (
-                        <span className={`text-[10px] px-2 py-0.2 rounded-full font-mono font-bold ${(activeTab === 'messages' || activeTab === 'chats') ? 'bg-orange-100 text-orange-700' : 'bg-slate-100 text-slate-500'}`}>
+                  <div className="space-y-0.5 pt-0.5">
+                    {renderSidebarNavItem({
+                      tab: 'messages',
+                      isActive: activeTab === 'messages' || activeTab === 'chats',
+                      iconClass: 'fa-inbox',
+                      labelAr: 'صندوق الرسائل والدعم',
+                      labelTr: 'Gelen Kutusu & Mesajlar',
+                      badge: (
+                        <span className={`text-[11px] font-mono tabular-nums font-semibold ${(activeTab === 'messages' || activeTab === 'chats') ? 'text-orange-700' : 'text-zinc-400'}`}>
                           {unreadSupportTicketsCount}
                         </span>
-                      )}
-                    </button>
+                      ),
+                    })}
 
-                    {/* 2. تذاكر الشكاوى والدعم */}
-                    <button
-                      type="button"
-                      onClick={() => navigateToTab('complaints')}
-                      className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs transition-all cursor-pointer ${
-                        activeTab === 'complaints' 
-                          ? 'rtl:border-r-3 ltr:border-l-3 border-orange-500 text-orange-600 bg-orange-50/60 font-black' 
-                          : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50 font-medium border-s-3 border-transparent'
-                      }`}
-                      title={isSidebarCollapsed ? (lang === 'ar' ? 'تذاكر الشكاوى والدعم' : 'Talepler') : undefined}
-                    >
-                      <div className="flex items-center gap-2 truncate min-w-0">
-                        <span className="w-4 flex items-center justify-center shrink-0 text-slate-400">
-                          <i className="fas fa-ticket-alt text-xs"></i>
-                        </span>
-                        {!isSidebarCollapsed && <span>{lang === 'ar' ? 'تذاكر الشكاوى والدعم' : 'Destek Talepleri'}</span>}
-                      </div>
-                      {!isSidebarCollapsed && (
-                        <span className={`text-[10px] px-2 py-0.2 rounded-full font-mono font-bold ${activeTab === 'complaints' ? 'bg-orange-100 text-orange-700' : 'bg-slate-100 text-slate-500'}`}>
+                    {renderSidebarNavItem({
+                      tab: 'complaints',
+                      isActive: activeTab === 'complaints',
+                      iconClass: 'fa-ticket-alt',
+                      labelAr: 'تذاكر الشكاوى والدعم',
+                      labelTr: 'Destek Talepleri',
+                      badge: (
+                        <span className={`text-[11px] font-mono tabular-nums font-semibold ${activeTab === 'complaints' ? 'text-orange-700' : 'text-zinc-400'}`}>
                           {openComplaintsCount}
                         </span>
-                      )}
-                    </button>
+                      ),
+                    })}
 
-                    {/* 3. سجل الإشعارات الحية والتنبيهات */}
-                    <button
-                      type="button"
-                      onClick={() => navigateToTab('live_notifications')}
-                      className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs transition-all cursor-pointer ${
-                        activeTab === 'live_notifications' 
-                          ? 'rtl:border-r-3 ltr:border-l-3 border-orange-500 text-orange-600 bg-orange-50/60 font-black' 
-                          : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50 font-medium border-s-3 border-transparent'
-                      }`}
-                      title={isSidebarCollapsed ? (lang === 'ar' ? 'سجل الإشعارات والتنبيهات' : 'Bildirimler') : undefined}
-                    >
-                      <div className="flex items-center gap-2 truncate min-w-0">
-                        <span className="w-4 flex items-center justify-center shrink-0 text-amber-500">
-                          <i className="fas fa-bell text-xs"></i>
-                        </span>
-                        {!isSidebarCollapsed && <span>{lang === 'ar' ? 'سجل الإشعارات والتنبيهات' : 'Canlı Bildirimler'}</span>}
-                      </div>
-                      {!isSidebarCollapsed && (
-                        <span className="text-[11px] font-bold px-1.5 py-0.2 rounded-full bg-amber-100 text-amber-800">
-                          {lang === 'ar' ? 'مباشر' : 'Canlı'}
-                        </span>
-                      )}
-                    </button>
+                    {renderSidebarNavItem({
+                      tab: 'live_notifications',
+                      isActive: activeTab === 'live_notifications',
+                      iconClass: 'fa-bell',
+                      labelAr: 'سجل الإشعارات والتنبيهات',
+                      labelTr: 'Canlı Bildirimler',
+                    })}
                   </div>
                 )}
               </div>
             )}
 
-            <div className="h-px bg-slate-200/80 my-1.5"></div>
+            <div className="h-px bg-zinc-100 my-2"></div>
 
             {/* ⚙️ Group 6: النظام والإعدادات (System) */}
             {(hasPermission(currentUser, 'users.read') || hasPermission(currentUser, 'users.write') || hasPermission(currentUser, 'settings.write')) && (
-              <div className="space-y-1 my-1">
+              <div className="space-y-0.5 py-0.5">
                 <button
                   type="button"
                   onClick={() => toggleSection('system')}
-                  className="w-full flex items-center justify-between py-2 px-2.5 my-0.5 text-xs font-black uppercase tracking-wide text-brand-strong bg-brand-soft hover:bg-orange-100/90 border rtl:border-r-4 ltr:border-l-4 border-brand rounded-xl shadow-2xs cursor-pointer transition"
+                  className="w-full flex items-center justify-between py-1.5 px-2.5 text-[11px] font-bold tracking-wide text-zinc-500 hover:text-zinc-900 hover:bg-zinc-50 rounded-lg cursor-pointer transition-colors"
                 >
                   <span className="flex items-center gap-2 truncate min-w-0">
-                    <span className="w-5 h-5 rounded-lg bg-brand text-white flex items-center justify-center shrink-0 shadow-2xs">
-                      <i className="fas fa-cog text-[11px]"></i>
-                    </span>
-                    {!isSidebarCollapsed && <span>{lang === 'ar' ? 'النظام والإعدادات' : 'Sistem'}</span>}
+                    <i className="fas fa-cog text-[11px] text-zinc-400 w-4 text-center shrink-0"></i>
+                    {!isSidebarCollapsed && <span className="truncate">{lang === 'ar' ? 'النظام والإعدادات' : 'Sistem'}</span>}
                   </span>
                   {!isSidebarCollapsed && (
-                    <i className={`fas fa-chevron-down text-[11px] text-brand-strong transition-transform ${openSections.system ? 'rotate-180' : ''}`}></i>
+                    <i className={`fas fa-chevron-down text-[10px] text-zinc-400 transition-transform duration-150 ${openSections.system ? 'rotate-180' : ''}`}></i>
                   )}
                 </button>
 
                 {(openSections.system || isSidebarCollapsed) && (
-                  <div className="space-y-0.5 ps-2 rtl:border-r-2 ltr:border-l-2 border-orange-200/60 my-1">
-                    {/* إعدادات العملات والصرف */}
-                    <button
-                      type="button"
-                      onClick={() => navigateToTab('currency_hub')}
-                      className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs transition-all cursor-pointer ${
-                        activeTab === 'currency_hub' 
-                          ? 'rtl:border-r-3 ltr:border-l-3 border-orange-500 text-orange-600 bg-orange-50/60 font-black' 
-                          : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50 font-medium border-s-3 border-transparent'
-                      }`}
-                      title={isSidebarCollapsed ? (lang === 'ar' ? 'إعدادات العملات والصرف' : 'Döviz Hub') : undefined}
-                    >
-                      <div className="flex items-center gap-2 truncate min-w-0">
-                        <span className="w-4 flex items-center justify-center shrink-0 text-slate-400">
-                          <LucideCoins className="w-3.5 h-3.5" />
-                        </span>
-                        {!isSidebarCollapsed && <span>{lang === 'ar' ? 'إعدادات العملات والصرف' : 'Döviz & Kurlar'}</span>}
-                      </div>
-                    </button>
+                  <div className="space-y-0.5 pt-0.5">
+                    {renderSidebarNavItem({
+                      tab: 'currency_hub',
+                      isActive: activeTab === 'currency_hub',
+                      customIcon: (
+                        <LucideCoins className={`w-3.5 h-3.5 ${activeTab === 'currency_hub' ? 'text-orange-600' : 'text-zinc-400'}`} />
+                      ),
+                      labelAr: 'إعدادات العملات والصرف',
+                      labelTr: 'Döviz & Kurlar',
+                    })}
 
-                    {/* المستخدمون والصلاحيات */}
-                    {hasPermission(currentUser, 'users.read') && (
-                      <button
-                        type="button"
-                        onClick={() => navigateToTab('employees_management')}
-                        className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs transition-all cursor-pointer ${
-                          activeTab === 'employees_management' 
-                            ? 'rtl:border-r-3 ltr:border-l-3 border-orange-500 text-orange-600 bg-orange-50/60 font-black' 
-                            : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50 font-medium border-s-3 border-transparent'
-                        }`}
-                        title={isSidebarCollapsed ? (lang === 'ar' ? 'المستخدمون والصلاحيات' : 'Kullanıcılar') : undefined}
-                      >
-                        <div className="flex items-center gap-2 truncate min-w-0">
-                          <span className="w-4 flex items-center justify-center shrink-0 text-slate-400">
-                            <i className="fas fa-user-friends text-xs"></i>
-                          </span>
-                          {!isSidebarCollapsed && <span>{lang === 'ar' ? 'المستخدمون والصلاحيات' : 'Kullanıcılar'}</span>}
-                        </div>
-                      </button>
-                    )}
+                    {hasPermission(currentUser, 'users.read') &&
+                      renderSidebarNavItem({
+                        tab: 'employees_management',
+                        isActive: activeTab === 'employees_management',
+                        iconClass: 'fa-user-friends',
+                        labelAr: 'المستخدمون والصلاحيات',
+                        labelTr: 'Kullanıcılar',
+                      })}
 
-                    {/* إدارة API ومفاتيح الخدمات */}
-                    {hasPermission(currentUser, 'settings.write') && (
-                      <button
-                        type="button"
-                        onClick={() => navigateToTab('api_vault')}
-                        className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs transition-all cursor-pointer ${
-                          activeTab === 'api_vault' 
-                            ? 'rtl:border-r-3 ltr:border-l-3 border-orange-500 text-orange-600 bg-orange-50/60 font-black' 
-                            : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50 font-medium border-s-3 border-transparent'
-                        }`}
-                        title={isSidebarCollapsed ? (lang === 'ar' ? 'مفاتيح الـ API والتكاملات' : 'API') : undefined}
-                      >
-                        <div className="flex items-center gap-2 truncate min-w-0">
-                          <span className="w-4 flex items-center justify-center shrink-0 text-slate-400">
-                            <i className="fas fa-key text-xs"></i>
-                          </span>
-                          {!isSidebarCollapsed && <span>{lang === 'ar' ? 'مفاتيح الـ API' : 'API'}</span>}
-                        </div>
-                      </button>
-                    )}
+                    {hasPermission(currentUser, 'settings.write') &&
+                      renderSidebarNavItem({
+                        tab: 'api_vault',
+                        isActive: activeTab === 'api_vault',
+                        iconClass: 'fa-key',
+                        labelAr: 'مفاتيح الـ API',
+                        labelTr: 'API',
+                      })}
 
-                    {/* طلبات تجديد SaaS */}
-                    {hasPermission(currentUser, 'settings.write') && (
-                      <button
-                        type="button"
-                        onClick={() => navigateToTab('subscription_requests')}
-                        className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs transition-all cursor-pointer ${
-                          activeTab === 'subscription_requests' 
-                            ? 'rtl:border-r-3 ltr:border-l-3 border-orange-500 text-orange-600 bg-orange-50/60 font-black' 
-                            : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50 font-medium border-s-3 border-transparent'
-                        }`}
-                        title={isSidebarCollapsed ? (lang === 'ar' ? 'طلبات تجديد SaaS' : 'SaaS') : undefined}
-                      >
-                        <div className="flex items-center gap-2 truncate min-w-0">
-                          <span className="w-4 flex items-center justify-center shrink-0 text-slate-400">
-                            <i className="fas fa-calendar-check text-xs"></i>
-                          </span>
-                          {!isSidebarCollapsed && <span>{lang === 'ar' ? 'طلبات SaaS' : 'SaaS'}</span>}
-                        </div>
-                      </button>
-                    )}
+                    {hasPermission(currentUser, 'settings.write') &&
+                      renderSidebarNavItem({
+                        tab: 'telegram_settings',
+                        isActive: activeTab === 'telegram_settings',
+                        customIcon: (
+                          <i className={`fab fa-telegram-plane text-xs ${activeTab === 'telegram_settings' ? 'text-orange-600' : 'text-sky-500'}`}></i>
+                        ),
+                        labelAr: 'إعدادات بوت تيليجرام',
+                        labelTr: 'Telegram Bot',
+                      })}
 
-                    {/* مزامنة المواقع الفرعية */}
-                    {hasPermission(currentUser, 'settings.write') && (
-                      <button
-                        type="button"
-                        onClick={() => navigateToTab('subsite_sync')}
-                        className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs transition-all cursor-pointer ${
-                          activeTab === 'subsite_sync' 
-                            ? 'rtl:border-r-3 ltr:border-l-3 border-orange-500 text-orange-600 bg-orange-50/60 font-black' 
-                            : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50 font-medium border-s-3 border-transparent'
-                        }`}
-                        title={isSidebarCollapsed ? (lang === 'ar' ? 'المواقع الفرعية والربط' : 'Alt Siteler') : undefined}
-                      >
-                        <div className="flex items-center gap-2 truncate min-w-0">
-                          <span className="w-4 flex items-center justify-center shrink-0 text-slate-400">
-                            <i className="fas fa-network-wired text-xs"></i>
-                          </span>
-                          {!isSidebarCollapsed && <span>{lang === 'ar' ? 'المواقع الفرعية والربط' : 'Alt Siteler'}</span>}
-                        </div>
-                      </button>
-                    )}
+                    {hasPermission(currentUser, 'settings.write') &&
+                      renderSidebarNavItem({
+                        tab: 'firestore_quota',
+                        isActive: activeTab === 'firestore_quota',
+                        iconClass: 'fa-database',
+                        labelAr: 'حصة قاعدة البيانات',
+                        labelTr: 'Veritabanı Kotası',
+                      })}
 
-                    {/* الإعدادات العامة */}
-                    {hasPermission(currentUser, 'settings.write') && (
-                      <button
-                        type="button"
-                        onClick={() => navigateToTab('system_settings')}
-                        className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs transition-all cursor-pointer ${
-                          activeTab === 'system_settings' 
-                            ? 'rtl:border-r-3 ltr:border-l-3 border-orange-500 text-orange-600 bg-orange-50/60 font-black' 
-                            : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50 font-medium border-s-3 border-transparent'
-                        }`}
-                        title={isSidebarCollapsed ? (lang === 'ar' ? 'إعدادات الموقع والمتجر' : 'Ayarlar') : undefined}
-                      >
-                        <div className="flex items-center gap-2 truncate min-w-0">
-                          <span className="w-4 flex items-center justify-center shrink-0 text-slate-400">
-                            <i className="fas fa-sliders-h text-xs"></i>
-                          </span>
-                          {!isSidebarCollapsed && <span>{lang === 'ar' ? 'إعدادات المتجر' : 'Ayarlar'}</span>}
-                        </div>
-                      </button>
-                    )}
+                    {hasPermission(currentUser, 'settings.write') &&
+                      renderSidebarNavItem({
+                        tab: 'brand_studio',
+                        isActive: activeTab === 'brand_studio',
+                        customIcon: (
+                          <i className={`fas fa-crown text-xs ${activeTab === 'brand_studio' ? 'text-orange-600' : 'text-amber-500'}`}></i>
+                        ),
+                        labelAr: 'معرض الهوية واللوغو',
+                        labelTr: 'Marka & Logo Stüdyosu',
+                      })}
 
-                    {/* سجل تدقيق العمليات (Audit Logs) */}
-                    {hasPermission(currentUser, 'settings.write') && (
-                      <button
-                        type="button"
-                        onClick={() => navigateToTab('system_logs')}
-                        className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs transition-all cursor-pointer ${
-                          activeTab === 'system_logs' 
-                            ? 'rtl:border-r-3 ltr:border-l-3 border-orange-500 text-orange-600 bg-orange-50/60 font-black' 
-                            : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50 font-medium border-s-3 border-transparent'
-                        }`}
-                        title={isSidebarCollapsed ? (lang === 'ar' ? 'سجل العمليات والتدقيق' : 'Denetim') : undefined}
-                      >
-                        <div className="flex items-center gap-2 truncate min-w-0">
-                          <span className="w-4 flex items-center justify-center shrink-0 text-slate-400">
-                            <i className="fas fa-history text-xs"></i>
-                          </span>
-                          {!isSidebarCollapsed && <span>{lang === 'ar' ? 'سجل العمليات (Audit)' : 'Denetim'}</span>}
-                        </div>
-                      </button>
-                    )}
+                    {hasPermission(currentUser, 'settings.write') &&
+                      renderSidebarNavItem({
+                        tab: 'subscription_requests',
+                        isActive: activeTab === 'subscription_requests',
+                        iconClass: 'fa-calendar-check',
+                        labelAr: 'طلبات SaaS',
+                        labelTr: 'SaaS',
+                      })}
+
+                    {hasPermission(currentUser, 'settings.write') &&
+                      renderSidebarNavItem({
+                        tab: 'subsite_sync',
+                        isActive: activeTab === 'subsite_sync',
+                        iconClass: 'fa-network-wired',
+                        labelAr: 'المواقع الفرعية والربط',
+                        labelTr: 'Alt Siteler',
+                      })}
+
+                    {hasPermission(currentUser, 'settings.write') &&
+                      renderSidebarNavItem({
+                        tab: 'system_settings',
+                        isActive: activeTab === 'system_settings',
+                        iconClass: 'fa-sliders-h',
+                        labelAr: 'إعدادات المتجر',
+                        labelTr: 'Ayarlar',
+                      })}
+
+                    {hasPermission(currentUser, 'settings.write') &&
+                      renderSidebarNavItem({
+                        tab: 'system_logs',
+                        isActive: activeTab === 'system_logs',
+                        iconClass: 'fa-history',
+                        labelAr: 'سجل العمليات (Audit)',
+                        labelTr: 'Denetim',
+                      })}
                   </div>
                 )}
               </div>
             )}
-
           </div>
 
           {/* Compact Sidebar Footer: Clean Launch Shortcut + Storefront Exit */}
-          <div className="mt-3 pt-2.5 border-t border-slate-100 space-y-1.5">
+          <div className="mt-4 pt-3 border-t border-zinc-100 space-y-1.5">
             {!isSidebarCollapsed && (currentUser?.role === 'super_admin' || currentUser?.role === 'admin' || currentUser?.isAdmin) && (
               <button
                 type="button"
                 onClick={handleOpenCleanLaunchPurge}
-                className="w-full flex items-center justify-between px-3 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200/80 text-rose-700 text-[11px] font-bold transition cursor-pointer"
+                className="w-full flex items-center justify-between px-3 py-2 rounded-xl bg-white hover:bg-rose-50 border border-zinc-200/80 hover:border-rose-200 text-rose-700 text-xs font-semibold transition-colors cursor-pointer"
                 title={lang === 'ar' ? 'حذف طلبات وبيانات التجربة والبدء من الصفر' : 'Deneme Verilerini Sıfırla'}
               >
                 <span className="flex items-center gap-2 truncate">
-                  <i className="fas fa-broom text-xs shrink-0"></i>
+                  <i className="fas fa-broom text-[11px] shrink-0"></i>
                   <span className="truncate">{lang === 'ar' ? 'تصفير بيانات التجربة' : 'Deneme Verisini Sıfırla'}</span>
                 </span>
-                <span className="text-[10px] font-mono bg-white/90 px-1.5 py-0.5 rounded border border-rose-200 text-rose-600 shrink-0">0</span>
               </button>
             )}
             <button
               type="button"
               onClick={() => setPage('home')}
-              className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200/80 text-slate-700 text-[11px] font-bold transition cursor-pointer"
+              className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl bg-zinc-100 hover:bg-zinc-200/80 text-zinc-800 text-xs font-semibold transition-colors cursor-pointer"
               title={lang === 'ar' ? 'العودة للمتجر الرئيسي' : 'Mağazaya Dön'}
             >
-              <i className="fas fa-store text-xs text-orange-500"></i>
+              <i className="fas fa-store text-xs text-zinc-500"></i>
               {!isSidebarCollapsed && <span>{lang === 'ar' ? 'العودة إلى المتجر' : 'Mağazaya Dön'}</span>}
             </button>
           </div>
         </aside>
 
         {/* Main Content Area */}
-        <main className="flex-1 w-full min-w-0 overflow-x-hidden">
+        <div className="flex-1 w-full min-w-0 overflow-x-hidden">
 
           {/* 🧭 Single Unified Compact ERP Header & Breadcrumb Bar */}
-          <div className="flex flex-wrap items-center justify-between gap-2 bg-white border border-slate-200/80 rounded-2xl px-3 sm:px-4 py-2 mb-3.5 shadow-2xs">
-            <div className="flex items-center gap-2 text-xs font-bold text-slate-700 flex-wrap min-w-0">
+          <div className="admin-topbar relative z-30 flex flex-wrap items-center justify-between gap-3 bg-white/90 backdrop-blur-md border border-zinc-200/80 rounded-2xl px-4 py-2.5 mb-5 shadow-[0_1px_2px_rgba(24,24,27,0.03)]">
+            <div className="flex items-center gap-2 text-xs text-zinc-600 flex-wrap min-w-0">
               <button 
                 type="button"
                 onClick={() => setIsMobileSidebarOpen(true)}
-                className="lg:hidden h-8 px-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl transition flex items-center gap-1.5 cursor-pointer"
+                className="lg:hidden h-8 px-2.5 bg-zinc-100 hover:bg-zinc-200 text-zinc-800 text-xs font-semibold rounded-xl transition-colors flex items-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap"
               >
-                <i className="fas fa-bars text-orange-500"></i>
+                <i className="fas fa-bars text-zinc-600"></i>
                 <span>{lang === 'ar' ? 'القائمة' : 'Menü'}</span>
               </button>
+              {activeTab !== 'dashboard' && (
+                <button
+                  type="button"
+                  onClick={handleGoBackTab}
+                  className="h-7 px-2.5 rounded-lg bg-zinc-100 hover:bg-orange-50 border border-zinc-200/80 hover:border-orange-200 text-zinc-700 hover:text-orange-700 text-[11px] font-bold transition-colors flex items-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap"
+                  title={lang === 'ar' ? 'رجوع للصفحة السابقة' : 'Önceki sayfaya dön'}
+                >
+                  <i className={`fas fa-arrow-${lang === 'ar' ? 'right' : 'left'} text-[10px]`}></i>
+                  <span>{lang === 'ar' ? 'رجوع' : 'Geri'}</span>
+                </button>
+              )}
               <button 
                 type="button"
                 onClick={() => {
+                  setIsBreadcrumbGroupMenuOpen(false);
                   setActiveTab('dashboard');
                   setProductSubView('catalog');
                   setResetProductEditorTrigger(prev => prev + 1);
@@ -4264,44 +4170,106 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
                     window.history.pushState({ adminTab: 'dashboard', page: 'admin' }, '', '#/admin');
                   } catch (_) {}
                 }} 
-                className="hover:text-orange-600 flex items-center gap-1.5 transition text-slate-800 font-extrabold cursor-pointer"
+                className={`hover:text-zinc-950 flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap px-1.5 py-1 rounded-lg hover:bg-zinc-100/80 ${
+                  activeTab === 'dashboard' ? 'text-zinc-950 font-bold' : 'text-zinc-500 font-medium'
+                }`}
               >
-                <i className="fas fa-home text-orange-500 text-xs"></i>
+                <i className={`fas fa-home text-xs ${activeTab === 'dashboard' ? 'text-orange-600' : 'text-zinc-400'}`}></i>
                 <span>{lang === 'ar' ? 'الرئيسية' : 'Ana Sayfa'}</span>
               </button>
-              {activeTab !== 'dashboard' && (
-                <>
-                  <i className="fas fa-chevron-left text-[10px] text-slate-300 rtl:rotate-0 ltr:rotate-180"></i>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      handleCategoryBreadcrumbClick(activeTab);
-                      setProductSubView('catalog');
-                      setResetProductEditorTrigger(prev => prev + 1);
-                    }}
-                    className="hover:text-orange-600 font-medium text-slate-500 transition cursor-pointer"
-                  >
-                    {getTabCategoryName(activeTab, lang)}
-                  </button>
-                  <i className="fas fa-chevron-left text-[10px] text-slate-300 rtl:rotate-0 ltr:rotate-180"></i>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (activeTab === 'products') {
-                        setProductSubView('catalog');
-                        setResetProductEditorTrigger(prev => prev + 1);
-                      }
-                    }}
-                    className="hover:text-orange-700 text-orange-600 font-extrabold transition cursor-pointer flex items-center gap-1"
-                  >
-                    <span>{getTabLabel(activeTab, productSubView, lang)}</span>
-                  </button>
-                </>
-              )}
+              {activeTab !== 'dashboard' && (() => {
+                const groupCfg = getBreadcrumbGroupConfig(activeTab, lang);
+                return (
+                  <>
+                    <i className="fas fa-chevron-left text-[10px] text-zinc-300 rtl:rotate-0 ltr:rotate-180"></i>
+                    <div ref={breadcrumbMenuRef} className="relative">
+                      <button
+                        type="button"
+                        onClick={() => handleCategoryBreadcrumbClick(activeTab)}
+                        className={`flex items-center gap-1.5 px-2 py-1 rounded-lg font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                          isBreadcrumbGroupMenuOpen
+                            ? 'bg-orange-50 text-orange-700 border border-orange-200'
+                            : 'text-zinc-600 hover:text-orange-700 hover:bg-orange-50/70'
+                        }`}
+                        title={lang === 'ar' ? 'اضغط للتنقل بين أقسام هذه المجموعة' : 'Bu gruptaki bölümler arasında geç'}
+                      >
+                        <span>{groupCfg.label}</span>
+                        <i className={`fas fa-chevron-down text-[9px] transition-transform ${isBreadcrumbGroupMenuOpen ? 'rotate-180 text-orange-600' : 'text-zinc-400'}`}></i>
+                      </button>
+
+                      {isBreadcrumbGroupMenuOpen && (
+                        <div className="absolute top-full start-0 mt-1.5 w-60 bg-white border border-zinc-200 rounded-xl shadow-xl py-1.5 z-50 animate-fade-in">
+                          <div className="px-3 py-1.5 border-b border-zinc-100 flex items-center justify-between">
+                            <span className="text-[10px] font-extrabold text-zinc-400">
+                              {groupCfg.label}
+                            </span>
+                            {activeTab !== groupCfg.defaultTab && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  navigateToTab(groupCfg.defaultTab, groupCfg.defaultTab === 'products' ? 'catalog' : undefined);
+                                  setIsBreadcrumbGroupMenuOpen(false);
+                                }}
+                                className="text-[10px] font-bold text-orange-600 hover:text-orange-700 cursor-pointer"
+                              >
+                                {lang === 'ar' ? 'القسم الرئيسي ↵' : 'Ana Bölüm ↵'}
+                              </button>
+                            )}
+                          </div>
+                          <div className="max-h-72 overflow-y-auto py-1">
+                            {groupCfg.items.map((item: any) => {
+                              const isCurrent = item.subView
+                                ? activeTab === item.tab && productSubView === item.subView
+                                : activeTab === item.tab;
+                              return (
+                                <button
+                                  key={`${item.tab}-${item.subView || ''}`}
+                                  type="button"
+                                  onClick={() => {
+                                    navigateToTab(item.tab, item.subView);
+                                    setResetProductEditorTrigger((prev) => prev + 1);
+                                    setIsBreadcrumbGroupMenuOpen(false);
+                                  }}
+                                  className={`w-full text-start px-3 py-2 text-xs flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                                    isCurrent
+                                      ? 'bg-orange-50 text-orange-700 font-bold'
+                                      : 'text-zinc-700 hover:bg-zinc-50 hover:text-zinc-950 font-medium'
+                                  }`}
+                                >
+                                  <span className="flex items-center gap-2 truncate">
+                                    <i className={`fas ${item.icon} text-[11px] w-4 text-center ${isCurrent ? 'text-orange-600' : 'text-zinc-400'}`}></i>
+                                    <span className="truncate">{item.label}</span>
+                                  </span>
+                                  {isCurrent && <i className="fas fa-check text-[10px] text-orange-600 shrink-0"></i>}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                    <i className="fas fa-chevron-left text-[10px] text-zinc-300 rtl:rotate-0 ltr:rotate-180"></i>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (activeTab === 'products') {
+                          setProductSubView('catalog');
+                          setResetProductEditorTrigger(prev => prev + 1);
+                        } else {
+                          window.scrollTo({ top: 0, behavior: 'smooth' });
+                        }
+                      }}
+                      className="text-zinc-950 font-bold transition-colors cursor-pointer flex items-center gap-1 whitespace-nowrap"
+                    >
+                      <span>{getTabLabel(activeTab, productSubView, lang)}</span>
+                    </button>
+                  </>
+                );
+              })()}
             </div>
 
             <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
-              <React.Suspense fallback={<div className="w-8 h-8 rounded-xl bg-slate-100 flex items-center justify-center text-slate-400"><i className="fas fa-bell text-xs"></i></div>}>
+              <React.Suspense fallback={<div className="w-8 h-8 rounded-xl bg-zinc-50 border border-zinc-200/70 flex items-center justify-center text-zinc-400"><i className="fas fa-bell text-xs"></i></div>}>
                 <AdminNotificationCenter 
                   orders={orders} 
                   users={users} 
@@ -4326,7 +4294,7 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
               <button
                 type="button"
                 onClick={handleExportMasterBusinessBackupXLSX}
-                className="w-8 h-8 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center text-xs transition cursor-pointer"
+                className="w-8 h-8 rounded-xl bg-zinc-50 hover:bg-zinc-100 border border-zinc-200/70 text-zinc-600 hover:text-zinc-950 flex items-center justify-center text-xs transition-colors cursor-pointer"
                 title={lang === 'ar' ? 'تصدير إكسل 5 في 1' : '5-in-1 Excel İndir'}
               >
                 <i className="fas fa-file-excel text-emerald-700 text-xs"></i>
@@ -4335,7 +4303,7 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
               <button
                 type="button"
                 onClick={() => setActiveTab('system_logs')}
-                className="w-8 h-8 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center text-xs transition cursor-pointer"
+                className="w-8 h-8 rounded-xl bg-zinc-50 hover:bg-zinc-100 border border-zinc-200/70 text-zinc-600 hover:text-zinc-950 flex items-center justify-center text-xs transition-colors cursor-pointer"
                 title={lang === 'ar' ? 'سجلات النظام والتدقيق' : 'Sistem Kayıtları'}
               >
                 <i className="fas fa-book-open text-xs"></i>
@@ -4347,7 +4315,7 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
                   const newL = lang === 'ar' ? 'tr' : 'ar';
                   window.dispatchEvent(new CustomEvent('alaa-lang-changed', { detail: newL }));
                 }}
-                className="w-8 h-8 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 flex items-center justify-center text-[11px] font-extrabold font-mono transition cursor-pointer"
+                className="w-8 h-8 rounded-xl bg-zinc-50 hover:bg-zinc-100 border border-zinc-200/70 text-zinc-800 flex items-center justify-center text-[11px] font-bold font-mono transition-colors cursor-pointer"
                 title={lang === 'ar' ? 'تغيير اللغة' : 'Dil Değiştir'}
               >
                 {lang === 'ar' ? 'TR' : 'AR'}
@@ -4356,7 +4324,7 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
               <button
                 type="button"
                 onClick={() => setPage('home')}
-                className="h-8 px-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white flex items-center gap-1.5 text-[11px] font-bold transition cursor-pointer"
+                className="h-8 px-3 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-white flex items-center gap-1.5 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
                 title={lang === 'ar' ? 'العودة للمتجر الرئيسي' : 'Mağazaya Dön'}
               >
                 <i className="fas fa-external-link-alt text-[10px]"></i>
@@ -4367,7 +4335,7 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
 
           {/* Mobile Admin Navigation Header Bar */}
           {activeTab !== 'dashboard' && (
-            <div className="lg:hidden flex items-center justify-between bg-white border border-slate-200/90 rounded-2xl p-3 mb-4 shadow-2xs">
+            <div className="lg:hidden flex items-center justify-between bg-white border border-zinc-200/80 rounded-2xl p-3 mb-4 shadow-[0_1px_2px_rgba(24,24,27,0.03)]">
               <button
                 type="button"
                 onClick={() => {
@@ -4376,15 +4344,15 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
                     window.history.pushState({ adminTab: 'dashboard', page: 'admin' }, '', '#/admin');
                   } catch (_) {}
                 }}
-                className="inline-flex items-center gap-2 text-xs font-black text-slate-800 hover:text-orange-600 bg-slate-100 hover:bg-slate-200 px-3 py-1.5 rounded-xl transition active:scale-95 cursor-pointer"
+                className="inline-flex items-center gap-2 text-xs font-semibold text-zinc-800 hover:text-zinc-950 bg-zinc-100 hover:bg-zinc-200 px-3 py-1.5 rounded-xl transition-colors cursor-pointer whitespace-nowrap"
               >
-                <i className={`fas ${lang === 'ar' ? 'fa-arrow-right' : 'fa-arrow-left'} text-xs text-orange-500`}></i>
+                <i className={`fas ${lang === 'ar' ? 'fa-arrow-right' : 'fa-arrow-left'} text-xs text-zinc-500`}></i>
                 <span>{lang === 'ar' ? 'الرئيسية' : 'Ana Panel'}</span>
               </button>
               <button
                 type="button"
                 onClick={() => setIsMobileSidebarOpen(true)}
-                className="inline-flex items-center gap-1.5 text-xs font-black text-orange-600 bg-orange-50 hover:bg-orange-100 border border-orange-200 px-3 py-1.5 rounded-xl transition active:scale-95 cursor-pointer"
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-orange-800 bg-orange-50 hover:bg-orange-100 border border-orange-200/80 px-3 py-1.5 rounded-xl transition-colors cursor-pointer whitespace-nowrap"
               >
                 <i className="fas fa-bars text-xs"></i>
                 <span>{lang === 'ar' ? 'القائمة الإدارية' : 'Menü'}</span>
@@ -4442,59 +4410,60 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
             <AdminTabErrorBoundary tabName="kanban">
             <div className="space-y-6 animate-fade-in">
               {/* Executive Header Banner */}
-              <div className="bg-gradient-to-r from-slate-900 via-slate-800 to-slate-950 text-white rounded-3xl p-5 sm:p-6 shadow-xl border border-slate-700/80 flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
-                <div className="space-y-1 text-start">
-                  <div className="flex items-center gap-2">
-                    <span className="p-2 bg-amber-500 text-slate-950 rounded-2xl font-black flex items-center justify-center shadow-md">
-                      <i className="fas fa-tasks text-base"></i>
-                    </span>
-                    <h3 className="text-lg font-black text-white">
-                      {lang === 'ar' ? 'متابعة وتنفيذ مراحل الإنتاج والورشة 🏭' : 'Üretim ve Atölye Süreç Yönetimi 🏭'}
-                    </h3>
+              <div className="bg-white text-zinc-900 rounded-2xl p-5 shadow-[0_1px_2px_rgba(24,24,27,0.03)] border border-zinc-200/80 flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+                <div className="flex items-start gap-3.5 text-start">
+                  <span className="w-10 h-10 bg-zinc-900 text-orange-400 rounded-xl flex items-center justify-center shrink-0">
+                    <i className="fas fa-tasks text-sm"></i>
+                  </span>
+                  <div className="space-y-0.5">
+                    <h2 className="text-base font-bold text-zinc-950 tracking-tight">
+                      {lang === 'ar' ? 'متابعة وتنفيذ مراحل الإنتاج والورشة' : 'Üretim ve Atölye Süreç Yönetimi'}
+                    </h2>
+                    <p className="text-zinc-500 text-xs max-w-2xl leading-relaxed">
+                      {lang === 'ar'
+                        ? 'متابعة وإدارة حالة الطلبيات خطوة بخطوة بوضوح وسرعة.'
+                        : 'Sipariş durumlarını adım adım, tek tıkla kolayca güncelleyin ve takip edin.'}
+                    </p>
                   </div>
-                  <p className="text-slate-300 text-xs max-w-2xl leading-relaxed">
-                    {lang === 'ar'
-                      ? 'متابعة وإدارة حالة الطلبيات خطوة بخطوة بكل سهولة وبساطة بضغطة زر واحدة بدون تعقيد.'
-                      : 'Sipariş durumlarını adım adım, tek tıkla kolayca güncelleyin ve takip edin.'}
-                  </p>
                 </div>
 
                 {/* View Switcher Controls */}
                 <div className="flex items-center gap-2 flex-wrap">
-                  <div className="bg-slate-800/90 p-1 rounded-2xl border border-slate-700/80 flex items-center gap-1 shadow-inner">
+                  <div className="bg-zinc-100 p-1 rounded-xl border border-zinc-200/70 flex items-center gap-1">
                     <button
                       type="button"
                       onClick={() => setProductionViewMode('workflow_list')}
-                      className={`px-3.5 py-1.5 rounded-xl text-xs font-black transition-all cursor-pointer flex items-center gap-1.5 ${
+                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5 whitespace-nowrap ${
                         productionViewMode === 'workflow_list'
-                          ? 'bg-amber-500 text-slate-950 shadow-sm'
-                          : 'text-slate-300 hover:text-white hover:bg-slate-700/50'
+                          ? 'bg-white text-zinc-950 shadow-[0_1px_2px_rgba(24,24,27,0.08)]'
+                          : 'text-zinc-600 hover:text-zinc-950'
                       }`}
                     >
                       <i className="fas fa-list-ul text-xs"></i>
-                      <span>{lang === 'ar' ? 'جدول المتابعة المباشر 📋' : 'Süreç Listesi 📋'}</span>
+                      <span>{lang === 'ar' ? 'جدول المتابعة' : 'Süreç Listesi'}</span>
                     </button>
                     <button
                       type="button"
                       onClick={() => setProductionViewMode('kanban')}
-                      className={`px-3.5 py-1.5 rounded-xl text-xs font-black transition-all cursor-pointer flex items-center gap-1.5 ${
+                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5 whitespace-nowrap ${
                         productionViewMode === 'kanban'
-                          ? 'bg-amber-500 text-slate-950 shadow-sm'
-                          : 'text-slate-300 hover:text-white hover:bg-slate-700/50'
+                          ? 'bg-white text-zinc-950 shadow-[0_1px_2px_rgba(24,24,27,0.08)]'
+                          : 'text-zinc-600 hover:text-zinc-950'
                       }`}
                     >
                       <i className="fas fa-columns text-xs"></i>
-                      <span>{lang === 'ar' ? 'أعمدة Kanban 📊' : 'Kanban Panosu 📊'}</span>
+                      <span>{lang === 'ar' ? 'أعمدة Kanban' : 'Kanban Panosu'}</span>
                     </button>
                   </div>
 
                   <button
+                    type="button"
                     onClick={handleExportOrdersCSV}
-                    className="bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-xs px-3.5 py-2 rounded-xl transition flex items-center gap-1.5 shadow-md cursor-pointer"
+                    className="bg-zinc-900 hover:bg-zinc-800 text-white font-semibold text-xs px-3.5 py-2 rounded-xl transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
                     title={lang === 'ar' ? 'تصدير شيت إكسل كامل' : 'Excel CSV'}
                   >
-                    <i className="fas fa-file-excel"></i>
-                    <span>{lang === 'ar' ? 'إكسل 📊' : 'Excel'}</span>
+                    <i className="fas fa-file-excel text-emerald-400"></i>
+                    <span>{lang === 'ar' ? 'تصدير إكسل' : 'Excel'}</span>
                   </button>
                 </div>
               </div>
@@ -4875,7 +4844,7 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
                       </div>
 
                       {/* Orders List in Column */}
-                      <div className="space-y-3 flex-1 overflow-y-auto max-h-[72vh] pr-1 no-scrollbar">
+                      <div className="space-y-3 flex-1 overflow-y-auto max-h-[72vh] pe-1 no-scrollbar">
                         {stageOrders.length === 0 ? (
                           <div className="h-36 flex flex-col items-center justify-center text-slate-400 text-center p-4 bg-white/60 border border-dashed border-slate-200/80 rounded-xl space-y-1">
                             <div className="w-8 h-8 rounded-full bg-slate-100 flex items-center justify-center text-slate-400 text-xs">
@@ -5154,7 +5123,7 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
                     placeholder={lang === 'ar' ? 'ابحث باسم الزبون، رقم الطلب، أو الهاتف...' : 'Müşteri adı, sipariş no veya telefon ara...'}
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    className="w-full text-xs pr-10 pl-4 py-3 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 transition-all"
+                    className="w-full text-xs pe-10 ps-4 py-3 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 transition-all"
                   />
                 </div>
 
@@ -5431,7 +5400,7 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
                                                 src={getSafeImageSrc(item.image)} 
                                                 alt={item.productName} 
                                                 className="w-12 h-12 rounded-lg object-cover border border-slate-200 shrink-0" 
-                                                referrerPolicy="no-referrer" loading="lazy" decoding="async" />
+                                                referrerPolicy="no-referrer" loading="lazy" decoding="async"  width={48} height={48}/>
                                               <div>
                                                 <h5 className="font-bold text-slate-800">{item.productName}</h5>
                                                 {item.variantName && (
@@ -5518,7 +5487,7 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
                                                     rel="noopener noreferrer"
                                                     className="group relative w-16 h-16 rounded-lg overflow-hidden border-2 border-amber-300 shrink-0 shadow-2xs hover:scale-105 transition"
                                                   >
-                                                    <img src={getSafeImageSrc(it.shopPhotoUrl)} alt="Shop photo" className="w-full h-full object-cover" loading="lazy" decoding="async" />
+                                                    <img src={getSafeImageSrc(it.shopPhotoUrl)} alt="Shop photo" className="w-full h-full object-cover" loading="lazy" decoding="async"  width={400} height={400}/>
                                                     <span className="absolute inset-0 bg-black/40 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 transition text-[11px] font-bold">
                                                       {lang === 'ar' ? 'عرض' : 'Gör'}
                                                     </span>
@@ -5753,7 +5722,7 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
                                              {lang === 'ar' ? 'لم تتسجل أي تغييرات سابقة على هذا الطلب بعد' : 'Bu sipariş için henüz önceden kayıtlı değişiklik bulunmuyor'}
                                            </p>
                                          ) : (
-                                           <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
+                                           <div className="space-y-2 max-h-48 overflow-y-auto pe-1">
                                              {orderAuditLogs.filter(l => l.orderId === order.id).map((audit) => (
                                                <div key={audit.id} className="bg-white border border-amber-200/60 rounded-xl p-2.5 text-[11px] space-y-1">
                                                  <div className="flex items-center justify-between font-bold text-slate-800">
@@ -5787,11 +5756,11 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
            </AdminTabErrorBoundary>
           )}
 
-           {/* DASHBOARD OVERVIEW TAB (Ultra-Compact Single-Screen Executive Layout) */}
+           {/* DASHBOARD OVERVIEW TAB (Clean 60-30-10 Executive SaaS Layout) */}
            {activeTab === 'dashboard' && (
             <AdminTabErrorBoundary tabName="dashboard">
-            <div className="space-y-4">
-                {/* 🚨 Automated Delayed Orders Warning Banner (Matches Wireframe) */}
+            <div className="space-y-5">
+                {/* Automated Delayed Orders Warning Banner */}
                 {(() => {
                   const nowMs = Date.now();
                   const delayed24h = orders.filter(o => {
@@ -5803,16 +5772,16 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
                   const pendingCount = delayed24h.length > 0 ? delayed24h.length : orders.filter(o => !['completed', 'delivered', 'cancelled'].includes(o.status || '')).length;
                   if (pendingCount === 0) return null;
                   return (
-                    <div className="bg-white border border-rose-200/90 rounded-2xl p-3.5 sm:p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-2xs">
+                    <div className="bg-white border border-rose-200/90 rounded-2xl p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-[0_1px_2px_rgba(24,24,27,0.03)]">
                       <div className="flex items-center gap-3 text-start">
-                        <span className="w-9 h-9 rounded-xl bg-rose-50 border border-rose-100 text-rose-600 flex items-center justify-center font-black text-sm shrink-0">
+                        <span className="w-9 h-9 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center text-sm shrink-0">
                           <i className="fas fa-exclamation-triangle"></i>
                         </span>
                         <div>
-                          <h4 className="font-black text-xs sm:text-sm text-rose-900">
-                            {lang === 'ar' ? `متابعة آلية: (${pendingCount}) طلبات متأخرة لأكثر من 24 ساعة دون اعتماد!` : `Otomatik Takip: (${pendingCount}) sipariş 24 saattir onay bekliyor!`}
+                          <h4 className="font-bold text-xs sm:text-sm text-zinc-950">
+                            {lang === 'ar' ? `متابعة آلية: (${pendingCount}) طلبات متأخرة لأكثر من 24 ساعة دون اعتماد` : `Otomatik Takip: (${pendingCount}) sipariş 24 saattir onay bekliyor`}
                           </h4>
-                          <p className="text-[11px] text-slate-500 font-medium mt-0.5">
+                          <p className="text-xs text-zinc-500 mt-0.5">
                             {lang === 'ar' ? 'يرجى مراجعة طلبات الطباعة والطلبات المعلقة.' : 'Lütfen baskı dosyalarını ve bekleyen siparişleri inceleyin.'}
                           </p>
                         </div>
@@ -5820,34 +5789,28 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
                       <button
                         type="button"
                         onClick={() => setActiveTab('orders')}
-                        className="px-3.5 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-black text-xs rounded-xl transition flex items-center gap-1.5 cursor-pointer shrink-0"
+                        className="px-3.5 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-semibold text-xs rounded-xl transition-colors flex items-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap"
                       >
                         <i className="fas fa-print text-xs"></i>
-                        <span>{lang === 'ar' ? 'عرض الطلبات المعلقة' : 'Bekleyen Siparişler'}</span>
+                        <span>{lang === 'ar' ? 'مراجعة الطلبات المعلقة' : 'Bekleyen Siparişler'}</span>
                       </button>
                     </div>
                   );
                 })()}
 
-               {/* 🌟 Compact Master Quick Hub Banner */}
-               <div className="bg-gradient-to-l from-brand-soft via-orange-100/60 to-amber-100/50 border border-orange-200/90 rounded-2xl p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs">
-                 <div className="flex items-center gap-3">
-                   <div className="w-9 h-9 rounded-xl bg-orange-500 text-white flex items-center justify-center font-bold text-sm shadow-xs shrink-0">
-                     <i className="fas fa-sliders-h"></i>
+               {/* Compact Master Quick Hub Strip (Single-Elevation Architectural Surface) */}
+               <div className="bg-white border border-zinc-200/80 rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-[0_1px_2px_rgba(24,24,27,0.03)]">
+                 <div className="flex items-center gap-3.5 min-w-0">
+                   <div className="w-10 h-10 rounded-xl bg-zinc-900 text-white flex items-center justify-center text-sm shrink-0">
+                     <i className="fas fa-sliders-h text-orange-400"></i>
                    </div>
-                   <div className="text-start">
-                     <div className="flex items-center gap-2 flex-wrap">
-                       <h3 className="text-xs sm:text-sm font-extrabold text-slate-900">
-                         {lang === 'ar' ? 'إعدادات المنظومة الماستر وبوابات الدفع والمفاتيح' : 'Ana Sistem & Ödeme Ayarları'}
-                       </h3>
-                       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-bold">
-                         <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
-                         <span>{lang === 'ar' ? 'نشط' : 'Aktif'}</span>
-                       </span>
-                     </div>
-                     <p className="text-[11px] text-slate-600 leading-snug mt-0.5">
+                   <div className="text-start min-w-0">
+                     <h1 className="text-sm sm:text-base font-bold text-zinc-950 tracking-tight truncate">
+                       {lang === 'ar' ? 'مركز التحكم بالمنظومة وبوابات الدفع' : 'Ana Sistem & Ödeme Kontrol Merkezi'}
+                     </h1>
+                     <p className="text-xs text-zinc-500 leading-relaxed mt-0.5">
                        {lang === 'ar'
-                         ? 'التحكم بالهوية، بوابات الدفع (Iyzico، Stripe، PayTR)، خزنة مفاتيح API، والمزامنة.'
+                         ? 'إدارة الهوية، بوابات الدفع (Iyzico، Stripe، PayTR)، خزنة مفاتيح API، والمزامنة.'
                          : 'Ödeme sistemleri, API anahtarları ve şube senkronizasyonunu tek ekrandan yönetin.'}
                      </p>
                    </div>
@@ -5856,10 +5819,10 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
                    <button
                      type="button"
                      onClick={() => setActiveTab('system_settings')}
-                     className="px-3.5 py-2 bg-orange-500 hover:bg-orange-600 text-white font-bold text-xs rounded-xl shadow-xs transition cursor-pointer flex items-center gap-1.5"
+                     className="px-4 py-2 bg-[#c2410c] hover:bg-[#9a3412] text-white font-semibold text-xs rounded-xl transition-colors cursor-pointer flex items-center gap-1.5 whitespace-nowrap"
                    >
                      <i className="fas fa-sliders-h text-xs"></i>
-                     <span>{lang === 'ar' ? 'فتح صفحة الماستر' : 'Sistem Ayarları'}</span>
+                     <span>{lang === 'ar' ? 'إعدادات المنظومة' : 'Sistem Ayarları'}</span>
                    </button>
                    <button
                      type="button"
@@ -5867,176 +5830,172 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
                        setActiveTab('products');
                        setProductSubView('categories');
                      }}
-                     className="px-3 py-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 font-bold text-xs rounded-xl transition cursor-pointer flex items-center gap-1.5 shadow-2xs"
+                     className="px-3.5 py-2 bg-zinc-50 hover:bg-zinc-100 text-zinc-700 border border-zinc-200/80 font-semibold text-xs rounded-xl transition-colors cursor-pointer flex items-center gap-1.5 whitespace-nowrap"
                    >
-                     <i className="fas fa-tags text-emerald-600 text-xs"></i>
+                     <i className="fas fa-tags text-zinc-500 text-xs"></i>
                      <span>{lang === 'ar' ? 'التصنيفات' : 'Kategoriler'}</span>
                    </button>
                    <button
                      type="button"
                      onClick={() => setActiveTab('orders')}
-                     className="px-3 py-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 font-bold text-xs rounded-xl transition cursor-pointer flex items-center gap-1.5 shadow-2xs"
+                     className="px-3.5 py-2 bg-zinc-50 hover:bg-zinc-100 text-zinc-700 border border-zinc-200/80 font-semibold text-xs rounded-xl transition-colors cursor-pointer flex items-center gap-1.5 whitespace-nowrap"
                    >
-                     <i className="fas fa-shipping-fast text-blue-600 text-xs"></i>
+                     <i className="fas fa-shipping-fast text-zinc-500 text-xs"></i>
                      <span>{lang === 'ar' ? 'الطلبات' : 'Siparişler'}</span>
                    </button>
                  </div>
                </div>
 
-                {/* 📊 Clean Minimalist White ERP KPI Cards Grid (4 Cards) */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-3.5">
+                {/* Clean 60-30-10 Executive KPI Cards Grid (4 Cards) */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                   {/* Card 1: Orders */}
-                  <div 
+                  <button
+                    type="button"
                     onClick={() => setActiveTab('orders')}
-                    className="bg-white border border-slate-200/80 hover:border-orange-300 rounded-2xl p-3.5 sm:p-4 shadow-2xs hover:shadow-sm transition-all cursor-pointer flex flex-col justify-between min-h-[116px] gap-2.5 group"
+                    className="admin-kpi-card bg-white border border-zinc-200/80 hover:border-zinc-300 rounded-2xl p-5 shadow-[0_1px_2px_rgba(24,24,27,0.03)] hover:shadow-[0_6px_16px_-8px_rgba(24,24,27,0.08)] transition-all duration-200 cursor-pointer flex flex-col justify-between min-h-[124px] gap-3 group text-start"
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="w-9 h-9 rounded-xl bg-orange-50 border border-orange-100 flex items-center justify-center text-orange-500 shrink-0 group-hover:scale-105 transition-transform">
-                        <LucideShoppingBag className="w-4.5 h-4.5 stroke-[2.2]" />
-                      </div>
-                      <span className="text-[10px] font-bold text-orange-700 bg-orange-50 border border-orange-100/80 px-2 py-0.5 rounded-full shrink-0 whitespace-nowrap">
-                        {todayOrders.length > 0 ? `+${todayOrders.length} ${lang === 'ar' ? 'اليوم' : 'bugün'}` : (lang === 'ar' ? 'نشط' : 'Aktif')}
-                      </span>
-                    </div>
-                    <div className="text-start space-y-0.5">
-                      <h3 className="text-xl sm:text-2xl font-extrabold text-slate-900 font-mono tracking-tight">
-                        {orders.length.toLocaleString('en-US')}
-                      </h3>
-                      <p className="text-xs font-semibold text-slate-500">
+                    <div className="flex items-center justify-between gap-2 w-full">
+                      <span className="text-xs font-semibold text-zinc-500">
                         {lang === 'ar' ? 'إجمالي الطلبات' : 'Toplam Siparişler'}
+                      </span>
+                      <LucideShoppingBag className="w-4 h-4 text-zinc-400 group-hover:text-orange-600 transition-colors shrink-0 stroke-[2]" />
+                    </div>
+                    <div className="space-y-1">
+                      <p className="text-2xl sm:text-[26px] font-bold text-zinc-950 font-mono tabular-nums tracking-tight leading-none">
+                        {orders.length.toLocaleString('en-US')}
+                      </p>
+                      <p className={`text-[11px] font-medium ${todayOrders.length > 0 ? 'text-emerald-700' : 'text-zinc-500'}`}>
+                        {todayOrders.length > 0
+                          ? `+${todayOrders.length} ${lang === 'ar' ? 'طلبات اليوم' : 'bugün yeni'}`
+                          : (lang === 'ar' ? 'كافة الطلبات المسجلة' : 'Tüm kayıtlı siparişler')}
                       </p>
                     </div>
-                  </div>
+                  </button>
 
                   {/* Card 2: Sales / Revenue */}
-                  <div 
+                  <button
+                    type="button"
                     onClick={() => setActiveTab('sales')}
-                    className="bg-white border border-slate-200/80 hover:border-orange-300 rounded-2xl p-3.5 sm:p-4 shadow-2xs hover:shadow-sm transition-all cursor-pointer flex flex-col justify-between min-h-[116px] gap-2.5 group"
+                    className="admin-kpi-card bg-white border border-zinc-200/80 hover:border-zinc-300 rounded-2xl p-5 shadow-[0_1px_2px_rgba(24,24,27,0.03)] hover:shadow-[0_6px_16px_-8px_rgba(24,24,27,0.08)] transition-all duration-200 cursor-pointer flex flex-col justify-between min-h-[124px] gap-3 group text-start"
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="w-9 h-9 rounded-xl bg-orange-50 border border-orange-100 flex items-center justify-center text-orange-500 shrink-0 group-hover:scale-105 transition-transform">
-                        <LucideTrendingUp className="w-4.5 h-4.5 stroke-[2.2]" />
-                      </div>
-                      <span className="text-[10px] font-mono font-bold text-slate-500 bg-slate-100/80 px-2 py-0.5 rounded-full shrink-0 whitespace-nowrap">
-                        TRY
-                      </span>
-                    </div>
-                    <div className="text-start space-y-0.5">
-                      <h3 className="text-xl sm:text-2xl font-extrabold text-slate-900 font-mono tracking-tight truncate inline-block" dir="ltr">
-                        {totalRevenue.toLocaleString('en-US')} TL
-                      </h3>
-                      <p className="text-xs font-semibold text-slate-500">
+                    <div className="flex items-center justify-between gap-2 w-full">
+                      <span className="text-xs font-semibold text-zinc-500">
                         {lang === 'ar' ? 'إجمالي المبيعات' : 'Toplam Satış'}
+                      </span>
+                      <LucideTrendingUp className="w-4 h-4 text-zinc-400 group-hover:text-orange-600 transition-colors shrink-0 stroke-[2]" />
+                    </div>
+                    <div className="space-y-1">
+                      <p className="text-2xl sm:text-[26px] font-bold text-zinc-950 font-mono tabular-nums tracking-tight leading-none truncate inline-block" dir="ltr">
+                        {totalRevenue.toLocaleString('en-US')} TL
+                      </p>
+                      <p className="text-[11px] font-medium text-zinc-500">
+                        {lang === 'ar' ? 'الإيراد التراكمي بالليرة التركية' : 'Toplam TRY ciro'}
                       </p>
                     </div>
-                  </div>
+                  </button>
 
                   {/* Card 3: Customers CRM */}
-                  <div 
+                  <button
+                    type="button"
                     onClick={() => setActiveTab('users')}
-                    className="bg-white border border-slate-200/80 hover:border-orange-300 rounded-2xl p-3.5 sm:p-4 shadow-2xs hover:shadow-sm transition-all cursor-pointer flex flex-col justify-between min-h-[116px] gap-2.5 group"
+                    className="admin-kpi-card bg-white border border-zinc-200/80 hover:border-zinc-300 rounded-2xl p-5 shadow-[0_1px_2px_rgba(24,24,27,0.03)] hover:shadow-[0_6px_16px_-8px_rgba(24,24,27,0.08)] transition-all duration-200 cursor-pointer flex flex-col justify-between min-h-[124px] gap-3 group text-start"
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="w-9 h-9 rounded-xl bg-orange-50 border border-orange-100 flex items-center justify-center text-orange-500 shrink-0 group-hover:scale-105 transition-transform">
-                        <LucideUsers className="w-4.5 h-4.5 stroke-[2.2]" />
-                      </div>
-                      <span className="text-[10px] font-mono font-bold text-slate-500 bg-slate-100/80 px-2 py-0.5 rounded-full shrink-0 whitespace-nowrap">
-                        CRM
-                      </span>
-                    </div>
-                    <div className="text-start space-y-0.5">
-                      <h3 className="text-xl sm:text-2xl font-extrabold text-slate-900 font-mono tracking-tight">
-                        {users.length.toLocaleString('en-US')}
-                      </h3>
-                      <p className="text-xs font-semibold text-slate-500">
+                    <div className="flex items-center justify-between gap-2 w-full">
+                      <span className="text-xs font-semibold text-zinc-500">
                         {lang === 'ar' ? 'قاعدة العملاء' : 'Müşteriler'}
+                      </span>
+                      <LucideUsers className="w-4 h-4 text-zinc-400 group-hover:text-orange-600 transition-colors shrink-0 stroke-[2]" />
+                    </div>
+                    <div className="space-y-1">
+                      <p className="text-2xl sm:text-[26px] font-bold text-zinc-950 font-mono tabular-nums tracking-tight leading-none">
+                        {users.length.toLocaleString('en-US')}
+                      </p>
+                      <p className="text-[11px] font-medium text-zinc-500">
+                        {lang === 'ar' ? 'حسابات العملاء المسجلة' : 'Kayıtlı CRM profilleri'}
                       </p>
                     </div>
-                  </div>
+                  </button>
 
                   {/* Card 4: Messages & Alerts */}
-                  <div 
+                  <button
+                    type="button"
                     onClick={() => setActiveTab('chats')}
-                    className="bg-white border border-slate-200/80 hover:border-orange-300 rounded-2xl p-3.5 sm:p-4 shadow-2xs hover:shadow-sm transition-all cursor-pointer flex flex-col justify-between min-h-[116px] gap-2.5 group"
+                    className="admin-kpi-card bg-white border border-zinc-200/80 hover:border-zinc-300 rounded-2xl p-5 shadow-[0_1px_2px_rgba(24,24,27,0.03)] hover:shadow-[0_6px_16px_-8px_rgba(24,24,27,0.08)] transition-all duration-200 cursor-pointer flex flex-col justify-between min-h-[124px] gap-3 group text-start"
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="w-9 h-9 rounded-xl bg-orange-50 border border-orange-100 flex items-center justify-center text-orange-500 shrink-0 group-hover:scale-105 transition-transform">
-                        <LucideMessageSquare className="w-4.5 h-4.5 stroke-[2.2]" />
-                      </div>
-                      <span className="text-[10px] font-mono font-bold text-slate-500 bg-slate-100/80 px-2 py-0.5 rounded-full shrink-0 whitespace-nowrap">
-                        Live
-                      </span>
-                    </div>
-                    <div className="text-start space-y-0.5">
-                      <h3 className="text-xl sm:text-2xl font-extrabold text-slate-900 font-mono tracking-tight">
-                        {unreadSupportTicketsCount.toLocaleString('en-US')}
-                      </h3>
-                      <p className="text-xs font-semibold text-slate-500">
+                    <div className="flex items-center justify-between gap-2 w-full">
+                      <span className="text-xs font-semibold text-zinc-500">
                         {lang === 'ar' ? 'الرسائل والدعم' : 'Mesajlar & Destek'}
+                      </span>
+                      <LucideMessageSquare className="w-4 h-4 text-zinc-400 group-hover:text-orange-600 transition-colors shrink-0 stroke-[2]" />
+                    </div>
+                    <div className="space-y-1">
+                      <p className="text-2xl sm:text-[26px] font-bold text-zinc-950 font-mono tabular-nums tracking-tight leading-none">
+                        {unreadSupportTicketsCount.toLocaleString('en-US')}
+                      </p>
+                      <p className={`text-[11px] font-medium ${unreadSupportTicketsCount > 0 ? 'text-amber-700' : 'text-zinc-500'}`}>
+                        {unreadSupportTicketsCount > 0
+                          ? (lang === 'ar' ? 'تذاكر بانتظار الرد' : 'Yanıt bekleyen talepler')
+                          : (lang === 'ar' ? 'صندوق الوارد منجز بالكامل' : 'Tüm mesajlar yanıtlandı')}
                       </p>
                     </div>
-                  </div>
+                  </button>
                 </div>
 
-              {/* 📊 2-COLUMN BALANCED COMPACT VIEWPORT (Chart on Right in RTL, Recent Orders + Backup Tools on Left in RTL) */}
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
+              {/* 2-COLUMN BALANCED VIEWPORT (Chart + Recent Orders & System Snapshot) */}
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
                 {/* Right Column (in RTL): 7-Days Traffic & Sales Chart */}
-                <div className="lg:col-span-7 bg-white border border-slate-200/80 rounded-2xl p-4 shadow-2xs space-y-3.5 flex flex-col justify-between">
-                  <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
-                    <div className="flex items-center gap-2">
-                      <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
-                      <h3 className="text-xs sm:text-sm font-extrabold text-slate-900">
-                        {lang === 'ar' ? 'إحصائيات آخر 7 أيام (المبيعات والزيارات)' : 'Son 7 Gün İstatistikleri (Satış ve Trafik)'}
-                      </h3>
-                    </div>
+                <div className="lg:col-span-7 bg-white border border-zinc-200/80 rounded-2xl p-5 shadow-[0_1px_2px_rgba(24,24,27,0.03)] space-y-4 flex flex-col justify-between">
+                  <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 border-b border-zinc-100 pb-3">
+                    <h2 className="text-sm font-bold text-zinc-950 tracking-tight">
+                      {lang === 'ar' ? 'أداء آخر 7 أيام (المبيعات والزيارات)' : 'Son 7 Gün Performansı (Satış & Trafik)'}
+                    </h2>
 
-                    <div className="flex items-center gap-2 bg-slate-50 px-3 py-1 rounded-xl border border-slate-200/80 text-[11px]">
-                      <span className="flex items-center gap-1.5 text-emerald-700 font-bold">
-                        <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
+                    <div className="flex items-center gap-3 text-xs">
+                      <span className="flex items-center gap-1.5 text-zinc-700 font-semibold">
+                        <span className="w-2 h-2 rounded-full bg-orange-600"></span>
                         {lang === 'ar' ? 'المبيعات' : 'Satış'}
                       </span>
-                      <span className="text-slate-300">|</span>
-                      <span className="flex items-center gap-1.5 text-blue-700 font-bold">
-                        <span className="w-2 h-2 rounded-full bg-blue-500"></span>
+                      <span className="flex items-center gap-1.5 text-zinc-600 font-medium">
+                        <span className="w-2 h-2 rounded-full bg-zinc-400"></span>
                         {lang === 'ar' ? 'الزيارات' : 'Ziyaretler'}
                       </span>
                     </div>
                   </div>
 
-                  {/* 7-Days Quick Metric Badges */}
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-start">
-                    <div className="bg-slate-50/90 border border-slate-200/60 rounded-xl p-2.5">
-                      <span className="text-[11px] font-bold text-slate-500 block truncate">
+                  {/* 7-Days Quick Summary Strip */}
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-start">
+                    <div className="bg-zinc-50/80 border border-zinc-200/60 rounded-xl p-3">
+                      <span className="text-[11px] font-medium text-zinc-500 block truncate">
                         {lang === 'ar' ? 'مبيعات 7 أيام' : '7 Gün Satış'}
                       </span>
-                      <span className="text-xs sm:text-sm font-black text-emerald-600 font-mono mt-0.5 block" dir="ltr">
+                      <span className="text-sm font-bold text-zinc-950 font-mono tabular-nums mt-1 block" dir="ltr">
                         {dailySalesChartData.reduce((acc, curr) => acc + curr.sales, 0).toLocaleString('en-US')} TL
                       </span>
                     </div>
 
-                    <div className="bg-slate-50/90 border border-slate-200/60 rounded-xl p-2.5">
-                      <span className="text-[11px] font-bold text-slate-500 block truncate">
+                    <div className="bg-zinc-50/80 border border-zinc-200/60 rounded-xl p-3">
+                      <span className="text-[11px] font-medium text-zinc-500 block truncate">
                         {lang === 'ar' ? 'طلبات 7 أيام' : '7 Gün Sipariş'}
                       </span>
-                      <span className="text-xs sm:text-sm font-black text-slate-900 font-mono mt-0.5 block">
+                      <span className="text-sm font-bold text-zinc-950 font-mono tabular-nums mt-1 block">
                         {dailySalesChartData.reduce((acc, curr) => acc + curr.count, 0).toLocaleString('en-US')}
                       </span>
                     </div>
 
-                    <div className="bg-slate-50/90 border border-slate-200/60 rounded-xl p-2.5">
-                      <span className="text-[11px] font-bold text-slate-500 block truncate">
+                    <div className="bg-zinc-50/80 border border-zinc-200/60 rounded-xl p-3">
+                      <span className="text-[11px] font-medium text-zinc-500 block truncate">
                         {lang === 'ar' ? 'الزيارات' : 'Ziyaretler'}
                       </span>
-                      <span className="text-xs sm:text-sm font-black text-blue-600 font-mono mt-0.5 block">
+                      <span className="text-sm font-bold text-zinc-950 font-mono tabular-nums mt-1 block">
                         {dailySalesChartData.reduce((acc, curr) => acc + curr.traffic, 0).toLocaleString('en-US')}
                       </span>
                     </div>
 
-                    <div className="bg-slate-50/90 border border-slate-200/60 rounded-xl p-2.5">
-                      <span className="text-[11px] font-bold text-slate-500 block truncate">
+                    <div className="bg-zinc-50/80 border border-zinc-200/60 rounded-xl p-3">
+                      <span className="text-[11px] font-medium text-zinc-500 block truncate">
                         {lang === 'ar' ? 'المتوسط اليومي' : 'Günlük Ort.'}
                       </span>
-                      <span className="text-xs sm:text-sm font-black text-amber-600 font-mono mt-0.5 block" dir="ltr">
+                      <span className="text-sm font-bold text-zinc-950 font-mono tabular-nums mt-1 block" dir="ltr">
                         {Math.round(dailySalesChartData.reduce((acc, curr) => acc + curr.sales, 0) / 7).toLocaleString('en-US')} TL
                       </span>
                     </div>
@@ -6044,36 +6003,36 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
 
                   {/* Empty state indicator when zero visits recorded yet */}
                   {dailySalesChartData.every(d => d.traffic === 0) && (
-                    <div className="px-3 py-2 bg-slate-50 border border-slate-200/70 rounded-xl text-[11px] text-slate-500 font-bold flex items-center gap-2">
-                      <i className="fas fa-chart-area text-slate-400"></i>
-                      <span>{lang === 'ar' ? 'لا توجد زيارات بعد — سيتم احتساب الزيارات الحقيقية تلقائياً.' : 'Henüz ziyaret yok — gerçek ziyaretler otomatik kaydedilecektir.'}</span>
+                    <div className="px-3.5 py-2.5 bg-zinc-50 border border-zinc-200/70 rounded-xl text-xs text-zinc-600 font-medium flex items-center gap-2">
+                      <i className="fas fa-chart-area text-zinc-400"></i>
+                      <span>{lang === 'ar' ? 'لا توجد زيارات مسجلة بعد — سيتم احتساب الزيارات الحقيقية تلقائياً.' : 'Henüz ziyaret yok — gerçek ziyaretler otomatik kaydedilecektir.'}</span>
                     </div>
                   )}
 
                   {/* The Chart */}
-                  <div className="h-52 w-full pt-1">
+                  <div className="h-56 w-full pt-1">
                     <ResponsiveContainer width="100%" height="100%">
-                      <AreaChart data={dailySalesChartData} margin={{ top: 5, right: 5, left: -25, bottom: 0 }}>
+                      <AreaChart data={dailySalesChartData} margin={{ top: 6, right: 6, left: -24, bottom: 0 }}>
                         <defs>
                           <linearGradient id="salesGrad" x1="0" y1="0" x2="0" y2="1">
-                            <stop offset="5%" stopColor="#10b981" stopOpacity={0.35}/>
-                            <stop offset="95%" stopColor="#10b981" stopOpacity={0.0}/>
+                            <stop offset="5%" stopColor="#ea580c" stopOpacity={0.22}/>
+                            <stop offset="95%" stopColor="#ea580c" stopOpacity={0.0}/>
                           </linearGradient>
                           <linearGradient id="trafficGrad" x1="0" y1="0" x2="0" y2="1">
-                            <stop offset="5%" stopColor="#3b82f6" stopOpacity={0.35}/>
-                            <stop offset="95%" stopColor="#3b82f6" stopOpacity={0.02}/>
+                            <stop offset="5%" stopColor="#71717a" stopOpacity={0.18}/>
+                            <stop offset="95%" stopColor="#71717a" stopOpacity={0.0}/>
                           </linearGradient>
                         </defs>
-                        <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
+                        <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f4f4f5" />
                         <XAxis 
                           dataKey="label" 
-                          stroke="#94a3b8" 
+                          stroke="#71717a" 
                           fontSize={11} 
                           tickLine={false} 
                           axisLine={false} 
                         />
                         <YAxis 
-                          stroke="#94a3b8" 
+                          stroke="#71717a" 
                           fontSize={11} 
                           tickLine={false} 
                           axisLine={false} 
@@ -6085,8 +6044,8 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
                             borderRadius: '12px', 
                             border: 'none', 
                             color: '#fff', 
-                            fontSize: '11px',
-                            boxShadow: '0 8px 12px -3px rgba(0, 0, 0, 0.25)'
+                            fontSize: '12px',
+                            boxShadow: '0 10px 24px -6px rgba(0, 0, 0, 0.25)'
                           }}
                           itemStyle={{ color: '#fff', padding: '1px 0' }}
                           formatter={(value: any, name: any) => {
@@ -6100,7 +6059,7 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
                           type="monotone" 
                           dataKey="sales" 
                           name="sales"
-                          stroke="#10b981" 
+                          stroke="#ea580c" 
                           strokeWidth={2}
                           fillOpacity={1} 
                           fill="url(#salesGrad)" 
@@ -6109,8 +6068,8 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
                           type="monotone" 
                           dataKey="traffic" 
                           name="traffic"
-                          stroke="#3b82f6" 
-                          strokeWidth={2}
+                          stroke="#71717a" 
+                          strokeWidth={1.75}
                           fillOpacity={1} 
                           fill="url(#trafficGrad)" 
                         />
@@ -6120,69 +6079,65 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
                 </div>
 
                 {/* Left Column (in RTL): Recent Incoming Orders & Central Backup Tools */}
-                <div className="lg:col-span-5 space-y-4 flex flex-col justify-between">
+                <div className="lg:col-span-5 space-y-5 flex flex-col justify-between">
                   {/* Recent Orders Overview */}
-                  <div className="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-2xs space-y-3">
-                    <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
-                      <div className="flex items-center gap-2">
-                        <i className="fas fa-bolt text-amber-500 text-xs"></i>
-                        <h3 className="text-xs sm:text-sm font-extrabold text-slate-900">{lang === 'ar' ? 'أحدث الطلبات الواردة' : 'Son Gelen Siparişler'}</h3>
-                      </div>
+                  <div className="bg-white border border-zinc-200/80 rounded-2xl p-5 shadow-[0_1px_2px_rgba(24,24,27,0.03)] space-y-3">
+                    <div className="flex items-center justify-between border-b border-zinc-100 pb-3">
+                      <h2 className="text-sm font-bold text-zinc-950 tracking-tight">
+                        {lang === 'ar' ? 'أحدث الطلبات الواردة' : 'Son Gelen Siparişler'}
+                      </h2>
                       <button
                         type="button"
                         onClick={() => setActiveTab('orders')}
-                        className="text-[11px] text-blue-600 hover:text-blue-700 font-bold flex items-center gap-1 cursor-pointer"
+                        className="text-xs text-orange-700 hover:text-orange-800 font-semibold flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap"
                       >
                         <span>{lang === 'ar' ? 'عرض الكل' : 'Tümü'}</span>
                         <i className="fas fa-arrow-left rtl:rotate-0 ltr:rotate-180 text-[10px]"></i>
                       </button>
                     </div>
 
-                    <div className="divide-y divide-slate-100">
+                    <div className="divide-y divide-zinc-100">
                       {orders.slice(0, 4).map((ord) => (
-                        <div key={ord.id} className="py-2 flex items-center justify-between text-xs">
+                        <div key={ord.id} className="py-2.5 flex items-center justify-between gap-2 text-xs">
                           <div className="flex items-center gap-2.5 min-w-0">
-                            <div className="px-2 py-1 rounded-lg bg-slate-100 flex items-center justify-center font-mono font-bold text-slate-700 text-[11px] shrink-0">
+                            <span className="px-2 py-1 rounded-lg bg-zinc-100 font-mono tabular-nums font-semibold text-zinc-700 text-[11px] shrink-0">
                               #{ord.id.replace('#', '').slice(0, 4)}
-                            </div>
+                            </span>
                             <div className="text-start min-w-0">
-                              <p className="font-bold text-slate-800 text-xs leading-tight truncate max-w-[130px]">{ord.customerName}</p>
-                              <p className="text-[11px] text-slate-400 font-mono leading-tight">{formatOrderDate(ord.date, ord.createdAt, lang)}</p>
+                              <p className="font-semibold text-zinc-900 text-xs leading-snug truncate max-w-[140px]">{ord.customerName}</p>
+                              <p className="text-[11px] text-zinc-500 font-mono tabular-nums leading-snug mt-0.5">{formatOrderDate(ord.date, ord.createdAt, lang)}</p>
                             </div>
                           </div>
                           <div className="flex items-center gap-2 shrink-0">
-                            <span dir="ltr" className="font-extrabold text-slate-900 font-mono text-xs inline-block">
+                            <span dir="ltr" className="font-bold text-zinc-950 font-mono tabular-nums text-xs inline-block">
                               {(ord.totalAmount ?? 0).toLocaleString('en-US')} TL
                             </span>
-                            <span className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full ${getStatusBadgeClass(ord.status)}`}>
+                            <span className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full ${getStatusBadgeClass(ord.status)}`}>
                               {getStatusLabel(ord.status, lang)}
                             </span>
                           </div>
                         </div>
                       ))}
                       {orders.length === 0 && (
-                        <div className="py-5 text-center text-slate-400 text-xs font-semibold">
+                        <div className="py-6 text-center text-zinc-500 text-xs font-medium">
                           {lang === 'ar' ? 'لا توجد طلبات واردة حالياً — المتجر جاهز لاستقبال الطلبات' : 'Henüz sipariş yok — mağaza hazır'}
                         </div>
                       )}
                     </div>
                   </div>
 
-                  {/* 🗄️ SYSTEM MAINTENANCE, CLEAN LAUNCH PURGE & SNAPSHOT CARD */}
-                  <div className="bg-white border border-slate-200/80 rounded-2xl p-4 text-slate-900 shadow-2xs space-y-3 text-start">
+                  {/* SYSTEM MAINTENANCE, CLEAN LAUNCH PURGE & SNAPSHOT CARD */}
+                  <div className="bg-white border border-zinc-200/80 rounded-2xl p-5 text-zinc-900 shadow-[0_1px_2px_rgba(24,24,27,0.03)] space-y-3.5 text-start">
                     <div className="flex items-center justify-between gap-2 flex-wrap">
-                      <div className="flex items-center gap-2">
-                        <span className="w-2 h-2 rounded-full bg-orange-500"></span>
-                        <h4 className="text-xs sm:text-sm font-extrabold text-slate-900">
-                          {lang === 'ar' ? 'أدوات الحفظ والصيانة والتصفير' : 'Sistem, Yedekleme & Sıfırlama'}
-                        </h4>
-                      </div>
+                      <h2 className="text-sm font-bold text-zinc-950 tracking-tight">
+                        {lang === 'ar' ? 'النسخ الاحتياطي والصيانة' : 'Yedekleme & Bakım'}
+                      </h2>
                       <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
                         {(currentUser?.role === 'super_admin' || currentUser?.role === 'admin' || currentUser?.isAdmin) && (
                           <button
                             type="button"
                             onClick={handleOpenCleanLaunchPurge}
-                            className="bg-rose-600 hover:bg-rose-700 text-white font-bold text-[11px] px-2.5 py-1.5 rounded-xl transition flex items-center gap-1 cursor-pointer shadow-xs"
+                            className="bg-white hover:bg-rose-50 text-rose-700 border border-rose-200/90 font-semibold text-xs px-2.5 py-1.5 rounded-xl transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
                             title={lang === 'ar' ? 'حذف طلبات وبيانات التجربة وإعادة التصفير' : 'Deneme Verilerini Temizle'}
                           >
                             <i className="fas fa-broom text-[10px]"></i>
@@ -6193,49 +6148,49 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
                           type="button"
                           onClick={handleExportFullDatabaseJSON}
                           disabled={isExportingBackup}
-                          className="bg-orange-500 hover:bg-orange-600 disabled:opacity-50 text-white font-bold text-[11px] px-2.5 py-1.5 rounded-xl transition flex items-center gap-1 cursor-pointer shadow-xs"
+                          className="bg-zinc-50 hover:bg-zinc-100 disabled:opacity-50 text-zinc-800 border border-zinc-200/80 font-semibold text-xs px-2.5 py-1.5 rounded-xl transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
                           title="JSON Backup"
                         >
-                          <i className="fas fa-download text-[10px]"></i>
+                          <i className="fas fa-download text-[10px] text-zinc-500"></i>
                           <span>JSON</span>
                         </button>
                         <button
                           type="button"
                           onClick={handleExportMasterBusinessBackupXLSX}
-                          className="bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-[11px] px-2.5 py-1.5 rounded-xl transition shadow-xs flex items-center gap-1 cursor-pointer"
+                          className="bg-zinc-900 hover:bg-zinc-800 text-white font-semibold text-xs px-2.5 py-1.5 rounded-xl transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
                           title="Excel 5-in-1 Backup"
                         >
-                          <i className="fas fa-file-excel text-[10px]"></i>
+                          <i className="fas fa-file-excel text-[10px] text-emerald-400"></i>
                           <span>Excel</span>
                         </button>
                       </div>
                     </div>
 
                     {/* Firestore Collections Snapshot Grid */}
-                    <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5 text-center">
-                      <div className="bg-slate-50 border border-slate-200/70 rounded-xl p-2">
-                        <span className="text-[11px] text-slate-500 block font-semibold">{lang === 'ar' ? 'منتجات' : 'Ürün'}</span>
-                        <span className="text-xs font-extrabold text-orange-600 font-mono mt-0.5 block">{products.length.toLocaleString('en-US')}</span>
+                    <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 text-center">
+                      <div className="bg-zinc-50/80 border border-zinc-200/60 rounded-xl p-2.5">
+                        <span className="text-[11px] text-zinc-500 block font-medium">{lang === 'ar' ? 'منتجات' : 'Ürün'}</span>
+                        <span className="text-sm font-bold text-zinc-950 font-mono tabular-nums mt-0.5 block">{products.length.toLocaleString('en-US')}</span>
                       </div>
-                      <div className="bg-slate-50 border border-slate-200/70 rounded-xl p-2">
-                        <span className="text-[11px] text-slate-500 block font-semibold">{lang === 'ar' ? 'طلبات' : 'Sipariş'}</span>
-                        <span className="text-xs font-extrabold text-emerald-600 font-mono mt-0.5 block">{orders.length.toLocaleString('en-US')}</span>
+                      <div className="bg-zinc-50/80 border border-zinc-200/60 rounded-xl p-2.5">
+                        <span className="text-[11px] text-zinc-500 block font-medium">{lang === 'ar' ? 'طلبات' : 'Sipariş'}</span>
+                        <span className="text-sm font-bold text-zinc-950 font-mono tabular-nums mt-0.5 block">{orders.length.toLocaleString('en-US')}</span>
                       </div>
-                      <div className="bg-slate-50 border border-slate-200/70 rounded-xl p-2">
-                        <span className="text-[11px] text-slate-500 block font-semibold">{lang === 'ar' ? 'عملاء' : 'Üye'}</span>
-                        <span className="text-xs font-extrabold text-blue-600 font-mono mt-0.5 block">{users.length.toLocaleString('en-US')}</span>
+                      <div className="bg-zinc-50/80 border border-zinc-200/60 rounded-xl p-2.5">
+                        <span className="text-[11px] text-zinc-500 block font-medium">{lang === 'ar' ? 'عملاء' : 'Üye'}</span>
+                        <span className="text-sm font-bold text-zinc-950 font-mono tabular-nums mt-0.5 block">{users.length.toLocaleString('en-US')}</span>
                       </div>
-                      <div className="bg-slate-50 border border-slate-200/70 rounded-xl p-2">
-                        <span className="text-[11px] text-slate-500 block font-semibold">{lang === 'ar' ? 'رسائل' : 'İletişim'}</span>
-                        <span className="text-xs font-extrabold text-purple-600 font-mono mt-0.5 block">{contactMessages.length.toLocaleString('en-US')}</span>
+                      <div className="bg-zinc-50/80 border border-zinc-200/60 rounded-xl p-2.5">
+                        <span className="text-[11px] text-zinc-500 block font-medium">{lang === 'ar' ? 'رسائل' : 'İletişim'}</span>
+                        <span className="text-sm font-bold text-zinc-950 font-mono tabular-nums mt-0.5 block">{contactMessages.length.toLocaleString('en-US')}</span>
                       </div>
-                      <div className="bg-slate-50 border border-slate-200/70 rounded-xl p-2">
-                        <span className="text-[11px] text-slate-500 block font-semibold">{lang === 'ar' ? 'بلاغات' : 'Talep'}</span>
-                        <span className="text-xs font-extrabold text-rose-600 font-mono mt-0.5 block">{complaints.length.toLocaleString('en-US')}</span>
+                      <div className="bg-zinc-50/80 border border-zinc-200/60 rounded-xl p-2.5">
+                        <span className="text-[11px] text-zinc-500 block font-medium">{lang === 'ar' ? 'بلاغات' : 'Talep'}</span>
+                        <span className="text-sm font-bold text-zinc-950 font-mono tabular-nums mt-0.5 block">{complaints.length.toLocaleString('en-US')}</span>
                       </div>
-                      <div className="bg-slate-50 border border-slate-200/70 rounded-xl p-2">
-                        <span className="text-[11px] text-slate-500 block font-semibold">{lang === 'ar' ? 'سجلات' : 'Kayıt'}</span>
-                        <span className="text-xs font-extrabold text-cyan-600 font-mono mt-0.5 block">{activityLogs.length.toLocaleString('en-US')}</span>
+                      <div className="bg-zinc-50/80 border border-zinc-200/60 rounded-xl p-2.5">
+                        <span className="text-[11px] text-zinc-500 block font-medium">{lang === 'ar' ? 'سجلات' : 'Kayıt'}</span>
+                        <span className="text-sm font-bold text-zinc-950 font-mono tabular-nums mt-0.5 block">{activityLogs.length.toLocaleString('en-US')}</span>
                       </div>
                     </div>
                   </div>
@@ -6651,7 +6606,7 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
                                 <div key={ord.id} className="p-2.5 flex items-center justify-between text-xs hover:bg-slate-50">
                                   <div>
                                     <span className="font-bold font-mono">#{ord.id}</span>
-                                    <span className="text-[10px] text-slate-400 font-mono ml-2 rtl:mr-2 rtl:ml-0">{formatOrderDate(ord.date, ord.createdAt, lang)}</span>
+                                    <span className="text-[10px] text-slate-400 font-mono ms-2 rtl:mr-2 rtl:ml-0">{formatOrderDate(ord.date, ord.createdAt, lang)}</span>
                                   </div>
                                   <div className="flex items-center gap-2">
                                     <span dir="ltr" className="font-mono font-bold">{(ord.totalAmount ?? ord.total ?? 0).toLocaleString('en-US')} TL</span>
@@ -6982,6 +6937,242 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
               </AdminTabErrorBoundary>
             )}
 
+            {/* 🎡 SPIN WHEEL SETTINGS TAB */}
+            {activeTab === 'spin_wheel' && (
+              <AdminTabErrorBoundary tabName="spin_wheel">
+                <div className="bg-white rounded-2xl border border-zinc-200 shadow-xs p-5 sm:p-6 space-y-6">
+                  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-zinc-100 pb-4">
+                    <div>
+                      <h2 className="text-lg font-bold text-zinc-900 flex items-center gap-2">
+                        <i className="fas fa-dharmachakra text-orange-600"></i>
+                        <span>{lang === 'ar' ? 'إعدادات عجلة الحظ والهدايا' : 'Şans Çarkı ve Hediye Kupon Ayarları'}</span>
+                      </h2>
+                      <p className="text-xs text-zinc-500 mt-1">
+                        {lang === 'ar'
+                          ? 'تحكم بتشغيل أو إيقاف عجلة الحظ للعملاء، وخصص الجوائز ونسب الفوز والحد الأدنى لكل كوبون.'
+                          : 'Müşteriler için şans çarkını açıp kapatın, ödülleri, olasılıkları ve minimum sepet tutarını düzenleyin.'}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleSaveSpinConfig}
+                      disabled={savingSpinConfig}
+                      className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-sm font-bold transition disabled:opacity-50 cursor-pointer shrink-0"
+                    >
+                      <i className={`fas ${savingSpinConfig ? 'fa-spinner fa-spin' : 'fa-save'}`}></i>
+                      <span>{savingSpinConfig ? (lang === 'ar' ? 'جاري الحفظ...' : 'Kaydediliyor...') : (lang === 'ar' ? 'حفظ الإعدادات' : 'Ayarları Kaydet')}</span>
+                    </button>
+                  </div>
+
+                  {spinConfigMessage && (
+                    <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm font-semibold">
+                      {spinConfigMessage}
+                    </div>
+                  )}
+
+                  {/* Activation Toggles & Frequency */}
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <label className="flex items-start gap-3 p-4 rounded-xl border border-zinc-200 bg-zinc-50/60 cursor-pointer hover:border-orange-300 transition">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(spinConfig.enabledAfterLogin)}
+                        onChange={(e) => setSpinConfig((prev) => ({ ...prev, enabledAfterLogin: e.target.checked }))}
+                        className="mt-1 w-4 h-4 accent-orange-600 rounded"
+                      />
+                      <div>
+                        <div className="text-sm font-bold text-zinc-900">
+                          {lang === 'ar' ? 'تفعيل العجلة بعد تسجيل الدخول وإكمال البيانات' : 'Giriş ve Profil Tamamlama Sonrası Çarkı Etkinleştir'}
+                        </div>
+                        <div className="text-xs text-zinc-500 mt-0.5">
+                          {lang === 'ar' ? 'لا تظهر إلا للعميل المسجّل الذي أكمل بياناته الحقيقية (الاسم، الهاتف، المدينة/العنوان).' : 'Yalnızca gerçek profil bilgilerini (ad, telefon, şehir/adres) tamamlayan müşterilere gösterilir.'}
+                        </div>
+                      </div>
+                    </label>
+
+                    <label className="flex items-start gap-3 p-4 rounded-xl border border-zinc-200 bg-zinc-50/60 cursor-pointer hover:border-orange-300 transition">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(spinConfig.enabledAfterPurchase)}
+                        onChange={(e) => setSpinConfig((prev) => ({ ...prev, enabledAfterPurchase: e.target.checked }))}
+                        className="mt-1 w-4 h-4 accent-orange-600 rounded"
+                      />
+                      <div>
+                        <div className="text-sm font-bold text-zinc-900">
+                          {lang === 'ar' ? 'تفعيل العجلة بعد إتمام الطلب' : 'Siparişten Sonra Çarkı Etkinleştir'}
+                        </div>
+                        <div className="text-xs text-zinc-500 mt-0.5">
+                          {lang === 'ar' ? 'تظهر للعميل المسجّل مباشرة بعد إتمام عملية شراء جديدة.' : 'Yeni bir sipariş tamamlandıktan hemen sonra müşteriye gösterilir.'}
+                        </div>
+                      </div>
+                    </label>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-xs font-bold text-zinc-700 mb-1.5">
+                        {lang === 'ar' ? 'عدد المحاولات المسموحة في الفترة' : 'Dönem Başına İzin Verilen Çevirme'}
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={20}
+                        value={spinConfig.spinsAllowedPerPeriod}
+                        onChange={(e) => setSpinConfig((prev) => ({ ...prev, spinsAllowedPerPeriod: Math.max(1, Number(e.target.value) || 1) }))}
+                        className="w-full px-3.5 py-2 rounded-xl border border-zinc-200 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-orange-500/30"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-zinc-700 mb-1.5">
+                        {lang === 'ar' ? 'طول الفترة (عدد الأيام)' : 'Dönem Süresi (Gün)'}
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={365}
+                        value={spinConfig.periodInDays}
+                        onChange={(e) => setSpinConfig((prev) => ({ ...prev, periodInDays: Math.max(1, Number(e.target.value) || 1) }))}
+                        className="w-full px-3.5 py-2 rounded-xl border border-zinc-200 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-orange-500/30"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Prizes Editor */}
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <h3 className="text-sm font-bold text-zinc-900">
+                          {lang === 'ar' ? 'قائمة الجوائز على العجلة' : 'Çark Ödülleri Listesi'}
+                        </h3>
+                        <p className="text-xs text-zinc-500">
+                          {lang === 'ar' ? 'مجموع الاحتمالات الحالي:' : 'Toplam olasılık:'}{' '}
+                          <span className="font-mono font-bold text-zinc-800">
+                            {spinConfig.prizes.reduce((sum, p) => sum + (Number(p.probability) || 0), 0)}%
+                          </span>
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setSpinConfig((prev) => ({
+                            ...prev,
+                            prizes: [
+                              ...prev.prizes,
+                              {
+                                id: `prize_${Date.now()}`,
+                                label: lang === 'ar' ? 'خصم 15 TL' : '15 TL İndirim',
+                                discountAmount: 15,
+                                probability: 10,
+                                minOrderValue: 150,
+                              },
+                            ],
+                          }))
+                        }
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-bold cursor-pointer"
+                      >
+                        <i className="fas fa-plus"></i>
+                        <span>{lang === 'ar' ? 'إضافة جائزة' : 'Ödül Ekle'}</span>
+                      </button>
+                    </div>
+
+                    <div className="space-y-2.5">
+                      {spinConfig.prizes.map((prize, idx) => (
+                        <div key={prize.id || idx} className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end p-3 rounded-xl border border-zinc-200 bg-zinc-50/40">
+                          <div className="sm:col-span-4">
+                            <label className="block text-[11px] font-semibold text-zinc-500 mb-1">
+                              {lang === 'ar' ? 'النص الظاهر على العجلة' : 'Çark Etiketi'}
+                            </label>
+                            <input
+                              type="text"
+                              value={prize.label}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setSpinConfig((prev) => ({
+                                  ...prev,
+                                  prizes: prev.prizes.map((item, i) => (i === idx ? { ...item, label: val } : item)),
+                                }));
+                              }}
+                              className="w-full px-3 py-2 rounded-lg border border-zinc-200 bg-white text-sm"
+                            />
+                          </div>
+                          <div className="sm:col-span-2">
+                            <label className="block text-[11px] font-semibold text-zinc-500 mb-1">
+                              {lang === 'ar' ? 'الخصم (TL)' : 'İndirim (TL)'}
+                            </label>
+                            <input
+                              type="number"
+                              min={1}
+                              value={prize.discountAmount}
+                              onChange={(e) => {
+                                const val = Math.max(0, Number(e.target.value) || 0);
+                                setSpinConfig((prev) => ({
+                                  ...prev,
+                                  prizes: prev.prizes.map((item, i) => (i === idx ? { ...item, discountAmount: val } : item)),
+                                }));
+                              }}
+                              className="w-full px-3 py-2 rounded-lg border border-zinc-200 bg-white text-sm font-mono"
+                            />
+                          </div>
+                          <div className="sm:col-span-3">
+                            <label className="block text-[11px] font-semibold text-zinc-500 mb-1">
+                              {lang === 'ar' ? 'الحد الأدنى للطلب (TL)' : 'Min. Sepet (TL)'}
+                            </label>
+                            <input
+                              type="number"
+                              min={0}
+                              value={prize.minOrderValue ?? 0}
+                              onChange={(e) => {
+                                const val = Math.max(0, Number(e.target.value) || 0);
+                                setSpinConfig((prev) => ({
+                                  ...prev,
+                                  prizes: prev.prizes.map((item, i) => (i === idx ? { ...item, minOrderValue: val } : item)),
+                                }));
+                              }}
+                              className="w-full px-3 py-2 rounded-lg border border-zinc-200 bg-white text-sm font-mono"
+                            />
+                          </div>
+                          <div className="sm:col-span-2">
+                            <label className="block text-[11px] font-semibold text-zinc-500 mb-1">
+                              {lang === 'ar' ? 'الاحتمال (%)' : 'Olasılık (%)'}
+                            </label>
+                            <input
+                              type="number"
+                              min={1}
+                              max={100}
+                              value={prize.probability}
+                              onChange={(e) => {
+                                const val = Math.max(0, Number(e.target.value) || 0);
+                                setSpinConfig((prev) => ({
+                                  ...prev,
+                                  prizes: prev.prizes.map((item, i) => (i === idx ? { ...item, probability: val } : item)),
+                                }));
+                              }}
+                              className="w-full px-3 py-2 rounded-lg border border-zinc-200 bg-white text-sm font-mono"
+                            />
+                          </div>
+                          <div className="sm:col-span-1 flex justify-end">
+                            <button
+                              type="button"
+                              disabled={spinConfig.prizes.length <= 2}
+                              onClick={() =>
+                                setSpinConfig((prev) => ({
+                                  ...prev,
+                                  prizes: prev.prizes.filter((_, i) => i !== idx),
+                                }))
+                              }
+                              title={lang === 'ar' ? 'حذف الجائزة' : 'Sil'}
+                              className="w-9 h-9 rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50 disabled:opacity-30 flex items-center justify-center cursor-pointer"
+                            >
+                              <i className="fas fa-trash-alt text-xs"></i>
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              </AdminTabErrorBoundary>
+            )}
+
            {/* LIVE NOTIFICATIONS TAB */}
            {activeTab === 'live_notifications' && (
             <AdminTabErrorBoundary tabName="live_notifications">
@@ -6998,6 +7189,33 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
                <AdminAlertSettings lang={lang} showToast={showToast} />
              </React.Suspense>
            </AdminTabErrorBoundary>
+          )}
+
+           {/* TELEGRAM BOT SETTINGS TAB */}
+           {activeTab === 'telegram_settings' && (
+            <AdminTabErrorBoundary tabName="telegram_settings">
+              <React.Suspense fallback={<div className="flex items-center justify-center p-12 bg-white rounded-2xl border border-slate-200"><i className="fas fa-spinner fa-spin text-2xl text-sky-600"></i></div>}>
+                <AdminTelegramSettings lang={lang} showToast={showToast} />
+              </React.Suspense>
+            </AdminTabErrorBoundary>
+          )}
+
+           {/* FIRESTORE QUOTA & USAGE HUB TAB */}
+           {activeTab === 'firestore_quota' && (
+            <AdminTabErrorBoundary tabName="firestore_quota">
+              <React.Suspense fallback={<div className="flex items-center justify-center p-12 bg-white rounded-2xl border border-slate-200"><i className="fas fa-spinner fa-spin text-2xl text-slate-700"></i></div>}>
+                <AdminFirestoreQuota lang={lang} showToast={showToast} />
+              </React.Suspense>
+            </AdminTabErrorBoundary>
+          )}
+
+           {/* BRAND IDENTITY & LOGO STUDIO TAB */}
+           {activeTab === 'brand_studio' && (
+            <AdminTabErrorBoundary tabName="brand_studio">
+              <React.Suspense fallback={<div className="flex items-center justify-center p-12 bg-white rounded-2xl border border-slate-200"><i className="fas fa-spinner fa-spin text-2xl text-orange-500"></i></div>}>
+                <AdminBrandStudio lang={lang} showToast={showToast} />
+              </React.Suspense>
+            </AdminTabErrorBoundary>
           )}
 
            {/* 🪙 CURRENCY & EXCHANGE HUB TAB */}
@@ -7107,6 +7325,15 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
             <AdminTabErrorBoundary tabName="homepage_cms">
             <React.Suspense fallback={<div className="flex items-center justify-center p-12 bg-white rounded-3xl border border-slate-200 shadow-xs"><i className="fas fa-spinner fa-spin text-2xl text-amber-500"></i></div>}>
                <AdminHomePageCMS lang={lang} products={products} />
+             </React.Suspense>
+           </AdminTabErrorBoundary>
+          )}
+
+           {/* CUSTOMER & PRODUCT REVIEWS MANAGER TAB */}
+           {activeTab === 'reviews' && (
+            <AdminTabErrorBoundary tabName="reviews">
+            <React.Suspense fallback={<div className="flex items-center justify-center p-12 bg-white rounded-3xl border border-slate-200 shadow-xs"><i className="fas fa-spinner fa-spin text-2xl text-amber-500"></i></div>}>
+               <AdminReviewsManager lang={lang} products={products} showToast={showToast} />
              </React.Suspense>
            </AdminTabErrorBoundary>
           )}
@@ -7225,24 +7452,32 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
              </React.Suspense>
             </AdminTabErrorBoundary>
            )}
+
+           {/* AI VIRTUAL COMPANY & AUTONOMOUS EMPLOYEES TAB */}
+           {activeTab === 'ai_virtual_company' && (
+            <AdminTabErrorBoundary tabName="ai_virtual_company">
+            <React.Suspense fallback={<div className="flex items-center justify-center p-10"><i className="fas fa-spinner fa-spin text-2xl text-orange-500"></i></div>}>
+               <AdminAIVirtualCompany
+                 lang={lang}
+                 orders={orders}
+                 products={products}
+                 complaints={complaints}
+                 supportMessages={supportMessages}
+                 contactMessages={contactMessages}
+                 coupons={coupons}
+                 currentUserEmail={currentUser?.email}
+                 onNavigateToTab={(tab) => navigateToTab(tab)}
+                 onShowToast={(msg, type) => showToast(msg, type || 'success')}
+               />
+             </React.Suspense>
+            </AdminTabErrorBoundary>
+           )}
          </>
        )}
-     </main>
+     </div>
    </div>
 
    {/* MODALS */}
-   {false && (
-     <ExcelProductSyncModal 
-       lang={lang} 
-       isOpen={showExcelSyncModal} 
-       onClose={() => setShowExcelSyncModal(false)} 
-       products={products}
-       categories={CATEGORIES}
-       orders={orders}
-       users={users}
-       showToast={showToast}
-     />
-   )}
 
    {selectedShippingLabelOrder && (
      <ShippingLabelModal 
@@ -7514,7 +7749,7 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
                    alt="Preview"
                    className="w-14 h-14 object-cover rounded-lg border border-slate-300"
                    referrerPolicy="no-referrer"
-                 />
+                  loading="lazy" decoding="async" width={56} height={56}/>
                  <div className="text-[11px] text-slate-500 overflow-hidden">
                    <p className="font-bold text-slate-700">{lang === 'ar' ? 'معاينة الصورة المحسنة:' : 'Optimize Görsel Önizleme:'}</p>
                    <p className="truncate font-mono">{prodImage}</p>

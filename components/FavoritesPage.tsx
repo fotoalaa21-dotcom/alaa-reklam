@@ -361,7 +361,7 @@ export const FavoritesPage: React.FC<FavoritesPageProps> = React.memo(({
                   </button>
 
                   {/* Left Section */}
-                  <div className="flex-1 space-y-1.5 min-w-0 pr-1">
+                  <div className="flex-1 space-y-1.5 min-w-0 pe-1">
                     <span className="text-[11px] font-black text-slate-800 block">
                       {storeName}
                     </span>
@@ -424,7 +424,7 @@ export const FavoritesPage: React.FC<FavoritesPageProps> = React.memo(({
                       src={getProductDefaultImage(product)} 
                       alt={isAr ? product.nameAr : product.nameTr} 
                       className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
-                      referrerPolicy="no-referrer" loading="lazy" decoding="async" />
+                      referrerPolicy="no-referrer" loading="lazy" decoding="async"  width={400} height={400}/>
                     <div className="absolute bottom-1 right-1 bg-white/95 text-orange-700 border border-orange-200 text-[10px] font-bold rounded-md px-1.5 py-0.5 shadow-2xs flex items-center gap-0.5">
                       <span>3 {isAr ? 'سنوات ضمان' : 'Yıl Garanti'}</span>
                     </div>

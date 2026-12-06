@@ -100,6 +100,26 @@ export function getOptimizedImageUrl(
 }
 
 /**
+ * ⚡ Generates a responsive `srcSet` string (e.g. 320w, 520w, 800w) for Cloudinary and Unsplash images
+ * with automatic WebP/AVIF format negotiation. Returns undefined for inline SVGs or local assets.
+ */
+export function getResponsiveImageSrcSet(
+  rawUrl?: string | null,
+  widths: number[] = [320, 520, 800],
+  baseOptions: Omit<ImageOptimizationOptions, 'width'> = {}
+): string | undefined {
+  if (!rawUrl || typeof rawUrl !== 'string') return undefined;
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed.startsWith('data:')) return undefined;
+  if (!trimmed.includes('res.cloudinary.com') && !trimmed.includes('images.unsplash.com')) {
+    return undefined;
+  }
+  return widths
+    .map((w) => `${getOptimizedImageUrl(trimmed, { ...baseOptions, width: w, format: baseOptions.format || 'auto', quality: baseOptions.quality || 'auto' })} ${w}w`)
+    .join(', ');
+}
+
+/**
  * 📤 Uploads an image file or base64 data to Cloudinary via secure server API.
  * Automatically falls back to Firebase Storage if Cloudinary credentials are missing.
  */

@@ -68,8 +68,10 @@ export interface Product {
   sortOrder?: number; // ترتيب العرض الدقيق حسب جدول المنتجات
   nameAr: string;
   nameTr: string;
+  nameEn?: string;
   descAr: string;
   descTr?: string;
+  descEn?: string;
   expandedDescAr?: string; // الوصف الموسّع والشامل - عربي
   expandedDescTr?: string; // Detailed Product Description - Turkish
   image: string;
@@ -924,6 +926,7 @@ export interface MasterSystemSettings {
   analytics: {
     gaMeasurementId: string;
     fbPixelId: string;
+    googleSiteVerification?: string;
   };
   aiConfig: {
     enabled: boolean;
@@ -1103,6 +1106,7 @@ export interface Employee {
   name: string;
   email: string;
   phone?: string;
+  telegramChatId?: string;
   role: EmployeeRole;
   department?: string;
   isActive: boolean;

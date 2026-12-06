@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { User, Lang } from '../types';
 import { saveUserToFirestore } from '../firebaseService';
 import UnifiedAddressForm, { UnifiedAddressData } from './UnifiedAddressForm';
@@ -36,6 +36,15 @@ export const CompleteProfileModal: React.FC<CompleteProfileModalProps> = ({
   const [successMessage, setSuccessMessage] = useState('');
   const [loading, setLoading] = useState(false);
 
+  useEffect(() => {
+    if (!onClose) return;
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handleEsc);
+    return () => window.removeEventListener('keydown', handleEsc);
+  }, [onClose]);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
@@ -60,6 +69,8 @@ export const CompleteProfileModal: React.FC<CompleteProfileModalProps> = ({
       setError(isAr ? 'يرجى كتابة العنوان التفصيلي للشحن' : isTr ? 'Lütfen detaylı teslimat adresini giriniz' : 'Please enter detailed shipping address');
       return;
     }
+
+
 
     setLoading(true);
     try {
@@ -97,7 +108,12 @@ export const CompleteProfileModal: React.FC<CompleteProfileModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-md z-[9999] flex items-center justify-center p-3 sm:p-4 animate-fade-in font-sans">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={isAr ? 'الملف الشخصي وعنوان التوصيل' : isTr ? 'Profil ve Teslimat Adresi' : 'Profile & Shipping Address'}
+      className="fixed inset-0 bg-slate-950/80 backdrop-blur-md z-[9999] flex items-center justify-center p-3 sm:p-4 animate-fade-in font-sans"
+    >
       <div className="bg-white rounded-3xl border border-slate-200/90 shadow-2xl p-5 sm:p-7 max-w-xl w-full my-4 space-y-4 max-h-[92vh] overflow-y-auto text-start relative">
         {/* Top Header */}
         <div className="flex items-start justify-between border-b border-slate-100 pb-3">
@@ -146,6 +162,8 @@ export const CompleteProfileModal: React.FC<CompleteProfileModalProps> = ({
             showEmail={true}
             isEmailReadOnly={true}
           />
+
+
 
           {/* Action Buttons */}
           <div className="flex flex-col sm:flex-row gap-2.5 pt-2 border-t border-slate-100">

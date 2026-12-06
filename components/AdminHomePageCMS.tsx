@@ -18,12 +18,16 @@ import {
   RecommendationsControlConfig,
   RecommendationWidgetConfig
 } from '../types';
-import { 
-  getSiteConfigFromFirestore, 
-  saveSiteConfigToFirestore, 
+import {
+  getSiteConfigFromFirestore,
   DEFAULT_SITE_CONFIG,
+  DEFAULT_PRODUCT_FAQS,
   listenToProducts
 } from '../firebaseService';
+import {
+  saveSiteConfigToFirestore
+} from '../adminFirebaseService';
+import { DEFAULT_LEGAL_DOCS } from '../LegalConfig';
 import { getProductDefaultImage, getSafeImageSrc } from '../utils/productImageHelper';
 import {
   SEASONAL_PROMO_LIST,
@@ -89,7 +93,7 @@ const ImageReplacer: React.FC<ImageReplacerProps> = ({
             src={currentUrl.trim()} 
             alt={label} 
             className={`w-full ${aspectClass} object-cover rounded-xl transition group-hover:opacity-90`}
-          />
+           loading="lazy" decoding="async" width={400} height={400}/>
         ) : (
           <div className="text-center p-6 space-y-2 text-slate-400">
             <i className="fas fa-image text-3xl"></i>
@@ -193,7 +197,7 @@ export const AdminHomePageCMS: React.FC<AdminHomePageCMSProps> = ({ lang, produc
     };
   }, []);
 
-  const [config, setConfig] = useState<SiteConfig>(DEFAULT_SITE_CONFIG);
+  const [config, setConfig] = useState<SiteConfig>({ ...DEFAULT_SITE_CONFIG, legalDocs: DEFAULT_LEGAL_DOCS });
   const [loading, setLoading] = useState<boolean>(true);
   const [saving, setSaving] = useState<boolean>(false);
   const [saveStatus, setSaveStatus] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
@@ -311,7 +315,10 @@ export const AdminHomePageCMS: React.FC<AdminHomePageCMSProps> = ({ lang, produc
     getSiteConfigFromFirestore()
       .then((data) => {
         if (isMounted) {
-          setConfig(data);
+          setConfig({
+            ...data,
+            legalDocs: { ...DEFAULT_LEGAL_DOCS, ...(data?.legalDocs || {}) },
+          });
           setLoading(false);
         }
       })
@@ -345,6 +352,44 @@ export const AdminHomePageCMS: React.FC<AdminHomePageCMSProps> = ({ lang, produc
     window.addEventListener('scroll', handleScroll, { passive: true });
     return () => window.removeEventListener('scroll', handleScroll);
   }, []);
+
+  // Auto-scroll to deep-linked CMS section from Admin Smart Search
+  useEffect(() => {
+    const jumpTo = (secId: string) => {
+      if (!secId) return;
+      const el = document.getElementById(`cms-section-${secId}`);
+      if (el) {
+        setActiveSectionId(secId);
+        el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        el.classList.add('ring-2', 'ring-orange-400');
+        setTimeout(() => el.classList.remove('ring-2', 'ring-orange-400'), 2000);
+      }
+    };
+
+    const onEvent = (e: Event) => {
+      const secId = (e as CustomEvent<string>).detail;
+      if (secId) {
+        try {
+          sessionStorage.removeItem('alaa_cms_target_section');
+        } catch (_) {}
+        setTimeout(() => jumpTo(secId), 120);
+      }
+    };
+
+    window.addEventListener('alaa-cms-scroll-section', onEvent);
+
+    if (!loading) {
+      try {
+        const pending = sessionStorage.getItem('alaa_cms_target_section');
+        if (pending) {
+          sessionStorage.removeItem('alaa_cms_target_section');
+          setTimeout(() => jumpTo(pending), 180);
+        }
+      } catch (_) {}
+    }
+
+    return () => window.removeEventListener('alaa-cms-scroll-section', onEvent);
+  }, [loading]);
 
   // Helper to call backend translation API
   const translateText = async (text: string, context?: string): Promise<string> => {
@@ -407,7 +452,7 @@ export const AdminHomePageCMS: React.FC<AdminHomePageCMSProps> = ({ lang, produc
 
   const handleResetToDefaults = () => {
     if (window.confirm(isAr ? 'هل أنت متأكد من استعادة كافة النصوص والصور الافتراضية للموقع؟' : 'Tüm site içeriklerini fabrika varsayılan ayarlarına döndürmek istediğinize emin misiniz?')) {
-      setConfig(DEFAULT_SITE_CONFIG);
+      setConfig({ ...DEFAULT_SITE_CONFIG, legalDocs: DEFAULT_LEGAL_DOCS });
     }
   };
 
@@ -742,7 +787,7 @@ export const AdminHomePageCMS: React.FC<AdminHomePageCMSProps> = ({ lang, produc
         {/* Sticky Table of Contents Quick-Jump Anchors */}
         <div className="border-t border-slate-100 pt-2.5 overflow-x-auto no-scrollbar">
           <div className="flex items-center gap-1.5 min-w-max text-xs font-bold">
-            <span className="text-slate-400 text-[11px] font-black pl-1">{isAr ? 'الانتقال السريع:' : 'Hızlı Geçiş:'}</span>
+            <span className="text-slate-400 text-[11px] font-black ps-1">{isAr ? 'الانتقال السريع:' : 'Hızlı Geçiş:'}</span>
             {[
               { id: 'hero', label: isAr ? '1. الهيدر والواجهة' : '1. Hero & Başlık', icon: 'fa-tv' },
               { id: 'stats', label: isAr ? '2. الإحصائيات' : '2. İstatistikler', icon: 'fa-chart-line' },
@@ -1953,7 +1998,7 @@ export const AdminHomePageCMS: React.FC<AdminHomePageCMSProps> = ({ lang, produc
                           src={getSafeImageSrc(item.imageUrl, matchedStoreProd ? getProductDefaultImage(matchedStoreProd) : undefined)}
                           alt={item.titleAr}
                           className="w-14 h-14 rounded-lg object-cover border border-slate-200 shrink-0"
-                        />
+                         loading="lazy" decoding="async" width={56} height={56}/>
                         <div className="min-w-0 flex-1 space-y-1">
                           <p className="text-xs font-black text-slate-900 truncate">
                             {item.titleAr}
@@ -2441,85 +2486,189 @@ export const AdminHomePageCMS: React.FC<AdminHomePageCMSProps> = ({ lang, produc
           }
         )}
 
-        <div className="flex items-center justify-between">
-          <h4 className="text-xs font-black text-slate-800">
-            {isAr ? 'قائمة الأسئلة الشائعة' : 'SSS Soru ve Cevap Listesi'}
-          </h4>
-          <button
-            type="button"
-            onClick={() => {
-              const newFaq: SiteFAQItem = {
-                id: `faq_${Date.now()}`,
-                qAr: 'سؤال شائع جديد؟',
-                qTr: 'Yeni Soru?',
-                aAr: 'إجابة تفصيلية وواضحة للعميل.',
-                aTr: 'Müşteri için detaylı ve net cevap.'
-              };
-              setConfig(prev => ({
-                ...prev,
-                faq: {
-                  ...prev.faq,
-                  items: [...(prev.faq?.items || []), newFaq]
-                }
-              }));
-            }}
-            className="px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-amber-400 rounded-xl text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
-          >
-            <i className="fas fa-plus text-xs"></i>
-            <span>{isAr ? 'إضافة سؤال جديد' : 'Yeni Soru Ekle'}</span>
-          </button>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h4 className="text-xs font-black text-slate-800">
+              {isAr
+                ? `قائمة الأسئلة الشائعة (${(config.faq?.items || []).length} سؤال)`
+                : `SSS Soru ve Cevap Listesi (${(config.faq?.items || []).length} Soru)`}
+            </h4>
+            <p className="text-[11px] text-slate-500 mt-0.5">
+              {isAr
+                ? 'يمكنك تعديل الأسئلة وإضافتها وترتيبها من هنا، أو توجيه أمر مباشر لموظفي الشركة الذكية (أحمد - المحتوى، سارة - خدمة العملاء، رامي - المدير العام) لتحديثها تلقائياً.'
+                : 'Soruları buradan düzenleyip sıralayabilir veya AI Şirket çalışanlarına doğrudan komut vererek güncelleyebilirsiniz.'}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setConfig(prev => ({
+                  ...prev,
+                  faq: {
+                    ...prev.faq,
+                    items: DEFAULT_PRODUCT_FAQS.map((item) => ({ ...item })),
+                  }
+                }));
+              }}
+              className="px-3.5 py-2 bg-orange-50 hover:bg-orange-100 text-orange-700 border border-orange-200 rounded-xl text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
+            >
+              <i className="fas fa-magic text-xs"></i>
+              <span>
+                {isAr
+                  ? `تعبئة باقة أسئلة منتجاتنا (${DEFAULT_PRODUCT_FAQS.length} سؤال)`
+                  : `Ürünlerimize Özel Hazır Paket (${DEFAULT_PRODUCT_FAQS.length} Soru)`}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const newFaq: SiteFAQItem = {
+                  id: `faq_${Date.now()}`,
+                  qAr: 'سؤال شائع جديد؟',
+                  qTr: 'Yeni Soru?',
+                  aAr: 'إجابة تفصيلية وواضحة للعميل.',
+                  aTr: 'Müşteri için detaylı ve net cevap.'
+                };
+                setConfig(prev => ({
+                  ...prev,
+                  faq: {
+                    ...prev.faq,
+                    items: [...(prev.faq?.items || []), newFaq]
+                  }
+                }));
+              }}
+              className="px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-amber-400 rounded-xl text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
+            >
+              <i className="fas fa-plus text-xs"></i>
+              <span>{isAr ? 'إضافة سؤال جديد' : 'Yeni Soru Ekle'}</span>
+            </button>
+          </div>
         </div>
 
         <div className="space-y-4">
           {(config.faq?.items || []).map((faqItem: SiteFAQItem, fIdx: number) => (
             <div key={faqItem.id || fIdx} className="bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-3">
               <div className="flex items-center justify-between border-b border-slate-200/60 pb-2">
-                <span className="text-xs font-black text-slate-800">سؤال #{fIdx + 1}</span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const updated = (config.faq?.items || []).filter((_: any, idx: number) => idx !== fIdx);
-                    setConfig(prev => ({ ...prev, faq: { ...prev.faq, items: updated } }));
-                  }}
-                  className="text-rose-500 hover:text-rose-700 text-xs font-bold cursor-pointer"
-                >
-                  <i className="fas fa-trash-alt"></i>
-                </button>
+                <span className="text-xs font-black text-slate-800">
+                  {isAr ? `سؤال #${fIdx + 1}` : `Soru #${fIdx + 1}`}
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={fIdx === 0}
+                    onClick={() => {
+                      const items = [...(config.faq?.items || [])];
+                      if (fIdx <= 0) return;
+                      [items[fIdx - 1], items[fIdx]] = [items[fIdx], items[fIdx - 1]];
+                      setConfig(prev => ({ ...prev, faq: { ...prev.faq, items } }));
+                    }}
+                    title={isAr ? 'تحريك للأعلى' : 'Yukarı Taşı'}
+                    className="w-7 h-7 rounded-lg bg-white border border-slate-200 hover:border-slate-400 disabled:opacity-40 text-slate-600 flex items-center justify-center text-[11px] cursor-pointer"
+                  >
+                    <i className="fas fa-arrow-up"></i>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={fIdx === (config.faq?.items || []).length - 1}
+                    onClick={() => {
+                      const items = [...(config.faq?.items || [])];
+                      if (fIdx >= items.length - 1) return;
+                      [items[fIdx + 1], items[fIdx]] = [items[fIdx], items[fIdx + 1]];
+                      setConfig(prev => ({ ...prev, faq: { ...prev.faq, items } }));
+                    }}
+                    title={isAr ? 'تحريك للأسفل' : 'Aşağı Taşı'}
+                    className="w-7 h-7 rounded-lg bg-white border border-slate-200 hover:border-slate-400 disabled:opacity-40 text-slate-600 flex items-center justify-center text-[11px] cursor-pointer"
+                  >
+                    <i className="fas fa-arrow-down"></i>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const updated = (config.faq?.items || []).filter((_: any, idx: number) => idx !== fIdx);
+                      setConfig(prev => ({ ...prev, faq: { ...prev.faq, items: updated } }));
+                    }}
+                    title={isAr ? 'حذف السؤال' : 'Soruyu Sil'}
+                    className="w-7 h-7 rounded-lg bg-white border border-rose-200 hover:bg-rose-50 text-rose-500 hover:text-rose-700 flex items-center justify-center text-xs cursor-pointer"
+                  >
+                    <i className="fas fa-trash-alt"></i>
+                  </button>
+                </div>
               </div>
 
-              <div className="space-y-2">
-                <div>
-                  <label className="text-[10px] font-bold text-slate-500 block mb-1">
-                    {isAr ? 'نص السؤال (بالعربية)' : 'Soru (Arapça)'}
-                  </label>
-                  <input
-                    type="text"
-                    value={faqItem.qAr || ''}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      const newFaqs = [...(config.faq?.items || [])];
-                      newFaqs[fIdx] = { ...newFaqs[fIdx], qAr: val };
-                      setConfig(prev => ({ ...prev, faq: { ...prev.faq, items: newFaqs } }));
-                    }}
-                    className="w-full text-xs bg-white border border-slate-200 rounded-xl p-2.5 font-bold"
-                  />
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+                <div className="space-y-2">
+                  <div>
+                    <label className="text-[10px] font-bold text-slate-500 block mb-1">
+                      {isAr ? 'نص السؤال (بالعربية)' : 'Soru (Arapça)'}
+                    </label>
+                    <input
+                      type="text"
+                      value={faqItem.qAr || ''}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        const newFaqs = [...(config.faq?.items || [])];
+                        newFaqs[fIdx] = { ...newFaqs[fIdx], qAr: val };
+                        setConfig(prev => ({ ...prev, faq: { ...prev.faq, items: newFaqs } }));
+                      }}
+                      className="w-full text-xs bg-white border border-slate-200 rounded-xl p-2.5 font-bold"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="text-[10px] font-bold text-slate-500 block mb-1">
+                      {isAr ? 'نص الإجابة (بالعربية)' : 'Cevap (Arapça)'}
+                    </label>
+                    <textarea
+                      rows={3}
+                      value={faqItem.aAr || ''}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        const newFaqs = [...(config.faq?.items || [])];
+                        newFaqs[fIdx] = { ...newFaqs[fIdx], aAr: val };
+                        setConfig(prev => ({ ...prev, faq: { ...prev.faq, items: newFaqs } }));
+                      }}
+                      className="w-full text-xs bg-white border border-slate-200 rounded-xl p-2.5 leading-relaxed"
+                    />
+                  </div>
                 </div>
 
-                <div>
-                  <label className="text-[10px] font-bold text-slate-500 block mb-1">
-                    {isAr ? 'نص الإجابة (بالعربية)' : 'Cevap (Arapça)'}
-                  </label>
-                  <textarea
-                    rows={2}
-                    value={faqItem.aAr || ''}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      const newFaqs = [...(config.faq?.items || [])];
-                      newFaqs[fIdx] = { ...newFaqs[fIdx], aAr: val };
-                      setConfig(prev => ({ ...prev, faq: { ...prev.faq, items: newFaqs } }));
-                    }}
-                    className="w-full text-xs bg-white border border-slate-200 rounded-xl p-2.5"
-                  />
+                <div className="space-y-2">
+                  <div>
+                    <label className="text-[10px] font-bold text-slate-500 block mb-1">
+                      {isAr ? 'نص السؤال (بالتركية)' : 'Soru (Türkçe)'}
+                    </label>
+                    <input
+                      type="text"
+                      dir="ltr"
+                      value={faqItem.qTr || ''}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        const newFaqs = [...(config.faq?.items || [])];
+                        newFaqs[fIdx] = { ...newFaqs[fIdx], qTr: val };
+                        setConfig(prev => ({ ...prev, faq: { ...prev.faq, items: newFaqs } }));
+                      }}
+                      className="w-full text-xs bg-white border border-slate-200 rounded-xl p-2.5 font-bold text-left"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="text-[10px] font-bold text-slate-500 block mb-1">
+                      {isAr ? 'نص الإجابة (بالتركية)' : 'Cevap (Türkçe)'}
+                    </label>
+                    <textarea
+                      rows={3}
+                      dir="ltr"
+                      value={faqItem.aTr || ''}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        const newFaqs = [...(config.faq?.items || [])];
+                        newFaqs[fIdx] = { ...newFaqs[fIdx], aTr: val };
+                        setConfig(prev => ({ ...prev, faq: { ...prev.faq, items: newFaqs } }));
+                      }}
+                      className="w-full text-xs bg-white border border-slate-200 rounded-xl p-2.5 leading-relaxed text-left"
+                    />
+                  </div>
                 </div>
               </div>
             </div>
@@ -2759,7 +2908,7 @@ export const AdminHomePageCMS: React.FC<AdminHomePageCMSProps> = ({ lang, produc
 
           <div>
             <label className="text-[11px] font-bold text-slate-700 block mb-1">
-              <i className="fab fa-instagram text-pink-600 mr-1"></i>
+              <i className="fab fa-instagram text-pink-600 me-1"></i>
               <span>Instagram URL</span>
             </label>
             <input
@@ -2778,7 +2927,7 @@ export const AdminHomePageCMS: React.FC<AdminHomePageCMSProps> = ({ lang, produc
 
           <div>
             <label className="text-[11px] font-bold text-slate-700 block mb-1">
-              <i className="fab fa-facebook text-blue-600 mr-1"></i>
+              <i className="fab fa-facebook text-blue-600 me-1"></i>
               <span>Facebook URL</span>
             </label>
             <input
@@ -2797,7 +2946,7 @@ export const AdminHomePageCMS: React.FC<AdminHomePageCMSProps> = ({ lang, produc
 
           <div>
             <label className="text-[11px] font-bold text-slate-700 block mb-1">
-              <i className="fab fa-tiktok text-slate-900 mr-1"></i>
+              <i className="fab fa-tiktok text-slate-900 me-1"></i>
               <span>TikTok URL</span>
             </label>
             <input

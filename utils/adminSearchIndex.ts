@@ -8,7 +8,8 @@ export type MasterSettingsSubTabId =
   | 'apikeys'
   | 'alerts'
   | 'printer'
-  | 'backup';
+  | 'backup'
+  | 'errors';
 
 export type AdminProductSubViewId =
   | 'catalog'
@@ -22,6 +23,7 @@ export interface AdminSearchEntry {
   tab: string;
   productSubView?: AdminProductSubViewId;
   masterSubTab?: MasterSettingsSubTabId;
+  cmsSection?: string;
   openPurgeModal?: boolean;
   permission?: string;
   requiresFinance?: boolean;
@@ -65,6 +67,16 @@ export const ADMIN_SEARCH_INDEX: AdminSearchEntry[] = [
     keywords: ['رئيسية', 'لوحة', 'تحكم', 'مبيعات', 'زيارات', 'احصائيات', 'ملخص', 'dashboard', 'home', 'stats', 'ana panel'],
   },
   {
+    id: 'ai_virtual_company',
+    tab: 'ai_virtual_company',
+    icon: 'fa-robot',
+    titleAr: 'الشركة الافتراضية الذكية (17 موظف AI + المكائن والمطبعة + خريطة المكتب)',
+    titleTr: 'AI Sanal Şirket & Otonom Çalışanlar (Org Chart & Ofis Haritası)',
+    categoryAr: 'الذكاء الاصطناعي',
+    categoryTr: 'Yapay Zeka',
+    keywords: ['شركة', 'موظفين', 'ذكاء', 'اصطناعي', 'مكائن', 'ليزر', 'cnc', 'مطبعة', 'خريطة', 'اجتماعات', 'موافقات', 'دردشة', 'ai', 'virtual company', 'org chart', 'devops', 'rollback', 'employees'],
+  },
+  {
     id: 'currency_hub',
     tab: 'currency_hub',
     icon: 'fa-coins',
@@ -72,7 +84,7 @@ export const ADMIN_SEARCH_INDEX: AdminSearchEntry[] = [
     titleTr: 'Döviz & Kur Ayarları',
     categoryAr: 'النظام والمالية',
     categoryTr: 'Sistem & Finans',
-    keywords: ['عملات', 'صرف', 'دولار', 'يورو', 'ليرة', 'سعر الصرف', 'usd', 'eur', 'try', 'tl', 'currency', 'doviz', 'kur'],
+    keywords: ['عملات', 'صرف', 'دولار', 'يورو', 'ليرة', 'سوري', 'سورية', 'ليرة سورية', 'syp', 'سعر الصرف', 'usd', 'eur', 'try', 'tl', 'currency', 'doviz', 'kur'],
   },
   {
     id: 'commercial_settings',
@@ -382,7 +394,138 @@ export const ADMIN_SEARCH_INDEX: AdminSearchEntry[] = [
     titleTr: 'Ana Sayfa İçerik Yönetimi (CMS)',
     categoryAr: 'التسويق والمحتوى',
     categoryTr: 'Pazarlama',
-    keywords: ['محتوى', 'رئيسية', 'بانر', 'بانرات', 'نصوص', 'صور', 'cms', 'homepage', 'banner'],
+    keywords: ['محتوى', 'رئيسية', 'صفحة رئيسية', 'تعديل الموقع', 'بانر', 'بانرات', 'نصوص', 'صور', 'cms', 'homepage', 'banner'],
+  },
+  {
+    id: 'cms_faq',
+    tab: 'homepage_cms',
+    cmsSection: 'faq',
+    permission: 'settings.write',
+    icon: 'fa-question-circle',
+    titleAr: 'الأسئلة الشائعة والأجوبة الفنية (FAQ)',
+    titleTr: 'Sıkça Sorulan Sorular (SSS / FAQ)',
+    categoryAr: 'محتوى الصفحة الرئيسية (CMS)',
+    categoryTr: 'Ana Sayfa CMS',
+    keywords: ['اسئلة', 'الاسئلة', 'الشائعة', 'شائعة', 'اسالة', 'سؤال', 'اجوبة', 'جواب', 'استفسارات', 'دليل الطلب', 'faq', 'sss', 'questions', 'help'],
+  },
+  {
+    id: 'cms_hero',
+    tab: 'homepage_cms',
+    cmsSection: 'hero',
+    permission: 'settings.write',
+    icon: 'fa-tv',
+    titleAr: 'الهيدر والواجهة الرئيسية (Hero)',
+    titleTr: 'Ana Başlık ve Vitrin (Hero)',
+    categoryAr: 'محتوى الصفحة الرئيسية (CMS)',
+    categoryTr: 'Ana Sayfa CMS',
+    keywords: ['هيرو', 'هيدر', 'واجهة', 'غلاف', 'عنوان رئيسي', 'ازرار الرئيسية', 'hero', 'header', 'cover'],
+  },
+  {
+    id: 'cms_promos',
+    tab: 'homepage_cms',
+    cmsSection: 'promos',
+    permission: 'settings.write',
+    icon: 'fa-tags',
+    titleAr: 'العروض الموسمية والبانرات الإعلانية',
+    titleTr: 'Kampanyalar ve Reklam Bannerları',
+    categoryAr: 'محتوى الصفحة الرئيسية (CMS)',
+    categoryTr: 'Ana Sayfa CMS',
+    keywords: ['عروض', 'موسمية', 'بانر', 'بانرات', 'شريط علوي', 'اعلان', 'تخفيضات', 'promos', 'banners', 'kampanya'],
+  },
+  {
+    id: 'cms_stats',
+    tab: 'homepage_cms',
+    cmsSection: 'stats',
+    permission: 'settings.write',
+    icon: 'fa-chart-line',
+    titleAr: 'إحصائيات وأرقام الصفحة الرئيسية',
+    titleTr: 'Ana Sayfa İstatistikleri',
+    categoryAr: 'محتوى الصفحة الرئيسية (CMS)',
+    categoryTr: 'Ana Sayfa CMS',
+    keywords: ['ارقام', 'احصائيات', 'عداد', 'انجازات', 'stats', 'counters'],
+  },
+  {
+    id: 'cms_partners',
+    tab: 'homepage_cms',
+    cmsSection: 'partners',
+    permission: 'settings.write',
+    icon: 'fa-handshake',
+    titleAr: 'شركاء النجاح وشعارات الشركات',
+    titleTr: 'İş Ortakları & Markalar',
+    categoryAr: 'محتوى الصفحة الرئيسية (CMS)',
+    categoryTr: 'Ana Sayfa CMS',
+    keywords: ['شركاء', 'النجاح', 'شعارات', 'شركات', 'partners', 'brands', 'ortaklar'],
+  },
+  {
+    id: 'cms_most_requested',
+    tab: 'homepage_cms',
+    cmsSection: 'mostRequested',
+    permission: 'settings.write',
+    icon: 'fa-fire',
+    titleAr: 'قسم الأكثر طلباً في الصفحة الرئيسية',
+    titleTr: 'En Çok Satanlar Bölümü',
+    categoryAr: 'محتوى الصفحة الرئيسية (CMS)',
+    categoryTr: 'Ana Sayfa CMS',
+    keywords: ['اكثر طلبا', 'الاكثر طلبا', 'مختارات', 'مبيعا', 'bestsellers', 'most requested'],
+  },
+  {
+    id: 'cms_journey',
+    tab: 'homepage_cms',
+    cmsSection: 'journey',
+    permission: 'settings.write',
+    icon: 'fa-route',
+    titleAr: 'خطوات التنفيذ ورحلة الطلب (كيف نعمل)',
+    titleTr: 'Üretim Süreci (Nasıl Çalışıyoruz)',
+    categoryAr: 'محتوى الصفحة الرئيسية (CMS)',
+    categoryTr: 'Ana Sayfa CMS',
+    keywords: ['كيف نعمل', 'خطوات', 'رحلة الطلب', 'تنفيذ', 'مراحل', 'journey', 'workflow', 'process'],
+  },
+  {
+    id: 'cms_testimonials',
+    tab: 'homepage_cms',
+    cmsSection: 'testimonials',
+    permission: 'settings.write',
+    icon: 'fa-comments',
+    titleAr: 'ماذا يقول عملاؤنا (آراء العملاء في الرئيسية)',
+    titleTr: 'Müşteri Yorumları Bölümü',
+    categoryAr: 'محتوى الصفحة الرئيسية (CMS)',
+    categoryTr: 'Ana Sayfa CMS',
+    keywords: ['ماذا يقول عملاؤنا', 'اراء العملاء', 'شهادات', 'تقييمات الرئيسية', 'testimonials', 'yorumlar'],
+  },
+  {
+    id: 'cms_legal_docs',
+    tab: 'homepage_cms',
+    cmsSection: 'legalDocs',
+    permission: 'settings.write',
+    icon: 'fa-scale-balanced',
+    titleAr: 'الشروط والعقود والسياسات القانونية (الخصوصية و KVKK)',
+    titleTr: 'Yasal Sözleşmeler & Politikalar (KVKK)',
+    categoryAr: 'محتوى الصفحة الرئيسية (CMS)',
+    categoryTr: 'Ana Sayfa CMS',
+    keywords: ['شروط', 'سياسات', 'قانونية', 'خصوصية', 'كوكيز', 'استرجاع', 'ارجاع', 'ضمان', 'عقد البيع', 'kvkk', 'legal', 'privacy', 'terms', 'policy'],
+  },
+  {
+    id: 'cms_footer_social',
+    tab: 'homepage_cms',
+    cmsSection: 'footerSocial',
+    permission: 'settings.write',
+    icon: 'fa-address-book',
+    titleAr: 'الفوتر وروابط التواصل والسوشيال ميديا',
+    titleTr: 'Altbilgi (Footer) & Sosyal Medya',
+    categoryAr: 'محتوى الصفحة الرئيسية (CMS)',
+    categoryTr: 'Ana Sayfa CMS',
+    keywords: ['فوتر', 'تذييل', 'واتساب', 'انستغرام', 'فيسبوك', 'تيك توك', 'سوشيال', 'تواصل', 'footer', 'social', 'whatsapp', 'instagram', 'facebook', 'tiktok'],
+  },
+  {
+    id: 'reviews',
+    tab: 'reviews',
+    permission: 'settings.write',
+    icon: 'fa-star',
+    titleAr: 'تقييمات العملاء والمنتجات',
+    titleTr: 'Müşteri & Ürün Değerlendirmeleri',
+    categoryAr: 'التسويق والمحتوى',
+    categoryTr: 'Pazarlama',
+    keywords: ['تقييمات', 'تقييم', 'آراء', 'عملاء', 'نجوم', 'تعليقات', 'reviews', 'ratings', 'yorum', 'değerlendirme'],
   },
   {
     id: 'portfolio',
@@ -500,6 +643,53 @@ export const ADMIN_SEARCH_INDEX: AdminSearchEntry[] = [
   },
 ];
 
+function stripArabicAl(token: string): string {
+  if (token.length > 3 && token.startsWith('ال')) {
+    return token.slice(2);
+  }
+  return token;
+}
+
+function levenshteinBounded(a: string, b: string, maxDist: number): number {
+  if (Math.abs(a.length - b.length) > maxDist) return maxDist + 1;
+  if (a === b) return 0;
+  const prev = new Array<number>(b.length + 1);
+  const curr = new Array<number>(b.length + 1);
+  for (let j = 0; j <= b.length; j++) prev[j] = j;
+  for (let i = 1; i <= a.length; i++) {
+    curr[0] = i;
+    let rowMin = curr[0];
+    for (let j = 1; j <= b.length; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      curr[j] = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost);
+      if (curr[j] < rowMin) rowMin = curr[j];
+    }
+    if (rowMin > maxDist) return maxDist + 1;
+    for (let j = 0; j <= b.length; j++) prev[j] = curr[j];
+  }
+  return prev[b.length];
+}
+
+function tokenMatchesHaystack(rawToken: string, haystack: string, hayWords: string[]): { matched: boolean; exact: boolean } {
+  const stem = stripArabicAl(rawToken);
+  if (haystack.includes(rawToken) || (stem.length >= 2 && haystack.includes(stem))) {
+    return { matched: true, exact: true };
+  }
+  const maxDist = stem.length >= 7 ? 2 : stem.length >= 4 ? 1 : 0;
+  if (maxDist === 0) return { matched: false, exact: false };
+
+  for (const word of hayWords) {
+    const wordStem = stripArabicAl(word);
+    if (
+      levenshteinBounded(rawToken, word, maxDist) <= maxDist ||
+      levenshteinBounded(stem, wordStem, maxDist) <= maxDist
+    ) {
+      return { matched: true, exact: false };
+    }
+  }
+  return { matched: false, exact: false };
+}
+
 export function searchAdminEntries(
   rawQuery: string,
   options?: {
@@ -511,6 +701,7 @@ export function searchAdminEntries(
   if (!normQuery) return [];
 
   const tokens = normQuery.split(' ').filter(Boolean);
+  const normQueryStem = tokens.map(stripArabicAl).join(' ');
   const scored: { entry: AdminSearchEntry; score: number }[] = [];
 
   for (const entry of ADMIN_SEARCH_INDEX) {
@@ -524,25 +715,41 @@ export function searchAdminEntries(
     const catTrNorm = normalizeAdminSearch(entry.categoryTr);
     const keywordsNorm = entry.keywords.map(normalizeAdminSearch);
     const haystack = [titleArNorm, titleTrNorm, catArNorm, catTrNorm, ...keywordsNorm].join(' ');
+    const hayWords = haystack.split(' ').filter(Boolean);
 
-    // Require every token to match somewhere in the entry haystack
-    const allTokensMatch = tokens.every((tok) => haystack.includes(tok));
-    if (!allTokensMatch) continue;
+    let matchedTokenCount = 0;
+    let exactTokenCount = 0;
+    for (const tok of tokens) {
+      const res = tokenMatchesHaystack(tok, haystack, hayWords);
+      if (res.matched) {
+        matchedTokenCount++;
+        if (res.exact) exactTokenCount++;
+      }
+    }
+
+    // Match if all tokens match, OR for multi-word queries at least half the tokens match
+    const minRequired = tokens.length <= 1 ? 1 : Math.ceil(tokens.length * 0.5);
+    if (matchedTokenCount < minRequired) continue;
 
     let score = 0;
+    if (matchedTokenCount === tokens.length) score += 40;
+    score += exactTokenCount * 15 + (matchedTokenCount - exactTokenCount) * 8;
+
     if (titleArNorm === normQuery || titleTrNorm === normQuery) score += 100;
     else if (titleArNorm.startsWith(normQuery) || titleTrNorm.startsWith(normQuery)) score += 60;
-    else if (titleArNorm.includes(normQuery) || titleTrNorm.includes(normQuery)) score += 45;
+    else if (titleArNorm.includes(normQuery) || titleTrNorm.includes(normQuery) || (normQueryStem && titleArNorm.includes(normQueryStem))) score += 45;
 
     for (const kw of keywordsNorm) {
-      if (kw === normQuery) score += 50;
-      else if (kw.startsWith(normQuery)) score += 30;
-      else if (kw.includes(normQuery)) score += 20;
+      const kwStem = stripArabicAl(kw);
+      if (kw === normQuery || kwStem === normQueryStem) score += 50;
+      else if (kw.startsWith(normQuery) || (normQueryStem && kwStem.startsWith(normQueryStem))) score += 30;
+      else if (kw.includes(normQuery) || (normQueryStem && kw.includes(normQueryStem))) score += 20;
     }
 
     for (const tok of tokens) {
-      if (titleArNorm.includes(tok) || titleTrNorm.includes(tok)) score += 15;
-      if (keywordsNorm.some((kw) => kw.includes(tok))) score += 10;
+      const stem = stripArabicAl(tok);
+      if (titleArNorm.includes(tok) || titleArNorm.includes(stem) || titleTrNorm.includes(tok)) score += 15;
+      if (keywordsNorm.some((kw) => kw.includes(tok) || kw.includes(stem))) score += 10;
     }
 
     scored.push({ entry, score });

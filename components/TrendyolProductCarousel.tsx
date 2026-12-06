@@ -1,7 +1,8 @@
 import React from 'react';
 import { Product, Lang } from '../types';
 import { useCurrency } from '../CurrencyContext';
-import { getProductDefaultImage } from '../utils/productImageHelper';
+import { getProductDefaultImage, isPlaceholderImage } from '../utils/productImageHelper';
+import { getOptimizedImageUrl, getResponsiveImageSrcSet } from '../utils/cloudinary';
 import { useDraggableScroll, useHorizontalScrollArrows } from '../hooks/useDraggableScroll';
 import { getProductRatingData } from '../ratings';
 import { ProductPromoBadgesStack } from './ProductPromoBadge';
@@ -107,41 +108,46 @@ export const TrendyolProductCarousel: React.FC<TrendyolProductCarouselProps> = (
                 onOpenProductModal(p);
               }}
             >
-              {/* Heart Favorite Button */}
-              {toggleFavorite && (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    toggleFavorite(p.id);
-                  }}
-                  className="absolute top-3 end-3 w-7 h-7 rounded-full bg-white/95 backdrop-blur-xs border border-slate-200 shadow-xs flex items-center justify-center text-slate-400 hover:text-rose-500 hover:scale-105 transition z-10 cursor-pointer"
-                  title={isAr ? 'إضافة للمفضلة' : 'Favorilere Ekle'}
-                >
-                  <i className={`${isFav ? 'fas text-rose-500' : 'far text-slate-400'} fa-heart text-xs`}></i>
-                </button>
-              )}
-
               <div>
-                {/* Product Thumbnail */}
-                <div className="aspect-square rounded-lg bg-slate-50 overflow-hidden mb-2 relative">
+                {/* Product Thumbnail — Full-Bleed Square Frame */}
+                <div className="aspect-square w-full p-0 rounded-lg bg-slate-100 overflow-hidden mb-2 relative">
                   <img
-                    src={getProductDefaultImage(p)}
+                    src={!isPlaceholderImage(p.image) ? getOptimizedImageUrl(getProductDefaultImage(p), { width: 380, quality: 'auto', crop: 'limit' }) : getProductDefaultImage(p)}
+                    srcSet={!isPlaceholderImage(p.image) ? getResponsiveImageSrcSet(getProductDefaultImage(p), [240, 380, 560], { crop: 'limit' }) : undefined}
+                    sizes="192px"
+                    width={380}
+                    height={380}
                     alt={isAr ? p.nameAr : p.nameTr}
                     onError={(e) => {
                       e.currentTarget.src = getProductDefaultImage(p);
                       e.currentTarget.onerror = null;
                     }}
-                    className="w-full h-full object-cover group-hover/card:scale-105 transition duration-300"
+                    className="w-full h-full object-cover object-center block group-hover/card:scale-105 transition duration-300"
                     loading="lazy"
+                    decoding="async"
                     referrerPolicy="no-referrer"
                   />
 
-                  {/* Top-Start Synced Promotional Badges (Single Source of Truth) */}
-                  <div className="absolute top-1.5 start-1.5 z-10 max-w-[calc(100%-2.5rem)] pointer-events-none">
+                  {/* Top-Start Synced Promotional Badges (Strictly Inside Image Bounds) */}
+                  <div className="absolute top-2 start-2 z-10 max-w-[calc(100%-2.75rem)] pointer-events-none">
                     <ProductPromoBadgesStack product={p} lang={lang} size="sm" maxBadges={2} />
                   </div>
+
+                  {/* Heart Favorite Button (Strictly Inside Image Bounds) */}
+                  {toggleFavorite && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        toggleFavorite(p.id);
+                      }}
+                      className="absolute top-2 end-2 w-7 h-7 rounded-full bg-white/95 backdrop-blur-xs border border-slate-200 shadow-xs flex items-center justify-center text-slate-400 hover:text-rose-500 hover:scale-105 transition z-20 cursor-pointer"
+                      title={isAr ? 'إضافة للمفضلة' : 'Favorilere Ekle'}
+                    >
+                      <i className={`${isFav ? 'fas text-rose-500' : 'far text-slate-400'} fa-heart text-xs`}></i>
+                    </button>
+                  )}
                 </div>
 
                 {/* Product Name */}

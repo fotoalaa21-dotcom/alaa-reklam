@@ -1,8 +1,8 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { Lang, PortfolioItem, SiteConfig } from '../types';
 import { listenToPortfolio, DEFAULT_PORTFOLIO_ITEMS } from '../firebaseService';
-import { CONTACT_INFO } from '../constants';
-import { getOptimizedImageUrl } from '../utils/cloudinary';
+import { getOptimizedImageUrl, getResponsiveImageSrcSet } from '../utils/cloudinary';
+import { NO_IMAGE_PLACEHOLDER_SVG } from '../utils/productImageHelper';
 
 interface HomePortfolioShowcaseProps {
   lang: Lang;
@@ -11,9 +11,23 @@ interface HomePortfolioShowcaseProps {
   siteConfig?: SiteConfig;
 }
 
+const isLegacyStarterCmsItem = (it: any): boolean => {
+  const url = String(it?.imageUrl || '');
+  return (
+    (it?.id === 'port_1' || it?.id === 'port_2') &&
+    url.includes('images.unsplash.com')
+  );
+};
+
 export const HomePortfolioShowcase: React.FC<HomePortfolioShowcaseProps> = ({ lang, setPage, siteConfig }) => {
   const [liveItems, setLiveItems] = useState<PortfolioItem[]>([]);
   const [selectedItem, setSelectedItem] = useState<PortfolioItem | null>(null);
+  const [activeIndex, setActiveIndex] = useState(0);
+  const [isPaused, setIsPaused] = useState(false);
+
+  const trackRef = useRef<HTMLDivElement>(null);
+  const cardRefs = useRef<Array<HTMLElement | null>>([]);
+  const isUserScrollingRef = useRef(false);
 
   useEffect(() => {
     const unsubscribe = listenToPortfolio((data) => {
@@ -23,11 +37,17 @@ export const HomePortfolioShowcase: React.FC<HomePortfolioShowcaseProps> = ({ la
   }, []);
 
   const items = useMemo<PortfolioItem[]>(() => {
-    if (liveItems.length > 0) return liveItems;
+    // 1. Prioritize real uploaded items from Firestore 'portfolio' collection
+    if (liveItems.length >= 4) return liveItems;
 
-    const cmsItems = siteConfig?.portfolio?.items;
-    if (Array.isArray(cmsItems) && cmsItems.length > 0) {
-      return cmsItems.map((it: any, idx: number) => ({
+    // 2. Check custom CMS items (skip untouched legacy 2-item Unsplash starters)
+    const cmsItems = Array.isArray(siteConfig?.portfolio?.items)
+      ? siteConfig.portfolio.items.filter((it: any) => !isLegacyStarterCmsItem(it))
+      : [];
+
+    const customPool: PortfolioItem[] = [
+      ...liveItems,
+      ...cmsItems.map((it: any, idx: number) => ({
         id: it.id || `cms-port-${idx}`,
         titleAr: it.titleAr || '',
         titleTr: it.titleTr || it.titleAr || '',
@@ -36,127 +56,272 @@ export const HomePortfolioShowcase: React.FC<HomePortfolioShowcaseProps> = ({ la
         imageUrl: it.imageUrl || DEFAULT_PORTFOLIO_ITEMS[idx % DEFAULT_PORTFOLIO_ITEMS.length].imageUrl,
         category: it.category || 'signage',
         tags: Array.isArray(it.tags) ? it.tags : [],
-        featured: Boolean(it.featured ?? idx < 2),
+        featured: Boolean(it.featured ?? idx < 3),
         clientName: it.clientName || '',
-        createdAt: it.createdAt || new Date().toISOString().slice(0, 10)
-      }));
-    }
+        createdAt: it.createdAt || new Date().toISOString().slice(0, 10),
+      })),
+    ];
 
-    return DEFAULT_PORTFOLIO_ITEMS;
+    if (customPool.length >= 4) return customPool;
+
+    // 3. Pad with curated showcase items so the 3-card auto-carousel is always full & balanced
+    const seenIds = new Set(customPool.map((p) => p.id));
+    const padded = [...customPool];
+    for (const def of DEFAULT_PORTFOLIO_ITEMS) {
+      if (!seenIds.has(def.id)) {
+        padded.push(def);
+        seenIds.add(def.id);
+      }
+      if (padded.length >= 6) break;
+    }
+    return padded;
   }, [liveItems, siteConfig?.portfolio?.items]);
 
-  if (items.length === 0) return null;
+  const displayItems = useMemo(() => items.slice(0, 10), [items]);
+  const totalItems = displayItems.length;
 
-  // Display top 8 featured items in a structured grid
-  const displayItems = items.slice(0, 8);
+  // Scroll smoothly inside the horizontal track ONLY (never hijacks vertical scroll, works in RTL & LTR)
+  const scrollToIndex = useCallback(
+    (index: number) => {
+      const track = trackRef.current;
+      if (!track || totalItems === 0) return;
+      const safeIdx = ((index % totalItems) + totalItems) % totalItems;
+      const card = cardRefs.current[safeIdx];
+      setActiveIndex(safeIdx);
+      if (!card) return;
 
-  const getCategoryBadge = (category?: string) => {
+      const trackRect = track.getBoundingClientRect();
+      const cardRect = card.getBoundingClientRect();
+      const isRtl = document.documentElement.dir === 'rtl' || lang === 'ar';
+
+      const delta = isRtl
+        ? cardRect.right - trackRect.right
+        : cardRect.left - trackRect.left;
+
+      track.scrollTo({
+        left: track.scrollLeft + delta,
+        behavior: 'smooth',
+      });
+    },
+    [totalItems, lang]
+  );
+
+  // Auto-slide every 3.8 seconds (respecting prefers-reduced-motion, pauses on hover/touch/modal)
+  useEffect(() => {
+    if (totalItems <= 1 || isPaused || selectedItem) return;
+    if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+      return;
+    }
+
+    const timer = window.setInterval(() => {
+      if (isUserScrollingRef.current) return;
+      setActiveIndex((prev) => {
+        const next = (prev + 1) % totalItems;
+        const track = trackRef.current;
+        const card = cardRefs.current[next];
+        if (track && card) {
+          const trackRect = track.getBoundingClientRect();
+          const cardRect = card.getBoundingClientRect();
+          const isRtl = document.documentElement.dir === 'rtl' || lang === 'ar';
+          const delta = isRtl
+            ? cardRect.right - trackRect.right
+            : cardRect.left - trackRect.left;
+          track.scrollTo({
+            left: track.scrollLeft + delta,
+            behavior: 'smooth',
+          });
+        }
+        return next;
+      });
+    }, 3800);
+
+    return () => window.clearInterval(timer);
+  }, [totalItems, isPaused, selectedItem, lang]);
+
+  // Sync active dot when the user manually swipes or scrolls
+  const handleTrackScroll = useCallback(() => {
+    const track = trackRef.current;
+    if (!track || totalItems === 0) return;
+    const trackRect = track.getBoundingClientRect();
+    const isRtl = document.documentElement.dir === 'rtl' || lang === 'ar';
+
+    let closestIdx = 0;
+    let closestDist = Infinity;
+
+    for (let i = 0; i < totalItems; i++) {
+      const card = cardRefs.current[i];
+      if (!card) continue;
+      const cardRect = card.getBoundingClientRect();
+      const dist = isRtl
+        ? Math.abs(cardRect.right - trackRect.right)
+        : Math.abs(cardRect.left - trackRect.left);
+      if (dist < closestDist) {
+        closestDist = dist;
+        closestIdx = i;
+      }
+    }
+    setActiveIndex(closestIdx);
+  }, [totalItems, lang]);
+
+  if (totalItems === 0) return null;
+
+  const getCategoryLabel = (category?: string) => {
     switch (category) {
       case 'signage':
-        return { ar: 'لوحات وأرمات', tr: 'Tabela & Kutu Harf', bg: 'bg-white/95 backdrop-blur-md text-orange-700 border-orange-200 shadow-2xs' };
+        return lang === 'ar' ? 'لوحات وواجهات' : lang === 'en' ? 'Signage & Facades' : 'Tabela & Cephe';
       case 'printing':
-        return { ar: 'مطبوعات تجارية', tr: 'Kurumsal Baskı', bg: 'bg-white/95 backdrop-blur-md text-orange-700 border-orange-200 shadow-2xs' };
+        return lang === 'ar' ? 'مطبوعات تجارية' : lang === 'en' ? 'Commercial Printing' : 'Kurumsal Baskı';
       case 'vehicles':
-        return { ar: 'تغليف سيارات', tr: 'Araç Giydirme', bg: 'bg-white/95 backdrop-blur-md text-emerald-700 border-emerald-200 shadow-2xs' };
+        return lang === 'ar' ? 'تغليف مركبات' : lang === 'en' ? 'Vehicle Wraps' : 'Araç Giydirme';
       case 'packaging':
-        return { ar: 'علب وأكياس', tr: 'Ambalaj & Poşet', bg: 'bg-white/95 backdrop-blur-md text-slate-700 border-slate-200 shadow-2xs' };
+        return lang === 'ar' ? 'علب وتغليف' : lang === 'en' ? 'Packaging' : 'Ambalaj & Kutu';
       default:
-        return { ar: 'مشروع حقيقي', tr: 'Gerçek Proje', bg: 'bg-white/95 backdrop-blur-md text-orange-700 border-orange-200 shadow-2xs' };
+        return lang === 'ar' ? 'مشروع منفذ' : lang === 'en' ? 'Completed Project' : 'Gerçek Proje';
     }
   };
 
   return (
-    <section className="py-10 md:py-14 bg-gradient-to-b from-orange-50/40 via-white to-slate-50/80 text-slate-800 relative overflow-hidden border-t border-orange-100">
-      {/* Background Decorative Blur Gradients */}
-      <div className="absolute top-1/4 right-0 w-96 h-96 bg-amber-400/10 rounded-full blur-3xl pointer-events-none"></div>
-      <div className="absolute bottom-1/4 left-0 w-96 h-96 bg-orange-400/10 rounded-full blur-3xl pointer-events-none"></div>
-
-      <div className="w-full max-w-[1680px] mx-auto px-3 sm:px-5 lg:px-8 relative z-10">
-        {/* Header Title Section - Clean Centered Title Only */}
-        <div className="flex flex-col items-center text-center justify-center mb-7">
-          <h2 className="text-xl md:text-2xl font-extrabold text-slate-900 tracking-tight leading-snug text-center">
-            {lang === 'ar' ? 'أعمالنا وشركاء النجاح' : 'Projelerimiz ve Referanslarımız'}
+    <section
+      className="py-14 md:py-20 bg-[#fafafa] text-zinc-900 border-t border-zinc-200/80 overflow-hidden"
+      onMouseEnter={() => setIsPaused(true)}
+      onMouseLeave={() => setIsPaused(false)}
+      onTouchStart={() => {
+        setIsPaused(true);
+        isUserScrollingRef.current = true;
+      }}
+      onTouchEnd={() => {
+        window.setTimeout(() => {
+          isUserScrollingRef.current = false;
+          setIsPaused(false);
+        }, 2500);
+      }}
+    >
+      <div className="w-full max-w-[1680px] mx-auto px-4 sm:px-6 lg:px-10">
+        {/* Clean Editorial Section Header */}
+        <div className="flex flex-col items-center text-center gap-1.5 max-w-2xl mx-auto mb-8 md:mb-10">
+          <p className="text-xs font-semibold text-orange-600">
+            {lang === 'ar' ? 'معرض الأعمال المنفذة' : lang === 'en' ? 'Selected Showcase' : 'Seçkin Referanslar'}
+          </p>
+          <h2 className="text-2xl md:text-3xl font-extrabold text-zinc-950 tracking-tight leading-snug text-balance">
+            {lang === 'ar' ? 'بعض من أعمالنا' : lang === 'en' ? 'Some of Our Work' : 'Bazı Çalışmalarımız'}
           </h2>
         </div>
 
-        {/* Portfolio Cards Grid - 2-Column Mobile Grid & Compact Minimalist Frame */}
-        <div className="grid grid-cols-2 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4 lg:gap-5">
-          {displayItems.map((item) => {
-            const categoryBadge = getCategoryBadge(item.category);
-            const title = lang === 'ar' ? item.titleAr : item.titleTr;
-            const desc = lang === 'ar' ? item.descAr : item.descTr;
-
-            return (
-              <div
-                key={item.id}
-                onClick={() => setSelectedItem(item)}
-                className="group bg-white hover:bg-orange-50/15 border border-slate-200/90 hover:border-orange-400 rounded-xl sm:rounded-2xl overflow-hidden shadow-xs hover:shadow-md transition-all duration-300 hover:-translate-y-1 cursor-pointer flex flex-col justify-between"
+        {/* Auto-Sliding Full-Bleed Vertical Card Carousel */}
+        <div className="relative group/carousel">
+          {/* Desktop Navigation Arrows */}
+          {totalItems > 1 && (
+            <>
+              <button
+                type="button"
+                onClick={() => scrollToIndex(activeIndex - 1)}
+                aria-label={lang === 'ar' ? 'السابق' : lang === 'en' ? 'Previous' : 'Önceki'}
+                className="hidden md:flex absolute top-1/2 -translate-y-1/2 ltr:-left-4 rtl:-right-4 z-20 w-11 h-11 rounded-full bg-white/95 hover:bg-zinc-950 text-zinc-800 hover:text-white border border-zinc-200 shadow-lg items-center justify-center transition-all duration-200 cursor-pointer opacity-0 group-hover/carousel:opacity-100 focus-visible:opacity-100"
               >
-                {/* Image Container with compact 4:3 ratio */}
-                <div className="relative aspect-[4/3] w-full overflow-hidden bg-slate-100">
+                <i className={`fas ${lang === 'ar' ? 'fa-chevron-right' : 'fa-chevron-left'} text-xs`}></i>
+              </button>
+              <button
+                type="button"
+                onClick={() => scrollToIndex(activeIndex + 1)}
+                aria-label={lang === 'ar' ? 'التالي' : lang === 'en' ? 'Next' : 'Sonraki'}
+                className="hidden md:flex absolute top-1/2 -translate-y-1/2 ltr:-right-4 rtl:-left-4 z-20 w-11 h-11 rounded-full bg-white/95 hover:bg-zinc-950 text-zinc-800 hover:text-white border border-zinc-200 shadow-lg items-center justify-center transition-all duration-200 cursor-pointer opacity-0 group-hover/carousel:opacity-100 focus-visible:opacity-100"
+              >
+                <i className={`fas ${lang === 'ar' ? 'fa-chevron-left' : 'fa-chevron-right'} text-xs`}></i>
+              </button>
+            </>
+          )}
+
+          {/* Horizontal Scroll-Snap Carousel Track (3 Full Tall Cards on Desktop) */}
+          <div
+            ref={trackRef}
+            onScroll={handleTrackScroll}
+            className="flex gap-4 sm:gap-5 overflow-x-auto snap-x snap-mandatory scroll-smooth no-scrollbar pb-2"
+          >
+            {displayItems.map((item, idx) => {
+              const title = lang === 'ar' ? item.titleAr : item.titleTr || item.titleAr;
+              const desc = lang === 'ar' ? item.descAr : item.descTr || item.descAr;
+              const isLocalAsset = typeof item.imageUrl === 'string' && !item.imageUrl.startsWith('http');
+
+              return (
+                <article
+                  key={item.id}
+                  ref={(el) => {
+                    cardRefs.current[idx] = el;
+                  }}
+                  onClick={() => setSelectedItem(item)}
+                  className="group relative shrink-0 snap-start w-[85%] sm:w-[47%] lg:w-[calc((100%-40px)/3)] h-[400px] sm:h-[440px] lg:h-[470px] rounded-[24px] overflow-hidden bg-zinc-200 border border-zinc-200/80 shadow-xs hover:shadow-xl transition-all duration-300 cursor-pointer select-none"
+                >
+                  {/* Full-Bleed Vertical Background Photo */}
                   <img
-                    src={getOptimizedImageUrl(item.imageUrl, { width: 600, quality: 'auto' })}
+                    src={isLocalAsset ? item.imageUrl : getOptimizedImageUrl(item.imageUrl, { width: 800, quality: 'auto' })}
+                    srcSet={isLocalAsset ? undefined : getResponsiveImageSrcSet(item.imageUrl, [480, 768, 1080])}
+                    sizes="(max-width: 640px) 85vw, (max-width: 1024px) 47vw, 32vw"
+                    width={600}
+                    height={800}
                     alt={title}
                     referrerPolicy="no-referrer"
                     onError={(e) => {
                       e.currentTarget.onerror = null;
-                      e.currentTarget.src = 'https://images.unsplash.com/photo-1586281380349-632531db7ed4?auto=format&fit=crop&w=800&q=80';
+                      e.currentTarget.src = NO_IMAGE_PLACEHOLDER_SVG;
                     }}
-                    className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
+                    className="absolute inset-0 w-full h-full object-cover transition-transform duration-500 ease-out group-hover:scale-105"
                     loading="lazy"
                     decoding="async"
                   />
-                  <div className="absolute inset-0 bg-gradient-to-t from-black/40 via-transparent to-transparent opacity-60 group-hover:opacity-40 transition-opacity"></div>
-                  
-                  {/* Category Badge */}
-                  <span
-                    className={`absolute bottom-2 rtl:right-2 ltr:left-2 border text-[11px] sm:text-[10px] font-bold px-2 py-0.5 rounded-md ${categoryBadge.bg}`}
-                  >
-                    {lang === 'ar' ? categoryBadge.ar : categoryBadge.tr}
-                  </span>
 
-                  {/* Featured Tag */}
-                  {item.featured && (
-                    <span className="absolute top-2 rtl:right-2 ltr:left-2 bg-orange-600 text-white font-black text-[11px] sm:text-[10px] px-2 py-0.5 rounded-full uppercase shadow-xs flex items-center gap-1">
-                      <i className="fas fa-star text-[10px] text-amber-200"></i>
-                      <span>{lang === 'ar' ? 'مميز' : 'Öne Çıkan'}</span>
-                    </span>
-                  )}
+                  {/* Subtle Measured Bottom Scrim */}
+                  <div className="absolute inset-0 bg-gradient-to-t from-black/35 via-transparent to-transparent pointer-events-none" />
 
-                  {/* Zoom Icon Overlay */}
-                  <div className="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity bg-black/20 backdrop-blur-2xs">
-                    <span className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-white text-orange-600 flex items-center justify-center text-xs sm:text-sm font-bold shadow-lg transform scale-75 group-hover:scale-100 transition-transform">
-                      <i className="fas fa-search-plus"></i>
-                    </span>
+                  {/* Floating Frosted-White Text Overlay Box at Bottom */}
+                  <div className="absolute bottom-3.5 inset-x-3.5 rounded-[18px] bg-white/92 backdrop-blur-md p-4 sm:p-5 border border-white/80 shadow-[0_8px_28px_rgba(0,0,0,0.12)] transition-transform duration-300 ease-out group-hover:-translate-y-1 text-start">
+                    <h3 className="font-extrabold text-sm sm:text-base text-zinc-950 group-hover:text-orange-600 transition-colors duration-200 leading-snug line-clamp-1">
+                      {title}
+                    </h3>
+                    {desc && (
+                      <p className="text-xs sm:text-[13px] text-zinc-700 leading-relaxed line-clamp-2 mt-1.5 font-medium">
+                        {desc}
+                      </p>
+                    )}
                   </div>
-                </div>
-
-                {/* Body Content - Clean Gallery Caption */}
-                <div className="p-3 sm:p-4 flex-grow flex flex-col justify-start space-y-1.5">
-                  <h3 className="font-bold text-xs sm:text-sm text-slate-900 group-hover:text-orange-600 transition-colors line-clamp-1 sm:line-clamp-2 leading-snug">
-                    {title}
-                  </h3>
-                  {item.clientName && (
-                    <p className="text-[10px] sm:text-[11px] text-orange-600 flex items-center gap-1 font-semibold line-clamp-1">
-                      <i className="fas fa-building text-[10px]"></i>
-                      <span>{item.clientName}</span>
-                    </p>
-                  )}
-                  {desc && <p className="text-[11px] sm:text-xs text-slate-500 line-clamp-2 leading-relaxed">{desc}</p>}
-                </div>
-              </div>
-            );
-          })}
+                </article>
+              );
+            })}
+          </div>
         </div>
 
-        {/* View All Projects Footer Action */}
-        <div className="mt-8 text-center">
+        {/* Interactive Carousel Pagination Dots (Elongated Active Indicator + Clean Dots) */}
+        {totalItems > 1 && (
+          <div className="mt-6 flex items-center justify-center gap-2" role="tablist" aria-label="Portfolio slides">
+            {displayItems.map((item, idx) => {
+              const isActive = idx === activeIndex;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={isActive}
+                  aria-label={`${idx + 1} / ${totalItems}`}
+                  onClick={() => scrollToIndex(idx)}
+                  className={`h-2 rounded-full transition-all duration-300 cursor-pointer ${
+                    isActive
+                      ? 'w-7 bg-orange-500'
+                      : 'w-2 bg-zinc-300 hover:bg-zinc-400'
+                  }`}
+                />
+              );
+            })}
+          </div>
+        )}
+
+        {/* Centered View All Projects Button */}
+        <div className="mt-7 flex justify-center">
           <button
+            type="button"
             onClick={() => setPage('portfolio')}
-            className="inline-flex items-center gap-3 px-8 py-3.5 rounded-2xl bg-white hover:bg-orange-600 text-orange-600 hover:text-white border-2 border-orange-500 text-sm font-black transition-all shadow-sm hover:shadow-md group cursor-pointer"
+            className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-white hover:bg-zinc-900 text-zinc-900 hover:text-white border border-zinc-300 hover:border-zinc-900 text-xs sm:text-sm font-semibold transition-colors duration-150 cursor-pointer whitespace-nowrap shadow-2xs"
           >
-            <span>{lang === 'ar' ? 'تصفح جميع أعمالنا بالكامل' : 'Tüm Proje Portföyünü İnceleyin'}</span>
-            <i className="fas fa-images text-orange-500 group-hover:text-white transition-colors"></i>
+            <span>{lang === 'ar' ? 'عرض كل الأعمال' : lang === 'en' ? 'View All Projects' : 'Tüm Projeleri İncele'}</span>
+            <i className={`fas ${lang === 'ar' ? 'fa-arrow-left' : 'fa-arrow-right'} text-xs`}></i>
           </button>
         </div>
       </div>
@@ -164,60 +329,77 @@ export const HomePortfolioShowcase: React.FC<HomePortfolioShowcaseProps> = ({ la
       {/* Detail Lightbox Modal */}
       {selectedItem && (
         <div
-          className="fixed inset-0 z-[999999] bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6"
+          className="fixed inset-0 z-[999999] bg-zinc-950/70 backdrop-blur-xs flex items-center justify-center p-4 sm:p-6"
           onClick={() => setSelectedItem(null)}
         >
           <div
-            className="bg-white border border-slate-200 rounded-3xl max-w-2xl w-full overflow-hidden shadow-2xl animate-scale-up relative my-auto max-h-[90vh] flex flex-col"
+            className="bg-white border border-zinc-200 rounded-2xl max-w-2xl w-full overflow-hidden shadow-2xl relative my-auto max-h-[90vh] flex flex-col"
             onClick={(e) => e.stopPropagation()}
           >
             <button
+              type="button"
               onClick={() => setSelectedItem(null)}
-              className="absolute top-4 ltr:right-4 rtl:left-4 z-20 w-10 h-10 rounded-full bg-white/90 border border-slate-200 text-slate-600 hover:text-orange-600 flex items-center justify-center text-lg shadow-md cursor-pointer"
+              aria-label={lang === 'ar' ? 'إغلاق' : 'Close'}
+              className="absolute top-3.5 ltr:right-3.5 rtl:left-3.5 z-20 w-9 h-9 rounded-lg bg-white/95 border border-zinc-200 text-zinc-700 hover:text-zinc-950 flex items-center justify-center text-base shadow-sm cursor-pointer transition-colors"
             >
-              &times;
+              <i className="fas fa-times text-sm"></i>
             </button>
 
-            <div className="relative aspect-16/10 bg-slate-100">
+            <div className="relative aspect-[16/10] bg-zinc-100">
               <img
-                src={getOptimizedImageUrl(selectedItem.imageUrl, { width: 1200, quality: 'auto' })}
+                src={
+                  typeof selectedItem.imageUrl === 'string' && !selectedItem.imageUrl.startsWith('http')
+                    ? selectedItem.imageUrl
+                    : getOptimizedImageUrl(selectedItem.imageUrl, { width: 1200, quality: 'auto' })
+                }
+                width={1200}
+                height={750}
                 alt={lang === 'ar' ? selectedItem.titleAr : selectedItem.titleTr}
-                className="w-full h-full object-contain" loading="lazy" decoding="async" />
+                referrerPolicy="no-referrer"
+                onError={(e) => {
+                  e.currentTarget.onerror = null;
+                  e.currentTarget.src = NO_IMAGE_PLACEHOLDER_SVG;
+                }}
+                className="w-full h-full object-contain"
+                loading="lazy"
+                decoding="async"
+              />
             </div>
 
-            <div className="p-6 space-y-4 overflow-y-auto flex-1 custom-scrollbar">
-              <div className="flex items-center justify-between gap-4">
-                <h3 className="text-lg md:text-xl font-extrabold text-slate-800">
-                  {lang === 'ar' ? selectedItem.titleAr : selectedItem.titleTr}
-                </h3>
+            <div className="p-6 space-y-3 overflow-y-auto flex-1 custom-scrollbar text-start">
+              <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-500 font-medium">
+                <span className="text-orange-600 font-semibold">{getCategoryLabel(selectedItem.category)}</span>
                 {selectedItem.clientName && (
-                  <span className="text-xs text-orange-700 font-bold bg-orange-50 px-3 py-1 rounded-full border border-orange-200">
-                    {selectedItem.clientName}
-                  </span>
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span>{selectedItem.clientName}</span>
+                  </>
                 )}
               </div>
 
-              <p className="text-slate-600 text-sm leading-relaxed">
+              <h3 className="text-lg md:text-xl font-bold text-zinc-950">
+                {lang === 'ar' ? selectedItem.titleAr : selectedItem.titleTr}
+              </h3>
+
+              <p className="text-zinc-600 text-sm leading-relaxed">
                 {lang === 'ar' ? selectedItem.descAr : selectedItem.descTr}
               </p>
 
               {selectedItem.tags && selectedItem.tags.length > 0 && (
-                <div className="flex flex-wrap gap-1.5 pt-1">
+                <div className="flex flex-wrap gap-2 pt-1 text-xs text-zinc-500">
                   {selectedItem.tags.map((tag, idx) => (
-                    <span key={idx} className="text-xs text-slate-500 font-medium">
-                      #{tag}
-                    </span>
+                    <span key={idx}>#{tag}</span>
                   ))}
                 </div>
               )}
 
-              <div className="pt-4 flex items-center justify-end border-t border-slate-100">
+              <div className="pt-4 flex items-center justify-end border-t border-zinc-100">
                 <button
                   type="button"
                   onClick={() => setSelectedItem(null)}
-                  className="px-6 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs transition-all cursor-pointer"
+                  className="px-5 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-white font-semibold text-xs transition-colors cursor-pointer"
                 >
-                  {lang === 'ar' ? 'إغلاق المعرض' : 'Kapat'}
+                  {lang === 'ar' ? 'إغلاق' : lang === 'en' ? 'Close' : 'Kapat'}
                 </button>
               </div>
             </div>

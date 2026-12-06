@@ -9,11 +9,13 @@ import {
   calculateCommercialShipping, 
   calculateBusinessDeliveryDate
 } from '../utils/commercialLogic';
-import { 
-  getCouponsFromFirestore, 
-  saveCouponToFirestore, 
-  deleteCouponFromFirestore 
+import {
+  getCouponsFromFirestore
 } from '../firebaseService';
+import {
+  saveCouponToFirestore,
+  deleteCouponFromFirestore
+} from '../adminFirebaseService';
 import { DEFAULT_COUPONS } from '../src/data/defaultCoupons';
 import { PRODUCTS_DB } from '../constants';
 import { getProductDefaultImage } from '../utils/productImageHelper';
@@ -631,7 +633,7 @@ export const AdminCommercialSettingsHub: React.FC<AdminCommercialSettingsHubProp
                               }}
                               className="w-4 h-4 rounded accent-brand cursor-pointer"
                             />
-                            <img src={getProductDefaultImage(prod)} alt="" className="w-6 h-6 rounded object-cover border border-slate-200 shrink-0" />
+                            <img src={getProductDefaultImage(prod)} alt="" className="w-6 h-6 rounded object-cover border border-slate-200 shrink-0"  loading="lazy" decoding="async" width={24} height={24}/>
                             <span className="truncate">{isAr ? prod.nameAr : prod.nameTr}</span>
                           </label>
                         );

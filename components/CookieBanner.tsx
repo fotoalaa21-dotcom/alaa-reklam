@@ -63,6 +63,20 @@ export const CookieBanner: React.FC<CookieBannerProps> = ({ lang }) => {
     };
   }, []);
 
+  useEffect(() => {
+    if (!showSettingsModal) return;
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowSettingsModal(false);
+    };
+    window.addEventListener('keydown', handleEsc);
+    return () => window.removeEventListener('keydown', handleEsc);
+  }, [showSettingsModal]);
+
+  const navigateToLegalPage = (pageKey: 'legal-cookies' | 'legal-privacy') => {
+    setShowSettingsModal(false);
+    window.dispatchEvent(new CustomEvent('alaa-navigate-page', { detail: pageKey }));
+  };
+
   // Save cookie preferences and notify system
   const saveConsent = (prefs: CookiePreferences) => {
     try {
@@ -139,11 +153,27 @@ export const CookieBanner: React.FC<CookieBannerProps> = ({ lang }) => {
             <p className="text-xs text-slate-600 leading-relaxed text-start">
               {lang === 'ar' ? (
                 <>
-                  نحن نستخدم ملفات تعريف الارتباط لتوفير مميزات أساسية للأمان وإتمام المعاملات وحفظ سلتك وتخصيص تجربتك التصفحية. يمكنك التحكم الكامل في التفضيلات واختيار ما ترغب في السماح به أدناه في أي وقت وفق قوانين حماية البيانات العامة.
+                  نحن نستخدم ملفات تعريف الارتباط لتوفير مميزات أساسية للأمان وإتمام المعاملات وحفظ سلتك وتخصيص تجربتك التصفحية. يمكنك الاطلاع على{' '}
+                  <button type="button" onClick={() => navigateToLegalPage('legal-cookies')} className="text-orange-700 font-bold underline hover:text-orange-800 cursor-pointer">
+                    سياسة الكوكيز
+                  </button>{' '}
+                  و{' '}
+                  <button type="button" onClick={() => navigateToLegalPage('legal-privacy')} className="text-orange-700 font-bold underline hover:text-orange-800 cursor-pointer">
+                    سياسة الخصوصية
+                  </button>{' '}
+                  أو التحكم في تفضيلاتك أدناه.
                 </>
               ) : (
                 <>
-                  Web sitemizde güvenli ödeme, sepet koruma ve kişiselleştirilmiş deneyim sağlamak amacıyla çerezler kullanmaktayız. Veri gizliliği yasaları uyarınca çerez tercihlerinizi dilediğiniz gibi özelleştirebilirsiniz.
+                  Web sitemizde güvenli ödeme, sepet koruma ve kişiselleştirilmiş deneyim için çerezler kullanmaktayız.{' '}
+                  <button type="button" onClick={() => navigateToLegalPage('legal-cookies')} className="text-orange-700 font-bold underline hover:text-orange-800 cursor-pointer">
+                    Çerez Politikamızı
+                  </button>{' '}
+                  ve{' '}
+                  <button type="button" onClick={() => navigateToLegalPage('legal-privacy')} className="text-orange-700 font-bold underline hover:text-orange-800 cursor-pointer">
+                    Gizlilik Politikamızı
+                  </button>{' '}
+                  inceleyebilir veya tercihlerinizi özelleştirebilirsiniz.
                 </>
               )}
             </p>
@@ -177,7 +207,12 @@ export const CookieBanner: React.FC<CookieBannerProps> = ({ lang }) => {
 
       {/* Custom Settings Preference Modal */}
       {showSettingsModal && (
-        <div className="fixed inset-0 z-[999999] bg-black/60 backdrop-blur-md flex items-center justify-center p-4 overflow-y-auto font-sans">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={lang === 'ar' ? 'مركز تفضيلات ملفات الكوكيز والخصوصية' : 'Çerez ve Gizlilik Tercihleri Merkezi'}
+          className="fixed inset-0 z-[999999] bg-black/60 backdrop-blur-md flex items-center justify-center p-4 overflow-y-auto font-sans"
+        >
           <div className="bg-white rounded-3xl w-full max-w-lg shadow-2xl border border-slate-200 overflow-hidden flex flex-col text-start">
             
             {/* Modal Header */}

@@ -3,8 +3,8 @@ import { Category } from '../types';
 import { authFetch } from './authFetch';
 import {
   getDynamicCategoryTreeFromFirestore,
-  saveCategoryOverridesToFirestore,
-} from '../firebaseService';
+  saveCategoryOverridesToFirestore
+} from '../adminFirebaseService';
 import {
   allocateNextCustomCategoryId,
   applyDynamicCategoriesToRuntime,

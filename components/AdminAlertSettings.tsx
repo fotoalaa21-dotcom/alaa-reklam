@@ -621,7 +621,7 @@ export const AdminAlertSettings: React.FC<AdminAlertSettingsProps> = ({ lang, sh
                 <img
                   src={startupLogoUrl || '/loading-logo.svg'}
                   alt="Startup Preview"
-                  className="max-w-full max-h-full object-contain drop-shadow-[0_0_25px_rgba(245,158,11,0.6)]" loading="lazy" decoding="async" />
+                  className="max-w-full max-h-full object-contain drop-shadow-[0_0_25px_rgba(245,158,11,0.6)]" loading="lazy" decoding="async"  width={400} height={400}/>
               </div>
               <p className="text-[10px] text-slate-400 text-center">
                 {isAr ? 'متجاوبة تلقائياً: 200px للموبايل | 400px للكمبيوتر مع تأثير تلاشي ناعم وسرعة إقلاع فائقة' : 'Mobil 200px / Masaüstü 400px otomatik uyumlu'}

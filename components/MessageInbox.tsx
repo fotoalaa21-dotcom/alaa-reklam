@@ -6,15 +6,17 @@ import {
   Lang, 
   User 
 } from '../types';
-import { 
-  deleteContactMessageFromFirestore, 
-  deleteComplaintFromFirestore, 
-  deleteSupportMessageFromFirestore, 
-  batchDeleteInboxItems, 
-  updateComplaintInFirestore, 
-  updateContactMessageInFirestore,
-  saveSupportMessage 
+import {
+  saveSupportMessage
 } from '../firebaseService';
+import {
+  deleteContactMessageFromFirestore,
+  deleteComplaintFromFirestore,
+  deleteSupportMessageFromFirestore,
+  batchDeleteInboxItems,
+  updateComplaintInFirestore,
+  updateContactMessageInFirestore
+} from '../adminFirebaseService';
 import { useAdminInbox } from '../context/AdminInboxContext';
 import { 
   Mail, 
@@ -623,7 +625,7 @@ export const MessageInbox: React.FC<MessageInboxProps> = ({
                     ? (lang === 'ar' ? '📝 ابحث في محتوى الرسالة، الشكوى، أو الموضوع...' : '📝 Mesaj metni veya konuda anlık ara...')
                     : (lang === 'ar' ? '⚡ ابحث لحظياً باسم المرسل، نص الرسالة، الهاتف، أو رقم الطلب...' : '⚡ Gönderen adı, mesaj metni, telefon veya sipariş no ile ara...')
                 }
-                className="w-full text-xs font-medium bg-slate-50 border border-slate-200 rounded-2xl pr-12 pl-10 py-3 focus:bg-white focus:border-orange-500 focus:ring-4 focus:ring-orange-500/10 focus:outline-none transition-all shadow-2xs placeholder:text-slate-400 rtl:pr-12 rtl:pl-10 ltr:pl-12 ltr:pr-10"
+                className="w-full text-xs font-medium bg-slate-50 border border-slate-200 rounded-2xl pe-12 ps-10 py-3 focus:bg-white focus:border-orange-500 focus:ring-4 focus:ring-orange-500/10 focus:outline-none transition-all shadow-2xs placeholder:text-slate-400 rtl:pr-12 rtl:pl-10 ltr:pl-12 ltr:pr-10"
               />
               {searchQuery && (
                 <button
