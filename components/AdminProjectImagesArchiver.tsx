@@ -416,13 +416,15 @@ export const AdminProjectImagesArchiver: React.FC<AdminProjectImagesArchiverProp
     setIsRunningJob(true);
     setJobLabel(isAr ? 'جاري حذف الصور غير المستخدمة من المشروع...' : 'Kullanılmayan görseller temizleniyor...');
     setJobCompleted(0);
-    setJobTotal(deletableUnusedImages.length);
+    const singlePath = (window as any).__singleDeletePath;
+    const pathsToDelete = singlePath ? [singlePath] : deletableUnusedImages.map((i) => i.relativePath);
+    setJobTotal(pathsToDelete.length);
     try {
       const res = await authFetch('/api/admin/project-images/delete-unused', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          paths: deletableUnusedImages.map((i) => i.relativePath),
+          paths: pathsToDelete,
           confirmBackupDone: true,
         }),
       });
@@ -432,15 +434,17 @@ export const AdminProjectImagesArchiver: React.FC<AdminProjectImagesArchiverProp
       }
       showToast?.(
         isAr
-          ? `تم حذف ${data.deletedCount} صورة غير مستخدمة وتوفير ${formatBytes(data.freedBytes || 0)} إضافية ✓`
-          : `${data.deletedCount} kullanılmayan görsel silindi ✓`,
+          ? `تم حذف الصورة وتوفير المساحة بنجاح ✓`
+          : `Görsel silindi ✓`,
         'success'
       );
+      (window as any).__singleDeletePath = null;
       await loadInventory(true);
     } catch (err: any) {
       showToast?.(err?.message || 'حدث خطأ أثناء حذف الصور غير المستخدمة.', 'error');
     } finally {
       setIsRunningJob(false);
+      (window as any).__singleDeletePath = null;
     }
   };
 
@@ -947,6 +951,28 @@ export const AdminProjectImagesArchiver: React.FC<AdminProjectImagesArchiverProp
                       </div>
                     )}
                   </div>
+                  {!img.used && (
+                    <button
+                      type="button"
+                      title={isAr ? 'حذف هذه الصورة من المشروع' : 'Görseli Sil'}
+                      onClick={() => {
+                        setConfirmAction({
+                          type: 'delete_unused',
+                          title: isAr ? `حذف الصورة: ${img.filename}` : `Görseli Sil: ${img.filename}`,
+                          description: isAr
+                            ? 'هل أنت متأكد من حذف هذه الصورة غير المستخدمة من المشروع؟ (تأكد أنك نسختها إلى Google Drive أولاً).'
+                            : 'Bu kullanılmayan görsel projeden silinsin mi?',
+                          count: 1,
+                          targetLabel: img.relativePath,
+                        });
+                        // Override execute for single image delete
+                        (window as any).__singleDeletePath = img.relativePath;
+                      }}
+                      className="p-2 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 transition-colors cursor-pointer shrink-0"
+                    >
+                      <i className="fas fa-trash-alt text-xs"></i>
+                    </button>
+                  )}
                 </div>
               );
             })}
