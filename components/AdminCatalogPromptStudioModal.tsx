@@ -3,6 +3,7 @@ import { Lang, Product, Variant } from '../types';
 import { CATEGORIES, PRODUCTS_DB } from '../constants';
 import { saveProductToFirestore } from '../firebaseService';
 import { authFetch } from '../utils/authFetch';
+import { formatNumberLatin } from '../utils/localeFormat';
 import {
   Sparkles,
   Send,
@@ -565,8 +566,8 @@ export const AdminCatalogPromptStudioModal: React.FC<AdminCatalogPromptStudioMod
     pushField('catId', (v) => getCategoryLabel(Number(v)));
     pushField('subCatName');
     pushField('pricingMode', (v) => (v === 'area' ? (isAr ? 'بالمتر المربع (m²)' : 'Metrekare (m²)') : (isAr ? 'بالقطعة / المجموعة' : 'Adet / Paket')));
-    pushField('price', (v) => `${Number(v).toLocaleString()} TL`);
-    pushField('costPriceTRY', (v) => `${Number(v).toLocaleString()} TL`);
+    pushField('price', (v) => `${formatNumberLatin(Number(v))} TL`);
+    pushField('costPriceTRY', (v) => `${formatNumberLatin(Number(v))} TL`);
     pushField('material');
     pushField('prepTime');
     pushField('ebat');
@@ -718,7 +719,7 @@ export const AdminCatalogPromptStudioModal: React.FC<AdminCatalogPromptStudioMod
                     {selectedProduct.pricingMode === 'area' ? (isAr ? 'متر مربع (m²)' : 'm²') : (isAr ? 'قطعة' : 'Adet')}
                   </span>
                   <span className="bg-white px-2 py-0.5 rounded border border-slate-200 font-mono text-orange-700">
-                    {(selectedProduct.price || selectedProduct.variants?.[0]?.price || 0).toLocaleString()} TL
+                    {formatNumberLatin(selectedProduct.price || selectedProduct.variants?.[0]?.price || 0)} TL
                   </span>
                   {(selectedProduct.variants?.length || 0) > 0 && (
                     <span className="bg-white px-2 py-0.5 rounded border border-slate-200 inline-flex items-center gap-1">
@@ -761,7 +762,7 @@ export const AdminCatalogPromptStudioModal: React.FC<AdminCatalogPromptStudioMod
                           isSelected ? 'text-white' : 'text-orange-600'
                         }`}
                       >
-                        {(p.price || p.variants?.[0]?.price || 0).toLocaleString()} TL
+                        {formatNumberLatin(p.price || p.variants?.[0]?.price || 0)} TL
                       </span>
                     </div>
                     <p className="text-xs font-bold leading-snug line-clamp-2">
@@ -986,7 +987,7 @@ export const AdminCatalogPromptStudioModal: React.FC<AdminCatalogPromptStudioMod
                                           <span className="font-bold text-slate-900 truncate">{v.nameAr}</span>
                                           {typeof v.price === 'number' && (
                                             <span className="font-mono font-black text-orange-600 shrink-0">
-                                              {v.price.toLocaleString()} TL
+                                              {formatNumberLatin(v.price)} TL
                                             </span>
                                           )}
                                         </div>

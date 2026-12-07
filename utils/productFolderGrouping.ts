@@ -481,65 +481,7 @@ const PRODUCT_FAMILY_RULES: FamilyMatchRule[] = [
     },
   },
 
-  // --- Cat 36: الفولدرات وحافظات العقود ---
-  {
-    id: 'folders-standard-folder',
-    titleAr: 'فولدرات الشركات وحافظات العقود القياسية (350gr)',
-    titleTr: 'Standart Kurumsal Sunum Dosyaları (350gr)',
-    subtitleAr: 'فولدرات شركات 350gr سلوفان مات أو لامع بطباعة وجه أو وجهين مع جيب داخلي',
-    subtitleTr: '350gr kuşe cepli kurumsal sunum dosyaları',
-    icon: 'fa-folder-open',
-    match: (p, activeCat) => {
-      if (activeCat > 0 && activeCat !== 36) return false;
-      if (Number(p.catId) !== 36 && !(p.subCatName || '').includes('الفولدرات وحافظات العقود')) return false;
-      const n = (p.nameAr || '').toLowerCase();
-      return !n.includes('400gr') && !n.includes('vip');
-    },
-  },
-  {
-    id: 'folders-vip-folder',
-    titleAr: 'فولدرات المشاريع الكبرى الفاخرة VIP (400gr ونافر/بصمة)',
-    titleTr: 'VIP Kalın 400gr & Kabartma Laklı Sunum Dosyaları',
-    subtitleAr: 'فولدرات فائقة السماكة 400gr مع لك نافر بارز أو ختم ذهبي للشركات القابضة',
-    subtitleTr: '400gr kalın kuşe, kısmi laklı ve yaldızlı VIP dosyalar',
-    icon: 'fa-folder-plus',
-    match: (p, activeCat) => {
-      if (activeCat > 0 && activeCat !== 36) return false;
-      if (Number(p.catId) !== 36 && !(p.subCatName || '').includes('الفولدرات وحافظات العقود')) return false;
-      const n = (p.nameAr || '').toLowerCase();
-      return n.includes('400gr') || n.includes('vip');
-    },
-  },
-
-  // --- Cat 38: الأظرف الرسمية ---
-  {
-    id: 'envelopes-diplomat-folder',
-    titleAr: 'أظرف المراسلات الدبلوماسية للشركات (10.5×24 سم)',
-    titleTr: 'Kurumsal Diplomat Zarf Çeşitleri (10.5×24 cm)',
-    subtitleAr: 'أظرف مراسلات رسمية دبلوماسية بطباعة لون واحد أو لونين أو ملونة بالكامل',
-    subtitleTr: 'Tek renk, çift renk ve CMYK baskılı diplomat zarflar',
-    icon: 'fa-envelope',
-    match: (p, activeCat) => {
-      if (activeCat > 0 && activeCat !== 38) return false;
-      if (Number(p.catId) !== 38 && !(p.subCatName || '').includes('الأظرف الرسمية')) return false;
-      const n = (p.nameAr || '').toLowerCase();
-      return n.includes('دبلوماسي') || (p.sku || '').toUpperCase().startsWith('DZ');
-    },
-  },
-  {
-    id: 'envelopes-catalog-folder',
-    titleAr: 'أظرف المستندات والكتيبات والعقود (A5 / A4)',
-    titleTr: 'Torba ve Katalog Zarfları (A5 / A4)',
-    subtitleAr: 'أظرف كيس للمستندات والكتالوجات والعقود بمقاسات متوسطة A5 وكبيرة A4',
-    subtitleTr: 'A5 ve A4 ebatlarında kurumsal torba zarflar',
-    icon: 'fa-envelope-open-text',
-    match: (p, activeCat) => {
-      if (activeCat > 0 && activeCat !== 38) return false;
-      if (Number(p.catId) !== 38 && !(p.subCatName || '').includes('الأظرف الرسمية')) return false;
-      const n = (p.nameAr || '').toLowerCase();
-      return !n.includes('دبلوماسي') && !(p.sku || '').toUpperCase().startsWith('DZ');
-    },
-  },
+  // --- Cat 36 (الفولدرات وحافظات العقود) & Cat 38 (الأظرف الرسمية): موحدة مباشرة بدون مجلدات فرعية ---
 
   // --- Cat 39: دفاتر الفواتير المكربنة ---
   {
@@ -623,48 +565,7 @@ const PRODUCT_FAMILY_RULES: FamilyMatchRule[] = [
     },
   },
 
-  // --- Cat 13: الأختام والشهادات والتقاويم ---
-  {
-    id: 'stamps-rect-folder',
-    titleAr: 'الأختام الأوتوماتيكية المستطيلة وأختام الجيب والأطباء',
-    titleTr: 'Otomatik Şirket, Cep ve Doktor Kaşeleri',
-    subtitleAr: 'أختام الشركات الرسمية (4-6 أسطر)، أختام الأطباء، ختم الجيب، وقلم الختم',
-    subtitleTr: 'Kendinden mürekkepli dikdörtgen şirket, cep ve kalem kaşeler',
-    icon: 'fa-stamp',
-    match: (p) => {
-      if (Number(p.catId) !== 13 && !(p.subCatName || '').includes('الأختام والشهادات')) return false;
-      const sku = (p.sku || p.id || '').toUpperCase();
-      const n = (p.nameAr || '').toLowerCase();
-      return n.includes('ختم') && !sku.startsWith('MOBI-R');
-    },
-  },
-  {
-    id: 'stamps-round-folder',
-    titleAr: 'الأختام الدائرية الرسمية للمؤسسات والنقابات (R24 - R50)',
-    titleTr: 'Yuvarlak Resmi Kurum ve Onay Kaşeleri (R24 - R50)',
-    subtitleAr: 'أختام دائرية أوتوماتيكية بأقطار 24 مم و 30 مم و 40 مم و 50 مم',
-    subtitleTr: '24mm, 30mm, 40mm ve 50mm çapında otomatik yuvarlak kaşeler',
-    icon: 'fa-certificate',
-    match: (p) => {
-      if (Number(p.catId) !== 13 && !(p.subCatName || '').includes('الأختام والشهادات')) return false;
-      const sku = (p.sku || p.id || '').toUpperCase();
-      return sku.startsWith('MOBI-R');
-    },
-  },
-  {
-    id: 'certificates-folder',
-    titleAr: 'شهادات التقدير والتكريم الرسمية والملكية',
-    titleTr: 'Teşekkür ve Başarı Sertifikaları (A4)',
-    subtitleAr: 'شهادات تكريم A4 ورق كوشيه 350gr أو ورق مقمش توال فاخر 280gr',
-    subtitleTr: '350gr kuşe ve 280gr dokulu tuale kağıt sertifika baskı',
-    icon: 'fa-award',
-    match: (p) => {
-      if (Number(p.catId) !== 13 && !(p.subCatName || '').includes('الأختام والشهادات')) return false;
-      const sku = (p.sku || p.id || '').toUpperCase();
-      const n = (p.nameAr || '').toLowerCase();
-      return sku.startsWith('SERTIFIKA') || n.includes('شهاد');
-    },
-  },
+  // --- Cat 13: الأختام والشهادات والتقاويم — موحدة مباشرة بدون مجلدات فرعية ---
 
   // --- Cat 16: منتجات وخدمات السيارات ---
   {
@@ -1092,19 +993,12 @@ const RULE_CATEGORY_MAP: Record<string, number[]> = {
   'wall-posters-folder': [12],
   'stickers-product-folder': [11],
   'stickers-large-folder': [11],
-  'folders-standard-folder': [36],
-  'folders-vip-folder': [36],
-  'envelopes-diplomat-folder': [38],
-  'envelopes-catalog-folder': [38],
   'ncr-invoices-2copy-folder': [39],
   'ncr-invoices-3copy-folder': [39],
   'notepads-cube-folder': [40],
   'notebooks-spiral-folder': [40],
   'notebooks-american-folder': [40],
   'notepads-glued-folder': [40],
-  'stamps-rect-folder': [13],
-  'stamps-round-folder': [13],
-  'certificates-folder': [13],
   'car-oil-cards-folder': [16, 9],
   'car-fresheners-folder': [16],
   'car-floormats-folder': [16],
@@ -1135,7 +1029,7 @@ const RULE_CATEGORY_MAP: Record<string, number[]> = {
 };
 
 // Categories where all products are unified as a single group directly inside the category without sub-folder splits
-const UNIFIED_SINGLE_GROUP_CATEGORY_IDS = new Set<number>([5, 29, 30, 31, 6, 32, 33, 34]);
+const UNIFIED_SINGLE_GROUP_CATEGORY_IDS = new Set<number>([5, 29, 30, 31, 6, 32, 33, 34, 13, 35, 36, 38]);
 
 /**
  * Extracts an explicit custom sub-folder title from a product's `subCatName` (e.g., `القسم > اسم المجموعة`)
@@ -1195,6 +1089,7 @@ export function getAllCuratedSubFolders(): CuratedSubFolderMeta[] {
  */
 export function getProductSubFolderTitleAr(p: Product): string | null {
   const catId = Number(p.catId) || 0;
+  if (UNIFIED_SINGLE_GROUP_CATEGORY_IDS.has(catId)) return null;
   const matchedRule = PRODUCT_FAMILY_RULES.find((rule) => rule.match(p, catId));
   if (matchedRule) {
     return matchedRule.titleAr;
@@ -1214,7 +1109,7 @@ export function buildCategoryFoldersAndEntries(
   folders: ProductSubFolder[];
   entries: CategoryDisplayEntry[];
 } {
-  if (products.length <= 1) {
+  if (products.length <= 1 || (activeCat > 0 && UNIFIED_SINGLE_GROUP_CATEGORY_IDS.has(activeCat))) {
     return {
       folders: [],
       entries: products.map((product, idx) => ({

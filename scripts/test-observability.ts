@@ -9,6 +9,7 @@ import {
   formatStructuredLog,
   normalizeRoutePath,
   redactSensitiveData,
+  sanitizeLogMessage,
   validateWebVitalPayload,
 } from '../utils/observability';
 import {
@@ -248,6 +249,44 @@ assertTest(
   customerTrackCard.includes('#ORD-2026-500') &&
     customerTrackCard.includes('950.00 TL') &&
     customerTrackCard.includes('كروت شخصية سلفان')
+);
+
+// 8. Inline credential sanitization & Firebase error tracking
+const rawLeakyMsg =
+  'Failed auth Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjMifQ.sig_val key=AIzaSyDummyGoogleApiKeyValue123456 sk_live_1234567890abcdef tg=123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw';
+const cleanedMsg = sanitizeLogMessage(rawLeakyMsg, 500);
+assertTest(
+  'sanitizeLogMessage redacts Bearer tokens, JWTs, Google API keys, sk_live keys, Telegram bot tokens, and ?key= params',
+  !cleanedMsg.includes('eyJhbGciOiJIUzI1NiJ9') &&
+    !cleanedMsg.includes('AIzaSyDummyGoogleApiKeyValue123456') &&
+    !cleanedMsg.includes('sk_live_1234567890abcdef') &&
+    !cleanedMsg.includes('AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw') &&
+    cleanedMsg.includes('Bearer [REDACTED]'),
+  cleanedMsg
+);
+
+const fbStore = new ObservabilityStore({ maxRecentErrors: 10 });
+fbStore.recordServerOrFirebaseError({
+  source: 'firebase_admin',
+  message: 'PERMISSION_DENIED using Bearer secretTokenValue999',
+  route: '/firestore/orders',
+  code: 'permission-denied',
+  operation: 'write:orders/ORD-1',
+});
+fbStore.recordClientError({
+  source: 'firebase_client',
+  message: 'Firestore offline with ?token=secretQueryToken',
+  page: '/checkout',
+  code: 'unavailable',
+  operation: 'getDoc:settings',
+});
+const fbSnap = fbStore.getSnapshot();
+assertTest(
+  'Tracks both firebase_admin and firebase_client errors in totalFirebaseErrors and redacts secrets in messages',
+  fbSnap.api.totalFirebaseErrors === 2 &&
+    fbSnap.recentServerErrors.some((e) => e.source === 'firebase_admin' && !e.message?.includes('secretTokenValue999')) &&
+    fbSnap.recentServerErrors.some((e) => e.source === 'firebase_client' && !e.message?.includes('secretQueryToken')),
+  JSON.stringify(fbSnap.api)
 );
 
 console.log('\n--------------------------------------------------------------');

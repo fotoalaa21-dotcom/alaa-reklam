@@ -16,8 +16,14 @@
  */
 
 import { useState, useEffect } from 'react';
-import { doc, getDoc, setDoc, onSnapshot } from 'firebase/firestore';
-import { isFirestoreQuotaError, isFirestoreQuotaExhaustedNow, warnFirestoreQuotaOnce } from '../firebaseService';
+import { doc, getDoc, setDoc } from 'firebase/firestore';
+import {
+  isFirestoreQuotaError,
+  isFirestoreQuotaExhaustedNow,
+  warnFirestoreQuotaOnce,
+  fetchStorefrontPublicCache,
+  pushStorefrontMetaSnapshotToServer
+} from '../firebaseService';
 import { db, auth } from '../firebase';
 
 export interface CommercialSettings {
@@ -143,45 +149,62 @@ export async function saveCommercialSettingsToFirestore(
     throw err;
   }
 
+  void pushStorefrontMetaSnapshotToServer({ commercialSettings: merged });
   return merged;
 }
 
-// Shared ref-counted singleton listener so switching between ProductPage / CartPage / Checkout triggers 0 redundant Firestore reads
+// Shared zero-quota hydration so ProductPage / CartPage / Checkout trigger 0 Firestore reads across all visitors
 const commercialSubscribers = new Set<(settings: CommercialSettings) => void>();
-let sharedCommercialFirestoreUnsub: (() => void) | null = null;
 let hasCommercialServerSync = false;
+let commercialSyncInFlight = false;
 
-function ensureSharedCommercialListener() {
-  if (sharedCommercialFirestoreUnsub || isFirestoreQuotaExhaustedNow()) return;
-  try {
-    const ref = doc(db, SETTINGS_COLLECTION, SETTINGS_DOC_ID);
-    sharedCommercialFirestoreUnsub = onSnapshot(
-      ref,
-      (snap) => {
+function ensureSharedCommercialHydrated() {
+  if (hasCommercialServerSync || commercialSyncInFlight) return;
+  commercialSyncInFlight = true;
+  (async () => {
+    try {
+      // Layer 1: Shared server public cache (0 Firestore reads across all visitors)
+      const serverMeta = await fetchStorefrontPublicCache(false);
+      if (serverMeta.commercialSettings && typeof serverMeta.commercialSettings === 'object') {
+        const merged = pickPublicCommercialFields(serverMeta.commercialSettings);
+        inMemorySettings = merged;
         hasCommercialServerSync = true;
-        if (snap.exists()) {
-          const merged = pickPublicCommercialFields(snap.data() as Partial<CommercialSettings>);
-          inMemorySettings = merged;
-          try {
-            localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(merged));
-          } catch (_) {}
-          commercialSubscribers.forEach((cb) => cb(merged));
-        }
-      },
-      (err) => {
-        sharedCommercialFirestoreUnsub = null;
-        if (isFirestoreQuotaError(err)) {
-          warnFirestoreQuotaOnce('commercial_settings');
-        } else {
-          console.warn("Firestore snapshot listener on commercial_settings paused:", err);
-        }
+        try {
+          localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(merged));
+        } catch (_) {}
+        commercialSubscribers.forEach((cb) => cb(merged));
+        return;
       }
-    );
-  } catch (_) {}
+
+      if (isFirestoreQuotaExhaustedNow()) return;
+
+      // Layer 2: Single one-time getDoc only if server cache is cold
+      const ref = doc(db, SETTINGS_COLLECTION, SETTINGS_DOC_ID);
+      const snap = await getDoc(ref);
+      hasCommercialServerSync = true;
+      if (snap.exists()) {
+        const merged = pickPublicCommercialFields(snap.data() as Partial<CommercialSettings>);
+        inMemorySettings = merged;
+        try {
+          localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(merged));
+        } catch (_) {}
+        commercialSubscribers.forEach((cb) => cb(merged));
+        void pushStorefrontMetaSnapshotToServer({ commercialSettings: merged });
+      }
+    } catch (err) {
+      if (isFirestoreQuotaError(err)) {
+        warnFirestoreQuotaOnce('commercial_settings');
+      } else {
+        console.warn("Firestore commercial_settings fetch warning:", err);
+      }
+    } finally {
+      commercialSyncInFlight = false;
+    }
+  })();
 }
 
 /**
- * Real-time listener for commercial settings changes from Admin Master Settings Hub
+ * Shared zero-quota listener for commercial settings (server cache first + live admin updates)
  */
 export function listenToCommercialSettings(callback: (settings: CommercialSettings) => void): () => void {
   // 1. Immediately emit current in-memory value (0ms latency)
@@ -189,7 +212,7 @@ export function listenToCommercialSettings(callback: (settings: CommercialSettin
 
   // 2. Register in shared singleton subscriber set
   commercialSubscribers.add(callback);
-  ensureSharedCommercialListener();
+  ensureSharedCommercialHydrated();
 
   // 3. Window event listener for cross-component and local updates
   const handleLocal = (e: any) => {

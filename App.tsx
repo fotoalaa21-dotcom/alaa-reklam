@@ -18,6 +18,7 @@ import { getProductUrl, getCategoryUrl, resolveCategoryFromUrlParam, resolveProd
 import { useSiteConfig } from './SiteConfigContext';
 import { playStatusUpdateSound } from './utils/sound';
 import GlobalErrorBoundary from './components/GlobalErrorBoundary';
+import { detectDeviceLanguage } from './utils/localeFormat';
 import { useAbandonedCart } from './hooks/useAbandonedCart';
 import {
   prefetchAIChat,
@@ -382,7 +383,7 @@ const parseUrlToState = () => {
     }
 
     const savedLang = localStorage.getItem('alaa_lang') as Lang;
-    lang = (savedLang === 'ar' || savedLang === 'tr' || savedLang === 'en') ? savedLang : 'ar';
+    lang = (savedLang === 'ar' || savedLang === 'tr' || savedLang === 'en') ? savedLang : detectDeviceLanguage();
 
     if (!pendingProdParam) {
       const cleanPath = getPathForState(lang, page, targetCatId, activeProd, orderId, legalTab);
@@ -400,7 +401,7 @@ const parseUrlToState = () => {
     segments.shift();
   } else {
     const savedLang = localStorage.getItem('alaa_lang') as Lang;
-    lang = (savedLang === 'ar' || savedLang === 'tr' || savedLang === 'en') ? savedLang : 'ar';
+    lang = (savedLang === 'ar' || savedLang === 'tr' || savedLang === 'en') ? savedLang : detectDeviceLanguage();
   }
 
   const p = segments[0] || '';

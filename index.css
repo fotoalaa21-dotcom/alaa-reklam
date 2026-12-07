@@ -59,6 +59,7 @@
     background-color: #fafafa;
     color: #27272a;
     font-family: 'Cairo', 'Plus Jakarta Sans', system-ui, sans-serif;
+    font-variant-numeric: lining-nums tabular-nums;
     line-height: 1.6;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
@@ -447,7 +448,7 @@ html[data-design-style="apple"] .admin-workspace .text-\[9px\] {
 .admin-workspace .font-mono,
 .admin-workspace table td,
 .admin-workspace table th {
-  font-variant-numeric: tabular-nums;
+  font-variant-numeric: tabular-nums lining-nums;
 }
 
 html[data-design-style="apple"] .admin-workspace {

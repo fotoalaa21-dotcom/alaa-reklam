@@ -6,6 +6,7 @@ import {
   isFirestoreStorageQuotaCrash,
   purgeFirestoreAndBloatedStorage,
 } from '../utils/storageSafety';
+import { detectDeviceLanguage } from '../utils/localeFormat';
 
 export interface Props {
   children?: ReactNode;
@@ -185,11 +186,12 @@ export class GlobalErrorBoundary extends React.Component<Props, State> {
 
   public override render() {
     if (this.state.hasError) {
-      const currentLang: Lang = 
-        this.props.lang || 
-        (window.location.hash.includes('tr') || 
-         navigator.language.startsWith('tr') ||
-         localStorage.getItem('alaa_lang') === 'tr' ? 'tr' : 'ar');
+      const hashStr = window.location.hash || '';
+      const savedLang = localStorage.getItem('alaa_lang') as Lang | null;
+      const currentLang: Lang =
+        this.props.lang ||
+        (hashStr.includes('/tr') ? 'tr' : hashStr.includes('/en') ? 'en' : hashStr.includes('/ar') ? 'ar' : null) ||
+        (savedLang === 'ar' || savedLang === 'tr' || savedLang === 'en' ? savedLang : detectDeviceLanguage());
 
       return (
         <Error500Page

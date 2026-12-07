@@ -148,6 +148,58 @@ const PRODUCT_EXACT_PHOTOS_BY_ID: Record<string, string> = {
   'TANK': '/assets/catalog/print/prod_kart_sivamali_kalin.jpg?v=v3',
   // Broşür & El İlanı
   '115-A4-SERIES': '/assets/catalog/print/prod_brosur_kirimli.jpg',
+  // Umbrella 3: Corporate Print Batch 1 (Cepli Dosya, Antetli Kağıt, Diplomat Zarf, Otokopili Makbuz, Buzdolabı Magneti, Otomatik Kaşe)
+  'DOSYA-LAK-SERIES': '/assets/catalog/print/prod_print_cepli_dosya_vip.jpg',
+  'ANT4-PRT-4-0-1596': '/assets/catalog/print/prod_print_antetli_a4.jpg',
+  'ANT4': '/assets/catalog/print/prod_print_antetli_a4.jpg',
+  'Z2': '/assets/catalog/print/prod_print_diplomat_zarf.jpg',
+  'MAK-1420-SERIES': '/assets/catalog/print/prod_print_otokopili_a5.jpg',
+  'MAG2': '/assets/catalog/print/prod_print_fridge_magnet.jpg',
+  'DIK-KASE-M': '/assets/catalog/print/prod_print_otomatik_kase.jpg',
+  // Umbrella 3: Corporate Print Batch 2 (Kapı Askı Kartı, Küp Bloknot, Oto Kokusu)
+  'ASK1-KA2': '/assets/catalog/print/prod_print_kapi_aski_hotel.jpg',
+  'ASK1': '/assets/catalog/print/prod_print_kapi_aski_hotel.jpg',
+  'KUP-BLOKNOT-SERIES': '/assets/catalog/print/prod_print_kup_bloknot_cube.jpg',
+  'OK-68-O': '/assets/catalog/print/prod_print_oto_kokusu_auto.jpg',
+  // Cat 10: Fridge Magnets Completion (MAG1 Custom Die-Cut, MAG-56 Compact 5x6, MAG-68 Wide Landscape Menu, MAG-1010 10x10 Calendar — 5/5 = 100%)
+  'MAG1': '/assets/catalog/print/prod_print_magnet_mag1_diecut.jpg',
+  'MAG-56': '/assets/catalog/print/prod_print_magnet_mag56_delivery.jpg',
+  'MAG-68': '/assets/catalog/print/prod_print_magnet_mag68_menu.jpg',
+  'MAG-1010': '/assets/catalog/print/prod_print_magnet_mag1010_calendar.jpg',
+  // Cat 35: Door Hangers Completion (KA1 12x27 Glossy Promo, ASK2-KA3 700gr Rigid, ASK3 21x26 Jumbo Menu — 4/4 = 100%)
+  'KA1': '/assets/catalog/print/prod_print_kapi_aski_ka1_glossy.jpg',
+  'ASK2-KA3': '/assets/catalog/print/prod_print_kapi_aski_ask2_700gr.jpg',
+  'ASK2': '/assets/catalog/print/prod_print_kapi_aski_ask2_700gr.jpg',
+  'ASK3': '/assets/catalog/print/prod_print_kapi_aski_ask3_jumbo.jpg',
+  // Cat 37: Letterheads Completion (PRT-4-0-4917 A5 Corporate 2000, ANT1 A5 Medical Prescription 4000 — 3/3 = 100%)
+  'PRT-4-0-4917': '/assets/catalog/print/prod_print_antetli_a5_corp.jpg',
+  'ANT1': '/assets/catalog/print/prod_print_antetli_a5_medical.jpg',
+  // Cat 13: Stamps & Certificates Batches 1–3 (10/12 complete — only R40 & R50 left!)
+  'SERTIFIKA-KUSE': '/assets/catalog/print/prod_print_sertifika_kuse_a4.jpg',
+  'SERTIFIKA-TUALE': '/assets/catalog/print/prod_print_sertifika_tuale_vip.jpg',
+  'KASE-KALEM': '/assets/catalog/print/prod_print_kase_kalem_exec.jpg',
+  'DIK-KASE-S': '/assets/catalog/print/prod_print_kase_dik_s_pocket.jpg',
+  'DIK-KASE-L': '/assets/catalog/print/prod_print_kase_dik_l_wide.jpg',
+  'KASE-DOKTOR': '/assets/catalog/print/prod_print_kase_doktor_med.jpg',
+  'OKUL-KASE': '/assets/catalog/print/prod_print_kase_okul_textile.jpg',
+  'MOBI-R24': '/assets/catalog/print/prod_print_kase_round_r24.jpg',
+  'MOBI-R30': '/assets/catalog/print/prod_print_kase_round_r30.jpg',
+  // Cat 36: Folders Completion (6/6 = 100% COMPLETE!)
+  'NKD250': '/assets/catalog/print/prod_print_dosya_nkd250_glossy.jpg',
+  'DOSYA-BRST-SERIES': '/assets/catalog/print/prod_print_dosya_bristol_300.jpg',
+  'DOSYA-STD-SERIES': '/assets/catalog/print/prod_print_dosya_std_350.jpg',
+  'DOSYA-2YON-SERIES': '/assets/catalog/print/prod_print_dosya_2yon_double.jpg',
+  'CYML4D': '/assets/catalog/print/prod_print_dosya_cyml4d_400vip.jpg',
+  // Cat 38: Envelopes Completion (7/7 = 100% COMPLETE!)
+  'Z3': '/assets/catalog/print/prod_print_zarf_z3_a4_color.jpg',
+  'TZ1': '/assets/catalog/print/prod_print_zarf_tz1_a5_mono.jpg',
+  'TZ2': '/assets/catalog/print/prod_print_zarf_tz2_a4_mono.jpg',
+  'TZ3': '/assets/catalog/print/prod_print_zarf_tz3_giant_xray.jpg',
+  'DZ1': '/assets/catalog/print/prod_print_zarf_dz1_dip_500.jpg',
+  'Z1-DZ2': '/assets/catalog/print/prod_print_zarf_z1_dip_1000.jpg',
+  'Z1': '/assets/catalog/print/prod_print_zarf_z1_dip_1000.jpg',
+  // Cat 13: Round Stamp R40 Slide 1 (11/12 — Slide 2 & R50 pending daily image quota reset)
+  'MOBI-R40': '/assets/catalog/print/prod_print_kase_round_r40.jpg',
 
   // Umbrella 4: التغليف والعلب وحلول المطاعم (Ambalaj, Kutu & HoReCa — Strict 1-to-1 per-SKU matching ONLY!)
   'PIZZA': '/assets/catalog/packaging/prod_pkg_pizza_box.jpg',
@@ -596,8 +648,59 @@ export function resolveBrandedCatalogPhoto(product?: Partial<Product> | null): s
 }
 
 // Exact 1-to-1 ALAA REKLAM • MATBAA (Mersin, alaa-reklam.com) house-branded Slide 2 gallery photos
-// Cleared pending regeneration using the exact official logo file (/public/assets/brand/alaa_logo_light.jpg) & Mersin details.
-const PRODUCT_ALAA_HOUSE_PHOTOS_BY_ID: Record<string, string> = {};
+// Generated using the exact official logo file (/public/assets/brand/alaa_logo_light.jpg & alaa_logo_dark.jpg) & Mersin details.
+const PRODUCT_ALAA_HOUSE_PHOTOS_BY_ID: Record<string, string> = {
+  // Umbrella 3: Corporate Print Batch 1 — Official ALAA REKLAM • MATBAA Slide 2 Specimens
+  'DOSYA-LAK-SERIES': '/assets/catalog/print/alaa_print_cepli_dosya_vip.jpg',
+  'ANT4-PRT-4-0-1596': '/assets/catalog/print/alaa_print_antetli_a4.jpg',
+  'ANT4': '/assets/catalog/print/alaa_print_antetli_a4.jpg',
+  'Z2': '/assets/catalog/print/alaa_print_diplomat_zarf.jpg',
+  'MAK-1420-SERIES': '/assets/catalog/print/alaa_print_otokopili_a5.jpg',
+  'MAG2': '/assets/catalog/print/alaa_print_fridge_magnet.jpg',
+  'DIK-KASE-M': '/assets/catalog/print/alaa_print_otomatik_kase.jpg',
+  // Umbrella 3: Corporate Print Batch 2 — Official ALAA Slide 2 Specimens (Clean non-redundant logo)
+  'ASK1-KA2': '/assets/catalog/print/alaa_print_kapi_aski.jpg',
+  'ASK1': '/assets/catalog/print/alaa_print_kapi_aski.jpg',
+  'KUP-BLOKNOT-SERIES': '/assets/catalog/print/alaa_print_kup_bloknot.jpg',
+  'OK-68-O': '/assets/catalog/print/alaa_print_oto_kokusu.jpg',
+  // Cat 10: Fridge Magnets Completion — Official Clean ALAA Slide 2 Specimens (5/5 = 100%)
+  'MAG1': '/assets/catalog/print/alaa_print_magnet_mag1.jpg',
+  'MAG-56': '/assets/catalog/print/alaa_print_magnet_mag56.jpg',
+  'MAG-68': '/assets/catalog/print/alaa_print_magnet_mag68.jpg',
+  'MAG-1010': '/assets/catalog/print/alaa_print_magnet_mag1010.jpg',
+  // Cat 35: Door Hangers Completion — Official Clean ALAA Slide 2 Specimens (4/4 = 100%)
+  'KA1': '/assets/catalog/print/alaa_print_kapi_aski_ka1.jpg',
+  'ASK2-KA3': '/assets/catalog/print/alaa_print_kapi_aski_ask2.jpg',
+  'ASK2': '/assets/catalog/print/alaa_print_kapi_aski_ask2.jpg',
+  'ASK3': '/assets/catalog/print/alaa_print_kapi_aski_ask3.jpg',
+  // Cat 37: Letterheads Completion — Official Clean ALAA Slide 2 Specimens (3/3 = 100%)
+  'PRT-4-0-4917': '/assets/catalog/print/alaa_print_antetli_a5_corp.jpg',
+  'ANT1': '/assets/catalog/print/alaa_print_antetli_a5_medical.jpg',
+  // Cat 13: Stamps & Certificates Batches 1–3 — Official Clean ALAA Slide 2 Specimens (10/12)
+  'SERTIFIKA-KUSE': '/assets/catalog/print/alaa_print_sertifika_kuse.jpg',
+  'SERTIFIKA-TUALE': '/assets/catalog/print/alaa_print_sertifika_tuale.jpg',
+  'KASE-KALEM': '/assets/catalog/print/alaa_print_kase_kalem.jpg',
+  'DIK-KASE-S': '/assets/catalog/print/alaa_print_kase_dik_s.jpg',
+  'DIK-KASE-L': '/assets/catalog/print/alaa_print_kase_dik_l.jpg',
+  'KASE-DOKTOR': '/assets/catalog/print/alaa_print_kase_doktor.jpg',
+  'OKUL-KASE': '/assets/catalog/print/alaa_print_kase_okul.jpg',
+  'MOBI-R24': '/assets/catalog/print/alaa_print_kase_round_r24.jpg',
+  'MOBI-R30': '/assets/catalog/print/alaa_print_kase_round_r30.jpg',
+  // Cat 36: Folders Completion — Official Clean ALAA Slide 2 Specimens (6/6 = 100% COMPLETE!)
+  'NKD250': '/assets/catalog/print/alaa_print_dosya_nkd250.jpg',
+  'DOSYA-BRST-SERIES': '/assets/catalog/print/alaa_print_dosya_bristol.jpg',
+  'DOSYA-STD-SERIES': '/assets/catalog/print/alaa_print_dosya_std_350.jpg',
+  'DOSYA-2YON-SERIES': '/assets/catalog/print/alaa_print_dosya_2yon.jpg',
+  'CYML4D': '/assets/catalog/print/alaa_print_dosya_cyml4d.jpg',
+  // Cat 38: Envelopes Completion — Official Clean ALAA Slide 2 Specimens (7/7 = 100% COMPLETE!)
+  'Z3': '/assets/catalog/print/alaa_print_zarf_z3.jpg',
+  'TZ1': '/assets/catalog/print/alaa_print_zarf_tz1.jpg',
+  'TZ2': '/assets/catalog/print/alaa_print_zarf_tz2.jpg',
+  'TZ3': '/assets/catalog/print/alaa_print_zarf_tz3.jpg',
+  'DZ1': '/assets/catalog/print/alaa_print_zarf_dz1.jpg',
+  'Z1-DZ2': '/assets/catalog/print/alaa_print_zarf_z1.jpg',
+  'Z1': '/assets/catalog/print/alaa_print_zarf_z1.jpg',
+};
 
 /**
  * Dual-Photo Gallery Resolver (Slide 2):

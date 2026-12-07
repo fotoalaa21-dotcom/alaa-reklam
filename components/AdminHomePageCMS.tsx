@@ -15,6 +15,7 @@ import {
   SiteLegalDocsConfig,
   SiteFooterSocialConfig,
   Product,
+  PortfolioItem,
   RecommendationsControlConfig,
   RecommendationWidgetConfig
 } from '../types';
@@ -22,10 +23,17 @@ import {
   getSiteConfigFromFirestore,
   DEFAULT_SITE_CONFIG,
   DEFAULT_PRODUCT_FAQS,
-  listenToProducts
+  listenToProducts,
+  listenToPortfolio,
+  listenToAllStoreReviews,
+  StoredProductReview
 } from '../firebaseService';
 import {
-  saveSiteConfigToFirestore
+  saveSiteConfigToFirestore,
+  savePortfolioItemToFirestore,
+  deletePortfolioItemFromFirestore,
+  deleteProductReviewFromFirestore,
+  saveStoreReviewByAdmin
 } from '../adminFirebaseService';
 import { DEFAULT_LEGAL_DOCS } from '../LegalConfig';
 import { getProductDefaultImage, getSafeImageSrc } from '../utils/productImageHelper';
@@ -198,6 +206,24 @@ export const AdminHomePageCMS: React.FC<AdminHomePageCMSProps> = ({ lang, produc
   }, []);
 
   const [config, setConfig] = useState<SiteConfig>({ ...DEFAULT_SITE_CONFIG, legalDocs: DEFAULT_LEGAL_DOCS });
+  const [livePortfolioItems, setLivePortfolioItems] = useState<PortfolioItem[]>([]);
+  const [savingPortfolioId, setSavingPortfolioId] = useState<string | null>(null);
+  const [liveStoreReviews, setLiveStoreReviews] = useState<StoredProductReview[]>([]);
+  const [savingReviewId, setSavingReviewId] = useState<string | null>(null);
+
+  useEffect(() => {
+    const unsubPortfolio = listenToPortfolio((items) => {
+      setLivePortfolioItems(Array.isArray(items) ? items : []);
+    });
+    const unsubReviews = listenToAllStoreReviews((revs) => {
+      setLiveStoreReviews(Array.isArray(revs) ? revs : []);
+    });
+    return () => {
+      if (typeof unsubPortfolio === 'function') unsubPortfolio();
+      if (typeof unsubReviews === 'function') unsubReviews();
+    };
+  }, []);
+
   const [loading, setLoading] = useState<boolean>(true);
   const [saving, setSaving] = useState<boolean>(false);
   const [saveStatus, setSaveStatus] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
@@ -250,7 +276,7 @@ export const AdminHomePageCMS: React.FC<AdminHomePageCMSProps> = ({ lang, produc
     });
   };
 
-  const handleGenerateCmsPortfolioAI = async (pIdx: number, port: SitePortfolioItemCMS) => {
+  const handleGenerateCmsPortfolioAI = async (pIdx: number, port: PortfolioItem) => {
     const key = port.id || `port_${pIdx}`;
     const noteToUse = (portfolioAiBriefs[key] || '').trim() || (port.titleAr || '').trim() || (port.descAr || '').trim();
     const cachedImg = portfolioAiImages[key];
@@ -278,23 +304,19 @@ export const AdminHomePageCMS: React.FC<AdminHomePageCMSProps> = ({ lang, produc
       const data = await resp.json();
       if (!resp.ok) throw new Error(data?.error || 'AI generation failed');
 
-      setConfig(prev => {
-        const nextPorts = [...(prev.portfolio?.items || [])];
-        if (!nextPorts[pIdx]) return prev;
-        nextPorts[pIdx] = {
-          ...nextPorts[pIdx],
-          titleAr: data.titleAr || nextPorts[pIdx].titleAr,
-          titleTr: data.titleTr || nextPorts[pIdx].titleTr,
-          categoryAr: data.categoryAr || nextPorts[pIdx].categoryAr,
-          categoryTr: data.categoryTr || nextPorts[pIdx].categoryTr,
-          descAr: data.descAr || nextPorts[pIdx].descAr,
-          descTr: data.descTr || nextPorts[pIdx].descTr
-        };
-        return { ...prev, portfolio: { ...prev.portfolio, items: nextPorts } };
-      });
+      const updatedItem: PortfolioItem = {
+        ...port,
+        titleAr: data.titleAr || port.titleAr,
+        titleTr: data.titleTr || port.titleTr,
+        descAr: data.descAr || port.descAr,
+        descTr: data.descTr || port.descTr,
+      };
+      setLivePortfolioItems(prev => prev.map((it, idx) => (idx === pIdx ? updatedItem : it)));
+      await savePortfolioItemToFirestore(updatedItem);
+
       setSaveStatus({
         type: 'success',
-        message: isAr ? 'تم تجهيز عنوان ووصف المشروع بالذكاء الاصطناعي (عربي + تركي)!' : 'Proje başlığı ve açıklaması yapay zeka ile oluşturuldu!'
+        message: isAr ? 'تم تجهيز وحفظ عنوان ووصف المشروع بالذكاء الاصطناعي في Firestore!' : 'Proje başlığı ve açıklaması yapay zeka ile oluşturuldu ve kaydedildi!'
       });
     } catch (err: any) {
       setSaveStatus({
@@ -1236,12 +1258,67 @@ export const AdminHomePageCMS: React.FC<AdminHomePageCMSProps> = ({ lang, produc
           }
         )}
 
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-xs font-bold text-slate-500">
+            {isAr
+              ? `إجمالي الإحصائيات المسجلة: ${(config.stats?.stats || []).length}`
+              : `Toplam İstatistik: ${(config.stats?.stats || []).length}`}
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                const newStat = {
+                  id: `stat_${Date.now()}`,
+                  number: '+1,000',
+                  labelAr: 'إنجاز جديد',
+                  labelTr: 'Yeni Başarı',
+                  icon: 'fa-award',
+                };
+                setConfig(prev => ({
+                  ...prev,
+                  stats: {
+                    ...prev.stats,
+                    stats: [...(prev.stats?.stats || []), newStat],
+                  },
+                }));
+              }}
+              className="px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-amber-400 rounded-xl text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
+            >
+              <i className="fas fa-plus text-xs"></i>
+              <span>{isAr ? 'إضافة إحصائية جديدة' : 'Yeni İstatistik Ekle'}</span>
+            </button>
+            <button
+              type="button"
+              disabled={saving}
+              onClick={handleSave}
+              className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50"
+            >
+              <i className="fas fa-save text-xs"></i>
+              <span>{isAr ? 'حفظ في Firestore' : 'Firestore\'a Kaydet'}</span>
+            </button>
+          </div>
+        </div>
+
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           {(config.stats?.stats || []).map((stat, idx) => (
             <div key={stat.id || idx} className="bg-slate-50 border border-slate-200/70 rounded-2xl p-4 space-y-3">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between border-b border-slate-200/60 pb-2">
                 <span className="text-[11px] font-black text-amber-600 font-mono">#{idx + 1}</span>
-                <i className={`fas ${stat.icon || 'fa-award'} text-slate-400`}></i>
+                <div className="flex items-center gap-2">
+                  <i className={`fas ${stat.icon || 'fa-award'} text-slate-400`}></i>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const updated = (config.stats?.stats || []).filter((_, i) => i !== idx);
+                      setConfig(prev => ({ ...prev, stats: { ...prev.stats, stats: updated } }));
+                    }}
+                    className="text-rose-500 hover:text-rose-700 text-xs font-bold cursor-pointer"
+                    title={isAr ? 'حذف الإحصائية' : 'Sil'}
+                  >
+                    <i className="fas fa-trash-alt"></i>
+                  </button>
+                </div>
               </div>
 
               <div>
@@ -1280,24 +1357,40 @@ export const AdminHomePageCMS: React.FC<AdminHomePageCMSProps> = ({ lang, produc
                 />
               </div>
 
-              {showTurkishOverrides['stats'] && (
-                <div>
-                  <label className="text-[10px] font-bold text-slate-400 block mb-1">
-                    {isAr ? 'النص بالتركية' : 'Türkçe Etiket'}
-                  </label>
-                  <input
-                    type="text"
-                    value={stat.labelTr || ''}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      const newStats = [...(config.stats?.stats || [])];
-                      newStats[idx] = { ...newStats[idx], labelTr: val };
-                      setConfig(prev => ({ ...prev, stats: { ...prev.stats, stats: newStats } }));
-                    }}
-                    className="w-full text-xs bg-slate-100 border border-slate-200 rounded-xl p-2 text-slate-600"
-                  />
-                </div>
-              )}
+              <div>
+                <label className="text-[10px] font-bold text-slate-500 block mb-1">
+                  {isAr ? 'النص بالتركية' : 'Türkçe Etiket'}
+                </label>
+                <input
+                  type="text"
+                  value={stat.labelTr || ''}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    const newStats = [...(config.stats?.stats || [])];
+                    newStats[idx] = { ...newStats[idx], labelTr: val };
+                    setConfig(prev => ({ ...prev, stats: { ...prev.stats, stats: newStats } }));
+                  }}
+                  className="w-full text-xs bg-white border border-slate-200 rounded-xl p-2 text-slate-600"
+                />
+              </div>
+
+              <div>
+                <label className="text-[10px] font-bold text-slate-500 block mb-1">
+                  {isAr ? 'رمز الأيقونة (FontAwesome)' : 'İkon Kodu'}
+                </label>
+                <input
+                  type="text"
+                  value={stat.icon || 'fa-award'}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    const newStats = [...(config.stats?.stats || [])];
+                    newStats[idx] = { ...newStats[idx], icon: val };
+                    setConfig(prev => ({ ...prev, stats: { ...prev.stats, stats: newStats } }));
+                  }}
+                  className="w-full text-xs bg-white border border-slate-200 rounded-xl p-2 font-mono text-slate-600"
+                  placeholder="fa-award"
+                />
+              </div>
             </div>
           ))}
         </div>
@@ -1401,40 +1494,51 @@ export const AdminHomePageCMS: React.FC<AdminHomePageCMSProps> = ({ lang, produc
 
         {/* Promo Slider Banners List */}
         <div className="space-y-4">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <h4 className="text-xs font-black text-slate-800">
-              {isAr ? 'قائمة بانرات العروض الكبيرة (Promo Banners)' : 'Büyük Tanıtım Bannerları'}
+              {isAr ? `قائمة بانرات العروض الكبيرة (${(config.promos?.banners || []).length})` : `Büyük Tanıtım Bannerları (${(config.promos?.banners || []).length})`}
             </h4>
-            <button
-              type="button"
-              onClick={() => {
-                const newBanner: SiteBannerItem = {
-                  id: `banner_${Date.now()}`,
-                  titleAr: 'عرض طباعة جديد',
-                  titleTr: 'Yeni Baskı Kampanyası',
-                  subtitleAr: 'طباعة فورية وتصميم مخصص بأعلى جودة',
-                  subtitleTr: 'En yüksek kalitede hızlı baskı ve özel tasarım',
-                  imageUrl: 'https://images.unsplash.com/photo-1606857521015-7f9fcf423740?auto=format&fit=crop&w=800&q=80',
-                  buttonTextAr: 'اطلب الآن',
-                  buttonTextTr: 'Sipariş Ver',
-                  badgeAr: 'عرض خاص',
-                  badgeTr: 'Özel Fırsat',
-                  isActive: true,
-                  theme: 'orange'
-                };
-                setConfig(prev => ({
-                  ...prev,
-                  promos: {
-                    ...prev.promos,
-                    banners: [...(prev.promos?.banners || []), newBanner]
-                  }
-                }));
-              }}
-              className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-amber-400 rounded-xl text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
-            >
-              <i className="fas fa-plus text-xs"></i>
-              <span>{isAr ? 'إضافة بانر جديد' : 'Yeni Banner Ekle'}</span>
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const newBanner: SiteBannerItem = {
+                    id: `banner_${Date.now()}`,
+                    titleAr: 'عرض طباعة جديد',
+                    titleTr: 'Yeni Baskı Kampanyası',
+                    subtitleAr: 'طباعة فورية وتصميم مخصص بأعلى جودة',
+                    subtitleTr: 'En yüksek kalitede hızlı baskı ve özel tasarım',
+                    imageUrl: 'https://images.unsplash.com/photo-1606857521015-7f9fcf423740?auto=format&fit=crop&w=800&q=80',
+                    buttonTextAr: 'اطلب الآن',
+                    buttonTextTr: 'Sipariş Ver',
+                    badgeAr: 'عرض خاص',
+                    badgeTr: 'Özel Fırsat',
+                    isActive: true,
+                    theme: 'orange'
+                  };
+                  setConfig(prev => ({
+                    ...prev,
+                    promos: {
+                      ...prev.promos,
+                      banners: [...(prev.promos?.banners || []), newBanner]
+                    }
+                  }));
+                }}
+                className="px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-amber-400 rounded-xl text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
+              >
+                <i className="fas fa-plus text-xs"></i>
+                <span>{isAr ? 'إضافة بانر جديد' : 'Yeni Banner Ekle'}</span>
+              </button>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={handleSave}
+                className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50"
+              >
+                <i className="fas fa-save text-xs"></i>
+                <span>{isAr ? 'حفظ في Firestore' : 'Firestore\'a Kaydet'}</span>
+              </button>
+            </div>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
@@ -1444,55 +1548,132 @@ export const AdminHomePageCMS: React.FC<AdminHomePageCMSProps> = ({ lang, produc
                   <div className="flex items-center gap-2">
                     <span className="w-2 h-2 rounded-full bg-amber-500"></span>
                     <span className="text-xs font-black text-slate-800">بانر #{bIdx + 1}</span>
+                    <label className="flex items-center gap-1.5 text-[11px] font-bold text-slate-600 ms-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={banner.isActive !== false}
+                        onChange={(e) => {
+                          const newBanners = [...(config.promos?.banners || [])];
+                          newBanners[bIdx] = { ...newBanners[bIdx], isActive: e.target.checked };
+                          setConfig(prev => ({ ...prev, promos: { ...prev.promos, banners: newBanners } }));
+                        }}
+                        className="w-3.5 h-3.5 text-emerald-600 rounded-xs"
+                      />
+                      <span>{banner.isActive !== false ? (isAr ? 'مفعل' : 'Aktif') : (isAr ? 'معطل' : 'Pasif')}</span>
+                    </label>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (window.confirm(isAr ? 'هل أنت متأكد من حذف هذا البانر؟' : 'Bu bannerı silmek istediğinize emin misiniz?')) {
+                  <div className="flex items-center gap-1.5">
+                    {bIdx > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const newBanners = [...(config.promos?.banners || [])];
+                          [newBanners[bIdx - 1], newBanners[bIdx]] = [newBanners[bIdx], newBanners[bIdx - 1]];
+                          setConfig(prev => ({ ...prev, promos: { ...prev.promos, banners: newBanners } }));
+                        }}
+                        className="w-7 h-7 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 text-slate-600 flex items-center justify-center text-[11px] cursor-pointer"
+                        title={isAr ? 'تحريك للأعلى' : 'Yukarı Taşı'}
+                      >
+                        <i className="fas fa-arrow-up"></i>
+                      </button>
+                    )}
+                    {bIdx < (config.promos?.banners || []).length - 1 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const newBanners = [...(config.promos?.banners || [])];
+                          [newBanners[bIdx + 1], newBanners[bIdx]] = [newBanners[bIdx], newBanners[bIdx + 1]];
+                          setConfig(prev => ({ ...prev, promos: { ...prev.promos, banners: newBanners } }));
+                        }}
+                        className="w-7 h-7 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 text-slate-600 flex items-center justify-center text-[11px] cursor-pointer"
+                        title={isAr ? 'تحريك للأسفل' : 'Aşağı Taşı'}
+                      >
+                        <i className="fas fa-arrow-down"></i>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
                         const updated = (config.promos?.banners || []).filter((_, idx) => idx !== bIdx);
                         setConfig(prev => ({ ...prev, promos: { ...prev.promos, banners: updated } }));
-                      }
-                    }}
-                    className="text-rose-600 hover:text-rose-800 text-xs font-bold flex items-center gap-1 cursor-pointer"
-                  >
-                    <i className="fas fa-trash-alt text-xs"></i>
-                    <span>{isAr ? 'حذف' : 'Sil'}</span>
-                  </button>
+                      }}
+                      className="text-rose-600 hover:text-rose-800 text-xs font-bold flex items-center gap-1 cursor-pointer px-2 py-1 rounded-lg bg-rose-50 border border-rose-200"
+                    >
+                      <i className="fas fa-trash-alt text-xs"></i>
+                      <span>{isAr ? 'حذف' : 'Sil'}</span>
+                    </button>
+                  </div>
                 </div>
 
                 <div className="space-y-2">
-                  <div>
-                    <label className="text-[10px] font-bold text-slate-500 block mb-1">
-                      {isAr ? 'عنوان البانر' : 'Banner Başlığı'}
-                    </label>
-                    <input
-                      type="text"
-                      value={banner.titleAr || ''}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        const newBanners = [...(config.promos?.banners || [])];
-                        newBanners[bIdx] = { ...newBanners[bIdx], titleAr: val };
-                        setConfig(prev => ({ ...prev, promos: { ...prev.promos, banners: newBanners } }));
-                      }}
-                      className="w-full text-xs bg-white border border-slate-200 rounded-xl p-2 font-bold"
-                    />
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <div>
+                      <label className="text-[10px] font-bold text-slate-500 block mb-1">
+                        {isAr ? 'عنوان البانر (عربي)' : 'Banner Başlığı (Arapça)'}
+                      </label>
+                      <input
+                        type="text"
+                        value={banner.titleAr || ''}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          const newBanners = [...(config.promos?.banners || [])];
+                          newBanners[bIdx] = { ...newBanners[bIdx], titleAr: val };
+                          setConfig(prev => ({ ...prev, promos: { ...prev.promos, banners: newBanners } }));
+                        }}
+                        className="w-full text-xs bg-white border border-slate-200 rounded-xl p-2 font-bold"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[10px] font-bold text-slate-500 block mb-1">
+                        {isAr ? 'عنوان البانر (تركي)' : 'Banner Başlığı (Türkçe)'}
+                      </label>
+                      <input
+                        type="text"
+                        value={banner.titleTr || ''}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          const newBanners = [...(config.promos?.banners || [])];
+                          newBanners[bIdx] = { ...newBanners[bIdx], titleTr: val };
+                          setConfig(prev => ({ ...prev, promos: { ...prev.promos, banners: newBanners } }));
+                        }}
+                        className="w-full text-xs bg-white border border-slate-200 rounded-xl p-2"
+                      />
+                    </div>
                   </div>
 
-                  <div>
-                    <label className="text-[10px] font-bold text-slate-500 block mb-1">
-                      {isAr ? 'النص الفرعي' : 'Alt Açıklama'}
-                    </label>
-                    <input
-                      type="text"
-                      value={banner.subtitleAr || ''}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        const newBanners = [...(config.promos?.banners || [])];
-                        newBanners[bIdx] = { ...newBanners[bIdx], subtitleAr: val };
-                        setConfig(prev => ({ ...prev, promos: { ...prev.promos, banners: newBanners } }));
-                      }}
-                      className="w-full text-xs bg-white border border-slate-200 rounded-xl p-2"
-                    />
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <div>
+                      <label className="text-[10px] font-bold text-slate-500 block mb-1">
+                        {isAr ? 'النص الفرعي (عربي)' : 'Alt Açıklama (Arapça)'}
+                      </label>
+                      <input
+                        type="text"
+                        value={banner.subtitleAr || ''}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          const newBanners = [...(config.promos?.banners || [])];
+                          newBanners[bIdx] = { ...newBanners[bIdx], subtitleAr: val };
+                          setConfig(prev => ({ ...prev, promos: { ...prev.promos, banners: newBanners } }));
+                        }}
+                        className="w-full text-xs bg-white border border-slate-200 rounded-xl p-2"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[10px] font-bold text-slate-500 block mb-1">
+                        {isAr ? 'النص الفرعي (تركي)' : 'Alt Açıklama (Türkçe)'}
+                      </label>
+                      <input
+                        type="text"
+                        value={banner.subtitleTr || ''}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          const newBanners = [...(config.promos?.banners || [])];
+                          newBanners[bIdx] = { ...newBanners[bIdx], subtitleTr: val };
+                          setConfig(prev => ({ ...prev, promos: { ...prev.promos, banners: newBanners } }));
+                        }}
+                        className="w-full text-xs bg-white border border-slate-200 rounded-xl p-2"
+                      />
+                    </div>
                   </div>
 
                   <div className="grid grid-cols-2 gap-2">
@@ -1570,29 +1751,40 @@ export const AdminHomePageCMS: React.FC<AdminHomePageCMSProps> = ({ lang, produc
           'partners'
         )}
 
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="text-xs font-bold text-slate-500">
-            {isAr ? `إجمالي الشركاء: ${(config.partners || []).length}` : `Toplam Ortak: ${(config.partners || []).length}`}
+            {isAr ? `إجمالي الشركاء المسجلين: ${(config.partners || []).length}` : `Toplam Ortak: ${(config.partners || []).length}`}
           </span>
-          <button
-            type="button"
-            onClick={() => {
-              const newPartner: SitePartnerItem = {
-                id: `partner_${Date.now()}`,
-                name: 'شركة جديدة',
-                logoUrl: 'https://images.unsplash.com/photo-1599305445671-ac291c95aaa9?w=200&auto=format&fit=crop&q=80',
-                websiteUrl: 'https://example.com'
-              };
-              setConfig(prev => ({
-                ...prev,
-                partners: [...(prev.partners || []), newPartner]
-              }));
-            }}
-            className="px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-amber-400 rounded-xl text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
-          >
-            <i className="fas fa-plus text-xs"></i>
-            <span>{isAr ? 'إضافة شريك جديد' : 'Yeni Ortak Ekle'}</span>
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                const newPartner: SitePartnerItem = {
+                  id: `partner_${Date.now()}`,
+                  name: 'شركة جديدة',
+                  logoUrl: 'https://images.unsplash.com/photo-1599305445671-ac291c95aaa9?w=200&auto=format&fit=crop&q=80',
+                  websiteUrl: 'https://example.com'
+                };
+                setConfig(prev => ({
+                  ...prev,
+                  partners: [...(prev.partners || []), newPartner]
+                }));
+              }}
+              className="px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-amber-400 rounded-xl text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
+            >
+              <i className="fas fa-plus text-xs"></i>
+              <span>{isAr ? 'إضافة شريك جديد' : 'Yeni Ortak Ekle'}</span>
+            </button>
+            <button
+              type="button"
+              disabled={saving}
+              onClick={handleSave}
+              className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50"
+            >
+              <i className="fas fa-save text-xs"></i>
+              <span>{isAr ? 'حفظ في Firestore' : 'Firestore\'a Kaydet'}</span>
+            </button>
+          </div>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -1601,16 +1793,47 @@ export const AdminHomePageCMS: React.FC<AdminHomePageCMSProps> = ({ lang, produc
               <div className="space-y-3">
                 <div className="flex items-center justify-between border-b border-slate-200/60 pb-2">
                   <span className="text-[11px] font-black text-slate-700">#{pIdx + 1}</span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const updated = (config.partners || []).filter((_: any, idx: number) => idx !== pIdx);
-                      setConfig(prev => ({ ...prev, partners: updated }));
-                    }}
-                    className="text-rose-500 hover:text-rose-700 text-xs font-bold cursor-pointer"
-                  >
-                    <i className="fas fa-trash-alt"></i>
-                  </button>
+                  <div className="flex items-center gap-1.5">
+                    {pIdx > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const newPartners = [...(config.partners || [])];
+                          [newPartners[pIdx - 1], newPartners[pIdx]] = [newPartners[pIdx], newPartners[pIdx - 1]];
+                          setConfig(prev => ({ ...prev, partners: newPartners }));
+                        }}
+                        className="w-6 h-6 rounded-md bg-white border border-slate-200 hover:bg-slate-100 text-slate-600 flex items-center justify-center text-[10px] cursor-pointer"
+                        title={isAr ? 'تحريك لليمين' : 'Öne Taşı'}
+                      >
+                        <i className="fas fa-arrow-up"></i>
+                      </button>
+                    )}
+                    {pIdx < (config.partners || []).length - 1 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const newPartners = [...(config.partners || [])];
+                          [newPartners[pIdx + 1], newPartners[pIdx]] = [newPartners[pIdx], newPartners[pIdx + 1]];
+                          setConfig(prev => ({ ...prev, partners: newPartners }));
+                        }}
+                        className="w-6 h-6 rounded-md bg-white border border-slate-200 hover:bg-slate-100 text-slate-600 flex items-center justify-center text-[10px] cursor-pointer"
+                        title={isAr ? 'تحريك لليسار' : 'Arkaya Taşı'}
+                      >
+                        <i className="fas fa-arrow-down"></i>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const updated = (config.partners || []).filter((_: any, idx: number) => idx !== pIdx);
+                        setConfig(prev => ({ ...prev, partners: updated }));
+                      }}
+                      className="text-rose-500 hover:text-rose-700 text-xs font-bold cursor-pointer px-1.5 py-0.5 rounded-md bg-rose-50 border border-rose-200"
+                      title={isAr ? 'حذف الشريك' : 'Sil'}
+                    >
+                      <i className="fas fa-trash-alt"></i>
+                    </button>
+                  </div>
                 </div>
 
                 <div>
@@ -1627,6 +1850,25 @@ export const AdminHomePageCMS: React.FC<AdminHomePageCMSProps> = ({ lang, produc
                       setConfig(prev => ({ ...prev, partners: newPartners }));
                     }}
                     className="w-full text-xs bg-white border border-slate-200 rounded-xl p-2 font-bold"
+                  />
+                </div>
+
+                <div>
+                  <label className="text-[10px] font-bold text-slate-500 block mb-1">
+                    {isAr ? 'رابط الموقع أو الصفحة (اختياري)' : 'Web Sitesi URL'}
+                  </label>
+                  <input
+                    type="url"
+                    dir="ltr"
+                    value={partner.websiteUrl || ''}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      const newPartners = [...(config.partners || [])];
+                      newPartners[pIdx] = { ...newPartners[pIdx], websiteUrl: val };
+                      setConfig(prev => ({ ...prev, partners: newPartners }));
+                    }}
+                    className="w-full text-xs bg-white border border-slate-200 rounded-xl p-2 font-mono text-slate-600"
+                    placeholder="https://example.com"
                   />
                 </div>
 
@@ -1841,23 +2083,25 @@ export const AdminHomePageCMS: React.FC<AdminHomePageCMSProps> = ({ lang, produc
           </div>
         </div>
 
-        {/* Product Picker Header Bar */}
+        {/* Product Picker & Custom Card Adder Header Bar */}
         <div className="bg-slate-50 border border-slate-200/90 rounded-2xl p-4 space-y-3">
-          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+          <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-3">
             <div>
               <h4 className="text-xs font-black text-slate-800 flex items-center gap-2">
                 <i className="fas fa-plus-circle text-amber-500"></i>
-                <span>{isAr ? 'إضافة منتج من كتالوج المتجر إلى الأكثر طلباً' : 'Katalogdan Ürün Ekle'}</span>
+                <span>{isAr ? 'إضافة عنصر جديد للأكثر طلباً (من الكتالوج أو بطاقة مخصصة)' : 'Katalogdan veya Özel Kart Ekle'}</span>
               </h4>
               <p className="text-[11px] text-slate-500 mt-0.5">
-                {isAr ? 'اختر أي منتج موجود في متجرك وسيتم ربطه وسحب بياناته وصورته وسعره تلقائياً.' : 'Mağazanızdaki bir ürünü seçin, otomatik olarak ana sayfada gösterilecektir.'}
+                {isAr
+                  ? 'اختر منتجاً من كتالوج متجرك أو أنشئ بطاقة خدمة مخصصة جديدة مع إمكانية تعديل العنوان والسعر والتصنيف والصورة والشارة وحفظها مباشرة في Firestore.'
+                  : 'Mağaza kataloğundan ürün seçin veya tüm alanları düzenlenebilir özel bir hizmet kartı oluşturup Firestore\'a kaydedin.'}
               </p>
             </div>
 
-            <div className="flex items-center gap-2 w-full sm:w-auto">
+            <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto">
               <select
                 id="cms-product-picker-select"
-                className="text-xs bg-white border border-slate-300 rounded-xl p-2.5 font-bold text-slate-800 flex-1 sm:w-72 focus:border-amber-500 outline-hidden"
+                className="text-xs bg-white border border-slate-300 rounded-xl p-2.5 font-bold text-slate-800 flex-1 sm:w-64 focus:border-amber-500 outline-hidden"
                 defaultValue=""
                 onChange={(e) => {
                   const selectedId = e.target.value;
@@ -1905,23 +2149,61 @@ export const AdminHomePageCMS: React.FC<AdminHomePageCMSProps> = ({ lang, produc
                   </option>
                 ))}
               </select>
+
+              <button
+                type="button"
+                onClick={() => {
+                  const newCard: SiteMostRequestedItem = {
+                    id: `mr_${Date.now()}`,
+                    titleAr: 'خدمة أو مطبوعة مميزة جديدة',
+                    titleTr: 'Yeni Öne Çıkan Hizmet',
+                    categoryNameAr: 'كروت ومطبوعات',
+                    categoryNameTr: 'Kurumsal Baskı',
+                    imageUrl: 'https://images.unsplash.com/photo-1589330694653-dad6d3240a2b?auto=format&fit=crop&w=600&q=80',
+                    badgeAr: 'الأكثر مبيعاً 🔥',
+                    badgeTr: 'Çok Satan 🔥',
+                    price: '350 ₺'
+                  };
+                  setConfig(prev => ({
+                    ...prev,
+                    mostRequested: {
+                      ...prev.mostRequested,
+                      items: [...(prev.mostRequested?.items || []), newCard]
+                    }
+                  }));
+                }}
+                className="px-3.5 py-2.5 bg-slate-900 hover:bg-slate-800 text-amber-400 rounded-xl text-xs font-bold flex items-center gap-1.5 transition cursor-pointer shrink-0"
+              >
+                <i className="fas fa-plus text-xs"></i>
+                <span>{isAr ? 'إضافة بطاقة مخصصة' : 'Özel Kart Ekle'}</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={saving}
+                onClick={handleSave}
+                className="px-3.5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50 shrink-0"
+              >
+                <i className="fas fa-save text-xs"></i>
+                <span>{isAr ? 'حفظ في Firestore' : 'Firestore\'a Kaydet'}</span>
+              </button>
             </div>
           </div>
         </div>
 
-        {/* Display Current Featured Items List */}
+        {/* Display Current Featured Items List (Full CRUD: Edit all fields, image, reorder, delete) */}
         <div className="space-y-3">
           <div className="flex items-center justify-between">
             <span className="text-xs font-black text-slate-700">
-              {isAr ? `المنتجات المعروضة حالياً (${(config.mostRequested?.items || []).length}):` : `Görüntülenen Ürünler (${(config.mostRequested?.items || []).length}):`}
+              {isAr ? `البطاقات والمنتجات المعروضة حالياً (${(config.mostRequested?.items || []).length}):` : `Görüntülenen Kartlar (${(config.mostRequested?.items || []).length}):`}
             </span>
           </div>
 
           {(config.mostRequested?.items || []).length === 0 ? (
             <div className="p-8 text-center bg-slate-50 border border-dashed border-slate-300 rounded-2xl space-y-2">
               <i className="fas fa-fire text-2xl text-slate-300"></i>
-              <p className="text-xs font-bold text-slate-500">{isAr ? 'لم يتم تحديد أي منتجات للأكثر طلباً بعد.' : 'Henüz öne çıkan ürün seçilmedi.'}</p>
-              <p className="text-[11px] text-slate-400">{isAr ? 'استخدم القائمة أعلاه لاختيار المنتجات من المتجر.' : 'Yukarıdaki listeden ürün seçin.'}</p>
+              <p className="text-xs font-bold text-slate-500">{isAr ? 'لا توجد بطاقات في قسم الأكثر طلباً حالياً.' : 'Henüz öne çıkan ürün seçilmedi.'}</p>
+              <p className="text-[11px] text-slate-400">{isAr ? 'استخدم الأزرار أعلاه لإضافة منتج من الكتالوج أو بطاقة مخصصة جديدة.' : 'Yukarıdan ürün veya özel kart ekleyin.'}</p>
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -1929,23 +2211,23 @@ export const AdminHomePageCMS: React.FC<AdminHomePageCMSProps> = ({ lang, produc
                 const matchedStoreProd = storeProducts.find(p => p.id === item.id);
                 return (
                   <div key={item.id || mrIdx} className="bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-3 flex flex-col justify-between">
-                    <div>
+                    <div className="space-y-3">
                       {/* Top Header */}
-                      <div className="flex items-center justify-between border-b border-slate-200/70 pb-2.5 mb-3">
-                        <div className="flex items-center gap-2">
-                          <span className="w-5 h-5 rounded-full bg-amber-500/20 text-amber-700 font-mono font-black text-[11px] flex items-center justify-center">
+                      <div className="flex items-center justify-between border-b border-slate-200/70 pb-2.5">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="w-5 h-5 rounded-full bg-amber-500/20 text-amber-700 font-mono font-black text-[11px] flex items-center justify-center shrink-0">
                             #{mrIdx + 1}
                           </span>
                           <span className="text-xs font-black text-slate-900 truncate max-w-[200px]" title={item.titleAr}>
                             {item.titleAr}
                           </span>
-                          <span className="text-[10px] bg-slate-200 text-slate-600 px-2 py-0.5 rounded-sm font-mono">
+                          <span className="text-[10px] bg-slate-200 text-slate-600 px-2 py-0.5 rounded-sm font-mono shrink-0">
                             {item.id}
                           </span>
                         </div>
 
                         {/* Controls: Reorder & Delete */}
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex items-center gap-1.5 shrink-0">
                           {mrIdx > 0 && (
                             <button
                               type="button"
@@ -1984,41 +2266,110 @@ export const AdminHomePageCMS: React.FC<AdminHomePageCMSProps> = ({ lang, produc
                               const updated = (config.mostRequested?.items || []).filter((_: any, idx: number) => idx !== mrIdx);
                               setConfig(prev => ({ ...prev, mostRequested: { ...prev.mostRequested, items: updated } }));
                             }}
-                            className="w-7 h-7 rounded-lg bg-rose-50 border border-rose-200 text-rose-600 hover:bg-rose-100 flex items-center justify-center text-xs transition cursor-pointer"
+                            className="px-2.5 h-7 rounded-lg bg-rose-50 border border-rose-200 text-rose-600 hover:bg-rose-100 flex items-center justify-center gap-1 text-xs font-bold transition cursor-pointer"
                             title={isAr ? 'حذف من القائمة' : 'Sil'}
                           >
-                            <i className="fas fa-trash-alt"></i>
+                            <i className="fas fa-trash-alt text-[11px]"></i>
+                            <span>{isAr ? 'حذف' : 'Sil'}</span>
                           </button>
                         </div>
                       </div>
 
-                      {/* Product Preview Card */}
-                      <div className="flex items-center gap-3 bg-white p-2.5 rounded-xl border border-slate-200">
-                        <img
-                          src={getSafeImageSrc(item.imageUrl, matchedStoreProd ? getProductDefaultImage(matchedStoreProd) : undefined)}
-                          alt={item.titleAr}
-                          className="w-14 h-14 rounded-lg object-cover border border-slate-200 shrink-0"
-                         loading="lazy" decoding="async" width={56} height={56}/>
-                        <div className="min-w-0 flex-1 space-y-1">
-                          <p className="text-xs font-black text-slate-900 truncate">
-                            {item.titleAr}
-                          </p>
-                          <div className="flex items-center gap-2 text-[10px] text-slate-500 font-bold">
-                            <span className="text-amber-600 font-black">{item.price || (matchedStoreProd?.price ? `${matchedStoreProd.price} ₺` : 'حسب الخيارات')}</span>
-                            <span>•</span>
-                            <span className="truncate">{item.categoryNameAr}</span>
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Swap or Customize Options */}
-                      <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                      {/* Full Editable Fields for Title, Price, Category, Badge, and Catalog Link */}
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
                         <div>
                           <label className="text-[10px] font-bold text-slate-500 block mb-1">
-                            {isAr ? 'استبدال بمنتج آخر:' : 'Başka Ürünle Değiştir:'}
+                            {isAr ? 'عنوان الخدمة / المنتج (عربي):' : 'Başlık (Arapça):'}
+                          </label>
+                          <input
+                            type="text"
+                            value={item.titleAr || ''}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              const newItems = [...(config.mostRequested?.items || [])];
+                              newItems[mrIdx] = { ...newItems[mrIdx], titleAr: val };
+                              setConfig(prev => ({ ...prev, mostRequested: { ...prev.mostRequested, items: newItems } }));
+                            }}
+                            className="w-full text-xs bg-white border border-slate-200 rounded-xl p-2 font-bold"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="text-[10px] font-bold text-slate-500 block mb-1">
+                            {isAr ? 'عنوان الخدمة / المنتج (تركي):' : 'Başlık (Türkçe):'}
+                          </label>
+                          <input
+                            type="text"
+                            value={item.titleTr || ''}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              const newItems = [...(config.mostRequested?.items || [])];
+                              newItems[mrIdx] = { ...newItems[mrIdx], titleTr: val };
+                              setConfig(prev => ({ ...prev, mostRequested: { ...prev.mostRequested, items: newItems } }));
+                            }}
+                            className="w-full text-xs bg-white border border-slate-200 rounded-xl p-2"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="text-[10px] font-bold text-slate-500 block mb-1">
+                            {isAr ? 'السعر المعروض:' : 'Fiyat Metni:'}
+                          </label>
+                          <input
+                            type="text"
+                            value={item.price || ''}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              const newItems = [...(config.mostRequested?.items || [])];
+                              newItems[mrIdx] = { ...newItems[mrIdx], price: val };
+                              setConfig(prev => ({ ...prev, mostRequested: { ...prev.mostRequested, items: newItems } }));
+                            }}
+                            className="w-full text-xs bg-white border border-slate-200 rounded-xl p-2 font-black text-amber-700"
+                            placeholder="350 ₺ / 1000 قطعة"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="text-[10px] font-bold text-slate-500 block mb-1">
+                            {isAr ? 'اسم القسم / التصنيف (عربي):' : 'Kategori (Arapça):'}
+                          </label>
+                          <input
+                            type="text"
+                            value={item.categoryNameAr || ''}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              const newItems = [...(config.mostRequested?.items || [])];
+                              newItems[mrIdx] = { ...newItems[mrIdx], categoryNameAr: val };
+                              setConfig(prev => ({ ...prev, mostRequested: { ...prev.mostRequested, items: newItems } }));
+                            }}
+                            className="w-full text-xs bg-white border border-slate-200 rounded-xl p-2"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="text-[10px] font-bold text-slate-500 block mb-1">
+                            {isAr ? 'الشارة الترويجية (Badge):' : 'Rozet Metni:'}
+                          </label>
+                          <input
+                            type="text"
+                            value={item.badgeAr || ''}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              const newItems = [...(config.mostRequested?.items || [])];
+                              newItems[mrIdx] = { ...newItems[mrIdx], badgeAr: val };
+                              setConfig(prev => ({ ...prev, mostRequested: { ...prev.mostRequested, items: newItems } }));
+                            }}
+                            className="w-full text-xs bg-white border border-slate-200 rounded-xl p-2 font-bold"
+                            placeholder="الأكثر مبيعاً 🔥"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="text-[10px] font-bold text-slate-500 block mb-1">
+                            {isAr ? 'ربط / استبدال بمنتج من الكتالوج:' : 'Katalog Ürünüyle Eşleştir:'}
                           </label>
                           <select
-                            value={item.id}
+                            value={matchedStoreProd ? item.id : ''}
                             onChange={(e) => {
                               const newProdId = e.target.value;
                               const found = storeProducts.find(p => p.id === newProdId);
@@ -2040,6 +2391,7 @@ export const AdminHomePageCMS: React.FC<AdminHomePageCMSProps> = ({ lang, produc
                             }}
                             className="w-full text-xs bg-white border border-slate-200 rounded-xl p-2 font-medium"
                           >
+                            <option value="">{isAr ? '-- بطاقة مخصصة حرة --' : '-- Özel Kart --'}</option>
                             {storeProducts.map((p) => (
                               <option key={p.id} value={p.id}>
                                 {p.nameAr} ({p.id})
@@ -2047,25 +2399,27 @@ export const AdminHomePageCMS: React.FC<AdminHomePageCMSProps> = ({ lang, produc
                             ))}
                           </select>
                         </div>
-
-                        <div>
-                          <label className="text-[10px] font-bold text-slate-500 block mb-1">
-                            {isAr ? 'الشارة الترويجية (Badge):' : 'Rozet Metni:'}
-                          </label>
-                          <input
-                            type="text"
-                            value={item.badgeAr || ''}
-                            onChange={(e) => {
-                              const val = e.target.value;
-                              const newItems = [...(config.mostRequested?.items || [])];
-                              newItems[mrIdx] = { ...newItems[mrIdx], badgeAr: val };
-                              setConfig(prev => ({ ...prev, mostRequested: { ...prev.mostRequested, items: newItems } }));
-                            }}
-                            className="w-full text-xs bg-white border border-slate-200 rounded-xl p-2 font-bold"
-                            placeholder="الأكثر مبيعاً 🔥"
-                          />
-                        </div>
                       </div>
+
+                      {/* Direct Card Image Replacer */}
+                      <ImageReplacer
+                        currentUrl={getSafeImageSrc(item.imageUrl, matchedStoreProd ? getProductDefaultImage(matchedStoreProd) : undefined)}
+                        imageKey={`mr_card_${mrIdx}`}
+                        label={isAr ? 'صورة البطاقة (رفع مباشر أو رابط URL)' : 'Kart Görseli'}
+                        onUpdate={(newUrl) => {
+                          const newItems = [...(config.mostRequested?.items || [])];
+                          newItems[mrIdx] = { ...newItems[mrIdx], imageUrl: newUrl };
+                          setConfig(prev => ({ ...prev, mostRequested: { ...prev.mostRequested, items: newItems } }));
+                        }}
+                        aspectClass="aspect-video max-h-36"
+                        isUploading={uploadingKey === `mr_card_${mrIdx}`}
+                        onDirectUpload={(file) => handleDirectImageReplace(file, `mr_card_${mrIdx}`, (newUrl) => {
+                          const newItems = [...(config.mostRequested?.items || [])];
+                          newItems[mrIdx] = { ...newItems[mrIdx], imageUrl: newUrl };
+                          setConfig(prev => ({ ...prev, mostRequested: { ...prev.mostRequested, items: newItems } }));
+                        })}
+                        isAr={isAr}
+                      />
                     </div>
                   </div>
                 );
@@ -2076,79 +2430,151 @@ export const AdminHomePageCMS: React.FC<AdminHomePageCMSProps> = ({ lang, produc
       </div>
 
       {/* ========================================================
-          SECTION 6: PORTFOLIO SHOWCASE
+          SECTION 6: PORTFOLIO SHOWCASE (DIRECT FIRESTORE `portfolio` COLLECTION CRUD)
          ======================================================== */}
       <div id="cms-section-portfolio" className="bg-white border border-slate-200/80 rounded-3xl p-6 md:p-8 shadow-xs space-y-6">
         {renderSectionHeader(
           '06',
           'معرض الأعمال والمشاريع المنفذة (Portfolio Showcase)',
           'Projelerimiz ve Referanslarımız',
-          'نماذج حية من مشاريع الأرمات، الديكورات، والتغليف التي نفذتها الشركة.',
+          'جميع مشاريع المعرض الـ 6 المحفوظة في مجموعة (portfolio) داخل Firestore — يمكنك إضافة مشروع جديد، أو تعديل أي مشروع وصورته، أو حذفه نهائياً.',
           'fa-images',
           'portfolio',
           async () => {
             setTranslatingSection('portfolio');
-            const updated = await Promise.all((config.portfolio?.items || []).map(async (item: SitePortfolioItemCMS) => ({
-              ...item,
-              titleTr: await translateText(item.titleAr, 'Portfolio project title'),
-              categoryTr: await translateText(item.categoryAr || '', 'Portfolio category'),
-              descTr: await translateText(item.descAr || '', 'Portfolio description')
-            })));
-            setConfig(prev => ({
-              ...prev,
-              portfolio: { ...prev.portfolio, items: updated }
-            }));
-            setTranslatingSection(null);
+            try {
+              const updated = await Promise.all(
+                livePortfolioItems.map(async (item) => {
+                  const nextItem: PortfolioItem = {
+                    ...item,
+                    titleTr: await translateText(item.titleAr, 'Portfolio project title'),
+                    descTr: await translateText(item.descAr || '', 'Portfolio description'),
+                  };
+                  await savePortfolioItemToFirestore(nextItem);
+                  return nextItem;
+                })
+              );
+              setLivePortfolioItems(updated);
+            } finally {
+              setTranslatingSection(null);
+            }
           }
         )}
 
-        <div className="flex items-center justify-between">
-          <h4 className="text-xs font-black text-slate-800">
-            {isAr ? 'مشاريع المعرض المميزة' : 'Portföy Proje Listesi'}
-          </h4>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h4 className="text-xs font-black text-slate-800">
+              {isAr
+                ? `مشاريع المعرض المنشورة في Firestore (${livePortfolioItems.length} مشاريع)`
+                : `Firestore'daki Portföy Projeleri (${livePortfolioItems.length})`}
+            </h4>
+            <p className="text-[11px] text-slate-500">
+              {isAr
+                ? 'مرتبطة مباشرة بقاعدة البيانات وبقسم معرض الأعمال في الصفحة الرئيسية وصفحة المعرض الكاملة.'
+                : 'Doğrudan Firestore portföy koleksiyonuna ve ana sayfa vitrinine bağlıdır.'}
+            </p>
+          </div>
           <button
             type="button"
-            onClick={() => {
-              const newPort: SitePortfolioItemCMS = {
-                id: `port_${Date.now()}`,
+            onClick={async () => {
+              const newPort: PortfolioItem = {
+                id: `port-${Date.now()}`,
                 titleAr: 'مشروع إعلاني جديد',
                 titleTr: 'Yeni Reklam Projesi',
-                categoryAr: 'لوحات وأرمات',
-                categoryTr: 'Tabela',
-                imageUrl: 'https://images.unsplash.com/photo-1563245372-f21724e3856d?auto=format&fit=crop&w=800&q=80',
-                descAr: 'تصميم وتركيب احترافي تم تنفيذه بأعلى معايير الجودة.',
-                descTr: 'En yüksek kalite standartlarında profesyonel تصميم وتركيب.'
+                descAr: 'تصميم وتصنيع وتركيب احترافي تم تنفيذه بأعلى معايير الجودة في ورشتنا.',
+                descTr: 'Atölyemizde en yüksek kalite standartlarında üretilen profesyonel reklam projesi.',
+                imageUrl: '/assets/portfolio/portfolio-led-signage.png',
+                category: 'signage',
+                tags: ['لوحات مضيئة', 'حروف بارزة'],
+                featured: true,
+                clientName: 'عميل مميز',
+                createdAt: new Date().toISOString().split('T')[0],
               };
-              setConfig(prev => ({
-                ...prev,
-                portfolio: {
-                  ...prev.portfolio,
-                  items: [...(prev.portfolio?.items || []), newPort]
-                }
-              }));
+              setLivePortfolioItems(prev => [newPort, ...prev]);
+              setSavingPortfolioId(newPort.id);
+              try {
+                await savePortfolioItemToFirestore(newPort);
+                setSaveStatus({
+                  type: 'success',
+                  message: isAr ? '✅ تمت إضافة المشروع الجديد وحفظه في Firestore!' : '✅ Yeni proje Firestore\'a eklendi!'
+                });
+              } finally {
+                setSavingPortfolioId(null);
+              }
             }}
             className="px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-amber-400 rounded-xl text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
           >
             <i className="fas fa-plus text-xs"></i>
-            <span>{isAr ? 'إضافة مشروع للمعرض' : 'Yeni Proje Ekle'}</span>
+            <span>{isAr ? 'إضافة مشروع جديد للمعرض' : 'Yeni Proje Ekle'}</span>
           </button>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-          {(config.portfolio?.items || []).map((port: SitePortfolioItemCMS, pIdx: number) => (
+          {livePortfolioItems.map((port: PortfolioItem, pIdx: number) => (
             <div key={port.id || pIdx} className="bg-slate-50 border border-slate-200 rounded-2xl p-5 space-y-4">
-              <div className="flex items-center justify-between border-b border-slate-200/60 pb-2">
-                <span className="text-xs font-black text-slate-800">#{pIdx + 1} {port.titleAr}</span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const updated = (config.portfolio?.items || []).filter((_: any, idx: number) => idx !== pIdx);
-                    setConfig(prev => ({ ...prev, portfolio: { ...prev.portfolio, items: updated } }));
-                  }}
-                  className="text-rose-500 hover:text-rose-700 text-xs font-bold cursor-pointer"
-                >
-                  <i className="fas fa-trash-alt"></i>
-                </button>
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/60 pb-2.5">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="text-xs font-black text-slate-800 truncate">#{pIdx + 1} {port.titleAr}</span>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const updatedItem = { ...port, featured: !port.featured };
+                      setLivePortfolioItems(prev => prev.map((it, idx) => (idx === pIdx ? updatedItem : it)));
+                      await savePortfolioItemToFirestore(updatedItem);
+                    }}
+                    className={`px-2 py-0.5 rounded-md text-[10px] font-black cursor-pointer transition ${
+                      port.featured
+                        ? 'bg-amber-100 text-amber-800 border border-amber-300'
+                        : 'bg-slate-200 text-slate-600'
+                    }`}
+                  >
+                    <i className="fas fa-star me-1 text-[9px]"></i>
+                    {port.featured ? (isAr ? 'مميز في الرئيسية' : 'Ana Sayfada') : (isAr ? 'عادي' : 'Normal')}
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={savingPortfolioId === port.id}
+                    onClick={async () => {
+                      setSavingPortfolioId(port.id);
+                      try {
+                        await savePortfolioItemToFirestore(port);
+                        setSaveStatus({
+                          type: 'success',
+                          message: isAr ? `✅ تم حفظ تعديلات المشروع "${port.titleAr}" في Firestore!` : '✅ Proje kaydedildi!'
+                        });
+                      } finally {
+                        setSavingPortfolioId(null);
+                      }
+                    }}
+                    className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold cursor-pointer disabled:opacity-50 flex items-center gap-1"
+                  >
+                    <i className="fas fa-save text-[10px]"></i>
+                    <span>
+                      {savingPortfolioId === port.id
+                        ? (isAr ? 'جارٍ الحفظ...' : 'Kaydediliyor...')
+                        : (isAr ? 'حفظ المشروع' : 'Kaydet')}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await deletePortfolioItemFromFirestore(port.id);
+                      setLivePortfolioItems(prev => prev.filter(it => it.id !== port.id));
+                      setSaveStatus({
+                        type: 'success',
+                        message: isAr ? '🗑️ تم حذف المشروع نهائياً من قاعدة البيانات.' : '🗑️ Proje silindi.'
+                      });
+                    }}
+                    className="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 text-[11px] font-bold cursor-pointer flex items-center gap-1"
+                    title={isAr ? 'حذف المشروع نهائياً من Firestore' : 'Projeyi Sil'}
+                  >
+                    <i className="fas fa-trash-alt text-[10px]"></i>
+                    <span>{isAr ? 'حذف' : 'Sil'}</span>
+                  </button>
+                </div>
               </div>
 
               <div className="space-y-3">
@@ -2160,7 +2586,7 @@ export const AdminHomePageCMS: React.FC<AdminHomePageCMSProps> = ({ lang, produc
                     <div className="bg-orange-50/70 border border-orange-200/90 rounded-xl p-3 space-y-2">
                       <label className="text-[11px] font-black text-orange-800 flex items-center gap-1.5">
                         <i className="fas fa-wand-magic-sparkles text-orange-600"></i>
-                        <span>{isAr ? 'اكتب شو عامل بهذا المشروع والذكاء بيجهّزلك الوصف:' : 'Ne yaptığınızı yazın, yapay zeka açıklamayı hazırlasın:'}</span>
+                        <span>{isAr ? 'اكتب شو عامل بهذا المشروع والذكاء بيجهّزلك الوصف ويحفظه:' : 'Ne yaptığınızı yazın, yapay zeka açıklamayı hazırlasın:'}</span>
                       </label>
                       <div className="flex flex-col sm:flex-row gap-2">
                         <input
@@ -2184,19 +2610,17 @@ export const AdminHomePageCMS: React.FC<AdminHomePageCMSProps> = ({ lang, produc
                   );
                 })()}
 
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <div>
                     <label className="text-[10px] font-bold text-slate-500 block mb-1">
-                      {isAr ? 'عنوان المشروع' : 'Proje Başlığı'}
+                      {isAr ? 'عنوان المشروع (عربي)' : 'Proje Başlığı (Arapça)'}
                     </label>
                     <input
                       type="text"
                       value={port.titleAr || ''}
                       onChange={(e) => {
                         const val = e.target.value;
-                        const newPorts = [...(config.portfolio?.items || [])];
-                        newPorts[pIdx] = { ...newPorts[pIdx], titleAr: val };
-                        setConfig(prev => ({ ...prev, portfolio: { ...prev.portfolio, items: newPorts } }));
+                        setLivePortfolioItems(prev => prev.map((it, idx) => (idx === pIdx ? { ...it, titleAr: val } : it)));
                       }}
                       className="w-full text-xs bg-white border border-slate-200 rounded-xl p-2 font-bold"
                     />
@@ -2204,37 +2628,87 @@ export const AdminHomePageCMS: React.FC<AdminHomePageCMSProps> = ({ lang, produc
 
                   <div>
                     <label className="text-[10px] font-bold text-slate-500 block mb-1">
-                      {isAr ? 'التصنيف' : 'Kategori'}
+                      {isAr ? 'عنوان المشروع (تركي)' : 'Proje Başlığı (Türkçe)'}
                     </label>
                     <input
                       type="text"
-                      value={port.categoryAr || ''}
+                      value={port.titleTr || ''}
                       onChange={(e) => {
                         const val = e.target.value;
-                        const newPorts = [...(config.portfolio?.items || [])];
-                        newPorts[pIdx] = { ...newPorts[pIdx], categoryAr: val };
-                        setConfig(prev => ({ ...prev, portfolio: { ...prev.portfolio, items: newPorts } }));
+                        setLivePortfolioItems(prev => prev.map((it, idx) => (idx === pIdx ? { ...it, titleTr: val } : it)));
                       }}
                       className="w-full text-xs bg-white border border-slate-200 rounded-xl p-2"
                     />
                   </div>
                 </div>
 
-                <div>
-                  <label className="text-[10px] font-bold text-slate-500 block mb-1">
-                    {isAr ? 'وصف المشروع' : 'Proje Açıklaması'}
-                  </label>
-                  <textarea
-                    rows={2}
-                    value={port.descAr || ''}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      const newPorts = [...(config.portfolio?.items || [])];
-                      newPorts[pIdx] = { ...newPorts[pIdx], descAr: val };
-                      setConfig(prev => ({ ...prev, portfolio: { ...prev.portfolio, items: newPorts } }));
-                    }}
-                    className="w-full text-xs bg-white border border-slate-200 rounded-xl p-2"
-                  />
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <div>
+                    <label className="text-[10px] font-bold text-slate-500 block mb-1">
+                      {isAr ? 'التصنيف' : 'Kategori'}
+                    </label>
+                    <select
+                      value={port.category || 'signage'}
+                      onChange={(e) => {
+                        const val = e.target.value as PortfolioItem['category'];
+                        setLivePortfolioItems(prev => prev.map((it, idx) => (idx === pIdx ? { ...it, category: val } : it)));
+                      }}
+                      className="w-full text-xs bg-white border border-slate-200 rounded-xl p-2 font-bold"
+                    >
+                      <option value="signage">{isAr ? 'اللوحات والأرمات وتكسية الواجهات' : 'Tabela & Cephe'}</option>
+                      <option value="printing">{isAr ? 'المطبوعات الورقية والهوية البصرية' : 'Kurumsal Baskı'}</option>
+                      <option value="packaging">{isAr ? 'العلب والأكياس والتغليف الفاخر' : 'Ambalaj & Kutu'}</option>
+                      <option value="vehicles">{isAr ? 'تغليف المركبات والأساطيل' : 'Araç Giydirme'}</option>
+                      <option value="exhibitions">{isAr ? 'تجهيز المعارض والستاندات' : 'Fuar & Stand'}</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="text-[10px] font-bold text-slate-500 block mb-1">
+                      {isAr ? 'اسم العميل / الجهة' : 'Müşteri / Kurum'}
+                    </label>
+                    <input
+                      type="text"
+                      value={port.clientName || ''}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setLivePortfolioItems(prev => prev.map((it, idx) => (idx === pIdx ? { ...it, clientName: val } : it)));
+                      }}
+                      className="w-full text-xs bg-white border border-slate-200 rounded-xl p-2"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <div>
+                    <label className="text-[10px] font-bold text-slate-500 block mb-1">
+                      {isAr ? 'وصف المشروع (عربي)' : 'Açıklama (Arapça)'}
+                    </label>
+                    <textarea
+                      rows={2}
+                      value={port.descAr || ''}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setLivePortfolioItems(prev => prev.map((it, idx) => (idx === pIdx ? { ...it, descAr: val } : it)));
+                      }}
+                      className="w-full text-xs bg-white border border-slate-200 rounded-xl p-2"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="text-[10px] font-bold text-slate-500 block mb-1">
+                      {isAr ? 'وصف المشروع (تركي)' : 'Açıklama (Türkçe)'}
+                    </label>
+                    <textarea
+                      rows={2}
+                      value={port.descTr || ''}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setLivePortfolioItems(prev => prev.map((it, idx) => (idx === pIdx ? { ...it, descTr: val } : it)));
+                      }}
+                      className="w-full text-xs bg-white border border-slate-200 rounded-xl p-2"
+                    />
+                  </div>
                 </div>
               </div>
 
@@ -2244,9 +2718,7 @@ export const AdminHomePageCMS: React.FC<AdminHomePageCMSProps> = ({ lang, produc
                 imageKey={`port_${pIdx}`}
                 label={isAr ? 'صورة المشروع المنفذ' : 'Proje Görseli'}
                 onUpdate={(newUrl) => {
-                  const newPorts = [...(config.portfolio?.items || [])];
-                  newPorts[pIdx] = { ...newPorts[pIdx], imageUrl: newUrl };
-                  setConfig(prev => ({ ...prev, portfolio: { ...prev.portfolio, items: newPorts } }));
+                  setLivePortfolioItems(prev => prev.map((it, idx) => (idx === pIdx ? { ...it, imageUrl: newUrl } : it)));
                 }}
                 aspectClass="aspect-video"
                 isUploading={uploadingKey === `port_${pIdx}`}
@@ -2255,10 +2727,10 @@ export const AdminHomePageCMS: React.FC<AdminHomePageCMSProps> = ({ lang, produc
                   compressCmsImageForAI(file)
                     .then((img) => setPortfolioAiImages(prev => ({ ...prev, [aiKey]: img })))
                     .catch(() => {});
-                  handleDirectImageReplace(file, `port_${pIdx}`, (newUrl) => {
-                    const newPorts = [...(config.portfolio?.items || [])];
-                    newPorts[pIdx] = { ...newPorts[pIdx], imageUrl: newUrl };
-                    setConfig(prev => ({ ...prev, portfolio: { ...prev.portfolio, items: newPorts } }));
+                  handleDirectImageReplace(file, `port_${pIdx}`, async (newUrl) => {
+                    const updatedItem = { ...port, imageUrl: newUrl };
+                    setLivePortfolioItems(prev => prev.map((it, idx) => (idx === pIdx ? updatedItem : it)));
+                    await savePortfolioItemToFirestore(updatedItem);
                   });
                 }}
                 isAr={isAr}
@@ -2276,24 +2748,108 @@ export const AdminHomePageCMS: React.FC<AdminHomePageCMSProps> = ({ lang, produc
           '07',
           'رحلة منتجك وخطوات التنفيذ (Customer Journey Steps)',
           'Sipariş Süreç Adımları',
-          'مراحل تنفيذ الطلب (1. التصميم، 2. الطباعة والإنتاج، 3. التغليف والتسليم).',
+          'مراحل تنفيذ الطلب (1. التصميم، 2. الطباعة والإنتاج، 3. التغليف والتسليم) مع إمكانية إضافة أو تعديل أو حذف أي خطوة.',
           'fa-route',
           'journey'
         )}
 
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-xs font-bold text-slate-500">
+            {isAr ? `عدد خطوات رحلة الطلب: ${(config.journey?.steps || []).length}` : `Toplam Adım: ${(config.journey?.steps || []).length}`}
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                const nextStepNum = (config.journey?.steps || []).length + 1;
+                const newStep: SiteJourneyStep = {
+                  id: `step_${Date.now()}`,
+                  stepNumber: `0${nextStepNum}`,
+                  titleAr: 'خطوة تنفيذ جديدة',
+                  titleTr: 'Yeni Süreç Adımı',
+                  descAr: 'وصف تفصيلي لما يتم إنجازه في هذه المرحلة لضمان أعلى جودة.',
+                  descTr: 'Bu aşamada yapılan işlemlerin detaylı açıklaması.',
+                  icon: 'fa-check-circle'
+                };
+                setConfig(prev => ({
+                  ...prev,
+                  journey: {
+                    ...prev.journey,
+                    steps: [...(prev.journey?.steps || []), newStep]
+                  }
+                }));
+              }}
+              className="px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-amber-400 rounded-xl text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
+            >
+              <i className="fas fa-plus text-xs"></i>
+              <span>{isAr ? 'إضافة خطوة جديدة' : 'Yeni Adım Ekle'}</span>
+            </button>
+            <button
+              type="button"
+              disabled={saving}
+              onClick={handleSave}
+              className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50"
+            >
+              <i className="fas fa-save text-xs"></i>
+              <span>{isAr ? 'حفظ في Firestore' : 'Firestore\'a Kaydet'}</span>
+            </button>
+          </div>
+        </div>
+
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           {(config.journey?.steps || []).map((step: SiteJourneyStep, sIdx: number) => (
             <div key={step.id || sIdx} className="bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="w-7 h-7 rounded-lg bg-amber-500 text-slate-950 font-black text-xs flex items-center justify-center">
-                  0{sIdx + 1}
-                </span>
-                <i className={`fas ${step.icon || 'fa-check'} text-slate-400 text-sm`}></i>
+              <div className="flex items-center justify-between border-b border-slate-200/60 pb-2">
+                <div className="flex items-center gap-2">
+                  <span className="w-7 h-7 rounded-lg bg-amber-500 text-slate-950 font-black text-xs flex items-center justify-center">
+                    0{sIdx + 1}
+                  </span>
+                  <i className={`fas ${step.icon || 'fa-check'} text-slate-500 text-sm`}></i>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  {sIdx > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const newSteps = [...(config.journey?.steps || [])];
+                        [newSteps[sIdx - 1], newSteps[sIdx]] = [newSteps[sIdx], newSteps[sIdx - 1]];
+                        setConfig(prev => ({ ...prev, journey: { ...prev.journey, steps: newSteps } }));
+                      }}
+                      className="w-6 h-6 rounded-md bg-white border border-slate-200 hover:bg-slate-100 text-slate-600 flex items-center justify-center text-[10px] cursor-pointer"
+                    >
+                      <i className="fas fa-arrow-up"></i>
+                    </button>
+                  )}
+                  {sIdx < (config.journey?.steps || []).length - 1 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const newSteps = [...(config.journey?.steps || [])];
+                        [newSteps[sIdx + 1], newSteps[sIdx]] = [newSteps[sIdx], newSteps[sIdx + 1]];
+                        setConfig(prev => ({ ...prev, journey: { ...prev.journey, steps: newSteps } }));
+                      }}
+                      className="w-6 h-6 rounded-md bg-white border border-slate-200 hover:bg-slate-100 text-slate-600 flex items-center justify-center text-[10px] cursor-pointer"
+                    >
+                      <i className="fas fa-arrow-down"></i>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const updated = (config.journey?.steps || []).filter((_, i) => i !== sIdx);
+                      setConfig(prev => ({ ...prev, journey: { ...prev.journey, steps: updated } }));
+                    }}
+                    className="text-rose-500 hover:text-rose-700 text-xs font-bold cursor-pointer px-1.5 py-0.5 rounded-md bg-rose-50 border border-rose-200"
+                    title={isAr ? 'حذف الخطوة' : 'Sil'}
+                  >
+                    <i className="fas fa-trash-alt"></i>
+                  </button>
+                </div>
               </div>
 
               <div>
                 <label className="text-[10px] font-bold text-slate-500 block mb-1">
-                  {isAr ? 'عنوان الخطوة' : 'Adım Başlığı'}
+                  {isAr ? 'عنوان الخطوة (عربي)' : 'Adım Başlığı (Arapça)'}
                 </label>
                 <input
                   type="text"
@@ -2310,15 +2866,49 @@ export const AdminHomePageCMS: React.FC<AdminHomePageCMSProps> = ({ lang, produc
 
               <div>
                 <label className="text-[10px] font-bold text-slate-500 block mb-1">
-                  {isAr ? 'الشرح والتفاصيل' : 'Açıklama'}
+                  {isAr ? 'عنوان الخطوة (تركي)' : 'Adım Başlığı (Türkçe)'}
+                </label>
+                <input
+                  type="text"
+                  value={step.titleTr || ''}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    const newSteps = [...(config.journey?.steps || [])];
+                    newSteps[sIdx] = { ...newSteps[sIdx], titleTr: val };
+                    setConfig(prev => ({ ...prev, journey: { ...prev.journey, steps: newSteps } }));
+                  }}
+                  className="w-full text-xs bg-white border border-slate-200 rounded-xl p-2"
+                />
+              </div>
+
+              <div>
+                <label className="text-[10px] font-bold text-slate-500 block mb-1">
+                  {isAr ? 'الشرح والتفاصيل (عربي)' : 'Açıklama (Arapça)'}
                 </label>
                 <textarea
-                  rows={3}
+                  rows={2}
                   value={step.descAr || ''}
                   onChange={(e) => {
                     const val = e.target.value;
                     const newSteps = [...(config.journey?.steps || [])];
                     newSteps[sIdx] = { ...newSteps[sIdx], descAr: val };
+                    setConfig(prev => ({ ...prev, journey: { ...prev.journey, steps: newSteps } }));
+                  }}
+                  className="w-full text-xs bg-white border border-slate-200 rounded-xl p-2"
+                />
+              </div>
+
+              <div>
+                <label className="text-[10px] font-bold text-slate-500 block mb-1">
+                  {isAr ? 'الشرح والتفاصيل (تركي)' : 'Açıklama (Türkçe)'}
+                </label>
+                <textarea
+                  rows={2}
+                  value={step.descTr || ''}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    const newSteps = [...(config.journey?.steps || [])];
+                    newSteps[sIdx] = { ...newSteps[sIdx], descTr: val };
                     setConfig(prev => ({ ...prev, journey: { ...prev.journey, steps: newSteps } }));
                   }}
                   className="w-full text-xs bg-white border border-slate-200 rounded-xl p-2"
@@ -2330,133 +2920,236 @@ export const AdminHomePageCMS: React.FC<AdminHomePageCMSProps> = ({ lang, produc
       </div>
 
       {/* ========================================================
-          SECTION 8: CUSTOMER TESTIMONIALS & REVIEWS
+          SECTION 8: CUSTOMER TESTIMONIALS & REVIEWS (UNIFIED FIRESTORE `productReviews` CRUD)
          ======================================================== */}
       <div id="cms-section-testimonials" className="bg-white border border-slate-200/80 rounded-3xl p-6 md:p-8 shadow-xs space-y-6">
         {renderSectionHeader(
           '08',
           'آراء العملاء والتقييمات الحقيقية (Customer Reviews)',
           'Müşteri Yorumları ve Değerlendirmeler',
-          'شهادات وتجارب العملاء وأصحاب الشركات عن الجودة وسرعة التوصيل.',
+          'إدارة شاملة وموحدة لكافة التقييمات المحفوظة في مجموعة (productReviews) داخل Firestore — إضافة، تعديل، وحذف فوري.',
           'fa-comments',
-          'testimonials',
-          async () => {
-            setTranslatingSection('testimonials');
-            const updated = await Promise.all((config.testimonials?.items || []).map(async (item: SiteTestimonialItem) => ({
-              ...item,
-              textTr: await translateText(item.textAr, 'Customer review text')
-            })));
-            setConfig(prev => ({
-              ...prev,
-              testimonials: { ...prev.testimonials, items: updated }
-            }));
-            setTranslatingSection(null);
-          }
+          'testimonials'
         )}
 
-        <div className="flex items-center justify-between">
-          <h4 className="text-xs font-black text-slate-800">
-            {isAr ? 'قائمة آراء العملاء' : 'Müşteri Yorumları Listesi'}
-          </h4>
-          <button
-            type="button"
-            onClick={() => {
-              const newTest: SiteTestimonialItem = {
-                id: `t_${Date.now()}`,
-                name: 'اسم العميل',
-                role: 'المدير التنفيذي - شركة',
-                textAr: 'تعامل راقٍ وجودة طباعة فاخرة جداً والتزام تام بمواعيد التسليم.',
-                textTr: 'Mükemmel hizmet ve yüksek baskı kalitesi, zamanında teslimat.',
-                stars: 5
-              };
-              setConfig(prev => ({
-                ...prev,
-                testimonials: {
-                  ...prev.testimonials,
-                  items: [...(prev.testimonials?.items || []), newTest]
-                }
-              }));
-            }}
-            className="px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-amber-400 rounded-xl text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
-          >
-            <i className="fas fa-plus text-xs"></i>
-            <span>{isAr ? 'إضافة رأي عميل' : 'Yeni Yorum Ekle'}</span>
-          </button>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          {(config.testimonials?.items || []).map((item: SiteTestimonialItem, tIdx: number) => (
-            <div key={item.id || tIdx} className="bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-3">
-              <div className="flex items-center justify-between border-b border-slate-200/60 pb-2">
-                <div className="flex items-center gap-1 text-amber-500 text-xs">
-                  {Array.from({ length: item.stars || 5 }).map((_, i) => (
-                    <i key={i} className="fas fa-star"></i>
-                  ))}
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const updated = (config.testimonials?.items || []).filter((_: any, idx: number) => idx !== tIdx);
-                    setConfig(prev => ({ ...prev, testimonials: { ...prev.testimonials, items: updated } }));
-                  }}
-                  className="text-rose-500 hover:text-rose-700 text-xs font-bold cursor-pointer"
-                >
-                  <i className="fas fa-trash-alt"></i>
-                </button>
-              </div>
-
-              <div>
-                <label className="text-[10px] font-bold text-slate-500 block mb-1">
-                  {isAr ? 'اسم العميل' : 'Müşteri Adı'}
-                </label>
-                <input
-                  type="text"
-                  value={item.name || ''}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    const newTests = [...(config.testimonials?.items || [])];
-                    newTests[tIdx] = { ...newTests[tIdx], name: val };
-                    setConfig(prev => ({ ...prev, testimonials: { ...prev.testimonials, items: newTests } }));
-                  }}
-                  className="w-full text-xs bg-white border border-slate-200 rounded-xl p-2 font-bold"
-                />
-              </div>
-
-              <div>
-                <label className="text-[10px] font-bold text-slate-500 block mb-1">
-                  {isAr ? 'الصفة / الشركة' : 'Unvan / Şirket'}
-                </label>
-                <input
-                  type="text"
-                  value={item.role || ''}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    const newTests = [...(config.testimonials?.items || [])];
-                    newTests[tIdx] = { ...newTests[tIdx], role: val };
-                    setConfig(prev => ({ ...prev, testimonials: { ...prev.testimonials, items: newTests } }));
-                  }}
-                  className="w-full text-xs bg-white border border-slate-200 rounded-xl p-2"
-                />
-              </div>
-
-              <div>
-                <label className="text-[10px] font-bold text-slate-500 block mb-1">
-                  {isAr ? 'نص التقييم (بالعربية)' : 'Yorum Metni'}
-                </label>
-                <textarea
-                  rows={3}
-                  value={item.textAr || ''}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    const newTests = [...(config.testimonials?.items || [])];
-                    newTests[tIdx] = { ...newTests[tIdx], textAr: val };
-                    setConfig(prev => ({ ...prev, testimonials: { ...prev.testimonials, items: newTests } }));
-                  }}
-                  className="w-full text-xs bg-white border border-slate-200 rounded-xl p-2"
-                />
-              </div>
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h4 className="text-xs font-black text-slate-800">
+                {isAr
+                  ? `التقييمات المنشورة في قاعدة بيانات Firestore (${liveStoreReviews.length} تقييم)`
+                  : `Firestore Veritabanındaki Yayınlanmış Yorumlar (${liveStoreReviews.length})`}
+              </h4>
+              <p className="text-[11px] text-slate-500">
+                {isAr
+                  ? 'جميع التقييمات وتجارب الشركاء المعروضة في الصفحة الرئيسية وصفحات المنتجات محفوظة هنا — يمكنك تعديل أي حقل وحفظه أو حذف التقييم نهائياً.'
+                  : 'Ana sayfada ve ürünlerde gösterilen tüm yorumları buradan ekleyebilir, düzenleyebilir veya kalıcı olarak silebilirsiniz.'}
+              </p>
             </div>
-          ))}
+            <button
+              type="button"
+              onClick={async () => {
+                const newRev: StoredProductReview = {
+                  id: `rev_${Date.now()}`,
+                  productId: 'STORE_GENERAL',
+                  userId: 'admin_added',
+                  name: isAr ? 'عميل جديد' : 'Yeni Müşteri',
+                  role: isAr ? 'شركة / متجر' : 'Şirket / Mağaza',
+                  serviceName: isAr ? 'مطبوعات ولوحات إعلانية' : 'Tabela & Kurumsal Baskı',
+                  city: isAr ? 'مرسين' : 'Mersin',
+                  rating: 5,
+                  comment: isAr
+                    ? 'جودة ممتازة والتزام تام بالمواعيد، شكراً لفريق علاء ريكلام.'
+                    : 'Mükemmel kalite ve zamanında teslimat, teşekkürler.',
+                  date: new Date().toISOString().split('T')[0],
+                };
+                setSavingReviewId(newRev.id);
+                try {
+                  await saveStoreReviewByAdmin(newRev);
+                  setSaveStatus({
+                    type: 'success',
+                    message: isAr ? '✅ تمت إضافة التقييم الجديد وحفظه في Firestore!' : '✅ Yeni yorum Firestore\'a kaydedildi!'
+                  });
+                } finally {
+                  setSavingReviewId(null);
+                }
+              }}
+              className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
+            >
+              <i className="fas fa-plus text-xs"></i>
+              <span>{isAr ? 'إضافة تقييم جديد في Firestore' : 'Yeni Yorum Ekle'}</span>
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {liveStoreReviews.map((rev) => (
+              <div key={rev.id} className="bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-2.5 shadow-2xs">
+                <div className="flex items-center justify-between border-b border-slate-200/70 pb-2">
+                  <div className="flex items-center gap-1 text-amber-500 text-xs">
+                    {[1, 2, 3, 4, 5].map((star) => (
+                      <button
+                        key={star}
+                        type="button"
+                        onClick={() => {
+                          setLiveStoreReviews((prev) =>
+                            prev.map((r) => (r.id === rev.id ? { ...r, rating: star } : r))
+                          );
+                        }}
+                        className="cursor-pointer"
+                      >
+                        <i className={`${(rev.rating || 5) >= star ? 'fas' : 'far'} fa-star`}></i>
+                      </button>
+                    ))}
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={savingReviewId === rev.id}
+                      onClick={async () => {
+                        setSavingReviewId(rev.id);
+                        try {
+                          await saveStoreReviewByAdmin(rev);
+                          setSaveStatus({
+                            type: 'success',
+                            message: isAr ? `✅ تم حفظ تعديل تقييم "${rev.name}" في Firestore!` : '✅ Yorum güncellendi!'
+                          });
+                        } finally {
+                          setSavingReviewId(null);
+                        }
+                      }}
+                      className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold cursor-pointer disabled:opacity-50 flex items-center gap-1"
+                    >
+                      <i className="fas fa-save text-[10px]"></i>
+                      <span>
+                        {savingReviewId === rev.id
+                          ? (isAr ? 'جارٍ الحفظ...' : 'Kaydediliyor...')
+                          : (isAr ? 'حفظ التعديل' : 'Kaydet')}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await deleteProductReviewFromFirestore(rev.id);
+                        setLiveStoreReviews((prev) => prev.filter((r) => r.id !== rev.id));
+                        setSaveStatus({
+                          type: 'success',
+                          message: isAr ? '🗑️ تم حذف التقييم نهائياً من Firestore.' : '🗑️ Yorum silindi.'
+                        });
+                      }}
+                      className="px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 text-[11px] font-bold cursor-pointer flex items-center gap-1"
+                      title={isAr ? 'حذف التقييم نهائياً' : 'Yorumu Sil'}
+                    >
+                      <i className="fas fa-trash-alt text-[10px]"></i>
+                      <span>{isAr ? 'حذف' : 'Sil'}</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="text-[10px] font-bold text-slate-500 block mb-0.5">
+                      {isAr ? 'اسم العميل / الشركة' : 'İsim'}
+                    </label>
+                    <input
+                      type="text"
+                      value={rev.name || ''}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setLiveStoreReviews((prev) =>
+                          prev.map((r) => (r.id === rev.id ? { ...r, name: val } : r))
+                        );
+                      }}
+                      className="w-full text-xs bg-white border border-slate-200 rounded-lg p-1.5 font-bold"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[10px] font-bold text-slate-500 block mb-0.5">
+                      {isAr ? 'الصفة / النشاط' : 'Unvan'}
+                    </label>
+                    <input
+                      type="text"
+                      value={rev.role || ''}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setLiveStoreReviews((prev) =>
+                          prev.map((r) => (r.id === rev.id ? { ...r, role: val } : r))
+                        );
+                      }}
+                      className="w-full text-xs bg-white border border-slate-200 rounded-lg p-1.5"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-3 gap-2">
+                  <div className="col-span-1">
+                    <label className="text-[10px] font-bold text-slate-500 block mb-0.5">
+                      {isAr ? 'الخدمة المنفذة' : 'Hizmet'}
+                    </label>
+                    <input
+                      type="text"
+                      value={rev.serviceName || ''}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setLiveStoreReviews((prev) =>
+                          prev.map((r) => (r.id === rev.id ? { ...r, serviceName: val } : r))
+                        );
+                      }}
+                      className="w-full text-xs bg-white border border-slate-200 rounded-lg p-1.5"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[10px] font-bold text-slate-500 block mb-0.5">
+                      {isAr ? 'المدينة' : 'Şehir'}
+                    </label>
+                    <input
+                      type="text"
+                      value={rev.city || ''}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setLiveStoreReviews((prev) =>
+                          prev.map((r) => (r.id === rev.id ? { ...r, city: val } : r))
+                        );
+                      }}
+                      className="w-full text-xs bg-white border border-slate-200 rounded-lg p-1.5"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[10px] font-bold text-slate-500 block mb-0.5">
+                      {isAr ? 'التاريخ' : 'Tarih'}
+                    </label>
+                    <input
+                      type="date"
+                      value={rev.date || ''}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setLiveStoreReviews((prev) =>
+                          prev.map((r) => (r.id === rev.id ? { ...r, date: val } : r))
+                        );
+                      }}
+                      className="w-full text-xs bg-white border border-slate-200 rounded-lg p-1.5 font-mono"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="text-[10px] font-bold text-slate-500 block mb-0.5">
+                    {isAr ? 'نص التقييم' : 'Yorum'}
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={rev.comment || ''}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setLiveStoreReviews((prev) =>
+                        prev.map((r) => (r.id === rev.id ? { ...r, comment: val } : r))
+                      );
+                    }}
+                    className="w-full text-xs bg-white border border-slate-200 rounded-lg p-2"
+                  />
+                </div>
+              </div>
+            ))}
+          </div>
         </div>
       </div>
 

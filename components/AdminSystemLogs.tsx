@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Lang, SystemLog } from '../types';
+import { formatDateTimeLatin } from '../utils/localeFormat';
 import {
   listenToSystemLogs,
   resolveSystemLogInFirestore,
@@ -198,6 +199,8 @@ export const AdminSystemLogs: React.FC<AdminSystemLogsProps> = ({ lang, showToas
             className="bg-slate-50 border border-slate-200 text-slate-800 text-xs font-bold rounded-xl px-3 py-2 focus:outline-hidden cursor-pointer"
           >
             <option value="all">{lang === 'ar' ? 'جميع الأنواع' : 'Tüm Türler'}</option>
+            <option value="firebase_error">{lang === 'ar' ? 'أخطاء Firebase وقاعدة البيانات' : 'Firebase Hataları'}</option>
+            <option value="server_error">{lang === 'ar' ? 'أخطاء السيرفر (5xx)' : 'Sunucu Hataları (5xx)'}</option>
             <option value="react_error">{lang === 'ar' ? 'أخطاء واجهة React' : 'React Hataları'}</option>
             <option value="critical_error">{lang === 'ar' ? 'أخطاء حرجة' : 'Kritik Hatalar'}</option>
             <option value="unhandled_rejection">{lang === 'ar' ? 'استثناءات غير معالجة' : 'Unhandled Rejection'}</option>
@@ -229,11 +232,17 @@ export const AdminSystemLogs: React.FC<AdminSystemLogsProps> = ({ lang, showToas
           <div className="divide-y divide-slate-100">
             {filteredLogs.map((log) => {
               const isSelected = selectedLog?.id === log.id;
-              const dateStr = log.timestamp ? new Date(log.timestamp).toLocaleString(lang === 'ar' ? 'ar-EG-u-nu-latn' : 'tr-TR') : '—';
+              const dateStr = formatDateTimeLatin(log.timestamp, lang);
               
               let typeBadgeBg = 'bg-slate-100 text-slate-700 border-slate-200';
               let typeLabel: string = log.type;
-              if (log.type === 'react_error' || log.type === 'critical_error') {
+              if (log.type === 'firebase_error') {
+                typeBadgeBg = 'bg-orange-100 text-orange-800 border-orange-200';
+                typeLabel = lang === 'ar' ? 'خطأ Firebase' : 'Firebase Hatası';
+              } else if (log.type === 'server_error') {
+                typeBadgeBg = 'bg-rose-100 text-rose-800 border-rose-200';
+                typeLabel = lang === 'ar' ? 'خطأ سيرفر' : 'Sunucu Hatası';
+              } else if (log.type === 'react_error' || log.type === 'critical_error') {
                 typeBadgeBg = 'bg-rose-100 text-rose-800 border-rose-200';
                 typeLabel = lang === 'ar' ? 'خطأ برمجي حرج' : 'Kritik Hata';
               } else if (log.type === 'page_404') {

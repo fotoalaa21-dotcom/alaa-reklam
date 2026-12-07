@@ -10,15 +10,18 @@ import {
   OrderStatus,
   ActivityLog,
   SiteFAQItem,
+  User,
 } from '../types';
 import { authFetch } from '../utils/authFetch';
 import { formatOrderId } from '../utils/orderUtils';
+import { formatTimeLatin } from '../utils/localeFormat';
 import { useSiteConfig } from '../SiteConfigContext';
 import {
   updateOrderFieldsInFirestore,
   saveProductToFirestore,
   saveSupportMessage,
-  getSiteConfigFromFirestore
+  getSiteConfigFromFirestore,
+  listenToRecentUsers,
 } from '../firebaseService';
 import {
   updateComplaintInFirestore,
@@ -28,6 +31,7 @@ import {
 } from '../adminFirebaseService';
 import {
   VirtualOffice3D,
+  detectWeak3DDevice,
   CameraPresetId,
   VirtualEmployee3DData,
   NavigationMode,
@@ -1404,6 +1408,10 @@ export const AdminAIVirtualCompany: React.FC<AdminAIVirtualCompanyProps> = ({
     turnRight: false,
   });
   const [showBubbles, setShowBubbles] = useState(true);
+  const [enableShadows, setEnableShadows] = useState<boolean>(() => !detectWeak3DDevice());
+  const [showFullscreenOpsPanels, setShowFullscreenOpsPanels] = useState(true);
+  const [recentUsers, setRecentUsers] = useState<User[]>([]);
+  const [recentUsersLoading, setRecentUsersLoading] = useState(false);
   const [voiceReplyEnabled, setVoiceReplyEnabled] = useState(true);
   const [speakingAgentId, setSpeakingAgentId] = useState<string | null>(null);
   const [speakingText, setSpeakingText] = useState('');
@@ -2250,14 +2258,6 @@ export const AdminAIVirtualCompany: React.FC<AdminAIVirtualCompanyProps> = ({
           payload: { nextStatus: 'production' },
         },
       });
-
-      saveActivityLogToFirestore({
-        id: `log_autoprep_${ord.id}_${Date.now()}`,
-        adminEmail: currentUserEmail || 'ai-autopilot@alaareklam.com',
-        action: 'AI_AUTO_ORDER_PREPARED',
-        details: `تجهيز تلقائي للطلب #${shortId} وتوزيعه على: ${neededLabels}`,
-        timestamp: nowIso,
-      } as ActivityLog).catch(() => {});
     });
 
     if (Object.keys(activatedAgents).length > 0) {
@@ -2627,6 +2627,34 @@ export const AdminAIVirtualCompany: React.FC<AdminAIVirtualCompanyProps> = ({
   const workshopWorkingCount = employees3D.filter((e) => e.department === 'workshop_machines' && e.status === 'working').length;
   const breakCount = employees3D.filter((e) => e.place === 'game_area' || e.place === 'lounge').length;
 
+  // On-demand recent users listener: ONLY active while fullscreen operations room is open (limit 10, auto-unsubscribes on close)
+  useEffect(() => {
+    if (!isFullscreen) {
+      setRecentUsers([]);
+      setRecentUsersLoading(false);
+      return;
+    }
+    setRecentUsersLoading(true);
+    const unsubscribe = listenToRecentUsers((list) => {
+      setRecentUsers(list);
+      setRecentUsersLoading(false);
+    }, 10);
+    return () => {
+      unsubscribe();
+    };
+  }, [isFullscreen]);
+
+  // Zero-read live orders breakdown derived directly from existing `orders` prop
+  const opsOrdersSummary = useMemo(() => {
+    const received = orders.filter((o) => o.status === 'received').length;
+    const production = orders.filter((o) => o.status === 'production').length;
+    const packaging = orders.filter((o) => o.status === 'packaging').length;
+    const latestFive = [...orders]
+      .sort((a, b) => String(b.createdAt || b.date || '').localeCompare(String(a.createdAt || a.date || '')))
+      .slice(0, 5);
+    return { received, production, packaging, latestFive };
+  }, [orders]);
+
   return (
     <div
       ref={containerRef}
@@ -2660,6 +2688,7 @@ export const AdminAIVirtualCompany: React.FC<AdminAIVirtualCompanyProps> = ({
             unit: m.unitAr,
           }))}
           showBubbles={showBubbles}
+          enableShadows={enableShadows}
           isAr={isAr}
           ceoFacePhotoUrl={ceoFacePhotoUrl || undefined}
           onSelectEmployee={handleSelect3DEmployee}
@@ -2821,6 +2850,38 @@ export const AdminAIVirtualCompany: React.FC<AdminAIVirtualCompanyProps> = ({
 
             <button
               type="button"
+              onClick={() => setEnableShadows((s) => !s)}
+              className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+                enableShadows ? 'bg-amber-600/90 text-white' : 'bg-slate-800 text-slate-400'
+              }`}
+              title={
+                isAr
+                  ? enableShadows
+                    ? 'الظلال مفعلة (اضغط للتخفيف على الأجهزة الضعيفة)'
+                    : 'الظلال معطلة لتسريع الأداء (اضغط للتفعيل)'
+                  : enableShadows
+                  ? 'Gölgeler Açık'
+                  : 'Gölgeler Kapalı'
+              }
+            >
+              <i className="fas fa-circle-half-stroke" />
+            </button>
+
+            {isFullscreen && (
+              <button
+                type="button"
+                onClick={() => setShowFullscreenOpsPanels((v) => !v)}
+                className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+                  showFullscreenOpsPanels ? 'bg-purple-700 text-white' : 'bg-slate-800 text-slate-400'
+                }`}
+                title={isAr ? 'إظهار/إخفاء لوحات غرفة العمليات' : 'Operasyon Panelleri'}
+              >
+                <i className="fas fa-columns" />
+              </button>
+            )}
+
+            <button
+              type="button"
               onClick={handleToggleFullscreen}
               className="px-2.5 py-1.5 rounded-lg bg-orange-600 hover:bg-orange-500 text-white text-[11px] font-black transition whitespace-nowrap cursor-pointer"
               title={isAr ? 'تكبير الشاشة' : 'Tam Ekran'}
@@ -2831,6 +2892,164 @@ export const AdminAIVirtualCompany: React.FC<AdminAIVirtualCompanyProps> = ({
           </div>
         </div>
       </div>
+
+      {/* ===================================================================== */}
+      {/* FULLSCREEN OPERATIONS ROOM OVERLAYS (Zero Center Occlusion)           */}
+      {/* ===================================================================== */}
+      {isFullscreen && showFullscreenOpsPanels && !selectedEmployee && (
+        <>
+          {/* Panel A: Live Orders & Stage Counts (0 extra Firestore reads — uses `orders` prop) */}
+          <aside className="pointer-events-auto hidden lg:flex flex-col absolute top-20 bottom-24 start-3 z-20 w-[268px] rounded-2xl bg-slate-950/90 border border-slate-700/80 text-white shadow-2xl overflow-hidden">
+            <div className="px-3 py-2.5 border-b border-slate-800 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <i className="fas fa-box-open text-orange-400 text-xs" />
+                <span className="text-xs font-black truncate">
+                  {isAr ? 'الطلبات المباشرة' : 'Canlı Siparişler'}
+                </span>
+              </div>
+              <span className="text-[11px] font-mono tabular-nums px-2 py-0.5 rounded bg-slate-800 text-slate-200" dir="ltr">
+                {orders.length.toLocaleString('en-US')}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-3 gap-1.5 p-2.5 border-b border-slate-800/80">
+              <div className="rounded-xl bg-slate-900/90 border border-slate-800 px-2 py-1.5 text-center">
+                <div className="text-[10px] text-slate-400 truncate">{isAr ? 'مستلم' : 'Alındı'}</div>
+                <div className="text-sm font-black font-mono tabular-nums text-sky-400 mt-0.5" dir="ltr">
+                  {opsOrdersSummary.received.toLocaleString('en-US')}
+                </div>
+              </div>
+              <div className="rounded-xl bg-slate-900/90 border border-slate-800 px-2 py-1.5 text-center">
+                <div className="text-[10px] text-slate-400 truncate">{isAr ? 'إنتاج' : 'Üretim'}</div>
+                <div className="text-sm font-black font-mono tabular-nums text-amber-400 mt-0.5" dir="ltr">
+                  {opsOrdersSummary.production.toLocaleString('en-US')}
+                </div>
+              </div>
+              <div className="rounded-xl bg-slate-900/90 border border-slate-800 px-2 py-1.5 text-center">
+                <div className="text-[10px] text-slate-400 truncate">{isAr ? 'تغليف' : 'Paket'}</div>
+                <div className="text-sm font-black font-mono tabular-nums text-emerald-400 mt-0.5" dir="ltr">
+                  {opsOrdersSummary.packaging.toLocaleString('en-US')}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-2.5 space-y-1.5">
+              <div className="text-[10px] font-bold text-slate-400 px-0.5">
+                {isAr ? 'آخر 5 طلبات' : 'Son 5 Sipariş'}
+              </div>
+              {opsOrdersSummary.latestFive.length === 0 ? (
+                <div className="text-[11px] text-slate-400 text-center py-6">
+                  {isAr ? 'لا توجد طلبات حالياً' : 'Henüz sipariş yok'}
+                </div>
+              ) : (
+                opsOrdersSummary.latestFive.map((ord) => {
+                  const amountNum = Number(ord.totalAmount ?? (ord as any).total ?? 0);
+                  const safeAmount = Number.isFinite(amountNum) ? `${amountNum.toLocaleString('en-US')} TL` : '0 TL';
+                  const stLabel =
+                    ord.status === 'received'
+                      ? isAr ? 'مستلم' : 'Alındı'
+                      : ord.status === 'production'
+                      ? isAr ? 'إنتاج' : 'Üretim'
+                      : ord.status === 'packaging'
+                      ? isAr ? 'تغليف' : 'Paket'
+                      : ord.status === 'delivery'
+                      ? isAr ? 'شحن' : 'Kargo'
+                      : ord.status === 'delivered'
+                      ? isAr ? 'تم التسليم' : 'Teslim'
+                      : ord.status;
+                  return (
+                    <div
+                      key={ord.id}
+                      className="rounded-xl bg-slate-900/80 border border-slate-800 px-2.5 py-2 flex flex-col gap-1"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-mono font-bold text-orange-300 truncate" dir="ltr">
+                          #{formatOrderId(ord.id)}
+                        </span>
+                        <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-800 text-slate-200 whitespace-nowrap">
+                          {stLabel}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-2 text-[11px]">
+                        <span className="text-slate-200 truncate">
+                          {ord.customerName || (isAr ? 'عميل' : 'Müşteri')}
+                        </span>
+                        <span className="font-mono tabular-nums font-bold text-emerald-300 shrink-0" dir="ltr">
+                          {safeAmount}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </aside>
+
+          {/* Panel B: Latest 10 Recent Registrations (single limit(10) orderBy createdAt desc listener, fullscreen-only) */}
+          <aside className="pointer-events-auto hidden lg:flex flex-col absolute top-20 bottom-24 end-3 z-20 w-[268px] rounded-2xl bg-slate-950/90 border border-slate-700/80 text-white shadow-2xl overflow-hidden">
+            <div className="px-3 py-2.5 border-b border-slate-800 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <i className="fas fa-user-clock text-purple-400 text-xs" />
+                <span className="text-xs font-black truncate">
+                  {isAr ? 'آخر 10 تسجيلات جديدة' : 'Son 10 Yeni Kayıt'}
+                </span>
+              </div>
+              <span className="text-[11px] font-mono tabular-nums px-2 py-0.5 rounded bg-slate-800 text-slate-200" dir="ltr">
+                {recentUsers.length.toLocaleString('en-US')}
+              </span>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-2.5 space-y-1.5">
+              {recentUsersLoading ? (
+                <div className="text-[11px] text-slate-400 text-center py-6">
+                  {isAr ? 'جاري التحميل...' : 'Yükleniyor...'}
+                </div>
+              ) : recentUsers.length === 0 ? (
+                <div className="text-[11px] text-slate-400 text-center py-6">
+                  {isAr ? 'لا توجد حسابات مسجلة بعد' : 'Henüz kayıtlı kullanıcı yok'}
+                </div>
+              ) : (
+                recentUsers.map((usr) => {
+                  const displayName = usr.name || usr.displayName || usr.email || (isAr ? 'عضو' : 'Üye');
+                  const rawDate = (usr as any).lastLoginAt || usr.createdAt;
+                  const formattedDate = rawDate
+                    ? new Date(rawDate).toLocaleDateString(isAr ? 'ar-EG-u-nu-latn' : 'tr-TR', {
+                        day: '2-digit',
+                        month: '2-digit',
+                        year: 'numeric',
+                      })
+                    : '';
+                  return (
+                    <div
+                      key={usr.id}
+                      className="rounded-xl bg-slate-900/80 border border-slate-800 px-2.5 py-2 flex flex-col gap-0.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-bold text-white truncate">{displayName}</span>
+                        {formattedDate && (
+                          <span className="text-[10px] font-mono tabular-nums text-slate-400 shrink-0" dir="ltr">
+                            {formattedDate}
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex items-center justify-between gap-2 text-[10px] text-slate-400">
+                        <span className="truncate" dir="ltr">
+                          {usr.email || usr.phone || '—'}
+                        </span>
+                        <span className="px-1.5 py-0.5 rounded bg-purple-950/90 text-purple-200 border border-purple-800/60 shrink-0">
+                          {usr.isAdmin || usr.role === 'super_admin'
+                            ? isAr ? 'إدارة' : 'Admin'
+                            : isAr ? 'عميل' : 'Üye'}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </aside>
+        </>
+      )}
 
       {/* ===================================================================== */}
       {/* INTERACTIVE 3D EMPLOYEE VOICE & TEXT DRAWER (Opens on Click in 3D)    */}
@@ -3304,7 +3523,7 @@ export const AdminAIVirtualCompany: React.FC<AdminAIVirtualCompanyProps> = ({
                   {chatMessages.filter((m) => m.senderId === selectedEmployee.id).slice(-2).map((m) => (
                     <div key={m.id} className="rounded-lg bg-slate-950 border border-slate-800 p-2 space-y-0.5">
                       <div className="text-[9px] text-slate-500">
-                        {new Date(m.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                        {formatTimeLatin(m.timestamp, lang)}
                       </div>
                       <p className="text-[11px] text-slate-200 leading-relaxed">{isAr ? m.textAr : m.textTr}</p>
                     </div>
@@ -4221,7 +4440,7 @@ export const AdminAIVirtualCompany: React.FC<AdminAIVirtualCompanyProps> = ({
                   <div key={msg.id} className="rounded-xl bg-slate-900 border border-slate-800 p-2.5 space-y-1">
                     <div className="flex items-center justify-between text-[10px]">
                       <span className="font-bold text-orange-400">{msg.senderNameAr}</span>
-                      <span className="text-slate-500">{new Date(msg.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
+                      <span className="text-slate-500">{formatTimeLatin(msg.timestamp, lang)}</span>
                     </div>
                     <p className="text-[11px] text-slate-200 leading-relaxed">{isAr ? msg.textAr : msg.textTr}</p>
                   </div>

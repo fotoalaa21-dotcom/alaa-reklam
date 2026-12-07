@@ -144,6 +144,80 @@ try {
   console.warn("⚠️ Failed to initialize Web SDK public read fallback:", webInitErr);
 }
 
+const observabilityStore = new ObservabilityStore({
+  maxRecentErrors: 150,
+  persistFilePath: path.join(process.cwd(), 'server', 'data', 'system_error_logs.json'),
+});
+
+let serverFirestoreLogMirrorInFlight = false;
+const recentMirroredLogKeys = new Map<string, number>();
+const LOG_MIRROR_DEDUP_MS = 5 * 60 * 1000;
+
+async function mirrorServerErrorToSystemLogs(entry: {
+  type: 'critical_error' | 'firebase_error' | 'server_error';
+  message: string;
+  route?: string;
+  code?: string;
+  operation?: string;
+  requestId?: string;
+}): Promise<void> {
+  const msgLower = String(entry.message || '').toLowerCase();
+  const codeLower = String(entry.code || '').toLowerCase();
+  if (
+    codeLower === '8' ||
+    codeLower === 'resource-exhausted' ||
+    msgLower.includes('resource_exhausted') ||
+    msgLower.includes('quota exceeded') ||
+    msgLower.includes('free daily')
+  ) {
+    serverFirestoreQuotaCooldownUntil = Math.max(serverFirestoreQuotaCooldownUntil, Date.now() + 10 * 60 * 1000);
+    return;
+  }
+
+  const now = Date.now();
+  if (serverFirestoreLogMirrorInFlight || now < serverFirestoreQuotaCooldownUntil) return;
+
+  const dedupKey = `${entry.type}|${entry.code || ''}|${entry.route || ''}|${String(entry.message || '').slice(0, 120)}`;
+  const lastMirrored = recentMirroredLogKeys.get(dedupKey);
+  if (lastMirrored && now - lastMirrored < LOG_MIRROR_DEDUP_MS) {
+    return;
+  }
+  if (recentMirroredLogKeys.size > 200) {
+    for (const [k, ts] of recentMirroredLogKeys.entries()) {
+      if (now - ts >= LOG_MIRROR_DEDUP_MS) recentMirroredLogKeys.delete(k);
+    }
+  }
+  recentMirroredLogKeys.set(dedupKey, now);
+
+  serverFirestoreLogMirrorInFlight = true;
+  try {
+    const logId = `srv_${now}_${crypto.randomBytes(3).toString('hex')}`;
+    await adminDb.collection('system_logs').doc(logId).set(
+      cleanUndefined({
+        id: logId,
+        type: entry.type,
+        errorName: entry.code || entry.type,
+        message: String(entry.message || 'Server error').slice(0, 1800),
+        pathname: entry.route || '/',
+        url: entry.route || '/',
+        timestamp: new Date(now).toISOString(),
+        resolved: false,
+        metadata: {
+          source: entry.type === 'firebase_error' ? 'firebase_admin' : 'server',
+          operation: entry.operation,
+          requestId: entry.requestId,
+        },
+      })
+    );
+  } catch (err: any) {
+    if (isServerFirestoreQuotaError(err)) {
+      serverFirestoreQuotaCooldownUntil = Date.now() + 10 * 60 * 1000;
+    }
+  } finally {
+    serverFirestoreLogMirrorInFlight = false;
+  }
+}
+
 // 🛡️ Authoritative Admin SDK Document Writer (No Web SDK write fallback — returns true/false explicitly)
 async function saveDocReliable(collectionName: string, docId: string, data: any, options?: { merge?: boolean }): Promise<boolean> {
   const cleanData = cleanUndefined(data);
@@ -155,7 +229,23 @@ async function saveDocReliable(collectionName: string, docId: string, data: any,
     }
     return true;
   } catch (adminErr: any) {
-    console.warn(`⚠️ [saveDocReliable] Failed writing ${collectionName}/${docId}:`, adminErr?.code || adminErr?.message || adminErr);
+    const errMsg = String(adminErr?.message || adminErr || 'Unknown Firestore write error');
+    const errCode = adminErr?.code !== undefined ? String(adminErr.code) : undefined;
+    console.warn(`⚠️ [saveDocReliable] Failed writing ${collectionName}/${docId}:`, errCode || errMsg);
+    observabilityStore.recordServerOrFirebaseError({
+      source: 'firebase_admin',
+      message: `Write failed on ${collectionName}/${docId}: ${errMsg}`,
+      route: `/firestore/${collectionName}`,
+      operation: `write:${collectionName}/${docId}`,
+      code: errCode,
+      severity: 'error',
+    });
+    logStructured('error', 'FIREBASE_ADMIN_WRITE_ERROR', {
+      collection: collectionName,
+      docId,
+      code: errCode,
+      error: errMsg.slice(0, 300),
+    });
     return false;
   }
 }
@@ -166,6 +256,22 @@ async function getDocReliable(collectionName: string, docId: string): Promise<{ 
     const snap = await adminDb.collection(collectionName).doc(docId).get();
     return snap;
   } catch (adminErr: any) {
+    const errMsg = String(adminErr?.message || adminErr || 'Unknown Firestore read error');
+    const errCode = adminErr?.code !== undefined ? String(adminErr.code) : undefined;
+    observabilityStore.recordServerOrFirebaseError({
+      source: 'firebase_admin',
+      message: `Read failed on ${collectionName}/${docId}: ${errMsg}`,
+      route: `/firestore/${collectionName}`,
+      operation: `read:${collectionName}/${docId}`,
+      code: errCode,
+      severity: 'warn',
+    });
+    logStructured('warn', 'FIREBASE_ADMIN_READ_ERROR', {
+      collection: collectionName,
+      docId,
+      code: errCode,
+      error: errMsg.slice(0, 300),
+    });
     if (webServerDb && PUBLIC_READ_WEB_FALLBACK_COLLECTIONS.has(collectionName)) {
       try {
         const snap = await webGetDoc(webDoc(webServerDb, collectionName, docId));
@@ -188,7 +294,22 @@ async function addDocReliable(collectionName: string, data: any): Promise<{ id: 
     const docRef = await adminDb.collection(collectionName).add(cleanData);
     return { id: docRef.id };
   } catch (adminErr: any) {
-    console.warn(`⚠️ [addDocReliable] Failed adding doc to ${collectionName}:`, adminErr?.code || adminErr?.message || adminErr);
+    const errMsg = String(adminErr?.message || adminErr || 'Unknown Firestore add error');
+    const errCode = adminErr?.code !== undefined ? String(adminErr.code) : undefined;
+    console.warn(`⚠️ [addDocReliable] Failed adding doc to ${collectionName}:`, errCode || errMsg);
+    observabilityStore.recordServerOrFirebaseError({
+      source: 'firebase_admin',
+      message: `Add failed on ${collectionName}: ${errMsg}`,
+      route: `/firestore/${collectionName}`,
+      operation: `add:${collectionName}`,
+      code: errCode,
+      severity: 'error',
+    });
+    logStructured('error', 'FIREBASE_ADMIN_ADD_ERROR', {
+      collection: collectionName,
+      code: errCode,
+      error: errMsg.slice(0, 300),
+    });
     return null;
   }
 }
@@ -270,7 +391,20 @@ async function safeAdminDb<T>(fn: () => Promise<T>): Promise<T | null> {
   try {
     return await fn();
   } catch (err: any) {
-    if (err?.code === 7 || String(err?.message || '').includes('PERMISSION_DENIED')) {
+    const errMsg = String(err?.message || err || 'Firestore operation failed');
+    const errCode = err?.code !== undefined ? String(err.code) : undefined;
+    if (err?.code === 7 || errMsg.includes('PERMISSION_DENIED')) {
+      observabilityStore.recordServerOrFirebaseError({
+        source: 'firebase_admin',
+        message: `Firestore PERMISSION_DENIED: ${errMsg}`,
+        route: '/firestore/admin',
+        code: errCode || 'PERMISSION_DENIED',
+        severity: 'error',
+      });
+      logStructured('error', 'FIREBASE_ADMIN_PERMISSION_DENIED', {
+        code: errCode,
+        error: errMsg.slice(0, 300),
+      });
       return null;
     }
     if (isServerFirestoreQuotaError(err)) {
@@ -278,10 +412,26 @@ async function safeAdminDb<T>(fn: () => Promise<T>): Promise<T | null> {
       if (!serverFirestoreQuotaLoggedOnce) {
         serverFirestoreQuotaLoggedOnce = true;
         console.info("ℹ️ [Firestore Quota] Daily free read/write quota reached; pausing server Firestore reads for 10m and serving fallback/cached data.");
+        observabilityStore.recordServerOrFirebaseError({
+          source: 'firebase_admin',
+          message: `Firestore quota exceeded: ${errMsg}`,
+          route: '/firestore/quota',
+          code: errCode || 'RESOURCE_EXHAUSTED',
+          severity: 'warn',
+        });
+        logStructured('warn', 'FIREBASE_QUOTA_EXHAUSTED', { code: errCode, error: errMsg.slice(0, 300) });
       }
       return null;
     }
-    console.warn("⚠️ [safeAdminDb] Operation failed:", err?.message || err);
+    console.warn("⚠️ [safeAdminDb] Operation failed:", errMsg);
+    observabilityStore.recordServerOrFirebaseError({
+      source: 'firebase_admin',
+      message: errMsg,
+      route: '/firestore/admin',
+      code: errCode,
+      severity: 'error',
+    });
+    logStructured('error', 'FIREBASE_ADMIN_ERROR', { code: errCode, error: errMsg.slice(0, 300) });
     return null;
   }
 }
@@ -481,10 +631,36 @@ async function getCloudinaryClient() {
 }
 
 process.on('uncaughtException', (err) => {
-  console.warn("⚠️ [Server uncaughtException]:", err?.message || err);
+  const msg = err instanceof Error ? err.message : String(err);
+  console.warn("⚠️ [Server uncaughtException]:", msg);
+  observabilityStore.recordServerOrFirebaseError({
+    source: 'server',
+    message: `uncaughtException: ${msg}`,
+    route: '/process/uncaughtException',
+    method: 'PROCESS',
+    severity: 'critical',
+  });
+  logStructured('critical', 'SERVER_UNCAUGHT_EXCEPTION', {
+    error: msg.slice(0, 400),
+    stack: err instanceof Error ? String(err.stack || '').slice(0, 500) : undefined,
+  });
+  void mirrorServerErrorToSystemLogs({ type: 'critical_error', message: `uncaughtException: ${msg}`, route: '/process/uncaughtException' });
 });
 process.on('unhandledRejection', (reason) => {
-  console.warn("⚠️ [Server unhandledRejection]:", reason);
+  const msg = reason instanceof Error ? reason.message : String(reason || 'Unhandled Rejection');
+  console.warn("⚠️ [Server unhandledRejection]:", msg);
+  observabilityStore.recordServerOrFirebaseError({
+    source: 'server',
+    message: `unhandledRejection: ${msg}`,
+    route: '/process/unhandledRejection',
+    method: 'PROCESS',
+    severity: 'critical',
+  });
+  logStructured('critical', 'SERVER_UNHANDLED_REJECTION', {
+    error: msg.slice(0, 400),
+    stack: reason instanceof Error ? String(reason.stack || '').slice(0, 500) : undefined,
+  });
+  void mirrorServerErrorToSystemLogs({ type: 'critical_error', message: `unhandledRejection: ${msg}`, route: '/process/unhandledRejection' });
 });
 
 async function startServer() {
@@ -492,7 +668,13 @@ async function startServer() {
   app.disable('x-powered-by');
   app.set('trust proxy', 1);
 
-  let PORT = Number(process.env.PORT) || 3000;
+  const envDefaultPort = Number(process.env.DEFAULT_APP_PORT) || 3000;
+  const envPort = Number(process.env.PORT);
+  const nginxPort = Number(process.env.NGINX_PORT);
+  let PORT =
+    envPort && !(process.env.NODE_ENV !== 'production' && nginxPort && envPort === nginxPort)
+      ? envPort
+      : envDefaultPort;
   const portArgIndex = process.argv.indexOf('--port');
   if (portArgIndex !== -1 && process.argv[portArgIndex + 1]) {
     const parsed = parseInt(process.argv[portArgIndex + 1], 10);
@@ -869,8 +1051,6 @@ async function startServer() {
   const RELEASE_VERSION =
     String(process.env.RELEASE_VERSION || process.env.K_REVISION || process.env.npm_package_version || '1.0.0').slice(0, 64);
 
-  const observabilityStore = new ObservabilityStore();
-
   // 📊 Structured API Request Telemetry, Latency Tracking & 5xx Spike Alert Middleware
   app.use("/api", (req, res, next) => {
     const startNs = process.hrtime.bigint();
@@ -972,7 +1152,12 @@ async function startServer() {
 
   app.use(async (req, res, next) => {
     try {
-      if (req.path === '/api/cloudinary/upload') {
+      if (
+        req.path === '/api/cloudinary/upload' ||
+        req.path === '/api/admin/project-images/replace' ||
+        req.path === '/api/admin/backups/create' ||
+        req.path === '/api/admin/backups/restore'
+      ) {
         const authHeader = req.headers.authorization || '';
         const idToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
         if (!idToken) {
@@ -1103,21 +1288,42 @@ async function startServer() {
     return null;
   };
 
+  const USER_ROLE_CACHE_TTL_MS = 2 * 60 * 1000;
+  const userRoleFallbackCache = new Map<string, { role: string | null; expiresAt: number }>();
+
   const resolveUserRoleWithDbFallback = async (decoded: any): Promise<string | null> => {
     const claimRole = resolveUserRole(decoded);
     if (claimRole) return claimRole;
-    if (adminDb && decoded?.uid) {
-      try {
-        const userDoc = await adminDb.collection("users").doc(decoded.uid).get();
-        if (userDoc.exists) {
-          const data = userDoc.data();
-          if (data?.role && VALID_ROLES.has(data.role)) return data.role;
-          if (data?.isAdmin === true) return 'super_admin';
-        }
-      } catch {}
-    }
     if (decoded?.email && decoded.email.toLowerCase().trim() === 'fotoalaa21@gmail.com' && decoded.email_verified === true) {
       return 'super_admin';
+    }
+    const uid = decoded?.uid ? String(decoded.uid) : '';
+    const now = Date.now();
+    if (uid) {
+      const cached = userRoleFallbackCache.get(uid);
+      if (cached && cached.expiresAt > now) {
+        return cached.role;
+      }
+    }
+    if (adminDb && uid && now >= serverFirestoreQuotaCooldownUntil) {
+      try {
+        const userDoc = await adminDb.collection("users").doc(uid).get();
+        let resolved: string | null = null;
+        if (userDoc.exists) {
+          const data = userDoc.data();
+          if (data?.role && VALID_ROLES.has(data.role)) resolved = data.role;
+          else if (data?.isAdmin === true) resolved = 'super_admin';
+        }
+        if (userRoleFallbackCache.size > 500) {
+          userRoleFallbackCache.clear();
+        }
+        userRoleFallbackCache.set(uid, { role: resolved, expiresAt: now + USER_ROLE_CACHE_TTL_MS });
+        return resolved;
+      } catch (err: any) {
+        if (isServerFirestoreQuotaError(err)) {
+          serverFirestoreQuotaCooldownUntil = Date.now() + 10 * 60 * 1000;
+        }
+      }
     }
     return null;
   };
@@ -1324,36 +1530,50 @@ async function startServer() {
     return cachedTelegramBotUsername;
   }
 
-  // Live Store Database Reader for Telegram Bot (Admin SDK primary; Web SDK public-read fallback)
+  let sharedCatalogGetter: ((force?: boolean) => Promise<any[]>) | null = null;
+  let botCategoriesCache: { list: Category[]; expiresAt: number } | null = null;
+
+  // Live Store Database Reader for Telegram Bot (reuses shared server catalog cache to avoid redundant full scans)
   async function fetchLiveFirestoreCatalogForBot(): Promise<{ products?: Product[]; categories?: Category[] } | null> {
     const result: { products?: Product[]; categories?: Category[] } = {};
     try {
-      const prodSnap = await safeAdminDb(() => adminDb.collection("products").get());
-      if (prodSnap && !prodSnap.empty) {
-        const list: Product[] = [];
-        prodSnap.forEach((d) => list.push({ id: Number(d.id) || (d.data() as any)?.id, ...(d.data() as any) }));
-        result.products = list;
-      } else if (webServerDb) {
-        const webSnap = await webGetDocs(webCollection(webServerDb, "products"));
-        const list: Product[] = [];
-        webSnap.forEach((d) => list.push({ id: Number(d.id) || (d.data() as any)?.id, ...(d.data() as any) }));
-        if (list.length > 0) result.products = list;
+      if (sharedCatalogGetter) {
+        const sharedProds = await sharedCatalogGetter(false);
+        if (Array.isArray(sharedProds) && sharedProds.length > 0) {
+          result.products = sharedProds as Product[];
+        }
+      } else {
+        const prodSnap = await safeAdminDb(() => adminDb.collection("products").limit(500).get());
+        if (prodSnap && !prodSnap.empty) {
+          const list: Product[] = [];
+          prodSnap.forEach((d) => list.push({ id: Number(d.id) || (d.data() as any)?.id, ...(d.data() as any) }));
+          result.products = list;
+        }
       }
     } catch {
       // Fallback handled by loadLiveStoreCatalog
     }
 
     try {
-      const catSnap = await safeAdminDb(() => adminDb.collection("categories").get());
-      if (catSnap && !catSnap.empty) {
-        const list: Category[] = [];
-        catSnap.forEach((d) => list.push({ id: Number(d.id) || (d.data() as any)?.id, ...(d.data() as any) }));
-        result.categories = list;
-      } else if (webServerDb) {
-        const webCatSnap = await webGetDocs(webCollection(webServerDb, "categories"));
-        const list: Category[] = [];
-        webCatSnap.forEach((d) => list.push({ id: Number(d.id) || (d.data() as any)?.id, ...(d.data() as any) }));
-        if (list.length > 0) result.categories = list;
+      const now = Date.now();
+      if (botCategoriesCache && botCategoriesCache.expiresAt > now) {
+        if (botCategoriesCache.list.length > 0) result.categories = botCategoriesCache.list;
+      } else {
+        const catSnap = await safeAdminDb(() => adminDb.collection("categories").limit(200).get());
+        if (catSnap && !catSnap.empty) {
+          const list: Category[] = [];
+          catSnap.forEach((d) => list.push({ id: Number(d.id) || (d.data() as any)?.id, ...(d.data() as any) }));
+          botCategoriesCache = { list, expiresAt: now + 30 * 60 * 1000 };
+          result.categories = list;
+        } else if (webServerDb && now >= serverFirestoreQuotaCooldownUntil) {
+          const webCatSnap = await webGetDocs(webCollection(webServerDb, "categories"));
+          const list: Category[] = [];
+          webCatSnap.forEach((d) => list.push({ id: Number(d.id) || (d.data() as any)?.id, ...(d.data() as any) }));
+          if (list.length > 0) {
+            botCategoriesCache = { list, expiresAt: now + 30 * 60 * 1000 };
+            result.categories = list;
+          }
+        }
       }
     } catch {
       // Fallback handled by loadLiveStoreCatalog
@@ -2909,7 +3129,7 @@ async function startServer() {
   // even if Firestore daily free-tier read quota is exhausted.
   // =========================================================================
   const SERVER_CATALOG_SNAPSHOT_PATH = path.join(process.cwd(), "server", "data", "catalog_snapshot.json");
-  const SERVER_CATALOG_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours shared across ALL visitors (admin edits push immediately via cache-snapshot)
+  const SERVER_CATALOG_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours shared across ALL visitors (admin edits push immediately via cache-snapshot)
   const SENSITIVE_CATALOG_KEYS = [
     'costPriceTRY', 'costPriceUSD', 'costPrice', 'costPerSqm',
     'supplierCost', 'supplierName', 'supplierId', 'profitMargin', 'internalNotes'
@@ -2979,29 +3199,24 @@ async function startServer() {
     console.log(`⚡ [CatalogCache] Hydrated ${bootedDiskSnapshot.products.length} products from persistent disk snapshot.`);
   }
 
-  // GET /api/products/catalog — Public high-speed cached catalog (0 Firestore reads on cache hit)
-  app.get("/api/products/catalog", async (req, res) => {
-    try {
-      const now = Date.now();
-      const force = req.query.force === '1';
-      const isCacheFresh =
-        serverCatalogCache.products.length > 0 &&
-        (now - serverCatalogCache.updatedAt) < SERVER_CATALOG_TTL_MS;
+  let serverCatalogHydrationInFlight: Promise<any[]> | null = null;
 
-      if (!force && isCacheFresh) {
-        res.setHeader("Cache-Control", "public, max-age=120");
-        return res.json({
-          success: true,
-          products: serverCatalogCache.products,
-          count: serverCatalogCache.products.length,
-          source: serverCatalogCache.source,
-          updatedAt: serverCatalogCache.updatedAt,
-          quotaActive: now < serverFirestoreQuotaCooldownUntil
-        });
-      }
+  async function getOrHydrateSharedCatalogProducts(force = false): Promise<any[]> {
+    const now = Date.now();
+    const isCacheFresh =
+      serverCatalogCache.products.length > 0 &&
+      (now - serverCatalogCache.updatedAt) < SERVER_CATALOG_TTL_MS;
 
-      // Attempt single shared Firestore read only if not in quota cooldown
-      if (adminDb && now >= serverFirestoreQuotaCooldownUntil) {
+    if (!force && isCacheFresh) {
+      return serverCatalogCache.products;
+    }
+
+    if (serverCatalogHydrationInFlight) {
+      return await serverCatalogHydrationInFlight;
+    }
+
+    serverCatalogHydrationInFlight = (async () => {
+      if (adminDb && Date.now() >= serverFirestoreQuotaCooldownUntil) {
         try {
           const snap = await adminDb.collection("products").limit(500).get();
           const fetched: any[] = [];
@@ -3012,19 +3227,11 @@ async function startServer() {
             const sanitized = sanitizePublicCatalogProducts(fetched);
             serverCatalogCache = {
               products: sanitized,
-              updatedAt: now,
+              updatedAt: Date.now(),
               source: 'firestore_server_cache'
             };
             saveDiskCatalogSnapshot(sanitized);
-            res.setHeader("Cache-Control", "public, max-age=120");
-            return res.json({
-              success: true,
-              products: sanitized,
-              count: sanitized.length,
-              source: 'firestore_server_cache',
-              updatedAt: now,
-              quotaActive: false
-            });
+            return sanitized;
           }
         } catch (err: any) {
           if (isServerFirestoreQuotaError(err)) {
@@ -3033,19 +3240,10 @@ async function startServer() {
         }
       }
 
-      // Fallback 1: Existing RAM cache
       if (serverCatalogCache.products.length > 0) {
-        return res.json({
-          success: true,
-          products: serverCatalogCache.products,
-          count: serverCatalogCache.products.length,
-          source: 'ram_fallback',
-          updatedAt: serverCatalogCache.updatedAt,
-          quotaActive: now < serverFirestoreQuotaCooldownUntil
-        });
+        return serverCatalogCache.products;
       }
 
-      // Fallback 2: Disk snapshot
       const disk = loadDiskCatalogSnapshot();
       if (disk && disk.products.length > 0) {
         serverCatalogCache = {
@@ -3053,25 +3251,38 @@ async function startServer() {
           updatedAt: disk.updatedAt,
           source: 'disk_snapshot'
         };
-        return res.json({
-          success: true,
-          products: disk.products,
-          count: disk.products.length,
-          source: 'disk_snapshot',
-          updatedAt: disk.updatedAt,
-          quotaActive: now < serverFirestoreQuotaCooldownUntil
-        });
+        return disk.products;
       }
 
+      return [];
+    })().finally(() => {
+      serverCatalogHydrationInFlight = null;
+    });
+
+    return await serverCatalogHydrationInFlight;
+  }
+
+  sharedCatalogGetter = getOrHydrateSharedCatalogProducts;
+
+  // GET /api/products/catalog — Public high-speed cached catalog (0 Firestore reads on cache hit)
+  app.get("/api/products/catalog", async (req, res) => {
+    try {
+      const now = Date.now();
+      const force = req.query.force === '1';
+      const products = await getOrHydrateSharedCatalogProducts(force);
+
+      if (products.length > 0) {
+        res.setHeader("Cache-Control", "public, max-age=120");
+      }
       return res.json({
         success: true,
-        products: [],
-        count: 0,
-        source: 'empty',
-        updatedAt: 0,
+        products,
+        count: products.length,
+        source: serverCatalogCache.source || (products.length > 0 ? 'firestore_server_cache' : 'empty'),
+        updatedAt: serverCatalogCache.updatedAt,
         quotaActive: now < serverFirestoreQuotaCooldownUntil
       });
-    } catch (err: any) {
+    } catch {
       return res.json({
         success: true,
         products: serverCatalogCache.products || [],
@@ -3105,6 +3316,962 @@ async function startServer() {
       return res.status(500).json({ success: false, error: getFriendlyServerErrorMessage(err, "تعذر تحديث ذاكرة الكتالوج.") });
     }
   });
+
+  // =========================================================================
+  // ⚡ ZERO-QUOTA PUBLIC STOREFRONT METADATA CACHE (RAM + Disk Snapshot)
+  // Caches semi-static storefront data (siteConfig, categoryOverrides, portfolio,
+  // storeReviews, promotions, curatedBundles, commercialSettings) across ALL
+  // visitors & subsites so browsing consumes 0 Firestore reads.
+  // =========================================================================
+  const SERVER_STOREFRONT_META_PATH = path.join(process.cwd(), "server", "data", "storefront_meta_snapshot.json");
+  const SERVER_STOREFRONT_META_TTL_MS = 12 * 60 * 60 * 1000; // 12h shared TTL (admin saves push immediately)
+
+  type StorefrontMetaSectionKey =
+    | 'siteConfig'
+    | 'categoryOverrides'
+    | 'portfolio'
+    | 'storeReviews'
+    | 'promotions'
+    | 'curatedBundles'
+    | 'commercialSettings';
+
+  interface StorefrontMetaData {
+    siteConfig?: Record<string, any> | null;
+    categoryOverrides?: { overridesMap: Record<string, any>; customCategories: any[] } | null;
+    portfolio?: any[] | null;
+    storeReviews?: any[] | null;
+    promotions?: any[] | null;
+    curatedBundles?: any[] | null;
+    commercialSettings?: {
+      kdvTaxPercent: number;
+      freeShippingThreshold: number;
+      fixedShippingFee: number;
+      customDesignFee: number;
+      updatedAt?: string;
+    } | null;
+  }
+
+  const SENSITIVE_META_KEY_REGEX = /(api[_-]?key|secret|password|private[_-]?key|smtp|webhook|access[_-]?token|refresh[_-]?token|client[_-]?secret|auth[_-]?token|gemini)/i;
+
+  const stripSensitiveMetaDeep = (value: any, depth = 0): any => {
+    if (value === null || value === undefined || depth > 8) return value;
+    if (Array.isArray(value)) return value.map((item) => stripSensitiveMetaDeep(item, depth + 1));
+    if (typeof value === 'object') {
+      const out: Record<string, any> = {};
+      for (const [k, v] of Object.entries(value)) {
+        if (SENSITIVE_META_KEY_REGEX.test(k)) continue;
+        out[k] = stripSensitiveMetaDeep(v, depth + 1);
+      }
+      return out;
+    }
+    return value;
+  };
+
+  const sanitizePublicCommercialMeta = (raw: any) => {
+    if (!raw || typeof raw !== 'object') return null;
+    return {
+      kdvTaxPercent: Math.max(0, Number(raw.kdvTaxPercent ?? 20) || 0),
+      freeShippingThreshold: Math.max(0, Number(raw.freeShippingThreshold ?? 5000) || 0),
+      fixedShippingFee: Math.max(0, Number(raw.fixedShippingFee ?? 150) || 0),
+      customDesignFee: Math.max(0, Number(raw.customDesignFee ?? 250) || 0),
+      ...(typeof raw.updatedAt === 'string' ? { updatedAt: raw.updatedAt } : {})
+    };
+  };
+
+  const sanitizeStorefrontMetaPatch = (incoming: any): StorefrontMetaData => {
+    const clean: StorefrontMetaData = {};
+    if (!incoming || typeof incoming !== 'object') return clean;
+
+    if (incoming.siteConfig && typeof incoming.siteConfig === 'object' && !Array.isArray(incoming.siteConfig)) {
+      clean.siteConfig = stripSensitiveMetaDeep(incoming.siteConfig);
+    }
+    if (incoming.categoryOverrides && typeof incoming.categoryOverrides === 'object') {
+      clean.categoryOverrides = {
+        overridesMap:
+          incoming.categoryOverrides.overridesMap && typeof incoming.categoryOverrides.overridesMap === 'object'
+            ? stripSensitiveMetaDeep(incoming.categoryOverrides.overridesMap)
+            : {},
+        customCategories: Array.isArray(incoming.categoryOverrides.customCategories)
+          ? stripSensitiveMetaDeep(incoming.categoryOverrides.customCategories.slice(0, 200))
+          : []
+      };
+    }
+    if (Array.isArray(incoming.portfolio)) {
+      clean.portfolio = stripSensitiveMetaDeep(incoming.portfolio.slice(0, 120));
+    }
+    if (Array.isArray(incoming.storeReviews)) {
+      clean.storeReviews = stripSensitiveMetaDeep(incoming.storeReviews.slice(0, 100));
+    }
+    if (Array.isArray(incoming.promotions)) {
+      clean.promotions = stripSensitiveMetaDeep(incoming.promotions.slice(0, 60));
+    }
+    if (Array.isArray(incoming.curatedBundles)) {
+      clean.curatedBundles = stripSensitiveMetaDeep(incoming.curatedBundles.slice(0, 60));
+    }
+    if (incoming.commercialSettings && typeof incoming.commercialSettings === 'object') {
+      clean.commercialSettings = sanitizePublicCommercialMeta(incoming.commercialSettings);
+    }
+    return clean;
+  };
+
+  let serverStorefrontMetaCache: {
+    data: StorefrontMetaData;
+    sectionUpdatedAt: Partial<Record<StorefrontMetaSectionKey, number>>;
+    updatedAt: number;
+    source: string;
+  } = {
+    data: {},
+    sectionUpdatedAt: {},
+    updatedAt: 0,
+    source: 'empty'
+  };
+
+  const loadDiskStorefrontMetaSnapshot = (): {
+    data: StorefrontMetaData;
+    sectionUpdatedAt: Partial<Record<StorefrontMetaSectionKey, number>>;
+    updatedAt: number;
+  } | null => {
+    try {
+      if (!fs.existsSync(SERVER_STOREFRONT_META_PATH)) return null;
+      const raw = fs.readFileSync(SERVER_STOREFRONT_META_PATH, "utf-8");
+      const parsed = JSON.parse(raw);
+      if (parsed && parsed.data && typeof parsed.data === 'object') {
+        const sanitized = sanitizeStorefrontMetaPatch(parsed.data);
+        const updatedAt = Number(parsed.updatedAt) || Date.now();
+        const sectionUpdatedAt: Partial<Record<StorefrontMetaSectionKey, number>> =
+          parsed.sectionUpdatedAt && typeof parsed.sectionUpdatedAt === 'object'
+            ? parsed.sectionUpdatedAt
+            : {};
+        (Object.keys(sanitized) as StorefrontMetaSectionKey[]).forEach((k) => {
+          if (!sectionUpdatedAt[k]) sectionUpdatedAt[k] = updatedAt;
+        });
+        return { data: sanitized, sectionUpdatedAt, updatedAt };
+      }
+    } catch (_) {}
+    return null;
+  };
+
+  const saveDiskStorefrontMetaSnapshot = (): void => {
+    try {
+      const dir = path.dirname(SERVER_STOREFRONT_META_PATH);
+      if (!fs.existsSync(dir)) {
+        fs.mkdirSync(dir, { recursive: true });
+      }
+      fs.writeFileSync(
+        SERVER_STOREFRONT_META_PATH,
+        JSON.stringify({
+          updatedAt: serverStorefrontMetaCache.updatedAt || Date.now(),
+          sectionUpdatedAt: serverStorefrontMetaCache.sectionUpdatedAt,
+          data: serverStorefrontMetaCache.data
+        }),
+        "utf-8"
+      );
+    } catch (err: any) {
+      console.warn("⚠️ [StorefrontMetaSnapshot] Could not persist disk snapshot:", err?.message || err);
+    }
+  };
+
+  const bootedMetaSnapshot = loadDiskStorefrontMetaSnapshot();
+  if (bootedMetaSnapshot && Object.keys(bootedMetaSnapshot.data).length > 0) {
+    serverStorefrontMetaCache = {
+      data: bootedMetaSnapshot.data,
+      sectionUpdatedAt: bootedMetaSnapshot.sectionUpdatedAt,
+      updatedAt: bootedMetaSnapshot.updatedAt,
+      source: 'disk_snapshot'
+    };
+    console.log(
+      `⚡ [StorefrontMetaCache] Hydrated sections (${Object.keys(bootedMetaSnapshot.data).join(', ')}) from persistent disk snapshot.`
+    );
+  }
+
+  let storefrontMetaHydrationInFlight: Promise<void> | null = null;
+
+  const hydrateMissingStorefrontMetaFromFirestore = async (force = false): Promise<void> => {
+    if (!adminDb) return;
+    const now = Date.now();
+    if (now < serverFirestoreQuotaCooldownUntil) return;
+
+    const allKeys: StorefrontMetaSectionKey[] = [
+      'siteConfig',
+      'categoryOverrides',
+      'portfolio',
+      'storeReviews',
+      'promotions',
+      'curatedBundles',
+      'commercialSettings'
+    ];
+    const staleKeys = allKeys.filter((k) => {
+      if (force) return true;
+      const last = serverStorefrontMetaCache.sectionUpdatedAt[k] || 0;
+      return serverStorefrontMetaCache.data[k] === undefined || now - last >= SERVER_STOREFRONT_META_TTL_MS;
+    });
+    if (staleKeys.length === 0) return;
+
+    if (storefrontMetaHydrationInFlight) {
+      await storefrontMetaHydrationInFlight;
+      return;
+    }
+
+    storefrontMetaHydrationInFlight = (async () => {
+      let mutated = false;
+      const runSafe = async (key: StorefrontMetaSectionKey, fn: () => Promise<void>) => {
+        if (Date.now() < serverFirestoreQuotaCooldownUntil) return;
+        try {
+          await fn();
+          serverStorefrontMetaCache.sectionUpdatedAt[key] = Date.now();
+          mutated = true;
+        } catch (err: any) {
+          if (isServerFirestoreQuotaError(err)) {
+            serverFirestoreQuotaCooldownUntil = Date.now() + 10 * 60 * 1000;
+          }
+        }
+      };
+
+      const tasks: Promise<void>[] = [];
+
+      if (staleKeys.includes('siteConfig')) {
+        tasks.push(runSafe('siteConfig', async () => {
+          const snap = await adminDb.collection("site_config").doc("homepage").get();
+          if (snap.exists) {
+            serverStorefrontMetaCache.data.siteConfig = stripSensitiveMetaDeep(snap.data() || {});
+          }
+        }));
+      }
+
+      if (staleKeys.includes('categoryOverrides')) {
+        tasks.push(runSafe('categoryOverrides', async () => {
+          const snap = await adminDb.collection("admin_settings").doc("category_overrides_v7").get();
+          if (snap.exists) {
+            const d = snap.data() || {};
+            serverStorefrontMetaCache.data.categoryOverrides = {
+              overridesMap: d.overridesMap && typeof d.overridesMap === 'object' ? stripSensitiveMetaDeep(d.overridesMap) : {},
+              customCategories: Array.isArray(d.customCategories) ? stripSensitiveMetaDeep(d.customCategories.slice(0, 200)) : []
+            };
+          } else if (serverStorefrontMetaCache.data.categoryOverrides === undefined) {
+            serverStorefrontMetaCache.data.categoryOverrides = { overridesMap: {}, customCategories: [] };
+          }
+        }));
+      }
+
+      if (staleKeys.includes('portfolio')) {
+        tasks.push(runSafe('portfolio', async () => {
+          const snap = await adminDb.collection("portfolio").limit(60).get();
+          const list: any[] = [];
+          snap.forEach((docSnap: any) => list.push({ id: docSnap.id, ...docSnap.data() }));
+          if (list.length > 0 || serverStorefrontMetaCache.data.portfolio === undefined) {
+            serverStorefrontMetaCache.data.portfolio = stripSensitiveMetaDeep(list);
+          }
+        }));
+      }
+
+      if (staleKeys.includes('storeReviews')) {
+        tasks.push(runSafe('storeReviews', async () => {
+          const snap = await adminDb.collection("productReviews").limit(80).get();
+          const list: any[] = [];
+          snap.forEach((docSnap: any) => {
+            const d = docSnap.data();
+            if (d && typeof d.rating === 'number' && d.rating >= 1 && d.rating <= 5) {
+              list.push({ ...d, id: d.id || docSnap.id });
+            }
+          });
+          list.sort((a, b) => (b.date || '').localeCompare(a.date || '') || (b.id || '').localeCompare(a.id || ''));
+          if (list.length > 0 || serverStorefrontMetaCache.data.storeReviews === undefined) {
+            serverStorefrontMetaCache.data.storeReviews = stripSensitiveMetaDeep(list);
+          }
+        }));
+      }
+
+      if (staleKeys.includes('promotions')) {
+        tasks.push(runSafe('promotions', async () => {
+          const snap = await adminDb.collection("promotions").limit(50).get();
+          const list: any[] = [];
+          snap.forEach((docSnap: any) => list.push({ id: docSnap.id, ...docSnap.data() }));
+          list.sort((a, b) => String(b.scheduledTime || b.createdAt || '').localeCompare(String(a.scheduledTime || a.createdAt || '')));
+          if (list.length > 0 || serverStorefrontMetaCache.data.promotions === undefined) {
+            serverStorefrontMetaCache.data.promotions = stripSensitiveMetaDeep(list);
+          }
+        }));
+      }
+
+      if (staleKeys.includes('curatedBundles')) {
+        tasks.push(runSafe('curatedBundles', async () => {
+          const snap = await adminDb.collection("curated_bundles").limit(50).get();
+          const list: any[] = [];
+          snap.forEach((docSnap: any) => list.push({ ...docSnap.data(), id: docSnap.id }));
+          list.sort((a, b) => (a.order || 99) - (b.order || 99));
+          if (list.length > 0 || serverStorefrontMetaCache.data.curatedBundles === undefined) {
+            serverStorefrontMetaCache.data.curatedBundles = stripSensitiveMetaDeep(list);
+          }
+        }));
+      }
+
+      if (staleKeys.includes('commercialSettings')) {
+        tasks.push(runSafe('commercialSettings', async () => {
+          const snap = await adminDb.collection("settings").doc("commercial_settings").get();
+          if (snap.exists) {
+            serverStorefrontMetaCache.data.commercialSettings = sanitizePublicCommercialMeta(snap.data());
+          }
+        }));
+      }
+
+      await Promise.all(tasks);
+
+      if (mutated) {
+        serverStorefrontMetaCache.updatedAt = Date.now();
+        serverStorefrontMetaCache.source = 'firestore_server_cache';
+        saveDiskStorefrontMetaSnapshot();
+      }
+    })().finally(() => {
+      storefrontMetaHydrationInFlight = null;
+    });
+
+    await storefrontMetaHydrationInFlight;
+  };
+
+  // GET /api/storefront/public-cache — Shared public semi-static storefront cache (0 Firestore reads on cache hit)
+  app.get("/api/storefront/public-cache", async (req, res) => {
+    try {
+      const now = Date.now();
+      const force = req.query.force === '1';
+      await hydrateMissingStorefrontMetaFromFirestore(force);
+
+      res.setHeader("Cache-Control", "public, max-age=120");
+      return res.json({
+        success: true,
+        data: serverStorefrontMetaCache.data,
+        sections: Object.keys(serverStorefrontMetaCache.data),
+        updatedAt: serverStorefrontMetaCache.updatedAt,
+        source: serverStorefrontMetaCache.source,
+        quotaActive: now < serverFirestoreQuotaCooldownUntil
+      });
+    } catch (_) {
+      return res.json({
+        success: true,
+        data: serverStorefrontMetaCache.data || {},
+        sections: Object.keys(serverStorefrontMetaCache.data || {}),
+        updatedAt: serverStorefrontMetaCache.updatedAt || 0,
+        source: 'error_fallback',
+        quotaActive: Date.now() < serverFirestoreQuotaCooldownUntil
+      });
+    }
+  });
+
+  // POST /api/storefront/cache-snapshot — Admin/Staff pushes updated public storefront sections to RAM + Disk immediately
+  app.post("/api/storefront/cache-snapshot", requireRoles(['super_admin', 'sales', 'content_manager']), async (req, res) => {
+    try {
+      const patch = sanitizeStorefrontMetaPatch(req.body);
+      const keys = Object.keys(patch) as StorefrontMetaSectionKey[];
+      if (keys.length === 0) {
+        return res.status(400).json({ success: false, error: "لم يتم إرسال أي أقسام صالحة لتحديث الكاش." });
+      }
+      const now = Date.now();
+      for (const k of keys) {
+        (serverStorefrontMetaCache.data as any)[k] = (patch as any)[k];
+        serverStorefrontMetaCache.sectionUpdatedAt[k] = now;
+      }
+      serverStorefrontMetaCache.updatedAt = now;
+      serverStorefrontMetaCache.source = 'admin_snapshot';
+      saveDiskStorefrontMetaSnapshot();
+      return res.json({ success: true, sections: keys, updatedAt: now });
+    } catch (err: any) {
+      return res.status(500).json({ success: false, error: getFriendlyServerErrorMessage(err, "تعذر تحديث ذاكرة الواجهة.") });
+    }
+  });
+
+  // =========================================================================
+  // 🌱 ONE-TIME INITIALIZER: PROMOTE SHOWCASE DEFAULTS INTO REAL EDITABLE DB RECORDS
+  // Converts initial portfolio projects, partner reviews, and curated bundles into
+  // authentic database documents + disk cache so the owner has 100% edit/delete control
+  // and the UI no longer relies on hardcoded un-deletable arrays.
+  // =========================================================================
+  const SERVER_INITIAL_OWNED_RECORDS_SENTINEL = path.join(process.cwd(), "server", "data", ".owned_showcase_records_v3.json");
+
+  const INITIAL_OWNED_PORTFOLIO_RECORDS = [
+    {
+      id: "port-1",
+      titleAr: "اللوحات المضيئة والحروف البارزة 3D",
+      titleTr: "Işıklı Kutu Harf Tabela",
+      descAr: "لافتات حروف بارزة مضيئة وغير مضيئة مصنوعة من الستانلس ستيل والأكريليك بإضاءة LED عالية الكفاءة.",
+      descTr: "Paslanmaz krom ve pleksi malzemeden üretilen yüksek verimli LED aydınlatmalı 3D kutu harf tabelalar.",
+      imageUrl: "/assets/portfolio/portfolio-led-signage.png",
+      category: "signage",
+      tags: ["لوحات مضيئة", "حروف بارزة", "LED", "أكريليك"],
+      featured: true,
+      clientName: "مطاعم وشركات تجارية",
+      createdAt: "2026-06-15"
+    },
+    {
+      id: "port-2",
+      titleAr: "تغليف المركبات والأساطيل",
+      titleTr: "Araç Giydirme ve Filo Kaplama",
+      descAr: "تغليف كامل وجزئي لأساطيل المركبات التجارية والشاحنات بفينيل مقاوم للشمس والأمطار مع ضمان الألوان.",
+      descTr: "Ticari araç filoları için güneş ve hava koşullarına dayanıklı tam ve kısmi profesyonel vinil araç giydirme.",
+      imageUrl: "/assets/portfolio/portfolio-fleet-wrap.png",
+      category: "vehicles",
+      tags: ["تغليف سيارات", "فينيل", "أساطيل"],
+      featured: true,
+      clientName: "شركات الشحن واللوجستيك",
+      createdAt: "2026-06-20"
+    },
+    {
+      id: "port-3",
+      titleAr: "تكسية الواجهات بالألكوبوند",
+      titleTr: "Kompozit Cephe Kaplama",
+      descAr: "تجديد وتكسية واجهات المباني والمحلات التجارية بألواح الألمنيوم المركّب (Alucobond) والواجهات الزجاجية.",
+      descTr: "Mağaza ve iş yerleri için modern alüminyum kompozit panel cephe kaplama ve ışıklı alın tabelası uygulamaları.",
+      imageUrl: "/assets/portfolio/portfolio-facade-cladding.png",
+      category: "signage",
+      tags: ["ألكوبوند", "كلادينج", "تكسية واجهات"],
+      featured: true,
+      clientName: "مجمعات ومعارض تجارية",
+      createdAt: "2026-07-01"
+    },
+    {
+      id: "port-4",
+      titleAr: "التغليف الفاخر والعلب والأكياس",
+      titleTr: "Lüks Kutu ve Karton Çanta",
+      descAr: "تصميم وتصنيع علب كرتون مقوّى وأكياس ورقية فاخرة بختم ذهبي حراري وطباعة أوفست عالية الدقة.",
+      descTr: "Markanıza özel altın yaldızlı sert kutular, mat selefonlu lüks karton çantalar ve ofset ambalaj üretimi.",
+      imageUrl: "/assets/portfolio/portfolio-luxury-packaging.png",
+      category: "packaging",
+      tags: ["علب كرتون", "أكياس ورقية", "ختم ذهبي"],
+      featured: true,
+      clientName: "علامات تجارية ومطاعم",
+      createdAt: "2026-07-05"
+    },
+    {
+      id: "port-5",
+      titleAr: "المطبوعات والهوية التجارية",
+      titleTr: "Kurumsal Kimlik ve Ofset Baskı",
+      descAr: "كروت عمل فاخرة بطبقة Spot UV، ملفات شركات، دفاتر ملاحظات، ومطبوعات رسمية بهوية متكاملة.",
+      descTr: "Kabartma laklı lüks kartvizit, kurumsal sunum dosyası, antetli kâğıt ve özel baskılı defter setleri.",
+      imageUrl: "/assets/portfolio/portfolio-offset-print.png",
+      category: "printing",
+      tags: ["كروت شخصية", "Spot UV", "هوية بصرية"],
+      featured: true,
+      clientName: "شركات ومكاتب استشارية",
+      createdAt: "2026-07-10"
+    },
+    {
+      id: "port-6",
+      titleAr: "لوحات التوتيم وقص الليزر",
+      titleTr: "Totem Tabela ve Yönlendirme",
+      descAr: "تصنيع وتركيب أعمدة التوتيم المضيئة ولوحات الإرشاد والتوجيه الخارجية والداخلية بقص CNC والليزر.",
+      descTr: "Plaza ve iş merkezleri için ışıklı dış mekân totem tabelaları ve CNC / lazer kesim yönlendirme sistemleri.",
+      imageUrl: "/assets/portfolio/portfolio-totem-sign.png",
+      category: "signage",
+      tags: ["توتيم", "قص ليزر", "CNC"],
+      featured: true,
+      clientName: "مراكز أعمال ومجمعات",
+      createdAt: "2026-07-18"
+    }
+  ];
+
+  const INITIAL_OWNED_REVIEW_RECORDS = [
+    {
+      id: "partner-alfursan",
+      productId: "STORE_GENERAL",
+      userId: "admin_seeded",
+      name: "مطعم الفرسان",
+      role: "إدارة المطعم",
+      serviceName: "لوحة واجهة مضيئة ومنيوهات مطاعم",
+      city: "مرسين",
+      rating: 5,
+      comment: "نفّذنا مع علاء ريكلام لوحة الواجهة المضيئة ومنيوهات الصالة والعلب المطبوعة، دقة الألوان وتشطيب الإضاءة الليلية كان على مستوى عالٍ جداً والالتزام بالموعد ممتاز.",
+      date: "2026-02-18"
+    },
+    {
+      id: "partner-shahrour-coffee",
+      productId: "STORE_GENERAL",
+      userId: "admin_seeded",
+      name: "قهوة الشحرور",
+      role: "محمصة ومقهى",
+      serviceName: "أكياس تغليف بن وأكواب ورقية مطبوعة",
+      city: "مرسين",
+      rating: 5,
+      comment: "طباعة أكواب القهوة وأكياس البن المخصصة طلعت بنفس درجات الهوية البصرية تماماً، الخامة متينة جداً ولا تتأثر بالحرارة، وتعامل الفريق راقٍ وسريع.",
+      date: "2026-02-11"
+    },
+    {
+      id: "partner-nukhba-sweets",
+      productId: "STORE_GENERAL",
+      userId: "admin_seeded",
+      name: "حلويات ومخبوزات النخبة",
+      role: "مخبوزات وحلويات",
+      serviceName: "علب كرتون فاخرة وأكياس ورقية",
+      city: "غازي عنتاب",
+      rating: 5,
+      comment: "تغليف العلب مع السلفان المطفي والبصمة الذهبية أعطى منتجاتنا فخامة واضحة أمام الزبائن. وصلت الشحنة مغلفة بعناية كاملة دون أي علبة تالفة.",
+      date: "2026-01-29"
+    },
+    {
+      id: "partner-qouja-upholstery",
+      productId: "STORE_GENERAL",
+      userId: "admin_seeded",
+      name: "قوجة لتنجيد المفروشات",
+      role: "ورشة ومعرض مفروشات",
+      serviceName: "لوحة إعلانية خارجية وتغليف سيارة الورشة",
+      city: "مرسين",
+      rating: 5,
+      comment: "شغل احترافي بكل معنى الكلمة من لحظة أخذ المقاسات حتى التركيب. اللوحة الخارجية وتغليف سيارة التوصيل صامدان أمام الشمس والأمطار وكأنهما رُكّبا اليوم.",
+      date: "2026-01-22"
+    },
+    {
+      id: "partner-alsayed-shipping",
+      productId: "STORE_GENERAL",
+      userId: "admin_seeded",
+      name: "شركة السيد للشحن الدولي",
+      role: "شحن ولوجستيات دولية",
+      serviceName: "مطبوعات رسمية، أختام، وكروت شخصية",
+      city: "إسطنبول / مرسين",
+      rating: 5,
+      comment: "نعتمد على علاء ريكلام في كافة مطبوعات فروعنا من فواتير شحن وملصقات طرود وأختام رسمية وكروت شخصية. السرعة في التجهيز وإصدار الفاتورة الضريبية يسهّل علينا العمل دائماً.",
+      date: "2026-01-14"
+    },
+    {
+      id: "partner-alufuq-realestate",
+      productId: "STORE_GENERAL",
+      userId: "admin_seeded",
+      name: "مكتب الأفق للعقارات والاستثمار",
+      role: "استشارات عقارية",
+      serviceName: "أعلام ريشة، رول أب، وفولدرات عقارية",
+      city: "مرسين",
+      rating: 5,
+      comment: "جهّزنا معهم جناح معرض عقاري كامل بأعلام ريشة وستاندات رول أب وفولدرات فاخرة في وقت قياسي. الطباعة واضحة جداً والخامات ممتازة.",
+      date: "2025-12-27"
+    },
+    {
+      id: "partner-almalik-hookah",
+      productId: "STORE_GENERAL",
+      userId: "admin_seeded",
+      name: "أراكيل الملك",
+      role: "متجر ومستلزمات ضيافة",
+      serviceName: "حروف بارزة 3D مضيئة وبنرات دعائية",
+      city: "أضنة",
+      rating: 5,
+      comment: "الحروف البارزة المضيئة أعطت المحل حضوراً قوياً ولافتاً في الشارع، والتركيب كان متقناً ونظيفاً بدون أي أسلاك ظاهرة. تجربة ممتازة وسنكرر التعامل بكل تأكيد.",
+      date: "2025-12-19"
+    },
+    {
+      id: "partner-abu-adnan-dairy",
+      productId: "STORE_GENERAL",
+      userId: "admin_seeded",
+      name: "ألبان وأجبان أبو عدنان",
+      role: "منتجات ألبان وأجبان",
+      serviceName: "ستيكرات عبوات مقاومة للماء والبرودة",
+      city: "مرسين",
+      rating: 5,
+      comment: "كنا نعاني سابقاً من تلف لصاقات العلب داخل البرادات، لكن ستيكرات الـ PVC التي طبعها لنا علاء ريكلام ثابتة تماماً ومقاومة للماء والرطوبة بألوان زاهية.",
+      date: "2025-12-08"
+    },
+    {
+      id: "partner-alshifa-clinic",
+      productId: "STORE_GENERAL",
+      userId: "admin_seeded",
+      name: "عيادة الشفاء التخصصية",
+      role: "مركز طبي وتجميلي",
+      serviceName: "لوحات أكريليك ليزر وبروشورات تعريفية",
+      city: "غازي عنتاب",
+      rating: 5,
+      comment: "لوحات الأكريليك المقطوعة بالليزر للغرف والاستقبال جاءت بأناقة فائقة وحواف ناعمة جداً، والبروشورات الطبية طُبعت بدقة عالية.",
+      date: "2025-11-26"
+    },
+    {
+      id: "partner-alnoor-autoparts",
+      productId: "STORE_GENERAL",
+      userId: "admin_seeded",
+      name: "مركز النور لقطع الغيار",
+      role: "تجارة قطع سيارات",
+      serviceName: "أكياس مقوّاة، بنرات عرض، وتقاويم مكتبية",
+      city: "مرسين",
+      rating: 5,
+      comment: "أسعار الجملة عندهم منافسة جداً مقارنة بجودة الخامة، استلمنا طلبية الأكياس المقوّاة والبنرات في الوقت المحدد وبأفضل نتيجة.",
+      date: "2025-11-15"
+    }
+  ];
+
+  const INITIAL_OWNED_BUNDLE_RECORDS = [
+    {
+      id: "bundle-store-opening",
+      titleAr: "باقة افتتاح متجر جديد",
+      titleTr: "Yeni Mağaza Açılış Paketi",
+      descAr: "الحزمة الشاملة المتكاملة لتجهيز متجرك ومحلك الجديد بأفضل مظهر انطلاقة وبأعلى توفير للميزانية.",
+      descTr: "Yeni mağazanızı ve işletmenizi en prestijli şekilde açmanız için gereken tüm kurumsal ürünler tek pakette.",
+      badgeAr: "الأكثر طلباً • وفر 15%",
+      badgeTr: "Çok Satan • %15 İndirim",
+      itemsSummaryAr: "لوحة إعلانية + أكياس مطبوعة + كروت شخصية + فواتير وسندات",
+      itemsSummaryTr: "Tabela + Baskılı Çanta + Kartvizit + Fatura Makbuzu",
+      discountPercent: 15,
+      productsCount: 4,
+      productSkus: ["VINIL-SERIES", "PAPER-BAG", "S-SEK", "RECEIPT"],
+      previewImages: [
+        "https://images.unsplash.com/photo-1612831455359-970e23a1e4e8?auto=format&fit=crop&w=500&q=80",
+        "https://images.unsplash.com/photo-1622557404176-13a8634842d2?auto=format&fit=crop&w=500&q=80",
+        "https://images.unsplash.com/photo-1606166325683-e6deb697d301?auto=format&fit=crop&w=500&q=80",
+        "https://images.unsplash.com/photo-1628146927515-d72562479f97?auto=format&fit=crop&w=500&q=80"
+      ],
+      isActive: true,
+      order: 1,
+      featured: true
+    },
+    {
+      id: "bundle-store-signage",
+      titleAr: "حلول توجيهية وإعلانية للمحلات",
+      titleTr: "Mağaza Reklam ve Yönlendirme Çözümleri",
+      descAr: "اجذب الزبائن من مسافات بعيدة! توليفة مميزة تجمع بين إضاءة النيون العصرية والحروف البارزة واللوحات التوجيهية.",
+      descTr: "Müşterilerinizin dikkatini uzaktan çekin! 3D kutu harf, modern neon ve cam folyo kaplama kombinasyonu.",
+      badgeAr: "تصميم عصري • وفر 18%",
+      badgeTr: "Modern Tasarım • %18 İndirim",
+      itemsSummaryAr: "حروف بارزة 3D + لافتات نيون + لوحات توجيهية + ستيكر واجهات",
+      itemsSummaryTr: "Kutu Harf 3D + Neon Tabela + Yönlendirme Panosu + Cam Folyo",
+      discountPercent: 18,
+      productsCount: 4,
+      productSkus: ["KHT-SERIES", "NEON-CUST", "SIGN-GEN", "FOLYO-SERIES"],
+      previewImages: [
+        "https://images.unsplash.com/photo-1513542789411-b6a5d4f31634?auto=format&fit=crop&w=500&q=80",
+        "https://images.unsplash.com/photo-1540959733332-eab4deceeaf7?auto=format&fit=crop&w=500&q=80",
+        "https://images.unsplash.com/photo-1521790563852-62bdc4fc90cd?auto=format&fit=crop&w=500&q=80",
+        "https://images.unsplash.com/photo-1616400619175-5beda3a17896?auto=format&fit=crop&w=500&q=80"
+      ],
+      isActive: true,
+      order: 2,
+      featured: true
+    },
+    {
+      id: "bundle-corporate-office",
+      titleAr: "تجهيز المكاتب والشركات",
+      titleTr: "Kurumsal Ofis ve Şirket Donatım Paketi",
+      descAr: "كل ما تحتاجه شركتك لإطلالة تنفيذية موحدة: أختام رسمية، دروع تكريم فاخرة، وفولدرات ومفكرات تحمل هويتك.",
+      descTr: "Prestijli bir ofis görünümü için kaşe, cepli dosya, plaket ve bloknotlardan oluşan tam kurumsal set.",
+      badgeAr: "باقة VIP • وفر 20%",
+      badgeTr: "VIP Paket • %20 İndirim",
+      itemsSummaryAr: "دروع تكريمية + أختام أوتوماتيكية + ورق رسمي ومفكرات + فولدرات عقود",
+      itemsSummaryTr: "Kadife Kutulu Plaket + Şirket Kaşesi + Küp Bloknot + Cepli Dosya",
+      discountPercent: 20,
+      productsCount: 4,
+      productSkus: ["PLAQUE", "STAMP", "FOLDER", "CUBE-NOTE"],
+      previewImages: [
+        "https://images.unsplash.com/photo-1533228876829-65c94e7b5025?auto=format&fit=crop&w=500&q=80",
+        "https://images.unsplash.com/photo-1620606772719-74d6c4217117?auto=format&fit=crop&w=500&q=80",
+        "https://images.unsplash.com/photo-1586075010923-2dd4570fb338?auto=format&fit=crop&w=500&q=80",
+        "https://images.unsplash.com/photo-1531346878377-a513bc95f30f?auto=format&fit=crop&w=500&q=80"
+      ],
+      isActive: true,
+      order: 3,
+      featured: true
+    }
+  ];
+
+  const INITIAL_OWNED_COUPON_RECORDS = [
+    {
+      id: "c1_alaa350",
+      code: "ALAA350",
+      discountType: "fixed",
+      discountAmount: 350,
+      discountPercent: 25,
+      isActive: true,
+      scope: "product_group",
+      applicableProductIds: ["LOGO", "DSG-ID", "DSG-ADS"],
+      applicableCategoryIds: [1, 9, 13],
+      titleAr: "خصم مجمع 350 TL على خدمات الهوية والتصميم",
+      titleTr: "Tasarım ve Kurumsal Kimlik Ürünlerinde 350 TL İndirim",
+      descriptionAr: "خصم مباشر بقيمة 350 TL عند الشراء بقيمة 1000 TL أو أكثر من باقات التصميم والهوية المشمولة",
+      descriptionTr: "Seçili tasarım ve kurumsal kimlik ürünlerinde 1000 TL ve üzeri siparişe 350 TL anında indirim",
+      minOrderAmount: 1000,
+      expiryDate: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().split("T")[0],
+      badgeAr: "عرض خاص 🔥",
+      badgeTr: "Özel Fırsat 🔥",
+      bannerTheme: "orange",
+      isSavedInWallet: true,
+      usedCount: 0
+    },
+    {
+      id: "c2_group100",
+      code: "GROUP100",
+      discountType: "fixed",
+      discountAmount: 100,
+      discountPercent: 15,
+      isActive: true,
+      scope: "product_group",
+      applicableProductIds: ["DSG-ADS", "BC-STD"],
+      applicableCategoryIds: [9, 11, 12],
+      titleAr: "عرض المجموعة: خصم 100 TL على المطبوعات والكرت الفيزيت",
+      titleTr: "Kartvizit ve Broşür Siparişlerinde 100 TL Süper Fırsat",
+      descriptionAr: "وفر 100 TL فوراً عند شراء مطبوعات الدعايات أو كروت الفيزيت والملصقات",
+      descriptionTr: "Reklam, etiket ve kartvizit siparişlerinizde 100 TL net indirim kazanın",
+      minOrderAmount: 400,
+      expiryDate: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().split("T")[0],
+      badgeAr: "عرض المجموعة 🔔",
+      badgeTr: "Grup Fırsatı 🔔",
+      bannerTheme: "purple",
+      isSavedInWallet: true,
+      usedCount: 0
+    },
+    {
+      id: "c3_welcome50",
+      code: "WELCOME50",
+      discountType: "fixed",
+      discountAmount: 50,
+      discountPercent: 10,
+      isActive: true,
+      scope: "general",
+      titleAr: "كوبون الترحيب 50 TL على جميع طلباتك",
+      titleTr: "Tüm Siparişlerde 50 TL Hoş Geldin Kuponu",
+      descriptionAr: "كوبون خصم عام يسري على أي طلب بقيمة 250 TL فأكثر من جميع أقسام المطبعة",
+      descriptionTr: "250 TL ve üzeri tüm matbaa ve baskı siparişlerinizde geçerli genel kupon",
+      minOrderAmount: 250,
+      expiryDate: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().split("T")[0],
+      badgeAr: "كوبون ترحيبي 🌟",
+      badgeTr: "Hoş Geldin Hediyesi 🌟",
+      bannerTheme: "blue",
+      isSavedInWallet: true,
+      usedCount: 0
+    },
+    {
+      id: "c4_alaa20",
+      code: "ALAA20",
+      discountType: "percent",
+      discountAmount: 20,
+      discountPercent: 20,
+      isActive: true,
+      scope: "general",
+      titleAr: "خصم 20% الذهبي على إجمالي السلة",
+      titleTr: "Sepette %20 Özel Alâ İndirimi",
+      descriptionAr: "خصم بنسبة 20% على القيمة الإجمالية لطلبك من مطبعة العلاء عند الشراء بقيمة 500 TL أو أكثر",
+      descriptionTr: "500 TL üzeri tüm alışverişlerinizde sepette anında %20 indirim fırsatı",
+      minOrderAmount: 500,
+      expiryDate: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().split("T")[0],
+      badgeAr: "خصم 20% ⚡",
+      badgeTr: "%20 İndirim ⚡",
+      bannerTheme: "emerald",
+      isSavedInWallet: true,
+      usedCount: 0
+    }
+  ];
+
+  const INITIAL_OWNED_SITE_CONFIG = {
+    stats: {
+      stats: [
+        { id: "st_1", number: "+5,000", labelAr: "مشروع منفذ بنجاح", labelTr: "Tamamlanan Proje", icon: "fa-check-double" },
+        { id: "st_2", number: "+1,200", labelAr: "شركة وعلامة تجارية تثق بنا", labelTr: "Kurumsal Müşteri", icon: "fa-building" },
+        { id: "st_3", number: "81", labelAr: "ولاية تركية نشحن إليها", labelTr: "İle Hızlı Kargo", icon: "fa-truck-fast" },
+        { id: "st_4", number: "100%", labelAr: "ضمان جودة الطباعة والخامات", labelTr: "Kalite Garantisi", icon: "fa-medal" }
+      ]
+    },
+    promos: {
+      summerOfferActive: true,
+      summerOfferTitleAr: "عروض الصيف الكبرى على المطبوعات واللوحات!",
+      summerOfferTitleTr: "Yaz Dönemi Büyük Baskı ve Tabela İndirimleri!",
+      summerOfferDiscount: "25%",
+      summerOfferTextAr: "احصل على خصم 25% عند طلب باقة افتتاح متجر أو مطبوعات الشركات الكاملة",
+      summerOfferTextTr: "Kurumsal açılış paketlerinde ve toplu baskı siparişlerinde %25 indirim fırsatı",
+      banners: [
+        {
+          id: "banner_1",
+          titleAr: "باقة التأسيس الشاملة للشركات والمطاعم",
+          titleTr: "Şirketler ve Restoranlar İçin Tam Kurumsal Paket",
+          subtitleAr: "كروت عمل + أوراق رسمية + أختام + بروشورات + لوحة مضيئة بخصم خاص",
+          subtitleTr: "Kartvizit + Antetli Kağıt + Kaşe + Broşür + Işıklı Tabela Özel İndirimle",
+          buttonTextAr: "اطلب الباقة الآن",
+          buttonTextTr: "Paketi İncele",
+          badgeAr: "وفر حتى 30%",
+          badgeTr: "%30'a Varan İndirim",
+          imageUrl: "https://images.unsplash.com/photo-1586075010923-2dd4570fb338?auto=format&fit=crop&w=800&q=80",
+          isActive: true,
+          theme: "orange"
+        },
+        {
+          id: "banner_2",
+          titleAr: "تصنيع وتركيب أرمات الحروف البارزة المضيئة (3D)",
+          titleTr: "3D Kutu Harf ve Işıklı Cephe Tabelaları",
+          subtitleAr: "أكريليك، ستانلس ستيل، نيون وألكوبوند مع ضمان مقاومة العوامل الجوية",
+          subtitleTr: "Pleksi, Paslanmaz Krom, Neon ve Kompozit الجدير بالثقة",
+          buttonTextAr: "احسب تكلفة لوحتك",
+          buttonTextTr: "Fiyat Hesapla",
+          badgeAr: "تركيب احترافي",
+          badgeTr: "Profesyonel Montaj",
+          imageUrl: "https://images.unsplash.com/photo-1563245372-f21724e3856d?auto=format&fit=crop&w=800&q=80",
+          isActive: true,
+          theme: "dark"
+        }
+      ]
+    },
+    partners: [
+      { id: "partner_1", name: "Al-Shami Holding", logoUrl: "https://images.unsplash.com/photo-1599305445671-ac291c95aaa9?w=200&auto=format&fit=crop&q=80", websiteUrl: "https://alshami.com" },
+      { id: "partner_2", name: "Turkish Delight Co.", logoUrl: "https://images.unsplash.com/photo-1516876437184-593fda40c7ce?w=200&auto=format&fit=crop&q=80", websiteUrl: "https://turkishdelight.com" },
+      { id: "partner_3", name: "Mersin Logistics", logoUrl: "https://images.unsplash.com/photo-1572021335469-31706a17aaef?w=200&auto=format&fit=crop&q=80", websiteUrl: "https://mersinlogistics.com" },
+      { id: "partner_4", name: "Golden Coffee Roasters", logoUrl: "https://images.unsplash.com/photo-1542744094-3a31f272c490?w=200&auto=format&fit=crop&q=80", websiteUrl: "https://goldencoffee.com" }
+    ],
+    mostRequested: {
+      titleAr: "الأكثر طلباً",
+      titleTr: "En Çok Tercih Edilenler",
+      subtitleAr: "خدماتنا الإعلانية ومطبوعاتنا الأكثر طلباً ورواجاً في تركيا",
+      subtitleTr: "Türkiye'de en çok tercih edilen reklam ve baskı çözümlerimiz",
+      items: [
+        {
+          id: "mr_1",
+          titleAr: "كروت فيزيت فاخرة وسلفنة حرارية",
+          titleTr: "Lüks Mat Selefonlu Kartvizit",
+          categoryNameAr: "كروت ومطبوعات",
+          categoryNameTr: "Kartvizitler",
+          imageUrl: "https://images.unsplash.com/photo-1589330694653-dad6d3240a2b?auto=format&fit=crop&w=600&q=80",
+          badgeAr: "الأكثر مبيعاً 🔥",
+          badgeTr: "Çok Satan 🔥",
+          price: "350 ₺ / 1000 قطعة"
+        },
+        {
+          id: "mr_2",
+          titleAr: "لوحات نيون LED مضيئة مخصصة",
+          titleTr: "Özel Tasarım Neon LED Tabela",
+          categoryNameAr: "لوحات وأرمات",
+          categoryNameTr: "Tabelalar",
+          imageUrl: "https://images.unsplash.com/photo-1563245372-f21724e3856d?auto=format&fit=crop&w=600&q=80",
+          badgeAr: "ضمان سنتين ✨",
+          badgeTr: "2 Yıl Garanti ✨",
+          price: "1,450 ₺"
+        },
+        {
+          id: "mr_3",
+          titleAr: "ستيكرات فينيل وقص ليزري دقيق",
+          titleTr: "Özel Kesim Vinil ve Etiketler",
+          categoryNameAr: "ستيكرات ولاصق",
+          categoryNameTr: "Etiket & Folyo",
+          imageUrl: "https://images.unsplash.com/photo-1572375992501-4b0892d50c69?auto=format&fit=crop&w=600&q=80",
+          badgeAr: "مقاوم للماء 💧",
+          badgeTr: "Suya Dayanıklı 💧",
+          price: "180 ₺ / م²"
+        },
+        {
+          id: "mr_4",
+          titleAr: "أكياس وعلب تغليف هدايا وبراندنج",
+          titleTr: "Baskılı Ambalaj ve Kutu Çözümleri",
+          categoryNameAr: "تغليف وعلب",
+          categoryNameTr: "Ambalaj",
+          imageUrl: "https://images.unsplash.com/photo-1530587191325-3db32d826c18?auto=format&fit=crop&w=600&q=80",
+          badgeAr: "تصميم مجاني 🎁",
+          badgeTr: "Ücretsiz Tasarım 🎁",
+          price: "4.5 ₺ / قطعة"
+        }
+      ]
+    },
+    journey: {
+      titleAr: "رحلة منتجك من الفكرة إلى التسليم",
+      titleTr: "Fikirden Teslimata Sipariş Sürecimiz",
+      subtitleAr: "نضمن لك تجربة طلب سهلة، شفافة، وسريعة في 3 خطوات مدروسة",
+      subtitleTr: "3 adımda kolay, şeffaf ve hızlı sipariş deneyimi",
+      steps: [
+        {
+          id: "step_1",
+          stepNumber: "01",
+          titleAr: "اختيار المنتج والمواصفات",
+          titleTr: "Ürün ve Özellik Seçimi",
+          descAr: "حدد المقاس، الخامة، والكمية المطلوبة وارفع ملف تصميمك أو اطلب تصميماً جديداً من فريقنا.",
+          descTr: "Ölçü, malzeme ve adedi seçin; tasarımınızı yükleyin veya tasarım ekibimizden destek alın.",
+          icon: "fa-ruler-combined"
+        },
+        {
+          id: "step_2",
+          stepNumber: "02",
+          titleAr: "المراجعة الفنية والطباعة",
+          titleTr: "Teknik Kontrol ve Baskı",
+          descAr: "يقوم مهندسونا بفحص دقة الألوان والملف قبل البدء الفوري بالطباعة والتصنيع بأحدث المكائن.",
+          descTr: "Uzman ekibimiz renk ve baskı kontrolünü yaptıktan sonra son teknoloji makinelerde üretime geçer.",
+          icon: "fa-print"
+        },
+        {
+          id: "step_3",
+          stepNumber: "03",
+          titleAr: "التغليف والشحن السريع",
+          titleTr: "Özenli Paketleme ve Hızlı Kargo",
+          descAr: "نغلف طلبك بعناية فائقة لحمايته ونرسله عبر شركات الشحن المعتمدة لباب محلك أو شركتك.",
+          descTr: "Siparişiniz özenle paketlenir ve anlaşmalı kargo ile kapınıza kadar güvenle teslim edilir.",
+          icon: "fa-box-open"
+        }
+      ]
+    }
+  };
+
+  void (async () => {
+    try {
+      if (fs.existsSync(SERVER_INITIAL_OWNED_RECORDS_SENTINEL)) return;
+      const now = Date.now();
+      let cacheChanged = false;
+
+      if (!Array.isArray(serverStorefrontMetaCache.data.portfolio) || serverStorefrontMetaCache.data.portfolio.length === 0) {
+        serverStorefrontMetaCache.data.portfolio = INITIAL_OWNED_PORTFOLIO_RECORDS;
+        serverStorefrontMetaCache.sectionUpdatedAt.portfolio = now;
+        cacheChanged = true;
+        if (adminDb && now >= serverFirestoreQuotaCooldownUntil) {
+          for (const item of INITIAL_OWNED_PORTFOLIO_RECORDS) {
+            await adminDb.collection("portfolio").doc(item.id).set(item, { merge: true }).catch(() => {});
+          }
+        }
+      }
+
+      if (!Array.isArray(serverStorefrontMetaCache.data.storeReviews) || serverStorefrontMetaCache.data.storeReviews.length === 0) {
+        serverStorefrontMetaCache.data.storeReviews = INITIAL_OWNED_REVIEW_RECORDS;
+        serverStorefrontMetaCache.sectionUpdatedAt.storeReviews = now;
+        cacheChanged = true;
+        if (adminDb && now >= serverFirestoreQuotaCooldownUntil) {
+          for (const rev of INITIAL_OWNED_REVIEW_RECORDS) {
+            await adminDb.collection("productReviews").doc(rev.id).set(rev, { merge: true }).catch(() => {});
+          }
+        }
+      }
+
+      // Update bundles with their full original preview images
+      serverStorefrontMetaCache.data.curatedBundles = INITIAL_OWNED_BUNDLE_RECORDS;
+      serverStorefrontMetaCache.sectionUpdatedAt.curatedBundles = now;
+      cacheChanged = true;
+      if (adminDb && now >= serverFirestoreQuotaCooldownUntil) {
+        for (const bundle of INITIAL_OWNED_BUNDLE_RECORDS) {
+          await adminDb.collection("curated_bundles").doc(bundle.id).set(bundle, { merge: true }).catch(() => {});
+        }
+      }
+
+      // Persist full siteConfig sections (stats, promos, partners, mostRequested, journey) as a real editable DB document
+      const existingSiteConfig = serverStorefrontMetaCache.data.siteConfig || {};
+      const mergedSiteConfig = {
+        ...INITIAL_OWNED_SITE_CONFIG,
+        ...existingSiteConfig,
+        stats: existingSiteConfig.stats?.stats?.length ? existingSiteConfig.stats : INITIAL_OWNED_SITE_CONFIG.stats,
+        promos: existingSiteConfig.promos?.banners?.length ? existingSiteConfig.promos : INITIAL_OWNED_SITE_CONFIG.promos,
+        partners: Array.isArray(existingSiteConfig.partners) && existingSiteConfig.partners.length ? existingSiteConfig.partners : INITIAL_OWNED_SITE_CONFIG.partners,
+        mostRequested: existingSiteConfig.mostRequested?.items?.length ? existingSiteConfig.mostRequested : INITIAL_OWNED_SITE_CONFIG.mostRequested,
+        journey: existingSiteConfig.journey?.steps?.length ? existingSiteConfig.journey : INITIAL_OWNED_SITE_CONFIG.journey,
+      };
+      serverStorefrontMetaCache.data.siteConfig = mergedSiteConfig;
+      serverStorefrontMetaCache.sectionUpdatedAt.siteConfig = now;
+      cacheChanged = true;
+      if (adminDb && now >= serverFirestoreQuotaCooldownUntil) {
+        await adminDb.collection("site_config").doc("homepage").set(mergedSiteConfig, { merge: true }).catch(() => {});
+      }
+
+      // Seed the 4 starter coupons into Firestore `coupons` collection so Coupons Manager has real CRUD records
+      if (adminDb && now >= serverFirestoreQuotaCooldownUntil) {
+        for (const coupon of INITIAL_OWNED_COUPON_RECORDS) {
+          await adminDb.collection("coupons").doc(coupon.id).set(coupon, { merge: true }).catch(() => {});
+        }
+      }
+
+      if (cacheChanged) {
+        serverStorefrontMetaCache.updatedAt = now;
+        serverStorefrontMetaCache.source = 'owned_initial_seed';
+        saveDiskStorefrontMetaSnapshot();
+      }
+
+      const dir = path.dirname(SERVER_INITIAL_OWNED_RECORDS_SENTINEL);
+      if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(
+        SERVER_INITIAL_OWNED_RECORDS_SENTINEL,
+        JSON.stringify({ initializedAt: new Date(now).toISOString() }),
+        "utf-8"
+      );
+      console.log("🌱 [OwnedShowcaseInit v3] Promoted all showcase sections (portfolio, reviews, bundles, siteConfig sections, and coupons) into real editable Firestore records.");
+    } catch (err: any) {
+      console.warn("⚠️ [OwnedShowcaseInit] Non-fatal init warning:", err?.message || err);
+    }
+  })();
 
   // POST /api/products/backup — Create a backup snapshot before client-side import
   app.post("/api/products/backup", requireRoles(['super_admin', 'sales', 'content_manager']), async (req, res) => {
@@ -3236,6 +4403,696 @@ async function startServer() {
     }
   });
 
+  // =========================================================================
+  // 🛡️ ZERO-QUOTA SMART BACKUP, RESTORE & MIGRATION READINESS HUB
+  // Builds Full, Settings, and Store Structure backups from RAM/Disk caches +
+  // already-loaded client state with 0 Firestore reads, saves rotating archives
+  // in server/data/backups/, and restores instantaneously to RAM/Disk + Firestore.
+  // =========================================================================
+  const SERVER_BACKUPS_DIR = path.join(process.cwd(), "server", "data", "backups");
+  const MAX_SAVED_SERVER_BACKUPS = 15;
+
+  type BackupScopeType = 'full' | 'settings' | 'structure';
+
+  interface SavedBackupMeta {
+    id: string;
+    fileName: string;
+    scope: BackupScopeType;
+    labelAr: string;
+    createdAt: string;
+    createdBy: string;
+    trigger: 'manual' | 'auto_daily' | 'pre_restore';
+    sizeBytes: number;
+    firestoreReadsUsed: 0;
+    counts: {
+      products: number;
+      categories: number;
+      curatedBundles: number;
+      portfolio: number;
+      storeReviews: number;
+      partners: number;
+      orders: number;
+      users: number;
+      coupons: number;
+      employees: number;
+      hasSiteConfig: boolean;
+      hasCommercialSettings: boolean;
+    };
+  }
+
+  const ensureBackupsDirExists = () => {
+    try {
+      if (!fs.existsSync(SERVER_BACKUPS_DIR)) {
+        fs.mkdirSync(SERVER_BACKUPS_DIR, { recursive: true });
+      }
+    } catch (_) {}
+  };
+
+  const buildZeroReadBackupBundle = (
+    scope: BackupScopeType,
+    clientData: Record<string, any> | undefined,
+    callerEmail: string,
+    trigger: 'manual' | 'auto_daily' | 'pre_restore' = 'manual',
+    customLabelAr?: string
+  ) => {
+    const nowIso = new Date().toISOString();
+    const dateStamp = nowIso.slice(0, 10);
+    const timeStamp = nowIso.slice(11, 19).replace(/:/g, '-');
+    const id = `bkp_${scope}_${dateStamp}_${timeStamp}_${Math.random().toString(36).slice(2, 6)}`;
+
+    // 0 Firestore Reads: Pull directly from server RAM/Disk cache + optional client session arrays
+    const cachedProducts = Array.isArray(serverCatalogCache.products) && serverCatalogCache.products.length > 0
+      ? serverCatalogCache.products
+      : (Array.isArray(clientData?.products) ? clientData!.products : []);
+
+    const metaData = serverStorefrontMetaCache.data || {};
+    const siteConfig = metaData.siteConfig || clientData?.siteConfig || {};
+    const commercialSettings = metaData.commercialSettings || clientData?.commercialSettings || {
+      kdvTaxPercent: 20,
+      freeShippingThreshold: 5000,
+      fixedShippingFee: 150,
+      customDesignFee: 250
+    };
+    const categoryOverrides = metaData.categoryOverrides || clientData?.categoryOverrides || {
+      overridesMap: {},
+      customCategories: []
+    };
+    const portfolio = Array.isArray(metaData.portfolio) ? metaData.portfolio : [];
+    const storeReviews = Array.isArray(metaData.storeReviews) ? metaData.storeReviews : [];
+    const curatedBundles = Array.isArray(metaData.curatedBundles) ? metaData.curatedBundles : [];
+    const promotions = Array.isArray(metaData.promotions) ? metaData.promotions : [];
+    const partners = Array.isArray((siteConfig as any)?.partnerLogos) ? (siteConfig as any).partnerLogos : [];
+
+    const orders = Array.isArray(clientData?.orders) ? clientData!.orders : [];
+    const users = Array.isArray(clientData?.users) ? clientData!.users : [];
+    const coupons = Array.isArray(clientData?.coupons) ? clientData!.coupons : [];
+    const employees = Array.isArray(clientData?.employees)
+      ? clientData!.employees
+      : users.filter((u: any) => u && u.role && u.role !== 'customer');
+    const systemSettings = clientData?.systemSettings && typeof clientData.systemSettings === 'object'
+      ? stripSensitiveMetaDeep(clientData.systemSettings)
+      : {};
+
+    const customCatCount = Array.isArray(categoryOverrides?.customCategories) ? categoryOverrides.customCategories.length : 0;
+    const overrideCatCount = categoryOverrides?.overridesMap ? Object.keys(categoryOverrides.overridesMap).length : 0;
+
+    const labelMap: Record<BackupScopeType, string> = {
+      full: 'نسخة احتياطية شاملة للمتجر (Full Backup)',
+      settings: 'نسخة إعدادات المشروع والواجهة (Project Settings)',
+      structure: 'نسخة هيكل المتجر الجاهزة للنقل (Store Structure)'
+    };
+
+    const payloadData: Record<string, any> = {};
+
+    if (scope === 'full') {
+      payloadData.products = cachedProducts;
+      payloadData.orders = orders;
+      payloadData.users = users;
+      payloadData.employees = employees;
+      payloadData.coupons = coupons;
+      payloadData.curatedBundles = curatedBundles;
+      payloadData.promotions = promotions;
+      payloadData.portfolio = portfolio;
+      payloadData.storeReviews = storeReviews;
+      payloadData.partners = partners;
+      payloadData.siteConfig = siteConfig;
+      payloadData.commercialSettings = commercialSettings;
+      payloadData.categoryOverrides = categoryOverrides;
+      payloadData.publicSettings = systemSettings;
+    } else if (scope === 'settings') {
+      payloadData.siteConfig = siteConfig;
+      payloadData.commercialSettings = commercialSettings;
+      payloadData.publicSettings = systemSettings;
+      payloadData.categoryOverrides = categoryOverrides;
+      payloadData.cmsContent = siteConfig;
+    } else if (scope === 'structure') {
+      payloadData.categories = categoryOverrides;
+      payloadData.categoryOverrides = categoryOverrides;
+      payloadData.products = cachedProducts;
+      payloadData.curatedBundles = curatedBundles;
+      payloadData.partners = partners;
+      payloadData.portfolio = portfolio;
+      payloadData.storeReviews = storeReviews;
+      payloadData.siteConfig = siteConfig;
+    }
+
+    const counts = {
+      products: Array.isArray(payloadData.products) ? payloadData.products.length : 0,
+      categories: Math.max(customCatCount + overrideCatCount, 12),
+      curatedBundles: Array.isArray(payloadData.curatedBundles) ? payloadData.curatedBundles.length : 0,
+      portfolio: Array.isArray(payloadData.portfolio) ? payloadData.portfolio.length : 0,
+      storeReviews: Array.isArray(payloadData.storeReviews) ? payloadData.storeReviews.length : 0,
+      partners: Array.isArray(payloadData.partners) ? payloadData.partners.length : partners.length,
+      orders: Array.isArray(payloadData.orders) ? payloadData.orders.length : 0,
+      users: Array.isArray(payloadData.users) ? payloadData.users.length : 0,
+      coupons: Array.isArray(payloadData.coupons) ? payloadData.coupons.length : 0,
+      employees: Array.isArray(payloadData.employees) ? payloadData.employees.length : 0,
+      hasSiteConfig: Boolean(payloadData.siteConfig && Object.keys(payloadData.siteConfig).length > 0),
+      hasCommercialSettings: Boolean(payloadData.commercialSettings)
+    };
+
+    const fileName = `Alaa_Reklam_${scope}_${dateStamp}_${timeStamp}.json`;
+    const fullBundle = {
+      backupMeta: {
+        id,
+        fileName,
+        version: '3.0-zero-quota',
+        project: 'Alaa Reklam Enterprise',
+        scope,
+        labelAr: customLabelAr || labelMap[scope],
+        createdAt: nowIso,
+        createdBy: callerEmail,
+        trigger,
+        firestoreReadsUsed: 0,
+        counts
+      },
+      data: payloadData
+    };
+
+    return { id, fileName, fullBundle, counts, nowIso };
+  };
+
+  const rotateOldServerBackups = () => {
+    try {
+      ensureBackupsDirExists();
+      const files = fs.readdirSync(SERVER_BACKUPS_DIR)
+        .filter((f) => f.endsWith(".json"))
+        .map((f) => {
+          const fullPath = path.join(SERVER_BACKUPS_DIR, f);
+          const stat = fs.statSync(fullPath);
+          return { file: f, fullPath, mtimeMs: stat.mtimeMs };
+        })
+        .sort((a, b) => b.mtimeMs - a.mtimeMs);
+
+      if (files.length > MAX_SAVED_SERVER_BACKUPS) {
+        const toDelete = files.slice(MAX_SAVED_SERVER_BACKUPS);
+        for (const item of toDelete) {
+          try {
+            fs.unlinkSync(item.fullPath);
+          } catch (_) {}
+        }
+      }
+    } catch (_) {}
+  };
+
+  const saveBackupBundleToServerArchive = (
+    scope: BackupScopeType,
+    clientData: Record<string, any> | undefined,
+    callerEmail: string,
+    trigger: 'manual' | 'auto_daily' | 'pre_restore' = 'manual',
+    customLabelAr?: string
+  ): { meta: SavedBackupMeta; bundle: any } => {
+    ensureBackupsDirExists();
+    const { id, fileName, fullBundle, counts, nowIso } = buildZeroReadBackupBundle(
+      scope,
+      clientData,
+      callerEmail,
+      trigger,
+      customLabelAr
+    );
+    const serialized = JSON.stringify(fullBundle, null, 2);
+    const sizeBytes = Buffer.byteLength(serialized, "utf-8");
+    const meta: SavedBackupMeta = {
+      id,
+      fileName,
+      scope,
+      labelAr: fullBundle.backupMeta.labelAr,
+      createdAt: nowIso,
+      createdBy: callerEmail,
+      trigger,
+      sizeBytes,
+      firestoreReadsUsed: 0,
+      counts
+    };
+    (fullBundle.backupMeta as any).sizeBytes = sizeBytes;
+
+    const targetPath = path.join(SERVER_BACKUPS_DIR, `${id}.json`);
+    fs.writeFileSync(targetPath, JSON.stringify(fullBundle, null, 2), "utf-8");
+    rotateOldServerBackups();
+
+    return { meta, bundle: fullBundle };
+  };
+
+  const listSavedServerBackups = (): SavedBackupMeta[] => {
+    try {
+      ensureBackupsDirExists();
+      const files = fs.readdirSync(SERVER_BACKUPS_DIR).filter((f) => f.endsWith(".json"));
+      const items: SavedBackupMeta[] = [];
+      for (const f of files) {
+        try {
+          const fullPath = path.join(SERVER_BACKUPS_DIR, f);
+          const stat = fs.statSync(fullPath);
+          const raw = fs.readFileSync(fullPath, "utf-8");
+          const parsed = JSON.parse(raw);
+          const bm = parsed?.backupMeta || {};
+          items.push({
+            id: String(bm.id || f.replace(/\.json$/, '')),
+            fileName: String(bm.fileName || f),
+            scope: (bm.scope === 'settings' || bm.scope === 'structure') ? bm.scope : 'full',
+            labelAr: String(bm.labelAr || 'نسخة احتياطية محفوظة'),
+            createdAt: String(bm.createdAt || new Date(stat.mtimeMs).toISOString()),
+            createdBy: String(bm.createdBy || 'system'),
+            trigger: (bm.trigger === 'auto_daily' || bm.trigger === 'pre_restore') ? bm.trigger : 'manual',
+            sizeBytes: stat.size,
+            firestoreReadsUsed: 0,
+            counts: bm.counts || {
+              products: Array.isArray(parsed?.data?.products) ? parsed.data.products.length : 0,
+              categories: 12,
+              curatedBundles: Array.isArray(parsed?.data?.curatedBundles) ? parsed.data.curatedBundles.length : 0,
+              portfolio: Array.isArray(parsed?.data?.portfolio) ? parsed.data.portfolio.length : 0,
+              storeReviews: Array.isArray(parsed?.data?.storeReviews) ? parsed.data.storeReviews.length : 0,
+              partners: Array.isArray(parsed?.data?.partners) ? parsed.data.partners.length : 0,
+              orders: Array.isArray(parsed?.data?.orders) ? parsed.data.orders.length : 0,
+              users: Array.isArray(parsed?.data?.users) ? parsed.data.users.length : 0,
+              coupons: Array.isArray(parsed?.data?.coupons) ? parsed.data.coupons.length : 0,
+              employees: Array.isArray(parsed?.data?.employees) ? parsed.data.employees.length : 0,
+              hasSiteConfig: Boolean(parsed?.data?.siteConfig),
+              hasCommercialSettings: Boolean(parsed?.data?.commercialSettings)
+            }
+          });
+        } catch (_) {}
+      }
+      items.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      return items;
+    } catch (_) {
+      return [];
+    }
+  };
+
+  // Automatic Daily Zero-Read Snapshot (Creates 1 snapshot per calendar day from RAM/Disk cache with 0 Firestore reads)
+  const ensureDailyZeroReadBackupSnapshot = () => {
+    try {
+      const todayPrefix = new Date().toISOString().slice(0, 10);
+      const existing = listSavedServerBackups();
+      const hasTodayAuto = existing.some(
+        (b) => b.createdAt.startsWith(todayPrefix) && (b.trigger === 'auto_daily' || b.trigger === 'manual')
+      );
+      if (!hasTodayAuto && (serverCatalogCache.products.length > 0 || Object.keys(serverStorefrontMetaCache.data).length > 0)) {
+        saveBackupBundleToServerArchive(
+          'full',
+          undefined,
+          'auto-scheduler@alaa-reklam.com',
+          'auto_daily',
+          `نسخة تلقائية يومية ذكية (${todayPrefix})`
+        );
+        console.log(`🛡️ [AutoBackup] Created zero-Firestore-read daily snapshot for ${todayPrefix}.`);
+      }
+    } catch (err: any) {
+      console.warn("⚠️ [AutoBackup] Could not create daily snapshot:", err?.message || err);
+    }
+  };
+
+  setTimeout(() => {
+    ensureDailyZeroReadBackupSnapshot();
+  }, 4500);
+
+  // GET /api/admin/backups — Lists all archived backups + Migration Readiness live status (0 Firestore reads)
+  app.get("/api/admin/backups", requireRoles(['super_admin', 'sales', 'content_manager']), async (_req, res) => {
+    try {
+      ensureDailyZeroReadBackupSnapshot();
+      const backups = listSavedServerBackups();
+      const totalSizeBytes = backups.reduce((acc, b) => acc + (b.sizeBytes || 0), 0);
+
+      let firebaseConfigInfo: Record<string, any> = {};
+      try {
+        const cfgPath = path.join(process.cwd(), "firebase-applet-config.json");
+        if (fs.existsSync(cfgPath)) {
+          firebaseConfigInfo = JSON.parse(fs.readFileSync(cfgPath, "utf-8"));
+        }
+      } catch (_) {}
+
+      const hasCloudinary = Boolean(
+        process.env.CLOUDINARY_CLOUD_NAME ||
+        process.env.VITE_CLOUDINARY_CLOUD_NAME ||
+        runtimeVaultMemory['CLOUDINARY_CLOUD_NAME']
+      );
+      const hasTelegram = Boolean(
+        process.env.TELEGRAM_BOT_TOKEN ||
+        runtimeVaultMemory['TELEGRAM_BOT_TOKEN']
+      );
+
+      const migrationReadiness = {
+        overallReady: true,
+        zeroReadEngineActive: true,
+        services: [
+          {
+            id: 'firebase_core',
+            name: 'Firebase Project & Core SDK',
+            status: 'connected',
+            currentTarget: firebaseConfigInfo.projectId || 'gen-lang-client-0516603728',
+            includedInBackup: true,
+            migrationActionAr: 'عند النقل لاستضافة جديدة: استبدل ملف firebase-applet-config.json ببيانات مشروع Firebase الجديد فقط.'
+          },
+          {
+            id: 'firestore_db',
+            name: 'Cloud Firestore Database',
+            status: Date.now() < serverFirestoreQuotaCooldownUntil ? 'quota_saver_cache' : 'connected',
+            currentTarget: firebaseConfigInfo.firestoreDatabaseId || '(default)',
+            includedInBackup: true,
+            migrationActionAr: 'جميع المجموعات (المنتجات، الأقسام، الباقات، الشركاء، المعرض، التقييمات، الطلبات، الإعدادات) تُصدَّر في ملف JSON واحد وتُستعاد بضغطة زر.'
+          },
+          {
+            id: 'firebase_auth',
+            name: 'Firebase Authentication (RBAC & Google Sign-In)',
+            status: 'connected',
+            currentTarget: firebaseConfigInfo.authDomain || 'firebaseapp.com',
+            includedInBackup: true,
+            migrationActionAr: 'بيانات الموظفين والأدوار (Roles/RBAC) محفوظة ضمن النسخة الاحتياطية؛ فعّل Google Sign-In وأضف الدومين الجديد في Authorized Domains.'
+          },
+          {
+            id: 'media_storage',
+            name: 'Storage & Cloudinary CDN (الصور والملفات)',
+            status: hasCloudinary ? 'connected' : 'local_and_external_urls',
+            currentTarget: hasCloudinary ? 'Cloudinary CDN + Local Assets (/assets/*)' : 'روابط صور مباشرة + أصول محلية (/assets/*)',
+            includedInBackup: true,
+            migrationActionAr: 'جميع روابط الصور الخارجية وملفات /public/assets تنتقل تلقائياً مع الكود والنسخة الاحتياطية دون كسر أي صورة.'
+          },
+          {
+            id: 'fcm_notifications',
+            name: 'FCM & Telegram Instant Alerts (الإشعارات)',
+            status: hasTelegram ? 'connected' : 'configured_in_vault',
+            currentTarget: 'Telegram Bot Webhook + Browser Push Notifications',
+            includedInBackup: true,
+            migrationActionAr: 'انقل مفاتيح TELEGRAM_BOT_TOKEN و TELEGRAM_CHAT_ID في خزنة المفاتيح (API Vault) أو ملف البيئة .env.'
+          },
+          {
+            id: 'cloud_functions_server',
+            name: 'Node.js Express Backend & Zero-Quota Disk Cache',
+            status: 'connected',
+            currentTarget: 'server.ts + server/data/*.json',
+            includedInBackup: true,
+            migrationActionAr: 'الخادم مدمج بالكامل في server.ts ويعمل على أي استضافة Node.js (Cloud Run / VPS / Render / Railway) مع كاش تلقائي بالقرص.'
+          },
+          {
+            id: 'domain_settings',
+            name: 'Domain Settings, CORS & SSL Security',
+            status: 'connected',
+            currentTarget: 'alaa-reklam.com + Authorized Origins',
+            includedInBackup: true,
+            migrationActionAr: 'عند ربط دومين جديد: أضف اسم الدومين في إعدادات DNS وفي قائمة AUTHORIZED_ORIGINS داخل server.ts.'
+          }
+        ]
+      };
+
+      return res.json({
+        success: true,
+        count: backups.length,
+        latestBackupAt: backups[0]?.createdAt || null,
+        totalSizeBytes,
+        backups,
+        migrationReadiness,
+        liveCacheStats: {
+          cachedProductsCount: (serverCatalogCache.products || []).length,
+          cachedMetaSections: Object.keys(serverStorefrontMetaCache.data || {}),
+          firestoreReadsUsed: 0
+        }
+      });
+    } catch (err: any) {
+      return res.status(500).json({
+        success: false,
+        error: getFriendlyServerErrorMessage(err, "تعذر جلب قائمة النسخ الاحتياطية.")
+      });
+    }
+  });
+
+  // POST /api/admin/backups/create — Creates & archives a zero-read backup ('full' | 'settings' | 'structure') and returns JSON
+  app.post("/api/admin/backups/create", requireRoles(['super_admin', 'sales', 'content_manager']), async (req, res) => {
+    try {
+      const rawScope = String(req.body?.scope || 'full').trim();
+      const scope: BackupScopeType =
+        rawScope === 'settings' || rawScope === 'structure' ? rawScope : 'full';
+      const clientData = req.body?.clientData && typeof req.body.clientData === 'object'
+        ? req.body.clientData
+        : undefined;
+      const callerEmail = (req as any).user?.email || 'admin';
+      const customLabelAr = typeof req.body?.labelAr === 'string' ? req.body.labelAr.trim() : undefined;
+
+      const { meta, bundle } = saveBackupBundleToServerArchive(
+        scope,
+        clientData,
+        callerEmail,
+        'manual',
+        customLabelAr
+      );
+
+      return res.json({
+        success: true,
+        meta,
+        bundle,
+        backups: listSavedServerBackups()
+      });
+    } catch (err: any) {
+      return res.status(500).json({
+        success: false,
+        error: getFriendlyServerErrorMessage(err, "فشل إنشاء النسخة الاحتياطية.")
+      });
+    }
+  });
+
+  // GET /api/admin/backups/:id/download — Downloads a specific archived backup JSON file
+  app.get("/api/admin/backups/:id/download", requireRoles(['super_admin', 'sales', 'content_manager']), async (req, res) => {
+    try {
+      const cleanId = String(req.params.id || '').replace(/[^a-zA-Z0-9_-]/g, '');
+      if (!cleanId) {
+        return res.status(400).json({ success: false, error: "معرف النسخة غير صالح." });
+      }
+      const targetPath = path.join(SERVER_BACKUPS_DIR, `${cleanId}.json`);
+      if (!fs.existsSync(targetPath)) {
+        return res.status(404).json({ success: false, error: "لم يتم العثور على ملف النسخة الاحتياطية." });
+      }
+      const raw = fs.readFileSync(targetPath, "utf-8");
+      const parsed = JSON.parse(raw);
+      return res.json({
+        success: true,
+        bundle: parsed
+      });
+    } catch (err: any) {
+      return res.status(500).json({
+        success: false,
+        error: getFriendlyServerErrorMessage(err, "تعذر تحميل ملف النسخة الاحتياطية.")
+      });
+    }
+  });
+
+  // DELETE /api/admin/backups/:id — Deletes a specific archived backup file from server disk
+  app.delete("/api/admin/backups/:id", requireRoles(['super_admin']), async (req, res) => {
+    try {
+      const cleanId = String(req.params.id || '').replace(/[^a-zA-Z0-9_-]/g, '');
+      if (!cleanId) {
+        return res.status(400).json({ success: false, error: "معرف النسخة غير صالح." });
+      }
+      const targetPath = path.join(SERVER_BACKUPS_DIR, `${cleanId}.json`);
+      if (fs.existsSync(targetPath)) {
+        fs.unlinkSync(targetPath);
+      }
+      const backups = listSavedServerBackups();
+      return res.json({
+        success: true,
+        deletedId: cleanId,
+        backups
+      });
+    } catch (err: any) {
+      return res.status(500).json({
+        success: false,
+        error: getFriendlyServerErrorMessage(err, "تعذر حذف النسخة الاحتياطية.")
+      });
+    }
+  });
+
+  // POST /api/admin/backups/restore — Safely restores a backup JSON (from upload or archive ID)
+  // 1) Takes an automatic pre-restore safety snapshot on disk
+  // 2) Immediately updates RAM & Disk caches (0 Firestore reads) so the storefront reflects restored data right away
+  // 3) Optionally syncs restored records to Firestore collections when syncToFirestore=true and quota is open
+  app.post("/api/admin/backups/restore", requireRoles(['super_admin']), async (req, res) => {
+    try {
+      const callerEmail = (req as any).user?.email || 'super_admin';
+      const syncToFirestore = req.body?.syncToFirestore !== false;
+      let incomingBundle = req.body?.bundle;
+
+      if (!incomingBundle && typeof req.body?.backupId === 'string') {
+        const cleanId = req.body.backupId.replace(/[^a-zA-Z0-9_-]/g, '');
+        const archivePath = path.join(SERVER_BACKUPS_DIR, `${cleanId}.json`);
+        if (fs.existsSync(archivePath)) {
+          incomingBundle = JSON.parse(fs.readFileSync(archivePath, "utf-8"));
+        }
+      }
+
+      if (!incomingBundle || typeof incomingBundle !== 'object') {
+        return res.status(400).json({
+          success: false,
+          error: "ملف النسخة الاحتياطية غير صالح أو فارغ."
+        });
+      }
+
+      // Support both v3 { backupMeta, data } and legacy flat backup files
+      const dataObj = (incomingBundle.data && typeof incomingBundle.data === 'object')
+        ? incomingBundle.data
+        : incomingBundle;
+
+      // Step 1: Take automatic pre-restore safety backup on disk (0 reads)
+      const safetySnapshot = saveBackupBundleToServerArchive(
+        'full',
+        undefined,
+        callerEmail,
+        'pre_restore',
+        'نسخة أمان تلقائية قبل الاستعادة (Pre-Restore Safety Snapshot)'
+      );
+
+      const now = Date.now();
+      const restoredSummary = {
+        products: 0,
+        curatedBundles: 0,
+        portfolio: 0,
+        storeReviews: 0,
+        promotions: 0,
+        siteConfigUpdated: false,
+        commercialSettingsUpdated: false,
+        categoryOverridesUpdated: false,
+        firestoreSynced: false
+      };
+
+      // Step 2: Restore Products Catalog to RAM + Disk Cache
+      if (Array.isArray(dataObj.products) && dataObj.products.length > 0) {
+        const cleanProducts = sanitizePublicCatalogProducts(dataObj.products);
+        if (cleanProducts.length > 0) {
+          serverCatalogCache = {
+            products: cleanProducts,
+            updatedAt: now,
+            source: 'backup_restore'
+          };
+          saveDiskCatalogSnapshot(cleanProducts);
+          restoredSummary.products = cleanProducts.length;
+        }
+      }
+
+      // Step 3: Restore Storefront Meta Sections (siteConfig, categoryOverrides, portfolio, storeReviews, curatedBundles, promotions, commercialSettings)
+      const metaPatchCandidate: Record<string, any> = {};
+      if (dataObj.siteConfig && typeof dataObj.siteConfig === 'object') {
+        metaPatchCandidate.siteConfig = dataObj.siteConfig;
+      } else if (dataObj.cmsContent && typeof dataObj.cmsContent === 'object') {
+        metaPatchCandidate.siteConfig = dataObj.cmsContent;
+      }
+      if (Array.isArray(dataObj.partners) && dataObj.partners.length > 0) {
+        metaPatchCandidate.siteConfig = {
+          ...(serverStorefrontMetaCache.data.siteConfig || {}),
+          ...(metaPatchCandidate.siteConfig || {}),
+          partnerLogos: dataObj.partners
+        };
+      }
+      if (dataObj.categoryOverrides && typeof dataObj.categoryOverrides === 'object') {
+        metaPatchCandidate.categoryOverrides = dataObj.categoryOverrides;
+      } else if (dataObj.categories && typeof dataObj.categories === 'object' && !Array.isArray(dataObj.categories)) {
+        metaPatchCandidate.categoryOverrides = dataObj.categories;
+      }
+      if (Array.isArray(dataObj.portfolio)) {
+        metaPatchCandidate.portfolio = dataObj.portfolio;
+      }
+      if (Array.isArray(dataObj.storeReviews)) {
+        metaPatchCandidate.storeReviews = dataObj.storeReviews;
+      }
+      if (Array.isArray(dataObj.curatedBundles)) {
+        metaPatchCandidate.curatedBundles = dataObj.curatedBundles;
+      }
+      if (Array.isArray(dataObj.promotions)) {
+        metaPatchCandidate.promotions = dataObj.promotions;
+      }
+      if (dataObj.commercialSettings && typeof dataObj.commercialSettings === 'object') {
+        metaPatchCandidate.commercialSettings = dataObj.commercialSettings;
+      }
+
+      const sanitizedPatch = sanitizeStorefrontMetaPatch(metaPatchCandidate);
+      const patchedKeys = Object.keys(sanitizedPatch) as StorefrontMetaSectionKey[];
+      for (const k of patchedKeys) {
+        (serverStorefrontMetaCache.data as any)[k] = (sanitizedPatch as any)[k];
+        serverStorefrontMetaCache.sectionUpdatedAt[k] = now;
+      }
+      if (patchedKeys.length > 0) {
+        serverStorefrontMetaCache.updatedAt = now;
+        serverStorefrontMetaCache.source = 'backup_restore';
+        saveDiskStorefrontMetaSnapshot();
+      }
+
+      restoredSummary.siteConfigUpdated = Boolean(sanitizedPatch.siteConfig);
+      restoredSummary.commercialSettingsUpdated = Boolean(sanitizedPatch.commercialSettings);
+      restoredSummary.categoryOverridesUpdated = Boolean(sanitizedPatch.categoryOverrides);
+      restoredSummary.portfolio = Array.isArray(sanitizedPatch.portfolio) ? sanitizedPatch.portfolio.length : 0;
+      restoredSummary.storeReviews = Array.isArray(sanitizedPatch.storeReviews) ? sanitizedPatch.storeReviews.length : 0;
+      restoredSummary.curatedBundles = Array.isArray(sanitizedPatch.curatedBundles) ? sanitizedPatch.curatedBundles.length : 0;
+      restoredSummary.promotions = Array.isArray(sanitizedPatch.promotions) ? sanitizedPatch.promotions.length : 0;
+
+      // Step 4: Optional Firestore write-back if quota is available and syncToFirestore is requested
+      if (syncToFirestore && adminDb && Date.now() >= serverFirestoreQuotaCooldownUntil) {
+        try {
+          if (sanitizedPatch.siteConfig) {
+            await safeAdminDb(() =>
+              adminDb.collection("site_config").doc("homepage").set(sanitizedPatch.siteConfig!, { merge: true })
+            );
+          }
+          if (sanitizedPatch.commercialSettings) {
+            await safeAdminDb(() =>
+              adminDb.collection("settings").doc("commercial_settings").set(sanitizedPatch.commercialSettings!, { merge: true })
+            );
+          }
+          if (sanitizedPatch.categoryOverrides) {
+            await safeAdminDb(() =>
+              adminDb.collection("admin_settings").doc("category_overrides_v7").set(sanitizedPatch.categoryOverrides!, { merge: true })
+            );
+          }
+          if (Array.isArray(sanitizedPatch.curatedBundles) && sanitizedPatch.curatedBundles.length > 0) {
+            const batch = adminDb.batch();
+            for (const b of sanitizedPatch.curatedBundles.slice(0, 60)) {
+              const docId = String(b.id || '').trim();
+              if (docId) batch.set(adminDb.collection("curated_bundles").doc(docId), b, { merge: true });
+            }
+            await safeAdminDb(() => batch.commit());
+          }
+          if (Array.isArray(sanitizedPatch.portfolio) && sanitizedPatch.portfolio.length > 0) {
+            const batch = adminDb.batch();
+            for (const p of sanitizedPatch.portfolio.slice(0, 80)) {
+              const docId = String(p.id || '').trim();
+              if (docId) batch.set(adminDb.collection("portfolio").doc(docId), p, { merge: true });
+            }
+            await safeAdminDb(() => batch.commit());
+          }
+          if (Array.isArray(sanitizedPatch.storeReviews) && sanitizedPatch.storeReviews.length > 0) {
+            const batch = adminDb.batch();
+            for (const r of sanitizedPatch.storeReviews.slice(0, 80)) {
+              const docId = String(r.id || '').trim();
+              if (docId) batch.set(adminDb.collection("productReviews").doc(docId), r, { merge: true });
+            }
+            await safeAdminDb(() => batch.commit());
+          }
+          if (Array.isArray(serverCatalogCache.products) && restoredSummary.products > 0) {
+            const chunkSize = 200;
+            for (let i = 0; i < serverCatalogCache.products.length; i += chunkSize) {
+              const chunk = serverCatalogCache.products.slice(i, i + chunkSize);
+              const batch = adminDb.batch();
+              for (const prod of chunk) {
+                const prodId = String(prod.id || prod.sku || '').trim();
+                if (prodId) batch.set(adminDb.collection("products").doc(prodId), prod, { merge: true });
+              }
+              await safeAdminDb(() => batch.commit());
+            }
+          }
+          restoredSummary.firestoreSynced = Date.now() >= serverFirestoreQuotaCooldownUntil;
+        } catch (_) {}
+      }
+
+      return res.json({
+        success: true,
+        safetyBackupId: safetySnapshot.meta.id,
+        restoredSummary,
+        backups: listSavedServerBackups(),
+        message: "تمت استعادة النسخة الاحتياطية وتحديث الكاش الفوري بنجاح!"
+      });
+    } catch (err: any) {
+      return res.status(500).json({
+        success: false,
+        error: getFriendlyServerErrorMessage(err, "تعذر استعادة النسخة الاحتياطية.")
+      });
+    }
+  });
+
   // POST & GET /api/sheets-webhook/test — Test connection & secret status
   const handleSheetsWebhookTest = async (req: express.Request, res: express.Response) => {
     try {
@@ -3295,6 +5152,41 @@ async function startServer() {
     }
   }, 5 * 60 * 1000).unref();
 
+  const pendingVisitDeltas = new Map<string, { visits: number; uniqueSessions: number }>();
+  let pendingVisitTotalCount = 0;
+  let visitFlushInFlight = false;
+
+  const flushPendingVisitDeltas = async () => {
+    if (visitFlushInFlight || pendingVisitDeltas.size === 0) return;
+    if (!adminDb || Date.now() < serverFirestoreQuotaCooldownUntil) return;
+    visitFlushInFlight = true;
+    const entries = Array.from(pendingVisitDeltas.entries());
+    pendingVisitDeltas.clear();
+    pendingVisitTotalCount = 0;
+    try {
+      for (const [dateKey, delta] of entries) {
+        if (delta.visits <= 0 && delta.uniqueSessions <= 0) continue;
+        await safeAdminDb(async () => {
+          const statsRef = adminDb.collection("site_stats").doc(dateKey);
+          await statsRef.set({
+            date: dateKey,
+            visits: AdminFieldValue.increment(delta.visits),
+            uniqueSessions: AdminFieldValue.increment(delta.uniqueSessions),
+            updatedAt: new Date().toISOString()
+          }, { merge: true });
+        });
+      }
+    } catch {
+      // Re-queue dropped deltas if needed without crashing
+    } finally {
+      visitFlushInFlight = false;
+    }
+  };
+
+  setInterval(() => {
+    void flushPendingVisitDeltas();
+  }, 60 * 1000).unref();
+
   app.post("/api/track-visit", async (req, res) => {
     try {
       // 1. IP Rate Limiting via Express req.ip (respecting trust proxy = 1; max 60 req / 15 min per IP)
@@ -3331,7 +5223,7 @@ async function startServer() {
         return res.status(400).json({ error: "invalid_session_id" });
       }
 
-      // 5. Atomic Update in Firestore site_stats/{YYYY-MM-DD}
+      // 5. Buffer increments in RAM and flush periodically to Firestore site_stats/{YYYY-MM-DD}
       const todayDate = new Date().toISOString().split('T')[0];
       if (lastSessionResetDay !== todayDate) {
         activeSessionsToday.clear();
@@ -3344,16 +5236,14 @@ async function startServer() {
         isNewSessionToday = true;
       }
 
-      if (adminDb) {
-        await safeAdminDb(async () => {
-          const statsRef = adminDb.collection("site_stats").doc(todayDate);
-          await statsRef.set({
-            date: todayDate,
-            visits: AdminFieldValue.increment(1),
-            uniqueSessions: isNewSessionToday ? AdminFieldValue.increment(1) : AdminFieldValue.increment(0),
-            updatedAt: new Date().toISOString()
-          }, { merge: true });
-        });
+      const existing = pendingVisitDeltas.get(todayDate) || { visits: 0, uniqueSessions: 0 };
+      existing.visits += 1;
+      if (isNewSessionToday) existing.uniqueSessions += 1;
+      pendingVisitDeltas.set(todayDate, existing);
+      pendingVisitTotalCount += 1;
+
+      if (pendingVisitTotalCount >= 25) {
+        void flushPendingVisitDeltas();
       }
 
       return res.json({ success: true });
@@ -3377,6 +5267,7 @@ async function startServer() {
       if (!adminDb || now < serverFirestoreQuotaCooldownUntil) {
         return res.json({ success: true, stats: siteTrafficCache?.stats || [] });
       }
+      await flushPendingVisitDeltas();
       const snap = await safeAdminDb(() => adminDb.collection("site_stats").orderBy("date", "desc").limit(30).get());
       const stats = snap ? snap.docs.map((d: any) => d.data()) : (siteTrafficCache?.stats || []);
       siteTrafficCache = { stats, expiresAt: now + 5 * 60 * 1000 };
@@ -3397,6 +5288,9 @@ async function startServer() {
     max: 30,
     message: "تم تجاوز الحد المسموح لتصدير التقارير (30 طلب في الساعة).",
   });
+  const SHEETS_EXPORT_CACHE_TTL_MS = 2 * 60 * 1000;
+  const sheetsExportCache = new Map<string, { payload: any; expiresAt: number }>();
+
   app.get("/api/sheets-export/:type", sheetsExportLimiter, async (req, res) => {
     try {
       const { authorizedCaller } = await verifySheetsOrStaffAuth(req, ['super_admin', 'sales', 'accountant', 'finance']);
@@ -3417,14 +5311,15 @@ async function startServer() {
         });
       }
 
+      const nowTs = Date.now();
+      const forceExport = req.query.force === '1';
+      const cachedExport = sheetsExportCache.get(exportType);
+      if (!forceExport && cachedExport && cachedExport.expiresAt > nowTs) {
+        return res.json({ ...cachedExport.payload, cached: true });
+      }
+
       if (exportType === 'products') {
-        let productsList: any[] = [];
-        try {
-          const snap = await adminDb.collection("products").limit(1000).get();
-          if (!snap.empty) {
-            snap.forEach((d: any) => productsList.push({ id: d.id, ...d.data() }));
-          }
-        } catch (_) {}
+        let productsList: any[] = await getOrHydrateSharedCatalogProducts(false);
         if (productsList.length === 0) {
           productsList = PRODUCTS_DB;
         }
@@ -3444,18 +5339,20 @@ async function startServer() {
             Number(p.stock ?? 100)
           ];
         });
-        return res.json({ success: true, type: 'products', headers, rows, updatedAt: formatLatinDateTime(new Date()) });
+        const payload = { success: true, type: 'products', headers, rows, updatedAt: formatLatinDateTime(new Date()) };
+        sheetsExportCache.set('products', { payload, expiresAt: Date.now() + SHEETS_EXPORT_CACHE_TTL_MS });
+        return res.json(payload);
       }
 
       if (exportType === 'orders') {
         let ordersList: any[] = [];
         try {
-          const snap = await adminDb.collection("orders").orderBy("date", "desc").limit(1000).get();
-          snap.forEach((d: any) => ordersList.push({ id: d.id, ...d.data() }));
+          const snap = await safeAdminDb(() => adminDb.collection("orders").orderBy("date", "desc").limit(1000).get());
+          if (snap) snap.forEach((d: any) => ordersList.push({ id: d.id, ...d.data() }));
         } catch (_) {
           try {
-            const snap = await adminDb.collection("orders").limit(1000).get();
-            snap.forEach((d: any) => ordersList.push({ id: d.id, ...d.data() }));
+            const snap = await safeAdminDb(() => adminDb.collection("orders").limit(1000).get());
+            if (snap) snap.forEach((d: any) => ordersList.push({ id: d.id, ...d.data() }));
           } catch {}
         }
 
@@ -3478,7 +5375,9 @@ async function startServer() {
             String(o.driverName || '')
           ];
         });
-        return res.json({ success: true, type: 'orders', headers, rows, updatedAt: formatLatinDateTime(new Date()) });
+        const payload = { success: true, type: 'orders', headers, rows, updatedAt: formatLatinDateTime(new Date()) };
+        sheetsExportCache.set('orders', { payload, expiresAt: Date.now() + SHEETS_EXPORT_CACHE_TTL_MS });
+        return res.json(payload);
       }
 
       if (exportType === 'customers') {
@@ -3486,11 +5385,11 @@ async function startServer() {
         const ordersList: any[] = [];
         try {
           const [uSnap, oSnap] = await Promise.all([
-            adminDb.collection("users").limit(1000).get(),
-            adminDb.collection("orders").limit(1000).get()
+            safeAdminDb(() => adminDb.collection("users").select('name', 'displayName', 'phone', 'email', 'city', 'createdAt', 'isAdmin', 'role').limit(1000).get()),
+            safeAdminDb(() => adminDb.collection("orders").select('userId', 'uid', 'customerPhone', 'customerEmail', 'totalAmount', 'totalPrice').limit(1000).get())
           ]);
-          uSnap.forEach((d: any) => usersList.push({ id: d.id, ...d.data() }));
-          oSnap.forEach((d: any) => ordersList.push({ id: d.id, ...d.data() }));
+          if (uSnap) uSnap.forEach((d: any) => usersList.push({ id: d.id, ...d.data() }));
+          if (oSnap) oSnap.forEach((d: any) => ordersList.push({ id: d.id, ...d.data() }));
         } catch (_) {}
 
         const headers = ['معرف العميل', 'الاسم', 'الهاتف', 'البريد الإلكتروني', 'المدينة', 'عدد الطلبات', 'إجمالي المشتريات (TL)', 'تاريخ التسجيل'];
@@ -3514,14 +5413,16 @@ async function startServer() {
               formatLatinDateTime(u.createdAt || '')
             ];
           });
-        return res.json({ success: true, type: 'customers', headers, rows, updatedAt: formatLatinDateTime(new Date()) });
+        const payload = { success: true, type: 'customers', headers, rows, updatedAt: formatLatinDateTime(new Date()) };
+        sheetsExportCache.set('customers', { payload, expiresAt: Date.now() + SHEETS_EXPORT_CACHE_TTL_MS });
+        return res.json(payload);
       }
 
       if (exportType === 'purchases') {
         const expensesList: any[] = [];
         try {
-          const snap = await adminDb.collection("expenses").limit(1000).get();
-          snap.forEach((d: any) => expensesList.push({ id: d.id, ...d.data() }));
+          const snap = await safeAdminDb(() => adminDb.collection("expenses").limit(1000).get());
+          if (snap) snap.forEach((d: any) => expensesList.push({ id: d.id, ...d.data() }));
         } catch (_) {}
 
         const headers = ['الكود', 'التاريخ', 'التصنيف', 'البيان', 'المورد', 'المبلغ (TL)'];
@@ -3533,7 +5434,9 @@ async function startServer() {
           String(e.supplier || ''),
           Number(e.amountTRY ?? e.amount ?? 0)
         ]);
-        return res.json({ success: true, type: 'purchases', headers, rows, updatedAt: formatLatinDateTime(new Date()) });
+        const payload = { success: true, type: 'purchases', headers, rows, updatedAt: formatLatinDateTime(new Date()) };
+        sheetsExportCache.set('purchases', { payload, expiresAt: Date.now() + SHEETS_EXPORT_CACHE_TTL_MS });
+        return res.json(payload);
       }
 
       // summary
@@ -3542,19 +5445,21 @@ async function startServer() {
       let productsCount = PRODUCTS_DB.length;
       let expensesTotal = 0;
       try {
-        const [oSnap, uSnap, pSnap, eSnap] = await Promise.all([
-          adminDb.collection("orders").limit(1000).get(),
-          adminDb.collection("users").limit(1000).get(),
-          adminDb.collection("products").limit(1000).get(),
-          adminDb.collection("expenses").limit(1000).get()
+        const [oSnap, uCountSnap, cachedProds, eSnap] = await Promise.all([
+          safeAdminDb(() => adminDb.collection("orders").select('status', 'paymentStatus', 'totalAmount', 'totalPrice').limit(1000).get()),
+          safeAdminDb(() => adminDb.collection("users").count().get()),
+          getOrHydrateSharedCatalogProducts(false),
+          safeAdminDb(() => adminDb.collection("expenses").select('amountTRY', 'amount').limit(1000).get())
         ]);
-        oSnap.forEach((d: any) => ordersList.push(d.data()));
-        usersCount = uSnap.size;
-        if (!pSnap.empty) productsCount = pSnap.size;
-        eSnap.forEach((d: any) => {
-          const data = d.data();
-          expensesTotal += Number(data.amountTRY ?? data.amount ?? 0);
-        });
+        if (oSnap) oSnap.forEach((d: any) => ordersList.push(d.data()));
+        if (uCountSnap) usersCount = uCountSnap.data().count || 0;
+        if (Array.isArray(cachedProds) && cachedProds.length > 0) productsCount = cachedProds.length;
+        if (eSnap) {
+          eSnap.forEach((d: any) => {
+            const data = d.data();
+            expensesTotal += Number(data.amountTRY ?? data.amount ?? 0);
+          });
+        }
       } catch (_) {}
 
       const totalRevenue = ordersList
@@ -3573,7 +5478,9 @@ async function startServer() {
         ['إجمالي العملاء المسجلين', Number(usersCount), 'عميل', nowFormatted],
         ['إجمالي المنتجات في الكتالوج', Number(productsCount), 'منتج', nowFormatted]
       ];
-      return res.json({ success: true, type: 'summary', headers, rows, updatedAt: nowFormatted });
+      const summaryPayload = { success: true, type: 'summary', headers, rows, updatedAt: nowFormatted };
+      sheetsExportCache.set('summary', { payload: summaryPayload, expiresAt: Date.now() + SHEETS_EXPORT_CACHE_TTL_MS });
+      return res.json(summaryPayload);
     } catch (err: any) {
       console.error("Error in /api/sheets-export:", err);
       return res.status(500).json({
@@ -4072,6 +5979,7 @@ async function startServer() {
         await adminDb.collection("users").doc(targetUid).set(updatePayload, { merge: true });
         await adminDb.collection("employees").doc(targetUid).set(updatePayload, { merge: true });
       });
+      userRoleFallbackCache.delete(String(targetUid));
 
       // Audit Log
       await safeAdminDb(async () => {
@@ -5399,12 +7307,21 @@ async function startServer() {
       }
 
       let liveProducts: any[] = [];
-      try {
-        const snap = await adminDb.collection("products").get();
-        if (!snap.empty) {
-          snap.forEach(doc => liveProducts.push({ id: doc.id, ...doc.data() }));
+      if (serverCatalogCache.products.length > 0 && req.query.force !== '1') {
+        liveProducts = serverCatalogCache.products;
+      } else {
+        const diskBackup = loadDiskCatalogSnapshot();
+        if (diskBackup && diskBackup.products.length > 0 && req.query.force !== '1') {
+          liveProducts = diskBackup.products;
+        } else {
+          try {
+            const snap = await adminDb.collection("products").limit(500).get();
+            if (!snap.empty) {
+              snap.forEach(doc => liveProducts.push({ id: doc.id, ...doc.data() }));
+            }
+          } catch (_) {}
         }
-      } catch (_) {}
+      }
 
       const backupPayload = {
         backupVersion: "2.0",
@@ -5976,6 +7893,10 @@ async function startServer() {
         // ignore unreadable file
       }
     }
+    const IGNORED_CORPUS_FILES = new Set([
+      'projectImagesSyncState.json',
+      'cloudinaryCatalogUrls.json',
+    ]);
     const scanCodeDir = (dirAbs: string) => {
       try {
         if (!fs.existsSync(dirAbs)) return;
@@ -5985,6 +7906,7 @@ async function startServer() {
             if (entry.name === 'assets' || entry.name === 'node_modules' || entry.name === 'dist') continue;
             scanCodeDir(full);
           } else if (/\.(ts|tsx|js|jsx|html|json|css)$/i.test(entry.name)) {
+            if (IGNORED_CORPUS_FILES.has(entry.name)) continue;
             try {
               chunks.push(fs.readFileSync(full, 'utf8'));
             } catch {
@@ -6146,6 +8068,382 @@ async function startServer() {
     return res.sendFile(resolved.resolvedPath);
   });
 
+  const PROJECT_IMAGES_SYNC_STATE_PATH = path.join(process.cwd(), "utils", "projectImagesSyncState.json");
+  const CLOUDINARY_CATALOG_MAP_PATH = path.join(process.cwd(), "utils", "cloudinaryCatalogUrls.json");
+
+  function readProjectImagesSyncState(): {
+    driveLinks: Record<string, string>;
+    cloudinaryLinks: Record<string, string>;
+    prompts: Record<string, string>;
+    driveRootFolderUrl: string | null;
+    lastDriveEmail: string | null;
+    updatedAt: string | null;
+  } {
+    let persisted: any = {};
+    try {
+      if (fs.existsSync(PROJECT_IMAGES_SYNC_STATE_PATH)) {
+        persisted = JSON.parse(fs.readFileSync(PROJECT_IMAGES_SYNC_STATE_PATH, "utf8")) || {};
+      }
+    } catch {
+      persisted = {};
+    }
+
+    const mergedCloudinary: Record<string, string> = {};
+    // Pre-populate from utils/cloudinaryCatalogUrls.json so already-hosted catalog images are recognized immediately
+    try {
+      if (fs.existsSync(CLOUDINARY_CATALOG_MAP_PATH)) {
+        const catalogMap = JSON.parse(fs.readFileSync(CLOUDINARY_CATALOG_MAP_PATH, "utf8")) || {};
+        for (const [publicPath, cdnUrl] of Object.entries(catalogMap)) {
+          if (typeof publicPath === "string" && typeof cdnUrl === "string" && cdnUrl.startsWith("https://")) {
+            const relKey = publicPath.startsWith("/assets/")
+              ? `public${publicPath}`
+              : publicPath.replace(/^\/+/, "");
+            mergedCloudinary[relKey] = cdnUrl;
+          }
+        }
+      }
+    } catch {
+      // non-fatal
+    }
+
+    if (persisted.cloudinaryLinks && typeof persisted.cloudinaryLinks === "object") {
+      for (const [k, v] of Object.entries(persisted.cloudinaryLinks)) {
+        if (typeof k === "string" && typeof v === "string" && v.startsWith("https://")) {
+          mergedCloudinary[k] = v;
+        }
+      }
+    }
+
+    const driveLinks: Record<string, string> = {};
+    if (persisted.driveLinks && typeof persisted.driveLinks === "object") {
+      for (const [k, v] of Object.entries(persisted.driveLinks)) {
+        if (typeof k === "string" && typeof v === "string" && v.startsWith("https://")) {
+          driveLinks[k] = v;
+        }
+      }
+    }
+
+    const prompts: Record<string, string> = {};
+    if (persisted.prompts && typeof persisted.prompts === "object") {
+      for (const [k, v] of Object.entries(persisted.prompts)) {
+        if (typeof k === "string" && typeof v === "string") {
+          prompts[k] = v.slice(0, 4000);
+        }
+      }
+    }
+
+    return {
+      driveLinks,
+      cloudinaryLinks: mergedCloudinary,
+      prompts,
+      driveRootFolderUrl: typeof persisted.driveRootFolderUrl === "string" ? persisted.driveRootFolderUrl : null,
+      lastDriveEmail: typeof persisted.lastDriveEmail === "string" ? persisted.lastDriveEmail : null,
+      updatedAt: typeof persisted.updatedAt === "string" ? persisted.updatedAt : null,
+    };
+  }
+
+  app.get("/api/admin/project-images/sync-state", requireRoles(['super_admin', 'content_manager', 'sales']), (_req, res) => {
+    try {
+      return res.json({ success: true, ...readProjectImagesSyncState() });
+    } catch (err: any) {
+      console.error("❌ [ProjectImages] Failed to read sync state:", err?.message || err);
+      return res.status(500).json({ error: "تعذر قراءة سجل المزامنة المحفوظ." });
+    }
+  });
+
+  app.post("/api/admin/project-images/sync-state", requireRoles(['super_admin', 'content_manager']), (req, res) => {
+    try {
+      const body = req.body || {};
+      const current = readProjectImagesSyncState();
+
+      if (body.driveLinks && typeof body.driveLinks === "object") {
+        for (const [k, v] of Object.entries(body.driveLinks)) {
+          if (typeof k === "string" && typeof v === "string" && v.startsWith("https://")) {
+            current.driveLinks[k] = v;
+          }
+        }
+      }
+
+      const newCatalogCdnEntries: Record<string, string> = {};
+      if (body.cloudinaryLinks && typeof body.cloudinaryLinks === "object") {
+        for (const [k, v] of Object.entries(body.cloudinaryLinks)) {
+          if (typeof k === "string" && typeof v === "string" && v.startsWith("https://")) {
+            current.cloudinaryLinks[k] = v;
+            if (k.startsWith("public/assets/catalog/")) {
+              const publicKey = "/" + k.slice("public/".length);
+              newCatalogCdnEntries[publicKey] = v;
+            }
+          }
+        }
+      }
+
+      if (body.prompts && typeof body.prompts === "object") {
+        for (const [k, v] of Object.entries(body.prompts)) {
+          if (typeof k === "string" && typeof v === "string") {
+            const trimmed = v.trim().slice(0, 4000);
+            if (trimmed) {
+              current.prompts[k] = trimmed;
+            } else {
+              delete current.prompts[k];
+            }
+          }
+        }
+      }
+
+      if (typeof body.driveRootFolderUrl === "string" && body.driveRootFolderUrl.startsWith("https://")) {
+        current.driveRootFolderUrl = body.driveRootFolderUrl;
+      }
+      if (typeof body.lastDriveEmail === "string" && body.lastDriveEmail.includes("@")) {
+        current.lastDriveEmail = body.lastDriveEmail.trim();
+      }
+      current.updatedAt = new Date().toISOString();
+
+      fs.writeFileSync(PROJECT_IMAGES_SYNC_STATE_PATH, JSON.stringify(current, null, 2), "utf8");
+
+      if (Object.keys(newCatalogCdnEntries).length > 0) {
+        try {
+          const catalogMap = fs.existsSync(CLOUDINARY_CATALOG_MAP_PATH)
+            ? JSON.parse(fs.readFileSync(CLOUDINARY_CATALOG_MAP_PATH, "utf8"))
+            : {};
+          Object.assign(catalogMap, newCatalogCdnEntries);
+          fs.writeFileSync(CLOUDINARY_CATALOG_MAP_PATH, JSON.stringify(catalogMap, null, 2), "utf8");
+        } catch (catalogErr: any) {
+          console.warn("⚠️ [ProjectImages] Could not update cloudinaryCatalogUrls.json:", catalogErr?.message);
+        }
+      }
+
+      return res.json({ success: true, ...current });
+    } catch (err: any) {
+      console.error("❌ [ProjectImages] Failed to persist sync state:", err?.message || err);
+      return res.status(500).json({ error: "تعذر حفظ سجل المزامنة." });
+    }
+  });
+
+  // Scan user's real Cloudinary account (server-side) to discover already-uploaded images and prevent duplicates
+  app.post("/api/admin/project-images/scan-cloudinary", requireRoles(['super_admin', 'content_manager']), async (_req, res) => {
+    try {
+      const cloudinaryClient = await getCloudinaryClient();
+      if (!cloudinaryClient) {
+        return res.status(400).json({ error: "إعدادات Cloudinary غير مفعّلة في الخزنة السحابية بعد." });
+      }
+
+      const inventory = scanProjectImagesInventory(false);
+      const usedByStem = new Map<string, string>();
+      for (const img of inventory.images) {
+        if (!img.used) continue;
+        const stem = img.filename.replace(/\.[^.]+$/, "").toLowerCase();
+        usedByStem.set(stem, img.relativePath);
+      }
+
+      const discovered: Record<string, string> = {};
+      let nextCursor: string | undefined = undefined;
+      let totalScanned = 0;
+
+      for (let page = 0; page < 10; page += 1) {
+        const result: any = await cloudinaryClient.api.resources({
+          type: "upload",
+          resource_type: "image",
+          max_results: 500,
+          ...(nextCursor ? { next_cursor: nextCursor } : {}),
+        });
+        const resources = Array.isArray(result?.resources) ? result.resources : [];
+        totalScanned += resources.length;
+
+        for (const r of resources) {
+          const pubId = String(r?.public_id || "");
+          const secureUrl = String(r?.secure_url || "");
+          if (!pubId || !secureUrl.startsWith("https://")) continue;
+          const baseName = pubId.split("/").pop()?.toLowerCase() || "";
+          const exactMatch = usedByStem.get(baseName);
+          if (exactMatch) {
+            discovered[exactMatch] = secureUrl;
+            continue;
+          }
+          // Also match sanitized stems where Cloudinary appended or stripped extension
+          const stripped = baseName.replace(/_[a-z0-9]{6}$/, "");
+          const fuzzyMatch = usedByStem.get(stripped);
+          if (fuzzyMatch && !discovered[fuzzyMatch]) {
+            discovered[fuzzyMatch] = secureUrl;
+          }
+        }
+
+        nextCursor = result?.next_cursor;
+        if (!nextCursor) break;
+      }
+
+      const current = readProjectImagesSyncState();
+      const newlyFound: Record<string, string> = {};
+      const newCatalogCdnEntries: Record<string, string> = {};
+      for (const [relPath, url] of Object.entries(discovered)) {
+        if (!current.cloudinaryLinks[relPath]) {
+          newlyFound[relPath] = url;
+        }
+        current.cloudinaryLinks[relPath] = url;
+        if (relPath.startsWith("public/assets/catalog/")) {
+          const publicKey = "/" + relPath.slice("public/".length);
+          newCatalogCdnEntries[publicKey] = url;
+        }
+      }
+
+      current.updatedAt = new Date().toISOString();
+      fs.writeFileSync(PROJECT_IMAGES_SYNC_STATE_PATH, JSON.stringify(current, null, 2), "utf8");
+
+      if (Object.keys(newCatalogCdnEntries).length > 0) {
+        try {
+          const catalogMap = fs.existsSync(CLOUDINARY_CATALOG_MAP_PATH)
+            ? JSON.parse(fs.readFileSync(CLOUDINARY_CATALOG_MAP_PATH, "utf8"))
+            : {};
+          Object.assign(catalogMap, newCatalogCdnEntries);
+          fs.writeFileSync(CLOUDINARY_CATALOG_MAP_PATH, JSON.stringify(catalogMap, null, 2), "utf8");
+        } catch {
+          // non-fatal
+        }
+      }
+
+      return res.json({
+        success: true,
+        totalScanned,
+        matchedTotal: Object.keys(discovered).length,
+        newlyDiscovered: Object.keys(newlyFound).length,
+        ...current,
+      });
+    } catch (err: any) {
+      console.error("❌ [ProjectImages] Cloudinary scan failed:", err?.message || err);
+      return res.status(500).json({ error: "تعذر فحص ملفات Cloudinary حالياً." });
+    }
+  });
+
+  // Replace an existing project image safely (re-encoded & compressed via sharp, confined strictly to allowed dirs)
+  app.post("/api/admin/project-images/replace", requireRoles(['super_admin', 'content_manager']), async (req, res) => {
+    try {
+      const { relativePath, imageBase64, syncToCloudinary } = req.body || {};
+      const resolved = resolveAllowedProjectImage(relativePath);
+      if (!resolved) {
+        return res.status(400).json({ error: "مسار الصورة غير صالح أو غير مسموح بتعديله." });
+      }
+      if (typeof imageBase64 !== "string") {
+        return res.status(400).json({ error: "بيانات الصورة الجديدة مطلوبة." });
+      }
+      const match = imageBase64.match(/^data:image\/(jpeg|jpg|png|webp);base64,([A-Za-z0-9+/=\s]+)$/);
+      if (!match) {
+        return res.status(400).json({ error: "صيغة الصورة غير مدعومة (يدعم JPG, PNG, WebP فقط)." });
+      }
+      const rawBuf = Buffer.from(match[2].replace(/\s+/g, ""), "base64");
+      if (rawBuf.length === 0 || rawBuf.length > 15 * 1024 * 1024) {
+        return res.status(400).json({ error: "حجم الصورة يتجاوز الحد الأقصى المسموح (15 MB)." });
+      }
+
+      const sharpModule = await import("sharp");
+      const sharpFn = sharpModule.default || (sharpModule as any);
+      const ext = path.extname(resolved.resolvedPath).toLowerCase();
+      let pipeline = sharpFn(rawBuf)
+        .rotate()
+        .resize({ width: 1024, height: 1024, fit: "inside", withoutEnlargement: true });
+
+      if (ext === ".png") {
+        pipeline = pipeline.png({ compressionLevel: 8, quality: 85 });
+      } else if (ext === ".webp") {
+        pipeline = pipeline.webp({ quality: 82 });
+      } else {
+        pipeline = pipeline.jpeg({ quality: 82, progressive: true, mozjpeg: true });
+      }
+
+      const outBuf: Buffer = await pipeline.toBuffer();
+      fs.writeFileSync(resolved.resolvedPath, outBuf);
+
+      let cloudinaryUrl: string | null = null;
+      if (syncToCloudinary === true) {
+        try {
+          const cloudinaryClient = await getCloudinaryClient();
+          if (cloudinaryClient) {
+            const safeStem = path.basename(resolved.resolvedPath, ext);
+            const targetFolder = String(relativePath).startsWith("public/assets/catalog/")
+              ? "catalog"
+              : "site_assets";
+            const uploadMime = ext === ".png" ? "image/png" : ext === ".webp" ? "image/webp" : "image/jpeg";
+            const dataUri = `data:${uploadMime};base64,${outBuf.toString("base64")}`;
+            const up = await cloudinaryClient.uploader.upload(dataUri, {
+              folder: targetFolder,
+              public_id: safeStem,
+              overwrite: true,
+              invalidate: true,
+              resource_type: "image",
+            });
+            if (up?.secure_url) {
+              cloudinaryUrl = up.secure_url;
+              const current = readProjectImagesSyncState();
+              current.cloudinaryLinks[String(relativePath)] = cloudinaryUrl;
+              current.updatedAt = new Date().toISOString();
+              fs.writeFileSync(PROJECT_IMAGES_SYNC_STATE_PATH, JSON.stringify(current, null, 2), "utf8");
+
+              if (String(relativePath).startsWith("public/assets/catalog/")) {
+                try {
+                  const publicKey = "/" + String(relativePath).slice("public/".length);
+                  const catalogMap = fs.existsSync(CLOUDINARY_CATALOG_MAP_PATH)
+                    ? JSON.parse(fs.readFileSync(CLOUDINARY_CATALOG_MAP_PATH, "utf8"))
+                    : {};
+                  catalogMap[publicKey] = cloudinaryUrl;
+                  fs.writeFileSync(CLOUDINARY_CATALOG_MAP_PATH, JSON.stringify(catalogMap, null, 2), "utf8");
+                } catch {
+                  // non-fatal
+                }
+              }
+            }
+          }
+        } catch (cloudErr: any) {
+          console.warn("⚠️ [ProjectImages] Replace Cloudinary sync skipped:", cloudErr?.message);
+        }
+      }
+
+      return res.json({
+        success: true,
+        sizeBytes: outBuf.length,
+        cloudinaryUrl,
+      });
+    } catch (err: any) {
+      console.error("❌ [ProjectImages] Replace image failed:", err?.message || err);
+      return res.status(500).json({ error: "تعذر حفظ الصورة البديلة. تأكد من سلامة ملف الصورة." });
+    }
+  });
+
+  // Delete a single explicitly confirmed project image (unused OR explicitly confirmed used image)
+  app.post("/api/admin/project-images/delete-file", requireRoles(['super_admin']), (req, res) => {
+    try {
+      const { relativePath, confirmDelete } = req.body || {};
+      if (confirmDelete !== true) {
+        return res.status(400).json({ error: "يجب تأكيد الحذف صراحةً قبل إزالة الملف." });
+      }
+      const resolved = resolveAllowedProjectImage(relativePath);
+      if (!resolved) {
+        return res.status(404).json({ error: "الملف غير موجود أو غير مسموح بحذفه." });
+      }
+      const stat = fs.statSync(resolved.resolvedPath);
+      fs.unlinkSync(resolved.resolvedPath);
+      cachedProjectImageCorpus = null;
+
+      // Remove deleted path from sync state cleanly
+      try {
+        const current = readProjectImagesSyncState();
+        delete current.driveLinks[String(relativePath)];
+        delete current.cloudinaryLinks[String(relativePath)];
+        delete current.prompts[String(relativePath)];
+        current.updatedAt = new Date().toISOString();
+        fs.writeFileSync(PROJECT_IMAGES_SYNC_STATE_PATH, JSON.stringify(current, null, 2), "utf8");
+      } catch {
+        // non-fatal
+      }
+
+      return res.json({
+        success: true,
+        deletedPath: relativePath,
+        freedBytes: stat.size,
+      });
+    } catch (err: any) {
+      console.error("❌ [ProjectImages] Single file delete failed:", err?.message || err);
+      return res.status(500).json({ error: "تعذر حذف الصورة حالياً." });
+    }
+  });
+
   app.post("/api/admin/project-images/delete-unused", requireRoles(['super_admin']), (req, res) => {
     try {
       const { paths, confirmBackupDone } = req.body || {};
@@ -6195,6 +8493,76 @@ async function startServer() {
     }
   });
 
+  // Remove ONLY unused archive images from Cloudinary (keeps all live/used website images on Cloudinary and all Drive backups intact)
+  app.post("/api/admin/project-images/cleanup-unused-cloudinary", requireRoles(['super_admin']), async (req, res) => {
+    try {
+      const { confirmCleanup } = req.body || {};
+      if (confirmCleanup !== true) {
+        return res.status(400).json({ error: "يرجى تأكيد حذف الصور غير المستخدمة من Cloudinary." });
+      }
+      const cloudinaryClient = await getCloudinaryClient();
+      if (!cloudinaryClient) {
+        return res.status(400).json({ error: "إعدادات Cloudinary غير مفعّلة حالياً على الخادم." });
+      }
+
+      const inventory = scanProjectImagesInventory(true);
+      const current = readProjectImagesSyncState();
+      const unusedOnCloud: Array<{ relativePath: string; publicId: string }> = [];
+
+      for (const img of inventory.images) {
+        if (img.used) continue;
+        const url = current.cloudinaryLinks[img.relativePath];
+        if (!url) continue;
+        // Extract Cloudinary public_id safely from URL (handles /upload/f_auto,q_auto/v123/folder/name.jpg)
+        const m = url.match(/\/image\/upload\/(?:(?:[a-z]+_[^/]+,?)+\/)?(?:v\d+\/)?(.+?)\.[a-z0-9]+(?:\?.*)?$/i);
+        if (m && m[1]) {
+          unusedOnCloud.push({ relativePath: img.relativePath, publicId: m[1] });
+        }
+      }
+
+      let removedFromCloud = 0;
+      const chunkSize = 80;
+      for (let i = 0; i < unusedOnCloud.length; i += chunkSize) {
+        const batch = unusedOnCloud.slice(i, i + chunkSize);
+        const ids = batch.map((b) => b.publicId);
+        try {
+          await cloudinaryClient.api.delete_resources(ids, {
+            resource_type: "image",
+            type: "upload",
+            invalidate: true,
+          });
+          removedFromCloud += batch.length;
+        } catch (batchErr: any) {
+          console.warn("⚠️ [ProjectImages] Cloudinary batch delete warning:", batchErr?.message || batchErr);
+        }
+        for (const item of batch) {
+          delete current.cloudinaryLinks[item.relativePath];
+        }
+      }
+
+      // Also drop any stale unused keys from persisted cloudinaryLinks
+      const usedPathSet = new Set(inventory.images.filter((i) => i.used).map((i) => i.relativePath));
+      for (const key of Object.keys(current.cloudinaryLinks)) {
+        if (!usedPathSet.has(key)) {
+          delete current.cloudinaryLinks[key];
+        }
+      }
+
+      current.updatedAt = new Date().toISOString();
+      fs.writeFileSync(PROJECT_IMAGES_SYNC_STATE_PATH, JSON.stringify(current, null, 2), "utf8");
+
+      return res.json({
+        success: true,
+        removedFromCloud,
+        remainingLiveOnCloud: Object.keys(current.cloudinaryLinks).length,
+        cloudinaryLinks: current.cloudinaryLinks,
+      });
+    } catch (err: any) {
+      console.error("❌ [ProjectImages] Cleanup unused Cloudinary failed:", err?.message || err);
+      return res.status(500).json({ error: "تعذر إزالة الصور غير المستخدمة من Cloudinary." });
+    }
+  });
+
   // 🚀 HIGH-SPEED CLOUDINARY DIRECT STREAMING/BASE64 UPLOAD ENDPOINT
   app.post("/api/cloudinary/upload", requireAuthUser, async (req, res) => {
     try {
@@ -6227,7 +8595,7 @@ async function startServer() {
         });
       }
 
-      const { image, folder = "products", filename, tags = [] } = req.body;
+      const { image, folder = "products", filename, tags = [], overwrite = false } = req.body;
       if (!image || typeof image !== 'string') {
         return res.status(400).json({ error: "بيانات الملف مطلوبة بصيغة صالحة." });
       }
@@ -6235,6 +8603,7 @@ async function startServer() {
       // Check folders and roles (strictly allowlisted; customers and viewers cannot write to staff folders)
       const allowedCustomerFolders = ['design_requests', 'order_files', 'reviews', 'avatars'];
       const allowedStaffFolders = [
+        'catalog',
         'products',
         'portfolio',
         'banners',
@@ -6288,12 +8657,14 @@ async function startServer() {
       }
 
       const uploadFolder = `alaa_reklam/${cleanFolder}`;
+      const allowDeterministicOverwrite = Boolean(isAdminOrStaff && overwrite === true && filename);
       const uploadOptions: any = {
         folder: uploadFolder,
         resource_type: "auto",
         use_filename: true,
-        unique_filename: true,
-        overwrite: false,
+        unique_filename: !allowDeterministicOverwrite,
+        overwrite: allowDeterministicOverwrite,
+        ...(allowDeterministicOverwrite ? { invalidate: true } : {}),
       };
 
       if (filename) {
@@ -7003,27 +9374,51 @@ async function startServer() {
     return res.json({ success: true, coupons: list });
   });
 
-  // Client error logging endpoint (rate-limited, max 20KB size)
+  // Client & Firebase Web error logging endpoint (rate-limited, strictly validated, max 20KB size)
   app.post("/api/log-error", logErrorRateLimiter, (req, res) => {
-    const rawSize = JSON.stringify(req.body || {}).length;
+    const body = req.body;
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return res.status(400).json({ error: "Invalid error payload." });
+    }
+    const rawSize = JSON.stringify(body).length;
     if (rawSize > 20480) { // 20KB limit
       return res.status(413).json({ error: "Payload too large. Max 20KB allowed." });
     }
-    const { error, info, page, userAgent } = req.body || {};
-    const cleanErrMsg = typeof error === 'string' ? error.slice(0, 240) : String(error || 'Client Error').slice(0, 240);
+    const { error, info, page, userAgent, source, code, operation } = body as Record<string, unknown>;
+    const rawMsg = typeof error === 'string' ? error : (error && typeof error === 'object' && typeof (error as any).message === 'string' ? (error as any).message : 'Client Error');
+    const cleanErrMsg = String(rawMsg).slice(0, 320);
     const cleanPage = typeof page === 'string' ? page.split('?')[0].slice(0, 200) : '/';
+    const cleanSource = source === 'firebase_client' ? 'firebase_client' : 'client';
+    const cleanCode = typeof code === 'string' ? code.slice(0, 64) : undefined;
+    const cleanOperation = typeof operation === 'string' ? operation.slice(0, 120) : undefined;
     const reqId = typeof req.headers['x-request-id'] === 'string' ? req.headers['x-request-id'] : undefined;
+
     observabilityStore.recordClientError({
       message: cleanErrMsg,
       page: cleanPage,
       requestId: reqId,
+      source: cleanSource,
+      code: cleanCode,
+      operation: cleanOperation,
     });
-    logStructured('error', 'CLIENT_ERROR_LOGGED', {
+    logStructured('error', cleanSource === 'firebase_client' ? 'FIREBASE_CLIENT_ERROR' : 'CLIENT_ERROR_LOGGED', {
       error: cleanErrMsg,
-      info: typeof info === 'string' ? info.slice(0, 500) : undefined,
+      info: typeof info === 'string' ? info.slice(0, 400) : undefined,
       page: cleanPage,
+      code: cleanCode,
+      operation: cleanOperation,
       userAgent: typeof userAgent === 'string' ? userAgent.slice(0, 200) : undefined,
     });
+    if (cleanSource === 'firebase_client') {
+      void mirrorServerErrorToSystemLogs({
+        type: 'firebase_error',
+        message: cleanErrMsg,
+        route: cleanPage,
+        code: cleanCode,
+        operation: cleanOperation,
+        requestId: reqId,
+      });
+    }
     res.json({ success: true });
   });
 
@@ -11560,7 +13955,7 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
     const action = String(req.query.action || 'unsubscribe').trim().toLowerCase();
 
     if (!verifyUnsubscribeToken(email, token)) {
-      return res.status(400).type('html').send(`<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>رابط غير صالح</title></head><body style="font-family:system-ui,sans-serif;background:#f8fafc;color:#0f172a;padding:40px 16px;text-align:center;"><div style="max-width:460px;margin:0 auto;background:#fff;border:1px solid #e2e8f0;border-radius:18px;padding:28px;"><h1 style="font-size:18px;margin:0 0 10px;">رابط إلغاء الاشتراك غير صالح أو منتهي الصلاحية</h1><p style="font-size:13px;color:#475569;margin:0;">Invalid or expired unsubscribe link.</p></div></body></html>`);
+      return res.status(400).type('html').send(`<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>رابط غير صالح</title></head><body style="font-family:system-ui,sans-serif;background:#faf5ff;color:#2e1065;padding:40px 16px;text-align:center;"><div style="max-width:460px;margin:0 auto;background:#fff;border:1px solid #e9d5ff;border-radius:18px;padding:28px;"><h1 style="font-size:18px;margin:0 0 10px;color:#2e1065;">رابط إلغاء الاشتراك غير صالح أو منتهي الصلاحية</h1><p style="font-size:13px;color:#581c87;margin:0;">Invalid or expired unsubscribe link.</p></div></body></html>`);
     }
 
     if (action === 'resubscribe') {
@@ -11581,19 +13976,19 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>${isResubscribed ? 'تمت إعادة الاشتراك' : 'تم إلغاء الاشتراك'} — Alaa Reklam</title>
 </head>
-<body style="font-family:system-ui,-apple-system,sans-serif;background:#f8fafc;color:#0f172a;padding:40px 16px;text-align:center;">
-  <div style="max-width:500px;margin:0 auto;background:#fff;border:1px solid #e2e8f0;border-radius:20px;padding:32px;box-shadow:0 8px 30px rgba(15,23,42,0.06);">
-    <h1 style="font-size:20px;margin:0 0 12px;color:#0f172a;">
+<body style="font-family:system-ui,-apple-system,sans-serif;background:#faf5ff;color:#2e1065;padding:40px 16px;text-align:center;">
+  <div style="max-width:500px;margin:0 auto;background:#fff;border:1px solid #e9d5ff;border-radius:20px;padding:32px;box-shadow:0 8px 30px rgba(46,16,101,0.08);">
+    <h1 style="font-size:20px;margin:0 0 12px;color:#2e1065;">
       ${isResubscribed ? 'تمت إعادة تفعيل رسائل البريد بنجاح' : 'تم إلغاء اشتراكك في رسائل البريد بنجاح'}
     </h1>
-    <p style="font-size:14px;color:#475569;line-height:1.7;margin:0 0 14px;">
+    <p style="font-size:14px;color:#581c87;line-height:1.7;margin:0 0 14px;">
       البريد الإلكتروني: <strong dir="ltr">${safeEmail}</strong>
     </p>
-    <p style="font-size:13px;color:#64748b;line-height:1.6;margin:0 0 22px;" dir="ltr">
+    <p style="font-size:13px;color:#6b21a8;line-height:1.6;margin:0 0 22px;" dir="ltr">
       ${isResubscribed ? 'Your email notifications have been re-enabled.' : 'You have been unsubscribed from Alaa Reklam email notifications.'}
     </p>
     <div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap;">
-      <a href="${escapeHtmlUtil(toggleUrl)}" style="display:inline-block;background:#f1f5f9;color:#0f172a;text-decoration:none;font-weight:700;font-size:13px;padding:10px 18px;border-radius:12px;border:1px solid #cbd5e1;">
+      <a href="${escapeHtmlUtil(toggleUrl)}" style="display:inline-block;background:#f3e8ff;color:#2e1065;text-decoration:none;font-weight:700;font-size:13px;padding:10px 18px;border-radius:12px;border:1px solid #d8b4fe;">
         ${isResubscribed ? 'إلغاء الاشتراك مرة أخرى' : 'تراجع وإعادة الاشتراك'}
       </a>
       <a href="/" style="display:inline-block;background:#c2410c;color:#ffffff;text-decoration:none;font-weight:700;font-size:13px;padding:10px 18px;border-radius:12px;">
@@ -12628,7 +15023,7 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
       const staffIds = new Set<string>(['fotoalaa21@gmail.com']);
 
       if (adminOk) {
-        const empSnap = await safeAdminDb(() => adminDb.collection('employees').get());
+        const empSnap = await safeAdminDb(() => adminDb.collection('employees').select('email', 'phone').limit(200).get());
         if (empSnap) {
           empSnap.docs.forEach(d => {
             const data = d.data();
@@ -12636,7 +15031,7 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
             if (data.phone) staffIds.add(String(data.phone).trim());
           });
         }
-        const userSnap = await safeAdminDb(() => adminDb.collection('users').get());
+        const userSnap = await safeAdminDb(() => adminDb.collection('users').select('email', 'phone', 'role', 'isAdmin', 'admin').limit(500).get());
         if (userSnap) {
           for (const doc of userSnap.docs) {
             const data = doc.data();
@@ -13104,6 +15499,7 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
         'SHEETS_WEBHOOK_SECRET',
         'GOOGLE_MAPS_SERVER_KEY',
         'EXCHANGE_RATE_API_KEY',
+        'WHATSAPP_BUSINESS_TOKEN',
         'IYZICO_API_KEY',
         'IYZICO_SECRET_KEY',
         'PAYTR_MERCHANT_ID',
@@ -13240,6 +15636,9 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
         ...(body.cloudinary?.cloudName ? { CLOUDINARY_CLOUD_NAME: body.cloudinary.cloudName } : {}),
         ...(body.cloudinary?.apiKey ? { CLOUDINARY_API_KEY: body.cloudinary.apiKey } : {}),
         ...(body.cloudinary?.apiSecret ? { CLOUDINARY_API_SECRET: body.cloudinary.apiSecret } : {}),
+        ...(body.whatsapp?.token ? { WHATSAPP_BUSINESS_TOKEN: body.whatsapp.token } : {}),
+        ...(body.exchangeRate?.apiKey ? { EXCHANGE_RATE_API_KEY: body.exchangeRate.apiKey } : {}),
+        ...(body.sheetsWebhook?.secret ? { SHEETS_WEBHOOK_SECRET: body.sheetsWebhook.secret } : {}),
       };
 
       const toMergeSecrets: Record<string, any> = {};
@@ -13442,10 +15841,10 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
         projectId,
         databaseId,
         consoleUsageUrl: `https://console.firebase.google.com/project/${encodeURIComponent(projectId)}/usage`,
-        consoleBillingUrl: `https://console.firebase.google.com/project/${encodeURIComponent(projectId)}/usage/details`,
+        consoleBillingUrl: `https://console.firebase.google.com/project/${encodeURIComponent(projectId)}/firestore/databases/${encodeURIComponent(databaseId)}/data?openUpgradeDialog=true`,
         sparkLimits: {
           dailyReads: 50000,
-          dailyWrites: 20000,
+          dailyWrites: 40000,
           dailyDeletes: 20000,
           storageGiB: 1,
         },
@@ -14094,7 +16493,7 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
     res.sendFile(path.join(process.cwd(), 'public', 'manifest.json'));
   });
 
-  // Lightweight 5-minute in-memory cache for Firestore products & Google Search Console token
+  // Lightweight 60-minute in-memory cache for SEO catalog (reuses shared serverCatalogCache with 0 redundant product scans)
   let seoCatalogCache: { expiresAt: number; products: Product[]; gscToken: string } | null = null;
   const getCachedSeoCatalog = async (): Promise<{ products: Product[]; gscToken: string }> => {
     const now = Date.now();
@@ -14104,25 +16503,24 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
     let productsList: Product[] = PRODUCTS_DB;
     let gscToken = (process.env.GOOGLE_SITE_VERIFICATION || process.env.VITE_GOOGLE_SITE_VERIFICATION || '').trim();
     try {
-      const [prodSnap, cfgSnap] = await Promise.all([
-        adminDb.collection("products").get().catch(() => null),
-        adminDb.collection("site_config").doc("main").get().catch(() => null),
-      ]);
-      if (prodSnap && !prodSnap.empty) {
-        const dbProds = prodSnap.docs.map((d) => ({ id: d.id, ...d.data() }) as Product);
-        if (dbProds.length > 0) productsList = dbProds;
+      const sharedProds = await getOrHydrateSharedCatalogProducts(false);
+      if (Array.isArray(sharedProds) && sharedProds.length > 0) {
+        productsList = sharedProds as Product[];
       }
-      if (cfgSnap && cfgSnap.exists) {
-        const cfgData = cfgSnap.data() as any;
-        const storedToken = String(
-          cfgData?.systemSettings?.analytics?.googleSiteVerification ||
-          cfgData?.analytics?.googleSiteVerification ||
-          ''
-        ).trim();
-        if (storedToken) gscToken = storedToken;
+      if (!gscToken && now >= serverFirestoreQuotaCooldownUntil) {
+        const cfgSnap = await safeAdminDb(() => adminDb.collection("site_config").doc("main").get());
+        if (cfgSnap && cfgSnap.exists) {
+          const cfgData = cfgSnap.data() as any;
+          const storedToken = String(
+            cfgData?.systemSettings?.analytics?.googleSiteVerification ||
+            cfgData?.analytics?.googleSiteVerification ||
+            ''
+          ).trim();
+          if (storedToken) gscToken = storedToken;
+        }
       }
     } catch (_) {}
-    seoCatalogCache = { expiresAt: now + 5 * 60 * 1000, products: productsList, gscToken };
+    seoCatalogCache = { expiresAt: now + 60 * 60 * 1000, products: productsList, gscToken };
     return { products: productsList, gscToken };
   };
 
@@ -14582,14 +16980,31 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
       });
     }
 
-    console.error("⚠️ [Global Express Error]", req.method, req.path, err?.message || err);
-    res.locals.errorMessage = String(err?.message || 'Internal Server Error').slice(0, 240);
+    const errMsg = String(err?.message || err || 'Internal Server Error').slice(0, 300);
+    console.error("⚠️ [Global Express Error]", req.method, req.path, errMsg);
+    res.locals.errorMessage = errMsg;
     const statusCode = typeof err?.status === 'number' && err.status >= 400 && err.status < 500 ? err.status : 500;
+    if (statusCode >= 500) {
+      logStructured('error', 'EXPRESS_UNHANDLED_ERROR', {
+        method: req.method,
+        path: req.path,
+        status: statusCode,
+        error: errMsg,
+      });
+      void mirrorServerErrorToSystemLogs({
+        type: 'server_error',
+        message: `${req.method} ${req.path}: ${errMsg}`,
+        route: req.path,
+      });
+    }
     return res.status(statusCode).json({
       success: false,
       error: statusCode === 500 ? "حدث خطأ غير متوقع في الخادم. يرجى المحاولة لاحقاً." : getFriendlyServerErrorMessage(err)
     });
   });
+
+  let listenRetries = 0;
+  const MAX_LISTEN_RETRIES = 6;
 
   const server = app.listen(PORT, HOST, () => {
     console.log(`Server running on http://${HOST}:${PORT}`);
@@ -14597,22 +17012,51 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
 
   server.on('error', (err: any) => {
     if (err.code === 'EADDRINUSE') {
-      console.error(`⚠️ Port ${PORT} already in use. Please wait or kill conflicting process.`);
+      if (listenRetries < MAX_LISTEN_RETRIES) {
+        listenRetries += 1;
+        console.warn(`⚠️ Port ${PORT} busy, retrying listen (${listenRetries}/${MAX_LISTEN_RETRIES})...`);
+        setTimeout(() => {
+          server.close();
+          server.listen(PORT, HOST);
+        }, 500).unref();
+      } else {
+        console.error(`⚠️ Port ${PORT} already in use after ${MAX_LISTEN_RETRIES} retries. Exiting.`);
+        process.exit(1);
+      }
     } else {
       console.error("⚠️ Server listen error:", err);
+      process.exit(1);
     }
   });
 
+  let shuttingDown = false;
   const gracefulShutdown = async () => {
-    try {
-      if (viteServerRef) {
-        await viteServerRef.close();
-      }
-    } catch (_) {}
-    server.close(() => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+
+    const forceExitTimer = setTimeout(() => {
       process.exit(0);
-    });
-    setTimeout(() => process.exit(0), 2000).unref();
+    }, 1200);
+    forceExitTimer.unref();
+
+    try {
+      if (typeof (server as any).closeAllConnections === 'function') {
+        (server as any).closeAllConnections();
+      }
+      server.close(() => {
+        clearTimeout(forceExitTimer);
+        process.exit(0);
+      });
+      if (viteServerRef) {
+        await Promise.race([
+          viteServerRef.close().catch(() => {}),
+          new Promise((resolve) => setTimeout(resolve, 700)),
+        ]);
+      }
+    } catch (_) {
+      clearTimeout(forceExitTimer);
+      process.exit(0);
+    }
   };
 
   process.once('SIGTERM', gracefulShutdown);

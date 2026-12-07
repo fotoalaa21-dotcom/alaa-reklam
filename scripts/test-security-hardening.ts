@@ -23,6 +23,7 @@ import {
 import { recalculateOrderSecurity, calculateSecureItemPrice } from '../utils/priceSecurity';
 import { assertNoSecretsInPublicConfig, sanitizePublicSettings, validateTurkishIban } from '../utils/paymentSecurity';
 import { sanitizeDataForAI } from '../utils/aiSecurity';
+import { detectDeviceLanguage, toLatinDigits } from '../utils/localeFormat';
 import type { CartItem, Product } from '../types';
 
 let passed = 0;
@@ -361,6 +362,19 @@ runTest('Security Audit Hardening: Trusted attachment URL filter, contact-submit
   assert.equal(serverSrc.includes('sanitizeTrustedAttachmentUrl(rawAtt.url)'), true, 'Contact attachments must restrict external URLs to trusted hosts');
   assert.equal(serverSrc.includes('keyRotatedAt'), true, 'API vault must record per-key rotation timestamps');
   assert.doesNotMatch(rules, /getUserRole\(\)\s+in\s+\[[^\]]*'admin'/, 'Non-canonical admin role must not appear in getUserRole() allowlists');
+  assert.match(
+    rules,
+    /match\s+\/system_logs\/\{logId\}\s*\{[\s\S]*?isValidId\(logId\)[\s\S]*?request\.resource\.data\.keys\(\)\.hasOnly\(/,
+    'system_logs rule must enforce isValidId(logId) and strict field allowlist'
+  );
+});
+
+runTest('Locale Hardening: Enforces Latin digits (0-9) and safe default language detection', () => {
+  assert.equal(toLatinDigits('١٢٣٤٥٦٧٨٩٠'), '1234567890');
+  assert.equal(toLatinDigits('السعر: ٢٥٠.٥٠ ليرة'), 'السعر: 250.50 ليرة');
+  assert.equal(toLatinDigits('۲۰۲۶-۱۲-۰۶'), '2026-12-06');
+  const detected = detectDeviceLanguage();
+  assert.equal(['ar', 'tr', 'en'].includes(detected), true);
 });
 
 console.log(`\n📊 Security Test Summary: ${passed} passed, ${failed} failed.`);

@@ -38,43 +38,26 @@ export const HomePortfolioShowcase: React.FC<HomePortfolioShowcaseProps> = ({ la
 
   const items = useMemo<PortfolioItem[]>(() => {
     // 1. Prioritize real uploaded items from Firestore 'portfolio' collection
-    if (liveItems.length >= 4) return liveItems;
+    if (liveItems.length > 0) return liveItems;
 
-    // 2. Check custom CMS items (skip untouched legacy 2-item Unsplash starters)
+    // 2. Fallback to custom CMS items only if portfolio collection was emptied
     const cmsItems = Array.isArray(siteConfig?.portfolio?.items)
       ? siteConfig.portfolio.items.filter((it: any) => !isLegacyStarterCmsItem(it))
       : [];
 
-    const customPool: PortfolioItem[] = [
-      ...liveItems,
-      ...cmsItems.map((it: any, idx: number) => ({
-        id: it.id || `cms-port-${idx}`,
-        titleAr: it.titleAr || '',
-        titleTr: it.titleTr || it.titleAr || '',
-        descAr: it.descAr || '',
-        descTr: it.descTr || it.descAr || '',
-        imageUrl: it.imageUrl || DEFAULT_PORTFOLIO_ITEMS[idx % DEFAULT_PORTFOLIO_ITEMS.length].imageUrl,
-        category: it.category || 'signage',
-        tags: Array.isArray(it.tags) ? it.tags : [],
-        featured: Boolean(it.featured ?? idx < 3),
-        clientName: it.clientName || '',
-        createdAt: it.createdAt || new Date().toISOString().slice(0, 10),
-      })),
-    ];
-
-    if (customPool.length >= 4) return customPool;
-
-    // 3. Pad with curated showcase items so the 3-card auto-carousel is always full & balanced
-    const seenIds = new Set(customPool.map((p) => p.id));
-    const padded = [...customPool];
-    for (const def of DEFAULT_PORTFOLIO_ITEMS) {
-      if (!seenIds.has(def.id)) {
-        padded.push(def);
-        seenIds.add(def.id);
-      }
-      if (padded.length >= 6) break;
-    }
-    return padded;
+    return cmsItems.map((it: any, idx: number) => ({
+      id: it.id || `cms-port-${idx}`,
+      titleAr: it.titleAr || '',
+      titleTr: it.titleTr || it.titleAr || '',
+      descAr: it.descAr || '',
+      descTr: it.descTr || it.descAr || '',
+      imageUrl: it.imageUrl || DEFAULT_PORTFOLIO_ITEMS[idx % DEFAULT_PORTFOLIO_ITEMS.length].imageUrl,
+      category: it.category || 'signage',
+      tags: Array.isArray(it.tags) ? it.tags : [],
+      featured: Boolean(it.featured ?? idx < 3),
+      clientName: it.clientName || '',
+      createdAt: it.createdAt || new Date().toISOString().slice(0, 10),
+    }));
   }, [liveItems, siteConfig?.portfolio?.items]);
 
   const displayItems = useMemo(() => items.slice(0, 10), [items]);

@@ -9,6 +9,7 @@ export type MasterSettingsSubTabId =
   | 'alerts'
   | 'printer'
   | 'backup'
+  | 'migration'
   | 'errors';
 
 export type AdminProductSubViewId =
@@ -204,6 +205,18 @@ export const ADMIN_SEARCH_INDEX: AdminSearchEntry[] = [
     categoryAr: 'إعدادات الماستر',
     categoryTr: 'Master Ayarlar',
     keywords: ['نسخ احتياطي', 'نسخة', 'كاش', 'تفريغ', 'باك اب', 'backup', 'json', 'cache', 'yedek'],
+  },
+  {
+    id: 'master_migration',
+    tab: 'system_settings',
+    masterSubTab: 'migration',
+    permission: 'settings.write',
+    icon: 'fa-server',
+    titleAr: 'الماستر: جاهزية النقل والاستضافة الخارجية',
+    titleTr: 'Master: Taşıma Hazırlığı & Harici Sunucu',
+    categoryAr: 'إعدادات الماستر',
+    categoryTr: 'Master Ayarlar',
+    keywords: ['نقل', 'استضافة', 'سيرفر خارجي', 'دومين', 'cloud run', 'vps', 'firebase', 'migration', 'hosting', 'domain', 'tasima'],
   },
   {
     id: 'master_purge_test',

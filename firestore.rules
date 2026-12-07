@@ -322,12 +322,36 @@ service cloud.firestore {
     // 15. System Audit Logs (Strictly Super Admin read, Authenticated error logging, Immutable)
     match /system_logs/{logId} {
       allow read: if isSuperAdmin();
-      allow create: if isStaff() || (
-        isAuthenticated()
-        && request.resource.data.keys().size() <= 20
-        && request.resource.data.message is string
-        && request.resource.data.message.size() <= 2000
-        && (!('resolved' in request.resource.data) || request.resource.data.resolved == false)
+      allow create: if isValidId(logId) && (
+        isStaff() || (
+          isAuthenticated()
+          && request.resource.data.keys().hasAll(['id', 'type', 'message', 'timestamp'])
+          && request.resource.data.keys().hasOnly([
+            'id', 'type', 'message', 'friendlyMessage', 'errorName', 'stack',
+            'componentStack', 'url', 'pathname', 'userAgent', 'userId',
+            'userEmail', 'userName', 'timestamp', 'resolved', 'metadata'
+          ])
+          && request.resource.data.type in [
+            'critical_error', 'unhandled_rejection', 'global_error', 'api_error',
+            'react_error', 'page_404', 'firebase_error', 'server_error'
+          ]
+          && request.resource.data.message is string
+          && request.resource.data.message.size() <= 2000
+          && request.resource.data.timestamp is string
+          && request.resource.data.timestamp.size() <= 64
+          && (!('friendlyMessage' in request.resource.data) || (request.resource.data.friendlyMessage is string && request.resource.data.friendlyMessage.size() <= 500))
+          && (!('errorName' in request.resource.data) || (request.resource.data.errorName is string && request.resource.data.errorName.size() <= 120))
+          && (!('stack' in request.resource.data) || (request.resource.data.stack is string && request.resource.data.stack.size() <= 4000))
+          && (!('componentStack' in request.resource.data) || (request.resource.data.componentStack is string && request.resource.data.componentStack.size() <= 4000))
+          && (!('url' in request.resource.data) || (request.resource.data.url is string && request.resource.data.url.size() <= 1000))
+          && (!('pathname' in request.resource.data) || (request.resource.data.pathname is string && request.resource.data.pathname.size() <= 500))
+          && (!('userAgent' in request.resource.data) || (request.resource.data.userAgent is string && request.resource.data.userAgent.size() <= 500))
+          && (!('userEmail' in request.resource.data) || (request.resource.data.userEmail is string && request.resource.data.userEmail.size() <= 320))
+          && (!('userName' in request.resource.data) || (request.resource.data.userName is string && request.resource.data.userName.size() <= 200))
+          && (!('metadata' in request.resource.data) || (request.resource.data.metadata is map && request.resource.data.metadata.keys().size() <= 15))
+          && (!('resolved' in request.resource.data) || request.resource.data.resolved == false)
+          && (!('userId' in request.resource.data) || request.resource.data.userId == null || request.resource.data.userId == request.auth.uid)
+        )
       );
       allow update: if isSuperAdmin();
       allow delete: if false;

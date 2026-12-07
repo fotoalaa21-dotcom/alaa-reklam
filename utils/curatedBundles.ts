@@ -1,7 +1,13 @@
 import { CuratedBundle, Product, CartItem } from '../types';
 import { db } from '../firebase';
-import { collection, doc, setDoc, deleteDoc, onSnapshot, getDocs, query, limit } from 'firebase/firestore';
-import { isFirestoreQuotaError, isFirestoreQuotaExhaustedNow, warnFirestoreQuotaOnce } from '../firebaseService';
+import { collection, doc, setDoc, deleteDoc, getDocs, query, limit } from 'firebase/firestore';
+import {
+  isFirestoreQuotaError,
+  isFirestoreQuotaExhaustedNow,
+  warnFirestoreQuotaOnce,
+  fetchStorefrontPublicCache,
+  pushStorefrontMetaSnapshotToServer
+} from '../firebaseService';
 
 export const BUNDLES_COLLECTION = 'curated_bundles';
 export const LOCAL_BUNDLES_KEY = 'alaa_curated_bundles_cache';
@@ -94,57 +100,68 @@ export function getLocalBundles(): CuratedBundle[] {
 
 let cachedCuratedBundles: CuratedBundle[] | null = null;
 const curatedBundlesSubscribers = new Set<(bundles: CuratedBundle[]) => void>();
-let sharedCuratedBundlesUnsub: (() => void) | null = null;
+let hasCuratedBundlesSynced = false;
+let curatedBundlesSyncInFlight = false;
 
-function ensureSharedCuratedBundlesListener() {
-  if (sharedCuratedBundlesUnsub) return;
-  if (isFirestoreQuotaExhaustedNow()) {
-    const fallback = cachedCuratedBundles ?? getLocalBundles();
-    curatedBundlesSubscribers.forEach((cb) => cb(fallback));
-    return;
-  }
+function broadcastCuratedBundlesLocally(bundles: CuratedBundle[], syncServer = false) {
+  const sorted = [...bundles].sort((a, b) => (a.order || 99) - (b.order || 99));
+  cachedCuratedBundles = sorted;
+  hasCuratedBundlesSynced = true;
   try {
-    const colRef = query(collection(db, BUNDLES_COLLECTION), limit(50));
-    sharedCuratedBundlesUnsub = onSnapshot(
-      colRef,
-      (snapshot) => {
-        if (!snapshot.empty) {
-          const bundles: CuratedBundle[] = [];
-          snapshot.forEach((docSnap) => {
-            bundles.push({ ...docSnap.data(), id: docSnap.id } as CuratedBundle);
-          });
-          bundles.sort((a, b) => (a.order || 99) - (b.order || 99));
-          cachedCuratedBundles = bundles;
-          try {
-            localStorage.setItem(LOCAL_BUNDLES_KEY, JSON.stringify(bundles));
-          } catch (_) {}
-          curatedBundlesSubscribers.forEach((cb) => cb(bundles));
-        } else {
-          cachedCuratedBundles = [];
-          try {
-            localStorage.removeItem(LOCAL_BUNDLES_KEY);
-          } catch (_) {}
-          curatedBundlesSubscribers.forEach((cb) => cb([]));
-        }
-      },
-      (err) => {
-        sharedCuratedBundlesUnsub = null;
-        if (isFirestoreQuotaError(err)) {
-          warnFirestoreQuotaOnce('curated_bundles');
-        } else {
-          console.warn('Firestore curated bundles listener warning:', err);
-        }
-        const fallback = cachedCuratedBundles ?? getLocalBundles();
-        curatedBundlesSubscribers.forEach((cb) => cb(fallback));
-      }
-    );
-  } catch (e) {
-    console.warn('Failed to attach bundles listener:', e);
+    if (sorted.length > 0) {
+      localStorage.setItem(LOCAL_BUNDLES_KEY, JSON.stringify(sorted));
+    } else {
+      localStorage.removeItem(LOCAL_BUNDLES_KEY);
+    }
+  } catch (_) {}
+  curatedBundlesSubscribers.forEach((cb) => cb(sorted));
+  if (syncServer) {
+    void pushStorefrontMetaSnapshotToServer({ curatedBundles: sorted });
   }
 }
 
+function ensureSharedCuratedBundlesHydrated() {
+  if (hasCuratedBundlesSynced || curatedBundlesSyncInFlight) return;
+  curatedBundlesSyncInFlight = true;
+  (async () => {
+    try {
+      // Layer 1: Shared server public cache (0 Firestore reads across all visitors)
+      const serverMeta = await fetchStorefrontPublicCache(false);
+      if (Array.isArray(serverMeta.curatedBundles)) {
+        broadcastCuratedBundlesLocally(serverMeta.curatedBundles as CuratedBundle[], false);
+        return;
+      }
+
+      if (isFirestoreQuotaExhaustedNow()) {
+        const fallback = cachedCuratedBundles ?? getLocalBundles();
+        curatedBundlesSubscribers.forEach((cb) => cb(fallback));
+        return;
+      }
+
+      // Layer 2: Single bounded one-time getDocs only if server cache is cold
+      const colRef = query(collection(db, BUNDLES_COLLECTION), limit(50));
+      const snapshot = await getDocs(colRef);
+      const bundles: CuratedBundle[] = [];
+      snapshot.forEach((docSnap) => {
+        bundles.push({ ...docSnap.data(), id: docSnap.id } as CuratedBundle);
+      });
+      broadcastCuratedBundlesLocally(bundles, true);
+    } catch (err) {
+      if (isFirestoreQuotaError(err)) {
+        warnFirestoreQuotaOnce('curated_bundles');
+      } else {
+        console.warn('Firestore curated bundles fetch warning:', err);
+      }
+      const fallback = cachedCuratedBundles ?? getLocalBundles();
+      curatedBundlesSubscribers.forEach((cb) => cb(fallback));
+    } finally {
+      curatedBundlesSyncInFlight = false;
+    }
+  })();
+}
+
 /**
- * Shared real-time listener for curated bundles from Firestore (0 redundant reads across product pages)
+ * Shared zero-quota listener for curated bundles (server cache first, 0 Firestore reads for visitors)
  */
 export function listenToCuratedBundles(callback: (bundles: CuratedBundle[]) => void): () => void {
   const initial = cachedCuratedBundles ?? getLocalBundles();
@@ -152,14 +169,14 @@ export function listenToCuratedBundles(callback: (bundles: CuratedBundle[]) => v
     callback(initial);
   }
   curatedBundlesSubscribers.add(callback);
-  ensureSharedCuratedBundlesListener();
+  ensureSharedCuratedBundlesHydrated();
   return () => {
     curatedBundlesSubscribers.delete(callback);
   };
 }
 
 /**
- * Save / Update a curated bundle in Firestore and local storage
+ * Save / Update a curated bundle in Firestore, local cache, and shared server cache
  */
 export async function saveCuratedBundleToFirestore(bundle: CuratedBundle): Promise<void> {
   const bundleDoc = doc(db, BUNDLES_COLLECTION, bundle.id);
@@ -169,30 +186,25 @@ export async function saveCuratedBundleToFirestore(bundle: CuratedBundle): Promi
   };
   await setDoc(bundleDoc, data, { merge: true });
 
-  // Update local cache
-  try {
-    const existing = getLocalBundles();
-    const idx = existing.findIndex(b => b.id === bundle.id);
-    if (idx >= 0) {
-      existing[idx] = bundle;
-    } else {
-      existing.push(bundle);
-    }
-    localStorage.setItem(LOCAL_BUNDLES_KEY, JSON.stringify(existing));
-  } catch (_) {}
+  const existing = [...(cachedCuratedBundles ?? getLocalBundles())];
+  const idx = existing.findIndex(b => b.id === bundle.id);
+  if (idx >= 0) {
+    existing[idx] = bundle;
+  } else {
+    existing.push(bundle);
+  }
+  broadcastCuratedBundlesLocally(existing, true);
 }
 
 /**
- * Delete a curated bundle from Firestore and local storage
+ * Delete a curated bundle from Firestore, local cache, and shared server cache
  */
 export async function deleteCuratedBundleFromFirestore(bundleId: string): Promise<void> {
   const bundleDoc = doc(db, BUNDLES_COLLECTION, bundleId);
   await deleteDoc(bundleDoc);
 
-  try {
-    const existing = getLocalBundles().filter(b => b.id !== bundleId);
-    localStorage.setItem(LOCAL_BUNDLES_KEY, JSON.stringify(existing));
-  } catch (_) {}
+  const existing = (cachedCuratedBundles ?? getLocalBundles()).filter(b => b.id !== bundleId);
+  broadcastCuratedBundlesLocally(existing, true);
 }
 
 /**

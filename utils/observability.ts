@@ -6,9 +6,14 @@
  * - Automated 5xx error-spike detector with anti-storm cooldown
  */
 
+import fs from 'fs';
+import path from 'path';
+
 export type LogLevel = 'info' | 'warn' | 'error' | 'critical';
 
 export type WebVitalName = 'LCP' | 'CLS' | 'INP' | 'FCP' | 'TTFB';
+
+export type ErrorLogSource = 'server' | 'firebase_admin' | 'firebase_client' | 'client';
 
 export interface WebVitalSample {
   name: WebVitalName;
@@ -33,7 +38,10 @@ export interface RecentServerError {
   status: number;
   durationMs: number;
   message?: string;
-  source?: 'server' | 'client';
+  source?: ErrorLogSource;
+  code?: string;
+  operation?: string;
+  severity?: 'warn' | 'error' | 'critical';
 }
 
 export interface ErrorSpikeEvent {
@@ -66,6 +74,18 @@ const VITAL_GOOD_THRESHOLD: Record<WebVitalName, number> = {
 
 const SENSITIVE_KEY_PATTERN = /(pass(word)?|secret|token|auth(orization)?|cookie|api[-_]?key|private[-_]?key|iban|card|cvv)/i;
 
+export function sanitizeLogMessage(input: unknown, maxLen = 320): string {
+  const raw = typeof input === 'string' ? input : String(input ?? '');
+  const masked = raw
+    .replace(/Bearer\s+[A-Za-z0-9\-._~+/]+=*/gi, 'Bearer [REDACTED]')
+    .replace(/eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g, '[REDACTED_JWT]')
+    .replace(/AIza[0-9A-Za-z_-]{20,}/g, 'AIza[REDACTED]')
+    .replace(/\b(?:sk|pk|whsec|re)_[a-zA-Z0-9_-]{12,}\b/g, '[REDACTED_KEY]')
+    .replace(/\b\d{8,12}:[A-Za-z0-9_-]{25,}\b/g, '[REDACTED_BOT_TOKEN]')
+    .replace(/([?&](?:key|api_key|token|secret|password|auth)=)[^&\s]+/gi, '$1[REDACTED]');
+  return masked.length > maxLen ? `${masked.slice(0, maxLen)}…` : masked;
+}
+
 /**
  * Recursively redacts sensitive fields before writing structured logs.
  */
@@ -73,7 +93,7 @@ export function redactSensitiveData(input: unknown, depth = 0): unknown {
   if (depth > 4) return '[TRUNCATED]';
   if (input === null || input === undefined) return input;
   if (typeof input === 'string') {
-    return input.length > 500 ? `${input.slice(0, 500)}…` : input;
+    return sanitizeLogMessage(input, 500);
   }
   if (typeof input !== 'object') return input;
 
@@ -198,6 +218,7 @@ export interface ObservabilityStoreOptions {
   spikeWindowMs?: number;
   spikeThreshold?: number;
   spikeCooldownMs?: number;
+  persistFilePath?: string;
 }
 
 export class ObservabilityStore {
@@ -208,6 +229,7 @@ export class ObservabilityStore {
   private readonly spikeWindowMs: number;
   private readonly spikeThreshold: number;
   private readonly spikeCooldownMs: number;
+  private readonly persistFilePath?: string;
 
   private apiSamples: ApiMetricSample[] = [];
   private recentErrors: RecentServerError[] = [];
@@ -218,6 +240,7 @@ export class ObservabilityStore {
   private total4xx = 0;
   private total5xx = 0;
   private totalClientErrors = 0;
+  private totalFirebaseErrors = 0;
 
   private routeStats = new Map<
     string,
@@ -234,6 +257,52 @@ export class ObservabilityStore {
     this.spikeWindowMs = options.spikeWindowMs ?? 5 * 60 * 1000; // 5 minutes
     this.spikeThreshold = options.spikeThreshold ?? 5; // 5 server errors in 5 min
     this.spikeCooldownMs = options.spikeCooldownMs ?? 15 * 60 * 1000; // 15 min cooldown
+    this.persistFilePath = options.persistFilePath;
+    if (this.persistFilePath) {
+      this.loadPersistedErrors();
+    }
+  }
+
+  private loadPersistedErrors(): void {
+    if (!this.persistFilePath) return;
+    try {
+      if (fs.existsSync(this.persistFilePath)) {
+        const raw = fs.readFileSync(this.persistFilePath, 'utf-8');
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed?.recentErrors)) {
+          this.recentErrors = parsed.recentErrors.slice(0, this.maxRecentErrors);
+          this.total5xx = Number(parsed.total5xx) || 0;
+          this.totalClientErrors = Number(parsed.totalClientErrors) || 0;
+          this.totalFirebaseErrors = Number(parsed.totalFirebaseErrors) || 0;
+        }
+      }
+    } catch (_) {}
+  }
+
+  private persistErrorsToDisk(): void {
+    if (!this.persistFilePath) return;
+    try {
+      const dir = path.dirname(this.persistFilePath);
+      if (!fs.existsSync(dir)) {
+        fs.mkdirSync(dir, { recursive: true });
+      }
+      const payload = JSON.stringify({
+        updatedAt: new Date().toISOString(),
+        total5xx: this.total5xx,
+        totalClientErrors: this.totalClientErrors,
+        totalFirebaseErrors: this.totalFirebaseErrors,
+        recentErrors: this.recentErrors.slice(0, this.maxRecentErrors),
+      });
+      fs.writeFileSync(this.persistFilePath, payload, 'utf-8');
+    } catch (_) {}
+  }
+
+  private pushRecentError(entry: RecentServerError): void {
+    this.recentErrors.unshift(entry);
+    if (this.recentErrors.length > this.maxRecentErrors) {
+      this.recentErrors.length = this.maxRecentErrors;
+    }
+    this.persistErrorsToDisk();
   }
 
   recordApiRequest(params: {
@@ -278,19 +347,19 @@ export class ObservabilityStore {
 
     let spikeTriggered: ErrorSpikeEvent | null = null;
     if (status >= 500) {
-      this.recentErrors.unshift({
+      this.pushRecentError({
         timestamp: new Date(nowMs).toISOString(),
         requestId: params.requestId,
         method,
         route,
         status,
         durationMs,
-        message: params.errorMessage ? String(params.errorMessage).slice(0, 240) : `HTTP ${status} on ${method} ${route}`,
+        message: params.errorMessage
+          ? sanitizeLogMessage(String(params.errorMessage), 300)
+          : `HTTP ${status} on ${method} ${route}`,
         source: 'server',
+        severity: 'error',
       });
-      if (this.recentErrors.length > this.maxRecentErrors) {
-        this.recentErrors.pop();
-      }
 
       this.recent5xxTimestamps.push(nowMs);
       const cutoff = nowMs - this.spikeWindowMs;
@@ -323,28 +392,78 @@ export class ObservabilityStore {
     this.vitals.set(sample.name, list);
   }
 
-  recordClientError(details?: { message?: string; page?: string; requestId?: string; nowMs?: number }): void {
-    this.totalClientErrors += 1;
+  recordServerOrFirebaseError(details: {
+    source: ErrorLogSource;
+    message: string;
+    route?: string;
+    method?: string;
+    code?: string;
+    operation?: string;
+    status?: number;
+    requestId?: string;
+    severity?: 'warn' | 'error' | 'critical';
+    nowMs?: number;
+  }): void {
+    const nowMs = details.nowMs ?? Date.now();
+    if (details.source === 'firebase_admin' || details.source === 'firebase_client') {
+      this.totalFirebaseErrors += 1;
+    } else if (details.source === 'server') {
+      this.total5xx += 1;
+    } else if (details.source === 'client') {
+      this.totalClientErrors += 1;
+    }
+
+    this.pushRecentError({
+      timestamp: new Date(nowMs).toISOString(),
+      requestId: details.requestId || `${details.source === 'firebase_admin' ? 'fb' : 'srv'}_${Math.random().toString(36).slice(2, 8)}`,
+      method: details.method || (details.source === 'firebase_admin' ? 'FIREBASE_ADMIN' : details.source === 'firebase_client' ? 'FIREBASE_WEB' : 'SERVER'),
+      route: normalizeRoutePath(details.route || '/'),
+      status: details.status ?? 500,
+      durationMs: 0,
+      message: sanitizeLogMessage(String(details.message || 'Unexpected error'), 320),
+      source: details.source,
+      code: details.code ? String(details.code).slice(0, 64) : undefined,
+      operation: details.operation ? String(details.operation).slice(0, 120) : undefined,
+      severity: details.severity || 'error',
+    });
+  }
+
+  recordClientError(details?: {
+    message?: string;
+    page?: string;
+    requestId?: string;
+    source?: ErrorLogSource;
+    code?: string;
+    operation?: string;
+    nowMs?: number;
+  }): void {
+    const src: ErrorLogSource = details?.source === 'firebase_client' ? 'firebase_client' : 'client';
+    if (src === 'firebase_client') {
+      this.totalFirebaseErrors += 1;
+    } else {
+      this.totalClientErrors += 1;
+    }
     if (details && (details.message || details.page)) {
       const nowMs = details.nowMs ?? Date.now();
-      this.recentErrors.unshift({
+      this.pushRecentError({
         timestamp: new Date(nowMs).toISOString(),
-        requestId: details.requestId || `cli_${Math.random().toString(36).slice(2, 8)}`,
-        method: 'CLIENT',
+        requestId: details.requestId || `${src === 'firebase_client' ? 'fbc' : 'cli'}_${Math.random().toString(36).slice(2, 8)}`,
+        method: src === 'firebase_client' ? 'FIREBASE_WEB' : 'CLIENT',
         route: normalizeRoutePath(details.page || '/'),
         status: 0,
         durationMs: 0,
-        message: String(details.message || 'Client runtime error').slice(0, 240),
-        source: 'client',
+        message: sanitizeLogMessage(String(details.message || 'Client runtime error'), 320),
+        source: src,
+        code: details.code ? String(details.code).slice(0, 64) : undefined,
+        operation: details.operation ? String(details.operation).slice(0, 120) : undefined,
+        severity: 'error',
       });
-      if (this.recentErrors.length > this.maxRecentErrors) {
-        this.recentErrors.pop();
-      }
     }
   }
 
   clearRecentErrors(): void {
     this.recentErrors = [];
+    this.persistErrorsToDisk();
   }
 
   getSnapshot(extra?: { release?: string; uptimeSec?: number }) {
@@ -404,6 +523,7 @@ export class ObservabilityStore {
         totalRequests: this.totalRequests,
         total4xx: this.total4xx,
         total5xx: this.total5xx,
+        totalFirebaseErrors: this.totalFirebaseErrors,
         errorRate5xxPct: errorRatePct,
         clientErrorReports: this.totalClientErrors,
         windowSize: durations.length,

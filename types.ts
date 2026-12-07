@@ -1117,7 +1117,7 @@ export interface Employee {
 
 export interface SystemLog {
   id: string;
-  type: 'critical_error' | 'unhandled_rejection' | 'global_error' | 'api_error' | 'react_error' | 'page_404';
+  type: 'critical_error' | 'unhandled_rejection' | 'global_error' | 'api_error' | 'react_error' | 'page_404' | 'firebase_error' | 'server_error';
   message: string;
   friendlyMessage?: string;
   errorName?: string;

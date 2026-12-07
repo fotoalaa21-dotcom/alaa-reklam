@@ -1261,12 +1261,10 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
 
   // Setup real-time Firestore listeners
   useEffect(() => {
-    // Setup real-time listeners for Firestore (users only if admin)
+    // Seed local profile state with currentUser (avoids 120-doc users listener on profile visits)
     let unsubUsers = () => {};
-    if (currentUser?.isAdmin) {
-      unsubUsers = listenToUsers((updatedUsers) => {
-        setUsers(updatedUsers);
-      });
+    if (currentUser) {
+      setUsers((prev) => (prev.length > 0 ? prev : [currentUser]));
     }
 
     let unsubOrders = () => {};

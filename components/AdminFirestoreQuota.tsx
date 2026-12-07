@@ -5,6 +5,7 @@ import {
   FirestoreQuotaControls,
   setFirestoreQuotaControlsLocal,
 } from '../firebaseService';
+import { formatNumberLatin, formatTimeLatin } from '../utils/localeFormat';
 
 interface AdminFirestoreQuotaProps {
   lang: Lang;
@@ -211,7 +212,7 @@ export const AdminFirestoreQuota: React.FC<AdminFirestoreQuotaProps> = ({ lang, 
                 <>
                   <span aria-hidden="true">·</span>
                   <span className="tabular-nums">
-                    {new Date(report.checkedAt).toLocaleTimeString(isAr ? 'ar-EG' : 'tr-TR')}
+                    {formatTimeLatin(report.checkedAt, lang)}
                   </span>
                 </>
               )}
@@ -259,7 +260,7 @@ export const AdminFirestoreQuota: React.FC<AdminFirestoreQuotaProps> = ({ lang, 
           <div className="p-4 rounded-xl bg-slate-50 border border-slate-200/80 space-y-1">
             <div className="text-xs text-slate-500">{isAr ? 'الحد المجاني اليومي للقراءة' : 'Günlük Ücretsiz Okuma Limiti'}</div>
             <div className="text-lg font-bold text-slate-900 font-mono tabular-nums">
-              {(report?.sparkLimits.dailyReads || 50000).toLocaleString()}
+              {formatNumberLatin(report?.sparkLimits.dailyReads || 50000)}
             </div>
             <div className="text-[11px] text-slate-500">
               {isAr ? 'يتجدد يومياً الساعة 10:00 ص بتوقيت تركيا' : 'Her gün TR 10:00\'da yenilenir'}
@@ -269,17 +270,17 @@ export const AdminFirestoreQuota: React.FC<AdminFirestoreQuotaProps> = ({ lang, 
           <div className="p-4 rounded-xl bg-slate-50 border border-slate-200/80 space-y-1">
             <div className="text-xs text-slate-500">{isAr ? 'الحد المجاني اليومي للكتابة' : 'Günlük Ücretsiz Yazma Limiti'}</div>
             <div className="text-lg font-bold text-slate-900 font-mono tabular-nums">
-              {(report?.sparkLimits.dailyWrites || 20000).toLocaleString()}
+              {formatNumberLatin(report?.sparkLimits.dailyWrites || 40000)}
             </div>
             <div className="text-[11px] text-slate-500">
-              {isAr ? 'خطة Spark المجانية (توسع تلقائي في Blaze)' : 'Spark ücretsiz plan (Blaze ile sınırsız)'}
+              {isAr ? 'وحدة 1 KiB (Spark مجاني — يتوسع في Blaze)' : '1 KiB birimi (Spark ücretsiz — Blaze sınırsız)'}
             </div>
           </div>
 
           <div className="p-4 rounded-xl bg-slate-50 border border-slate-200/80 space-y-1">
             <div className="text-xs text-slate-500">{isAr ? 'البيانات الأساسية المحفوظة' : 'Kayıtlı Temel Veriler'}</div>
             <div className="text-lg font-bold text-slate-900 font-mono tabular-nums">
-              {(report?.totals.coreDocs || 0).toLocaleString()}
+              {formatNumberLatin(report?.totals.coreDocs || 0)}
             </div>
             <div className="text-[11px] text-slate-500">
               {isAr ? 'طلبات، منتجات، عملاء، كوبونات، رسائل' : 'Siparişler, ürünler, müşteriler, kuponlar'}
@@ -289,7 +290,7 @@ export const AdminFirestoreQuota: React.FC<AdminFirestoreQuotaProps> = ({ lang, 
           <div className="p-4 rounded-xl bg-slate-50 border border-slate-200/80 space-y-1">
             <div className="text-xs text-slate-500">{isAr ? 'السجلات المتراكمة (قابلة للتنظيف)' : 'Temizlenebilir Günlük Kayıtları'}</div>
             <div className="text-lg font-bold text-slate-900 font-mono tabular-nums">
-              {(report?.totals.logDocs || 0).toLocaleString()}
+              {formatNumberLatin(report?.totals.logDocs || 0)}
             </div>
             <div className="text-[11px] text-slate-500">
               {isAr ? 'أخطاء وبحث ونشاط — لا تؤثر على الطلبات' : 'Hata, arama ve aktivite kayıtları'}
@@ -476,7 +477,7 @@ export const AdminFirestoreQuota: React.FC<AdminFirestoreQuotaProps> = ({ lang, 
                     <div className="min-w-0">
                       <div className="text-xs font-semibold text-slate-900">{isAr ? item.ar : item.tr}</div>
                       <div className="text-[11px] text-slate-500 font-mono tabular-nums mt-0.5">
-                        {count.toLocaleString()} {isAr ? 'سجل' : 'kayıt'}
+                        {formatNumberLatin(count)} {isAr ? 'سجل' : 'kayıt'}
                       </div>
                     </div>
                   </label>
@@ -520,31 +521,31 @@ export const AdminFirestoreQuota: React.FC<AdminFirestoreQuotaProps> = ({ lang, 
                     </div>
                   </div>
                   <div className="font-mono tabular-nums font-bold text-slate-900 shrink-0">
-                    {col.count.toLocaleString()}
+                    {formatNumberLatin(col.count)}
                   </div>
                 </div>
               ))}
             </div>
           </div>
 
-          {/* Plain-language guidance on ending quota caps forever */}
+          {/* Plain-language guidance on Enterprise 4 KiB metering & Blaze upgrade */}
           <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-3">
             <h3 className="text-sm font-bold text-slate-900">
-              {isAr ? 'كيف تتخلص من قلق الحصة اليومية نهائياً؟' : 'Günlük Kota Sınırından Kalıcı Olarak Nasıl Kurtulursunuz?'}
+              {isAr ? 'لماذا ظهر حد الحصة وكيف تتخلص منه نهائياً؟' : 'Kota Sınırı Neden Oluştu ve Nasıl Kalıcı Çözülür?'}
             </h3>
             <p className="text-xs text-slate-600 leading-relaxed">
               {isAr
-                ? 'طالما بقيت على الخطة المجانية (Spark)، يتوقف Firestore مؤقتاً إذا تجاوزت 50 ألف قراءة أو 20 ألف كتابة في اليوم. أما إذا فعّلت خطة Blaze في Firebase فتبقى أول 50 ألف قراءة و20 ألف كتابة يومياً مجانية تماماً، ولا يتوقف الموقع أبداً حتى لو ارتفعت الزيارات.'
-                : 'Spark ücretsiz planında günlük 50.000 okuma veya 20.000 yazma aşılırsa geçici duraklama olur. Blaze planına geçildiğinde aynı günlük ücretsiz haklar aynen devam eder ve site hiçbir zaman kota nedeniyle durmaz.'}
+                ? 'في قاعدة Firestore Enterprise تحسب الحصة المجانية (Spark) بوحدات حجم (كل 4 KiB قراءة = وحدة، وكل 1 KiB كتابة = وحدة). مع زيادة المنتجات والطلبات، قراءة المستند الواحد الكبير قد تستهلك عدة وحدات. يتجدد الحد يومياً الساعة 10:00 صباحاً بتوقيت تركيا، ولإنهاء التوقف نهائياً فعّل خطة Blaze مع بقاء الحصة المجانية اليومية فعالة.'
+                : 'Firestore Enterprise Spark planında kota 4 KiB okuma ve 1 KiB yazma birimleriyle ölçülür; belgeler büyüdükçe tek okuma birden fazla birim tüketir. Limit her gün TR 10:00\'da yenilenir; kalıcı çözüm için Blaze planını etkinleştirebilirsiniz.'}
             </p>
             {report?.consoleBillingUrl && (
               <a
                 href={report.consoleBillingUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-2 text-xs font-semibold text-slate-900 hover:underline pt-1"
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold transition-colors"
               >
-                <span>{isAr ? 'مراجعة الخطة والعدّاد الدقيق في لوحة Firebase' : 'Firebase Plan ve Kullanım Detaylarını İncele'}</span>
+                <span>{isAr ? 'ترقية قاعدة البيانات إلى خطة Blaze في Firebase' : 'Firebase Blaze Planına Geç'}</span>
                 <i className="fas fa-arrow-up-right-from-square text-[10px]" />
               </a>
             )}

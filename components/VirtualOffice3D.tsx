@@ -100,9 +100,19 @@ interface VirtualOffice3DProps {
   onWalkPositionChange?: (pos: { x: number; z: number; yaw: number }) => void;
   materials: MaterialStock3DItem[];
   showBubbles: boolean;
+  enableShadows?: boolean;
   isAr: boolean;
   ceoFacePhotoUrl?: string;
   onSelectEmployee: (employeeId: string) => void;
+}
+
+/** Detects low-end / memory-constrained devices where real-time shadows should default off */
+export function detectWeak3DDevice(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const cores = typeof navigator.hardwareConcurrency === 'number' ? navigator.hardwareConcurrency : 8;
+  const mem = typeof (navigator as any).deviceMemory === 'number' ? Number((navigator as any).deviceMemory) : 8;
+  const isSmallMobile = typeof window !== 'undefined' && window.innerWidth <= 640 && /Mobi|Android/i.test(navigator.userAgent || '');
+  return cores <= 4 || mem <= 4 || isSmallMobile;
 }
 
 // Pre-allocated math helpers (zero GC inside animation loop)
@@ -2066,6 +2076,7 @@ export const VirtualOffice3D: React.FC<VirtualOffice3DProps> = ({
   walkTeleportTarget,
   onWalkPositionChange,
   showBubbles,
+  enableShadows,
   isAr,
   ceoFacePhotoUrl,
   onSelectEmployee,
@@ -2080,6 +2091,10 @@ export const VirtualOffice3D: React.FC<VirtualOffice3DProps> = ({
   const onSelectRef = useRef(onSelectEmployee);
   const onWalkPosRef = useRef(onWalkPositionChange);
   const cameraObjRef = useRef<THREE.PerspectiveCamera | null>(null);
+  const rendererObjRef = useRef<THREE.WebGLRenderer | null>(null);
+  const keyLightObjRef = useRef<THREE.DirectionalLight | null>(null);
+  const shadowsDisabledByHwRef = useRef<boolean>(false);
+  const enableShadowsRef = useRef<boolean>(enableShadows ?? !detectWeak3DDevice());
 
   const cameraFlyRef = useRef<{ active: boolean; pos: THREE.Vector3; target: THREE.Vector3 }>({
     active: false,
@@ -2107,6 +2122,19 @@ export const VirtualOffice3D: React.FC<VirtualOffice3DProps> = ({
   ceoFacePhotoRef.current = ceoFacePhotoUrl;
   onSelectRef.current = onSelectEmployee;
   onWalkPosRef.current = onWalkPositionChange;
+  enableShadowsRef.current = enableShadows ?? !detectWeak3DDevice();
+
+  // Dynamically toggle shadows without rebuilding the WebGL scene
+  useEffect(() => {
+    const allowShadows = (enableShadows ?? !detectWeak3DDevice()) && !shadowsDisabledByHwRef.current;
+    if (rendererObjRef.current) {
+      rendererObjRef.current.shadowMap.enabled = allowShadows;
+      rendererObjRef.current.shadowMap.needsUpdate = true;
+    }
+    if (keyLightObjRef.current) {
+      keyLightObjRef.current.castShadow = allowShadows;
+    }
+  }, [enableShadows]);
 
   // Handle explicit room teleport / mini-map jump while walking
   useEffect(() => {
@@ -2216,16 +2244,22 @@ export const VirtualOffice3D: React.FC<VirtualOffice3DProps> = ({
     camera.position.set(...CAMERA_PRESETS.overview.pos);
     cameraObjRef.current = camera;
 
+    const isWeakDevice = isSoftwareGl || detectWeak3DDevice();
+    shadowsDisabledByHwRef.current = isSoftwareGl;
+    const initialShadowsEnabled = !isWeakDevice && enableShadowsRef.current;
+
     const renderer = new THREE.WebGLRenderer({
       antialias: !isSoftwareGl,
       powerPreference: 'high-performance',
     });
+    rendererObjRef.current = renderer;
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.08;
-    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
+    // Cap pixel ratio at 1.5 max (1 on software WebGL) to reduce GPU fill-rate load
+    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 1.5));
     renderer.setSize(width, height);
-    renderer.shadowMap.enabled = !isSoftwareGl;
+    renderer.shadowMap.enabled = initialShadowsEnabled;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     container.innerHTML = '';
     container.appendChild(renderer.domElement);
@@ -2293,7 +2327,8 @@ export const VirtualOffice3D: React.FC<VirtualOffice3DProps> = ({
 
     const keyLight = new THREE.DirectionalLight(sunColor, sunIntensity);
     keyLight.position.set(16, 30, 18);
-    keyLight.castShadow = !isSoftwareGl;
+    keyLight.castShadow = initialShadowsEnabled;
+    keyLightObjRef.current = keyLight;
     keyLight.shadow.mapSize.width = 2048;
     keyLight.shadow.mapSize.height = 2048;
     keyLight.shadow.camera.near = 2;
@@ -3412,6 +3447,13 @@ export const VirtualOffice3D: React.FC<VirtualOffice3DProps> = ({
       });
 
       renderer.render(scene, camera);
+      scheduleNextFrame();
+    };
+
+    // Pause render loop automatically when browser tab is hidden and resume smoothly when visible
+    let isTabHidden = typeof document !== 'undefined' ? document.hidden : false;
+    const scheduleNextFrame = () => {
+      if (disposed || isTabHidden) return;
       if (isSoftwareGl) {
         afterDraw(tick);
       } else {
@@ -3419,12 +3461,31 @@ export const VirtualOffice3D: React.FC<VirtualOffice3DProps> = ({
       }
     };
 
-    tick();
+    const onVisibilityChange = () => {
+      if (disposed) return;
+      if (document.hidden) {
+        isTabHidden = true;
+        cancelAnimationFrame(frameId);
+        clearTimeout(frameId);
+        frameId = 0;
+      } else if (isTabHidden) {
+        isTabHidden = false;
+        clock.getDelta(); // Flush hidden-tab delta so animations don't jump
+        scheduleNextFrame();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+
+    if (!isTabHidden) {
+      tick();
+    }
 
     return () => {
       disposed = true;
+      isTabHidden = true;
       cancelAnimationFrame(frameId);
       clearTimeout(frameId);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
       resizeObserver.disconnect();
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
@@ -3433,6 +3494,8 @@ export const VirtualOffice3D: React.FC<VirtualOffice3DProps> = ({
       renderer.domElement.removeEventListener('pointermove', onPointerMove);
       controls.dispose();
       envTex.dispose();
+      rendererObjRef.current = null;
+      keyLightObjRef.current = null;
       scene.traverse((obj) => {
         if ((obj as THREE.Mesh).isMesh) {
           const m = obj as THREE.Mesh;

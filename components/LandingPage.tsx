@@ -48,7 +48,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
   const offerEndDateFormatted = React.useMemo(() => {
     try {
-      return new Intl.DateTimeFormat(isAr ? 'ar-EG' : 'tr-TR', {
+      return new Intl.DateTimeFormat(isAr ? 'ar-EG-u-nu-latn' : 'tr-TR', {
         day: '2-digit',
         month: '2-digit',
         year: 'numeric',

@@ -108,9 +108,40 @@ export interface FirestoreErrorInfo {
 }
 
 
+function reportClientErrorToServer(payload: {
+  error: string;
+  source?: 'client' | 'firebase_client';
+  code?: string;
+  operation?: string;
+  page?: string;
+  info?: string;
+}): void {
+  if (typeof window === 'undefined' || typeof fetch === 'undefined') return;
+  try {
+    void fetch('/api/log-error', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      keepalive: true,
+      body: JSON.stringify({
+        error: String(payload.error || 'Unknown error').slice(0, 320),
+        source: payload.source || 'client',
+        code: payload.code ? String(payload.code).slice(0, 64) : undefined,
+        operation: payload.operation ? String(payload.operation).slice(0, 120) : undefined,
+        page: payload.page || window.location.pathname,
+        info: payload.info ? String(payload.info).slice(0, 400) : undefined,
+        userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : undefined,
+      }),
+    }).catch(() => {});
+  } catch {
+    // Ignore network failures during error telemetry
+  }
+}
+
 export function handleFirestoreError(error: unknown, operationType: OperationType, path: string | null): never {
+  const errMessage = error instanceof Error ? error.message : String(error);
+  const errCode = (error as any)?.code ? String((error as any).code) : undefined;
   const errInfo: FirestoreErrorInfo = {
-    error: error instanceof Error ? error.message : String(error),
+    error: errMessage,
     authInfo: {
       userId: auth.currentUser?.uid,
       email: auth.currentUser?.email,
@@ -126,6 +157,13 @@ export function handleFirestoreError(error: unknown, operationType: OperationTyp
     path,
   };
   console.error('Firestore Error: ', JSON.stringify(errInfo));
+  reportClientErrorToServer({
+    error: `[Firestore ${operationType}] ${path || ''}: ${errMessage}`,
+    source: 'firebase_client',
+    code: errCode,
+    operation: `${operationType}:${path || ''}`,
+    page: typeof window !== 'undefined' ? window.location.pathname : '/',
+  });
   throw new Error(JSON.stringify(errInfo));
 }
 
@@ -184,6 +222,93 @@ export function warnFirestoreQuotaOnce(scope: string): void {
   if (warnedQuotaScopes.has(scope)) return;
   warnedQuotaScopes.add(scope);
   console.warn(`⚠️ [Firestore Quota] ${scope}: Daily free read quota reached; serving cached/bundled catalog cleanly.`);
+}
+
+// =========================================================================
+// ⚡ SHARED ZERO-QUOTA PUBLIC STOREFRONT METADATA CACHE CLIENT
+// Single deduplicated GET /api/storefront/public-cache shared across
+// siteConfig, categoryOverrides, portfolio, storeReviews, promotions,
+// curatedBundles, and commercialSettings (0 Firestore reads per visitor).
+// =========================================================================
+export interface StorefrontPublicMetaPayload {
+  siteConfig?: any;
+  categoryOverrides?: {
+    overridesMap: Record<number, { nameAr?: string; nameTr?: string; nameEn?: string; icon?: string; umbrellaId?: number }>;
+    customCategories: Category[];
+  };
+  portfolio?: PortfolioItem[];
+  storeReviews?: StoredProductReview[];
+  promotions?: any[];
+  curatedBundles?: any[];
+  commercialSettings?: {
+    kdvTaxPercent: number;
+    freeShippingThreshold: number;
+    fixedShippingFee: number;
+    customDesignFee: number;
+    updatedAt?: string;
+  };
+}
+
+const STOREFRONT_META_CLIENT_TTL_MS = 15 * 60 * 1000;
+let cachedStorefrontMeta: StorefrontPublicMetaPayload | null = null;
+let lastStorefrontMetaFetchAt = 0;
+let inFlightStorefrontMetaFetch: Promise<StorefrontPublicMetaPayload> | null = null;
+
+export async function fetchStorefrontPublicCache(force = false): Promise<StorefrontPublicMetaPayload> {
+  if (typeof window === 'undefined') return {};
+  const now = Date.now();
+  if (!force && cachedStorefrontMeta && now - lastStorefrontMetaFetchAt < STOREFRONT_META_CLIENT_TTL_MS) {
+    return cachedStorefrontMeta;
+  }
+  if (!force && inFlightStorefrontMetaFetch) {
+    return inFlightStorefrontMetaFetch;
+  }
+
+  inFlightStorefrontMetaFetch = (async () => {
+    try {
+      const url = force ? '/api/storefront/public-cache?force=1' : '/api/storefront/public-cache';
+      const resp = await fetch(url, { method: 'GET' });
+      if (resp.ok) {
+        const json = await resp.json();
+        if (json && json.success && json.data && typeof json.data === 'object') {
+          cachedStorefrontMeta = { ...(cachedStorefrontMeta || {}), ...json.data };
+          lastStorefrontMetaFetchAt = Date.now();
+          return cachedStorefrontMeta;
+        }
+      }
+    } catch (_) {
+      // Non-fatal fallback to local/Firestore
+    } finally {
+      inFlightStorefrontMetaFetch = null;
+    }
+    return cachedStorefrontMeta || {};
+  })();
+
+  return inFlightStorefrontMetaFetch;
+}
+
+export async function pushStorefrontMetaSnapshotToServer(patch: StorefrontPublicMetaPayload): Promise<void> {
+  if (!patch || typeof patch !== 'object') return;
+  cachedStorefrontMeta = { ...(cachedStorefrontMeta || {}), ...patch };
+  lastStorefrontMetaFetchAt = Date.now();
+
+  if (typeof window === 'undefined') return;
+  try {
+    const user = auth.currentUser;
+    if (!user) return;
+    const token = await user.getIdToken();
+    if (!token) return;
+    await fetch('/api/storefront/cache-snapshot', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify(patch),
+    }).catch(() => {});
+  } catch {
+    // Non-fatal: only authorized admin/staff roles can update server snapshot
+  }
 }
 
 
@@ -517,7 +642,6 @@ export function listenToUserOrders(userId: string, onUpdate: (orders: Order[]) =
       };
 
       const qUserId = query(collection(db, ORDERS_COL), where("userId", "==", userId), limit(50));
-      const qUid = query(collection(db, ORDERS_COL), where("uid", "==", userId), limit(30));
 
       const unsubUserId = onSnapshot(qUserId, (snapshot) => {
         byUserIdMap.clear();
@@ -528,18 +652,8 @@ export function listenToUserOrders(userId: string, onUpdate: (orders: Order[]) =
         emitMerged();
       }, handleListenerError('userId'));
 
-      const unsubUid = onSnapshot(qUid, (snapshot) => {
-        byUidMap.clear();
-        snapshot.forEach((docSnap) => {
-          const data = docSnap.data() as Order;
-          byUidMap.set(data.id || docSnap.id, { ...data, id: data.id || docSnap.id });
-        });
-        emitMerged();
-      }, handleListenerError('uid'));
-
       newEntry.unsub = () => {
         unsubUserId();
-        unsubUid();
       };
 
       userOrdersSharedMap.set(userId, newEntry);
@@ -640,7 +754,7 @@ export function listenToUsers(onUpdate: (users: User[]) => void) {
     return () => {};
   }
   try {
-    const q = query(collection(db, USERS_COL), limit(200));
+    const q = query(collection(db, USERS_COL), limit(120));
     return onSnapshot(q, (snapshot) => {
       const list: User[] = [];
       snapshot.forEach((docSnap) => {
@@ -658,6 +772,53 @@ export function listenToUsers(onUpdate: (users: User[]) => void) {
     });
   } catch (error) {
     console.error("Failed to setup users real-time listener:", error);
+    return () => {};
+  }
+}
+
+/**
+ * Lightweight bounded real-time listener for latest registered users (ordered by createdAt desc, default limit 10).
+ * Intended for on-demand panels such as fullscreen operations room; caller MUST unsubscribe on close.
+ */
+export function listenToRecentUsers(
+  onUpdate: (users: User[]) => void,
+  maxCount = 10
+): () => void {
+  if (isFirestoreQuotaExhaustedNow()) {
+    onUpdate([]);
+    return () => {};
+  }
+  try {
+    const boundedLimit = Math.max(1, Math.min(maxCount, 20));
+    const q = query(
+      collection(db, USERS_COL),
+      orderBy("createdAt", "desc"),
+      limit(boundedLimit)
+    );
+    return onSnapshot(
+      q,
+      (snapshot) => {
+        const list: User[] = [];
+        snapshot.forEach((docSnap) => {
+          const data = docSnap.data() as User;
+          list.push({ ...data, id: data.id || docSnap.id });
+        });
+        onUpdate(list);
+      },
+      (error: any) => {
+        if (isFirestoreQuotaError(error)) {
+          warnFirestoreQuotaOnce('recent-users');
+        } else if (isFirestoreOfflineError(error)) {
+          console.warn("Recent users listener offline warning:", error.message);
+        } else {
+          console.warn("Recent users listener warning:", error?.code || error?.message || error);
+        }
+        onUpdate([]);
+      }
+    );
+  } catch (error) {
+    console.warn("Failed to setup recent users listener:", error);
+    onUpdate([]);
     return () => {};
   }
 }
@@ -1245,6 +1406,7 @@ export function notifyPromotionsUpdatedLocally(updater: (prev: any[]) => any[]):
   writeCachedPromotions(next);
   lastPromotionsSyncAt = Date.now();
   promoSubscribers.forEach((cb) => cb(next));
+  void pushStorefrontMetaSnapshotToServer({ promotions: next });
 }
 
 async function fetchPromotionsCached(force = false): Promise<any[]> {
@@ -1252,15 +1414,29 @@ async function fetchPromotionsCached(force = false): Promise<any[]> {
   if (!force && cachedPromotionsList && now - lastPromotionsSyncAt < PROMOTIONS_CACHE_TTL_MS) {
     return cachedPromotionsList;
   }
-  if (isFirestoreQuotaExhaustedNow()) {
-    return readCachedPromotions();
-  }
   if (inFlightPromotionsSync) {
     return inFlightPromotionsSync;
   }
 
   inFlightPromotionsSync = (async () => {
     try {
+      // Layer 1: Shared server-side public cache (0 Firestore reads across all visitors)
+      const serverMeta = await fetchStorefrontPublicCache(force);
+      if (Array.isArray(serverMeta.promotions)) {
+        const sortedServer = [...serverMeta.promotions].sort((a, b) =>
+          String(b.scheduledTime || b.createdAt || '').localeCompare(String(a.scheduledTime || a.createdAt || ''))
+        );
+        writeCachedPromotions(sortedServer);
+        lastPromotionsSyncAt = Date.now();
+        promoSubscribers.forEach((cb) => cb(sortedServer));
+        return sortedServer;
+      }
+
+      if (isFirestoreQuotaExhaustedNow()) {
+        return readCachedPromotions();
+      }
+
+      // Layer 2: Bounded one-time Firestore fetch only if server cache is cold
       const q = query(collection(db, "promotions"), orderBy("createdAt", "desc"), limit(50));
       const snapshot = await getDocs(q);
       const list: any[] = [];
@@ -1271,6 +1447,7 @@ async function fetchPromotionsCached(force = false): Promise<any[]> {
       writeCachedPromotions(sorted);
       lastPromotionsSyncAt = Date.now();
       promoSubscribers.forEach((cb) => cb(sorted));
+      void pushStorefrontMetaSnapshotToServer({ promotions: sorted });
       return sorted;
     } catch (error: any) {
       if (isFirestoreQuotaError(error)) {
@@ -1502,6 +1679,18 @@ export async function saveReviewToFirestore(review: StoredProductReview): Promis
 
     const reviewRef = doc(db, "productReviews", payload.id);
     await setDoc(reviewRef, cleanUndefined(payload), { merge: true });
+
+    // Broadcast new review immediately to local + shared server cache (0 extra Firestore reads)
+    const savedReview = payload as unknown as StoredProductReview;
+    const prevList = Array.isArray(cachedStoreReviews) ? cachedStoreReviews : [];
+    const nextList = [savedReview, ...prevList.filter((r) => r.id !== savedReview.id)].slice(0, 100);
+    cachedStoreReviews = nextList;
+    hasStoreReviewsSynced = true;
+    try {
+      localStorage.setItem('alaa_store_reviews_cache', JSON.stringify(nextList));
+    } catch {}
+    storeReviewsSubscribers.forEach((cb) => cb(nextList));
+    void pushStorefrontMetaSnapshotToServer({ storeReviews: nextList });
   } catch (error) {
     console.error("Error saving review to Firestore:", error);
     throw error;
@@ -1510,40 +1699,21 @@ export async function saveReviewToFirestore(review: StoredProductReview): Promis
 
 
 /**
- * Real-time listener for product reviews on a specific product.
+ * Zero-quota listener for product reviews on a specific product:
+ * Filters directly from the shared server-cached `listenToAllStoreReviews` pool (0 Firestore reads).
  */
 export function listenToProductReviews(productId: string, onUpdate: (reviews: StoredProductReview[]) => void) {
-  if (isFirestoreQuotaExhaustedNow()) {
-    onUpdate([]);
-    return () => {};
-  }
   try {
-    const q = query(
-      collection(db, "productReviews"),
-      where("productId", "==", productId),
-      limit(100)
-    );
-    return onSnapshot(q, (snapshot) => {
-      const list: StoredProductReview[] = [];
-      snapshot.forEach((docSnap) => {
-        const d = docSnap.data() as StoredProductReview;
-        if (d && d.comment) {
-          list.push({ ...d, id: d.id || docSnap.id });
-        }
-      });
-      onUpdate(list.sort((a, b) => (b.date || '').localeCompare(a.date || '')));
-    }, (error: any) => {
-      if (isFirestoreQuotaError(error)) {
-        warnFirestoreQuotaOnce('product-reviews');
-        onUpdate([]);
-      } else if (isFirestoreOfflineError(error)) {
-        console.warn("Real-time reviews listener offline warning:", error.message);
-      } else {
-        console.error("Error in real-time reviews listener:", error);
-      }
+    const cleanPid = String(productId || '').trim();
+    return listenToAllStoreReviews((allReviews) => {
+      const filtered = (allReviews || [])
+        .filter((d) => d && d.comment && String(d.productId || '').trim() === cleanPid)
+        .sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+      onUpdate(filtered);
     });
   } catch (error) {
-    console.error("Failed to setup reviews real-time listener:", error);
+    console.error("Failed to setup product reviews listener:", error);
+    onUpdate([]);
     return () => {};
   }
 }
@@ -1619,75 +1789,120 @@ export async function submitReviewReport(input: {
 const storeReviewsSubscribers = new Set<(reviews: StoredProductReview[]) => void>();
 let sharedStoreReviewsUnsub: (() => void) | null = null;
 let cachedStoreReviews: StoredProductReview[] | null = null;
+let storeReviewsSyncInFlight = false;
+let hasStoreReviewsSynced = false;
+
+export function broadcastStoreReviewsUpdatedLocally(nextList: StoredProductReview[]) {
+  const sorted = [...nextList].sort(
+    (a, b) => (b.date || '').localeCompare(a.date || '') || (b.id || '').localeCompare(a.id || '')
+  );
+  cachedStoreReviews = sorted;
+  hasStoreReviewsSynced = true;
+  try {
+    localStorage.setItem('alaa_store_reviews_cache', JSON.stringify(sorted));
+  } catch {}
+  storeReviewsSubscribers.forEach((cb) => cb(sorted));
+  void pushStorefrontMetaSnapshotToServer({ storeReviews: sorted });
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new Event('rating-updated'));
+  }
+}
 
 /**
- * Shared singleton real-time listener for ALL authentic customer reviews across the store & products.
+ * Shared singleton zero-quota listener for ALL authentic customer reviews across the store & products.
  * Powers both the homepage Testimonials section and live product ratings across the catalog.
  */
 export function listenToAllStoreReviews(
   onUpdate: (reviews: StoredProductReview[]) => void,
   maxCount: number = 80
 ) {
-  try {
-    if (cachedStoreReviews) {
-      onUpdate(cachedStoreReviews);
-    } else if (typeof localStorage !== 'undefined') {
-      try {
-        const raw = localStorage.getItem('alaa_store_reviews_cache');
-        if (raw) {
-          const parsed = JSON.parse(raw);
-          if (Array.isArray(parsed) && parsed.length > 0) {
-            cachedStoreReviews = parsed;
-            onUpdate(parsed);
-          }
-        }
-      } catch {}
-    }
-
-    storeReviewsSubscribers.add(onUpdate);
-    if (!sharedStoreReviewsUnsub && !isFirestoreQuotaExhaustedNow()) {
-      const q = query(
-        collection(db, "productReviews"),
-        limit(Math.min(maxCount, 80))
-      );
-      sharedStoreReviewsUnsub = onSnapshot(q, (snapshot) => {
-        const list: StoredProductReview[] = [];
-        snapshot.forEach((docSnap) => {
-          const d = docSnap.data() as StoredProductReview;
-          if (d && typeof d.rating === 'number' && d.rating >= 1 && d.rating <= 5) {
-            list.push({ ...d, id: d.id || docSnap.id });
-          }
-        });
-        list.sort((a, b) => (b.date || '').localeCompare(a.date || '') || (b.id || '').localeCompare(a.id || ''));
-        cachedStoreReviews = list;
+    try {
+      if (cachedStoreReviews) {
+        onUpdate(cachedStoreReviews);
+      } else if (typeof localStorage !== 'undefined') {
         try {
-          localStorage.setItem('alaa_store_reviews_cache', JSON.stringify(list));
+          const raw = localStorage.getItem('alaa_store_reviews_cache');
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            if (Array.isArray(parsed) && parsed.length > 0) {
+              cachedStoreReviews = parsed;
+              onUpdate(parsed);
+            }
+          }
         } catch {}
-        storeReviewsSubscribers.forEach((cb) => cb(list));
-      }, (error: any) => {
-        if (isFirestoreQuotaError(error)) {
-          warnFirestoreQuotaOnce('all-store-reviews');
-          storeReviewsSubscribers.forEach((cb) => cb(cachedStoreReviews || []));
-        } else if (isFirestoreOfflineError(error)) {
-          console.warn("All-store reviews listener offline warning:", error.message);
-        } else {
-          console.error("Error in all-store reviews listener:", error);
-        }
-      });
-    }
-
-    return () => {
-      storeReviewsSubscribers.delete(onUpdate);
-      if (storeReviewsSubscribers.size === 0 && sharedStoreReviewsUnsub) {
-        sharedStoreReviewsUnsub();
-        sharedStoreReviewsUnsub = null;
       }
-    };
-  } catch (error) {
-    console.error("Failed to setup all-store reviews listener:", error);
-    return () => {};
+
+      storeReviewsSubscribers.add(onUpdate);
+
+      if (!hasStoreReviewsSynced && !storeReviewsSyncInFlight) {
+        storeReviewsSyncInFlight = true;
+        (async () => {
+          try {
+            // Layer 1: Shared server cache (0 Firestore reads across all visitors)
+            const serverMeta = await fetchStorefrontPublicCache(false);
+            if (Array.isArray(serverMeta.storeReviews)) {
+              const list = serverMeta.storeReviews.filter(
+                (d) => d && typeof d.rating === 'number' && d.rating >= 1 && d.rating <= 5
+              );
+              cachedStoreReviews = list;
+              hasStoreReviewsSynced = true;
+              try {
+                localStorage.setItem('alaa_store_reviews_cache', JSON.stringify(list));
+              } catch {}
+              storeReviewsSubscribers.forEach((cb) => cb(list));
+              return;
+            }
+
+            if (isFirestoreQuotaExhaustedNow()) {
+              storeReviewsSubscribers.forEach((cb) => cb(cachedStoreReviews || []));
+              return;
+            }
+
+            // Layer 2: Single bounded one-time getDocs only if server cache is cold
+            const q = query(collection(db, "productReviews"), limit(Math.min(maxCount, 80)));
+            const snapshot = await getDocs(q);
+            const list: StoredProductReview[] = [];
+            snapshot.forEach((docSnap) => {
+              const d = docSnap.data() as StoredProductReview;
+              if (d && typeof d.rating === 'number' && d.rating >= 1 && d.rating <= 5) {
+                list.push({ ...d, id: d.id || docSnap.id });
+              }
+            });
+            list.sort((a, b) => (b.date || '').localeCompare(a.date || '') || (b.id || '').localeCompare(a.id || ''));
+            cachedStoreReviews = list;
+            hasStoreReviewsSynced = true;
+            try {
+              localStorage.setItem('alaa_store_reviews_cache', JSON.stringify(list));
+            } catch {}
+            storeReviewsSubscribers.forEach((cb) => cb(list));
+            void pushStorefrontMetaSnapshotToServer({ storeReviews: list });
+          } catch (error: any) {
+            if (isFirestoreQuotaError(error)) {
+              warnFirestoreQuotaOnce('all-store-reviews');
+              storeReviewsSubscribers.forEach((cb) => cb(cachedStoreReviews || []));
+            } else if (isFirestoreOfflineError(error)) {
+              console.warn("All-store reviews fetch offline warning:", error.message);
+            } else {
+              console.warn("Error loading all-store reviews:", error);
+            }
+          } finally {
+            storeReviewsSyncInFlight = false;
+          }
+        })();
+      }
+
+      return () => {
+        storeReviewsSubscribers.delete(onUpdate);
+        if (storeReviewsSubscribers.size === 0 && sharedStoreReviewsUnsub) {
+          sharedStoreReviewsUnsub();
+          sharedStoreReviewsUnsub = null;
+        }
+      };
+    } catch (error) {
+      console.error("Failed to setup all-store reviews listener:", error);
+      return () => {};
+    }
   }
-}
 
 
 /**
@@ -2461,22 +2676,23 @@ const COUPONS_COL = "coupons";
  */
 export async function getCouponsFromFirestore(): Promise<Coupon[]> {
   try {
-    const snapshot = await getDocs(collection(db, COUPONS_COL));
+    const res = await fetch('/api/coupons/public');
+    if (res.ok) {
+      const data = await res.json();
+      if (Array.isArray(data.coupons)) {
+        return data.coupons as Coupon[];
+      }
+    }
+  } catch (_) {}
+  if (isFirestoreQuotaExhaustedNow()) return [];
+  try {
+    const snapshot = await getDocs(query(collection(db, COUPONS_COL), limit(50)));
     const list: Coupon[] = [];
     snapshot.forEach((docSnap) => {
       list.push(docSnap.data() as Coupon);
     });
     return list;
-  } catch (error) {
-    try {
-      const res = await fetch('/api/coupons/public');
-      if (res.ok) {
-        const data = await res.json();
-        if (Array.isArray(data.coupons)) {
-          return data.coupons as Coupon[];
-        }
-      }
-    } catch (_) {}
+  } catch (_) {
     return [];
   }
 }
@@ -2596,40 +2812,92 @@ export const DEFAULT_PORTFOLIO_ITEMS: PortfolioItem[] = [
 const portfolioSubscribers = new Set<(items: PortfolioItem[]) => void>();
 let sharedPortfolioUnsub: (() => void) | null = null;
 let cachedPortfolioItems: PortfolioItem[] | null = null;
+let hasPortfolioSynced = false;
+let portfolioSyncInFlight = false;
+const PORTFOLIO_LOCAL_CACHE_KEY = 'alaa_portfolio_items_cache_v1';
+
+export function broadcastPortfolioUpdatedLocally(items: PortfolioItem[]) {
+  cachedPortfolioItems = items;
+  hasPortfolioSynced = true;
+  try {
+    localStorage.setItem(PORTFOLIO_LOCAL_CACHE_KEY, JSON.stringify(items));
+  } catch {}
+  portfolioSubscribers.forEach((cb) => cb(items));
+  void pushStorefrontMetaSnapshotToServer({ portfolio: items });
+}
 
 /**
- * Shared singleton real-time listener for portfolio items
+ * Shared zero-quota listener for portfolio items:
+ * Hydrates from server public cache (0 Firestore reads), with one-time bounded Firestore fallback.
  */
 export function listenToPortfolio(onUpdate: (items: PortfolioItem[]) => void) {
   try {
     if (cachedPortfolioItems) {
       onUpdate(cachedPortfolioItems);
+    } else if (typeof localStorage !== 'undefined') {
+      try {
+        const raw = localStorage.getItem(PORTFOLIO_LOCAL_CACHE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) {
+            cachedPortfolioItems = parsed;
+            onUpdate(parsed);
+          }
+        }
+      } catch {}
     }
+
     portfolioSubscribers.add(onUpdate);
-    if (!sharedPortfolioUnsub) {
-      if (isFirestoreQuotaExhaustedNow()) {
-        onUpdate(cachedPortfolioItems || DEFAULT_PORTFOLIO_ITEMS);
-      } else {
-        const q = query(collection(db, PORTFOLIO_COL), limit(60));
-        sharedPortfolioUnsub = onSnapshot(q, (snapshot) => {
-        const list: PortfolioItem[] = [];
-        snapshot.forEach((docSnap) => {
-          list.push(docSnap.data() as PortfolioItem);
-        });
-        cachedPortfolioItems = list;
-        portfolioSubscribers.forEach((cb) => cb(list));
-        }, (error: any) => {
-          sharedPortfolioUnsub = null;
+
+    if (!hasPortfolioSynced && !portfolioSyncInFlight) {
+      portfolioSyncInFlight = true;
+      (async () => {
+        try {
+          // Layer 1: Shared server cache (0 Firestore reads across all visitors)
+          const serverMeta = await fetchStorefrontPublicCache(false);
+          if (Array.isArray(serverMeta.portfolio)) {
+            cachedPortfolioItems = serverMeta.portfolio;
+            hasPortfolioSynced = true;
+            try {
+              localStorage.setItem(PORTFOLIO_LOCAL_CACHE_KEY, JSON.stringify(serverMeta.portfolio));
+            } catch {}
+            portfolioSubscribers.forEach((cb) => cb(serverMeta.portfolio!));
+            return;
+          }
+
+          if (isFirestoreQuotaExhaustedNow()) {
+            portfolioSubscribers.forEach((cb) => cb(cachedPortfolioItems || []));
+            return;
+          }
+
+          // Layer 2: Single bounded one-time getDocs only if server cache is cold
+          const q = query(collection(db, PORTFOLIO_COL), limit(60));
+          const snapshot = await getDocs(q);
+          const list: PortfolioItem[] = [];
+          snapshot.forEach((docSnap) => {
+            list.push({ id: docSnap.id, ...(docSnap.data() as PortfolioItem) });
+          });
+          cachedPortfolioItems = list;
+          hasPortfolioSynced = true;
+          try {
+            localStorage.setItem(PORTFOLIO_LOCAL_CACHE_KEY, JSON.stringify(list));
+          } catch {}
+          portfolioSubscribers.forEach((cb) => cb(list));
+          void pushStorefrontMetaSnapshotToServer({ portfolio: list });
+        } catch (error: any) {
           if (isFirestoreQuotaError(error)) {
             warnFirestoreQuotaOnce('portfolio');
-            portfolioSubscribers.forEach((cb) => cb(cachedPortfolioItems || DEFAULT_PORTFOLIO_ITEMS));
+            portfolioSubscribers.forEach((cb) => cb(cachedPortfolioItems || []));
           } else {
-            console.warn("Portfolio snapshot listener warning:", error?.message || error);
+            console.warn("Portfolio fetch warning:", error?.message || error);
             portfolioSubscribers.forEach((cb) => cb(cachedPortfolioItems || []));
           }
-        });
-      }
+        } finally {
+          portfolioSyncInFlight = false;
+        }
+      })();
     }
+
     return () => {
       portfolioSubscribers.delete(onUpdate);
       if (portfolioSubscribers.size === 0 && sharedPortfolioUnsub) {
@@ -2638,7 +2906,7 @@ export function listenToPortfolio(onUpdate: (items: PortfolioItem[]) => void) {
       }
     };
   } catch (error) {
-    console.error("Failed to setup portfolio real-time listener:", error);
+    console.error("Failed to setup portfolio listener:", error);
     onUpdate(cachedPortfolioItems || []);
     return () => {};
   }
@@ -3225,12 +3493,18 @@ export const DEFAULT_PRODUCT_FAQS = DEFAULT_SITE_CONFIG.faq.items;
 
 export function resolveSiteFaqConfig(faqData?: any) {
   const merged = { ...DEFAULT_SITE_CONFIG.faq, ...(faqData || {}) };
-  const storedItems = Array.isArray(faqData?.items) ? faqData.items : [];
+  if (!Array.isArray(faqData?.items)) {
+    return {
+      ...merged,
+      items: DEFAULT_SITE_CONFIG.faq.items,
+    };
+  }
+  const storedItems = faqData.items;
   const isUntouchedLegacyThree =
-    storedItems.length === 0 ||
-    (storedItems.length <= 3 &&
-      storedItems.every((it: any) => LEGACY_STARTER_FAQ_IDS.has(String(it?.id || ''))) &&
-      storedItems.some((it: any) => String(it?.qAr || '').includes('كيف يمكنني رفع تصميم مخصص لمطبوعاتي')));
+    storedItems.length > 0 &&
+    storedItems.length <= 3 &&
+    storedItems.every((it: any) => LEGACY_STARTER_FAQ_IDS.has(String(it?.id || ''))) &&
+    storedItems.some((it: any) => String(it?.qAr || '').includes('كيف يمكنني رفع تصميم مخصص لمطبوعاتي'));
 
   return {
     ...merged,
@@ -3261,7 +3535,7 @@ export async function getSiteConfigFromFirestore(): Promise<SiteConfig> {
         systemSettings: sanitizedSystem,
         promos: { ...DEFAULT_SITE_CONFIG.promos, ...(data?.promos || {}) },
         stats: { ...DEFAULT_SITE_CONFIG.stats, ...(data?.stats || {}) },
-        partners: Array.isArray(data?.partners) && data.partners.length > 0 ? data.partners : DEFAULT_SITE_CONFIG.partners,
+        partners: Array.isArray(data?.partners) ? data.partners : DEFAULT_SITE_CONFIG.partners,
         mostRequested: { ...DEFAULT_SITE_CONFIG.mostRequested, ...(data?.mostRequested || {}) },
         portfolio: { ...DEFAULT_SITE_CONFIG.portfolio, ...(data?.portfolio || {}) },
         journey: { ...DEFAULT_SITE_CONFIG.journey, ...(data?.journey || {}) },
@@ -3282,9 +3556,52 @@ export async function getSiteConfigFromFirestore(): Promise<SiteConfig> {
 const siteConfigSubscribers = new Set<(config: SiteConfig) => void>();
 let sharedSiteConfigUnsub: (() => void) | null = null;
 let cachedSiteConfig: SiteConfig | null = null;
+let hasSiteConfigSynced = false;
+let siteConfigSyncInFlight = false;
+
+function normalizeSiteConfigPayload(data: Partial<SiteConfig> | null | undefined): SiteConfig {
+  if (!data || typeof data !== 'object') return DEFAULT_SITE_CONFIG;
+  const cleanedHero = sanitizeHeroConfig(data?.hero);
+  const sanitizedSystem = sanitizePublicSettings({
+    ...(data?.systemSettings || {}),
+    paymentPublic: data?.paymentPublic || (data?.systemSettings as any)?.paymentPublic,
+  });
+  return {
+    ...DEFAULT_SITE_CONFIG,
+    ...data,
+    hero: cleanedHero,
+    paymentPublic: sanitizedSystem.paymentPublic,
+    systemSettings: sanitizedSystem,
+    promos: { ...DEFAULT_SITE_CONFIG.promos, ...(data?.promos || {}) },
+    stats: { ...DEFAULT_SITE_CONFIG.stats, ...(data?.stats || {}) },
+    partners: Array.isArray(data?.partners) ? data.partners : DEFAULT_SITE_CONFIG.partners,
+    mostRequested: { ...DEFAULT_SITE_CONFIG.mostRequested, ...(data?.mostRequested || {}) },
+    portfolio: { ...DEFAULT_SITE_CONFIG.portfolio, ...(data?.portfolio || {}) },
+    journey: { ...DEFAULT_SITE_CONFIG.journey, ...(data?.journey || {}) },
+    testimonials: { ...DEFAULT_SITE_CONFIG.testimonials, ...(data?.testimonials || {}) },
+    faq: resolveSiteFaqConfig(data?.faq),
+    legalDocs: data?.legalDocs,
+    footerSocial: { ...DEFAULT_SITE_CONFIG.footerSocial, ...(data?.footerSocial || {}) }
+  };
+}
+
+function applySiteConfigUpdate(rawData: Partial<SiteConfig> | null | undefined): SiteConfig {
+  const merged = normalizeSiteConfigPayload(rawData);
+  cachedSiteConfig = merged;
+  hasSiteConfigSynced = true;
+  if ((rawData as any)?.quotaControls && typeof (rawData as any).quotaControls === 'object') {
+    setFirestoreQuotaControlsLocal((rawData as any).quotaControls);
+  }
+  try {
+    localStorage.setItem('alaa_site_config', JSON.stringify(merged));
+  } catch (_) {}
+  siteConfigSubscribers.forEach((cb) => cb(merged));
+  return merged;
+}
 
 /**
- * Shared singleton real-time listener for site_config
+ * Shared zero-quota listener for site_config:
+ * Uses server public cache (0 Firestore reads) + instant local updates on admin save.
  */
 export function listenToSiteConfig(callback: (config: SiteConfig) => void) {
   try {
@@ -3296,7 +3613,7 @@ export function listenToSiteConfig(callback: (config: SiteConfig) => void) {
         if (raw) {
           const parsed = JSON.parse(raw);
           if (parsed && typeof parsed === 'object') {
-            cachedSiteConfig = parsed as SiteConfig;
+            cachedSiteConfig = normalizeSiteConfigPayload(parsed as SiteConfig);
             callback(cachedSiteConfig);
           }
         }
@@ -3304,59 +3621,66 @@ export function listenToSiteConfig(callback: (config: SiteConfig) => void) {
     }
 
     siteConfigSubscribers.add(callback);
-    if (!sharedSiteConfigUnsub && !isFirestoreQuotaExhaustedNow()) {
-      const configRef = doc(db, SITE_CONFIG_COL, HOMEPAGE_CONFIG_DOC);
-      sharedSiteConfigUnsub = onSnapshot(configRef, (docSnap) => {
-        if (docSnap.exists()) {
-          const data = docSnap.data() as SiteConfig;
-          const cleanedHero = sanitizeHeroConfig(data?.hero);
-          const sanitizedSystem = sanitizePublicSettings({
-            ...(data?.systemSettings || {}),
-            paymentPublic: data?.paymentPublic || (data?.systemSettings as any)?.paymentPublic,
-          });
-          const merged: SiteConfig = {
-            ...DEFAULT_SITE_CONFIG,
-            ...data,
-            hero: cleanedHero,
-            paymentPublic: sanitizedSystem.paymentPublic,
-            systemSettings: sanitizedSystem,
-            promos: { ...DEFAULT_SITE_CONFIG.promos, ...(data?.promos || {}) },
-            stats: { ...DEFAULT_SITE_CONFIG.stats, ...(data?.stats || {}) },
-            partners: Array.isArray(data?.partners) && data.partners.length > 0 ? data.partners : DEFAULT_SITE_CONFIG.partners,
-            mostRequested: { ...DEFAULT_SITE_CONFIG.mostRequested, ...(data?.mostRequested || {}) },
-            portfolio: { ...DEFAULT_SITE_CONFIG.portfolio, ...(data?.portfolio || {}) },
-            journey: { ...DEFAULT_SITE_CONFIG.journey, ...(data?.journey || {}) },
-            testimonials: { ...DEFAULT_SITE_CONFIG.testimonials, ...(data?.testimonials || {}) },
-            faq: resolveSiteFaqConfig(data?.faq),
-            legalDocs: data?.legalDocs,
-            footerSocial: { ...DEFAULT_SITE_CONFIG.footerSocial, ...(data?.footerSocial || {}) }
-          };
-          cachedSiteConfig = merged;
-          if ((data as any)?.quotaControls && typeof (data as any).quotaControls === 'object') {
-            setFirestoreQuotaControlsLocal((data as any).quotaControls);
+
+    const handleLocalUpdate = (ev: Event) => {
+      const detail = (ev as CustomEvent)?.detail;
+      if (detail && typeof detail === 'object') {
+        const merged = normalizeSiteConfigPayload(detail);
+        cachedSiteConfig = merged;
+        hasSiteConfigSynced = true;
+        callback(merged);
+      }
+    };
+    if (typeof window !== 'undefined') {
+      window.addEventListener('alaa-site-config-updated', handleLocalUpdate);
+    }
+
+    if (!hasSiteConfigSynced && !siteConfigSyncInFlight) {
+      siteConfigSyncInFlight = true;
+      (async () => {
+        try {
+          // Layer 1: Shared server cache (0 Firestore reads across all visitors)
+          const serverMeta = await fetchStorefrontPublicCache(false);
+          if (serverMeta.siteConfig && typeof serverMeta.siteConfig === 'object') {
+            applySiteConfigUpdate(serverMeta.siteConfig as Partial<SiteConfig>);
+            return;
           }
-          try {
-            localStorage.setItem('alaa_site_config', JSON.stringify(merged));
-          } catch (_) {}
-          siteConfigSubscribers.forEach((cb) => cb(merged));
-        } else {
-          cachedSiteConfig = DEFAULT_SITE_CONFIG;
-          siteConfigSubscribers.forEach((cb) => cb(DEFAULT_SITE_CONFIG));
+
+          if (isFirestoreQuotaExhaustedNow()) {
+            if (!cachedSiteConfig) callback(DEFAULT_SITE_CONFIG);
+            return;
+          }
+
+          // Layer 2: Single one-time getDoc only if server cache is cold
+          const configRef = doc(db, SITE_CONFIG_COL, HOMEPAGE_CONFIG_DOC);
+          const docSnap = await getDoc(configRef);
+          if (docSnap.exists()) {
+            const merged = applySiteConfigUpdate(docSnap.data() as SiteConfig);
+            void pushStorefrontMetaSnapshotToServer({ siteConfig: merged });
+          } else {
+            cachedSiteConfig = DEFAULT_SITE_CONFIG;
+            hasSiteConfigSynced = true;
+            siteConfigSubscribers.forEach((cb) => cb(DEFAULT_SITE_CONFIG));
+          }
+        } catch (error) {
+          if (isFirestoreQuotaError(error)) {
+            warnFirestoreQuotaOnce('site_config');
+          } else {
+            console.warn("Error fetching site_config:", error);
+          }
+          siteConfigSubscribers.forEach((cb) => cb(cachedSiteConfig || DEFAULT_SITE_CONFIG));
+        } finally {
+          siteConfigSyncInFlight = false;
         }
-      }, (error) => {
-        sharedSiteConfigUnsub = null;
-        if (isFirestoreQuotaError(error)) {
-          warnFirestoreQuotaOnce('site_config');
-        } else {
-          console.warn("Error listening to site_config:", error);
-        }
-        siteConfigSubscribers.forEach((cb) => cb(cachedSiteConfig || DEFAULT_SITE_CONFIG));
-      });
+      })();
     } else if (isFirestoreQuotaExhaustedNow() && !cachedSiteConfig) {
       callback(DEFAULT_SITE_CONFIG);
     }
 
     return () => {
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('alaa-site-config-updated', handleLocalUpdate);
+      }
       siteConfigSubscribers.delete(callback);
       if (siteConfigSubscribers.size === 0 && sharedSiteConfigUnsub) {
         sharedSiteConfigUnsub();
@@ -3411,7 +3735,19 @@ export async function logSystemErrorToFirestore(errorData: Partial<SystemLog>): 
     console.warn("Could not cache system log locally:", localErr);
   }
 
-  // 2. Firestore Cloud Logging (only when authenticated, and skip non-critical noise when quota saver is active)
+  // 2. Unified Server Error Log mirroring (skip noisy 404s)
+  if (payload.type !== 'page_404') {
+    reportClientErrorToServer({
+      error: payload.message,
+      source: payload.type === 'firebase_error' ? 'firebase_client' : 'client',
+      code: payload.errorName,
+      operation: payload.type,
+      page: payload.pathname || '/',
+      info: payload.stack ? String(payload.stack).slice(0, 400) : undefined,
+    });
+  }
+
+  // 3. Firestore Cloud Logging (only when authenticated, and skip non-critical noise when quota saver is active)
   if (!auth.currentUser) {
     return logId;
   }
@@ -3448,77 +3784,117 @@ const categoryOverridesSubscribers = new Set<CategoryOverridesCallback>();
 let sharedCategoryOverridesUnsub: (() => void) | null = null;
 
 let cachedCategoryOverrides: { map: CategoryOverridesMap; customList: Category[] } | null = null;
+let hasCategoryOverridesSynced = false;
+let categoryOverridesSyncInFlight = false;
 
-
-function ensureSharedCategoryOverridesListener() {
-  if (sharedCategoryOverridesUnsub) return;
-  if (isFirestoreQuotaExhaustedNow()) {
-    try {
-      const raw = localStorage.getItem('alaa_custom_categories_v7_map');
-      const rawCustom = localStorage.getItem('alaa_custom_categories_v7_list');
-      const map = raw ? JSON.parse(raw) : {};
-      const customList = rawCustom ? JSON.parse(rawCustom) : [];
-      cachedCategoryOverrides = { map, customList };
-      categoryOverridesSubscribers.forEach((cb) => cb(map, customList));
-    } catch (_) {
-      cachedCategoryOverrides = { map: {}, customList: [] };
-      categoryOverridesSubscribers.forEach((cb) => cb({}, []));
-    }
-    return;
-  }
+export function broadcastCategoryOverridesUpdatedLocally(map: CategoryOverridesMap, customList: Category[] = []) {
+  cachedCategoryOverrides = { map, customList };
+  hasCategoryOverridesSynced = true;
   try {
-    const docRef = doc(db, 'admin_settings', CATEGORY_OVERRIDES_DOC_ID);
-    sharedCategoryOverridesUnsub = onSnapshot(
-      docRef,
-      (docSnap) => {
-        if (docSnap.exists()) {
-          const data = docSnap.data();
-          const map: CategoryOverridesMap = data.overridesMap || {};
-          const customList: Category[] = Array.isArray(data.customCategories) ? data.customCategories : [];
-          cachedCategoryOverrides = { map, customList };
-          try {
-            localStorage.setItem('alaa_custom_categories_v7_map', JSON.stringify(map));
-            localStorage.setItem('alaa_custom_categories_v7_list', JSON.stringify(customList));
-          } catch (_) {}
-          categoryOverridesSubscribers.forEach((cb) => cb(map, customList));
-        } else {
-          try {
-            const raw = localStorage.getItem('alaa_custom_categories_v7_map');
-            const rawCustom = localStorage.getItem('alaa_custom_categories_v7_list');
-            const map = raw ? JSON.parse(raw) : {};
-            const customList = rawCustom ? JSON.parse(rawCustom) : [];
-            cachedCategoryOverrides = { map, customList };
-            categoryOverridesSubscribers.forEach((cb) => cb(map, customList));
-          } catch (_) {
-            cachedCategoryOverrides = { map: {}, customList: [] };
-            categoryOverridesSubscribers.forEach((cb) => cb({}, []));
-          }
-        }
-      },
-      (error) => {
-        sharedCategoryOverridesUnsub = null;
-        if (isFirestoreQuotaError(error)) {
-          warnFirestoreQuotaOnce('category_overrides');
-        } else {
-          console.warn("Error listening to category overrides:", error);
-        }
-      }
-    );
-  } catch (err) {
-    console.error("Error setting up category overrides listener:", err);
+    localStorage.setItem('alaa_custom_categories_v7_map', JSON.stringify(map));
+    localStorage.setItem('alaa_custom_categories_v7_list', JSON.stringify(customList));
+  } catch (_) {}
+  categoryOverridesSubscribers.forEach((cb) => cb(map, customList));
+  void pushStorefrontMetaSnapshotToServer({
+    categoryOverrides: { overridesMap: map, customCategories: customList }
+  });
+}
+
+function readLocalCategoryOverrides(): { map: CategoryOverridesMap; customList: Category[] } {
+  try {
+    const raw = localStorage.getItem('alaa_custom_categories_v7_map');
+    const rawCustom = localStorage.getItem('alaa_custom_categories_v7_list');
+    return {
+      map: raw ? JSON.parse(raw) : {},
+      customList: rawCustom ? JSON.parse(rawCustom) : []
+    };
+  } catch (_) {
+    return { map: {}, customList: [] };
   }
+}
+
+function ensureSharedCategoryOverridesHydrated() {
+  if (hasCategoryOverridesSynced || categoryOverridesSyncInFlight) return;
+  categoryOverridesSyncInFlight = true;
+  (async () => {
+    try {
+      // Layer 1: Shared server cache (0 Firestore reads across all visitors)
+      const serverMeta = await fetchStorefrontPublicCache(false);
+      if (serverMeta.categoryOverrides && typeof serverMeta.categoryOverrides === 'object') {
+        const map: CategoryOverridesMap = serverMeta.categoryOverrides.overridesMap || {};
+        const customList: Category[] = Array.isArray(serverMeta.categoryOverrides.customCategories)
+          ? serverMeta.categoryOverrides.customCategories
+          : [];
+        cachedCategoryOverrides = { map, customList };
+        hasCategoryOverridesSynced = true;
+        try {
+          localStorage.setItem('alaa_custom_categories_v7_map', JSON.stringify(map));
+          localStorage.setItem('alaa_custom_categories_v7_list', JSON.stringify(customList));
+        } catch (_) {}
+        categoryOverridesSubscribers.forEach((cb) => cb(map, customList));
+        return;
+      }
+
+      if (isFirestoreQuotaExhaustedNow()) {
+        const local = cachedCategoryOverrides || readLocalCategoryOverrides();
+        cachedCategoryOverrides = local;
+        categoryOverridesSubscribers.forEach((cb) => cb(local.map, local.customList));
+        return;
+      }
+
+      // Layer 2: Single one-time getDoc only if server cache is cold
+      const docRef = doc(db, 'admin_settings', CATEGORY_OVERRIDES_DOC_ID);
+      const docSnap = await getDoc(docRef);
+      if (docSnap.exists()) {
+        const data = docSnap.data();
+        const map: CategoryOverridesMap = data.overridesMap || {};
+        const customList: Category[] = Array.isArray(data.customCategories) ? data.customCategories : [];
+        cachedCategoryOverrides = { map, customList };
+        hasCategoryOverridesSynced = true;
+        try {
+          localStorage.setItem('alaa_custom_categories_v7_map', JSON.stringify(map));
+          localStorage.setItem('alaa_custom_categories_v7_list', JSON.stringify(customList));
+        } catch (_) {}
+        categoryOverridesSubscribers.forEach((cb) => cb(map, customList));
+        void pushStorefrontMetaSnapshotToServer({
+          categoryOverrides: { overridesMap: map, customCategories: customList }
+        });
+      } else {
+        const local = readLocalCategoryOverrides();
+        cachedCategoryOverrides = local;
+        hasCategoryOverridesSynced = true;
+        categoryOverridesSubscribers.forEach((cb) => cb(local.map, local.customList));
+      }
+    } catch (error) {
+      if (isFirestoreQuotaError(error)) {
+        warnFirestoreQuotaOnce('category_overrides');
+      } else {
+        console.warn("Error fetching category overrides:", error);
+      }
+      const local = cachedCategoryOverrides || readLocalCategoryOverrides();
+      categoryOverridesSubscribers.forEach((cb) => cb(local.map, local.customList));
+    } finally {
+      categoryOverridesSyncInFlight = false;
+    }
+  })();
 }
 
 
 /**
- * Shared singleton listener for category overrides and custom categories in real-time from Firestore
+ * Shared zero-quota listener for category overrides and custom categories (server cache first)
  */
 export function listenToCategoryOverrides(callback: CategoryOverridesCallback): () => void {
   if (cachedCategoryOverrides) {
     callback(cachedCategoryOverrides.map, cachedCategoryOverrides.customList);
+  } else if (typeof localStorage !== 'undefined') {
+    const local = readLocalCategoryOverrides();
+    if (Object.keys(local.map).length > 0 || local.customList.length > 0) {
+      cachedCategoryOverrides = local;
+      callback(local.map, local.customList);
+    }
   }
   categoryOverridesSubscribers.add(callback);
-  ensureSharedCategoryOverridesListener();
+  ensureSharedCategoryOverridesHydrated();
 
   return () => {
     categoryOverridesSubscribers.delete(callback);

@@ -79,8 +79,8 @@ const BRAND_CATEGORY_CIRCLES: NeonCategoryCircleItem[] = [
             <stop offset="100%" stopColor="#ea580c" />
           </linearGradient>
           <linearGradient id="brDarkCard" x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0%" stopColor="#334155" />
-            <stop offset="100%" stopColor="#0f172a" />
+            <stop offset="0%" stopColor="#4c1d95" />
+            <stop offset="100%" stopColor="#2e1065" />
           </linearGradient>
         </defs>
         <g transform="translate(65, 58) rotate(-22)">
@@ -121,10 +121,10 @@ const BRAND_CATEGORY_CIRCLES: NeonCategoryCircleItem[] = [
         </defs>
         <rect x="28" y="14" width="64" height="18" rx="4" fill="#1e293b" />
         <rect x="16" y="28" width="88" height="32" rx="7" fill="url(#brPrinterBody)" stroke="#94a3b8" strokeWidth="1" />
-        <rect x="22" y="34" width="76" height="10" rx="3" fill="#0f172a" />
+        <rect x="22" y="34" width="76" height="10" rx="3" fill="#2e1065" />
         <circle cx="90" cy="49" r="2.5" fill="#ea580c" />
         <circle cx="83" cy="49" r="2" fill="#f59e0b" />
-        <rect x="26" y="54" width="68" height="6" rx="2" fill="#0f172a" />
+        <rect x="26" y="54" width="68" height="6" rx="2" fill="#2e1065" />
         <polygon points="32,57 88,57 96,86 24,86" fill="url(#brPrintSheet)" stroke="#fdba74" strokeWidth="1" />
         <circle cx="66" cy="73" r="8" fill="#1e293b" opacity="0.85" />
         <path d="M36 78 Q52 62 72 78" stroke="#fef08a" strokeWidth="3" fill="none" strokeLinecap="round" />
@@ -200,8 +200,8 @@ const BRAND_CATEGORY_CIRCLES: NeonCategoryCircleItem[] = [
             <stop offset="100%" stopColor="#ea580c" />
           </linearGradient>
           <linearGradient id="brGiftSide" x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0%" stopColor="#1e293b" />
-            <stop offset="100%" stopColor="#0f172a" />
+            <stop offset="0%" stopColor="#4c1d95" />
+            <stop offset="100%" stopColor="#2e1065" />
           </linearGradient>
           <linearGradient id="brGoldRibbon" x1="0" y1="0" x2="1" y2="1">
             <stop offset="0%" stopColor="#fef08a" />
@@ -238,8 +238,8 @@ const BRAND_CATEGORY_CIRCLES: NeonCategoryCircleItem[] = [
             <stop offset="100%" stopColor="#b45309" />
           </linearGradient>
           <linearGradient id="brDarkAcrylic" x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0%" stopColor="#334155" />
-            <stop offset="100%" stopColor="#0f172a" />
+            <stop offset="0%" stopColor="#4c1d95" />
+            <stop offset="100%" stopColor="#2e1065" />
           </linearGradient>
         </defs>
         <polygon points="48,18 96,34 74,84 28,66" fill="url(#brGoldPlaque)" stroke="#d97706" strokeWidth="1.2" />
@@ -289,8 +289,8 @@ const BRAND_CATEGORY_CIRCLES: NeonCategoryCircleItem[] = [
       <svg viewBox="0 0 120 100" className="w-16 h-14 sm:w-20 sm:h-16 drop-shadow-[0_4px_8px_rgba(234,88,12,0.18)]">
         <defs>
           <linearGradient id="brScreenGrad" x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0%" stopColor="#1e293b" />
-            <stop offset="100%" stopColor="#0f172a" />
+            <stop offset="0%" stopColor="#4c1d95" />
+            <stop offset="100%" stopColor="#2e1065" />
           </linearGradient>
         </defs>
         <rect x="22" y="18" width="76" height="50" rx="6" fill="url(#brScreenGrad)" stroke="#f97316" strokeWidth="2" />
@@ -884,7 +884,7 @@ const Testimonials: React.FC<TestimonialsProps> = React.memo(({ lang, siteConfig
     return () => window.removeEventListener('keydown', handleEsc);
   }, [activeTrustModal]);
 
-  // Combine live verified Firestore customer reviews, custom CMS testimonials, and pinned partner client reviews
+  // Combine live verified Firestore customer reviews and custom CMS testimonials (100% owner-controlled records)
   const seenReviewNames = new Set<string>();
   const rawCombinedReviews = [
     ...liveReviews.map((r) => {
@@ -915,17 +915,6 @@ const Testimonials: React.FC<TestimonialsProps> = React.memo(({ lang, siteConfig
       stars: Math.min(5, Math.max(1, Math.round(item.stars || item.rating || 5))),
       date: (isAr ? item.dateAr : item.dateTr) || '',
       isFirestoreVerified: false,
-    })),
-    ...PINNED_PARTNER_REVIEWS.map((partner) => ({
-      id: partner.id,
-      name: pick(partner.nameAr, partner.nameTr, partner.nameEn),
-      role: pick(partner.roleAr, partner.roleTr, partner.roleEn),
-      service: pick(partner.serviceAr, partner.serviceTr, partner.serviceEn),
-      city: pick(partner.cityAr, partner.cityTr, partner.cityEn),
-      text: pick(partner.textAr, partner.textTr, partner.textEn),
-      stars: partner.stars,
-      date: partner.date,
-      isFirestoreVerified: true,
     })),
   ];
 

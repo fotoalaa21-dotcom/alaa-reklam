@@ -4,6 +4,7 @@ import { isFirestoreQuotaError, isFirestoreQuotaExhaustedNow, warnFirestoreQuota
 import { db, auth } from '../firebase';
 import { cleanUndefined } from '../firebaseService';
 import { authFetch } from '../utils/authFetch';
+import { formatTimeLatin } from '../utils/localeFormat';
 import { Lang } from '../types';
 import firebaseConfigFallback from '../firebase-applet-config.json';
 
@@ -132,6 +133,7 @@ export const AdminSettingsPage: React.FC<AdminSettingsPageProps> = ({ lang, show
   // 1. Load public settings from Firestore collection "settings", doc "public_keys"
   // and load secrets status from /api/admin/secrets-status
   useEffect(() => {
+    let isCancelled = false;
     let unsubscribe: (() => void) | undefined;
 
     const loadSettings = async () => {
@@ -154,7 +156,7 @@ export const AdminSettingsPage: React.FC<AdminSettingsPageProps> = ({ lang, show
             SAAS_SECRET_KEY: ''
           }));
           if (remoteData.lastUpdated) {
-            setLastSavedAt(new Date(remoteData.lastUpdated).toLocaleTimeString(isAr ? 'ar-EG-u-nu-latn' : 'tr-TR'));
+            setLastSavedAt(formatTimeLatin(remoteData.lastUpdated, lang));
           }
         }
       } catch (err) {
@@ -163,10 +165,11 @@ export const AdminSettingsPage: React.FC<AdminSettingsPageProps> = ({ lang, show
         setLoading(false);
       }
 
-      if (isFirestoreQuotaExhaustedNow()) return;
+      if (isCancelled || isFirestoreQuotaExhaustedNow()) return;
       try {
         const docRef = doc(db, SETTINGS_COLLECTION, PUBLIC_KEYS_DOC_ID);
         unsubscribe = onSnapshot(docRef, (docSnap) => {
+          if (isCancelled) return;
           if (docSnap.exists()) {
             const remoteData = docSnap.data() as Partial<EnvApiKeysSettings>;
             setFormData(prev => ({
@@ -178,7 +181,7 @@ export const AdminSettingsPage: React.FC<AdminSettingsPageProps> = ({ lang, show
               SAAS_SECRET_KEY: prev.SAAS_SECRET_KEY
             }));
             if (remoteData.lastUpdated) {
-              setLastSavedAt(new Date(remoteData.lastUpdated).toLocaleTimeString(isAr ? 'ar-EG-u-nu-latn' : 'tr-TR'));
+              setLastSavedAt(formatTimeLatin(remoteData.lastUpdated, lang));
             }
           }
         }, (err) => {
@@ -196,6 +199,7 @@ export const AdminSettingsPage: React.FC<AdminSettingsPageProps> = ({ lang, show
     loadSettings();
 
     return () => {
+      isCancelled = true;
       if (unsubscribe) unsubscribe();
     };
   }, [isAr]);
@@ -539,7 +543,7 @@ export const AdminSettingsPage: React.FC<AdminSettingsPageProps> = ({ lang, show
       // Refresh secrets status
       await fetchSecretsStatus();
 
-      const timeStr = new Date(now).toLocaleTimeString(isAr ? 'ar-EG-u-nu-latn' : 'tr-TR');
+      const timeStr = formatTimeLatin(now, lang);
       setLastSavedAt(timeStr);
 
       showToast(
@@ -691,12 +695,30 @@ export const AdminSettingsPage: React.FC<AdminSettingsPageProps> = ({ lang, show
       computedPlaceholder = isAr ? `محفوظ ••••${serverInfo.last4}` : `Kaydedildi ••••${serverInfo.last4}`;
     }
 
+    const isRowActive = isSec
+      ? Boolean(serverInfo?.configured || val.trim())
+      : Boolean(val.trim());
+
     return (
       <div className="space-y-1 text-start">
-        <div className="flex items-center justify-between">
-          <label className="text-[11px] font-black text-slate-700 flex items-center gap-1.5">
+        <div className="flex items-center justify-between gap-2">
+          <label className="text-[11px] font-black text-slate-700 flex items-center gap-1.5 flex-wrap">
+            <span
+              className={`w-2 h-2 rounded-full shrink-0 transition-all ${
+                isRowActive
+                  ? 'bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.9)]'
+                  : 'bg-slate-300'
+              }`}
+              title={isRowActive ? (isAr ? 'مفعّل ونشط' : 'Aktif') : (isAr ? 'غير مضبوط' : 'Ayarlı değil')}
+            />
             <span>{label}</span>
             <span className="text-[10px] font-mono text-slate-400 font-semibold">`{keyName}`</span>
+            {isSec && serverInfo?.configured && (
+              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-700 text-[10px] font-black">
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shadow-[0_0_6px_#10b981] animate-pulse" />
+                <span>{isAr ? `نشط (••••${serverInfo.last4})` : `Aktif (••••${serverInfo.last4})`}</span>
+              </span>
+            )}
           </label>
           <div className="flex items-center gap-1">
             {isSecret && (
@@ -726,13 +748,17 @@ export const AdminSettingsPage: React.FC<AdminSettingsPageProps> = ({ lang, show
             value={val}
             onChange={(e) => handleChange(keyName, e.target.value)}
             placeholder={computedPlaceholder}
-            className="w-full bg-slate-50 hover:bg-white focus:bg-white border border-slate-200 focus:border-amber-500 rounded-xl px-3 py-2 text-xs font-mono text-slate-900 transition focus:outline-hidden focus:ring-2 focus:ring-amber-500/20"
+            className={`w-full bg-slate-50 hover:bg-white focus:bg-white border rounded-xl px-3 py-2 text-xs font-mono text-slate-900 transition focus:outline-hidden focus:ring-2 ${
+              isRowActive
+                ? 'border-emerald-300/90 focus:border-emerald-500 focus:ring-emerald-500/20'
+                : 'border-slate-200 focus:border-amber-500 focus:ring-amber-500/20'
+            }`}
           />
         </div>
         {isSec && serverInfo?.configured && !val && (
-          <p className="text-[10px] text-emerald-700 font-medium flex items-center gap-1 mt-0.5">
-            <i className="fas fa-check-circle text-emerald-500"></i>
-            <span>{isAr ? 'المفتاح مشفر ومحمي بالسيرفر. اتركه فارغاً لعدم التغيير.' : 'Sunucuda şifreli. Değiştirmek istemiyorsanız boş bırakın.'}</span>
+          <p className="text-[10px] text-emerald-700 font-semibold flex items-center gap-1.5 mt-0.5">
+            <span className="w-2 h-2 rounded-full bg-emerald-500 shadow-[0_0_6px_#10b981] shrink-0" />
+            <span>{isAr ? 'نشط ومشفر بالسيرفر. اتركه فارغاً لعدم التغيير.' : 'Sunucuda aktif ve şifreli. Değiştirmek istemiyorsanız boş bırakın.'}</span>
           </p>
         )}
       </div>

@@ -56,23 +56,44 @@ function cleanPhoneNumber(rawPhone: string): string {
 /**
  * Builds localized customer notification message for manual wa.me links
  */
-function buildMessage(orderData: any, newStatus: string, lang: "ar" | "tr" = "ar"): string {
+function buildMessage(
+  orderData: any,
+  newStatus: string,
+  lang: "ar" | "tr" = "ar",
+  docOrderId?: string
+): string {
   const isAr = lang !== "tr";
-  const orderId = String(orderData.id || "").replace("#", "").trim();
+  // Use event.params.orderId first (fallback to orderData.id) and encode tracking URL parameter
+  const orderId = String(docOrderId || orderData.id || "").replace("#", "").trim();
   const customerName = (orderData.customerName || "").trim() || (isAr ? "عميلنا العزيز" : "Değerli Müşterimiz");
   const statusName = isAr
     ? (ORDER_STATUS_NAMES_AR[newStatus] || newStatus)
     : (ORDER_STATUS_NAMES_TR[newStatus] || newStatus);
-  const trackingUrl = `https://alaa-reklam.com/?track=${orderId}`;
+  const trackingUrl = `https://alaa-reklam.com/?track=${encodeURIComponent(orderId)}`;
 
-  // Summarize items
+  // Summarize items with localized title priority (TR: title -> titleAr, AR: titleAr -> title)
   let itemsSummary = "";
   if (Array.isArray(orderData.items) && orderData.items.length > 0) {
     itemsSummary = orderData.items
-      .map((i: any) => `${i.quantity || 1}x ${i.titleAr || i.title || i.productName || "منتج"}`)
+      .map((i: any) => {
+        const itemTitle = isAr
+          ? (i.titleAr || i.title || i.productName || "منتج")
+          : (i.title || i.titleAr || i.productName || "Ürün");
+        return `${i.quantity || 1}x ${itemTitle}`;
+      })
       .slice(0, 3)
       .join("، ");
   }
+
+  // Validate numeric amount with Number.isFinite before displaying (Latin digits + TL suffix)
+  const rawAmount = orderData.totalAmount ?? orderData.total;
+  const parsedAmount =
+    rawAmount !== null && rawAmount !== undefined && String(rawAmount).trim() !== ""
+      ? Number(rawAmount)
+      : NaN;
+  const formattedAmount = Number.isFinite(parsedAmount)
+    ? `${parsedAmount.toLocaleString("en-US")} TL`
+    : "";
 
   if (isAr) {
     let msg = `✨ *مرحباً بك عزيزنا ${customerName}*\n`;
@@ -84,9 +105,8 @@ function buildMessage(orderData: any, newStatus: string, lang: "ar" | "tr" = "ar
       msg += `📦 *المنتجات:* ${itemsSummary}\n`;
     }
 
-    if (orderData.totalAmount || orderData.total) {
-      const amount = Number(orderData.totalAmount || orderData.total);
-      msg += `💰 *إجمالي الفاتورة:* ${amount.toLocaleString("en-US")} TL\n`;
+    if (formattedAmount) {
+      msg += `💰 *إجمالي الفاتورة:* ${formattedAmount}\n`;
     }
 
     if (newStatus === "delivery" || newStatus === "delivered") {
@@ -112,9 +132,8 @@ function buildMessage(orderData: any, newStatus: string, lang: "ar" | "tr" = "ar
       msg += `📦 *Ürünler:* ${itemsSummary}\n`;
     }
 
-    if (orderData.totalAmount || orderData.total) {
-      const amount = Number(orderData.totalAmount || orderData.total);
-      msg += `💰 *Toplam Tutar:* ${amount.toLocaleString("en-US")} TL\n`;
+    if (formattedAmount) {
+      msg += `💰 *Toplam Tutar:* ${formattedAmount}\n`;
     }
 
     if (newStatus === "delivery" || newStatus === "delivered") {
@@ -157,17 +176,22 @@ export const onOrderStatusChanged = onDocumentUpdated(
       return;
     }
 
-    const orderId = event.params.orderId || afterData.id;
-    const customerPhone = afterData.customerPhone || beforeData.customerPhone || "";
-    const lang = (afterData.language === "tr" || customerPhone.startsWith("+90") || customerPhone.startsWith("05")) ? "tr" : "ar";
+    // Prefer Firestore event.params.orderId (fallback to afterData.id)
+    const orderId = String(event.params.orderId || afterData.id || "").trim();
+    // Guarantee customerPhone is always a string before string operations
+    const rawPhone = afterData.customerPhone ?? beforeData.customerPhone ?? "";
+    const customerPhone = typeof rawPhone === "string" ? rawPhone : String(rawPhone);
+    // Use afterData.language exclusively ("ar" | "tr"), defaulting to "ar" (no phone-prefix detection)
+    const lang: "ar" | "tr" = afterData.language === "tr" ? "tr" : "ar";
 
-    const message = buildMessage(afterData, newStatus, lang);
+    const message = buildMessage(afterData, newStatus, lang, orderId);
     const cleanPhone = cleanPhoneNumber(customerPhone);
     const directWaLink = cleanPhone ? `https://wa.me/${cleanPhone}?text=${encodeURIComponent(message)}` : "";
     const nowIso = new Date().toISOString();
 
     try {
-      const auditLogId = `audit_status_${orderId}_${Date.now()}`;
+      // Idempotent audit log ID tied to event.id + merge to avoid duplicate logs on retries
+      const auditLogId = `audit_status_${orderId}_${event.id}`;
       await db.collection("order_audit_logs").doc(auditLogId).set({
         id: auditLogId,
         orderId: orderId,
@@ -181,7 +205,7 @@ export const onOrderStatusChanged = onDocumentUpdated(
         recipientPhone: customerPhone,
         directWaLink,
         messagePreview: message.substring(0, 150) + "..."
-      });
+      }, { merge: true });
     } catch (auditErr) {
       console.error("Failed to write order audit log:", auditErr);
     }

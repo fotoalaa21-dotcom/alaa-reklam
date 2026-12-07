@@ -72,14 +72,20 @@ export function getActiveGoogleDriveSession(): { token: string; email: string | 
  * Client-side Google Workspace OAuth via Firebase Auth popup.
  * Requests all configured Google Workspace scopes so existing Sheets + Drive permissions stay unified.
  */
-export async function signInForGoogleDriveArchive(): Promise<{ token: string; email: string | null }> {
+export async function signInForGoogleDriveArchive(loginHint?: string | null): Promise<{ token: string; email: string | null }> {
   ensureAuthSignOutListener();
 
   const provider = new GoogleAuthProvider();
   provider.addScope('https://www.googleapis.com/auth/spreadsheets');
   provider.addScope('https://www.googleapis.com/auth/drive.file');
   provider.addScope('https://www.googleapis.com/auth/drive');
-  provider.setCustomParameters({ prompt: 'select_account' });
+  const params: Record<string, string> = {};
+  if (loginHint && loginHint.includes('@')) {
+    params.login_hint = loginHint.trim();
+  } else {
+    params.prompt = 'select_account';
+  }
+  provider.setCustomParameters(params);
 
   const result = await signInWithPopup(auth, provider);
   const credential = GoogleAuthProvider.credentialFromResult(result);
@@ -193,6 +199,109 @@ export async function findExistingFileInFolder(
     fileId: hit.id,
     webViewLink: hit.webViewLink || `https://drive.google.com/file/d/${hit.id}/view`,
     skippedExisting: true,
+  };
+}
+
+/**
+ * Lists all direct child files & folders inside a Drive folder (handling pagination).
+ */
+async function listDriveFolderChildren(
+  accessToken: string,
+  folderId: string
+): Promise<Array<{ id: string; name: string; mimeType: string; webViewLink?: string }>> {
+  const results: Array<{ id: string; name: string; mimeType: string; webViewLink?: string }> = [];
+  let pageToken: string | undefined = undefined;
+
+  do {
+    const url = new URL('https://www.googleapis.com/drive/v3/files');
+    url.searchParams.set('q', `'${escapeDriveQueryValue(folderId)}' in parents and trashed = false`);
+    url.searchParams.set('fields', 'nextPageToken, files(id, name, mimeType, webViewLink)');
+    url.searchParams.set('pageSize', '500');
+    if (pageToken) {
+      url.searchParams.set('pageToken', pageToken);
+    }
+    const res = await fetch(url.toString(), {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+    if (res.status === 401) {
+      clearGoogleDriveSessionToken();
+      throw new Error('انتهت جلسة Google Drive. يرجى الضغط على "تسجيل الدخول عبر Google" مجدداً.');
+    }
+    if (!res.ok) break;
+    const data = await res.json();
+    if (Array.isArray(data.files)) {
+      results.push(...data.files);
+    }
+    pageToken = data.nextPageToken || undefined;
+  } while (pageToken);
+
+  return results;
+}
+
+/**
+ * Scans the existing `Alaa_Reklam_Project_Images` archive on Google Drive (01_Used_In_Project/* and 02_Unused_In_Project)
+ * and returns a map of `{ filename -> webViewLink }` plus the root folder URL so previously uploaded files are recognized
+ * immediately without re-uploading or duplicating them.
+ */
+export async function scanExistingDriveArchive(
+  accessToken: string,
+  rootFolderName = 'Alaa_Reklam_Project_Images'
+): Promise<{
+  rootFolderUrl: string | null;
+  filesByName: Record<string, string>;
+  scannedCount: number;
+}> {
+  const safeName = escapeDriveQueryValue(rootFolderName);
+  const searchUrl = new URL('https://www.googleapis.com/drive/v3/files');
+  searchUrl.searchParams.set(
+    'q',
+    `name = '${safeName}' and mimeType = 'application/vnd.google-apps.folder' and trashed = false`
+  );
+  searchUrl.searchParams.set('fields', 'files(id, name)');
+  searchUrl.searchParams.set('pageSize', '5');
+
+  const rootRes = await fetch(searchUrl.toString(), {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  if (rootRes.status === 401) {
+    clearGoogleDriveSessionToken();
+    throw new Error('انتهت جلسة Google Drive. يرجى الضغط على "تسجيل الدخول عبر Google" مجدداً.');
+  }
+  if (!rootRes.ok) {
+    return { rootFolderUrl: null, filesByName: {}, scannedCount: 0 };
+  }
+
+  const rootData = await rootRes.json();
+  const rootId: string | undefined = rootData?.files?.[0]?.id;
+  if (!rootId) {
+    return { rootFolderUrl: null, filesByName: {}, scannedCount: 0 };
+  }
+
+  const filesByName: Record<string, string> = {};
+  const folderQueue: string[] = [rootId];
+  const visitedFolders = new Set<string>([rootId]);
+  let scannedCount = 0;
+
+  while (folderQueue.length > 0) {
+    const currentId = folderQueue.shift()!;
+    const children = await listDriveFolderChildren(accessToken, currentId);
+    for (const child of children) {
+      if (child.mimeType === 'application/vnd.google-apps.folder') {
+        if (!visitedFolders.has(child.id)) {
+          visitedFolders.add(child.id);
+          folderQueue.push(child.id);
+        }
+      } else if (child.name && child.id) {
+        filesByName[child.name] = child.webViewLink || `https://drive.google.com/file/d/${child.id}/view`;
+        scannedCount += 1;
+      }
+    }
+  }
+
+  return {
+    rootFolderUrl: `https://drive.google.com/drive/folders/${rootId}`,
+    filesByName,
+    scannedCount,
   };
 }
 

@@ -7,7 +7,8 @@ import {
   saveReviewToFirestore
 } from '../firebaseService';
 import {
-  deleteProductReviewFromFirestore
+  deleteProductReviewFromFirestore,
+  saveStoreReviewByAdmin
 } from '../adminFirebaseService';
 import { getStarterReviewsForAdminSeed } from '../ratings';
 
@@ -89,7 +90,13 @@ export const AdminReviewsManager: React.FC<AdminReviewsManagerProps> = ({
   );
 
   const adminSeededReviews = useMemo(
-    () => reviews.filter((r) => r.id.startsWith('admin_reg_')),
+    () =>
+      reviews.filter(
+        (r) =>
+          r.id.startsWith('admin_reg_') ||
+          r.id.startsWith('partner-') ||
+          r.id.startsWith('partner_rev_')
+      ),
     [reviews]
   );
 
@@ -141,7 +148,15 @@ export const AdminReviewsManager: React.FC<AdminReviewsManagerProps> = ({
     return reviews.filter((r) => {
       if (filterMode === 'store' && r.productId !== 'STORE_GENERAL') return false;
       if (filterMode === 'products' && r.productId === 'STORE_GENERAL') return false;
-      if (filterMode === 'admin_reg' && !r.id.startsWith('admin_reg_')) return false;
+      if (
+        filterMode === 'admin_reg' &&
+        !(
+          r.id.startsWith('admin_reg_') ||
+          r.id.startsWith('partner-') ||
+          r.id.startsWith('partner_rev_')
+        )
+      )
+        return false;
       if (selectedProductFilter !== 'ALL' && r.productId !== selectedProductFilter) return false;
       if (!q) return true;
       const prod = productMap.get(r.productId);
@@ -237,7 +252,7 @@ export const AdminReviewsManager: React.FC<AdminReviewsManagerProps> = ({
       const reviewId =
         editingId || `admin_rev_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
 
-      await saveReviewToFirestore({
+      await saveStoreReviewByAdmin({
         id: reviewId,
         productId: resolvedProductId,
         userId: uid,
@@ -323,7 +338,7 @@ export const AdminReviewsManager: React.FC<AdminReviewsManagerProps> = ({
 
     try {
       for (const item of toInsert) {
-        await saveReviewToFirestore({
+        await saveStoreReviewByAdmin({
           ...item,
           userId: uid,
         });
@@ -958,7 +973,11 @@ export const AdminReviewsManager: React.FC<AdminReviewsManagerProps> = ({
             {filteredReviews.map((rev) => {
               const isStore = rev.productId === 'STORE_GENERAL';
               const linkedProd = !isStore ? productMap.get(rev.productId) : undefined;
-              const isAdminEntry = rev.id.startsWith('admin_reg_') || rev.id.startsWith('admin_rev_');
+              const isAdminEntry =
+                rev.id.startsWith('admin_reg_') ||
+                rev.id.startsWith('admin_rev_') ||
+                rev.id.startsWith('partner-') ||
+                rev.id.startsWith('partner_rev_');
 
               return (
                 <div

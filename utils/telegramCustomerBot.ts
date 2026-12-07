@@ -42,7 +42,7 @@ interface LiveCatalogCache {
 }
 
 let catalogCache: LiveCatalogCache | null = null;
-const CATALOG_TTL_MS = 2 * 60 * 1000; // 2 minutes auto-refresh from website database
+const CATALOG_TTL_MS = 30 * 60 * 1000; // 30 minutes cache (reuses shared server catalog cache)
 
 export function detectTelegramDeviceLang(deviceLanguageCode?: string, textSample?: string): BotLang {
   const sample = String(textSample || '').trim();

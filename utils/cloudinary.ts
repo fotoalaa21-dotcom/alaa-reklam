@@ -129,6 +129,7 @@ export async function uploadToCloudinary(
     folder?: string;
     filename?: string;
     tags?: string[];
+    overwrite?: boolean;
   } = {}
 ): Promise<string> {
   const folder = options.folder || 'general';
@@ -161,6 +162,7 @@ export async function uploadToCloudinary(
         folder,
         filename,
         tags: options.tags || ['alaa_reklam', folder],
+        ...(options.overwrite ? { overwrite: true } : {}),
       }),
     });
 

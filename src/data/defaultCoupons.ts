@@ -16,12 +16,12 @@ export const DEFAULT_COUPONS: Coupon[] = [
     descriptionAr: 'خصم مباشر بقيمة 350 TL عند الشراء بقيمة 1000 TL أو أكثر من باقات التصميم والهوية المشمولة',
     descriptionTr: 'Seçili tasarım ve kurumsal kimlik ürünlerinde 1000 TL ve üzeri siparişe 350 TL anında indirim',
     minOrderAmount: 1000,
-    expiryDate: new Date(Date.now() + 2 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
-    badgeAr: 'آخر 2 من الأيام ⏳',
-    badgeTr: 'Son 2 Gün ⏳',
+    expiryDate: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
+    badgeAr: 'عرض خاص 🔥',
+    badgeTr: 'Özel Fırsat 🔥',
     bannerTheme: 'orange',
     isSavedInWallet: true,
-    usedCount: 142
+    usedCount: 0
   },
   {
     id: 'c2_group100',
@@ -38,12 +38,12 @@ export const DEFAULT_COUPONS: Coupon[] = [
     descriptionAr: 'وفر 100 TL فوراً عند شراء مطبوعات الدعايات أو كروت الفيزيت والملصقات',
     descriptionTr: 'Reklam, etiket ve kartvizit siparişlerinizde 100 TL net indirim kazanın',
     minOrderAmount: 400,
-    expiryDate: new Date(Date.now() + 5 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
-    badgeAr: 'آخر 5 أيام 🔔',
-    badgeTr: 'Son 5 Gün 🔔',
+    expiryDate: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
+    badgeAr: 'عرض المجموعة 🔔',
+    badgeTr: 'Grup Fırsatı 🔔',
     bannerTheme: 'purple',
     isSavedInWallet: true,
-    usedCount: 89
+    usedCount: 0
   },
   {
     id: 'c3_welcome50',
@@ -58,12 +58,12 @@ export const DEFAULT_COUPONS: Coupon[] = [
     descriptionAr: 'كوبون خصم عام يسري على أي طلب بقيمة 250 TL فأكثر من جميع أقسام المطبعة',
     descriptionTr: '250 TL ve üzeri tüm matbaa ve baskı siparişlerinizde geçerli genel kupon',
     minOrderAmount: 250,
-    expiryDate: new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
+    expiryDate: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
     badgeAr: 'كوبون ترحيبي 🌟',
     badgeTr: 'Hoş Geldin Hediyesi 🌟',
     bannerTheme: 'blue',
     isSavedInWallet: true,
-    usedCount: 310
+    usedCount: 0
   },
   {
     id: 'c4_alaa20',
@@ -78,11 +78,11 @@ export const DEFAULT_COUPONS: Coupon[] = [
     descriptionAr: 'خصم بنسبة 20% على القيمة الإجمالية لطلبك من مطبعة العلاء عند الشراء بقيمة 500 TL أو أكثر',
     descriptionTr: '500 TL üzeri tüm alışverişlerinizde sepette anında %20 indirim fırsatı',
     minOrderAmount: 500,
-    expiryDate: new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
-    badgeAr: 'ينتهي قريباً ⚡',
-    badgeTr: 'Yakında Bitiyor ⚡',
+    expiryDate: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
+    badgeAr: 'خصم 20% ⚡',
+    badgeTr: '%20 İndirim ⚡',
     bannerTheme: 'emerald',
     isSavedInWallet: true,
-    usedCount: 520
+    usedCount: 0
   }
 ];

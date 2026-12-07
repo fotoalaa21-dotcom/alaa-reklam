@@ -77,11 +77,20 @@ function getOrCreateFirestore() {
 
 export const db = getOrCreateFirestore();
 
-// Validate Firestore connection on initial browser boot (with one retry after transport settles)
+// Validate Firestore connection once per browser session on initial boot (zero doc reads)
 async function testConnection() {
+  try {
+    if (typeof sessionStorage !== 'undefined' && sessionStorage.getItem('alaa_fb_conn_checked_v1') === '1') {
+      return;
+    }
+  } catch (_) {}
+
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      await getDocFromServer(doc(db, 'settings', 'site_config'));
+      await getDocFromServer(doc(db, 'test', 'connection'));
+      try {
+        if (typeof sessionStorage !== 'undefined') sessionStorage.setItem('alaa_fb_conn_checked_v1', '1');
+      } catch (_) {}
       return;
     } catch (error) {
       if (error instanceof Error && error.message.includes('the client is offline')) {
@@ -92,7 +101,12 @@ async function testConnection() {
         if (typeof navigator === 'undefined' || navigator.onLine !== false) {
           console.warn("Firestore connection still warming up; falling back to live listeners.");
         }
+        return;
       }
+      // Server responded (e.g. permission-denied on non-existent probe path) => online
+      try {
+        if (typeof sessionStorage !== 'undefined') sessionStorage.setItem('alaa_fb_conn_checked_v1', '1');
+      } catch (_) {}
       return;
     }
   }

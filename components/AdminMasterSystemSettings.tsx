@@ -6,7 +6,6 @@ import {
 } from '../firebaseService';
 import {
   saveSiteConfigToFirestore,
-  fetchFullFirestoreBackup,
   getSheetsAccessToken,
   syncOrdersToGoogleSheets,
   fetchDummyDataPreview,
@@ -32,6 +31,8 @@ import {
 
 import type { MasterSettingsSubTabId } from '../utils/adminSearchIndex';
 import { escapeHtml } from '../utils/escapeHtml';
+import { AdminMigrationReadiness } from './AdminMigrationReadiness';
+import { formatDateLatin, formatDateTimeLatin, formatNumberLatin } from '../utils/localeFormat';
 
 interface AdminMasterSystemSettingsProps {
   lang: Lang;
@@ -192,10 +193,7 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
     );
     const safeContactWhatsapp = escapeHtml(settings.contactWhatsapp || '0536 061 8314');
 
-    const printWin = window.open('', '_blank', 'width=450,height=600');
-    if (!printWin) return;
-
-    printWin.document.write(`
+    const htmlContent = `
       <!DOCTYPE html>
       <html dir="${isAr ? 'rtl' : 'ltr'}">
       <head>
@@ -225,7 +223,7 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
         </div>
         <div class="border-b">
           <div class="flex-between"><span>رقم الفاتورة/الطلب:</span><span class="font-bold">#TEST-9812</span></div>
-          <div class="flex-between"><span>التاريخ والوقت:</span><span>${escapeHtml(new Date().toLocaleString('ar-EG-u-nu-latn'))}</span></div>
+          <div class="flex-between"><span>التاريخ والوقت:</span><span>${escapeHtml(formatDateTimeLatin(new Date(), lang))}</span></div>
           <div class="flex-between"><span>العميل:</span><span class="font-bold">تجربة ورشة الطباعة</span></div>
         </div>
         <div class="border-b">
@@ -244,10 +242,36 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
         </div>
       </body>
       </html>
-    `);
-    printWin.document.close();
-    printWin.focus();
-    printWin.print();
+    `;
+
+    const iframe = document.createElement('iframe');
+    iframe.style.position = 'fixed';
+    iframe.style.right = '0';
+    iframe.style.bottom = '0';
+    iframe.style.width = '0';
+    iframe.style.height = '0';
+    iframe.style.border = '0';
+    iframe.setAttribute('aria-hidden', 'true');
+    document.body.appendChild(iframe);
+
+    const doc = iframe.contentWindow?.document;
+    if (doc) {
+      doc.open();
+      doc.write(htmlContent);
+      doc.close();
+      setTimeout(() => {
+        try {
+          iframe.contentWindow?.focus();
+          iframe.contentWindow?.print();
+        } finally {
+          setTimeout(() => {
+            if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
+          }, 1500);
+        }
+      }, 150);
+    } else if (iframe.parentNode) {
+      iframe.parentNode.removeChild(iframe);
+    }
   };
   const [settings, setSettings] = useState<MasterSystemSettings>(DEFAULT_SYSTEM_SETTINGS);
   const [loading, setLoading] = useState<boolean>(true);
@@ -264,13 +288,18 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
     status: number;
     durationMs: number;
     message?: string;
-    source?: 'server' | 'client';
+    source?: 'server' | 'firebase_admin' | 'firebase_client' | 'client';
+    code?: string;
+    operation?: string;
+    severity?: 'warn' | 'error' | 'critical';
   }>>([]);
   const [errorLogSummary, setErrorLogSummary] = useState<{
     total5xx: number;
+    totalFirebaseErrors: number;
     clientErrorReports: number;
     totalRequests: number;
-  }>({ total5xx: 0, clientErrorReports: 0, totalRequests: 0 });
+  }>({ total5xx: 0, totalFirebaseErrors: 0, clientErrorReports: 0, totalRequests: 0 });
+  const [errorSourceFilter, setErrorSourceFilter] = useState<'all' | 'server' | 'firebase' | 'client'>('all');
   const [isLoadingErrorLog, setIsLoadingErrorLog] = useState<boolean>(false);
   const [telegramAlertConfigured, setTelegramAlertConfigured] = useState<boolean>(false);
   const [isTestingTelegramAlert, setIsTestingTelegramAlert] = useState<boolean>(false);
@@ -353,6 +382,7 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
         setErrorLogEntries(Array.isArray(metrics?.recentServerErrors) ? metrics.recentServerErrors : []);
         setErrorLogSummary({
           total5xx: Number(metrics?.api?.total5xx) || 0,
+          totalFirebaseErrors: Number(metrics?.api?.totalFirebaseErrors) || 0,
           clientErrorReports: Number(metrics?.api?.clientErrorReports) || 0,
           totalRequests: Number(metrics?.api?.totalRequests) || 0,
         });
@@ -736,6 +766,12 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
     googleMapsServerKey: string;
     resendApiKey: string;
     saasSecretKey: string;
+    cloudinaryCloudName: string;
+    cloudinaryApiKey: string;
+    cloudinaryApiSecret: string;
+    whatsappBusinessToken: string;
+    exchangeRateApiKey: string;
+    sheetsWebhookSecret: string;
   }>({
     iyzicoApiKey: '',
     iyzicoSecretKey: '',
@@ -750,6 +786,12 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
     googleMapsServerKey: '',
     resendApiKey: '',
     saasSecretKey: '',
+    cloudinaryCloudName: '',
+    cloudinaryApiKey: '',
+    cloudinaryApiSecret: '',
+    whatsappBusinessToken: '',
+    exchangeRateApiKey: '',
+    sheetsWebhookSecret: '',
   });
 
   const [vaultStatus, setVaultStatus] = useState<Record<string, { configured: boolean; masked: string; rotatedAt?: string | null; ageDays?: number | null; needsRotation?: boolean }>>({});
@@ -950,6 +992,18 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
         ...(vaultInputs.googleMapsServerKey.trim() ? { googleMaps: { apiKey: vaultInputs.googleMapsServerKey.trim(), enabled: true } } : {}),
         ...(vaultInputs.resendApiKey.trim() ? { resend: { apiKey: vaultInputs.resendApiKey.trim(), enabled: true } } : {}),
         ...(vaultInputs.saasSecretKey.trim() ? { saasMaster: { secretKey: vaultInputs.saasSecretKey.trim(), enabled: true } } : {}),
+        ...(vaultInputs.cloudinaryCloudName.trim() || vaultInputs.cloudinaryApiKey.trim() || vaultInputs.cloudinaryApiSecret.trim()
+          ? {
+              cloudinary: {
+                ...(vaultInputs.cloudinaryCloudName.trim() ? { cloudName: vaultInputs.cloudinaryCloudName.trim() } : {}),
+                ...(vaultInputs.cloudinaryApiKey.trim() ? { apiKey: vaultInputs.cloudinaryApiKey.trim() } : {}),
+                ...(vaultInputs.cloudinaryApiSecret.trim() ? { apiSecret: vaultInputs.cloudinaryApiSecret.trim() } : {}),
+              },
+            }
+          : {}),
+        ...(vaultInputs.whatsappBusinessToken.trim() ? { whatsapp: { token: vaultInputs.whatsappBusinessToken.trim() } } : {}),
+        ...(vaultInputs.exchangeRateApiKey.trim() ? { exchangeRate: { apiKey: vaultInputs.exchangeRateApiKey.trim() } } : {}),
+        ...(vaultInputs.sheetsWebhookSecret.trim() ? { sheetsWebhook: { secret: vaultInputs.sheetsWebhookSecret.trim() } } : {}),
       };
 
       const resp = await fetch('/api/admin/save-api-vault', {
@@ -979,6 +1033,11 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
         googleMapsServerKey: '',
         resendApiKey: '',
         saasSecretKey: '',
+        cloudinaryApiKey: '',
+        cloudinaryApiSecret: '',
+        whatsappBusinessToken: '',
+        exchangeRateApiKey: '',
+        sheetsWebhookSecret: '',
       }));
 
       await fetchVaultStatus();
@@ -1121,38 +1180,332 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
     }
   };
 
-  // Full Database Backup Export
-  const handleExportFullBackup = async () => {
-    setIsExportingBackup(true);
-    try {
-      const fullDb = await fetchFullFirestoreBackup();
-      const blob = new Blob([JSON.stringify(fullDb, null, 2)], { type: 'application/json' });
-      downloadFile(blob, `Alaa_Reklam_Complete_Backup_${new Date().toISOString().split('T')[0]}.json`);
+  // ============================================================================
+  // 🛡️ ZERO-QUOTA BACKUP, RESTORE, ARCHIVE & MIGRATION READINESS HUB STATE
+  // ============================================================================
+  interface SavedBackupItem {
+    id: string;
+    fileName: string;
+    scope: 'full' | 'settings' | 'structure';
+    labelAr: string;
+    createdAt: string;
+    createdBy: string;
+    trigger: 'manual' | 'auto_daily' | 'pre_restore';
+    sizeBytes: number;
+    firestoreReadsUsed: number;
+    counts: {
+      products: number;
+      categories: number;
+      curatedBundles: number;
+      portfolio: number;
+      storeReviews: number;
+      partners: number;
+      orders: number;
+      users: number;
+      coupons: number;
+      employees: number;
+      hasSiteConfig: boolean;
+      hasCommercialSettings: boolean;
+    };
+  }
 
-      exportMasterBusinessBackupToXlsxFile(
+  interface MigrationServiceItem {
+    id: string;
+    name: string;
+    status: string;
+    currentTarget: string;
+    includedInBackup: boolean;
+    migrationActionAr: string;
+  }
+
+  const [savedBackups, setSavedBackups] = useState<SavedBackupItem[]>([]);
+  const [latestBackupAt, setLatestBackupAt] = useState<string | null>(null);
+  const [totalBackupsSizeBytes, setTotalBackupsSizeBytes] = useState<number>(0);
+  const [migrationServices, setMigrationServices] = useState<MigrationServiceItem[]>([]);
+  const [isLoadingBackupsHub, setIsLoadingBackupsHub] = useState<boolean>(false);
+  const [activeExportScope, setActiveExportScope] = useState<'full' | 'settings' | 'structure' | null>(null);
+  const [includeExcelOnFullExport, setIncludeExcelOnFullExport] = useState<boolean>(false);
+  const [pendingRestoreBundle, setPendingRestoreBundle] = useState<any | null>(null);
+  const [pendingRestoreFileName, setPendingRestoreFileName] = useState<string>('');
+  const [syncRestoreToFirestore, setSyncRestoreToFirestore] = useState<boolean>(true);
+  const [isRestoringBackup, setIsRestoringBackup] = useState<boolean>(false);
+  const [deletingBackupId, setDeletingBackupId] = useState<string | null>(null);
+  const [downloadingBackupId, setDownloadingBackupId] = useState<string | null>(null);
+
+  const formatByteSize = (bytes: number): string => {
+    if (!bytes || bytes <= 0) return '0 KB';
+    if (bytes < 1024) return `${bytes} B`;
+    const kb = bytes / 1024;
+    if (kb < 1024) return `${kb.toFixed(1)} KB`;
+    return `${(kb / 1024).toFixed(2)} MB`;
+  };
+
+  const fetchBackupHubStatus = async () => {
+    setIsLoadingBackupsHub(true);
+    try {
+      const token = await auth.currentUser?.getIdToken();
+      if (!token) return;
+      const resp = await fetch('/api/admin/backups', {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      if (resp.ok) {
+        const data = await resp.json();
+        if (Array.isArray(data.backups)) {
+          setSavedBackups(data.backups);
+        }
+        setLatestBackupAt(data.latestBackupAt || null);
+        setTotalBackupsSizeBytes(Number(data.totalSizeBytes) || 0);
+        if (Array.isArray(data.migrationReadiness?.services)) {
+          setMigrationServices(data.migrationReadiness.services);
+        }
+      }
+    } catch (_) {
+    } finally {
+      setIsLoadingBackupsHub(false);
+    }
+  };
+
+  useEffect(() => {
+    if (activeSubTab === 'backup' || activeSubTab === 'migration') {
+      void fetchBackupHubStatus();
+    }
+  }, [activeSubTab]);
+
+  // Zero-Firestore-Read Export Engine ('full' | 'settings' | 'structure')
+  const handleCreateAndDownloadZeroReadBackup = async (scope: 'full' | 'settings' | 'structure') => {
+    setIsExportingBackup(true);
+    setActiveExportScope(scope);
+    try {
+      const token = await auth.currentUser?.getIdToken();
+      if (!token) {
+        showToast?.(isAr ? 'يرجى تسجيل الدخول أولاً' : 'Lütfen önce giriş yapın', 'error');
+        return;
+      }
+
+      let parsedLocalCoupons: any[] = [];
+      try {
+        const rawCoupons = localStorage.getItem('alaa_coupons_cache');
+        if (rawCoupons) parsedLocalCoupons = JSON.parse(rawCoupons);
+      } catch (_) {}
+
+      const clientDataPayload = {
         products,
         orders,
         users,
-        [],
-        CATEGORIES,
-        `Alaa_Business_Master_${new Date().toISOString().split('T')[0]}.xlsx`
-      );
+        coupons: parsedLocalCoupons,
+        employees: users.filter((u: any) => u && u.role && u.role !== 'customer'),
+        systemSettings: settings
+      };
 
-      if (showToast) {
-        showToast(
-          isAr
-            ? 'تم تنزيل النسخة الاحتياطية السحابية الكاملة (JSON + Excel) بنجاح! 🛡️'
-            : 'Tam sistem yedeği (JSON + Excel) başarıyla indirildi! 🛡️',
-          'success'
+      const resp = await fetch('/api/admin/backups/create', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`
+        },
+        body: JSON.stringify({
+          scope,
+          clientData: clientDataPayload
+        })
+      });
+
+      const data = await resp.json();
+      if (!resp.ok || !data?.success) {
+        throw new Error(data?.error || 'فشل إنشاء النسخة الاحتياطية');
+      }
+
+      if (Array.isArray(data.backups)) {
+        setSavedBackups(data.backups);
+        setLatestBackupAt(data.backups[0]?.createdAt || new Date().toISOString());
+        setTotalBackupsSizeBytes(data.backups.reduce((acc: number, b: any) => acc + (b.sizeBytes || 0), 0));
+      }
+
+      const fileName = data.meta?.fileName || `Alaa_Reklam_${scope}_${new Date().toISOString().split('T')[0]}.json`;
+      const blob = new Blob([JSON.stringify(data.bundle, null, 2)], { type: 'application/json' });
+      downloadFile(blob, fileName);
+
+      if (scope === 'full' && includeExcelOnFullExport) {
+        exportMasterBusinessBackupToXlsxFile(
+          products,
+          orders,
+          users,
+          [],
+          CATEGORIES,
+          `Alaa_Business_Master_${new Date().toISOString().split('T')[0]}.xlsx`
         );
       }
-    } catch (e) {
-      console.error("Backup export error:", e);
-      if (showToast) {
-        showToast(isAr ? 'فشل تصدير النسخة الاحتياطية' : 'Yedekleme dışa aktarılamadı', 'error');
-      }
+
+      const labelToastMap: Record<'full' | 'settings' | 'structure', string> = {
+        full: isAr ? 'تم حفظ وتنزيل النسخة الاحتياطية الشاملة باستهلاك 0 قراءة Firestore! 🛡️' : 'Tam yedek indirildi (0 okuma)! 🛡️',
+        settings: isAr ? 'تم تصدير وحفظ إعدادات المشروع والواجهة بنجاح! ⚙️' : 'Proje ayarları dışa aktarıldı! ⚙️',
+        structure: isAr ? 'تم تصدير هيكل المتجر الجاهز للنقل إلى أي استضافة! 🚀' : 'Mağaza yapısı dışa aktarıldı! 🚀'
+      };
+      showToast?.(labelToastMap[scope], 'success');
+    } catch (e: any) {
+      console.error("Zero-read backup export error:", e);
+      showToast?.(e?.message || (isAr ? 'فشل تصدير النسخة الاحتياطية' : 'Yedekleme dışa aktarılamadı'), 'error');
     } finally {
       setIsExportingBackup(false);
+      setActiveExportScope(null);
+    }
+  };
+
+  const handleExportFullBackup = async () => {
+    await handleCreateAndDownloadZeroReadBackup('full');
+  };
+
+  const handleDownloadArchivedBackup = async (item: SavedBackupItem) => {
+    setDownloadingBackupId(item.id);
+    try {
+      const token = await auth.currentUser?.getIdToken();
+      if (!token) return;
+      const resp = await fetch(`/api/admin/backups/${encodeURIComponent(item.id)}/download`, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      const data = await resp.json();
+      if (!resp.ok || !data?.bundle) {
+        throw new Error(data?.error || 'تعذر تحميل النسخة');
+      }
+      const blob = new Blob([JSON.stringify(data.bundle, null, 2)], { type: 'application/json' });
+      downloadFile(blob, item.fileName || `${item.id}.json`);
+      showToast?.(isAr ? 'تم تنزيل النسخة الاحتياطية بنجاح' : 'Yedek indirildi', 'success');
+    } catch (e: any) {
+      showToast?.(e?.message || (isAr ? 'تعذر تنزيل النسخة' : 'İndirme başarısız'), 'error');
+    } finally {
+      setDownloadingBackupId(null);
+    }
+  };
+
+  const handleDeleteArchivedBackup = async (item: SavedBackupItem) => {
+    if (!window.confirm(isAr ? `هل أنت متأكد من حذف النسخة الاحتياطية (${item.fileName})؟` : 'Bu yedeği silmek istediğinize emin misiniz?')) {
+      return;
+    }
+    setDeletingBackupId(item.id);
+    try {
+      const token = await auth.currentUser?.getIdToken();
+      if (!token) return;
+      const resp = await fetch(`/api/admin/backups/${encodeURIComponent(item.id)}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      const data = await resp.json();
+      if (!resp.ok || !data?.success) {
+        throw new Error(data?.error || 'تعذر الحذف');
+      }
+      if (Array.isArray(data.backups)) {
+        setSavedBackups(data.backups);
+        setLatestBackupAt(data.backups[0]?.createdAt || null);
+        setTotalBackupsSizeBytes(data.backups.reduce((acc: number, b: any) => acc + (b.sizeBytes || 0), 0));
+      }
+      showToast?.(isAr ? 'تم حذف النسخة من الأرشيف' : 'Yedek silindi', 'info');
+    } catch (e: any) {
+      showToast?.(e?.message || (isAr ? 'تعذر حذف النسخة' : 'Silme başarısız'), 'error');
+    } finally {
+      setDeletingBackupId(null);
+    }
+  };
+
+  const handleBackupFileSelectedForImport = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      try {
+        const parsed = JSON.parse(String(ev.target?.result || '{}'));
+        if (!parsed || typeof parsed !== 'object') {
+          throw new Error('Invalid JSON');
+        }
+        setPendingRestoreBundle(parsed);
+        setPendingRestoreFileName(file.name);
+        showToast?.(
+          isAr ? 'تم فحص ملف النسخة الاحتياطية بنجاح — راجع المعاينة قبل الاستعادة' : 'Yedek dosyası doğrulandı',
+          'info'
+        );
+      } catch (_) {
+        showToast?.(
+          isAr ? 'ملف JSON غير صالح. يرجى اختيار ملف نسخة احتياطية صحيح.' : 'Geçersiz JSON yedek dosyası.',
+          'error'
+        );
+      }
+    };
+    reader.readAsText(file);
+    e.target.value = '';
+  };
+
+  const handleStageArchivedBackupForRestore = async (item: SavedBackupItem) => {
+    setDownloadingBackupId(item.id);
+    try {
+      const token = await auth.currentUser?.getIdToken();
+      if (!token) return;
+      const resp = await fetch(`/api/admin/backups/${encodeURIComponent(item.id)}/download`, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      const data = await resp.json();
+      if (!resp.ok || !data?.bundle) {
+        throw new Error(data?.error || 'تعذر قراءة النسخة');
+      }
+      setPendingRestoreBundle(data.bundle);
+      setPendingRestoreFileName(item.fileName);
+    } catch (e: any) {
+      showToast?.(e?.message || 'تعذر تجهيز النسخة للاستعادة', 'error');
+    } finally {
+      setDownloadingBackupId(null);
+    }
+  };
+
+  const handleExecuteRestoreBackup = async () => {
+    if (!pendingRestoreBundle) return;
+    setIsRestoringBackup(true);
+    try {
+      const token = await auth.currentUser?.getIdToken();
+      if (!token) return;
+      const resp = await fetch('/api/admin/backups/restore', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`
+        },
+        body: JSON.stringify({
+          bundle: pendingRestoreBundle,
+          syncToFirestore: syncRestoreToFirestore
+        })
+      });
+      const data = await resp.json();
+      if (!resp.ok || !data?.success) {
+        throw new Error(data?.error || 'فشلت استعادة النسخة الاحتياطية');
+      }
+      if (Array.isArray(data.backups)) {
+        setSavedBackups(data.backups);
+        setLatestBackupAt(data.backups[0]?.createdAt || null);
+        setTotalBackupsSizeBytes(data.backups.reduce((acc: number, b: any) => acc + (b.sizeBytes || 0), 0));
+      }
+      setPendingRestoreBundle(null);
+      setPendingRestoreFileName('');
+      [
+        'alaa_site_config',
+        'alaa_cached_products',
+        'alaa_resilient_products_v2',
+        'alaa_store_reviews_cache',
+        'alaa_portfolio_local_cache_v1',
+        'alaa_custom_categories_v7_map',
+        'alaa_custom_categories_v7_list',
+        'alaa_curated_bundles_cache',
+        'alaa_promotions_cache'
+      ].forEach((k) => {
+        try {
+          localStorage.removeItem(k);
+        } catch (_) {}
+      });
+      showToast?.(
+        isAr
+          ? 'تمت استعادة النسخة الاحتياطية وتحديث كاش السيرفر والمتصفح تلقائياً بنجاح! 🛡️'
+          : 'Yedek başarıyla geri yüklendi ve sunucu önbelleği güncellendi! 🛡️',
+        'success'
+      );
+    } catch (e: any) {
+      showToast?.(e?.message || (isAr ? 'فشل استعادة النسخة الاحتياطية' : 'Geri yükleme başarısız'), 'error');
+    } finally {
+      setIsRestoringBackup(false);
     }
   };
 
@@ -1288,61 +1641,112 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
           </div>
         </div>
 
-        {/* Quick Health & Integration Badges (Compact Single Row Strip) */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 border-t border-slate-100">
-          <div className="bg-slate-50/80 rounded-xl p-2 border border-slate-200/70 flex items-center gap-2 hover:bg-slate-50 transition">
-            <div className="w-7 h-7 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center text-xs font-black border border-emerald-100 shrink-0">
-              <i className="fas fa-credit-card"></i>
-            </div>
-            <div className="truncate">
-              <div className="text-[11px] text-slate-400 font-bold leading-snug">{isAr ? 'بوابات الدفع' : 'Ödeme Ağ Geçitleri'}</div>
-              <div className="text-[11px] font-black text-slate-800 truncate">
-                {settings.paymentGateways.iyzico.enabled ? 'Iyzico ' : ''}
-                {settings.paymentGateways.bankTransfer.enabled ? '• Havale' : ''}
-              </div>
-            </div>
-          </div>
+        {/* Quick Health & Integration Badges (Executive KPI Strip with Glowing Active LEDs) */}
+        {(() => {
+          const activeSecretsCount = Object.values(vaultStatus).filter((item) => Boolean(item?.configured)).length;
+          const totalVaultTracked = Object.keys(vaultStatus).length || 19;
+          const hasPaymentActive =
+            activeProvider !== 'none' ||
+            settings.paymentGateways.bankTransfer.enabled ||
+            settings.paymentGateways.iyzico.enabled;
 
-          <div className="bg-slate-50/80 rounded-xl p-2 border border-slate-200/70 flex items-center gap-2 hover:bg-slate-50 transition">
-            <div className="w-7 h-7 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center text-xs font-black border border-blue-100 shrink-0">
-              <i className="fas fa-key"></i>
-            </div>
-            <div className="truncate">
-              <div className="text-[11px] text-slate-400 font-bold leading-snug">{isAr ? 'مفاتيح API المسجلة' : 'API Anahtarları'}</div>
-              <div className="text-[11px] font-black text-slate-800 truncate">
-                {(settings.customApiKeys?.length || 0) + 4} {isAr ? 'خدمات' : 'Servis'}
-              </div>
-            </div>
-          </div>
+          return (
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setActiveSubTab('payments')}
+                className="bg-slate-50/80 hover:bg-slate-100/80 rounded-xl p-2.5 border border-slate-200/70 flex items-center gap-2.5 transition text-start cursor-pointer"
+              >
+                <div className="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center text-xs font-black border border-emerald-100 shrink-0 relative">
+                  <i className="fas fa-credit-card"></i>
+                  {hasPaymentActive && (
+                    <span className="absolute -top-0.5 -end-0.5 w-2.5 h-2.5 rounded-full bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.9)] ring-2 ring-white" />
+                  )}
+                </div>
+                <div className="truncate">
+                  <div className="text-[11px] text-slate-500 font-bold leading-snug">{isAr ? 'بوابات الدفع' : 'Ödeme Ağ Geçitleri'}</div>
+                  <div className="text-[11px] font-black text-slate-900 truncate flex items-center gap-1.5">
+                    <span>
+                      {activeProvider !== 'none' ? activeProvider.toUpperCase() : settings.paymentGateways.iyzico.enabled ? 'Iyzico' : ''}
+                      {settings.paymentGateways.bankTransfer.enabled ? (activeProvider !== 'none' ? ' • Havale' : 'Havale / IBAN') : ''}
+                      {!hasPaymentActive && (isAr ? 'غير مفعّل' : 'Pasif')}
+                    </span>
+                  </div>
+                </div>
+              </button>
 
-          <div className="bg-slate-50/80 rounded-xl p-2 border border-slate-200/70 flex items-center gap-2 hover:bg-slate-50 transition">
-            <div className="w-7 h-7 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center text-xs font-black border border-indigo-100 shrink-0">
-              <i className="fas fa-network-wired"></i>
-            </div>
-            <div className="truncate">
-              <div className="text-[11px] text-slate-400 font-bold leading-snug">{isAr ? 'المواقع الفرعية' : 'Alt Siteler'}</div>
-              <div className="text-[11px] font-black text-slate-800 truncate">{settings.subSites.length} {isAr ? 'فروع' : 'Şube'}</div>
-            </div>
-          </div>
+              <button
+                type="button"
+                onClick={() => setActiveSubTab('apikeys')}
+                className="bg-slate-50/80 hover:bg-slate-100/80 rounded-xl p-2.5 border border-slate-200/70 flex items-center gap-2.5 transition text-start cursor-pointer"
+              >
+                <div className="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center text-xs font-black border border-emerald-100 shrink-0 relative">
+                  <i className="fas fa-key"></i>
+                  {activeSecretsCount > 0 && (
+                    <span className="absolute -top-0.5 -end-0.5 w-2.5 h-2.5 rounded-full bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.9)] ring-2 ring-white animate-pulse" />
+                  )}
+                </div>
+                <div className="truncate">
+                  <div className="text-[11px] text-slate-500 font-bold leading-snug">{isAr ? 'المفاتيح السرية النشطة' : 'Aktif Gizli Anahtarlar'}</div>
+                  <div className="text-[11px] font-black text-emerald-700 truncate font-mono flex items-center gap-1.5">
+                    <span
+                      className={`w-2 h-2 rounded-full shrink-0 ${
+                        activeSecretsCount > 0 ? 'bg-emerald-500 shadow-[0_0_8px_#10b981]' : 'bg-slate-300'
+                      }`}
+                    />
+                    <span>
+                      {formatNumberLatin(activeSecretsCount)} / {formatNumberLatin(totalVaultTracked)} {isAr ? 'نشط' : 'Aktif'}
+                    </span>
+                  </div>
+                </div>
+              </button>
 
-          <div className="bg-slate-50/80 rounded-xl p-2 border border-slate-200/70 flex items-center gap-2 hover:bg-slate-50 transition">
-            <div className="w-7 h-7 rounded-lg bg-amber-50 text-amber-600 flex items-center justify-center text-xs font-black border border-amber-100 shrink-0">
-              <i className="fas fa-microphone"></i>
+              <button
+                type="button"
+                onClick={() => setActiveSubTab('subsites')}
+                className="bg-slate-50/80 hover:bg-slate-100/80 rounded-xl p-2.5 border border-slate-200/70 flex items-center gap-2.5 transition text-start cursor-pointer"
+              >
+                <div className="w-8 h-8 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center text-xs font-black border border-indigo-100 shrink-0">
+                  <i className="fas fa-network-wired"></i>
+                </div>
+                <div className="truncate">
+                  <div className="text-[11px] text-slate-500 font-bold leading-snug">{isAr ? 'المواقع الفرعية' : 'Alt Siteler'}</div>
+                  <div className="text-[11px] font-black text-slate-900 truncate font-mono">
+                    {formatNumberLatin(settings.subSites.length)} {isAr ? 'فروع' : 'Şube'}
+                  </div>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveSubTab('migration');
+                  void fetchBackupHubStatus();
+                }}
+                className="bg-slate-50/80 hover:bg-slate-100/80 rounded-xl p-2.5 border border-slate-200/70 flex items-center gap-2.5 transition text-start cursor-pointer"
+              >
+                <div className="w-8 h-8 rounded-lg bg-purple-50 text-purple-600 flex items-center justify-center text-xs font-black border border-purple-100 shrink-0 relative">
+                  <i className="fas fa-server"></i>
+                  <span className="absolute -top-0.5 -end-0.5 w-2.5 h-2.5 rounded-full bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.9)] ring-2 ring-white" />
+                </div>
+                <div className="truncate">
+                  <div className="text-[11px] text-slate-500 font-bold leading-snug">{isAr ? 'جاهزية النقل والاستضافة' : 'Taşıma Hazırlığı'}</div>
+                  <div className="text-[11px] font-black text-slate-900 truncate">
+                    {isAr ? 'شاشة مستقلة · جاهز 100%' : 'Ayrı Ekran · %100 Hazır'}
+                  </div>
+                </div>
+              </button>
             </div>
-            <div className="truncate">
-              <div className="text-[11px] text-slate-400 font-bold leading-snug">{isAr ? 'المساعد الصوتي Vapi' : 'Vapi Asistan'}</div>
-              <div className="text-[11px] font-black text-slate-800 truncate">{settings.vapiVoice.enabled ? (isAr ? 'جاهز ومتصل' : 'Hazır & Aktif') : (isAr ? 'معطل' : 'Devre Dışı')}</div>
-            </div>
-          </div>
-        </div>
+          );
+        })()}
       </div>
 
-      {/* 🧭 Master Sub-Tabs Navigation (Single Unified Modern Segmented Bar) */}
+      {/* 🧭 Master Sub-Tabs Navigation (Balanced 2×5 Executive Grid) */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-1.5 p-1.5 bg-slate-100/90 rounded-2xl border border-slate-200/80">
         <button
           type="button"
           onClick={() => setActiveSubTab('general')}
-          className={`flex items-center justify-center sm:justify-start gap-1.5 py-2 px-3 rounded-xl font-black text-xs transition cursor-pointer ${
+          className={`flex items-center justify-center sm:justify-start gap-1.5 py-2.5 px-3 rounded-xl font-black text-xs transition cursor-pointer ${
             activeSubTab === 'general'
               ? 'bg-white text-slate-900 shadow-2xs border border-slate-200/80'
               : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
@@ -1355,7 +1759,7 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
         <button
           type="button"
           onClick={() => setActiveSubTab('payments')}
-          className={`flex items-center justify-center sm:justify-start gap-1.5 py-2 px-3 rounded-xl font-black text-xs transition cursor-pointer ${
+          className={`flex items-center justify-center sm:justify-start gap-1.5 py-2.5 px-3 rounded-xl font-black text-xs transition cursor-pointer ${
             activeSubTab === 'payments'
               ? 'bg-white text-slate-900 shadow-2xs border border-slate-200/80'
               : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
@@ -1367,50 +1771,53 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
 
         <button
           type="button"
-          onClick={() => setActiveSubTab('subsites')}
-          className={`flex items-center justify-center sm:justify-start gap-1.5 py-2 px-3 rounded-xl font-black text-xs transition cursor-pointer ${
-            activeSubTab === 'subsites'
-              ? 'bg-white text-slate-900 shadow-2xs border border-slate-200/80'
-              : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
-          }`}
-        >
-          <i className="fas fa-network-wired text-blue-600 text-xs shrink-0"></i>
-          <span className="truncate">{isAr ? '3. المواقع الفرعية والفروع' : '3. Alt Siteler & Şubeler'}</span>
-          <span className="bg-blue-100 text-slate-900 text-[11px] px-1.5 py-0.2 rounded-full font-mono shrink-0">
-            {settings.subSites.length}
-          </span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveSubTab('sync')}
-          className={`flex items-center justify-center sm:justify-start gap-1.5 py-2 px-3 rounded-xl font-black text-xs transition cursor-pointer ${
-            activeSubTab === 'sync'
-              ? 'bg-white text-slate-900 shadow-2xs border border-slate-200/80'
-              : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
-          }`}
-        >
-          <i className="fas fa-sync-alt text-cyan-600 text-xs shrink-0"></i>
-          <span className="truncate">{isAr ? '4. المزامنة (Sheets & Vapi)' : '4. Senkronizasyon & Vapi'}</span>
-        </button>
-
-        <button
-          type="button"
           onClick={() => setActiveSubTab('apikeys')}
-          className={`flex items-center justify-center sm:justify-start gap-1.5 py-2 px-3 rounded-xl font-black text-xs transition cursor-pointer ${
+          className={`flex items-center justify-center sm:justify-start gap-1.5 py-2.5 px-3 rounded-xl font-black text-xs transition cursor-pointer ${
             activeSubTab === 'apikeys'
               ? 'bg-white text-slate-900 shadow-2xs border border-slate-200/80'
               : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
           }`}
         >
           <i className="fas fa-vault text-indigo-600 text-xs shrink-0"></i>
-          <span className="truncate">{isAr ? '5. خزنة مفاتيح الـ API' : '5. API Anahtarları'}</span>
+          <span className="truncate">{isAr ? '3. خزنة المفاتيح والـ API' : '3. API Kasası'}</span>
+          {Object.values(vaultStatus).some((v) => Boolean(v?.configured)) && (
+            <span className="w-2 h-2 rounded-full bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.95)] shrink-0 ms-auto" />
+          )}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveSubTab('subsites')}
+          className={`flex items-center justify-center sm:justify-start gap-1.5 py-2.5 px-3 rounded-xl font-black text-xs transition cursor-pointer ${
+            activeSubTab === 'subsites'
+              ? 'bg-white text-slate-900 shadow-2xs border border-slate-200/80'
+              : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
+          }`}
+        >
+          <i className="fas fa-network-wired text-blue-600 text-xs shrink-0"></i>
+          <span className="truncate">{isAr ? '4. المواقع الفرعية والفروع' : '4. Alt Siteler & Şubeler'}</span>
+          <span className="bg-blue-100 text-slate-900 text-[11px] px-1.5 py-0.2 rounded-full font-mono shrink-0 ms-auto">
+            {formatNumberLatin(settings.subSites.length)}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveSubTab('sync')}
+          className={`flex items-center justify-center sm:justify-start gap-1.5 py-2.5 px-3 rounded-xl font-black text-xs transition cursor-pointer ${
+            activeSubTab === 'sync'
+              ? 'bg-white text-slate-900 shadow-2xs border border-slate-200/80'
+              : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
+          }`}
+        >
+          <i className="fas fa-sync-alt text-cyan-600 text-xs shrink-0"></i>
+          <span className="truncate">{isAr ? '5. المزامنة والمساعد الصوتي' : '5. Senkronizasyon & Vapi'}</span>
         </button>
 
         <button
           type="button"
           onClick={() => setActiveSubTab('alerts')}
-          className={`flex items-center justify-center sm:justify-start gap-1.5 py-2 px-3 rounded-xl font-black text-xs transition cursor-pointer ${
+          className={`flex items-center justify-center sm:justify-start gap-1.5 py-2.5 px-3 rounded-xl font-black text-xs transition cursor-pointer ${
             activeSubTab === 'alerts'
               ? 'bg-white text-slate-900 shadow-2xs border border-slate-200/80'
               : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
@@ -1423,27 +1830,46 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
         <button
           type="button"
           onClick={() => setActiveSubTab('printer')}
-          className={`flex items-center justify-center sm:justify-start gap-1.5 py-2 px-3 rounded-xl font-black text-xs transition cursor-pointer ${
+          className={`flex items-center justify-center sm:justify-start gap-1.5 py-2.5 px-3 rounded-xl font-black text-xs transition cursor-pointer ${
             activeSubTab === 'printer'
               ? 'bg-white text-slate-900 shadow-2xs border border-slate-200/80'
               : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
           }`}
         >
           <i className="fas fa-print text-amber-500 text-xs shrink-0"></i>
-          <span className="truncate">{isAr ? '7. إعدادات الطابعة الحرارية' : '7. Yazıcı & Baskı Ayarları'}</span>
+          <span className="truncate">{isAr ? '7. الطابعة الحرارية' : '7. Yazıcı Ayarları'}</span>
         </button>
 
         <button
           type="button"
-          onClick={() => setActiveSubTab('backup')}
-          className={`flex items-center justify-center sm:justify-start gap-1.5 py-2 px-3 rounded-xl font-black text-xs transition cursor-pointer ${
+          onClick={() => {
+            setActiveSubTab('backup');
+            void fetchBackupHubStatus();
+          }}
+          className={`flex items-center justify-center sm:justify-start gap-1.5 py-2.5 px-3 rounded-xl font-black text-xs transition cursor-pointer ${
             activeSubTab === 'backup'
               ? 'bg-white text-slate-900 shadow-2xs border border-slate-200/80'
               : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
           }`}
         >
-          <i className="fas fa-database text-slate-600 text-xs shrink-0"></i>
-          <span className="truncate">{isAr ? '8. النسخ الاحتياطي وتصفير التجارب' : '8. Yedekleme & Sıfırlama'}</span>
+          <i className="fas fa-database text-emerald-600 text-xs shrink-0"></i>
+          <span className="truncate">{isAr ? '8. النسخ الاحتياطي والاستعادة' : '8. Yedekleme & Geri Yükleme'}</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setActiveSubTab('migration');
+            void fetchBackupHubStatus();
+          }}
+          className={`flex items-center justify-center sm:justify-start gap-1.5 py-2.5 px-3 rounded-xl font-black text-xs transition cursor-pointer ${
+            activeSubTab === 'migration'
+              ? 'bg-white text-slate-900 shadow-2xs border border-slate-200/80'
+              : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
+          }`}
+        >
+          <i className="fas fa-server text-purple-600 text-xs shrink-0"></i>
+          <span className="truncate">{isAr ? '9. جاهزية النقل والاستضافة' : '9. Taşıma & Sunucu'}</span>
         </button>
 
         <button
@@ -1452,17 +1878,17 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
             setActiveSubTab('errors');
             void fetchAdminErrorLog();
           }}
-          className={`flex items-center justify-center sm:justify-start gap-1.5 py-2 px-3 rounded-xl font-black text-xs transition cursor-pointer col-span-2 sm:col-span-1 ${
+          className={`flex items-center justify-center sm:justify-start gap-1.5 py-2.5 px-3 rounded-xl font-black text-xs transition cursor-pointer ${
             activeSubTab === 'errors'
               ? 'bg-white text-slate-900 shadow-2xs border border-slate-200/80'
               : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
           }`}
         >
           <i className="fas fa-bug text-rose-600 text-xs shrink-0"></i>
-          <span className="truncate">{isAr ? '9. سجل الأخطاء وتيليجرام' : '9. Hata Günlüğü & Telegram'}</span>
+          <span className="truncate">{isAr ? '10. سجل الأخطاء وتيليجرام' : '10. Hata Günlüğü & Telegram'}</span>
           {errorLogEntries.length > 0 && (
-            <span className="bg-rose-100 text-rose-700 text-[10px] px-1.5 py-0.2 rounded-full font-mono font-bold shrink-0">
-              {errorLogEntries.length}
+            <span className="bg-rose-100 text-rose-700 text-[10px] px-1.5 py-0.2 rounded-full font-mono font-bold shrink-0 ms-auto">
+              {formatNumberLatin(errorLogEntries.length)}
             </span>
           )}
         </button>
@@ -2178,27 +2604,39 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
                 {activeProvider === 'iyzico' && (
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-white p-3.5 rounded-xl border border-zinc-200">
                     <div>
-                      <label className="block text-[10px] font-bold text-zinc-600 mb-1">
-                        iyzico API Key ({vaultStatus.iyzicoApiKey?.configured ? `✅ مضبوط ${vaultStatus.iyzicoApiKey.masked}` : 'غير مضبوط'}):
+                      <label className="flex items-center justify-between gap-1.5 text-[10px] font-bold text-zinc-700 mb-1">
+                        <span>iyzico API Key:</span>
+                        <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-black ${
+                          vaultStatus.IYZICO_API_KEY?.configured ? 'bg-emerald-50 text-emerald-800 border border-emerald-200' : 'bg-zinc-100 text-zinc-500'
+                        }`}>
+                          <span className={`w-2 h-2 rounded-full ${vaultStatus.IYZICO_API_KEY?.configured ? 'bg-emerald-500 shadow-[0_0_8px_#10b981]' : 'bg-zinc-300'}`} />
+                          <span>{vaultStatus.IYZICO_API_KEY?.configured ? `نشط ${vaultStatus.IYZICO_API_KEY.masked}` : 'غير مضبوط'}</span>
+                        </span>
                       </label>
                       <input
                         type="password"
                         value={vaultInputs.iyzicoApiKey}
-                        placeholder={vaultStatus.iyzicoApiKey?.masked || 'أدخل API Key جديد...'}
+                        placeholder={vaultStatus.IYZICO_API_KEY?.masked || 'أدخل API Key جديد...'}
                         onChange={(e) => setVaultInputs({ ...vaultInputs, iyzicoApiKey: e.target.value })}
-                        className="w-full bg-zinc-50 border border-zinc-200 rounded-lg px-2.5 py-1.5 text-xs font-mono"
+                        className={`w-full bg-zinc-50 border rounded-lg px-2.5 py-1.5 text-xs font-mono ${vaultStatus.IYZICO_API_KEY?.configured ? 'border-emerald-300' : 'border-zinc-200'}`}
                       />
                     </div>
                     <div>
-                      <label className="block text-[10px] font-bold text-zinc-600 mb-1">
-                        iyzico Secret Key ({vaultStatus.iyzicoSecretKey?.configured ? `✅ مضبوط ${vaultStatus.iyzicoSecretKey.masked}` : 'غير مضبوط'}):
+                      <label className="flex items-center justify-between gap-1.5 text-[10px] font-bold text-zinc-700 mb-1">
+                        <span>iyzico Secret Key:</span>
+                        <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-black ${
+                          vaultStatus.IYZICO_SECRET_KEY?.configured ? 'bg-emerald-50 text-emerald-800 border border-emerald-200' : 'bg-zinc-100 text-zinc-500'
+                        }`}>
+                          <span className={`w-2 h-2 rounded-full ${vaultStatus.IYZICO_SECRET_KEY?.configured ? 'bg-emerald-500 shadow-[0_0_8px_#10b981]' : 'bg-zinc-300'}`} />
+                          <span>{vaultStatus.IYZICO_SECRET_KEY?.configured ? `نشط ${vaultStatus.IYZICO_SECRET_KEY.masked}` : 'غير مضبوط'}</span>
+                        </span>
                       </label>
                       <input
                         type="password"
                         value={vaultInputs.iyzicoSecretKey}
-                        placeholder={vaultStatus.iyzicoSecretKey?.masked || 'أدخل Secret Key جديد...'}
+                        placeholder={vaultStatus.IYZICO_SECRET_KEY?.masked || 'أدخل Secret Key جديد...'}
                         onChange={(e) => setVaultInputs({ ...vaultInputs, iyzicoSecretKey: e.target.value })}
-                        className="w-full bg-zinc-50 border border-zinc-200 rounded-lg px-2.5 py-1.5 text-xs font-mono"
+                        className={`w-full bg-zinc-50 border rounded-lg px-2.5 py-1.5 text-xs font-mono ${vaultStatus.IYZICO_SECRET_KEY?.configured ? 'border-emerald-300' : 'border-zinc-200'}`}
                       />
                     </div>
                     <div>
@@ -2218,39 +2656,57 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
                 {activeProvider === 'paytr' && (
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-white p-3.5 rounded-xl border border-zinc-200">
                     <div>
-                      <label className="block text-[10px] font-bold text-zinc-600 mb-1">
-                        Merchant ID ({vaultStatus.paytrMerchantId?.configured ? `✅ مضبوط ${vaultStatus.paytrMerchantId.masked}` : 'غير مضبوط'}):
+                      <label className="flex items-center justify-between gap-1.5 text-[10px] font-bold text-zinc-700 mb-1">
+                        <span>Merchant ID:</span>
+                        <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-black ${
+                          vaultStatus.PAYTR_MERCHANT_ID?.configured ? 'bg-emerald-50 text-emerald-800 border border-emerald-200' : 'bg-zinc-100 text-zinc-500'
+                        }`}>
+                          <span className={`w-2 h-2 rounded-full ${vaultStatus.PAYTR_MERCHANT_ID?.configured ? 'bg-emerald-500 shadow-[0_0_8px_#10b981]' : 'bg-zinc-300'}`} />
+                          <span>{vaultStatus.PAYTR_MERCHANT_ID?.configured ? `نشط ${vaultStatus.PAYTR_MERCHANT_ID.masked}` : 'غير مضبوط'}</span>
+                        </span>
                       </label>
                       <input
                         type="text"
                         value={vaultInputs.paytrMerchantId}
-                        placeholder={vaultStatus.paytrMerchantId?.masked || 'Merchant ID'}
+                        placeholder={vaultStatus.PAYTR_MERCHANT_ID?.masked || 'Merchant ID'}
                         onChange={(e) => setVaultInputs({ ...vaultInputs, paytrMerchantId: e.target.value })}
-                        className="w-full bg-zinc-50 border border-zinc-200 rounded-lg px-2.5 py-1.5 text-xs font-mono"
+                        className={`w-full bg-zinc-50 border rounded-lg px-2.5 py-1.5 text-xs font-mono ${vaultStatus.PAYTR_MERCHANT_ID?.configured ? 'border-emerald-300' : 'border-zinc-200'}`}
                       />
                     </div>
                     <div>
-                      <label className="block text-[10px] font-bold text-zinc-600 mb-1">
-                        Merchant Key ({vaultStatus.paytrMerchantKey?.configured ? `✅ مضبوط ${vaultStatus.paytrMerchantKey.masked}` : 'غير مضبوط'}):
+                      <label className="flex items-center justify-between gap-1.5 text-[10px] font-bold text-zinc-700 mb-1">
+                        <span>Merchant Key:</span>
+                        <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-black ${
+                          vaultStatus.PAYTR_MERCHANT_KEY?.configured ? 'bg-emerald-50 text-emerald-800 border border-emerald-200' : 'bg-zinc-100 text-zinc-500'
+                        }`}>
+                          <span className={`w-2 h-2 rounded-full ${vaultStatus.PAYTR_MERCHANT_KEY?.configured ? 'bg-emerald-500 shadow-[0_0_8px_#10b981]' : 'bg-zinc-300'}`} />
+                          <span>{vaultStatus.PAYTR_MERCHANT_KEY?.configured ? `نشط ${vaultStatus.PAYTR_MERCHANT_KEY.masked}` : 'غير مضبوط'}</span>
+                        </span>
                       </label>
                       <input
                         type="password"
                         value={vaultInputs.paytrMerchantKey}
-                        placeholder={vaultStatus.paytrMerchantKey?.masked || 'Merchant Key'}
+                        placeholder={vaultStatus.PAYTR_MERCHANT_KEY?.masked || 'Merchant Key'}
                         onChange={(e) => setVaultInputs({ ...vaultInputs, paytrMerchantKey: e.target.value })}
-                        className="w-full bg-zinc-50 border border-zinc-200 rounded-lg px-2.5 py-1.5 text-xs font-mono"
+                        className={`w-full bg-zinc-50 border rounded-lg px-2.5 py-1.5 text-xs font-mono ${vaultStatus.PAYTR_MERCHANT_KEY?.configured ? 'border-emerald-300' : 'border-zinc-200'}`}
                       />
                     </div>
                     <div>
-                      <label className="block text-[10px] font-bold text-zinc-600 mb-1">
-                        Merchant Salt ({vaultStatus.paytrMerchantSalt?.configured ? `✅ مضبوط ${vaultStatus.paytrMerchantSalt.masked}` : 'غير مضبوط'}):
+                      <label className="flex items-center justify-between gap-1.5 text-[10px] font-bold text-zinc-700 mb-1">
+                        <span>Merchant Salt:</span>
+                        <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-black ${
+                          vaultStatus.PAYTR_MERCHANT_SALT?.configured ? 'bg-emerald-50 text-emerald-800 border border-emerald-200' : 'bg-zinc-100 text-zinc-500'
+                        }`}>
+                          <span className={`w-2 h-2 rounded-full ${vaultStatus.PAYTR_MERCHANT_SALT?.configured ? 'bg-emerald-500 shadow-[0_0_8px_#10b981]' : 'bg-zinc-300'}`} />
+                          <span>{vaultStatus.PAYTR_MERCHANT_SALT?.configured ? `نشط ${vaultStatus.PAYTR_MERCHANT_SALT.masked}` : 'غير مضبوط'}</span>
+                        </span>
                       </label>
                       <input
                         type="password"
                         value={vaultInputs.paytrMerchantSalt}
-                        placeholder={vaultStatus.paytrMerchantSalt?.masked || 'Merchant Salt'}
+                        placeholder={vaultStatus.PAYTR_MERCHANT_SALT?.masked || 'Merchant Salt'}
                         onChange={(e) => setVaultInputs({ ...vaultInputs, paytrMerchantSalt: e.target.value })}
-                        className="w-full bg-zinc-50 border border-zinc-200 rounded-lg px-2.5 py-1.5 text-xs font-mono"
+                        className={`w-full bg-zinc-50 border rounded-lg px-2.5 py-1.5 text-xs font-mono ${vaultStatus.PAYTR_MERCHANT_SALT?.configured ? 'border-emerald-300' : 'border-zinc-200'}`}
                       />
                     </div>
                   </div>
@@ -2259,27 +2715,39 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
                 {activeProvider === 'stripe' && (
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-white p-3.5 rounded-xl border border-zinc-200">
                     <div>
-                      <label className="block text-[10px] font-bold text-zinc-600 mb-1">
-                        Stripe Secret Key ({vaultStatus.stripeSecretKey?.configured ? `✅ مضبوط ${vaultStatus.stripeSecretKey.masked}` : 'غير مضبوط'}):
+                      <label className="flex items-center justify-between gap-1.5 text-[10px] font-bold text-zinc-700 mb-1">
+                        <span>Stripe Secret Key:</span>
+                        <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-black ${
+                          vaultStatus.STRIPE_SECRET_KEY?.configured ? 'bg-emerald-50 text-emerald-800 border border-emerald-200' : 'bg-zinc-100 text-zinc-500'
+                        }`}>
+                          <span className={`w-2 h-2 rounded-full ${vaultStatus.STRIPE_SECRET_KEY?.configured ? 'bg-emerald-500 shadow-[0_0_8px_#10b981]' : 'bg-zinc-300'}`} />
+                          <span>{vaultStatus.STRIPE_SECRET_KEY?.configured ? `نشط ${vaultStatus.STRIPE_SECRET_KEY.masked}` : 'غير مضبوط'}</span>
+                        </span>
                       </label>
                       <input
                         type="password"
                         value={vaultInputs.stripeSecretKey}
-                        placeholder={vaultStatus.stripeSecretKey?.masked || 'sk_...'}
+                        placeholder={vaultStatus.STRIPE_SECRET_KEY?.masked || 'sk_...'}
                         onChange={(e) => setVaultInputs({ ...vaultInputs, stripeSecretKey: e.target.value })}
-                        className="w-full bg-zinc-50 border border-zinc-200 rounded-lg px-2.5 py-1.5 text-xs font-mono"
+                        className={`w-full bg-zinc-50 border rounded-lg px-2.5 py-1.5 text-xs font-mono ${vaultStatus.STRIPE_SECRET_KEY?.configured ? 'border-emerald-300' : 'border-zinc-200'}`}
                       />
                     </div>
                     <div>
-                      <label className="block text-[10px] font-bold text-zinc-600 mb-1">
-                        Webhook Secret ({vaultStatus.stripeWebhookSecret?.configured ? `✅ مضبوط ${vaultStatus.stripeWebhookSecret.masked}` : 'غير مضبوط'}):
+                      <label className="flex items-center justify-between gap-1.5 text-[10px] font-bold text-zinc-700 mb-1">
+                        <span>Webhook Secret:</span>
+                        <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-black ${
+                          vaultStatus.STRIPE_WEBHOOK_SECRET?.configured ? 'bg-emerald-50 text-emerald-800 border border-emerald-200' : 'bg-zinc-100 text-zinc-500'
+                        }`}>
+                          <span className={`w-2 h-2 rounded-full ${vaultStatus.STRIPE_WEBHOOK_SECRET?.configured ? 'bg-emerald-500 shadow-[0_0_8px_#10b981]' : 'bg-zinc-300'}`} />
+                          <span>{vaultStatus.STRIPE_WEBHOOK_SECRET?.configured ? `نشط ${vaultStatus.STRIPE_WEBHOOK_SECRET.masked}` : 'غير مضبوط'}</span>
+                        </span>
                       </label>
                       <input
                         type="password"
                         value={vaultInputs.stripeWebhookSecret}
-                        placeholder={vaultStatus.stripeWebhookSecret?.masked || 'whsec_...'}
+                        placeholder={vaultStatus.STRIPE_WEBHOOK_SECRET?.masked || 'whsec_...'}
                         onChange={(e) => setVaultInputs({ ...vaultInputs, stripeWebhookSecret: e.target.value })}
-                        className="w-full bg-zinc-50 border border-zinc-200 rounded-lg px-2.5 py-1.5 text-xs font-mono"
+                        className={`w-full bg-zinc-50 border rounded-lg px-2.5 py-1.5 text-xs font-mono ${vaultStatus.STRIPE_WEBHOOK_SECRET?.configured ? 'border-emerald-300' : 'border-zinc-200'}`}
                       />
                     </div>
                     <div>
@@ -2289,7 +2757,7 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
                       <input
                         type="text"
                         value={vaultInputs.stripePublishableKey}
-                        placeholder={vaultStatus.stripePublishableKey?.masked || 'pk_...'}
+                        placeholder="pk_..."
                         onChange={(e) => setVaultInputs({ ...vaultInputs, stripePublishableKey: e.target.value })}
                         className="w-full bg-zinc-50 border border-zinc-200 rounded-lg px-2.5 py-1.5 text-xs font-mono"
                       />
@@ -3223,9 +3691,9 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
             </div>
           )}
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <div className="space-y-4">
             {rotationSummary && (
-              <div className={`col-span-full rounded-xl border p-3 flex items-start justify-between gap-3 ${
+              <div className={`rounded-xl border p-3 flex items-start justify-between gap-3 ${
                 rotationSummary.needsRotationCount > 0
                   ? 'bg-amber-50/90 border-amber-200 text-amber-950'
                   : 'bg-zinc-50 border-zinc-200 text-zinc-800'
@@ -3234,17 +3702,17 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
                   <p className="text-xs font-bold">
                     {rotationSummary.needsRotationCount > 0
                       ? (isAr
-                          ? `تنبيه تدوير المفاتيح: يوجد ${rotationSummary.needsRotationCount} مفتاح سري مضى عليه أكثر من ${rotationSummary.thresholdDays} يوماً`
-                          : `Anahtar Rotasyon Uyarısı: ${rotationSummary.needsRotationCount} gizli anahtar ${rotationSummary.thresholdDays} günden eski`)
+                          ? `تنبيه تدوير المفاتيح: يوجد ${formatNumberLatin(rotationSummary.needsRotationCount)} مفتاح سري مضى عليه أكثر من ${formatNumberLatin(rotationSummary.thresholdDays)} يوماً`
+                          : `Anahtar Rotasyon Uyarısı: ${formatNumberLatin(rotationSummary.needsRotationCount)} gizli anahtar ${formatNumberLatin(rotationSummary.thresholdDays)} günden eski`)
                       : (isAr
-                          ? `سياسة تدوير المفاتيح السرية (كل ${rotationSummary.thresholdDays} يوماً): جميع المفاتيح ضمن المدة الآمنة`
-                          : `Anahtar Rotasyon Politikası (${rotationSummary.thresholdDays} gün): Tüm anahtarlar güncel`)}
+                          ? `سياسة تدوير المفاتيح السرية (كل ${formatNumberLatin(rotationSummary.thresholdDays)} يوماً): جميع المفاتيح ضمن المدة الآمنة`
+                          : `Anahtar Rotasyon Politikası (${formatNumberLatin(rotationSummary.thresholdDays)} gün): Tüm anahtarlar güncel`)}
                   </p>
                   <p className="text-[11px] opacity-80">
                     {rotationSummary.lastUpdated
                       ? (isAr
-                          ? `آخر تحديث للخزنة: ${new Date(rotationSummary.lastUpdated).toLocaleDateString('ar-EG')} — أقدم مفتاح: ${rotationSummary.oldestKeyDays} يوم`
-                          : `Son güncelleme: ${new Date(rotationSummary.lastUpdated).toLocaleDateString('tr-TR')} — En eski anahtar: ${rotationSummary.oldestKeyDays} gün`)
+                          ? `آخر تحديث للخزنة: ${formatDateLatin(rotationSummary.lastUpdated, lang)} — أقدم مفتاح: ${formatNumberLatin(rotationSummary.oldestKeyDays)} يوم`
+                          : `Son güncelleme: ${formatDateLatin(rotationSummary.lastUpdated, lang)} — En eski anahtar: ${formatNumberLatin(rotationSummary.oldestKeyDays)} gün`)
                       : (isAr
                           ? 'أدخل المفاتيح المحدّثة أدناه واضغط حفظ لتسجيل تاريخ التدوير تلقائياً.'
                           : 'Rotasyon tarihini kaydetmek için güncellenmiş anahtarları aşağıdan kaydedin.')}
@@ -3252,191 +3720,902 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
                 </div>
               </div>
             )}
-            {[
-              {
-                key: 'geminiApiKey',
-                statusKey: 'geminiApiKey',
-                title: 'Google Gemini API Key',
-                service: 'AI Studio / Gemini',
-                desc: isAr ? 'مفتاح الذكاء الاصطناعي على الخادم (GEMINI_API_KEY)' : 'Sunucu tarafı Gemini AI anahtarı',
-              },
-              {
-                key: 'googleMapsServerKey',
-                statusKey: 'googleMapsApiKey',
-                title: 'Google Maps Server Key',
-                service: 'Google Cloud Platform',
-                desc: isAr ? 'مفتاح خرائط جوجل على الخادم' : 'Sunucu tarafı Google Maps anahtarı',
-              },
-              {
-                key: 'resendApiKey',
-                statusKey: 'resendApiKey',
-                title: 'Resend Email API Key',
-                service: 'Resend Transactional Email',
-                desc: isAr ? 'مفتاح إرسال إشعارات البريد الإلكتروني الرسمية' : 'Resend e-posta bildirim anahtarı',
-              },
-              {
-                key: 'saasSecretKey',
-                statusKey: 'saasSecretKey',
-                title: 'SaaS Master Webhook Secret',
-                service: 'Subsite Sync HMAC',
-                desc: isAr ? 'المفتاح السري لتوقيع ومصادقة طلبات المواقع الفرعية' : 'Alt site senkronizasyon gizli anahtarı',
-              },
-            ].map((item) => {
-              const st = vaultStatus[item.statusKey];
-              return (
-                <div key={item.key} className="p-3.5 bg-zinc-50/80 rounded-xl border border-zinc-200 flex flex-col justify-between gap-2.5">
-                  <div className="space-y-1">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="bg-zinc-200 text-zinc-800 text-[10px] font-black px-2 py-0.5 rounded-md uppercase">
-                        {item.service}
-                      </span>
-                      <span className={`text-[11px] font-black px-2 py-0.5 rounded-full ${
-                        st?.configured ? 'bg-emerald-100 text-emerald-800' : 'bg-zinc-200 text-zinc-600'
-                      }`}>
-                        {st?.configured
-                          ? (isAr ? `✅ مضبوط (${st.masked})` : `✅ Ayarlı (${st.masked})`)
-                          : (isAr ? 'غير مضبوط' : 'Ayarlanmadı')}
-                      </span>
-                    </div>
-                    <h3 className="text-xs font-black text-zinc-900">{item.title}</h3>
-                    <p className="text-[10px] text-zinc-500">{item.desc}</p>
-                  </div>
 
-                  <input
-                    type="password"
-                    value={(vaultInputs as any)[item.key] || ''}
-                    placeholder={st?.masked || (isAr ? 'أدخل المفتاح الجديد لإرساله للخزنة...' : 'Yeni anahtarı girin...')}
-                    onChange={(e) => setVaultInputs({ ...vaultInputs, [item.key]: e.target.value })}
-                    className="w-full bg-white border border-zinc-300 rounded-lg px-2.5 py-1.5 text-xs font-mono text-zinc-900"
-                  />
-                </div>
-              );
-            })}
+            {/* 1. AI, Maps & Currencies */}
+            <div className="space-y-2">
+              <h3 className="text-xs font-black text-slate-800 flex items-center gap-2">
+                <i className="fas fa-brain text-purple-600" />
+                <span>{isAr ? 'الذكاء الاصطناعي والخرائط وأسعار الصرف' : 'Yapay Zeka, Haritalar ve Döviz'}</span>
+              </h3>
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                {[
+                  {
+                    key: 'geminiApiKey',
+                    statusKey: 'GEMINI_API_KEY',
+                    title: 'Google Gemini API Key',
+                    service: 'GEMINI_API_KEY',
+                    desc: isAr ? 'مفتاح الذكاء الاصطناعي على الخادم' : 'Sunucu tarafı Gemini AI anahtarı',
+                  },
+                  {
+                    key: 'googleMapsServerKey',
+                    statusKey: 'GOOGLE_MAPS_SERVER_KEY',
+                    title: 'Google Maps Server Key',
+                    service: 'GOOGLE_MAPS_SERVER_KEY',
+                    desc: isAr ? 'مفتاح خرائط جوجل وتقدير المسافات' : 'Google Maps sunucu anahtarı',
+                  },
+                  {
+                    key: 'exchangeRateApiKey',
+                    statusKey: 'EXCHANGE_RATE_API_KEY',
+                    title: 'Exchange Rate API Key',
+                    service: 'EXCHANGE_RATE_API_KEY',
+                    desc: isAr ? 'مفتاح تحديث أسعار العملات التلقائي' : 'Otomatik kur güncelleme anahtarı',
+                  },
+                ].map((item) => {
+                  const st = vaultStatus[item.statusKey];
+                  const isActive = Boolean(st?.configured);
+                  return (
+                    <div
+                      key={item.key}
+                      className={`p-3.5 rounded-xl border flex flex-col justify-between gap-2.5 transition ${
+                        isActive ? 'bg-emerald-50/40 border-emerald-300/80' : 'bg-zinc-50/80 border-zinc-200'
+                      }`}
+                    >
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="bg-zinc-200/80 text-zinc-800 text-[10px] font-mono font-black px-2 py-0.5 rounded-md truncate">
+                            {item.service}
+                          </span>
+                          <span className={`inline-flex items-center gap-1.5 text-[11px] font-black px-2 py-0.5 rounded-full shrink-0 ${
+                            isActive
+                              ? 'bg-emerald-100 text-emerald-900 border border-emerald-300'
+                              : 'bg-zinc-200 text-zinc-600'
+                          }`}>
+                            <span className={`w-2 h-2 rounded-full ${
+                              isActive ? 'bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.95)] animate-pulse' : 'bg-zinc-400'
+                            }`} />
+                            <span>
+                              {isActive ? (isAr ? `نشط (${st.masked})` : `Aktif (${st.masked})`) : (isAr ? 'غير مضبوط' : 'Ayarlanmadı')}
+                            </span>
+                          </span>
+                        </div>
+                        <h4 className="text-xs font-black text-zinc-900">{item.title}</h4>
+                        <p className="text-[10px] text-zinc-500">{item.desc}</p>
+                      </div>
+                      <input
+                        type="password"
+                        value={(vaultInputs as any)[item.key] || ''}
+                        placeholder={st?.masked || (isAr ? 'أدخل المفتاح الجديد لإرساله للخزنة...' : 'Yeni anahtarı girin...')}
+                        onChange={(e) => setVaultInputs({ ...vaultInputs, [item.key]: e.target.value })}
+                        className="w-full bg-white border border-zinc-300 rounded-lg px-2.5 py-1.5 text-xs font-mono text-zinc-900"
+                      />
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* 2. Email, WhatsApp & Telegram */}
+            <div className="space-y-2">
+              <h3 className="text-xs font-black text-slate-800 flex items-center gap-2">
+                <i className="fas fa-paper-plane text-sky-600" />
+                <span>{isAr ? 'البريد الإلكتروني وتنبيهات تيليجرام وواتساب' : 'E-posta, WhatsApp ve Telegram'}</span>
+              </h3>
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
+                {[
+                  {
+                    key: 'resendApiKey',
+                    statusKey: 'RESEND_API_KEY',
+                    title: 'Resend Email API Key',
+                    service: 'RESEND_API_KEY',
+                    desc: isAr ? 'إرسال إشعارات البريد الإلكتروني الرسمية' : 'Resend e-posta anahtarı',
+                    editable: true,
+                  },
+                  {
+                    key: 'whatsappBusinessToken',
+                    statusKey: 'WHATSAPP_BUSINESS_TOKEN',
+                    title: 'WhatsApp Business Token',
+                    service: 'WHATSAPP_BUSINESS_TOKEN',
+                    desc: isAr ? 'ربط رسائل واتساب السحابية' : 'WhatsApp Cloud Token',
+                    editable: true,
+                  },
+                  {
+                    key: 'telegramBotTokenRo',
+                    statusKey: 'TELEGRAM_BOT_TOKEN',
+                    title: 'Telegram Bot Token',
+                    service: 'TELEGRAM_BOT_TOKEN',
+                    desc: isAr ? 'تعديل التوكن من تبويب سجل الأخطاء وتيليجرام' : 'Telegram sekmesinden yönetilir',
+                    editable: false,
+                  },
+                  {
+                    key: 'telegramChatIdRo',
+                    statusKey: 'TELEGRAM_CHAT_ID',
+                    title: 'Telegram Admin Chat ID',
+                    service: 'TELEGRAM_CHAT_ID',
+                    desc: isAr ? 'معرّف استقبال تنبيهات المدير' : 'Yönetici bildirim hesabı',
+                    editable: false,
+                  },
+                ].map((item) => {
+                  const st = vaultStatus[item.statusKey];
+                  const isActive = Boolean(st?.configured);
+                  return (
+                    <div
+                      key={item.key}
+                      className={`p-3.5 rounded-xl border flex flex-col justify-between gap-2.5 transition ${
+                        isActive ? 'bg-emerald-50/40 border-emerald-300/80' : 'bg-zinc-50/80 border-zinc-200'
+                      }`}
+                    >
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="bg-zinc-200/80 text-zinc-800 text-[10px] font-mono font-black px-2 py-0.5 rounded-md truncate">
+                            {item.service}
+                          </span>
+                          <span className={`inline-flex items-center gap-1.5 text-[11px] font-black px-2 py-0.5 rounded-full shrink-0 ${
+                            isActive
+                              ? 'bg-emerald-100 text-emerald-900 border border-emerald-300'
+                              : 'bg-zinc-200 text-zinc-600'
+                          }`}>
+                            <span className={`w-2 h-2 rounded-full ${
+                              isActive ? 'bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.95)] animate-pulse' : 'bg-zinc-400'
+                            }`} />
+                            <span>
+                              {isActive ? (isAr ? `نشط (${st.masked})` : `Aktif (${st.masked})`) : (isAr ? 'غير مضبوط' : 'Ayarlanmadı')}
+                            </span>
+                          </span>
+                        </div>
+                        <h4 className="text-xs font-black text-zinc-900">{item.title}</h4>
+                        <p className="text-[10px] text-zinc-500">{item.desc}</p>
+                      </div>
+                      {item.editable ? (
+                        <input
+                          type="password"
+                          value={(vaultInputs as any)[item.key] || ''}
+                          placeholder={st?.masked || (isAr ? 'أدخل المفتاح الجديد...' : 'Yeni anahtar...')}
+                          onChange={(e) => setVaultInputs({ ...vaultInputs, [item.key]: e.target.value })}
+                          className="w-full bg-white border border-zinc-300 rounded-lg px-2.5 py-1.5 text-xs font-mono text-zinc-900"
+                        />
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActiveSubTab('errors');
+                            void fetchAdminErrorLog();
+                          }}
+                          className="w-full py-1.5 px-2.5 rounded-lg bg-white hover:bg-sky-50 border border-slate-200 text-[11px] font-bold text-sky-700 transition cursor-pointer"
+                        >
+                          {isAr ? 'إدارة في تبويب تيليجرام ↗' : 'Telegram Sekmesinde Aç ↗'}
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* 3. Media CDN & Subsite Webhooks */}
+            <div className="space-y-2">
+              <h3 className="text-xs font-black text-slate-800 flex items-center gap-2">
+                <i className="fas fa-cloud text-teal-600" />
+                <span>{isAr ? 'سحابة الوسائط (Cloudinary) والمزامنة السرية' : 'Medya CDN ve Senkronizasyon Sırları'}</span>
+              </h3>
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-3">
+                {[
+                  { key: 'cloudinaryCloudName', statusKey: 'CLOUDINARY_CLOUD_NAME', title: 'Cloudinary Cloud Name', service: 'CLOUDINARY_CLOUD_NAME', isSecret: false },
+                  { key: 'cloudinaryApiKey', statusKey: 'CLOUDINARY_API_KEY', title: 'Cloudinary API Key', service: 'CLOUDINARY_API_KEY', isSecret: true },
+                  { key: 'cloudinaryApiSecret', statusKey: 'CLOUDINARY_API_SECRET', title: 'Cloudinary Secret', service: 'CLOUDINARY_API_SECRET', isSecret: true },
+                  { key: 'saasSecretKey', statusKey: 'SAAS_SECRET_KEY', title: 'SaaS Webhook Secret', service: 'SAAS_SECRET_KEY', isSecret: true },
+                  { key: 'sheetsWebhookSecret', statusKey: 'SHEETS_WEBHOOK_SECRET', title: 'Sheets Webhook Secret', service: 'SHEETS_WEBHOOK_SECRET', isSecret: true },
+                ].map((item) => {
+                  const st = vaultStatus[item.statusKey];
+                  const isActive = Boolean(st?.configured);
+                  return (
+                    <div
+                      key={item.key}
+                      className={`p-3 rounded-xl border flex flex-col justify-between gap-2 transition ${
+                        isActive ? 'bg-emerald-50/40 border-emerald-300/80' : 'bg-zinc-50/80 border-zinc-200'
+                      }`}
+                    >
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between gap-1.5">
+                          <span className={`inline-flex items-center gap-1.5 text-[10px] font-black px-2 py-0.5 rounded-full ${
+                            isActive
+                              ? 'bg-emerald-100 text-emerald-900 border border-emerald-300'
+                              : 'bg-zinc-200 text-zinc-600'
+                          }`}>
+                            <span className={`w-2 h-2 rounded-full ${
+                              isActive ? 'bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.95)]' : 'bg-zinc-400'
+                            }`} />
+                            <span>
+                              {isActive ? (isAr ? `نشط ${st.masked}` : `Aktif ${st.masked}`) : (isAr ? 'غير مضبوط' : 'Yok')}
+                            </span>
+                          </span>
+                        </div>
+                        <h4 className="text-xs font-black text-zinc-900 truncate">{item.title}</h4>
+                        <div className="text-[10px] font-mono text-zinc-400 truncate">{item.service}</div>
+                      </div>
+                      <input
+                        type={item.isSecret ? 'password' : 'text'}
+                        value={(vaultInputs as any)[item.key] || ''}
+                        placeholder={st?.masked || (isAr ? 'أدخل القيمة...' : 'Değer girin...')}
+                        onChange={(e) => setVaultInputs({ ...vaultInputs, [item.key]: e.target.value })}
+                        className="w-full bg-white border border-zinc-300 rounded-lg px-2.5 py-1.5 text-xs font-mono text-zinc-900"
+                      />
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* 4. Payment Gateway Secrets Live Status */}
+            <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-xs font-black text-slate-900 flex items-center gap-2">
+                  <i className="fas fa-shield-alt text-emerald-600" />
+                  <span>{isAr ? 'حالة المفاتيح السرية لبوابات الدفع الإلكتروني' : 'Ödeme Ağ Geçitleri Gizli Anahtar Durumu'}</span>
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setActiveSubTab('payments')}
+                  className="px-3 py-1 rounded-lg bg-white hover:bg-emerald-50 text-emerald-800 border border-emerald-200 text-[11px] font-black transition cursor-pointer"
+                >
+                  {isAr ? 'تعديل مفاتيح الدفع ↗' : 'Ödeme Ayarlarına Git ↗'}
+                </button>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
+                {[
+                  { key: 'IYZICO_API_KEY', label: 'Iyzico Key' },
+                  { key: 'IYZICO_SECRET_KEY', label: 'Iyzico Secret' },
+                  { key: 'PAYTR_MERCHANT_ID', label: 'PayTR ID' },
+                  { key: 'PAYTR_MERCHANT_KEY', label: 'PayTR Key' },
+                  { key: 'PAYTR_MERCHANT_SALT', label: 'PayTR Salt' },
+                  { key: 'STRIPE_SECRET_KEY', label: 'Stripe Secret' },
+                  { key: 'STRIPE_WEBHOOK_SECRET', label: 'Stripe Webhook' },
+                ].map((gw) => {
+                  const st = vaultStatus[gw.key];
+                  const isActive = Boolean(st?.configured);
+                  return (
+                    <div
+                      key={gw.key}
+                      className={`p-2 rounded-lg border text-center space-y-1 ${
+                        isActive ? 'bg-emerald-50 border-emerald-200' : 'bg-white border-slate-200'
+                      }`}
+                    >
+                      <div className="flex items-center justify-center gap-1.5 text-[10px] font-black text-slate-800">
+                        <span className={`w-2 h-2 rounded-full ${
+                          isActive ? 'bg-emerald-500 shadow-[0_0_8px_#10b981]' : 'bg-slate-300'
+                        }`} />
+                        <span className="truncate">{gw.label}</span>
+                      </div>
+                      <div className="text-[10px] font-mono text-slate-500">
+                        {isActive ? st.masked : (isAr ? 'غير مضبوط' : 'Yok')}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
           </div>
         </div>
       )}
 
       {/* ============================================================== */}
-      {/* 🛡️ TAB 7: BACKUP & SYSTEM STABILITY (Compact) */}
+      {/* 🛡️ TAB 8: ZERO-QUOTA BACKUP, RESTORE & MIGRATION READINESS HUB */}
       {/* ============================================================== */}
       {activeSubTab === 'backup' && (
-        <div className="bg-white rounded-2xl p-3.5 sm:p-4 border border-zinc-200/90 shadow-2xs space-y-3">
-          <div className="border-b border-zinc-100 pb-2.5">
-            <h2 className="text-xs sm:text-sm font-black text-zinc-900 flex items-center gap-2">
-              <i className="fas fa-database text-zinc-900 text-xs"></i>
-              <span>{isAr ? 'النسخ الاحتياطي واستقرار المنظومة' : 'Yedekleme ve Sistem Kararlılığı'}</span>
-            </h2>
-            <p className="text-[10px] text-zinc-500 mt-0.5">
-              {isAr ? 'تصدير كامل بيانات المتجر، تفريغ الذاكرة المؤقتة، وحماية بيانات العملاء' : 'Tüm mağaza verilerini dışa aktar ve önbelleği temizle'}
-            </p>
+        <div className="space-y-4">
+          {/* 1. Executive Header + Zero-Read Engine Status Banner */}
+          <div className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200/90 shadow-2xs space-y-4">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-slate-100 pb-3.5">
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="text-sm sm:text-base font-black text-slate-900 flex items-center gap-2">
+                    <i className="fas fa-shield-alt text-emerald-600"></i>
+                    <span>{isAr ? 'مركز النسخ الاحتياطي والاستعادة وجاهزية النقل' : 'Yedekleme, Geri Yükleme ve Taşıma Merkezi'}</span>
+                  </h2>
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-[10px] font-black">
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
+                    <span>{isAr ? 'صفر استهلاك قراءات (0 Firestore Reads)' : '0 Firestore Okuma Tüketimi'}</span>
+                  </span>
+                </div>
+                <p className="text-xs text-slate-500 mt-1">
+                  {isAr
+                    ? 'تصدير واستيراد كامل بيانات المتجر، الإعدادات، وهيكل النقل بضغطة زر من الذاكرة الفورية دون استهلاك حصة قاعدة البيانات أو الدخول إلى Firebase Console.'
+                    : 'Veritabanı kotası harcamadan tek tıkla tam yedekleme, geri yükleme ve yeni sunucuya taşıma.'}
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void fetchBackupHubStatus()}
+                  disabled={isLoadingBackupsHub}
+                  className="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-black text-xs transition cursor-pointer flex items-center gap-1.5"
+                >
+                  <i className={`fas fa-sync-alt text-[11px] ${isLoadingBackupsHub ? 'fa-spin' : ''}`}></i>
+                  <span>{isAr ? 'تحديث الأرشيف' : 'Arşivi Yenile'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    localStorage.removeItem('alaa_site_config');
+                    showToast?.(isAr ? 'تم تفريغ الذاكرة المؤقتة للمتصفح بنجاح 🧹' : 'Önbellek temizlendi 🧹', 'success');
+                    setTimeout(() => window.location.reload(), 600);
+                  }}
+                  className="px-3 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 font-black text-xs transition cursor-pointer flex items-center gap-1.5"
+                >
+                  <i className="fas fa-broom text-[11px] text-amber-600"></i>
+                  <span>{isAr ? 'تفريغ كاش المتصفح' : 'Tarayıcı Önbelleği'}</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Summary KPI Cards: Backups Count, Latest Backup Date, Total Archive Size, Auto Daily Status */}
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-slate-900 text-white flex items-center justify-center text-sm shrink-0">
+                  <i className="fas fa-archive"></i>
+                </div>
+                <div>
+                  <div className="text-[11px] font-bold text-slate-500">
+                    {isAr ? 'عدد النسخ المحفوظة' : 'Kayıtlı Yedek Sayısı'}
+                  </div>
+                  <div className="text-base font-black text-slate-900">
+                    {savedBackups.length} <span className="text-[11px] font-bold text-slate-400">/ 15</span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-blue-600 text-white flex items-center justify-center text-sm shrink-0">
+                  <i className="fas fa-clock"></i>
+                </div>
+                <div className="min-w-0">
+                  <div className="text-[11px] font-bold text-slate-500">
+                    {isAr ? 'تاريخ آخر نسخة' : 'Son Yedek Tarihi'}
+                  </div>
+                  <div className="text-xs font-black text-slate-900 truncate" dir="ltr">
+                    {latestBackupAt
+                      ? formatDateTimeLatin(latestBackupAt, lang, {
+                          month: 'short',
+                          day: 'numeric',
+                          hour: '2-digit',
+                          minute: '2-digit'
+                        })
+                      : (isAr ? 'لا يوجد بعد' : 'Yok')}
+                  </div>
+                </div>
+              </div>
+
+              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-emerald-600 text-white flex items-center justify-center text-sm shrink-0">
+                  <i className="fas fa-hdd"></i>
+                </div>
+                <div>
+                  <div className="text-[11px] font-bold text-slate-500">
+                    {isAr ? 'إجمالي حجم الأرشيف' : 'Toplam Arşiv Boyutu'}
+                  </div>
+                  <div className="text-sm font-black text-slate-900" dir="ltr">
+                    {formatByteSize(totalBackupsSizeBytes)}
+                  </div>
+                </div>
+              </div>
+
+              <div className="p-3.5 rounded-xl bg-emerald-50/70 border border-emerald-200 flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-emerald-600 text-white flex items-center justify-center text-sm shrink-0">
+                  <i className="fas fa-calendar-check"></i>
+                </div>
+                <div>
+                  <div className="text-[11px] font-bold text-emerald-800">
+                    {isAr ? 'النسخ التلقائي اليومي' : 'Günlük Otomatik Yedek'}
+                  </div>
+                  <div className="text-xs font-black text-emerald-950 flex items-center gap-1">
+                    <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
+                    <span>{isAr ? 'مفعل (0 قراءة/يومياً)' : 'Aktif (0 Okuma)'}</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* 2. Three One-Click Export Action Cards (Full Backup, Project Settings, Store Structure) */}
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-3.5 pt-1">
+              {/* Card A: Full Backup */}
+              <div className="p-4 rounded-2xl bg-gradient-to-br from-slate-900 via-slate-900 to-slate-800 text-white border border-slate-800 flex flex-col justify-between gap-3 shadow-xs">
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/30 text-emerald-300 text-[10px] font-black">
+                      {isAr ? '1. شامل (Full JSON)' : '1. Tam Yedek'}
+                    </span>
+                    <span className="text-[10px] font-mono text-slate-400">0 Reads</span>
+                  </div>
+                  <h3 className="text-sm font-black text-white flex items-center gap-2">
+                    <i className="fas fa-database text-amber-400"></i>
+                    <span>{isAr ? 'تصدير نسخة احتياطية كاملة' : 'Tam Sistem Yedeği Dışa Aktar'}</span>
+                  </h3>
+                  <p className="text-[11px] text-slate-300 leading-relaxed">
+                    {isAr
+                      ? 'يشمل: المنتجات، الطلبات، المستخدمين، الإعدادات، الكوبونات، الموظفين، الباقات والعروض، ومحتوى الواجهة الرئيسية بصيغة JSON قابلة للاستيراد.'
+                      : 'Ürünler, siparişler, kullanıcılar, ayarlar, kuponlar, personel, paketler ve ana sayfa içeriğini JSON olarak indirir.'}
+                  </p>
+                  <label className="flex items-center gap-2 pt-1 text-[11px] text-slate-300 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={includeExcelOnFullExport}
+                      onChange={(e) => setIncludeExcelOnFullExport(e.target.checked)}
+                      className="rounded border-slate-600 text-amber-500 focus:ring-amber-500"
+                    />
+                    <span>{isAr ? 'تنزيل جدول Excel إضافي مع نسخة الـ JSON' : 'JSON ile birlikte Excel tablosu da indir'}</span>
+                  </label>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void handleCreateAndDownloadZeroReadBackup('full')}
+                  disabled={isExportingBackup}
+                  className="w-full py-2.5 px-4 bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs rounded-xl transition cursor-pointer flex items-center justify-center gap-2 disabled:opacity-50"
+                >
+                  <i className={`fas ${activeExportScope === 'full' ? 'fa-spinner fa-spin' : 'fa-download'}`}></i>
+                  <span>{isAr ? 'حفظ وتنزيل النسخة الكاملة' : 'Tam Yedeği Kaydet ve İndir'}</span>
+                </button>
+              </div>
+
+              {/* Card B: Project Settings Export */}
+              <div className="p-4 rounded-2xl bg-slate-50/90 border border-slate-200/90 flex flex-col justify-between gap-3">
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="px-2.5 py-0.5 rounded-full bg-blue-100 text-blue-800 text-[10px] font-black">
+                      {isAr ? '2. الإعدادات (Settings JSON)' : '2. Proje Ayarları'}
+                    </span>
+                    <span className="text-[10px] font-mono text-emerald-700 font-bold">0 Reads</span>
+                  </div>
+                  <h3 className="text-sm font-black text-slate-900 flex items-center gap-2">
+                    <i className="fas fa-sliders-h text-blue-600"></i>
+                    <span>{isAr ? 'تصدير إعدادات المشروع' : 'Proje Ayarlarını Dışa Aktar'}</span>
+                  </h3>
+                  <p className="text-[11px] text-slate-600 leading-relaxed">
+                    {isAr
+                      ? 'يشمل: Site Config، الإعدادات التجارية (Commercial Settings)، الإعدادات العامة (Public Settings)، تخصيصات الأقسام (Category Overrides)، ومحتوى CMS.'
+                      : 'Site Config, Commercial Settings, Public Settings, Category Overrides ve CMS içeriğini dışa aktarır.'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void handleCreateAndDownloadZeroReadBackup('settings')}
+                  disabled={isExportingBackup}
+                  className="w-full py-2.5 px-4 bg-blue-600 hover:bg-blue-700 text-white font-black text-xs rounded-xl transition cursor-pointer flex items-center justify-center gap-2 disabled:opacity-50"
+                >
+                  <i className={`fas ${activeExportScope === 'settings' ? 'fa-spinner fa-spin' : 'fa-file-code'}`}></i>
+                  <span>{isAr ? 'تصدير إعدادات المشروع' : 'Proje Ayarlarını İndir'}</span>
+                </button>
+              </div>
+
+              {/* Card C: Store Structure Export for Migration */}
+              <div className="p-4 rounded-2xl bg-slate-50/90 border border-slate-200/90 flex flex-col justify-between gap-3">
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="px-2.5 py-0.5 rounded-full bg-purple-100 text-purple-800 text-[10px] font-black">
+                      {isAr ? '3. هيكل المتجر للنقل (Migration)' : '3. Mağaza Yapısı'}
+                    </span>
+                    <span className="text-[10px] font-mono text-emerald-700 font-bold">0 Reads</span>
+                  </div>
+                  <h3 className="text-sm font-black text-slate-900 flex items-center gap-2">
+                    <i className="fas fa-sitemap text-purple-600"></i>
+                    <span>{isAr ? 'تصدير هيكل المتجر' : 'Mağaza Yapısını Dışa Aktar'}</span>
+                  </h3>
+                  <p className="text-[11px] text-slate-600 leading-relaxed">
+                    {isAr
+                      ? 'يشمل: الأقسام، المنتجات، الباقات، الشركاء، معرض الأعمال، والتقييمات — لنقل المتجر إلى Firebase جديد أو أي استضافة أخرى بدون فقدان البيانات.'
+                      : 'Kategoriler, ürünler, paketler, iş ortakları, portföy ve değerlendirmeleri yeni sunucuya taşımak için dışa aktarır.'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void handleCreateAndDownloadZeroReadBackup('structure')}
+                  disabled={isExportingBackup}
+                  className="w-full py-2.5 px-4 bg-purple-600 hover:bg-purple-700 text-white font-black text-xs rounded-xl transition cursor-pointer flex items-center justify-center gap-2 disabled:opacity-50"
+                >
+                  <i className={`fas ${activeExportScope === 'structure' ? 'fa-spinner fa-spin' : 'fa-boxes'}`}></i>
+                  <span>{isAr ? 'تصدير هيكل المتجر' : 'Mağaza Yapısını İndir'}</span>
+                </button>
+              </div>
+            </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-            <div className="p-3 bg-zinc-50/80 rounded-xl border border-zinc-200/80 flex flex-col justify-between gap-2.5">
+          {/* 3. Import / Restore Backup Section with Dry-Run Preview */}
+          <div className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200/90 shadow-2xs space-y-3.5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-3">
               <div>
-                <h3 className="text-xs font-black text-zinc-900 flex items-center gap-1.5">
-                  <i className="fas fa-file-export text-blue-600 text-xs"></i>
-                  <span>{isAr ? 'نسخة شاملة (JSON+Excel)' : 'Tam Sistem Yedeği'}</span>
+                <h3 className="text-xs sm:text-sm font-black text-slate-900 flex items-center gap-2">
+                  <i className="fas fa-file-import text-emerald-600"></i>
+                  <span>{isAr ? 'استيراد واستعادة نسخة احتياطية (مع معاينة آمنة قبل التنفيذ)' : 'Yedek İçe Aktar ve Geri Yükle'}</span>
                 </h3>
-                <p className="text-[9.5px] text-zinc-500 mt-1 leading-relaxed">
-                  {isAr ? 'تنزيل ملفات للمنتجات والطلبات والعملاء وإعدادات المنظومة' : 'Tüm ürünler ve verilerin tam yedeği'}
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  {isAr
+                    ? 'ارفع ملف نسخة احتياطية (.json) من جهازك أو اختر نسخة من الأرشيف بالأسفل. يقوم النظام تلقائياً بحفظ نسخة أمان احتياطية قبل تنفيذ أي استعادة.'
+                    : 'Bilgisayarınızdan bir JSON yedek dosyası yükleyin veya aşağıdaki arşivden seçin.'}
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={handleExportFullBackup}
-                disabled={isExportingBackup}
-                className="w-full py-2 bg-zinc-900 hover:bg-zinc-800 text-white font-black text-[11px] rounded-lg transition cursor-pointer flex items-center justify-center gap-1.5 disabled:opacity-50"
-              >
-                <i className={`fas ${isExportingBackup ? 'fa-spinner fa-spin' : 'fa-download'} text-[10px]`}></i>
-                <span>{isAr ? 'تحميل النسخة الآن' : 'İndir'}</span>
-              </button>
+
+              <label className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs rounded-xl transition cursor-pointer inline-flex items-center justify-center gap-2 shrink-0 shadow-2xs">
+                <i className="fas fa-upload text-xs"></i>
+                <span>{isAr ? 'استيراد نسخة احتياطية (JSON)' : 'Yedek Dosyası Seç (.json)'}</span>
+                <input
+                  type="file"
+                  accept=".json,application/json"
+                  onChange={handleBackupFileSelectedForImport}
+                  className="hidden"
+                />
+              </label>
             </div>
 
-            <div className="p-3 bg-zinc-50/80 rounded-xl border border-zinc-200/80 flex flex-col justify-between gap-2.5">
-              <div>
-                <h3 className="text-xs font-black text-zinc-900 flex items-center gap-1.5">
-                  <i className="fas fa-broom text-amber-500 text-xs"></i>
-                  <span>{isAr ? 'تفريغ الكاش والذاكرة' : 'Önbelleği Temizle'}</span>
-                </h3>
-                <p className="text-[9.5px] text-zinc-500 mt-1 leading-relaxed">
-                  {isAr ? 'إعادة مزامنة الذاكرة المحلية مع قاعدة البيانات السحابية الحية' : 'Yerel önbelleği bulut veritabanı ile senkronize et'}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  localStorage.removeItem('alaa_site_config');
-                  if (showToast) showToast(isAr ? 'تم تفريغ الذاكرة المؤقتة بنجاح 🧹' : 'Önbellek temizlendi 🧹', 'success');
-                  setTimeout(() => window.location.reload(), 600);
-                }}
-                className="w-full py-2 bg-amber-500 hover:bg-amber-400 text-zinc-950 font-black text-[11px] rounded-lg transition cursor-pointer flex items-center justify-center gap-1.5"
-              >
-                <i className="fas fa-sync text-[10px]"></i>
-                <span>{isAr ? 'تحديث وتفريغ الكاش' : 'Önbelleği Yenile'}</span>
-              </button>
-            </div>
+            {pendingRestoreBundle && (() => {
+              const rawData = pendingRestoreBundle.data && typeof pendingRestoreBundle.data === 'object'
+                ? pendingRestoreBundle.data
+                : pendingRestoreBundle;
+              const previewCounts = {
+                products: Array.isArray(rawData.products) ? rawData.products.length : 0,
+                curatedBundles: Array.isArray(rawData.curatedBundles) ? rawData.curatedBundles.length : 0,
+                portfolio: Array.isArray(rawData.portfolio) ? rawData.portfolio.length : 0,
+                storeReviews: Array.isArray(rawData.storeReviews) ? rawData.storeReviews.length : 0,
+                partners: Array.isArray(rawData.partners)
+                  ? rawData.partners.length
+                  : (Array.isArray(rawData.siteConfig?.partnerLogos) ? rawData.siteConfig.partnerLogos.length : 0),
+                orders: Array.isArray(rawData.orders) ? rawData.orders.length : 0,
+                hasSiteConfig: Boolean(rawData.siteConfig || rawData.cmsContent),
+                hasCategoryOverrides: Boolean(rawData.categoryOverrides || rawData.categories)
+              };
 
-            {/* 🛡️ SUPER ADMIN ONLY: Master Dummy Data Clean Slate Purge */}
-            {isSuperAdmin && (
-              <div className="sm:col-span-3 p-4 bg-gradient-to-br from-rose-50 via-white to-amber-50/40 rounded-2xl border-2 border-rose-200 shadow-xs flex flex-col justify-between gap-3">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-rose-100">
-                  <div className="flex items-center gap-3">
-                    <span className="w-10 h-10 rounded-xl bg-gradient-to-tr from-rose-600 to-red-500 text-white flex items-center justify-center text-lg shadow-sm shrink-0">
-                      <i className="fas fa-broom"></i>
-                    </span>
+              return (
+                <div className="p-4 rounded-2xl bg-emerald-50/70 border-2 border-emerald-300 space-y-3">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                     <div>
                       <div className="flex items-center gap-2">
-                        <h3 className="text-sm font-black text-slate-900">
-                          {isAr ? 'مسح البيانات التجريبية (تهيئة المتجر للإطلاق الحقيقي)' : 'Deneme Verilerini Temizle (Canlıya Hazırlık)'}
-                        </h3>
-                        <span className="px-2.5 py-0.5 text-[11px] font-black rounded-full bg-rose-600 text-white shadow-2xs">
-                          {isAr ? 'Super Admin فقط' : 'Süper Yönetici'}
+                        <span className="px-2 py-0.5 rounded-md bg-emerald-600 text-white text-[10px] font-black">
+                          {isAr ? 'معاينة قبل الاستعادة (Dry-Run)' : 'Geri Yükleme Önizlemesi'}
                         </span>
+                        <span className="text-xs font-black text-slate-900 font-mono">{pendingRestoreFileName}</span>
                       </div>
-                      <p className="text-xs text-slate-600 mt-1 leading-relaxed">
-                        {isAr 
-                          ? 'يعرض عدد المستندات، يطلب كتابة كلمة "تصفير" أو "حذف"، ثم يمسح المنتجات وتكاليفها والطلبات والفواتير والمصروفات المالية والعروض والسلات المشاركة والإشعارات مع حماية المشرفين والتصنيفات والإعدادات.'
-                          : 'Belge sayılarını listeler, onay ister ve yönetici ile ayarları koruyarak ürünleri, siparişleri, finansal kayıtları ve deneme verilerini temizler.'}
+                      <p className="text-[11px] text-slate-600 mt-1">
+                        {isAr
+                          ? 'سيتم أخذ نسخة أمان تلقائية للوضع الحالي أولاً، ثم تحديث الكاش الفوري والواجهة مباشرة.'
+                          : 'Önce mevcut durumun güvenlik yedeği alınacak, ardından veriler geri yüklenecektir.'}
                       </p>
                     </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPendingRestoreBundle(null);
+                        setPendingRestoreFileName('');
+                      }}
+                      className="text-xs font-bold text-slate-500 hover:text-rose-600 cursor-pointer self-start sm:self-center"
+                    >
+                      {isAr ? 'إلغاء المعاينة ✕' : 'İptal ✕'}
+                    </button>
                   </div>
-                  <button
-                    type="button"
-                    onClick={handleOpenPurgeModal}
-                    className="py-2.5 px-5 bg-rose-600 hover:bg-rose-700 text-white font-black text-xs rounded-xl transition cursor-pointer flex items-center justify-center gap-2 shadow-sm shrink-0 active:scale-95"
-                  >
-                    <i className="fas fa-trash-alt text-xs"></i>
-                    <span>{isAr ? 'تصفير المتجر بالكامل' : 'Mağazayı Sıfırla'}</span>
-                  </button>
-                </div>
 
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
-                  <div className="p-2 bg-rose-50/70 rounded-lg border border-rose-100 flex items-center gap-2 text-rose-800">
-                    <i className="fas fa-times-circle text-rose-500"></i>
-                    <span>{isAr ? 'مسح المنتجات والتكاليف' : 'Ürünler & Maliyetler'}</span>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-2 text-xs">
+                    <div className="p-2.5 bg-white rounded-xl border border-emerald-200">
+                      <div className="text-[10px] text-slate-500 font-bold">{isAr ? 'المنتجات' : 'Ürünler'}</div>
+                      <div className="text-sm font-black text-slate-900">{previewCounts.products}</div>
+                    </div>
+                    <div className="p-2.5 bg-white rounded-xl border border-emerald-200">
+                      <div className="text-[10px] text-slate-500 font-bold">{isAr ? 'الباقات والعروض' : 'Paketler'}</div>
+                      <div className="text-sm font-black text-slate-900">{previewCounts.curatedBundles}</div>
+                    </div>
+                    <div className="p-2.5 bg-white rounded-xl border border-emerald-200">
+                      <div className="text-[10px] text-slate-500 font-bold">{isAr ? 'معرض الأعمال' : 'Portföy'}</div>
+                      <div className="text-sm font-black text-slate-900">{previewCounts.portfolio}</div>
+                    </div>
+                    <div className="p-2.5 bg-white rounded-xl border border-emerald-200">
+                      <div className="text-[10px] text-slate-500 font-bold">{isAr ? 'التقييمات' : 'Yorumlar'}</div>
+                      <div className="text-sm font-black text-slate-900">{previewCounts.storeReviews}</div>
+                    </div>
+                    <div className="p-2.5 bg-white rounded-xl border border-emerald-200">
+                      <div className="text-[10px] text-slate-500 font-bold">{isAr ? 'شعارات الشركاء' : 'Ortaklar'}</div>
+                      <div className="text-sm font-black text-slate-900">{previewCounts.partners}</div>
+                    </div>
+                    <div className="p-2.5 bg-white rounded-xl border border-emerald-200">
+                      <div className="text-[10px] text-slate-500 font-bold">{isAr ? 'إعدادات الواجهة والأقسام' : 'Site & Kategori'}</div>
+                      <div className="text-xs font-black text-emerald-700">
+                        {previewCounts.hasSiteConfig || previewCounts.hasCategoryOverrides
+                          ? (isAr ? 'مشمولة ✓' : 'Dahil ✓')
+                          : (isAr ? 'غير مشمولة' : 'Yok')}
+                      </div>
+                    </div>
                   </div>
-                  <div className="p-2 bg-rose-50/70 rounded-lg border border-rose-100 flex items-center gap-2 text-rose-800">
-                    <i className="fas fa-times-circle text-rose-500"></i>
-                    <span>{isAr ? 'مسح الفواتير والمصروفات' : 'Faturalar & Giderler'}</span>
-                  </div>
-                  <div className="p-2 bg-emerald-50 rounded-lg border border-emerald-200 flex items-center gap-2 text-emerald-800 font-bold">
-                    <i className="fas fa-shield-check text-emerald-600"></i>
-                    <span>{isAr ? 'حماية المعرض والباقات' : 'Portföy & Paketler Korunur'}</span>
-                  </div>
-                  <div className="p-2 bg-emerald-50 rounded-lg border border-emerald-200 flex items-center gap-2 text-emerald-800 font-bold">
-                    <i className="fas fa-shield-check text-emerald-600"></i>
-                    <span>{isAr ? 'حماية المشرفين والإعدادات' : 'Yöneticiler & Ayarlar'}</span>
+
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
+                    <label className="flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={syncRestoreToFirestore}
+                        onChange={(e) => setSyncRestoreToFirestore(e.target.checked)}
+                        className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                      />
+                      <span>
+                        {isAr
+                          ? 'مزامنة البيانات المستعادة مع Firestore أيضاً (بالإضافة إلى الكاش الفوري للخادم)'
+                          : 'Geri yüklenen verileri Firestore ile de senkronize et'}
+                      </span>
+                    </label>
+
+                    <button
+                      type="button"
+                      onClick={() => void handleExecuteRestoreBackup()}
+                      disabled={isRestoringBackup}
+                      className="px-5 py-2.5 bg-slate-900 hover:bg-slate-800 text-white font-black text-xs rounded-xl transition cursor-pointer flex items-center justify-center gap-2 disabled:opacity-50"
+                    >
+                      <i className={`fas ${isRestoringBackup ? 'fa-spinner fa-spin' : 'fa-check-circle'} text-emerald-400`}></i>
+                      <span>{isAr ? 'تأكيد واستعادة النسخة الاحتياطية الآن' : 'Geri Yüklemeyi Onayla ve Başlat'}</span>
+                    </button>
                   </div>
                 </div>
+              );
+            })()}
+          </div>
+
+          {/* 4. Saved Backups Archive Table (Count, Date, Size, Scope, Download / Restore / Delete) */}
+          <div className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200/90 shadow-2xs space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="text-xs sm:text-sm font-black text-slate-900 flex items-center gap-2">
+                  <i className="fas fa-history text-blue-600"></i>
+                  <span>{isAr ? 'أرشيف النسخ الاحتياطية المحفوظة (تلقائية ويدوية)' : 'Kayıtlı Yedekleme Arşivi'}</span>
+                </h3>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  {isAr
+                    ? 'تُحفظ النسخ الاحتياطية في قرص الخادم الدائم (server/data/backups) باستهلاك 0 قراءة Firestore، ويمكنك تنزيلها إلى جهازك أو Google Drive أو استعادتها في أي وقت.'
+                    : 'Yedekler sunucu diskinde 0 Firestore okuma maliyetiyle saklanır; istediğiniz zaman indirebilir veya geri yükleyebilirsiniz.'}
+                </p>
+              </div>
+              <span className="text-[11px] font-bold text-slate-500">
+                {isAr ? `إجمالي النسخ: ${savedBackups.length}` : `Toplam: ${savedBackups.length}`}
+              </span>
+            </div>
+
+            {savedBackups.length === 0 ? (
+              <div className="p-8 text-center bg-slate-50 rounded-xl border border-dashed border-slate-200 space-y-2">
+                <i className="fas fa-box-open text-2xl text-slate-400"></i>
+                <p className="text-xs font-bold text-slate-600">
+                  {isAr
+                    ? 'لا توجد نسخ محفوظة في الأرشيف حالياً. اضغط على أي زر تصدير بالأعلى لإنشاء وحفظ أول نسخة فوراً.'
+                    : 'Henüz kayıtlı yedek yok. İlk yedeği oluşturmak için yukarıdaki dışa aktarma butonlarından birine tıklayın.'}
+                </p>
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs text-start border-collapse">
+                  <thead>
+                    <tr className="border-b border-slate-200 text-slate-500 font-black text-[11px] bg-slate-50/80">
+                      <th className="py-2.5 px-3 text-start">{isAr ? 'النسخة الاحتياطية / النوع' : 'Yedek / Tür'}</th>
+                      <th className="py-2.5 px-3 text-start">{isAr ? 'تاريخ ووقت الإنشاء' : 'Oluşturulma Tarihi'}</th>
+                      <th className="py-2.5 px-3 text-start">{isAr ? 'الحجم' : 'Boyut'}</th>
+                      <th className="py-2.5 px-3 text-start">{isAr ? 'المحتويات' : 'İçerik'}</th>
+                      <th className="py-2.5 px-3 text-end">{isAr ? 'إجراءات (تنزيل / استعادة / حذف)' : 'İşlemler'}</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {savedBackups.map((item) => {
+                      const scopeBadge =
+                        item.scope === 'settings'
+                          ? { bg: 'bg-blue-50 text-blue-700 border-blue-200', label: isAr ? 'إعدادات المشروع' : 'Ayarlar' }
+                          : item.scope === 'structure'
+                          ? { bg: 'bg-purple-50 text-purple-700 border-purple-200', label: isAr ? 'هيكل المتجر للنقل' : 'Mağaza Yapısı' }
+                          : { bg: 'bg-emerald-50 text-emerald-800 border-emerald-200', label: isAr ? 'نسخة شاملة' : 'Tam Yedek' };
+
+                      const triggerBadge =
+                        item.trigger === 'auto_daily'
+                          ? (isAr ? 'تلقائية يومية' : 'Otomatik Günlük')
+                          : item.trigger === 'pre_restore'
+                          ? (isAr ? 'نسخة أمان قبل الاستعادة' : 'Geri Yükleme Öncesi')
+                          : (isAr ? 'يدوية' : 'Manuel');
+
+                      return (
+                        <tr key={item.id} className="hover:bg-slate-50/80 transition">
+                          <td className="py-3 px-3">
+                            <div className="font-black text-slate-900">{item.labelAr}</div>
+                            <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                              <span className={`px-2 py-0.5 rounded-md border text-[10px] font-black ${scopeBadge.bg}`}>
+                                {scopeBadge.label}
+                              </span>
+                              <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 text-[10px] font-bold">
+                                {triggerBadge}
+                              </span>
+                              <span className="text-[10px] font-mono text-slate-400">{item.fileName}</span>
+                            </div>
+                          </td>
+                          <td className="py-3 px-3 font-mono text-[11px] text-slate-700" dir="ltr">
+                            {formatDateTimeLatin(item.createdAt, lang, {
+                              year: 'numeric',
+                              month: 'short',
+                              day: 'numeric',
+                              hour: '2-digit',
+                              minute: '2-digit'
+                            })}
+                          </td>
+                          <td className="py-3 px-3 font-mono font-black text-slate-800" dir="ltr">
+                            {formatByteSize(item.sizeBytes)}
+                          </td>
+                          <td className="py-3 px-3 text-[11px] text-slate-600">
+                            <div className="flex flex-wrap gap-1.5">
+                              {item.counts?.products > 0 && (
+                                <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 font-bold">
+                                  {formatNumberLatin(item.counts.products)} {isAr ? 'منتج' : 'ürün'}
+                                </span>
+                              )}
+                              {item.counts?.curatedBundles > 0 && (
+                                <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 font-bold">
+                                  {formatNumberLatin(item.counts.curatedBundles)} {isAr ? 'باقة' : 'paket'}
+                                </span>
+                              )}
+                              {item.counts?.portfolio > 0 && (
+                                <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 font-bold">
+                                  {formatNumberLatin(item.counts.portfolio)} {isAr ? 'عمل' : 'portföy'}
+                                </span>
+                              )}
+                              {item.counts?.storeReviews > 0 && (
+                                <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 font-bold">
+                                  {formatNumberLatin(item.counts.storeReviews)} {isAr ? 'تقييم' : 'yorum'}
+                                </span>
+                              )}
+                              {item.counts?.hasSiteConfig && (
+                                <span className="px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 font-bold">
+                                  CMS + Settings
+                                </span>
+                              )}
+                            </div>
+                          </td>
+                          <td className="py-3 px-3 text-end">
+                            <div className="inline-flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => void handleDownloadArchivedBackup(item)}
+                                disabled={downloadingBackupId === item.id}
+                                className="px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-black text-[11px] transition cursor-pointer flex items-center gap-1"
+                                title={isAr ? 'تنزيل ملف JSON' : 'JSON İndir'}
+                              >
+                                <i className={`fas ${downloadingBackupId === item.id ? 'fa-spinner fa-spin' : 'fa-download'} text-[10px]`}></i>
+                                <span>{isAr ? 'تنزيل' : 'İndir'}</span>
+                              </button>
+                              {isSuperAdmin && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleStageArchivedBackupForRestore(item)}
+                                    disabled={downloadingBackupId === item.id}
+                                    className="px-2.5 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 font-black text-[11px] transition cursor-pointer flex items-center gap-1"
+                                    title={isAr ? 'معاينة واستعادة هذه النسخة' : 'Bu Yedeği Geri Yükle'}
+                                  >
+                                    <i className="fas fa-undo-alt text-[10px]"></i>
+                                    <span>{isAr ? 'استعادة' : 'Yükle'}</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleDeleteArchivedBackup(item)}
+                                    disabled={deletingBackupId === item.id}
+                                    className="px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-black text-[11px] transition cursor-pointer flex items-center gap-1"
+                                    title={isAr ? 'حذف النسخة' : 'Sil'}
+                                  >
+                                    <i className={`fas ${deletingBackupId === item.id ? 'fa-spinner fa-spin' : 'fa-trash-alt'} text-[10px]`}></i>
+                                    <span>{isAr ? 'حذف' : 'Sil'}</span>
+                                  </button>
+                                </>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
               </div>
             )}
           </div>
+
+          {/* Link Banner to Standalone Migration Readiness Screen */}
+          <div className="bg-slate-50 rounded-2xl p-4 border border-slate-200/90 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div className="w-9 h-9 rounded-xl bg-purple-100 text-purple-700 flex items-center justify-center shrink-0">
+                <i className="fas fa-server"></i>
+              </div>
+              <div>
+                <h3 className="text-xs font-black text-slate-900">
+                  {isAr ? 'شاشة جاهزية النقل والاستضافة الخارجية أصبحت مستقلة' : 'Taşıma Hazırlığı ve Harici Sunucu Ayrı Ekrana Taşındı'}
+                </h3>
+                <p className="text-[11px] text-slate-500">
+                  {isAr
+                    ? 'اختر بيئة الاستضافة المستهدفة وراجع الخدمات وقائمة التحقق من التبويب المخصص.'
+                    : 'Hedef sunucu seçenekleri ve taşıma adımları için özel sekmeyi açın.'}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setActiveSubTab('migration');
+                void fetchBackupHubStatus();
+              }}
+              className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-black transition cursor-pointer shrink-0"
+            >
+              {isAr ? 'فتح شاشة جاهزية النقل ↗' : 'Taşıma Hazırlığını Aç ↗'}
+            </button>
+          </div>
+
+          {/* 6. SUPER ADMIN ONLY: Master Dummy Data Clean Slate Purge */}
+          {isSuperAdmin && (
+            <div className="p-4 bg-gradient-to-br from-rose-50 via-white to-amber-50/40 rounded-2xl border-2 border-rose-200 shadow-xs flex flex-col justify-between gap-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-rose-100">
+                <div className="flex items-center gap-3">
+                  <span className="w-10 h-10 rounded-xl bg-gradient-to-tr from-rose-600 to-red-500 text-white flex items-center justify-center text-lg shadow-sm shrink-0">
+                    <i className="fas fa-broom"></i>
+                  </span>
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <h3 className="text-sm font-black text-slate-900">
+                        {isAr ? 'مسح البيانات التجريبية (تهيئة المتجر للإطلاق الحقيقي)' : 'Deneme Verilerini Temizle (Canlıya Hazırlık)'}
+                      </h3>
+                      <span className="px-2.5 py-0.5 text-[11px] font-black rounded-full bg-rose-600 text-white shadow-2xs">
+                        {isAr ? 'Super Admin فقط' : 'Süper Yönetici'}
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-600 mt-1 leading-relaxed">
+                      {isAr 
+                        ? 'يعرض عدد المستندات، يطلب كتابة كلمة "تصفير" أو "حذف"، ثم يمسح المنتجات وتكاليفها والطلبات والفواتير والمصروفات المالية والعروض والسلات المشاركة والإشعارات مع حماية المشرفين والتصنيفات والإعدادات.'
+                        : 'Belge sayılarını listeler, onay ister ve yönetici ile ayarları koruyarak ürünleri, siparişleri, finansal kayıtları ve deneme verilerini temizler.'}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleOpenPurgeModal}
+                  className="py-2.5 px-5 bg-rose-600 hover:bg-rose-700 text-white font-black text-xs rounded-xl transition cursor-pointer flex items-center justify-center gap-2 shadow-sm shrink-0 active:scale-95"
+                >
+                  <i className="fas fa-trash-alt text-xs"></i>
+                  <span>{isAr ? 'تصفير المتجر بالكامل' : 'Mağazayı Sıfırla'}</span>
+                </button>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                <div className="p-2 bg-rose-50/70 rounded-lg border border-rose-100 flex items-center gap-2 text-rose-800">
+                  <i className="fas fa-times-circle text-rose-500"></i>
+                  <span>{isAr ? 'مسح المنتجات والتكاليف' : 'Ürünler & Maliyetler'}</span>
+                </div>
+                <div className="p-2 bg-rose-50/70 rounded-lg border border-rose-100 flex items-center gap-2 text-rose-800">
+                  <i className="fas fa-times-circle text-rose-500"></i>
+                  <span>{isAr ? 'مسح الفواتير والمصروفات' : 'Faturalar & Giderler'}</span>
+                </div>
+                <div className="p-2 bg-emerald-50 rounded-lg border border-emerald-200 flex items-center gap-2 text-emerald-800 font-bold">
+                  <i className="fas fa-shield-check text-emerald-600"></i>
+                  <span>{isAr ? 'حماية المعرض والباقات' : 'Portföy & Paketler Korunur'}</span>
+                </div>
+                <div className="p-2 bg-emerald-50 rounded-lg border border-emerald-200 flex items-center gap-2 text-emerald-800 font-bold">
+                  <i className="fas fa-shield-check text-emerald-600"></i>
+                  <span>{isAr ? 'حماية المشرفين والإعدادات' : 'Yöneticiler & Ayarlar'}</span>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
       {/* ============================================================== */}
-      {/* 📋 TAB 9: SYSTEM & BROWSER ERROR LOG (سجل الأخطاء فقط) */}
+      {/* 🚀 TAB 9: STANDALONE EXTERNAL HOSTING & MIGRATION READINESS */}
+      {/* ============================================================== */}
+      {activeSubTab === 'migration' && (
+        <AdminMigrationReadiness
+          lang={lang}
+          isSuperAdmin={isSuperAdmin}
+          vaultStatus={vaultStatus}
+          ordersCount={orders.length}
+          productsCount={products.length}
+          usersCount={users.length}
+          migrationServices={migrationServices}
+          isLoadingStatus={isLoadingBackupsHub}
+          onRefreshStatus={() => void fetchBackupHubStatus()}
+          onOpenSubTab={(sub) => setActiveSubTab(sub)}
+          showToast={showToast}
+        />
+      )}
+
+      {/* ============================================================== */}
+      {/* 📋 TAB 10: SYSTEM, FIREBASE & BROWSER ERROR LOG */}
       {/* ============================================================== */}
       {activeSubTab === 'errors' && (
         <div className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200/80 shadow-2xs space-y-4">
@@ -3444,12 +4623,12 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
             <div>
               <h2 className="text-sm font-black text-slate-900 flex items-center gap-2 leading-snug">
                 <i className="fas fa-bug text-rose-600"></i>
-                <span>{isAr ? 'سجل أخطاء النظام والمتصفح (Error Log)' : 'Sistem ve Tarayıcı Hata Günlüğü'}</span>
+                <span>{isAr ? 'سجل أخطاء السيرفر و Firebase والمتصفح' : 'Sunucu, Firebase ve Tarayıcı Hata Günlüğü'}</span>
               </h2>
               <p className="text-[11px] text-slate-500 mt-0.5">
                 {isAr
-                  ? 'يعرض آخر الأخطاء المسجلة في السيرفر (5xx) أو متصفح الزوار مع رقم الطلب المرجعي والوقت والمسار.'
-                  : 'Sunucu (5xx) ve tarayıcı hatalarını zaman, yol ve referans koduyla listeler.'}
+                  ? 'يعرض آخر الأخطاء المسجلة في السيرفر و Firebase والمتصفح (محفوظة تلقائياً) مع رقم الطلب المرجعي.'
+                  : 'Sunucu, Firebase ve tarayıcı hatalarını kalıcı olarak zaman, yol ve referans koduyla listeler.'}
               </p>
             </div>
             <div className="flex items-center gap-2">
@@ -3476,18 +4655,22 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
           </div>
 
           {/* Summary Strip */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80 flex items-center justify-between">
-              <span className="text-xs font-bold text-slate-600">{isAr ? 'الأخطاء الحالية في السجل:' : 'Günlükteki Kayıtlar:'}</span>
-              <span className="font-mono font-black text-sm text-slate-900 tabular-nums">{errorLogEntries.length}</span>
+              <span className="text-xs font-bold text-slate-600">{isAr ? 'الأخطاء المسجلة:' : 'Kayıtlı Hatalar:'}</span>
+              <span className="font-mono font-black text-sm text-slate-900 tabular-nums">{formatNumberLatin(errorLogEntries.length)}</span>
             </div>
             <div className="p-3 rounded-xl bg-rose-50/60 border border-rose-200/70 flex items-center justify-between">
-              <span className="text-xs font-bold text-rose-800">{isAr ? 'إجمالي أخطاء السيرفر (5xx):' : 'Toplam Sunucu Hatası (5xx):'}</span>
-              <span className="font-mono font-black text-sm text-rose-700 tabular-nums">{errorLogSummary.total5xx}</span>
+              <span className="text-xs font-bold text-rose-800">{isAr ? 'أخطاء السيرفر:' : 'Sunucu (5xx):'}</span>
+              <span className="font-mono font-black text-sm text-rose-700 tabular-nums">{formatNumberLatin(errorLogSummary.total5xx)}</span>
+            </div>
+            <div className="p-3 rounded-xl bg-orange-50/70 border border-orange-200/70 flex items-center justify-between">
+              <span className="text-xs font-bold text-orange-900">{isAr ? 'أخطاء Firebase:' : 'Firebase Hataları:'}</span>
+              <span className="font-mono font-black text-sm text-orange-800 tabular-nums">{formatNumberLatin(errorLogSummary.totalFirebaseErrors)}</span>
             </div>
             <div className="p-3 rounded-xl bg-amber-50/60 border border-amber-200/70 flex items-center justify-between">
-              <span className="text-xs font-bold text-amber-900">{isAr ? 'بلاغات أخطاء المتصفح:' : 'Tarayıcı Hata Bildirimleri:'}</span>
-              <span className="font-mono font-black text-sm text-amber-800 tabular-nums">{errorLogSummary.clientErrorReports}</span>
+              <span className="text-xs font-bold text-amber-900">{isAr ? 'أخطاء المتصفح:' : 'Tarayıcı Hataları:'}</span>
+              <span className="font-mono font-black text-sm text-amber-800 tabular-nums">{formatNumberLatin(errorLogSummary.clientErrorReports)}</span>
             </div>
           </div>
 
@@ -3503,8 +4686,9 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
                     <span className="text-xs font-black text-slate-900">
                       {isAr ? 'ALAA REKLAM | مطبعة ووكالة علاء ريكلام (منصة تيليجرام للزبائن والموظفين والإدارة)' : 'ALAA REKLAM | Resmi Telegram Platformu (Müşteri, Personel & Yönetim)'}
                     </span>
-                    <span className={`px-2 py-0.5 rounded-md text-[10px] font-black ${telegramAlertConfigured ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>
-                      {telegramAlertConfigured ? (isAr ? 'متصل وخدمة الزبائن فعّالة ✅' : 'Bağlı & Aktif ✅') : (isAr ? 'بانتظار لصق كود البوت أدناه' : 'Bot Token Bekleniyor')}
+                    <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-black ${telegramAlertConfigured ? 'bg-emerald-100 text-emerald-900 border border-emerald-300' : 'bg-amber-100 text-amber-800'}`}>
+                      <span className={`w-2 h-2 rounded-full ${telegramAlertConfigured ? 'bg-emerald-500 shadow-[0_0_8px_#10b981]' : 'bg-amber-500'}`} />
+                      <span>{telegramAlertConfigured ? (isAr ? 'متصل ونشط ✅' : 'Bağlı & Aktif ✅') : (isAr ? 'بانتظار لصق كود البوت أدناه' : 'Bot Token Bekleniyor')}</span>
                     </span>
                     {telegramBotUsername && (
                       <a
@@ -3939,65 +5123,124 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
             </div>
           </div>
 
-          {/* Error Table or Empty State */}
-          {errorLogEntries.length === 0 ? (
-            <div className="p-8 rounded-2xl bg-emerald-50/50 border border-emerald-200/80 text-center space-y-2">
-              <div className="w-11 h-11 rounded-2xl bg-emerald-100 text-emerald-700 flex items-center justify-center mx-auto text-lg">
-                <i className="fas fa-check-circle"></i>
-              </div>
-              <h3 className="text-sm font-black text-emerald-950 leading-snug">
-                {isAr ? 'لا توجد أي أخطاء مسجلة حالياً — النظام يعمل بكفاءة 100% ✅' : 'Kayıtlı hata bulunmuyor — Sistem %100 sorunsuz çalışıyor ✅'}
-              </h3>
-              <p className="text-xs text-emerald-800">
-                {isAr
-                  ? 'أي خطأ يحدث في السيرفر أو المتصفح سيظهر هنا تلقائياً مع وقت حدوثه وتفاصيله.'
-                  : 'Sunucu veya tarayıcıda oluşabilecek herhangi bir hata otomatik olarak burada listelenir.'}
-              </p>
-            </div>
-          ) : (
-            <div className="overflow-x-auto border border-slate-200 rounded-xl">
-              <table className="w-full text-xs text-start border-collapse">
-                <thead>
-                  <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 font-bold">
-                    <th className="py-2.5 px-3 text-start">{isAr ? 'الوقت' : 'Zaman'}</th>
-                    <th className="py-2.5 px-3 text-start">{isAr ? 'المصدر' : 'Kaynak'}</th>
-                    <th className="py-2.5 px-3 text-start">{isAr ? 'المسار / الصفحة' : 'Yol / Sayfa'}</th>
-                    <th className="py-2.5 px-3 text-start">{isAr ? 'رسالة الخطأ' : 'Hata Mesajı'}</th>
-                    <th className="py-2.5 px-3 text-start">{isAr ? 'رقم الطلب (ID)' : 'Request ID'}</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {errorLogEntries.map((err, idx) => (
-                    <tr key={`${err.requestId}_${idx}`} className="hover:bg-slate-50/80">
-                      <td dir="ltr" className="py-2.5 px-3 font-mono text-[11px] text-slate-600 whitespace-nowrap tabular-nums">
-                        {new Date(err.timestamp).toLocaleString('en-GB')}
-                      </td>
-                      <td className="py-2.5 px-3 whitespace-nowrap">
-                        {err.source === 'client' || err.method === 'CLIENT' ? (
-                          <span className="px-2 py-0.5 rounded-md bg-amber-100 text-amber-900 font-bold text-[11px]">
-                            {isAr ? 'متصفح' : 'Tarayıcı'}
-                          </span>
-                        ) : (
-                          <span className="px-2 py-0.5 rounded-md bg-rose-100 text-rose-800 font-bold text-[11px]">
-                            {isAr ? `سيرفر (${err.status})` : `Sunucu (${err.status})`}
-                          </span>
-                        )}
-                      </td>
-                      <td dir="ltr" className="py-2.5 px-3 font-mono text-[11px] text-slate-800 whitespace-nowrap">
-                        {err.method !== 'CLIENT' ? `${err.method} ` : ''}{err.route}
-                      </td>
-                      <td className="py-2.5 px-3 text-slate-900 font-medium max-w-md break-words">
-                        {err.message || (isAr ? 'خطأ داخلي في الخادم' : 'Sunucu hatası')}
-                      </td>
-                      <td dir="ltr" className="py-2.5 px-3 font-mono text-[11px] text-slate-500 whitespace-nowrap">
-                        {err.requestId}
-                      </td>
-                    </tr>
+          {/* Source Filter Bar & Error Table */}
+          {(() => {
+            const filteredErrors = errorLogEntries.filter((err) => {
+              if (errorSourceFilter === 'all') return true;
+              if (errorSourceFilter === 'firebase') {
+                return err.source === 'firebase_admin' || err.source === 'firebase_client' || err.method === 'FIREBASE_ADMIN' || err.method === 'FIREBASE_WEB';
+              }
+              if (errorSourceFilter === 'client') {
+                return err.source === 'client' || err.method === 'CLIENT';
+              }
+              return !err.source || err.source === 'server';
+            });
+
+            if (errorLogEntries.length === 0) {
+              return (
+                <div className="p-8 rounded-2xl bg-emerald-50/50 border border-emerald-200/80 text-center space-y-2">
+                  <div className="w-11 h-11 rounded-2xl bg-emerald-100 text-emerald-700 flex items-center justify-center mx-auto text-lg">
+                    <i className="fas fa-check-circle"></i>
+                  </div>
+                  <h3 className="text-sm font-black text-emerald-950 leading-snug">
+                    {isAr ? 'لا توجد أي أخطاء مسجلة حالياً — النظام يعمل بكفاءة 100% ✅' : 'Kayıtlı hata bulunmuyor — Sistem %100 sorunsuz çalışıyor ✅'}
+                  </h3>
+                  <p className="text-xs text-emerald-800">
+                    {isAr
+                      ? 'أي خطأ يحدث في السيرفر أو Firebase أو المتصفح سيظهر هنا تلقائياً مع وقت حدوثه وتفاصيله.'
+                      : 'Sunucu, Firebase veya tarayıcıda oluşabilecek herhangi bir hata otomatik olarak burada listelenir.'}
+                  </p>
+                </div>
+              );
+            }
+
+            return (
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {([
+                    { id: 'all', ar: 'الكل', tr: 'Tümü' },
+                    { id: 'server', ar: 'السيرفر (Server)', tr: 'Sunucu' },
+                    { id: 'firebase', ar: 'Firebase', tr: 'Firebase' },
+                    { id: 'client', ar: 'المتصفح (Browser)', tr: 'Tarayıcı' },
+                  ] as const).map((tab) => (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setErrorSourceFilter(tab.id)}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-black transition cursor-pointer ${
+                        errorSourceFilter === tab.id
+                          ? 'bg-slate-900 text-white'
+                          : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+                      }`}
+                    >
+                      {isAr ? tab.ar : tab.tr}
+                    </button>
                   ))}
-                </tbody>
-              </table>
-            </div>
-          )}
+                </div>
+
+                <div className="overflow-x-auto border border-slate-200 rounded-xl">
+                  <table className="w-full text-xs text-start border-collapse">
+                    <thead>
+                      <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 font-bold">
+                        <th className="py-2.5 px-3 text-start">{isAr ? 'الوقت' : 'Zaman'}</th>
+                        <th className="py-2.5 px-3 text-start">{isAr ? 'المصدر' : 'Kaynak'}</th>
+                        <th className="py-2.5 px-3 text-start">{isAr ? 'المسار / العملية' : 'Yol / İşlem'}</th>
+                        <th className="py-2.5 px-3 text-start">{isAr ? 'رسالة الخطأ' : 'Hata Mesajı'}</th>
+                        <th className="py-2.5 px-3 text-start">{isAr ? 'رقم الطلب (ID)' : 'Request ID'}</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {filteredErrors.map((err, idx) => {
+                        const isFbAdmin = err.source === 'firebase_admin' || err.method === 'FIREBASE_ADMIN';
+                        const isFbClient = err.source === 'firebase_client' || err.method === 'FIREBASE_WEB';
+                        const isBrowser = err.source === 'client' || err.method === 'CLIENT';
+                        return (
+                          <tr key={`${err.requestId}_${idx}`} className="hover:bg-slate-50/80">
+                            <td dir="ltr" className="py-2.5 px-3 font-mono text-[11px] text-slate-600 whitespace-nowrap tabular-nums">
+                              {formatDateTimeLatin(err.timestamp, lang)}
+                            </td>
+                            <td className="py-2.5 px-3 whitespace-nowrap">
+                              {isFbAdmin ? (
+                                <span className="px-2 py-0.5 rounded-md bg-orange-100 text-orange-900 font-bold text-[11px]">
+                                  Firebase Admin
+                                </span>
+                              ) : isFbClient ? (
+                                <span className="px-2 py-0.5 rounded-md bg-orange-50 text-orange-800 border border-orange-200 font-bold text-[11px]">
+                                  Firebase Web
+                                </span>
+                              ) : isBrowser ? (
+                                <span className="px-2 py-0.5 rounded-md bg-amber-100 text-amber-900 font-bold text-[11px]">
+                                  {isAr ? 'متصفح' : 'Tarayıcı'}
+                                </span>
+                              ) : (
+                                <span className="px-2 py-0.5 rounded-md bg-rose-100 text-rose-800 font-bold text-[11px]">
+                                  {isAr ? `سيرفر (${formatNumberLatin(err.status)})` : `Sunucu (${formatNumberLatin(err.status)})`}
+                                </span>
+                              )}
+                            </td>
+                            <td dir="ltr" className="py-2.5 px-3 font-mono text-[11px] text-slate-800 whitespace-nowrap">
+                              <div>{!isBrowser && !isFbClient ? `${err.method} ` : ''}{err.route}</div>
+                              {(err.code || err.operation) && (
+                                <div className="text-[10px] text-slate-500">
+                                  {[err.code, err.operation].filter(Boolean).join(' · ')}
+                                </div>
+                              )}
+                            </td>
+                            <td className="py-2.5 px-3 text-slate-900 font-medium max-w-md break-words">
+                              {err.message || (isAr ? 'خطأ داخلي في الخادم' : 'Sunucu hatası')}
+                            </td>
+                            <td dir="ltr" className="py-2.5 px-3 font-mono text-[11px] text-slate-500 whitespace-nowrap">
+                              {err.requestId}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            );
+          })()}
         </div>
       )}
 

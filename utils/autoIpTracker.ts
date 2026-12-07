@@ -10,13 +10,57 @@ export interface UserIpLocationInfo {
   locationLastDetectedAt: string;
 }
 
+const IP_CHECK_TTL_MS = 24 * 60 * 60 * 1000;
+
 /**
  * 🌐 autoDetectAndSaveUserIp
  * يقوم بتحديد موقع العميل التلقائي عبر الـ IP بدون أي نوافذ أو إزعاج للعميل على الشاشة،
- * وحفظ البيانات مباشرة في ملف العميل بقاعدة البيانات Firestore.
+ * وحفظ البيانات مباشرة في ملف العميل بقاعدة البيانات Firestore (مع منع الكتابة المتكررة لمدة 24 ساعة).
  */
 export async function autoDetectAndSaveUserIp(userId: string): Promise<UserIpLocationInfo | null> {
   if (!userId || !auth.currentUser || auth.currentUser.uid !== userId) return null;
+
+  const cacheKey = `alaa_ip_tracker_${userId}`;
+  let cached: { ip?: string; city?: string; ts?: number; info?: UserIpLocationInfo } | null = null;
+  try {
+    if (typeof localStorage !== 'undefined') {
+      const raw = localStorage.getItem(cacheKey);
+      if (raw) cached = JSON.parse(raw);
+    }
+  } catch (_) {}
+
+  if (cached && typeof cached.ts === 'number' && Date.now() - cached.ts < IP_CHECK_TTL_MS) {
+    return cached.info || null;
+  }
+
+  const persistIfChanged = async (locationData: UserIpLocationInfo) => {
+    const unchanged =
+      cached &&
+      cached.ip === locationData.detectedIp &&
+      cached.city === locationData.detectedCity;
+
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(
+          cacheKey,
+          JSON.stringify({
+            ip: locationData.detectedIp,
+            city: locationData.detectedCity,
+            ts: Date.now(),
+            info: locationData,
+          })
+        );
+      }
+    } catch (_) {}
+
+    if (unchanged) {
+      return locationData;
+    }
+
+    const userRef = doc(db, "users", userId);
+    await setDoc(userRef, locationData, { merge: true });
+    return locationData;
+  };
 
   try {
     // إرسال طلب خلفي مجاني لتحديد موقع العميل عبر الـ IP
@@ -38,10 +82,7 @@ export async function autoDetectAndSaveUserIp(userId: string): Promise<UserIpLoc
             detectedPostal: altData.zip || '',
             locationLastDetectedAt: new Date().toISOString()
           };
-
-          const userRef = doc(db, "users", userId);
-          await setDoc(userRef, locationData, { merge: true });
-          return locationData;
+          return await persistIfChanged(locationData);
         }
       }
       return null;
@@ -59,11 +100,7 @@ export async function autoDetectAndSaveUserIp(userId: string): Promise<UserIpLoc
         locationLastDetectedAt: new Date().toISOString()
       };
 
-      // حفظ البيانات فوراً ومباشرة في ملف العميل بالـ Firestore
-      const userRef = doc(db, "users", userId);
-      await setDoc(userRef, locationData, { merge: true });
-
-      return locationData;
+      return await persistIfChanged(locationData);
     }
   } catch (err) {
     // دالة صامتة تماماً بدون أي رسائل أخطاء على شاشة المستخدم

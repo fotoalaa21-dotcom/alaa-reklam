@@ -27,7 +27,12 @@ import {
   isFirestoreQuotaExhaustedNow,
   warnFirestoreQuotaOnce,
   notifyLocalProductRemoved,
-  notifyPromotionsUpdatedLocally
+  notifyPromotionsUpdatedLocally,
+  pushStorefrontMetaSnapshotToServer,
+  broadcastPortfolioUpdatedLocally,
+  broadcastCategoryOverridesUpdatedLocally,
+  broadcastStoreReviewsUpdatedLocally,
+  StoredProductReview
 } from "./firebaseService";
 import {
   User,
@@ -84,16 +89,21 @@ const CATEGORY_OVERRIDES_DOC_ID = "category_overrides_v7";
  * Fetches all users from Firestore
  */
 export async function getUsersFromFirestore(): Promise<User[]> {
+  if (isFirestoreQuotaExhaustedNow()) return [];
   try {
-    const snapshot = await getDocs(collection(db, USERS_COL));
+    const snapshot = await getDocs(query(collection(db, USERS_COL), limit(120)));
     const list: User[] = [];
     snapshot.forEach((docSnap) => {
       list.push(docSnap.data() as User);
     });
     return list;
   } catch (error) {
+    if (isFirestoreQuotaError(error)) {
+      warnFirestoreQuotaOnce('get-users');
+      return [];
+    }
     console.error("Error getting users from Firestore:", error);
-    throw error;
+    return [];
   }
 }
 
@@ -230,7 +240,7 @@ export function listenToChatLogs(onUpdate: (logs: any[]) => void) {
     return () => {};
   }
   try {
-    const q = query(collection(db, "chatLogs"), orderBy("updatedAt", "desc"), limit(150));
+    const q = query(collection(db, "chatLogs"), orderBy("updatedAt", "desc"), limit(80));
     return onSnapshot(q, (snapshot) => {
       const list: any[] = [];
       snapshot.forEach((docSnap) => {
@@ -301,7 +311,7 @@ export function listenToReviewReports(onUpdate: (reports: ReviewReportRecord[]) 
     return () => {};
   }
   try {
-    const q = query(collection(db, 'review_reports'), limit(100));
+    const q = query(collection(db, 'review_reports'), limit(60));
     return onSnapshot(
       q,
       (snapshot) => {
@@ -350,6 +360,39 @@ export async function updateReviewReportStatus(
 export async function deleteProductReviewFromFirestore(reviewId: string): Promise<void> {
   if (!reviewId) return;
   await deleteDoc(doc(db, 'productReviews', reviewId));
+  try {
+    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem('alaa_store_reviews_cache') : null;
+    const current: StoredProductReview[] = raw ? JSON.parse(raw) : [];
+    if (Array.isArray(current)) {
+      broadcastStoreReviewsUpdatedLocally(current.filter((r) => r.id !== reviewId));
+    }
+  } catch (_) {}
+}
+
+export async function saveStoreReviewByAdmin(review: StoredProductReview): Promise<void> {
+  const cleanId = String(review.id || `rev_${Date.now()}`).slice(0, 120);
+  const payload: StoredProductReview = {
+    id: cleanId,
+    productId: String(review.productId || 'STORE_GENERAL').slice(0, 120),
+    userId: String(review.userId || auth.currentUser?.uid || 'admin_seeded'),
+    name: String(review.name || 'عميل علاء ريكلام').trim().slice(0, 120),
+    rating: Math.min(5, Math.max(1, Math.round(Number(review.rating) || 5))),
+    comment: String(review.comment || '').trim().slice(0, 1500),
+    date: String(review.date || new Date().toISOString().split('T')[0]).slice(0, 40),
+    ...(review.role ? { role: review.role.trim().slice(0, 140) } : {}),
+    ...(review.serviceName ? { serviceName: review.serviceName.trim().slice(0, 160) } : {}),
+    ...(review.city ? { city: review.city.trim().slice(0, 80) } : {}),
+  };
+  await setDoc(doc(db, 'productReviews', cleanId), cleanUndefined(payload), { merge: true });
+  try {
+    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem('alaa_store_reviews_cache') : null;
+    const current: StoredProductReview[] = raw ? JSON.parse(raw) : [];
+    const base = Array.isArray(current) ? [...current] : [];
+    const idx = base.findIndex((r) => r.id === cleanId);
+    if (idx >= 0) base[idx] = payload;
+    else base.unshift(payload);
+    broadcastStoreReviewsUpdatedLocally(base);
+  } catch (_) {}
 }
 
 
@@ -365,7 +408,7 @@ export function listenToAllSupportMessages(
     return () => {};
   }
   try {
-    const q = query(collection(db, "support_messages"), limit(150));
+    const q = query(collection(db, "support_messages"), limit(80));
     return onSnapshot(q, (snapshot) => {
       const list: SupportMessage[] = [];
       snapshot.forEach((docSnap) => {
@@ -604,7 +647,7 @@ export function listenToActivityLogs(onUpdate: (logs: ActivityLog[]) => void) {
     return () => {};
   }
   try {
-    const q = query(collection(db, ACTIVITY_LOGS_COL), orderBy("timestamp", "desc"), limit(150));
+    const q = query(collection(db, ACTIVITY_LOGS_COL), orderBy("timestamp", "desc"), limit(80));
     return onSnapshot(q, (snapshot) => {
       const list: ActivityLog[] = [];
       snapshot.forEach((docSnap) => {
@@ -650,7 +693,7 @@ export function listenToOrderAuditLogs(onUpdate: (logs: OrderAuditLog[]) => void
     return () => {};
   }
   try {
-    const q = query(collection(db, ORDER_AUDIT_LOGS_COL), orderBy("timestamp", "desc"), limit(150));
+    const q = query(collection(db, ORDER_AUDIT_LOGS_COL), orderBy("timestamp", "desc"), limit(80));
     return onSnapshot(q, (snapshot) => {
       const list: OrderAuditLog[] = [];
       snapshot.forEach((docSnap) => {
@@ -702,7 +745,7 @@ export function listenToCoupons(onUpdate: (coupons: Coupon[]) => void) {
     return () => {};
   }
   try {
-    const q = query(collection(db, COUPONS_COL), limit(100));
+    const q = query(collection(db, COUPONS_COL), limit(60));
     return onSnapshot(q, (snapshot) => {
       const list: Coupon[] = [];
       snapshot.forEach((docSnap) => {
@@ -769,6 +812,15 @@ export async function savePortfolioItemToFirestore(item: PortfolioItem): Promise
   try {
     const docRef = doc(db, PORTFOLIO_COL, item.id);
     await setDoc(docRef, cleanUndefined(item), { merge: true });
+    try {
+      const raw = typeof localStorage !== 'undefined' ? localStorage.getItem('alaa_portfolio_items_cache_v1') : null;
+      const current: PortfolioItem[] = raw ? JSON.parse(raw) : [];
+      const base = Array.isArray(current) ? [...current] : [];
+      const idx = base.findIndex((p) => p.id === item.id);
+      if (idx >= 0) base[idx] = item;
+      else base.unshift(item);
+      broadcastPortfolioUpdatedLocally(base);
+    } catch (_) {}
   } catch (error) {
     console.error("Error saving portfolio item to Firestore:", error);
     throw error;
@@ -783,6 +835,13 @@ export async function deletePortfolioItemFromFirestore(itemId: string): Promise<
   try {
     const docRef = doc(db, PORTFOLIO_COL, itemId);
     await deleteDoc(docRef);
+    try {
+      const raw = typeof localStorage !== 'undefined' ? localStorage.getItem('alaa_portfolio_items_cache_v1') : null;
+      const current: PortfolioItem[] = raw ? JSON.parse(raw) : [];
+      if (Array.isArray(current)) {
+        broadcastPortfolioUpdatedLocally(current.filter((p) => p.id !== itemId));
+      }
+    } catch (_) {}
   } catch (error) {
     console.error("Error deleting portfolio item from Firestore:", error);
     throw error;
@@ -804,7 +863,7 @@ export function listenToSearchLogs(onUpdate: (logs: SearchLogItem[]) => void) {
     return () => {};
   }
   try {
-    const q = query(collection(db, SEARCH_LOGS_COL), orderBy("timestamp", "desc"), limit(150));
+    const q = query(collection(db, SEARCH_LOGS_COL), orderBy("timestamp", "desc"), limit(80));
     return onSnapshot(q, (snapshot) => {
       const list: SearchLogItem[] = [];
       snapshot.forEach((docSnap) => {
@@ -860,7 +919,7 @@ export function listenToAllComplaints(
     return () => {};
   }
   try {
-    const q = query(collection(db, COMPLAINTS_COL), limit(150));
+    const q = query(collection(db, COMPLAINTS_COL), limit(80));
     return onSnapshot(q, (snapshot) => {
       const list: Complaint[] = [];
       snapshot.forEach((docSnap) => {
@@ -1032,11 +1091,12 @@ export async function saveSiteConfigToFirestore(config: SiteConfig): Promise<voi
       }, { merge: true });
     } catch (_) {}
 
-    // Also save to localStorage for instant offline access
+    // Also save to localStorage for instant offline access and push to shared server cache
     try {
       localStorage.setItem('alaa_site_config', JSON.stringify(cleanConfig));
       window.dispatchEvent(new CustomEvent('alaa-site-config-updated', { detail: cleanConfig }));
     } catch (_) {}
+    void pushStorefrontMetaSnapshotToServer({ siteConfig: cleanConfig });
   } catch (error) {
     console.error("Error saving site_config to Firestore:", error);
     throw error;
@@ -1053,7 +1113,7 @@ export function listenToEmployees(callback: (employees: Employee[]) => void) {
     return () => {};
   }
   try {
-    const q = query(collection(db, EMPLOYEES_COL), limit(100));
+    const q = query(collection(db, EMPLOYEES_COL), limit(60));
     return onSnapshot(q, (snapshot) => {
       const list: Employee[] = [];
       snapshot.forEach((docSnap) => {
@@ -1147,7 +1207,7 @@ export function listenToSystemLogs(onUpdate: (logs: SystemLog[]) => void) {
     return () => {};
   }
   try {
-    const q = query(collection(db, SYSTEM_LOGS_COL), orderBy("timestamp", "desc"), limit(150));
+    const q = query(collection(db, SYSTEM_LOGS_COL), orderBy("timestamp", "desc"), limit(80));
     return onSnapshot(q, (snapshot) => {
       const list: SystemLog[] = [];
       snapshot.forEach((docSnap) => {
@@ -1282,7 +1342,7 @@ export function listenToContactMessages(
     return () => {};
   }
   try {
-    const q = query(collection(db, CONTACT_MESSAGES_COL), orderBy("createdAt", "desc"), limit(150));
+    const q = query(collection(db, CONTACT_MESSAGES_COL), orderBy("createdAt", "desc"), limit(80));
     return onSnapshot(q, (snapshot) => {
       const msgs: ContactMessage[] = [];
       snapshot.forEach((d) => {
@@ -2095,6 +2155,14 @@ export async function saveCategoryOverridesToFirestore(
       payload.customCategories = customCategories;
     }
     await setDoc(docRef, cleanUndefined(payload), { merge: true });
+    let resolvedCustom: Category[] = Array.isArray(customCategories) ? customCategories : [];
+    if (!Array.isArray(customCategories)) {
+      try {
+        const rawCustom = localStorage.getItem('alaa_custom_categories_v7_list');
+        if (rawCustom) resolvedCustom = JSON.parse(rawCustom);
+      } catch (_) {}
+    }
+    broadcastCategoryOverridesUpdatedLocally(overridesMap, resolvedCustom);
   } catch (error) {
     console.warn("Error saving category overrides to Firestore:", error);
     throw error;
