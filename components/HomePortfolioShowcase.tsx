@@ -45,19 +45,24 @@ export const HomePortfolioShowcase: React.FC<HomePortfolioShowcaseProps> = ({ la
       ? siteConfig.portfolio.items.filter((it: any) => !isLegacyStarterCmsItem(it))
       : [];
 
-    return cmsItems.map((it: any, idx: number) => ({
-      id: it.id || `cms-port-${idx}`,
-      titleAr: it.titleAr || '',
-      titleTr: it.titleTr || it.titleAr || '',
-      descAr: it.descAr || '',
-      descTr: it.descTr || it.descAr || '',
-      imageUrl: it.imageUrl || DEFAULT_PORTFOLIO_ITEMS[idx % DEFAULT_PORTFOLIO_ITEMS.length].imageUrl,
-      category: it.category || 'signage',
-      tags: Array.isArray(it.tags) ? it.tags : [],
-      featured: Boolean(it.featured ?? idx < 3),
-      clientName: it.clientName || '',
-      createdAt: it.createdAt || new Date().toISOString().slice(0, 10),
-    }));
+    if (cmsItems.length > 0) {
+      return cmsItems.map((it: any, idx: number) => ({
+        id: it.id || `cms-port-${idx}`,
+        titleAr: it.titleAr || '',
+        titleTr: it.titleTr || it.titleAr || '',
+        descAr: it.descAr || '',
+        descTr: it.descTr || it.descAr || '',
+        imageUrl: it.imageUrl || DEFAULT_PORTFOLIO_ITEMS[idx % DEFAULT_PORTFOLIO_ITEMS.length].imageUrl,
+        category: it.category || 'signage',
+        tags: Array.isArray(it.tags) ? it.tags : [],
+        featured: Boolean(it.featured ?? idx < 3),
+        clientName: it.clientName || '',
+        createdAt: it.createdAt || new Date().toISOString().slice(0, 10),
+      }));
+    }
+
+    // 3. Guaranteed fallback to official portfolio showcase items so the section never disappears
+    return DEFAULT_PORTFOLIO_ITEMS;
   }, [liveItems, siteConfig?.portfolio?.items]);
 
   const displayItems = useMemo(() => items.slice(0, 10), [items]);

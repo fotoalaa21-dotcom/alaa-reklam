@@ -1,16 +1,16 @@
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { onAuthStateChanged, getIdTokenResult } from 'firebase/auth';
 import { doc, getDoc, getDocFromCache } from 'firebase/firestore';
 import { auth, db } from './firebase';
 import Navbar from './components/Navbar';
-import { LayoutProfileSwitcher, LayoutProfile } from './components/LayoutProfileSwitcher';
+import type { LayoutProfile } from './components/LayoutProfileSwitcher';
 import BottomNavigation from './components/BottomNavigation';
 import Hero from './components/Hero';
 import Footer from './components/Footer';
 import { PRODUCTS_DB, CATEGORIES } from './constants';
 import { FeaturedCategories, Testimonials, LatestProducts, HomeStatisticsWidget, HomeDynamicBanners } from './components/HomeWidgets';
-import { Lang, CartItem, Product, SmartCalcResult, User, SiteConfig } from './types';
+import { Lang, CartItem, Product, User } from './types';
 import { saveUserToFirestore, saveCartToFirestore, listenToUserCart, signOutUser, saveFavoritesToFirestore, listenToUserFavorites, listenToProducts, listenToUserOrders, listenToCategoryOverrides, saveProductsBatchToFirestore } from './firebaseService';
 import { startGlobalReviewsSync } from './ratings';
 import { applyDynamicCategoriesToRuntime } from './utils/categoryTreeSync';
@@ -44,8 +44,9 @@ import { trackUserBehavior } from './recommendationEngine';
 import { CookieBanner } from './components/CookieBanner';
 import { OfflineBanner } from './components/PWAInstallButton';
 import { applyPageTranslation } from './src/utils/translations';
+import SEOHelmet from './components/SEOHelmet';
 
-// 🚀 Helper for safe dynamic lazy loading with automatic retry & fallback on chunk load failure
+// 🚀 Helper for safe dynamic lazy loading with progressive retry & clean recovery on chunk load failure
 const safeLazy = <T extends Record<string, any>>(
   importFn: () => Promise<T>,
   exportName?: string
@@ -67,28 +68,34 @@ const safeLazy = <T extends Record<string, any>>(
       return module as any;
     };
 
-    try {
-      const module = await importFn();
-      return resolveModule(module);
-    } catch (firstError: any) {
-      // Short retry for transient Vite optimization / network hiccups
+    const retryDelaysMs = [400, 1000, 2000];
+    let lastError: any = null;
+
+    for (let attempt = 0; attempt <= retryDelaysMs.length; attempt++) {
       try {
-        await new Promise((r) => setTimeout(r, 350));
-        const retriedModule = await importFn();
-        return resolveModule(retriedModule);
-      } catch (error: any) {
-        console.warn("Dynamic import failed after retry, reloading cleanly...", error);
-        const reloadKey = 'alaa_chunk_reload_' + (exportName || 'default');
-        const lastReload = sessionStorage.getItem(reloadKey);
-        const now = Date.now();
-        if (!lastReload || now - parseInt(lastReload, 10) > 10000) {
-          sessionStorage.setItem(reloadKey, now.toString());
-          window.location.reload();
-          return new Promise(() => {});
+        const module = await importFn();
+        return resolveModule(module);
+      } catch (err: any) {
+        lastError = err;
+        if (attempt < retryDelaysMs.length) {
+          await new Promise((r) => setTimeout(r, retryDelaysMs[attempt]));
         }
-        throw error;
       }
     }
+
+    console.warn("Dynamic import failed after retries, reloading cleanly...", lastError);
+    try {
+      const fnSignature = importFn.toString().replace(/[^a-zA-Z0-9_]/g, '').slice(-32);
+      const reloadKey = `alaa_chunk_reload_${exportName || fnSignature || 'mod'}`;
+      const lastReload = sessionStorage.getItem(reloadKey);
+      const now = Date.now();
+      if (!lastReload || now - parseInt(lastReload, 10) > 15000) {
+        sessionStorage.setItem(reloadKey, now.toString());
+        window.location.reload();
+        return new Promise(() => {});
+      }
+    } catch (_) {}
+    throw lastError;
   });
 
 // 🚀 Dynamic Lazy-Loaded Heavy Components & Pages (Code Splitting)
@@ -114,22 +121,20 @@ const QuoteRequestBuilderModal = safeLazy(() => import('./components/QuoteReques
 const SpinWheelModal = safeLazy(() => import('./components/SpinWheelModal'), 'SpinWheelModal');
 const SubscriptionRenewPage = safeLazy(() => import('./components/SubscriptionRenewPage'));
 const NotFoundPage = safeLazy(() => import('./components/NotFoundPage'), 'NotFoundPage');
-const AIChat = safeLazy(() => import('./components/AIChat'));
+const Error500Page = safeLazy(() => import('./components/Error500Page'), 'Error500Page');
 const HomePortfolioShowcase = safeLazy(() => import('./components/HomePortfolioShowcase'), 'HomePortfolioShowcase');
-const SmartRecommendationsWidget = safeLazy(() => import('./components/SmartRecommendationsWidget'));
+const FAQSection = safeLazy(() => import('./components/FAQSection'));
+const ProcessWorkflow = safeLazy(() => import('./components/ProcessWorkflow'));
+const LayoutProfileSwitcher = safeLazy(() => import('./components/LayoutProfileSwitcher'), 'LayoutProfileSwitcher');
+const AIChat = safeLazy(() => import('./components/AIChat'));
 const VapiVoiceAssistant = safeLazy(() => import('./components/VapiVoiceAssistant'));
 const LandingPage = safeLazy(() => import('./components/LandingPage'), 'LandingPage');
 const About = safeLazy(() => import('./components/About'));
-const FAQSection = safeLazy(() => import('./components/FAQSection'));
 const Contact = safeLazy(() => import('./components/Contact'));
-const ProcessWorkflow = safeLazy(() => import('./components/ProcessWorkflow'));
 const CartDrawer = safeLazy(() => import('./components/CartDrawer'));
 const FavoritesDrawer = safeLazy(() => import('./components/FavoritesDrawer'));
 const CompleteProfileModal = safeLazy(() => import('./components/CompleteProfileModal'), 'CompleteProfileModal');
 const PushNotificationModal = safeLazy(() => import('./components/PushNotificationModal'), 'PushNotificationModal');
-import { Error500Page } from './components/Error500Page';
-
-import SEOHelmet from './components/SEOHelmet';
 
 const PageLoader: React.FC = () => {
   const [visible, setVisible] = useState(false);
@@ -154,11 +159,27 @@ const PageLoader: React.FC = () => {
   );
 };
 
+// 🛡️ Single source of truth for all authorized admin/staff roles
+export const ADMIN_STAFF_ROLES = [
+  'super_admin',
+  'admin',
+  'sales',
+  'production',
+  'finance',
+  'support',
+  'content_manager',
+  'warehouse',
+  'accountant',
+  'cashier',
+  'designer',
+  'marketing'
+] as const;
+
 // 🛡️ Helper: Check if user has administrative or staff access via verified Claims/Roles (No hardcoded email)
 export const checkIsStaffOrAdmin = (user: User | null | undefined): boolean => {
   if (!user) return false;
   if (user.isAdmin) return true;
-  if (user.role && ['super_admin', 'sales', 'production', 'finance', 'support', 'content_manager', 'warehouse'].includes(user.role)) {
+  if (user.role && (ADMIN_STAFF_ROLES as readonly string[]).includes(user.role)) {
     return true;
   }
   return false;
@@ -224,19 +245,6 @@ export const sanitizeCartItems = (items: any[]): CartItem[] => {
       image: safeImage
     };
   }).filter(Boolean) as CartItem[];
-};
-
-const slugify = (text: string): string => {
-  if (!text) return '';
-  return text
-    .toString()
-    .toLowerCase()
-    .trim()
-    .replace(/\s+/g, '-')
-    .replace(/[^\w\u0621-\u064A\u00C0-\u017F-]+/g, '')
-    .replace(/--+/g, '-')
-    .replace(/^-+/, '')
-    .replace(/-+$/, '');
 };
 
 const pageToPath: Record<string, string> = {
@@ -486,7 +494,7 @@ const parseUrlToState = () => {
 };
 
 const App: React.FC = () => {
-  const urlInit = parseUrlToState();
+  const [urlInit] = useState(() => parseUrlToState());
 
   const [lang, setLangState] = useState<Lang>(urlInit.lang);
   const [currentPage, setCurrentPage] = useState<string>(urlInit.page);
@@ -506,21 +514,6 @@ const App: React.FC = () => {
       localStorage.setItem('alaa_lang', newLang);
       applyPageTranslation(newLang);
       window.dispatchEvent(new CustomEvent('alaa-lang-changed', { detail: newLang }));
-    } catch (_) {}
-  };
-
-  const [viewMode, setViewMode] = useState<'simple' | 'advanced'>(() => {
-    try {
-      const saved = localStorage.getItem('alaa_view_mode');
-      if (saved === 'simple' || saved === 'advanced') return saved;
-    } catch (_) {}
-    return 'advanced';
-  });
-
-  const handleSetViewMode = (mode: 'simple' | 'advanced') => {
-    setViewMode(mode);
-    try {
-      localStorage.setItem('alaa_view_mode', mode);
     } catch (_) {}
   };
 
@@ -555,7 +548,9 @@ const App: React.FC = () => {
   // Sync HTML direction, lang attribute and Google Translate engine
   useEffect(() => {
     applyPageTranslation(lang);
+  }, [lang]);
 
+  useEffect(() => {
     const handleLangChange = (e: any) => {
       const newL = e.detail;
       if (newL === 'ar' || newL === 'tr' || newL === 'en') {
@@ -564,9 +559,13 @@ const App: React.FC = () => {
     };
     window.addEventListener('alaa-lang-changed', handleLangChange);
     return () => window.removeEventListener('alaa-lang-changed', handleLangChange);
-  }, [lang]);
+  }, []);
 
   const [previousPage, setPreviousPage] = useState<string>('home');
+  const savedPageScrollYRef = React.useRef<Record<string, number>>({});
+  const lastNonProductPageRef = React.useRef<string>('home');
+  const shouldRestoreScrollOnReturnRef = React.useRef<boolean>(false);
+  const prevPageForScrollEffectRef = React.useRef<string>(currentPage);
   const [isAISearchOpen, setIsAISearchOpen] = useState<boolean>(false);
   const [aiSearchInitialQuery, setAiSearchInitialQuery] = useState<string>('');
   const [aiChatInitialQuery, setAiChatInitialQuery] = useState<string>('');
@@ -600,7 +599,7 @@ const App: React.FC = () => {
   };
 
   // 🌐 Live CMS Site Configuration & Simplified Mode (Centrally managed in Context)
-  const { siteConfig, isSimplifiedMode, setIsSimplifiedMode } = useSiteConfig();
+  const { siteConfig, isSimplifiedMode } = useSiteConfig();
 
   // Spin Wheel Modal Trigger State
   const [spinWheelModal, setSpinWheelModal] = useState<{
@@ -719,7 +718,9 @@ const App: React.FC = () => {
       localStorage.setItem('alaa_site_theme', siteTheme);
       document.documentElement.setAttribute('data-theme', siteTheme);
     } catch (_) {}
+  }, [siteTheme]);
 
+  useEffect(() => {
     const handleThemeEvent = (e: any) => {
       if (e.detail?.theme) {
         setSiteTheme(e.detail.theme);
@@ -727,7 +728,7 @@ const App: React.FC = () => {
     };
     window.addEventListener('site-theme-changed', handleThemeEvent);
     return () => window.removeEventListener('site-theme-changed', handleThemeEvent);
-  }, [siteTheme]);
+  }, []);
 
   // Undo Delete States
   const [lastRemovedItem, setLastRemovedItem] = useState<CartItem | null>(null);
@@ -1101,17 +1102,26 @@ const initAnalyticsIfAllowed = () => {
     };
   }, [currentPage]);
 
+  // Keep latest cart & favorites in refs so analytics & catalog hygiene effects read fresh data without re-triggering PageView or mutating inside setState
+  const cartRef = React.useRef<CartItem[]>(cart);
+  cartRef.current = cart;
+  const favoritesRef = React.useRef<string[]>(favorites);
+  favoritesRef.current = favorites;
+
   // Track page change / screen view in Google Analytics 4 and Meta Pixel (Strictly 1 event per navigation, Zero PII)
   useEffect(() => {
     if (typeof window === 'undefined') return;
 
+    const analyticsAllowed = isAnalyticsConsentGranted();
+    const marketingAllowed = isMarketingConsentGranted();
+
     // Single Meta Pixel PageView (Only if marketing allowed)
-    if (isMarketingConsentGranted() && (window as any).fbq) {
+    if (marketingAllowed && (window as any).fbq) {
       (window as any).fbq('track', 'PageView');
     }
 
     // Single GA4 page_view (Only if analytics allowed)
-    if (isAnalyticsConsentGranted() && (window as any).gtag && GA_MEASUREMENT_ID) {
+    if (analyticsAllowed && (window as any).gtag && GA_MEASUREMENT_ID) {
       (window as any).gtag('event', 'page_view', {
         page_title: currentPage,
         page_location: window.location.href,
@@ -1119,14 +1129,15 @@ const initAnalyticsIfAllowed = () => {
       });
     }
 
-    // Special handling for e-commerce milestones (Clean Non-PII telemetry)
+    // Special handling for e-commerce milestones (Fires once on entering checkout/cart, respects consent)
+    const latestCart = cartRef.current;
     if (currentPage === 'checkout') {
-      const totalValue = cart.reduce((sum, item) => sum + (item.price * item.quantity), 0);
-      if ((window as any).gtag && GA_MEASUREMENT_ID) {
+      const totalValue = latestCart.reduce((sum, item) => sum + (item.price * item.quantity), 0);
+      if (analyticsAllowed && (window as any).gtag && GA_MEASUREMENT_ID) {
         (window as any).gtag('event', 'begin_checkout', {
           currency: 'TRY',
           value: totalValue,
-          items: cart.map(item => ({
+          items: latestCart.map(item => ({
             item_id: item.productId,
             item_name: item.productName,
             price: item.price,
@@ -1135,21 +1146,21 @@ const initAnalyticsIfAllowed = () => {
           }))
         });
       }
-      if ((window as any).fbq) {
+      if (marketingAllowed && (window as any).fbq) {
         (window as any).fbq('track', 'InitiateCheckout', {
-          content_ids: cart.map(item => item.productId),
-          num_items: cart.reduce((sum, item) => sum + item.quantity, 0),
+          content_ids: latestCart.map(item => item.productId),
+          num_items: latestCart.reduce((sum, item) => sum + item.quantity, 0),
           value: totalValue,
           currency: 'TRY'
         });
       }
     } else if (currentPage === 'cart-page') {
-      const totalValue = cart.reduce((sum, item) => sum + (item.price * item.quantity), 0);
-      if ((window as any).gtag && GA_MEASUREMENT_ID) {
+      const totalValue = latestCart.reduce((sum, item) => sum + (item.price * item.quantity), 0);
+      if (analyticsAllowed && (window as any).gtag && GA_MEASUREMENT_ID) {
         (window as any).gtag('event', 'view_cart', {
           currency: 'TRY',
           value: totalValue,
-          items: cart.map(item => ({
+          items: latestCart.map(item => ({
             item_id: item.productId,
             item_name: item.productName,
             price: item.price,
@@ -1159,7 +1170,7 @@ const initAnalyticsIfAllowed = () => {
         });
       }
     }
-  }, [currentPage, cart]);
+  }, [currentPage]);
 
   // Sync active user session on mount via real Firebase Auth (Single Source of Truth)
   useEffect(() => {
@@ -1179,12 +1190,17 @@ const initAnalyticsIfAllowed = () => {
           // Force token refresh on sign-in to guarantee up-to-date custom claims / roles
           const getIdTokenPromise = getIdTokenResult(firebaseUser, true).catch(() => null);
           const getDocPromise = (async () => {
+            let docTimeoutId: ReturnType<typeof setTimeout> | null = null;
             try {
-              const timeout = new Promise<null>((res) => setTimeout(() => res(null), 1000));
+              const timeout = new Promise<null>((res) => {
+                docTimeoutId = setTimeout(() => res(null), 1000);
+              });
               const res = await Promise.race([getDoc(userRef), timeout]);
               return res;
             } catch {
               return null;
+            } finally {
+              if (docTimeoutId !== null) clearTimeout(docTimeoutId);
             }
           })();
 
@@ -1199,7 +1215,10 @@ const initAnalyticsIfAllowed = () => {
           if (tokenResultSettled.status === 'fulfilled' && tokenResultSettled.value) {
             const claims = tokenResultSettled.value.claims || {};
             verifiedRole = (claims.role as string) || (claims.admin ? 'super_admin' : 'customer');
-            isUserAdmin = Boolean(claims.admin || (claims.role && ['super_admin', 'sales', 'production', 'finance', 'support', 'content_manager', 'warehouse'].includes(claims.role as string)));
+            isUserAdmin = Boolean(
+              claims.admin ||
+              (claims.role && (ADMIN_STAFF_ROLES as readonly string[]).includes(claims.role as string))
+            );
           }
 
           // Authoritative server claims verification
@@ -1376,6 +1395,9 @@ const initAnalyticsIfAllowed = () => {
 
   // Listen for successful purchases to trigger GA4, Facebook Pixel, and Resend invoice email notifications
   useEffect(() => {
+    let isEffectMounted = true;
+    let purchaseSpinTimer: ReturnType<typeof setTimeout> | null = null;
+
     const handlePurchaseEvent = (e: Event) => {
       try {
         const customEvent = e as CustomEvent;
@@ -1419,7 +1441,7 @@ const initAnalyticsIfAllowed = () => {
 
         if (typeof window !== 'undefined') {
           // Google Analytics 4
-          if ((window as any).gtag) {
+          if (isAnalyticsConsentGranted() && (window as any).gtag) {
             (window as any).gtag('event', 'purchase', {
               transaction_id: order.id,
               value: order.totalAmount,
@@ -1437,7 +1459,7 @@ const initAnalyticsIfAllowed = () => {
           }
 
           // Facebook Pixel
-          if ((window as any).fbq) {
+          if (isMarketingConsentGranted() && (window as any).fbq) {
             (window as any).fbq('track', 'Purchase', {
               content_ids: (order.items || []).map((item: any) => item.productId),
               content_type: 'product',
@@ -1465,8 +1487,11 @@ const initAnalyticsIfAllowed = () => {
           fetch('/api/spin-wheel-config')
             .then((r) => r.json().catch(() => null))
             .then((cfgData) => {
+              if (!isEffectMounted) return;
               if (cfgData?.success && cfgData?.config?.enabledAfterPurchase) {
-                setTimeout(() => {
+                if (purchaseSpinTimer !== null) clearTimeout(purchaseSpinTimer);
+                purchaseSpinTimer = setTimeout(() => {
+                  if (!isEffectMounted) return;
                   setSpinWheelModal({
                     isOpen: true,
                     triggerType: 'afterPurchase',
@@ -1482,6 +1507,8 @@ const initAnalyticsIfAllowed = () => {
 
     window.addEventListener('alaa-purchase', handlePurchaseEvent);
     return () => {
+      isEffectMounted = false;
+      if (purchaseSpinTimer !== null) clearTimeout(purchaseSpinTimer);
       window.removeEventListener('alaa-purchase', handlePurchaseEvent);
     };
   }, [lang, currentUser?.id, currentUser?.isNewUser, currentUser?.name, currentUser?.phone, currentUser?.city, currentUser?.address, currentUser?.district]);
@@ -1498,6 +1525,7 @@ const initAnalyticsIfAllowed = () => {
     if (!hasRealProfile) return;
 
     let cancelled = false;
+    let spinLoginTimer: ReturnType<typeof setTimeout> | null = null;
     (async () => {
       try {
         const res = await fetch('/api/spin-wheel-config');
@@ -1511,7 +1539,7 @@ const initAnalyticsIfAllowed = () => {
         if (Date.now() - lastShown < periodMs) return;
 
         localStorage.setItem(storageKey, String(Date.now()));
-        setTimeout(() => {
+        spinLoginTimer = setTimeout(() => {
           if (!cancelled) {
             setSpinWheelModal({
               isOpen: true,
@@ -1523,6 +1551,7 @@ const initAnalyticsIfAllowed = () => {
     })();
     return () => {
       cancelled = true;
+      if (spinLoginTimer !== null) clearTimeout(spinLoginTimer);
     };
   }, [currentUser?.id, currentUser?.isNewUser, currentUser?.name, currentUser?.phone, currentUser?.city, currentUser?.address, currentUser?.district]);
 
@@ -1545,278 +1574,6 @@ const initAnalyticsIfAllowed = () => {
     }
   }, [currentUser]);
 
-  // Supplementary profile form states for first-time signups
-  const [subName, setSubName] = useState('');
-  const [subLastName, setSubLastName] = useState('');
-  const [subEmail, setSubEmail] = useState('');
-  const [subPhone, setSubPhone] = useState('');
-  const [subAddress, setSubAddress] = useState('');
-  const [subNeighborhood, setSubNeighborhood] = useState('');
-  const [subInvoiceType, setSubInvoiceType] = useState<'individual' | 'commercial'>('individual');
-  const [subCity, setSubCity] = useState('');
-  const [subRegion, setSubRegion] = useState('');
-  const [subDistrict, setSubDistrict] = useState('');
-  const [subIndustry, setSubIndustry] = useState('');
-  const [subNotificationsEnabled, setSubNotificationsEnabled] = useState(true);
-  const [isLocatingSub, setIsLocatingSub] = useState(false);
-  const [subSuccessMsg, setSubSuccessMsg] = useState('');
-  const [subErrorMsg, setSubErrorMsg] = useState('');
-  const [isSubmittingSubForm, setIsSubmittingSubForm] = useState(false);
-
-  // Sync inputs with currentUser when it changes
-  useEffect(() => {
-    if (currentUser) {
-      setSubName(currentUser.name || '');
-      setSubLastName(currentUser.lastName || '');
-      setSubEmail(currentUser.email || '');
-      setSubPhone(currentUser.phone || '');
-      setSubAddress(currentUser.address || '');
-      setSubNeighborhood(currentUser.neighborhood || '');
-      setSubInvoiceType(currentUser.invoiceType || 'individual');
-      setSubCity(currentUser.city || '');
-      setSubRegion(currentUser.region || '');
-      setSubDistrict(currentUser.district || '');
-      setSubIndustry(currentUser.industry || '');
-      setSubNotificationsEnabled(currentUser.notificationsEnabled !== false);
-    }
-  }, [currentUser]);
-
-  // Handle Geolocation reverse lookup for registration modal
-  const handleAutoLocateSub = () => {
-    if (!navigator.geolocation) {
-      setSubErrorMsg(lang === 'ar' ? '❌ ميزة تحديد الموقع غير مدعومة في متصفحك الحالي.' : '❌ Konum belirleme tarayıcınız tarafından desteklenmiyor.');
-      return;
-    }
-
-    setIsLocatingSub(true);
-    setSubErrorMsg('');
-    setSubSuccessMsg('');
-
-    navigator.geolocation.getCurrentPosition(
-      async (position) => {
-        const { latitude, longitude } = position.coords;
-        const GOOGLE_MAPS_KEY =
-          (typeof process !== 'undefined' && (process.env.GOOGLE_MAPS_PLATFORM_KEY || process.env.GOOGLE_MAPS_PLATFORM_API_KEY)) ||
-          import.meta.env.VITE_GOOGLE_MAPS_PLATFORM_API_KEY ||
-          import.meta.env.VITE_GOOGLE_MAPS_PLATFORM_KEY ||
-          '';
-        try {
-          if (GOOGLE_MAPS_KEY) {
-            await new Promise<void>((resolve, reject) => {
-              if ((window as any).google && (window as any).google.maps) {
-                resolve();
-                return;
-              }
-              const script = document.createElement('script');
-              script.src = `https://maps.googleapis.com/maps/api/js?key=${GOOGLE_MAPS_KEY}&libraries=places`;
-              script.async = true;
-              script.defer = true;
-              script.onload = () => resolve();
-              script.onerror = (e) => reject(e);
-              document.head.appendChild(script);
-            });
-
-            const geocoder = new (window as any).google.maps.Geocoder();
-            geocoder.geocode({ location: { lat: latitude, lng: longitude } }, async (results, status) => {
-              if (status === 'OK' && results && results[0]) {
-                const comp = results[0].address_components;
-                let detectedCity = '';
-                let detectedDistrict = '';
-                let detectedStreet = '';
-                let detectedBuildingNo = '';
-
-                for (const c of comp) {
-                  if (c.types.includes('administrative_area_level_1')) {
-                    detectedCity = c.long_name;
-                  }
-                  if (c.types.includes('administrative_area_level_2') || c.types.includes('sublocality_level_1')) {
-                    detectedDistrict = c.long_name;
-                  }
-                  if (c.types.includes('route')) {
-                    detectedStreet = c.long_name;
-                  }
-                  if (c.types.includes('street_number')) {
-                    detectedBuildingNo = c.long_name;
-                  }
-                }
-
-                const roadDetails = [detectedStreet, detectedBuildingNo].filter(Boolean).join(", ");
-                setSubAddress(roadDetails || results[0].formatted_address || "");
-                setSubCity(detectedCity || "");
-                setSubDistrict(detectedDistrict || "");
-                setSubSuccessMsg(lang === 'ar' ? '📍 تم تحديد موقعك الحالي بنجاح وملاء الفراغات بخرائط جوجل!' : '📍 Konumunuz Google Haritalar ile başarıyla belirlendi!');
-                setIsLocatingSub(false);
-              } else {
-                console.warn("Google Geocoding failed, falling back to Nominatim OSM API:", status);
-                (window as any).googleMapsAuthError = true;
-                try {
-                  const response = await fetch(
-                    `https://nominatim.openstreetmap.org/reverse?format=json&lat=${latitude}&lon=${longitude}&accept-language=${lang}`
-                  );
-                  if (!response.ok) throw new Error("Failed to fetch address from Nominatim");
-                  
-                  const data = await response.json();
-                  if (data && data.address) {
-                    const addr = data.address || {};
-                    const road = addr.road || addr.suburb || '';
-                    const neighborhood = addr.neighbourhood || '';
-                    const sub = addr.suburb || addr.town || addr.village || '';
-                    const state = addr.province || addr.state || addr.city || '';
-                    const districtVal = addr.suburb || addr.district || addr.county || '';
-                    
-                    const fullAddressString = [road, neighborhood, sub, districtVal, state]
-                      .filter(Boolean)
-                      .join(', ');
-                      
-                    setSubAddress(data.display_name || fullAddressString);
-                    setSubCity(state || addr.city || '');
-                    setSubDistrict(districtVal || '');
-                    setSubSuccessMsg(lang === 'ar' ? '📍 تم تحديد موقعك الحالي بنجاح وملاء الفراغات!' : '📍 Konumunuz başarıyla belirlendi ve dolduruldu!');
-                  } else {
-                    setSubAddress(`GPS: ${latitude.toFixed(5)}, ${longitude.toFixed(5)}`);
-                  }
-                } catch (osmErr) {
-                  console.error("Nominatim fallback failed:", osmErr);
-                  setSubErrorMsg(lang === 'ar' ? "⚠️ فشل جلب تفاصيل العنوان." : "⚠️ Konum detayları alınamadı.");
-                } finally {
-                  setIsLocatingSub(false);
-                }
-              }
-            });
-          } else {
-            const response = await fetch(
-              `https://nominatim.openstreetmap.org/reverse?format=json&lat=${latitude}&lon=${longitude}&accept-language=${lang}`
-            );
-            
-            if (!response.ok) {
-              throw new Error('Failed to fetch address');
-            }
-
-            const data = await response.json();
-            const addr = data.address || {};
-            
-            const road = addr.road || addr.suburb || '';
-            const neighborhood = addr.neighbourhood || '';
-            const sub = addr.suburb || addr.town || addr.village || '';
-            const state = addr.province || addr.state || addr.city || '';
-            const districtVal = addr.suburb || addr.district || addr.county || '';
-
-            const fullAddressString = [road, neighborhood, sub, districtVal, state]
-              .filter(Boolean)
-              .join(', ');
-
-            setSubAddress(data.display_name || fullAddressString);
-            setSubCity(state || addr.city || '');
-            setSubDistrict(districtVal || '');
-            
-            setSubSuccessMsg(lang === 'ar' ? '📍 تم تحديد موقعك الحالي بنجاح وملاء الفراغات!' : '📍 Konumunuz başarıyla belirlendi ve dolduruldu!');
-            setIsLocatingSub(false);
-          }
-        } catch (error) {
-          console.error('Error reverse geocoding in modal:', error);
-          setSubErrorMsg(lang === 'ar' ? '⚠️ عذراً، تعذر جلب العنوان التفصيلي تلقائياً. يرجى كتابته يدوياً.' : '⚠️ Adres bilgisi otomatik alınamadı, lütfen manuel doldurun.');
-          setIsLocatingSub(false);
-        }
-      },
-      (error) => {
-        console.error('Geolocation error in modal:', error);
-        setIsLocatingSub(false);
-        if (error.code === error.PERMISSION_DENIED) {
-          setSubErrorMsg(lang === 'ar' ? '❌ يرجى السماح للمتصفح بالوصول لموقعك لتتمكن من استخدام هذه الميزة.' : '❌ Lütfen bu özelliği kullanmak için konum erişimine izin verin.');
-        } else if (error.code === error.TIMEOUT) {
-          setSubErrorMsg(lang === 'ar' ? '❌ انتهت مهلة التقاط الـ GPS (10 ثواني)، يرجى ملء العنوان يدوياً.' : '❌ Konum tespit zaman aşımına uğradı, lütfen manuel doldurun.');
-        } else {
-          setSubErrorMsg(lang === 'ar' ? '❌ تعذر تحديد موقعك الحالي، يرجى ملء العنوان يدوياً.' : '❌ Konumunuz belirlenemedi, lütfen manuel doldurun.');
-        }
-      },
-      {
-        enableHighAccuracy: true, // هذا الخيار يجبر المتصفح على استخدام الـ GPS أو أبراج التغطية بدقة عالية
-        timeout: 10000,           // وقت الانتظار بالأجزاء من الثانية
-        maximumAge: 0             // عدم استخدام موقع قديم مخزن في الكاش
-      }
-    );
-  };
-
-  // Handle saving supplementary profile details
-  const handleSaveSupplementaryData = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!currentUser) return;
-
-    if (
-      !subName.trim() || 
-      !subLastName.trim() || 
-      !subEmail.trim() ||
-      !subPhone.trim() || 
-      !subAddress.trim() || 
-      !subNeighborhood.trim() ||
-      !subCity.trim() ||
-      !subRegion.trim() ||
-      !subDistrict.trim() ||
-      !subIndustry.trim()
-    ) {
-      setSubErrorMsg(lang === 'ar' ? '⚠️ يرجى ملء جميع البيانات الشخصية والعنوان وتفاصيل النشاط بما في ذلك البريد الإلكتروني والمنطقة' : '⚠️ Lütfen e-posta ve bölge dahil tüm kişisel, adres ve iş yeri alanlarını doldurunuz');
-      return;
-    }
-
-    const updatedUser: User = {
-      ...currentUser,
-      name: subName.trim(),
-      lastName: subLastName.trim(),
-      email: subEmail.trim().toLowerCase(),
-      phone: subPhone.trim(),
-      address: subAddress.trim(),
-      neighborhood: subNeighborhood.trim(),
-      invoiceType: subInvoiceType,
-      city: subCity.trim(),
-      region: subRegion.trim(),
-      district: subDistrict.trim(),
-      industry: subIndustry.trim(),
-      notificationsEnabled: subNotificationsEnabled,
-      isNewUser: false // Complete registration
-    };
-
-    // 🔒 Strictly await Firestore persistence first (P1)
-    try {
-      setIsSubmittingSubForm(true);
-
-      // Save to Firestore and await confirmation
-      await saveUserToFirestore(updatedUser);
-
-      // Update state & cache only after confirmed save
-      setCurrentUser(updatedUser);
-      localStorage.setItem('alaa_logged_in_user', JSON.stringify(updatedUser));
-      sessionStorage.setItem('alaa_logged_in_user', JSON.stringify(updatedUser));
-      window.dispatchEvent(new Event('alaa-user-changed'));
-
-      // Friendly success message
-      setToastMsg(lang === 'ar' ? 'أهلاً بك معنا، جهزنا لك كل شيء! 🎉' : 'Aramıza hoş geldiniz, her şeyi sizin için hazırladık! 🎉');
-      setToastShow(true);
-      setToastKey(prev => prev + 1);
-    } catch (err) {
-      console.error("Error saving user to Firestore:", err);
-      setToastMsg(lang === 'ar' ? '❌ فشل حفظ بيانات الحساب. يرجى التحقق من اتصالك والمحاولة ثانية.' : '❌ Profil bilgileri kaydedilemedi. Lütfen bağlantınızı kontrol edip tekrar deneyin.');
-      setToastShow(true);
-      setToastKey(prev => prev + 1);
-    } finally {
-      setIsSubmittingSubForm(false);
-    }
-  };
-
-  // Handle logout from the supplementary form
-  const handleCancelSupplementaryData = async () => {
-    try {
-      await signOutUser();
-    } catch (err) {
-      console.error("Error signing out:", err);
-    }
-    setCurrentUser(null);
-    localStorage.removeItem('alaa_logged_in_user');
-    sessionStorage.removeItem('alaa_logged_in_user');
-    localStorage.removeItem('alaa_cart');
-    sessionStorage.removeItem('alaa_cart');
-    window.dispatchEvent(new Event('alaa-user-changed'));
-  };
-  
   // Modal State (Lifted Up) & Page Detail Controllers
   const [quickAddProduct, setQuickAddProduct] = useState<Product | null>(null);
   const [isCameraMeasurerOpen, setIsCameraMeasurerOpen] = useState(false);
@@ -1836,46 +1593,6 @@ const initAnalyticsIfAllowed = () => {
     };
   }, []);
 
-  // ⌨️ Global Escape key handler to close open modals smoothly
-  useEffect(() => {
-    const handleGlobalKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' || e.key === 'Esc') {
-        if (quickAddProduct) {
-          setQuickAddProduct(null);
-        } else if (isCameraMeasurerOpen) {
-          setIsCameraMeasurerOpen(false);
-        } else if (isAIImageStudioOpen) {
-          setIsAIImageStudioOpen(false);
-        } else if (isAISearchOpen) {
-          setIsAISearchOpen(false);
-        } else if (isCartOpen) {
-          setIsCartOpen(false);
-        } else if (isFavOpen) {
-          setIsFavOpen(false);
-        } else if (isQuoteModalOpen) {
-          setIsQuoteModalOpen(false);
-        } else if (isLayoutSwitcherOpen) {
-          setIsLayoutSwitcherOpen(false);
-        } else if (spinWheelModal.isOpen) {
-          setSpinWheelModal(prev => ({ ...prev, isOpen: false }));
-        }
-      }
-    };
-
-    window.addEventListener('keydown', handleGlobalKeyDown);
-    return () => window.removeEventListener('keydown', handleGlobalKeyDown);
-  }, [
-    quickAddProduct,
-    isCameraMeasurerOpen,
-    isAIImageStudioOpen,
-    isAISearchOpen,
-    isCartOpen,
-    isFavOpen,
-    isQuoteModalOpen,
-    isLayoutSwitcherOpen,
-    spinWheelModal.isOpen
-  ]);
-
   const handleOpenProductDetail = (prod: Product | null) => {
     // Always clear camera prefilled dimensions when opening a product detail to prevent measurement bleeding between products
     setPrefilledWidth("");
@@ -1883,6 +1600,11 @@ const initAnalyticsIfAllowed = () => {
     setActiveProduct(prod);
     if (prod) {
       if (currentPage !== 'product-detail') {
+        if (typeof window !== 'undefined') {
+          savedPageScrollYRef.current[currentPage] =
+            window.scrollY || document.documentElement.scrollTop || 0;
+        }
+        lastNonProductPageRef.current = currentPage;
         setPreviousPage(currentPage);
       }
       setCurrentPage('product-detail');
@@ -1922,13 +1644,38 @@ const initAnalyticsIfAllowed = () => {
         console.error(err);
       }
     } else {
+      shouldRestoreScrollOnReturnRef.current = true;
       setCurrentPage('shop');
     }
   };
 
-  // 🌐 Clean HTML5 URL Routing Listener & PopState handler (No Hash!)
+  // 🔄 Unified Overlay History & Back Button Coordination Refs
+  const isAnyOverlayOpenRef = React.useRef<boolean>(false);
+  isAnyOverlayOpenRef.current = isCartOpen || isFavOpen || isAISearchOpen || isQuoteModalOpen;
+  const overlayHistoryPushedRef = React.useRef<boolean>(false);
+  const closingOverlayViaPopRef = React.useRef<boolean>(false);
+  const ignoringSyntheticBackRef = React.useRef<boolean>(false);
+
+  // 🌐 Clean HTML5 URL Routing Listener & PopState handler (No Hash!) — Coordinated with Drawers/Overlays
   useEffect(() => {
     const handleUrlStateChange = (e?: PopStateEvent) => {
+      // Ignore synthetic history.back() triggered when closing an overlay via X / Escape
+      if (ignoringSyntheticBackRef.current) {
+        ignoringSyntheticBackRef.current = false;
+        return;
+      }
+
+      // If an overlay/drawer is open, pressing Back closes ONLY the overlay without navigating away
+      if (isAnyOverlayOpenRef.current) {
+        closingOverlayViaPopRef.current = true;
+        overlayHistoryPushedRef.current = false;
+        setIsCartOpen(false);
+        setIsFavOpen(false);
+        setIsAISearchOpen(false);
+        setIsQuoteModalOpen(false);
+        return;
+      }
+
       // If the popstate was for a profile sub-view or admin sub-tab, do not switch main page to home
       if (window.history.state?.isProfileSubView || window.history.state?.isAdminSubTab || (e?.state && (e.state.isProfileSubView || e.state.isAdminSubTab))) {
         return;
@@ -1940,6 +1687,10 @@ const initAnalyticsIfAllowed = () => {
       
       if (targetPage === 'admin' && !isAdminUser) {
         targetPage = 'home';
+      }
+
+      if (prevPageForScrollEffectRef.current === 'product-detail' && targetPage !== 'product-detail') {
+        shouldRestoreScrollOnReturnRef.current = true;
       }
 
       setLangState(state.lang);
@@ -1961,31 +1712,25 @@ const initAnalyticsIfAllowed = () => {
     };
   }, [currentUser]);
 
-  // 🔄 MOBILE BACK BUTTON INTEGRATION: Push history states for active drawers/modals to close on back click
+  // 🔄 MOBILE BACK BUTTON INTEGRATION: Push one clean history entry on overlay open, and unwind it if closed via X/Escape
   useEffect(() => {
     const isAnyOverlayActive = isCartOpen || isFavOpen || isAISearchOpen || isQuoteModalOpen;
     if (isAnyOverlayActive) {
-      window.history.pushState({ overlayActive: true }, '');
+      if (!overlayHistoryPushedRef.current) {
+        overlayHistoryPushedRef.current = true;
+        window.history.pushState({ ...(window.history.state || {}), overlayActive: true }, '');
+      }
+    } else {
+      if (closingOverlayViaPopRef.current) {
+        closingOverlayViaPopRef.current = false;
+      } else if (overlayHistoryPushedRef.current) {
+        overlayHistoryPushedRef.current = false;
+        if (window.history.state?.overlayActive) {
+          ignoringSyntheticBackRef.current = true;
+          window.history.back();
+        }
+      }
     }
-  }, [isCartOpen, isFavOpen, isAISearchOpen, isQuoteModalOpen]);
-
-  useEffect(() => {
-    const handleOverlayPopState = (e: PopStateEvent) => {
-      if (isCartOpen) {
-        setIsCartOpen(false);
-      }
-      if (isFavOpen) {
-        setIsFavOpen(false);
-      }
-      if (isAISearchOpen) {
-        setIsAISearchOpen(false);
-      }
-      if (isQuoteModalOpen) {
-        setIsQuoteModalOpen(false);
-      }
-    };
-    window.addEventListener('popstate', handleOverlayPopState);
-    return () => window.removeEventListener('popstate', handleOverlayPopState);
   }, [isCartOpen, isFavOpen, isAISearchOpen, isQuoteModalOpen]);
 
   // Sync current active page & activeProduct back to browser address bar pathname (Clean SEO URLs)
@@ -2006,10 +1751,7 @@ const initAnalyticsIfAllowed = () => {
     if (isAuthLoading) return; // Do not check or redirect while auth session is initializing
 
     if (currentPage === 'admin') {
-      const isAdminUser = Boolean(
-        currentUser?.isAdmin || 
-        (currentUser?.role && ['super_admin', 'admin', 'sales', 'production', 'finance', 'support', 'content_manager', 'warehouse', 'accountant', 'cashier', 'designer', 'marketing'].includes(currentUser.role))
-      );
+      const isAdminUser = checkIsStaffOrAdmin(currentUser);
       if (!isAdminUser) {
         setCurrentPage('home');
         const cleanPath = getPathForState(lang, 'home');
@@ -2030,8 +1772,34 @@ const initAnalyticsIfAllowed = () => {
     }
   }, [currentPage]);
 
-  useEffect(() => { 
-    window.scrollTo(0, 0); 
+  useEffect(() => {
+    const prev = prevPageForScrollEffectRef.current;
+    prevPageForScrollEffectRef.current = currentPage;
+
+    let rafId: number | null = null;
+    let scrollTimerId: ReturnType<typeof setTimeout> | null = null;
+
+    if (
+      (prev === 'product-detail' && currentPage !== 'product-detail') ||
+      shouldRestoreScrollOnReturnRef.current
+    ) {
+      shouldRestoreScrollOnReturnRef.current = false;
+      const savedY = savedPageScrollYRef.current[currentPage];
+      if (typeof savedY === 'number' && savedY > 0) {
+        rafId = requestAnimationFrame(() => {
+          window.scrollTo({ top: savedY, left: 0, behavior: 'instant' as ScrollBehavior });
+          scrollTimerId = setTimeout(() => {
+            window.scrollTo({ top: savedY, left: 0, behavior: 'instant' as ScrollBehavior });
+          }, 50);
+        });
+        return () => {
+          if (rafId !== null) cancelAnimationFrame(rafId);
+          if (scrollTimerId !== null) clearTimeout(scrollTimerId);
+        };
+      }
+    }
+
+    window.scrollTo(0, 0);
   }, [currentPage]);
 
   useEffect(() => {
@@ -2133,35 +1901,33 @@ const initAnalyticsIfAllowed = () => {
     };
   }, [currentUser?.isAdmin, productsSyncVersion, lang]);
 
-  // Re-validate favorites and cart whenever PRODUCTS_DB updates so ghost/deleted products are purged immediately
+  // Re-validate favorites and cart whenever PRODUCTS_DB updates so ghost/deleted products are purged cleanly outside setState
   useEffect(() => {
     if (PRODUCTS_DB.length === 0) return;
-    setFavorites(prev => {
-      const cleaned = sanitizeFavoriteIds(prev);
-      if (cleaned.length !== prev.length) {
-        if (currentUser?.id) {
-          saveFavoritesToFirestore(currentUser.id, cleaned).catch(() => {});
-        }
-        try {
-          localStorage.setItem('alaa_favorites', JSON.stringify(cleaned));
-        } catch (_) {}
-        return cleaned;
+
+    const currentFavs = favoritesRef.current;
+    const cleanedFavs = sanitizeFavoriteIds(currentFavs);
+    if (cleanedFavs.length !== currentFavs.length) {
+      setFavorites(cleanedFavs);
+      try {
+        localStorage.setItem('alaa_favorites', JSON.stringify(cleanedFavs));
+      } catch (_) {}
+      if (currentUser?.id) {
+        saveFavoritesToFirestore(currentUser.id, cleanedFavs).catch(() => {});
       }
-      return prev;
-    });
-    setCart(prev => {
-      const cleaned = sanitizeCartItems(prev);
-      if (cleaned.length !== prev.length) {
-        if (currentUser?.id) {
-          saveCartToFirestore(currentUser.id, cleaned).catch(() => {});
-        }
-        try {
-          localStorage.setItem('alaa_cart', JSON.stringify(cleaned));
-        } catch (_) {}
-        return cleaned;
+    }
+
+    const currentCartItems = cartRef.current;
+    const cleanedCart = sanitizeCartItems(currentCartItems);
+    if (cleanedCart.length !== currentCartItems.length) {
+      setCart(cleanedCart);
+      try {
+        localStorage.setItem('alaa_cart', JSON.stringify(cleanedCart));
+      } catch (_) {}
+      if (currentUser?.id) {
+        saveCartToFirestore(currentUser.id, cleanedCart).catch(() => {});
       }
-      return prev;
-    });
+    }
   }, [productsSyncVersion, currentUser?.id]);
 
   // Set up Firestore listener for the logged-in user's favorites
@@ -2509,9 +2275,12 @@ const initAnalyticsIfAllowed = () => {
   };
 
   const handleSetCart = (newCart: CartItem[] | ((prev: CartItem[]) => CartItem[])) => {
-    const resolvedCart = typeof newCart === 'function' ? newCart(cart) : newCart;
+    const resolvedCart = typeof newCart === 'function' ? newCart(cartRef.current) : newCart;
+    cartRef.current = resolvedCart;
     setCart(resolvedCart);
-    localStorage.setItem('alaa_cart', JSON.stringify(resolvedCart));
+    try {
+      localStorage.setItem('alaa_cart', JSON.stringify(resolvedCart));
+    } catch (_) {}
     if (currentUser) {
       saveCartToFirestore(currentUser.id, resolvedCart).catch(err => console.error("Error saving cart to Firestore:", err));
     }
@@ -2554,15 +2323,20 @@ const initAnalyticsIfAllowed = () => {
     setToastKey(prev => prev + 1);
   };
 
+  // Keep latest handlers/lang in refs so global window listeners mount strictly once
+  const salesListenersRef = React.useRef({ lang, safeAddToCart, toggleFavorite });
+  salesListenersRef.current = { lang, safeAddToCart, toggleFavorite };
+
   // Event Listeners for Sales Consultant AI (Floating / Page) to add items to cart/favorites
   useEffect(() => {
     const handleAddCartEvent = (e: any) => {
       const prod = e.detail?.product;
       if (!prod) return;
-      safeAddToCart({
+      const { lang: curLang, safeAddToCart: curAdd } = salesListenersRef.current;
+      curAdd({
         id: `${prod.id}_${Date.now()}`,
         productId: prod.id,
-        productName: lang === 'ar' ? prod.nameAr : prod.nameTr,
+        productName: curLang === 'ar' ? prod.nameAr : prod.nameTr,
         price: typeof prod.price === 'number' ? prod.price : 150,
         quantity: e.detail?.quantity || 1,
         image: prod.image,
@@ -2573,7 +2347,7 @@ const initAnalyticsIfAllowed = () => {
 
     const handleAddFavEvent = (e: any) => {
       const productId = e.detail?.productId;
-      if (productId) toggleFavorite(productId);
+      if (productId) salesListenersRef.current.toggleFavorite(productId);
     };
 
     const handleSelectCategoryEvent = (e: any) => {
@@ -2606,51 +2380,29 @@ const initAnalyticsIfAllowed = () => {
       window.removeEventListener('alaa-select-category', handleSelectCategoryEvent as any);
       window.removeEventListener('alaa-open-ai-chat', handleOpenAIChatEvent as any);
     };
-  }, [lang, safeAddToCart, toggleFavorite]);
-
-  // Handler for clicking a category on the homepage
-  const handleFeaturedCategoryClick = (id: number) => {
-    setTargetCategory(id);
-    setCurrentPage('shop');
-  };
-
-  const pageToHash: Record<string, string> = {
-    'home': '#/',
-    'shop': '#/shop',
-    'ai-chat': '#/ai-chat',
-    'about': '#/about',
-    'faq': '#/faq',
-    'contact': '#/contact',
-    'orders': '#/orders',
-    'checkout': '#/checkout',
-    'cart-page': '#/cart',
-    'favorites-page': '#/favorites',
-    'settings': '#/settings',
-    'profile': '#/profile',
-    'tracking': '#/tracking',
-    'admin': '#/admin',
-    'legal-page': '#/legal/privacy',
-    'legal-privacy': '#/legal/privacy',
-    'legal-terms': '#/legal/terms',
-    'legal-cookies': '#/legal/cookies',
-    'legal-sales': '#/legal/sales',
-    'legal-pre': '#/legal/pre',
-    'legal-return': '#/legal/return',
-    'legal-kvkk': '#/legal/kvkk',
-    'legal-delivery': '#/legal/delivery',
-    'legal-payment': '#/legal/payment',
-  };
+  }, []);
 
   // When opening shop directly, reset target category unless specific intent
   const handlePageChange = (page: string) => {
-    window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
     if (page === 'back' || page === 'previous') {
+      shouldRestoreScrollOnReturnRef.current = true;
       if (window.history.length > 1) {
         window.history.back();
       } else {
-        setCurrentPage('home');
+        setCurrentPage(previousPage || 'home');
       }
       return;
+    }
+
+    const isReturningFromProduct = currentPage === 'product-detail' && page !== 'product-detail';
+    if (isReturningFromProduct) {
+      shouldRestoreScrollOnReturnRef.current = true;
+    } else {
+      if (typeof window !== 'undefined' && currentPage !== 'product-detail') {
+        savedPageScrollYRef.current[currentPage] =
+          window.scrollY || document.documentElement.scrollTop || 0;
+      }
+      window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
     }
 
     // Normalize 'orders' pseudo-route to 'profile' with orders tab active
@@ -2664,7 +2416,9 @@ const initAnalyticsIfAllowed = () => {
     if (normalizedPage !== currentPage) {
       setPreviousPage(currentPage);
     }
-    if (normalizedPage !== 'shop') setTargetCategory(null);
+    if (normalizedPage !== 'shop' && normalizedPage !== 'product-detail') {
+      setTargetCategory(null);
+    }
     setIsCartOpen(false);
     setIsFavOpen(false);
 
@@ -2688,10 +2442,7 @@ const initAnalyticsIfAllowed = () => {
 
     if (normalizedPage === 'admin') {
       if (!isAuthLoading) {
-        const isAdminUser = Boolean(
-          currentUser?.isAdmin || 
-          (currentUser?.role && ['super_admin', 'admin', 'sales', 'production', 'finance', 'support', 'content_manager', 'warehouse', 'accountant', 'cashier', 'designer', 'marketing'].includes(currentUser.role))
-        );
+        const isAdminUser = checkIsStaffOrAdmin(currentUser);
         if (!isAdminUser) {
           setCurrentPage('home');
           return;
@@ -2716,18 +2467,43 @@ const initAnalyticsIfAllowed = () => {
   const handlePageChangeRef = React.useRef(handlePageChange);
   handlePageChangeRef.current = handlePageChange;
 
-  // Global keyboard Escape dismissal for open modals/drawers + SPA navigation event listener
+  const escapeModalStateRef = React.useRef({
+    quickAddProduct,
+    isCameraMeasurerOpen,
+    isAIImageStudioOpen,
+    isAISearchOpen,
+    isQuoteModalOpen,
+    isLayoutSwitcherOpen,
+    isCartOpen,
+    isFavOpen,
+    isSpinOpen: spinWheelModal.isOpen,
+  });
+  escapeModalStateRef.current = {
+    quickAddProduct,
+    isCameraMeasurerOpen,
+    isAIImageStudioOpen,
+    isAISearchOpen,
+    isQuoteModalOpen,
+    isLayoutSwitcherOpen,
+    isCartOpen,
+    isFavOpen,
+    isSpinOpen: spinWheelModal.isOpen,
+  };
+
+  // Single unified global Escape dismissal for open modals/drawers + SPA navigation event listener (mounts once)
   useEffect(() => {
     const handleGlobalKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
-      if (quickAddProduct) { setQuickAddProduct(null); return; }
-      if (isAISearchOpen) { setIsAISearchOpen(false); return; }
-      if (isQuoteModalOpen) { setIsQuoteModalOpen(false); return; }
-      if (isCameraMeasurerOpen) { setIsCameraMeasurerOpen(false); return; }
-      if (isLayoutSwitcherOpen) { setIsLayoutSwitcherOpen(false); return; }
-      if (isCartOpen) { setIsCartOpen(false); return; }
-      if (isFavOpen) { setIsFavOpen(false); return; }
-      if (spinWheelModal.isOpen) { setSpinWheelModal(prev => ({ ...prev, isOpen: false })); return; }
+      if (e.key !== 'Escape' && e.key !== 'Esc') return;
+      const m = escapeModalStateRef.current;
+      if (m.quickAddProduct) { setQuickAddProduct(null); return; }
+      if (m.isCameraMeasurerOpen) { setIsCameraMeasurerOpen(false); return; }
+      if (m.isAIImageStudioOpen) { setIsAIImageStudioOpen(false); return; }
+      if (m.isAISearchOpen) { setIsAISearchOpen(false); return; }
+      if (m.isQuoteModalOpen) { setIsQuoteModalOpen(false); return; }
+      if (m.isLayoutSwitcherOpen) { setIsLayoutSwitcherOpen(false); return; }
+      if (m.isCartOpen) { setIsCartOpen(false); return; }
+      if (m.isFavOpen) { setIsFavOpen(false); return; }
+      if (m.isSpinOpen) { setSpinWheelModal(prev => ({ ...prev, isOpen: false })); return; }
     };
     const handleNavigateEvent = (ev: Event) => {
       const targetPage = (ev as CustomEvent<string>)?.detail;
@@ -2741,7 +2517,103 @@ const initAnalyticsIfAllowed = () => {
       window.removeEventListener('keydown', handleGlobalKeyDown);
       window.removeEventListener('alaa-navigate-page', handleNavigateEvent);
     };
-  }, [quickAddProduct, isAISearchOpen, isQuoteModalOpen, isCameraMeasurerOpen, isLayoutSwitcherOpen, isCartOpen, isFavOpen, spinWheelModal.isOpen]);
+  }, []);
+
+  const seoMeta = useMemo(() => {
+    let title: string;
+    if (currentPage === 'product-detail' && activeProduct) {
+      title = lang === 'ar' ? activeProduct.nameAr : activeProduct.nameTr;
+    } else if (currentPage === 'shop') {
+      const cat = targetCategory ? CATEGORIES.find(c => c.id === targetCategory) : null;
+      title = cat
+        ? (lang === 'ar' ? `قسم ${cat.nameAr} - طباعة وإعلان` : `${cat.nameTr} - Dijital Baskı`)
+        : (lang === 'ar' ? 'متجر المنتجات والمطبوعات الإعلانية' : 'Ürünler ve Baskı Hizmetleri');
+    } else if (currentPage === 'calculator') {
+      title = lang === 'ar' ? 'حاسبة الأسعار الذكية الفورية' : 'Akıllı Fiyat Hesaplayıcı';
+    } else if (currentPage === 'portfolio') {
+      title = lang === 'ar' ? 'معرض أعمالنا ومشاريعنا' : 'Portfolyo ve Referanslarımız';
+    } else if (currentPage === 'contact') {
+      title = lang === 'ar' ? 'اتصل بنا - تواصل مع فريق العلاء' : 'İletişim - Alaa Reklam';
+    } else if (currentPage === 'faq') {
+      title = lang === 'ar' ? 'الأسئلة الشائعة والمعلومات' : 'Sıkça Sorulan Sorular (SSS)';
+    } else if (currentPage === 'legal-page') {
+      const legalTitleMap: Record<string, [string, string]> = {
+        terms: ['شروط وأحكام الاستخدام', 'Kullanım Koşulları'],
+        privacy: ['سياسة الخصوصية وحماية البيانات', 'Gizlilik Politikası'],
+        cookies: ['سياسة ملفات تعريف الارتباط (الكوكيز)', 'Çerez Politikası'],
+        sales: ['عقد البيع عن بعد', 'Mesafeli Satış Sözleşmesi'],
+        pre: ['نموذج المعلومات الأولية', 'Ön Bilgilendirme Formu'],
+        return: ['سياسة الإرجاع والإلغاء', 'İade ve İptal Şartları'],
+        delivery: ['سياسة الشحن والتوصيل', 'Teslimat ve Kargo Politikası'],
+        payment: ['سياسة الدفع والفوترة', 'Ödeme ve Fatura Politikası'],
+        kvkk: ['بيان حماية البيانات الشخصية (KVKK)', 'KVKK Aydınlatma Metni'],
+      };
+      const pair = legalTitleMap[activeLegalTab];
+      title = pair ? (lang === 'ar' ? pair[0] : pair[1]) : (lang === 'ar' ? 'الشروط والسياسات القانونية' : 'Yasal Belgeler ve Politikalar');
+    } else if (currentPage === 'tracking') {
+      title = lang === 'ar' ? 'تتبع طلبك وشحنتك مباشرة' : 'Sipariş ve Kargo Takibi';
+    } else if (currentPage === 'cart-page') {
+      title = lang === 'ar' ? 'سلة المشتريات' : 'Alışveriş Sepeti';
+    } else if (currentPage === 'favorites-page') {
+      title = lang === 'ar' ? 'قائمة المفضلة' : 'Favori Ürünler';
+    } else {
+      title = lang === 'ar' ? 'شركة العلاء للدعاية والإعلان | حلول الطباعة الاحترافية' : 'Alaa Reklam | Profesyonel Baskı ve Tabela Çözümleri';
+    }
+
+    let description: string | undefined;
+    if (currentPage === 'product-detail' && activeProduct) {
+      description = lang === 'ar' ? activeProduct.descAr : activeProduct.descTr;
+    } else if (currentPage === 'shop') {
+      const cat = targetCategory ? CATEGORIES.find(c => c.id === targetCategory) : null;
+      description = cat
+        ? (lang === 'ar'
+          ? `تصفح منتجات ${cat.nameAr} بأسعار المصنع وجودة طباعة احترافية مع شحن سريع من مرسين لجميع ولايات تركيا.`
+          : `${cat.nameTr} kategorisindeki en kaliteli ürünler, fabrika fiyatları ve Türkiye geneli hızlı kargo.`)
+        : (lang === 'ar'
+          ? 'تسوق جميع المطبوعات التجارية، الكروت الشخصية، الستيكرات، علب التغليف واللوحات الإعلانية المضيئة مباشرة من مصنع علاء ريكلام.'
+          : 'Kartvizit, broşür, etiket, özel kutu ambalaj ve ışıklı tabela ürünlerini doğrudan Alaa Reklam fabrikasından sipariş verin.');
+    } else if (currentPage === 'portfolio') {
+      description = lang === 'ar'
+        ? 'استعرض معرض أعمال ومشاريع علاء ريكلام المنفذة في اللوحات الإعلانية المضيئة، الحروف البارزة، تغليف السيارات والمطبوعات التجارية في تركيا.'
+        : 'Alaa Reklam tarafından tamamlanan ışıklı tabela, kutu harf, araç giydirme ve kurumsal baskı projelerimizi inceleyin.';
+    } else if (currentPage === 'about') {
+      description = lang === 'ar'
+        ? 'تعرف على مطبعة ومصنع علاء ريكلام في مرسين منذ 1997 — خبرة في الطباعة التجارية، اللوحات الإعلانية، والتغليف بأحدث التقنيات.'
+        : '1997’den beri Mersin’de hizmet veren Alaa Reklam matbaa ve tabela fabrikasını yakından tanıyın.';
+    } else if (currentPage === 'contact') {
+      description = lang === 'ar'
+        ? 'تواصل مع فريق علاء ريكلام في مرسين لطلبات الطباعة واللوحات الإعلانية وعروض الأسعار الفورية عبر الهاتف، الواتساب، أو النموذج المباشر.'
+        : 'Baskı, tabela ve hızlı fiyat teklifi için Mersin Alaa Reklam ekibiyle telefon, WhatsApp veya iletişim formu üzerinden ulaşın.';
+    } else if (currentPage === 'faq') {
+      description = lang === 'ar'
+        ? 'إجابات شاملة حول تجهيز ملفات الطباعة، مدة التنفيذ، الشحن لجميع ولايات تركيا، الفواتير الرسمية، وضمان الجودة في علاء ريكلام.'
+        : 'Baskı dosyası hazırlama, üretim süresi, Türkiye geneli kargo, e-fatura ve kalite garantisi hakkında sıkça sorulan sorular.';
+    } else if (currentPage === 'landing' || currentPage === 'promo') {
+      description = lang === 'ar'
+        ? 'عروض وباقات الطباعة واللوحات الإعلانية الخاصة بالشركات والمطاعم والمتاجر بأسعار المصنع المباشرة من علاء ريكلام.'
+        : 'İşletmeler, restoranlar ve mağazalar için özel baskı ve tabela kampanyaları doğrudan fabrika fiyatlarıyla.';
+    } else if (currentPage === 'legal-page') {
+      if (activeLegalTab === 'privacy' || activeLegalTab === 'kvkk') {
+        description = lang === 'ar'
+          ? 'سياسة الخصوصية وحماية البيانات الشخصية (KVKK) في متجر علاء ريكلام، وحقوقك في إدارة وحذف بياناتك.'
+          : 'Alaa Reklam gizlilik politikası, KVKK aydınlatma metni ve kişisel veri haklarınız.';
+      } else if (activeLegalTab === 'cookies') {
+        description = lang === 'ar'
+          ? 'سياسة ملفات تعريف الارتباط (الكوكيز) وكيفية التحكم في تفضيلات التتبع والتحليلات في منصة علاء ريكلام.'
+          : 'Alaa Reklam çerez politikası ve çerez tercihlerinizi nasıl yönetebileceğiniz hakkında detaylı bilgi.';
+      } else if (activeLegalTab === 'terms' || activeLegalTab === 'sales' || activeLegalTab === 'pre') {
+        description = lang === 'ar'
+          ? 'شروط الاستخدام وعقد البيع عن بعد والمعلومات الأولية لطلبات الطباعة والتصميم في علاء ريكلام وفق القانون التركي.'
+          : 'Alaa Reklam kullanım koşulları, mesafeli satış sözleşmesi ve ön bilgilendirme formu.';
+      } else if (activeLegalTab === 'return' || activeLegalTab === 'delivery' || activeLegalTab === 'payment') {
+        description = lang === 'ar'
+          ? 'سياسة الشحن والتوصيل والدفع الآمن والاسترجاع وإعادة الطباعة المضمونة في مطبعة علاء ريكلام.'
+          : 'Alaa Reklam kargo teslimat koşulları, güvenli ödeme yöntemleri ve iade/yeniden baskı garantisi.';
+      }
+    }
+
+    return { title, description };
+  }, [currentPage, activeProduct, targetCategory, activeLegalTab, lang]);
 
   if (!currentPage) {
     return (
@@ -2762,105 +2634,11 @@ const initAnalyticsIfAllowed = () => {
       >
         {lang === 'ar' ? 'تخطي إلى المحتوى الرئيسي' : lang === 'en' ? 'Skip to main content' : 'Ana içeriğe geç'}
       </a>
-      {/* 🚀 Dynamic SEO Helmet with automatic Page & Category Metadata */}
+      {/* 🚀 Dynamic SEO Helmet with memoized Page & Category Metadata */}
       <SEOHelmet 
         lang={lang} 
-        title={(() => {
-          if (currentPage === 'product-detail' && activeProduct) {
-            return lang === 'ar' ? activeProduct.nameAr : activeProduct.nameTr;
-          }
-          if (currentPage === 'shop') {
-            if (targetCategory) {
-              const cat = CATEGORIES.find(c => c.id === targetCategory);
-              if (cat) return lang === 'ar' ? `قسم ${cat.nameAr} - طباعة وإعلان` : `${cat.nameTr} - Dijital Baskı`;
-            }
-            return lang === 'ar' ? 'متجر المنتجات والمطبوعات الإعلانية' : 'Ürünler ve Baskı Hizmetleri';
-          }
-          if (currentPage === 'calculator') return lang === 'ar' ? 'حاسبة الأسعار الذكية الفورية' : 'Akıllı Fiyat Hesaplayıcı';
-          if (currentPage === 'portfolio') return lang === 'ar' ? 'معرض أعمالنا ومشاريعنا' : 'Portfolyo ve Referanslarımız';
-          if (currentPage === 'contact') return lang === 'ar' ? 'اتصل بنا - تواصل مع فريق العلاء' : 'İletişim - Alaa Reklam';
-          if (currentPage === 'faq') return lang === 'ar' ? 'الأسئلة الشائعة والمعلومات' : 'Sıkça Sorulan Sorular (SSS)';
-          if (currentPage === 'legal-page') {
-            if (activeLegalTab === 'terms') return lang === 'ar' ? 'شروط وأحكام الاستخدام' : 'Kullanım Koşulları';
-            if (activeLegalTab === 'privacy') return lang === 'ar' ? 'سياسة الخصوصية وحماية البيانات' : 'Gizlilik Politikası';
-            if (activeLegalTab === 'cookies') return lang === 'ar' ? 'سياسة ملفات تعريف الارتباط (الكوكيز)' : 'Çerez Politikası';
-            if (activeLegalTab === 'sales') return lang === 'ar' ? 'عقد البيع عن بعد' : 'Mesafeli Satış Sözleşmesi';
-            if (activeLegalTab === 'pre') return lang === 'ar' ? 'نموذج المعلومات الأولية' : 'Ön Bilgilendirme Formu';
-            if (activeLegalTab === 'return') return lang === 'ar' ? 'سياسة الإرجاع والإلغاء' : 'İade ve İptal Şartları';
-            if (activeLegalTab === 'delivery') return lang === 'ar' ? 'سياسة الشحن والتوصيل' : 'Teslimat ve Kargo Politikası';
-            if (activeLegalTab === 'payment') return lang === 'ar' ? 'سياسة الدفع والفوترة' : 'Ödeme ve Fatura Politikası';
-            if (activeLegalTab === 'kvkk') return lang === 'ar' ? 'بيان حماية البيانات الشخصية (KVKK)' : 'KVKK Aydınlatma Metni';
-            return lang === 'ar' ? 'الشروط والسياسات القانونية' : 'Yasal Belgeler ve Politikalar';
-          }
-          if (currentPage === 'tracking') return lang === 'ar' ? 'تتبع طلبك وشحنتك مباشرة' : 'Sipariş ve Kargo Takibi';
-          if (currentPage === 'cart-page') return lang === 'ar' ? 'سلة المشتريات' : 'Alışveriş Sepeti';
-          if (currentPage === 'favorites-page') return lang === 'ar' ? 'قائمة المفضلة' : 'Favori Ürünler';
-          return lang === 'ar' ? 'شركة العلاء للدعاية والإعلان | حلول الطباعة الاحترافية' : 'Alaa Reklam | Profesyonel Baskı ve Tabela Çözümleri';
-        })()}
-        description={(() => {
-          if (currentPage === 'product-detail' && activeProduct) {
-            return lang === 'ar' ? activeProduct.descAr : activeProduct.descTr;
-          }
-          if (currentPage === 'shop') {
-            if (targetCategory) {
-              const cat = CATEGORIES.find(c => c.id === targetCategory);
-              if (cat) return lang === 'ar' 
-                ? `تصفح منتجات ${cat.nameAr} بأسعار المصنع وجودة طباعة احترافية مع شحن سريع من مرسين لجميع ولايات تركيا.` 
-                : `${cat.nameTr} kategorisindeki en kaliteli ürünler, fabrika fiyatları ve Türkiye geneli hızlı kargo.`;
-            }
-            return lang === 'ar'
-              ? 'تسوق جميع المطبوعات التجارية، الكروت الشخصية، الستيكرات، علب التغليف واللوحات الإعلانية المضيئة مباشرة من مصنع علاء ريكلام.'
-              : 'Kartvizit, broşür, etiket, özel kutu ambalaj ve ışıklı tabela ürünlerini doğrudan Alaa Reklam fabrikasından sipariş verin.';
-          }
-          if (currentPage === 'portfolio') {
-            return lang === 'ar'
-              ? 'استعرض معرض أعمال ومشاريع علاء ريكلام المنفذة في اللوحات الإعلانية المضيئة، الحروف البارزة، تغليف السيارات والمطبوعات التجارية في تركيا.'
-              : 'Alaa Reklam tarafından tamamlanan ışıklı tabela, kutu harf, araç giydirme ve kurumsal baskı projelerimizi inceleyin.';
-          }
-          if (currentPage === 'about') {
-            return lang === 'ar'
-              ? 'تعرف على مطبعة ومصنع علاء ريكلام في مرسين منذ 1997 — خبرة في الطباعة التجارية، اللوحات الإعلانية، والتغليف بأحدث التقنيات.'
-              : '1997’den beri Mersin’de hizmet veren Alaa Reklam matbaa ve tabela fabrikasını yakından tanıyın.';
-          }
-          if (currentPage === 'contact') {
-            return lang === 'ar'
-              ? 'تواصل مع فريق علاء ريكلام في مرسين لطلبات الطباعة واللوحات الإعلانية وعروض الأسعار الفورية عبر الهاتف، الواتساب، أو النموذج المباشر.'
-              : 'Baskı, tabela ve hızlı fiyat teklifi için Mersin Alaa Reklam ekibiyle telefon, WhatsApp veya iletişim formu üzerinden ulaşın.';
-          }
-          if (currentPage === 'faq') {
-            return lang === 'ar'
-              ? 'إجابات شاملة حول تجهيز ملفات الطباعة، مدة التنفيذ، الشحن لجميع ولايات تركيا، الفواتير الرسمية، وضمان الجودة في علاء ريكلام.'
-              : 'Baskı dosyası hazırlama, üretim süresi, Türkiye geneli kargo, e-fatura ve kalite garantisi hakkında sıkça sorulan sorular.';
-          }
-          if (currentPage === 'landing' || currentPage === 'promo') {
-            return lang === 'ar'
-              ? 'عروض وباقات الطباعة واللوحات الإعلانية الخاصة بالشركات والمطاعم والمتاجر بأسعار المصنع المباشرة من علاء ريكلام.'
-              : 'İşletmeler, restoranlar ve mağazalar için özel baskı ve tabela kampanyaları doğrudan fabrika fiyatlarıyla.';
-          }
-          if (currentPage === 'legal-page') {
-            if (activeLegalTab === 'privacy' || activeLegalTab === 'kvkk') {
-              return lang === 'ar'
-                ? 'سياسة الخصوصية وحماية البيانات الشخصية (KVKK) في متجر علاء ريكلام، وحقوقك في إدارة وحذف بياناتك.'
-                : 'Alaa Reklam gizlilik politikası, KVKK aydınlatma metni ve kişisel veri haklarınız.';
-            }
-            if (activeLegalTab === 'cookies') {
-              return lang === 'ar'
-                ? 'سياسة ملفات تعريف الارتباط (الكوكيز) وكيفية التحكم في تفضيلات التتبع والتحليلات في منصة علاء ريكلام.'
-                : 'Alaa Reklam çerez politikası ve çerez tercihlerinizi nasıl yönetebileceğiniz hakkında detaylı bilgi.';
-            }
-            if (activeLegalTab === 'terms' || activeLegalTab === 'sales' || activeLegalTab === 'pre') {
-              return lang === 'ar'
-                ? 'شروط الاستخدام وعقد البيع عن بعد والمعلومات الأولية لطلبات الطباعة والتصميم في علاء ريكلام وفق القانون التركي.'
-                : 'Alaa Reklam kullanım koşulları, mesafeli satış sözleşmesi ve ön bilgilendirme formu.';
-            }
-            if (activeLegalTab === 'return' || activeLegalTab === 'delivery' || activeLegalTab === 'payment') {
-              return lang === 'ar'
-                ? 'سياسة الشحن والتوصيل والدفع الآمن والاسترجاع وإعادة الطباعة المضمونة في مطبعة علاء ريكلام.'
-                : 'Alaa Reklam kargo teslimat koşulları, güvenli ödeme yöntemleri ve iade/yeniden baskı garantisi.';
-            }
-          }
-          return undefined;
-        })()}
+        title={seoMeta.title}
+        description={seoMeta.description}
         type={currentPage === 'product-detail' ? 'product' : 'website'}
         productObj={activeProduct}
         price={activeProduct?.price}
@@ -2974,6 +2752,10 @@ const initAnalyticsIfAllowed = () => {
                 }
                 setIsQuoteModalOpen(true);
               }}
+              onCategoryClick={(catId) => {
+                setTargetCategory(catId);
+                handlePageChange('shop');
+              }}
               siteConfig={siteConfig}
             />
 
@@ -3045,24 +2827,26 @@ const initAnalyticsIfAllowed = () => {
           </>
         )}
 
-        {currentPage === 'shop' && (
-          <ShopSection 
-            lang={lang} 
-            addToCart={addToCart} 
-            selectedCategory={targetCategory} 
-            setSelectedCategory={setTargetCategory}
-            onOpenModal={handleOpenProductDetail}
-            onOpenOptionModal={setQuickAddProduct}
-            favorites={favorites}
-            toggleFavorite={toggleFavorite}
-            searchQuery={searchQuery}
-            setSearchQuery={setSearchQuery}
-            currentUser={currentUser}
-            onOpenAISearch={(q?: string) => {
-              setAiSearchInitialQuery(q || searchQuery || '');
-              setIsAISearchOpen(true);
-            }}
-          />
+        {(currentPage === 'shop' || (currentPage === 'product-detail' && previousPage === 'shop')) && (
+          <div className={currentPage === 'shop' ? 'block' : 'hidden'}>
+            <ShopSection 
+              lang={lang} 
+              addToCart={addToCart} 
+              selectedCategory={targetCategory} 
+              setSelectedCategory={setTargetCategory}
+              onOpenModal={handleOpenProductDetail}
+              onOpenOptionModal={setQuickAddProduct}
+              favorites={favorites}
+              toggleFavorite={toggleFavorite}
+              searchQuery={searchQuery}
+              setSearchQuery={setSearchQuery}
+              currentUser={currentUser}
+              onOpenAISearch={(q?: string) => {
+                setAiSearchInitialQuery(q || searchQuery || '');
+                setIsAISearchOpen(true);
+              }}
+            />
+          </div>
         )}
         
         {currentPage === 'ai-chat' && (
@@ -3367,19 +3151,21 @@ const initAnalyticsIfAllowed = () => {
         />
       )}
 
-      {/* Global AI Smart Search Engine Modal */}
-      <React.Suspense fallback={null}>
-        <SmartAISearchModal
-          isOpen={isAISearchOpen}
-          onClose={() => setIsAISearchOpen(false)}
-          lang={lang}
-          setPage={handlePageChange}
-          setSelectedCategory={setTargetCategory}
-          setSearchQuery={setSearchQuery}
-          addToCart={addToCart}
-          initialQuery={aiSearchInitialQuery}
-        />
-      </React.Suspense>
+      {/* Global AI Smart Search Engine Modal (Lazy-loaded strictly on demand) */}
+      {isAISearchOpen && (
+        <React.Suspense fallback={null}>
+          <SmartAISearchModal
+            isOpen={isAISearchOpen}
+            onClose={() => setIsAISearchOpen(false)}
+            lang={lang}
+            setPage={handlePageChange}
+            setSelectedCategory={setTargetCategory}
+            setSearchQuery={setSearchQuery}
+            addToCart={addToCart}
+            initialQuery={aiSearchInitialQuery}
+          />
+        </React.Suspense>
+      )}
 
       {/* Global AI Image Studio Modal */}
       {isAIImageStudioOpen && (
@@ -3467,321 +3253,7 @@ const initAnalyticsIfAllowed = () => {
         </React.Suspense>
       )}
 
-      {/* 📝 First-Time Supplementary Profile Details Modal (Disabled in favor of CompleteProfileModal) */}
-      {false && currentUser && currentUser.isNewUser && (
-        <div className="fixed inset-0 bg-slate-900/80 backdrop-blur-md z-[9999] flex items-center justify-center p-4 animate-fade-in font-sans">
-          <div className="bg-white rounded-3xl border border-slate-200/95 shadow-2xl p-5 md:p-8 max-w-xl w-full my-4 space-y-5 animate-scale-up max-h-[90vh] overflow-y-auto custom-scrollbar text-start">
-            
-            {/* Header */}
-            <div className="text-center space-y-2 border-b border-slate-100 pb-4">
-              <div className="w-14 h-14 bg-orange-50 text-orange-600 rounded-2xl flex items-center justify-center text-2xl mx-auto border border-orange-100 shadow-xs">
-                <i className="fas fa-user"></i>
-              </div>
-              <h2 className="text-xl md:text-2xl font-black text-slate-900 tracking-tight">
-                {lang === 'ar' ? 'استكمال بيانات الحساب' : 'Profil Bilgilerini Tamamla'}
-              </h2>
-              <p className="text-slate-500 text-xs leading-relaxed max-w-md mx-auto">
-                {lang === 'ar' 
-                  ? 'مرحباً بك! يرجى إدخال بياناتك الأساسية لنتمكن من شحن طلباتك وتسهيل التواصل معك وتفعيل الميزات الفاخرة.' 
-                  : 'Hoş geldiniz! Siparişlerinizin sorunsuz teslim edilmesi ve hizmetlerimizden yararlanabilmeniz için lütfen bilgilerinizi doldurun.'}
-              </p>
-            </div>
 
-            {/* Error & Success Messages */}
-            {subSuccessMsg && (
-              <div className="p-3 bg-emerald-50 border border-emerald-100 rounded-xl text-emerald-800 text-[11px] font-bold leading-relaxed flex items-start gap-2 animate-fade-in">
-                <i className="fas fa-check-circle text-emerald-500 text-xs mt-0.5 shrink-0"></i>
-                <span>{subSuccessMsg}</span>
-              </div>
-            )}
-
-            {subErrorMsg && (
-              <div className="p-3 bg-rose-50 border border-rose-100 rounded-xl text-rose-800 text-[11px] font-bold leading-relaxed flex items-start gap-2 animate-fade-in">
-                <i className="fas fa-exclamation-circle text-rose-500 text-xs mt-0.5 shrink-0"></i>
-                <span>{subErrorMsg}</span>
-              </div>
-            )}
-
-            {/* Form */}
-            <form onSubmit={handleSaveSupplementaryData} className="space-y-4">
-              
-              {/* Name & LastName */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-slate-700 font-bold mb-1 text-xs">
-                    {lang === 'ar' ? 'الاسم الأول:' : 'Adı:'}
-                  </label>
-                  <div className="relative">
-                    <span className="absolute inset-y-0 left-0 ps-3.5 flex items-center text-slate-400">
-                      <i className="fas fa-user text-[11px]"></i>
-                    </span>
-                    <input
-                      type="text"
-                      required
-                      placeholder={lang === 'ar' ? 'أحمد' : 'Ahmet'}
-                      value={subName}
-                      onChange={(e) => setSubName(e.target.value)}
-                      className="w-full bg-slate-50 border border-slate-200 rounded-xl py-2.5 ps-9 pe-3 outline-none focus:border-orange-600 focus:bg-white focus:ring-1 focus:ring-orange-600 transition text-xs text-slate-800"
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-slate-700 font-bold mb-1 text-xs">
-                    {lang === 'ar' ? 'الكنية / اسم العائلة:' : 'Soyadı:'}
-                  </label>
-                  <div className="relative">
-                    <span className="absolute inset-y-0 left-0 ps-3.5 flex items-center text-slate-400">
-                      <i className="fas fa-user text-[11px]"></i>
-                    </span>
-                    <input
-                      type="text"
-                      required
-                      placeholder={lang === 'ar' ? 'الجاسم' : 'Yılmaz'}
-                      value={subLastName}
-                      onChange={(e) => setSubLastName(e.target.value)}
-                      className="w-full bg-slate-50 border border-slate-200 rounded-xl py-2.5 ps-9 pe-3 outline-none focus:border-orange-600 focus:bg-white focus:ring-1 focus:ring-orange-600 transition text-xs text-slate-800"
-                    />
-                  </div>
-                </div>
-              </div>
-
-              {/* Email Address */}
-              <div>
-                <label className="block text-slate-700 font-bold mb-1 text-xs">
-                  {lang === 'ar' ? 'البريد الإلكتروني:' : 'E-posta Adresi:'}
-                </label>
-                <div className="relative">
-                  <span className="absolute inset-y-0 left-0 ps-3.5 flex items-center text-slate-400">
-                    <i className="fas fa-envelope text-[11px]"></i>
-                  </span>
-                  <input
-                    type="email"
-                    required
-                    placeholder="your.email@example.com"
-                    value={subEmail}
-                    onChange={(e) => setSubEmail(e.target.value)}
-                    className="w-full bg-slate-50 border border-slate-200 rounded-xl py-2.5 ps-9 pe-3 outline-none focus:border-orange-600 focus:bg-white focus:ring-1 focus:ring-orange-600 transition text-xs text-slate-800"
-                  />
-                </div>
-              </div>
-
-              {/* Phone & Invoice Type */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-slate-700 font-bold mb-1 text-xs">
-                    {lang === 'ar' ? 'رقم الهاتف (واتساب للتنبيهات):' : 'Telefon Numarası (WhatsApp):'}
-                  </label>
-                  <div className="relative">
-                    <span className="absolute inset-y-0 left-0 ps-3.5 flex items-center text-slate-400">
-                      <i className="fas fa-phone text-[11px]"></i>
-                    </span>
-                    <input
-                      type="tel"
-                      required
-                      placeholder="05xxxxxxxxx"
-                      value={subPhone}
-                      onChange={(e) => setSubPhone(e.target.value)}
-                      className="w-full bg-slate-50 border border-slate-200 rounded-xl py-2.5 ps-9 pe-3 outline-none focus:border-orange-600 focus:bg-white focus:ring-1 focus:ring-orange-600 transition text-xs font-mono text-slate-800"
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-slate-700 font-bold mb-1 text-xs">
-                    {lang === 'ar' ? 'نوع الفاتورة:' : 'Fatura Türü:'}
-                  </label>
-                  <select
-                    value={subInvoiceType}
-                    onChange={(e) => setSubInvoiceType(e.target.value as any)}
-                    className="w-full bg-slate-50 border border-slate-200 rounded-xl py-2.5 px-3 outline-none focus:border-orange-600 focus:bg-white transition text-xs text-slate-800"
-                  >
-                    <option value="individual">{lang === 'ar' ? 'فردي' : 'Bireysel'}</option>
-                    <option value="commercial">{lang === 'ar' ? 'شركة / تجاري' : 'Kurumsal / Şirket'}</option>
-                  </select>
-                </div>
-              </div>
-
-              {/* City, Region, District & Neighborhood */}
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-                <div>
-                  <label className="block text-slate-700 font-bold mb-1 text-xs">
-                    {lang === 'ar' ? 'المدينة:' : 'Şehir:'}
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    placeholder={lang === 'ar' ? 'مثال: إسطنبول' : 'Örn: İstanbul'}
-                    value={subCity}
-                    onChange={(e) => setSubCity(e.target.value)}
-                    className="w-full bg-slate-50 border border-slate-200 rounded-xl py-2.5 px-3 outline-none focus:border-orange-600 focus:bg-white transition text-xs text-slate-800"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-slate-700 font-bold mb-1 text-xs">
-                    {lang === 'ar' ? 'المنطقة:' : 'Bölge:'}
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    placeholder={lang === 'ar' ? 'مثال: مرمرة' : 'Örn: Marmara'}
-                    value={subRegion}
-                    onChange={(e) => setSubRegion(e.target.value)}
-                    className="w-full bg-slate-50 border border-slate-200 rounded-xl py-2.5 px-3 outline-none focus:border-orange-600 focus:bg-white transition text-xs text-slate-800"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-slate-700 font-bold mb-1 text-xs">
-                    {lang === 'ar' ? 'المقاطعة:' : 'İlçe:'}
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    placeholder={lang === 'ar' ? 'مثال: شيشلي' : 'Örn: Şişli'}
-                    value={subDistrict}
-                    onChange={(e) => setSubDistrict(e.target.value)}
-                    className="w-full bg-slate-50 border border-slate-200 rounded-xl py-2.5 px-3 outline-none focus:border-orange-600 focus:bg-white transition text-xs text-slate-800"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-slate-700 font-bold mb-1 text-xs">
-                    {lang === 'ar' ? 'الحي:' : 'Mahalle:'}
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    placeholder={lang === 'ar' ? 'مثال: حي الفاتح' : 'Örn: Fatih Mah.'}
-                    value={subNeighborhood}
-                    onChange={(e) => setSubNeighborhood(e.target.value)}
-                    className="w-full bg-slate-50 border border-slate-200 rounded-xl py-2.5 px-3 outline-none focus:border-orange-600 focus:bg-white transition text-xs text-slate-800"
-                  />
-                </div>
-              </div>
-
-              {/* Geolocation Button and Address Textarea */}
-              <div className="border-t border-slate-100 pt-3">
-                <div className="flex justify-between items-center mb-1">
-                  <label className="block text-slate-700 font-bold text-xs">
-                    {lang === 'ar' ? 'عنوان التسليم بالتفصيل:' : 'Detaylı Teslimat Adresi:'}
-                  </label>
-                  
-                  {/* Locate Me Button using Geolocation API */}
-                  <button
-                    type="button"
-                    onClick={handleAutoLocateSub}
-                    disabled={isLocatingSub}
-                    className="text-[10px] font-extrabold text-orange-600 hover:text-orange-700 flex items-center gap-1 bg-orange-50 hover:bg-orange-100/80 px-2.5 py-1 rounded-lg transition active:scale-95 disabled:opacity-70 shrink-0"
-                  >
-                    {isLocatingSub ? (
-                      <>
-                        <i className="fas fa-spinner animate-spin"></i>
-                        <span>{lang === 'ar' ? 'جاري التحديد...' : 'Belirleniyor...'}</span>
-                      </>
-                    ) : (
-                      <>
-                        <i className="fas fa-crosshairs text-[11px]"></i>
-                        <span>{lang === 'ar' ? 'تحديد موقعي التلقائي' : 'Konumumu Bul'}</span>
-                      </>
-                    )}
-                  </button>
-                </div>
-                <div className="relative">
-                  <span className="absolute top-3 left-3 text-slate-400">
-                    <i className="fas fa-map-marker-alt text-xs"></i>
-                  </span>
-                  <textarea
-                    required
-                    rows={2}
-                    placeholder={lang === 'ar' ? 'اسم الشارع، رقم البناء، الطابق، المحلة...' : 'Mahalle, Sokak, Bina No, Daire No...'}
-                    value={subAddress}
-                    onChange={(e) => setSubAddress(e.target.value)}
-                    className="w-full bg-slate-50 border border-slate-200 rounded-xl py-2.5 ps-9 pe-3 outline-none focus:border-orange-600 focus:bg-white focus:ring-1 focus:ring-orange-600 transition text-xs text-slate-800 resize-none"
-                  />
-                </div>
-              </div>
-
-              {/* Industry Selection */}
-              <div>
-                <label className="block text-slate-700 font-bold mb-1 text-xs">
-                  {lang === 'ar' ? 'مجال العمل / النشاط التجاري:' : 'Sektör / Faaliyet Alanı:'}
-                </label>
-                <select
-                  value={subIndustry}
-                  onChange={(e) => setSubIndustry(e.target.value)}
-                  className="w-full bg-slate-50 border border-slate-200 rounded-xl py-2.5 px-3 outline-none focus:border-orange-600 focus:bg-white transition text-xs text-slate-800"
-                >
-                  <option value="">{lang === 'ar' ? '-- اختر مجال العمل --' : '-- Sektör Seçiniz --'}</option>
-                  {(lang === 'ar' 
-                    ? ['مطاعم ومقاهي', 'متاجر تجزئة وبوتيك', 'شركات إعلانية وتسويق', 'مكاتب تجارية وعقارات', 'طبية وعيادات', 'صالونات تجميل وحلاقة', 'أخرى']
-                    : ['Restoran & Kafe', 'Mağaza & Butik', 'Reklam & Pazarlama', 'Emlak & Ofis', 'Sağlık & Medikal', 'Güzellik & Kuaför', 'Diğer']
-                  ).map((ind, i) => (
-                    <option key={i} value={ind}>{ind}</option>
-                  ))}
-                </select>
-              </div>
-
-              {/* Notification Toggle (WhatsApp) */}
-              <div className="flex items-center justify-between p-3 bg-slate-50 border border-slate-100 rounded-xl mt-1">
-                <div className="text-start pe-2">
-                  <span className="text-[11px] font-bold text-slate-800 block">
-                    {lang === 'ar' ? 'تفعيل إشعارات واتساب الفورية' : 'WhatsApp Bildirimlerini Etkinleştir'}
-                  </span>
-                  <span className="text-[11px] text-slate-400 mt-0.5 block leading-snug">
-                    {lang === 'ar' ? 'تنبيهك مباشرة بتغيرات حالة التصميم والطباعة والشحن.' : 'Tasarım, baskı ve kargo güncellemelerini anında öğrenin.'}
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setSubNotificationsEnabled(!subNotificationsEnabled)}
-                  className={`w-11 h-6 rounded-full transition-colors duration-300 relative focus:outline-none shrink-0 ${subNotificationsEnabled ? 'bg-emerald-600' : 'bg-slate-300'}`}
-                >
-                  <span className={`w-4 h-4 bg-white rounded-full absolute top-1 transition-transform duration-300 ${lang === 'ar' ? (subNotificationsEnabled ? 'left-1' : 'left-6') : (subNotificationsEnabled ? 'right-1' : 'right-6')}`} />
-                </button>
-              </div>
-
-              {/* Actions */}
-              <div className="flex flex-col sm:flex-row gap-3 pt-3 border-t border-slate-100">
-                {/* Logout / Cancel button */}
-                <button
-                  type="button"
-                  onClick={handleCancelSupplementaryData}
-                  disabled={isSubmittingSubForm}
-                  className="sm:w-1/3 bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold py-3 px-4 rounded-xl transition text-center text-xs flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 shrink-0"
-                >
-                  <i className="fas fa-sign-out-alt text-xs"></i>
-                  <span>{lang === 'ar' ? 'تسجيل الخروج' : 'Çıkış Yap'}</span>
-                </button>
-
-                {/* Submit button */}
-                <button
-                  type="submit"
-                  disabled={isSubmittingSubForm}
-                  className="flex-1 bg-slate-900 hover:bg-slate-900 text-white font-black py-3 px-5 rounded-xl transition text-center text-xs flex items-center justify-center gap-2 shadow-md disabled:opacity-75 cursor-pointer"
-                >
-                  {isSubmittingSubForm ? (
-                    <>
-                      <svg className="animate-spin h-4 w-4 text-white" fill="none" viewBox="0 0 24 24">
-                        <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                        <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-                      </svg>
-                      <span>{lang === 'ar' ? 'جاري الحفظ والتهيئة...' : 'Kaydediliyor...'}</span>
-                    </>
-                  ) : (
-                    <>
-                      <i className="fas fa-save"></i>
-                      <span>{lang === 'ar' ? 'حفظ وتفعيل الحساب الفاخر' : 'Kaydet ve Devam Et'}</span>
-                    </>
-                  )}
-                </button>
-              </div>
-
-            </form>
-          </div>
-        </div>
-      )}
 
 
 
@@ -4037,14 +3509,18 @@ const initAnalyticsIfAllowed = () => {
         </React.Suspense>
       )}
 
-      {/* 4-Layout Profile Switcher Modal */}
-      <LayoutProfileSwitcher
-        isOpen={isLayoutSwitcherOpen}
-        onClose={() => setIsLayoutSwitcherOpen(false)}
-        lang={lang}
-        currentLayout={layoutProfile}
-        onChangeLayout={(l) => setLayoutProfile(l)}
-      />
+      {/* 4-Layout Profile Switcher Modal (Lazy-loaded strictly on demand) */}
+      {isLayoutSwitcherOpen && (
+        <React.Suspense fallback={null}>
+          <LayoutProfileSwitcher
+            isOpen={isLayoutSwitcherOpen}
+            onClose={() => setIsLayoutSwitcherOpen(false)}
+            lang={lang}
+            currentLayout={layoutProfile}
+            onChangeLayout={(l) => setLayoutProfile(l)}
+          />
+        </React.Suspense>
+      )}
 
       {/* 🎙️ Vapi.ai Voice AI Assistant Floating Widget (Deferred until browser idle; Storefront Only — hidden on Admin & Invoice) */}
       {isIdleWidgetsReady && !['admin', 'invoice'].includes(currentPage) && (

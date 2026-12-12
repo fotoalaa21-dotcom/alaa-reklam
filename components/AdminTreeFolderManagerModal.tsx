@@ -16,6 +16,7 @@ import {
 import {
   getCuratedSubFoldersForCategory,
   CuratedSubFolderMeta,
+  DIRECT_CATEGORY_MERGE_TARGET,
 } from '../utils/productFolderGrouping';
 
 export interface SheetCategoryStatsRow {
@@ -27,19 +28,67 @@ export interface SheetCategoryStatsRow {
   subCatName: string;
 }
 
+export type TreeChangeEvent =
+  | {
+      action: 'rename';
+      catId: number;
+      oldNameAr: string;
+      newNameAr: string;
+      umbrellaId: number;
+    }
+  | {
+      action: 'create';
+      catId: number;
+      newNameAr: string;
+      umbrellaId: number;
+    }
+  | {
+      action: 'merge_category';
+      sourceCatId: number;
+      sourceCatNameAr: string;
+      targetCatId: number;
+      targetCatNameAr: string;
+      keepAsSubFolder: boolean;
+      subFolderTitleAr?: string;
+    }
+  | {
+      action: 'rename_folder';
+      catId: number;
+      catNameAr: string;
+      folderId: string;
+      isCurated: boolean;
+      oldTitleAr: string;
+      newTitleAr: string;
+      newTitleTr?: string;
+    }
+  | {
+      action: 'merge_folder';
+      sourceCatId: number;
+      sourceCatNameAr: string;
+      sourceFolderId: string;
+      sourceIsCurated: boolean;
+      sourceTitleAr: string;
+      targetMode: 'folder' | 'direct_category' | 'other_category';
+      targetCatId: number;
+      targetCatNameAr: string;
+      targetFolderTitleAr?: string;
+    };
+
+interface UnifiedFolderDisplayItem {
+  id: string; // curated rule id OR `custom::${titleAr}`
+  titleAr: string;
+  titleTr: string;
+  isCurated: boolean;
+  count: number;
+}
+
 interface AdminTreeFolderGuideModalProps {
   isOpen: boolean;
   onClose: () => void;
   lang: Lang;
   rows: SheetCategoryStatsRow[];
   categoriesTick: number;
-  onTreeChanged: (info: {
-    action: 'rename' | 'create';
-    catId: number;
-    oldNameAr?: string;
-    newNameAr: string;
-    umbrellaId: number;
-  }) => void;
+  onTreeChanged: (info: TreeChangeEvent) => Promise<void> | void;
   onFilterToCategory?: (catId: number) => void;
   showToast: (msg: string, type?: 'success' | 'error' | 'info') => void;
 }
@@ -63,12 +112,31 @@ export const AdminTreeFolderGuideModal: React.FC<AdminTreeFolderGuideModalProps>
     5: true,
     6: true,
     7: true,
+    8: true,
   });
 
-  // Inline rename state
+  // Inline category rename state
   const [editingCatId, setEditingCatId] = useState<number | null>(null);
   const [editNameAr, setEditNameAr] = useState('');
   const [editNameTr, setEditNameTr] = useState('');
+
+  // Inline category merge state
+  const [mergingCatId, setMergingCatId] = useState<number | null>(null);
+  const [mergeTargetCatId, setMergeTargetCatId] = useState<number>(0);
+  const [mergeCatKeepAsFolder, setMergeCatKeepAsFolder] = useState<boolean>(false);
+
+  // Inline folder rename state
+  const [editingFolderKey, setEditingFolderKey] = useState<string | null>(null);
+  const [editFolderTitleAr, setEditFolderTitleAr] = useState('');
+  const [editFolderTitleTr, setEditFolderTitleTr] = useState('');
+
+  // Inline folder merge state
+  const [mergingFolderKey, setMergingFolderKey] = useState<string | null>(null);
+  const [folderMergeMode, setFolderMergeMode] = useState<'folder' | 'direct_category' | 'other_category'>('folder');
+  const [folderMergeTargetId, setFolderMergeTargetId] = useState<string>('');
+  const [folderMergeTargetCatId, setFolderMergeTargetCatId] = useState<number>(0);
+  const [folderMergeKeepNameInOtherCat, setFolderMergeKeepNameInOtherCat] = useState<boolean>(true);
+
   const [isSavingTree, setIsSavingTree] = useState(false);
 
   // Add new tree category state
@@ -83,24 +151,71 @@ export const AdminTreeFolderGuideModal: React.FC<AdminTreeFolderGuideModalProps>
   useEffect(() => {
     if (!isOpen) {
       setEditingCatId(null);
+      setMergingCatId(null);
+      setEditingFolderKey(null);
+      setMergingFolderKey(null);
       setShowAddForm(false);
     }
   }, [isOpen]);
 
-  // Count main products per category and per curated folder
-  const { catProductCounts, folderProductCounts } = useMemo(() => {
+  // Count main products per category and per folder (both curated & custom explicit `>` sub-folders)
+  const { catProductCounts, folderProductCounts, customFoldersByCat } = useMemo(() => {
     const cMap = new Map<number, number>();
     const fMap = new Map<string, number>();
+    const customByCat = new Map<number, Set<string>>();
+
     for (const r of rows) {
       if (r._deleted || r._kind !== 'product') continue;
       cMap.set(r._catId, (cMap.get(r._catId) || 0) + 1);
-      if (r._subFolderTitle) {
-        const key = `${r._catId}::${r._subFolderTitle}`;
+
+      let folderName = (r._subFolderTitle || '').trim();
+      if (!folderName && r.subCatName && r.subCatName.includes('>')) {
+        const primary = r.subCatName.split(/\s*[,،]\s*/)[0] || '';
+        const parts = primary.split('>').map((s) => s.trim()).filter(Boolean);
+        if (parts.length >= 2) {
+          folderName = parts[parts.length - 1];
+        }
+      }
+
+      if (folderName) {
+        const key = `${r._catId}::${folderName}`;
         fMap.set(key, (fMap.get(key) || 0) + 1);
+        if (!customByCat.has(r._catId)) customByCat.set(r._catId, new Set<string>());
+        customByCat.get(r._catId)!.add(folderName);
       }
     }
-    return { catProductCounts: cMap, folderProductCounts: fMap };
+    return { catProductCounts: cMap, folderProductCounts: fMap, customFoldersByCat: customByCat };
   }, [rows]);
+
+  // Build unified folder list per category (active curated folders + custom explicit sub-folders)
+  const getUnifiedFoldersForCategory = (catId: number): UnifiedFolderDisplayItem[] => {
+    const curated: CuratedSubFolderMeta[] = getCuratedSubFoldersForCategory(catId);
+    const items: UnifiedFolderDisplayItem[] = curated.map((f) => ({
+      id: f.id,
+      titleAr: f.titleAr,
+      titleTr: f.titleTr,
+      isCurated: true,
+      count: folderProductCounts.get(`${catId}::${f.titleAr}`) || 0,
+    }));
+
+    const seenTitles = new Set(items.map((i) => i.titleAr.trim().toLowerCase()));
+    const customSet = customFoldersByCat.get(catId);
+    if (customSet) {
+      customSet.forEach((title) => {
+        const norm = title.trim().toLowerCase();
+        if (!norm || seenTitles.has(norm)) return;
+        seenTitles.add(norm);
+        items.push({
+          id: `custom::${title}`,
+          titleAr: title,
+          titleTr: title,
+          isCurated: false,
+          count: folderProductCounts.get(`${catId}::${title}`) || 0,
+        });
+      });
+    }
+    return items;
+  };
 
   const categoriesByUmbrella = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -108,17 +223,17 @@ export const AdminTreeFolderGuideModal: React.FC<AdminTreeFolderGuideModalProps>
       const cats = CATEGORIES.filter((c) => {
         if (c.umbrellaId !== umb.umbrellaId) return false;
         if (!q) return true;
-        const curated = getCuratedSubFoldersForCategory(c.id);
+        const folders = getUnifiedFoldersForCategory(c.id);
         return (
           c.nameAr.toLowerCase().includes(q) ||
           c.nameTr.toLowerCase().includes(q) ||
           String(c.id) === q ||
-          curated.some((f) => f.titleAr.toLowerCase().includes(q) || f.titleTr.toLowerCase().includes(q))
+          folders.some((f) => f.titleAr.toLowerCase().includes(q) || f.titleTr.toLowerCase().includes(q))
         );
       });
       return { umbrella: umb, cats };
     }).filter((grp) => grp.cats.length > 0 || !q);
-  }, [search, categoriesTick]);
+  }, [search, categoriesTick, rows]);
 
   const handleCopyText = async (text: string, key: string) => {
     try {
@@ -165,6 +280,7 @@ export const AdminTreeFolderGuideModal: React.FC<AdminTreeFolderGuideModalProps>
     return { overrides: baseOverrides, custom: baseCustom };
   };
 
+  // 1) Rename Main Tree Category (synced across Firestore settings + all products + storefront)
   const handleSaveRename = async (cat: Category) => {
     const cleanAr = editNameAr.trim();
     const cleanTr = editNameTr.trim() || cat.nameTr;
@@ -208,23 +324,262 @@ export const AdminTreeFolderGuideModal: React.FC<AdminTreeFolderGuideModalProps>
       applyDynamicCategoriesToRuntime(nextOverrides, nextCustom);
       await saveCategoryOverridesToFirestore(nextOverrides, nextCustom);
 
-      onTreeChanged({
+      await onTreeChanged({
         action: 'rename',
         catId: cat.id,
         oldNameAr,
         newNameAr: cleanAr,
-        umbrellaId: cat.umbrellaId,
+        umbrellaId: cat.umbrellaId || 1,
       });
 
       setEditingCatId(null);
       showToast(
         lang === 'ar'
-          ? `✅ تم تعديل اسم الشجرة إلى «${cleanAr}» وتحديث جميع منتجاته في الجدول والمتجر!`
-          : `✅ Kategori adı «${cleanTr}» olarak güncellendi!`,
+          ? `✅ تم تعديل اسم القسم إلى «${cleanAr}» ومزامنته مع جميع المنتجات والمتجر فوراً!`
+          : `✅ Kategori adı «${cleanTr}» olarak güncellendi ve senkronize edildi!`,
         'success'
       );
     } catch (err: any) {
       showToast(err?.message || (lang === 'ar' ? 'تعذر حفظ تعديل اسم الشجرة' : 'Kaydedilemedi'), 'error');
+    } finally {
+      setIsSavingTree(false);
+    }
+  };
+
+  // 2) Merge Entire Main Category into another Target Category
+  const handleConfirmMergeCategory = async (sourceCat: Category) => {
+    if (!mergeTargetCatId || mergeTargetCatId === sourceCat.id) return;
+    const targetCat = CATEGORIES.find((c) => c.id === mergeTargetCatId);
+    if (!targetCat) return;
+
+    setIsSavingTree(true);
+    try {
+      const { overrides, custom } = await loadLatestTreeConfig();
+      const prevSource = overrides[sourceCat.id] || {};
+      const prevTarget = overrides[targetCat.id] || {};
+
+      const targetAliases = Array.isArray(prevTarget.aliases) ? [...prevTarget.aliases] : [];
+      const addTargetAlias = (txt: string) => {
+        const norm = normalizeCategoryAliasKey(txt);
+        if (norm && !targetAliases.some((a) => normalizeCategoryAliasKey(a) === norm)) {
+          targetAliases.push(txt);
+        }
+      };
+      addTargetAlias(sourceCat.nameAr);
+      if (sourceCat.nameTr) addTargetAlias(sourceCat.nameTr);
+      if (Array.isArray(prevSource.aliases)) {
+        prevSource.aliases.forEach(addTargetAlias);
+      }
+
+      const nextOverrides: Record<number, CategoryOverrideEntry> = {
+        ...overrides,
+        [sourceCat.id]: {
+          ...prevSource,
+          nameAr: sourceCat.nameAr,
+          nameTr: sourceCat.nameTr,
+          mergedIntoCatId: targetCat.id,
+        },
+        [targetCat.id]: {
+          ...prevTarget,
+          nameAr: prevTarget.nameAr || targetCat.nameAr,
+          nameTr: prevTarget.nameTr || targetCat.nameTr,
+          umbrellaId: targetCat.umbrellaId,
+          aliases: targetAliases,
+        },
+      };
+
+      const nextCustom = custom.filter((c) => c.id !== sourceCat.id);
+
+      applyDynamicCategoriesToRuntime(nextOverrides, nextCustom);
+      await saveCategoryOverridesToFirestore(nextOverrides, nextCustom);
+
+      await onTreeChanged({
+        action: 'merge_category',
+        sourceCatId: sourceCat.id,
+        sourceCatNameAr: sourceCat.nameAr,
+        targetCatId: targetCat.id,
+        targetCatNameAr: targetCat.nameAr,
+        keepAsSubFolder: mergeCatKeepAsFolder,
+        subFolderTitleAr: mergeCatKeepAsFolder ? sourceCat.nameAr : undefined,
+      });
+
+      setMergingCatId(null);
+      setMergeTargetCatId(0);
+      showToast(
+        lang === 'ar'
+          ? `🔀 تم دمج «${sourceCat.nameAr}» داخل «${targetCat.nameAr}» ونقل جميع المنتجات ومزامنة المتجر بنجاح!`
+          : `🔀 «${sourceCat.nameTr}» → «${targetCat.nameTr}» birleştirildi!`,
+        'success'
+      );
+    } catch (err: any) {
+      showToast(err?.message || (lang === 'ar' ? 'تعذر دمج القسم' : 'Birleştirme başarısız'), 'error');
+    } finally {
+      setIsSavingTree(false);
+    }
+  };
+
+  // 3) Rename Sub-Folder (Curated OR Custom) — synced everywhere!
+  const handleSaveFolderRename = async (cat: Category, folder: UnifiedFolderDisplayItem) => {
+    const cleanAr = editFolderTitleAr.trim();
+    const cleanTr = editFolderTitleTr.trim() || folder.titleTr || cleanAr;
+    if (!cleanAr) return;
+    if (cleanAr === folder.titleAr && cleanTr === folder.titleTr) {
+      setEditingFolderKey(null);
+      return;
+    }
+
+    setIsSavingTree(true);
+    try {
+      const { overrides, custom } = await loadLatestTreeConfig();
+      const prevCatEntry = overrides[cat.id] || {};
+      const prevFolderOverrides = { ...(prevCatEntry.folderOverrides || {}) };
+
+      if (folder.isCurated) {
+        prevFolderOverrides[folder.id] = {
+          ...(prevFolderOverrides[folder.id] || {}),
+          titleAr: cleanAr,
+          titleTr: cleanTr,
+        };
+      } else {
+        // Store mapping for old custom folder name so any stale references resolve to the new title too
+        prevFolderOverrides[`custom::${folder.titleAr}`] = {
+          ...(prevFolderOverrides[`custom::${folder.titleAr}`] || {}),
+          titleAr: cleanAr,
+          titleTr: cleanTr,
+        };
+        // Also ensure the new title itself has clean metadata (and isn't accidentally hidden/merged from an earlier op)
+        if (prevFolderOverrides[`custom::${cleanAr}`]) {
+          delete prevFolderOverrides[`custom::${cleanAr}`];
+        }
+      }
+
+      const nextOverrides: Record<number, CategoryOverrideEntry> = {
+        ...overrides,
+        [cat.id]: {
+          ...prevCatEntry,
+          folderOverrides: prevFolderOverrides,
+        },
+      };
+
+      applyDynamicCategoriesToRuntime(nextOverrides, custom);
+      await saveCategoryOverridesToFirestore(nextOverrides, custom);
+
+      await onTreeChanged({
+        action: 'rename_folder',
+        catId: cat.id,
+        catNameAr: cat.nameAr,
+        folderId: folder.id,
+        isCurated: folder.isCurated,
+        oldTitleAr: folder.titleAr,
+        newTitleAr: cleanAr,
+        newTitleTr: cleanTr,
+      });
+
+      setEditingFolderKey(null);
+      showToast(
+        lang === 'ar'
+          ? `✅ تم تعديل اسم المجلد إلى «${cleanAr}» ومزامنته في الجدول والمتجر وقاعدة البيانات!`
+          : `✅ Klasör adı «${cleanTr}» olarak güncellendi ve senkronize edildi!`,
+        'success'
+      );
+    } catch (err: any) {
+      showToast(err?.message || (lang === 'ar' ? 'تعذر تعديل اسم المجلد' : 'Klasör adı güncellenemedi'), 'error');
+    } finally {
+      setIsSavingTree(false);
+    }
+  };
+
+  // 4) Merge Sub-Folder (into another folder in same cat, dissolve into parent cat, OR move into another cat)
+  const handleConfirmMergeFolder = async (
+    cat: Category,
+    sourceFolder: UnifiedFolderDisplayItem,
+    siblingFolders: UnifiedFolderDisplayItem[]
+  ) => {
+    setIsSavingTree(true);
+    try {
+      const { overrides, custom } = await loadLatestTreeConfig();
+      const prevCatEntry = overrides[cat.id] || {};
+      const prevFolderOverrides = { ...(prevCatEntry.folderOverrides || {}) };
+      const sourceOverrideKey = sourceFolder.isCurated ? sourceFolder.id : `custom::${sourceFolder.titleAr}`;
+
+      let targetCat = cat;
+      let targetFolderTitleAr: string | undefined = undefined;
+
+      if (folderMergeMode === 'folder') {
+        const targetSibling = siblingFolders.find((f) => f.id === folderMergeTargetId && f.id !== sourceFolder.id);
+        if (!targetSibling) {
+          showToast(lang === 'ar' ? 'اختر المجلد الهدف أولاً' : 'Hedef klasörü seçin', 'error');
+          setIsSavingTree(false);
+          return;
+        }
+        targetFolderTitleAr = targetSibling.titleAr;
+        prevFolderOverrides[sourceOverrideKey] = {
+          ...(prevFolderOverrides[sourceOverrideKey] || {}),
+          mergedIntoFolderId: targetSibling.id,
+          mergedIntoTitleAr: targetSibling.titleAr,
+        };
+      } else if (folderMergeMode === 'direct_category') {
+        targetFolderTitleAr = undefined;
+        prevFolderOverrides[sourceOverrideKey] = {
+          ...(prevFolderOverrides[sourceOverrideKey] || {}),
+          mergedIntoFolderId: DIRECT_CATEGORY_MERGE_TARGET,
+          mergedIntoTitleAr: '',
+        };
+      } else if (folderMergeMode === 'other_category') {
+        const otherCat = CATEGORIES.find((c) => c.id === folderMergeTargetCatId && c.id !== cat.id);
+        if (!otherCat) {
+          showToast(lang === 'ar' ? 'اختر القسم الهدف أولاً' : 'Hedef kategoriyi seçin', 'error');
+          setIsSavingTree(false);
+          return;
+        }
+        targetCat = otherCat;
+        targetFolderTitleAr = folderMergeKeepNameInOtherCat ? sourceFolder.titleAr : undefined;
+        // Hide/dissolve the emptied folder inside the old category so it doesn't linger empty
+        prevFolderOverrides[sourceOverrideKey] = {
+          ...(prevFolderOverrides[sourceOverrideKey] || {}),
+          mergedIntoFolderId: DIRECT_CATEGORY_MERGE_TARGET,
+          mergedIntoCatId: otherCat.id,
+          hidden: true,
+        };
+      }
+
+      const nextOverrides: Record<number, CategoryOverrideEntry> = {
+        ...overrides,
+        [cat.id]: {
+          ...prevCatEntry,
+          folderOverrides: prevFolderOverrides,
+        },
+      };
+
+      applyDynamicCategoriesToRuntime(nextOverrides, custom);
+      await saveCategoryOverridesToFirestore(nextOverrides, custom);
+
+      await onTreeChanged({
+        action: 'merge_folder',
+        sourceCatId: cat.id,
+        sourceCatNameAr: cat.nameAr,
+        sourceFolderId: sourceFolder.id,
+        sourceIsCurated: sourceFolder.isCurated,
+        sourceTitleAr: sourceFolder.titleAr,
+        targetMode: folderMergeMode,
+        targetCatId: targetCat.id,
+        targetCatNameAr: targetCat.nameAr,
+        targetFolderTitleAr,
+      });
+
+      setMergingFolderKey(null);
+      setFolderMergeTargetId('');
+      setFolderMergeTargetCatId(0);
+      showToast(
+        lang === 'ar'
+          ? folderMergeMode === 'direct_category'
+            ? `🔀 تم فك المجلد «${sourceFolder.titleAr}» ودمج منتجاته مباشرة داخل «${cat.nameAr}» ومزامنة المتجر!`
+            : `🔀 تم دمج المجلد «${sourceFolder.titleAr}» داخل «${targetFolderTitleAr ? `${targetCat.nameAr} > ${targetFolderTitleAr}` : targetCat.nameAr}» ومزامنة جميع المنتجات!`
+          : `🔀 Klasör başarıyla birleştirildi ve senkronize edildi!`,
+        'success'
+      );
+    } catch (err: any) {
+      showToast(err?.message || (lang === 'ar' ? 'تعذر دمج المجلد' : 'Klasör birleştirilemedi'), 'error');
     } finally {
       setIsSavingTree(false);
     }
@@ -283,7 +638,7 @@ export const AdminTreeFolderGuideModal: React.FC<AdminTreeFolderGuideModalProps>
       applyDynamicCategoriesToRuntime(nextOverrides, nextCustom);
       await saveCategoryOverridesToFirestore(nextOverrides, nextCustom);
 
-      onTreeChanged({
+      await onTreeChanged({
         action: 'create',
         catId: newId,
         newNameAr: cleanAr,
@@ -327,12 +682,12 @@ export const AdminTreeFolderGuideModal: React.FC<AdminTreeFolderGuideModalProps>
             </div>
             <div className="min-w-0">
               <h2 className="text-base font-black truncate">
-                {lang === 'ar' ? 'دليل وتعديل أسماء الشجرة والمجلدات الفرعية' : 'Mağaza Kategori Ağacı & Klasör Rehberi'}
+                {lang === 'ar' ? 'دليل وتعديل ودمج الشجرة والمجلدات الفرعية' : 'Mağaza Kategori Ağacı & Klasör Yönetimi'}
               </h2>
               <p className="text-xs text-slate-300 mt-0.5">
                 {lang === 'ar'
-                  ? 'هنا تجد جميع أسماء الشجرة المعتمدة والمجلدات الخاصة بها — يمكنك تعديل أي اسم شجرة أو إضافة شجرة جديدة أو نسخ المسار الجاهز للإكسل.'
-                  : 'Tüm resmi kategori isimlerini ve alt klasörleri buradan görüntüleyip düzenleyebilirsiniz.'}
+                  ? 'أي تعديل اسم أو دمج لقسم أو مجلد هنا يتزامن تلقائياً مع جميع المنتجات والجدول وقاعدة البيانات وواجهة المتجر فوراً.'
+                  : 'Kategori veya alt klasör adı değişiklikleri ve birleştirmeler tüm ürünlerle ve mağazayla anında senkronize olur.'}
               </p>
             </div>
           </div>
@@ -350,21 +705,21 @@ export const AdminTreeFolderGuideModal: React.FC<AdminTreeFolderGuideModalProps>
           <div className="flex flex-wrap items-center justify-between gap-2 bg-blue-50/80 border border-blue-200 rounded-xl px-3.5 py-2 text-xs text-blue-950">
             <div className="flex items-center gap-2 flex-wrap">
               <span className="font-black text-blue-800">
-                <i className="fas fa-circle-info ms-1"></i>
-                {lang === 'ar' ? 'قاعدة عمود «القسم الفرعي»:' : 'Alt Kategori Sütunu Kuralı:'}
+                <i className="fas fa-arrows-rotate ms-1"></i>
+                {lang === 'ar' ? 'مزامنة شاملة فورية:' : 'Anlık Tam Senkronizasyon:'}
               </span>
               <span className="px-2 py-0.5 rounded-md bg-slate-800 text-white font-bold text-[11px]">
                 🌳 اسم الشجرة
               </span>
               <span className="font-black text-slate-400">&gt;</span>
               <span className="px-2 py-0.5 rounded-md bg-orange-100 text-orange-900 border border-orange-300 font-bold text-[11px]">
-                📂 اسم المجلد (اختياري)
+                📂 اسم المجلد (تعديل + دمج)
               </span>
             </div>
             <span className="text-[11px] font-semibold text-blue-800">
               {lang === 'ar'
-                ? '💡 انقر مرتين على أي خلية في عمود «القسم الفرعي» لاختيار الشجرة والمجلد بدون كتابة يدوية!'
-                : '💡 Manuel yazmak yerine Alt Kategori hücresine çift tıklayarak seçin!'}
+                ? '💡 التعديل والدمج يحدّث كل الأقسام والمنتجات تلقائياً بدون إعادة رفع الإكسل!'
+                : '💡 Değişiklikler tüm ürünlere ve mağazaya otomatik yansır!'}
             </span>
           </div>
 
@@ -398,7 +753,7 @@ export const AdminTreeFolderGuideModal: React.FC<AdminTreeFolderGuideModalProps>
             >
               <div className="sm:col-span-4">
                 <label className="block text-[11px] font-black text-slate-700 mb-1">
-                  {lang === 'ar' ? 'اختر المظلة الرئيسية (1 - 7)' : 'Ana Grup (1 - 7)'}
+                  {lang === 'ar' ? 'اختر المظلة الرئيسية (1 - 8)' : 'Ana Grup (1 - 8)'}
                 </label>
                 <select
                   value={newUmbrellaId}
@@ -452,7 +807,7 @@ export const AdminTreeFolderGuideModal: React.FC<AdminTreeFolderGuideModalProps>
           )}
         </div>
 
-        {/* Body: 7 Umbrellas + Categories + Curated Sub-Folders */}
+        {/* Body: All 8 Umbrellas + Categories + Curated & Custom Sub-Folders */}
         <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4 custom-scrollbar bg-slate-50/40">
           {categoriesByUmbrella.map(({ umbrella, cats }) => {
             const isExp = expandedUmbrellas[umbrella.umbrellaId] !== false;
@@ -483,8 +838,9 @@ export const AdminTreeFolderGuideModal: React.FC<AdminTreeFolderGuideModalProps>
                   <div className="divide-y divide-slate-100">
                     {cats.map((cat) => {
                       const prodCount = catProductCounts.get(cat.id) || 0;
-                      const curatedFolders: CuratedSubFolderMeta[] = getCuratedSubFoldersForCategory(cat.id);
+                      const unifiedFolders = getUnifiedFoldersForCategory(cat.id);
                       const isEditingThis = editingCatId === cat.id;
+                      const isMergingThis = mergingCatId === cat.id;
 
                       return (
                         <div key={cat.id} className="px-4 py-3 hover:bg-slate-50/60 transition">
@@ -510,12 +866,15 @@ export const AdminTreeFolderGuideModal: React.FC<AdminTreeFolderGuideModalProps>
                                   type="button"
                                   disabled={isSavingTree || !editNameAr.trim()}
                                   onClick={() => handleSaveRename(cat)}
-                                  className="h-8 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black cursor-pointer"
+                                  className="h-8 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-black cursor-pointer"
                                 >
-                                  {lang === 'ar' ? 'حفظ الاسم وتحديث الجدول' : 'Kaydet'}
+                                  {isSavingTree
+                                    ? (lang === 'ar' ? 'جاري المزامنة...' : 'Kaydediliyor...')
+                                    : (lang === 'ar' ? 'حفظ ومزامنة الكل ✓' : 'Kaydet & Eşitle ✓')}
                                 </button>
                                 <button
                                   type="button"
+                                  disabled={isSavingTree}
                                   onClick={() => setEditingCatId(null)}
                                   className="h-8 px-2.5 rounded-lg bg-slate-200 hover:bg-slate-300 text-slate-700 text-xs font-bold cursor-pointer"
                                 >
@@ -524,7 +883,7 @@ export const AdminTreeFolderGuideModal: React.FC<AdminTreeFolderGuideModalProps>
                               </div>
                             ) : (
                               <>
-                                <div className="flex items-center gap-2 min-w-0">
+                                <div className="flex items-center gap-2 min-w-0 flex-wrap">
                                   <span className="font-mono text-[10px] font-black px-1.5 py-0.5 rounded bg-slate-100 text-slate-500 border border-slate-200 shrink-0">
                                     #{cat.id}
                                   </span>
@@ -534,14 +893,14 @@ export const AdminTreeFolderGuideModal: React.FC<AdminTreeFolderGuideModalProps>
                                   <span className="text-[11px] font-bold px-2 py-0.5 rounded-md bg-blue-50 text-blue-700 border border-blue-200 shrink-0">
                                     {prodCount} {lang === 'ar' ? 'منتج' : 'ürün'}
                                   </span>
-                                  {curatedFolders.length > 0 && (
+                                  {unifiedFolders.length > 0 && (
                                     <span className="text-[10px] font-black px-2 py-0.5 rounded-md bg-orange-50 text-orange-800 border border-orange-200 shrink-0">
-                                      📂 {curatedFolders.length} {lang === 'ar' ? 'مجلد معتمد' : 'klasör'}
+                                      📂 {unifiedFolders.length} {lang === 'ar' ? 'مجلد' : 'klasör'}
                                     </span>
                                   )}
                                 </div>
 
-                                <div className="flex items-center gap-1.5">
+                                <div className="flex items-center gap-1.5 flex-wrap">
                                   <button
                                     type="button"
                                     onClick={() => handleCopyText(cat.nameAr, `cat-${cat.id}`)}
@@ -554,6 +913,9 @@ export const AdminTreeFolderGuideModal: React.FC<AdminTreeFolderGuideModalProps>
                                   <button
                                     type="button"
                                     onClick={() => {
+                                      setMergingCatId(null);
+                                      setEditingFolderKey(null);
+                                      setMergingFolderKey(null);
                                       setEditingCatId(cat.id);
                                       setEditNameAr(cat.nameAr);
                                       setEditNameTr(cat.nameTr);
@@ -562,6 +924,31 @@ export const AdminTreeFolderGuideModal: React.FC<AdminTreeFolderGuideModalProps>
                                   >
                                     <i className="fas fa-pen text-[10px]"></i>
                                     <span>{lang === 'ar' ? 'تعديل اسم الشجرة' : 'Yeniden Adlandır'}</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setEditingCatId(null);
+                                      setEditingFolderKey(null);
+                                      setMergingFolderKey(null);
+                                      if (isMergingThis) {
+                                        setMergingCatId(null);
+                                      } else {
+                                        const fallbackTarget = CATEGORIES.find((c) => c.id !== cat.id && c.umbrellaId === cat.umbrellaId) || CATEGORIES.find((c) => c.id !== cat.id);
+                                        setMergingCatId(cat.id);
+                                        setMergeTargetCatId(fallbackTarget?.id || 0);
+                                        setMergeCatKeepAsFolder(false);
+                                      }
+                                    }}
+                                    className={`h-7 px-2.5 rounded-lg border text-[11px] font-black flex items-center gap-1 cursor-pointer transition ${
+                                      isMergingThis
+                                        ? 'bg-purple-600 text-white border-purple-600'
+                                        : 'bg-purple-50 hover:bg-purple-100 text-purple-800 border-purple-200'
+                                    }`}
+                                    title={lang === 'ar' ? 'دمج هذا القسم ومنتجاته داخل قسم آخر مع مزامنة شاملة' : 'Bu kategoriyi başka kategoriyle birleştir'}
+                                  >
+                                    <i className="fas fa-code-merge text-[10px]"></i>
+                                    <span>{lang === 'ar' ? 'دمج القسم' : 'Birleştir'}</span>
                                   </button>
                                   {onFilterToCategory && (
                                     <button
@@ -581,42 +968,340 @@ export const AdminTreeFolderGuideModal: React.FC<AdminTreeFolderGuideModalProps>
                             )}
                           </div>
 
-                          {/* Curated Sub-Folders inside this Tree Category */}
-                          {curatedFolders.length > 0 && (
+                          {/* Inline Category Merge Panel */}
+                          {isMergingThis && (
+                            <div className="mt-2.5 p-3 rounded-xl bg-purple-50/90 border border-purple-200 space-y-2.5">
+                              <div className="text-xs font-black text-purple-950 flex items-center gap-1.5">
+                                <i className="fas fa-code-merge text-purple-600"></i>
+                                <span>
+                                  {lang === 'ar'
+                                    ? `دمج القسم «${cat.nameAr}» (${prodCount} منتج) داخل قسم آخر:`
+                                    : `«${cat.nameTr}» (${prodCount} ürün) kategorisini başka kategoriye birleştir:`}
+                                </span>
+                              </div>
+                              <div className="flex flex-wrap items-center gap-2">
+                                <select
+                                  value={mergeTargetCatId}
+                                  onChange={(e) => setMergeTargetCatId(Number(e.target.value))}
+                                  className="flex-1 min-w-[240px] h-8 px-2.5 bg-white border border-purple-300 rounded-lg text-xs font-bold text-slate-900"
+                                >
+                                  <option value={0}>{lang === 'ar' ? '— اختر القسم الهدف —' : '— Hedef kategori seçin —'}</option>
+                                  {OFFICIAL_UMBRELLAS.map((u) => {
+                                    const uCats = CATEGORIES.filter((c) => c.umbrellaId === u.umbrellaId && c.id !== cat.id);
+                                    if (uCats.length === 0) return null;
+                                    return (
+                                      <optgroup key={u.umbrellaId} label={lang === 'ar' ? `المظلة ${u.umbrellaId}: ${u.shortNameAr}` : `${u.umbrellaId}. ${u.shortNameTr}`}>
+                                        {uCats.map((c) => (
+                                          <option key={c.id} value={c.id}>
+                                            #{c.id} — {lang === 'ar' ? c.nameAr : c.nameTr}
+                                          </option>
+                                        ))}
+                                      </optgroup>
+                                    );
+                                  })}
+                                </select>
+                                <label className="flex items-center gap-1.5 text-[11px] font-bold text-purple-900 cursor-pointer bg-white px-2.5 py-1.5 rounded-lg border border-purple-200">
+                                  <input
+                                    type="checkbox"
+                                    checked={mergeCatKeepAsFolder}
+                                    onChange={(e) => setMergeCatKeepAsFolder(e.target.checked)}
+                                    className="rounded border-purple-300 text-purple-600"
+                                  />
+                                  <span>{lang === 'ar' ? 'الاحتفاظ باسمه كمجلد فرعي داخل القسم الهدف' : 'Eski adını alt klasör olarak koru'}</span>
+                                </label>
+                              </div>
+                              <div className="flex items-center justify-between gap-2 flex-wrap">
+                                <span className="text-[11px] text-purple-800 font-semibold">
+                                  {lang === 'ar'
+                                    ? 'سيتم نقل جميع المنتجات وتحديث عمود القسم الفرعي وإخفاء القسم المدمج في المتجر وقاعدة البيانات فوراً.'
+                                    : 'Tüm ürünler hedef kategoriye taşınacak ve mağazada anında güncellenecektir.'}
+                                </span>
+                                <div className="flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    disabled={isSavingTree || !mergeTargetCatId}
+                                    onClick={() => handleConfirmMergeCategory(cat)}
+                                    className="h-8 px-3 rounded-lg bg-purple-600 hover:bg-purple-700 disabled:opacity-50 text-white text-xs font-black cursor-pointer"
+                                  >
+                                    {isSavingTree
+                                      ? (lang === 'ar' ? 'جاري الدمج والمزامنة...' : 'Birleştiriliyor...')
+                                      : (lang === 'ar' ? 'تأكيد دمج القسم ومزامنة الكل ✓' : 'Birleştir & Eşitle ✓')}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={isSavingTree}
+                                    onClick={() => setMergingCatId(null)}
+                                    className="h-8 px-2.5 rounded-lg bg-slate-200 hover:bg-slate-300 text-slate-700 text-xs font-bold cursor-pointer"
+                                  >
+                                    {lang === 'ar' ? 'إلغاء' : 'İptal'}
+                                  </button>
+                                </div>
+                              </div>
+                            </div>
+                          )}
+
+                          {/* All Sub-Folders (Curated + Custom) inside this Tree Category */}
+                          {unifiedFolders.length > 0 && (
                             <div className="mt-2.5 me-6 ps-2 border-r-2 border-orange-200 pe-3 space-y-1.5">
-                              {curatedFolders.map((folder) => {
+                              {unifiedFolders.map((folder) => {
                                 const fullPath = `${cat.nameAr} > ${folder.titleAr}`;
-                                const fCount = folderProductCounts.get(`${cat.id}::${folder.titleAr}`) || 0;
                                 const fKey = `folder-${cat.id}-${folder.id}`;
+                                const isEditingFolder = editingFolderKey === fKey;
+                                const isMergingFolder = mergingFolderKey === fKey;
+                                const otherSiblings = unifiedFolders.filter((sf) => sf.id !== folder.id);
+
                                 return (
                                   <div
-                                    key={folder.id}
-                                    className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-orange-50/70 border border-orange-200/80"
+                                    key={fKey}
+                                    className="rounded-lg bg-orange-50/70 border border-orange-200/80 px-3 py-2 space-y-2"
                                   >
-                                    <div className="flex items-center gap-2 min-w-0">
-                                      <span className="px-1.5 py-0.5 rounded bg-orange-600 text-white text-[9.5px] font-black shrink-0">
-                                        📂 مجلد معتمد
-                                      </span>
-                                      <span className="text-xs font-extrabold text-orange-950">
-                                        {folder.titleAr}
-                                      </span>
-                                      <span className="text-[10px] font-bold text-orange-700 shrink-0">
-                                        ({fCount} {lang === 'ar' ? 'منتج' : 'ürün'})
-                                      </span>
-                                    </div>
-                                    <button
-                                      type="button"
-                                      onClick={() => handleCopyText(fullPath, fKey)}
-                                      className="h-6 px-2.5 rounded-md bg-white hover:bg-orange-100 border border-orange-300 text-orange-900 text-[10.5px] font-black flex items-center gap-1 cursor-pointer transition shrink-0"
-                                      title={fullPath}
-                                    >
-                                      <i className={`fas ${copiedKey === fKey ? 'fa-check text-emerald-600' : 'fa-copy'} text-[10px]`}></i>
-                                      <span>
-                                        {copiedKey === fKey
-                                          ? (lang === 'ar' ? 'تم نسخ المسار ✓' : 'Kopyalandı ✓')
-                                          : (lang === 'ar' ? 'نسخ المسار الجاهز (الشجرة > المجلد)' : 'Tam Yolu Kopyala')}
-                                      </span>
-                                    </button>
+                                    {isEditingFolder ? (
+                                      <div className="flex flex-wrap items-center gap-2">
+                                        <input
+                                          type="text"
+                                          autoFocus
+                                          value={editFolderTitleAr}
+                                          onChange={(e) => setEditFolderTitleAr(e.target.value)}
+                                          className="flex-1 min-w-[200px] h-7 px-2.5 bg-white border-2 border-orange-500 rounded-md text-xs font-black text-slate-900 focus:outline-hidden"
+                                          placeholder={lang === 'ar' ? 'اسم المجلد الجديد بالعربي' : 'Yeni klasör adı (AR)'}
+                                        />
+                                        <input
+                                          type="text"
+                                          value={editFolderTitleTr}
+                                          onChange={(e) => setEditFolderTitleTr(e.target.value)}
+                                          className="w-44 h-7 px-2 bg-white border border-slate-300 rounded-md text-xs font-semibold text-slate-700 focus:outline-hidden"
+                                          placeholder="Türkçe (اختياري)"
+                                        />
+                                        <button
+                                          type="button"
+                                          disabled={isSavingTree || !editFolderTitleAr.trim()}
+                                          onClick={() => handleSaveFolderRename(cat, folder)}
+                                          className="h-7 px-2.5 rounded-md bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-[11px] font-black cursor-pointer"
+                                        >
+                                          {isSavingTree
+                                            ? (lang === 'ar' ? 'جاري المزامنة...' : 'Kaydediliyor...')
+                                            : (lang === 'ar' ? 'حفظ ومزامنة الكل ✓' : 'Kaydet ✓')}
+                                        </button>
+                                        <button
+                                          type="button"
+                                          disabled={isSavingTree}
+                                          onClick={() => setEditingFolderKey(null)}
+                                          className="h-7 px-2 rounded-md bg-slate-200 hover:bg-slate-300 text-slate-700 text-[11px] font-bold cursor-pointer"
+                                        >
+                                          {lang === 'ar' ? 'إلغاء' : 'İptal'}
+                                        </button>
+                                      </div>
+                                    ) : (
+                                      <div className="flex flex-wrap items-center justify-between gap-2">
+                                        <div className="flex items-center gap-2 min-w-0 flex-wrap">
+                                          <span
+                                            className={`px-1.5 py-0.5 rounded text-[9.5px] font-black shrink-0 ${
+                                              folder.isCurated
+                                                ? 'bg-orange-600 text-white'
+                                                : 'bg-slate-700 text-white'
+                                            }`}
+                                          >
+                                            {folder.isCurated
+                                              ? (lang === 'ar' ? '📂 مجلد معتمد' : '📂 Klasör')
+                                              : (lang === 'ar' ? '📁 مجلد فرعي' : '📁 Alt Klasör')}
+                                          </span>
+                                          <span className="text-xs font-extrabold text-orange-950">
+                                            {folder.titleAr}
+                                          </span>
+                                          <span className="text-[10px] font-bold text-orange-700 shrink-0">
+                                            ({folder.count} {lang === 'ar' ? 'منتج' : 'ürün'})
+                                          </span>
+                                        </div>
+
+                                        <div className="flex items-center gap-1.5 flex-wrap shrink-0">
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              setEditingCatId(null);
+                                              setMergingCatId(null);
+                                              setMergingFolderKey(null);
+                                              setEditingFolderKey(fKey);
+                                              setEditFolderTitleAr(folder.titleAr);
+                                              setEditFolderTitleTr(folder.titleTr);
+                                            }}
+                                            className="h-6 px-2 rounded-md bg-amber-100 hover:bg-amber-200 border border-amber-300 text-amber-900 text-[10.5px] font-black flex items-center gap-1 cursor-pointer transition"
+                                            title={lang === 'ar' ? 'تعديل اسم المجلد ومزامنته مع جميع المنتجات والمتجر' : 'Klasör adını düzenle'}
+                                          >
+                                            <i className="fas fa-pen text-[9.5px]"></i>
+                                            <span>{lang === 'ar' ? 'تعديل الاسم' : 'Düzenle'}</span>
+                                          </button>
+
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              setEditingCatId(null);
+                                              setMergingCatId(null);
+                                              setEditingFolderKey(null);
+                                              if (isMergingFolder) {
+                                                setMergingFolderKey(null);
+                                              } else {
+                                                setMergingFolderKey(fKey);
+                                                if (otherSiblings.length > 0) {
+                                                  setFolderMergeMode('folder');
+                                                  setFolderMergeTargetId(otherSiblings[0].id);
+                                                } else {
+                                                  setFolderMergeMode('direct_category');
+                                                  setFolderMergeTargetId('');
+                                                }
+                                                const otherCat = CATEGORIES.find((c) => c.id !== cat.id);
+                                                setFolderMergeTargetCatId(otherCat?.id || 0);
+                                                setFolderMergeKeepNameInOtherCat(true);
+                                              }
+                                            }}
+                                            className={`h-6 px-2 rounded-md border text-[10.5px] font-black flex items-center gap-1 cursor-pointer transition ${
+                                              isMergingFolder
+                                                ? 'bg-purple-600 text-white border-purple-600'
+                                                : 'bg-purple-50 hover:bg-purple-100 border-purple-300 text-purple-900'
+                                            }`}
+                                            title={lang === 'ar' ? 'دمج هذا المجلد مع مجلد آخر أو فكّه داخل القسم أو نقله لقسم آخر' : 'Klasörü birleştir'}
+                                          >
+                                            <i className="fas fa-code-merge text-[9.5px]"></i>
+                                            <span>{lang === 'ar' ? 'دمج' : 'Birleştir'}</span>
+                                          </button>
+
+                                          <button
+                                            type="button"
+                                            onClick={() => handleCopyText(fullPath, fKey)}
+                                            className="h-6 px-2 rounded-md bg-white hover:bg-orange-100 border border-orange-300 text-orange-900 text-[10.5px] font-bold flex items-center gap-1 cursor-pointer transition"
+                                            title={fullPath}
+                                          >
+                                            <i className={`fas ${copiedKey === fKey ? 'fa-check text-emerald-600' : 'fa-copy'} text-[9.5px]`}></i>
+                                            <span>
+                                              {copiedKey === fKey
+                                                ? (lang === 'ar' ? 'تم النسخ ✓' : 'Kopyalandı ✓')
+                                                : (lang === 'ar' ? 'نسخ المسار' : 'Yolu Kopyala')}
+                                            </span>
+                                          </button>
+                                        </div>
+                                      </div>
+                                    )}
+
+                                    {/* Inline Sub-Folder Merge Panel */}
+                                    {isMergingFolder && (
+                                      <div className="p-2.5 rounded-lg bg-white border border-purple-200 space-y-2">
+                                        <div className="flex flex-wrap items-center gap-1.5">
+                                          {otherSiblings.length > 0 && (
+                                            <button
+                                              type="button"
+                                              onClick={() => {
+                                                setFolderMergeMode('folder');
+                                                if (!folderMergeTargetId && otherSiblings[0]) {
+                                                  setFolderMergeTargetId(otherSiblings[0].id);
+                                                }
+                                              }}
+                                              className={`px-2.5 py-1 rounded-md text-[11px] font-black border cursor-pointer ${
+                                                folderMergeMode === 'folder'
+                                                  ? 'bg-purple-600 text-white border-purple-600'
+                                                  : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                                              }`}
+                                            >
+                                              {lang === 'ar' ? 'دمج مع مجلد آخر في نفس القسم' : 'Aynı kategorideki klasörle birleştir'}
+                                            </button>
+                                          )}
+                                          <button
+                                            type="button"
+                                            onClick={() => setFolderMergeMode('direct_category')}
+                                            className={`px-2.5 py-1 rounded-md text-[11px] font-black border cursor-pointer ${
+                                              folderMergeMode === 'direct_category'
+                                                ? 'bg-purple-600 text-white border-purple-600'
+                                                : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                                            }`}
+                                          >
+                                            {lang === 'ar' ? 'فك المجلد ودمجه داخل القسم الرئيسي مباشرة' : 'Klasörü kaldır, kategoriye doğrudan ekle'}
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={() => setFolderMergeMode('other_category')}
+                                            className={`px-2.5 py-1 rounded-md text-[11px] font-black border cursor-pointer ${
+                                              folderMergeMode === 'other_category'
+                                                ? 'bg-purple-600 text-white border-purple-600'
+                                                : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                                            }`}
+                                          >
+                                            {lang === 'ar' ? 'نقل ودمج في قسم آخر بالشجرة' : 'Başka kategoriye taşı ve birleştir'}
+                                          </button>
+                                        </div>
+
+                                        {folderMergeMode === 'folder' && otherSiblings.length > 0 && (
+                                          <select
+                                            value={folderMergeTargetId}
+                                            onChange={(e) => setFolderMergeTargetId(e.target.value)}
+                                            className="w-full h-8 px-2.5 bg-slate-50 border border-purple-300 rounded-md text-xs font-bold text-slate-900"
+                                          >
+                                            {otherSiblings.map((sf) => (
+                                              <option key={sf.id} value={sf.id}>
+                                                📂 {sf.titleAr} ({sf.count} {lang === 'ar' ? 'منتج' : 'ürün'})
+                                              </option>
+                                            ))}
+                                          </select>
+                                        )}
+
+                                        {folderMergeMode === 'other_category' && (
+                                          <div className="flex flex-wrap items-center gap-2">
+                                            <select
+                                              value={folderMergeTargetCatId}
+                                              onChange={(e) => setFolderMergeTargetCatId(Number(e.target.value))}
+                                              className="flex-1 min-w-[220px] h-8 px-2.5 bg-slate-50 border border-purple-300 rounded-md text-xs font-bold text-slate-900"
+                                            >
+                                              {OFFICIAL_UMBRELLAS.map((u) => {
+                                                const uCats = CATEGORIES.filter((c) => c.umbrellaId === u.umbrellaId && c.id !== cat.id);
+                                                if (uCats.length === 0) return null;
+                                                return (
+                                                  <optgroup key={u.umbrellaId} label={lang === 'ar' ? `المظلة ${u.umbrellaId}: ${u.shortNameAr}` : `${u.umbrellaId}. ${u.shortNameTr}`}>
+                                                    {uCats.map((c) => (
+                                                      <option key={c.id} value={c.id}>
+                                                        #{c.id} — {lang === 'ar' ? c.nameAr : c.nameTr}
+                                                      </option>
+                                                    ))}
+                                                  </optgroup>
+                                                );
+                                              })}
+                                            </select>
+                                            <label className="flex items-center gap-1.5 text-[11px] font-bold text-slate-700 cursor-pointer">
+                                              <input
+                                                type="checkbox"
+                                                checked={folderMergeKeepNameInOtherCat}
+                                                onChange={(e) => setFolderMergeKeepNameInOtherCat(e.target.checked)}
+                                              />
+                                              <span>{lang === 'ar' ? 'إبقاء اسم المجلد داخل القسم الجديد' : 'Klasör adını koru'}</span>
+                                            </label>
+                                          </div>
+                                        )}
+
+                                        <div className="flex items-center justify-between gap-2 flex-wrap pt-1">
+                                          <span className="text-[10.5px] font-semibold text-purple-800">
+                                            {lang === 'ar'
+                                              ? `سيتم تحديث (${folder.count} منتج) ومزامنة الجدول والمتجر وقاعدة البيانات فوراً.`
+                                              : `${folder.count} ürün anında güncellenip senkronize edilecektir.`}
+                                          </span>
+                                          <div className="flex items-center gap-1.5">
+                                            <button
+                                              type="button"
+                                              disabled={isSavingTree}
+                                              onClick={() => handleConfirmMergeFolder(cat, folder, unifiedFolders)}
+                                              className="h-7 px-3 rounded-md bg-purple-600 hover:bg-purple-700 disabled:opacity-50 text-white text-[11px] font-black cursor-pointer"
+                                            >
+                                              {isSavingTree
+                                                ? (lang === 'ar' ? 'جاري الدمج والمزامنة...' : 'Birleştiriliyor...')
+                                                : (lang === 'ar' ? 'تأكيد الدمج والمزامنة ✓' : 'Birleştir & Eşitle ✓')}
+                                            </button>
+                                            <button
+                                              type="button"
+                                              disabled={isSavingTree}
+                                              onClick={() => setMergingFolderKey(null)}
+                                              className="h-7 px-2 rounded-md bg-slate-200 hover:bg-slate-300 text-slate-700 text-[11px] font-bold cursor-pointer"
+                                            >
+                                              {lang === 'ar' ? 'إلغاء' : 'İptal'}
+                                            </button>
+                                          </div>
+                                        </div>
+                                      </div>
+                                    )}
                                   </div>
                                 );
                               })}

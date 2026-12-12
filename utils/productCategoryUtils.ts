@@ -389,19 +389,45 @@ export const inferCategoryIdFromSubCat = (subCatName?: string): number | null =>
       lower.includes('örümcek')
     ) return 6;
 
+    // Priority Check: Digital Software, Websites, QR Menu & Cloud Platforms (Cat 27 inside Umbrella 7)
+    // Checked BEFORE Cat 26 (Field Installation) so cloud software phrases never misroute to Cat 26!
+    if (
+      lower.includes('الخدمات البرمجية') ||
+      lower.includes('الحلول الرقمية') ||
+      lower.includes('أنظمة المطاعم') ||
+      lower.includes('انظمة المطاعم') ||
+      lower.includes('المتاجر الإلكترونية') ||
+      lower.includes('متجر إلكتروني') ||
+      lower.includes('تصميم واجهات') ||
+      lower.includes('منصة إدارة ونشر') ||
+      lower.includes('حجز مواعيد') ||
+      lower.includes('qr menu') ||
+      lower.includes('qr menü') ||
+      lower.includes('qr منيو') ||
+      lower.includes('مينو إلكتروني') ||
+      lower.includes('منيو إلكتروني') ||
+      lower.includes('نظام برمجي') ||
+      lower.includes('ui/ux') ||
+      lower.includes('الدومينات')
+    ) return 27;
+
     // Priority Check: Field Installation & Maintenance (Cat 26 inside Umbrella 1)
     // Checked BEFORE vinyl (3), wallpaper (7), signage (2), and automotive (16) so
-    // items like "لصق فينيل", "تركيب ورق جدران", "تركيب آرمات", "ونش", "تغليف سيارات ميداني" route cleanly to Cat 26!
+    // items like "خدمات التركيب والتطبيق الميداني", "لصق فينيل", "تركيب ورق جدران", "تركيب آرمات", "ونش" route cleanly to Cat 26!
     if (
+      lower.includes('خدمات التركيب والتطبيق الميداني') ||
       lower.includes('خدمات التركيب') ||
+      lower.includes('التطبيق الميداني') ||
       lower.includes('الصيانة الميدانية') ||
       lower.includes('صيانة آرم') ||
       lower.includes('صيانة ارم') ||
       lower.includes('تركيب آرم') ||
       lower.includes('تركيب ارم') ||
       lower.includes('لصق فينيل') ||
+      lower.includes('لصق الفينيل') ||
       lower.includes('تركيب فينيل') ||
       lower.includes('تركيب ورق جدران') ||
+      lower.includes('تركيب الديكورات الداخلية') ||
       lower.includes('تغليف سيارات ميداني') ||
       lower.includes('ونش') ||
       lower.includes('رافعة') ||
@@ -514,7 +540,40 @@ export const inferCategoryIdFromSubCat = (subCatName?: string): number | null =>
     if (lower.includes('ريزين') || lower.includes('إيبوكسي') || lower.includes('ايبوكسي') || lower.includes('epoksi') || lower.includes('reçine')) return 22;
 
     if (lower.includes('الخدمات البرمجية') || lower.includes('المواقع') || lower.includes('المتاجر الإلكترونية') || lower.includes('متجر إلكتروني') || lower.includes('qr منيو') || lower.includes('منيو إلكتروني') || lower.includes('برمجية') || lower.includes('yazılım') || lower.includes('web tasarım') || lower.includes('e-ticaret') || lower.includes('qr menu') || lower.includes('qr menü')) return 27;
-    if (lower.includes('خدمات التصميم') || lower.includes('التسويق الرقمي') || lower.includes('تسويق رقمي') || lower.includes('تصميم الشعارات') || lower.includes('تصميم شعار') || lower.includes('تصميم لوغو') || lower.includes('الهوية البصرية') || lower.includes('سوشيال ميديا') || lower.includes('حملات إعلانية') || lower.includes('إعلانات ممولة') || lower.includes('اعلانات ممولة') || lower.includes('خرائط جوجل') || lower.includes('google maps') || lower.includes('tasarım') || lower.includes('dijital pazarlama') || lower.includes('sosyal medya')) return 1;
+    if (
+      lower.includes('خدمات التصميم الغرافيكي') ||
+      lower.includes('التصميم الغرافيكي') ||
+      lower.includes('تصميم الشعارات') ||
+      lower.includes('تصميم شعار') ||
+      lower.includes('تصميم لوغو') ||
+      lower.includes('الهوية البصرية') ||
+      lower.includes('هوية بصرية') ||
+      lower.includes('باقات تصميم') ||
+      lower.includes('تصميم المطبوعات') ||
+      lower.includes('تصميم صور') ||
+      lower.includes('تصميم وتعديل صور') ||
+      lower.includes('grafik tasarım') ||
+      lower.includes('logo tasarım') ||
+      lower.includes('kurumsal kimlik')
+    ) return 23;
+    if (
+      lower.includes('التسويق الرقمي') ||
+      lower.includes('تسويق رقمي') ||
+      lower.includes('إدارة الحملات') ||
+      lower.includes('حملات إعلانية') ||
+      lower.includes('إعلانات ممولة') ||
+      lower.includes('اعلانات ممولة') ||
+      lower.includes('إدارة الحسابات') ||
+      lower.includes('إدارة حسابات') ||
+      lower.includes('تحسين محركات البحث') ||
+      lower.includes('seo') ||
+      lower.includes('خرائط جوجل') ||
+      lower.includes('google maps') ||
+      lower.includes('dijital pazarlama') ||
+      lower.includes('sosyal medya yönetim') ||
+      lower.includes('reklam yönetim') ||
+      lower.includes('خدمات التصميم')
+    ) return 1;
     if (lower.includes('التصوير') || lower.includes('الإنتاج المرئي') || lower.includes('معداته') || lower.includes('معدات التصوير') || lower.includes('تصوير') || lower.includes('فيديو') || lower.includes('مونتاج') || lower.includes('ألبوم') || lower.includes('vhs') || lower.includes('fotoğraf') || lower.includes('albüm') || lower.includes('prodüksiyon') || lower.includes('ekipman')) return 24;
     if (lower.includes('خدمات التركيب') || lower.includes('الصيانة') || lower.includes('تركيب') || lower.includes('صيانة') || lower.includes('montaj')) return 26;
 
@@ -548,14 +607,21 @@ export const inferCategoryIdFromSubCat = (subCatName?: string): number | null =>
 export const inferAutoRoutedUmbrellaCategory = (
   subCatName?: string,
   nameAr?: string,
-  nameTr?: string
+  nameTr?: string,
+  sku?: string
 ): number | null => {
+  const cleanSku = String(sku || '').trim().toUpperCase();
+  const cleanSub = String(subCatName || '').trim();
   const combinedName = `${nameAr || ''} ${nameTr || ''}`.toLowerCase();
-  const combinedAll = `${subCatName || ''} ${combinedName}`.toLowerCase();
+  const combinedAll = `${cleanSub} ${combinedName}`.toLowerCase();
 
   // 1. Field Installation & Maintenance -> Umbrella 1 / Cat 26
+  // Explicit priority: any SKU starting with "SERV-" or subCatName starting with "خدمات التركيب والتطبيق الميداني"
   if (
-    /تركيب\s*(?:آرم|ارم|لوح|حروف|فينيل|ورق\s*جدران|شادر)|لصق\s*فينيل|صيانة\s*(?:آرم|ارم|لوح|ميداني)|ونش|رافعة|تغليف\s*سيارات\s*ميداني|خدمات\s*التركيب|tabela\s*montaj|folyo\s*uygulama|duvar\s*kağıdı\s*uygulama|vinç/i.test(
+    cleanSku.startsWith('SERV-') ||
+    cleanSub.startsWith('خدمات التركيب والتطبيق الميداني') ||
+    cleanSub.startsWith('خدمات التركيب') ||
+    /تركيب\s*(?:آرم|ارم|لوح|حروف|فينيل|ورق\s*جدران|شادر|أفلام|بديل\s*الرخام|خلفي)|لصق\s*(?:فينيل|الفينيل)|صيانة\s*(?:آرم|ارم|لوح|ميداني)|معاينة\s*ميداني|ونش|رافعة|تغليف\s*سيارات\s*ميداني|خدمات\s*التركيب|التطبيق\s*الميداني|tabela\s*montaj|folyo\s*uygulama|cam\s*filmi.*uygulama|duvar\s*kağıdı\s*uygulama|vinç/i.test(
       combinedAll
     )
   ) {
@@ -571,19 +637,31 @@ export const inferAutoRoutedUmbrellaCategory = (
     return 24;
   }
 
-  // 3. Digital Web / E-Commerce / QR Menu / Software -> Umbrella 7 / Cat 27
+  // 3. Digital Web / E-Commerce / QR Menu / Cloud Platforms / Software -> Umbrella 7 / Cat 27
   if (
-    /تطوير\s*موقع|تصميم\s*موقع|مواقع\s*إلكتروني|متجر\s*إلكتروني|متاجر\s*إلكتروني|qr\s*(?:منيو|menu|menü)|منيو\s*(?:إلكتروني|رقمي)|برمجة|تطبيق\s*جوال|web\s*tasarım|e-?ticaret|yazılım/i.test(
-      combinedName
+    /تطوير\s*موقع|تصميم\s*موقع|مواقع\s*إلكتروني|متجر\s*إلكتروني|متاجر\s*إلكتروني|qr\s*(?:منيو|مينو|menu|menü)|(?:منيو|مينو)\s*(?:إلكتروني|رقمي)|برمجة|تطبيق\s*جوال|نظام\s*(?:برمجي|سحابي|حجز\s*مواعيد)|منصة\s*إدارة\s*ونشر|سحابية|دومين|ui\/ux|web\s*tasarım|e-?ticaret|yazılım|randevu\s*sistemi|dijital\s*qr/i.test(
+      combinedAll
     )
   ) {
     return 27;
   }
 
-  // 4. Graphic Design, Logo, Brand Identity, Social Media, Ads & Google Maps -> Umbrella 7 / Cat 1
+  // 4. Graphic Design, Logo, Brand Identity, Print & Social Graphic Packages -> Umbrella 7 / Cat 23
   if (
-    /تصميم\s*(?:شعار|لوغو|هوية\s*بصرية|سوشيال|منشور)|إدارة\s*(?:سوشيال|حسابات|حملات)|حملات\s*إعلانية|إعلانات\s*ممولة|اعلانات\s*ممولة|تسويق\s*رقمي|خرائط\s*جوجل|google\s*maps|logo\s*tasarım|kurumsal\s*kimlik|sosyal\s*medya|dijital\s*pazarlama/i.test(
-      combinedName
+    cleanSub.startsWith('خدمات التصميم الغرافيكي') ||
+    /^(?:LOGO|CORP-ID|DES-PRINT|DES-SOC|DES-PROD)/i.test(cleanSku) ||
+    /خدمات\s*التصميم\s*الغرافيكي|تصميم\s*(?:شعار|الشعارات|لوغو|هوية\s*بصرية|المطبوعات|صور\s*وبوستات|صور\s*السوشيال|وتعديل.*صور)|باقات\s*تصميم|grafik\s*tasarım|logo\s*tasarım|kurumsal\s*kimlik/i.test(
+      combinedAll
+    )
+  ) {
+    return 23;
+  }
+
+  // 5. Digital Marketing, SEO, Social Media Account Management, Paid Ads & Google Maps -> Umbrella 7 / Cat 1
+  if (
+    cleanSub.startsWith('التسويق الرقمي') ||
+    /إدارة\s*(?:سوشيال|حسابات|الحسابات|حملات|الحملات)|حملات\s*إعلانية|إعلانات\s*ممولة|اعلانات\s*ممولة|تسويق\s*رقمي|التسويق\s*الرقمي|تحسين\s*محركات\s*البحث|\bseo\b|خرائط\s*جوجل|google\s*maps|sosyal\s*medya\s*yönetim|dijital\s*pazarlama|reklam\s*yönetim/i.test(
+      combinedAll
     )
   ) {
     return 1;

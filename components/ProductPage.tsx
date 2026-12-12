@@ -11,7 +11,7 @@ import { useCurrency } from '../CurrencyContext';
 import { useSiteConfig } from '../SiteConfigContext';
 import DpiCheckerBadge from './DpiCheckerBadge';
 import SEOHelmet from './SEOHelmet';
-import { uploadToCloudinary } from '../utils/cloudinary';
+import { uploadToCloudinary, uploadProductStudioImage, buildProductStudioAssetIdentity } from '../utils/cloudinary';
 import { authFetch } from '../utils/authFetch';
 import { parseProductDevNotesDirectives } from '../utils/productDevNotesEngine';
 import { 
@@ -34,7 +34,7 @@ import { CuratedBundlesSection } from './CuratedBundlesSection';
 import { TrendyolProductCarousel } from './TrendyolProductCarousel';
 import { TrendyolProductDetailsSection } from './TrendyolProductDetailsSection';
 import ShippingDeliveryEstimateBox from './ShippingDeliveryEstimateBox';
-import { getProductDefaultImage, getSafeImageSrc, isPlaceholderImage, NO_IMAGE_PLACEHOLDER_SVG, resolveAlaaHouseSamplePhoto, resolveVariantBrandedPhoto } from '../utils/productImageHelper';
+import { getProductDefaultImage, getSafeImageSrc, isPlaceholderImage, NO_IMAGE_PLACEHOLDER_SVG, resolveAlaaHouseSamplePhoto, resolveCloudinaryCatalogUrl, resolveVariantBrandedPhoto } from '../utils/productImageHelper';
 import { getProductDisplayOldPrice } from '../utils/productPricingHelper';
 import {
   isQuantityOnlyVariant,
@@ -55,6 +55,14 @@ import {
   PROFESSIONAL_DESIGN_FEE, 
   KDV_EXPLANATION 
 } from '../utils/commercialLogic';
+import {
+  getProductDemoUrl,
+  getSubscriptionDurationDays,
+  isFreeTrialVariant,
+  computeSubscriptionExpiryDate,
+  getCanonicalDigitalServiceFamily,
+  sanitizeDemoUrl,
+} from '../utils/digitalSubscription';
 
 const getProductSpecs = (productId: string, catId: number, isAr: boolean): string[] => {
   const specsMap: Record<string, { ar: string[]; tr: string[] }> = {
@@ -305,28 +313,30 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
   const { formatPrice, currency } = useCurrency();
   const isAr = lang === 'ar';
 
-  // 👑 Admin Live In-Page Edit State (reactive source of truth on the customer page itself)
-  const isAdminUser = Boolean(isAdminLiveView || currentUser?.role === 'admin');
+  // 👑 Strict Separation: Public website ProductPage is 100% customer-only (zero admin toolbars/buttons).
+  // All direct in-page editing, drag/drop photo upload, studio naming badges, and save controls render ONLY inside Admin Live View!
+  const isAdminUser = Boolean(isAdminLiveView);
   const [liveProduct, setLiveProduct] = useState<Product>(initialProductProp);
-  const [isAdminEditMode, setIsAdminEditMode] = useState<boolean>(Boolean(isAdminLiveView));
+  const [isAdminEditMode, setIsAdminEditMode] = useState<boolean>(false);
   const [hasUnsavedAdminChanges, setHasUnsavedAdminChanges] = useState<boolean>(false);
   const [isSavingAdminChanges, setIsSavingAdminChanges] = useState<boolean>(false);
   const [adminSaveSuccessMsg, setAdminSaveSuccessMsg] = useState<string>('');
   const [isUploadingAdminMainImage, setIsUploadingAdminMainImage] = useState<boolean>(false);
+  const [isAdminDraggingPhoto, setIsAdminDraggingPhoto] = useState<boolean>(false);
   const [isBottomSpecsAdminOpen, setIsBottomSpecsAdminOpen] = useState<boolean>(false);
+  const lastSyncedProductIdRef = useRef<string | null>(initialProductProp?.id || null);
 
   useEffect(() => {
-    if (initialProductProp) {
+    if (!initialProductProp) return;
+    const isDifferentProduct = lastSyncedProductIdRef.current !== initialProductProp.id;
+    if (isDifferentProduct) {
+      lastSyncedProductIdRef.current = initialProductProp.id;
       setLiveProduct(initialProductProp);
       setHasUnsavedAdminChanges(false);
+    } else if (!hasUnsavedAdminChanges) {
+      setLiveProduct(initialProductProp);
     }
-  }, [initialProductProp]);
-
-  useEffect(() => {
-    if (isAdminLiveView) {
-      setIsAdminEditMode(true);
-    }
-  }, [isAdminLiveView]);
+  }, [initialProductProp, hasUnsavedAdminChanges]);
 
   const product = liveProduct || initialProductProp;
 
@@ -362,6 +372,141 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
       return synced;
     });
     setHasUnsavedAdminChanges(true);
+  };
+
+  const handleAdminUploadImageFiles = async (rawFiles: FileList | File[], makeFirstMain = true) => {
+    const files = Array.from(rawFiles || []).filter(
+      (f) => f && (f.type.startsWith('image/') || /\.(png|jpe?g|webp|gif|avif|bmp|svg)$/i.test(f.name))
+    );
+    if (files.length === 0) return;
+    setIsUploadingAdminMainImage(true);
+    setAdminSaveSuccessMsg('');
+    setActionError('');
+    try {
+      const base = liveProduct || initialProductProp;
+      const existingImages = (
+        base.images && base.images.length > 0 ? base.images : base.image ? [base.image] : []
+      ).filter((u) => u && !isPlaceholderImage(u) && !u.startsWith('data:image/'));
+
+      const uploadedUrls: string[] = [];
+      const assignedStudioNames: string[] = [];
+      const uploadedCleanSet = new Set<string>();
+      const uploadedStems = new Set<string>();
+
+      for (let idx = 0; idx < files.length; idx++) {
+        const file = files[idx];
+        const targetSlideIndex = makeFirstMain ? idx : existingImages.length + idx;
+        const namingCtx = {
+          productId: base.id,
+          sku: base.sku,
+          categoryId: base.catId,
+          subCategoryAr: base.subCatName,
+          nameAr: base.nameAr,
+          nameTr: base.nameTr,
+          slideIndex: targetSlideIndex,
+        };
+        const uploaded = await uploadProductStudioImage(file, namingCtx);
+        assignedStudioNames.push(uploaded.studioFilename);
+        uploadedUrls.push(uploaded.url);
+        uploadedCleanSet.add(uploaded.cleanPublicPath);
+        uploadedStems.add(uploaded.studioFilename.toLowerCase());
+      }
+      if (uploadedUrls.length === 0) return;
+
+      const filteredExisting = existingImages.filter((u) => {
+        const clean = u.split('?')[0].trim();
+        if (uploadedCleanSet.has(clean)) return false;
+        const baseName = clean.split('/').pop()?.toLowerCase() || '';
+        return !uploadedStems.has(baseName);
+      });
+      const combined = makeFirstMain
+        ? Array.from(new Set([...uploadedUrls, ...filteredExisting]))
+        : Array.from(new Set([...filteredExisting, ...uploadedUrls]));
+      const nextMain = makeFirstMain
+        ? uploadedUrls[0] || combined[0] || base.image || ''
+        : !base.image || isPlaceholderImage(base.image) || base.image.startsWith('data:image/')
+          ? combined[0] || base.image || ''
+          : base.image;
+
+      const syncedProduct = syncImageAcrossQuantityVariants(base, nextMain, combined);
+      setLiveProduct(syncedProduct);
+      setActiveImageIndex(makeFirstMain ? 0 : Math.max(0, combined.length - 1));
+
+      // Persist permanent Cloudinary URL to Firestore, Server Cache & PRODUCTS_DB
+      await saveProductToFirestore(syncedProduct);
+      const dbIdx = PRODUCTS_DB.findIndex((p) => p.id === syncedProduct.id);
+      if (dbIdx !== -1) {
+        PRODUCTS_DB[dbIdx] = syncedProduct;
+      } else {
+        PRODUCTS_DB.unshift(syncedProduct);
+      }
+      setHasUnsavedAdminChanges(false);
+      onAdminProductUpdated?.(syncedProduct);
+      window.dispatchEvent(new Event('alaa-products-updated'));
+      const namesLabel = assignedStudioNames.join(' ، ');
+      setAdminSaveSuccessMsg(
+        isAr
+          ? `✅ تم رفع الصورة (${namesLabel}) مباشرة إلى Cloudinary وحفظها في المنتج فوراً — بانتظار رفعك لها على Google Drive!`
+          : `✅ Görsel (${namesLabel}) doğrudan Cloudinary'ye yüklendi ve ürüne kaydedildi — Google Drive arşivi için hazır!`
+      );
+      setTimeout(() => setAdminSaveSuccessMsg(''), 7000);
+    } catch (err: any) {
+      console.error('Admin drag/drop image upload failed:', err);
+      setActionError(
+        err?.message ||
+          (isAr ? '⚠️ تعذر حفظ الصورة في مجلد الاستوديو. تأكد من تسجيل الدخول بحساب المدير.' : '⚠️ Görsel stüdyo klasörüne kaydedilemedi.')
+      );
+    } finally {
+      setIsUploadingAdminMainImage(false);
+    }
+  };
+
+  // Convert any previously saved raw data:image/ base64 image on this product directly into an official 1200x1200 Studio Catalog file
+  const handleMigrateBase64ToStudioCatalog = async (rawDataUrl: string, slideIdx: number) => {
+    if (!rawDataUrl || !rawDataUrl.startsWith('data:image/')) return;
+    setIsUploadingAdminMainImage(true);
+    setAdminSaveSuccessMsg('');
+    setActionError('');
+    try {
+      const base = liveProduct || initialProductProp;
+      const namingCtx = {
+        productId: base.id,
+        sku: base.sku,
+        categoryId: base.catId,
+        subCategoryAr: base.subCatName,
+        nameAr: base.nameAr,
+        nameTr: base.nameTr,
+        slideIndex: slideIdx,
+      };
+      const uploaded = await uploadProductStudioImage(rawDataUrl, namingCtx);
+      const existingImages = (
+        base.images && base.images.length > 0 ? [...base.images] : base.image ? [base.image] : []
+      ).map((u) => (u === rawDataUrl ? uploaded.url : u));
+      if (!existingImages.includes(uploaded.url)) {
+        existingImages.unshift(uploaded.url);
+      }
+      const nextMain = base.image === rawDataUrl || slideIdx === 0 ? uploaded.url : base.image || uploaded.url;
+      const syncedProduct = syncImageAcrossQuantityVariants(base, nextMain, existingImages);
+      setLiveProduct(syncedProduct);
+      await saveProductToFirestore(syncedProduct);
+      const dbIdx = PRODUCTS_DB.findIndex((p) => p.id === syncedProduct.id);
+      if (dbIdx !== -1) {
+        PRODUCTS_DB[dbIdx] = syncedProduct;
+      }
+      setHasUnsavedAdminChanges(false);
+      onAdminProductUpdated?.(syncedProduct);
+      window.dispatchEvent(new Event('alaa-products-updated'));
+      setAdminSaveSuccessMsg(
+        isAr
+          ? `✅ تم تحويل الصورة ورفعها مباشرة إلى Cloudinary باسم (${uploaded.studioFilename}) وحفظها في المنتج — بانتظار رفعك لها على Google Drive!`
+          : `✅ Görsel (${uploaded.studioFilename}) Cloudinary'ye yüklendi ve kaydedildi — Google Drive için hazır!`
+      );
+      setTimeout(() => setAdminSaveSuccessMsg(''), 7000);
+    } catch (err: any) {
+      setActionError(err?.message || (isAr ? '⚠️ تعذر تحويل الصورة إلى ملف الاستوديو.' : '⚠️ Görsel dönüştürülemedi.'));
+    } finally {
+      setIsUploadingAdminMainImage(false);
+    }
   };
 
   const handleDistributeImageToSiblings = async (targets: Product[], label: string) => {
@@ -561,30 +706,38 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
   // Real uploaded images + dedicated per-variant branded photos (excludes placeholder SVGs)
   const realImagesList = React.useMemo(() => {
     const list: string[] = [];
+    const pushNormalized = (rawUrl?: string | null) => {
+      if (!rawUrl || isPlaceholderImage(rawUrl)) return;
+      const resolved = resolveCloudinaryCatalogUrl(rawUrl) || rawUrl;
+      if (resolved && !isPlaceholderImage(resolved)) {
+        list.push(resolved);
+      }
+    };
+
     if (safeProduct.images && safeProduct.images.length > 0) {
-      list.push(...safeProduct.images.filter((u) => u && !isPlaceholderImage(u)));
+      for (const u of safeProduct.images) {
+        pushNormalized(u);
+      }
     } else if (safeProduct.image && !isPlaceholderImage(safeProduct.image)) {
-      list.push(safeProduct.image);
+      pushNormalized(safeProduct.image);
     } else {
       const brandedDefault = getProductDefaultImage(safeProduct);
-      if (brandedDefault && !isPlaceholderImage(brandedDefault)) {
-        list.push(brandedDefault);
-      }
+      pushNormalized(brandedDefault);
     }
+
     const alaaHouseSample = resolveAlaaHouseSamplePhoto(safeProduct);
-    if (alaaHouseSample && !isPlaceholderImage(alaaHouseSample)) {
-      list.push(alaaHouseSample);
-    }
+    pushNormalized(alaaHouseSample);
+
     if (Array.isArray(safeProduct.variants)) {
       for (const v of safeProduct.variants) {
         const vp = resolveVariantBrandedPhoto(safeProduct, v);
-        if (vp && !isPlaceholderImage(vp)) {
-          list.push(vp);
-        }
+        pushNormalized(vp);
       }
     }
     if (customGalleryImages.length > 0) {
-      list.push(...customGalleryImages.filter((u) => u && !isPlaceholderImage(u)));
+      for (const u of customGalleryImages) {
+        pushNormalized(u);
+      }
     }
     return Array.from(new Set(list.filter(Boolean)));
   }, [safeProduct, customGalleryImages]);
@@ -593,6 +746,45 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
   const imagesList = React.useMemo(() => {
     return realImagesList.length > 0 ? realImagesList : [NO_IMAGE_PLACEHOLDER_SVG];
   }, [realImagesList]);
+
+  // Keyboard ArrowLeft / ArrowRight navigation for product gallery (and Escape to close lightbox)
+  useEffect(() => {
+    if (imagesList.length <= 1 && !isImageLightboxOpen) return;
+
+    const handleGalleryKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName?.toUpperCase();
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) {
+        return;
+      }
+
+      if (e.key === 'Escape' && isImageLightboxOpen) {
+        setIsImageLightboxOpen(false);
+        return;
+      }
+
+      if (imagesList.length <= 1) return;
+
+      if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        setActiveImageIndex((prev) =>
+          isAr
+            ? (prev - 1 + imagesList.length) % imagesList.length
+            : (prev + 1) % imagesList.length
+        );
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        setActiveImageIndex((prev) =>
+          isAr
+            ? (prev + 1) % imagesList.length
+            : (prev - 1 + imagesList.length) % imagesList.length
+        );
+      }
+    };
+
+    window.addEventListener('keydown', handleGalleryKeyDown);
+    return () => window.removeEventListener('keydown', handleGalleryKeyDown);
+  }, [imagesList.length, isImageLightboxOpen, isAr]);
 
   // Area Dimensions Popup Modal State
   const [isDimensionsModalOpen, setIsDimensionsModalOpen] = useState(false);
@@ -620,6 +812,15 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
   const [isAskManagerOpen, setIsAskManagerOpen] = useState(false);
   const [managerQuestionText, setManagerQuestionText] = useState("");
   const [managerQuestionSent, setManagerQuestionSent] = useState(false);
+
+  // 🎁 Digital 7-Day Free Trial (0 ₺) Direct Activation Modal (Bypasses Payment Gateway)
+  const [isTrialModalOpen, setIsTrialModalOpen] = useState(false);
+  const [trialName, setTrialName] = useState(currentUser?.name || "");
+  const [trialPhone, setTrialPhone] = useState(currentUser?.phone || "");
+  const [trialEmail, setTrialEmail] = useState(currentUser?.email || "");
+  const [trialSubmitting, setTrialSubmitting] = useState(false);
+  const [trialError, setTrialError] = useState("");
+  const [trialSuccess, setTrialSuccess] = useState<{ orderId: string; expiryDate: string } | null>(null);
 
   // Trendyol UI Interactive Modals
   const [isReviewFormOpen, setIsReviewFormOpen] = useState(false);
@@ -714,17 +915,37 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
 
   // 🌟 Universal Smart Product Logic & Adaptable UI Values
   const isDigital = isDigitalProduct(safeProduct);
+  const isFieldInstallationService =
+    Number(safeProduct.catId) === 26 ||
+    String(safeProduct.sku || safeProduct.id || '').toUpperCase().startsWith('SERV-');
   const displayMaterial = isDigital ? '' : getProductMaterial(safeProduct, selectedVariant, lang);
-  const displayEbat = isDigital ? '' : getProductEbat(safeProduct, selectedVariant);
+  const displayEbat = isDigital ? '' : getProductEbat(safeProduct, selectedVariant, lang);
   const displayProductionDuration = getProductProductionDuration(safeProduct, selectedVariant, lang);
   const activeUnitNote = selectedVariant?.unitNote || selectedVariant?.nameAr || selectedVariant?.nameTr || safeProduct.unitNote || safeProduct.note || '';
   const qtyRule = getProductQuantityRule(activeUnitNote, safeProduct.unitNote || safeProduct.note || '');
   const devDirectives = useMemo(() => parseProductDevNotesDirectives(safeProduct), [safeProduct]);
   const effectivePricingMode = isMeterBasedProduct(safeProduct, selectedVariant) || devDirectives.enableAreaCalculator ? 'area' : 'unit';
 
-  const technicalSpecifications = useMemo(() => getProductSpecificationsList(safeProduct, selectedVariant, isAr), [safeProduct, selectedVariant, isAr]);
-  const fileInstructions = useMemo(() => getProductFileInstructions(safeProduct, selectedVariant, isAr), [safeProduct, selectedVariant, isAr]);
-  const shippingInfo = useMemo(() => (isDigital ? null : getProductShippingInfo(safeProduct, selectedVariant, isAr)), [isDigital, safeProduct, selectedVariant, isAr]);
+  const technicalSpecifications = useMemo(() => getProductSpecificationsList(safeProduct, selectedVariant, lang), [safeProduct, selectedVariant, lang]);
+  const fileInstructions = useMemo(() => getProductFileInstructions(safeProduct, selectedVariant, lang), [safeProduct, selectedVariant, lang]);
+  const shippingInfo = useMemo(
+    () => (isDigital || isFieldInstallationService ? null : getProductShippingInfo(safeProduct, selectedVariant, lang)),
+    [isDigital, isFieldInstallationService, safeProduct, selectedVariant, lang]
+  );
+
+  // 🔄 Live catalog sync tick so editing any SERV-* installation price/minArea in Admin Excel
+  // immediately updates the Checkbox Add-on across all Umbrella 1 product pages!
+  const [catalogSyncTick, setCatalogSyncTick] = useState(0);
+  useEffect(() => {
+    const onCatalogSync = () => setCatalogSyncTick((t) => t + 1);
+    window.addEventListener('alaa-products-updated', onCatalogSync);
+    return () => window.removeEventListener('alaa-products-updated', onCatalogSync);
+  }, []);
+
+  // 🛠️ Umbrella 1 Field Installation Checkbox Add-on state
+  const [includeInstallAddon, setIncludeInstallAddon] = useState(false);
+  const [selectedInstallSku, setSelectedInstallSku] = useState<string>('');
+  const [manualInstallArea, setManualInstallArea] = useState<string>('');
 
   const isWearableApparelProduct = devDirectives.enableSizes;
   const [selectedDevColor, setSelectedDevColor] = useState<string>(() => devDirectives.colorOptions[0]?.code || 'أبيض');
@@ -945,9 +1166,11 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
     setRatingSuccess(false);
     setUserComment("");
     setUserName("");
-    // Scroll to top of page immediately on product switch for snappy navigation
-    window.scrollTo({ top: 0, left: 0, behavior: 'instant' as ScrollBehavior });
-  }, [product, lang]);
+    // Scroll to top of page immediately on product switch for snappy navigation (skip window scroll inside Admin Live View overlay to preserve catalog table scroll)
+    if (!isAdminLiveView) {
+      window.scrollTo({ top: 0, left: 0, behavior: 'instant' as ScrollBehavior });
+    }
+  }, [product, lang, isAdminLiveView]);
 
   useEffect(() => {
     const refreshRatings = () => setRatingData(getProductRatingData(product.id, lang, product));
@@ -979,7 +1202,79 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
     return 0;
   };
 
+  // Digital Live Demo & Subscription Variant Helpers
+  const liveDemoUrl = getProductDemoUrl(safeProduct);
+  const selectedSubscriptionDays = getSubscriptionDurationDays(selectedVariant, safeProduct);
+  const selectedIsFreeTrial = isFreeTrialVariant(selectedVariant, safeProduct);
+  const previewExpiryDate = selectedSubscriptionDays > 0 ? computeSubscriptionExpiryDate(selectedSubscriptionDays) : '';
+
+  const openFreeTrialModal = () => {
+    setTrialError("");
+    setTrialSuccess(null);
+    if (!trialName && currentUser?.name) setTrialName(currentUser.name);
+    if (!trialPhone && currentUser?.phone) setTrialPhone(currentUser.phone);
+    if (!trialEmail && currentUser?.email) setTrialEmail(currentUser.email);
+    setIsTrialModalOpen(true);
+  };
+
+  const handleSubmitFreeTrial = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setTrialError("");
+
+    const cleanName = trialName.trim();
+    const cleanPhone = trialPhone.trim();
+    const cleanEmail = trialEmail.trim().toLowerCase();
+
+    if (cleanName.length < 2) {
+      setTrialError(isAr ? 'يرجى إدخال الاسم الكامل.' : 'Lütfen adınızı ve soyadınızı girin.');
+      return;
+    }
+    if (cleanPhone.replace(/\D/g, '').length < 8) {
+      setTrialError(isAr ? 'يرجى إدخال رقم هاتف / واتساب صحيح.' : 'Lütfen geçerli bir telefon / WhatsApp numarası girin.');
+      return;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(cleanEmail)) {
+      setTrialError(isAr ? 'يرجى إدخال بريد إلكتروني صحيح.' : 'Lütfen geçerli bir e-posta adresi girin.');
+      return;
+    }
+
+    setTrialSubmitting(true);
+    try {
+      const res = await authFetch('/api/orders/digital-trial', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          customerName: cleanName,
+          customerPhone: cleanPhone,
+          customerEmail: cleanEmail,
+          productId: safeProduct.id,
+          variantId: selectedVariant?.id || selectedVariant?.sku || '',
+          note: calcNote.trim() || undefined,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.success) {
+        setTrialError(
+          data?.error ||
+            (isAr ? 'تعذر تفعيل التجربة المجانية حالياً. يرجى المحاولة مرة أخرى.' : 'Ücretsiz deneme şu anda başlatılamadı.')
+        );
+        return;
+      }
+      setTrialSuccess({
+        orderId: String(data.orderId || ''),
+        expiryDate: String(data.expiry_date || previewExpiryDate),
+      });
+    } catch {
+      setTrialError(
+        isAr ? 'حدث خطأ في الاتصال بالخادم. يرجى المحاولة مرة أخرى.' : 'Sunucu bağlantı hatası. Lütfen tekrar deneyin.'
+      );
+    } finally {
+      setTrialSubmitting(false);
+    }
+  };
+
   const getBasePrice = () => {
+    if (selectedIsFreeTrial) return 0;
     const varP = parseNumericPrice(selectedVariant?.price);
     if (varP > 0) return varP;
     if (safeProduct.variants && safeProduct.variants.length > 0) {
@@ -993,16 +1288,27 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
     return 150; // Fallback to avoid 0 TL bug
   };
 
+  const extractMinArea = (p?: Partial<Product> | null): number => {
+    if (!p) return 0;
+    const direct = Number((p as any).minArea);
+    if (Number.isFinite(direct) && direct > 0) return direct;
+    const text = `${p.ebat || ''} ${p.unitNote || ''} ${p.devNotes || ''} ${p.nameAr || ''} ${p.nameTr || ''}`;
+    const m = text.match(/(?:min\.?\s*|حد\s*أدنى\s*)(\d+(?:\.\d+)?)\s*(?:m²|m2|م²|متر)/i);
+    return m ? parseFloat(m[1]) : 0;
+  };
+
   const basePrice = getBasePrice();
   let finalItemPrice = basePrice;
   let computedArea = 0;
+  const standaloneMinArea = effectivePricingMode === 'area' ? extractMinArea(safeProduct) : 0;
 
   if (effectivePricingMode === 'area') {
     const rawW = parseFloat(width) || 0;
     const rawH = parseFloat(height) || 0;
-    // Input in cm -> convert to m2: (w * h) / 10000 (minimum 1 m2 standard billing)
+    // Input in cm -> convert to m2: (w * h) / 10000 (respecting product minArea if set, otherwise minimum 1 m2)
     computedArea = (rawW * rawH) / 10000;
-    const areaForBilling = computedArea > 0 ? computedArea : 1;
+    const minFloor = standaloneMinArea > 1 ? standaloneMinArea : 1;
+    const areaForBilling = computedArea > 0 ? Math.max(computedArea, minFloor) : minFloor;
     finalItemPrice = Math.round(basePrice * areaForBilling);
   }
 
@@ -1014,22 +1320,138 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
   // 2. Fixed Package (e.g. 1000 Adet): (Quantity / 1000) x Package Price
   // 3. Single Items: Base Price x Quantity
   // 4. Commercial Rule: Custom Design Service Fee (Admin defined in Firestore. If 0 or empty = FREE)
-  const isRequestingCustomDesign = designOption === 'request_service';
+  const isRequestingCustomDesign = !selectedIsFreeTrial && designOption === 'request_service';
   const designServiceFee = isRequestingCustomDesign ? designFeeInfo.fee : 0;
 
   let baseTotalCost = 0;
-  const effectiveQty = Math.max(1, quantity || 1);
+  const effectiveQty = selectedIsFreeTrial ? 1 : Math.max(1, quantity || 1);
   if (effectivePricingMode === 'area') {
     baseTotalCost = finalItemPrice * effectiveQty;
   } else {
     baseTotalCost = Math.round(basePrice * effectiveQty);
   }
 
-  const totalCost = baseTotalCost + designServiceFee;
+  const totalCost = selectedIsFreeTrial ? 0 : (baseTotalCost + designServiceFee);
+
+  // 🛠️ Live-Synced Umbrella 1 Field Installation Add-on Resolver (Reads live prices directly from PRODUCTS_DB!)
+  const installAddonOptions = useMemo(() => {
+    const curCat = Number(safeProduct.catId);
+    const umbrella1ProductCats = [2, 8, 28, 44, 3, 4, 7];
+    const pTxt = `${safeProduct.nameAr || ''} ${safeProduct.nameTr || ''} ${safeProduct.subCatName || ''} ${safeProduct.sku || ''}`.toLowerCase();
+    const isCarStickerInCat16 = curCat === 16 && /ستيكر|فينيل|ملصق|تغليف|sticker|folyo|kaplama/.test(pTxt);
+
+    if (isFieldInstallationService || (!umbrella1ProductCats.includes(curCat) && !isCarStickerInCat16)) {
+      return [] as Product[];
+    }
+
+    const findLiveServ = (sku: string): Product | undefined => {
+      const target = sku.toUpperCase();
+      return PRODUCTS_DB.find(
+        (p) =>
+          String(p.sku || p.id || '').trim().toUpperCase() === target ||
+          String(p.id || '').trim().toUpperCase() === target
+      );
+    };
+
+    const pickBySkus = (skus: string[]): Product[] => {
+      const list: Product[] = [];
+      for (const s of skus) {
+        const found = findLiveServ(s);
+        if (found && !list.some((x) => x.id === found.id)) list.push(found);
+      }
+      return list;
+    };
+
+    if (curCat === 28) {
+      return pickBySkus(['SERV-VINIL-YUZ', 'SERV-TAB-STD', 'SERV-TAB-CRANE']);
+    }
+    if (curCat === 3) {
+      if (/سيار|كبوت|araç|car/.test(pTxt)) return pickBySkus(['SERV-CAR-PART']);
+      if (/كوملاما|رملي|تغبيش|فيميه|تظليل|kumlama|cam\s*film/.test(pTxt)) return pickBySkus(['SERV-CAM-FILM', 'SERV-FOL-M2']);
+      return pickBySkus(['SERV-FOL-M2', 'SERV-CAM-FILM']);
+    }
+    if (curCat === 7) {
+      if (/ورق\s*جدران|ورق\s*حائط|wallpaper|duvar\s*kağıdı/.test(pTxt)) return pickBySkus(['SERV-WALL']);
+      if (/كانفاس|كنفاس|canvas|kanvas/.test(pTxt)) return [];
+      return pickBySkus(['SERV-FOL-M2']);
+    }
+    if (isCarStickerInCat16) {
+      return pickBySkus(['SERV-CAR-PART']);
+    }
+    // Cat 2, 8, 44, 4 (Signage, Box Letters, Composite, Rigid UV Boards, Interior Decor)
+    if (/بديل\s*الرخام|بديل\s*خشب|خلفي.*تلفزيون|panel|mermerit/.test(pTxt)) {
+      return pickBySkus(['SERV-DEC-M2', 'SERV-DEC-TV']);
+    }
+    if (/حروف\s*بارز|حرف\s*بارز|كومبوزيت|ألكوبوند|kutu\s*harf|kompozit|alucobond/.test(pTxt)) {
+      return pickBySkus(['SERV-TAB-COMP', 'SERV-TAB-STD', 'SERV-TAB-CRANE']);
+    }
+    return pickBySkus(['SERV-TAB-STD', 'SERV-TAB-CRANE', 'SERV-TAB-COMP']);
+  }, [safeProduct.id, safeProduct.catId, safeProduct.nameAr, safeProduct.nameTr, safeProduct.subCatName, safeProduct.sku, isFieldInstallationService, catalogSyncTick]);
+
+  useEffect(() => {
+    setIncludeInstallAddon(false);
+    setSelectedInstallSku(installAddonOptions[0]?.id || '');
+    setManualInstallArea('');
+  }, [safeProduct.id]);
+
+  useEffect(() => {
+    if (installAddonOptions.length > 0 && !installAddonOptions.some((o) => o.id === selectedInstallSku)) {
+      setSelectedInstallSku(installAddonOptions[0].id);
+    }
+  }, [installAddonOptions, selectedInstallSku]);
+
+  const activeInstallService = useMemo(
+    () => installAddonOptions.find((o) => o.id === selectedInstallSku) || installAddonOptions[0] || null,
+    [installAddonOptions, selectedInstallSku]
+  );
+
+  const installAddonCalc = useMemo(() => {
+    if (!activeInstallService) {
+      return { unitPrice: 0, isArea: false, minArea: 0, enteredArea: 0, billableArea: 0, total: 0 };
+    }
+    const liveUnitPrice = parseNumericPrice(activeInstallService.price);
+    const isArea =
+      activeInstallService.pricingMode === 'area' ||
+      /m²|m2|متر/i.test(`${activeInstallService.unitNote || ''} ${activeInstallService.ebat || ''}`);
+    const minArea = isArea ? Math.max(1, extractMinArea(activeInstallService)) : 0;
+
+    if (!isArea) {
+      return {
+        unitPrice: liveUnitPrice,
+        isArea: false,
+        minArea: 0,
+        enteredArea: 0,
+        billableArea: 0,
+        total: Math.round(liveUnitPrice),
+      };
+    }
+
+    const enteredArea =
+      effectivePricingMode === 'area'
+        ? Math.max(0, computedArea) * effectiveQty
+        : parseFloat(manualInstallArea) || minArea;
+    const billableArea = Math.max(enteredArea > 0 ? enteredArea : minArea, minArea);
+    return {
+      unitPrice: liveUnitPrice,
+      isArea: true,
+      minArea,
+      enteredArea,
+      billableArea,
+      total: Math.round(liveUnitPrice * billableArea),
+    };
+  }, [activeInstallService, effectivePricingMode, computedArea, effectiveQty, manualInstallArea]);
+
+  const installAddonTotal = includeInstallAddon && activeInstallService ? installAddonCalc.total : 0;
+  const displayedGrandTotal = selectedIsFreeTrial ? 0 : totalCost + installAddonTotal;
 
   // Handle Add to Cart
   const handleAddToCartClick = () => {
     setActionError("");
+
+    if (selectedIsFreeTrial) {
+      openFreeTrialModal();
+      return;
+    }
 
     if (effectivePricingMode === 'area') {
       const wNum = parseFloat(width) || 0;
@@ -1075,14 +1497,14 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
       : '';
     const finalNote = [clothingSizeLabel, devColorLabel, customTextLabel, packNote, combinedNote].filter(Boolean).join(' | ');
 
-    const baseVariantLabel = selectedVariant ? getCleanVariantDisplayLabel(selectedVariant, product, isAr) : '';
+    const baseVariantLabel = selectedVariant ? getCleanVariantDisplayLabel(selectedVariant, product, lang) : '';
     const apparelSizeSuffix = isWearableApparelProduct
       ? (selectedClothingSize === 'MIX'
-          ? (isAr ? 'مقاسات مشكلة' : 'Karışık Beden')
-          : `${isAr ? 'مقاس' : 'Beden'}: ${selectedClothingSize}`)
+          ? (isAr ? 'مقاسات مشكلة' : lang === 'en' ? 'Mixed Sizes' : 'Karışık Beden')
+          : `${isAr ? 'مقاس' : lang === 'en' ? 'Size' : 'Beden'}: ${selectedClothingSize}`)
       : '';
     const colorSuffix = devDirectives.enableColors && selectedDevColor
-      ? `${isAr ? 'لون' : 'Renk'}: ${selectedDevColor}`
+      ? `${isAr ? 'لون' : lang === 'en' ? 'Color' : 'Renk'}: ${selectedDevColor}`
       : '';
     const finalVariantName = [baseVariantLabel, apparelSizeSuffix, colorSuffix].filter(Boolean).join(' — ') || undefined;
 
@@ -1090,6 +1512,7 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
       id: `CART-${Date.now()}`,
       productId: product.id,
       productName: isAr ? product.nameAr : product.nameTr,
+      variantId: selectedVariant?.id,
       variantName: finalVariantName,
       price: effectiveUnitPrice,
       unitPrice: effectiveUnitPrice,
@@ -1104,10 +1527,41 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
       note: finalNote || undefined,
       image: customFileData || product.image,
       fileName: customFileName || (designOption === 'request_service' ? (isAr ? (designFeeInfo.isFree ? '✨ طلب تصميم احترافي (مجاناً 🎁)' : `✨ طلب تصميم احترافي (+${designFeeInfo.fee} TL)`) : (designFeeInfo.isFree ? '✨ Profesyonel Tasarım (ÜCRETSİZ 🎁)' : `✨ Profesyonel Tasarım (+${designFeeInfo.fee} TL)`)) : undefined),
-      fileUrl: customFileData || undefined
+      fileUrl: customFileData || undefined,
+      subscriptionDays: selectedSubscriptionDays > 0 ? selectedSubscriptionDays : undefined,
+      isFreeTrial: selectedIsFreeTrial || undefined,
+      expiry_date: previewExpiryDate || undefined,
+      digitalServiceSku: selectedSubscriptionDays > 0 ? getCanonicalDigitalServiceFamily(product.sku || product.id) : undefined
     };
     addToCart(item);
-    
+
+    // 🛠️ If customer checked "إضافة خدمة التركيب الميداني", add the live-synced SERV-* service cleanly to the cart
+    if (includeInstallAddon && activeInstallService && installAddonCalc.total > 0) {
+      const areaNote = installAddonCalc.isArea
+        ? isAr
+          ? `المساحة المحسوبة: ${installAddonCalc.billableArea.toFixed(2)} م²${installAddonCalc.minArea > 1 && installAddonCalc.enteredArea < installAddonCalc.minArea ? ` (الحد الأدنى ${installAddonCalc.minArea} م²)` : ''}`
+          : `Hesaplanan Alan: ${installAddonCalc.billableArea.toFixed(2)} m²${installAddonCalc.minArea > 1 && installAddonCalc.enteredArea < installAddonCalc.minArea ? ` (Min. ${installAddonCalc.minArea} m²)` : ''}`
+        : isAr
+          ? 'خدمة ميدانية مقطوعة (بدون شحن)'
+          : 'Sabit saha montaj hizmeti (kargosuz)';
+
+      addToCart({
+        id: `CART-INSTALL-${Date.now()}-${activeInstallService.id}`,
+        productId: activeInstallService.id,
+        productName: isAr ? activeInstallService.nameAr : activeInstallService.nameTr || activeInstallService.nameAr,
+        price: installAddonCalc.total,
+        unitPrice: installAddonCalc.total,
+        totalPrice: installAddonCalc.total,
+        quantity: 1,
+        area: installAddonCalc.isArea ? installAddonCalc.billableArea : undefined,
+        note: isAr
+          ? `🛠️ تركيب ميداني للمنتج: ${safeProduct.nameAr} | ${areaNote}`
+          : `🛠️ Yerinde Montaj (${safeProduct.nameTr || safeProduct.nameAr}) | ${areaNote}`,
+        image: activeInstallService.image || product.image,
+      });
+      setIncludeInstallAddon(false);
+    }
+
     // Reset file upload state & close dimensions modal
     setCustomFileName("");
     setCustomFileData("");
@@ -1566,6 +2020,21 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
               <span>{adminSaveSuccessMsg}</span>
             </div>
           )}
+          {actionError && (
+            <div className="mt-2.5 bg-rose-500/20 border border-rose-400/60 text-rose-200 px-3 py-1.5 rounded-xl text-xs font-black flex items-center justify-between gap-2 animate-fade-in">
+              <div className="flex items-center gap-2">
+                <i className="fas fa-triangle-exclamation text-rose-300"></i>
+                <span>{actionError}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActionError('')}
+                className="text-rose-200 hover:text-white cursor-pointer px-1"
+              >
+                <i className="fas fa-times"></i>
+              </button>
+            </div>
+          )}
         </div>
       )}
 
@@ -1619,244 +2088,52 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
       {/* 2. Main Product Hero - Seamless iOS / Trendyol Layout */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 lg:gap-6 bg-white rounded-2xl md:border md:border-slate-200 p-2 sm:p-4 md:p-6 md:shadow-2xs mt-0">
         
-        {/* Left Column: Product Image & Rich Multi-image Gallery */}
+        {/* Left Column: Product Image & Rich Multi-image Gallery (100% Identical to Customer Layout) */}
         <div className="lg:col-span-5 min-w-0 space-y-3">
-          {/* 👑 Admin Live Badge Toggles & Image Control Strip */}
-          {isAdminUser && isAdminEditMode && (
-            <div className="bg-amber-50/90 border border-amber-200 rounded-2xl p-3 space-y-2.5 text-start shadow-2xs">
-              <div className="flex items-center justify-between">
-                <span className="text-[11px] font-black text-amber-950 flex items-center gap-1.5">
-                  <i className="fas fa-tags text-amber-600"></i>
-                  <span>{isAr ? 'شارات المنتج على الصورة (اضغط للتفعيل/الإلغاء):' : 'Görsel Üzerindeki Rozetler:'}</span>
-                </span>
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                {[
-                  { key: 'bestSeller' as const, labelAr: 'الأكثر طلباً', labelTr: 'Çok Satan', active: Boolean(product.bestSeller) },
-                  { key: 'fastDelivery' as const, labelAr: 'توصيل سريع', labelTr: 'Hızlı Teslimat', active: Boolean(product.fastDelivery) },
-                  { key: 'freeShipping' as const, labelAr: 'شحن مجاني', labelTr: 'Kargo Bedava', active: Boolean(product.freeShipping) },
-                  { key: 'localProduction' as const, labelAr: 'إنتاج ورشتنا', labelTr: 'Yerli Üretim', active: Boolean(product.localProduction) },
-                  { key: 'hasCoupon' as const, labelAr: 'فرصة كوبون', labelTr: 'Kuponlu', active: Boolean(product.hasCoupon) },
-                  { key: 'isAdvantageous' as const, labelAr: 'سعر مميز', labelTr: 'Avantajlı', active: Boolean(product.isAdvantageous) },
-                ].map((badge) => (
-                  <button
-                    key={badge.key}
-                    type="button"
-                    onClick={() => updateLiveField(badge.key, !badge.active)}
-                    className={`px-2.5 py-1 rounded-lg text-[10px] font-black transition cursor-pointer border flex items-center gap-1 ${
-                      badge.active
-                        ? 'bg-slate-900 text-white border-slate-900 shadow-2xs'
-                        : 'bg-white text-slate-500 border-slate-200 hover:border-slate-300'
-                    }`}
-                  >
-                    <span>{isAr ? badge.labelAr : badge.labelTr}</span>
-                    <i className={`fas ${badge.active ? 'fa-check text-emerald-400' : 'fa-plus text-slate-300'} text-[9px]`}></i>
-                  </button>
-                ))}
-              </div>
-
-              {/* Synced Custom Marketing Badge Text (same field shown on cards & product page) */}
-              <div className="flex items-center gap-1.5">
-                <input
-                  type="text"
-                  value={product.marketingBadges || ''}
-                  onChange={(e) => updateLiveField('marketingBadges', e.target.value)}
-                  placeholder={isAr ? 'شارة ترويجية مخصصة (مثال: تريند إنستغرام #1 أو جودة ملكية VIP)...' : 'Özel promosyon rozeti (örn. Instagram Trendi #1)...'}
-                  className="flex-1 bg-white border border-amber-300 rounded-xl px-2.5 py-1.5 text-[11px] font-bold text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-orange-500"
-                />
-                {product.marketingBadges && (
-                  <button
-                    type="button"
-                    onClick={() => updateLiveField('marketingBadges', '')}
-                    className="px-2 py-1.5 rounded-xl bg-white hover:bg-rose-50 border border-amber-300 text-slate-500 hover:text-rose-600 text-[10px] font-bold cursor-pointer"
-                    title={isAr ? 'مسح الشارة' : 'Temizle'}
-                  >
-                    <i className="fas fa-times"></i>
-                  </button>
-                )}
-              </div>
-
-              {/* Direct Main & Multi-Image URL & Upload */}
-              <div className="pt-2 border-t border-amber-200/70 space-y-2">
-                <div className="flex items-center justify-between">
-                  <label className="block text-[10px] font-black text-amber-950">
-                    {isAr ? '🖼️ رفع وإدارة صور المنتج (يمكنك رفع أكثر من صورة دفعة واحدة):' : '🖼️ Ürün Görselleri Yükleme ve Yönetimi:'}
-                  </label>
-                  <span className="text-[10px] text-amber-800 font-bold">
-                    {isAr ? `${imagesList.length} صور في المعرض` : `${imagesList.length} Görsel`}
-                  </span>
-                </div>
-
-                <div className="flex items-center gap-1.5">
-                  <input
-                    type="url"
-                    value={product.image || ''}
-                    onChange={(e) => {
-                      applyUnifiedMainImage(e.target.value);
-                      setActiveImageIndex(0);
-                    }}
-                    placeholder={isAr ? 'ضع رابط صورة أو ارفع صورك..' : 'Görsel URL veya Yükle...'}
-                    className="flex-1 bg-white border border-amber-300 rounded-xl px-2.5 py-1.5 text-[11px] font-mono text-slate-800 focus:outline-none focus:border-orange-500"
-                  />
-                  <label className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-[11px] font-black flex items-center gap-1.5 cursor-pointer shrink-0 transition shadow-2xs">
-                    <i className={`fas ${isUploadingAdminMainImage ? 'fa-spinner fa-spin text-amber-400' : 'fa-images text-amber-400'}`}></i>
-                    <span>{isAr ? 'رفع عدة صور 📷' : 'Çoklu Yükle 📷'}</span>
-                    <input
-                      type="file"
-                      accept="image/*"
-                      multiple
-                      className="hidden"
-                      disabled={isUploadingAdminMainImage}
-                      onChange={async (e) => {
-                        const files = Array.from(e.target.files || []);
-                        if (files.length === 0) return;
-                        setIsUploadingAdminMainImage(true);
-                        try {
-                          const uploadedUrls: string[] = [];
-                          for (const file of files) {
-                            try {
-                              const url = await uploadToCloudinary(file, { folder: 'products' });
-                              uploadedUrls.push(url);
-                            } catch (_) {
-                              // Local preview fallback
-                              const url = await new Promise<string>((resolve) => {
-                                const reader = new FileReader();
-                                reader.onload = (ev) => resolve(ev.target?.result as string || '');
-                                reader.readAsDataURL(file);
-                              });
-                              if (url) uploadedUrls.push(url);
-                            }
-                          }
-                          const existingImages = (product.images && product.images.length > 0 ? product.images : (product.image ? [product.image] : []))
-                            .filter((u) => u && !isPlaceholderImage(u));
-                          const combined = Array.from(new Set([...existingImages, ...uploadedUrls]));
-                          const nextMain = (!product.image || isPlaceholderImage(product.image))
-                            ? (combined[0] || product.image || '')
-                            : product.image;
-                          applyUnifiedMainImage(nextMain, combined);
-                          setActiveImageIndex(0);
-                        } finally {
-                          setIsUploadingAdminMainImage(false);
-                        }
-                      }}
-                    />
-                  </label>
-                </div>
-
-                {/* Quantity-Tier Automatic Photo Sharing Indicator & Sibling Distribution */}
-                {(quantityVariantsInfo.hasQuantityVariants || quantitySiblingProducts.length > 0 || sameModelDifferentSizeProducts.length > 0) && (
-                  <div className="bg-emerald-50/90 border border-emerald-200 rounded-xl p-2.5 space-y-2 text-[11px]">
-                    {quantityVariantsInfo.hasQuantityVariants && (
-                      <div className="flex items-start gap-2 text-emerald-900 font-bold leading-snug">
-                        <i className="fas fa-link text-emerald-600 mt-0.5 shrink-0"></i>
-                        <span>
-                          {isAr
-                            ? `منتج واحد بـ ${quantityVariantsInfo.quantityVariants.length} أعداد (${quantityVariantsInfo.labels.join(' • ')}) — الصورة تُطبّق تلقائياً على جميع هذه الأعداد معاً.`
-                            : `${quantityVariantsInfo.quantityVariants.length} adet seçeneği (${quantityVariantsInfo.labels.join(' • ')}) tek ürün olarak algılandı — görsel tüm adetlere otomatik uygulanır.`}
-                        </span>
-                      </div>
-                    )}
-
-                    {((product.image && !isPlaceholderImage(product.image)) || imagesList.some((u) => !isPlaceholderImage(u))) &&
-                      (quantitySiblingProducts.length > 0 || sameModelDifferentSizeProducts.length > 0) && (
-                        <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-emerald-200/70">
-                          {quantitySiblingProducts.length > 0 && (
-                            <button
-                              type="button"
-                              disabled={isDistributingPhoto}
-                              onClick={() =>
-                                handleDistributeImageToSiblings(
-                                  quantitySiblingProducts,
-                                  isAr ? 'نفس المنتج بأعداد أخرى' : 'Aynı Ürün Farklı Adetler'
-                                )
-                              }
-                              className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[10px] font-black flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50"
-                            >
-                              <i className={`fas ${isDistributingPhoto ? 'fa-spinner fa-spin' : 'fa-copy'}`}></i>
-                              <span>
-                                {isAr
-                                  ? `تعميم الصورة على ${quantitySiblingProducts.length} منتج مطابق (فرق العدد فقط)`
-                                  : `Aynı ürüne (${quantitySiblingProducts.length}) uygula`}
-                              </span>
-                            </button>
-                          )}
-                          {sameModelDifferentSizeProducts.length > 0 && (
-                            <button
-                              type="button"
-                              disabled={isDistributingPhoto}
-                              onClick={() =>
-                                handleDistributeImageToSiblings(
-                                  sameModelDifferentSizeProducts,
-                                  isAr ? 'نفس الموديل بمقاسات أخرى' : 'Aynı Model Farklı Ebatlar'
-                                )
-                              }
-                              className="px-2.5 py-1 bg-white hover:bg-emerald-100 text-emerald-800 border border-emerald-300 rounded-lg text-[10px] font-black flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50"
-                            >
-                              <i className={`fas ${isDistributingPhoto ? 'fa-spinner fa-spin' : 'fa-layer-group'}`}></i>
-                              <span>
-                                {isAr
-                                  ? `تعميم على نفس الموديل بكل المقاسات (${sameModelDifferentSizeProducts.length})`
-                                  : `Aynı model tüm ebatlara (${sameModelDifferentSizeProducts.length})`}
-                              </span>
-                            </button>
-                          )}
-                        </div>
-                      )}
-                  </div>
-                )}
-
-                {/* Multi-Image Gallery Thumbnails & Quick Delete */}
-                {imagesList.length > 0 && (
-                  <div className="flex items-center gap-1.5 overflow-x-auto pt-1 pb-1 scrollbar-thin">
-                    {imagesList.map((imgUrl, idx) => (
-                      <div key={idx} className="relative group shrink-0">
-                        <img
-                          src={getSafeImageSrc(imgUrl)}
-                          alt={`Gallery ${idx + 1}`}
-                          loading="lazy"
-                          decoding="async"
-                          width={44}
-                          height={44}
-                          onClick={() => {
-                            applyUnifiedMainImage(imgUrl);
-                            setActiveImageIndex(idx);
-                          }}
-                          className={`w-11 h-11 rounded-lg object-cover border-2 cursor-pointer transition ${
-                            (activeImageIndex === idx || product.image === imgUrl)
-                              ? 'border-orange-500 ring-2 ring-orange-300'
-                              : 'border-slate-200 hover:border-slate-400'
-                          }`}
-                        />
-                        {imagesList.length > 1 && (
-                          <button
-                            type="button"
-                            onClick={(ev) => {
-                              ev.stopPropagation();
-                              const filtered = imagesList.filter((_, i) => i !== idx);
-                              const nextMain = product.image === imgUrl ? (filtered[0] || '') : (product.image || '');
-                              applyUnifiedMainImage(nextMain, filtered);
-                              setActiveImageIndex(0);
-                            }}
-                            className="absolute -top-1 -end-1 w-4 h-4 bg-rose-600 hover:bg-rose-700 text-white rounded-full flex items-center justify-center text-[9px] font-black shadow-xs cursor-pointer"
-                            title={isAr ? 'حذف هذه الصورة' : 'Görseli Sil'}
-                          >
-                            ✕
-                          </button>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
           <div 
-            className="aspect-square w-full p-0 bg-zinc-100 border border-zinc-200/80 rounded-2xl overflow-hidden relative group touch-pan-y select-none cursor-zoom-in"
+            className={`aspect-square w-full p-0 bg-zinc-100 border rounded-2xl overflow-hidden relative group touch-pan-y select-none cursor-zoom-in transition-all ${
+              isAdminDraggingPhoto
+                ? 'border-4 border-dashed border-orange-500 ring-4 ring-orange-500/20 bg-orange-50/40'
+                : 'border-zinc-200/80'
+            }`}
             onClick={() => setIsImageLightboxOpen(true)}
             onTouchStart={handleTouchStart}
             onTouchMove={handleTouchMove}
             onTouchEnd={handleTouchEnd}
-            title={isAr ? 'اضغط لتكبير الصورة' : 'Fotoğrafı büyütmek için tıklayın'}
+            onDragOver={(e) => {
+              if (!isAdminUser) return;
+              e.preventDefault();
+              e.stopPropagation();
+              if (!isAdminDraggingPhoto) setIsAdminDraggingPhoto(true);
+            }}
+            onDragEnter={(e) => {
+              if (!isAdminUser) return;
+              e.preventDefault();
+              e.stopPropagation();
+              setIsAdminDraggingPhoto(true);
+            }}
+            onDragLeave={(e) => {
+              if (!isAdminUser) return;
+              e.preventDefault();
+              e.stopPropagation();
+              if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+                setIsAdminDraggingPhoto(false);
+              }
+            }}
+            onDrop={async (e) => {
+              if (!isAdminUser) return;
+              e.preventDefault();
+              e.stopPropagation();
+              setIsAdminDraggingPhoto(false);
+              if (e.dataTransfer?.files && e.dataTransfer.files.length > 0) {
+                await handleAdminUploadImageFiles(e.dataTransfer.files, true);
+              }
+            }}
+            title={
+              isAdminUser
+                ? (isAr ? 'اضغط لتكبير الصورة أو اسحب وأفلت صور المنتج هنا لرفعها فوراً (1200×1200 HD)' : 'Büyütmek için tıklayın veya görseli buraya sürükleyip bırakın')
+                : (isAr ? 'اضغط لتكبير الصورة' : 'Fotoğrafı büyütmek için tıklayın')
+            }
           >
             <img 
               src={getSafeImageSrc(
@@ -1868,6 +2145,46 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
               alt={isAr ? (selectedVariant?.nameAr ? `${product.nameAr} - ${selectedVariant.nameAr}` : product.nameAr) : product.nameTr} 
               referrerPolicy="no-referrer"
               className="w-full h-full object-cover object-center block group-hover:scale-105 transition duration-300 pointer-events-none" loading="lazy" decoding="async" width={800} height={800}/>
+
+            {/* 👑 Admin Drag & Drop Active Visual Overlay */}
+            {isAdminUser && (isAdminDraggingPhoto || isUploadingAdminMainImage) && (
+              <div className="absolute inset-0 z-30 bg-slate-950/75 backdrop-blur-xs flex flex-col items-center justify-center p-4 text-center text-white pointer-events-none animate-fade-in">
+                <div className="w-14 h-14 rounded-2xl bg-orange-500 text-white flex items-center justify-center text-2xl shadow-lg mb-2.5">
+                  <i className={`fas ${isUploadingAdminMainImage ? 'fa-spinner fa-spin' : 'fa-cloud-arrow-up'}`}></i>
+                </div>
+                <p className="text-sm font-black">
+                  {isUploadingAdminMainImage
+                    ? (isAr ? 'جاري توحيد المقاس (1200×1200 HD 1:1) وحفظ الصورة في المتجر...' : '1200×1200 HD olarak yükleniyor ve kaydediliyor...')
+                    : (isAr ? 'أفلت صورة المنتج هنا لرفعها وتوحيد مقاسها تلقائياً (1200×1200 HD)' : 'Görseli 1200×1200 HD yüklemek için buraya bırakın')}
+                </p>
+              </div>
+            )}
+
+            {/* 👑 Admin Non-Intrusive Direct Upload Pill on Image Corner (Always accessible to Admin without distorting customer view) */}
+            {isAdminUser && (
+              <label
+                onClick={(e) => e.stopPropagation()}
+                className="absolute bottom-3 start-3 z-25 px-3 py-1.5 rounded-xl bg-slate-900/90 hover:bg-orange-600 text-white border border-white/20 shadow-md backdrop-blur-xs text-[11px] font-black flex items-center gap-1.5 cursor-pointer transition active:scale-95"
+                title={isAr ? 'اضغط لاختيار صورة أو اسحب الصورة وأفلتها مباشرة على مربع الصورة' : 'Görsel seçin veya doğrudan fotoğrafın üzerine sürükleyin'}
+              >
+                <i className={`fas ${isUploadingAdminMainImage ? 'fa-spinner fa-spin text-amber-300' : 'fa-camera text-amber-300'}`}></i>
+                <span>{isAr ? 'رفع / سحب صورة 1200×1200' : 'Görsel Yükle / Sürükle'}</span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  multiple
+                  className="hidden"
+                  disabled={isUploadingAdminMainImage}
+                  onChange={async (e) => {
+                    const files = e.target.files;
+                    if (files && files.length > 0) {
+                      await handleAdminUploadImageFiles(files, true);
+                    }
+                    e.target.value = '';
+                  }}
+                />
+              </label>
+            )}
 
             {/* Top-Start Synced Promotional Badges (Strictly Inside Image Bounds) */}
             <div className="absolute top-3 start-3 z-20 max-w-[calc(100%-4rem)] pointer-events-none">
@@ -1917,9 +2234,40 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
               </button>
             </div>
 
+            {/* Left / Right Gallery Navigation Arrows + Counter (when product has > 1 image) */}
+            {imagesList.length > 1 && (
+              <>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setActiveImageIndex((prev) => (prev - 1 + imagesList.length) % imagesList.length);
+                  }}
+                  aria-label={isAr ? 'الصورة السابقة' : 'Önceki fotoğraf'}
+                  title={isAr ? 'الصورة السابقة (أو سهم الكيبورد)' : 'Önceki fotoğraf'}
+                  className="absolute start-3 top-1/2 -translate-y-1/2 z-20 w-10 h-10 rounded-full bg-white/95 hover:bg-zinc-950 text-zinc-800 hover:text-white border border-zinc-200/90 shadow-md flex items-center justify-center transition-all active:scale-90 cursor-pointer"
+                >
+                  <i className={`fas ${isAr ? 'fa-chevron-right' : 'fa-chevron-left'} text-xs`}></i>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setActiveImageIndex((prev) => (prev + 1) % imagesList.length);
+                  }}
+                  aria-label={isAr ? 'الصورة التالية' : 'Sonraki fotoğraf'}
+                  title={isAr ? 'الصورة التالية (أو سهم الكيبورد)' : 'Sonraki fotoğraf'}
+                  className="absolute end-3 top-1/2 -translate-y-1/2 z-20 w-10 h-10 rounded-full bg-white/95 hover:bg-zinc-950 text-zinc-800 hover:text-white border border-zinc-200/90 shadow-md flex items-center justify-center transition-all active:scale-90 cursor-pointer"
+                >
+                  <i className={`fas ${isAr ? 'fa-chevron-left' : 'fa-chevron-right'} text-xs`}></i>
+                </button>
+              </>
+            )}
+
             {/* 📱 Gallery Dots Pagination Indicator (Overlaid inside the bottom-center of the image) */}
             {imagesList.length > 1 && (
-              <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-10 flex items-center justify-center gap-1.5 bg-white/90 backdrop-blur-xs px-2.5 py-1 rounded-full border border-zinc-200/80">
+              <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 flex items-center justify-center gap-1.5">
                 {imagesList.map((_, idx) => (
                   <button
                     key={idx}
@@ -1931,8 +2279,8 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
                     aria-label={`Go to slide ${idx + 1}`}
                     className={`transition-all duration-300 rounded-full cursor-pointer ${
                       activeImageIndex === idx
-                        ? 'w-2 h-2 bg-orange-600 scale-110'
-                        : 'w-1.5 h-1.5 bg-zinc-400/80 hover:bg-zinc-600'
+                        ? 'w-2.5 h-2.5 bg-orange-600 scale-110 shadow-xs'
+                        : 'w-2 h-2 bg-white/80 hover:bg-white shadow-xs'
                     }`}
                   />
                 ))}
@@ -1952,52 +2300,314 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
             </button>
           )}
 
-          {/* Thumbnail row: only displayed when there are multiple real uploaded images (or admin add-image button) — no fake video or placeholder thumbnails */}
-          {(realImagesList.length > 1 || currentUser?.role === 'admin') && (
-            <div className="hidden md:flex items-center gap-2 overflow-x-auto py-1 scrollbar-none">
-              {realImagesList.length > 1 && realImagesList.slice(0, 6).map((imgUrl, idx) => {
+          {/* Thumbnail row: visible on all screens when there are multiple real uploaded images (or admin add-image button) */}
+          {(realImagesList.length > 1 || isAdminUser) && (
+            <div
+              className="flex items-center gap-2 overflow-x-auto py-1 scrollbar-none"
+              onDragOver={(e) => {
+                if (!isAdminUser) return;
+                e.preventDefault();
+                e.stopPropagation();
+              }}
+              onDrop={async (e) => {
+                if (!isAdminUser) return;
+                e.preventDefault();
+                e.stopPropagation();
+                if (e.dataTransfer?.files && e.dataTransfer.files.length > 0) {
+                  await handleAdminUploadImageFiles(e.dataTransfer.files, false);
+                }
+              }}
+            >
+              {realImagesList.length > 1 && realImagesList.slice(0, 8).map((imgUrl, idx) => {
                 const isActive = activeImageIndex === idx;
                 return (
-                  <button
-                    key={idx}
-                    type="button"
-                    onClick={() => setActiveImageIndex(idx)}
-                    className={`w-14 h-14 sm:w-16 sm:h-16 rounded-xl overflow-hidden border-2 transition-all shrink-0 cursor-pointer ${
-                      isActive ? 'border-zinc-950 scale-102' : 'border-zinc-200 hover:border-zinc-400 opacity-80 hover:opacity-100'
-                    }`}
-                  >
-                    <img src={getSafeImageSrc(imgUrl)} alt={`Thumbnail ${idx + 1}`} className="w-full h-full object-cover"  loading="lazy" decoding="async" width={400} height={400}/>
-                  </button>
+                  <div key={idx} className="relative group/thumb shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setActiveImageIndex(idx)}
+                      className={`w-14 h-14 sm:w-16 sm:h-16 rounded-xl overflow-hidden border-2 transition-all shrink-0 cursor-pointer block ${
+                        isActive ? 'border-orange-500 ring-2 ring-orange-200 scale-102' : 'border-zinc-200 hover:border-zinc-400 opacity-80 hover:opacity-100'
+                      }`}
+                    >
+                      <img src={getSafeImageSrc(imgUrl)} alt={`Thumbnail ${idx + 1}`} className="w-full h-full object-cover" loading="lazy" decoding="async" width={400} height={400}/>
+                    </button>
+                    {isAdminUser && imagesList.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={(ev) => {
+                          ev.stopPropagation();
+                          const filtered = imagesList.filter((_, i) => i !== idx);
+                          const nextMain = product.image === imgUrl ? (filtered[0] || '') : (product.image || '');
+                          applyUnifiedMainImage(nextMain, filtered);
+                          setActiveImageIndex(0);
+                        }}
+                        className="absolute -top-1 -end-1 w-4 h-4 bg-rose-600 hover:bg-rose-700 text-white rounded-full flex items-center justify-center text-[9px] font-black shadow-xs cursor-pointer opacity-0 group-hover/thumb:opacity-100 transition"
+                        title={isAr ? 'حذف هذه الصورة' : 'Görseli Sil'}
+                      >
+                        ✕
+                      </button>
+                    )}
+                  </div>
                 );
               })}
 
-              {/* Add Image Button - Restricted to Admin strictly */}
-              {currentUser?.role === 'admin' && (
-                <button
-                  type="button"
-                  onClick={() => setIsUploadImageModalOpen(true)}
-                  className="w-14 h-14 sm:w-16 sm:h-16 rounded-xl border-2 border-dashed border-zinc-300 hover:border-orange-500 hover:bg-orange-50/50 text-zinc-500 hover:text-orange-600 flex flex-col items-center justify-center gap-0.5 shrink-0 transition cursor-pointer text-[11px] font-bold"
-                  title={isAr ? 'إضافة صورة للمنتج (خاص بالمدير)' : 'Görsel Ekle (Yönetici)'}
+              {/* Add Image Button (Drag & Drop or Click) - Available to Admin */}
+              {isAdminUser && (
+                <label
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                  }}
+                  onDrop={async (e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    if (e.dataTransfer?.files && e.dataTransfer.files.length > 0) {
+                      await handleAdminUploadImageFiles(e.dataTransfer.files, false);
+                    }
+                  }}
+                  className="w-14 h-14 sm:w-16 sm:h-16 rounded-xl border-2 border-dashed border-zinc-300 hover:border-orange-500 hover:bg-orange-50/50 text-zinc-500 hover:text-orange-600 flex flex-col items-center justify-center gap-0.5 shrink-0 transition cursor-pointer text-[10px] font-bold"
+                  title={isAr ? 'اضغط أو اسحب صورة لإضافتها للمعرض (1200×1200 HD)' : 'Görsel Ekle veya Sürükle'}
                 >
-                  <i className="fas fa-plus text-xs"></i>
+                  <i className={`fas ${isUploadingAdminMainImage ? 'fa-spinner fa-spin text-orange-500' : 'fa-plus'} text-xs`}></i>
                   <span>{isAr ? 'إضافة صورة' : 'Foto Ekle'}</span>
-                </button>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    multiple
+                    className="hidden"
+                    disabled={isUploadingAdminMainImage}
+                    onChange={async (e) => {
+                      if (e.target.files && e.target.files.length > 0) {
+                        await handleAdminUploadImageFiles(e.target.files, false);
+                      }
+                      e.target.value = '';
+                    }}
+                  />
+                </label>
+              )}
+            </div>
+          )}
+
+          {/* 👑 Admin Sibling Photo Distribution & Badge Controls (Placed BELOW image & thumbnails so customer layout is never shifted) */}
+          {isAdminUser && (
+            <div className="space-y-2">
+              {(() => {
+                const currentStudioIdentity = buildProductStudioAssetIdentity({
+                  productId: product.id,
+                  sku: product.sku,
+                  categoryId: product.catId,
+                  subCategoryAr: product.subCatName,
+                  nameAr: product.nameAr,
+                  nameTr: product.nameTr,
+                  slideIndex: activeImageIndex,
+                });
+                const currentSlideRawUrl =
+                  imagesList[activeImageIndex] || product.image || '';
+                const isLegacyBase64 = currentSlideRawUrl.startsWith('data:image/');
+                const isLocalPendingSync =
+                  currentSlideRawUrl.startsWith('/assets/catalog/') &&
+                  !currentSlideRawUrl.startsWith('https://res.cloudinary.com/');
+                return (
+                  <div className="bg-purple-50/90 border border-purple-200 rounded-xl px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                    <div className="flex items-center gap-1.5 text-[#2A0E4A] font-bold flex-wrap">
+                      <i className="fas fa-crown text-[#F55628]"></i>
+                      <span>{isAr ? 'اسم التصميم في الاستوديو:' : 'Stüdyo Dosya Adı:'}</span>
+                      <code className="px-1.5 py-0.5 rounded bg-white border border-purple-200 font-mono text-[10px] font-black text-[#5E239D]">
+                        {currentStudioIdentity.studioFilename}
+                      </code>
+                      <span className="text-[10px] font-mono text-slate-500">
+                        ({currentStudioIdentity.catalogSubfolder}/)
+                      </span>
+                    </div>
+                    {isLegacyBase64 ? (
+                      <button
+                        type="button"
+                        disabled={isUploadingAdminMainImage}
+                        onClick={() => handleMigrateBase64ToStudioCatalog(currentSlideRawUrl, activeImageIndex)}
+                        className="px-2.5 py-1 rounded-lg bg-[#F55628] hover:bg-[#e0481d] text-white text-[10px] font-black flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                      >
+                        <i className={`fas ${isUploadingAdminMainImage ? 'fa-spinner fa-spin' : 'fa-cloud-arrow-up'}`}></i>
+                        <span>
+                          {isAr
+                            ? 'تثبيت هذه الصورة باسم الاستوديو وإرسالها لأرشيف Cloudinary و Drive'
+                            : 'Stüdyo Dosyasına Kaydet (Cloudinary & Drive için)'}
+                        </span>
+                      </button>
+                    ) : isLocalPendingSync ? (
+                      <span className="text-[10px] font-bold text-amber-800 bg-amber-100 border border-amber-300 px-2 py-0.5 rounded-md">
+                        {isAr
+                          ? 'محفوظة في الاستوديو ✓ • بانتظار رفعك في أرشيف Cloudinary و Drive'
+                          : 'Stüdyoda Kayıtlı ✓ • Cloudinary & Drive Bekliyor'}
+                      </span>
+                    ) : (
+                      <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md">
+                        {isAr ? 'متزامن مع استوديو الهوية والكتالوج ✓' : 'Marka & Katalog Stüdyosu Senkron ✓'}
+                      </span>
+                    )}
+                  </div>
+                );
+              })()}
+              {((product.image && !isPlaceholderImage(product.image)) || imagesList.some((u) => !isPlaceholderImage(u))) &&
+                (quantitySiblingProducts.length > 0 || sameModelDifferentSizeProducts.length > 0) && (
+                  <div className="bg-emerald-50/90 border border-emerald-200 rounded-xl p-2.5 flex flex-wrap items-center gap-1.5 text-[11px]">
+                    {quantitySiblingProducts.length > 0 && (
+                      <button
+                        type="button"
+                        disabled={isDistributingPhoto}
+                        onClick={() =>
+                          handleDistributeImageToSiblings(
+                            quantitySiblingProducts,
+                            isAr ? 'نفس المنتج بأعداد أخرى' : 'Aynı Ürün Farklı Adetler'
+                          )
+                        }
+                        className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[10px] font-black flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50"
+                      >
+                        <i className={`fas ${isDistributingPhoto ? 'fa-spinner fa-spin' : 'fa-copy'}`}></i>
+                        <span>
+                          {isAr
+                            ? `تعميم الصورة على ${quantitySiblingProducts.length} منتج مطابق (فرق العدد فقط)`
+                            : `Aynı ürüne (${quantitySiblingProducts.length}) uygula`}
+                        </span>
+                      </button>
+                    )}
+                    {sameModelDifferentSizeProducts.length > 0 && (
+                      <button
+                        type="button"
+                        disabled={isDistributingPhoto}
+                        onClick={() =>
+                          handleDistributeImageToSiblings(
+                            sameModelDifferentSizeProducts,
+                            isAr ? 'نفس الموديل بمقاسات أخرى' : 'Aynı Model Farklı Ebatlar'
+                          )
+                        }
+                        className="px-2.5 py-1 bg-white hover:bg-emerald-100 text-emerald-800 border border-emerald-300 rounded-lg text-[10px] font-black flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50"
+                      >
+                        <i className={`fas ${isDistributingPhoto ? 'fa-spinner fa-spin' : 'fa-layer-group'}`}></i>
+                        <span>
+                          {isAr
+                            ? `تعميم على نفس الموديل بكل المقاسات (${sameModelDifferentSizeProducts.length})`
+                            : `Aynı model tüm ebatlara (${sameModelDifferentSizeProducts.length})`}
+                        </span>
+                      </button>
+                    )}
+                  </div>
+                )}
+
+              {isAdminEditMode && (
+                <div
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                  }}
+                  onDrop={async (e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    if (e.dataTransfer?.files && e.dataTransfer.files.length > 0) {
+                      await handleAdminUploadImageFiles(e.dataTransfer.files, true);
+                    }
+                  }}
+                  className="bg-amber-50/90 border border-amber-200 rounded-2xl p-3 space-y-2.5 text-start shadow-2xs"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-black text-amber-950 flex items-center gap-1.5">
+                      <i className="fas fa-tags text-amber-600"></i>
+                      <span>{isAr ? 'شارات المنتج على الصورة (اضغط للتفعيل/الإلغاء):' : 'Görsel Üzerindeki Rozetler:'}</span>
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {[
+                      { key: 'bestSeller' as const, labelAr: 'الأكثر طلباً', labelTr: 'Çok Satan', active: Boolean(product.bestSeller) },
+                      { key: 'fastDelivery' as const, labelAr: 'توصيل سريع', labelTr: 'Hızlı Teslimat', active: Boolean(product.fastDelivery) },
+                      { key: 'freeShipping' as const, labelAr: 'شحن مجاني', labelTr: 'Kargo Bedava', active: Boolean(product.freeShipping) },
+                      { key: 'localProduction' as const, labelAr: 'إنتاج ورشتنا', labelTr: 'Yerli Üretim', active: Boolean(product.localProduction) },
+                      { key: 'hasCoupon' as const, labelAr: 'فرصة كوبون', labelTr: 'Kuponlu', active: Boolean(product.hasCoupon) },
+                      { key: 'isAdvantageous' as const, labelAr: 'سعر مميز', labelTr: 'Avantajlı', active: Boolean(product.isAdvantageous) },
+                    ].map((badge) => (
+                      <button
+                        key={badge.key}
+                        type="button"
+                        onClick={() => updateLiveField(badge.key, !badge.active)}
+                        className={`px-2.5 py-1 rounded-lg text-[10px] font-black transition cursor-pointer border flex items-center gap-1 ${
+                          badge.active
+                            ? 'bg-slate-900 text-white border-slate-900 shadow-2xs'
+                            : 'bg-white text-slate-500 border-slate-200 hover:border-slate-300'
+                        }`}
+                      >
+                        <span>{isAr ? badge.labelAr : badge.labelTr}</span>
+                        <i className={`fas ${badge.active ? 'fa-check text-emerald-400' : 'fa-plus text-slate-300'} text-[9px]`}></i>
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      value={product.marketingBadges || ''}
+                      onChange={(e) => updateLiveField('marketingBadges', e.target.value)}
+                      placeholder={isAr ? 'شارة ترويجية مخصصة (مثال: تريند إنستغرام #1 أو جودة ملكية VIP)...' : 'Özel promosyon rozeti...'}
+                      className="flex-1 bg-white border border-amber-300 rounded-xl px-2.5 py-1.5 text-[11px] font-bold text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-orange-500"
+                    />
+                  </div>
+
+                  <div className="pt-2 border-t border-amber-200/70 flex items-center gap-1.5">
+                    <input
+                      type="url"
+                      value={product.image || ''}
+                      onChange={(e) => {
+                        applyUnifiedMainImage(e.target.value);
+                        setActiveImageIndex(0);
+                      }}
+                      placeholder={isAr ? 'رابط الصورة أو اسحب الصور هنا..' : 'Görsel URL veya Sürükle...'}
+                      className="flex-1 bg-white border border-amber-300 rounded-xl px-2.5 py-1.5 text-[11px] font-mono text-slate-800 focus:outline-none focus:border-orange-500"
+                    />
+                  </div>
+                </div>
               )}
             </div>
           )}
         </div>
 
-        {/* Right Column: Details & Customizer (Clean Hierarchy: Title -> Rating -> Description) */}
+        {/* Right Column: Details & Customizer (100% Identical Customer Hierarchy: Title -> Description -> Rating -> Options) */}
         <div className="lg:col-span-7 flex flex-col justify-between space-y-3.5 text-start">
           <div className="space-y-2.5">
 
-            {/* Title & Description (With Live In-Place Admin Editing when isAdminEditMode is active) */}
-            {isAdminUser && isAdminEditMode ? (
-              <div className="bg-amber-50/70 border-2 border-amber-300/90 rounded-2xl p-3.5 space-y-3 shadow-2xs">
+            {/* Real Customer Title & Description (ALWAYS visible so view is 100% identical to Customer ProductPage) */}
+            <div className="space-y-1.5">
+              <div className="flex items-start justify-between gap-2">
+                <h1 className="text-lg sm:text-xl md:text-2xl font-extrabold text-zinc-950 leading-snug tracking-tight">
+                  {(isAr ? product.nameAr : product.nameTr)?.replace(/^⬅️?\s*/g, '').replace(/^\d+\s*[.\-–]\s*/, '')}
+                </h1>
+                {isAdminUser && (
+                  <button
+                    type="button"
+                    onClick={() => setIsAdminEditMode(!isAdminEditMode)}
+                    className={`px-2.5 py-1 rounded-xl text-[11px] font-black shrink-0 flex items-center gap-1.5 transition cursor-pointer border ${
+                      isAdminEditMode
+                        ? 'bg-amber-500 text-slate-950 border-amber-500 shadow-2xs'
+                        : 'bg-slate-100 hover:bg-orange-50 text-slate-700 hover:text-orange-600 border-slate-200'
+                    }`}
+                    title={isAr ? 'فتح/إغلاق حقول التعديل المباشر مع بقاء شكل صفحة الزبون كما هو' : 'Müşteri görünümünü bozmadan düzenle'}
+                  >
+                    <i className={`fas ${isAdminEditMode ? 'fa-check' : 'fa-pen-to-square'} text-[10px]`}></i>
+                    <span>{isAdminEditMode ? (isAr ? 'إغلاق الحقول' : 'Kapat') : (isAr ? 'تعديل مباشر' : 'Düzenle')}</span>
+                  </button>
+                )}
+              </div>
+
+              {resolvedDesc && (
+                <p className="text-zinc-600 text-xs sm:text-sm leading-relaxed text-start pt-0.5">
+                  {resolvedDesc}
+                </p>
+              )}
+            </div>
+
+            {/* 👑 Admin Collapsible Inline Editor Drawer (Appears UNDER the real Customer Title & Description when toggled) */}
+            {isAdminUser && isAdminEditMode && (
+              <div className="bg-amber-50/70 border-2 border-amber-300/90 rounded-2xl p-3.5 space-y-3 shadow-2xs animate-fade-in">
                 <div className="flex items-center justify-between border-b border-amber-200/80 pb-2">
                   <span className="text-[11px] font-black text-amber-950 flex items-center gap-1.5">
                     <i className="fas fa-pen-to-square text-amber-600"></i>
-                    <span>{isAr ? 'تعديل مباشر: اسم المنتج، القسم، والوصف الظاهر للزبون' : 'Canlı Düzenleme: Ürün Adı, Kategori ve Açıklama'}</span>
+                    <span>{isAr ? 'تعديل مباشر: اسم المنتج، القسم، والوصف الظاهر أعلاه للزبون' : 'Canlı Düzenleme: Ürün Adı, Kategori ve Açıklama'}</span>
                   </span>
                   <span className="text-[10px] font-mono bg-white px-2 py-0.5 rounded border border-amber-200 text-slate-600">
                     ID: {product.id}
@@ -2100,21 +2710,25 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
                     className="w-full bg-white border border-slate-300 focus:border-orange-500 rounded-xl p-2.5 text-xs font-medium text-slate-800 leading-relaxed outline-none resize-y"
                   />
                 </div>
-              </div>
-            ) : (
-              <>
-                {/* Title */}
-                <h1 className="text-lg sm:text-xl md:text-2xl font-extrabold text-zinc-950 leading-snug tracking-tight">
-                  {(isAr ? product.nameAr : product.nameTr)?.replace(/^⬅️?\s*/g, '').replace(/^\d+\s*[.\-–]\s*/, '')}
-                </h1>
 
-                {/* Clean Product Description (No yellow or grey boxed frames under the title) */}
-                {resolvedDesc && (
-                  <p className="text-zinc-600 text-xs sm:text-sm leading-relaxed text-start pt-0.5">
-                    {resolvedDesc}
-                  </p>
-                )}
-              </>
+                {/* Live Demo URL (demo_url) quick inline editor */}
+                <div>
+                  <label className="block text-[10px] font-black text-emerald-800 mb-1">
+                    {isAr ? 'رابط المعاينة الحية (demo_url / Canlı Demo):' : 'Canlı Demo URL (demo_url):'}
+                  </label>
+                  <input
+                    type="url"
+                    dir="ltr"
+                    value={product.demo_url || product.demoUrl || ''}
+                    onChange={(e) => {
+                      const raw = e.target.value;
+                      updateLiveField('demo_url', raw.trim() ? (sanitizeDemoUrl(raw) || raw) : '');
+                    }}
+                    placeholder="https://demo.alaareklam.com/..."
+                    className="w-full bg-white border border-emerald-300 focus:border-emerald-500 rounded-xl px-3 py-1.5 text-xs font-mono text-slate-800 outline-none"
+                  />
+                </div>
+              </div>
             )}
 
             {/* Ratings Line with Stars, Review Count, and "طرح سؤال للمسؤول" at the end (No fake customer photos badge) */}
@@ -2187,15 +2801,50 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
                       <i className="fas fa-bolt"></i>
                     </div>
                     <div className="min-w-0">
-                      <span className="text-[10px] text-emerald-700/80 block font-semibold leading-none">{isAr ? 'مدة الإنجاز والتنفيذ' : 'Geliştirme Süresi'}</span>
+                      <span className="text-[10px] text-emerald-700/80 block font-semibold leading-none">{isAr ? 'مدة الإنجاز والتنفيذ' : lang === 'en' ? 'Production Time' : 'Üretim Süresi'}</span>
                       <span className="text-xs font-bold text-emerald-900 truncate block mt-0.5">
-                        {isAr ? `إنجاز خلال ${formatDurationWithShipping(displayProductionDuration, 'ar')}` : formatDurationWithShipping(displayProductionDuration, 'tr')}
+                        {isAr ? `إنجاز خلال ${formatDurationWithShipping(displayProductionDuration, 'ar')}` : formatDurationWithShipping(displayProductionDuration, lang)}
                       </span>
                     </div>
                   </div>
                 )}
               </div>
             ) : null}
+
+            {/* Prominent Live Demo CTA Button when demo_url is configured */}
+            {liveDemoUrl && (() => {
+              const isDesignDemo =
+                Number(safeProduct.catId) === 23 ||
+                String(safeProduct.subCatName || '').includes('التصميم الغرافيكي') ||
+                /^(?:LOGO|CORP-ID|DES-PRINT|DES-SOC|DES-PROD)/i.test(String(safeProduct.sku || safeProduct.id || ''));
+              return (
+                <a
+                  href={liveDemoUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="w-full flex items-center justify-between gap-3 bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 text-white rounded-xl px-4 py-3 shadow-sm transition group"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-9 h-9 rounded-lg bg-white/15 flex items-center justify-center shrink-0">
+                      <i className={`fas ${isDesignDemo ? 'fa-palette' : 'fa-desktop'} text-sm`}></i>
+                    </div>
+                    <div className="min-w-0 text-start">
+                      <span className="block text-xs sm:text-sm font-black leading-tight">
+                        {isDesignDemo
+                          ? (isAr ? 'معاينة نماذج أعمالنا (Portfolyo Önizleme)' : 'Tasarım Örneklerimizi İncele')
+                          : (isAr ? 'معاينة الموقع الحي (Canlı Demo)' : 'Canlı Demo Önizleme')}
+                      </span>
+                      <span className="block text-[11px] text-emerald-100 font-medium truncate">
+                        {isDesignDemo
+                          ? (isAr ? 'تصفح معرض تصاميمنا وأعمالنا المنفذة مباشرة قبل الطلب' : 'Sipariş öncesi tasarım portfolyomuzu hemen inceleyin')
+                          : (isAr ? 'تصفح وجرّب النظام الفعلي مباشرة قبل الطلب' : 'Sipariş öncesi canlı sistemi hemen inceleyin')}
+                      </span>
+                    </div>
+                  </div>
+                  <i className="fas fa-external-link-alt text-xs shrink-0 opacity-90 group-hover:translate-x-0.5 transition-transform"></i>
+                </a>
+              );
+            })()}
 
             {/* Interactive Options Panel */}
             <div className="bg-[#fafafa] border border-zinc-200/90 p-4 md:p-5 rounded-2xl space-y-5 text-start">
@@ -2304,7 +2953,7 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
                     const showVariantEbat = hasDistinctVariantSizes(variantsList, product.ebat);
                     const allShortLabels =
                       variantsList.length > 0 &&
-                      variantsList.every((v) => getCleanVariantDisplayLabel(v, product, isAr).length <= 18);
+                      variantsList.every((v) => getCleanVariantDisplayLabel(v, product, lang).length <= 18);
                     const gridColsClass =
                       allShortLabels && variantsList.length === 4
                         ? 'grid-cols-2 sm:grid-cols-4'
@@ -2314,7 +2963,7 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
                       <div className={`grid ${gridColsClass} gap-2 sm:gap-2.5`}>
                         {variantsList.map((v) => {
                           const isSelected = selectedVariant?.id === v.id;
-                          const cleanLabel = getCleanVariantDisplayLabel(v, product, isAr);
+                          const cleanLabel = getCleanVariantDisplayLabel(v, product, lang);
                           const variantThumb = !isQuantityOnlyVariant(v, product)
                             ? resolveVariantBrandedPhoto(product, v)
                             : null;
@@ -2363,7 +3012,13 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
                               </div>
 
                               <div className="flex items-center justify-between gap-1 w-full pt-1 border-t border-current/10">
-                                {v.price ? (
+                                {isFreeTrialVariant(v, product) ? (
+                                  <span className={`text-xs font-black inline-flex items-center gap-1 ${isSelected ? 'text-emerald-300' : 'text-emerald-700'}`}>
+                                    <span dir="ltr" className="tabular-nums">0 ₺</span>
+                                    <span>•</span>
+                                    <span>{isAr ? 'مجاني 7 أيام' : '7 Gün Ücretsiz'}</span>
+                                  </span>
+                                ) : v.price ? (
                                   <span dir="ltr" className={`text-xs font-extrabold tabular-nums inline-block ${isSelected ? 'text-orange-400' : 'text-orange-600'}`}>
                                     {formatPrice(v.price)}
                                   </span>
@@ -2924,6 +3579,130 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
             </div>
           )}
 
+          {/* 🛠️ Umbrella 1 Live-Synced Field Installation Checkbox Add-on */}
+          {activeInstallService && installAddonOptions.length > 0 && !selectedIsFreeTrial && (
+            <div
+              className={`rounded-2xl border-2 p-3.5 sm:p-4 transition-all text-start ${
+                includeInstallAddon
+                  ? 'bg-orange-50/75 border-orange-500 shadow-xs'
+                  : 'bg-amber-50/50 border-amber-200/90 hover:border-orange-300'
+              }`}
+            >
+              <label className="flex items-start gap-3 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={includeInstallAddon}
+                  onChange={(e) => setIncludeInstallAddon(e.target.checked)}
+                  className="mt-0.5 w-5 h-5 rounded-md border-2 border-orange-400 text-orange-600 focus:ring-orange-500 accent-orange-600 cursor-pointer shrink-0"
+                />
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <span className="text-xs sm:text-sm font-black text-slate-900 flex items-center gap-1.5">
+                      <i className="fas fa-tools text-orange-600 text-xs"></i>
+                      <span>{isAr ? 'إضافة خدمة التركيب الميداني' : 'Yerinde Montaj Hizmeti Ekle'}</span>
+                    </span>
+                    <span dir="ltr" className="text-xs sm:text-sm font-black text-orange-700 bg-white border border-orange-200 px-2.5 py-0.5 rounded-lg tabular-nums">
+                      + {formatPrice(installAddonCalc.total)}
+                    </span>
+                  </div>
+
+                  <p className="text-[11px] font-semibold text-slate-600 mt-1 leading-snug">
+                    {isAr ? activeInstallService.nameAr : activeInstallService.nameTr || activeInstallService.nameAr}
+                  </p>
+
+                  <div className="flex flex-wrap items-center gap-1.5 mt-1.5 text-[10px] font-bold">
+                    {installAddonCalc.isArea ? (
+                      <>
+                        <span className="bg-white border border-amber-200 text-slate-700 px-2 py-0.5 rounded-md tabular-nums">
+                          {isAr
+                            ? `${formatPrice(installAddonCalc.unitPrice)} / م² × ${installAddonCalc.billableArea.toFixed(2)} م²`
+                            : `${formatPrice(installAddonCalc.unitPrice)} / m² × ${installAddonCalc.billableArea.toFixed(2)} m²`}
+                        </span>
+                        {installAddonCalc.minArea > 1 && (
+                          <span className="bg-amber-100/90 text-amber-900 px-2 py-0.5 rounded-md">
+                            {isAr ? `حد أدنى ${installAddonCalc.minArea} م²` : `Min. ${installAddonCalc.minArea} m²`}
+                          </span>
+                        )}
+                      </>
+                    ) : (
+                      <span className="bg-white border border-amber-200 text-slate-700 px-2 py-0.5 rounded-md">
+                        {isAr ? 'سعر ثابت للمشروع • بدون شحن (الوزن 0)' : 'Sabit montaj ücreti • Kargosuz'}
+                      </span>
+                    )}
+                    <span className="text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md">
+                      {isAr ? 'تنفيذ فريق علاء الميداني' : 'Alaa Montaj Ekibi'}
+                    </span>
+                  </div>
+                </div>
+              </label>
+
+              {/* Optional mode selector (e.g. Standard vs Crane vs m²) & manual area if product has no dimension inputs */}
+              {includeInstallAddon && (
+                <div className="mt-3 pt-2.5 border-t border-orange-200/70 space-y-2.5">
+                  {installAddonOptions.length > 1 && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                      {installAddonOptions.map((opt) => {
+                        const optPrice = parseNumericPrice(opt.price);
+                        const optIsArea = opt.pricingMode === 'area' || /m²|m2|متر/i.test(`${opt.unitNote || ''} ${opt.ebat || ''}`);
+                        const isSelectedOpt = activeInstallService.id === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => setSelectedInstallSku(opt.id)}
+                            className={`text-start px-2.5 py-2 rounded-xl border text-[11px] font-bold transition cursor-pointer flex items-center justify-between gap-2 ${
+                              isSelectedOpt
+                                ? 'bg-orange-600 text-white border-orange-600 shadow-2xs'
+                                : 'bg-white text-slate-700 border-orange-200/80 hover:border-orange-400'
+                            }`}
+                          >
+                            <span className="truncate">{isAr ? opt.nameAr : opt.nameTr || opt.nameAr}</span>
+                            <span dir="ltr" className={`font-mono text-[10.5px] font-black shrink-0 ${isSelectedOpt ? 'text-amber-100' : 'text-orange-600'}`}>
+                              {formatPrice(optPrice)}{optIsArea ? '/m²' : ''}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {installAddonCalc.isArea && effectivePricingMode !== 'area' && (
+                    <div className="flex items-center justify-between gap-2 bg-white border border-orange-200 rounded-xl px-3 py-2">
+                      <span className="text-[11px] font-bold text-slate-700">
+                        {isAr ? 'مساحة التركيب المطلوبة (م²):' : 'Montaj Alanı (m²):'}
+                      </span>
+                      <input
+                        type="number"
+                        min={installAddonCalc.minArea || 1}
+                        step="0.5"
+                        value={manualInstallArea || String(installAddonCalc.minArea || 1)}
+                        onChange={(e) => setManualInstallArea(e.target.value)}
+                        className="w-20 text-center font-mono font-black text-xs text-slate-900 bg-orange-50/50 border border-orange-200 rounded-lg py-1 outline-none focus:border-orange-500"
+                      />
+                    </div>
+                  )}
+
+                  <div className="flex items-center justify-between text-[10.5px] text-slate-600">
+                    <span>
+                      {isAr
+                        ? 'تُضاف خدمة التركيب تلقائياً إلى السلة مع المنتج.'
+                        : 'Montaj hizmeti ürünle birlikte sepete otomatik eklenir.'}
+                    </span>
+                    {onOpenProductModal && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenProductModal(activeInstallService)}
+                        className="font-black text-orange-700 hover:underline cursor-pointer shrink-0"
+                      >
+                        {isAr ? 'تفاصيل الخدمة' : 'Hizmet Detayı'}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
           {/* 5. Cost & Add to Cart Action Bottom Strip (Sleek, proportional design) */}
           <div className="bg-white rounded-2xl p-4 sm:p-5 border border-zinc-200 space-y-3">
             {/* Top row: Price, Options Dropdown, and Quantity */}
@@ -2931,8 +3710,33 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
               {/* Price Block: strictly LTR to display [Price] TL cleanly without per-piece subtext */}
               <div className="text-start">
                 <div dir="ltr" className="inline-flex items-baseline gap-1.5 flex-wrap">
-                  <span className="text-2xl sm:text-3xl font-extrabold text-zinc-950 tabular-nums tracking-tight">{formatPrice(totalCost)}</span>
-                  {unitLabel && <span className="text-[11px] font-semibold text-zinc-500 font-sans">{unitLabel}</span>}
+                  {selectedIsFreeTrial ? (
+                    <>
+                      <span className="text-2xl sm:text-3xl font-extrabold text-emerald-600 tabular-nums tracking-tight">0 ₺</span>
+                      <span className="text-xs font-black text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 rounded-lg font-sans">
+                        {isAr ? 'تجربة مجانية 7 أيام (بدون بطاقة)' : '7 Gün Ücretsiz Deneme'}
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <span className="text-2xl sm:text-3xl font-extrabold text-zinc-950 tabular-nums tracking-tight">{formatPrice(displayedGrandTotal)}</span>
+                      {unitLabel && <span className="text-[11px] font-semibold text-zinc-500 font-sans">{unitLabel}</span>}
+                    </>
+                  )}
+
+                  {includeInstallAddon && installAddonTotal > 0 && (
+                    <span className="text-[10px] font-bold text-orange-900 bg-orange-50 border border-orange-200 px-2 py-0.5 rounded-lg flex items-center gap-1 font-sans">
+                      <i className="fas fa-tools text-[9px] text-orange-600"></i>
+                      <span>{isAr ? `شامل التركيب (+${formatPrice(installAddonTotal)})` : `Montaj Dahil (+${formatPrice(installAddonTotal)})`}</span>
+                    </span>
+                  )}
+
+                  {standaloneMinArea > 1 && effectivePricingMode === 'area' && (
+                    <span className="text-[10px] font-bold text-amber-900 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-lg flex items-center gap-1 font-sans">
+                      <i className="fas fa-ruler-combined text-[9px] text-amber-600"></i>
+                      <span>{isAr ? `حد أدنى ${standaloneMinArea} م²` : `Min. ${standaloneMinArea} m²`}</span>
+                    </span>
+                  )}
 
                   {isRequestingCustomDesign && (
                     <span className="text-[10px] font-bold text-amber-900 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-lg flex items-center gap-1 font-sans">
@@ -2941,14 +3745,25 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
                     </span>
                   )}
                 </div>
-                {pricePerUnitSubtext && (
+                {previewExpiryDate && (
+                  <div className="text-[11px] font-bold text-emerald-700 mt-1 flex items-center gap-1.5">
+                    <i className="far fa-calendar-check text-xs"></i>
+                    <span>
+                      {isAr
+                        ? `صلاحية الاشتراك حتى: ${previewExpiryDate} (${selectedSubscriptionDays} يوم)`
+                        : `Abonelik bitiş tarihi: ${previewExpiryDate} (${selectedSubscriptionDays} gün)`}
+                    </span>
+                  </div>
+                )}
+                {!selectedIsFreeTrial && pricePerUnitSubtext && (
                   <div className="text-[11px] font-medium text-zinc-500 mt-0.5 tabular-nums">
                     {pricePerUnitSubtext}
                   </div>
                 )}
               </div>
 
-              {/* Right side: Quantity Selector */}
+              {/* Right side: Quantity Selector (hidden on 7-day free trial) */}
+              {!selectedIsFreeTrial && (
               <div className="flex items-center gap-2 flex-wrap">
 
                 {/* Quantity Select Buttons (Shows total pack pieces under الكمية المطلوبة without '=' prefix) */}
@@ -3019,6 +3834,7 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
                   </div>
                 </div>
               </div>
+              )}
             </div>
 
             {/* Urgency Badge: Production Time / Duration */}
@@ -3029,10 +3845,12 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
                   <span className="font-bold text-emerald-900">
                     {isAr 
                       ? `جاهز خلال ${formatDurationWithShipping(displayProductionDuration, 'ar')}`
+                      : lang === 'en'
+                      ? `Ready in ${formatDurationWithShipping(displayProductionDuration, 'en')}`
                       : formatDurationWithShipping(displayProductionDuration, 'tr')}
                   </span>
                   <span className="text-[10px] text-emerald-700/90 font-normal">
-                    {isAr ? '• إنتاج وتسليم سريع' : '• Hızlı üretim ve kargo'}
+                    {isAr ? '• إنتاج وتسليم سريع' : lang === 'en' ? '• Fast production & shipping' : '• Hızlı üretim ve kargo'}
                   </span>
                 </div>
               </div>
@@ -3052,33 +3870,50 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
                 </button>
               )}
 
-              {/* Add to Cart (Primary Solid Burnt Orange) */}
-              <button
-                type="button"
-                onClick={handleAddToCartClick}
-                className="flex-1 h-11 bg-orange-600 hover:bg-orange-700 text-white font-bold text-xs sm:text-sm rounded-xl flex items-center justify-center gap-2 transition cursor-pointer active:scale-98"
-              >
-                <i className="fas fa-shopping-cart text-xs"></i>
-                <span>{isAr ? 'إضافة إلى السلة' : 'Sepete Ekle'}</span>
-              </button>
+              {selectedIsFreeTrial ? (
+                <button
+                  type="button"
+                  onClick={openFreeTrialModal}
+                  className="flex-1 h-11 bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 text-white font-black text-xs sm:text-sm rounded-xl flex items-center justify-center gap-2 shadow-sm transition cursor-pointer active:scale-98"
+                >
+                  <i className="fas fa-rocket text-xs"></i>
+                  <span>
+                    {isAr
+                      ? 'ابدأ التجربة المجانية الآن (7 أيام — 0 ₺)'
+                      : '7 Gün Ücretsiz Denemeyi Başlat (0 ₺)'}
+                  </span>
+                </button>
+              ) : (
+                <>
+                  {/* Add to Cart (Primary Solid Burnt Orange) */}
+                  <button
+                    type="button"
+                    onClick={handleAddToCartClick}
+                    className="flex-1 h-11 bg-orange-600 hover:bg-orange-700 text-white font-bold text-xs sm:text-sm rounded-xl flex items-center justify-center gap-2 transition cursor-pointer active:scale-98"
+                  >
+                    <i className="fas fa-shopping-cart text-xs"></i>
+                    <span>{isAr ? 'إضافة إلى السلة' : 'Sepete Ekle'}</span>
+                  </button>
 
-              {/* Buy Now (High-contrast Editorial Ink Outline) */}
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.preventDefault();
-                  handleAddToCartClick();
-                  if (setPage) setPage('checkout');
-                }}
-                className="flex-1 h-11 bg-white hover:bg-zinc-950 text-zinc-950 hover:text-white border border-zinc-900 font-bold text-xs sm:text-sm rounded-xl flex items-center justify-center gap-2 transition cursor-pointer active:scale-98"
-              >
-                <i className="fas fa-bolt text-xs"></i>
-                <span>{isAr ? 'اشترِ الآن' : 'Hemen Satın Al'}</span>
-              </button>
+                  {/* Buy Now (High-contrast Editorial Ink Outline) */}
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      handleAddToCartClick();
+                      if (setPage) setPage('checkout');
+                    }}
+                    className="flex-1 h-11 bg-white hover:bg-zinc-950 text-zinc-950 hover:text-white border border-zinc-900 font-bold text-xs sm:text-sm rounded-xl flex items-center justify-center gap-2 transition cursor-pointer active:scale-98"
+                  >
+                    <i className="fas fa-bolt text-xs"></i>
+                    <span>{isAr ? 'اشترِ الآن' : 'Hemen Satın Al'}</span>
+                  </button>
+                </>
+              )}
             </div>
 
-            {/* Delivery & Shipping Estimation Box */}
-            {!isDigital && (
+            {/* Delivery & Shipping Estimation Box (Hidden on Digital & Field Installation Services - Weight 0) */}
+            {!isDigital && !isFieldInstallationService && (
               <div className="bg-[#fafafa] border border-zinc-200/90 rounded-xl p-3.5 sm:p-4 space-y-2.5 mt-3 text-start">
                 {/* 1. Destination address selector row */}
                 <div className="relative">
@@ -3209,99 +4044,6 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
               </div>
             )}
 
-            {/* 🛠️ Umbrella 1 Suggested Field Installation & Maintenance Add-on Card */}
-            {(() => {
-              const umbrella1ProductCats = [2, 8, 28, 44, 3, 4, 7];
-              const curCat = Number(safeProduct.catId);
-              if (!umbrella1ProductCats.includes(curCat)) return null;
-
-              const allInstallServices = PRODUCTS_DB.filter((p) => Number(p.catId) === 26);
-              if (allInstallServices.length === 0) return null;
-
-              // Prioritize the most relevant installation service for the current Umbrella 1 category
-              const rankService = (svc: Product): number => {
-                const txt = `${svc.nameAr || ''} ${svc.nameTr || ''}`.toLowerCase();
-                if (curCat === 3 && /فينيل|بلور|زجاج|لصق|folyo|cam/.test(txt)) return 100;
-                if (curCat === 7 && /ورق\s*جدران|جدار|duvar/.test(txt)) return 100;
-                if ((curCat === 2 || curCat === 8 || curCat === 28 || curCat === 44) && /آرم|ارم|لوح|ونش|صيانة|tabela|montaj/.test(txt)) return 100;
-                return 10;
-              };
-
-              const suggestedServices = [...allInstallServices]
-                .sort((a, b) => rankService(b) - rankService(a))
-                .slice(0, 3);
-
-              return (
-                <div className="bg-amber-50/70 border border-amber-200/90 rounded-2xl p-3.5 mt-3 text-start space-y-2.5 shadow-2xs">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <span className="w-7 h-7 rounded-lg bg-amber-500/15 text-amber-700 flex items-center justify-center shrink-0">
-                        <i className="fas fa-tools text-xs"></i>
-                      </span>
-                      <div>
-                        <h4 className="text-xs font-black text-slate-900">
-                          {isAr ? 'خدمة إضافية مقترحة: التركيب والصيانة الميدانية' : 'Önerilen Ek Hizmet: Montaj ve Uygulama'}
-                        </h4>
-                        <p className="text-[10px] text-slate-500 font-medium">
-                          {isAr ? 'يمكنك إضافة خدمة التركيب الميداني لفريقنا مع هذا المنتج' : 'Bu ürünle birlikte yerinde montaj hizmetimizi ekleyebilirsiniz'}
-                        </p>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="space-y-1.5">
-                    {suggestedServices.map((svc) => {
-                      const svcPrice =
-                        (Array.isArray(svc.variants) && svc.variants.find((v) => typeof v.price === 'number' && v.price > 0)?.price) ||
-                        Number(svc.price) ||
-                        0;
-                      return (
-                        <div
-                          key={svc.id}
-                          className="flex items-center justify-between gap-2 bg-white border border-amber-200/70 rounded-xl px-2.5 py-2 hover:border-orange-300 transition"
-                        >
-                          <button
-                            type="button"
-                            onClick={() => onOpenProductModal && onOpenProductModal(svc)}
-                            className="flex-1 text-start min-w-0 cursor-pointer group"
-                          >
-                            <div className="text-[11px] font-bold text-slate-800 group-hover:text-orange-600 truncate">
-                              {isAr ? svc.nameAr : svc.nameTr || svc.nameAr}
-                            </div>
-                            <div className="text-[10px] font-extrabold text-orange-600 font-mono" dir="ltr">
-                              {svcPrice > 0 ? formatPrice(svcPrice) : (isAr ? 'حسب المعاينة' : 'Keşfe Göre')}
-                            </div>
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (Array.isArray(svc.variants) && svc.variants.length > 0 && onOpenProductModal) {
-                                onOpenProductModal(svc);
-                              } else {
-                                addToCart({
-                                  id: `CART-ADDON-${Date.now()}-${svc.id}`,
-                                  productId: svc.id,
-                                  productName: isAr ? svc.nameAr : svc.nameTr || svc.nameAr,
-                                  price: svcPrice,
-                                  quantity: 1,
-                                  image: svc.image,
-                                  note: isAr ? `خدمة تركيب إضافية للمنتج: ${safeProduct.nameAr}` : `Ek montaj hizmeti: ${safeProduct.nameTr}`,
-                                });
-                              }
-                            }}
-                            className="px-2.5 py-1.5 rounded-lg bg-orange-50 hover:bg-orange-600 text-orange-700 hover:text-white border border-orange-200 text-[10px] font-black shrink-0 transition cursor-pointer flex items-center gap-1"
-                          >
-                            <i className="fas fa-plus text-[9px]"></i>
-                            <span>{isAr ? 'إضافة' : 'Ekle'}</span>
-                          </button>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              );
-            })()}
           </div>
 
         </div>
@@ -3522,7 +4264,7 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
                       </span>
                     )}
                     <span className="text-xl sm:text-2xl font-extrabold text-orange-600 font-mono tracking-tight">
-                      {totalCost.toLocaleString('tr-TR')}
+                      {displayedGrandTotal.toLocaleString('tr-TR')}
                     </span>
                     <span className="text-sm font-black text-orange-600 font-sans">
                       TL <span dir="auto" className="text-[10px] font-bold text-slate-500">{unitLabel}</span>
@@ -3551,7 +4293,7 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
                   <span>
                     {isAr 
                       ? `خلال ${formatDurationWithShipping(displayProductionDuration, 'ar')}`
-                      : formatDurationWithShipping(displayProductionDuration, 'tr')}
+                      : formatDurationWithShipping(displayProductionDuration, lang)}
                   </span>
                 </div>
               )}
@@ -3559,50 +4301,218 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
           </div>
         </div>
 
-        {/* Action Buttons: Design Service Pill + Buy Now + Burnt Orange Add to Cart */}
+        {/* Action Buttons: Free Trial Direct Activation OR Design + Buy Now + Add to Cart */}
         <div className="flex-1 flex items-center gap-1.5 sm:gap-2">
-          {/* Design Option Toggle Button (Clean without hardcoded fee text) */}
-          <button
-            type="button"
-            onClick={() => setDesignOption(designOption === 'request_service' ? 'upload' : 'request_service')}
-            className={`py-2 px-2.5 rounded-xl border flex items-center justify-center gap-1 cursor-pointer select-none text-[10.5px] font-bold transition active:scale-95 shrink-0 ${
-              designOption === 'request_service'
-                ? 'bg-amber-500 text-slate-950 border-amber-500 shadow-2xs font-black ring-2 ring-amber-300'
-                : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
-            }`}
-            title={isAr ? 'طلب خدمة تصميم احترافي' : 'Özel Tasarım İste'}
-          >
-            <i className={`fas fa-palette text-xs ${designOption === 'request_service' ? 'text-slate-950' : 'text-orange-600'}`}></i>
-            <span className="whitespace-nowrap hidden sm:inline">{isAr ? 'خدمة تصميم' : 'Özel Tasarım'}</span>
-            <span className="whitespace-nowrap sm:hidden">{isAr ? 'تصميم' : 'Tasarım'}</span>
-            <i className={`fas text-[11px] ${designOption === 'request_service' ? 'fa-check text-slate-950' : 'fa-plus text-slate-400'}`}></i>
-          </button>
+          {selectedIsFreeTrial ? (
+            <button
+              type="button"
+              onClick={openFreeTrialModal}
+              className="flex-1 bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 text-white font-black text-xs sm:text-sm py-3 px-3 rounded-xl flex items-center justify-center gap-1.5 shadow-md shadow-emerald-600/20 transition active:scale-95 cursor-pointer"
+            >
+              <i className="fas fa-rocket text-xs"></i>
+              <span className="whitespace-nowrap">
+                {isAr ? 'ابدأ التجربة المجانية (7 أيام — 0 ₺)' : '7 Gün Ücretsiz Başlat (0 ₺)'}
+              </span>
+            </button>
+          ) : (
+            <>
+              {/* Design Option Toggle Button (Clean without hardcoded fee text) */}
+              <button
+                type="button"
+                onClick={() => setDesignOption(designOption === 'request_service' ? 'upload' : 'request_service')}
+                className={`py-2 px-2.5 rounded-xl border flex items-center justify-center gap-1 cursor-pointer select-none text-[10.5px] font-bold transition active:scale-95 shrink-0 ${
+                  designOption === 'request_service'
+                    ? 'bg-amber-500 text-slate-950 border-amber-500 shadow-2xs font-black ring-2 ring-amber-300'
+                    : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+                }`}
+                title={isAr ? 'طلب خدمة تصميم احترافي' : 'Özel Tasarım İste'}
+              >
+                <i className={`fas fa-palette text-xs ${designOption === 'request_service' ? 'text-slate-950' : 'text-orange-600'}`}></i>
+                <span className="whitespace-nowrap hidden sm:inline">{isAr ? 'خدمة تصميم' : 'Özel Tasarım'}</span>
+                <span className="whitespace-nowrap sm:hidden">{isAr ? 'تصميم' : 'Tasarım'}</span>
+                <i className={`fas text-[11px] ${designOption === 'request_service' ? 'fa-check text-slate-950' : 'fa-plus text-slate-400'}`}></i>
+              </button>
 
-          {/* Buy Now (Direct Checkout) */}
-          <button
-            type="button"
-            onClick={(e) => {
-              e.preventDefault();
-              handleAddToCartClick();
-              if (setPage) setPage('checkout');
-            }}
-            className="bg-white hover:bg-orange-50 active:bg-orange-100 text-orange-600 border-2 border-orange-600 font-extrabold text-xs py-2.5 px-3 rounded-xl flex items-center justify-center gap-1 shadow-2xs transition active:scale-95 cursor-pointer shrink-0"
-          >
-            <i className="fas fa-bolt text-xs text-orange-600"></i>
-            <span className="whitespace-nowrap">{isAr ? 'اشترِ الآن' : 'Hemen Al'}</span>
-          </button>
+              {/* Buy Now (Direct Checkout) */}
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.preventDefault();
+                  handleAddToCartClick();
+                  if (setPage) setPage('checkout');
+                }}
+                className="bg-white hover:bg-orange-50 active:bg-orange-100 text-orange-600 border-2 border-orange-600 font-extrabold text-xs py-2.5 px-3 rounded-xl flex items-center justify-center gap-1 shadow-2xs transition active:scale-95 cursor-pointer shrink-0"
+              >
+                <i className="fas fa-bolt text-xs text-orange-600"></i>
+                <span className="whitespace-nowrap">{isAr ? 'اشترِ الآن' : 'Hemen Al'}</span>
+              </button>
 
-          {/* Primary Add to Cart Button */}
-          <button
-            type="button"
-            onClick={handleAddToCartClick}
-            className="flex-1 bg-orange-600 hover:bg-orange-700 active:bg-orange-800 text-white font-extrabold text-xs sm:text-sm py-2.5 sm:py-3 px-2 sm:px-3 rounded-xl flex items-center justify-center gap-1.5 shadow-md shadow-orange-600/20 transition active:scale-95 cursor-pointer"
-          >
-            <i className="fas fa-shopping-cart text-xs sm:text-sm"></i>
-            <span className="whitespace-nowrap font-extrabold tracking-wide">{isAr ? 'إضافة للسلة' : 'Sepete Ekle'}</span>
-          </button>
+              {/* Primary Add to Cart Button */}
+              <button
+                type="button"
+                onClick={handleAddToCartClick}
+                className="flex-1 bg-orange-600 hover:bg-orange-700 active:bg-orange-800 text-white font-extrabold text-xs sm:text-sm py-2.5 sm:py-3 px-2 sm:px-3 rounded-xl flex items-center justify-center gap-1.5 shadow-md shadow-orange-600/20 transition active:scale-95 cursor-pointer"
+              >
+                <i className="fas fa-shopping-cart text-xs sm:text-sm"></i>
+                <span className="whitespace-nowrap font-extrabold tracking-wide">{isAr ? 'إضافة للسلة' : 'Sepete Ekle'}</span>
+              </button>
+            </>
+          )}
         </div>
       </div>
+
+      {/* 🎁 Modal: 7-Day Free Digital Trial (0 ₺) — Bypasses Payment Gateway */}
+      {isTrialModalOpen && (
+        <div className="fixed inset-0 z-[999999] bg-slate-900/65 backdrop-blur-xs flex items-center justify-center p-4 animate-fade-in">
+          <div className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-emerald-100 text-start relative overflow-hidden space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-10 h-10 rounded-xl bg-emerald-600 text-white flex items-center justify-center text-base font-black shadow-sm">
+                  <i className="fas fa-rocket"></i>
+                </div>
+                <div>
+                  <h3 className="font-black text-sm text-slate-900">
+                    {isAr ? 'تفعيل التجربة المجانية (7 أيام — 0 ₺)' : '7 Günlük Ücretsiz Deneme (0 ₺)'}
+                  </h3>
+                  <p className="text-[11px] text-emerald-700 font-bold truncate max-w-[240px]">
+                    {isAr ? product.nameAr : product.nameTr}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsTrialModalOpen(false)}
+                className="w-8 h-8 rounded-full bg-slate-100 text-slate-400 hover:text-slate-700 flex items-center justify-center transition cursor-pointer"
+              >
+                <i className="fas fa-times"></i>
+              </button>
+            </div>
+
+            {trialSuccess ? (
+              <div className="space-y-4 py-2 text-center">
+                <div className="w-14 h-14 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-600 flex items-center justify-center text-2xl mx-auto">
+                  <i className="fas fa-check-circle"></i>
+                </div>
+                <div className="space-y-1">
+                  <h4 className="font-black text-base text-slate-900">
+                    {isAr ? 'تم تأكيد طلب التجربة المجانية بنجاح!' : 'Ücretsiz Deneme Talebiniz Onaylandı!'}
+                  </h4>
+                  <p className="text-xs text-slate-600 leading-relaxed">
+                    {isAr
+                      ? 'سيتواصل معك فريق البرمجة خلال وقت قصير لتسليم رابط الدخول ولوحة التحكم.'
+                      : 'Yazılım ekibimiz giriş bilgilerinizi iletmek için en kısa sürede sizinle iletişime geçecektir.'}
+                  </p>
+                </div>
+                <div className="bg-slate-50 border border-slate-200 rounded-2xl p-3.5 text-xs space-y-1.5 text-start">
+                  <div className="flex items-center justify-between">
+                    <span className="text-slate-500 font-bold">{isAr ? 'رقم الطلب التجريبي:' : 'Deneme Sipariş No:'}</span>
+                    <span dir="ltr" className="font-mono font-black text-slate-900">#{trialSuccess.orderId}</span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-slate-500 font-bold">{isAr ? 'القيمة المستحقة:' : 'Tutar:'}</span>
+                    <span dir="ltr" className="font-black text-emerald-600">0 ₺</span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-slate-500 font-bold">{isAr ? 'تاريخ انتهاء التجربة:' : 'Bitiş Tarihi:'}</span>
+                    <span dir="ltr" className="font-mono font-black text-emerald-700">{trialSuccess.expiryDate}</span>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setIsTrialModalOpen(false)}
+                  className="w-full py-2.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl font-black text-xs transition cursor-pointer"
+                >
+                  {isAr ? 'حسناً، إغلاق' : 'Tamam, Kapat'}
+                </button>
+              </div>
+            ) : (
+              <form onSubmit={handleSubmitFreeTrial} className="space-y-3.5">
+                <div className="bg-emerald-50/80 border border-emerald-200 rounded-xl p-3 text-[11px] font-bold text-emerald-900 flex items-center justify-between gap-2">
+                  <span>
+                    {isAr
+                      ? 'بدون بطاقة بنكية أو بوابة دفع • فقط أدخل بياناتك للتفعيل'
+                      : 'Kredi kartı veya ödeme gerekmez • Sadece bilgilerinizi girin'}
+                  </span>
+                  {previewExpiryDate && (
+                    <span dir="ltr" className="font-mono text-[10px] bg-white px-2 py-0.5 rounded border border-emerald-200 shrink-0">
+                      {previewExpiryDate}
+                    </span>
+                  )}
+                </div>
+
+                <div>
+                  <label className="block text-xs font-black text-slate-700 mb-1">
+                    {isAr ? 'الاسم الكامل *' : 'Ad Soyad *'}
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={trialName}
+                    onChange={(e) => setTrialName(e.target.value)}
+                    placeholder={isAr ? 'مثال: أحمد محمد' : 'Örn: Ahmet Yılmaz'}
+                    className="w-full bg-slate-50 border border-slate-300 focus:border-emerald-500 focus:bg-white rounded-xl px-3.5 py-2.5 text-xs font-bold text-slate-900 outline-none transition"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-black text-slate-700 mb-1">
+                    {isAr ? 'رقم الهاتف / واتساب *' : 'Telefon / WhatsApp Numarası *'}
+                  </label>
+                  <input
+                    type="tel"
+                    dir="ltr"
+                    required
+                    value={trialPhone}
+                    onChange={(e) => setTrialPhone(e.target.value)}
+                    placeholder="+90 5XX XXX XX XX"
+                    className="w-full bg-slate-50 border border-slate-300 focus:border-emerald-500 focus:bg-white rounded-xl px-3.5 py-2.5 text-xs font-mono font-bold text-slate-900 outline-none transition text-start"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-black text-slate-700 mb-1">
+                    {isAr ? 'البريد الإلكتروني *' : 'E-posta Adresi *'}
+                  </label>
+                  <input
+                    type="email"
+                    dir="ltr"
+                    required
+                    value={trialEmail}
+                    onChange={(e) => setTrialEmail(e.target.value)}
+                    placeholder="name@company.com"
+                    className="w-full bg-slate-50 border border-slate-300 focus:border-emerald-500 focus:bg-white rounded-xl px-3.5 py-2.5 text-xs font-mono font-bold text-slate-900 outline-none transition text-start"
+                  />
+                </div>
+
+                {trialError && (
+                  <div className="bg-red-50 border border-red-200 text-red-700 rounded-xl p-2.5 text-xs font-bold flex items-start gap-2">
+                    <i className="fas fa-exclamation-circle mt-0.5 shrink-0"></i>
+                    <span>{trialError}</span>
+                  </div>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={trialSubmitting}
+                  className="w-full py-3 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white rounded-xl font-black text-xs sm:text-sm shadow-md shadow-emerald-600/20 flex items-center justify-center gap-2 transition cursor-pointer"
+                >
+                  {trialSubmitting ? (
+                    <>
+                      <i className="fas fa-spinner fa-spin"></i>
+                      <span>{isAr ? 'جاري تفعيل التجربة...' : 'Etkinleştiriliyor...'}</span>
+                    </>
+                  ) : (
+                    <>
+                      <i className="fas fa-check-circle"></i>
+                      <span>{isAr ? 'تأكيد الطلب التجريبي مجاناً (0 ₺)' : 'Ücretsiz Denemeyi Onayla (0 ₺)'}</span>
+                    </>
+                  )}
+                </button>
+              </form>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* 💬 Modal: Ask Question to Manager / Admin (طرح سؤال للمسؤول) */}
       {isAskManagerOpen && (
@@ -4055,40 +4965,37 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
 
               <div className="text-center text-xs text-slate-400 font-bold">— {isAr ? 'أو ارفع من جهازك' : 'veya Dosya Seç'} —</div>
 
-              <label className="border-2 border-dashed border-slate-300 hover:border-orange-500 rounded-xl p-4 text-center cursor-pointer flex flex-col items-center justify-center gap-1 transition bg-slate-50/50 hover:bg-orange-50/30">
-                <i className="fas fa-cloud-upload-alt text-2xl text-slate-400"></i>
-                <span className="text-xs font-bold text-slate-700">{isAr ? 'اختر صورة من جهازك' : 'Cihazdan Fotoğraf Seç'}</span>
-                <span className="text-[10px] text-slate-400">PNG, JPG, WebP</span>
+              <label
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                }}
+                onDrop={async (e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  if (e.dataTransfer?.files && e.dataTransfer.files.length > 0) {
+                    await handleAdminUploadImageFiles(e.dataTransfer.files, false);
+                    setIsUploadImageModalOpen(false);
+                  }
+                }}
+                className="border-2 border-dashed border-slate-300 hover:border-orange-500 rounded-xl p-4 text-center cursor-pointer flex flex-col items-center justify-center gap-1 transition bg-slate-50/50 hover:bg-orange-50/30"
+              >
+                <i className={`fas ${isUploadingAdminMainImage ? 'fa-spinner fa-spin text-orange-500' : 'fa-cloud-upload-alt text-slate-400'} text-2xl`}></i>
+                <span className="text-xs font-bold text-slate-700">
+                  {isAr ? 'اختر صورة من جهازك أو اسحبها وأفلتها هنا' : 'Cihazdan Fotoğraf Seç veya Sürükle Bırak'}
+                </span>
+                <span className="text-[10px] text-slate-400">PNG, JPG, WebP (1200×1200 HD 1:1)</span>
                 <input
                   type="file"
                   accept="image/*"
+                  multiple
                   className="hidden"
                   onChange={async (e) => {
-                    const file = e.target.files?.[0];
-                    if (file) {
-                      try {
-                        const uploadedUrl = await uploadToCloudinary(file, { folder: 'products' });
-                        setCustomGalleryImages(prev => [uploadedUrl, ...prev]);
-                        const nextImages = [uploadedUrl, ...(product.images || (product.image ? [product.image] : []))];
-                        updateLiveField('images', nextImages);
-                        if (!product.image) updateLiveField('image', uploadedUrl);
-                        setActiveImageIndex(0);
-                        setIsUploadImageModalOpen(false);
-                      } catch (_) {
-                        const reader = new FileReader();
-                        reader.onload = (ev) => {
-                          const url = ev.target?.result as string;
-                          if (url) {
-                            setCustomGalleryImages(prev => [url, ...prev]);
-                            const nextImages = [url, ...(product.images || (product.image ? [product.image] : []))];
-                            updateLiveField('images', nextImages);
-                            setActiveImageIndex(0);
-                            setIsUploadImageModalOpen(false);
-                          }
-                        };
-                        reader.readAsDataURL(file);
-                      }
+                    if (e.target.files && e.target.files.length > 0) {
+                      await handleAdminUploadImageFiles(e.target.files, false);
+                      setIsUploadImageModalOpen(false);
                     }
+                    e.target.value = '';
                   }}
                 />
               </label>
@@ -4096,15 +5003,30 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
               {extraImageUrl.trim() && (
                 <button
                   type="button"
-                  onClick={() => {
+                  onClick={async () => {
                     if (extraImageUrl.trim()) {
                       const cleanUrl = extraImageUrl.trim();
                       setCustomGalleryImages(prev => [cleanUrl, ...prev]);
-                      const nextImages = [cleanUrl, ...(product.images || (product.image ? [product.image] : []))];
-                      updateLiveField('images', nextImages);
+                      const base = liveProduct || initialProductProp;
+                      const prevImgs = (base.images && base.images.length > 0 ? base.images : base.image ? [base.image] : []).filter(
+                        (u) => u && !isPlaceholderImage(u) && u !== cleanUrl
+                      );
+                      const nextImages = [cleanUrl, ...prevImgs];
+                      const syncedProduct = syncImageAcrossQuantityVariants(base, cleanUrl, nextImages);
+                      setLiveProduct(syncedProduct);
                       setExtraImageUrl('');
                       setActiveImageIndex(0);
                       setIsUploadImageModalOpen(false);
+                      try {
+                        await saveProductToFirestore(syncedProduct);
+                        const dbIdx = PRODUCTS_DB.findIndex((p) => p.id === syncedProduct.id);
+                        if (dbIdx !== -1) PRODUCTS_DB[dbIdx] = syncedProduct;
+                        setHasUnsavedAdminChanges(false);
+                        onAdminProductUpdated?.(syncedProduct);
+                        window.dispatchEvent(new Event('alaa-products-updated'));
+                      } catch (err) {
+                        console.error('Failed to auto-save pasted image URL:', err);
+                      }
                     }
                   }}
                   className="w-full py-2.5 bg-orange-500 hover:bg-orange-600 text-white rounded-xl text-xs font-black transition cursor-pointer shadow-sm"

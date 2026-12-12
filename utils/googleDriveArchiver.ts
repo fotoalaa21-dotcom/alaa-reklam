@@ -375,36 +375,68 @@ function escapeCsvCell(val: string | number): string {
 
 /**
  * Builds a UTF-8 BOM CSV inventory sheet (opens cleanly in Excel & Google Sheets with Arabic support)
- * listing every uploaded image's exact filename, status (مستخدمة / غير مستخدمة), folder, size, and Drive/Cloudinary URLs.
+ * listing every uploaded image's exact filename, status (مستخدمة / غير مستخدمة), where used, product link, image link, and prompt.
  */
 export function buildImagesInventoryCsvBlob(
   images: ProjectImageEntry[],
   driveLinksByPath: Record<string, string>,
-  cloudinaryLinksByPath: Record<string, string>
+  cloudinaryLinksByPath: Record<string, string>,
+  extraMetaByPath?: Record<
+    string,
+    {
+      whereUsed?: string;
+      productId?: string | null;
+      productName?: string | null;
+      productUrl?: string | null;
+      imageDirectUrl?: string;
+      prompt?: string;
+    }
+  >
 ): Blob {
+  const origin = typeof window !== 'undefined' ? window.location.origin : '';
   const header = [
     'اسم الملف (Filename)',
     'الحالة في المشروع (Status)',
-    'التصنيف / القسم (Group)',
-    'المجلد في Google Drive',
+    'مكان الصورة في الموقع (Where Used)',
+    'كود المنتج (Product ID)',
+    'اسم المنتج (Product Name)',
+    'رابط المنتج (Product URL)',
+    'رابط الصورة المباشر (Image Link)',
+    'رابط Cloudinary',
+    'رابط Google Drive',
+    'البرومبت الخاص بالصورة (Image Prompt)',
     'الحجم بعد الضغط (KB)',
     'المسار الأصلي (Relative Path)',
-    'رابط Google Drive',
-    'رابط Cloudinary',
   ];
 
   const rows = images.map((img) => {
-    const driveSubfolder = img.used ? `01_Used_In_Project/${img.group}` : '02_Unused_In_Project';
+    const meta = extraMetaByPath?.[img.relativePath];
+    const fullProductUrl = meta?.productUrl
+      ? meta.productUrl.startsWith('http')
+        ? meta.productUrl
+        : `${origin}${meta.productUrl}`
+      : '';
+    const rawImgUrl =
+      cloudinaryLinksByPath[img.relativePath] ||
+      meta?.imageDirectUrl ||
+      (img.publicUrl ? `${origin}${img.publicUrl}` : '');
+
     return [
       img.filename,
-      img.used ? 'مستخدمة في المشروع (USED)' : 'غير مستخدمة (UNUSED)',
-      img.groupLabelAr,
-      driveSubfolder,
+      img.used ? 'مستخدمة في الموقع (USED)' : 'غير مستخدمة - أرشيف (UNUSED)',
+      meta?.whereUsed || img.groupLabelAr,
+      meta?.productId || '',
+      meta?.productName || '',
+      fullProductUrl,
+      rawImgUrl,
+      cloudinaryLinksByPath[img.relativePath] || '',
+      driveLinksByPath[img.relativePath] || '',
+      meta?.prompt || '',
       (img.sizeBytes / 1024).toFixed(1),
       img.relativePath,
-      driveLinksByPath[img.relativePath] || '',
-      cloudinaryLinksByPath[img.relativePath] || '',
-    ].map(escapeCsvCell).join(',');
+    ]
+      .map(escapeCsvCell)
+      .join(',');
   });
 
   const csvContent = '\uFEFF' + [header.map(escapeCsvCell).join(','), ...rows].join('\r\n');

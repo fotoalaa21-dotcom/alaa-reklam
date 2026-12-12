@@ -5,9 +5,11 @@ export interface Variant {
   sku?: string;
   nameAr: string;
   nameTr: string;
+  nameEn?: string;
   pricingMode: 'unit' | 'area';
   descAr?: string;
   descTr?: string;
+  descEn?: string;
   image?: string;
   price?: number; // Price per unit or per m2 (Selling price)
   costPriceTRY?: number; // Internal secret cost price in TRY (Cheapest / effective)
@@ -43,6 +45,7 @@ export interface Variant {
   seoMetaDesc?: string;
   expandedDescAr?: string;
   expandedDescTr?: string;
+  expandedDescEn?: string;
   printType?: string;
   devNotes?: string;
   supplier?: string; // Printing partner / supplier
@@ -55,6 +58,8 @@ export interface Variant {
   hasDesignTemplate?: boolean; // تفعيل تحميل قالب التصميم
   enableTemplateDownload?: boolean; // Synchronized toggle for template download
   designTemplateUrl?: string; // رابط قالب التصميم
+  subscriptionDays?: number; // مدة الاشتراك بالأيام (7 / 90 / 180 / 365)
+  isFreeTrial?: boolean; // متغير تجربة مجانية (0 ₺) يتجاوز بوابة الدفع
 }
 
 export interface Product {
@@ -74,6 +79,7 @@ export interface Product {
   descEn?: string;
   expandedDescAr?: string; // الوصف الموسّع والشامل - عربي
   expandedDescTr?: string; // Detailed Product Description - Turkish
+  expandedDescEn?: string; // Detailed Product Description - English
   image: string;
   images?: string[]; // Optional array of images for carousel
   aiDraftImage?: string;
@@ -135,6 +141,8 @@ export interface Product {
   enableTemplateDownload?: boolean; // 📄 اسم حقل مرادف لتفعيل تحميل القالب
   designTemplateUrl?: string; // رابط القالب المخصص للتحميل
   templateUrl?: string; // اختياري: رابط بديل للقالب
+  demo_url?: string; // رابط المعاينة التجريبية الحية (Canlı Demo) للخدمات الرقمية
+  demoUrl?: string; // مرادف لرابط المعاينة الحية
   salesInfo?: string; // معلومات البيع والحد الأقصى للطلب
   maxOrderLimit?: string | number; // الحد الأقصى للطلب الفوري
   warrantyPolicy?: string; // سياسة الضمان والجودة
@@ -262,6 +270,10 @@ export interface CartItem {
   material?: string;
   productionDuration?: string;
   selected?: boolean;
+  subscriptionDays?: number;
+  isFreeTrial?: boolean;
+  expiry_date?: string;
+  digitalServiceSku?: string;
 }
 
 export interface SmartCalcResult {
@@ -285,7 +297,7 @@ export interface ChatMessage {
   options?: { text: string; query: string }[];
 }
 
-export type OrderStatus = 'received' | 'review' | 'production' | 'packaging' | 'delivery' | 'delivered' | 'cancelled' | 'pending_payment' | 'approved' | 'pending' | 'designing' | 'customer_approval';
+export type OrderStatus = 'received' | 'review' | 'production' | 'packaging' | 'delivery' | 'delivered' | 'cancelled' | 'pending_payment' | 'approved' | 'pending' | 'designing' | 'customer_approval' | 'trial_active';
 export type PaymentStatus = 
   | 'pending'
   | 'processing'
@@ -293,6 +305,7 @@ export type PaymentStatus =
   | 'paid'
   | 'deposit_paid'
   | 'partially_paid'
+  | 'free_trial'
   | 'failed'
   | 'cancelled'
   | 'refunded'
@@ -423,6 +436,11 @@ export interface Order {
   spinWheelUsed?: boolean;
   paidAmount?: number;
   remainingBalance?: number;
+  expiry_date?: string; // تاريخ انتهاء الاشتراك السحابي (YYYY-MM-DD) لربط القفل التلقائي مستقبلاً
+  subscriptionDays?: number;
+  isFreeTrial?: boolean;
+  subscriptionStatus?: 'trial' | 'active' | 'expired' | 'locked';
+  digitalServiceSku?: string;
   paymentHistory?: Array<{
     id: string;
     amount: number;
@@ -668,7 +686,29 @@ export interface SpinWheelRecord {
   triggerType?: 'afterLogin' | 'afterPurchase';
 }
 
+export interface SiteHeroShowcaseCard {
+  id: string;
+  imageUrl: string;
+  titleAr: string;
+  titleTr: string;
+  descAr: string;
+  descTr: string;
+  targetCatId?: number;
+  linkPage?: string;
+}
+
+export interface SiteQuickCategoryItem {
+  id: string;
+  titleAr: string;
+  titleTr: string;
+  titleEn?: string;
+  targetCatId: number;
+  customImageUrl?: string;
+  isActive?: boolean;
+}
+
 export interface SiteHeroConfig {
+  siteLogoUrl?: string;
   seasonalAutoMode?: boolean;
   seasonalMode?: string;
   topBadgeAr?: string;
@@ -699,6 +739,7 @@ export interface SiteHeroConfig {
   stat3Value?: string;
   stat3LabelAr?: string;
   stat3LabelTr?: string;
+  showcaseCards?: SiteHeroShowcaseCard[];
 }
 
 export interface SiteBannerItem {
@@ -1033,6 +1074,7 @@ export interface RecommendationsControlConfig {
 
 export interface SiteConfig {
   hero: SiteHeroConfig;
+  quickCategories?: SiteQuickCategoryItem[];
   promos: SitePromoConfig;
   stats: SiteStatisticsConfig;
   partners?: SitePartnerItem[] | any;

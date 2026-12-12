@@ -1,6 +1,18 @@
 import { CATEGORIES, OFFICIAL_UMBRELLAS } from '../constants';
 import { Category } from '../types';
 
+export interface FolderOverrideEntry {
+  titleAr?: string;
+  titleTr?: string;
+  subtitleAr?: string;
+  subtitleTr?: string;
+  /** '__DIRECT_CATEGORY__' dissolves folder into parent category, or another folderId/titleAr to merge into */
+  mergedIntoFolderId?: string;
+  mergedIntoTitleAr?: string;
+  mergedIntoCatId?: number;
+  hidden?: boolean;
+}
+
 export interface CategoryOverrideEntry {
   nameAr?: string;
   nameTr?: string;
@@ -8,6 +20,10 @@ export interface CategoryOverrideEntry {
   icon?: string;
   umbrellaId?: number;
   aliases?: string[];
+  /** If set, this category was merged into another category and is hidden from active tree */
+  mergedIntoCatId?: number;
+  /** Per-folder renames and merges synced across Admin & Storefront */
+  folderOverrides?: Record<string, FolderOverrideEntry>;
 }
 
 export const CATEGORY_OVERRIDES_LOCAL_KEY = 'alaa_custom_categories_v7_map';
@@ -24,14 +40,44 @@ export function normalizeCategoryAliasKey(raw: string): string {
     .trim();
 }
 
+// Immutable baseline snapshots taken once at module load so merges/renames apply idempotently
+const BASE_STATIC_CATEGORIES: Category[] = CATEGORIES.map((c) => ({ ...c }));
+const BASE_UMBRELLA_CAT_IDS: Map<number, number[]> = new Map(
+  OFFICIAL_UMBRELLAS.map((u) => [u.umbrellaId, [...u.catIds]])
+);
+
 const runtimeAliasToCatId = new Map<string, number>();
+const runtimeMergedCategoryRedirect = new Map<number, number>();
+const runtimeFolderOverridesByCat = new Map<number, Record<string, FolderOverrideEntry>>();
 
 export function lookupDynamicCategoryAlias(text: string): number | null {
   const key = normalizeCategoryAliasKey(text);
   if (!key) return null;
   const direct = runtimeAliasToCatId.get(key);
-  if (direct) return direct;
+  if (direct) return resolveMergedCategoryId(direct);
   return null;
+}
+
+export function resolveMergedCategoryId(catId: number): number {
+  let curr = Number(catId) || 0;
+  const visited = new Set<number>();
+  while (curr > 0 && runtimeMergedCategoryRedirect.has(curr) && !visited.has(curr)) {
+    visited.add(curr);
+    curr = runtimeMergedCategoryRedirect.get(curr)!;
+  }
+  return curr;
+}
+
+export function getRuntimeFolderOverrides(catId: number): Record<string, FolderOverrideEntry> {
+  return runtimeFolderOverridesByCat.get(Number(catId)) || {};
+}
+
+export function getAllRuntimeFolderOverrides(): Record<number, Record<string, FolderOverrideEntry>> {
+  const out: Record<number, Record<string, FolderOverrideEntry>> = {};
+  runtimeFolderOverridesByCat.forEach((val, key) => {
+    out[key] = val;
+  });
+  return out;
 }
 
 export function loadLocalCategoryOverrides(): Record<number, CategoryOverrideEntry> {
@@ -58,6 +104,7 @@ export function loadLocalCustomCategories(): Category[] {
 
 export function allocateNextCustomCategoryId(existingCustom: Category[] = []): number {
   const allIds = [
+    ...BASE_STATIC_CATEGORIES.map((c) => Number(c.id) || 0),
     ...CATEGORIES.map((c) => Number(c.id) || 0),
     ...existingCustom.map((c) => Number(c.id) || 0),
   ];
@@ -87,6 +134,7 @@ const LEGACY_VERBOSE_CATEGORY_NAMES: Record<string, number> = {
   'خدمات التصوير والإنتاج المرئي ومعداته': 24,
   'التصوير والإنتاج المرئي': 24,
   'خدمات التركيب والصيانة': 26,
+  'خدمات التركيب والصيانة الميدانية': 26,
 };
 
 const LEGACY_VERBOSE_NORMALIZED_SET = new Set(
@@ -94,18 +142,46 @@ const LEGACY_VERBOSE_NORMALIZED_SET = new Set(
 );
 
 /**
- * Applies both overrides for static categories AND brand-new custom categories into the live
- * runtime CATEGORIES and OFFICIAL_UMBRELLAS arrays, then broadcasts 'alaa-categories-updated'.
+ * Applies category overrides, folder overrides, category merges, and custom categories
+ * into the live runtime CATEGORIES and OFFICIAL_UMBRELLAS arrays, then broadcasts 'alaa-categories-updated'.
  */
 export function applyDynamicCategoriesToRuntime(
   overridesMap: Record<number, CategoryOverrideEntry> = {},
   customCategories: Category[] = []
 ): void {
   runtimeAliasToCatId.clear();
+  runtimeMergedCategoryRedirect.clear();
+  runtimeFolderOverridesByCat.clear();
+
+  // Reset live arrays cleanly from immutable baseline snapshots
+  CATEGORIES.length = 0;
+  for (const baseCat of BASE_STATIC_CATEGORIES) {
+    CATEGORIES.push({ ...baseCat });
+  }
+  for (const u of OFFICIAL_UMBRELLAS) {
+    const baseIds = BASE_UMBRELLA_CAT_IDS.get(u.umbrellaId) || [];
+    u.catIds = [...baseIds];
+  }
+
+  // First pass: register merged category redirects & folder overrides
+  if (overridesMap && typeof overridesMap === 'object') {
+    Object.keys(overridesMap).forEach((idStr) => {
+      const catId = Number(idStr);
+      const override = overridesMap[catId];
+      if (!catId || !override) return;
+
+      if (override.mergedIntoCatId && Number(override.mergedIntoCatId) !== catId) {
+        runtimeMergedCategoryRedirect.set(catId, Number(override.mergedIntoCatId));
+      }
+      if (override.folderOverrides && typeof override.folderOverrides === 'object') {
+        runtimeFolderOverridesByCat.set(catId, { ...override.folderOverrides });
+      }
+    });
+  }
 
   for (const [legacyName, cId] of Object.entries(LEGACY_VERBOSE_CATEGORY_NAMES)) {
     const norm = normalizeCategoryAliasKey(legacyName);
-    if (norm) runtimeAliasToCatId.set(norm, cId);
+    if (norm) runtimeAliasToCatId.set(norm, resolveMergedCategoryId(cId));
   }
 
   // 1. Apply name/icon/umbrella overrides and learned aliases to existing categories
@@ -115,15 +191,30 @@ export function applyDynamicCategoriesToRuntime(
       const override = overridesMap[catId];
       if (!catId || !override) return;
 
+      const resolvedTargetId = resolveMergedCategoryId(catId);
+
       if (Array.isArray(override.aliases)) {
         for (const alias of override.aliases) {
           const norm = normalizeCategoryAliasKey(alias);
-          if (norm) runtimeAliasToCatId.set(norm, catId);
+          if (norm) runtimeAliasToCatId.set(norm, resolvedTargetId);
         }
       }
 
       const target = CATEGORIES.find((c) => c.id === catId);
       if (target) {
+        // If this category was merged into another category, register its names as aliases of the target
+        if (resolvedTargetId !== catId) {
+          const normOrigAr = normalizeCategoryAliasKey(target.nameAr);
+          const normOrigTr = normalizeCategoryAliasKey(target.nameTr);
+          if (normOrigAr) runtimeAliasToCatId.set(normOrigAr, resolvedTargetId);
+          if (normOrigTr) runtimeAliasToCatId.set(normOrigTr, resolvedTargetId);
+          if (override.nameAr) {
+            const normOvr = normalizeCategoryAliasKey(override.nameAr);
+            if (normOvr) runtimeAliasToCatId.set(normOvr, resolvedTargetId);
+          }
+          return;
+        }
+
         if (
           override.nameAr &&
           !LEGACY_VERBOSE_NORMALIZED_SET.has(normalizeCategoryAliasKey(override.nameAr))
@@ -133,6 +224,7 @@ export function applyDynamicCategoriesToRuntime(
         if (override.nameTr) target.nameTr = override.nameTr;
         if (override.nameEn) target.nameEn = override.nameEn;
         if (override.icon) target.icon = override.icon;
+
         // Prevent stale pre-8-umbrella overrides from pulling Cat 24 (Photography -> Umbrella 8)
         // or Cat 26 (Field Installation -> Umbrella 1) back into Umbrella 7
         const isStaleUmbrella7Override =
@@ -156,11 +248,18 @@ export function applyDynamicCategoriesToRuntime(
     });
   }
 
-  // 2. Append / update custom categories added by Smart Advisor or Admin
+  // 2. Append / update custom categories added by Smart Advisor or Admin (skipping merged ones)
   if (Array.isArray(customCategories) && customCategories.length > 0) {
     for (const rawCat of customCategories) {
       const catId = Number(rawCat?.id);
       if (!catId || !rawCat?.nameAr) continue;
+
+      const resolvedTargetId = resolveMergedCategoryId(catId);
+      if (resolvedTargetId !== catId) {
+        const normCustomAr = normalizeCategoryAliasKey(rawCat.nameAr);
+        if (normCustomAr) runtimeAliasToCatId.set(normCustomAr, resolvedTargetId);
+        continue;
+      }
 
       const umbId = Number(rawCat.umbrellaId) || 3;
       const umb =
@@ -200,6 +299,18 @@ export function applyDynamicCategoriesToRuntime(
           u.catIds = u.catIds.filter((id) => id !== catId);
         }
       }
+    }
+  }
+
+  // 3. Remove any merged categories from active CATEGORIES & OFFICIAL_UMBRELLAS so storefront & admin stay clean
+  if (runtimeMergedCategoryRedirect.size > 0) {
+    for (let i = CATEGORIES.length - 1; i >= 0; i--) {
+      if (runtimeMergedCategoryRedirect.has(CATEGORIES[i].id)) {
+        CATEGORIES.splice(i, 1);
+      }
+    }
+    for (const u of OFFICIAL_UMBRELLAS) {
+      u.catIds = u.catIds.filter((id) => !runtimeMergedCategoryRedirect.has(id));
     }
   }
 

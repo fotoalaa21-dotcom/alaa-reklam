@@ -3,7 +3,7 @@ import { Product, Lang, User, CartItem } from '../types';
 import { TrendyolProductCarousel } from './TrendyolProductCarousel';
 import { CuratedBundlesSection } from './CuratedBundlesSection';
 import { PRODUCTS_DB } from '../constants';
-import { formatUnitsLtr } from '../translations';
+import { formatUnitsLtr, getProductName } from '../translations';
 import { getLocalizedProductDescriptions } from '../utils/productSpecs';
 import { submitReviewReport, ReviewReportReason } from '../firebaseService';
 
@@ -89,6 +89,7 @@ export const TrendyolProductDetailsSection: React.FC<TrendyolProductDetailsSecti
   openReviewFormSignal,
 }) => {
   const isAr = lang === 'ar';
+  const tr3 = (ar: string, tr: string, en: string) => (lang === 'ar' ? ar : lang === 'en' ? en : tr);
   const [isReviewFormOpen, setIsReviewFormOpen] = useState(false);
 
   React.useEffect(() => {
@@ -143,15 +144,17 @@ export const TrendyolProductDetailsSection: React.FC<TrendyolProductDetailsSecti
       setReportingReviewKey(null);
       setReportDetails('');
       setReportFeedback(
-        isAr
-          ? 'تم استلام بلاغك بنجاح، وسيقوم فريق الإشراف بمراجعته.'
-          : 'Bildiriminiz alındı. Moderasyon ekibimiz en kısa sürede inceleyecektir.'
+        tr3(
+          'تم استلام بلاغك بنجاح، وسيقوم فريق الإشراف بمراجعته.',
+          'Bildiriminiz alındı. Moderasyon ekibimiz en kısa sürede inceleyecektir.',
+          'Your report has been received and will be reviewed by our moderation team.'
+        )
       );
     } catch (err: any) {
       setReportFeedback(
         err?.message === 'RATE_LIMITED'
-          ? (isAr ? 'تم إرسال عدة بلاغات مؤخراً. يرجى المحاولة لاحقاً.' : 'Çok fazla bildirim gönderildi. Lütfen daha sonra tekrar deneyin.')
-          : (isAr ? 'تعذّر إرسال البلاغ حالياً. حاول مرة أخرى.' : 'Bildirim şu anda gönderilemedi. Lütfen tekrar deneyin.')
+          ? tr3('تم إرسال عدة بلاغات مؤخراً. يرجى المحاولة لاحقاً.', 'Çok fazla bildirim gönderildi. Lütfen daha sonra tekrar deneyin.', 'Too many reports submitted recently. Please try again later.')
+          : tr3('تعذّر إرسال البلاغ حالياً. حاول مرة أخرى.', 'Bildirim şu anda gönderilemedi. Lütfen tekrar deneyin.', 'Unable to submit report right now. Please try again.')
       );
     } finally {
       setIsSubmittingReport(false);
@@ -184,11 +187,12 @@ export const TrendyolProductDetailsSection: React.FC<TrendyolProductDetailsSecti
   const validRawShipping = rawShippingStr && (isAr || !hasArabicRegex.test(rawShippingStr)) ? rawShippingStr : '';
 
   const shippingText = formatUnitsLtr(
-    validRawShipping || (
-      isAr
-        ? `يتم الإنتاج والتجهيز خلال ${displayProductionDuration || '2 إلى 3 أيام عمل'} بعد اعتماد التصميم، مع تغليف محكم في كراتين متينة لضمان وصول المطبوعات بأمان.`
-        : `Tasarım onayından sonra ${displayProductionDuration || '2 - 3 İş Günü'} içinde yüksek kalite kontrol standartlarıyla üretilir; darbe ve nem korumalı özel kolilerde tüm Türkiye'ye (Aras, MNG, Yurtiçi Kargo) takip kodlu olarak gönderilir.`
-    )
+    validRawShipping ||
+      tr3(
+        `يتم الإنتاج والتجهيز خلال ${displayProductionDuration || '2 إلى 3 أيام عمل'} بعد اعتماد التصميم، مع تغليف محكم في كراتين متينة لضمان وصول المطبوعات بأمان.`,
+        `Tasarım onayından sonra ${displayProductionDuration || '2 - 3 İş Günü'} içinde yüksek kalite kontrol standartlarıyla üretilir; darbe ve nem korumalı özel kolilerde tüm Türkiye'ye (Aras, MNG, Yurtiçi Kargo) takip kodlu olarak gönderilir.`,
+        `Manufactured under strict quality control within ${displayProductionDuration || '2 - 3 Business Days'} after artwork approval, then securely packed in shock- and moisture-resistant cartons for tracked courier delivery.`
+      )
   );
 
   return (
@@ -198,7 +202,7 @@ export const TrendyolProductDetailsSection: React.FC<TrendyolProductDetailsSecti
       <div id="product-description-section" className="scroll-mt-36 bg-white rounded-2xl border border-slate-200/90 p-4 sm:p-6 shadow-xs text-start space-y-4">
         <div className="flex items-center justify-between border-b border-slate-100 pb-2 flex-wrap gap-2">
           <h3 className="text-base sm:text-lg font-black text-slate-900">
-            {isAr ? 'وصف المنتج' : 'Ürün Açıklaması'}
+            {tr3('وصف المنتج', 'Ürün Açıklaması', 'Product Description')}
           </h3>
 
           {/* AI Auto-Generate/Refine Description Button (Matches Active Site Language) */}
@@ -289,7 +293,7 @@ export const TrendyolProductDetailsSection: React.FC<TrendyolProductDetailsSecti
         {/* Clean Product Written Description Container */}
         <div className="border border-slate-200 rounded-2xl p-4 sm:p-5 bg-slate-50/50 space-y-3 leading-relaxed text-xs sm:text-sm text-slate-700 font-medium">
           <p className="font-black text-slate-900 text-sm whitespace-pre-line">
-            {localizedDescs.shortDesc || resolvedDesc || (isAr ? product.nameAr : product.nameTr)}
+            {localizedDescs.shortDesc || resolvedDesc || getProductName(product, lang)}
           </p>
 
           {localizedDescs.expandedDesc && (
@@ -374,7 +378,7 @@ export const TrendyolProductDetailsSection: React.FC<TrendyolProductDetailsSecti
         <div id="product-details-section" className="scroll-mt-36 bg-white rounded-2xl border border-slate-200/90 p-4 sm:p-6 shadow-xs text-start space-y-3">
           <h3 className="text-base sm:text-lg font-black text-slate-900 flex items-center gap-2 border-b border-slate-100 pb-2.5">
             <span>📋</span>
-            <span>{isAr ? 'المواصفات الفنية الخاصة بالمنتج:' : 'Ürüne Özel Teknik Özellikler:'}</span>
+            <span>{tr3('المواصفات الفنية الخاصة بالمنتج:', 'Ürüne Özel Teknik Özellikler:', 'Technical Specifications:')}</span>
           </h3>
           <div className="bg-slate-50/70 border border-slate-200/60 rounded-xl p-4">
             <ul className="space-y-2.5 text-xs sm:text-sm text-slate-700 font-medium leading-relaxed">
@@ -394,7 +398,7 @@ export const TrendyolProductDetailsSection: React.FC<TrendyolProductDetailsSecti
         <div className="bg-white rounded-2xl border border-slate-200/90 p-4 sm:p-6 shadow-xs text-start space-y-3">
           <h3 className="text-base sm:text-lg font-black text-slate-900 flex items-center gap-2 border-b border-slate-100 pb-2.5">
             <span>💡</span>
-            <span>{isAr ? 'دليل وقواعد تجهيز الملفات للطباعة' : 'Baskı Dosyası Hazırlık Rehberi ve Kuralları'}</span>
+            <span>{tr3('دليل وقواعد تجهيز الملفات للطباعة', 'Baskı Dosyası Hazırlık Rehberi ve Kuralları', 'Print Artwork & File Preparation Guidelines')}</span>
           </h3>
           <div className="bg-slate-50/70 border border-slate-200/60 rounded-xl p-4">
             <ul className="space-y-2.5 text-xs sm:text-sm text-slate-600 font-medium leading-relaxed">
@@ -414,7 +418,7 @@ export const TrendyolProductDetailsSection: React.FC<TrendyolProductDetailsSecti
         <div className="bg-white rounded-2xl border border-slate-200/90 p-4 sm:p-6 shadow-xs text-start space-y-3">
           <h3 className="text-base sm:text-lg font-black text-slate-900 flex items-center gap-2 border-b border-slate-100 pb-2.5">
             <span>🚚</span>
-            <span>{isAr ? 'معلومات الإنتاج والشحن:' : 'Üretim ve Kargo Bilgileri:'}</span>
+            <span>{tr3('معلومات الإنتاج والشحن:', 'Üretim ve Kargo Bilgileri:', 'Production & Shipping Information:')}</span>
           </h3>
           <div className="bg-slate-50/70 border border-slate-200/60 rounded-xl p-4 text-xs sm:text-sm text-slate-600 font-medium leading-relaxed whitespace-pre-line">
             {shippingText}
@@ -426,7 +430,7 @@ export const TrendyolProductDetailsSection: React.FC<TrendyolProductDetailsSecti
       <div className="bg-white rounded-2xl border border-slate-200/90 p-4 sm:p-6 shadow-xs text-start space-y-4">
         <div className="flex items-center justify-between border-b border-slate-100 pb-3">
           <h3 className="text-base sm:text-lg font-black text-slate-900 flex items-center gap-2">
-            <span>{isAr ? 'أسئلة وأجوبة عن المنتج' : 'Ürün Soru ve Cevapları'}</span>
+            <span>{tr3('أسئلة وأجوبة عن المنتج', 'Ürün Soru ve Cevapları', 'Product Questions & Answers')}</span>
           </h3>
           <button
             type="button"
@@ -434,7 +438,7 @@ export const TrendyolProductDetailsSection: React.FC<TrendyolProductDetailsSecti
             className="text-xs font-bold text-blue-600 hover:text-blue-700 bg-blue-50 hover:bg-blue-100 px-3 py-1.5 rounded-xl border border-blue-200 transition cursor-pointer"
           >
             <i className="fas fa-question-circle me-1"></i>
-            <span>{isAr ? 'اسأل البائع' : 'Satıcıya Soru Sor'}</span>
+            <span>{tr3('اسأل البائع', 'Satıcıya Soru Sor', 'Ask the Seller')}</span>
           </button>
         </div>
 
@@ -444,9 +448,11 @@ export const TrendyolProductDetailsSection: React.FC<TrendyolProductDetailsSecti
             <div className="flex items-center justify-between text-xs text-slate-500">
               <span className="font-extrabold text-slate-800">
                 {formatUnitsLtr(
-                  isAr 
-                    ? `استفسار عن مقاسات وخامات المنتج: ${product.nameAr} - آلية التطبيق والتثبيت؟` 
-                    : `${product.nameTr} Ebat ve Montaj Sorusu`
+                  tr3(
+                    `استفسار عن مقاسات وخامات المنتج: ${product.nameAr} - آلية التطبيق والتثبيت؟`,
+                    `${product.nameTr} Ebat ve Montaj Sorusu`,
+                    `${getProductName(product, 'en')} — Sizing, Material & Installation Question`
+                  )
                 )}
               </span>
             </div>
@@ -457,12 +463,14 @@ export const TrendyolProductDetailsSection: React.FC<TrendyolProductDetailsSecti
                 <span className="w-5 h-5 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center text-[10px]">
                   ✓
                 </span>
-                <span>{isAr ? 'إجابة من فريق علاء ريكلام Alâ Reklam:' : 'Satıcı Yanıtı (Alâ Reklam):'}</span>
+                <span>{tr3('إجابة من فريق علاء ريكلام Alâ Reklam:', 'Satıcı Yanıtı (Alâ Reklam):', 'Seller Reply (Alaa Reklam):')}</span>
               </div>
               <p className="text-xs text-slate-600 leading-relaxed font-medium">
-                {isAr 
-                  ? 'يجب أن ترسل لنا نموذج المنتج أو صورة مماثلة وصورة وقياسات المكان الذي سيتم تطبيق المنتج عليه وإذا كان هناك ملف العمل الرسومي وسيقوم فريقنا بمطابقتها قبل التصنيع.' 
-                  : 'Lütfen ürün modelini, uygulanacak alanın ölçülerini ve varsa vektörel logonuzu bize iletiniz; üretim öncesi onayınıza sunulacaktır.'}
+                {tr3(
+                  'يجب أن ترسل لنا نموذج المنتج أو صورة مماثلة وصورة وقياسات المكان الذي سيتم تطبيق المنتج عليه وإذا كان هناك ملف العمل الرسومي وسيقوم فريقنا بمطابقتها قبل التصنيع.',
+                  'Lütfen ürün modelini, uygulanacak alanın ölçülerini ve varsa vektörel logonuzu bize iletiniz; üretim öncesi onayınıza sunulacaktır.',
+                  'Please send us your desired dimensions, installation area photo (if applicable), and vector logo/artwork; our team will prepare a digital proof for your approval before production.'
+                )}
               </p>
             </div>
           </div>
@@ -475,7 +483,7 @@ export const TrendyolProductDetailsSection: React.FC<TrendyolProductDetailsSecti
             onClick={onOpenAskManager}
             className="text-xs font-bold text-slate-600 hover:text-orange-600 flex items-center justify-center gap-1.5 mx-auto transition cursor-pointer"
           >
-            <span>{isAr ? 'عرض جميع الأسئلة' : 'Tüm Soruları Gör'}</span>
+            <span>{tr3('عرض جميع الأسئلة', 'Tüm Soruları Gör', 'View All Questions')}</span>
             <i className={`fas fa-chevron-${isAr ? 'left' : 'right'} text-[10px]`}></i>
           </button>
         </div>
@@ -486,7 +494,7 @@ export const TrendyolProductDetailsSection: React.FC<TrendyolProductDetailsSecti
         <div className="flex items-center justify-between flex-wrap gap-2 border-b border-slate-100 pb-3">
           <div className="flex items-center gap-2">
             <h3 className="text-base sm:text-lg font-black text-slate-900">
-              {isAr ? 'تعليقات المنتج' : 'Ürün Değerlendirmeleri'}
+              {tr3('تعليقات المنتج', 'Ürün Değerlendirmeleri', 'Customer Reviews')}
             </h3>
             <span className="text-xs text-slate-400 font-bold font-mono">({ratingData?.count || 0})</span>
           </div>
@@ -496,7 +504,7 @@ export const TrendyolProductDetailsSection: React.FC<TrendyolProductDetailsSecti
             className="text-xs font-bold text-orange-600 hover:text-orange-700 bg-orange-50 hover:bg-orange-100 px-3 py-1.5 rounded-xl border border-orange-200 transition cursor-pointer"
           >
             <i className="fas fa-edit me-1"></i>
-            <span>{isAr ? 'أضف تقييمك للمنتج' : 'Yorum Yap'}</span>
+            <span>{tr3('أضف تقييمك للمنتج', 'Yorum Yap', 'Write a Review')}</span>
           </button>
         </div>
 
@@ -507,7 +515,7 @@ export const TrendyolProductDetailsSection: React.FC<TrendyolProductDetailsSecti
               type="button"
               onClick={() => setReportFeedback(null)}
               className="text-emerald-600 hover:text-emerald-900 cursor-pointer"
-              aria-label={isAr ? 'إغلاق' : 'Kapat'}
+              aria-label={tr3('إغلاق', 'Kapat', 'Close')}
             >
               <i className="fas fa-times text-xs"></i>
             </button>
@@ -517,16 +525,18 @@ export const TrendyolProductDetailsSection: React.FC<TrendyolProductDetailsSecti
         {blockedReviewers.length > 0 && (
           <div className="bg-slate-50 border border-slate-200 text-slate-600 text-[11px] font-semibold px-3 py-2 rounded-xl flex items-center justify-between gap-2">
             <span>
-              {isAr
-                ? `تم إخفاء تعليقات (${blockedReviewers.length}) مستخدم محجوب لديك.`
-                : `Engellediğiniz (${blockedReviewers.length}) kullanıcının yorumları gizlendi.`}
+              {tr3(
+                `تم إخفاء تعليقات (${blockedReviewers.length}) مستخدم محجوب لديك.`,
+                `Engellediğiniz (${blockedReviewers.length}) kullanıcının yorumları gizlendi.`,
+                `Hidden reviews from ${blockedReviewers.length} muted user(s).`
+              )}
             </span>
             <button
               type="button"
               onClick={handleClearBlockedReviewers}
               className="text-orange-600 hover:text-orange-700 font-bold underline cursor-pointer shrink-0"
             >
-              {isAr ? 'إظهار الكل' : 'Tümünü Göster'}
+              {tr3('إظهار الكل', 'Tümünü Göster', 'Show All')}
             </button>
           </div>
         )}
@@ -536,10 +546,10 @@ export const TrendyolProductDetailsSection: React.FC<TrendyolProductDetailsSecti
           <div className="py-6 text-center space-y-1.5 bg-slate-50/70 rounded-xl border border-slate-100">
             <p className="text-xs sm:text-sm font-black text-slate-700 flex items-center justify-center gap-1.5">
               <span className="text-amber-400 text-base">⭐</span>
-              <span>{isAr ? 'لا توجد أي تعليقات حتى الآن.' : 'Henüz hiç yorum yapılmamış.'}</span>
+              <span>{tr3('لا توجد أي تعليقات حتى الآن.', 'Henüz hiç yorum yapılmamış.', 'No reviews yet.')}</span>
             </p>
             <p className="text-[11px] text-slate-400 font-medium">
-              {isAr ? 'كن أول من يقيّم هذا المنتج ويشارك تجربته الموثوقة مع المشترين!' : 'Bu ürünü ilk değerlendiren siz olun!'}
+              {tr3('كن أول من يقيّم هذا المنتج ويشارك تجربته الموثوقة مع المشترين!', 'Bu ürünü ilk değerlendiren siz olun!', 'Be the first to review this product and share your experience!')}
             </p>
           </div>
         ) : (
@@ -578,13 +588,13 @@ export const TrendyolProductDetailsSection: React.FC<TrendyolProductDetailsSecti
                               setReportDetails('');
                             }}
                             className="text-[10px] font-bold text-slate-400 hover:text-rose-600 disabled:text-emerald-600 transition cursor-pointer inline-flex items-center gap-1"
-                            title={isAr ? 'إبلاغ عن تعليق مخالف' : 'Uygunsuz yorumu bildir'}
+                            title={tr3('إبلاغ عن تعليق مخالف', 'Uygunsuz yorumu bildir', 'Report inappropriate review')}
                           >
                             <i className={`fas ${isAlreadyReported ? 'fa-check' : 'fa-flag'} text-[9px]`}></i>
                             <span>
                               {isAlreadyReported
-                                ? (isAr ? 'تم الإبلاغ' : 'Bildirildi')
-                                : (isAr ? 'إبلاغ' : 'Bildir')}
+                                ? tr3('تم الإبلاغ', 'Bildirildi', 'Reported')
+                                : tr3('إبلاغ', 'Bildir', 'Report')}
                             </span>
                           </button>
                           {authorKey && (
@@ -592,10 +602,10 @@ export const TrendyolProductDetailsSection: React.FC<TrendyolProductDetailsSecti
                               type="button"
                               onClick={() => handleBlockReviewer(authorKey)}
                               className="text-[10px] font-bold text-slate-400 hover:text-slate-700 transition cursor-pointer inline-flex items-center gap-1"
-                              title={isAr ? 'إخفاء تعليقات هذا المستخدم' : 'Bu kullanıcının yorumlarını gizle'}
+                              title={tr3('إخفاء تعليقات هذا المستخدم', 'Bu kullanıcının yorumlarını gizle', 'Hide reviews from this user')}
                             >
                               <i className="fas fa-eye-slash text-[9px]"></i>
-                              <span>{isAr ? 'حجب' : 'Gizle'}</span>
+                              <span>{tr3('حجب', 'Gizle', 'Hide')}</span>
                             </button>
                           )}
                         </div>
@@ -620,11 +630,11 @@ export const TrendyolProductDetailsSection: React.FC<TrendyolProductDetailsSecti
                         <div className="flex flex-wrap gap-1.5">
                           {(
                             [
-                              { id: 'offensive', ar: 'محتوى مسيء', tr: 'Hakaret / Küfür' },
-                              { id: 'spam', ar: 'إعلان أو سبام', tr: 'Spam / Reklam' },
-                              { id: 'misleading', ar: 'معلومات مضللة', tr: 'Yanıltıcı Bilgi' },
-                              { id: 'inappropriate', ar: 'محتوى غير لائق', tr: 'Uygunsuz İçerik' },
-                              { id: 'other', ar: 'سبب آخر', tr: 'Diğer' },
+                              { id: 'offensive', ar: 'محتوى مسيء', tr: 'Hakaret / Küfür', en: 'Offensive' },
+                              { id: 'spam', ar: 'إعلان أو سبام', tr: 'Spam / Reklam', en: 'Spam / Ad' },
+                              { id: 'misleading', ar: 'معلومات مضللة', tr: 'Yanıltıcı Bilgi', en: 'Misleading' },
+                              { id: 'inappropriate', ar: 'محتوى غير لائق', tr: 'Uygunsuz İçerik', en: 'Inappropriate' },
+                              { id: 'other', ar: 'سبب آخر', tr: 'Diğer', en: 'Other' },
                             ] as const
                           ).map((opt) => (
                             <button
@@ -637,7 +647,7 @@ export const TrendyolProductDetailsSection: React.FC<TrendyolProductDetailsSecti
                                   : 'bg-white text-slate-600 border-slate-200 hover:border-rose-300'
                               }`}
                             >
-                              {isAr ? opt.ar : opt.tr}
+                              {tr3(opt.ar, opt.tr, opt.en)}
                             </button>
                           ))}
                         </div>
@@ -646,7 +656,7 @@ export const TrendyolProductDetailsSection: React.FC<TrendyolProductDetailsSecti
                           maxLength={300}
                           value={reportDetails}
                           onChange={(e) => setReportDetails(e.target.value)}
-                          placeholder={isAr ? 'ملاحظة إضافية (اختياري)...' : 'Ek açıklama (isteğe bağlı)...'}
+                          placeholder={tr3('ملاحظة إضافية (اختياري)...', 'Ek açıklama (isteğe bağlı)...', 'Additional details (optional)...')}
                           className="w-full bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-[11px] outline-none focus:border-rose-400"
                         />
                         <div className="flex items-center justify-end gap-2">
@@ -655,7 +665,7 @@ export const TrendyolProductDetailsSection: React.FC<TrendyolProductDetailsSecti
                             onClick={() => setReportingReviewKey(null)}
                             className="px-2.5 py-1 rounded-lg bg-slate-200/70 text-slate-600 text-[10px] font-bold cursor-pointer"
                           >
-                            {isAr ? 'إلغاء' : 'İptal'}
+                            {tr3('إلغاء', 'İptal', 'Cancel')}
                           </button>
                           <button
                             type="button"
@@ -664,8 +674,8 @@ export const TrendyolProductDetailsSection: React.FC<TrendyolProductDetailsSecti
                             className="px-3 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white text-[10px] font-black cursor-pointer"
                           >
                             {isSubmittingReport
-                              ? (isAr ? 'جارٍ الإرسال...' : 'Gönderiliyor...')
-                              : (isAr ? 'إرسال البلاغ' : 'Bildirimi Gönder')}
+                              ? tr3('جارٍ الإرسال...', 'Gönderiliyor...', 'Submitting...')
+                              : tr3('إرسال البلاغ', 'Bildirimi Gönder', 'Submit Report')}
                           </button>
                         </div>
                       </div>
@@ -680,33 +690,33 @@ export const TrendyolProductDetailsSection: React.FC<TrendyolProductDetailsSecti
         {isReviewFormOpen && (
           <form onSubmit={handleSubmitReview} className="bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-3 mt-3 animate-fade-in text-start">
             <h4 className="font-extrabold text-slate-800 text-xs">
-              {isAr ? '✍️ اكتب تقييمك وتجربتك مع المنتج:' : '✍️ Ürünü Değerlendirin:'}
+              {tr3('✍️ اكتب تقييمك وتجربتك مع المنتج:', '✍️ Ürünü Değerlendirin:', '✍️ Write Your Product Review:')}
             </h4>
 
             {ratingSuccess && (
               <div className="bg-emerald-50 border border-emerald-200 p-2.5 rounded-xl text-emerald-800 text-xs font-bold">
-                🎉 {isAr ? 'شكراً لك! تم حفظ التقييم بنجاح.' : 'Değerlendirmeniz kaydedildi!'}
+                🎉 {tr3('شكراً لك! تم حفظ التقييم بنجاح.', 'Değerlendirmeniz kaydedildi!', 'Thank you! Your review has been saved.')}
               </div>
             )}
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block text-slate-600 font-bold mb-1 text-[11px]">
-                  {isAr ? 'الاسم:' : 'Adınız:'}
+                  {tr3('الاسم:', 'Adınız:', 'Your Name:')}
                 </label>
                 <input
                   type="text"
                   required
                   value={userName}
                   onChange={(e) => setUserName(e.target.value)}
-                  placeholder={isAr ? 'مثال: علاء الديري' : 'Örn: Alaa'}
+                  placeholder={tr3('مثال: علاء الديري', 'Örn: Alaa', 'e.g. Alex')}
                   className="w-full bg-white text-xs rounded-xl border border-slate-200 p-2 outline-none focus:border-orange-500"
                 />
               </div>
 
               <div>
                 <label className="block text-slate-600 font-bold mb-1 text-[11px]">
-                  {isAr ? 'التقييم بالنجوم:' : 'Puanınız:'}
+                  {tr3('التقييم بالنجوم:', 'Puanınız:', 'Your Rating:')}
                 </label>
                 <div className="flex items-center gap-1.5 pt-1">
                   {[1, 2, 3, 4, 5].map((star) => (
@@ -725,13 +735,13 @@ export const TrendyolProductDetailsSection: React.FC<TrendyolProductDetailsSecti
 
             <div>
               <label className="block text-slate-600 font-bold mb-1 text-[11px]">
-                {isAr ? 'التعليق والملاحظات:' : 'Yorumunuz:'}
+                {tr3('التعليق والملاحظات:', 'Yorumunuz:', 'Your Comment:')}
               </label>
               <textarea
                 rows={2}
                 value={userComment}
                 onChange={(e) => setUserComment(e.target.value)}
-                placeholder={isAr ? 'رأيك في دقة الخامات والطباعة وسرعة التوصيل...' : 'Ürün kalitesi ve teslimat hakkında görüşleriniz...'}
+                placeholder={tr3('رأيك في دقة الخامات والطباعة وسرعة التوصيل...', 'Ürün kalitesi ve teslimat hakkında görüşleriniz...', 'Share your feedback on print quality, material, and shipping speed...')}
                 className="w-full bg-white text-xs rounded-xl border border-slate-200 p-2 outline-none focus:border-orange-500 resize-none"
               />
             </div>
@@ -740,7 +750,7 @@ export const TrendyolProductDetailsSection: React.FC<TrendyolProductDetailsSecti
               type="submit"
               className="bg-orange-500 hover:bg-orange-600 text-white font-extrabold text-xs px-4 py-2 rounded-xl transition cursor-pointer shadow-xs"
             >
-              {isAr ? 'إرسال التقييم' : 'Değerlendirmeyi Gönder'}
+              {tr3('إرسال التقييم', 'Değerlendirmeyi Gönder', 'Submit Review')}
             </button>
           </form>
         )}
@@ -749,7 +759,7 @@ export const TrendyolProductDetailsSection: React.FC<TrendyolProductDetailsSecti
       {/* 🌟 7. المنتجات الأكثر طلباً والمقترحة والمجموعات (Carousels & Curated Bundles) */}
       <div id="section-similar" className="scroll-mt-36">
         <TrendyolProductCarousel
-          title={isAr ? 'المنتجات الأكثر طلباً ومنتجات مشابهة' : 'En Çok Tercih Edilen ve Benzer Ürünler'}
+          title={tr3('المنتجات الأكثر طلباً ومنتجات مشابهة', 'En Çok Tercih Edilen ve Benzer Ürünler', 'Most Popular & Similar Products')}
           products={similarProducts}
           lang={lang}
           onOpenProductModal={onOpenProductModal}
@@ -760,7 +770,7 @@ export const TrendyolProductDetailsSection: React.FC<TrendyolProductDetailsSecti
       </div>
 
       <TrendyolProductCarousel
-        title={isAr ? 'قطع من وحي اهتماماتك' : 'İlginizi Çekebilecek Ürünler'}
+        title={tr3('قطع من وحي اهتماماتك', 'İlginizi Çekebilecek Ürünler', 'Picked For Your Business')}
         products={inspiredProducts}
         lang={lang}
         onOpenProductModal={onOpenProductModal}
@@ -771,7 +781,7 @@ export const TrendyolProductDetailsSection: React.FC<TrendyolProductDetailsSecti
 
       <div id="section-shoppers-viewed" className="scroll-mt-36">
         <TrendyolProductCarousel
-          title={isAr ? 'ما شاهده المتسوقون أيضاً' : 'Müşterilerin Baktığı Diğer Ürünler'}
+          title={tr3('ما شاهده المتسوقون أيضاً', 'Müşterilerin Baktığı Diğer Ürünler', 'Customers Also Viewed')}
           products={shoppersAlsoViewedProducts}
           lang={lang}
           onOpenProductModal={onOpenProductModal}
@@ -797,7 +807,7 @@ export const TrendyolProductDetailsSection: React.FC<TrendyolProductDetailsSecti
           className="inline-flex items-center gap-2 px-6 py-3 rounded-full border border-slate-300 hover:border-orange-500 bg-white hover:bg-orange-50/50 text-slate-800 hover:text-orange-600 text-xs sm:text-sm font-black shadow-xs transition cursor-pointer"
         >
           <span>⭐</span>
-          <span>{isAr ? 'شارك ملاحظاتك' : 'Geri Bildirim Paylaş'}</span>
+          <span>{tr3('شارك ملاحظاتك', 'Geri Bildirim Paylaş', 'Share Your Feedback')}</span>
         </button>
       </div>
     </div>

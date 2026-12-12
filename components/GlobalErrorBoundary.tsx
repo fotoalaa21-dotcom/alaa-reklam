@@ -97,9 +97,7 @@ export class GlobalErrorBoundary extends React.Component<Props, State> {
   };
 
   public override componentDidCatch(error: Error, errorInfo: React.ErrorInfo) {
-    console.error("GlobalErrorBoundary captured critical error:", error, errorInfo);
-
-    // If dynamic chunk loading or Vite dep re-optimization mismatched React chunks, auto-reload cleanly
+    // If dynamic chunk loading or Vite dep re-optimization mismatched React chunks, auto-reload cleanly first
     const errMsg = (error?.message || '').toLowerCase();
     const isStaleChunkOrDepHashError =
       errMsg.includes('failed to fetch dynamically imported module') ||
@@ -117,19 +115,6 @@ export class GlobalErrorBoundary extends React.Component<Props, State> {
       errMsg.includes("reading 'usememo'") ||
       errMsg.includes("reading 'usecallback'") ||
       errMsg.includes("reading 'usereducer'");
-
-    // If Firestore b815 or localStorage QuotaExceededError occurs, purge stale keys & recover automatically
-    if (isFirestoreStorageQuotaCrash(error)) {
-      purgeFirestoreAndBloatedStorage(true);
-      try {
-        const lastRecovery = Number(sessionStorage.getItem('alaa_quota_recovery_ts') || '0');
-        if (Date.now() - lastRecovery > 15000) {
-          sessionStorage.setItem('alaa_quota_recovery_ts', String(Date.now()));
-          window.location.reload();
-          return;
-        }
-      } catch (_) {}
-    }
 
     if (isStaleChunkOrDepHashError) {
       try {
@@ -151,6 +136,21 @@ export class GlobalErrorBoundary extends React.Component<Props, State> {
         // Fall through to Error500Page if sessionStorage is unavailable
       }
     }
+
+    // If Firestore b815 or localStorage QuotaExceededError occurs, purge stale keys & recover automatically
+    if (isFirestoreStorageQuotaCrash(error)) {
+      purgeFirestoreAndBloatedStorage(true);
+      try {
+        const lastRecovery = Number(sessionStorage.getItem('alaa_quota_recovery_ts') || '0');
+        if (Date.now() - lastRecovery > 15000) {
+          sessionStorage.setItem('alaa_quota_recovery_ts', String(Date.now()));
+          window.location.reload();
+          return;
+        }
+      } catch (_) {}
+    }
+
+    console.error("GlobalErrorBoundary captured critical error:", error, errorInfo);
 
     // Automatically log critical error to Firestore 'system_logs' collection
     try {

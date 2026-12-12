@@ -11,7 +11,6 @@ import {
   generateProductsXlsxBlob,
   generateProductsTsv,
   resolveEnrichedSubCatTreePath,
-  buildCatalogHygienePatch,
 } from '../utils/excelProductSync';
 import {
   buildCategoryFoldersAndEntries,
@@ -20,10 +19,13 @@ import {
 } from '../utils/productFolderGrouping';
 import { normalizeCategoryAliasKey } from '../utils/categoryTreeSync';
 import { isQuantityOnlyVariant } from '../utils/productQuantityFamily';
-import { isPlaceholderImage } from '../utils/productImageHelper';
+import { isPlaceholderImage, resolveCloudinaryCatalogUrl } from '../utils/productImageHelper';
+import { uploadProductStudioImage, normalizeProductStudioImageUrl, buildProductStudioAssetIdentity } from '../utils/cloudinary';
 import { runCategoryTreeAutoSyncAdvisor } from '../utils/aiCategoryTreeHelper';
 import {
-  saveProductsBatchToFirestore
+  saveProductsBatchToFirestore,
+  hydrateAdminPrivateFinancials,
+  pushCatalogSnapshotToServer
 } from '../firebaseService';
 import {
   deleteProductFromFirestore,
@@ -52,6 +54,8 @@ const AdminBadgesAdvisorModal = React.lazy(() =>
 const AdminCatalogPromptStudioModal = React.lazy(() =>
   import('./AdminCatalogPromptStudioModal').then((m) => ({ default: m.AdminCatalogPromptStudioModal }))
 );
+import type { TreeChangeEvent } from './AdminTreeFolderManagerModal';
+
 const AdminTreeFolderGuideModal = React.lazy(() =>
   import('./AdminTreeFolderManagerModal').then((m) => ({ default: m.AdminTreeFolderGuideModal }))
 );
@@ -361,10 +365,14 @@ const isExcelHeaderOrBannerRow = (cols: string[]): boolean => {
   return false;
 };
 
+const resolveSheetImageCell = (raw?: string | null): string => {
+  if (!raw || isPlaceholderImage(raw)) return '';
+  return resolveCloudinaryCatalogUrl(raw) || raw;
+};
+
 const buildFlatSheetRows = (products: Product[]): SheetRowData[] => {
   const result: SheetRowData[] = [];
-  const { nextAllProducts } = buildCatalogHygienePatch(products);
-  const sortedProds = [...nextAllProducts].sort((a, b) => {
+  const sortedProds = [...products].sort((a, b) => {
     const ao = a.sortOrder ?? 999999;
     const bo = b.sortOrder ?? 999999;
     if (ao !== bo) return ao - bo;
@@ -426,7 +434,7 @@ const buildFlatSheetRows = (products: Product[]): SheetRowData[] => {
       seoTitle: p.seoTitle || '',
       keywords: kwStr,
       seoMetaDesc: p.seoMetaDesc || '',
-      image: p.image || '',
+      image: resolveSheetImageCell(p.image),
       supplier: p.supplier || '',
       internalNotes: p.internalNotes || '',
       printType: p.printType || '',
@@ -476,7 +484,9 @@ const buildFlatSheetRows = (products: Product[]): SheetRowData[] => {
         seoTitle: v.seoTitle || '',
         keywords: '',
         seoMetaDesc: v.seoMetaDesc || '',
-        image: v.image || (isQuantityOnlyVariant(v, p) && p.image && !isPlaceholderImage(p.image) ? p.image : ''),
+        image:
+          resolveSheetImageCell(v.image) ||
+          (isQuantityOnlyVariant(v, p) ? resolveSheetImageCell(p.image) : ''),
         supplier: v.supplier || '',
         internalNotes: v.internalNotes || '',
         printType: v.printType || '',
@@ -581,6 +591,7 @@ export const AdminProductsExcelSheet: React.FC<AdminProductsExcelSheetProps> = (
   const [isSaving, setIsSaving] = useState(false);
   const [lastSavedAt, setLastSavedAt] = useState<string | null>(null);
   const [deletedProductIds, setDeletedProductIds] = useState<string[]>([]);
+  const [uploadingRowImageUid, setUploadingRowImageUid] = useState<string | null>(null);
 
   // Pro Excel UX Controls
   const [autoSaveEnabled, setAutoSaveEnabled] = useState<boolean>(() => {
@@ -689,6 +700,23 @@ export const AdminProductsExcelSheet: React.FC<AdminProductsExcelSheetProps> = (
     () => rows.filter((r) => r._dirty || r._isNew).length + deletedProductIds.length,
     [rows, deletedProductIds]
   );
+
+  // 🔐 Hydrate private supplier prices (/products/{id}/private_financials/costs) on Excel mount
+  const hydratedExcelCountRef = useRef<number>(0);
+  useEffect(() => {
+    if (!products || products.length === 0) return;
+    if (hydratedExcelCountRef.current === products.length) return;
+    hydratedExcelCountRef.current = products.length;
+    let cancelled = false;
+    hydrateAdminPrivateFinancials(products).then(({ products: hydrated, hydratedCount }) => {
+      if (!cancelled && hydratedCount > 0) {
+        setProducts(hydrated);
+      }
+    }).catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [products.length]);
 
   // Sync from upstream products ONLY when no local unsaved changes exist (skip redundant first mount run)
   const isInitialMountRef = useRef(true);
@@ -834,13 +862,41 @@ export const AdminProductsExcelSheet: React.FC<AdminProductsExcelSheetProps> = (
     window.addEventListener('mouseup', onUp);
   };
 
-  // Live Category Tree & Advisor Error Audit across ALL rows
-  const { auditIssues, issueByCellKey, unassignedUids, categoryRowCounts, missingTreeSections } = useMemo(() => {
-    const activeData = rows.filter((r) => r._kind !== 'category_header' && !r._deleted);
+  // Fast O(N) category counts for sidebar/tabs (instant, zero regex work)
+  const categoryRowCounts = useMemo(() => {
+    const catCounts = new Map<number, number>();
+    for (const r of rows) {
+      if (r._kind !== 'category_header' && !r._deleted) {
+        catCounts.set(r._catId, (catCounts.get(r._catId) || 0) + 1);
+      }
+    }
+    return catCounts;
+  }, [rows]);
+
+  // Defer & debounce the heavy 1000-row Category Tree & Advisor Audit so the sheet opens instantaneously
+  const [auditSnapshotRows, setAuditSnapshotRows] = useState<SheetRowData[] | null>(null);
+  useEffect(() => {
+    const delay = auditSnapshotRows === null ? 140 : 350;
+    const timer = window.setTimeout(() => {
+      setAuditSnapshotRows(rows);
+    }, delay);
+    return () => window.clearTimeout(timer);
+  }, [rows, categoriesTick]);
+
+  // Live Category Tree & Advisor Error Audit across ALL rows (runs after initial paint)
+  const { auditIssues, issueByCellKey, unassignedUids, missingTreeSections } = useMemo(() => {
+    if (!auditSnapshotRows) {
+      return {
+        auditIssues: [] as SheetAuditIssue[],
+        issueByCellKey: new Map<string, SheetAuditIssue>(),
+        unassignedUids: new Set<string>(),
+        missingTreeSections: [] as ReturnType<typeof analyzeUploadedCategoriesTree>['missingSections'],
+      };
+    }
+    const activeData = auditSnapshotRows.filter((r) => r._kind !== 'category_header' && !r._deleted);
     const issues: SheetAuditIssue[] = [];
     const cellMap = new Map<string, SheetAuditIssue>();
     const unassSet = new Set<string>();
-    const catCounts = new Map<number, number>();
 
     const treeAudit = analyzeUploadedCategoriesTree(
       activeData.map((r) => ({
@@ -862,7 +918,6 @@ export const AdminProductsExcelSheet: React.FC<AdminProductsExcelSheetProps> = (
         if (s) parentSkus.add(s);
         if (r._productId) parentSkus.add(r._productId.toUpperCase());
       }
-      catCounts.set(r._catId, (catCounts.get(r._catId) || 0) + 1);
     }
 
     const validCatIds = new Set(CATEGORIES.map((c) => c.id));
@@ -1045,10 +1100,9 @@ export const AdminProductsExcelSheet: React.FC<AdminProductsExcelSheetProps> = (
       auditIssues: issues,
       issueByCellKey: cellMap,
       unassignedUids: unassSet,
-      categoryRowCounts: catCounts,
       missingTreeSections: treeAudit.missingSections,
     };
-  }, [rows, categoriesTick]);
+  }, [auditSnapshotRows, categoriesTick]);
 
   const effectiveSearch = (localSearch || externalSearch).trim().toLowerCase();
 
@@ -1096,6 +1150,34 @@ export const AdminProductsExcelSheet: React.FC<AdminProductsExcelSheetProps> = (
     [rows]
   );
 
+  // Progressive DOM windowing: render first 80 rows instantaneously and load +100 smoothly on scroll
+  const [renderedRowLimit, setRenderedRowLimit] = useState<number>(80);
+  useEffect(() => {
+    setRenderedRowLimit(80);
+  }, [activeUmbrella, activeFolderCatId, selectedCategoryFilter, effectiveSearch]);
+
+  useEffect(() => {
+    if (activeCell && activeCell.r >= renderedRowLimit - 10 && renderedRowLimit < visibleRows.length) {
+      setRenderedRowLimit((prev) => Math.min(visibleRows.length, Math.max(prev + 120, activeCell.r + 40)));
+    }
+  }, [activeCell, renderedRowLimit, visibleRows.length]);
+
+  const renderedVisibleRows = useMemo(
+    () => (visibleRows.length > renderedRowLimit ? visibleRows.slice(0, renderedRowLimit) : visibleRows),
+    [visibleRows, renderedRowLimit]
+  );
+
+  const handleGridScroll = useCallback(
+    (e: React.UIEvent<HTMLDivElement>) => {
+      if (renderedRowLimit >= visibleRows.length) return;
+      const el = e.currentTarget;
+      if (el.scrollHeight - el.scrollTop - el.clientHeight < 420) {
+        setRenderedRowLimit((prev) => Math.min(visibleRows.length, prev + 100));
+      }
+    },
+    [renderedRowLimit, visibleRows.length]
+  );
+
   const pushUndoSnapshot = useCallback((snapshot: SheetRowData[]) => {
     setUndoStack((prev) => [...prev.slice(-29), snapshot]);
     setRedoStack([]);
@@ -1119,7 +1201,8 @@ export const AdminProductsExcelSheet: React.FC<AdminProductsExcelSheetProps> = (
   };
 
   const applyCellUpdate = useCallback(
-    (uid: string, fieldKey: keyof SheetRowData, newVal: string) => {
+    (uid: string, fieldKey: keyof SheetRowData, rawNewVal: string) => {
+      const newVal = fieldKey === 'image' && rawNewVal.trim() ? normalizeProductStudioImageUrl(rawNewVal) : rawNewVal;
       setRows((prev) => {
         const idx = prev.findIndex((x) => x._uid === uid);
         if (idx === -1) return prev;
@@ -1332,33 +1415,252 @@ export const AdminProductsExcelSheet: React.FC<AdminProductsExcelSheetProps> = (
     [subCatPickerTarget, getSelectionRange, visibleRows, pushUndoSnapshot, rows, lang, showToast]
   );
 
-  // Sync rows when a Tree Category is renamed or added from the Tree & Folder Guide Modal
+  // Full Synchronized Tree & Sub-Folder Rename / Merge / Create Handler
+  // Persists affected products immediately to Firestore + PRODUCTS_DB + Storefront + Server Catalog Snapshot
   const handleTreeCategoryChanged = useCallback(
-    (info: { action: 'rename' | 'create'; catId: number; oldNameAr?: string; newNameAr: string; umbrellaId: number }) => {
+    async (info: TreeChangeEvent) => {
       setCategoriesTick((t) => t + 1);
-      if (info.action === 'rename') {
-        pushUndoSnapshot(rows);
-        setRows((prev) =>
-          prev.map((row) => {
-            if (row._deleted || row._kind === 'category_header') return row;
-            if (row._catId !== info.catId) return row;
-            const segments = (row.subCatName || '').split(/\s*[,،]\s*/).filter(Boolean);
-            const primary = segments[0] || '';
-            const parts = primary.split('>').map((s) => s.trim()).filter(Boolean);
-            const childSuffix = parts.length > 1 ? parts.slice(1).join(' > ') : '';
-            const newPrimary = childSuffix ? `${info.newNameAr} > ${childSuffix}` : info.newNameAr;
-            const newFull = segments.length > 1 ? [newPrimary, ...segments.slice(1)].join(' ، ') : newPrimary;
-            if (newFull === row.subCatName) return row;
-            return {
-              ...row,
-              subCatName: newFull,
-              _dirty: true,
-            };
+      if (info.action === 'create') return;
+
+      const extractChildSuffix = (rawSub: string): string => {
+        const primary = (rawSub || '').split(/\s*[,،]\s*/)[0] || '';
+        const parts = primary.split('>').map((s) => s.trim()).filter(Boolean);
+        return parts.length > 1 ? parts.slice(1).join(' > ') : '';
+      };
+
+      const replacePrimaryAndSecondary = (
+        rawSub: string,
+        nextPrimary: string,
+        replaceCat?: { oldName: string; newName: string }
+      ): string => {
+        const segments = (rawSub || '').split(/\s*[,،]\s*/).filter(Boolean);
+        if (segments.length <= 1) return nextPrimary;
+        const primaryCatBase = nextPrimary.split('>')[0].trim().toLowerCase();
+        const rest = segments
+          .slice(1)
+          .map((seg) => {
+            if (!replaceCat) return seg;
+            const sParts = seg.split('>').map((s) => s.trim()).filter(Boolean);
+            if (sParts[0] && sParts[0].toLowerCase() === replaceCat.oldName.trim().toLowerCase()) {
+              return sParts.length > 1
+                ? `${replaceCat.newName} > ${sParts.slice(1).join(' > ')}`
+                : replaceCat.newName;
+            }
+            return seg;
           })
-        );
+          .filter((seg) => seg.split('>')[0].trim().toLowerCase() !== primaryCatBase);
+        return rest.length > 0 ? [nextPrimary, ...rest].join(' ، ') : nextPrimary;
+      };
+
+      // Capture exact affected product IDs from current rows BEFORE mutating state
+      // (so curated & custom folders match 100% accurately even after runtime folder override changed)
+      const affectedProductIds = new Set<string>();
+      const productMutationMap = new Map<
+        string,
+        { catId: number; subCatName: string; nextFolderTitle?: string; extraCatIds?: number[] }
+      >();
+
+      if (info.action === 'rename') {
+        for (const p of products) {
+          const isPrimary = Number(p.catId) === info.catId;
+          const hasExtra = Array.isArray(p.extraCatIds) && p.extraCatIds.includes(info.catId);
+          if (!isPrimary && !hasExtra) continue;
+
+          const child = extractChildSuffix(p.subCatName || '');
+          const nextPrimary = isPrimary
+            ? (child ? `${info.newNameAr} > ${child}` : info.newNameAr)
+            : ((p.subCatName || '').split(/\s*[,،]\s*/)[0] || '');
+          const nextSubCat = replacePrimaryAndSecondary(p.subCatName || '', nextPrimary, {
+            oldName: info.oldNameAr,
+            newName: info.newNameAr,
+          });
+          if (nextSubCat !== (p.subCatName || '')) {
+            affectedProductIds.add(p.id);
+            productMutationMap.set(p.id, {
+              catId: Number(p.catId),
+              subCatName: nextSubCat,
+              nextFolderTitle: getProductSubFolderTitleAr({ ...p, subCatName: nextSubCat }) || undefined,
+            });
+          }
+        }
+      } else if (info.action === 'merge_category') {
+        for (const p of products) {
+          const isPrimary = Number(p.catId) === info.sourceCatId;
+          const hasExtra = Array.isArray(p.extraCatIds) && p.extraCatIds.includes(info.sourceCatId);
+          if (!isPrimary && !hasExtra) continue;
+
+          const nextCatId = isPrimary ? info.targetCatId : Number(p.catId);
+          const existingChild = extractChildSuffix(p.subCatName || '');
+          let nextPrimary: string;
+          if (isPrimary) {
+            const folderTitle = info.keepAsSubFolder
+              ? (info.subFolderTitleAr || info.sourceCatNameAr)
+              : existingChild;
+            nextPrimary = folderTitle ? `${info.targetCatNameAr} > ${folderTitle}` : info.targetCatNameAr;
+          } else {
+            nextPrimary = (p.subCatName || '').split(/\s*[,،]\s*/)[0] || '';
+          }
+
+          const nextSubCat = replacePrimaryAndSecondary(p.subCatName || '', nextPrimary, {
+            oldName: info.sourceCatNameAr,
+            newName: info.targetCatNameAr,
+          });
+
+          let nextExtraCatIds = Array.isArray(p.extraCatIds)
+            ? p.extraCatIds
+                .map((id) => (Number(id) === info.sourceCatId ? info.targetCatId : Number(id)))
+                .filter((id, idx, arr) => id > 0 && id !== nextCatId && arr.indexOf(id) === idx)
+            : undefined;
+          if (nextExtraCatIds && nextExtraCatIds.length === 0) nextExtraCatIds = undefined;
+
+          affectedProductIds.add(p.id);
+          const mutatedSample = { ...p, catId: nextCatId, subCatName: nextSubCat, extraCatIds: nextExtraCatIds };
+          productMutationMap.set(p.id, {
+            catId: nextCatId,
+            subCatName: nextSubCat,
+            nextFolderTitle: getProductSubFolderTitleAr(mutatedSample) || (info.keepAsSubFolder ? info.subFolderTitleAr : undefined),
+            extraCatIds: nextExtraCatIds,
+          });
+        }
+      } else if (info.action === 'rename_folder') {
+        // Match from live rows (preserves exact folder membership before override) + fallback to subCatName child match
+        const rowMatchedSkus = new Set<string>();
+        for (const r of rows) {
+          if (r._deleted || r._kind !== 'product') continue;
+          if (r._catId !== info.catId) continue;
+          const rChild = extractChildSuffix(r.subCatName || '');
+          if (r._subFolderTitle === info.oldTitleAr || rChild === info.oldTitleAr) {
+            rowMatchedSkus.add(r.sku);
+          }
+        }
+        for (const p of products) {
+          if (Number(p.catId) !== info.catId) continue;
+          const pChild = extractChildSuffix(p.subCatName || '');
+          const resolvedNow = getProductSubFolderTitleAr(p);
+          const belongs =
+            rowMatchedSkus.has(p.id) ||
+            (p.sku && rowMatchedSkus.has(p.sku)) ||
+            pChild === info.oldTitleAr ||
+            (info.isCurated && resolvedNow === info.newTitleAr);
+          if (!belongs) continue;
+
+          const nextPrimary = `${info.catNameAr} > ${info.newTitleAr}`;
+          const nextSubCat = replacePrimaryAndSecondary(p.subCatName || '', nextPrimary);
+          affectedProductIds.add(p.id);
+          productMutationMap.set(p.id, {
+            catId: info.catId,
+            subCatName: nextSubCat,
+            nextFolderTitle: info.newTitleAr,
+          });
+        }
+      } else if (info.action === 'merge_folder') {
+        const rowMatchedSkus = new Set<string>();
+        for (const r of rows) {
+          if (r._deleted || r._kind !== 'product') continue;
+          if (r._catId !== info.sourceCatId) continue;
+          const rChild = extractChildSuffix(r.subCatName || '');
+          if (r._subFolderTitle === info.sourceTitleAr || rChild === info.sourceTitleAr) {
+            rowMatchedSkus.add(r.sku);
+          }
+        }
+        for (const p of products) {
+          if (Number(p.catId) !== info.sourceCatId) continue;
+          const pChild = extractChildSuffix(p.subCatName || '');
+          const belongs =
+            rowMatchedSkus.has(p.id) ||
+            (p.sku && rowMatchedSkus.has(p.sku)) ||
+            pChild === info.sourceTitleAr;
+          if (!belongs) continue;
+
+          const nextCatId = info.targetCatId;
+          const nextPrimary = info.targetFolderTitleAr
+            ? `${info.targetCatNameAr} > ${info.targetFolderTitleAr}`
+            : info.targetCatNameAr;
+          const nextSubCat = replacePrimaryAndSecondary(p.subCatName || '', nextPrimary);
+
+          affectedProductIds.add(p.id);
+          productMutationMap.set(p.id, {
+            catId: nextCatId,
+            subCatName: nextSubCat,
+            nextFolderTitle: info.targetFolderTitleAr || undefined,
+          });
+        }
+      }
+
+      if (affectedProductIds.size === 0) {
+        if (info.action === 'merge_category' && activeFolderCatId === info.sourceCatId) {
+          setActiveFolderCatId(info.targetCatId);
+          setActiveUmbrella(getUmbrellaForCat(info.targetCatId));
+        }
+        return;
+      }
+
+      pushUndoSnapshot(rows);
+
+      // 1. Update products array + collect batch to save to Firestore
+      const changedProducts: Product[] = [];
+      const nextProducts: Product[] = products.map((p) => {
+        const mut = productMutationMap.get(p.id);
+        if (!mut) return p;
+        const updated: Product = {
+          ...p,
+          catId: mut.catId,
+          subCatName: mut.subCatName,
+        };
+        if (info.action === 'merge_category') {
+          if (mut.extraCatIds && mut.extraCatIds.length > 0) {
+            updated.extraCatIds = mut.extraCatIds;
+          } else {
+            delete updated.extraCatIds;
+          }
+        }
+        changedProducts.push(updated);
+        return updated;
+      });
+
+      // 2. Update Excel Sheet rows (including child variant rows that mirror parent subCatName/_catId)
+      setRows((prev) =>
+        prev.map((row) => {
+          if (row._deleted || row._kind === 'category_header') return row;
+          const targetProductId = row._kind === 'variant' ? row.parentSku : row.sku;
+          const mut = productMutationMap.get(targetProductId) || productMutationMap.get(row.sku);
+          if (!mut) return row;
+          return {
+            ...row,
+            _catId: mut.catId,
+            _umbrellaId: getUmbrellaForCat(mut.catId),
+            subCatName: mut.subCatName,
+            _subFolderTitle: mut.nextFolderTitle,
+            _dirty: false,
+          };
+        })
+      );
+
+      // 3. Immediately update runtime PRODUCTS_DB, React state, localStorage, Firestore, and Live Server Catalog Snapshot
+      PRODUCTS_DB.length = 0;
+      PRODUCTS_DB.push(...nextProducts);
+      setProducts(nextProducts);
+      try {
+        localStorage.setItem('alaa_cached_products', JSON.stringify(nextProducts));
+        localStorage.setItem('alaa_last_sync_timestamp', String(Date.now()));
+      } catch {}
+
+      if (changedProducts.length > 0) {
+        await saveProductsBatchToFirestore(changedProducts);
+      }
+      void pushCatalogSnapshotToServer(nextProducts);
+
+      // If current sheet filter was viewing the merged-away category, switch smoothly to the target category
+      if (info.action === 'merge_category' && activeFolderCatId === info.sourceCatId) {
+        setActiveFolderCatId(info.targetCatId);
+        setActiveUmbrella(getUmbrellaForCat(info.targetCatId));
+      }
+
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new Event('alaa-categories-updated'));
       }
     },
-    [pushUndoSnapshot, rows]
+    [pushUndoSnapshot, rows, products, setProducts, activeFolderCatId]
   );
 
   // Commit Excel Auto-Fill Handle Drag
@@ -1699,7 +2001,8 @@ export const AdminProductsExcelSheet: React.FC<AdminProductsExcelSheetProps> = (
         const rawSubCat = String(baseFields.subCatName || '').trim();
         const pastedNameAr = String(baseFields.nameAr || '').trim();
         const pastedNameTr = String(baseFields.nameTr || '').trim();
-        const autoRoutedCat = inferAutoRoutedUmbrellaCategory(rawSubCat, pastedNameAr, pastedNameTr);
+        const pastedSku = String(baseFields.sku || '').trim();
+        const autoRoutedCat = inferAutoRoutedUmbrellaCategory(rawSubCat, pastedNameAr, pastedNameTr, pastedSku);
         const inferredCat =
           autoRoutedCat === 26 || autoRoutedCat === 24
             ? autoRoutedCat
@@ -2877,6 +3180,7 @@ export const AdminProductsExcelSheet: React.FC<AdminProductsExcelSheetProps> = (
           localStorage.setItem('alaa_cached_products', JSON.stringify(finalProducts));
           localStorage.setItem('alaa_last_sync_timestamp', String(Date.now()));
         } catch {}
+        void pushCatalogSnapshotToServer(finalProducts);
 
         setDeletedProductIds([]);
         setRows((prev) => prev.filter((r) => !r._deleted).map((r) => ({ ...r, _dirty: false, _isNew: false })));
@@ -3858,6 +4162,7 @@ export const AdminProductsExcelSheet: React.FC<AdminProductsExcelSheetProps> = (
           onCopy={handleGridCopy}
           onCut={handleGridCut}
           onPaste={handleGridPaste}
+          onScroll={handleGridScroll}
           className={`flex-1 overflow-auto focus:outline-hidden select-none bg-white ${
             isFullScreen ? 'h-full' : 'max-h-[70vh] min-h-[440px]'
           }`}
@@ -3993,7 +4298,7 @@ export const AdminProductsExcelSheet: React.FC<AdminProductsExcelSheetProps> = (
                   </td>
                 </tr>
               ) : (
-                visibleRows.map((row, rIdx) => {
+                renderedVisibleRows.map((row, rIdx) => {
                   const excelRowNum = rIdx + 2;
                   const customRowH = rowHeights[row._uid];
 
@@ -4279,6 +4584,201 @@ export const AdminProductsExcelSheet: React.FC<AdminProductsExcelSheetProps> = (
                                       </div>
                                     );
                                   })()
+                                ) : col.key === 'image' ? (
+                                  <div
+                                    onDragOver={(e) => {
+                                      e.preventDefault();
+                                      e.stopPropagation();
+                                    }}
+                                    onDrop={async (e) => {
+                                      e.preventDefault();
+                                      e.stopPropagation();
+                                      const file = e.dataTransfer?.files?.[0];
+                                      if (!file) return;
+                                      setUploadingRowImageUid(row._uid);
+                                      try {
+                                        const namingCtx = {
+                                          productId: row._productId || row.sku || undefined,
+                                          sku: row.sku || row._productId || undefined,
+                                          categoryId: row._catId,
+                                          subCategoryAr: row.subCatName || '',
+                                          nameAr: row.nameAr || '',
+                                          nameTr: row.nameTr || '',
+                                          slideIndex: 0,
+                                        };
+                                        const identity = buildProductStudioAssetIdentity(namingCtx);
+                                        showToast(
+                                          lang === 'ar'
+                                            ? `⏳ جاري توحيد الصورة (1200×1200 HD) ورفعها مباشرة إلى Cloudinary (${identity.studioFilename})...`
+                                            : `⏳ Görsel (${identity.studioFilename}) doğrudan Cloudinary'ye yükleniyor...`,
+                                          'info'
+                                        );
+                                        const uploaded = await uploadProductStudioImage(file, namingCtx);
+                                        applyCellUpdate(row._uid, 'image', uploaded.url);
+                                        const targetProd = products.find(
+                                          (p) => p.id === row._productId || (row.sku && p.sku === row.sku)
+                                        );
+                                        if (targetProd) {
+                                          const stemLower = uploaded.studioFilename.toLowerCase();
+                                          const prevImgs = (
+                                            targetProd.images && targetProd.images.length > 0
+                                              ? targetProd.images
+                                              : targetProd.image
+                                                ? [targetProd.image]
+                                                : []
+                                          ).filter((u) => {
+                                            if (!u || isPlaceholderImage(u)) return false;
+                                            const clean = u.split('?')[0].trim();
+                                            return clean !== uploaded.cleanPublicPath && !clean.toLowerCase().endsWith(`/${stemLower}`);
+                                          });
+                                          let updatedProd: Product;
+                                          if (row._kind === 'variant' && Array.isArray(targetProd.variants)) {
+                                            const nextVars = targetProd.variants.map((v) =>
+                                              v.id === row._variantId || (row.sku && v.sku === row.sku)
+                                                ? { ...v, image: uploaded.url }
+                                                : v
+                                            );
+                                            updatedProd = { ...targetProd, variants: nextVars };
+                                          } else {
+                                            updatedProd = {
+                                              ...targetProd,
+                                              image: uploaded.url,
+                                              images: [uploaded.url, ...prevImgs],
+                                            };
+                                          }
+                                          await saveProductsBatchToFirestore([updatedProd]);
+                                          const dbIdx = PRODUCTS_DB.findIndex((p) => p.id === updatedProd.id);
+                                          if (dbIdx !== -1) PRODUCTS_DB[dbIdx] = updatedProd;
+                                          setProducts((prev) => prev.map((p) => (p.id === updatedProd.id ? updatedProd : p)));
+                                          setRows((prev) => prev.map((r) => (r._uid === row._uid ? { ...r, _dirty: false } : r)));
+                                          window.dispatchEvent(new Event('alaa-products-updated'));
+                                        }
+                                        showToast(
+                                          lang === 'ar'
+                                            ? `✅ تم رفع الصورة (${uploaded.studioFilename}) مباشرة إلى Cloudinary وحفظها في المنتج — جاهزة الآن للأرشفة على Google Drive!`
+                                            : `✅ Görsel (${uploaded.studioFilename}) Cloudinary'ye yüklendi ve kaydedildi — Google Drive için hazır!`,
+                                          'success'
+                                        );
+                                      } catch (err: any) {
+                                        showToast(
+                                          err?.message || (lang === 'ar' ? '❌ تعذر رفع وحفظ الصورة' : '❌ Görsel yüklenemedi'),
+                                          'error'
+                                        );
+                                      } finally {
+                                        setUploadingRowImageUid(null);
+                                      }
+                                    }}
+                                    className="flex items-center justify-between gap-1.5 w-full min-w-0"
+                                  >
+                                    <div className="flex items-center gap-1.5 min-w-0 flex-1 overflow-hidden">
+                                      {cellVal.trim() && (
+                                        <img
+                                          src={cellVal.trim()}
+                                          alt=""
+                                          className="w-5 h-5 rounded object-cover border border-slate-300 shrink-0 bg-slate-100"
+                                          loading="lazy"
+                                        />
+                                      )}
+                                      <span dir="ltr" className="truncate block text-[11px] font-mono text-slate-700">
+                                        {cellVal || (lang === 'ar' ? '— اسحب صورة أو ارفع —' : '— Görsel Sürükle/Yükle —')}
+                                      </span>
+                                    </div>
+                                    <label
+                                      onClick={(e) => e.stopPropagation()}
+                                      title={
+                                        lang === 'ar'
+                                          ? 'اسحب وأفلت صورة هنا أو اضغط لرفعها مباشرة إلى Cloudinary وتوحيد مقاسها (1200×1200 HD 1:1)'
+                                          : 'Görsel Yükle veya Sürükle (Doğrudan Cloudinary 1200×1200 HD 1:1)'
+                                      }
+                                      className="px-1.5 py-0.5 rounded bg-orange-50 hover:bg-orange-600 text-orange-700 hover:text-white border border-orange-200 text-[9.5px] font-black shrink-0 cursor-pointer transition flex items-center gap-1"
+                                    >
+                                      <i className={`fas ${uploadingRowImageUid === row._uid ? 'fa-spinner fa-spin' : 'fa-camera'}`}></i>
+                                      <span>{lang === 'ar' ? 'رفع' : 'Yükle'}</span>
+                                      <input
+                                        type="file"
+                                        accept="image/*"
+                                        className="hidden"
+                                        disabled={uploadingRowImageUid === row._uid}
+                                        onChange={async (e) => {
+                                          const file = e.target.files?.[0];
+                                          e.target.value = '';
+                                          if (!file) return;
+                                          setUploadingRowImageUid(row._uid);
+                                          try {
+                                            const namingCtx = {
+                                              productId: row._productId || row.sku || undefined,
+                                              sku: row.sku || row._productId || undefined,
+                                              categoryId: row._catId,
+                                              subCategoryAr: row.subCatName || '',
+                                              nameAr: row.nameAr || '',
+                                              nameTr: row.nameTr || '',
+                                              slideIndex: 0,
+                                            };
+                                            const identity = buildProductStudioAssetIdentity(namingCtx);
+                                            showToast(
+                                              lang === 'ar'
+                                                ? `⏳ جاري توحيد الصورة (1200×1200 HD) ورفعها مباشرة إلى Cloudinary (${identity.studioFilename})...`
+                                                : `⏳ Görsel (${identity.studioFilename}) doğrudan Cloudinary'ye yükleniyor...`,
+                                              'info'
+                                            );
+                                            const uploaded = await uploadProductStudioImage(file, namingCtx);
+                                            applyCellUpdate(row._uid, 'image', uploaded.url);
+                                            const targetProd = products.find(
+                                              (p) => p.id === row._productId || (row.sku && p.sku === row.sku)
+                                            );
+                                            if (targetProd) {
+                                              const stemLower = uploaded.studioFilename.toLowerCase();
+                                              const prevImgs = (
+                                                targetProd.images && targetProd.images.length > 0
+                                                  ? targetProd.images
+                                                  : targetProd.image
+                                                    ? [targetProd.image]
+                                                    : []
+                                              ).filter((u) => {
+                                                if (!u || isPlaceholderImage(u)) return false;
+                                                const clean = u.split('?')[0].trim();
+                                                return clean !== uploaded.cleanPublicPath && !clean.toLowerCase().endsWith(`/${stemLower}`);
+                                              });
+                                              let updatedProd: Product;
+                                              if (row._kind === 'variant' && Array.isArray(targetProd.variants)) {
+                                                const nextVars = targetProd.variants.map((v) =>
+                                                  v.id === row._variantId || (row.sku && v.sku === row.sku)
+                                                    ? { ...v, image: uploaded.url }
+                                                    : v
+                                                );
+                                                updatedProd = { ...targetProd, variants: nextVars };
+                                              } else {
+                                                updatedProd = {
+                                                  ...targetProd,
+                                                  image: uploaded.url,
+                                                  images: [uploaded.url, ...prevImgs],
+                                                };
+                                              }
+                                              await saveProductsBatchToFirestore([updatedProd]);
+                                              const dbIdx = PRODUCTS_DB.findIndex((p) => p.id === updatedProd.id);
+                                              if (dbIdx !== -1) PRODUCTS_DB[dbIdx] = updatedProd;
+                                              setProducts((prev) => prev.map((p) => (p.id === updatedProd.id ? updatedProd : p)));
+                                              setRows((prev) => prev.map((r) => (r._uid === row._uid ? { ...r, _dirty: false } : r)));
+                                              window.dispatchEvent(new Event('alaa-products-updated'));
+                                            }
+                                            showToast(
+                                              lang === 'ar'
+                                                ? `✅ تم رفع الصورة (${uploaded.studioFilename}) مباشرة إلى Cloudinary وحفظها في المنتج — جاهزة الآن للأرشفة على Google Drive!`
+                                                : `✅ Görsel (${uploaded.studioFilename}) Cloudinary'ye yüklendi ve kaydedildi — Google Drive için hazır!`,
+                                              'success'
+                                            );
+                                          } catch (err: any) {
+                                            showToast(
+                                              err?.message || (lang === 'ar' ? '❌ تعذر رفع وحفظ الصورة' : '❌ Görsel yüklenemedi'),
+                                              'error'
+                                            );
+                                          } finally {
+                                            setUploadingRowImageUid(null);
+                                          }
+                                        }}
+                                      />
+                                    </label>
+                                  </div>
                                 ) : (
                                   <span dir="auto" className={wrapText ? 'block w-full' : 'truncate block w-full'}>{cellVal}</span>
                                 )}
@@ -4304,6 +4804,33 @@ export const AdminProductsExcelSheet: React.FC<AdminProductsExcelSheetProps> = (
                     </tr>
                   );
                 })
+              )}
+              {visibleRows.length > renderedVisibleRows.length && (
+                <tr className="bg-slate-50">
+                  <td colSpan={visibleColumns.length + 1} className="py-3 px-4 text-center border border-slate-200">
+                    <div className="inline-flex items-center gap-3 text-xs font-bold text-slate-600">
+                      <span>
+                        {lang === 'ar'
+                          ? `تم عرض ${renderedVisibleRows.length} من أصل ${visibleRows.length} صف (مرّر للأسفل للتحميل التلقائي)`
+                          : `${renderedVisibleRows.length} / ${visibleRows.length} satır gösteriliyor`}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setRenderedRowLimit((prev) => Math.min(visibleRows.length, prev + 150))}
+                        className="px-3 py-1 rounded-lg bg-slate-200 hover:bg-slate-300 text-slate-800 font-black transition cursor-pointer"
+                      >
+                        {lang === 'ar' ? '+ تحميل 150 صف' : '+150 Satır Yükle'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setRenderedRowLimit(visibleRows.length)}
+                        className="px-3 py-1 rounded-lg bg-orange-600 hover:bg-orange-700 text-white font-black transition cursor-pointer"
+                      >
+                        {lang === 'ar' ? `عرض كل الصفوف (${visibleRows.length})` : `Tümünü Göster (${visibleRows.length})`}
+                      </button>
+                    </div>
+                  </td>
+                </tr>
               )}
             </tbody>
           </table>

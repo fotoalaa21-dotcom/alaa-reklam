@@ -58,7 +58,7 @@
   body {
     background-color: #fafafa;
     color: #27272a;
-    font-family: 'Cairo', 'Plus Jakarta Sans', system-ui, sans-serif;
+    font-family: 'Cairo', system-ui, -apple-system, sans-serif;
     font-variant-numeric: lining-nums tabular-nums;
     line-height: 1.6;
     -webkit-font-smoothing: antialiased;
@@ -66,7 +66,7 @@
   }
 
   [dir="ltr"] body {
-    font-family: 'Plus Jakarta Sans', 'Cairo', system-ui, sans-serif;
+    font-family: 'Cairo', system-ui, -apple-system, sans-serif;
   }
 
   h1, h2, h3, h4 {
@@ -106,7 +106,7 @@
 .shadow-erp-card { box-shadow: var(--shadow-card); }
 
 .font-mono {
-  font-family: 'JetBrains Mono', 'Plus Jakarta Sans', ui-monospace, SFMono-Regular, monospace;
+  font-family: 'Cairo', system-ui, -apple-system, sans-serif;
   font-variant-numeric: tabular-nums lining-nums;
 }
 
@@ -204,8 +204,9 @@ html.dark body,
   color: #f4f4f5;
 }
 
-.font-cairo {
-  font-family: 'Cairo', 'Plus Jakarta Sans', sans-serif;
+.font-cairo,
+.font-sans {
+  font-family: 'Cairo', system-ui, -apple-system, sans-serif;
 }
 
 /* Sleek Custom Scrollbars */

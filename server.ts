@@ -38,6 +38,17 @@ import {
   escapeHtmlSafe as escapeHtmlUtil
 } from "./utils/serverSecurity";
 import {
+  PRODUCT_EXACT_PHOTOS_BY_ID,
+  PRODUCT_ALAA_HOUSE_PHOTOS_BY_ID,
+  isPlaceholderImage
+} from "./utils/productImageHelper";
+import {
+  getSubscriptionDurationDays,
+  isFreeTrialVariant,
+  computeSubscriptionExpiryDate,
+  getCanonicalDigitalServiceFamily
+} from "./utils/digitalSubscription";
+import {
   ObservabilityStore,
   logStructured,
   validateWebVitalPayload
@@ -88,7 +99,7 @@ import {
 } from "./utils/telegramCustomerBot";
 import { getPaymentProvider } from "./server/payments/registry";
 import { PaymentProviderName } from "./server/payments/types";
-import { Category, Coupon, Product, Order } from "./types";
+import { Category, Coupon, Product, Order, CartItem } from "./types";
 import { PRODUCTS_DB, CATEGORIES, OFFICIAL_UMBRELLAS, CONTACT_INFO } from "./constants";
 import { slugify, resolveProductFromUrlParam, resolveCategoryFromUrlParam } from "./utils/urlRoutes";
 import fs from "fs";
@@ -1143,6 +1154,8 @@ async function startServer() {
     '/api/subsites/sync-order',
     '/api/ai-chat',
     '/api/auto-translate-cms',
+    '/api/ai/enhance-cms-text',
+    '/api/notify-review-pending',
     '/api/ai/localize-and-proofread-products',
     '/api/ai/full-product-generate',
     '/api/ai/enhance-product-field',
@@ -1155,6 +1168,14 @@ async function startServer() {
       if (
         req.path === '/api/cloudinary/upload' ||
         req.path === '/api/admin/project-images/replace' ||
+        req.path === '/api/admin/project-images/save-catalog-upload' ||
+        req.path === '/api/admin/project-images/sync-state' ||
+        req.path === '/api/products/cache-snapshot' ||
+        req.path === '/api/products/cache-upsert' ||
+        req.path === '/api/products/cache-remove' ||
+        req.path === '/api/products/backup' ||
+        req.path === '/api/products/restore-backup' ||
+        req.path === '/api/storefront/cache-snapshot' ||
         req.path === '/api/admin/backups/create' ||
         req.path === '/api/admin/backups/restore'
       ) {
@@ -3271,9 +3292,7 @@ async function startServer() {
       const force = req.query.force === '1';
       const products = await getOrHydrateSharedCatalogProducts(force);
 
-      if (products.length > 0) {
-        res.setHeader("Cache-Control", "public, max-age=120");
-      }
+      res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
       return res.json({
         success: true,
         products,
@@ -3283,6 +3302,7 @@ async function startServer() {
         quotaActive: now < serverFirestoreQuotaCooldownUntil
       });
     } catch {
+      res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
       return res.json({
         success: true,
         products: serverCatalogCache.products || [],
@@ -3290,6 +3310,77 @@ async function startServer() {
         source: 'error_fallback',
         quotaActive: Date.now() < serverFirestoreQuotaCooldownUntil
       });
+    }
+  });
+
+  // POST /api/products/cache-upsert — Lightweight instant RAM + Disk cache sync when admin saves 1 or more products
+  app.post("/api/products/cache-upsert", requireRoles(['super_admin', 'sales', 'content_manager']), async (req, res) => {
+    try {
+      const incoming = Array.isArray(req.body?.products)
+        ? req.body.products
+        : req.body?.product
+        ? [req.body.product]
+        : [];
+      if (incoming.length === 0) {
+        return res.status(400).json({ success: false, error: "يرجى إرسال بيانات المنتج المحدث." });
+      }
+      const sanitizedIncoming = sanitizePublicCatalogProducts(incoming);
+      if (sanitizedIncoming.length === 0) {
+        return res.status(400).json({ success: false, error: "لم يتم العثور على منتجات صالحة." });
+      }
+
+      const baseList =
+        serverCatalogCache.products.length > 0
+          ? [...serverCatalogCache.products]
+          : loadDiskCatalogSnapshot()?.products || [];
+
+      const byId = new Map<string, any>();
+      for (const item of baseList) {
+        if (item?.id) byId.set(String(item.id).trim(), item);
+      }
+      for (const item of sanitizedIncoming) {
+        const key = String(item.id || item.sku || '').trim();
+        if (!key) continue;
+        const prev = byId.get(key) || {};
+        byId.set(key, { ...prev, ...item, id: key });
+      }
+
+      const nextList = Array.from(byId.values());
+      const now = Date.now();
+      serverCatalogCache = {
+        products: nextList,
+        updatedAt: now,
+        source: 'admin_upsert',
+      };
+      saveDiskCatalogSnapshot(nextList);
+      return res.json({ success: true, upserted: sanitizedIncoming.length, count: nextList.length, updatedAt: now });
+    } catch (err: any) {
+      return res.status(500).json({ success: false, error: getFriendlyServerErrorMessage(err, "تعذر مزامنة المنتج مع الذاكرة.") });
+    }
+  });
+
+  // POST /api/products/cache-remove — Instant RAM + Disk cache removal when admin deletes a product
+  app.post("/api/products/cache-remove", requireRoles(['super_admin', 'sales', 'content_manager']), async (req, res) => {
+    try {
+      const cleanId = String(req.body?.productId || '').trim();
+      if (!cleanId) {
+        return res.status(400).json({ success: false, error: "معرف المنتج مطلوب." });
+      }
+      const baseList =
+        serverCatalogCache.products.length > 0
+          ? [...serverCatalogCache.products]
+          : loadDiskCatalogSnapshot()?.products || [];
+      const nextList = baseList.filter((p: any) => String(p?.id || '').trim() !== cleanId);
+      const now = Date.now();
+      serverCatalogCache = {
+        products: nextList,
+        updatedAt: now,
+        source: 'admin_remove',
+      };
+      saveDiskCatalogSnapshot(nextList);
+      return res.json({ success: true, removedId: cleanId, count: nextList.length, updatedAt: now });
+    } catch (err: any) {
+      return res.status(500).json({ success: false, error: getFriendlyServerErrorMessage(err, "تعذر تحديث ذاكرة الكتالوج.") });
     }
   });
 
@@ -7836,6 +7927,7 @@ async function startServer() {
     { key: 'public/assets/catalog', abs: path.resolve(process.cwd(), 'public', 'assets', 'catalog') },
     { key: 'public/assets/brand', abs: path.resolve(process.cwd(), 'public', 'assets', 'brand') },
     { key: 'public/assets/products', abs: path.resolve(process.cwd(), 'public', 'assets', 'products') },
+    { key: 'public/assets/portfolio', abs: path.resolve(process.cwd(), 'public', 'assets', 'portfolio') },
     { key: 'src/assets/images', abs: path.resolve(process.cwd(), 'src', 'assets', 'images') },
   ];
   const ALLOWED_PROJECT_IMAGE_EXTS = new Set(['.jpg', '.jpeg', '.png', '.webp']);
@@ -7953,6 +8045,9 @@ async function startServer() {
     if (relPath.startsWith('public/assets/products/')) {
       return { group: 'product_samples', groupLabelAr: 'عينات منتجات المتجر', groupLabelTr: 'Ürün Numuneleri' };
     }
+    if (relPath.startsWith('public/assets/portfolio/')) {
+      return { group: 'portfolio_showcase', groupLabelAr: 'معرض الأعمال (بعض أعمالنا)', groupLabelTr: 'Portfolyo (Çalışmalarımız)' };
+    }
     return { group: 'site_and_portfolio', groupLabelAr: 'صور الموقع ومعرض الأعمال', groupLabelTr: 'Site & Portfolyo Görselleri' };
   }
 
@@ -7987,7 +8082,7 @@ async function startServer() {
           } catch {
             continue;
           }
-          const used = corpus.includes(entry.name);
+          const used = corpus.includes(entry.name) || relPath.startsWith('public/assets/catalog/');
           const { group, groupLabelAr, groupLabelTr } = classifyImageGroup(relPath, used);
           const publicUrl = relPath.startsWith('public/') ? `/${relPath.slice('public/'.length)}` : null;
           images.push({
@@ -8142,24 +8237,509 @@ async function startServer() {
     };
   }
 
-  app.get("/api/admin/project-images/sync-state", requireRoles(['super_admin', 'content_manager', 'sales']), (_req, res) => {
+  let firestoreDriveSyncCache: {
+    driveLinks: Record<string, string>;
+    driveRootFolderUrl: string | null;
+    lastDriveEmail: string | null;
+    fetchedAt: number;
+  } | null = null;
+
+  app.get("/api/admin/project-images/sync-state", requireRoles(['super_admin', 'content_manager', 'sales']), async (_req, res) => {
     try {
-      return res.json({ success: true, ...readProjectImagesSyncState() });
+      const localState = readProjectImagesSyncState();
+      const now = Date.now();
+      if (!firestoreDriveSyncCache || now - firestoreDriveSyncCache.fetchedAt > 5 * 60 * 1000) {
+        try {
+          const snap = await safeAdminDb(() => adminDb.collection("settings").doc("project_images_sync_state").get());
+          if (snap && snap.exists) {
+            const d = snap.data() || {};
+            const cloudLinks: Record<string, string> = {};
+            if (d.driveLinks && typeof d.driveLinks === "object") {
+              for (const [k, v] of Object.entries(d.driveLinks)) {
+                if (typeof k === "string" && typeof v === "string" && v.startsWith("https://")) {
+                  cloudLinks[k] = v;
+                }
+              }
+            }
+            firestoreDriveSyncCache = {
+              driveLinks: cloudLinks,
+              driveRootFolderUrl: typeof d.driveRootFolderUrl === "string" ? d.driveRootFolderUrl : null,
+              lastDriveEmail: typeof d.lastDriveEmail === "string" ? d.lastDriveEmail : null,
+              fetchedAt: now,
+            };
+          } else {
+            firestoreDriveSyncCache = { driveLinks: {}, driveRootFolderUrl: null, lastDriveEmail: null, fetchedAt: now };
+          }
+        } catch {
+          // non-fatal fallback to local disk state
+        }
+      }
+
+      if (firestoreDriveSyncCache) {
+        let addedFromCloud = 0;
+        for (const [k, v] of Object.entries(firestoreDriveSyncCache.driveLinks)) {
+          if (!localState.driveLinks[k]) {
+            localState.driveLinks[k] = v;
+            addedFromCloud += 1;
+          }
+        }
+        if (!localState.driveRootFolderUrl && firestoreDriveSyncCache.driveRootFolderUrl) {
+          localState.driveRootFolderUrl = firestoreDriveSyncCache.driveRootFolderUrl;
+        }
+        if (!localState.lastDriveEmail && firestoreDriveSyncCache.lastDriveEmail) {
+          localState.lastDriveEmail = firestoreDriveSyncCache.lastDriveEmail;
+        }
+        if (addedFromCloud > 0) {
+          try {
+            fs.writeFileSync(PROJECT_IMAGES_SYNC_STATE_PATH, JSON.stringify(localState, null, 2), "utf8");
+          } catch {
+            // non-fatal
+          }
+        }
+      }
+
+      res.setHeader('Cache-Control', 'no-store, max-age=0');
+      return res.json({ success: true, ...localState });
     } catch (err: any) {
       console.error("❌ [ProjectImages] Failed to read sync state:", err?.message || err);
       return res.status(500).json({ error: "تعذر قراءة سجل المزامنة المحفوظ." });
     }
   });
 
-  app.post("/api/admin/project-images/sync-state", requireRoles(['super_admin', 'content_manager']), (req, res) => {
+  function toOptimizedCloudinaryUrl(rawUrl: string): string {
+    if (!rawUrl || !rawUrl.startsWith("https://")) return rawUrl;
+    if (rawUrl.includes("/image/upload/")) {
+      // Upgrade any legacy f_auto URLs strictly to f_webp so browsers never negotiate/save .jxl
+      if (/\/image\/upload\/f_auto(?=[,/])/.test(rawUrl)) {
+        return rawUrl.replace(/\/image\/upload\/f_auto(?=[,/])/g, "/image/upload/f_webp");
+      }
+      if (!/\/image\/upload\/[^/]*f_[a-z0-9]+/i.test(rawUrl)) {
+        return rawUrl.replace("/image/upload/", "/image/upload/f_webp,q_auto/");
+      }
+    }
+    return rawUrl;
+  }
+
+  function resolveProjectImageCloudinaryFolder(relPath: string): string {
+    if (relPath.startsWith("public/assets/catalog/print/")) return "alaa_reklam/catalog/print";
+    if (relPath.startsWith("public/assets/catalog/packaging/")) return "alaa_reklam/catalog/packaging";
+    if (relPath.startsWith("public/assets/catalog/display/")) return "alaa_reklam/catalog/display";
+    if (relPath.startsWith("public/assets/catalog/signage/")) return "alaa_reklam/catalog/signage";
+    if (relPath.startsWith("public/assets/catalog/")) return "alaa_reklam/catalog/categories";
+    if (relPath.startsWith("public/assets/brand/")) return "alaa_reklam/brand";
+    if (relPath.startsWith("public/assets/products/")) return "alaa_reklam/catalog/display";
+    return "alaa_reklam/site_assets";
+  }
+
+  function isCatalogPublicAssetPath(relPath: string): boolean {
+    return (
+      relPath.startsWith("public/assets/catalog/") ||
+      relPath.startsWith("public/assets/products/") ||
+      relPath.startsWith("public/assets/brand/")
+    );
+  }
+
+  function readCloudinaryCatalogMap(): Record<string, string> {
+    try {
+      if (fs.existsSync(CLOUDINARY_CATALOG_MAP_PATH)) {
+        const parsed = JSON.parse(fs.readFileSync(CLOUDINARY_CATALOG_MAP_PATH, "utf8"));
+        if (parsed && typeof parsed === "object") return parsed;
+      }
+    } catch {
+      // non-fatal
+    }
+    return {};
+  }
+
+  async function syncCloudinaryLinksToCatalogAndFirestore(
+    overrides: Record<string, string> = {},
+    options: { clearLegacyPlaceholders?: boolean } = {}
+  ): Promise<{ updatedProducts: number }> {
+    const catalogMap: Record<string, string> = { ...readCloudinaryCatalogMap() };
+    const overrideByCleanKey = new Map<string, string>();
+    const overrideByFilename = new Map<string, string>();
+    for (const [k, v] of Object.entries(overrides)) {
+      if (typeof k === "string" && typeof v === "string" && v.startsWith("https://")) {
+        const cleanKey = k.split("?")[0].trim();
+        const optUrl = toOptimizedCloudinaryUrl(v);
+        catalogMap[cleanKey] = optUrl;
+        overrideByCleanKey.set(cleanKey, optUrl);
+        const baseName = path.basename(cleanKey).toLowerCase();
+        if (baseName) overrideByFilename.set(baseName, optUrl);
+      }
+    }
+
+    const resolveToCdn = (raw?: string | null): string | null => {
+      if (!raw || typeof raw !== "string") return null;
+      const trimmed = raw.trim();
+      if (!trimmed) return null;
+      if (trimmed.startsWith("https://res.cloudinary.com/")) {
+        // If an explicit override exists for this exact filename (e.g. after image replacement),
+        // upgrade the old Cloudinary URL to the freshly uploaded version URL!
+        const cleanUrlPath = trimmed.split("?")[0];
+        const baseName = path.basename(cleanUrlPath).toLowerCase();
+        if (baseName && overrideByFilename.has(baseName)) {
+          return overrideByFilename.get(baseName)!;
+        }
+        return toOptimizedCloudinaryUrl(trimmed);
+      }
+      const cleanKey = trimmed.split("?")[0].trim();
+      if (overrideByCleanKey.has(cleanKey)) {
+        return overrideByCleanKey.get(cleanKey)!;
+      }
+      if (catalogMap[cleanKey] && catalogMap[cleanKey].startsWith("https://")) {
+        return toOptimizedCloudinaryUrl(catalogMap[cleanKey]);
+      }
+      return null;
+    };
+
+    const diskSnap = loadDiskCatalogSnapshot();
+    const productsList: any[] =
+      (serverCatalogCache.products && serverCatalogCache.products.length > 0
+        ? serverCatalogCache.products
+        : diskSnap?.products) || [];
+    if (productsList.length === 0) return { updatedProducts: 0 };
+
+    const modifiedDocs: Array<{ id: string; image: string; images: string[]; variants?: any[] }> = [];
+    const clearLegacy = options.clearLegacyPlaceholders === true;
+
+    for (const p of productsList) {
+      if (!p || typeof p !== "object" || !p.id) continue;
+      const idKey = String(p.id || "").trim().toUpperCase();
+      const skuKey = String(p.sku || "").trim().toUpperCase();
+      const primarySku = skuKey.split("/")[0]?.trim() || "";
+
+      const origImage = typeof p.image === "string" ? p.image : "";
+      const origImages = Array.isArray(p.images) ? [...p.images] : [];
+      const origVariants = Array.isArray(p.variants) ? p.variants : undefined;
+
+      let nextImage = origImage;
+      let changed = false;
+
+      if (nextImage && isPlaceholderImage(nextImage)) {
+        if (clearLegacy) {
+          nextImage = "";
+          changed = true;
+        }
+      } else if (nextImage) {
+        const cdn = resolveToCdn(nextImage);
+        if (cdn && cdn !== nextImage) {
+          nextImage = cdn;
+          changed = true;
+        } else if (
+          clearLegacy &&
+          nextImage.startsWith("/assets/catalog/") &&
+          !fs.existsSync(path.join(process.cwd(), "public", nextImage.split("?")[0]))
+        ) {
+          // Clear dead local-only paths that vanished from disk and were never uploaded to Cloudinary
+          nextImage = "";
+          changed = true;
+        }
+      }
+
+      if (!nextImage) {
+        const exactLocal =
+          PRODUCT_EXACT_PHOTOS_BY_ID[idKey] ||
+          PRODUCT_EXACT_PHOTOS_BY_ID[skuKey] ||
+          PRODUCT_EXACT_PHOTOS_BY_ID[primarySku] ||
+          null;
+        const exactCdn = resolveToCdn(exactLocal);
+        if (exactCdn) {
+          nextImage = exactCdn;
+          changed = true;
+        }
+      }
+
+      // Upgrade & clean gallery images[]
+      const nextImages: string[] = [];
+      const seenImg = new Set<string>();
+      const pushImg = (u?: string | null) => {
+        if (!u || typeof u !== "string") return;
+        const trimmed = u.trim();
+        if (!trimmed || isPlaceholderImage(trimmed)) return;
+        const resolved = resolveToCdn(trimmed) || trimmed;
+        if (!seenImg.has(resolved)) {
+          seenImg.add(resolved);
+          nextImages.push(resolved);
+        }
+      };
+
+      if (nextImage && !isPlaceholderImage(nextImage)) {
+        pushImg(nextImage);
+      }
+      for (const im of origImages) {
+        pushImg(im);
+      }
+      const houseLocal =
+        PRODUCT_ALAA_HOUSE_PHOTOS_BY_ID[idKey] ||
+        PRODUCT_ALAA_HOUSE_PHOTOS_BY_ID[skuKey] ||
+        PRODUCT_ALAA_HOUSE_PHOTOS_BY_ID[primarySku] ||
+        null;
+      const houseCdn = resolveToCdn(houseLocal);
+      if (houseCdn) {
+        pushImg(houseCdn);
+      }
+
+      if (
+        nextImages.length !== origImages.length ||
+        nextImages.some((u, idx) => u !== origImages[idx])
+      ) {
+        changed = true;
+      }
+
+      // Upgrade variants[].image
+      let nextVariants = origVariants;
+      let varChanged = false;
+      if (Array.isArray(origVariants) && origVariants.length > 0) {
+        nextVariants = origVariants.map((v) => {
+          if (!v || typeof v !== "object") return v;
+          const vIdKey = String(v.id || "").trim().toUpperCase();
+          const vSkuKey = String(v.sku || "").trim().toUpperCase();
+          const curVImg = typeof v.image === "string" ? v.image : "";
+          let nextVImg = curVImg;
+          if (nextVImg && isPlaceholderImage(nextVImg)) {
+            if (clearLegacy) nextVImg = "";
+          } else if (nextVImg) {
+            const vCdn = resolveToCdn(nextVImg);
+            if (vCdn) nextVImg = vCdn;
+          }
+          if (!nextVImg) {
+            const exactVarLocal =
+              PRODUCT_EXACT_PHOTOS_BY_ID[vIdKey] ||
+              PRODUCT_EXACT_PHOTOS_BY_ID[vSkuKey] ||
+              null;
+            const exactVarCdn = resolveToCdn(exactVarLocal);
+            if (exactVarCdn) nextVImg = exactVarCdn;
+          }
+          if (nextVImg !== curVImg) {
+            varChanged = true;
+            return { ...v, image: nextVImg };
+          }
+          return v;
+        });
+        if (varChanged) {
+          changed = true;
+        }
+      }
+
+      if (changed) {
+        p.image = nextImage;
+        p.images = nextImages;
+        if (varChanged && nextVariants) p.variants = nextVariants;
+        modifiedDocs.push({
+          id: String(p.id),
+          image: nextImage,
+          images: nextImages,
+          ...(varChanged && nextVariants ? { variants: nextVariants } : {}),
+        });
+      }
+    }
+
+    if (modifiedDocs.length > 0) {
+      serverCatalogCache = {
+        products: productsList,
+        updatedAt: Date.now(),
+        source: "cloudinary_sync",
+      };
+      saveDiskCatalogSnapshot(productsList);
+
+      // Persist updated Cloudinary URLs to Firestore in chunked batches of 200
+      try {
+        const CHUNK = 200;
+        for (let i = 0; i < modifiedDocs.length; i += CHUNK) {
+          const slice = modifiedDocs.slice(i, i + CHUNK);
+          const batch = adminDb.batch();
+          for (const docItem of slice) {
+            const ref = adminDb.collection("products").doc(docItem.id);
+            const payload: Record<string, any> = {
+              image: docItem.image,
+              images: docItem.images,
+            };
+            if (docItem.variants) payload.variants = docItem.variants;
+            batch.set(ref, payload, { merge: true });
+          }
+          await safeAdminDb(() => batch.commit());
+        }
+      } catch (fsErr: any) {
+        console.warn("⚠️ [CloudinarySync] Firestore product batch update warning:", fsErr?.message || fsErr);
+      }
+    }
+
+    return { updatedProducts: modifiedDocs.length };
+  }
+
+  async function runStartupCatalogCloudinaryReconciliation(): Promise<void> {
+    try {
+      const cloudinaryClient = await getCloudinaryClient();
+      const catalogMap = readCloudinaryCatalogMap();
+      const syncState = readProjectImagesSyncState();
+
+      // Walk public/assets/catalog and public/assets/products for any catalog image not yet uploaded to Cloudinary
+      const walkDir = (dirAbs: string, baseRel: string): Array<{ abs: string; rel: string; pubKey: string }> => {
+        const out: Array<{ abs: string; rel: string; pubKey: string }> = [];
+        if (!fs.existsSync(dirAbs)) return out;
+        for (const entry of fs.readdirSync(dirAbs, { withFileTypes: true })) {
+          const fullAbs = path.join(dirAbs, entry.name);
+          const rel = `${baseRel}/${entry.name}`;
+          if (entry.isDirectory()) {
+            out.push(...walkDir(fullAbs, rel));
+          } else if (/\.(jpg|jpeg|png|webp)$/i.test(entry.name)) {
+            out.push({ abs: fullAbs, rel, pubKey: "/" + rel.slice("public/".length) });
+          }
+        }
+        return out;
+      };
+
+      const allFiles = [
+        ...walkDir(path.join(process.cwd(), "public", "assets", "catalog"), "public/assets/catalog"),
+        ...walkDir(path.join(process.cwd(), "public", "assets", "products"), "public/assets/products"),
+      ];
+
+      let mapDirty = false;
+      const toUpload: Array<{ abs: string; rel: string; pubKey: string }> = [];
+
+      for (const item of allFiles) {
+        const existing = catalogMap[item.pubKey] || syncState.cloudinaryLinks[item.rel];
+        if (existing && existing.startsWith("https://")) {
+          const opt = toOptimizedCloudinaryUrl(existing);
+          if (catalogMap[item.pubKey] !== opt) {
+            catalogMap[item.pubKey] = opt;
+            mapDirty = true;
+          }
+          if (syncState.cloudinaryLinks[item.rel] !== opt) {
+            syncState.cloudinaryLinks[item.rel] = opt;
+            mapDirty = true;
+          }
+        } else {
+          toUpload.push(item);
+        }
+      }
+
+      let uploadedCount = 0;
+      if (cloudinaryClient && toUpload.length > 0) {
+        console.log(`☁️ [StartupCloudinarySync] Uploading ${toUpload.length} missing catalog images to Cloudinary...`);
+        const CONCURRENCY = 6;
+        for (let i = 0; i < toUpload.length; i += CONCURRENCY) {
+          const slice = toUpload.slice(i, i + CONCURRENCY);
+          await Promise.all(
+            slice.map(async (item) => {
+              try {
+                const ext = path.extname(item.abs);
+                const safeStem = path.basename(item.abs, ext).replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 80);
+                const folder = resolveProjectImageCloudinaryFolder(item.rel);
+                const up = await cloudinaryClient.uploader.upload(item.abs, {
+                  folder,
+                  public_id: safeStem,
+                  overwrite: true,
+                  invalidate: true,
+                  resource_type: "image",
+                  tags: ["alaa_reklam", "used_in_project", "catalog"],
+                });
+                const optUrl = toOptimizedCloudinaryUrl(String(up?.secure_url || ""));
+                if (optUrl.startsWith("https://")) {
+                  catalogMap[item.pubKey] = optUrl;
+                  syncState.cloudinaryLinks[item.rel] = optUrl;
+                  uploadedCount += 1;
+                  mapDirty = true;
+                }
+              } catch (upErr: any) {
+                console.warn(`⚠️ [StartupCloudinarySync] Upload skipped for ${item.rel}:`, upErr?.message || upErr);
+              }
+            })
+          );
+        }
+      }
+
+      if (mapDirty) {
+        syncState.updatedAt = new Date().toISOString();
+        fs.writeFileSync(CLOUDINARY_CATALOG_MAP_PATH, JSON.stringify(catalogMap, null, 2), "utf8");
+        fs.writeFileSync(PROJECT_IMAGES_SYNC_STATE_PATH, JSON.stringify(syncState, null, 2), "utf8");
+      }
+
+      const { updatedProducts } = await syncCloudinaryLinksToCatalogAndFirestore(catalogMap, {
+        clearLegacyPlaceholders: true,
+      });
+
+      // Also ensure any Firestore product docs still storing legacy /image/upload/f_auto are upgraded to strict f_webp
+      let upgradedWebpDocs = 0;
+      try {
+        const snap = await safeAdminDb(() => adminDb.collection("products").get());
+        if (snap && !snap.empty) {
+          const toFix: Array<{ id: string; image: string; images: string[]; variants?: any[] }> = [];
+          snap.docs.forEach((docSnap) => {
+            const d = docSnap.data() || {};
+            let docDirty = false;
+            const fixUrl = (u: any): any => {
+              if (typeof u === "string" && /\/image\/upload\/f_auto(?=[,/])/.test(u)) {
+                docDirty = true;
+                return u.replace(/\/image\/upload\/f_auto(?=[,/])/g, "/image/upload/f_webp");
+              }
+              return u;
+            };
+            const nextImg = fixUrl(d.image);
+            const nextImgs = Array.isArray(d.images) ? d.images.map(fixUrl) : d.images;
+            let nextVars = d.variants;
+            if (Array.isArray(d.variants)) {
+              nextVars = d.variants.map((v: any) => {
+                if (v && typeof v === "object" && typeof v.image === "string") {
+                  const fixedV = fixUrl(v.image);
+                  return fixedV !== v.image ? { ...v, image: fixedV } : v;
+                }
+                return v;
+              });
+            }
+            if (docDirty) {
+              toFix.push({
+                id: docSnap.id,
+                image: typeof nextImg === "string" ? nextImg : "",
+                images: Array.isArray(nextImgs) ? nextImgs : [],
+                ...(Array.isArray(nextVars) ? { variants: nextVars } : {}),
+              });
+            }
+          });
+
+          if (toFix.length > 0) {
+            const CHUNK = 200;
+            for (let i = 0; i < toFix.length; i += CHUNK) {
+              const batch = adminDb.batch();
+              for (const item of toFix.slice(i, i + CHUNK)) {
+                const payload: Record<string, any> = {
+                  image: item.image,
+                  images: item.images,
+                };
+                if (item.variants) payload.variants = item.variants;
+                batch.set(adminDb.collection("products").doc(item.id), payload, { merge: true });
+              }
+              await safeAdminDb(() => batch.commit());
+            }
+            upgradedWebpDocs = toFix.length;
+          }
+        }
+      } catch (webpErr: any) {
+        console.warn("⚠️ [StartupCloudinarySync] Firestore f_webp upgrade warning:", webpErr?.message || webpErr);
+      }
+
+      if (uploadedCount > 0 || updatedProducts > 0 || upgradedWebpDocs > 0) {
+        console.log(
+          `✅ [StartupCloudinarySync] Complete: uploaded=${uploadedCount}, syncedProducts=${updatedProducts}, upgradedWebpDocs=${upgradedWebpDocs}, totalMapped=${Object.keys(catalogMap).length}`
+        );
+      }
+    } catch (err: any) {
+      console.warn("⚠️ [StartupCloudinarySync] Non-fatal error:", err?.message || err);
+    }
+  }
+
+  app.post("/api/admin/project-images/sync-state", requireRoles(['super_admin', 'content_manager']), async (req, res) => {
     try {
       const body = req.body || {};
       const current = readProjectImagesSyncState();
+      const newDriveEntries: Record<string, string> = {};
 
       if (body.driveLinks && typeof body.driveLinks === "object") {
         for (const [k, v] of Object.entries(body.driveLinks)) {
           if (typeof k === "string" && typeof v === "string" && v.startsWith("https://")) {
             current.driveLinks[k] = v;
+            newDriveEntries[k] = v;
           }
         }
       }
@@ -8168,10 +8748,11 @@ async function startServer() {
       if (body.cloudinaryLinks && typeof body.cloudinaryLinks === "object") {
         for (const [k, v] of Object.entries(body.cloudinaryLinks)) {
           if (typeof k === "string" && typeof v === "string" && v.startsWith("https://")) {
-            current.cloudinaryLinks[k] = v;
-            if (k.startsWith("public/assets/catalog/")) {
+            const optUrl = toOptimizedCloudinaryUrl(v);
+            current.cloudinaryLinks[k] = optUrl;
+            if (isCatalogPublicAssetPath(k)) {
               const publicKey = "/" + k.slice("public/".length);
-              newCatalogCdnEntries[publicKey] = v;
+              newCatalogCdnEntries[publicKey] = optUrl;
             }
           }
         }
@@ -8200,6 +8781,31 @@ async function startServer() {
 
       fs.writeFileSync(PROJECT_IMAGES_SYNC_STATE_PATH, JSON.stringify(current, null, 2), "utf8");
 
+      // Persist Drive sync registry to Firestore so Drive status survives restarts even before re-signing in
+      if (Object.keys(newDriveEntries).length > 0 || body.driveRootFolderUrl || body.lastDriveEmail) {
+        try {
+          firestoreDriveSyncCache = {
+            driveLinks: { ...current.driveLinks },
+            driveRootFolderUrl: current.driveRootFolderUrl,
+            lastDriveEmail: current.lastDriveEmail,
+            fetchedAt: Date.now(),
+          };
+          await safeAdminDb(() =>
+            adminDb.collection("settings").doc("project_images_sync_state").set(
+              {
+                driveLinks: current.driveLinks,
+                driveRootFolderUrl: current.driveRootFolderUrl || null,
+                lastDriveEmail: current.lastDriveEmail || null,
+                updatedAt: current.updatedAt,
+              },
+              { merge: true }
+            )
+          );
+        } catch (fsErr: any) {
+          console.warn("⚠️ [ProjectImages] Firestore Drive sync-state mirror warning:", fsErr?.message || fsErr);
+        }
+      }
+
       if (Object.keys(newCatalogCdnEntries).length > 0) {
         try {
           const catalogMap = fs.existsSync(CLOUDINARY_CATALOG_MAP_PATH)
@@ -8207,6 +8813,7 @@ async function startServer() {
             : {};
           Object.assign(catalogMap, newCatalogCdnEntries);
           fs.writeFileSync(CLOUDINARY_CATALOG_MAP_PATH, JSON.stringify(catalogMap, null, 2), "utf8");
+          await syncCloudinaryLinksToCatalogAndFirestore(newCatalogCdnEntries);
         } catch (catalogErr: any) {
           console.warn("⚠️ [ProjectImages] Could not update cloudinaryCatalogUrls.json:", catalogErr?.message);
         }
@@ -8228,18 +8835,30 @@ async function startServer() {
       }
 
       const inventory = scanProjectImagesInventory(false);
-      const usedByStem = new Map<string, string>();
+      const normalizeStem = (s: string) =>
+        s
+          .toLowerCase()
+          .replace(/\.[^.]+$/, "")
+          .replace(/[^a-z0-9]+/g, "_")
+          .replace(/^_+|_+$/g, "");
+
+      const usedByExactStem = new Map<string, string>();
+      const usedByNormalizedStem = new Map<string, string>();
       for (const img of inventory.images) {
         if (!img.used) continue;
         const stem = img.filename.replace(/\.[^.]+$/, "").toLowerCase();
-        usedByStem.set(stem, img.relativePath);
+        usedByExactStem.set(stem, img.relativePath);
+        const norm = normalizeStem(img.filename);
+        if (norm && !usedByNormalizedStem.has(norm)) {
+          usedByNormalizedStem.set(norm, img.relativePath);
+        }
       }
 
       const discovered: Record<string, string> = {};
       let nextCursor: string | undefined = undefined;
       let totalScanned = 0;
 
-      for (let page = 0; page < 10; page += 1) {
+      for (let page = 0; page < 15; page += 1) {
         const result: any = await cloudinaryClient.api.resources({
           type: "upload",
           resource_type: "image",
@@ -8251,19 +8870,36 @@ async function startServer() {
 
         for (const r of resources) {
           const pubId = String(r?.public_id || "");
-          const secureUrl = String(r?.secure_url || "");
-          if (!pubId || !secureUrl.startsWith("https://")) continue;
-          const baseName = pubId.split("/").pop()?.toLowerCase() || "";
-          const exactMatch = usedByStem.get(baseName);
-          if (exactMatch) {
-            discovered[exactMatch] = secureUrl;
-            continue;
+          const displayName = String(r?.display_name || "");
+          const origFilename = String(r?.filename || "");
+          const rawSecureUrl = String(r?.secure_url || "");
+          if (!rawSecureUrl.startsWith("https://")) continue;
+
+          const secureUrl = toOptimizedCloudinaryUrl(rawSecureUrl);
+          const candidateNames = [
+            pubId.split("/").pop() || "",
+            displayName,
+            origFilename,
+          ]
+            .map((v) => v.trim().toLowerCase())
+            .filter(Boolean);
+
+          let matchedPath: string | undefined;
+          for (const cand of candidateNames) {
+            const noExt = cand.replace(/\.[^.]+$/, "");
+            matchedPath =
+              usedByExactStem.get(noExt) ||
+              usedByExactStem.get(noExt.replace(/_[a-z0-9]{6}$/, "")) ||
+              usedByNormalizedStem.get(normalizeStem(noExt)) ||
+              usedByNormalizedStem.get(normalizeStem(noExt.replace(/_[a-z0-9]{6}$/, "")));
+            if (matchedPath) break;
           }
-          // Also match sanitized stems where Cloudinary appended or stripped extension
-          const stripped = baseName.replace(/_[a-z0-9]{6}$/, "");
-          const fuzzyMatch = usedByStem.get(stripped);
-          if (fuzzyMatch && !discovered[fuzzyMatch]) {
-            discovered[fuzzyMatch] = secureUrl;
+
+          if (matchedPath) {
+            // Prefer exact deterministic match inside alaa_reklam/ over older duplicates
+            if (!discovered[matchedPath] || pubId.startsWith("alaa_reklam/")) {
+              discovered[matchedPath] = secureUrl;
+            }
           }
         }
 
@@ -8279,7 +8915,7 @@ async function startServer() {
           newlyFound[relPath] = url;
         }
         current.cloudinaryLinks[relPath] = url;
-        if (relPath.startsWith("public/assets/catalog/")) {
+        if (isCatalogPublicAssetPath(relPath)) {
           const publicKey = "/" + relPath.slice("public/".length);
           newCatalogCdnEntries[publicKey] = url;
         }
@@ -8295,6 +8931,7 @@ async function startServer() {
             : {};
           Object.assign(catalogMap, newCatalogCdnEntries);
           fs.writeFileSync(CLOUDINARY_CATALOG_MAP_PATH, JSON.stringify(catalogMap, null, 2), "utf8");
+          await syncCloudinaryLinksToCatalogAndFirestore(newCatalogCdnEntries);
         } catch {
           // non-fatal
         }
@@ -8310,6 +8947,193 @@ async function startServer() {
     } catch (err: any) {
       console.error("❌ [ProjectImages] Cloudinary scan failed:", err?.message || err);
       return res.status(500).json({ error: "تعذر فحص ملفات Cloudinary حالياً." });
+    }
+  });
+
+  // Fast server-side direct upload of a single verified project image to Cloudinary (eliminates browser base64 roundtrip)
+  app.post("/api/admin/project-images/upload-cloudinary-item", requireRoles(['super_admin', 'content_manager']), async (req, res) => {
+    try {
+      const { relativePath, group } = req.body || {};
+      const resolved = resolveAllowedProjectImage(relativePath);
+      if (!resolved) {
+        return res.status(400).json({ error: "مسار الصورة غير صالح أو غير موجود." });
+      }
+      const cloudinaryClient = await getCloudinaryClient();
+      if (!cloudinaryClient) {
+        return res.status(400).json({ error: "إعدادات Cloudinary غير مفعّلة حالياً على الخادم." });
+      }
+
+      const relStr = String(relativePath).trim().replace(/\\/g, "/");
+      const ext = path.extname(resolved.resolvedPath);
+      const safeStem = path.basename(resolved.resolvedPath, ext).replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 80);
+      const uploadFolder = resolveProjectImageCloudinaryFolder(relStr);
+      const safeGroupTag = String(group || "site_assets").replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 30);
+
+      const up = await cloudinaryClient.uploader.upload(resolved.resolvedPath, {
+        folder: uploadFolder,
+        public_id: safeStem,
+        overwrite: true,
+        invalidate: true,
+        resource_type: "image",
+        tags: ["alaa_reklam", "used_in_project", safeGroupTag],
+      });
+
+      const optimizedUrl = toOptimizedCloudinaryUrl(String(up?.secure_url || ""));
+      if (!optimizedUrl.startsWith("https://")) {
+        return res.status(502).json({ error: "لم يُرجع Cloudinary رابطاً صالحاً للصورة." });
+      }
+
+      const current = readProjectImagesSyncState();
+      current.cloudinaryLinks[relStr] = optimizedUrl;
+      current.updatedAt = new Date().toISOString();
+      fs.writeFileSync(PROJECT_IMAGES_SYNC_STATE_PATH, JSON.stringify(current, null, 2), "utf8");
+
+      let syncedProducts = 0;
+      if (isCatalogPublicAssetPath(relStr)) {
+        try {
+          const publicKey = "/" + relStr.slice("public/".length);
+          const catalogMap = fs.existsSync(CLOUDINARY_CATALOG_MAP_PATH)
+            ? JSON.parse(fs.readFileSync(CLOUDINARY_CATALOG_MAP_PATH, "utf8"))
+            : {};
+          catalogMap[publicKey] = optimizedUrl;
+          fs.writeFileSync(CLOUDINARY_CATALOG_MAP_PATH, JSON.stringify(catalogMap, null, 2), "utf8");
+          const syncRes = await syncCloudinaryLinksToCatalogAndFirestore({ [publicKey]: optimizedUrl });
+          syncedProducts = syncRes.updatedProducts;
+
+          // Also scan live Firestore products in case a newly-saved product wasn't in serverCatalogCache yet
+          if (syncedProducts === 0) {
+            try {
+              const allProdSnap = await safeAdminDb(() => adminDb.collection("products").get());
+              if (allProdSnap && !allProdSnap.empty) {
+                const batch = adminDb.batch();
+                let fsUpdated = 0;
+                allProdSnap.forEach((docSnap: any) => {
+                  const p = docSnap.data() || {};
+                  const origImg = typeof p.image === "string" ? p.image : "";
+                  const origImgs = Array.isArray(p.images) ? p.images : [];
+                  const matchesMain = origImg.split("?")[0].trim() === publicKey;
+                  const matchesGallery = origImgs.some(
+                    (u: any) => typeof u === "string" && u.split("?")[0].trim() === publicKey
+                  );
+                  if (!matchesMain && !matchesGallery) return;
+                  const nextImage = matchesMain ? optimizedUrl : origImg;
+                  const nextImages = origImgs.map((u: any) =>
+                    typeof u === "string" && u.split("?")[0].trim() === publicKey ? optimizedUrl : u
+                  );
+                  const nextVariants = Array.isArray(p.variants)
+                    ? p.variants.map((v: any) =>
+                        v && typeof v.image === "string" && v.image.split("?")[0].trim() === publicKey
+                          ? { ...v, image: optimizedUrl }
+                          : v
+                      )
+                    : undefined;
+                  const updatePayload: Record<string, any> = { image: nextImage, images: nextImages };
+                  if (nextVariants) updatePayload.variants = nextVariants;
+                  batch.set(docSnap.ref, updatePayload, { merge: true });
+                  fsUpdated += 1;
+                });
+                if (fsUpdated > 0) {
+                  await safeAdminDb(() => batch.commit());
+                  syncedProducts += fsUpdated;
+                }
+              }
+            } catch {
+              // non-fatal
+            }
+          }
+        } catch {
+          // non-fatal
+        }
+      }
+
+      return res.json({
+        success: true,
+        relativePath: relStr,
+        url: optimizedUrl,
+        syncedProducts,
+      });
+    } catch (err: any) {
+      console.error("❌ [ProjectImages] Direct Cloudinary item upload failed:", err?.message || err);
+      return res.status(500).json({ error: err?.message || "تعذر رفع الصورة إلى Cloudinary." });
+    }
+  });
+
+  // Reverse-engineer an exact, photo-accurate generation prompt directly from the actual image pixels via Gemini Vision
+  app.post("/api/admin/project-images/extract-prompt", requireRoles(['super_admin', 'content_manager']), async (req, res) => {
+    try {
+      const { relativePath, contextLabel, lang } = req.body || {};
+      const resolved = resolveAllowedProjectImage(relativePath);
+      if (!resolved) {
+        return res.status(400).json({ error: "مسار الصورة غير صالح أو غير موجود." });
+      }
+      const apiKey = (await getSecret("GEMINI_API_KEY")) || process.env.GEMINI_API_KEY;
+      if (!apiKey) {
+        return res.status(503).json({ error: "مفتاح Gemini غير مهيأ على الخادم حالياً." });
+      }
+
+      const imgBuffer = fs.readFileSync(resolved.resolvedPath);
+      if (!imgBuffer.length || imgBuffer.length > 10 * 1024 * 1024) {
+        return res.status(400).json({ error: "حجم الصورة غير صالح للتحليل البصري." });
+      }
+
+      const ai = new GoogleGenAI({
+        apiKey,
+        httpOptions: {
+          headers: { "User-Agent": "aistudio-build" },
+        },
+      });
+
+      const isTr = lang === "tr";
+      const safeContext = typeof contextLabel === "string" ? contextLabel.trim().slice(0, 300) : "";
+
+      const instructionText = isTr
+        ? `Bu görseli dikkatle incele ve bu görselin birebir aynısını veya geliştirilmiş versiyonunu yapay zeka ile yeniden üretmek için kullanılabilecek çok net, profesyonel bir Görsel Üretim Promptu (Image Generation Prompt) yaz.
+Ürünün türünü, malzemesini, rengini, üzerindeki logo veya metin yerleşimini, kamera açısını, arka planı, ışıklandırmayı ve stüdyo/gerçek ortam detaylarını net şekilde belirt.
+${safeContext ? `Ek ürün/konum bilgisi: ${safeContext}` : ""}
+Sadece hazır kopyalanabilir prompt metnini döndür (başlık veya gereksiz giriş yazma).`
+        : `افحص هذه الصورة الحقيقية بدقة عالية واكتب برومبت (Prompt) احترافي ودقيق جداً مخصص لهذه الصورة بالذات بحيث يمكن نسخه مباشرة في أدوات توليد الصور بالذكاء الاصطناعي لإعادة إنتاج نفس الصورة أو تعديلها بدقة.
+اذكر بدقة ما يظهر في الصورة فعلياً:
+- نوع المنتج أو المشهد ومقاسه/شكله التقريبي
+- الخامة والملمس والتشطيب (ورق مطفي/لامع، كرتون، فويل ذهبي، أكريليك، قماش، حديد، إلخ)
+- الألوان الدقيقة والشعار أو النصوص الظاهرة وموضعها (مثل ALAA REKLAM MATBAA إن وجد)
+- زاوية التصوير، الخلفية، الإضاءة الاستوديو أو الواقعية، والعناصر المحيطة.
+${safeContext ? `معلومات إضافية عن مكان الصورة في المتجر: ${safeContext}` : ""}
+اكتب البرومبت بالعربية بشكل منظم وواضح (3 إلى 5 سطور مركّزة)، وأضف في السطر الأخير نسخة إنجليزية مختصرة جاهزة للنسخ تحت عنوان [English Prompt:]. لا تكتب مقدمات أو شرح زائد.`;
+
+      const response = await ai.models.generateContent({
+        model: "gemini-4-hydrogen",
+        contents: {
+          parts: [
+            {
+              inlineData: {
+                mimeType: resolved.mimeType,
+                data: imgBuffer.toString("base64"),
+              },
+            },
+            { text: instructionText },
+          ],
+        },
+      });
+
+      const extractedPrompt = String(response.text || "").trim().slice(0, 4000);
+      if (!extractedPrompt) {
+        return res.status(502).json({ error: "لم يتمكن المحرك من استخراج برومبت واضح لهذه الصورة." });
+      }
+
+      const relStr = String(relativePath).trim().replace(/\\/g, "/");
+      const current = readProjectImagesSyncState();
+      current.prompts[relStr] = extractedPrompt;
+      current.updatedAt = new Date().toISOString();
+      fs.writeFileSync(PROJECT_IMAGES_SYNC_STATE_PATH, JSON.stringify(current, null, 2), "utf8");
+
+      return res.json({
+        success: true,
+        relativePath: relStr,
+        prompt: extractedPrompt,
+      });
+    } catch (err: any) {
+      console.error("❌ [ProjectImages] Extract prompt failed:", err?.message || err);
+      return res.status(500).json({ error: err?.message || "تعذر تحليل الصورة واستخراج البرومبت حالياً." });
     }
   });
 
@@ -8352,14 +9176,44 @@ async function startServer() {
       fs.writeFileSync(resolved.resolvedPath, outBuf);
 
       let cloudinaryUrl: string | null = null;
-      if (syncToCloudinary === true) {
+      let syncedProducts = 0;
+      const relStr = String(relativePath).trim().replace(/\\/g, "/");
+
+      // Clear stale Drive link so the newly replaced image queues under "بانتظار Drive" for backup
+      try {
+        const st = readProjectImagesSyncState();
+        if (st.driveLinks[relStr]) {
+          delete st.driveLinks[relStr];
+          st.updatedAt = new Date().toISOString();
+          fs.writeFileSync(PROJECT_IMAGES_SYNC_STATE_PATH, JSON.stringify(st, null, 2), "utf8");
+        }
+      } catch {
+        // non-fatal
+      }
+      if (firestoreDriveSyncCache?.driveLinks?.[relStr]) {
+        delete firestoreDriveSyncCache.driveLinks[relStr];
+      }
+      try {
+        const syncDocRef = adminDb.collection("settings").doc("project_images_sync_state");
+        await safeAdminDb(() =>
+          syncDocRef.set(
+            {
+              driveLinks: { [relStr]: AdminFieldValue.delete() },
+              updatedAt: new Date().toISOString(),
+            },
+            { merge: true }
+          )
+        );
+      } catch {
+        // non-fatal
+      }
+
+      if (syncToCloudinary !== false) {
         try {
           const cloudinaryClient = await getCloudinaryClient();
           if (cloudinaryClient) {
             const safeStem = path.basename(resolved.resolvedPath, ext);
-            const targetFolder = String(relativePath).startsWith("public/assets/catalog/")
-              ? "catalog"
-              : "site_assets";
+            const targetFolder = resolveProjectImageCloudinaryFolder(relStr);
             const uploadMime = ext === ".png" ? "image/png" : ext === ".webp" ? "image/webp" : "image/jpeg";
             const dataUri = `data:${uploadMime};base64,${outBuf.toString("base64")}`;
             const up = await cloudinaryClient.uploader.upload(dataUri, {
@@ -8370,20 +9224,22 @@ async function startServer() {
               resource_type: "image",
             });
             if (up?.secure_url) {
-              cloudinaryUrl = up.secure_url;
+              cloudinaryUrl = toOptimizedCloudinaryUrl(up.secure_url);
               const current = readProjectImagesSyncState();
-              current.cloudinaryLinks[String(relativePath)] = cloudinaryUrl;
+              current.cloudinaryLinks[relStr] = cloudinaryUrl;
               current.updatedAt = new Date().toISOString();
               fs.writeFileSync(PROJECT_IMAGES_SYNC_STATE_PATH, JSON.stringify(current, null, 2), "utf8");
 
-              if (String(relativePath).startsWith("public/assets/catalog/")) {
+              if (isCatalogPublicAssetPath(relStr)) {
                 try {
-                  const publicKey = "/" + String(relativePath).slice("public/".length);
+                  const publicKey = "/" + relStr.slice("public/".length);
                   const catalogMap = fs.existsSync(CLOUDINARY_CATALOG_MAP_PATH)
                     ? JSON.parse(fs.readFileSync(CLOUDINARY_CATALOG_MAP_PATH, "utf8"))
                     : {};
                   catalogMap[publicKey] = cloudinaryUrl;
                   fs.writeFileSync(CLOUDINARY_CATALOG_MAP_PATH, JSON.stringify(catalogMap, null, 2), "utf8");
+                  const syncRes = await syncCloudinaryLinksToCatalogAndFirestore({ [publicKey]: cloudinaryUrl });
+                  syncedProducts = syncRes.updatedProducts;
                 } catch {
                   // non-fatal
                 }
@@ -8399,12 +9255,233 @@ async function startServer() {
         success: true,
         sizeBytes: outBuf.length,
         cloudinaryUrl,
+        syncedProducts,
+        pendingDrive: true,
       });
     } catch (err: any) {
       console.error("❌ [ProjectImages] Replace image failed:", err?.message || err);
       return res.status(500).json({ error: "تعذر حفظ الصورة البديلة. تأكد من سلامة ملف الصورة." });
     }
   });
+
+  // Save a staff-uploaded product image directly into local Studio Catalog (public/assets/catalog/<subfolder>/<studioStem>.jpg)
+  // standardized to 1200x1200 HD JPEG, intentionally queued for manual Cloudinary & Google Drive sync via Brand Studio Archiver.
+  app.post(
+    "/api/admin/project-images/save-catalog-upload",
+    requireRoles(['super_admin', 'content_manager', 'sales']),
+    async (req, res) => {
+      try {
+        const { image, catalogSubfolder, studioFilenameStem, productId, slideIndex } = req.body || {};
+
+        const uploadValidation = validateBase64DataUriUpload(image, 12 * 1024 * 1024);
+        if (!uploadValidation.valid) {
+          return res.status(400).json({ error: uploadValidation.error || "بيانات الصورة غير صالحة." });
+        }
+        if (uploadValidation.mime === 'application/pdf') {
+          return res.status(400).json({ error: "صور الكتالوج يجب أن تكون بصيغة JPG أو PNG أو WebP فقط." });
+        }
+
+        const ALLOWED_CATALOG_SUBFOLDERS = new Set([
+          'cards',
+          'digital',
+          'display',
+          'gifts',
+          'labels',
+          'packaging',
+          'photo',
+          'print',
+          'promo',
+          'resin',
+          'signage',
+          'textile',
+          'wedding',
+          'wood',
+        ]);
+        const safeSubfolder = typeof catalogSubfolder === 'string' ? catalogSubfolder.trim().toLowerCase() : '';
+        if (!ALLOWED_CATALOG_SUBFOLDERS.has(safeSubfolder)) {
+          return res.status(400).json({ error: "مجلد الكتالوج غير صالح." });
+        }
+
+        const safeStem = typeof studioFilenameStem === 'string'
+          ? studioFilenameStem
+              .trim()
+              .toLowerCase()
+              .replace(/\.[^.]+$/, '')
+              .replace(/[^a-z0-9_-]/g, '_')
+              .replace(/_+/g, '_')
+              .replace(/^_+|_+$/g, '')
+              .slice(0, 90)
+          : '';
+        if (!safeStem || !/^[a-z0-9][a-z0-9_-]{1,89}$/.test(safeStem)) {
+          return res.status(400).json({ error: "اسم ملف الاستوديو غير صالح." });
+        }
+
+        const commaIdx = String(image).indexOf(',');
+        const rawBuf = Buffer.from(String(image).slice(commaIdx + 1).replace(/\s+/g, ''), 'base64');
+        if (!rawBuf.length || rawBuf.length > 12 * 1024 * 1024) {
+          return res.status(400).json({ error: "حجم الصورة غير صالح (الحد الأقصى 12 ميغابايت)." });
+        }
+
+        const catalogBaseDir = path.resolve(process.cwd(), 'public', 'assets', 'catalog');
+        const targetDir = path.resolve(catalogBaseDir, safeSubfolder);
+        const studioFilename = `${safeStem}.jpg`;
+        const resolvedTarget = path.resolve(targetDir, studioFilename);
+        if (!resolvedTarget.startsWith(catalogBaseDir + path.sep)) {
+          return res.status(400).json({ error: "مسار الحفظ غير مسموح." });
+        }
+
+        const sharpModule = await import("sharp");
+        const sharpFn = sharpModule.default || (sharpModule as any);
+        const outBuf: Buffer = await sharpFn(rawBuf)
+          .rotate()
+          .resize({ width: 1200, height: 1200, fit: "cover", position: "centre" })
+          .jpeg({ quality: 88, progressive: true, mozjpeg: true })
+          .toBuffer();
+
+        fs.mkdirSync(targetDir, { recursive: true });
+        fs.writeFileSync(resolvedTarget, outBuf);
+        cachedProjectImageCorpus = null;
+
+        const cleanPublicPath = `/assets/catalog/${safeSubfolder}/${studioFilename}`;
+        const relativePath = `public${cleanPublicPath}`;
+
+        // ☁️ Upload IMMEDIATELY to Cloudinary CDN so the uploaded product image persists permanently
+        // across page refreshes, Cloud Run instances, and restarts — while intentionally leaving
+        // driveLinks cleared so it queues under "بانتظار Drive" for manual Google Drive archival!
+        let uploadedCloudinaryUrl: string | null = null;
+        try {
+          const cloudinaryClient = await getCloudinaryClient();
+          if (cloudinaryClient) {
+            const targetFolder = resolveProjectImageCloudinaryFolder(relativePath);
+            const dataUri = `data:image/jpeg;base64,${outBuf.toString("base64")}`;
+            const up = await cloudinaryClient.uploader.upload(dataUri, {
+              folder: targetFolder,
+              public_id: safeStem,
+              overwrite: true,
+              invalidate: true,
+              resource_type: "image",
+              tags: ["alaa_reklam", "used_in_project", "catalog"],
+            });
+            if (up?.secure_url) {
+              uploadedCloudinaryUrl = toOptimizedCloudinaryUrl(String(up.secure_url));
+            }
+          }
+        } catch (cloudErr: any) {
+          console.warn("⚠️ [ProjectImages] Direct Cloudinary upload on save-catalog-upload warning:", cloudErr?.message || cloudErr);
+        }
+
+        // Update local sync state: record Cloudinary URL immediately, clear Drive link so it waits for Drive backup
+        try {
+          const currentState = readProjectImagesSyncState();
+          if (uploadedCloudinaryUrl) {
+            currentState.cloudinaryLinks[relativePath] = uploadedCloudinaryUrl;
+          } else if (currentState.cloudinaryLinks[relativePath]) {
+            delete currentState.cloudinaryLinks[relativePath];
+          }
+          if (currentState.driveLinks[relativePath]) {
+            delete currentState.driveLinks[relativePath];
+          }
+          currentState.updatedAt = new Date().toISOString();
+          fs.writeFileSync(PROJECT_IMAGES_SYNC_STATE_PATH, JSON.stringify(currentState, null, 2), "utf8");
+        } catch {
+          // non-fatal
+        }
+
+        // Update cloudinaryCatalogUrls.json with the fresh Cloudinary URL (or remove stale entry if Cloudinary wasn't reachable)
+        try {
+          const catalogMap = fs.existsSync(CLOUDINARY_CATALOG_MAP_PATH)
+            ? JSON.parse(fs.readFileSync(CLOUDINARY_CATALOG_MAP_PATH, "utf8")) || {}
+            : {};
+          if (uploadedCloudinaryUrl) {
+            catalogMap[cleanPublicPath] = uploadedCloudinaryUrl;
+          } else if (catalogMap[cleanPublicPath]) {
+            delete catalogMap[cleanPublicPath];
+          }
+          fs.writeFileSync(CLOUDINARY_CATALOG_MAP_PATH, JSON.stringify(catalogMap, null, 2), "utf8");
+        } catch {
+          // non-fatal
+        }
+
+        // Clear stale Drive link from in-memory cloud cache and Firestore sync doc so it appears in "بانتظار Drive"
+        if (firestoreDriveSyncCache?.driveLinks?.[relativePath]) {
+          delete firestoreDriveSyncCache.driveLinks[relativePath];
+        }
+        try {
+          const syncDocRef = adminDb.collection("settings").doc("project_images_sync_state");
+          await safeAdminDb(() =>
+            syncDocRef.set(
+              {
+                driveLinks: { [relativePath]: AdminFieldValue.delete() },
+                updatedAt: new Date().toISOString(),
+              },
+              { merge: true }
+            )
+          );
+        } catch {
+          // non-fatal
+        }
+
+        const effectiveImageUrl = uploadedCloudinaryUrl || `${cleanPublicPath}?v=${Date.now()}`;
+
+        // Immediately persist updated image URL in serverCatalogCache + disk snapshot so F5 refresh ALWAYS shows it!
+        if (typeof productId === 'string' && productId.trim()) {
+          const baseList =
+            Array.isArray(serverCatalogCache.products) && serverCatalogCache.products.length > 0
+              ? serverCatalogCache.products
+              : loadDiskCatalogSnapshot()?.products || [];
+          const pidUpper = productId.trim().toUpperCase();
+          const matchProd = baseList.find(
+            (p: any) =>
+              p &&
+              (String(p.id || '').trim().toUpperCase() === pidUpper ||
+                String(p.sku || '').split('/')[0]?.trim().toUpperCase() === pidUpper)
+          );
+          if (matchProd) {
+            const sIdx = Number.isFinite(Number(slideIndex)) ? Number(slideIndex) : 0;
+            const stemName = studioFilename.toLowerCase();
+            const isSameImage = (u: string) => {
+              if (!u) return false;
+              const clean = u.split('?')[0].trim();
+              return clean === cleanPublicPath || path.basename(clean).toLowerCase() === stemName;
+            };
+            const prevImgs = Array.isArray(matchProd.images) ? [...matchProd.images] : matchProd.image ? [matchProd.image] : [];
+            if (sIdx === 0) {
+              matchProd.image = effectiveImageUrl;
+              const rest = prevImgs.filter((u: string) => u && !isSameImage(u));
+              matchProd.images = [effectiveImageUrl, ...rest];
+            } else {
+              const filtered = prevImgs.filter((u: string) => u && !isSameImage(u));
+              filtered.splice(Math.min(sIdx, filtered.length), 0, effectiveImageUrl);
+              matchProd.images = filtered;
+              if (!matchProd.image) matchProd.image = effectiveImageUrl;
+            }
+            serverCatalogCache = {
+              products: baseList,
+              updatedAt: Date.now(),
+              source: 'admin_image_upload',
+            };
+            saveDiskCatalogSnapshot(baseList);
+          }
+        }
+
+        return res.json({
+          success: true,
+          publicUrl: effectiveImageUrl,
+          cloudinaryUrl: uploadedCloudinaryUrl,
+          uploadedToCloudinary: Boolean(uploadedCloudinaryUrl),
+          pendingDrive: true,
+          cleanPublicPath,
+          relativePath,
+          studioFilename,
+          catalogSubfolder: safeSubfolder,
+          sizeBytes: outBuf.length,
+        });
+      } catch (err: any) {
+        console.error("❌ [ProjectImages] Save catalog upload failed:", err?.message || err);
+        return res.status(500).json({ error: err?.message || "تعذر حفظ الصورة في مجلد الاستوديو والكتالوج." });
+      }
+    }
+  );
 
   // Delete a single explicitly confirmed project image (unused OR explicitly confirmed used image)
   app.post("/api/admin/project-images/delete-file", requireRoles(['super_admin']), (req, res) => {
@@ -8540,12 +9617,31 @@ async function startServer() {
         }
       }
 
-      // Also drop any stale unused keys from persisted cloudinaryLinks
+      // Also drop any stale unused keys from persisted cloudinaryLinks & cloudinaryCatalogUrls.json
       const usedPathSet = new Set(inventory.images.filter((i) => i.used).map((i) => i.relativePath));
       for (const key of Object.keys(current.cloudinaryLinks)) {
         if (!usedPathSet.has(key)) {
           delete current.cloudinaryLinks[key];
         }
+      }
+
+      try {
+        if (fs.existsSync(CLOUDINARY_CATALOG_MAP_PATH)) {
+          const catalogMap = JSON.parse(fs.readFileSync(CLOUDINARY_CATALOG_MAP_PATH, "utf8")) || {};
+          let pruned = false;
+          for (const pubKey of Object.keys(catalogMap)) {
+            const relKey = pubKey.startsWith("/assets/") ? `public${pubKey}` : pubKey.replace(/^\/+/, "");
+            if (!usedPathSet.has(relKey)) {
+              delete catalogMap[pubKey];
+              pruned = true;
+            }
+          }
+          if (pruned) {
+            fs.writeFileSync(CLOUDINARY_CATALOG_MAP_PATH, JSON.stringify(catalogMap, null, 2), "utf8");
+          }
+        }
+      } catch {
+        // non-fatal
       }
 
       current.updatedAt = new Date().toISOString();
@@ -8567,7 +9663,10 @@ async function startServer() {
   app.post("/api/cloudinary/upload", requireAuthUser, async (req, res) => {
     try {
       const user = (req as any).user;
-      const isAdminOrStaff = isStaffUploadPrivileged(user);
+      const dbResolvedRole = await resolveUserRoleWithDbFallback(user);
+      const isAdminOrStaff =
+        isStaffUploadPrivileged(user) ||
+        Boolean(dbResolvedRole && dbResolvedRole !== 'viewer' && dbResolvedRole !== 'customer');
       const effectiveHourlyLimit = isAdminOrStaff ? 500 : MAX_UPLOADS_PER_HOUR;
       const userKey = String(user?.uid || req.ip || 'anonymous');
       const now = Date.now();
@@ -8595,7 +9694,15 @@ async function startServer() {
         });
       }
 
-      const { image, folder = "products", filename, tags = [], overwrite = false } = req.body;
+      const {
+        image,
+        folder = "products",
+        filename,
+        tags = [],
+        overwrite = false,
+        catalogSubfolder,
+        studioFilenameStem,
+      } = req.body;
       if (!image || typeof image !== 'string') {
         return res.status(400).json({ error: "بيانات الملف مطلوبة بصيغة صالحة." });
       }
@@ -8615,6 +9722,22 @@ async function startServer() {
         'reviews',
         'avatars',
         'receipts'
+      ];
+      const allowedCatalogSubfolders = [
+        'cards',
+        'digital',
+        'display',
+        'gifts',
+        'labels',
+        'packaging',
+        'photo',
+        'print',
+        'promo',
+        'resin',
+        'signage',
+        'textile',
+        'wedding',
+        'wood',
       ];
 
       const cleanFolder = String(folder || '').trim();
@@ -8656,8 +9779,22 @@ async function startServer() {
         return res.status(400).json({ error: "صيغة الملف أو الرابط غير صالحة." });
       }
 
-      const uploadFolder = `alaa_reklam/${cleanFolder}`;
-      const allowDeterministicOverwrite = Boolean(isAdminOrStaff && overwrite === true && filename);
+      const cleanSubfolder = String(catalogSubfolder || '').trim().toLowerCase();
+      const validCatalogSubfolder =
+        isAdminOrStaff && allowedCatalogSubfolders.includes(cleanSubfolder) ? cleanSubfolder : null;
+
+      const rawStemCandidate = String(studioFilenameStem || filename || '')
+        .replace(/\.[^/.]+$/, "")
+        .replace(/[^a-zA-Z0-9_-]/g, "_")
+        .replace(/^_+|_+$/g, "")
+        .slice(0, 80);
+
+      const uploadFolder = validCatalogSubfolder
+        ? `alaa_reklam/catalog/${validCatalogSubfolder}`
+        : `alaa_reklam/${cleanFolder}`;
+      const allowDeterministicOverwrite = Boolean(
+        isAdminOrStaff && (Boolean(validCatalogSubfolder) || overwrite === true) && rawStemCandidate
+      );
       const uploadOptions: any = {
         folder: uploadFolder,
         resource_type: "auto",
@@ -8667,20 +9804,62 @@ async function startServer() {
         ...(allowDeterministicOverwrite ? { invalidate: true } : {}),
       };
 
-      if (filename) {
-        uploadOptions.public_id = String(filename).replace(/\.[^/.]+$/, "").replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 80);
+      if (rawStemCandidate) {
+        uploadOptions.public_id = rawStemCandidate;
       }
       if (sanitizedTags.length > 0) {
         uploadOptions.tags = sanitizedTags;
       }
 
-      console.log(`☁️ [Cloudinary] Uploading file to folder '${uploadFolder}'...`);
+      console.log(`☁️ [Cloudinary] Uploading file '${rawStemCandidate}' to folder '${uploadFolder}'...`);
       const result = await client.uploader.upload(image, uploadOptions);
 
-      // Build ultra-optimized URL with automatic format (WebP/AVIF) and quality compression
+      // Build ultra-optimized URL with strict WebP format (never JXL), automatic quality compression,
+      // and 1200×1200 1:1 Square Studio HD standardization for product/catalog assets
       let optimizedUrl = result.secure_url;
       if (optimizedUrl && optimizedUrl.includes("/upload/")) {
-        optimizedUrl = optimizedUrl.replace("/upload/", "/upload/f_auto,q_auto/");
+        const isProductCatalogAsset = Boolean(validCatalogSubfolder) || cleanFolder === "products" || cleanFolder === "catalog";
+        const transformSegment = isProductCatalogAsset
+          ? "/upload/f_webp,q_auto:best,w_1200,h_1200,c_pad,b_auto/"
+          : "/upload/f_webp,q_auto/";
+        optimizedUrl = optimizedUrl.replace("/upload/", transformSegment);
+      }
+
+      let syncedCatalogPublicPath: string | null = null;
+      let syncedStudioFilename: string | null = null;
+
+      // Sync standardized studio design directly into Brand & Catalog Studio (public/assets/catalog, cloudinaryCatalogUrls.json, projectImagesSyncState.json)
+      if (validCatalogSubfolder && rawStemCandidate && image.startsWith("data:")) {
+        try {
+          syncedStudioFilename = `${rawStemCandidate}.jpg`;
+          syncedCatalogPublicPath = `/assets/catalog/${validCatalogSubfolder}/${syncedStudioFilename}`;
+          const syncedCatalogRelativePath = `public${syncedCatalogPublicPath}`;
+          const localAbsPath = path.join(process.cwd(), "public", "assets", "catalog", validCatalogSubfolder, syncedStudioFilename);
+
+          const base64Part = image.split(",")[1] || "";
+          if (base64Part) {
+            fs.mkdirSync(path.dirname(localAbsPath), { recursive: true });
+            fs.writeFileSync(localAbsPath, Buffer.from(base64Part, "base64"));
+          }
+
+          // Update utils/cloudinaryCatalogUrls.json
+          const catalogMap = fs.existsSync(CLOUDINARY_CATALOG_MAP_PATH)
+            ? JSON.parse(fs.readFileSync(CLOUDINARY_CATALOG_MAP_PATH, "utf8"))
+            : {};
+          catalogMap[syncedCatalogPublicPath] = optimizedUrl;
+          fs.writeFileSync(CLOUDINARY_CATALOG_MAP_PATH, JSON.stringify(catalogMap, null, 2), "utf8");
+
+          // Update utils/projectImagesSyncState.json
+          const currentSyncState = readProjectImagesSyncState();
+          currentSyncState.cloudinaryLinks[syncedCatalogRelativePath] = optimizedUrl;
+          currentSyncState.updatedAt = new Date().toISOString();
+          fs.writeFileSync(PROJECT_IMAGES_SYNC_STATE_PATH, JSON.stringify(currentSyncState, null, 2), "utf8");
+
+          cachedProjectImageCorpus = null;
+          console.log(`🎨 [BrandStudioSync] Synced studio asset '${syncedCatalogPublicPath}' -> ${optimizedUrl}`);
+        } catch (syncErr: any) {
+          console.warn("⚠️ [BrandStudioSync] Non-fatal catalog sync warning:", syncErr?.message || syncErr);
+        }
       }
 
       console.log(`✅ [Cloudinary] Upload successful! Result URL: ${optimizedUrl}`);
@@ -8690,6 +9869,8 @@ async function startServer() {
         url: optimizedUrl,
         rawUrl: result.secure_url,
         publicId: result.public_id,
+        studioFilename: syncedStudioFilename || (rawStemCandidate ? `${rawStemCandidate}.jpg` : undefined),
+        catalogPublicPath: syncedCatalogPublicPath || undefined,
         format: result.format,
         width: result.width,
         height: result.height,
@@ -11941,7 +13122,7 @@ ${JSON.stringify(sanitizedItems)}`;
         });
 
         const optimizedUrl = uploadRes.secure_url.includes("/upload/")
-          ? uploadRes.secure_url.replace("/upload/", "/upload/f_auto,q_auto/")
+          ? uploadRes.secure_url.replace("/upload/", "/upload/f_webp,q_auto/")
           : uploadRes.secure_url;
 
         // Also update utils/cloudinaryCatalogUrls.json so local helper mappings resolve immediately
@@ -12642,7 +13823,20 @@ ${conversationTranscript}
         }
       });
 
-      const systemInstruction = `You are a professional Arabic-to-Turkish advertising, legal, and e-commerce localization expert for "Alaa Reklam" (a premier Turkish advertising and printing company in Mersin/Turkey). 
+      const isToArabic = String(targetLang || 'tr').toLowerCase() === 'ar';
+      const targetLangName = isToArabic ? 'Arabic (العربية)' : 'Turkish (Türkçe)';
+      const sourceLangName = isToArabic ? 'Turkish' : 'Arabic';
+
+      const systemInstruction = isToArabic
+        ? `You are a professional Turkish-to-Arabic advertising, legal, and e-commerce localization expert for "Alaa Reklam" (a premier advertising and printing company in Mersin/Turkey).
+Your task is to translate Turkish text into natural, clear, commercial, and grammatically flawless Arabic (العربية).
+Key rules:
+1. Preserve technical and printing terminology accurately: (e.g., Kartvizit -> كروت فيزيت, Tabela -> لوحات وأرمات, Neon Tabela -> لوحات نيون, Dijital Baskı -> طباعة رقمية, Ambalaj -> تغليف وعلب, Selefon -> سلفنة, Folyo/Vinil -> فينيل لاصق, Fatura -> فاتورة, Kargo -> شحن).
+2. Always use Western/English digits (0-9), never Eastern Arabic numerals.
+3. Keep punctuation, numbers, and bullet points intact.
+4. If JSON dictionary input is provided, return ONLY a valid JSON dictionary with matching keys.
+5. If a single string is provided, return ONLY the raw translated Arabic string without quotation marks or commentary.`
+        : `You are a professional Arabic-to-Turkish advertising, legal, and e-commerce localization expert for "Alaa Reklam" (a premier Turkish advertising and printing company in Mersin/Turkey). 
 Your task is to translate Arabic text into natural, grammatically flawless, highly commercial and professional Turkish (Türkçe).
 Key rules:
 1. Preserve technical and printing terminology accurately: (e.g., كروت فيزيت -> Kartvizit, أرمات/لوحات -> Tabela, نيون -> Neon Tabela, طباعة رقمية -> Dijital Baskı, تغليف -> Ambalaj, سلفنة -> Selefon, فينيل -> Folyo/Vinil, فواتير -> Fatura, شحن -> Kargo).
@@ -12652,7 +13846,7 @@ Key rules:
 
       // Case 1: Multiple fields in batch
       if (fields && typeof fields === 'object' && Object.keys(fields).length > 0) {
-        const prompt = `Translate the following dictionary of Arabic website CMS texts into Turkish for Alaa Reklam:\n${JSON.stringify(fields, null, 2)}\n\nRespond strictly with a JSON object mapping the same keys to their Turkish translations.`;
+        const prompt = `Translate the following dictionary of ${sourceLangName} website CMS texts into ${targetLangName} for Alaa Reklam:\n${JSON.stringify(fields, null, 2)}\n\nRespond strictly with a JSON object mapping the same keys to their ${targetLangName} translations.`;
         try {
           const rawResult = await generateGeminiText(ai, prompt, systemInstruction);
           const cleanJsonStr = rawResult.replace(/```json/gi, '').replace(/```/g, '').trim();
@@ -12664,7 +13858,7 @@ Key rules:
           for (const [key, val] of Object.entries(fields)) {
             if (typeof val === 'string' && val.trim()) {
               try {
-                const singleRes = await generateGeminiText(ai, `Translate into Turkish: "${val}"`, systemInstruction);
+                const singleRes = await generateGeminiText(ai, `Translate into ${targetLangName}: "${val}"`, systemInstruction);
                 translations[key] = singleRes.replace(/^["']|["']$/g, '').trim();
               } catch (_) {
                 translations[key] = val;
@@ -12682,7 +13876,7 @@ Key rules:
         if (!text.trim()) {
           return res.json({ success: true, translation: '' });
         }
-        const prompt = `Context: ${context || 'Website CMS advertising content'}\nTranslate the following Arabic text to Turkish:\n\n${text.trim()}`;
+        const prompt = `Context: ${context || 'Website CMS advertising content'}\nTranslate the following ${sourceLangName} text to ${targetLangName}:\n\n${text.trim()}`;
         const rawResult = await generateGeminiText(ai, prompt, systemInstruction);
         const translation = rawResult.replace(/^["']|["']$/g, '').trim();
         return res.json({ success: true, translation });
@@ -12692,6 +13886,103 @@ Key rules:
     } catch (err: any) {
       console.error("Error in /api/auto-translate-cms:", err?.message || err);
       return res.status(500).json({ error: "Translation service error" });
+    }
+  });
+
+  // AI Magic Wand Copy Assistant for Homepage CMS Fields (Admin Only)
+  app.post("/api/ai/enhance-cms-text", requireRoles(['content_manager', 'sales']), async (req, res) => {
+    try {
+      const { text = '', fieldLabel = '', lang = 'ar', mode = 'polish' } = req.body || {};
+      const apiKey = (await getSecret('GEMINI_API_KEY')) || process.env.GEMINI_API_KEY;
+      if (!apiKey) {
+        return res.status(500).json({ error: "GEMINI_API_KEY is not configured on the server" });
+      }
+      const ai = new GoogleGenAI({
+        apiKey,
+        httpOptions: { headers: { 'User-Agent': 'aistudio-build' } }
+      });
+
+      const isAr = String(lang || 'ar').toLowerCase() === 'ar';
+      const systemInstruction = isAr
+        ? `أنت كاتب محتوى إعلاني محترف لشركة "علاء ريكلام (Alaa Reklam)" للطباعة التجارية واللوحات الإعلانية المضيئة وعلب التغليف في مرسين وتركيا.
+قواعد إلزامية:
+1. اكتب بالعربية الفصحى التسويقية الراقية والواضحة والمباشرة.
+2. استخدم الأرقام الإنجليزية فقط (0-9) ولا تستخدم الأرقام الهندية أبداً.
+3. أرجع النص النهائي فقط بدون علامات اقتباس أو مقدمات أو شروحات إضافية.`
+        : `Sen Mersin/Türkiye merkezli "Alaa Reklam" matbaa, tabela, ambalaj ve dijital baskı firmasının kıdemli reklam metin yazarısın.
+Kurallar:
+1. Doğal, güçlü, ikna edici ve profesyonel Türkçe kullan.
+2. Sadece nihai metni döndür; tırnak işareti, açıklama veya ek yorum ekleme.`;
+
+      const cleanText = String(text || '').trim();
+      const prompt = cleanText
+        ? (isAr
+            ? `الحقل: ${fieldLabel || 'نص الصفحة الرئيسية'}\nالنص الحالي: "${cleanText}"\nالمطلوب: ${mode === 'shorten' ? 'اختصر النص ليكون جذاباً ومركزاً' : 'حسّن صياغة النص ليكون احترافياً ومقنعاً تجارياً مع الحفاظ على المعنى وطول مناسب للموقع'}.`
+            : `Alan: ${fieldLabel || 'Ana Sayfa Metni'}\nMevcut Metin: "${cleanText}"\nGörev: ${mode === 'shorten' ? 'Metni daha vurucu ve kısa hale getir' : 'Metni ticari açıdan daha akıcı, profesyonel ve ikna edici şekilde iyileştir'}.`)
+        : (isAr
+            ? `اقترح نصاً تسويقياً احترافياً ومناسباً لحقل "${fieldLabel || 'الصفحة الرئيسية'}" في متجر علاء ريكلام للطباعة والدعاية والإعلان.`
+            : `Alaa Reklam matbaa ve tabela mağazasının ana sayfasındaki "${fieldLabel || 'Alan'}" bölümü için profesyonel bir pazarlama metni yaz.`);
+
+      const raw = await generateGeminiText(ai, prompt, systemInstruction);
+      const enhanced = String(raw || '').replace(/^["'«»]+|["'«»]+$/g, '').trim();
+      return res.json({ success: true, text: enhanced || cleanText });
+    } catch (err: any) {
+      console.error("Error in /api/ai/enhance-cms-text:", err?.message || err);
+      return res.status(500).json({ error: "AI writing assistant error" });
+    }
+  });
+
+  // Notify Admin (In-App Notification + Telegram) when a Customer Submits a Review Awaiting Moderation
+  app.post("/api/notify-review-pending", async (req, res) => {
+    try {
+      const authHeader = req.headers.authorization || '';
+      const idToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+      if (!idToken) {
+        return res.status(401).json({ error: "Unauthorized" });
+      }
+      const decoded = await adminAuth.verifyIdToken(idToken);
+      const { reviewId, name, rating, comment, serviceName, productId } = req.body || {};
+      const safeName = String(name || decoded.name || 'عميل').trim().slice(0, 100);
+      const safeRating = Math.min(5, Math.max(1, Math.round(Number(rating) || 5)));
+      const safeComment = String(comment || '').trim().slice(0, 500);
+      const safeService = String(serviceName || (productId === 'STORE_GENERAL' ? 'تقييم عام للمتجر' : productId || '')).trim().slice(0, 120);
+
+      // 1. Save persistent Admin Notification in Firestore
+      try {
+        const notifId = `notif_review_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+        await adminDb.collection('notifications').doc(notifId).set({
+          id: notifId,
+          targetRole: 'admin',
+          type: 'review_pending',
+          titleAr: `⭐ تقييم جديد بانتظار موافقتك (${safeRating}/5)`,
+          titleTr: `⭐ Onay Bekleyen Yeni Müşteri Yorumu (${safeRating}/5)`,
+          messageAr: `كتب العميل "${safeName}" تقييماً جديداً${safeService ? ` (${safeService})` : ''}: "${safeComment.slice(0, 140)}" — راجعه من محتوى الرئيسية (ماذا يقول عملاؤنا) للموافقة والنشر.`,
+          messageTr: `"${safeName}" yeni bir yorum gönderdi (${safeRating}/5): "${safeComment.slice(0, 140)}"`,
+          reviewId: String(reviewId || ''),
+          isRead: false,
+          createdAt: new Date().toISOString(),
+        });
+      } catch (dbErr: any) {
+        console.warn('⚠️ [Review Notification] Firestore write skipped:', dbErr?.message);
+      }
+
+      // 2. Dispatch instant Telegram notification to Admin if configured
+      const tgMsg = [
+        `⭐ *تقييم عميل جديد بانتظار موافقتك للنشر*`,
+        `👤 العميل: ${safeName}`,
+        `🌟 التقييم: ${safeRating}/5`,
+        safeService ? `🏷️ القسم/الخدمة: ${safeService}` : '',
+        `💬 التعليق: "${safeComment}"`,
+        ``,
+        `✅ للموافقة والنشر: لوحة التحكم ← محتوى الرئيسية (CMS) ← ماذا يقول عملاؤنا`,
+      ].filter(Boolean).join('\n');
+
+      void sendAdminTelegramAlert(tgMsg, `review-pending-${reviewId || Date.now()}`).catch(() => {});
+
+      return res.json({ success: true });
+    } catch (err: any) {
+      console.error("Error in /api/notify-review-pending:", err?.message || err);
+      return res.status(500).json({ error: "Failed to notify admin" });
     }
   });
 
@@ -13617,6 +14908,37 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
       const primaryDesignName = primaryFileItem?.fileName || `${finalOrderId}_${cleanCustomerSlug}_design.pdf`;
       const computedAddress = detailedAddress || `${street || ''} ${neighborhood || ''} ${district || ''} ${city || ''}`.trim() || 'العنوان الافتراضي';
 
+      // 10.5. Server-Authoritative Subscription Expiry Calculation (for paid 3M / 6M / 1Y digital subscriptions)
+      let orderMaxSubDays = 0;
+      let orderDigitalServiceSku: string | undefined = undefined;
+      for (const item of processedItems) {
+        const catProd = productCatalog.get(String(item.productId || ''));
+        if (!catProd) continue;
+        const matchedVar = Array.isArray(catProd.variants)
+          ? catProd.variants.find(
+              (v: any) =>
+                (item.variantId && String(v.id) === String(item.variantId)) ||
+                (item.variantName &&
+                  (String(v.nameAr || '').trim() === String(item.variantName).trim() ||
+                    String(v.nameTr || '').trim() === String(item.variantName).trim() ||
+                    String(item.variantName).includes(String(v.nameAr || ''))))
+            )
+          : undefined;
+        const verifiedDays = getSubscriptionDurationDays(matchedVar, catProd);
+        if (verifiedDays > 0 && !isFreeTrialVariant(matchedVar, catProd)) {
+          const itemExpiry = computeSubscriptionExpiryDate(verifiedDays);
+          item.subscriptionDays = verifiedDays;
+          item.expiry_date = itemExpiry;
+          item.isFreeTrial = false;
+          item.digitalServiceSku = getCanonicalDigitalServiceFamily(catProd.sku || catProd.id);
+          if (verifiedDays > orderMaxSubDays) {
+            orderMaxSubDays = verifiedDays;
+            orderDigitalServiceSku = item.digitalServiceSku;
+          }
+        }
+      }
+      const computedOrderExpiryDate = orderMaxSubDays > 0 ? computeSubscriptionExpiryDate(orderMaxSubDays) : undefined;
+
       // 11. Build the authentic Order object with random trackingToken
       const guestSessionId = isGuestOrder ? (orderPayload.guestSessionId || `gst_${Date.now()}_${crypto.randomBytes(6).toString('hex')}`) : undefined;
       const trackingToken = crypto.randomBytes(16).toString('hex');
@@ -13674,6 +14996,11 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
         invoiceId: invoiceId || `INV-${finalOrderId}`,
         proofDesignUrl: proofDesignUrl || (primaryFileItem?.fileUrl ? primaryFileItem.fileUrl : undefined),
         proofDesignName: proofDesignName || (primaryFileItem?.fileUrl ? primaryDesignName : undefined),
+        expiry_date: computedOrderExpiryDate,
+        subscriptionDays: orderMaxSubDays > 0 ? orderMaxSubDays : undefined,
+        isFreeTrial: orderMaxSubDays > 0 ? false : undefined,
+        subscriptionStatus: orderMaxSubDays > 0 ? 'active' : undefined,
+        digitalServiceSku: orderDigitalServiceSku,
         createdAt: nowIso
       };
 
@@ -13872,6 +15199,264 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
       console.error("❌ Error in /api/create-order:", err);
       return res.status(500).json({
         error: getFriendlyServerErrorMessage(err, "حدث خطأ مؤقت. يرجى المحاولة مرة أخرى.")
+      });
+    }
+  });
+
+  // ============================================================================
+  // POST /api/orders/digital-trial
+  // Free 7-Day Digital Service Trial Checkout (0 ₺) — Bypasses Payment Gateway
+  // Strictly verifies trial eligibility server-side & enforces anti-abuse duplicate checks
+  // ============================================================================
+  app.post("/api/orders/digital-trial", orderCreationRateLimiter, async (req, res) => {
+    try {
+      const {
+        customerName,
+        customerPhone,
+        customerEmail,
+        productId,
+        variantId,
+        note = ''
+      } = req.body || {};
+
+      // 1. Strict Input Validation
+      const cleanCustName = String(customerName || '').trim();
+      if (cleanCustName.length < 2 || cleanCustName.length > 120) {
+        return res.status(400).json({
+          error: "يرجى إدخال الاسم الكامل بشكل صحيح. / Lütfen geçerli bir ad soyad girin."
+        });
+      }
+
+      const rawPhone = String(customerPhone || '').trim();
+      const cleanPhoneDigits = rawPhone.replace(/\D/g, '');
+      if (cleanPhoneDigits.length < 8 || cleanPhoneDigits.length > 16) {
+        return res.status(400).json({
+          error: "يرجى إدخال رقم هاتف / واتساب صالح. / Lütfen geçerli bir telefon veya WhatsApp numarası girin."
+        });
+      }
+
+      const cleanEmail = String(customerEmail || '').trim().toLowerCase();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(cleanEmail) || cleanEmail.length > 180) {
+        return res.status(400).json({
+          error: "يرجى إدخال بريد إلكتروني صحيح لتفعيل التجربة. / Lütfen geçerli bir e-posta adresi girin."
+        });
+      }
+
+      const cleanProductId = String(productId || '').trim();
+      const cleanVariantId = String(variantId || '').trim();
+      if (!cleanProductId || !cleanVariantId) {
+        return res.status(400).json({
+          error: "بيانات الخدمة التجريبية غير مكتملة. / Deneme hizmeti bilgileri eksik."
+        });
+      }
+
+      // 2. Verify optional Bearer token (never trust client-supplied userId)
+      const authHeader = req.headers.authorization || '';
+      const idToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : null;
+      let authenticatedUid: string | undefined = undefined;
+      if (idToken) {
+        try {
+          const decoded = await adminAuth.verifyIdToken(idToken);
+          authenticatedUid = decoded.uid;
+        } catch {
+          // Proceed safely as guest trial if expired/invalid token
+          authenticatedUid = undefined;
+        }
+      }
+
+      // 3. Server-Authoritative Catalog Verification (never trust client price or trial days)
+      let catalogProduct: Product | null = null;
+      try {
+        const directSnap = await adminDb.collection("products").doc(cleanProductId).get();
+        if (directSnap.exists) {
+          catalogProduct = { id: directSnap.id, ...(directSnap.data() as any) } as Product;
+        }
+      } catch (fsErr) {
+        console.warn("⚠️ [Digital Trial] Direct Firestore product lookup failed:", fsErr);
+      }
+
+      if (!catalogProduct) {
+        try {
+          const allCatalog = await getOrHydrateSharedCatalogProducts();
+          catalogProduct =
+            allCatalog.find(
+              (p) =>
+                String(p.id).toUpperCase() === cleanProductId.toUpperCase() ||
+                String(p.sku || '').toUpperCase() === cleanProductId.toUpperCase()
+            ) || null;
+        } catch {}
+      }
+
+      if (!catalogProduct || !Array.isArray(catalogProduct.variants) || catalogProduct.variants.length === 0) {
+        return res.status(404).json({
+          error: "الخدمة الرقمية المطلوبة غير متوفرة حالياً. / İstenen dijital hizmet bulunamadı."
+        });
+      }
+
+      const matchedVariant = catalogProduct.variants.find(
+        (v) =>
+          String(v.id).toUpperCase() === cleanVariantId.toUpperCase() ||
+          String(v.sku || '').toUpperCase() === cleanVariantId.toUpperCase()
+      );
+
+      if (!matchedVariant || !isFreeTrialVariant(matchedVariant, catalogProduct) || Number(matchedVariant.price) !== 0) {
+        return res.status(400).json({
+          error: "هذا الخيار غير مؤهل للتجربة المجانية (0 ₺). / Bu seçenek 7 günlük ücretsiz deneme için geçerli değildir."
+        });
+      }
+
+      const serviceFamily = getCanonicalDigitalServiceFamily(catalogProduct.sku || catalogProduct.id);
+
+      // 4. Anti-Abuse Duplicate Trial Check (1 Free Trial per Phone OR Email per Digital Service Family)
+      try {
+        const [phoneDupSnap, emailDupSnap] = await Promise.all([
+          adminDb
+            .collection("orders")
+            .where("digitalServiceSku", "==", serviceFamily)
+            .where("normalizedTrialPhone", "==", cleanPhoneDigits)
+            .where("isFreeTrial", "==", true)
+            .limit(1)
+            .get(),
+          adminDb
+            .collection("orders")
+            .where("digitalServiceSku", "==", serviceFamily)
+            .where("normalizedTrialEmail", "==", cleanEmail)
+            .where("isFreeTrial", "==", true)
+            .limit(1)
+            .get()
+        ]);
+
+        if (!phoneDupSnap.empty || !emailDupSnap.empty) {
+          return res.status(409).json({
+            error:
+              "تم تفعيل تجربة مجانية مسبقاً لهذه الخدمة بنفس رقم الهاتف أو البريد الإلكتروني. يمكنك اختيار باقة 3 شهور أو 6 شهور أو سنة للاشتراك المباشر. / Bu telefon veya e-posta ile bu hizmet için ücretsiz deneme zaten kullanıldı."
+          });
+        }
+      } catch (dupErr) {
+        // Fallback single-field check if composite index is still building
+        try {
+          const fallbackSnap = await adminDb
+            .collection("orders")
+            .where("digitalServiceSku", "==", serviceFamily)
+            .limit(200)
+            .get();
+          const alreadyClaimed = fallbackSnap.docs.some((d) => {
+            const data = d.data() as any;
+            if (!data.isFreeTrial) return false;
+            const dPhone = String(data.normalizedTrialPhone || data.customerPhone || '').replace(/\D/g, '');
+            const dEmail = String(data.normalizedTrialEmail || data.customerEmail || '').trim().toLowerCase();
+            return (dPhone && dPhone === cleanPhoneDigits) || (dEmail && dEmail === cleanEmail);
+          });
+          if (alreadyClaimed) {
+            return res.status(409).json({
+              error:
+                "تم تفعيل تجربة مجانية مسبقاً لهذه الخدمة بنفس رقم الهاتف أو البريد الإلكتروني. يمكنك اختيار باقة 3 شهور أو 6 شهور أو سنة للاشتراك المباشر. / Bu telefon veya e-posta ile bu hizmet için ücretsiz deneme zaten kullanıldı."
+            });
+          }
+        } catch (fbErr) {
+          console.warn("⚠️ [Digital Trial] Duplicate trial lookup fallback failed:", fbErr);
+        }
+      }
+
+      // 5. Server-Authoritative 7-Day Trial Order Creation
+      const subscriptionDays = 7;
+      const expiryDate = computeSubscriptionExpiryDate(subscriptionDays);
+      const finalOrderId = await generateServerUniqueOrderId();
+      const trackingToken = crypto.randomBytes(16).toString('hex');
+      const nowIso = new Date().toISOString();
+      const todayStr = nowIso.split('T')[0];
+
+      const trialItem: CartItem = {
+        id: `TRIAL-${Date.now()}`,
+        productId: catalogProduct.id,
+        productName: catalogProduct.nameAr,
+        titleAr: catalogProduct.nameAr,
+        titleTr: catalogProduct.nameTr,
+        variantId: matchedVariant.id,
+        variantName: matchedVariant.nameAr || 'تجربة مجانية 7 أيام (0 ₺)',
+        price: 0,
+        unitPrice: 0,
+        totalPrice: 0,
+        quantity: 1,
+        image: catalogProduct.image || '',
+        subscriptionDays,
+        isFreeTrial: true,
+        expiry_date: expiryDate,
+        digitalServiceSku: serviceFamily,
+        note: String(note || '').trim().slice(0, 300) || undefined
+      };
+
+      const trialOrder: Order & { normalizedTrialPhone: string; normalizedTrialEmail: string } = {
+        id: finalOrderId,
+        userId: authenticatedUid,
+        isGuest: !authenticatedUid,
+        trackingToken,
+        customerName: cleanCustName,
+        customerPhone: rawPhone,
+        customerEmail: cleanEmail,
+        normalizedTrialPhone: cleanPhoneDigits,
+        normalizedTrialEmail: cleanEmail,
+        detailedAddress: 'منتج رقمي سحابي — تسليم وتفعيل إلكتروني بدون شحن',
+        date: todayStr,
+        createdAt: nowIso,
+        status: 'trial_active',
+        paymentStatus: 'free_trial',
+        paymentMethod: 'free_trial',
+        items: [trialItem],
+        totalAmount: 0,
+        totalPrice: 0,
+        subtotal: 0,
+        discountAmount: 0,
+        deliveryFee: 0,
+        expiry_date: expiryDate,
+        subscriptionDays,
+        isFreeTrial: true,
+        subscriptionStatus: 'trial',
+        digitalServiceSku: serviceFamily,
+        note: `🎁 طلب تجربة مجانية (7 أيام — 0 ₺) | ينتهي بتاريخ: ${expiryDate}${note ? ` | ${String(note).trim().slice(0, 250)}` : ''}`,
+        invoiceId: `TRIAL-${finalOrderId}`
+      };
+
+      const cleanedOrder = JSON.parse(JSON.stringify(trialOrder));
+      const saved = await saveDocReliable("orders", finalOrderId, cleanedOrder);
+      if (!saved) {
+        return res.status(503).json({
+          error: "تعذر حفظ طلب التجربة المجانية مؤقتاً. يرجى المحاولة مرة أخرى."
+        });
+      }
+
+      // Activity log + Telegram notification (best-effort)
+      void addDocReliable("activity_logs", {
+        action: `🎁 تفعيل تجربة مجانية 7 أيام #${finalOrderId} (${serviceFamily})`,
+        user: cleanCustName,
+        timestamp: nowIso,
+        details: `عميل: ${cleanCustName} (${rawPhone} | ${cleanEmail}) | ينتهي في: ${expiryDate}`
+      }).catch(() => {});
+
+      void sendAdminTelegramAlert(
+        `🎁 <b>طلب تجربة مجانية 7 أيام (0 ₺)</b>\n` +
+          `━━━━━━━━━━━━━━━\n` +
+          `🆔 رقم الطلب: <code>#${finalOrderId}</code>\n` +
+          `💻 النظام: <b>${escapeHtml(catalogProduct.nameAr)}</b> (${serviceFamily})\n` +
+          `👤 العميل: ${escapeHtml(cleanCustName)}\n` +
+          `📱 واتساب/هاتف: <code>${escapeHtml(rawPhone)}</code>\n` +
+          `📧 البريد: <code>${escapeHtml(cleanEmail)}</code>\n` +
+          `📅 تاريخ الانتهاء (expiry_date): <b>${expiryDate}</b>`,
+        'digital-trial'
+      ).catch(() => {});
+
+      return res.status(200).json({
+        success: true,
+        orderId: finalOrderId,
+        expiry_date: expiryDate,
+        subscriptionDays,
+        trackingToken,
+        order: cleanedOrder
+      });
+    } catch (err: any) {
+      console.error("❌ Error in /api/orders/digital-trial:", err);
+      return res.status(500).json({
+        error: getFriendlyServerErrorMessage(err, "حدث خطأ مؤقت أثناء تأكيد التجربة المجانية.")
       });
     }
   });
@@ -16391,9 +17976,13 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
       }
 
       // Fetch fresh rates from public exchange API
+      // Note: Effective Jan 1, 2026 Syria redenominated SYP (removed 2 zeros: 1 New SYP = 100 Old SYP),
+      // so live 1 TRY ≈ 2.38 New SYP (decimals must be preserved, never Math.round to 2).
+      const formatSypRate = (rawSyp: number) =>
+        rawSyp < 50 ? Number(rawSyp.toFixed(2)) : Math.round(rawSyp);
       let usdToTry = 34.20;
       let eurToTry = 37.10;
-      let tryToSyp = 380;
+      let tryToSyp = 2.38;
       let fetched = false;
 
       try {
@@ -16406,7 +17995,7 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
             const sypRate = data.rates.SYP;
             if (usdRate && usdRate > 0) usdToTry = Number((1 / usdRate).toFixed(2));
             if (eurRate && eurRate > 0) eurToTry = Number((1 / eurRate).toFixed(2));
-            if (sypRate && sypRate > 0) tryToSyp = Math.round(sypRate);
+            if (sypRate && sypRate > 0) tryToSyp = formatSypRate(sypRate);
             fetched = true;
           }
         }
@@ -16427,7 +18016,7 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
                 const sypRate = fbData.conversion_rates.SYP;
                 if (usdRate && usdRate > 0) usdToTry = Number((1 / usdRate).toFixed(2));
                 if (eurRate && eurRate > 0) eurToTry = Number((1 / eurRate).toFixed(2));
-                if (sypRate && sypRate > 0) tryToSyp = Math.round(sypRate);
+                if (sypRate && sypRate > 0) tryToSyp = formatSypRate(sypRate);
                 fetched = true;
               }
             }
@@ -16455,7 +18044,7 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
         success: true,
         usdToTry: 34.00,
         eurToTry: 37.00,
-        tryToSyp: 380,
+        tryToSyp: 2.38,
         fallback: true,
         lastUpdated: new Date().toISOString()
       });
@@ -16486,6 +18075,28 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
       }
     }
   }));
+
+  // Fallback redirect for archived /assets/catalog/* images removed from local disk
+  let cachedCatalogRedirectMap: { loadedAt: number; map: Record<string, string> } | null = null;
+  app.get(/^\/assets\/catalog\/.+/, (req, res, next) => {
+    try {
+      const now = Date.now();
+      if (!cachedCatalogRedirectMap || now - cachedCatalogRedirectMap.loadedAt > 60_000) {
+        const raw = fs.existsSync(CLOUDINARY_CATALOG_MAP_PATH)
+          ? JSON.parse(fs.readFileSync(CLOUDINARY_CATALOG_MAP_PATH, 'utf8'))
+          : {};
+        cachedCatalogRedirectMap = { loadedAt: now, map: raw || {} };
+      }
+      const cdnUrl = cachedCatalogRedirectMap.map[req.path];
+      if (typeof cdnUrl === 'string' && cdnUrl.startsWith('https://')) {
+        res.setHeader('Cache-Control', 'public, max-age=604800');
+        return res.redirect(302, cdnUrl);
+      }
+    } catch {
+      // fall through
+    }
+    return next();
+  });
 
   app.get('/manifest.json', (req, res) => {
     res.setHeader('Content-Type', 'application/manifest+json');
@@ -17008,6 +18619,9 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
 
   const server = app.listen(PORT, HOST, () => {
     console.log(`Server running on http://${HOST}:${PORT}`);
+    setTimeout(() => {
+      void runStartupCatalogCloudinaryReconciliation();
+    }, 2000).unref();
   });
 
   server.on('error', (err: any) => {

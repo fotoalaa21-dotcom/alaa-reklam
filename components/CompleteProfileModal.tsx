@@ -114,26 +114,32 @@ export const CompleteProfileModal: React.FC<CompleteProfileModalProps> = ({
       aria-label={isAr ? 'الملف الشخصي وعنوان التوصيل' : isTr ? 'Profil ve Teslimat Adresi' : 'Profile & Shipping Address'}
       className="fixed inset-0 bg-slate-950/80 backdrop-blur-md z-[9999] flex items-center justify-center p-3 sm:p-4 animate-fade-in font-sans"
     >
-      <div className="bg-white rounded-3xl border border-slate-200/90 shadow-2xl p-5 sm:p-7 max-w-xl w-full my-4 space-y-4 max-h-[92vh] overflow-y-auto text-start relative">
+      <div className="bg-white rounded-3xl border border-slate-200/90 shadow-2xl p-5 sm:p-7 max-w-xl w-full my-4 space-y-5 max-h-[92vh] overflow-y-auto text-start relative">
         {/* Top Header */}
-        <div className="flex items-start justify-between border-b border-slate-100 pb-3">
-          <div className="space-y-1">
-            <h2 className="text-lg sm:text-xl font-black text-slate-900 tracking-tight">
-              {isAr ? 'الملف الشخصي وعنوان التوصيل' : isTr ? 'Profil ve Teslimat Adresi' : 'Profile & Shipping Address'}
-            </h2>
-            <p className="text-[11px] sm:text-xs text-slate-500 font-medium">
-              {isAr ? 'يرجى التأكد من ملء بياناتك وعنوانك بدقة لضمان سرعة توصيل طلباتك' : isTr ? 'Siparişlerinizin hızlı teslimatı için lütfen adresinizi doldurun' : 'Please fill your address to ensure prompt order delivery'}
-            </p>
+        <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-4">
+          <div className="flex items-start gap-3">
+            <div className="w-10 h-10 rounded-2xl bg-orange-50 border border-orange-200/70 text-orange-600 flex items-center justify-center shrink-0 mt-0.5">
+              <i className="fas fa-id-card text-base"></i>
+            </div>
+            <div className="space-y-0.5">
+              <h2 className="text-lg sm:text-xl font-black text-slate-900 tracking-tight">
+                {isAr ? 'الملف الشخصي وعنوان التوصيل' : isTr ? 'Profil ve Teslimat Adresi' : 'Profile & Shipping Address'}
+              </h2>
+              <p className="text-xs text-slate-500 font-medium leading-relaxed">
+                {isAr ? 'أكمل بياناتك وعنوان الشحن بدقة لضمان سرعة تجهيز وتوصيل طلباتك.' : isTr ? 'Siparişlerinizin hızlı teslimatı için lütfen adresinizi doldurun.' : 'Fill your details and shipping address accurately for faster delivery.'}
+              </p>
+            </div>
           </div>
 
           {onClose && (
             <button
               type="button"
               onClick={onClose}
-              className="text-slate-400 hover:text-slate-700 bg-slate-100 hover:bg-slate-200 w-8 h-8 rounded-full flex items-center justify-center transition cursor-pointer shrink-0"
+              aria-label={isAr ? 'إغلاق' : 'Kapat'}
+              className="text-slate-400 hover:text-slate-700 bg-slate-100 hover:bg-slate-200 w-9 h-9 rounded-xl flex items-center justify-center transition cursor-pointer shrink-0"
               title={isAr ? 'إغلاق' : 'Kapat'}
             >
-              <i className="fas fa-times text-xs"></i>
+              <i className="fas fa-times text-sm"></i>
             </button>
           )}
         </div>
@@ -154,7 +160,7 @@ export const CompleteProfileModal: React.FC<CompleteProfileModalProps> = ({
         )}
 
         {/* Unified Address Form */}
-        <form onSubmit={handleSubmit} className="space-y-4">
+        <form onSubmit={handleSubmit} className="space-y-5">
           <UnifiedAddressForm
             values={addressData}
             onChange={setAddressData}
@@ -163,24 +169,12 @@ export const CompleteProfileModal: React.FC<CompleteProfileModalProps> = ({
             isEmailReadOnly={true}
           />
 
-
-
-          {/* Action Buttons */}
-          <div className="flex flex-col sm:flex-row gap-2.5 pt-2 border-t border-slate-100">
-            {onClose && (
-              <button
-                type="button"
-                onClick={onClose}
-                className="sm:w-1/3 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold py-3 px-4 rounded-xl transition text-center text-xs flex items-center justify-center gap-1.5 cursor-pointer"
-              >
-                <span>{isAr ? 'إغلاق ومتابعة التصفح' : isTr ? 'Kapat ve Devam Et' : 'Close'}</span>
-              </button>
-            )}
-
+          {/* Primary Save Action */}
+          <div className="pt-3 border-t border-slate-100">
             <button
               type="submit"
               disabled={loading}
-              className="flex-1 bg-orange-600 hover:bg-orange-700 text-white font-black text-xs sm:text-sm py-3 px-5 rounded-xl shadow-md shadow-orange-600/20 transition flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+              className="w-full bg-orange-600 hover:bg-orange-700 active:scale-[0.99] text-white font-extrabold text-sm py-3.5 px-6 rounded-xl shadow-md shadow-orange-600/20 transition flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
             >
               {loading ? (
                 <>
@@ -189,7 +183,7 @@ export const CompleteProfileModal: React.FC<CompleteProfileModalProps> = ({
                 </>
               ) : (
                 <>
-                  <i className="fas fa-check text-sm"></i>
+                  <i className="fas fa-check-circle text-sm"></i>
                   <span>{isAr ? 'حفظ وتفعيل الحساب' : isTr ? 'Hesabı Kaydet ve Aktifleştir' : 'Save & Activate Account'}</span>
                 </>
               )}

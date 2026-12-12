@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { Product, Variant, Category, Lang, ActivityLog } from '../types';
 import { CATEGORIES, OFFICIAL_UMBRELLAS, PRODUCTS_DB } from '../constants';
 import { semanticSearchProducts } from '../searchUtils';
@@ -6,7 +6,9 @@ import { useCurrency } from '../CurrencyContext';
 import {
   saveProductToFirestore,
   saveProductsBatchToFirestore,
-  listenToCategoryOverrides
+  listenToCategoryOverrides,
+  hydrateAdminPrivateFinancials,
+  fetchSingleProductPrivateFinancials
 } from '../firebaseService';
 import {
   deleteProductFromFirestore,
@@ -23,7 +25,8 @@ import {
   resolveEnrichedSubCatTreePath
 } from '../utils/excelProductSync';
 import { getProductSubFolderTitleAr } from '../utils/productFolderGrouping';
-import { uploadToCloudinary, getOptimizedImageUrl } from '../utils/cloudinary';
+import { uploadProductStudioImage, getOptimizedImageUrl, buildProductStudioAssetIdentity } from '../utils/cloudinary';
+import { sanitizeDemoUrl } from '../utils/digitalSubscription';
 import { authFetch } from '../utils/authFetch';
 import {
   detectNeedsLocalization,
@@ -31,7 +34,7 @@ import {
   localizeAndProofreadBatch,
   LocalizableProductPayload
 } from '../utils/productLocalizationAI';
-import { isPlaceholderImage, NO_IMAGE_PLACEHOLDER_SVG } from '../utils/productImageHelper';
+import { isPlaceholderImage, NO_IMAGE_PLACEHOLDER_SVG, resolveAlaaHouseSamplePhoto, resolveCloudinaryCatalogUrl } from '../utils/productImageHelper';
 import {
   getProductQuantityVariantsInfo,
   syncImageAcrossQuantityVariants,
@@ -395,6 +398,23 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
     }
   }, [rates?.usdToTry]);
 
+  // 🔐 Hydrate confidential supplier prices (/products/{id}/private_financials/costs) for authenticated admins
+  const hydratedFinancialsForCountRef = React.useRef<number>(0);
+  useEffect(() => {
+    if (!products || products.length === 0) return;
+    if (hydratedFinancialsForCountRef.current === products.length) return;
+    hydratedFinancialsForCountRef.current = products.length;
+    let cancelled = false;
+    hydrateAdminPrivateFinancials(products).then(({ products: hydrated, hydratedCount }) => {
+      if (!cancelled && hydratedCount > 0) {
+        setProducts(hydrated);
+      }
+    }).catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [products.length]);
+
   const formatMoney = (tryAmount?: number, usdAmount?: number, decimals: number = 2) => {
     if (tryAmount === undefined || tryAmount === null || isNaN(tryAmount)) return '-';
     if (financialCurrency === 'USD') {
@@ -450,6 +470,53 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
   const [isEditorOpen, setIsEditorOpen] = useState(false);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [livePreviewProduct, setLivePreviewProduct] = useState<Product | null>(null);
+  const savedCatalogScrollYRef = useRef<number>(0);
+  const lastCatalogProductIdRef = useRef<string | null>(null);
+  const [highlightedReturnedProductId, setHighlightedReturnedProductId] = useState<string | null>(null);
+  const [draggingRowImageId, setDraggingRowImageId] = useState<string | null>(null);
+  const [uploadingRowImageId, setUploadingRowImageId] = useState<string | null>(null);
+  const [isDraggingFormMainImage, setIsDraggingFormMainImage] = useState(false);
+
+  const captureCatalogScrollBeforeLeave = (prodId?: string | null) => {
+    if (typeof window !== 'undefined' && !isEditorOpen && !livePreviewProduct) {
+      savedCatalogScrollYRef.current = window.scrollY || document.documentElement.scrollTop || 0;
+    }
+    if (prodId) {
+      lastCatalogProductIdRef.current = prodId;
+    }
+  };
+
+  const restoreCatalogScrollAfterReturn = () => {
+    const targetY = savedCatalogScrollYRef.current;
+    const targetProdId = lastCatalogProductIdRef.current;
+    if (targetProdId) {
+      setHighlightedReturnedProductId(targetProdId);
+      setTimeout(() => setHighlightedReturnedProductId((cur) => (cur === targetProdId ? null : cur)), 2600);
+    }
+    if (typeof window !== 'undefined') {
+      requestAnimationFrame(() => {
+        window.scrollTo({ top: targetY, left: 0, behavior: 'instant' as ScrollBehavior });
+        setTimeout(() => {
+          window.scrollTo({ top: targetY, left: 0, behavior: 'instant' as ScrollBehavior });
+        }, 45);
+      });
+    }
+  };
+
+  const openLiveCustomerPreview = (prod: Product) => {
+    captureCatalogScrollBeforeLeave(prod.id);
+    setLivePreviewProduct(prod);
+  };
+
+  const closeLiveCustomerPreview = () => {
+    setLivePreviewProduct(null);
+    restoreCatalogScrollAfterReturn();
+  };
+
+  const closeFullPageEditor = () => {
+    setIsEditorOpen(false);
+    restoreCatalogScrollAfterReturn();
+  };
 
   // Form Fields
   const [formSku, setFormSku] = useState('');
@@ -462,6 +529,8 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
   const [formDescAr, setFormDescAr] = useState('');
   const [formDescTr, setFormDescTr] = useState('');
   const [formImage, setFormImage] = useState('');
+  const [formImages, setFormImages] = useState<string[]>([]);
+  const [isUploadingGalleryImage, setIsUploadingGalleryImage] = useState(false);
   const [formPricingMode, setFormPricingMode] = useState<'unit' | 'area'>('unit');
   const [formPrice, setFormPrice] = useState<number | string>(0);
   const [formCostPriceTRY, setFormCostPriceTRY] = useState<number | string>('');
@@ -523,6 +592,7 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
   const [isCatalogPromptStudioOpen, setIsCatalogPromptStudioOpen] = useState(false);
   const [formHasDesignTemplate, setFormHasDesignTemplate] = useState(false);
   const [formDesignTemplateUrl, setFormDesignTemplateUrl] = useState('');
+  const [formDemoUrl, setFormDemoUrl] = useState('');
 
   // 🏛️ Product Page Concept Pillars & Detailed Breakdown
   const [formConceptSummary, setFormConceptSummary] = useState('');
@@ -638,6 +708,9 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
   // Filtered Products
   const [isAutoOrganizingCats, setIsAutoOrganizingCats] = useState(false);
 
+  const [filterZeroPriceOnly, setFilterZeroPriceOnly] = useState(false);
+  const [showZeroPriceList, setShowZeroPriceList] = useState(false);
+
   const totalVariantsCount = useMemo(
     () => safeUniqueProducts.reduce((sum, p) => sum + (Array.isArray(p.variants) ? p.variants.length : 0), 0),
     [safeUniqueProducts]
@@ -649,13 +722,59 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
     const totalSkus = mainCount + variantsCount;
     let zeroPriceMain = 0;
     let zeroPriceVariants = 0;
+    let freeTrialCount = 0;
+    const zeroPriceItems: Array<{
+      product: Product;
+      isVariant: boolean;
+      variantId?: string;
+      variantNameAr?: string;
+      variantNameTr?: string;
+    }> = [];
+    const zeroPriceProductIdSet = new Set<string>();
+
+    const isIntentionalFreeTrial = (id?: string, nameAr?: string, nameTr?: string): boolean => {
+      const text = `${id || ''} ${nameAr || ''} ${nameTr || ''}`.toLowerCase();
+      return (
+        /(?:^|[-_\s])trial(?:$|[-_\s])/.test(text) ||
+        text.includes('تجربة مجانية') ||
+        text.includes('فترة تجريبية') ||
+        text.includes('ücretsiz deneme') ||
+        text.includes('free trial')
+      );
+    };
+
     for (const p of safeUniqueProducts) {
       const vars = Array.isArray(p.variants) ? p.variants : [];
       if (vars.length === 0) {
-        if (!p.price || Number(p.price) <= 0) zeroPriceMain += 1;
+        if (!p.price || Number(p.price) <= 0) {
+          if (isIntentionalFreeTrial(p.id, p.nameAr, p.nameTr)) {
+            freeTrialCount += 1;
+          } else {
+            zeroPriceMain += 1;
+            zeroPriceProductIdSet.add(p.id);
+            zeroPriceItems.push({
+              product: p,
+              isVariant: false,
+            });
+          }
+        }
       } else {
         for (const v of vars) {
-          if (!v.price || Number(v.price) <= 0) zeroPriceVariants += 1;
+          if (!v.price || Number(v.price) <= 0) {
+            if (isIntentionalFreeTrial(v.id, v.nameAr, v.nameTr)) {
+              freeTrialCount += 1;
+            } else {
+              zeroPriceVariants += 1;
+              zeroPriceProductIdSet.add(p.id);
+              zeroPriceItems.push({
+                product: p,
+                isVariant: true,
+                variantId: v.id,
+                variantNameAr: v.nameAr,
+                variantNameTr: v.nameTr,
+              });
+            }
+          }
         }
       }
     }
@@ -665,7 +784,10 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
       totalSkus,
       zeroPriceMain,
       zeroPriceVariants,
+      freeTrialCount,
       totalZeroPrice: zeroPriceMain + zeroPriceVariants,
+      zeroPriceItems,
+      zeroPriceProductIdSet,
     };
   }, [safeUniqueProducts, totalVariantsCount]);
 
@@ -733,6 +855,11 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
 
   const filteredProducts = useMemo(() => {
     return safeUniqueProducts.filter(p => {
+      // Zero-price quick audit filter
+      if (filterZeroPriceOnly && !catalogAuditStats.zeroPriceProductIdSet.has(p.id)) {
+        return false;
+      }
+
       // Category filter
       if (selectedCategoryFilter !== 'all' && String(p.catId) !== selectedCategoryFilter) {
         return false;
@@ -780,7 +907,7 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
 
       return true;
     });
-  }, [safeUniqueProducts, searchQuery, searchMatchedProductIds, selectedCategoryFilter, typeFilter, stockFilter, filterCompleteness, lang]);
+  }, [safeUniqueProducts, filterZeroPriceOnly, catalogAuditStats.zeroPriceProductIdSet, searchQuery, searchMatchedProductIds, selectedCategoryFilter, typeFilter, stockFilter, filterCompleteness, lang]);
 
   // Real-time calculation of supplier pricing & profit inside product editor
   const liveSupplierCosts = useMemo(() => {
@@ -1038,6 +1165,7 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
 
   // Open Unified Product Editor
   const handleOpenEditor = (prod?: Product, defaultCatId?: number) => {
+    captureCatalogScrollBeforeLeave(prod?.id || null);
     if (prod) {
       setEditingProduct(prod);
       setFormSku(prod.sku || prod.id || '');
@@ -1049,7 +1177,24 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
       setFormNameTr(prod.nameTr || '');
       setFormDescAr(prod.descAr || '');
       setFormDescTr(prod.descTr || '');
-      setFormImage(prod.image || '');
+      const resolvedMain = prod.image && !isPlaceholderImage(prod.image)
+        ? (resolveCloudinaryCatalogUrl(prod.image) || prod.image)
+        : '';
+      setFormImage(resolvedMain);
+      const initialGallery: string[] = [];
+      const seenGal = new Set<string>();
+      const pushGal = (u?: string | null) => {
+        if (!u || typeof u !== 'string') return;
+        const clean = (resolveCloudinaryCatalogUrl(u.trim()) || u.trim());
+        if (!clean || isPlaceholderImage(clean) || seenGal.has(clean)) return;
+        seenGal.add(clean);
+        initialGallery.push(clean);
+      };
+      if (resolvedMain) pushGal(resolvedMain);
+      if (Array.isArray(prod.images)) prod.images.forEach(pushGal);
+      const houseSlide2 = resolveAlaaHouseSamplePhoto(prod);
+      if (houseSlide2) pushGal(houseSlide2);
+      setFormImages(initialGallery);
       setFormPricingMode(prod.pricingMode || 'unit');
       setFormPrice(prod.price ?? 0);
       setFormCostPriceTRY(prod.costPriceTRY !== undefined ? prod.costPriceTRY : '');
@@ -1094,6 +1239,41 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
       setFormDevNotes(prod.devNotes || '');
       setFormSupplier(prod.supplier || '');
       setFormInternalNotes(prod.internalNotes || '');
+      // 🔐 Fetch latest confidential supplier costs on-demand when opening editor
+      fetchSingleProductPrivateFinancials(prod.id).then((priv) => {
+        if (!priv) return;
+        if (priv.costPriceTRY !== undefined) setFormCostPriceTRY(priv.costPriceTRY);
+        if (priv.costPriceUSD !== undefined) setFormCostPriceUSD(priv.costPriceUSD);
+        if (priv.supplierTurmatsanCostTRY !== undefined) setFormSupplierTurmatsanCostTRY(priv.supplierTurmatsanCostTRY);
+        if (priv.supplierSentezCostTRY !== undefined) setFormSupplierSentezCostTRY(priv.supplierSentezCostTRY);
+        if (priv.supplierToramanCostTRY !== undefined) setFormSupplierToramanCostTRY(priv.supplierToramanCostTRY);
+        if (priv.supplierVinilturkCostTRY !== undefined) setFormSupplierVinilturkCostTRY(priv.supplierVinilturkCostTRY);
+        if (priv.supplierVinilturkCostUSD !== undefined) setFormSupplierVinilturkCostUSD(priv.supplierVinilturkCostUSD);
+        if (priv.supplierTeknobaskiCostTRY !== undefined) setFormSupplierTeknobaskiCostTRY(priv.supplierTeknobaskiCostTRY);
+        if (priv.supplierTeknobaskiCostUSD !== undefined) setFormSupplierTeknobaskiCostUSD(priv.supplierTeknobaskiCostUSD);
+        if (priv.supplierPrestijCostTRY !== undefined) setFormSupplierPrestijCostTRY(priv.supplierPrestijCostTRY);
+        if (priv.supplierPrestijCostUSD !== undefined) setFormSupplierPrestijCostUSD(priv.supplierPrestijCostUSD);
+        if (priv.supplierRifCostTRY !== undefined) setFormSupplierRifCostTRY(priv.supplierRifCostTRY);
+        if (priv.supplierRifCostUSD !== undefined) setFormSupplierRifCostUSD(priv.supplierRifCostUSD);
+        if (priv.supplier1Name) setFormSupplier1Name(priv.supplier1Name);
+        if (priv.supplier1CostTRY !== undefined) setFormSupplier1CostTRY(priv.supplier1CostTRY);
+        if (priv.supplier2Name) setFormSupplier2Name(priv.supplier2Name);
+        if (priv.supplier2CostTRY !== undefined) setFormSupplier2CostTRY(priv.supplier2CostTRY);
+        if (priv.supplier3Name) setFormSupplier3Name(priv.supplier3Name);
+        if (priv.supplier3CostTRY !== undefined) setFormSupplier3CostTRY(priv.supplier3CostTRY);
+        if (priv.supplier) setFormSupplier(priv.supplier);
+        if (priv.internalNotes) setFormInternalNotes(priv.internalNotes);
+        if (Array.isArray(priv.customSuppliers) && priv.customSuppliers.length > 0) {
+          setFormCustomSuppliers(
+            priv.customSuppliers.map((cs: any, idx: number) => ({
+              id: cs.id || `cs_${idx}_${Date.now()}`,
+              name: cs.name || '',
+              costTRY: cs.costTRY !== undefined ? cs.costTRY : '',
+              costUSD: cs.costUSD !== undefined ? cs.costUSD : ''
+            }))
+          );
+        }
+      }).catch(() => {});
       setFormStock(prod.stock !== undefined ? prod.stock : 100);
       setFormKeywords(Array.isArray(prod.keywords) ? prod.keywords.join(', ') : (prod.keywords || ''));
       setFormNote(prod.note || '');
@@ -1106,6 +1286,7 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
       setFormMarketingBadges(prod.marketingBadges || '');
       setFormHasDesignTemplate(Boolean(prod.hasDesignTemplate || prod.enableTemplateDownload));
       setFormDesignTemplateUrl(prod.designTemplateUrl || '');
+      setFormDemoUrl(prod.demo_url || prod.demoUrl || '');
       setFormAvailabilityStatus(prod.availabilityStatus || 'available');
       setFormSpecifications(Array.isArray(prod.specifications) ? prod.specifications.join('\n') : (prod.specifications || ''));
       setFormFileInstructions(Array.isArray(prod.fileInstructions) ? prod.fileInstructions.join('\n') : (prod.fileInstructions || ''));
@@ -1163,7 +1344,8 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
       setFormDescTr('');
       setFormExpandedDescAr('');
       setFormExpandedDescTr('');
-      setFormImage('https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?q=80&w=600&auto=format&fit=crop');
+      setFormImage('');
+      setFormImages([]);
       setFormPricingMode('unit');
       setFormPrice(100);
       setFormCostPriceTRY('');
@@ -1210,6 +1392,7 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
       setFormMarketingBadges('');
       setFormHasDesignTemplate(false);
       setFormDesignTemplateUrl('');
+      setFormDemoUrl('');
       setFormConceptSummary('');
       setFormMaterialAndLetterType('');
       setFormLightingAndPower('');
@@ -1318,31 +1501,452 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
     if (!file) return;
     setIsUploadingImage(true);
     try {
-      showToast(lang === 'ar' ? '⏳ جاري رفع وضغط صورة المنتج عبر Cloudinary...' : '⏳ Görsel yükleniyor...', 'info');
-      const url = await uploadToCloudinary(file, {
-        folder: 'products',
-        filename: `prod_${Date.now()}_${file.name.replace(/\s+/g, '_')}`
-      });
-      setFormImage(url);
-      // Automatically apply the uploaded photo to all quantity-only variants of this product
+      const namingCtx = {
+        productId: editingProduct?.id || formSku || undefined,
+        sku: formSku || editingProduct?.sku || undefined,
+        categoryId: Number(formCatId || editingProduct?.catId || 9),
+        subCategoryAr: formSubCatName || editingProduct?.subCatName || '',
+        nameAr: formNameAr || editingProduct?.nameAr || '',
+        nameTr: formNameTr || editingProduct?.nameTr || '',
+        slideIndex: 0,
+      };
+      const identity = buildProductStudioAssetIdentity(namingCtx);
+      showToast(
+        lang === 'ar'
+          ? `⏳ جاري توحيد الصورة (1200×1200 HD) ورفعها مباشرة إلى Cloudinary (${identity.studioFilename})...`
+          : `⏳ Görsel 1200×1200 HD (${identity.studioFilename}) doğrudan Cloudinary'ye yükleniyor...`,
+        'info'
+      );
+      const uploaded = await uploadProductStudioImage(file, namingCtx);
+      const url = uploaded.url;
+      const stemLower = uploaded.studioFilename.toLowerCase();
+      const matchesSameAsset = (u: string) => {
+        const clean = (u || '').split('?')[0].trim();
+        return clean === uploaded.cleanPublicPath || clean.toLowerCase().endsWith(`/${stemLower}`);
+      };
+      const nextGallery = [
+        url,
+        ...formImages.filter((u, idx) => idx !== 0 && u && !isPlaceholderImage(u) && !matchesSameAsset(u) && u !== url),
+      ];
+      let nextVariants = formVariants;
       if (formVariants.length > 0) {
-        const synced = syncImageAcrossQuantityVariants({ ...formDraftProduct, image: url }, url);
-        if (synced.variants) setFormVariants(synced.variants);
+        const synced = syncImageAcrossQuantityVariants({ ...formDraftProduct, image: url }, url, nextGallery);
+        if (synced.variants) nextVariants = synced.variants;
       }
+      setFormImage(url);
+      setFormImages(nextGallery);
+      if (nextVariants !== formVariants) setFormVariants(nextVariants);
+
+      // Immediately persist image change to Firestore + Server Cache when editing an existing product
+      // so refreshing the page (F5) ALWAYS preserves the new Cloudinary image!
+      let persistedToDb = false;
+      if (editingProduct?.id) {
+        const baseProduct = products.find((p) => p.id === editingProduct.id) || editingProduct;
+        const syncedProduct = syncImageAcrossQuantityVariants(
+          { ...baseProduct, image: url, images: nextGallery, variants: nextVariants.length > 0 ? nextVariants : baseProduct.variants },
+          url,
+          nextGallery
+        );
+        await saveProductToFirestore(syncedProduct);
+        const dbIdx = PRODUCTS_DB.findIndex((p) => p.id === syncedProduct.id);
+        if (dbIdx !== -1) PRODUCTS_DB[dbIdx] = syncedProduct;
+        setProducts((prev) => prev.map((p) => (p.id === syncedProduct.id ? syncedProduct : p)));
+        setEditingProduct(syncedProduct);
+        window.dispatchEvent(new Event('alaa-products-updated'));
+        persistedToDb = true;
+      }
+
+      const cloudLabelAr = uploaded.uploadedToCloudinary ? 'ورفعها مباشرة إلى Cloudinary' : 'محلياً (بانتظار السحابة)';
+      const saveLabelAr = persistedToDb ? 'وتم تثبيتها في المنتج فوراً' : '(اضغط حفظ المنتج لإنشائه)';
       showToast(
         formQuantityVariantsInfo.hasQuantityVariants
           ? (lang === 'ar'
-              ? `✅ تم رفع الصورة وتعميمها تلقائياً على جميع الأعداد (${formQuantityVariantsInfo.quantityVariants.length})!`
-              : `✅ Görsel yüklendi ve tüm adetlere (${formQuantityVariantsInfo.quantityVariants.length}) uygulandı!`)
-          : (lang === 'ar' ? '✅ تم رفع الصورة بنجاح!' : '✅ Görsel yüklendi!'),
+              ? `✅ تم اعتماد الصورة (${uploaded.studioFilename}) ${cloudLabelAr} ${saveLabelAr} وتعميمها على الأعداد (${formQuantityVariantsInfo.quantityVariants.length}) — بانتظار رفعك لها على Google Drive!`
+              : `✅ Görsel (${uploaded.studioFilename}) Cloudinary'ye yüklendi ve kaydedildi — Google Drive arşivi için hazır!`)
+          : (lang === 'ar'
+              ? `✅ تم اعتماد الصورة (${uploaded.studioFilename}) ${cloudLabelAr} ${saveLabelAr} — بانتظار رفعك لها على Google Drive!`
+              : `✅ Görsel (${uploaded.studioFilename}) Cloudinary'ye yüklendi ve kaydedildi — Google Drive için hazır!`),
         'success'
       );
-    } catch (err) {
+    } catch (err: any) {
       console.error('Upload product image error:', err);
-      showToast(lang === 'ar' ? '❌ فشل رفع الصورة' : '❌ Görsel yüklenemedi', 'error');
+      showToast(err?.message || (lang === 'ar' ? '❌ فشل رفع وحفظ الصورة' : '❌ Görsel yüklenemedi'), 'error');
     } finally {
       setIsUploadingImage(false);
     }
+  };
+
+  // Multi-image gallery helpers (Slide 1, Slide 2, Slide 3...)
+  const handleUploadGalleryImageFile = async (file: File, replaceIndex?: number) => {
+    if (!file) return;
+    setIsUploadingGalleryImage(true);
+    try {
+      const targetSlideIndex =
+        typeof replaceIndex === 'number' && replaceIndex >= 0 ? replaceIndex : formImages.length;
+      const namingCtx = {
+        productId: editingProduct?.id || formSku || undefined,
+        sku: formSku || editingProduct?.sku || undefined,
+        categoryId: Number(formCatId || editingProduct?.catId || 9),
+        subCategoryAr: formSubCatName || editingProduct?.subCatName || '',
+        nameAr: formNameAr || editingProduct?.nameAr || '',
+        nameTr: formNameTr || editingProduct?.nameTr || '',
+        slideIndex: targetSlideIndex,
+      };
+      const identity = buildProductStudioAssetIdentity(namingCtx);
+      showToast(
+        lang === 'ar'
+          ? `⏳ جاري توحيد الصورة (1200×1200 HD) ورفعها مباشرة إلى Cloudinary (${identity.studioFilename})...`
+          : `⏳ Galeri görseli (${identity.studioFilename}) doğrudan Cloudinary'ye yükleniyor...`,
+        'info'
+      );
+      const uploaded = await uploadProductStudioImage(file, namingCtx);
+      const url = uploaded.url;
+      const stemLower = uploaded.studioFilename.toLowerCase();
+      const matchesSameAsset = (u: string) => {
+        const clean = (u || '').split('?')[0].trim();
+        return clean === uploaded.cleanPublicPath || clean.toLowerCase().endsWith(`/${stemLower}`);
+      };
+
+      const nextGallery = [...formImages];
+      let nextMain = formImage;
+      if (typeof replaceIndex === 'number' && replaceIndex >= 0 && replaceIndex < nextGallery.length) {
+        nextGallery[replaceIndex] = url;
+        if (replaceIndex === 0) nextMain = url;
+      } else {
+        if (nextGallery.length === 0 && !nextMain.trim()) {
+          nextMain = url;
+        }
+        const existingIdx = nextGallery.findIndex((u) => matchesSameAsset(u));
+        if (existingIdx !== -1) {
+          nextGallery[existingIdx] = url;
+          if (existingIdx === 0) nextMain = url;
+        } else {
+          nextGallery.push(url);
+        }
+      }
+      if (!nextMain.trim() && nextGallery[0]) nextMain = nextGallery[0];
+
+      setFormImages(nextGallery);
+      setFormImage(nextMain);
+
+      let persistedToDb = false;
+      if (editingProduct?.id) {
+        const baseProduct = products.find((p) => p.id === editingProduct.id) || editingProduct;
+        const syncedProduct = syncImageAcrossQuantityVariants(
+          { ...baseProduct, image: nextMain, images: nextGallery },
+          nextMain,
+          nextGallery
+        );
+        await saveProductToFirestore(syncedProduct);
+        const dbIdx = PRODUCTS_DB.findIndex((p) => p.id === syncedProduct.id);
+        if (dbIdx !== -1) PRODUCTS_DB[dbIdx] = syncedProduct;
+        setProducts((prev) => prev.map((p) => (p.id === syncedProduct.id ? syncedProduct : p)));
+        setEditingProduct(syncedProduct);
+        window.dispatchEvent(new Event('alaa-products-updated'));
+        persistedToDb = true;
+      }
+
+      showToast(
+        lang === 'ar'
+          ? `✅ تم رفع الصورة (${uploaded.studioFilename}) مباشرة إلى Cloudinary ${persistedToDb ? 'وتثبيتها في معرض المنتج فوراً' : ''} — بانتظار رفعك لها على Google Drive!`
+          : `✅ Görsel (${uploaded.studioFilename}) Cloudinary'ye yüklendi ve galeriye kaydedildi — Google Drive için hazır!`,
+        'success'
+      );
+    } catch (err: any) {
+      console.error('Upload gallery image error:', err);
+      showToast(err?.message || (lang === 'ar' ? '❌ فشل رفع وحفظ صورة المعرض' : '❌ Galeri görseli yüklenemedi'), 'error');
+    } finally {
+      setIsUploadingGalleryImage(false);
+    }
+  };
+
+  // Direct Drag-and-Drop / Quick Upload on any Product Row Thumbnail in the Catalog Table
+  const handleQuickRowImageUpload = async (prod: Product, rawFiles: FileList | File[]) => {
+    const files = Array.from(rawFiles || []).filter(
+      (f) => f && (f.type.startsWith('image/') || /\.(png|jpe?g|webp|gif|avif|bmp|svg)$/i.test(f.name))
+    );
+    if (files.length === 0) return;
+    setUploadingRowImageId(prod.id);
+    try {
+      const assignedNames: string[] = [];
+      const uploadedUrls: string[] = [];
+      const uploadedStems = new Set<string>();
+      const uploadedCleanSet = new Set<string>();
+      for (let idx = 0; idx < files.length; idx++) {
+        const file = files[idx];
+        const namingCtx = {
+          productId: prod.id,
+          sku: prod.sku,
+          categoryId: prod.catId,
+          subCategoryAr: prod.subCatName,
+          nameAr: prod.nameAr,
+          nameTr: prod.nameTr,
+          slideIndex: idx,
+        };
+        const identity = buildProductStudioAssetIdentity(namingCtx);
+        if (idx === 0) {
+          showToast(
+            lang === 'ar'
+              ? `⏳ جاري توحيد الصورة (1200×1200 HD) ورفعها مباشرة إلى Cloudinary (${identity.studioFilename}) للمنتج "${prod.nameAr}"...`
+              : `⏳ "${prod.nameTr}" için görsel (${identity.studioFilename}) doğrudan Cloudinary'ye yükleniyor...`,
+            'info'
+          );
+        }
+        const uploaded = await uploadProductStudioImage(file, namingCtx);
+        assignedNames.push(uploaded.studioFilename);
+        uploadedUrls.push(uploaded.url);
+        uploadedStems.add(uploaded.studioFilename.toLowerCase());
+        uploadedCleanSet.add(uploaded.cleanPublicPath);
+      }
+      if (uploadedUrls.length === 0) return;
+
+      const existingImages = (
+        prod.images && prod.images.length > 0 ? prod.images : prod.image ? [prod.image] : []
+      ).filter((u) => {
+        if (!u || isPlaceholderImage(u)) return false;
+        const clean = u.split('?')[0].trim();
+        if (uploadedCleanSet.has(clean)) return false;
+        const baseName = clean.split('/').pop()?.toLowerCase() || '';
+        return !uploadedStems.has(baseName);
+      });
+      const combined = Array.from(new Set([...uploadedUrls, ...existingImages]));
+      const nextMain = uploadedUrls[0] || combined[0] || prod.image || '';
+
+      const syncedProduct = syncImageAcrossQuantityVariants(prod, nextMain, combined);
+      await saveProductToFirestore(syncedProduct);
+      const dbIdx = PRODUCTS_DB.findIndex((p) => p.id === syncedProduct.id);
+      if (dbIdx !== -1) {
+        PRODUCTS_DB[dbIdx] = syncedProduct;
+      }
+      setProducts((prev) => prev.map((p) => (p.id === syncedProduct.id ? syncedProduct : p)));
+      window.dispatchEvent(new Event('alaa-products-updated'));
+      showToast(
+        lang === 'ar'
+          ? `✅ تم رفع الصورة (${assignedNames.join(' ، ')}) مباشرة إلى Cloudinary وحفظها في المنتج — جاهزة الآن للأرشفة على Google Drive!`
+          : `✅ Görsel (${assignedNames.join(', ')}) Cloudinary'ye yüklendi ve ürüne kaydedildi — Google Drive için hazır!`,
+        'success'
+      );
+    } catch (err: any) {
+      console.error('Quick row image upload error:', err);
+      showToast(err?.message || (lang === 'ar' ? '❌ تعذر رفع وحفظ الصورة' : '❌ Görsel yüklenemedi'), 'error');
+    } finally {
+      setUploadingRowImageId(null);
+    }
+  };
+
+  const persistModalGalleryChange = async (nextMain: string, nextGallery: string[]) => {
+    if (!editingProduct?.id) return;
+    try {
+      const baseProduct = products.find((p) => p.id === editingProduct.id) || editingProduct;
+      const syncedProduct = syncImageAcrossQuantityVariants(
+        { ...baseProduct, image: nextMain, images: nextGallery },
+        nextMain,
+        nextGallery
+      );
+      await saveProductToFirestore(syncedProduct);
+      const dbIdx = PRODUCTS_DB.findIndex((p) => p.id === syncedProduct.id);
+      if (dbIdx !== -1) PRODUCTS_DB[dbIdx] = syncedProduct;
+      setProducts((prev) => prev.map((p) => (p.id === syncedProduct.id ? syncedProduct : p)));
+      setEditingProduct(syncedProduct);
+      window.dispatchEvent(new Event('alaa-products-updated'));
+    } catch (err) {
+      console.warn('Auto-save gallery change failed:', err);
+    }
+  };
+
+  const handleSetGalleryImageAsMain = (idx: number) => {
+    if (idx < 0 || idx >= formImages.length) return;
+    const chosen = formImages[idx];
+    const next = [chosen, ...formImages.filter((_, i) => i !== idx)];
+    setFormImages(next);
+    setFormImage(chosen);
+    void persistModalGalleryChange(chosen, next);
+  };
+
+  const handleRemoveGalleryImage = (idx: number) => {
+    const next = formImages.filter((_, i) => i !== idx);
+    const nextMain = idx === 0 ? next[0] || '' : formImage;
+    setFormImages(next);
+    if (idx === 0) {
+      setFormImage(nextMain);
+    }
+    void persistModalGalleryChange(nextMain, next);
+  };
+
+  const handleUpdateGalleryImageUrl = (idx: number, newUrl: string) => {
+    setFormImages((prev) => {
+      const next = [...prev];
+      next[idx] = newUrl;
+      if (idx === 0) setFormImage(newUrl);
+      return next;
+    });
+  };
+
+  const renderMultiGallerySection = (compact = false) => {
+    const galleryList = formImages.length > 0
+      ? formImages
+      : (formImage.trim() ? [formImage.trim()] : []);
+    return (
+      <div
+        onDragOver={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+        }}
+        onDrop={async (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          const files = Array.from(e.dataTransfer?.files || []).filter(
+            (f) => f && (f.type.startsWith('image/') || /\.(png|jpe?g|webp|gif|avif|bmp|svg)$/i.test(f.name))
+          );
+          for (const file of files) {
+            await handleUploadGalleryImageFile(file);
+          }
+        }}
+        className={`${compact ? 'p-3' : 'p-4'} bg-white rounded-2xl border-2 border-dashed border-slate-200 hover:border-emerald-400 transition space-y-3`}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="text-xs font-black text-slate-900">
+              {lang === 'ar'
+                ? `معرض صور المنتج (${galleryList.length} ${galleryList.length === 1 ? 'صورة' : 'صور'})`
+                : `Ürün Galerisi (${galleryList.length} Görsel)`}
+            </span>
+            <span className="px-2 py-0.5 rounded-md bg-purple-50 text-purple-700 border border-purple-200 text-[10px] font-bold">
+              {lang === 'ar' ? 'اسحب وأفلت الصور هنا أو اضغط للرفع (1200×1200 HD)' : 'Sürükle & Bırak (1200×1200 HD)'}
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setFormImages((prev) => [...prev, ''])}
+              className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-bold transition cursor-pointer"
+            >
+              {lang === 'ar' ? '+ إضافة رابط صورة' : '+ Link Ekle'}
+            </button>
+            <label className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold flex items-center gap-1.5 cursor-pointer transition">
+              <i className={`fas ${isUploadingGalleryImage ? 'fa-spinner fa-spin' : 'fa-plus'}`}></i>
+              <span>{lang === 'ar' ? 'رفع / سحب صور إضافية (2، 3...)' : 'Ek Görsel Yükle'}</span>
+              <input
+                type="file"
+                accept="image/*"
+                multiple
+                className="hidden"
+                disabled={isUploadingGalleryImage}
+                onChange={async (e) => {
+                  const files = Array.from(e.target.files || []);
+                  e.target.value = '';
+                  for (const file of files) {
+                    await handleUploadGalleryImageFile(file);
+                  }
+                }}
+              />
+            </label>
+          </div>
+        </div>
+
+        {galleryList.length === 0 ? (
+          <p className="text-[11px] text-slate-400 font-semibold text-center py-3">
+            {lang === 'ar' ? 'اسحب وأفلت صور المنتج هنا أو اضغط على زر الرفع أعلاه.' : 'Görselleri buraya sürükleyip bırakın.'}
+          </p>
+        ) : (
+          <div className="space-y-2">
+            {galleryList.map((imgUrl, idx) => (
+              <div
+                key={`gal-slot-${idx}`}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                }}
+                onDrop={async (e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  const file = e.dataTransfer?.files?.[0];
+                  if (file) {
+                    await handleUploadGalleryImageFile(file, idx);
+                  }
+                }}
+                className={`flex flex-col sm:flex-row sm:items-center gap-2.5 p-2.5 rounded-xl border ${
+                  idx === 0 ? 'bg-emerald-50/50 border-emerald-200' : 'bg-slate-50 border-slate-200'
+                }`}
+              >
+                <div className="flex items-center gap-2.5 shrink-0">
+                  <span
+                    className={`px-2 py-0.5 rounded-md text-[10px] font-black shrink-0 ${
+                      idx === 0 ? 'bg-emerald-600 text-white' : 'bg-slate-700 text-white'
+                    }`}
+                  >
+                    {idx === 0
+                      ? (lang === 'ar' ? 'صورة 1 ★ رئيسية' : '1 ★ Ana')
+                      : (lang === 'ar' ? `صورة ${idx + 1}` : `Görsel ${idx + 1}`)}
+                  </span>
+                  {imgUrl ? (
+                    <img
+                      src={getOptimizedImageUrl(imgUrl, { width: 100, height: 100, quality: 'auto' })}
+                      alt={`Slide ${idx + 1}`}
+                      className="w-12 h-12 object-cover rounded-lg border border-slate-300 bg-white shrink-0"
+                      loading="lazy"
+                      decoding="async"
+                      width={48}
+                      height={48}
+                    />
+                  ) : (
+                    <div className="w-12 h-12 rounded-lg border border-dashed border-slate-300 bg-white flex items-center justify-center text-slate-300 shrink-0">
+                      <i className="fas fa-image"></i>
+                    </div>
+                  )}
+                </div>
+
+                <input
+                  type="text"
+                  dir="ltr"
+                  value={imgUrl}
+                  onChange={(e) => handleUpdateGalleryImageUrl(idx, e.target.value)}
+                  placeholder="https://res.cloudinary.com/..."
+                  className="flex-1 min-w-0 border border-slate-200 bg-white rounded-lg px-2.5 py-1.5 text-[11px] font-mono focus:border-emerald-500 focus:outline-hidden"
+                />
+
+                <div className="flex items-center gap-1 shrink-0">
+                  <label
+                    title={lang === 'ar' ? 'استبدال هذه الصورة من جهازك' : 'Bu görseli değiştir'}
+                    className="px-2 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[10px] font-bold cursor-pointer transition"
+                  >
+                    <i className="fas fa-upload"></i>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      disabled={isUploadingGalleryImage}
+                      onChange={(e) => {
+                        if (e.target.files?.[0]) handleUploadGalleryImageFile(e.target.files[0], idx);
+                        e.target.value = '';
+                      }}
+                    />
+                  </label>
+                  {idx > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => handleSetGalleryImageAsMain(idx)}
+                      title={lang === 'ar' ? 'تعيين كصورة رئيسية (1)' : 'Ana görsel yap'}
+                      className="px-2 py-1.5 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-800 text-[10px] font-black transition cursor-pointer"
+                    >
+                      ★
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => handleRemoveGalleryImage(idx)}
+                    title={lang === 'ar' ? 'حذف هذه الصورة من المعرض' : 'Görseli kaldır'}
+                    className="px-2 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 text-[10px] font-bold transition cursor-pointer"
+                  >
+                    <i className="fas fa-trash"></i>
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    );
   };
 
   // AI Auto-translate & Description generator via Gemini API
@@ -1952,6 +2556,14 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
         ? Math.min(...supplierCosts)
         : (formCostPriceTRY !== '' && !isNaN(Number(formCostPriceTRY)) ? Number(formCostPriceTRY) : undefined);
 
+      const finalGalleryImages = Array.from(
+        new Set(
+          [formImage.trim(), ...formImages.map((u) => (u || '').trim())]
+            .filter((u) => Boolean(u) && !isPlaceholderImage(u))
+        )
+      );
+      const finalPrimaryImage = finalGalleryImages[0] || formImage.trim();
+
       const productPayload: Product = {
         id: prodId,
         sku: finalSku,
@@ -1963,7 +2575,8 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
         nameTr: formNameTr.trim(),
         descAr: formDescAr.trim(),
         descTr: formDescTr.trim() || '',
-        image: formImage.trim(),
+        image: finalPrimaryImage,
+        images: finalGalleryImages,
         aiDraftImage: aiDraftImage || undefined,
         aiImageStatus: aiImageStatus || undefined,
         pricingMode: formPricingMode,
@@ -1978,6 +2591,7 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
         hasDesignTemplate: formHasDesignTemplate,
         enableTemplateDownload: formHasDesignTemplate,
         designTemplateUrl: formDesignTemplateUrl.trim() || undefined,
+        demo_url: sanitizeDemoUrl(formDemoUrl) || undefined,
         conceptSummary: formConceptSummary.trim() || undefined,
         materialAndLetterType: formMaterialAndLetterType.trim() || undefined,
         lightingAndPower: formLightingAndPower.trim() || undefined,
@@ -2505,50 +3119,6 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
     setFormVariants(prev => prev.filter((_, i) => i !== index));
   };
 
-  // 👁️ Dedicated Live Store Product Page View (Exact Customer ProductPage with Live In-Page Admin Editing)
-  if (livePreviewProduct) {
-    return (
-      <div className="animate-fade-in pb-16">
-        <React.Suspense fallback={<div className="p-10 text-center text-sm font-bold text-slate-500">{lang === 'ar' ? 'جاري تحميل المعاينة...' : 'Önizleme yükleniyor...'}</div>}>
-          <ProductPage
-            product={livePreviewProduct}
-            lang={lang}
-            addToCart={() => {
-              showToast(
-                lang === 'ar'
-                  ? '🛒 تمت تجربة الإضافة للسلة بنجاح (وضع معاينة المدير)'
-                  : '🛒 Sepete ekleme testi başarılı (Yönetici Önizleme)',
-                'info'
-              );
-            }}
-            setPage={() => setLivePreviewProduct(null)}
-            onOpenProductModal={(p) => {
-              if (p) setLivePreviewProduct(p);
-            }}
-            currentUser={currentUser || ({ id: 'admin', name: 'المدير', email: '', role: 'admin' } as any)}
-            setCurrentUser={() => {}}
-            isAdminLiveView={true}
-            onCloseAdminLiveView={() => setLivePreviewProduct(null)}
-            onOpenFullAdminEditor={(prod) => {
-              setLivePreviewProduct(null);
-              handleOpenEditor(prod);
-            }}
-            onAdminProductUpdated={(updatedProd) => {
-              setLivePreviewProduct(updatedProd);
-              setProducts(prev => prev.map(p => p.id === updatedProd.id ? updatedProd : p));
-              showToast(
-                lang === 'ar'
-                  ? `✅ تم حفظ تعديلات "${updatedProd.nameAr}" من صفحة العرض المباشر!`
-                  : `✅ "${updatedProd.nameTr}" değişiklikleri kaydedildi!`,
-                'success'
-              );
-            }}
-          />
-        </React.Suspense>
-      </div>
-    );
-  }
-
   // Dedicated Full Page Editor View when isEditorOpen is true
   if (isEditorOpen) {
     return (
@@ -2558,7 +3128,7 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
           <div className="flex items-center gap-3">
             <button
               type="button"
-              onClick={() => setIsEditorOpen(false)}
+              onClick={closeFullPageEditor}
               className="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-2xl text-xs font-black transition flex items-center gap-2 cursor-pointer border border-slate-200/80 shadow-2xs"
             >
               <i className="fas fa-arrow-right text-xs"></i>
@@ -2600,7 +3170,7 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
             )}
             <button
               type="button"
-              onClick={() => setIsEditorOpen(false)}
+              onClick={closeFullPageEditor}
               className="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-2xl text-xs font-bold transition cursor-pointer"
             >
               {lang === 'ar' ? 'إلغاء' : 'İptal'}
@@ -3696,49 +4266,83 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
             <div className="space-y-4">
               <h4 className="font-black text-slate-900 text-sm flex items-center gap-2 border-b border-slate-100 pb-3">
                 <i className="fas fa-image text-emerald-600 text-base"></i>
-                <span>{lang === 'ar' ? '5. صورة المنتج (Cloudinary مباشر)' : '5. Ürün Görseli'}</span>
+                <span>{lang === 'ar' ? '5. صورة المنتج (Cloudinary مباشر — يدعم السحب والإفلات 1200×1200 HD)' : '5. Ürün Görseli (Sürükle & Bırak 1200×1200 HD)'}</span>
               </h4>
 
-              <div className="space-y-3">
+              <div
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  if (!isDraggingFormMainImage) setIsDraggingFormMainImage(true);
+                }}
+                onDragLeave={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+                    setIsDraggingFormMainImage(false);
+                  }
+                }}
+                onDrop={async (e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setIsDraggingFormMainImage(false);
+                  const files = Array.from(e.dataTransfer?.files || []).filter(
+                    (f) => f && (f.type.startsWith('image/') || /\.(png|jpe?g|webp|gif|avif|bmp|svg)$/i.test(f.name))
+                  );
+                  if (files.length > 0) {
+                    await handleUploadImageFile(files[0]);
+                    for (let i = 1; i < files.length; i++) {
+                      await handleUploadGalleryImageFile(files[i]);
+                    }
+                  }
+                }}
+                className={`space-y-3 rounded-2xl p-3 border-2 border-dashed transition ${
+                  isDraggingFormMainImage
+                    ? 'border-orange-500 bg-orange-50/50 ring-4 ring-orange-500/15'
+                    : 'border-slate-200 bg-slate-50/40'
+                }`}
+              >
                 <div className="flex items-center gap-3">
                   <input
                     type="text"
                     value={formImage}
-                    onChange={(e) => setFormImage(e.target.value)}
-                    placeholder="https://res.cloudinary.com/..."
-                    className="flex-1 border border-slate-200 rounded-xl p-3 text-xs font-mono focus:border-emerald-500 focus:outline-hidden"
+                    onChange={(e) => {
+                      const v = e.target.value;
+                      setFormImage(v);
+                      setFormImages((prev) => {
+                        if (prev.length === 0) return v.trim() ? [v] : [];
+                        const next = [...prev];
+                        next[0] = v;
+                        return next;
+                      });
+                    }}
+                    placeholder={lang === 'ar' ? 'https://res.cloudinary.com/... أو اسحب الصورة وأفلتها هنا مباشرة' : 'https://res.cloudinary.com/... veya görseli buraya sürükleyin'}
+                    className="flex-1 border border-slate-200 bg-white rounded-xl p-3 text-xs font-mono focus:border-emerald-500 focus:outline-hidden"
                   />
                   <label className="px-5 py-3 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold flex items-center gap-2 cursor-pointer shrink-0 transition shadow-xs">
                     <i className={`fas ${isUploadingImage ? 'fa-spinner fa-spin text-amber-400' : 'fa-cloud-arrow-up text-amber-400'}`}></i>
-                    <span>{lang === 'ar' ? 'رفع صورة جديدة' : 'Görsel Yükle'}</span>
+                    <span>{lang === 'ar' ? 'رفع / سحب صورة رئيسية' : 'Ana Görsel Yükle'}</span>
                     <input
                       type="file"
                       accept="image/*"
+                      multiple
                       className="hidden"
                       disabled={isUploadingImage}
-                      onChange={(e) => {
-                        if (e.target.files?.[0]) handleUploadImageFile(e.target.files[0]);
+                      onChange={async (e) => {
+                        const files = Array.from(e.target.files || []);
+                        e.target.value = '';
+                        if (files.length > 0) {
+                          await handleUploadImageFile(files[0]);
+                          for (let i = 1; i < files.length; i++) {
+                            await handleUploadGalleryImageFile(files[i]);
+                          }
+                        }
                       }}
                     />
                   </label>
                 </div>
 
-                {formImage && (
-                  <div className="flex items-center gap-4 p-4 bg-slate-50 rounded-2xl border border-slate-200">
-                    <img
-                      src={getOptimizedImageUrl(formImage, { width: 140, height: 140, quality: 'auto' })}
-                      alt="Preview"
-                      className="w-20 h-20 object-cover rounded-xl border border-slate-300 shrink-0 shadow-2xs"
-                     loading="lazy" decoding="async" width={80} height={80}/>
-                    <div className="text-xs text-slate-500 overflow-hidden space-y-1">
-                      <p className="font-bold text-slate-800">{lang === 'ar' ? 'معاينة الصورة المعتمدة:' : 'Onaylı Görsel Önizleme:'}</p>
-                      <p className="truncate font-mono">{formImage}</p>
-                      <span className="inline-block px-2.5 py-1 bg-emerald-100 text-emerald-800 rounded-lg text-[10px] font-bold">
-                        ⚡ Cloudinary WebP Auto-Compress
-                      </span>
-                    </div>
-                  </div>
-                )}
+                {renderMultiGallerySection(false)}
 
                 {(formQuantityVariantsInfo.hasQuantityVariants || formQuantitySiblings.length > 0 || formSameModelSiblings.length > 0) && (
                   <div className="p-3.5 bg-emerald-50/80 border border-emerald-200 rounded-2xl space-y-2 text-xs">
@@ -4440,13 +5044,50 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
                   />
                 </div>
               )}
+
+              {/* Live Demo URL (demo_url) — Shows prominent "معاينة تجريبية حية (Canlı Demo)" button on product page when populated */}
+              <div className="mt-3 bg-emerald-50/70 border border-emerald-200 rounded-xl p-3.5 space-y-2 text-start">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-emerald-900 text-xs font-black">
+                    <i className="fas fa-desktop text-emerald-600"></i>
+                    <span>
+                      {lang === 'ar'
+                        ? 'رابط المعاينة الحية (demo_url / Canlı Demo):'
+                        : 'Canlı Demo Bağlantısı (demo_url):'}
+                    </span>
+                  </div>
+                  <span className="text-[11px] font-bold text-emerald-700">
+                    {lang === 'ar'
+                      ? 'عند تعبئته يظهر زر "معاينة تجريبية حية (Canlı Demo)" بارز للعميل'
+                      : 'Doldurulduğunda ürün sayfasında belirgin Canlı Demo butonu görünür'}
+                  </span>
+                </div>
+                <input
+                  type="url"
+                  dir="ltr"
+                  value={formDemoUrl}
+                  onChange={(e) => setFormDemoUrl(e.target.value)}
+                  placeholder="https://demo.alaareklam.com/qr-menu"
+                  className="w-full bg-white border border-emerald-300 rounded-lg px-3 py-2 text-xs text-slate-800 font-mono outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-500"
+                />
+                {formDemoUrl.trim() !== '' && !sanitizeDemoUrl(formDemoUrl) && (
+                  <p className="text-[11px] font-bold text-red-600 flex items-center gap-1">
+                    <i className="fas fa-exclamation-triangle"></i>
+                    <span>
+                      {lang === 'ar'
+                        ? 'يجب أن يبدأ الرابط بـ https:// أو http:// بشكل صحيح ليتم حفظه وعرضه للعملاء.'
+                        : 'Geçerli bir https:// veya http:// bağlantısı girin.'}
+                    </span>
+                  </p>
+                )}
+              </div>
             </div>
 
             {/* Bottom Action Bar */}
             <div className="flex items-center justify-end gap-3 border-t border-slate-100 pt-6">
               <button
                 type="button"
-                onClick={() => setIsEditorOpen(false)}
+                onClick={closeFullPageEditor}
                 className="px-6 py-3 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-2xl text-xs font-black transition cursor-pointer"
               >
                 {lang === 'ar' ? 'إلغاء والعودة' : 'İptal'}
@@ -4467,6 +5108,61 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
 
   return (
     <div className="space-y-6 text-start">
+      {/* 👁️ Full-Viewport Customer Storefront Live View & Direct Edit Overlay (Keeps Catalog Table Mounted & Preserves Exact Scroll Offset!) */}
+      {livePreviewProduct && (
+        <div
+          id="admin-customer-storefront-overlay"
+          className="fixed inset-0 z-[9990] bg-slate-100 overflow-y-auto animate-fade-in"
+          dir={lang === 'ar' ? 'rtl' : 'ltr'}
+        >
+          <React.Suspense
+            fallback={
+              <div className="p-16 text-center text-sm font-bold text-slate-500">
+                {lang === 'ar' ? 'جاري تحميل صفحة المنتج كما يراها الزبون...' : 'Müşteri ürün sayfası yükleniyor...'}
+              </div>
+            }
+          >
+            <ProductPage
+              product={livePreviewProduct}
+              lang={lang}
+              addToCart={() => {
+                showToast(
+                  lang === 'ar'
+                    ? '🛒 تمت تجربة الإضافة للسلة بنجاح (وضع معاينة المدير)'
+                    : '🛒 Sepete ekleme testi başarılı (Yönetici Önizleme)',
+                  'info'
+                );
+              }}
+              setPage={() => closeLiveCustomerPreview()}
+              onOpenProductModal={(p) => {
+                if (p) {
+                  setLivePreviewProduct(p);
+                  const overlayEl = document.getElementById('admin-customer-storefront-overlay');
+                  if (overlayEl) overlayEl.scrollTo({ top: 0, behavior: 'smooth' });
+                }
+              }}
+              currentUser={currentUser || ({ id: 'admin', name: 'المدير', email: '', role: 'admin', isAdmin: true } as any)}
+              setCurrentUser={() => {}}
+              isAdminLiveView={true}
+              onCloseAdminLiveView={() => closeLiveCustomerPreview()}
+              onOpenFullAdminEditor={(prod) => {
+                setLivePreviewProduct(null);
+                handleOpenEditor(prod);
+              }}
+              onAdminProductUpdated={(updatedProd) => {
+                setLivePreviewProduct(updatedProd);
+                setProducts((prev) => prev.map((p) => (p.id === updatedProd.id ? updatedProd : p)));
+                showToast(
+                  lang === 'ar'
+                    ? `✅ تم حفظ تعديلات "${updatedProd.nameAr}" من صفحة العرض المباشر!`
+                    : `✅ "${updatedProd.nameTr}" değişiklikleri kaydedildi!`,
+                  'success'
+                );
+              }}
+            />
+          </React.Suspense>
+        </div>
+      )}
       {/* Top Banner & Stats Card */}
       <div className="bg-white border border-slate-200/90 rounded-3xl p-6 shadow-xs space-y-5">
         <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4 border-b border-slate-100 pb-5">
@@ -4654,61 +5350,154 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
         {/* Live Catalog Count & Price Health Explanation Bar */}
         {catalogAuditStats.mainCount > 0 && (
           <div
-            className={`rounded-2xl px-4 py-3 border flex flex-wrap items-center justify-between gap-3 text-start ${
+            className={`rounded-2xl px-4 py-3 border flex flex-col gap-3 text-start ${
               catalogAuditStats.totalZeroPrice === 0
                 ? 'bg-emerald-50/75 border-emerald-200/90 text-emerald-950'
                 : 'bg-amber-50/85 border-amber-200/90 text-amber-950'
             }`}
           >
-            <div className="flex items-start gap-2.5 min-w-0">
-              <div
-                className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 mt-0.5 ${
-                  catalogAuditStats.totalZeroPrice === 0
-                    ? 'bg-emerald-600 text-white'
-                    : 'bg-amber-500 text-white'
-                }`}
-              >
-                <i className={`fas ${catalogAuditStats.totalZeroPrice === 0 ? 'fa-shield-check' : 'fa-triangle-exclamation'} text-xs`}></i>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-start gap-2.5 min-w-0">
+                <div
+                  className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 mt-0.5 ${
+                    catalogAuditStats.totalZeroPrice === 0
+                      ? 'bg-emerald-600 text-white'
+                      : 'bg-amber-500 text-white'
+                  }`}
+                >
+                  <i className={`fas ${catalogAuditStats.totalZeroPrice === 0 ? 'fa-shield-check' : 'fa-triangle-exclamation'} text-xs`}></i>
+                </div>
+                <div className="min-w-0">
+                  <div className="text-xs font-black flex flex-wrap items-center gap-1.5">
+                    <span>
+                      {lang === 'ar'
+                        ? `فحص المنتجات وتوضيح رقم ${catalogAuditStats.mainCount}:`
+                        : `Ürün Denetimi (${catalogAuditStats.mainCount} Ana Ürün):`}
+                    </span>
+                    <span className="font-mono bg-white/80 px-2 py-0.5 rounded-lg border border-emerald-200/80 text-emerald-800 text-[11px]">
+                      {catalogAuditStats.mainCount} + {catalogAuditStats.variantsCount} = {catalogAuditStats.totalSkus}
+                    </span>
+                  </div>
+                  <p className="text-[11px] font-medium mt-0.5 leading-relaxed opacity-90">
+                    {lang === 'ar'
+                      ? catalogAuditStats.totalZeroPrice === 0
+                        ? `جميع أصنافك الـ ${catalogAuditStats.totalSkus} محفوظة بالكامل بدون أي نقص أو خطأ في الأسعار${catalogAuditStats.freeTrialCount > 0 ? ` (بما في ذلك ${catalogAuditStats.freeTrialCount} باقات تجربة مجانية 0 ليرة مفعّلة بشكل نظامي)` : ' (لا يوجد أي منتج بسعر 0)'}. الرقم ${catalogAuditStats.mainCount} هو عدد المنتجات الرئيسية فقط وبداخلها ${catalogAuditStats.variantsCount} متغيرات.`
+                        : `الرقم ${catalogAuditStats.mainCount} هو عدد المنتجات الرئيسية وبداخلها ${catalogAuditStats.variantsCount} متغيرات (الإجمالي ${catalogAuditStats.totalSkus} صنفاً). تنبيه: يوجد ${catalogAuditStats.totalZeroPrice} صنف بسعر 0 بحاجة للمراجعة.`
+                      : catalogAuditStats.totalZeroPrice === 0
+                        ? `Toplam ${catalogAuditStats.totalSkus} çeşidin tamamı eksiksiz ve hatasız kayıtlıdır${catalogAuditStats.freeTrialCount > 0 ? ` (${catalogAuditStats.freeTrialCount} adet ücretsiz deneme paketi hariç)` : ''} (${catalogAuditStats.mainCount} ana ürün + ${catalogAuditStats.variantsCount} varyant).`
+                        : `${catalogAuditStats.mainCount} ana ürün ve ${catalogAuditStats.variantsCount} varyant (toplam ${catalogAuditStats.totalSkus}). Uyarı: ${catalogAuditStats.totalZeroPrice} kalemde fiyat 0 TL.`}
+                  </p>
+                </div>
               </div>
-              <div className="min-w-0">
-                <div className="text-xs font-black flex flex-wrap items-center gap-1.5">
+
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {catalogAuditStats.totalZeroPrice > 0 ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setShowZeroPriceList((prev) => !prev)}
+                      className="text-[11px] font-black px-3 py-1.5 rounded-xl border bg-white hover:bg-amber-100/70 text-amber-900 border-amber-300 transition flex items-center gap-1.5 cursor-pointer shadow-2xs"
+                    >
+                      <i className={`fas ${showZeroPriceList ? 'fa-eye-slash' : 'fa-eye'} text-amber-600`}></i>
+                      <span>
+                        {lang === 'ar'
+                          ? showZeroPriceList
+                            ? 'إخفاء القائمة'
+                            : `كشف الـ ${catalogAuditStats.totalZeroPrice} أصناف (سعر 0)`
+                          : showZeroPriceList
+                            ? 'Listeyi Gizle'
+                            : `${catalogAuditStats.totalZeroPrice} Sıfır Fiyatlıyı Göster`}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const next = !filterZeroPriceOnly;
+                        setFilterZeroPriceOnly(next);
+                        if (next) {
+                          setSelectedCategoryFilter('all');
+                          setSearchQuery('');
+                        }
+                      }}
+                      className={`text-[11px] font-black px-3 py-1.5 rounded-xl border font-mono transition flex items-center gap-1.5 cursor-pointer shadow-2xs ${
+                        filterZeroPriceOnly
+                          ? 'bg-amber-600 text-white border-amber-700'
+                          : 'bg-white text-amber-800 border-amber-300 hover:bg-amber-100/60'
+                      }`}
+                      title={lang === 'ar' ? 'فلترة الجدول لعرض المنتجات التي بسعر 0 فقط' : 'Tabloda sadece 0 fiyatlı ürünleri filtrele'}
+                    >
+                      <i className={`fas ${filterZeroPriceOnly ? 'fa-times-circle' : 'fa-filter'}`}></i>
+                      <span>
+                        {lang === 'ar'
+                          ? filterZeroPriceOnly
+                            ? 'إلغاء فلتر (سعر 0)'
+                            : `⚠️ فلترة الجدول (${catalogAuditStats.totalZeroPrice} بسعر 0)`
+                          : filterZeroPriceOnly
+                            ? 'Filtreyi Kaldır'
+                            : `⚠️ Tabloda Filtrele (${catalogAuditStats.totalZeroPrice})`}
+                      </span>
+                    </button>
+                  </>
+                ) : (
+                  <span className="text-[11px] font-black px-2.5 py-1 rounded-xl border font-mono bg-white text-emerald-700 border-emerald-200">
+                    {lang === 'ar' ? '✓ 0 أخطاء أسعار' : '✓ 0 Fiyat Hatası'}
+                  </span>
+                )}
+              </div>
+            </div>
+
+            {/* Expandable Panel listing the exact zero-price products/variants with one-click Edit */}
+            {showZeroPriceList && catalogAuditStats.zeroPriceItems.length > 0 && (
+              <div className="pt-2.5 border-t border-amber-200/80 space-y-2">
+                <div className="text-[11px] font-black text-amber-900 flex items-center justify-between">
                   <span>
                     {lang === 'ar'
-                      ? `فحص المنتجات وتوضيح رقم ${catalogAuditStats.mainCount}:`
-                      : `Ürün Denetimi (${catalogAuditStats.mainCount} Ana Ürün):`}
+                      ? `قائمة الأصناف التي سعرها 0 ليرة (${catalogAuditStats.zeroPriceItems.length}):`
+                      : `Fiyatı 0 TL Olan Kalemler (${catalogAuditStats.zeroPriceItems.length}):`}
                   </span>
-                  <span className="font-mono bg-white/80 px-2 py-0.5 rounded-lg border border-emerald-200/80 text-emerald-800 text-[11px]">
-                    {catalogAuditStats.mainCount} + {catalogAuditStats.variantsCount} = {catalogAuditStats.totalSkus}
+                  <span className="text-[10px] font-semibold text-amber-700">
+                    {lang === 'ar' ? 'اضغط على أي صنف لفتحه وتعديل سعره مباشرة' : 'Fiyatı düzenlemek için ürüne tıklayın'}
                   </span>
                 </div>
-                <p className="text-[11px] font-medium mt-0.5 leading-relaxed opacity-90">
-                  {lang === 'ar'
-                    ? catalogAuditStats.totalZeroPrice === 0
-                      ? `جميع أصنافك الـ ${catalogAuditStats.totalSkus} محفوظة بالكامل بدون أي نقص أو خطأ في الأسعار (لا يوجد أي منتج بسعر 0). الرقم ${catalogAuditStats.mainCount} هو عدد المنتجات الرئيسية فقط وبداخلها ${catalogAuditStats.variantsCount} متغيرات.`
-                      : `الرقم ${catalogAuditStats.mainCount} هو عدد المنتجات الرئيسية وبداخلها ${catalogAuditStats.variantsCount} متغيرات (الإجمالي ${catalogAuditStats.totalSkus} صنفاً). تنبيه: يوجد ${catalogAuditStats.totalZeroPrice} صنف بسعر 0 بحاجة للمراجعة.`
-                    : catalogAuditStats.totalZeroPrice === 0
-                      ? `Toplam ${catalogAuditStats.totalSkus} çeşidin tamamı eksiksiz ve 0 TL fiyatsız kayıtlıdır (${catalogAuditStats.mainCount} ana ürün + ${catalogAuditStats.variantsCount} varyant).`
-                      : `${catalogAuditStats.mainCount} ana ürün ve ${catalogAuditStats.variantsCount} varyant (toplam ${catalogAuditStats.totalSkus}). Uyarı: ${catalogAuditStats.totalZeroPrice} kalemde fiyat 0 TL.`}
-                </p>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+                  {catalogAuditStats.zeroPriceItems.map((item, idx) => (
+                    <div
+                      key={`${item.product.id}-${item.variantId || idx}`}
+                      className="p-2.5 rounded-xl bg-white border border-amber-200/90 flex items-center justify-between gap-2 shadow-2xs hover:border-amber-400 transition"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-mono text-[10px] font-black px-1.5 py-0.5 rounded bg-amber-100 text-amber-900">
+                            {item.isVariant ? item.variantId : item.product.id}
+                          </span>
+                          <span className="text-[10px] font-bold text-slate-400 truncate">
+                            {item.isVariant ? `(${lang === 'ar' ? 'متغير داخل' : 'Varyant:'} ${item.product.id})` : ''}
+                          </span>
+                        </div>
+                        <div className="text-xs font-black text-slate-800 truncate mt-1" title={lang === 'ar' ? (item.variantNameAr || item.product.nameAr) : (item.variantNameTr || item.product.nameTr)}>
+                          {lang === 'ar'
+                            ? item.isVariant
+                              ? `${item.variantNameAr || item.variantId} — ${item.product.nameAr}`
+                              : item.product.nameAr
+                            : item.isVariant
+                              ? `${item.variantNameTr || item.variantId} — ${item.product.nameTr}`
+                              : item.product.nameTr}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleOpenEditor(item.product)}
+                        className="px-2.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-white text-[11px] font-black shrink-0 flex items-center gap-1 cursor-pointer transition"
+                      >
+                        <i className="fas fa-pen text-[10px]"></i>
+                        <span>{lang === 'ar' ? 'تعديل' : 'Düzenle'}</span>
+                      </button>
+                    </div>
+                  ))}
+                </div>
               </div>
-            </div>
-            <div className="flex items-center gap-2 shrink-0">
-              <span
-                className={`text-[11px] font-black px-2.5 py-1 rounded-xl border font-mono ${
-                  catalogAuditStats.totalZeroPrice === 0
-                    ? 'bg-white text-emerald-700 border-emerald-200'
-                    : 'bg-white text-amber-800 border-amber-300'
-                }`}
-              >
-                {lang === 'ar'
-                  ? catalogAuditStats.totalZeroPrice === 0
-                    ? '✓ 0 أخطاء أسعار'
-                    : `⚠️ ${catalogAuditStats.totalZeroPrice} بسعر 0`
-                  : catalogAuditStats.totalZeroPrice === 0
-                    ? '✓ 0 Fiyat Hatası'
-                    : `⚠️ ${catalogAuditStats.totalZeroPrice} Sıfır Fiyat`}
-              </span>
-            </div>
+            )}
           </div>
         )}
 
@@ -6012,8 +6801,13 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
                             return (
                               <React.Fragment key={prod.id}>
                                 <tr
+                                  id={`admin-prod-row-${prod.id}`}
                                   className={`hover:bg-slate-50/80 transition-colors group ${
-                                    selectedProductIds.has(prod.id) ? 'bg-emerald-50/40' : ''
+                                    highlightedReturnedProductId === prod.id
+                                      ? 'bg-amber-50/90 ring-2 ring-amber-400/70'
+                                      : selectedProductIds.has(prod.id)
+                                        ? 'bg-emerald-50/40'
+                                        : ''
                                   }`}
                                 >
                                 {/* Select Checkbox */}
@@ -6025,9 +6819,41 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
                                     className="w-4 h-4 rounded text-emerald-600 focus:ring-emerald-500 border-slate-300 cursor-pointer"
                                   />
                                 </td>
-                                {/* Thumbnail Image */}
+                                {/* Thumbnail Image (Supports Direct Drag-and-Drop & Click Upload 1200x1200 HD) */}
                                 <td className="px-4 py-3 align-middle">
-                                  <div className="w-12 h-12 rounded-xl bg-slate-100 border border-slate-200 overflow-hidden relative group/img">
+                                  <label
+                                    onClick={(e) => e.stopPropagation()}
+                                    onDragOver={(e) => {
+                                      e.preventDefault();
+                                      e.stopPropagation();
+                                      if (draggingRowImageId !== prod.id) setDraggingRowImageId(prod.id);
+                                    }}
+                                    onDragLeave={(e) => {
+                                      e.preventDefault();
+                                      e.stopPropagation();
+                                      if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+                                        setDraggingRowImageId((cur) => (cur === prod.id ? null : cur));
+                                      }
+                                    }}
+                                    onDrop={async (e) => {
+                                      e.preventDefault();
+                                      e.stopPropagation();
+                                      setDraggingRowImageId(null);
+                                      if (e.dataTransfer?.files && e.dataTransfer.files.length > 0) {
+                                        await handleQuickRowImageUpload(prod, e.dataTransfer.files);
+                                      }
+                                    }}
+                                    title={
+                                      lang === 'ar'
+                                        ? 'اسحب وأفلت صورة المنتج هنا أو اضغط لرفعها وتوحيد مقاسها تلقائياً (1200×1200 HD 1:1)'
+                                        : 'Görseli buraya sürükleyin veya tıklayarak yükleyin (1200×1200 HD)'
+                                    }
+                                    className={`w-12 h-12 rounded-xl bg-slate-100 border overflow-hidden relative group/img block cursor-pointer transition ${
+                                      draggingRowImageId === prod.id
+                                        ? 'border-2 border-dashed border-orange-500 ring-4 ring-orange-500/20 scale-105'
+                                        : 'border-slate-200 hover:border-orange-400'
+                                    }`}
+                                  >
                                     <img
                                       src={
                                         !prod.image || isPlaceholderImage(prod.image)
@@ -6044,12 +6870,34 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
                                         (e.target as HTMLImageElement).src = NO_IMAGE_PLACEHOLDER_SVG;
                                       }}
                                     />
+                                    <div
+                                      className={`absolute inset-0 bg-slate-950/60 flex items-center justify-center text-white text-xs transition ${
+                                        uploadingRowImageId === prod.id || draggingRowImageId === prod.id
+                                          ? 'opacity-100'
+                                          : 'opacity-0 group-hover/img:opacity-100'
+                                      }`}
+                                    >
+                                      <i className={`fas ${uploadingRowImageId === prod.id ? 'fa-spinner fa-spin text-amber-400' : 'fa-camera text-amber-300'}`}></i>
+                                    </div>
+                                    <input
+                                      type="file"
+                                      accept="image/*"
+                                      multiple
+                                      className="hidden"
+                                      disabled={uploadingRowImageId === prod.id}
+                                      onChange={async (e) => {
+                                        if (e.target.files && e.target.files.length > 0) {
+                                          await handleQuickRowImageUpload(prod, e.target.files);
+                                        }
+                                        e.target.value = '';
+                                      }}
+                                    />
                                     {prod.aiImageStatus === 'approved' && (
-                                      <span className="absolute bottom-0.5 right-0.5 bg-emerald-500 text-white text-[11px] px-1 rounded-sm font-bold">
+                                      <span className="absolute bottom-0.5 right-0.5 bg-emerald-500 text-white text-[11px] px-1 rounded-sm font-bold pointer-events-none">
                                         AI
                                       </span>
                                     )}
-                                  </div>
+                                  </label>
                                 </td>
 
                                 {/* Product Name & Subcategory */}
@@ -6110,20 +6958,55 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
 
                                 {/* Wholesale / Cost Price */}
                                 <td className="px-4 py-3 align-middle">
-                                  {prod.costPriceTRY ? (
-                                    <div>
-                                      <span dir="ltr" className="font-mono font-bold text-slate-700 text-xs inline-block">
-                                        {prod.costPriceTRY.toLocaleString('en-US')} ₺
-                                      </span>
-                                      {prod.supplier1Name && (
-                                        <p className="text-[10px] text-slate-400 truncate max-w-[100px]" title={prod.supplier1Name}>
-                                          {prod.supplier1Name}
-                                        </p>
-                                      )}
-                                    </div>
-                                  ) : (
-                                    <span className="text-[10px] text-slate-400 font-medium">-</span>
-                                  )}
+                                  {(() => {
+                                    const fin = getProductFinancialAnalysis(prod, usdRate || liveUsdRate);
+                                    const variantCosts = Array.isArray(prod.variants)
+                                      ? prod.variants
+                                          .map((v) => Number(v.costPriceTRY || v.supplierTurmatsanCostTRY || v.supplierSentezCostTRY || v.supplierToramanCostTRY || 0))
+                                          .filter((c) => Number.isFinite(c) && c > 0)
+                                      : [];
+                                    const minVariantCost = variantCosts.length > 0 ? Math.min(...variantCosts) : 0;
+                                    const displayCost = fin.cheapestCost && fin.cheapestCost > 0
+                                      ? fin.cheapestCost
+                                      : (Number(prod.costPriceTRY) > 0 ? Number(prod.costPriceTRY) : minVariantCost);
+                                    const isFromVariantsOnly = !(fin.cheapestCost && fin.cheapestCost > 0) && !(Number(prod.costPriceTRY) > 0) && minVariantCost > 0;
+                                    const supplierLabel = fin.cheapestSupplierName || prod.supplier1Name || prod.supplier || '';
+
+                                    if (displayCost > 0) {
+                                      return (
+                                        <button
+                                          type="button"
+                                          onClick={() => handleOpenEditor(prod)}
+                                          className="text-start group cursor-pointer hover:bg-amber-50 rounded-lg px-1.5 py-1 -mx-1.5 transition"
+                                          title={lang === 'ar' ? 'اضغط لتعديل أسعار الموردين والتكلفة' : 'Tedarikçi fiyatlarını düzenle'}
+                                        >
+                                          <div dir="ltr" className="font-mono font-bold text-slate-800 group-hover:text-amber-700 text-xs inline-flex items-center gap-1">
+                                            {isFromVariantsOnly && <span className="text-[9px] text-indigo-600 font-sans">{lang === 'ar' ? 'من' : 'min'}</span>}
+                                            <span>{Math.round(displayCost).toLocaleString('en-US')} ₺</span>
+                                          </div>
+                                          {supplierLabel ? (
+                                            <p className="text-[10px] text-emerald-700 font-bold truncate max-w-[120px]" title={supplierLabel}>
+                                              {supplierLabel}
+                                            </p>
+                                          ) : isFromVariantsOnly ? (
+                                            <p className="text-[10px] text-indigo-600 font-semibold">
+                                              {lang === 'ar' ? `تكلفة ${variantCosts.length} خيارات` : `${variantCosts.length} varyant`}
+                                            </p>
+                                          ) : null}
+                                        </button>
+                                      );
+                                    }
+                                    return (
+                                      <button
+                                        type="button"
+                                        onClick={() => handleOpenEditor(prod)}
+                                        className="text-[10px] text-amber-700 hover:text-amber-900 bg-amber-50 hover:bg-amber-100 border border-amber-200 px-2 py-1 rounded-md font-bold cursor-pointer transition"
+                                        title={lang === 'ar' ? 'اضغط لإضافة سعر المورد لهذا المنتج' : 'Tedarikçi fiyatı ekle'}
+                                      >
+                                        + {lang === 'ar' ? 'أضف مورد' : 'Maliyet'}
+                                      </button>
+                                    );
+                                  })()}
                                 </td>
 
                                 {/* Stock Status */}
@@ -6214,7 +7097,7 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
 
                                     {/* View & Edit on Customer Store Page Button (Replaces Duplicate Button) */}
                                     <button
-                                      onClick={() => setLivePreviewProduct(prod)}
+                                      onClick={() => openLiveCustomerPreview(prod)}
                                       className="p-2 bg-orange-50 hover:bg-orange-500 text-orange-600 hover:text-white border border-orange-200/80 rounded-xl text-xs transition cursor-pointer shadow-2xs"
                                       title={lang === 'ar' ? 'عرض المنتج كما يراه الزبون في المتجر مع التعديل المباشر' : 'Müşteri Görünümünde Aç ve Canlı Düzenle'}
                                     >
@@ -6979,13 +7862,22 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
                     <input
                       type="text"
                       value={formImage}
-                      onChange={(e) => setFormImage(e.target.value)}
+                      onChange={(e) => {
+                        const v = e.target.value;
+                        setFormImage(v);
+                        setFormImages((prev) => {
+                          if (prev.length === 0) return v.trim() ? [v] : [];
+                          const next = [...prev];
+                          next[0] = v;
+                          return next;
+                        });
+                      }}
                       placeholder="https://res.cloudinary.com/..."
                       className="flex-1 border border-slate-200 rounded-xl p-2.5 text-xs font-mono focus:border-emerald-500 focus:outline-hidden"
                     />
                     <label className="px-4 py-2.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold flex items-center gap-2 cursor-pointer shrink-0 transition shadow-xs">
                       <i className={`fas ${isUploadingImage ? 'fa-spinner fa-spin text-amber-400' : 'fa-cloud-arrow-up text-amber-400'}`}></i>
-                      <span>{lang === 'ar' ? 'استبدال / رفع صورة' : 'Görsel Yükle'}</span>
+                      <span>{lang === 'ar' ? 'استبدال / رفع رئيسية' : 'Ana Görsel Yükle'}</span>
                       <input
                         type="file"
                         accept="image/*"
@@ -6998,22 +7890,7 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
                     </label>
                   </div>
 
-                  {formImage && (
-                    <div className="flex items-center gap-3 p-3 bg-slate-50 rounded-2xl border border-slate-200">
-                      <img
-                        src={getOptimizedImageUrl(formImage, { width: 120, height: 120, quality: 'auto' })}
-                        alt="Preview"
-                        className="w-16 h-16 object-cover rounded-xl border border-slate-300 shrink-0"
-                       loading="lazy" decoding="async" width={64} height={64}/>
-                      <div className="text-[11px] text-slate-500 overflow-hidden space-y-1">
-                        <p className="font-bold text-slate-800">{lang === 'ar' ? 'معاينة الصورة المعتمدة:' : 'Onaylı Görsel Önizleme:'}</p>
-                        <p className="truncate font-mono">{formImage}</p>
-                        <span className="inline-block px-2 py-0.5 bg-emerald-100 text-emerald-800 rounded text-[10px] font-bold">
-                          ⚡ Cloudinary WebP Auto-Compress
-                        </span>
-                      </div>
-                    </div>
-                  )}
+                  {renderMultiGallerySection(true)}
 
                   {(formQuantityVariantsInfo.hasQuantityVariants || formQuantitySiblings.length > 0 || formSameModelSiblings.length > 0) && (
                     <div className="p-3 bg-emerald-50/80 border border-emerald-200 rounded-2xl space-y-2 text-[11px]">

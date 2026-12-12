@@ -85,7 +85,7 @@ export const OFFICIAL_UMBRELLAS: UmbrellaGroup[] = [
     shortNameAr: 'الوكالة الرقمية والتصميم والتسويق',
     shortNameTr: 'Dijital Ajans & Web',
     icon: 'fa-laptop-code',
-    catIds: [27, 1]
+    catIds: [27, 23, 1]
   },
   {
     id: 'umbrella8',
@@ -109,7 +109,7 @@ export const CATEGORIES: Category[] = [
   { id: 3, umbrellaId: 1, umbrellaNameAr: "اللوحات الإعلانية والطباعة الكبرى", umbrellaNameTr: "Tabelalar, Vinil, Folyo & UV", nameAr: "لواصق البلور والفينيل", nameTr: "Cam Folyo, Sticker ve Bas-Kes", nameEn: "Window Graphics, Vinyl & Die-Cut Stickers", icon: "fa-sticky-note" },
   { id: 4, umbrellaId: 1, umbrellaNameAr: "اللوحات الإعلانية والطباعة الكبرى", umbrellaNameTr: "Tabelalar, Vinil, Folyo & UV", nameAr: "طباعة الألواح الصلبة (UV)", nameTr: "Dekota, Pleksi ve Sert Zemin UV Baskı", nameEn: "Rigid Board UV Print (Forex, Acrylic, Composite, Magnet)", icon: "fa-layer-group" },
   { id: 7, umbrellaId: 1, umbrellaNameAr: "اللوحات الإعلانية والطباعة الكبرى", umbrellaNameTr: "Tabelalar, Vinil, Folyo & UV", nameAr: "ورق الجدران والكانفاس والبوسترات", nameTr: "Billboard, Duvar Kağıdı ve Kanvas Tablo", nameEn: "Billboards, Custom Wallpaper & Canvas Prints", icon: "fa-image" },
-  { id: 26, umbrellaId: 1, umbrellaNameAr: "اللوحات الإعلانية والطباعة الكبرى", umbrellaNameTr: "Tabelalar, Vinil, Folyo & UV", nameAr: "خدمات التركيب والصيانة الميدانية", nameTr: "Montaj, Uygulama ve Bakım Hizmetleri", nameEn: "Field Installation & Maintenance Services", icon: "fa-tools" },
+  { id: 26, umbrellaId: 1, umbrellaNameAr: "اللوحات الإعلانية والطباعة الكبرى", umbrellaNameTr: "Tabelalar, Vinil, Folyo & UV", nameAr: "خدمات التركيب والتطبيق الميداني", nameTr: "Montaj, Uygulama ve Bakım Hizmetleri", nameEn: "Field Installation & Maintenance Services", icon: "fa-tools" },
 
   // --- المظلة 2: ستاندات العرض والرايات الإعلانية (Bayrak ve Stand Sistemleri) ---
   { id: 5, umbrellaId: 2, umbrellaNameAr: "ستاندات العرض والرايات الإعلانية", umbrellaNameTr: "Bayrak ve Stand Sistemleri", nameAr: "أعلام الريشة والشاطئ", nameTr: "Yelken ve Plaj Bayrağı (Olta Bayrak)", nameEn: "Feather & Beach Sail Flags", icon: "fa-flag" },
@@ -154,7 +154,8 @@ export const CATEGORIES: Category[] = [
 
   // --- المظلة 7: الوكالة الرقمية وتطوير المواقع والتصميم والتسويق (Dijital Ajans, Web & Tasarım) ---
   { id: 27, umbrellaId: 7, umbrellaNameAr: "الوكالة الرقمية وتطوير المواقع والتصميم والتسويق", umbrellaNameTr: "Dijital Ajans, Web & Tasarım", nameAr: "الخدمات البرمجية والمواقع", nameTr: "Web Tasarım ve Yazılım Hizmetleri", nameEn: "Software, E-Commerce & Web Development", icon: "fa-laptop-code" },
-  { id: 1, umbrellaId: 7, umbrellaNameAr: "الوكالة الرقمية وتطوير المواقع والتصميم والتسويق", umbrellaNameTr: "Dijital Ajans, Web & Tasarım", nameAr: "خدمات التصميم والتسويق الرقمي", nameTr: "Grafik Tasarım ve Dijital Pazarlama", nameEn: "Graphic Design & Digital Marketing", icon: "fa-pen-nib" },
+  { id: 23, umbrellaId: 7, umbrellaNameAr: "الوكالة الرقمية وتطوير المواقع والتصميم والتسويق", umbrellaNameTr: "Dijital Ajans, Web & Tasarım", nameAr: "خدمات التصميم الغرافيكي", nameTr: "Grafik Tasarım ve Kurumsal Kimlik", nameEn: "Graphic Design & Brand Identity", icon: "fa-pen-nib" },
+  { id: 1, umbrellaId: 7, umbrellaNameAr: "الوكالة الرقمية وتطوير المواقع والتصميم والتسويق", umbrellaNameTr: "Dijital Ajans, Web & Tasarım", nameAr: "التسويق الرقمي وإدارة الحملات", nameTr: "Dijital Pazarlama, SEO ve Reklam Yönetimi", nameEn: "Digital Marketing, SEO & Ad Campaigns", icon: "fa-bullhorn" },
 
   // --- المظلة 8: التصوير الفوتوغرافي والإنتاج المرئي والألبومات (Fotoğrafçılık, Video & Albüm) ---
   { id: 24, umbrellaId: 8, umbrellaNameAr: "التصوير الفوتوغرافي والإنتاج المرئي والألبومات", umbrellaNameTr: "Fotoğrafçılık, Video & Albüm", nameAr: "التصوير الفوتوغرافي والإنتاج المرئي والألبومات", nameTr: "Fotoğrafçılık, Video & Albüm", nameEn: "Photography, Video Production & Photo Albums", icon: "fa-camera" }
@@ -889,63 +890,7 @@ export const LEGACY_PRODUCTS_BACKUP: Product[] = [];
   { id: "MDF-PRINT", catId: 25, nameAr: "لوحة خشب MDF", nameTr: "MDF Tablo", descAr: "جاهزة للتعليق! طباعة الصور مباشرة على خشب MDF.", descTr: "MDF üzerine direkt fotoğraf baskısı.", image: "https://images.unsplash.com/photo-1513519245088-0e12902e5a38?auto=format&fit=crop&w=600&q=80", pricingMode: 'area' },
   { id: "RETAIL", catId: 25, nameAr: "معدات تصوير", nameTr: "Ekipman", descAr: "كل ما يحتاجه المصور! كروت ذاكرة، بطاريات، وحقائب.", descTr: "Hafıza kartı, pil ve kamera aksesuarları.", image: "https://images.unsplash.com/photo-1516035069371-29a1b244cc32?auto=format&fit=crop&w=600&q=80", pricingMode: 'unit' },
 
-  // --- 26. Montaj Hizmetleri (UPDATED) ---
-  { 
-      id: "SERV-TAB-MAIN", catId: 26, 
-      nameAr: "تركيب لوحات إعلانية (الرئيسي)", nameTr: "Tabela Montaj Hizmetleri", 
-      descAr: "ورشتنا جاهزة لتركيب كل أنواع الأرمات (أحرف بارزة، لايت بوكس، فلكس). منطلع رافعات (ونش) للأماكن العالية، ومنضمنلك تثبيت متين وتوصيلات كهرباء آمنة 100%.", 
-      descTr: "Tabela Montajı, تركيب قارمة, صيانة أرمات, Reklam Montaj",
-      image: "https://images.unsplash.com/photo-1541888946425-d81bb19240f5?auto=format&fit=crop&w=600&q=80", pricingMode: 'unit', note: "حسب الطلب",
-      variants: [
-          { id: "SERV-TAB-STD", nameAr: "تركيب أرمة محل (ارتفاع عادي)", nameTr: "Tabela Montajı (Vinçsiz)", pricingMode: 'unit', descAr: "تركيب أرمة محل عادية (بدون رافعة). شامل البراغي والتوصيل الكهربائي القريب.", descTr: "Tabela Ustası, تركيب لوحة" },
-          { id: "SERV-TAB-COMP", nameAr: "تركيب حروف وكومبوزيت", nameTr: "Kompozit ve Harf Montajı", pricingMode: 'area', descAr: "تركيب أرمة حروف أو واجهة كومبوزيت.", descTr: "Cephe Kaplama, واجهات محلات" }
-      ]
-  },
-  { 
-      id: "SERV-FOL-MAIN", catId: 26, 
-      nameAr: "تركيب وتلصيق فينيل (الرئيسي)", nameTr: "Folyo ve Sticker Uygulama", 
-      descAr: "لصق فينيل وفيميه عالمسطرة! فنيين محترفين بيطبقوا الفينيل عواجهات المحلات والقزاز بدون ولا فقاعة هواء.", 
-      descTr: "Folyo Uygulama, Folyo Kaplama, لصق فيميه, تركيب ستيكر",
-      image: "https://images.unsplash.com/photo-1504913659239-6abc776ec036?auto=format&fit=crop&w=600&q=80", pricingMode: 'area', note: "حسب الطلب",
-      variants: [
-          { id: "SERV-FOL-M2", nameAr: "تطبيق فينيل عالزجاج (بالمتر)", nameTr: "Cam Giydirme İşçiliği (m²)", pricingMode: 'area', descAr: "أجرة تفريغ ولصق الفينيل عالمتر (للمساحات فوق 10 متر).", descTr: "One Way Vision Montaj, لصق واجهات" }
-      ]
-  },
-  { 
-      id: "SERV-WALL", catId: 26, 
-      nameAr: "تركيب ورق جدران (بالمتر)", nameTr: "Duvar Kağıdı Uygulama", 
-      descAr: "تركيب ورق جدران بدقة عالية. منضمنلك الرسمة تركب ع الرسمة بالميليمتر، والزوايا تكون \"موس\".", 
-      descTr: "Duvar Kağıdı Ustası, Duvar Kağıdı, تركيب ورق جدران, معلم ورق",
-      image: "https://images.unsplash.com/photo-1620619767323-b95a89183081?auto=format&fit=crop&w=600&q=80", pricingMode: 'area', note: "غراء مشمول"
-  },
-  { 
-      id: "SERV-CAR-PART", catId: 26, 
-      nameAr: "لصق ستيكر سيارات (جزئي)", nameTr: "Araç Sticker Uygulama", 
-      descAr: "تركيب إعلانات وستيكرات عالسيارات بمهارة. منستخدم فينيل خاص ما بيترك أثر ولا بينزع بوية السيارة.", 
-      descTr: "Araç Giydirme Montaj, Araç Yazı, سيارة إعلان, Sticker Uygulama",
-      image: "https://images.unsplash.com/photo-1617788138017-80ad40651399?auto=format&fit=crop&w=600&q=80", pricingMode: 'unit', note: "حسب السيارة"
-  },
-  { 
-      id: "SERV-MAINT", catId: 26, 
-      nameAr: "صيانة أرمات (كشفية وإصلاح)", nameTr: "Tabela Bakım ve Servis", 
-      descAr: "صيانة وتجديد الأرمات القديمة. تغيير ترانسات، ليد، أو واجهات فلكس. منرجعلك الأرمة وكأنها جديدة.", 
-      descTr: "Tabela Tamiri, Tabela Tamir, صيانة لوحات, تغيير ليد",
-      image: "https://images.unsplash.com/photo-1581092921461-eab62e97a782?auto=format&fit=crop&w=600&q=80", pricingMode: 'unit', note: "قطع الغيار منفصلة"
-  },
-  { 
-      id: "SERV-DEC-M2", catId: 26, 
-      nameAr: "تركيب بديل رخام/خشب (بالمتر)", nameTr: "Duvar Paneli Montajı (m²)", 
-      descAr: "أجرة التركيب للمتر المربع (للواجهات الكبيرة). شامل السيليكون والمواد اللاصقة.", 
-      descTr: "Panel Montaj Ustası, Dekorasyon Montaj, تركيب ديكور",
-      image: "https://images.unsplash.com/photo-1600585154340-be6161a56a0c?auto=format&fit=crop&w=600&q=80", pricingMode: 'area', note: "سيليكون مشمول"
-  },
-  { 
-      id: "SERV-DEC-TV", catId: 26, 
-      nameAr: "تركيب خلفية تلفزيون (مقطوعية)", nameTr: "TV Ünitesi Uygulama (Paket)", 
-      descAr: "أجرة تركيب واجهة تلفزيون قياسية (مثلاً 3 متر عرض)، شاملة تركيب الألواح، الإضاءة المخفية، والكهرباء.", 
-      descTr: "TV Arkası Dekor, خلفية شاشة, بديل رخام",
-      image: "https://images.unsplash.com/photo-1595428774223-ef52624120d2?auto=format&fit=crop&w=600&q=80", pricingMode: 'unit', note: "أجرة يد فقط"
-  },
+  // --- 26. خدمات التركيب والتطبيق الميداني (Loaded live from Firestore: 13 SERV-* services) ---
 
   // --- 27. الخدمات البرمجية والحلول الرقمية (Yazılım ve Dijital Hizmetler) ---
   {

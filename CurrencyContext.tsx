@@ -53,7 +53,7 @@ interface CurrencyContextType {
 const DEFAULT_RATES: ExchangeRates = {
   usdToTry: 34.00,
   eurToTry: 37.00,
-  tryToSyp: 380,
+  tryToSyp: 2.38,
   isLive: false,
   lastUpdated: '',
   isOfflineFallback: true,
@@ -63,7 +63,7 @@ const DEFAULT_SETTINGS: CurrencySettings = {
   isManualOverride: false,
   manualUsdToTry: 34.50,
   manualEurToTry: 37.80,
-  manualTryToSyp: 380,
+  manualTryToSyp: 2.38,
   visibleCurrencies: {
     TRY: true,
     USD: true,
@@ -82,13 +82,13 @@ const CurrencyContext = createContext<CurrencyContextType>({
   formatPriceVal: (p) => ({ amount: Math.round(p), formatted: `${Math.round(p).toLocaleString('en-US')} TL`, symbol: 'TL', currency: 'TRY' }),
   usdToTry: 34.00,
   eurToTry: 37.00,
-  tryToSyp: 380,
+  tryToSyp: 2.38,
   isLive: false,
   refetchRates: async () => {},
   isManualOverride: false,
   manualUsdToTry: 34.50,
   manualEurToTry: 37.80,
-  manualTryToSyp: 380,
+  manualTryToSyp: 2.38,
   visibleCurrencies: { TRY: true, USD: true, EUR: true, SYP: false },
   updateCurrencySettings: () => {},
 });
@@ -106,6 +106,72 @@ const sanitizeSettings = (raw: any): CurrencySettings => ({
   }
 });
 
+const EUROZONE_TIMEZONES = new Set([
+  'europe/berlin', 'europe/busingen', 'europe/paris', 'europe/amsterdam',
+  'europe/brussels', 'europe/vienna', 'europe/madrid', 'europe/rome',
+  'europe/athens', 'europe/lisbon', 'europe/dublin', 'europe/helsinki',
+  'europe/luxembourg', 'europe/bratislava', 'europe/ljubljana', 'europe/tallinn',
+  'europe/riga', 'europe/vilnius', 'europe/malta', 'europe/nicosia',
+  'europe/zagreb', 'atlantic/canary', 'atlantic/madeira', 'atlantic/azores',
+]);
+
+const EUROZONE_REGIONS = new Set([
+  'DE', 'AT', 'FR', 'NL', 'BE', 'ES', 'IT', 'PT', 'IE', 'FI',
+  'GR', 'LU', 'SK', 'SI', 'EE', 'LV', 'LT', 'MT', 'CY', 'HR',
+]);
+
+export function detectDeviceCurrency(visible: VisibleCurrencies): CurrencyCode {
+  if (typeof window === 'undefined' || typeof navigator === 'undefined') return 'TRY';
+
+  try {
+    const tz = (Intl.DateTimeFormat().resolvedOptions().timeZone || '').toLowerCase();
+    const locales: string[] = [];
+    if (Array.isArray(navigator.languages)) locales.push(...navigator.languages);
+    if (typeof navigator.language === 'string') locales.push(navigator.language);
+
+    const regions = locales
+      .map((loc) => {
+        const parts = String(loc || '').split(/[-_]/);
+        return parts.length > 1 ? parts[parts.length - 1].toUpperCase() : '';
+      })
+      .filter(Boolean);
+    const primaryLang = (locales[0] || '').toLowerCase().split(/[-_]/)[0];
+
+    // 1. Turkey -> TRY
+    if (tz === 'europe/istanbul' || tz === 'asia/istanbul' || regions.includes('TR') || primaryLang === 'tr') {
+      return 'TRY';
+    }
+
+    // 2. Germany & Eurozone -> EUR
+    if (
+      EUROZONE_TIMEZONES.has(tz) ||
+      regions.some((r) => EUROZONE_REGIONS.has(r)) ||
+      primaryLang === 'de' ||
+      primaryLang === 'nl' ||
+      primaryLang === 'it'
+    ) {
+      if (visible.EUR) return 'EUR';
+      if (visible.USD) return 'USD';
+      return 'TRY';
+    }
+
+    // 3. Syria -> SYP (only if enabled by Admin), else USD
+    if (tz === 'asia/damascus' || regions.includes('SY')) {
+      if (visible.SYP) return 'SYP';
+      if (visible.USD) return 'USD';
+      return 'TRY';
+    }
+
+    // 4. Rest of the world (USA, UK, Gulf, Canada, Europe non-Euro, etc.) -> USD
+    if (tz || locales.length > 0) {
+      if (visible.USD) return 'USD';
+      if (visible.EUR) return 'EUR';
+    }
+  } catch (_) {}
+
+  return 'TRY';
+}
+
 export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [settings, setSettings] = useState<CurrencySettings>(() => {
     try {
@@ -121,11 +187,11 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     try {
       const saved = localStorage.getItem('alaa_currency');
       if (saved === 'USD' || saved === 'EUR' || saved === 'TRY' || saved === 'SYP') {
-        if (saved === 'SYP' && !settings.visibleCurrencies.SYP) return 'TRY';
+        if (saved === 'SYP' && !settings.visibleCurrencies.SYP) return detectDeviceCurrency(settings.visibleCurrencies);
         return saved;
       }
     } catch (_) {}
-    return 'TRY';
+    return detectDeviceCurrency(settings.visibleCurrencies);
   });
 
   const [liveRates, setLiveRates] = useState<ExchangeRates>(DEFAULT_RATES);
@@ -212,10 +278,15 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       if (res.ok) {
         const data = await res.json();
         if (data.success && data.usdToTry && data.eurToTry) {
+          const parsedSyp = Number(data.tryToSyp);
+          const normalizedSyp =
+            parsedSyp > 0
+              ? (parsedSyp < 50 ? Number(parsedSyp.toFixed(2)) : Math.round(parsedSyp))
+              : 2.38;
           setLiveRates({
             usdToTry: data.usdToTry,
             eurToTry: data.eurToTry,
-            tryToSyp: Number(data.tryToSyp) > 0 ? Math.round(Number(data.tryToSyp)) : 380,
+            tryToSyp: normalizedSyp,
             isLive: true,
             lastUpdated: new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }),
             isOfflineFallback: false,
@@ -230,7 +301,7 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       setLiveRates({
         usdToTry: 34.20,
         eurToTry: 37.30,
-        tryToSyp: 380,
+        tryToSyp: 2.38,
         isLive: false,
         lastUpdated: new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }),
         isOfflineFallback: true,
@@ -254,8 +325,8 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     : (liveRates.eurToTry || 37.00);
 
   const effectiveTryToSyp = settings.isManualOverride
-    ? (settings.manualTryToSyp || 380)
-    : (liveRates.tryToSyp || 380);
+    ? (settings.manualTryToSyp || 2.38)
+    : (liveRates.tryToSyp || 2.38);
 
   const effectiveRates: ExchangeRates = {
     usdToTry: effectiveUsdToTry,
@@ -290,10 +361,14 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     }
 
     if (currency === 'SYP' && settings.visibleCurrencies.SYP) {
-      const converted = Math.round(raw * (effectiveTryToSyp || 380));
+      const rawConv = raw * (effectiveTryToSyp || 2.38);
+      const converted = rawConv >= 100 ? Math.round(rawConv) : Number(rawConv.toFixed(2));
+      const formattedNum = rawConv >= 100
+        ? converted.toLocaleString('en-US')
+        : converted.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
       return {
         amount: converted,
-        formatted: `${converted.toLocaleString('en-US')} ل.س`,
+        formatted: `${formattedNum} ل.س`,
         symbol: 'ل.س',
         currency: 'SYP' as CurrencyCode
       };

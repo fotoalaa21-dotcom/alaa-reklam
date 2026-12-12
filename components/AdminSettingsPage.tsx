@@ -64,6 +64,7 @@ export interface VerificationResult {
   status: 'idle' | 'checking' | 'active' | 'inactive' | 'error';
   latency?: number;
   message?: string;
+  isLiveTested?: boolean;
 }
 
 export const SETTINGS_COLLECTION = 'settings';
@@ -236,7 +237,15 @@ export const AdminSettingsPage: React.FC<AdminSettingsPageProps> = ({ lang, show
       }
     });
 
-    setVerificationMap(prev => ({ ...initialMap, ...prev }));
+    setVerificationMap(prev => {
+      const next: Record<string, VerificationResult> = { ...initialMap };
+      Object.keys(prev).forEach((k) => {
+        if (prev[k]?.status === 'checking' || prev[k]?.isLiveTested) {
+          next[k] = prev[k];
+        }
+      });
+      return next;
+    });
   }, [formData, secretsStatus, isAr]);
 
   const handleChange = (key: keyof EnvApiKeysSettings, val: string) => {
@@ -244,8 +253,8 @@ export const AdminSettingsPage: React.FC<AdminSettingsPageProps> = ({ lang, show
       ...prev,
       [key]: val
     }));
-    // Live update status bulb
-    if (val.trim()) {
+    // Live update status bulb (preserving server-encrypted secret status when left blank)
+    if (val.trim() || (isKeySecret(key) && secretsStatus[key]?.configured)) {
       setVerificationMap(prev => ({
         ...prev,
         [key]: { status: 'active', message: isAr ? 'مهيأ وجاهز' : 'Hazır' }
@@ -325,6 +334,7 @@ export const AdminSettingsPage: React.FC<AdminSettingsPageProps> = ({ lang, show
           [keyName]: {
             status: 'active',
             latency: data.latency,
+            isLiveTested: true,
             message: data.message || (isAr ? 'الخدمة نشطة وشغالة بنجاح ✅' : 'Hizmet Aktif ✅')
           }
         }));
@@ -335,6 +345,7 @@ export const AdminSettingsPage: React.FC<AdminSettingsPageProps> = ({ lang, show
           [keyName]: {
             status: 'inactive',
             latency: data.latency,
+            isLiveTested: true,
             message: data.message || (isAr ? 'الخدمة متوقفة أو المفتاح مرفوض ❌' : 'Bağlantı Başarısız ❌')
           }
         }));

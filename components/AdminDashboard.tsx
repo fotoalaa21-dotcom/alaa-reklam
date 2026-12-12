@@ -645,6 +645,35 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
   const [requestedMasterSubTab, setRequestedMasterSubTab] = useState<MasterSettingsSubTabId | null>(null);
   const [requestedMasterSubTabTick, setRequestedMasterSubTabTick] = useState(0);
   const [requestedPurgeOpenTick, setRequestedPurgeOpenTick] = useState(0);
+  const [tabRefreshVersion, setTabRefreshVersion] = useState(0);
+  const [isRefreshingTab, setIsRefreshingTab] = useState(false);
+  const tabRefreshTimerRef = React.useRef<number | null>(null);
+
+  React.useEffect(() => {
+    return () => {
+      if (tabRefreshTimerRef.current !== null) {
+        window.clearTimeout(tabRefreshTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleRefreshCurrentTab = () => {
+    if (isRefreshingTab) return;
+    setIsRefreshingTab(true);
+    setTabRefreshVersion((v) => v + 1);
+    window.dispatchEvent(new CustomEvent('alaa-admin-tab-refresh', { detail: { tab: activeTab } }));
+    getUsersFromFirestore()
+      .then((fetchedUsers) => setUsers(fetchedUsers))
+      .catch(() => {});
+    if (tabRefreshTimerRef.current !== null) {
+      window.clearTimeout(tabRefreshTimerRef.current);
+    }
+    tabRefreshTimerRef.current = window.setTimeout(() => {
+      setIsRefreshingTab(false);
+      tabRefreshTimerRef.current = null;
+    }, 550);
+    showToast(lang === 'ar' ? 'تم تحديث الصفحة الحالية بنجاح ✓' : 'Mevcut sayfa yenilendi ✓', 'success');
+  };
 
   // States for Invoices & Complaints Management
   const [invoiceSearchQuery, setInvoiceSearchQuery] = useState('');
@@ -4188,6 +4217,17 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
             </div>
 
             <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={handleRefreshCurrentTab}
+                disabled={isRefreshingTab}
+                className="h-9 px-2.5 rounded-lg bg-zinc-50 hover:bg-zinc-100 border border-zinc-200/80 text-zinc-700 hover:text-zinc-950 flex items-center gap-1.5 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/40 disabled:opacity-70"
+                title={lang === 'ar' ? 'تحديث القسم الحالي بدون إعادة تحميل الموقع' : 'Mevcut Sayfayı Yenile'}
+              >
+                <i className={`fas fa-sync-alt text-[11px] text-orange-600 ${isRefreshingTab ? 'animate-spin' : ''}`}></i>
+                <span className="hidden sm:inline">{lang === 'ar' ? 'تحديث' : 'Yenile'}</span>
+              </button>
+
               <React.Suspense fallback={<div className="w-9 h-9 rounded-lg bg-zinc-50 border border-zinc-200/80 flex items-center justify-center text-zinc-400"><i className="fas fa-bell text-xs"></i></div>}>
                 <AdminNotificationCenter 
                   orders={orders} 
@@ -4250,14 +4290,26 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
                 <i className={`fas ${lang === 'ar' ? 'fa-arrow-right' : 'fa-arrow-left'} text-xs text-zinc-500`}></i>
                 <span>{lang === 'ar' ? 'الرئيسية' : 'Ana Panel'}</span>
               </button>
-              <button
-                type="button"
-                onClick={() => setIsMobileSidebarOpen(true)}
-                className="inline-flex items-center gap-1.5 text-xs font-semibold text-orange-800 bg-orange-50 hover:bg-orange-100 border border-orange-200/80 px-3 py-1.5 rounded-xl transition-colors cursor-pointer whitespace-nowrap"
-              >
-                <i className="fas fa-bars text-xs"></i>
-                <span>{lang === 'ar' ? 'القائمة الإدارية' : 'Menü'}</span>
-              </button>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={handleRefreshCurrentTab}
+                  disabled={isRefreshingTab}
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-zinc-700 bg-zinc-100 hover:bg-zinc-200 px-2.5 py-1.5 rounded-xl transition-colors cursor-pointer whitespace-nowrap"
+                  title={lang === 'ar' ? 'تحديث القسم الحالي' : 'Yenile'}
+                >
+                  <i className={`fas fa-sync-alt text-[11px] text-orange-600 ${isRefreshingTab ? 'animate-spin' : ''}`}></i>
+                  <span>{lang === 'ar' ? 'تحديث' : 'Yenile'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsMobileSidebarOpen(true)}
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-orange-800 bg-orange-50 hover:bg-orange-100 border border-orange-200/80 px-3 py-1.5 rounded-xl transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <i className="fas fa-bars text-xs"></i>
+                  <span>{lang === 'ar' ? 'القائمة الإدارية' : 'Menü'}</span>
+                </button>
+              </div>
             </div>
           )}
 
@@ -4305,7 +4357,7 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
           </div>
         </div>
       ) : (
-        <>
+        <React.Fragment key={tabRefreshVersion}>
           {/* WORKSHOP & PRINT PIPELINE KANBAN BOARD */}
           {activeTab === 'kanban' && (
             <AdminTabErrorBoundary tabName="kanban">
@@ -7157,7 +7209,7 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
            {activeTab === 'brand_studio' && (
             <AdminTabErrorBoundary tabName="brand_studio">
               <React.Suspense fallback={<div className="flex items-center justify-center p-12 bg-white rounded-2xl border border-slate-200"><i className="fas fa-spinner fa-spin text-2xl text-orange-500"></i></div>}>
-                <AdminBrandStudio lang={lang} showToast={showToast} />
+                <AdminBrandStudio lang={lang} showToast={showToast} products={products} />
               </React.Suspense>
             </AdminTabErrorBoundary>
           )}
@@ -7416,7 +7468,7 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
              </React.Suspense>
             </AdminTabErrorBoundary>
            )}
-         </>
+         </React.Fragment>
        )}
      </div>
    </div>
@@ -7699,7 +7751,7 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
                    <p className="truncate font-mono">{prodImage}</p>
                    {prodImage.includes('res.cloudinary.com') && (
                      <span className="inline-block mt-0.5 px-2 py-0.5 bg-emerald-100 text-emerald-800 rounded text-[10px] font-bold">
-                       ⚡ Cloudinary f_auto,q_auto Active
+                       ⚡ Cloudinary f_webp,q_auto Active
                      </span>
                    )}
                  </div>

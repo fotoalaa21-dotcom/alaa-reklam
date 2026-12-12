@@ -1,4 +1,5 @@
 import { Lang, Product } from '../types';
+import { EXACT_BADGE_TRANSLATIONS } from './badgeTranslations';
 
 export type PromoBadgeTone =
   | 'trend'
@@ -123,12 +124,11 @@ export function classifyMarketingBadge(text: string): { tone: PromoBadgeTone; ic
   if (
     lower.includes('كوبون') ||
     lower.includes('خصم') ||
-    lower.includes('عرض') ||
+    lower.includes('تخفيض') ||
     lower.includes('توفير') ||
-    lower.includes('باقة') ||
+    lower.includes('باقة توفير') ||
     lower.includes('kupon') ||
-    lower.includes('indirim') ||
-    lower.includes('كميات')
+    lower.includes('indirim')
   ) {
     return { tone: 'coupon', icon: 'fa-tags' };
   }
@@ -219,10 +219,16 @@ export function localizeMarketingBadgeText(seg: string, lang: Lang, tone: PromoB
     return seg;
   }
 
+  const trimmed = seg.trim();
+  const exact = EXACT_BADGE_TRANSLATIONS[trimmed];
+  if (exact) {
+    return lang === 'en' ? exact.en : exact.tr;
+  }
+
   const dict = lang === 'en' ? MARKETING_BADGE_TRANSLATIONS_EN : MARKETING_BADGE_TRANSLATIONS_TR;
   for (const [rx, replacement] of dict) {
-    if (rx.test(seg)) {
-      return seg.replace(rx, replacement).replace(/\s+/g, ' ').trim();
+    if (rx.test(trimmed)) {
+      return trimmed.replace(rx, replacement).replace(/\s+/g, ' ').trim();
     }
   }
 

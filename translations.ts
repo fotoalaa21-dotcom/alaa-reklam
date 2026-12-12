@@ -910,11 +910,11 @@ export const CATEGORIES_DICTIONARY: Record<number, { ar: string; tr: string; en:
 
   // المظلة 7: الوكالة الرقمية والإنتاج والتطبيق (Dijital, Prodüksiyon & Montaj)
   27: { ar: "الخدمات البرمجية والمواقع", tr: "Web Tasarım ve Yazılım Hizmetleri", en: "Software, E-Commerce & Web Development" },
-  1: { ar: "خدمات التصميم والتسويق الرقمي", tr: "Grafik Tasarım ve Dijital Pazarlama", en: "Graphic Design & Digital Marketing" },
-  23: { ar: "خدمات التصميم والتسويق الرقمي", tr: "Grafik Tasarım ve Dijital Pazarlama", en: "Graphic Design & Digital Marketing" },
+  23: { ar: "خدمات التصميم الغرافيكي", tr: "Grafik Tasarım ve Kurumsal Kimlik", en: "Graphic Design & Brand Identity" },
+  1: { ar: "التسويق الرقمي وإدارة الحملات", tr: "Dijital Pazarlama, SEO ve Reklam Yönetimi", en: "Digital Marketing, SEO & Ad Campaigns" },
   24: { ar: "التصوير والإنتاج المرئي", tr: "Fotoğraf ve Video Prodüksiyon", en: "Photography & Video Production" },
   25: { ar: "التصوير والإنتاج المرئي", tr: "Fotoğraf ve Video Prodüksiyon", en: "Photography & Video Production" },
-  26: { ar: "خدمات التركيب والصيانة", tr: "Montaj, Uygulama ve Bakım Hizmetleri", en: "Signage Installation & Maintenance Services" }
+  26: { ar: "خدمات التركيب والتطبيق الميداني", tr: "Montaj, Uygulama ve Bakım Hizmetleri", en: "Field Installation & Maintenance Services" }
 };
 
 /**
@@ -1377,16 +1377,22 @@ export function getProductName(prod: Product | { id: string; nameAr: string; nam
   if (lang === 'tr') return stripInternalCustomerPrefixes(prod.nameTr);
 
   // Check overrides first
+  if ((prod as any).nameEn && String((prod as any).nameEn).trim()) {
+    return stripInternalCustomerPrefixes(String((prod as any).nameEn));
+  }
+
   if (PRODUCTS_EN_OVERRIDES[prod.id]) {
     return stripInternalCustomerPrefixes(PRODUCTS_EN_OVERRIDES[prod.id].name);
   }
 
-  // Intelligent translation from Turkish
+  // Intelligent translation from Turkish printing & signage terminology
   let name = stripInternalCustomerPrefixes(prod.nameTr);
   name = name
     .replace(/Işıklı Tabela/gi, "Illuminated Signboard")
+    .replace(/Işıksız Tabela/gi, "Non-Illuminated Signboard")
     .replace(/Kutu Harf Tabela/gi, "3D Box Letter Sign")
     .replace(/Kutu Harf/gi, "3D Channel Letters")
+    .replace(/Totem Tabela/gi, "Totem Pylon Sign")
     .replace(/Tabela/gi, "Signage")
     .replace(/Şeffaf Kartvizit/gi, "Transparent Business Cards")
     .replace(/Kabartma Laklı Kartvizit/gi, "Embossed Spot UV Business Cards")
@@ -1404,25 +1410,59 @@ export function getProductName(prod: Product | { id: string; nameAr: string; nam
     .replace(/Sticker Baskı/gi, "Custom Stickers")
     .replace(/Etiket Baskı/gi, "Label Printing")
     .replace(/Etiket/gi, "Sticker & Label")
-    .replace(/Sticker/gi, "Sticker")
     .replace(/Karton Kutu/gi, "Cardboard Box")
     .replace(/Karton Çanta/gi, "Paper Shopping Bag")
+    .replace(/Karton Bardak/gi, "Paper Cup")
+    .replace(/Kese Kağıdı/gi, "Kraft Paper Bag")
     .replace(/Bez Çanta/gi, "Tote Cloth Bag")
+    .replace(/Amerikan Servis/gi, "Paper Placemat")
     .replace(/Ambalaj/gi, "Packaging")
     .replace(/Kutu/gi, "Box")
     .replace(/Baskılı Tişört/gi, "Custom Printed T-Shirt")
     .replace(/İş Kıyafeti/gi, "Corporate Uniform")
     .replace(/Tişört/gi, "T-Shirt")
     .replace(/Şapka/gi, "Custom Cap")
+    .replace(/Önlük/gi, "Custom Apron")
+    .replace(/Yelek/gi, "Work Vest")
     .replace(/Otomatik Kaşe/gi, "Self-Inking Stamp")
     .replace(/Kaşe/gi, "Rubber Stamp")
     .replace(/Kupa Bardak/gi, "Ceramic Mug")
     .replace(/Promosyon Kalem/gi, "Promotional Pen")
+    .replace(/One Way Vision/gi, "Perforated Window Film")
+    .replace(/Kumlama Folyo/gi, "Frosted Glass Film")
+    .replace(/Gri Arkalı Folyo/gi, "Grey-Back Blockout Vinyl")
+    .replace(/Şeffaf Folyo/gi, "Clear Transparent Vinyl")
+    .replace(/Dökme Vinil/gi, "Cast Heavy-Duty Banner")
+    .replace(/Avrupa Vinil/gi, "European Flex Banner")
+    .replace(/Çin Vinil/gi, "Economic Flex Banner")
+    .replace(/Mesh Branda|Delikli Vinil/gi, "Perforated Mesh Banner")
+    .replace(/Branda|Vinil/gi, "Vinyl Banner")
+    .replace(/Folyo/gi, "Adhesive Vinyl")
+    .replace(/Kompozit/gi, "Alucobond Composite")
+    .replace(/Pleksi/gi, "Acrylic Plexiglass")
+    .replace(/Dekota|Forex/gi, "PVC Foam Board")
+    .replace(/Antetli Kağıt/gi, "Letterhead Paper")
+    .replace(/Diplomat Zarf/gi, "DL Business Envelope")
+    .replace(/Zarf/gi, "Envelope")
+    .replace(/Fatura|Makbuz/gi, "Invoice Book")
+    .replace(/Takvim/gi, "Calendar")
+    .replace(/Ajanda/gi, "Corporate Notebook")
+    .replace(/Menü/gi, "Restaurant Menu")
+    .replace(/Kaldırım Panosu/gi, "A-Frame Sidewalk Sign")
+    .replace(/Örümcek Stand/gi, "Pop-Up Display Stand")
+    .replace(/UV Baskı/gi, "UV Printing")
+    .replace(/Dijital Baskı/gi, "Digital Printing")
     .replace(/Baskı/gi, "Printing")
     .replace(/Afiş/gi, "Poster Banner")
-    .replace(/Folyo/gi, "Vinyl Foil")
+    .replace(/Çift Taraflı/gi, "Double-Sided")
+    .replace(/Tek Taraflı/gi, "Single-Sided")
     .replace(/Mat Selefon/gi, "Matte Lamination")
-    .replace(/Parlak Selefon/gi, "Glossy Lamination");
+    .replace(/Parlak Selefon/gi, "Glossy Lamination")
+    .replace(/Işıklı/gi, "Illuminated")
+    .replace(/Işıksız/gi, "Non-Illuminated")
+    .replace(/Şeffaf/gi, "Transparent")
+    .replace(/Parlak/gi, "Glossy")
+    .replace(/Mat\b/gi, "Matte");
 
   return name;
 }
@@ -1430,10 +1470,14 @@ export function getProductName(prod: Product | { id: string; nameAr: string; nam
 /**
  * Get product description in user language
  */
-export function getProductDesc(prod: Product | { id: string; descAr: string; descTr?: string }, lang: Lang): string {
+export function getProductDesc(prod: Product | { id: string; descAr: string; descTr?: string; descEn?: string }, lang: Lang): string {
   if (!prod) return '';
   if (lang === 'ar') return formatUnitsLtr(prod.descAr);
   if (lang === 'tr') return formatUnitsLtr(prod.descTr || prod.descAr);
+
+  if ((prod as any).descEn && String((prod as any).descEn).trim()) {
+    return formatUnitsLtr(String((prod as any).descEn));
+  }
 
   if (PRODUCTS_EN_OVERRIDES[prod.id]?.desc) {
     return PRODUCTS_EN_OVERRIDES[prod.id].desc!;
@@ -1447,28 +1491,23 @@ export function getProductDesc(prod: Product | { id: string; descAr: string; des
       .replace(/özel tasarım/gi, "custom design")
       .replace(/en uygun fiyat/gi, "best factory price")
       .replace(/siparişe özel/gi, "made-to-order");
-    return desc;
+    return formatUnitsLtr(desc);
   }
 
   return formatUnitsLtr(prod.descAr);
 }
 
 /**
- * Synchronizes HTML direction, lang attribute, and active typography
+ * Synchronizes HTML direction, lang attribute, and unified Cairo typography
  */
 export function applyPageTranslation(targetLang: Lang) {
   if (typeof window === 'undefined') return;
   try {
     document.documentElement.dir = targetLang === 'ar' ? 'rtl' : 'ltr';
     document.documentElement.lang = targetLang;
-    
-    if (targetLang === 'ar') {
-      document.body.classList.remove('font-sans');
-      document.body.classList.add('font-cairo');
-    } else {
-      document.body.classList.remove('font-cairo');
-      document.body.classList.add('font-sans');
-    }
+
+    document.body.classList.add('font-cairo');
+    document.body.classList.remove('font-sans');
 
     // Clear legacy Google Translate cookies & remove artifacts
     const cookieFlags = `; expires=Thu, 01 Jan 1970 00:00:00 UTC; path=/; SameSite=Lax${window.location.protocol === 'https:' ? '; Secure' : ''}`;

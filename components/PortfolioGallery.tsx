@@ -16,7 +16,7 @@ export const PortfolioGallery: React.FC<PortfolioGalleryProps> = ({ lang, setPag
   const isEn = lang === 'en';
   const pick = (ar: string, tr: string, en: string) => (isAr ? ar : isEn ? en : tr);
 
-  const [items, setItems] = useState<PortfolioItem[]>([]);
+  const [items, setItems] = useState<PortfolioItem[]>(DEFAULT_PORTFOLIO_ITEMS);
   const [loading, setLoading] = useState<boolean>(true);
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
@@ -24,7 +24,7 @@ export const PortfolioGallery: React.FC<PortfolioGalleryProps> = ({ lang, setPag
 
   useEffect(() => {
     const unsubscribe = listenToPortfolio((data) => {
-      setItems(Array.isArray(data) ? data : []);
+      setItems(Array.isArray(data) && data.length > 0 ? data : DEFAULT_PORTFOLIO_ITEMS);
       setLoading(false);
     });
     return () => unsubscribe();

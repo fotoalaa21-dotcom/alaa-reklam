@@ -15,6 +15,24 @@ window.addEventListener('unhandledrejection', function (e) {
   }
 });
 
+// React-safe DOM mutation guard for native browser translation (e.g., Chrome/Safari Translate to German/French)
+if (typeof Node === 'function' && Node.prototype) {
+  var origRemoveChild = Node.prototype.removeChild;
+  Node.prototype.removeChild = function (child) {
+    if (child && child.parentNode !== this) {
+      return child;
+    }
+    return origRemoveChild.apply(this, arguments);
+  };
+  var origInsertBefore = Node.prototype.insertBefore;
+  Node.prototype.insertBefore = function (newNode, referenceNode) {
+    if (referenceNode && referenceNode.parentNode !== this) {
+      return newNode;
+    }
+    return origInsertBefore.apply(this, arguments);
+  };
+}
+
 // Service Worker Registration & Stale Cache Recovery
 if ('serviceWorker' in navigator) {
   // Immediately purge legacy v1/v2/v3 caches that may hold stale HTML or CSS MIME types

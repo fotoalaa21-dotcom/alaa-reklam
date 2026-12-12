@@ -304,11 +304,11 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
   const isAreaProduct = isMeterBasedProduct(product, selectedVariant) || devDirectives.enableAreaCalculator;
   const isDigital = isDigitalProduct(product);
   const displayMaterial = isDigital ? '' : getProductMaterial(product, selectedVariant, lang);
-  const displayEbat = isDigital ? '' : getProductEbat(product, selectedVariant);
+  const displayEbat = isDigital ? '' : getProductEbat(product, selectedVariant, lang);
   const displayProductionDuration = getProductProductionDuration(product, selectedVariant, lang);
-  const technicalSpecifications = getProductSpecificationsList(product, selectedVariant, isAr);
-  const fileInstructions = getProductFileInstructions(product, selectedVariant, isAr);
-  const shippingInfo = isDigital ? null : getProductShippingInfo(product, selectedVariant, isAr);
+  const technicalSpecifications = getProductSpecificationsList(product, selectedVariant, lang);
+  const fileInstructions = getProductFileInstructions(product, selectedVariant, lang);
+  const shippingInfo = isDigital ? null : getProductShippingInfo(product, selectedVariant, lang);
 
   const isWearableApparelProduct = devDirectives.enableSizes;
   const [selectedDevColor, setSelectedDevColor] = useState<string>(() => devDirectives.colorOptions[0]?.code || 'أبيض');
@@ -519,7 +519,7 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
       : '';
     const finalNote = [clothingSizeLabel, devColorLabel, customTextLabel, packNote, note].filter(Boolean).join(' | ');
 
-    const baseVariantLabel = selectedVariant ? getCleanVariantDisplayLabel(selectedVariant, product, isAr) : '';
+    const baseVariantLabel = selectedVariant ? getCleanVariantDisplayLabel(selectedVariant, product, lang) : '';
     const apparelSizeSuffix = isWearableApparelProduct
       ? (selectedClothingSize === 'MIX'
           ? (isAr ? 'مقاسات مشكلة' : 'Karışık Beden')
@@ -764,7 +764,7 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                   <div className="flex items-center gap-1.5 mt-1.5">
                     <span className="text-[11px] font-bold text-orange-700 bg-orange-50 px-2.5 py-0.5 rounded-md border border-orange-200 inline-flex items-center gap-1.5">
                       <i className="fas fa-layer-group text-[10px]"></i>
-                      <span>{tr3('الخيار المحدد:', 'Seçili Seçenek:', 'Selected Option:')} {getCleanVariantDisplayLabel(selectedVariant, product, isAr)}</span>
+                      <span>{tr3('الخيار المحدد:', 'Seçili Seçenek:', 'Selected Option:')} {getCleanVariantDisplayLabel(selectedVariant, product, lang)}</span>
                     </span>
                   </div>
                 )}
@@ -1284,7 +1284,7 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                     </label>
                     {selectedVariant && (
                       <span className="text-xs font-bold text-orange-600 bg-orange-50 px-2 py-0.5 rounded-md border border-orange-200 truncate max-w-[170px]">
-                        {getCleanVariantDisplayLabel(selectedVariant, product, isAr)}
+                        {getCleanVariantDisplayLabel(selectedVariant, product, lang)}
                       </span>
                     )}
                   </div>
@@ -1294,7 +1294,7 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                     const showVariantEbat = hasDistinctVariantSizes(variantsList, product.ebat);
                     const allShortLabels =
                       variantsList.length > 0 &&
-                      variantsList.every((v) => getCleanVariantDisplayLabel(v, product, isAr).length <= 18);
+                      variantsList.every((v) => getCleanVariantDisplayLabel(v, product, lang).length <= 18);
                     const gridColsClass =
                       allShortLabels && variantsList.length === 4
                         ? 'grid-cols-2 sm:grid-cols-4'
@@ -1304,7 +1304,7 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                       <div className={`grid ${gridColsClass} gap-2 sm:gap-2.5`}>
                         {variantsList.map((v) => {
                           const isSelected = selectedVariant?.id === v.id;
-                          const cleanLabel = getCleanVariantDisplayLabel(v, product, isAr);
+                          const cleanLabel = getCleanVariantDisplayLabel(v, product, lang);
                           return (
                             <button
                               key={v.id}
@@ -1726,7 +1726,7 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                   </h5>
                   {(product.productionDuration || product.prepTime) && (
                     <span className="text-[10px] font-black bg-emerald-100 text-emerald-800 px-2.5 py-0.5 rounded-md">
-                      {formatDurationWithShipping(product.productionDuration || product.prepTime || '', lang === 'tr' ? 'tr' : 'ar')}
+                      {formatDurationWithShipping(product.productionDuration || product.prepTime || '', lang)}
                     </span>
                   )}
                 </div>

@@ -379,6 +379,7 @@ export async function saveStoreReviewByAdmin(review: StoredProductReview): Promi
     rating: Math.min(5, Math.max(1, Math.round(Number(review.rating) || 5))),
     comment: String(review.comment || '').trim().slice(0, 1500),
     date: String(review.date || new Date().toISOString().split('T')[0]).slice(0, 40),
+    moderationStatus: review.moderationStatus || 'approved',
     ...(review.role ? { role: review.role.trim().slice(0, 140) } : {}),
     ...(review.serviceName ? { serviceName: review.serviceName.trim().slice(0, 160) } : {}),
     ...(review.city ? { city: review.city.trim().slice(0, 80) } : {}),
@@ -2135,7 +2136,16 @@ export async function deleteProductsBatchFromFirestore(productIds: string[]): Pr
  * Saves category overrides (custom category names/icons) to Firestore and LocalStorage
  */
 export async function saveCategoryOverridesToFirestore(
-  overridesMap: Record<number, { nameAr?: string; nameTr?: string; nameEn?: string; icon?: string; umbrellaId?: number }>,
+  overridesMap: Record<number, {
+    nameAr?: string;
+    nameTr?: string;
+    nameEn?: string;
+    icon?: string;
+    umbrellaId?: number;
+    aliases?: string[];
+    mergedIntoCatId?: number;
+    folderOverrides?: Record<string, any>;
+  }>,
   customCategories?: Category[]
 ): Promise<void> {
   try {
@@ -2174,7 +2184,16 @@ export async function saveCategoryOverridesToFirestore(
  * Loads current dynamic category tree (overridesMap + customCategories) from Firestore or localStorage.
  */
 export async function getDynamicCategoryTreeFromFirestore(): Promise<{
-  overridesMap: Record<number, { nameAr?: string; nameTr?: string; nameEn?: string; icon?: string; umbrellaId?: number }>;
+  overridesMap: Record<number, {
+    nameAr?: string;
+    nameTr?: string;
+    nameEn?: string;
+    icon?: string;
+    umbrellaId?: number;
+    aliases?: string[];
+    mergedIntoCatId?: number;
+    folderOverrides?: Record<string, any>;
+  }>;
   customCategories: Category[];
 }> {
   let localMap: Record<number, any> = {};

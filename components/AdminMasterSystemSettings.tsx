@@ -202,7 +202,7 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
         <style>
           @page { margin: 0; size: ${printWidth === '80mm' ? '80mm auto' : printWidth === '58mm' ? '58mm auto' : 'A4'}; }
           body {
-            font-family: 'Cairo', 'Segoe UI', Tahoma, sans-serif;
+            font-family: 'Cairo', system-ui, sans-serif;
             width: ${printWidth === '80mm' ? '72mm' : printWidth === '58mm' ? '48mm' : '100%'};
             margin: 0 auto;
             padding: 8px;

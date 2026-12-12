@@ -66,7 +66,7 @@ const Footer: React.FC<FooterProps> = ({ lang, setPage, setSelectedCategory, sit
           <div className="lg:col-span-3 space-y-3">
             <div className="flex items-center gap-2.5">
               <img
-                src="/assets/brand/alaa_brand_icon.jpg?v=royal"
+                src={siteConfig?.hero?.siteLogoUrl?.trim() || '/assets/brand/alaa_brand_icon.jpg?v=2'}
                 alt="ALAA REKLAM MATBAA"
                 referrerPolicy="no-referrer"
                 className="w-9 h-9 rounded-xl object-cover border border-slate-200 shadow-xs shrink-0"

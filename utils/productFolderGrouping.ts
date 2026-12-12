@@ -1,5 +1,6 @@
 import { Product, Lang } from '../types';
 import { CATEGORIES } from '../constants';
+import { getRuntimeFolderOverrides, FolderOverrideEntry } from './categoryTreeSync';
 
 export interface ProductSubFolder {
   id: string;
@@ -100,117 +101,7 @@ const PRODUCT_FAMILY_RULES: FamilyMatchRule[] = [
     },
   },
 
-  // --- Cat 2: آرمات خارجية ---
-  {
-    id: 'signage-3d-letters-folder',
-    titleAr: 'الحروف البارزة المضيئة (كروم / بليكسي / ألمنيوم)',
-    titleTr: '3D Işıklı Kutu Harf Tabelalar (Krom / Pleksi / Alüminyum)',
-    subtitleAr: 'حروف بارزة ثلاثية الأبعاد ستانلس كروم ذهبي وفضي وبليكسي وألمنيوم بإضاءة ليد سامسونج',
-    subtitleTr: 'Paslanmaz krom, pleksi, alüminyum ve fileli 3D kutu harf tabela çeşitleri',
-    icon: 'fa-font',
-    match: (p, activeCat) => {
-      if (!hasCat(p, activeCat, [2])) return false;
-      const txt = `${p.nameAr || ''} ${p.nameTr || ''} ${p.subCatName || ''} ${p.sku || ''}`.toLowerCase();
-      return /حروف\s*بارز|أحرف\s*بارز|حرف\s*بارز|kutu\s*harf|كروم|ستانلس|krom\s*harf|pleksi\s*harf|alüminyum\s*harf/.test(txt);
-    },
-  },
-  {
-    id: 'signage-lightbox-flex-folder',
-    titleAr: 'صناديق اللايت بوكس وآرمات الفلكس والواجهات',
-    titleTr: 'Lightbox, Işıklı Vinil Germe ve Kompozit Cephe Tabelaları',
-    subtitleAr: 'آرمات فلكس مضيئة وغير مضيئة، صناديق لايت بوكس قماشية، وواجهات كومبوزيت محفورة وتوتيم',
-    subtitleTr: 'Lightbox, vinil germe, kompozit oyma, fener tabela ve totem sistemleri',
-    icon: 'fa-sign-hanging',
-    match: (p, activeCat) => {
-      if (!hasCat(p, activeCat, [2])) return false;
-      const txt = `${p.nameAr || ''} ${p.nameTr || ''} ${p.subCatName || ''} ${p.sku || ''}`.toLowerCase();
-      if (/حروف\s*بارز|أحرف\s*بارز|kutu\s*harf|شاش[ةه]\s*ليد|بروجكتور|كشاف|projeksiyon|kayan\s*yazı/.test(txt)) return false;
-      return /لايت\s*بوكس|lightbox|فلكس|فينيل|كومبوزيت|فانوس|دائرية|توتيم|برج|آرم|ارم|لوح[ةه]|tabela|vinil|totem|fener/.test(txt);
-    },
-  },
-  {
-    id: 'signage-led-digital-folder',
-    titleAr: 'شاشات الليد المتحركة وبروجكتور الشعار الضوئي',
-    titleTr: 'LED Ekran, Kayan Yazı ve Logo Projeksiyon Sistemleri',
-    subtitleAr: 'شاشات ليد إعلانية متحركة، لوحات صيدليات، وكشافات إسقاط الشعار الضوئي على الأرض',
-    subtitleTr: 'Kayan yazı LED paneller, eczane tabelası ve zemin logo yansıtıcı projektörler',
-    icon: 'fa-bolt',
-    match: (p, activeCat) => {
-      if (!hasCat(p, activeCat, [2])) return false;
-      const txt = `${p.nameAr || ''} ${p.nameTr || ''} ${p.subCatName || ''} ${p.sku || ''}`.toLowerCase();
-      return /شاش[ةه]\s*ليد|بروجكتور|كشاف|إسقاط|صيدلي|kayan\s*yazı|led\s*panel|projeksiyon|eczane/.test(txt);
-    },
-  },
-
-  // --- Cat 8: لوغو وديكور داخلي ---
-  {
-    id: 'indoor-3d-logo-folder',
-    titleAr: 'شعارات ولوغو الجدران والاستقبال (3D)',
-    titleTr: 'Ofis Duvar ve Karşılama Bankosu 3D Logo Tabelalar',
-    subtitleAr: 'شعارات حائط بارزة خلف الاستقبال من الأكريليك المرايا والخشب والمعدن مع إضاءة مخفية',
-    subtitleTr: 'Resepsiyon arkası 3D pleksi, ahşap ve metal kurumsal duvar logoları',
-    icon: 'fa-gem',
-    match: (p, activeCat) => {
-      if (!hasCat(p, activeCat, [8])) return false;
-      const txt = `${p.nameAr || ''} ${p.nameTr || ''} ${p.subCatName || ''} ${p.sku || ''}`.toLowerCase();
-      if (/نيون|neon|إرشادي|ارشادي|توجيه|أبواب|ابواب|باب\s*مكتب|yönlendirme|kapı\s*isim/.test(txt)) return false;
-      return /شعار|لوغو|لوجو|استقبال|جدار|مرايا|بديل\s*الرخام|بديل\s*الخشب|logo|karşılama|mermer|lambri/.test(txt);
-    },
-  },
-  {
-    id: 'indoor-neon-folder',
-    titleAr: 'لوحات النيون ليد السيليكون المضيئة (Neon LED)',
-    titleTr: 'Esnek Silikon Neon LED Yazı ve Tasarımlar',
-    subtitleAr: 'لافتات وشعارات نيون ليد سيليكون مرن للكافيهات والمطاعم والاستوديوهات',
-    subtitleTr: 'Kafe, restoran ve stüdyolar için özel tasarım silikon Neon LED tabelalar',
-    icon: 'fa-lightbulb',
-    match: (p, activeCat) => {
-      if (!hasCat(p, activeCat, [8])) return false;
-      const txt = `${p.nameAr || ''} ${p.nameTr || ''} ${p.subCatName || ''} ${p.sku || ''}`.toLowerCase();
-      return /نيون|neon/.test(txt);
-    },
-  },
-  {
-    id: 'indoor-directional-folder',
-    titleAr: 'لوحات أبواب المكاتب واللوحات الإرشادية والتوجيهية',
-    titleTr: 'Kapı İsimlikleri, Kat Planı ve Yönlendirme Tabelaları',
-    subtitleAr: 'لوحات أسماء الغرف والمكاتب، اللوحات الإرشادية للمشافي والفنادق، ولوحات الطوارئ',
-    subtitleTr: 'Ofis kapı isimliği, bina kat yönlendirme ve acil çıkış levhaları',
-    icon: 'fa-signs-post',
-    match: (p, activeCat) => {
-      if (!hasCat(p, activeCat, [8])) return false;
-      const txt = `${p.nameAr || ''} ${p.nameTr || ''} ${p.subCatName || ''} ${p.sku || ''}`.toLowerCase();
-      return /إرشادي|ارشادي|توجيه|أبواب|ابواب|باب\s*مكتب|طوارئ|ترقيم|yönlendirme|kapı|kat\s*plan/.test(txt);
-    },
-  },
-
-  // --- Cat 28: طباعة الفلكس والشوادر ---
-  {
-    id: 'flex-banners-folder',
-    titleAr: 'طباعة الفلكس والبنرات الإعلانية (عادي وأوروبا وبلوك أوت)',
-    titleTr: 'Vinil (Branda) ve Pankart Baskı Çeşitleri',
-    subtitleAr: 'طباعة بنرات وفلكس إعلاني بجميع السماكات (عادي، كاست أوروبي، مضيء Backlit، ووجهين Blockout)',
-    subtitleTr: 'Standart, Avrupa dökme, ışıklı backlit ve çift yön blockout vinil branda baskı',
-    icon: 'fa-scroll',
-    match: (p, activeCat) => {
-      if (!hasCat(p, activeCat, [28])) return false;
-      const txt = `${p.nameAr || ''} ${p.nameTr || ''} ${p.subCatName || ''} ${p.sku || ''}`.toLowerCase();
-      return !/ميش|مش\s*مخرم|سقالات|mesh/.test(txt);
-    },
-  },
-  {
-    id: 'mesh-tarpaulin-folder',
-    titleAr: 'طباعة الشوادر والميش المخرم للواجهات والسقالات',
-    titleTr: 'Delikli Mesh Branda ve Cephe/İskele Giydirme',
-    subtitleAr: 'طباعة ميش مثقب مقاوم للرياح لتغليف واجهات المباني والسقالات والمشاريع الهندسية',
-    subtitleTr: 'Rüzgara dayanıklı delikli mesh branda ve bina cephe kaplama',
-    icon: 'fa-building-shield',
-    match: (p, activeCat) => {
-      if (!hasCat(p, activeCat, [28])) return false;
-      const txt = `${p.nameAr || ''} ${p.nameTr || ''} ${p.subCatName || ''} ${p.sku || ''}`.toLowerCase();
-      return /ميش|مش\s*مخرم|سقالات|mesh/.test(txt);
-    },
-  },
+  // --- Cat 2 (آرمات خارجية), Cat 8 (لوغو وديكور داخلي) & Cat 28 (طباعة الفلكس والشوادر): موحدة مباشرة بدون مجلدات فرعية ---
 
   // --- Cat 3: لواصق البلور والفينيل ---
   {
@@ -282,32 +173,58 @@ const PRODUCT_FAMILY_RULES: FamilyMatchRule[] = [
     },
   },
 
-  // --- Cat 26: خدمات التركيب والصيانة الميدانية ---
+  // --- Cat 26: خدمات التركيب والتطبيق الميداني (3 مجلدات معتمدة للـ 13 خدمة SERV-) ---
   {
     id: 'install-signage-maintenance-folder',
-    titleAr: 'تركيب وصيانة الآرمات واللوحات الإعلانية والواجهات',
-    titleTr: 'Tabela, Kutu Harf, Cephe Montaj ve Bakım Hizmetleri',
-    subtitleAr: 'تركيب الآرمات والحروف البارزة بالونش، وصيانة الإضاءة والترانسات وتجديد الواجهات',
-    subtitleTr: 'Tabela montajı, vinçli kurulum, LED/trafo tamiri ve periyodik bakım',
+    titleAr: 'تركيب وصيانة الآرمات واللوحات',
+    titleTr: 'Tabela, Kutu Harf ve Cephe Montaj / Bakım',
+    subtitleAr: 'المعاينة الميدانية بالليزر، تركيب الآرمات بالونش وبدون ونش، حروف بارزة وكومبوزيت، صيانة، فك، وشد الفلكس',
+    subtitleTr: 'Yerinde keşif, vinçli/vinçsiz tabela montajı, kompozit/harf montajı, bakım, söküm ve vinil germe',
     icon: 'fa-screwdriver-wrench',
     match: (p, activeCat) => {
       if (!hasCat(p, activeCat, [26])) return false;
-      const txt = `${p.nameAr || ''} ${p.nameTr || ''} ${p.subCatName || ''} ${p.sku || ''}`.toLowerCase();
-      return /آرم|ارم|لوح|حروف|صيانة|كومبوزيت|ونش|tabela|harf|bakım|tamir|cephe/.test(txt);
+      const sku = String(p.sku || p.id || '').toUpperCase();
+      if (/^SERV-(KESIF|TAB-STD|TAB-CRANE|TAB-COMP|MAINT|SOKUM|VINIL-YUZ)$/.test(sku)) return true;
+      const sub = String(p.subCatName || '').toLowerCase();
+      if (sub.includes('تركيب وصيانة الآرمات')) return true;
+      if (sub.includes('لصق الفينيل والبلور') || sub.includes('تركيب الديكورات الداخلية')) return false;
+      const txt = `${p.nameAr || ''} ${p.nameTr || ''} ${sub}`.toLowerCase();
+      return /معاينة|آرم|ارم|لوح|حروف|صيانة|كومبوزيت|ونش|فك|فلكس|keşif|tabela|harf|bakım|tamir|söküm|vinil\s*germe/.test(txt);
     },
   },
   {
-    id: 'install-vinyl-decor-folder',
-    titleAr: 'تركيب ولصق الفينيل وورق الجدران والديكور الداخلي',
-    titleTr: 'Folyo, Cam Giydirme, Duvar Kağıdı ve Dekor Uygulama',
-    subtitleAr: 'فنيون مختصون للصق فينيل الواجهات والسيارات وتركيب ورق الجدران وبديل الرخام والخشب',
-    subtitleTr: 'Vitrin folyo kaplama, araç giydirme, duvar kağıdı ve panel montaj işçiliği',
-    icon: 'fa-Paint-roller',
+    id: 'install-vinyl-wallpaper-car-folder',
+    titleAr: 'لصق الفينيل والبلور وورق الجدران وتغليف السيارات',
+    titleTr: 'Cam Folyo, Cam Filmi, Duvar Kağıdı ve Araç Uygulama',
+    subtitleAr: 'لصق الفينيل والستيكر على الزجاج، أفلام التظليل الفيميه والكوملاما، ورق الجدران 3D، وستيكر السيارات',
+    subtitleTr: 'Vitrin folyo kaplama, cam filmi/kumlama, 3D duvar kağıdı ve araç sticker montaj işçiliği',
+    icon: 'fa-paint-roller',
     match: (p, activeCat) => {
       if (!hasCat(p, activeCat, [26])) return false;
-      const txt = `${p.nameAr || ''} ${p.nameTr || ''} ${p.subCatName || ''} ${p.sku || ''}`.toLowerCase();
-      if (/آرم|ارم|لوح|حروف|صيانة|ونش|tabela|harf|bakım|tamir/.test(txt)) return false;
-      return /فينيل|ستيكر|ورق\s*جدران|رخام|خشب|تلفزيون|سيار|folyo|cam|duvar|panel|araç/.test(txt);
+      const sku = String(p.sku || p.id || '').toUpperCase();
+      if (/^SERV-(FOL-M2|CAM-FILM|WALL|CAR-PART)$/.test(sku)) return true;
+      const sub = String(p.subCatName || '').toLowerCase();
+      if (sub.includes('لصق الفينيل والبلور') || sub.includes('تغليف السيارات')) return true;
+      if (sub.includes('تركيب وصيانة الآرمات') || sub.includes('تركيب الديكورات الداخلية')) return false;
+      const txt = `${p.nameAr || ''} ${p.nameTr || ''} ${sub}`.toLowerCase();
+      return /فينيل|ستيكر|فيميه|كوملاما|تظليل|ورق\s*جدران|سيار|folyo|cam\s*film|kumlama|duvar\s*kağıdı|araç/.test(txt);
+    },
+  },
+  {
+    id: 'install-interior-decor-folder',
+    titleAr: 'تركيب الديكورات الداخلية والستاندات',
+    titleTr: 'İç Mekan Dekorasyon, Panel ve TV Ünitesi Montajı',
+    subtitleAr: 'تركيب ألواح بديل الرخام وبديل الخشب بالمتر المربع وتركيب خلفيات شاشات التلفزيون مع الليد المخفي',
+    subtitleTr: 'Mermerit/ahşap duvar paneli montajı ve gizli LED TV ünitesi uygulama paketleri',
+    icon: 'fa-couch',
+    match: (p, activeCat) => {
+      if (!hasCat(p, activeCat, [26])) return false;
+      const sku = String(p.sku || p.id || '').toUpperCase();
+      if (/^SERV-(DEC-M2|DEC-TV)$/.test(sku)) return true;
+      const sub = String(p.subCatName || '').toLowerCase();
+      if (sub.includes('تركيب الديكورات الداخلية') || sub.includes('الديكورات الداخلية والستاندات')) return true;
+      const txt = `${p.nameAr || ''} ${p.nameTr || ''} ${sub}`.toLowerCase();
+      return /بديل\s*الرخام|بديل\s*خشب|خلفي(?:ة|ات)\s*التلفزيون|ديكور(?:ات)?\s*داخلي|panel\s*montaj|tv\s*ünitesi/.test(txt);
     },
   },
 
@@ -384,102 +301,7 @@ const PRODUCT_FAMILY_RULES: FamilyMatchRule[] = [
     },
   },
 
-  // --- Cat 12: البروشورات والمنيو والكتالوجات ---
-  {
-    id: 'brochures-economy-folder',
-    titleAr: 'بروشورات وفلايرات العروض والتوزيع (105gr - 115gr - 130gr)',
-    titleTr: 'Ekonomik Broşür ve El İlanları (105gr - 130gr)',
-    subtitleAr: 'نشرات العروض والتخفيضات والتوزيع الميداني بمقاسات A7 و A6 و A5 و A4 و A3',
-    subtitleTr: 'A7, A6, A5, A4 ve A3 ebatlarında kampanya ve dağıtım broşürleri',
-    icon: 'fa-newspaper',
-    match: (p) => {
-      if (Number(p.catId) !== 12 && !(p.subCatName || '').includes('البروشورات')) return false;
-      const n = (p.nameAr || '').toLowerCase();
-      const s = (p.subCatName || '').toLowerCase();
-      const sku = (p.sku || p.id || '').toUpperCase();
-      if (n.includes('بوستر') || sku.startsWith('AF')) return false;
-      return (
-        sku.startsWith('105-') ||
-        sku.startsWith('115-') ||
-        sku.startsWith('130-') ||
-        /105\s*gr|115\s*gr|130\s*gr|105\s*غرام|115\s*غرام|فلاير|توزيع|اقتصادي/.test(`${n} ${s}`)
-      );
-    },
-  },
-  {
-    id: 'brochures-pro-folder',
-    titleAr: 'بروشورات ومنيوهات الشركات المقواة (128gr - 200gr - 350gr سلوفان)',
-    titleTr: 'Kurumsal Kalın Broşür, Katalog ve Menüler (128gr - 350gr)',
-    subtitleAr: 'بروشورات الشركات والعيادات ومنيوهات المطاعم والكتالوجات بمقاسات A7 و A5 و A4 و A3',
-    subtitleTr: '128gr, 170gr, 200gr ve 350gr selefonlu kurumsal broşür, katalog ve menü çeşitleri',
-    icon: 'fa-book-open',
-    match: (p) => {
-      if (Number(p.catId) !== 12 && !(p.subCatName || '').includes('البروشورات')) return false;
-      const n = (p.nameAr || '').toLowerCase();
-      const s = (p.subCatName || '').toLowerCase();
-      const sku = (p.sku || p.id || '').toUpperCase();
-      if (n.includes('بوستر') || sku.startsWith('AF')) return false;
-      if (
-        sku.startsWith('105-') ||
-        sku.startsWith('115-') ||
-        sku.startsWith('130-') ||
-        /105\s*gr|115\s*gr|130\s*gr/.test(`${n} ${s}`)
-      ) {
-        return false;
-      }
-      return (
-        sku.startsWith('128-') ||
-        sku.startsWith('170-') ||
-        sku.startsWith('200-') ||
-        /128\s*gr|150\s*gr|170\s*gr|200\s*gr|250\s*gr|300\s*gr|350\s*gr|بروشور|منيو|مينو|كتالوج|كتيب|مطوي/.test(`${n} ${s}`)
-      );
-    },
-  },
-  {
-    id: 'wall-posters-folder',
-    titleAr: 'بوسترات الواجهات والحائط الإعلانية (35×50 / 50×70 / 70×100)',
-    titleTr: 'Duvar ve Vitrin Afiş / Poster Baskı',
-    subtitleAr: 'بوسترات جدارية للواجهات والمهرجانات والفعاليات بمقاسات 34×49 و 49×69 و 70×100 سم',
-    subtitleTr: '35x50, 50x70 ve 70x100 cm parlak kuşe afiş ve posterler',
-    icon: 'fa-scroll',
-    match: (p) => {
-      const n = (p.nameAr || '').toLowerCase();
-      const s = (p.subCatName || '').toLowerCase();
-      const sku = (p.sku || p.id || '').toUpperCase();
-      return (
-        (s.includes('بوسترات الحائط') || s.includes('بوسترات الواجهات والحائط') || sku.startsWith('AF') || Number(p.catId) === 12) &&
-        n.includes('بوستر')
-      );
-    },
-  },
-
-  // --- Cat 11: الملصقات والستيكرات الورقية ---
-  {
-    id: 'stickers-product-folder',
-    titleAr: 'ستيكرات العبوات والمنتجات والشعارات المقصوصة',
-    titleTr: 'Ürün, Kavanoz ve Özel Kesim Logo Etiketleri',
-    subtitleAr: 'ملصقات المنتجات، العبوات، العطور، والقص الخاص والختم الذهبي',
-    subtitleTr: 'Parlak kuşe, özel kesim, yaldızlı ve arkası kesik ürün etiketleri',
-    icon: 'fa-tags',
-    match: (p) => {
-      if (Number(p.catId) !== 11 && !(p.subCatName || '').includes('الملصقات والستيكرات الورقية')) return false;
-      const sku = (p.sku || p.id || '').toUpperCase();
-      return !sku.includes('BOBIN') && !['EA3', 'EA4', 'EA5', 'ETL', 'ETM'].includes(sku);
-    },
-  },
-  {
-    id: 'stickers-large-folder',
-    titleAr: 'ستيكرات وبوسترات الكراتين والواجهات الكبيرة (A5 / A4 / A3)',
-    titleTr: 'Büyük Ebat Koli ve Vitrin Etiketleri (A5 / A4 / A3)',
-    subtitleAr: 'ملصقات كراتين التصدير، البراميل، الآلات، وبوسترات الحائط اللاصقة',
-    subtitleTr: 'A5, A4, A3 ve jumbo ebat yapışkanlı koli ve makine etiketleri',
-    icon: 'fa-note-sticky',
-    match: (p) => {
-      if (Number(p.catId) !== 11 && !(p.subCatName || '').includes('الملصقات والستيكرات الورقية')) return false;
-      const sku = (p.sku || p.id || '').toUpperCase();
-      return ['EA3', 'EA4', 'EA5', 'ETL', 'ETM'].includes(sku);
-    },
-  },
+  // --- Cat 12 (البروشورات والمنيو والكتالوجات) & Cat 11 (الملصقات والستيكرات الورقية): موحدة مباشرة كفئة رئيسية بدون مجموعات فرعية ---
 
   // --- Cat 36 (الفولدرات وحافظات العقود) & Cat 38 (الأظرف الرسمية): موحدة مباشرة بدون مجلدات فرعية ---
 
@@ -967,14 +789,7 @@ const RULE_CATEGORY_MAP: Record<string, number[]> = {
   'rigid-plexi-folder': [4],
   'rigid-composite-folder': [4],
   'rigid-magnet-folder': [4],
-  'signage-3d-letters-folder': [2],
-  'signage-lightbox-flex-folder': [2],
-  'signage-led-digital-folder': [2],
-  'indoor-3d-logo-folder': [8],
-  'indoor-neon-folder': [8],
-  'indoor-directional-folder': [8],
-  'flex-banners-folder': [28],
-  'mesh-tarpaulin-folder': [28],
+  // Cat 2, 8, 28 are unified directly under their main category (no sub-folder splits)
   'vinyl-window-folder': [3],
   'vinyl-baskes-uvdtf-folder': [3],
   'wallpaper-folder': [7],
@@ -988,11 +803,7 @@ const RULE_CATEGORY_MAP: Record<string, number[]> = {
   // Umbrella 3
   'bizcards-standard-folder': [9],
   'bizcards-vip-folder': [9],
-  'brochures-economy-folder': [12],
-  'brochures-pro-folder': [12],
-  'wall-posters-folder': [12],
-  'stickers-product-folder': [11],
-  'stickers-large-folder': [11],
+  // Cat 11 (الملصقات والستيكرات الورقية) & Cat 12 (البروشورات والمنيو والكتالوجات) are unified directly under their main category
   'ncr-invoices-2copy-folder': [39],
   'ncr-invoices-3copy-folder': [39],
   'notepads-cube-folder': [40],
@@ -1029,7 +840,7 @@ const RULE_CATEGORY_MAP: Record<string, number[]> = {
 };
 
 // Categories where all products are unified as a single group directly inside the category without sub-folder splits
-const UNIFIED_SINGLE_GROUP_CATEGORY_IDS = new Set<number>([5, 29, 30, 31, 6, 32, 33, 34, 13, 35, 36, 38]);
+const UNIFIED_SINGLE_GROUP_CATEGORY_IDS = new Set<number>([1, 2, 8, 28, 5, 29, 30, 31, 6, 32, 33, 34, 11, 12, 13, 23, 27, 35, 36, 38]);
 
 /**
  * Extracts an explicit custom sub-folder title from a product's `subCatName` (e.g., `القسم > اسم المجموعة`)
@@ -1052,35 +863,139 @@ function extractExplicitSubFolderFromSubCatName(p: Product): string | null {
   return childTitle;
 }
 
+export const DIRECT_CATEGORY_MERGE_TARGET = '__DIRECT_CATEGORY__';
+
+type EffectiveFolderResolution =
+  | { kind: 'dissolved' }
+  | { kind: 'curated'; rule: FamilyMatchRule }
+  | { kind: 'custom'; titleAr: string; titleTr: string };
+
+function getFolderOverrideEntry(catId: number, key: string): FolderOverrideEntry | undefined {
+  const overrides = getRuntimeFolderOverrides(catId);
+  return overrides[key];
+}
+
+function resolveEffectiveCuratedRule(catId: number, initialRule: FamilyMatchRule): EffectiveFolderResolution {
+  const visited = new Set<string>();
+  let currentRule = initialRule;
+
+  while (currentRule && !visited.has(currentRule.id)) {
+    visited.add(currentRule.id);
+    const ovr = getFolderOverrideEntry(catId, currentRule.id);
+    if (!ovr) {
+      return { kind: 'curated', rule: currentRule };
+    }
+    if (ovr.hidden || ovr.mergedIntoFolderId === DIRECT_CATEGORY_MERGE_TARGET) {
+      return { kind: 'dissolved' };
+    }
+    if (ovr.mergedIntoFolderId && ovr.mergedIntoFolderId !== currentRule.id) {
+      const targetRule = PRODUCT_FAMILY_RULES.find((r) => r.id === ovr.mergedIntoFolderId);
+      if (targetRule) {
+        currentRule = targetRule;
+        continue;
+      }
+      const targetTitle = (ovr.mergedIntoTitleAr || '').trim();
+      if (targetTitle) {
+        return { kind: 'custom', titleAr: targetTitle, titleTr: targetTitle };
+      }
+      return { kind: 'dissolved' };
+    }
+    return {
+      kind: 'curated',
+      rule: {
+        ...currentRule,
+        titleAr: (ovr.titleAr || '').trim() || currentRule.titleAr,
+        titleTr: (ovr.titleTr || '').trim() || currentRule.titleTr,
+        subtitleAr: (ovr.subtitleAr || '').trim() || currentRule.subtitleAr,
+        subtitleTr: (ovr.subtitleTr || '').trim() || currentRule.subtitleTr,
+      },
+    };
+  }
+
+  return { kind: 'curated', rule: currentRule };
+}
+
+function resolveEffectiveCustomFolder(catId: number, rawTitle: string): EffectiveFolderResolution {
+  const visited = new Set<string>();
+  let currTitle = rawTitle.trim();
+
+  while (currTitle && !visited.has(currTitle)) {
+    visited.add(currTitle);
+    const ovr =
+      getFolderOverrideEntry(catId, `custom::${currTitle}`) ||
+      getFolderOverrideEntry(catId, currTitle);
+    if (!ovr) {
+      return { kind: 'custom', titleAr: currTitle, titleTr: currTitle };
+    }
+    if (ovr.hidden || ovr.mergedIntoFolderId === DIRECT_CATEGORY_MERGE_TARGET) {
+      return { kind: 'dissolved' };
+    }
+    if (ovr.mergedIntoFolderId) {
+      const targetRule = PRODUCT_FAMILY_RULES.find((r) => r.id === ovr.mergedIntoFolderId);
+      if (targetRule) {
+        return resolveEffectiveCuratedRule(catId, targetRule);
+      }
+      if (ovr.mergedIntoTitleAr && ovr.mergedIntoTitleAr.trim() && ovr.mergedIntoTitleAr.trim() !== currTitle) {
+        currTitle = ovr.mergedIntoTitleAr.trim();
+        continue;
+      }
+    }
+    const nextTitleAr = (ovr.titleAr || '').trim() || currTitle;
+    const nextTitleTr = (ovr.titleTr || '').trim() || nextTitleAr;
+    return { kind: 'custom', titleAr: nextTitleAr, titleTr: nextTitleTr };
+  }
+
+  return currTitle
+    ? { kind: 'custom', titleAr: currTitle, titleTr: currTitle }
+    : { kind: 'dissolved' };
+}
+
 /**
- * Returns all curated sub-folders ("المجلدات الفرعية المعتمدة") defined for a specific category ID.
+ * Returns all curated sub-folders ("المجلدات الفرعية المعتمدة") defined for a specific category ID,
+ * reflecting any live renames or merges saved in category overrides.
  */
 export function getCuratedSubFoldersForCategory(catId: number): CuratedSubFolderMeta[] {
   const cid = Number(catId);
-  return PRODUCT_FAMILY_RULES.filter((rule) => (RULE_CATEGORY_MAP[rule.id] || []).includes(cid)).map((rule) => ({
-    id: rule.id,
-    titleAr: rule.titleAr,
-    titleTr: rule.titleTr,
-    subtitleAr: rule.subtitleAr,
-    subtitleTr: rule.subtitleTr,
-    icon: rule.icon,
-    catIds: RULE_CATEGORY_MAP[rule.id] || [],
-  }));
+  const results: CuratedSubFolderMeta[] = [];
+  for (const rule of PRODUCT_FAMILY_RULES) {
+    if (!(RULE_CATEGORY_MAP[rule.id] || []).includes(cid)) continue;
+    const ovr = getFolderOverrideEntry(cid, rule.id);
+    if (ovr && (ovr.hidden || ovr.mergedIntoFolderId)) continue;
+    const resolved = resolveEffectiveCuratedRule(cid, rule);
+    if (resolved.kind !== 'curated') continue;
+    results.push({
+      id: resolved.rule.id,
+      titleAr: resolved.rule.titleAr,
+      titleTr: resolved.rule.titleTr,
+      subtitleAr: resolved.rule.subtitleAr,
+      subtitleTr: resolved.rule.subtitleTr,
+      icon: resolved.rule.icon,
+      catIds: RULE_CATEGORY_MAP[rule.id] || [],
+    });
+  }
+  return results;
 }
 
 /**
  * Returns all curated sub-folder definitions across the entire store.
  */
 export function getAllCuratedSubFolders(): CuratedSubFolderMeta[] {
-  return PRODUCT_FAMILY_RULES.map((rule) => ({
-    id: rule.id,
-    titleAr: rule.titleAr,
-    titleTr: rule.titleTr,
-    subtitleAr: rule.subtitleAr,
-    subtitleTr: rule.subtitleTr,
-    icon: rule.icon,
-    catIds: RULE_CATEGORY_MAP[rule.id] || [],
-  }));
+  return PRODUCT_FAMILY_RULES.map((rule) => {
+    const firstCat = (RULE_CATEGORY_MAP[rule.id] || [])[0] || 0;
+    const ovr = firstCat ? getFolderOverrideEntry(firstCat, rule.id) : undefined;
+    if (ovr && (ovr.hidden || ovr.mergedIntoFolderId)) return null;
+    const eff = firstCat ? resolveEffectiveCuratedRule(firstCat, rule) : { kind: 'curated' as const, rule };
+    if (eff.kind !== 'curated') return null;
+    return {
+      id: eff.rule.id,
+      titleAr: eff.rule.titleAr,
+      titleTr: eff.rule.titleTr,
+      subtitleAr: eff.rule.subtitleAr,
+      subtitleTr: eff.rule.subtitleTr,
+      icon: eff.rule.icon,
+      catIds: RULE_CATEGORY_MAP[rule.id] || [],
+    };
+  }).filter((item): item is CuratedSubFolderMeta => item !== null);
 }
 
 /**
@@ -1090,11 +1005,21 @@ export function getAllCuratedSubFolders(): CuratedSubFolderMeta[] {
 export function getProductSubFolderTitleAr(p: Product): string | null {
   const catId = Number(p.catId) || 0;
   if (UNIFIED_SINGLE_GROUP_CATEGORY_IDS.has(catId)) return null;
+
   const matchedRule = PRODUCT_FAMILY_RULES.find((rule) => rule.match(p, catId));
   if (matchedRule) {
-    return matchedRule.titleAr;
+    const resolved = resolveEffectiveCuratedRule(catId, matchedRule);
+    if (resolved.kind === 'dissolved') return null;
+    if (resolved.kind === 'curated') return resolved.rule.titleAr;
+    return resolved.titleAr;
   }
-  return extractExplicitSubFolderFromSubCatName(p);
+
+  const rawExplicit = extractExplicitSubFolderFromSubCatName(p);
+  if (!rawExplicit) return null;
+  const resolvedCustom = resolveEffectiveCustomFolder(catId, rawExplicit);
+  if (resolvedCustom.kind === 'dissolved') return null;
+  if (resolvedCustom.kind === 'curated') return resolvedCustom.rule.titleAr;
+  return resolvedCustom.titleAr;
 }
 
 /**
@@ -1136,49 +1061,69 @@ export function buildCategoryFoldersAndEntries(
   >();
   const productAssignedFolderId = new Map<string, string>();
 
+  const pushToCuratedBucket = (rule: FamilyMatchRule, p: Product, idx: number) => {
+    let b = bucketMap.get(rule.id);
+    if (!b) {
+      b = {
+        id: rule.id,
+        titleAr: rule.titleAr,
+        titleTr: rule.titleTr,
+        subtitleAr: rule.subtitleAr,
+        subtitleTr: rule.subtitleTr,
+        icon: rule.icon,
+        products: [],
+        firstIndex: idx,
+      };
+      bucketMap.set(rule.id, b);
+    }
+    b.products.push(p);
+    productAssignedFolderId.set(p.id, rule.id);
+  };
+
+  const pushToCustomBucket = (effectiveCat: number, titleAr: string, titleTr: string, p: Product, idx: number) => {
+    const customId = `custom-folder-${effectiveCat}-${titleAr}`;
+    let b = bucketMap.get(customId);
+    if (!b) {
+      b = {
+        id: customId,
+        titleAr,
+        titleTr: titleTr || titleAr,
+        subtitleAr: titleAr,
+        subtitleTr: titleTr || titleAr,
+        icon: 'fa-layer-group',
+        products: [],
+        firstIndex: idx,
+      };
+      bucketMap.set(customId, b);
+    }
+    b.products.push(p);
+    productAssignedFolderId.set(p.id, customId);
+  };
+
   products.forEach((p, idx) => {
     const effectiveCat = activeCat > 0 ? activeCat : (Number(p.catId) || 0);
     const matchedRule = PRODUCT_FAMILY_RULES.find((rule) => rule.match(p, effectiveCat));
     if (matchedRule) {
-      let b = bucketMap.get(matchedRule.id);
-      if (!b) {
-        b = {
-          id: matchedRule.id,
-          titleAr: matchedRule.titleAr,
-          titleTr: matchedRule.titleTr,
-          subtitleAr: matchedRule.subtitleAr,
-          subtitleTr: matchedRule.subtitleTr,
-          icon: matchedRule.icon,
-          products: [],
-          firstIndex: idx,
-        };
-        bucketMap.set(matchedRule.id, b);
+      const resolved = resolveEffectiveCuratedRule(effectiveCat, matchedRule);
+      if (resolved.kind === 'dissolved') return;
+      if (resolved.kind === 'curated') {
+        pushToCuratedBucket(resolved.rule, p, idx);
+      } else {
+        pushToCustomBucket(effectiveCat, resolved.titleAr, resolved.titleTr, p, idx);
       }
-      b.products.push(p);
-      productAssignedFolderId.set(p.id, matchedRule.id);
       return;
     }
 
     // Fallback: if the merchant explicitly grouped products under a custom `القسم > المجموعة` path in Excel
     const customGroupTitle = extractExplicitSubFolderFromSubCatName(p);
     if (customGroupTitle) {
-      const customId = `custom-folder-${effectiveCat}-${customGroupTitle}`;
-      let b = bucketMap.get(customId);
-      if (!b) {
-        b = {
-          id: customId,
-          titleAr: customGroupTitle,
-          titleTr: customGroupTitle,
-          subtitleAr: customGroupTitle,
-          subtitleTr: customGroupTitle,
-          icon: 'fa-layer-group',
-          products: [],
-          firstIndex: idx,
-        };
-        bucketMap.set(customId, b);
+      const resolvedCustom = resolveEffectiveCustomFolder(effectiveCat, customGroupTitle);
+      if (resolvedCustom.kind === 'dissolved') return;
+      if (resolvedCustom.kind === 'curated') {
+        pushToCuratedBucket(resolvedCustom.rule, p, idx);
+      } else {
+        pushToCustomBucket(effectiveCat, resolvedCustom.titleAr, resolvedCustom.titleTr, p, idx);
       }
-      b.products.push(p);
-      productAssignedFolderId.set(p.id, customId);
     }
   });
 
@@ -1223,32 +1168,29 @@ export function buildCategoryFoldersAndEntries(
     }
   }
 
-  // Second pass: keep Groups (المجموعات) together first, then Standalone Products (المفرد) together
+  // Second pass: emit folders and standalone products in exact single-pass catalog sortOrder
   const emittedFolders = new Set<string>();
-  const folderEntries: CategoryDisplayEntry[] = [];
-  const standaloneEntries: CategoryDisplayEntry[] = [];
+  const entries: CategoryDisplayEntry[] = [];
 
   products.forEach((p, idx) => {
     const fId = productAssignedFolderId.get(p.id);
     if (fId && validFolderMap.has(fId)) {
       if (!emittedFolders.has(fId)) {
         emittedFolders.add(fId);
-        folderEntries.push({
+        entries.push({
           kind: 'folder',
           folder: validFolderMap.get(fId)!,
           sortOrder: idx,
         });
       }
     } else {
-      standaloneEntries.push({
+      entries.push({
         kind: 'product',
         product: p,
         sortOrder: idx,
       });
     }
   });
-
-  const entries: CategoryDisplayEntry[] = [...folderEntries, ...standaloneEntries];
 
   return {
     folders: Array.from(validFolderMap.values()),

@@ -5,7 +5,11 @@ import { Lang } from '../types';
  */
 export function toEnDigits(str: string | number | undefined | null): string {
   if (str === null || str === undefined) return '';
-  return String(str).replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d).toString());
+  return String(str)
+    .replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d).toString())
+    .replace(/[۰-۹]/g, d => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d).toString())
+    .replace(/٫/g, '.')
+    .replace(/٬/g, ',');
 }
 
 /**
@@ -48,12 +52,13 @@ export function formatOrderDate(dateStr: string | undefined | null, createdAtStr
     try {
       const parsed = new Date(createdAtStr);
       if (!isNaN(parsed.getTime())) {
-        const locale = currentLang === 'ar' ? 'ar-EG-u-nu-latn' : currentLang === 'en' ? 'en-US' : 'tr-TR';
+        const locale = currentLang === 'ar' ? 'ar-EG-u-nu-latn' : currentLang === 'en' ? 'en-US-u-nu-latn' : 'tr-TR-u-nu-latn';
         const formatted = parsed.toLocaleDateString(locale, {
           year: 'numeric',
           month: 'short',
-          day: 'numeric'
-        });
+          day: 'numeric',
+          numberingSystem: 'latn',
+        } as Intl.DateTimeFormatOptions);
         return toEnDigits(formatted);
       }
     } catch (_) {}

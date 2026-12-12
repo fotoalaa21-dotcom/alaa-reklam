@@ -38,9 +38,9 @@ export default {
         },
       },
       fontFamily: {
-        sans: ['Cairo', 'Inter', 'system-ui', 'sans-serif'],
-        cairo: ['Cairo', 'Inter', 'sans-serif'],
-        mono: ['Inter', 'ui-monospace', 'SFMono-Regular', 'monospace'],
+        sans: ['Cairo', 'system-ui', '-apple-system', 'sans-serif'],
+        cairo: ['Cairo', 'system-ui', '-apple-system', 'sans-serif'],
+        mono: ['Cairo', 'system-ui', '-apple-system', 'sans-serif'],
       },
     },
   },

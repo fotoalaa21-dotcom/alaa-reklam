@@ -6,10 +6,12 @@ import { t, tr } from '../translations';
 import { resolveTopAnnouncementBar } from '../utils/seasonalPromoEngine';
 import { getOptimizedImageUrl } from '../utils/cloudinary';
 
-const heroCommercialPrinting = '/assets/catalog/prod_brosur_kurumsal.jpg?v=royal';
-const heroBusinessCards = '/assets/catalog/prod_kartvizit_cards.jpg?v=v3';
-const heroSignageStickers = '/assets/catalog/prod_tabela_signage.jpg?v=royal';
-const heroLuxuryPackaging = '/assets/catalog/prod_kutu_ambalaj.jpg?v=royal';
+const DEFAULT_HERO_SHOWCASE_IMAGES = [
+  'https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/v1796471151/alaa_reklam/catalog/categories/prod_brosur_kurumsal.jpg',
+  'https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/v1796471152/alaa_reklam/catalog/categories/prod_kartvizit_cards.jpg',
+  'https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/v1796471151/alaa_reklam/catalog/categories/prod_tabela_signage.jpg',
+  'https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/v1796471151/alaa_reklam/catalog/categories/prod_kutu_ambalaj.jpg',
+];
 
 interface HeroProps {
   lang: Lang;
@@ -17,10 +19,11 @@ interface HeroProps {
   searchQuery: string;
   setSearchQuery: (q: string) => void;
   onOpenQuoteModal?: () => void;
+  onCategoryClick?: (catId: number) => void;
   siteConfig?: SiteConfig;
 }
 
-const Hero: React.FC<HeroProps> = ({ lang, setPage, onOpenQuoteModal, siteConfig }) => {
+const Hero: React.FC<HeroProps> = ({ lang, setPage, onOpenQuoteModal, onCategoryClick, siteConfig }) => {
   const isAr = lang === 'ar';
   const isEn = lang === 'en';
   const hero = siteConfig?.hero || DEFAULT_SITE_CONFIG.hero;
@@ -117,36 +120,41 @@ const Hero: React.FC<HeroProps> = ({ lang, setPage, onOpenQuoteModal, siteConfig
     ? t('hero.stat3Label', lang)
     : (hero.stat3LabelTr || t('hero.stat3Label', lang));
 
-  const showcaseCards = [
-    {
-      id: 'commercial-printing',
-      image: heroCommercialPrinting,
-      title: t('hero.feature1Title', lang),
-      desc: t('hero.feature1Desc', lang),
-      eager: true,
-    },
-    {
-      id: 'business-cards',
-      image: heroBusinessCards,
-      title: t('hero.feature2Title', lang),
-      desc: t('hero.feature2Desc', lang),
-      eager: false,
-    },
-    {
-      id: 'signage-stickers',
-      image: heroSignageStickers,
-      title: t('hero.feature3Title', lang),
-      desc: t('hero.feature3Desc', lang),
-      eager: false,
-    },
-    {
-      id: 'luxury-packaging',
-      image: heroLuxuryPackaging,
-      title: t('hero.feature4Title', lang),
-      desc: t('hero.feature4Desc', lang),
-      eager: false,
-    },
-  ];
+  const fallbackCards = DEFAULT_SITE_CONFIG.hero.showcaseCards || [];
+  const configuredCards =
+    Array.isArray(hero.showcaseCards) && hero.showcaseCards.length > 0
+      ? hero.showcaseCards
+      : fallbackCards;
+
+  const featureKeys = [
+    { title: 'hero.feature1Title', desc: 'hero.feature1Desc' },
+    { title: 'hero.feature2Title', desc: 'hero.feature2Desc' },
+    { title: 'hero.feature3Title', desc: 'hero.feature3Desc' },
+    { title: 'hero.feature4Title', desc: 'hero.feature4Desc' },
+  ] as const;
+
+  const showcaseCards = [0, 1, 2, 3].map((idx) => {
+    const cfg = configuredCards[idx] || fallbackCards[idx];
+    const fk = featureKeys[idx];
+    const rawImg = cfg?.imageUrl?.trim() || DEFAULT_HERO_SHOWCASE_IMAGES[idx];
+    return {
+      id: cfg?.id || `hero-card-${idx + 1}`,
+      image: getOptimizedImageUrl(rawImg, { width: 800, quality: 'auto', format: 'auto' }),
+      title: isAr
+        ? (cfg?.titleAr || t(fk.title, lang))
+        : isEn
+        ? t(fk.title, lang)
+        : (cfg?.titleTr || t(fk.title, lang)),
+      desc: isAr
+        ? (cfg?.descAr || t(fk.desc, lang))
+        : isEn
+        ? t(fk.desc, lang)
+        : (cfg?.descTr || t(fk.desc, lang)),
+      targetCatId: typeof cfg?.targetCatId === 'number' ? cfg.targetCatId : fallbackCards[idx]?.targetCatId,
+      linkPage: cfg?.linkPage || 'shop',
+      eager: idx === 0,
+    };
+  });
 
   return (
     <section className="w-full font-sans bg-white border-b border-zinc-200/80">
@@ -282,7 +290,15 @@ const Hero: React.FC<HeroProps> = ({ lang, setPage, onOpenQuoteModal, siteConfig
                   <button
                     key={card.id}
                     type="button"
-                    onClick={() => setPage('shop')}
+                    onClick={() => {
+                      if (card.linkPage && card.linkPage !== 'shop') {
+                        setPage(card.linkPage);
+                      } else if (typeof card.targetCatId === 'number' && card.targetCatId !== 0 && onCategoryClick) {
+                        onCategoryClick(card.targetCatId);
+                      } else {
+                        setPage('shop');
+                      }
+                    }}
                     className="group relative bg-zinc-900 border border-zinc-200 hover:border-zinc-400 overflow-hidden rounded-2xl text-start cursor-pointer transition-all duration-200 hover:-translate-y-0.5 hover:shadow-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-600 aspect-[4/3]"
                   >
                     <img

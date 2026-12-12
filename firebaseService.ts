@@ -39,7 +39,7 @@ import { PRODUCTS_DB, INITIAL_STATIC_PRODUCTS, CONTACT_INFO } from "./constants"
 import { uploadToCloudinary } from "./utils/cloudinary";
 import { autoDetectAndSaveUserIp } from "./utils/autoIpTracker";
 import { DEFAULT_PAYMENT_PUBLIC_CONFIG, sanitizePublicSettings } from "./utils/paymentSecurity";
-import { isPlaceholderImage, resolveBrandedCatalogPhoto } from "./utils/productImageHelper";
+import { isPlaceholderImage, resolveBrandedCatalogPhoto, resolveAlaaHouseSamplePhoto } from "./utils/productImageHelper";
 import { loadProductsFromIdb, saveProductsToIdb } from "./utils/productsIdbCache";
 import portfolioLedImg from "./src/assets/images/portfolio_led_channel_letters_1796293614537.jpg";
 import portfolioFleetImg from "./src/assets/images/portfolio_fleet_vehicle_wrap_1796293617301.jpg";
@@ -1639,12 +1639,13 @@ export interface StoredProductReview {
   serviceName?: string;
   city?: string;
   image?: string;
+  moderationStatus?: 'pending' | 'approved' | 'rejected';
 }
 
 
 /**
  * Saves an authentic customer review (product or general store testimonial) to Firestore.
- * Enforces field boundaries matching firestore.rules so writes always succeed for authenticated users.
+ * New customer reviews start as 'pending' and notify the store admin before going live.
  */
 export async function saveReviewToFirestore(review: StoredProductReview): Promise<void> {
   try {
@@ -1654,6 +1655,7 @@ export async function saveReviewToFirestore(review: StoredProductReview): Promis
     }
 
     const sanitizedRating = Math.min(5, Math.max(1, Math.round(Number(review.rating) || 5)));
+    const moderationStatus: 'pending' | 'approved' | 'rejected' = review.moderationStatus || 'pending';
     const payload: Record<string, any> = {
       id: String(review.id || `rev_${Date.now()}`).slice(0, 120),
       productId: String(review.productId || 'STORE_GENERAL').slice(0, 120),
@@ -1662,6 +1664,7 @@ export async function saveReviewToFirestore(review: StoredProductReview): Promis
       rating: sanitizedRating,
       comment: String(review.comment || '').trim().slice(0, 1500),
       date: String(review.date || new Date().toISOString().split('T')[0]).slice(0, 40),
+      moderationStatus,
     };
 
     if (review.role && review.role.trim()) {
@@ -1680,7 +1683,7 @@ export async function saveReviewToFirestore(review: StoredProductReview): Promis
     const reviewRef = doc(db, "productReviews", payload.id);
     await setDoc(reviewRef, cleanUndefined(payload), { merge: true });
 
-    // Broadcast new review immediately to local + shared server cache (0 extra Firestore reads)
+    // Broadcast new review to shared cache (storefront filters pending out, admin CMS sees pending immediately)
     const savedReview = payload as unknown as StoredProductReview;
     const prevList = Array.isArray(cachedStoreReviews) ? cachedStoreReviews : [];
     const nextList = [savedReview, ...prevList.filter((r) => r.id !== savedReview.id)].slice(0, 100);
@@ -1691,6 +1694,30 @@ export async function saveReviewToFirestore(review: StoredProductReview): Promis
     } catch {}
     storeReviewsSubscribers.forEach((cb) => cb(nextList));
     void pushStorefrontMetaSnapshotToServer({ storeReviews: nextList });
+
+    // Trigger instant admin notification (in-app + Telegram) when review awaits moderation
+    if (moderationStatus === 'pending' && auth.currentUser) {
+      try {
+        const idToken = await auth.currentUser.getIdToken();
+        void fetch('/api/notify-review-pending', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${idToken}`,
+          },
+          body: JSON.stringify({
+            reviewId: payload.id,
+            name: payload.name,
+            rating: sanitizedRating,
+            comment: payload.comment,
+            serviceName: payload.serviceName || '',
+            productId: payload.productId,
+          }),
+        }).catch(() => {});
+      } catch {
+        // non-blocking notification
+      }
+    }
   } catch (error) {
     console.error("Error saving review to Firestore:", error);
     throw error;
@@ -1699,7 +1726,7 @@ export async function saveReviewToFirestore(review: StoredProductReview): Promis
 
 
 /**
- * Zero-quota listener for product reviews on a specific product:
+ * Zero-quota listener for approved product reviews on a specific product:
  * Filters directly from the shared server-cached `listenToAllStoreReviews` pool (0 Firestore reads).
  */
 export function listenToProductReviews(productId: string, onUpdate: (reviews: StoredProductReview[]) => void) {
@@ -1707,7 +1734,14 @@ export function listenToProductReviews(productId: string, onUpdate: (reviews: St
     const cleanPid = String(productId || '').trim();
     return listenToAllStoreReviews((allReviews) => {
       const filtered = (allReviews || [])
-        .filter((d) => d && d.comment && String(d.productId || '').trim() === cleanPid)
+        .filter(
+          (d) =>
+            d &&
+            d.comment &&
+            d.moderationStatus !== 'pending' &&
+            d.moderationStatus !== 'rejected' &&
+            String(d.productId || '').trim() === cleanPid
+        )
         .sort((a, b) => (b.date || '').localeCompare(a.date || ''));
       onUpdate(filtered);
     });
@@ -2201,7 +2235,6 @@ function mergeStaticAndLiveProducts(liveProducts: Product[]): Product[] {
       mergedItem.image = existingStatic.image;
     }
 
-    if (mergedItem.catId === 23) mergedItem.catId = 1;
     if (mergedItem.catId === 25) mergedItem.catId = 24;
 
     productById.set(canonicalId, mergedItem);
@@ -2211,19 +2244,33 @@ function mergeStaticAndLiveProducts(liveProducts: Product[]): Product[] {
   });
 
   const mergedList = Array.from(productById.values()).map((item) => {
-    if (isPlaceholderImage(item.image)) {
-      const studioPhoto = resolveBrandedCatalogPhoto(item);
-      if (studioPhoto) {
-        const nextImages =
-          Array.isArray(item.images) && item.images.some((img) => !isPlaceholderImage(img))
-            ? item.images
-            : [studioPhoto];
-        return {
-          ...item,
-          image: studioPhoto,
-          images: nextImages,
-        };
-      }
+    const studioPhoto = resolveBrandedCatalogPhoto(item);
+    const alaaHousePhoto = resolveAlaaHouseSamplePhoto(item);
+    let primaryImg = item.image;
+    if (isPlaceholderImage(primaryImg) && studioPhoto) {
+      primaryImg = studioPhoto;
+    }
+
+    const existingRealImages = Array.isArray(item.images)
+      ? item.images.filter((img) => img && !isPlaceholderImage(img))
+      : [];
+    const combinedImages: string[] = [];
+    if (primaryImg && !isPlaceholderImage(primaryImg)) {
+      combinedImages.push(primaryImg);
+    }
+    for (const img of existingRealImages) {
+      if (!combinedImages.includes(img)) combinedImages.push(img);
+    }
+    if (alaaHousePhoto && !isPlaceholderImage(alaaHousePhoto) && !combinedImages.includes(alaaHousePhoto)) {
+      combinedImages.push(alaaHousePhoto);
+    }
+
+    if (primaryImg !== item.image || combinedImages.length !== existingRealImages.length) {
+      return {
+        ...item,
+        ...(primaryImg ? { image: primaryImg } : {}),
+        ...(combinedImages.length > 0 ? { images: combinedImages } : {}),
+      };
     }
     return item;
   });
@@ -2263,6 +2310,47 @@ function broadcastProductsUpdate(list: Product[], persistToIdb = true) {
   }
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new Event('alaa-products-synced'));
+  }
+}
+
+export async function pushCatalogUpsertToServer(updatedProducts: Product[]): Promise<void> {
+  if (typeof window === 'undefined' || !Array.isArray(updatedProducts) || updatedProducts.length === 0) return;
+  try {
+    const user = auth.currentUser;
+    if (!user) return;
+    const token = await user.getIdToken();
+    if (!token) return;
+    const publicProducts = updatedProducts.map((p) => splitProductPublicAndPrivate(p).publicProduct);
+    await fetch('/api/products/cache-upsert', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ products: publicProducts }),
+    }).catch(() => {});
+  } catch {
+    // Non-fatal
+  }
+}
+
+export async function pushCatalogRemoveToServer(productId: string): Promise<void> {
+  if (typeof window === 'undefined' || !productId) return;
+  try {
+    const user = auth.currentUser;
+    if (!user) return;
+    const token = await user.getIdToken();
+    if (!token) return;
+    await fetch('/api/products/cache-remove', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ productId }),
+    }).catch(() => {});
+  } catch {
+    // Non-fatal
   }
 }
 
@@ -2318,7 +2406,8 @@ export function notifyLocalProductsUpserted(updatedProducts: Product[]) {
   hasProductsSnapshotArrived = true;
   lastProductsSyncedAt = Date.now();
   broadcastProductsUpdate(nextList, true);
-  void pushCatalogSnapshotToServer(nextList);
+  // Use lightweight delta upsert (few KB, instant) instead of pushing the entire 3MB snapshot
+  void pushCatalogUpsertToServer(updatedProducts);
 }
 
 export function notifyLocalProductRemoved(productId: string) {
@@ -2327,9 +2416,7 @@ export function notifyLocalProductRemoved(productId: string) {
   const base = PRODUCTS_DB.length > 0 ? [...PRODUCTS_DB] : mergeStaticAndLiveProducts([]);
   const nextList = base.filter((p) => String(p.id).trim() !== cleanId);
   broadcastProductsUpdate(nextList, true);
-  if (nextList.length > 0) {
-    void pushCatalogSnapshotToServer(nextList);
-  }
+  void pushCatalogRemoveToServer(cleanId);
 }
 
 async function hydrateFromIdbOnce(): Promise<Product[]> {
@@ -2350,8 +2437,10 @@ async function hydrateFromIdbOnce(): Promise<Product[]> {
 async function fetchCatalogFromServerCache(forceRefresh = false): Promise<Product[]> {
   if (typeof window === 'undefined') return [];
   try {
-    const url = forceRefresh ? '/api/products/catalog?force=1' : '/api/products/catalog';
-    const resp = await fetch(url, { method: 'GET' });
+    const url = forceRefresh
+      ? `/api/products/catalog?force=1&_t=${Date.now()}`
+      : `/api/products/catalog?_t=${Date.now()}`;
+    const resp = await fetch(url, { method: 'GET', cache: 'no-store' });
     if (!resp.ok) return [];
     const data = await resp.json().catch(() => null);
     if (data && Array.isArray(data.products) && data.products.length > 0) {
@@ -2528,10 +2617,151 @@ export async function saveProductToFirestore(product: Product): Promise<void> {
       }
     }
     notifyLocalProductsUpserted([normalizedProduct]);
+    // Await lightweight server cache sync so an immediate page refresh (F5) ALWAYS displays the saved product!
+    await pushCatalogUpsertToServer([normalizedProduct]);
   } catch (error) {
     console.error("Error saving product to Firestore:", error);
     throw error;
   }
+}
+
+
+// 🔐 Admin-only in-memory cache for `/products/{id}/private_financials/costs`
+// Strictly kept in RAM (never written to public snapshots or unauthenticated caches).
+const adminPrivateFinancialsCache = new Map<string, Record<string, any>>();
+let adminPrivateFinancialsHydratedAt = 0;
+let adminPrivateFinancialsInFlight: Promise<Map<string, Record<string, any>>> | null = null;
+const ADMIN_PRIVATE_FINANCIALS_TTL_MS = 5 * 60 * 1000;
+
+function extractPrivateFinancialFields(data: Record<string, any> | undefined): Record<string, any> | null {
+  if (!data || typeof data !== 'object') return null;
+  const extracted: Record<string, any> = {};
+  let hasAny = false;
+  for (const key of SENSITIVE_PRODUCT_FINANCIAL_KEYS) {
+    if (data[key] !== undefined && data[key] !== null && data[key] !== '') {
+      extracted[key] = data[key];
+      hasAny = true;
+    }
+  }
+  if (Array.isArray(data.customSuppliers) && data.customSuppliers.length > 0) {
+    extracted.customSuppliers = data.customSuppliers;
+    hasAny = true;
+  }
+  return hasAny ? extracted : null;
+}
+
+/**
+ * Fetches `/products/{safeId}/private_financials/costs` for a single product on demand (Admin/Finance only).
+ */
+export async function fetchSingleProductPrivateFinancials(
+  productId: string
+): Promise<Record<string, any> | null> {
+  if (!auth.currentUser || !productId) return null;
+  const safeId = toSafeFirestoreDocId(productId);
+  try {
+    const snap = await getDoc(doc(db, 'products', safeId, 'private_financials', 'costs'));
+    if (!snap.exists()) return null;
+    const parsed = extractPrivateFinancialFields(snap.data());
+    if (parsed) {
+      adminPrivateFinancialsCache.set(safeId, parsed);
+    }
+    return parsed;
+  } catch (err: any) {
+    if (err?.code !== 'permission-denied') {
+      console.warn(`Could not fetch private financials for ${safeId}:`, err?.message || err);
+    }
+    return null;
+  }
+}
+
+/**
+ * Hydrates confidential supplier prices and wholesale costs from `/products/{id}/private_financials/costs`
+ * into the provided products array for authenticated Super Admin / Finance / Accountant users.
+ */
+export async function hydrateAdminPrivateFinancials(
+  products: Product[],
+  forceRefresh = false
+): Promise<{ products: Product[]; hydratedCount: number }> {
+  if (!auth.currentUser || !Array.isArray(products) || products.length === 0) {
+    return { products, hydratedCount: 0 };
+  }
+
+  const applyCache = (list: Product[]) => {
+    let hydratedCount = 0;
+    const merged = list.map((p) => {
+      const safeId = toSafeFirestoreDocId(p.id || p.sku || '');
+      const priv = adminPrivateFinancialsCache.get(safeId) || adminPrivateFinancialsCache.get(p.id);
+      if (!priv) return p;
+      hydratedCount += 1;
+      return { ...p, ...priv };
+    });
+    return { products: merged, hydratedCount };
+  };
+
+  const now = Date.now();
+  if (!forceRefresh && adminPrivateFinancialsHydratedAt > 0 && now - adminPrivateFinancialsHydratedAt < ADMIN_PRIVATE_FINANCIALS_TTL_MS) {
+    return applyCache(products);
+  }
+
+  if (!adminPrivateFinancialsInFlight || forceRefresh) {
+    const uniqueSafeIds = Array.from(
+      new Set(products.map((p) => toSafeFirestoreDocId(p.id || p.sku || '')).filter(Boolean))
+    );
+
+    adminPrivateFinancialsInFlight = (async () => {
+      const chunkSize = 25;
+      let permissionDeniedAbort = false;
+
+      for (let i = 0; i < uniqueSafeIds.length && !permissionDeniedAbort; i += chunkSize) {
+        const chunk = uniqueSafeIds.slice(i, i + chunkSize);
+        let deniedInChunk = 0;
+
+        await Promise.all(
+          chunk.map(async (safeId) => {
+            try {
+              const snap = await getDoc(doc(db, 'products', safeId, 'private_financials', 'costs'));
+              if (snap.exists()) {
+                const parsed = extractPrivateFinancialFields(snap.data());
+                if (parsed) {
+                  adminPrivateFinancialsCache.set(safeId, parsed);
+                }
+              }
+            } catch (err: any) {
+              if (err?.code === 'permission-denied' || String(err?.message || '').includes('PERMISSION_DENIED')) {
+                deniedInChunk += 1;
+              }
+            }
+          })
+        );
+
+        // If the entire first chunk is denied, current user is not Super Admin / Finance / Accountant -> stop cleanly
+        if (i === 0 && deniedInChunk === chunk.length) {
+          permissionDeniedAbort = true;
+        }
+      }
+
+      adminPrivateFinancialsHydratedAt = Date.now();
+      return adminPrivateFinancialsCache;
+    })().finally(() => {
+      adminPrivateFinancialsInFlight = null;
+    });
+  }
+
+  await adminPrivateFinancialsInFlight;
+  const result = applyCache(products);
+
+  // Sync hydrated supplier costs into RAM PRODUCTS_DB (never to public snapshots/IDB)
+  if (result.hydratedCount > 0 && PRODUCTS_DB.length > 0) {
+    for (let i = 0; i < PRODUCTS_DB.length; i++) {
+      const safeId = toSafeFirestoreDocId(PRODUCTS_DB[i].id || PRODUCTS_DB[i].sku || '');
+      const priv = adminPrivateFinancialsCache.get(safeId) || adminPrivateFinancialsCache.get(PRODUCTS_DB[i].id);
+      if (priv) {
+        PRODUCTS_DB[i] = { ...PRODUCTS_DB[i], ...priv };
+      }
+    }
+  }
+
+  return result;
 }
 
 
@@ -2618,7 +2848,9 @@ export async function saveProductsBatchToFirestore(
         totalBatches,
       });
     }
-    notifyLocalProductsUpserted(products.map((p) => ({ ...p, id: toSafeFirestoreDocId(p.id || p.sku || '') })));
+    const normalizedBatch = products.map((p) => ({ ...p, id: toSafeFirestoreDocId(p.id || p.sku || '') }));
+    notifyLocalProductsUpserted(normalizedBatch);
+    await pushCatalogUpsertToServer(normalizedBatch);
     return totalSaved;
   } catch (error: any) {
     if (error?.code === 'permission-denied' || String(error?.message || '').includes('PERMISSION_DENIED')) {
@@ -3117,6 +3349,7 @@ export const DEFAULT_SITE_CONFIG: SiteConfig = {
     primaryButtonTextTr: 'Hizmetlerimizi İnceleyin',
     secondaryButtonTextAr: 'اطلب تسعير خاص',
     secondaryButtonTextTr: 'Özel Fiyat Teklifi Al',
+    siteLogoUrl: '/assets/brand/alaa_brand_icon.jpg?v=2',
     bgImageUrl: '',
     stat1Value: '27+',
     stat1LabelAr: 'عاماً من الخبرة',
@@ -3126,10 +3359,63 @@ export const DEFAULT_SITE_CONFIG: SiteConfig = {
     stat2LabelTr: 'Kalite Garantisi',
     stat3Value: '24/7',
     stat3LabelAr: 'دعم مستشار علاء',
-    stat3LabelTr: 'Canlı Destek'
+    stat3LabelTr: 'Canlı Destek',
+    showcaseCards: [
+      {
+        id: 'commercial-printing',
+        imageUrl: 'https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/v1796471151/alaa_reklam/catalog/categories/prod_brosur_kurumsal.jpg',
+        titleAr: 'بروشورات وكتالوجات',
+        titleTr: 'Broşür ve Katalog',
+        descAr: 'طباعة أوفست عالية الدقة للشركات والمطاعم',
+        descTr: 'Kurumsal yüksek çözünürlüklü ofset baskı',
+        targetCatId: 12,
+        linkPage: 'shop',
+      },
+      {
+        id: 'business-cards',
+        imageUrl: 'https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/v1796471152/alaa_reklam/catalog/categories/prod_kartvizit_cards.jpg',
+        titleAr: 'كروت فيزيت وبطاقات',
+        titleTr: 'Kartvizit ve Kurumsal Kartlar',
+        descAr: 'سلفان مات، لامع، بارز وسبوت UV فاخر',
+        descTr: 'Mat selefon, kabartma lak ve özel kesim',
+        targetCatId: 9,
+        linkPage: 'shop',
+      },
+      {
+        id: 'signage-stickers',
+        imageUrl: 'https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/v1796471151/alaa_reklam/catalog/categories/prod_tabela_signage.jpg',
+        titleAr: 'ستيكرات وملصقات ولافتات',
+        titleTr: 'Etiket, Folyo ve Tabela',
+        descAr: 'لوحات مضيئة وملصقات مقاومة للماء والشمس',
+        descTr: 'Suya ve güneşe dayanıklı baskı ve tabela',
+        targetCatId: -1,
+        linkPage: 'shop',
+      },
+      {
+        id: 'luxury-packaging',
+        imageUrl: 'https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/v1796471151/alaa_reklam/catalog/categories/prod_kutu_ambalaj.jpg',
+        titleAr: 'علب وتغليف منتجات',
+        titleTr: 'Kutu ve Ambalaj Çözümleri',
+        descAr: 'علب كرتون وأكياس فاخرة بهوية مشروعك',
+        descTr: 'Markanıza özel lüks kutu ve karton çanta',
+        targetCatId: -4,
+        linkPage: 'shop',
+      },
+    ],
   },
+  quickCategories: [
+    { id: 'signage-billboards', targetCatId: -1, titleAr: 'لوحات إعلانية', titleTr: 'Tabelalar', titleEn: 'Signage & Billboards', isActive: true },
+    { id: 'business-cards', targetCatId: 9, titleAr: 'كروت وبطاقات', titleTr: 'Kartvizitler', titleEn: 'Business Cards', isActive: true },
+    { id: 'paper-corporate', targetCatId: -3, titleAr: 'مطبوعات ورقية', titleTr: 'Kurumsal Matbaa', titleEn: 'Paper Printing', isActive: true },
+    { id: 'display-stands', targetCatId: -2, titleAr: 'ستاندات وأعلام', titleTr: 'Stand & Bayrak', titleEn: 'Stands & Flags', isActive: true },
+    { id: 'packaging-boxes', targetCatId: -4, titleAr: 'علب وتغليف', titleTr: 'Kutu & Ambalaj', titleEn: 'Packaging & Boxes', isActive: true },
+    { id: 'promo-gifts', targetCatId: -5, titleAr: 'هدايا دعائية', titleTr: 'Promosyon & Hediye', titleEn: 'Promotional Gifts', isActive: true },
+    { id: 'laser-events', targetCatId: -6, titleAr: 'ليزر ومناسبات', titleTr: 'Lazer & Organizasyon', titleEn: 'Laser & Events', isActive: true },
+    { id: 'stamps-seals', targetCatId: 16, titleAr: 'أختام رسمية', titleTr: 'Kaşe & Mühür', titleEn: 'Official Stamps', isActive: true },
+    { id: 'digital-agency', targetCatId: -7, titleAr: 'تصميم وبرمجة', titleTr: 'Tasarım & Dijital', titleEn: 'Design & Web', isActive: true },
+  ],
   promos: {
-    summerOfferActive: true,
+    summerOfferActive: false,
     summerOfferTitleAr: 'عرض الصيف',
     summerOfferTitleTr: 'Yaz Fırsatı',
     summerOfferTextAr: '🔥 خصم حقيقي 15% على كافة المطبوعات واللوحات الإعلانية وتصاميم الهوية + شحن مجاني لمرسين!',
@@ -3145,11 +3431,11 @@ export const DEFAULT_SITE_CONFIG: SiteConfig = {
     banners: [
       {
         id: 'banner_1',
-        titleAr: 'طباعة رقمية فاخرة وسريعة',
-        titleTr: 'Hızlı ve Kaliteli Dijital Baskı',
-        subtitleAr: 'أحدث ماكينات الطباعة اليابانية بدقة متناهية وألوان تدوم طويلاً',
-        subtitleTr: 'Son teknoloji makinelerle en yüksek çözünürlükte baskı kalitesi',
-        imageUrl: 'https://images.unsplash.com/photo-1606857521015-7f9fcf423740?auto=format&fit=crop&w=800&q=80',
+        titleAr: 'باقة التأسيس الشاملة للشركات والمطاعم',
+        titleTr: 'Kurumsal ve Restoran Başlangıç Paketi',
+        subtitleAr: 'كروت فيزيت + بروشورات + علب وتغليف بهوية بصرية موحدة وبأسعار مصنع مباشرة',
+        subtitleTr: 'Kartvizit, broşür ve ambalaj çözümlerinde doğrudan fabrika fiyatları',
+        imageUrl: 'https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/v1796471151/alaa_reklam/catalog/categories/prod_brosur_kurumsal.jpg',
         linkUrl: '#/shop',
         buttonTextAr: 'اطلب الآن',
         buttonTextTr: 'Sipariş Ver',
@@ -3160,13 +3446,13 @@ export const DEFAULT_SITE_CONFIG: SiteConfig = {
       },
       {
         id: 'banner_2',
-        titleAr: 'أرمات نيون وحروف بارزة مضيئة',
-        titleTr: 'Neon ve Kutu Harf Tabela İmalatı',
+        titleAr: 'تصنيع وتركيب أرمات الحروف البارزة المضيئة (3D)',
+        titleTr: '3D Işıklı Kutu Harf Tabela İmalatı',
         subtitleAr: 'واجهات تجارية مضيئة تخطف الأنظار مع ضمان ضد الماء والشمس',
         subtitleTr: 'İşletmenizi parlatacak suya dayanıklı modern kutu harf ve tabelalar',
-        imageUrl: 'https://images.unsplash.com/photo-1563986768609-322da13575f3?auto=format&fit=crop&w=800&q=80',
+        imageUrl: 'https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/v1796471151/alaa_reklam/catalog/categories/prod_tabela_signage.jpg',
         linkUrl: '#/shop',
-        buttonTextAr: 'استكشف النيون',
+        buttonTextAr: 'استكشف اللوحات',
         buttonTextTr: 'Tabelaları Gör',
         badgeAr: 'ضمان سنتين',
         badgeTr: '2 Yıl Garanti',
@@ -3194,7 +3480,7 @@ export const DEFAULT_SITE_CONFIG: SiteConfig = {
       subtitleTr: 'Müşterilerimiz tarafından en çok tercih edilen popüler baskı ürünleri',
       maxDisplayCount: 8,
       selectionMode: 'auto',
-      customSkus: ['CYP', 'ROLLUP', 'MUG', 'LOGO', 'PAPER-BAG', 'KHT-SERIES']
+      customSkus: ['S-COK-KKBL', '115-A4-SERIES', 'KRAFT-BAG', 'Pizza', 'PRJ-DAMLA', 'ORUMCEK-STAND', 'FOLYO-GRI-SERIES', 'MAG-56']
     },
     similarProducts: {
       id: 'similar_products',

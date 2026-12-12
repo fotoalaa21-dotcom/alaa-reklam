@@ -56,7 +56,7 @@ export const AdminProductionHub: React.FC<AdminProductionHubProps> = ({
       <head>
         <title>أمر تصنيع وطباعة - ${safeOrderId}</title>
         <style>
-          body { font-family: 'Cairo', 'Inter', sans-serif; margin: 25px; color: #18181b; }
+          body { font-family: 'Cairo', system-ui, sans-serif; margin: 25px; color: #18181b; }
           .header { display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid #18181b; padding-bottom: 12px; margin-bottom: 20px; }
           .title { font-size: 20px; font-weight: 900; }
           .badge { background: #f1f5f9; padding: 6px 12px; border-radius: 8px; font-weight: bold; font-size: 13px; border: 1px solid #cbd5e1; }

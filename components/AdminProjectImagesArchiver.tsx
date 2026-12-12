@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Lang } from '../types';
+import { Lang, Product } from '../types';
 import { authFetch } from '../utils/authFetch';
 import { uploadToCloudinary } from '../utils/cloudinary';
+import { syncProductsFromFirestore } from '../firebaseService';
 import {
   ProjectImageEntry,
   ProjectImagesSummary,
@@ -13,11 +14,17 @@ import {
   signInForGoogleDriveArchive,
   uploadBlobToDriveFolder,
 } from '../utils/googleDriveArchiver';
+import {
+  BrandStudioAssetSeed,
+  buildProjectImageMetaResolver,
+} from '../utils/projectImagesCatalogMap';
 
 interface AdminProjectImagesArchiverProps {
   lang: Lang;
   showToast?: (msg: string, type?: 'success' | 'error' | 'info') => void;
   defaultPromptsByPath?: Record<string, string>;
+  products?: Product[];
+  brandStudioAssets?: BrandStudioAssetSeed[];
 }
 
 type ConfirmActionState =
@@ -149,6 +156,8 @@ export const AdminProjectImagesArchiver: React.FC<AdminProjectImagesArchiverProp
   lang,
   showToast,
   defaultPromptsByPath = {},
+  products = [],
+  brandStudioAssets = [],
 }) => {
   const isAr = lang === 'ar';
 
@@ -158,7 +167,7 @@ export const AdminProjectImagesArchiver: React.FC<AdminProjectImagesArchiverProp
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const [statusFilter, setStatusFilter] = useState<
-    'all' | 'used' | 'unused' | 'pending_drive' | 'pending_cloudinary'
+    'all' | 'used' | 'portfolio' | 'unused' | 'pending_drive' | 'pending_cloudinary'
   >('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [visibleLimit, setVisibleLimit] = useState(36);
@@ -177,7 +186,10 @@ export const AdminProjectImagesArchiver: React.FC<AdminProjectImagesArchiverProp
   const [connectingDrive, setConnectingDrive] = useState(false);
   const [scanningDrive, setScanningDrive] = useState(false);
   const [scanningCloudinary, setScanningCloudinary] = useState(false);
+  const [uploadingSingleCloudPath, setUploadingSingleCloudPath] = useState<string | null>(null);
+  const [extractingVisionPrompt, setExtractingVisionPrompt] = useState(false);
   const [driveRootFolderUrl, setDriveRootFolderUrl] = useState<string | null>(null);
+  const autoCloudScanTriggeredRef = useRef(false);
 
   // Persisted per-file sync maps & prompts
   const [driveLinks, setDriveLinks] = useState<Record<string, string>>({});
@@ -213,6 +225,13 @@ export const AdminProjectImagesArchiver: React.FC<AdminProjectImagesArchiverProp
     driveRootFolderUrl?: string | null;
     lastDriveEmail?: string | null;
   }) => {
+    if (payload.driveLinks && Object.keys(payload.driveLinks).length > 0) {
+      try {
+        const prevRaw = localStorage.getItem('alaa_drive_links_cache_v1');
+        const prevObj = prevRaw ? JSON.parse(prevRaw) : {};
+        localStorage.setItem('alaa_drive_links_cache_v1', JSON.stringify({ ...prevObj, ...payload.driveLinks }));
+      } catch {}
+    }
     try {
       await authFetch('/api/admin/project-images/sync-state', {
         method: 'POST',
@@ -228,9 +247,19 @@ export const AdminProjectImagesArchiver: React.FC<AdminProjectImagesArchiverProp
     setLoading(true);
     setErrorMsg(null);
     try {
+      try {
+        const cachedRaw = localStorage.getItem('alaa_drive_links_cache_v1');
+        if (cachedRaw) {
+          const parsed = JSON.parse(cachedRaw);
+          if (parsed && typeof parsed === 'object') {
+            setDriveLinks((prev) => ({ ...parsed, ...prev }));
+          }
+        }
+      } catch {}
+
       const [invRes, syncRes] = await Promise.all([
-        authFetch(`/api/admin/project-images/inventory${forceRefresh ? '?refresh=1' : ''}`),
-        authFetch('/api/admin/project-images/sync-state').catch(() => null),
+        authFetch(`/api/admin/project-images/inventory${forceRefresh ? '?refresh=1' : ''}`, { cache: 'no-store' }),
+        authFetch(`/api/admin/project-images/sync-state?_t=${Date.now()}`, { cache: 'no-store' }).catch(() => null),
       ]);
 
       const invData = await invRes.json();
@@ -244,13 +273,19 @@ export const AdminProjectImagesArchiver: React.FC<AdminProjectImagesArchiverProp
         const syncData = await syncRes.json().catch(() => null);
         if (syncData?.success) {
           if (syncData.driveLinks && typeof syncData.driveLinks === 'object') {
-            setDriveLinks((prev) => ({ ...syncData.driveLinks, ...prev }));
+            setDriveLinks(() => {
+              const authoritative = { ...syncData.driveLinks };
+              try {
+                localStorage.setItem('alaa_drive_links_cache_v1', JSON.stringify(authoritative));
+              } catch {}
+              return authoritative;
+            });
           }
           if (syncData.cloudinaryLinks && typeof syncData.cloudinaryLinks === 'object') {
-            setCloudinaryLinks((prev) => ({ ...syncData.cloudinaryLinks, ...prev }));
+            setCloudinaryLinks({ ...syncData.cloudinaryLinks });
           }
           if (syncData.prompts && typeof syncData.prompts === 'object') {
-            setSavedPrompts((prev) => ({ ...syncData.prompts, ...prev }));
+            setSavedPrompts({ ...syncData.prompts });
           }
           if (syncData.driveRootFolderUrl) {
             setDriveRootFolderUrl((prev) => prev || syncData.driveRootFolderUrl);
@@ -269,6 +304,13 @@ export const AdminProjectImagesArchiver: React.FC<AdminProjectImagesArchiverProp
 
   useEffect(() => {
     void loadInventory(false);
+    const handleAssetSynced = () => {
+      void loadInventory(true);
+    };
+    window.addEventListener('alaa:brand-studio-asset-synced', handleAssetSynced);
+    return () => {
+      window.removeEventListener('alaa:brand-studio-asset-synced', handleAssetSynced);
+    };
   }, []);
 
   const usedImages = useMemo(() => images.filter((i) => i.used), [images]);
@@ -313,41 +355,96 @@ export const AdminProjectImagesArchiver: React.FC<AdminProjectImagesArchiverProp
     [unusedImages, cloudinaryLinks]
   );
 
+  // Keep parent Brand Studio header badge 100% in sync whenever Drive or Cloudinary uploads finish
+  useEffect(() => {
+    if (loading || images.length === 0) return;
+    window.dispatchEvent(
+      new CustomEvent('alaa:project-images-sync-counts', {
+        detail: {
+          cloudinary: pendingCloudinaryUsed.length,
+          drive: pendingDriveAll.length,
+        },
+      })
+    );
+  }, [loading, images.length, pendingCloudinaryUsed.length, pendingDriveAll.length]);
+
+  // Build O(1) resolver for each image's direct URL, where-used location, product page URL, and photo-accurate prompt
+  const resolveImageMeta = useMemo(
+    () =>
+      buildProjectImageMetaResolver(
+        products,
+        brandStudioAssets,
+        cloudinaryLinks,
+        driveLinks
+      ),
+    [products, brandStudioAssets, cloudinaryLinks, driveLinks]
+  );
+
+  const getEffectivePrompt = (img: ProjectImageEntry): string => {
+    const relPath = img.relativePath;
+    if (savedPrompts[relPath]) return savedPrompts[relPath];
+    const resolved = resolveImageMeta(img, lang);
+    if (resolved.visualPromptAr) return resolved.visualPromptAr;
+    return defaultPromptsByPath[relPath] || '';
+  };
+
+  const portfolioImages = useMemo(
+    () =>
+      images.filter(
+        (img) =>
+          img.group === 'portfolio_showcase' ||
+          img.relativePath.includes('/portfolio/') ||
+          img.filename.toLowerCase().startsWith('portfolio')
+      ),
+    [images]
+  );
+
   const filteredImages = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return images.filter((img) => {
       if (statusFilter === 'used' && !img.used) return false;
+      if (
+        statusFilter === 'portfolio' &&
+        !(
+          img.group === 'portfolio_showcase' ||
+          img.relativePath.includes('/portfolio/') ||
+          img.filename.toLowerCase().startsWith('portfolio')
+        )
+      ) {
+        return false;
+      }
       if (statusFilter === 'unused' && img.used) return false;
       if (statusFilter === 'pending_drive' && driveLinks[img.relativePath]) return false;
       if (statusFilter === 'pending_cloudinary' && (!img.used || cloudinaryLinks[img.relativePath])) {
         return false;
       }
       if (!q) return true;
-      const promptText = (savedPrompts[img.relativePath] || defaultPromptsByPath[img.relativePath] || '').toLowerCase();
+      const meta = resolveImageMeta(img, lang);
+      const promptText = (savedPrompts[img.relativePath] || meta.visualPromptAr || '').toLowerCase();
       return (
         img.filename.toLowerCase().includes(q) ||
         img.relativePath.toLowerCase().includes(q) ||
         img.groupLabelAr.toLowerCase().includes(q) ||
         img.groupLabelTr.toLowerCase().includes(q) ||
+        (meta.productId && meta.productId.toLowerCase().includes(q)) ||
+        (meta.productNameAr && meta.productNameAr.toLowerCase().includes(q)) ||
+        (meta.productNameTr && meta.productNameTr.toLowerCase().includes(q)) ||
+        meta.whereUsedAr.toLowerCase().includes(q) ||
         promptText.includes(q)
       );
     });
-  }, [images, statusFilter, searchQuery, driveLinks, cloudinaryLinks, savedPrompts, defaultPromptsByPath]);
+  }, [images, statusFilter, searchQuery, driveLinks, cloudinaryLinks, savedPrompts, resolveImageMeta, lang]);
 
   const unusedBackedUpToDrive = useMemo(
     () => unusedImages.length > 0 && pendingDriveUnused.length === 0,
     [unusedImages.length, pendingDriveUnused.length]
   );
 
-  const getEffectivePrompt = (relPath: string): string => {
-    return savedPrompts[relPath] || defaultPromptsByPath[relPath] || '';
-  };
-
   /**
    * Scans the user's real Cloudinary account (server-side) to discover any live images already uploaded
    * so the counter is 100% exact and zero duplicates are ever uploaded.
    */
-  const handleScanCloudinary = async () => {
+  const handleScanCloudinary = async (silent = false) => {
     setScanningCloudinary(true);
     try {
       const res = await authFetch('/api/admin/project-images/scan-cloudinary', {
@@ -360,21 +457,33 @@ export const AdminProjectImagesArchiver: React.FC<AdminProjectImagesArchiverProp
       if (data.cloudinaryLinks && typeof data.cloudinaryLinks === 'object') {
         setCloudinaryLinks(data.cloudinaryLinks);
       }
-      showToast?.(
-        isAr
-          ? `تم فحص Cloudinary ✓ تم مطابقة ${data.matchedTotal} صورة من صور الموقع (جديد مُكتشف: ${data.newlyDiscovered})`
-          : `Cloudinary tarandı ✓ ${data.matchedTotal} görsel eşleştirildi (Yeni: ${data.newlyDiscovered})`,
-        'success'
-      );
+      if (!silent || data.newlyDiscovered > 0) {
+        showToast?.(
+          isAr
+            ? `تمت مطابقة Cloudinary ✓ (${data.matchedTotal} صورة مطابقة من صور الموقع · جديد مُكتشف: ${data.newlyDiscovered})`
+            : `Cloudinary tarandı ✓ ${data.matchedTotal} görsel eşleştirildi (Yeni: ${data.newlyDiscovered})`,
+          'success'
+        );
+      }
     } catch (err: any) {
-      showToast?.(
-        err?.message || (isAr ? 'تعذر فحص ملفات Cloudinary.' : 'Cloudinary taranamadı.'),
-        'error'
-      );
+      if (!silent) {
+        showToast?.(
+          err?.message || (isAr ? 'تعذر فحص ملفات Cloudinary.' : 'Cloudinary taranamadı.'),
+          'error'
+        );
+      }
     } finally {
       setScanningCloudinary(false);
     }
   };
+
+  // Automatically perform a silent Cloudinary scan once after inventory loads if some used images aren't matched yet
+  useEffect(() => {
+    if (!loading && usedImages.length > 0 && pendingCloudinaryUsed.length > 0 && !autoCloudScanTriggeredRef.current) {
+      autoCloudScanTriggeredRef.current = true;
+      void handleScanCloudinary(true);
+    }
+  }, [loading, usedImages.length, pendingCloudinaryUsed.length]);
 
   /**
    * Scans the existing Google Drive archive folder to discover all previously uploaded files.
@@ -691,18 +800,33 @@ export const AdminProjectImagesArchiver: React.FC<AdminProjectImagesArchiverProp
         if (cancelJobRef.current) break;
         setJobCurrentFile(img.filename);
         try {
-          const blob = await fetchImageBlob(img);
-          const file = new File([blob], img.filename, { type: img.mimeType });
-          const safeStem = img.filename.replace(/\.[^.]+$/, '');
-          const safeGroupTag = String(img.group || 'catalog').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 30);
-          const url = await uploadToCloudinary(file, {
-            folder: img.relativePath.startsWith('public/assets/catalog/') ? 'catalog' : 'site_assets',
-            filename: safeStem,
-            tags: ['alaa_reklam', 'used_in_project', safeGroupTag],
-            overwrite: true,
+          // Fast direct server-side disk -> Cloudinary upload (no browser base64 roundtrip)
+          const directRes = await authFetch('/api/admin/project-images/upload-cloudinary-item', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              relativePath: img.relativePath,
+              group: img.group,
+            }),
           });
-          newlyPersistedBatch[img.relativePath] = url;
-          setCloudinaryLinks((prev) => ({ ...prev, [img.relativePath]: url }));
+          const directData = await directRes.json().catch(() => null);
+          if (directRes.ok && directData?.success && directData.url) {
+            setCloudinaryLinks((prev) => ({ ...prev, [img.relativePath]: directData.url }));
+          } else {
+            // Fallback to client upload if needed
+            const blob = await fetchImageBlob(img);
+            const file = new File([blob], img.filename, { type: img.mimeType });
+            const safeStem = img.filename.replace(/\.[^.]+$/, '');
+            const safeGroupTag = String(img.group || 'catalog').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 30);
+            const url = await uploadToCloudinary(file, {
+              folder: img.relativePath.startsWith('public/assets/catalog/') ? 'catalog' : 'site_assets',
+              filename: safeStem,
+              tags: ['alaa_reklam', 'used_in_project', safeGroupTag],
+              overwrite: true,
+            });
+            newlyPersistedBatch[img.relativePath] = url;
+            setCloudinaryLinks((prev) => ({ ...prev, [img.relativePath]: url }));
+          }
 
           if (Object.keys(newlyPersistedBatch).length >= 5) {
             const flush = { ...newlyPersistedBatch };
@@ -734,6 +858,33 @@ export const AdminProjectImagesArchiver: React.FC<AdminProjectImagesArchiverProp
     } finally {
       setIsRunningJob(false);
       setJobCurrentFile('');
+    }
+  };
+
+  const handleUploadSingleToCloudinary = async (img: ProjectImageEntry) => {
+    setUploadingSingleCloudPath(img.relativePath);
+    try {
+      const res = await authFetch('/api/admin/project-images/upload-cloudinary-item', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          relativePath: img.relativePath,
+          group: img.group,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data?.success || !data.url) {
+        throw new Error(data?.error || 'تعذر رفع الصورة إلى Cloudinary.');
+      }
+      setCloudinaryLinks((prev) => ({ ...prev, [img.relativePath]: data.url }));
+      showToast?.(
+        isAr ? `تم رفع ${img.filename} إلى Cloudinary وحفظ الرابط ✓` : `${img.filename} Cloudinary’ye yüklendi ✓`,
+        'success'
+      );
+    } catch (err: any) {
+      showToast?.(err?.message || 'تعذر رفع الصورة إلى Cloudinary.', 'error');
+    } finally {
+      setUploadingSingleCloudPath(null);
     }
   };
 
@@ -837,9 +988,55 @@ export const AdminProjectImagesArchiver: React.FC<AdminProjectImagesArchiverProp
   // Open the unified Image Edit / Replace / Prompt modal for any image card
   const openImageControlModal = (img: ProjectImageEntry) => {
     setEditingImage(img);
-    setEditingPromptText(getEffectivePrompt(img.relativePath));
+    setEditingPromptText(getEffectivePrompt(img));
     setReplacementPreviewUrl(null);
     setReplacementSyncCloud(img.used);
+  };
+
+  const handleExtractPromptFromImageVision = async (targetImg: ProjectImageEntry) => {
+    setExtractingVisionPrompt(true);
+    try {
+      const meta = resolveImageMeta(targetImg, lang);
+      const contextLabel = [
+        meta.roleBadgeAr,
+        meta.whereUsedAr,
+        meta.productId ? `Product ID: ${meta.productId}` : '',
+        meta.productNameAr ? `Product Name: ${meta.productNameAr}` : '',
+      ]
+        .filter(Boolean)
+        .join(' | ');
+
+      const res = await authFetch('/api/admin/project-images/extract-prompt', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          relativePath: targetImg.relativePath,
+          contextLabel,
+          lang,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data?.success || !data.prompt) {
+        throw new Error(data?.error || 'تعذر استخراج البرومبت من الصورة.');
+      }
+      setSavedPrompts((prev) => ({ ...prev, [targetImg.relativePath]: data.prompt }));
+      if (editingImage?.relativePath === targetImg.relativePath) {
+        setEditingPromptText(data.prompt);
+      }
+      showToast?.(
+        isAr
+          ? 'تم فحص الصورة نفسها بالذكاء الاصطناعي واستخراج البرومبت الدقيق وحفظه ✓'
+          : 'Görsel analiz edildi ve özel prompt çıkarılıp kaydedildi ✓',
+        'success'
+      );
+    } catch (err: any) {
+      showToast?.(
+        err?.message || (isAr ? 'تعذر تحليل الصورة بالذكاء الاصطناعي.' : 'Görsel analiz edilemedi.'),
+        'error'
+      );
+    } finally {
+      setExtractingVisionPrompt(false);
+    }
   };
 
   const handleSavePrompt = async () => {
@@ -864,14 +1061,18 @@ export const AdminProjectImagesArchiver: React.FC<AdminProjectImagesArchiverProp
     }
   };
 
-  const handleCopyPrompt = async () => {
-    if (!editingPromptText.trim()) return;
+  const handleCopyText = async (text: string, labelAr: string, labelTr: string) => {
+    if (!text.trim()) return;
     try {
-      await navigator.clipboard.writeText(editingPromptText.trim());
-      showToast?.(isAr ? 'تم نسخ البرومبت ✓' : 'Prompt kopyalandı ✓', 'success');
+      await navigator.clipboard.writeText(text.trim());
+      showToast?.(isAr ? `تم نسخ ${labelAr} ✓` : `${labelTr} kopyalandı ✓`, 'success');
     } catch {
       showToast?.(isAr ? 'تعذر النسخ التلقائي.' : 'Kopyalanamadı.', 'info');
     }
+  };
+
+  const handleCopyPrompt = async () => {
+    await handleCopyText(editingPromptText, 'البرومبت', 'Prompt');
   };
 
   const handlePickReplacementFile = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -923,11 +1124,25 @@ export const AdminProjectImagesArchiver: React.FC<AdminProjectImagesArchiverProp
       if (data.cloudinaryUrl) {
         setCloudinaryLinks((prev) => ({ ...prev, [relPath]: data.cloudinaryUrl }));
       }
+      if (data.pendingDrive) {
+        setDriveLinks((prev) => {
+          if (!prev[relPath]) return prev;
+          const next = { ...prev };
+          delete next[relPath];
+          return next;
+        });
+      }
       setReplacementPreviewUrl(null);
+      if (data.cloudinaryUrl || (data.syncedProducts && data.syncedProducts > 0)) {
+        void syncProductsFromFirestore(true);
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new Event('alaa-products-updated'));
+        }
+      }
       showToast?.(
         isAr
-          ? `تم تحديث وضغط الصورة (${formatBytes(data.sizeBytes)})${data.cloudinaryUrl ? ' ورفعها إلى Cloudinary ✓' : ' بنجاح ✓'}`
-          : `Görsel güncellendi (${formatBytes(data.sizeBytes)}) ✓`,
+          ? `✅ تم تحديث وضغط الصورة (${formatBytes(data.sizeBytes)})${data.cloudinaryUrl ? ' ورفعها مباشرة إلى Cloudinary وتحديث المتجر — جاهزة الآن للأرشفة على Google Drive ✓' : ' بنجاح ✓'}`
+          : `✅ Görsel güncellendi (${formatBytes(data.sizeBytes)})${data.cloudinaryUrl ? ' ve Cloudinary ile senkronize edildi ✓' : ' ✓'}`,
         'success'
       );
     } catch (err: any) {
@@ -937,8 +1152,34 @@ export const AdminProjectImagesArchiver: React.FC<AdminProjectImagesArchiverProp
     }
   };
 
+  const buildExtraCsvMetaMap = () => {
+    const map: Record<
+      string,
+      {
+        whereUsed?: string;
+        productId?: string | null;
+        productName?: string | null;
+        productUrl?: string | null;
+        imageDirectUrl?: string;
+        prompt?: string;
+      }
+    > = {};
+    for (const img of images) {
+      const meta = resolveImageMeta(img, lang);
+      map[img.relativePath] = {
+        whereUsed: `${meta.roleBadgeAr} — ${meta.whereUsedAr}`,
+        productId: meta.productId,
+        productName: meta.productNameAr,
+        productUrl: meta.productUrl || meta.whereUsedUrl,
+        imageDirectUrl: meta.imageDirectUrl,
+        prompt: getEffectivePrompt(img),
+      };
+    }
+    return map;
+  };
+
   const handleDownloadCsv = () => {
-    const csvBlob = buildImagesInventoryCsvBlob(images, driveLinks, cloudinaryLinks);
+    const csvBlob = buildImagesInventoryCsvBlob(images, driveLinks, cloudinaryLinks, buildExtraCsvMetaMap());
     const url = URL.createObjectURL(csvBlob);
     const a = document.createElement('a');
     a.href = url;
@@ -947,7 +1188,12 @@ export const AdminProjectImagesArchiver: React.FC<AdminProjectImagesArchiverProp
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
-    showToast?.(isAr ? 'تم تنزيل جدول أسماء الصور (CSV) بنجاح ✓' : 'CSV indirildi ✓', 'success');
+    showToast?.(
+      isAr
+        ? 'تم تنزيل جدول الصور والروابط والمنتجات والبرومبتات (CSV) بنجاح ✓'
+        : 'CSV indirildi ✓',
+      'success'
+    );
   };
 
   const executeConfirmedAction = async () => {
@@ -1276,7 +1522,7 @@ export const AdminProjectImagesArchiver: React.FC<AdminProjectImagesArchiverProp
             </button>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 tabular-nums">
+          <div className="flex flex-wrap xl:flex-nowrap items-center gap-1.5 sm:gap-2 tabular-nums">
             <button
               type="button"
               disabled={loading || isRunningJob || pendingCloudinaryUsed.length === 0}
@@ -1294,7 +1540,7 @@ export const AdminProjectImagesArchiver: React.FC<AdminProjectImagesArchiverProp
                   targetLabel: 'Cloudinary CDN (صور الموقع فقط)',
                 })
               }
-              className="px-4 py-2 rounded-lg bg-[#5E239D] hover:bg-[#4a1a7e] disabled:bg-emerald-600 disabled:opacity-90 text-white text-xs font-bold flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+              className="px-3 py-2 rounded-lg bg-[#5E239D] hover:bg-[#4a1a7e] disabled:bg-emerald-600 disabled:opacity-90 text-white text-[11px] font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
             >
               <i className={`fas ${pendingCloudinaryUsed.length === 0 ? 'fa-check' : 'fa-cloud-upload-alt'}`}></i>
               <span>
@@ -1312,7 +1558,7 @@ export const AdminProjectImagesArchiver: React.FC<AdminProjectImagesArchiverProp
               type="button"
               disabled={loading || images.length === 0}
               onClick={handleDownloadCsv}
-              className="px-3 py-2 rounded-lg bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+              className="px-2.5 py-2 rounded-lg bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 text-[11px] font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
             >
               <i className="fas fa-file-csv text-emerald-700"></i>
               <span>{isAr ? 'تصدير CSV' : 'CSV İndir'}</span>
@@ -1336,7 +1582,7 @@ export const AdminProjectImagesArchiver: React.FC<AdminProjectImagesArchiverProp
                     targetLabel: 'Cloudinary CDN (إزالة الأرشيف غير المستخدم فقط)',
                   })
                 }
-                className="px-3 py-2 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                className="px-2.5 py-2 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-[11px] font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
               >
                 <i className="fas fa-cloud-download-alt"></i>
                 <span>
@@ -1366,7 +1612,7 @@ export const AdminProjectImagesArchiver: React.FC<AdminProjectImagesArchiverProp
                     targetLabel: 'src/assets/images (Unused Only)',
                   });
                 }}
-                className="px-3 py-2 rounded-lg bg-white hover:bg-red-50 text-red-700 border border-red-200 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                className="px-2.5 py-2 rounded-lg bg-white hover:bg-red-50 text-red-700 border border-red-200 text-[11px] font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
               >
                 <i className="fas fa-broom"></i>
                 <span>
@@ -1439,6 +1685,7 @@ export const AdminProjectImagesArchiver: React.FC<AdminProjectImagesArchiverProp
           {[
             { id: 'all', labelAr: 'الكل', labelTr: 'Tümü', count: images.length },
             { id: 'used', labelAr: 'المستخدمة بالموقع', labelTr: 'Aktif Site', count: usedImages.length },
+            { id: 'portfolio', labelAr: 'بعض أعمالنا', labelTr: 'Portfolyo', count: portfolioImages.length },
             { id: 'unused', labelAr: 'أرشيف غير مستخدم', labelTr: 'Arşiv', count: unusedImages.length },
             { id: 'pending_drive', labelAr: 'بانتظار Drive', labelTr: 'Drive Bekleyen', count: pendingDriveAll.length },
             {
@@ -1505,44 +1752,64 @@ export const AdminProjectImagesArchiver: React.FC<AdminProjectImagesArchiverProp
         </div>
       ) : (
         <div className="space-y-3">
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">
             {filteredImages.slice(0, visibleLimit).map((img) => {
               const driveUrl = driveLinks[img.relativePath];
               const cloudUrl = cloudinaryLinks[img.relativePath];
-              const promptText = getEffectivePrompt(img.relativePath);
+              const meta = resolveImageMeta(img, lang);
+              const promptText = getEffectivePrompt(img);
               const hasCustomPrompt = Boolean(savedPrompts[img.relativePath]);
+              const isUploadingThisCloud = uploadingSingleCloudPath === img.relativePath;
+
+              // Full openable URL for the image itself
+              const fullImageLink =
+                cloudUrl ||
+                (img.publicUrl
+                  ? typeof window !== 'undefined'
+                    ? `${window.location.origin}${img.publicUrl}`
+                    : img.publicUrl
+                  : driveUrl || meta.localAssetUrl);
+
+              // Full openable URL for the linked product or website section
+              const targetPagePath = meta.productUrl || meta.whereUsedUrl;
+              const fullProductOrPageLink =
+                targetPagePath && typeof window !== 'undefined' && targetPagePath.startsWith('/')
+                  ? `${window.location.origin}${targetPagePath}`
+                  : targetPagePath;
 
               return (
                 <div
                   key={img.relativePath}
-                  className="rounded-xl border border-slate-200 bg-white flex flex-col justify-between hover:border-slate-300 transition-colors overflow-hidden"
+                  className="rounded-xl border border-slate-200 bg-white flex flex-col justify-between hover:border-slate-300 transition-colors overflow-hidden shadow-2xs"
                 >
-                  {/* Card Body */}
+                  {/* Card Top: Thumbnail + Filename + Role Badge + Status */}
                   <div className="p-3.5 flex items-start gap-3">
                     <ProjectImageThumb
                       image={img}
                       cacheVersion={imageVersions[img.relativePath] || 0}
+                      sizeClass="w-20 h-20"
                       onClick={() => openImageControlModal(img)}
                     />
 
-                    <div className="min-w-0 flex-1 space-y-1">
+                    <div className="min-w-0 flex-1 space-y-1.5">
                       <div className="font-mono text-xs font-bold text-slate-900 truncate" title={img.filename}>
                         {img.filename}
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500 tabular-nums">
-                        <span className={img.used ? 'text-emerald-700 font-semibold' : 'text-amber-700 font-semibold'}>
-                          {img.used ? (isAr ? 'مستخدمة بالموقع' : 'Aktif') : isAr ? 'غير مستخدمة' : 'Arşiv'}
+                      <div className="flex flex-wrap items-center gap-1.5 text-[11px] tabular-nums">
+                        <span
+                          className={`px-2 py-0.5 rounded-md font-bold ${
+                            img.used
+                              ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                              : 'bg-amber-50 text-amber-800 border border-amber-200'
+                          }`}
+                        >
+                          {isAr ? meta.roleBadgeAr : meta.roleBadgeTr}
                         </span>
-                        <span aria-hidden="true">·</span>
-                        <span className="font-mono">{formatBytes(img.sizeBytes)}</span>
+                        <span className="font-mono text-slate-500">{formatBytes(img.sizeBytes)}</span>
                       </div>
 
-                      <div className="text-[11px] text-slate-500 truncate" title={img.relativePath}>
-                        {isAr ? img.groupLabelAr : img.groupLabelTr}
-                      </div>
-
-                      {/* Sync Status Line */}
+                      {/* Sync Status Badges (Drive + Cloudinary) */}
                       <div className="flex flex-wrap items-center gap-2 pt-0.5 text-[11px]">
                         {driveUrl ? (
                           <a
@@ -1575,51 +1842,141 @@ export const AdminProjectImagesArchiver: React.FC<AdminProjectImagesArchiverProp
                             <span>Cloudinary ✓</span>
                           </a>
                         ) : (
-                          <span className="text-slate-400">{isAr ? 'Cloudinary: بانتظار' : 'Cloudinary: -'}</span>
+                          <button
+                            type="button"
+                            disabled={isUploadingThisCloud || isRunningJob}
+                            onClick={() => void handleUploadSingleToCloudinary(img)}
+                            className="font-bold text-[#F55628] hover:underline inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                            title={isAr ? 'رفع هذه الصورة فوراً إلى Cloudinary' : 'Hemen Cloudinary’ye yükle'}
+                          >
+                            <i className={`fas ${isUploadingThisCloud ? 'fa-spinner fa-spin' : 'fa-cloud-upload-alt'}`}></i>
+                            <span>
+                              {isUploadingThisCloud
+                                ? isAr
+                                  ? 'جاري الرفع...'
+                                  : 'Yükleniyor...'
+                                : isAr
+                                ? 'رفع لـ Cloudinary الآن'
+                                : 'Cloudinary’ye Yükle'}
+                            </span>
+                          </button>
                         )}
                       </div>
                     </div>
                   </div>
 
-                  {/* Prompt Preview Strip (when available) */}
-                  {promptText && (
-                    <button
-                      type="button"
-                      onClick={() => openImageControlModal(img)}
-                      className="mx-3.5 mb-2.5 px-2.5 py-1.5 rounded-lg bg-slate-50 hover:bg-slate-100 border border-slate-100 text-start transition-colors cursor-pointer"
-                    >
-                      <div className="text-[10.5px] text-slate-600 line-clamp-1 leading-snug">
-                        <span className="font-bold text-slate-700 me-1">
-                          {isAr ? 'البرومبت:' : 'Prompt:'}
-                        </span>
-                        {promptText}
-                      </div>
-                    </button>
-                  )}
+                  {/* Exact Location & Direct Clickable Links Box (Image Link + Product Page Link) */}
+                  <div className="mx-3.5 mb-2.5 p-2.5 rounded-xl bg-slate-50 border border-slate-200/80 space-y-2 text-[11px]">
+                    {/* Where Used Description */}
+                    <div className="text-slate-700 leading-snug">
+                      <span className="font-bold text-slate-900 me-1">
+                        <i className="fas fa-map-marker-alt text-[#F55628] me-1"></i>
+                        {isAr ? 'مكانها بالموقع:' : 'Sitedeki Yeri:'}
+                      </span>
+                      <span>{isAr ? meta.whereUsedAr : meta.whereUsedTr}</span>
+                    </div>
 
-                  {/* Clean 3-Action Card Footer (Prompt + Edit/Replace + Delete on EVERY Card) */}
+                    {/* Row 1: Direct Image URL (فتح رابط الصورة + نسخ رابط الصورة) */}
+                    <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-200/70">
+                      <a
+                        href={fullImageLink}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="font-bold text-[#5E239D] hover:underline inline-flex items-center gap-1.5 truncate"
+                        title={fullImageLink}
+                      >
+                        <i className="fas fa-image text-[10px]"></i>
+                        <span className="truncate">
+                          {isAr
+                            ? cloudUrl
+                              ? 'رابط الصورة المباشر (Cloudinary CDN)'
+                              : 'رابط الصورة المباشر'
+                            : 'Doğrudan Görsel Linki'}
+                        </span>
+                        <i className="fas fa-external-link-alt text-[9px] shrink-0"></i>
+                      </a>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void handleCopyText(
+                            fullImageLink,
+                            'رابط الصورة',
+                            'Görsel linki'
+                          )
+                        }
+                        className="px-2 py-0.5 rounded bg-white hover:bg-purple-50 text-slate-700 hover:text-[#5E239D] border border-slate-200 text-[10px] font-semibold shrink-0 cursor-pointer inline-flex items-center gap-1"
+                      >
+                        <i className="fas fa-copy text-[9px]"></i>
+                        <span>{isAr ? 'نسخ رابط الصورة' : 'Kopyala'}</span>
+                      </button>
+                    </div>
+
+                    {/* Row 2: Direct Product Page URL (رابط المنتج التابع له الصورة + نسخ رابط المنتج) */}
+                    {targetPagePath && (
+                      <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-200/70">
+                        <a
+                          href={targetPagePath}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="font-bold text-emerald-700 hover:underline inline-flex items-center gap-1.5 truncate"
+                          title={`${meta.productNameAr || ''} (${targetPagePath})`}
+                        >
+                          <i className="fas fa-box-open text-[10px]"></i>
+                          <span className="truncate">
+                            {meta.productId
+                              ? isAr
+                                ? `رابط المنتج: [${meta.productId}] ${meta.productNameAr || ''}`
+                                : `Ürün Linki: [${meta.productId}] ${meta.productNameTr || ''}`
+                              : isAr
+                              ? 'فتح الصفحة في الموقع'
+                              : 'Sayfayı Aç'}
+                          </span>
+                          <i className="fas fa-external-link-alt text-[9px] shrink-0"></i>
+                        </a>
+
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void handleCopyText(
+                              fullProductOrPageLink || targetPagePath,
+                              'رابط المنتج',
+                              'Ürün linki'
+                            )
+                          }
+                          className="px-2 py-0.5 rounded bg-white hover:bg-emerald-50 text-slate-700 hover:text-emerald-700 border border-slate-200 text-[10px] font-semibold shrink-0 cursor-pointer inline-flex items-center gap-1"
+                        >
+                          <i className="fas fa-copy text-[9px]"></i>
+                          <span>{isAr ? 'نسخ رابط المنتج' : 'Kopyala'}</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Clean Action Card Footer (Copy Prompt + Full Prompt / Replace + Delete) */}
                   <div className="px-3 py-2 bg-slate-50/70 border-t border-slate-100 flex items-center justify-between gap-1.5">
                     <div className="flex items-center gap-1.5">
                       <button
                         type="button"
-                        onClick={() => openImageControlModal(img)}
-                        className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold transition-colors flex items-center gap-1.5 whitespace-nowrap cursor-pointer border ${
-                          hasCustomPrompt || promptText
-                            ? 'bg-white text-[#5E239D] border-purple-200 hover:bg-purple-50'
-                            : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
-                        }`}
+                        onClick={() => void handleCopyText(promptText, 'برومبت الصورة', 'Prompt')}
+                        className="px-2.5 py-1.5 rounded-lg bg-white hover:bg-purple-50 text-[#5E239D] border border-purple-200 text-[11px] font-semibold transition-colors flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                        title={isAr ? 'نسخ البرومبت الخاص بهذه الصورة' : 'Promptu Kopyala'}
                       >
-                        <i className="fas fa-align-right text-[10px]"></i>
-                        <span>{isAr ? 'البرومبت' : 'Prompt'}</span>
+                        <i className="fas fa-copy text-[10px]"></i>
+                        <span>{isAr ? 'نسخ البرومبت' : 'Prompt Kopyala'}</span>
                       </button>
 
                       <button
                         type="button"
                         onClick={() => openImageControlModal(img)}
-                        className="px-2.5 py-1.5 rounded-lg bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 text-[11px] font-semibold transition-colors flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                        className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold transition-colors flex items-center gap-1.5 whitespace-nowrap cursor-pointer border ${
+                          hasCustomPrompt
+                            ? 'bg-purple-50 text-[#5E239D] border-purple-300'
+                            : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                        }`}
                       >
                         <i className="fas fa-pen text-[10px]"></i>
-                        <span>{isAr ? 'تعديل / رفع' : 'Değiştir'}</span>
+                        <span>{isAr ? 'تعديل / رفع بديل' : 'Düzenle / Değiştir'}</span>
                       </button>
                     </div>
 
@@ -1671,226 +2028,335 @@ export const AdminProjectImagesArchiver: React.FC<AdminProjectImagesArchiverProp
         </div>
       )}
 
-      {/* Per-Image Control Modal: Prompt Editor + Replace/Upload Image + Full Preview */}
-      {editingImage && (
-        <div
-          className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4"
-          role="dialog"
-          aria-modal="true"
-        >
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-2xl w-full max-h-[90vh] overflow-y-auto p-5 md:p-6 space-y-5">
-            {/* Modal Header */}
-            <div className="flex items-start justify-between gap-3 pb-3 border-b border-slate-100">
-              <div className="min-w-0 space-y-1">
-                <div className="font-mono text-sm font-extrabold text-slate-900 break-all">
-                  {editingImage.filename}
-                </div>
-                <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 tabular-nums">
-                  <span className={editingImage.used ? 'text-emerald-700 font-semibold' : 'text-amber-700 font-semibold'}>
-                    {editingImage.used ? (isAr ? 'مستخدمة في الموقع' : 'Aktif') : isAr ? 'أرشيف غير مستخدم' : 'Arşiv'}
-                  </span>
-                  <span aria-hidden="true">·</span>
-                  <span>{formatBytes(editingImage.sizeBytes)}</span>
-                  <span aria-hidden="true">·</span>
-                  <span className="truncate">{isAr ? editingImage.groupLabelAr : editingImage.groupLabelTr}</span>
-                </div>
-              </div>
+      {/* Per-Image Control Modal: Prompt Editor + Vision Prompt Extractor + Direct Links + Replace/Upload Image */}
+      {editingImage &&
+        (() => {
+          const modalMeta = resolveImageMeta(editingImage, lang);
+          const modalCloudUrl = cloudinaryLinks[editingImage.relativePath];
+          const modalDriveUrl = driveLinks[editingImage.relativePath];
+          const modalFullImageLink =
+            modalCloudUrl ||
+            (editingImage.publicUrl
+              ? typeof window !== 'undefined'
+                ? `${window.location.origin}${editingImage.publicUrl}`
+                : editingImage.publicUrl
+              : modalDriveUrl || modalMeta.localAssetUrl);
+          const modalTargetPage = modalMeta.productUrl || modalMeta.whereUsedUrl;
+          const modalFullProductLink =
+            modalTargetPage && typeof window !== 'undefined' && modalTargetPage.startsWith('/')
+              ? `${window.location.origin}${modalTargetPage}`
+              : modalTargetPage;
 
-              <button
-                type="button"
-                onClick={() => {
-                  setEditingImage(null);
-                  setReplacementPreviewUrl(null);
-                }}
-                className="w-8 h-8 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 flex items-center justify-center cursor-pointer shrink-0"
-                aria-label="Close"
-              >
-                <i className="fas fa-times text-xs"></i>
-              </button>
-            </div>
-
-            {/* Image Preview & Upload Replacement Zone */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-start">
-              <div className="space-y-2">
-                <div className="text-xs font-bold text-slate-700">
-                  {isAr ? 'الصورة الحالية' : 'Mevcut Görsel'}
-                </div>
-                <ProjectImageThumb
-                  image={editingImage}
-                  cacheVersion={imageVersions[editingImage.relativePath] || 0}
-                  sizeClass="w-full h-52"
-                />
-              </div>
-
-              <div className="space-y-3">
-                <div className="text-xs font-bold text-slate-700">
-                  {isAr ? 'رفع صورة بديلة (تعديل الصورة)' : 'Yeni Görsel Yükle (Değiştir)'}
-                </div>
-
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp"
-                  onChange={handlePickReplacementFile}
-                  className="hidden"
-                />
-
-                {replacementPreviewUrl ? (
-                  <div className="space-y-2.5">
-                    <div className="w-full h-40 rounded-xl border border-emerald-300 bg-slate-50 overflow-hidden">
-                      <img
-                        src={replacementPreviewUrl}
-                        alt="Replacement preview"
-                        className="w-full h-full object-contain"
-                      />
+          return (
+            <div
+              className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4"
+              role="dialog"
+              aria-modal="true"
+            >
+              <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-2xl w-full max-h-[90vh] overflow-y-auto p-5 md:p-6 space-y-5">
+                {/* Modal Header */}
+                <div className="flex items-start justify-between gap-3 pb-3 border-b border-slate-100">
+                  <div className="min-w-0 space-y-1">
+                    <div className="font-mono text-sm font-extrabold text-slate-900 break-all">
+                      {editingImage.filename}
                     </div>
-
-                    {editingImage.used && (
-                      <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={replacementSyncCloud}
-                          onChange={(e) => setReplacementSyncCloud(e.target.checked)}
-                        />
-                        <span>{isAr ? 'تحديثها على Cloudinary تلقائياً أيضاً' : 'Cloudinary’de de güncelle'}</span>
-                      </label>
-                    )}
-
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        disabled={replacingImage}
-                        onClick={() => void handleApplyReplacementImage()}
-                        className="flex-1 px-3.5 py-2 rounded-lg bg-[#F55628] hover:bg-[#e0481d] disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
-                      >
-                        {replacingImage
-                          ? isAr
-                            ? 'جاري الضغط والحفظ...'
-                            : 'Kaydediliyor...'
-                          : isAr
-                          ? 'اعتماد وحفظ الصورة الجديدة'
-                          : 'Yeni Görseli Kaydet'}
-                      </button>
-                      <button
-                        type="button"
-                        disabled={replacingImage}
-                        onClick={() => setReplacementPreviewUrl(null)}
-                        className="px-3 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold cursor-pointer"
-                      >
-                        {isAr ? 'إلغاء' : 'İptal'}
-                      </button>
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 tabular-nums">
+                      <span className={editingImage.used ? 'text-emerald-700 font-semibold' : 'text-amber-700 font-semibold'}>
+                        {isAr ? modalMeta.roleBadgeAr : modalMeta.roleBadgeTr}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span>{formatBytes(editingImage.sizeBytes)}</span>
+                      <span aria-hidden="true">·</span>
+                      <span className="truncate">{isAr ? modalMeta.whereUsedAr : modalMeta.whereUsedTr}</span>
                     </div>
                   </div>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => fileInputRef.current?.click()}
-                    className="w-full h-52 rounded-xl border-2 border-dashed border-slate-300 hover:border-[#F55628] hover:bg-orange-50/40 transition-colors flex flex-col items-center justify-center gap-2 p-4 text-center cursor-pointer"
-                  >
-                    <i className="fas fa-cloud-upload-alt text-2xl text-slate-400"></i>
-                    <span className="text-xs font-bold text-slate-700">
-                      {isAr ? 'اضغط لاختيار صورة جديدة من جهازك' : 'Bilgisayardan yeni görsel seçin'}
-                    </span>
-                    <span className="text-[11px] text-slate-500">
-                      {isAr
-                        ? 'سيتم ضغطها تلقائياً (1024px) واستبدال نفس الملف بدون كسر الروابط'
-                        : 'Otomatik sıkıştırılır ve mevcut dosya ile değiştirilir'}
-                    </span>
-                  </button>
-                )}
-              </div>
-            </div>
 
-            {/* Prompt Manager Section */}
-            <div className="space-y-2 pt-2 border-t border-slate-100">
-              <div className="flex items-center justify-between gap-2">
-                <label className="text-xs font-bold text-slate-800">
-                  {isAr ? 'البرومبت (وصف التوليد والتحكم لهذه الصورة)' : 'Görsel Prompt / Açıklama'}
-                </label>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    disabled={!editingPromptText.trim()}
-                    onClick={() => void handleCopyPrompt()}
-                    className="text-[11px] font-semibold text-slate-600 hover:text-slate-900 disabled:opacity-40 cursor-pointer flex items-center gap-1"
-                  >
-                    <i className="fas fa-copy"></i>
-                    <span>{isAr ? 'نسخ' : 'Kopyala'}</span>
-                  </button>
-                </div>
-              </div>
-
-              <textarea
-                rows={4}
-                value={editingPromptText}
-                onChange={(e) => setEditingPromptText(e.target.value)}
-                placeholder={
-                  isAr
-                    ? 'اكتب أو عدّل البرومبت الخاص بهذه الصورة لتتحكم في إعادة توليدها أو تعديلها لاحقاً...'
-                    : 'Bu görsele ait üretim promptunu yazın veya düzenleyin...'
-                }
-                className="w-full rounded-xl border border-slate-200 p-3 text-xs text-slate-800 leading-relaxed focus:outline-none focus:border-slate-400 bg-slate-50/50"
-              />
-
-              <div className="flex items-center justify-between gap-2 pt-1">
-                <button
-                  type="button"
-                  onClick={() => {
-                    const target = editingImage;
-                    setConfirmDangerChecked(false);
-                    setConfirmAction({
-                      type: 'delete_single',
-                      title: isAr ? `حذف الصورة: ${target.filename}` : `Görseli Sil: ${target.filename}`,
-                      description: target.used
-                        ? isAr
-                          ? 'تنبيه: هذه الصورة مستخدمة حالياً في الموقع. تأكد قبل الحذف.'
-                          : 'Dikkat: Bu görsel sitede aktif kullanılıyor.'
-                        : isAr
-                        ? 'هل أنت متأكد من حذف هذه الصورة نهائياً؟'
-                        : 'Bu görsel kalıcı olarak silinsin mi?',
-                      count: 1,
-                      skippedAlreadySynced: 0,
-                      targetLabel: target.relativePath,
-                      singleImage: target,
-                    });
-                  }}
-                  className="px-3.5 py-2 rounded-lg bg-white hover:bg-red-50 text-red-700 border border-red-200 text-xs font-semibold cursor-pointer flex items-center gap-1.5"
-                >
-                  <i className="fas fa-trash-alt"></i>
-                  <span>{isAr ? 'حذف هذه الصورة' : 'Görseli Sil'}</span>
-                </button>
-
-                <div className="flex items-center gap-2">
                   <button
                     type="button"
                     onClick={() => {
                       setEditingImage(null);
                       setReplacementPreviewUrl(null);
                     }}
-                    className="px-4 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold cursor-pointer"
+                    className="w-8 h-8 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 flex items-center justify-center cursor-pointer shrink-0"
+                    aria-label="Close"
                   >
-                    {isAr ? 'إغلاق' : 'Kapat'}
+                    <i className="fas fa-times text-xs"></i>
                   </button>
-                  <button
-                    type="button"
-                    disabled={savingPrompt}
-                    onClick={() => void handleSavePrompt()}
-                    className="px-4 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
-                  >
-                    {savingPrompt
-                      ? isAr
-                        ? 'جاري الحفظ...'
-                        : 'Kaydediliyor...'
-                      : isAr
-                      ? 'حفظ البرومبت'
-                      : 'Promptu Kaydet'}
-                  </button>
+                </div>
+
+                {/* Direct Links Summary Box inside Modal (Image Link + Product Link) */}
+                <div className="rounded-xl bg-slate-50 border border-slate-200 p-3.5 space-y-2 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <span className="font-bold text-slate-800 me-1.5">
+                        {isAr ? 'رابط الصورة المباشر:' : 'Görsel Linki:'}
+                      </span>
+                      <a
+                        href={modalFullImageLink}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="font-mono text-[11px] text-[#5E239D] hover:underline break-all"
+                      >
+                        {modalFullImageLink}
+                      </a>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyText(modalFullImageLink, 'رابط الصورة', 'Görsel linki')}
+                      className="px-2.5 py-1 rounded-lg bg-white hover:bg-purple-50 text-[#5E239D] border border-purple-200 text-[11px] font-bold shrink-0 cursor-pointer"
+                    >
+                      <i className="fas fa-copy me-1"></i>
+                      {isAr ? 'نسخ رابط الصورة' : 'Kopyala'}
+                    </button>
+                  </div>
+
+                  {modalTargetPage && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200">
+                      <div className="min-w-0 flex-1">
+                        <span className="font-bold text-slate-800 me-1.5">
+                          {modalMeta.productId
+                            ? isAr
+                              ? `المنتج التابع له [${modalMeta.productId}]:`
+                              : `Bağlı Ürün [${modalMeta.productId}]:`
+                            : isAr
+                            ? 'صفحة الموقع:'
+                            : 'Site Sayfası:'}
+                        </span>
+                        <a
+                          href={modalTargetPage}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="font-bold text-emerald-700 hover:underline break-all"
+                        >
+                          {modalMeta.productNameAr
+                            ? `${modalMeta.productNameAr} (${modalFullProductLink})`
+                            : modalFullProductLink}
+                        </a>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void handleCopyText(
+                            modalFullProductLink || modalTargetPage,
+                            'رابط المنتج',
+                            'Ürün linki'
+                          )
+                        }
+                        className="px-2.5 py-1 rounded-lg bg-white hover:bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-bold shrink-0 cursor-pointer"
+                      >
+                        <i className="fas fa-copy me-1"></i>
+                        {isAr ? 'نسخ رابط المنتج' : 'Kopyala'}
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {/* Image Preview & Upload Replacement Zone */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-start">
+                  <div className="space-y-2">
+                    <div className="text-xs font-bold text-slate-700">
+                      {isAr ? 'الصورة الحالية' : 'Mevcut Görsel'}
+                    </div>
+                    <ProjectImageThumb
+                      image={editingImage}
+                      cacheVersion={imageVersions[editingImage.relativePath] || 0}
+                      sizeClass="w-full h-52"
+                    />
+                  </div>
+
+                  <div className="space-y-3">
+                    <div className="text-xs font-bold text-slate-700">
+                      {isAr ? 'رفع صورة بديلة (تعديل الصورة)' : 'Yeni Görsel Yükle (Değiştir)'}
+                    </div>
+
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp"
+                      onChange={handlePickReplacementFile}
+                      className="hidden"
+                    />
+
+                    {replacementPreviewUrl ? (
+                      <div className="space-y-2.5">
+                        <div className="w-full h-40 rounded-xl border border-emerald-300 bg-slate-50 overflow-hidden">
+                          <img
+                            src={replacementPreviewUrl}
+                            alt="Replacement preview"
+                            className="w-full h-full object-contain"
+                          />
+                        </div>
+
+                        {editingImage.used && (
+                          <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={replacementSyncCloud}
+                              onChange={(e) => setReplacementSyncCloud(e.target.checked)}
+                            />
+                            <span>{isAr ? 'تحديثها على Cloudinary تلقائياً أيضاً' : 'Cloudinary’de de güncelle'}</span>
+                          </label>
+                        )}
+
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={replacingImage}
+                            onClick={() => void handleApplyReplacementImage()}
+                            className="flex-1 px-3.5 py-2 rounded-lg bg-[#F55628] hover:bg-[#e0481d] disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
+                          >
+                            {replacingImage
+                              ? isAr
+                                ? 'جاري الضغط والحفظ...'
+                                : 'Kaydediliyor...'
+                              : isAr
+                              ? 'اعتماد وحفظ الصورة الجديدة'
+                              : 'Yeni Görseli Kaydet'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={replacingImage}
+                            onClick={() => setReplacementPreviewUrl(null)}
+                            className="px-3 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold cursor-pointer"
+                          >
+                            {isAr ? 'إلغاء' : 'İptal'}
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => fileInputRef.current?.click()}
+                        className="w-full h-52 rounded-xl border-2 border-dashed border-slate-300 hover:border-[#F55628] hover:bg-orange-50/40 transition-colors flex flex-col items-center justify-center gap-2 p-4 text-center cursor-pointer"
+                      >
+                        <i className="fas fa-cloud-upload-alt text-2xl text-slate-400"></i>
+                        <span className="text-xs font-bold text-slate-700">
+                          {isAr ? 'اضغط لاختيار صورة جديدة من جهازك' : 'Bilgisayardan yeni görsel seçin'}
+                        </span>
+                        <span className="text-[11px] text-slate-500">
+                          {isAr
+                            ? 'سيتم ضغطها تلقائياً (1024px) واستبدال نفس الملف بدون كسر الروابط'
+                            : 'Otomatik sıkıştırılır ve mevcut dosya ile değiştirilir'}
+                        </span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {/* Prompt Manager Section */}
+                <div className="space-y-2.5 pt-2 border-t border-slate-100">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="text-xs font-extrabold text-slate-900">
+                      {isAr ? 'البرومبت الخاص بالصورة نفسها (جاهز للنسخ أو التعديل)' : 'Bu Görsele Ait Özel Üretim Promptu'}
+                    </label>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={extractingVisionPrompt}
+                        onClick={() => void handleExtractPromptFromImageVision(editingImage)}
+                        className="px-2.5 py-1 rounded-lg bg-purple-50 hover:bg-purple-100 text-[#5E239D] border border-purple-200 text-[11px] font-bold cursor-pointer disabled:opacity-50 inline-flex items-center gap-1.5"
+                        title={
+                          isAr
+                            ? 'يفحص بيكسلات الصورة الحالية بالذكاء الاصطناعي ويكتب برومبت دقيق يصف كل ما فيها'
+                            : 'Görseli yapay zeka ile analiz edip birebir prompt çıkarır'
+                        }
+                      >
+                        <i className={`fas ${extractingVisionPrompt ? 'fa-spinner fa-spin' : 'fa-eye'}`}></i>
+                        <span>
+                          {extractingVisionPrompt
+                            ? isAr
+                              ? 'جاري قراءة الصورة...'
+                              : 'Analiz ediliyor...'
+                            : isAr
+                            ? 'قراءة البرومبت من الصورة نفسها (AI Vision)'
+                            : 'Görselden Prompt Çıkar (AI)'}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={!editingPromptText.trim()}
+                        onClick={() => void handleCopyPrompt()}
+                        className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 text-[11px] font-bold disabled:opacity-40 cursor-pointer flex items-center gap-1"
+                      >
+                        <i className="fas fa-copy"></i>
+                        <span>{isAr ? 'نسخ البرومبت' : 'Kopyala'}</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <textarea
+                    rows={5}
+                    value={editingPromptText}
+                    onChange={(e) => setEditingPromptText(e.target.value)}
+                    placeholder={
+                      isAr
+                        ? 'البرومبت التفصيلي الخاص بهذه الصورة...'
+                        : 'Bu görsele ait üretim promptunu yazın veya düzenleyin...'
+                    }
+                    className="w-full rounded-xl border border-slate-200 p-3 text-xs text-slate-800 leading-relaxed focus:outline-none focus:border-slate-400 bg-slate-50/50"
+                  />
+
+                  <div className="flex items-center justify-between gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const target = editingImage;
+                        setConfirmDangerChecked(false);
+                        setConfirmAction({
+                          type: 'delete_single',
+                          title: isAr ? `حذف الصورة: ${target.filename}` : `Görseli Sil: ${target.filename}`,
+                          description: target.used
+                            ? isAr
+                              ? 'تنبيه: هذه الصورة مستخدمة حالياً في الموقع. تأكد قبل الحذف.'
+                              : 'Dikkat: Bu görsel sitede aktif kullanılıyor.'
+                            : isAr
+                            ? 'هل أنت متأكد من حذف هذه الصورة نهائياً؟'
+                            : 'Bu görsel kalıcı olarak silinsin mi?',
+                          count: 1,
+                          skippedAlreadySynced: 0,
+                          targetLabel: target.relativePath,
+                          singleImage: target,
+                        });
+                      }}
+                      className="px-3.5 py-2 rounded-lg bg-white hover:bg-red-50 text-red-700 border border-red-200 text-xs font-semibold cursor-pointer flex items-center gap-1.5"
+                    >
+                      <i className="fas fa-trash-alt"></i>
+                      <span>{isAr ? 'حذف هذه الصورة' : 'Görseli Sil'}</span>
+                    </button>
+
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingImage(null);
+                          setReplacementPreviewUrl(null);
+                        }}
+                        className="px-4 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold cursor-pointer"
+                      >
+                        {isAr ? 'إغلاق' : 'Kapat'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={savingPrompt}
+                        onClick={() => void handleSavePrompt()}
+                        className="px-4 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
+                      >
+                        {savingPrompt
+                          ? isAr
+                            ? 'جاري الحفظ...'
+                            : 'Kaydediliyor...'
+                          : isAr
+                          ? 'حفظ تعديل البرومبت'
+                          : 'Promptu Kaydet'}
+                      </button>
+                    </div>
+                  </div>
                 </div>
               </div>
             </div>
-          </div>
-        </div>
-      )}
+          );
+        })()}
 
       {/* Explicit Confirmation Modal (Before Any Drive / Cloudinary Write or Delete) */}
       {confirmAction && (

@@ -27,8 +27,14 @@ import {
   inferCategoryIdFromSubCat
 } from '../utils/excelProductSync';
 import {
-  saveProductsBatchToFirestore
+  saveProductsBatchToFirestore,
+  pushCatalogSnapshotToServer
 } from '../firebaseService';
+import {
+  sanitizeDemoUrl,
+  getSubscriptionDurationDays,
+  isFreeTrialVariant,
+} from '../utils/digitalSubscription';
 import {
   saveActivityLogToFirestore,
   purgeProductsAndSetupMasterTemplate,
@@ -1306,6 +1312,7 @@ export const ExcelProductSyncModal: React.FC<ExcelProductSyncModalProps> = ({
             hasDesignTemplate: row.hasDesignTemplate !== undefined ? row.hasDesignTemplate : existing?.hasDesignTemplate,
             enableTemplateDownload: row.hasDesignTemplate !== undefined ? row.hasDesignTemplate : existing?.enableTemplateDownload,
             designTemplateUrl: row.designTemplateUrl || existing?.designTemplateUrl,
+            demo_url: sanitizeDemoUrl(row.demo_url) || existing?.demo_url || existing?.demoUrl,
             image: row.image || existing?.image || defaultImg,
             pricingMode: determinedPricingMode,
             keywords: keywordsList as any,
@@ -1365,6 +1372,8 @@ export const ExcelProductSyncModal: React.FC<ExcelProductSyncModalProps> = ({
             hasDesignTemplate: v.hasDesignTemplate !== undefined ? v.hasDesignTemplate : parent.hasDesignTemplate,
             enableTemplateDownload: v.enableTemplateDownload !== undefined ? v.enableTemplateDownload : parent.enableTemplateDownload,
             designTemplateUrl: v.designTemplateUrl || parent.designTemplateUrl,
+            subscriptionDays: getSubscriptionDurationDays(v, parent) || undefined,
+            isFreeTrial: isFreeTrialVariant(v, parent) || undefined,
             supplierTurmatsanCostTRY: v.supplierTurmatsanCostTRY,
             supplierToramanCostTRY: v.supplierToramanCostTRY,
             supplierSentezCostTRY: v.supplierSentezCostTRY,
@@ -1511,11 +1520,16 @@ export const ExcelProductSyncModal: React.FC<ExcelProductSyncModalProps> = ({
       PRODUCTS_DB.length = 0;
       PRODUCTS_DB.push(...merged);
 
-      // Save to local cache
+      // Save to local cache & push fresh catalog snapshot to server RAM+Disk immediately
       try {
         localStorage.setItem('alaa_cached_products', JSON.stringify(PRODUCTS_DB));
         localStorage.setItem('alaa_last_sync_timestamp', String(Date.now()));
       } catch (e) {}
+      try {
+        await pushCatalogSnapshotToServer(merged);
+      } catch (snapErr) {
+        console.warn('Could not push catalog snapshot to server after Excel import:', snapErr);
+      }
 
       // Build category breakdown & ordered summary for the center-screen publish report modal
       const catBreakdownMap = new Map<number, { catId: number; nameAr: string; nameTr: string; count: number; variantsCount: number }>();

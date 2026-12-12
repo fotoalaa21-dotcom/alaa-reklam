@@ -130,6 +130,8 @@ export const CookieBanner: React.FC<CookieBannerProps> = ({ lang }) => {
     saveConsent(prefs);
   };
 
+  const pick = (ar: string, trVal: string, en: string) => (lang === 'ar' ? ar : lang === 'en' ? en : trVal);
+
   return (
     <>
       {/* Standard Cookie Banner */}
@@ -142,10 +144,10 @@ export const CookieBanner: React.FC<CookieBannerProps> = ({ lang }) => {
               </div>
               <div className="text-start">
                 <h4 className="text-sm font-black text-slate-800">
-                  {lang === 'ar' ? 'إعدادات ملفات الكوكيز والخصوصية' : 'Gizlilik ve Çerez Tercihleriniz'}
+                  {pick('إعدادات ملفات الكوكيز والخصوصية', 'Gizlilik ve Çerez Tercihleriniz', 'Privacy & Cookie Preferences')}
                 </h4>
                 <p className="text-[10px] text-slate-500 mt-0.5">
-                  {lang === 'ar' ? 'نحن نحترم رغباتك وحقوقك في حماية البيانات' : 'Veri gizliliğinize ve tercihlerinize saygı duyuyoruz'}
+                  {pick('نحن نحترم رغباتك وحقوقك في حماية البيانات', 'Veri gizliliğinize ve tercihlerinize saygı duyuyoruz', 'We respect your privacy and data protection rights')}
                 </p>
               </div>
             </div>
@@ -162,6 +164,18 @@ export const CookieBanner: React.FC<CookieBannerProps> = ({ lang }) => {
                     سياسة الخصوصية
                   </button>{' '}
                   أو التحكم في تفضيلاتك أدناه.
+                </>
+              ) : lang === 'en' ? (
+                <>
+                  We use cookies to provide essential security, cart persistence, checkout functionality, and a personalized shopping experience. Review our{' '}
+                  <button type="button" onClick={() => navigateToLegalPage('legal-cookies')} className="text-orange-700 font-bold underline hover:text-orange-800 cursor-pointer">
+                    Cookie Policy
+                  </button>{' '}
+                  and{' '}
+                  <button type="button" onClick={() => navigateToLegalPage('legal-privacy')} className="text-orange-700 font-bold underline hover:text-orange-800 cursor-pointer">
+                    Privacy Policy
+                  </button>{' '}
+                  or manage your preferences below.
                 </>
               ) : (
                 <>
@@ -184,21 +198,21 @@ export const CookieBanner: React.FC<CookieBannerProps> = ({ lang }) => {
                 onClick={() => setShowSettingsModal(true)}
                 className="bg-orange-50 hover:bg-orange-100 text-orange-700 border border-orange-200 font-bold text-xs py-2 px-4 rounded-xl transition cursor-pointer active:scale-95 shrink-0"
               >
-                {lang === 'ar' ? 'تخصيص الإعدادات' : 'Tercihleri Özelleştir'}
+                {pick('تخصيص الإعدادات', 'Tercihleri Özelleştir', 'Customize Settings')}
               </button>
               <button
                 type="button"
                 onClick={handleRejectAllNonEssential}
                 className="bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs py-2 px-4 rounded-xl transition cursor-pointer active:scale-95 shrink-0"
               >
-                {lang === 'ar' ? 'رفض غير الضروري' : 'Zorunlu Olmayanları Reddet'}
+                {pick('رفض غير الضروري', 'Zorunlu Olmayanları Reddet', 'Reject Non-Essential')}
               </button>
               <button
                 type="button"
                 onClick={handleAcceptAll}
                 className="bg-orange-600 hover:bg-orange-700 text-white font-black text-xs py-2 px-5 rounded-xl transition shadow-sm shadow-orange-600/20 cursor-pointer active:scale-95 shrink-0"
               >
-                {lang === 'ar' ? 'قبول الكل' : 'Hepsini Kabul Et'}
+                {pick('قبول الكل', 'Hepsini Kabul Et', 'Accept All')}
               </button>
             </div>
           </div>
@@ -210,7 +224,7 @@ export const CookieBanner: React.FC<CookieBannerProps> = ({ lang }) => {
         <div
           role="dialog"
           aria-modal="true"
-          aria-label={lang === 'ar' ? 'مركز تفضيلات ملفات الكوكيز والخصوصية' : 'Çerez ve Gizlilik Tercihleri Merkezi'}
+          aria-label={pick('مركز تفضيلات ملفات الكوكيز والخصوصية', 'Çerez ve Gizlilik Tercihleri Merkezi', 'Cookie & Privacy Preference Center')}
           className="fixed inset-0 z-[999999] bg-black/60 backdrop-blur-md flex items-center justify-center p-4 overflow-y-auto font-sans"
         >
           <div className="bg-white rounded-3xl w-full max-w-lg shadow-2xl border border-slate-200 overflow-hidden flex flex-col text-start">
@@ -223,10 +237,10 @@ export const CookieBanner: React.FC<CookieBannerProps> = ({ lang }) => {
                 </div>
                 <div>
                   <h3 className="text-sm font-black text-slate-800">
-                    {lang === 'ar' ? 'مركز تفضيلات ملفات الكوكيز والخصوصية' : 'Çerez ve Gizlilik Tercihleri Merkezi'}
+                    {pick('مركز تفضيلات ملفات الكوكيز والخصوصية', 'Çerez ve Gizlilik Tercihleri Merkezi', 'Cookie & Privacy Preference Center')}
                   </h3>
                   <p className="text-[10px] text-slate-500 mt-0.5">
-                    {lang === 'ar' ? 'اختر وتخصيص نوع البيانات التي تسمح بجمعها' : 'İzin vermek istediğiniz veri kategorilerini seçin'}
+                    {pick('اختر وتخصيص نوع البيانات التي تسمح بجمعها', 'İzin vermek istediğiniz veri kategorilerini seçin', 'Choose which categories of cookies you allow')}
                   </p>
                 </div>
               </div>
@@ -247,32 +261,36 @@ export const CookieBanner: React.FC<CookieBannerProps> = ({ lang }) => {
                 <div className="space-y-1">
                   <h4 className="text-xs font-black text-slate-800 flex items-center gap-1.5">
                     <span className="w-1.5 h-1.5 bg-emerald-500 rounded-full"></span>
-                    {lang === 'ar' ? 'ملفات كوكيز ضرورية (Essential)' : 'Zorunlu Çerezler (Essential)'}
+                    {pick('ملفات كوكيز ضرورية (Essential)', 'Zorunlu Çerezler (Essential)', 'Essential Cookies')}
                   </h4>
                   <p className="text-[11px] text-slate-500 leading-relaxed font-medium">
-                    {lang === 'ar' 
-                      ? 'ملفات تعريف ارتباط أساسية ضرورية لتشغيل المتجر والتصفح الآمن، حفظ سلتك وحماية معاملات الدفع. لا يمكن تعطيلها.'
-                      : 'Güvenli ödeme, sepet koruma ve sitemizin temel işlevleri için zorunlu çerezler. Kapatılamaz.'}
+                    {pick(
+                      'ملفات تعريف ارتباط أساسية ضرورية لتشغيل المتجر والتصفح الآمن، حفظ سلتك وحماية معاملات الدفع. لا يمكن تعطيلها.',
+                      'Güvenli ödeme, sepet koruma ve sitemizin temel işlevleri için zorunlu çerezler. Kapatılamaz.',
+                      'Required for core store operation, secure browsing, saving your cart, and protecting checkout transactions. Cannot be disabled.'
+                    )}
                   </p>
                 </div>
                 <div className="shrink-0 flex items-center gap-1.5">
                   <span className="text-[10px] font-black text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded-md">
-                    {lang === 'ar' ? 'نشطة دائماً' : 'Aktif'}
+                    {pick('نشطة دائماً', 'Aktif', 'Always Active')}
                   </span>
                 </div>
               </div>
 
-              {/* Category 2: Analytics (تحليلات) */}
+              {/* Category 2: Analytics */}
               <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 flex items-start justify-between gap-4">
                 <div className="space-y-1">
                   <h4 className="text-xs font-black text-slate-800 flex items-center gap-1.5">
                     <span className="w-1.5 h-1.5 bg-orange-500 rounded-full"></span>
-                    {lang === 'ar' ? 'ملفات كوكيز تحليلات (Analytics)' : 'Analitik Çerezler (Analytics)'}
+                    {pick('ملفات كوكيز تحليلات (Analytics)', 'Analitik Çerezler (Analytics)', 'Analytics Cookies')}
                   </h4>
                   <p className="text-[11px] text-slate-500 leading-relaxed font-medium">
-                    {lang === 'ar'
-                      ? 'تساعدنا في قياس عدد الزوار، وفهم كيفية تفاعل المستخدمين مع الصفحات والمنتجات لتحسين أداء متجر علاء ريكلام باستمرار.'
-                      : 'Ziyaretçi sayılarını ölçmemizi ve kullanıcıların sitemizle nasıl etkileşime girdiğini analiz ederek deneyimi iyileştirmemizi sağlar.'}
+                    {pick(
+                      'تساعدنا في قياس عدد الزوار، وفهم كيفية تفاعل المستخدمين مع الصفحات والمنتجات لتحسين أداء متجر علاء ريكلام باستمرار.',
+                      'Ziyaretçi sayılarını ölçmemizi ve kullanıcıların sitemizle nasıl etkileşime girdiğini analiz ederek deneyimi iyileştirmemizi sağlar.',
+                      'Help us understand how visitors interact with pages and products so we can continuously improve the Alaa Reklam store.'
+                    )}
                   </p>
                 </div>
                 <div className="shrink-0 pt-1">
@@ -288,17 +306,19 @@ export const CookieBanner: React.FC<CookieBannerProps> = ({ lang }) => {
                 </div>
               </div>
 
-              {/* Category 3: Marketing (تسويق) */}
+              {/* Category 3: Marketing */}
               <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 flex items-start justify-between gap-4">
                 <div className="space-y-1">
                   <h4 className="text-xs font-black text-slate-800 flex items-center gap-1.5">
                     <span className="w-1.5 h-1.5 bg-orange-500 rounded-full"></span>
-                    {lang === 'ar' ? 'ملفات كوكيز تسويق وإعلانات (Marketing)' : 'Pazarlama Çerezleri (Marketing)'}
+                    {pick('ملفات كوكيز تسويق وإعلانات (Marketing)', 'Pazarlama Çerezleri (Marketing)', 'Marketing Cookies')}
                   </h4>
                   <p className="text-[11px] text-slate-500 leading-relaxed font-medium">
-                    {lang === 'ar'
-                      ? 'تستخدم لعرض الإعلانات وتوصيات المنتجات التي تناسب اهتماماتك الشخصية وقياس نجاح حملاتنا الترويجية (مثل Meta Pixel).'
-                      : 'İlgi alanlarınıza uygun kişiselleştirilmiş ürünler ve reklamlar göstermek, kampanyaları ölçmek için kullanılır (örn. Meta Pixel).'}
+                    {pick(
+                      'تستخدم لعرض الإعلانات وتوصيات المنتجات التي تناسب اهتماماتك الشخصية وقياس نجاح حملاتنا الترويجية (مثل Meta Pixel).',
+                      'İlgi alanlarınıza uygun kişiselleştirilmiş ürünler ve reklamlar göstermek, kampanyaları ölçmek için kullanılır (örn. Meta Pixel).',
+                      'Used to display relevant product offers and measure the effectiveness of our promotional campaigns (e.g., Meta Pixel).'
+                    )}
                   </p>
                 </div>
                 <div className="shrink-0 pt-1">
@@ -314,17 +334,19 @@ export const CookieBanner: React.FC<CookieBannerProps> = ({ lang }) => {
                 </div>
               </div>
 
-              {/* Category 4: Personalization (تخصيص) */}
+              {/* Category 4: Personalization */}
               <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 flex items-start justify-between gap-4">
                 <div className="space-y-1">
                   <h4 className="text-xs font-black text-slate-800 flex items-center gap-1.5">
                     <span className="w-1.5 h-1.5 bg-amber-500 rounded-full"></span>
-                    {lang === 'ar' ? 'ملفات كوكيز تخصيص (Personalization)' : 'Kişiselleştirme Çerezleri (Personalization)'}
+                    {pick('ملفات كوكيز تخصيص (Personalization)', 'Kişiselleştirme Çerezleri (Personalization)', 'Personalization Cookies')}
                   </h4>
                   <p className="text-[11px] text-slate-500 leading-relaxed font-medium">
-                    {lang === 'ar'
-                      ? 'تسمح للموقع بتذكر خياراتك المفضلة وتثبيتها مثل اللغة (عربي / تركي)، والعملة المحلية، وتخصيص العرض والخطوط.'
-                      : 'Dil seçiminiz, para biriminiz ve bölgeniz gibi tercihleri hatırlayarak sonraki ziyaretlerinizi kolaylaştıran çerezler.'}
+                    {pick(
+                      'تسمح للموقع بتذكر خياراتك المفضلة وتثبيتها مثل اللغة والعملة المحلية وتفضيلات العرض.',
+                      'Dil seçiminiz, para biriminiz ve bölgeniz gibi tercihleri hatırlayarak sonraki ziyaretlerinizi kolaylaştıran çerezler.',
+                      'Remember your preferred language, local currency (EUR / USD / TRY), and display settings across visits.'
+                    )}
                   </p>
                 </div>
                 <div className="shrink-0 pt-1">
@@ -349,7 +371,7 @@ export const CookieBanner: React.FC<CookieBannerProps> = ({ lang }) => {
                 onClick={handleRejectAllNonEssential}
                 className="bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold text-xs py-2.5 px-4 rounded-xl transition cursor-pointer"
               >
-                {lang === 'ar' ? 'رفض الكل' : 'Hepsini Reddet'}
+                {pick('رفض الكل', 'Hepsini Reddet', 'Reject All')}
               </button>
               
               <div className="flex gap-2">
@@ -358,14 +380,14 @@ export const CookieBanner: React.FC<CookieBannerProps> = ({ lang }) => {
                   onClick={handleSaveCustomSettings}
                   className="bg-orange-50 hover:bg-orange-100 text-orange-700 border border-orange-200 font-bold text-xs py-2.5 px-4 rounded-xl transition cursor-pointer"
                 >
-                  {lang === 'ar' ? 'حفظ الخيارات التفضيلية' : 'Tercihleri Kaydet'}
+                  {pick('حفظ الخيارات التفضيلية', 'Tercihleri Kaydet', 'Save Preferences')}
                 </button>
                 <button
                   type="button"
                   onClick={handleAcceptAll}
                   className="bg-orange-600 hover:bg-orange-700 text-white font-black text-xs py-2.5 px-5 rounded-xl transition shadow-md shadow-orange-600/15 cursor-pointer"
                 >
-                  {lang === 'ar' ? 'قبول الكل' : 'Tümünü Kabul Et'}
+                  {pick('قبول الكل', 'Tümünü Kabul Et', 'Accept All')}
                 </button>
               </div>
             </div>

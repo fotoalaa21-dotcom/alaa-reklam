@@ -2,6 +2,8 @@ import React from 'react';
 import { Lang, Product } from '../types';
 import { getComplementaryProducts, trackUserBehavior } from '../recommendationEngine';
 import { getProductDefaultImage } from '../utils/productImageHelper';
+import { getProductName } from '../translations';
+import { useCurrency } from '../CurrencyContext';
 
 interface ComplementaryProductsWidgetProps {
   lang: Lang;
@@ -18,6 +20,7 @@ export const ComplementaryProductsWidget: React.FC<ComplementaryProductsWidgetPr
   onSelectProduct,
   onAddToCart
 }) => {
+  const { formatPrice } = useCurrency();
   const complementaryList = getComplementaryProducts(currentProduct, allProducts, 4);
 
   if (complementaryList.length === 0) return null;
@@ -27,17 +30,23 @@ export const ComplementaryProductsWidget: React.FC<ComplementaryProductsWidgetPr
       <div className="flex items-center justify-between mb-4">
         <div>
           <span className="text-[10px] font-extrabold uppercase bg-amber-500 text-white px-2.5 py-0.5 rounded-full tracking-wider">
-            {lang === 'ar' ? 'توصيات ذكية متكاملة 💡' : 'Birlikte Alınabilecek Ürünler 💡'}
+            {lang === 'ar' ? 'توصيات ذكية متكاملة 💡' : lang === 'en' ? 'Smart Pairing 💡' : 'Birlikte Alınabilecek Ürünler 💡'}
           </span>
           <h4 className="text-base font-black text-slate-900 mt-1 flex items-center gap-1.5">
-            <span>{lang === 'ar' ? 'زبائن اشتروا هذا المنتج طلبوا أيضاً:' : 'Bu Ürünü Alan Müşteriler Şunları da Aldı:'}</span>
+            <span>
+              {lang === 'ar'
+                ? 'زبائن اشتروا هذا المنتج طلبوا أيضاً:'
+                : lang === 'en'
+                ? 'Customers who ordered this also added:'
+                : 'Bu Ürünü Alan Müşteriler Şunları da Aldı:'}
+            </span>
           </h4>
         </div>
       </div>
 
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
         {complementaryList.map((product) => {
-          const title = lang === 'ar' ? product.nameAr : product.nameTr;
+          const title = getProductName(product, lang);
 
           return (
             <div
@@ -65,7 +74,13 @@ export const ComplementaryProductsWidget: React.FC<ComplementaryProductsWidgetPr
                   {title}
                 </h5>
                 <p className="text-[11px] text-amber-700 font-bold font-mono mt-0.5">
-                  {product.price ? `${product.price} TL` : (lang === 'ar' ? 'حسب القياس' : 'Ölçüye Göre')}
+                  {product.price
+                    ? formatPrice(product.price)
+                    : lang === 'ar'
+                    ? 'حسب القياس'
+                    : lang === 'en'
+                    ? 'Custom Size'
+                    : 'Ölçüye Göre'}
                 </p>
               </div>
 
@@ -80,7 +95,7 @@ export const ComplementaryProductsWidget: React.FC<ComplementaryProductsWidgetPr
                   className="mt-2 w-full bg-slate-100 hover:bg-amber-500 hover:text-white text-slate-700 text-[10px] font-black py-1.5 px-2 rounded-xl transition flex items-center justify-center gap-1 cursor-pointer"
                 >
                   <i className="fas fa-plus text-[11px]"></i>
-                  <span>{lang === 'ar' ? 'إضافة للطلب' : 'Ekle'}</span>
+                  <span>{lang === 'ar' ? 'إضافة للطلب' : lang === 'en' ? 'Add' : 'Ekle'}</span>
                 </button>
               )}
             </div>

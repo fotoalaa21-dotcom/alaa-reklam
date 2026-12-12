@@ -11,15 +11,16 @@ import {
   TR_COLLOQUIAL_MAPS 
 } from '../searchUtils';
 
-const NavbarMegaMenu = React.lazy(() => import('./NavbarMegaMenu'));
-const NavbarMobileMenu = React.lazy(() => import('./NavbarMobileMenu'));
-const NavbarNotificationsPanel = React.lazy(() => import('./NavbarNotificationsPanel'));
+import NavbarMegaMenu from './NavbarMegaMenu';
+import NavbarMobileMenu from './NavbarMobileMenu';
+import NavbarNotificationsPanel from './NavbarNotificationsPanel';
 import { useCurrency } from '../CurrencyContext';
 import { trackUserBehavior } from '../recommendationEngine';
 import { PWAInstallButton } from './PWAInstallButton';
 import { t, getCategoryName, getProductName, applyPageTranslation } from '../src/utils/translations';
 import { useHorizontalScrollArrows } from '../hooks/useDraggableScroll';
 import { getCategoryUrl, getProductUrl, getPageUrl, isModifiedClick } from '../utils/urlRoutes';
+import { useSiteConfig } from '../SiteConfigContext';
 
 interface NavbarProps {
   lang: Lang;
@@ -75,6 +76,17 @@ const Navbar: React.FC<NavbarProps> = ({
   const tr3 = (ar: string, tr: string, en: string) => isAr ? ar : isEn ? en : tr;
 
   const { currency, setCurrency, usdToTry, eurToTry, tryToSyp, isLive, visibleCurrencies } = useCurrency();
+  const { siteConfig } = useSiteConfig();
+  const headerBrandLogo = siteConfig?.hero?.siteLogoUrl?.trim() || '/assets/brand/alaa_brand_icon.jpg?v=2';
+  useEffect(() => {
+    try {
+      if (siteConfig?.hero?.siteLogoUrl?.trim()) {
+        localStorage.setItem('alaa_site_logo_url', siteConfig.hero.siteLogoUrl.trim());
+      } else {
+        localStorage.removeItem('alaa_site_logo_url');
+      }
+    } catch (_) {}
+  }, [siteConfig?.hero?.siteLogoUrl]);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
   const [showMegaMenu, setShowMegaMenu] = useState(false);
@@ -629,7 +641,7 @@ const Navbar: React.FC<NavbarProps> = ({
       titleAr: "الوكالة الرقمية والتصميم والتسويق",
       titleTr: "Dijital Ajans, Web & Tasarım",
       icon: "fa-laptop-code text-slate-800 bg-slate-100",
-      categoryIds: [27, 1]
+      categoryIds: [27, 23, 1]
     },
     {
       titleAr: "التصوير الفوتوغرافي والإنتاج المرئي",
@@ -1271,7 +1283,7 @@ const Navbar: React.FC<NavbarProps> = ({
             className="flex items-center gap-2.5 cursor-pointer group shrink-0 no-underline whitespace-nowrap"
           >
             <img
-              src="/assets/brand/alaa_brand_icon.jpg?v=royal"
+              src={headerBrandLogo}
               alt="ALAA REKLAM MATBAA"
               referrerPolicy="no-referrer"
               className={`rounded-lg object-cover border border-slate-200/90 shadow-xs shrink-0 transition-all duration-150 ${scrolled ? 'w-8 h-8' : 'w-9 h-9'}`}
@@ -1391,19 +1403,17 @@ const Navbar: React.FC<NavbarProps> = ({
               </button>
 
               {(showNotificationsDropdown || selectedNotificationModal) && (
-                <React.Suspense fallback={null}>
-                  <NavbarNotificationsPanel
-                    lang={lang}
-                    currentUser={currentUser}
-                    isOpen={showNotificationsDropdown}
-                    onClose={() => setShowNotificationsDropdown(false)}
-                    selectedNotificationModal={selectedNotificationModal}
-                    setSelectedNotificationModal={setSelectedNotificationModal}
-                    setPage={setPage}
-                    showToast={showToast}
-                    onUnreadCountChange={setUnreadPromoCount}
-                  />
-                </React.Suspense>
+                <NavbarNotificationsPanel
+                  lang={lang}
+                  currentUser={currentUser}
+                  isOpen={showNotificationsDropdown}
+                  onClose={() => setShowNotificationsDropdown(false)}
+                  selectedNotificationModal={selectedNotificationModal}
+                  setSelectedNotificationModal={setSelectedNotificationModal}
+                  setPage={setPage}
+                  showToast={showToast}
+                  onUnreadCountChange={setUnreadPromoCount}
+                />
               )}
             </div>
  
@@ -1699,41 +1709,37 @@ const Navbar: React.FC<NavbarProps> = ({
           )}
         </div>
 
-        {/* Floating Mega-Menu Panel Dropdown (Lazy-Loaded on Demand) */}
+        {/* Floating Mega-Menu Panel Dropdown */}
         {showMegaMenu && (
-          <React.Suspense fallback={null}>
-            <NavbarMegaMenu
-              lang={lang}
-              setPage={setPage}
-              setSelectedCategory={setSelectedCategory}
-              setShowMegaMenu={setShowMegaMenu}
-            />
-          </React.Suspense>
+          <NavbarMegaMenu
+            lang={lang}
+            setPage={setPage}
+            setSelectedCategory={setSelectedCategory}
+            setShowMegaMenu={setShowMegaMenu}
+          />
         )}
       </div>
       </div>
 
-      {/* Mobile Menu (Lazy-Loaded on Demand) */}
+      {/* Mobile Menu */}
       {mobileMenuOpen && (
-        <React.Suspense fallback={null}>
-          <NavbarMobileMenu
-            lang={lang}
-            currentPage={currentPage}
-            selectedCategory={selectedCategory}
-            setPage={setPage}
-            setSelectedCategory={setSelectedCategory}
-            setMobileMenuOpen={setMobileMenuOpen}
-            localQuery={localQuery}
-            setLocalQuery={setLocalQuery}
-            setSearchQuery={setSearchQuery}
-            setShowSuggestions={setShowSuggestions}
-            suggestionsDropdown={renderUnifiedSuggestionsDropdown()}
-            currentUser={currentUser}
-            favCount={favCount}
-            unreadSupportCount={unreadSupportCount}
-            openCameraMeasurer={openCameraMeasurer}
-          />
-        </React.Suspense>
+        <NavbarMobileMenu
+          lang={lang}
+          currentPage={currentPage}
+          selectedCategory={selectedCategory}
+          setPage={setPage}
+          setSelectedCategory={setSelectedCategory}
+          setMobileMenuOpen={setMobileMenuOpen}
+          localQuery={localQuery}
+          setLocalQuery={setLocalQuery}
+          setSearchQuery={setSearchQuery}
+          setShowSuggestions={setShowSuggestions}
+          suggestionsDropdown={renderUnifiedSuggestionsDropdown()}
+          currentUser={currentUser}
+          favCount={favCount}
+          unreadSupportCount={unreadSupportCount}
+          openCameraMeasurer={openCameraMeasurer}
+        />
       )}
 
     </nav>

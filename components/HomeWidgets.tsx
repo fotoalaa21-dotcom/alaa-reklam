@@ -10,6 +10,7 @@ import { getCategoryUrl, isModifiedClick } from '../utils/urlRoutes';
 import { getActiveSeasonalPromo } from '../utils/seasonalPromoEngine';
 import { getAllCachedStoreReviews, getCuratedStoreTestimonials, startGlobalReviewsSync } from '../ratings';
 import { getOptimizedImageUrl, getResponsiveImageSrcSet } from '../utils/cloudinary';
+import { getProductDefaultImage, NO_IMAGE_PLACEHOLDER_SVG } from '../utils/productImageHelper';
 import { auth } from '../firebase';
 
 import { useHorizontalScrollArrows } from '../hooks/useDraggableScroll';
@@ -324,8 +325,31 @@ const TONE_RING_STYLES = {
 
 const FeaturedCategories: React.FC<HomeWidgetsProps> = React.memo(({ lang, onCategoryClick }) => {
   const isAr = lang === 'ar';
+  const { siteConfig } = useSiteConfig();
   const scrollRef = React.useRef<HTMLDivElement>(null);
-  const { canScrollPrev, canScrollNext } = useHorizontalScrollArrows(scrollRef, [lang]);
+
+  const configuredQuickItems = React.useMemo(() => {
+    const rawList = Array.isArray(siteConfig?.quickCategories) && siteConfig.quickCategories.length > 0
+      ? siteConfig.quickCategories
+      : DEFAULT_SITE_CONFIG.quickCategories || [];
+    const illustrationById = new Map(BRAND_CATEGORY_CIRCLES.map((c) => [c.id, c]));
+    return rawList
+      .filter((item) => item && item.isActive !== false)
+      .map((item) => {
+        const base = illustrationById.get(item.id);
+        return {
+          id: item.id,
+          targetCatId: typeof item.targetCatId === 'number' ? item.targetCatId : (base?.targetCatId ?? 0),
+          titleAr: item.titleAr || base?.titleAr || '',
+          titleTr: item.titleTr || base?.titleTr || item.titleAr || '',
+          titleEn: item.titleEn || base?.titleEn || item.titleTr || item.titleAr || '',
+          customImageUrl: item.customImageUrl?.trim() || '',
+          renderIllustration: base?.renderIllustration,
+        };
+      });
+  }, [siteConfig?.quickCategories]);
+
+  const { canScrollPrev, canScrollNext } = useHorizontalScrollArrows(scrollRef, [lang, configuredQuickItems.length]);
 
   const scrollByAmount = (direction: 'prev' | 'next') => {
     const el = scrollRef.current;
@@ -335,6 +359,8 @@ const FeaturedCategories: React.FC<HomeWidgetsProps> = React.memo(({ lang, onCat
     const delta = direction === 'next' ? step * dirMultiplier : -step * dirMultiplier;
     el.scrollBy({ left: delta, behavior: 'smooth' });
   };
+
+  if (configuredQuickItems.length === 0) return null;
 
   return (
     <section className="relative py-8 sm:py-10 bg-white border-b border-zinc-200/80 overflow-hidden select-none">
@@ -368,7 +394,7 @@ const FeaturedCategories: React.FC<HomeWidgetsProps> = React.memo(({ lang, onCat
             ref={scrollRef}
             className="flex items-stretch justify-start 2xl:justify-center gap-3.5 sm:gap-4 overflow-x-auto scrollbar-none py-1"
           >
-            {BRAND_CATEGORY_CIRCLES.map((item) => {
+            {configuredQuickItems.map((item) => {
               const label = isAr ? item.titleAr : lang === 'en' ? item.titleEn : item.titleTr;
               return (
                 <a
@@ -382,7 +408,22 @@ const FeaturedCategories: React.FC<HomeWidgetsProps> = React.memo(({ lang, onCat
                   className="group/tile relative shrink-0 w-32 sm:w-36 md:w-40 rounded-2xl bg-[#fafafa] hover:bg-white border border-zinc-200/90 hover:border-orange-500/70 flex flex-col items-center justify-between px-3 py-4 transition-all duration-180 hover:-translate-y-0.5 hover:shadow-sm cursor-pointer no-underline"
                 >
                   <div className="flex-1 flex items-center justify-center w-full mb-2.5 group-hover/tile:scale-105 transition-transform duration-200">
-                    {item.renderIllustration()}
+                    {item.customImageUrl ? (
+                      <img
+                        src={getOptimizedImageUrl(item.customImageUrl, { width: 220, quality: 'auto', format: 'auto' })}
+                        alt={label}
+                        className="w-16 h-14 sm:w-20 sm:h-16 object-cover rounded-xl shadow-xs"
+                        loading="lazy"
+                        decoding="async"
+                        referrerPolicy="no-referrer"
+                      />
+                    ) : item.renderIllustration ? (
+                      item.renderIllustration()
+                    ) : (
+                      <div className="w-14 h-14 rounded-xl bg-orange-50 border border-orange-200/70 text-orange-600 flex items-center justify-center">
+                        <i className="fas fa-layer-group text-xl"></i>
+                      </div>
+                    )}
                   </div>
                   <span className="text-xs font-semibold text-zinc-800 group-hover/tile:text-orange-600 text-center leading-snug transition-colors whitespace-nowrap">
                     {label}
@@ -1017,6 +1058,7 @@ const Testimonials: React.FC<TestimonialsProps> = React.memo(({ lang, siteConfig
         date: new Date().toISOString().split('T')[0],
         role: reviewRole.trim() || undefined,
         serviceName: reviewService || undefined,
+        moderationStatus: 'pending',
       });
       setReviewComment('');
       setReviewRole('');
@@ -1024,9 +1066,9 @@ const Testimonials: React.FC<TestimonialsProps> = React.memo(({ lang, siteConfig
       setReviewFeedback({
         type: 'success',
         text: pick(
-          'شكراً لك! تم نشر تقييمك الحقيقي بنجاح وسيظهر مباشرة لجميع زوار المتجر.',
-          'Teşekkürler! Gerçek değerlendirmeniz başarıyla yayınlandı.',
-          'Thank you! Your verified review is now live on the storefront.'
+          'شكراً لتقييمك! تم استلام تعليقك وإرسال إشعار للإدارة، وسيظهر على الموقع فور اعتماده.',
+          'Teşekkürler! Yorumunuz alındı ve onay için yönetime iletildi; onaylandıktan sonra yayınlanacaktır.',
+          'Thank you! Your review has been submitted for approval and will appear once approved.'
         ),
       });
     } catch (err) {
@@ -1965,6 +2007,13 @@ const LatestProducts: React.FC<LatestProductsProps> = React.memo(({
     const seenIds = new Set<string>();
     const matchedProducts: Product[] = [];
 
+    const hasRealProductPhoto = (p: Product): boolean => {
+        const raw = typeof p.image === 'string' ? p.image.trim() : '';
+        if (raw && !raw.startsWith('data:image/svg') && raw !== NO_IMAGE_PLACEHOLDER_SVG) return true;
+        const resolved = getProductDefaultImage(p);
+        return Boolean(resolved && !resolved.startsWith('data:image/svg') && resolved !== NO_IMAGE_PLACEHOLDER_SVG);
+    };
+
     // 1. Resolve live shortcut SKUs from recommendationsControl.mostRequested directly against the master catalog
     shortcutSkus.forEach((sku: string) => {
         const found = catalog.find(p => p.id === sku || p.sku === sku || (p.id && String(p.id).toUpperCase() === String(sku).toUpperCase()));
@@ -1974,7 +2023,7 @@ const LatestProducts: React.FC<LatestProductsProps> = React.memo(({
         }
     });
 
-    // 2. Resolve any legacy CMS featured item references directly against the master catalog (never using stale copied fields)
+    // 2. Resolve any CMS featured item references directly against the master catalog (never using stale copied fields)
     if (cmsItems.length > 0) {
         cmsItems.forEach((item: any) => {
             const itemId = item.id || item.productId || item.sku;
@@ -1986,16 +2035,35 @@ const LatestProducts: React.FC<LatestProductsProps> = React.memo(({
         });
     }
 
-    // 3. Fill remaining slots from master catalog if < 4
-    if (matchedProducts.length < 4) {
-        const defaultShowcaseIds = ['CYP', 'ROLLUP', 'MUG', 'LOGO', 'PAPER-BAG', 'KHT-SERIES', 'STICK-SUGAR', 'INVIT'];
+    // 3. Fill remaining slots from curated flagship products that have verified Cloudinary studio photos
+    if (matchedProducts.length < maxDisplayCount) {
+        const defaultShowcaseIds = [
+            'S-COK-KKBL',
+            '115-A4-SERIES',
+            'KRAFT-BAG',
+            'Pizza',
+            'PRJ-DAMLA',
+            'ORUMCEK-STAND',
+            'FOLYO-GRI-SERIES',
+            'MAG-56'
+        ];
         defaultShowcaseIds.forEach(id => {
-            const found = catalog.find(p => p.id === id);
-            if (found && !seenIds.has(found.id)) {
+            if (matchedProducts.length >= maxDisplayCount) return;
+            const found = catalog.find(p => p.id === id || p.sku === id);
+            if (found && !seenIds.has(found.id) && hasRealProductPhoto(found)) {
                 seenIds.add(found.id);
                 matchedProducts.push(found);
             }
         });
+        // Next pass: fill strictly from products that HAVE real images
+        for (const p of catalog) {
+            if (matchedProducts.length >= maxDisplayCount) break;
+            if (!seenIds.has(p.id) && hasRealProductPhoto(p)) {
+                seenIds.add(p.id);
+                matchedProducts.push(p);
+            }
+        }
+        // Final safety fallback only if catalog has fewer imaged products than maxDisplayCount
         for (const p of catalog) {
             if (matchedProducts.length >= maxDisplayCount) break;
             if (!seenIds.has(p.id)) {
@@ -2009,6 +2077,20 @@ const LatestProducts: React.FC<LatestProductsProps> = React.memo(({
 
     if (!isSectionEnabled || finalDisplay.length === 0) return null;
 
+    const sectionTitle =
+        lang === 'ar'
+            ? (mostReqControl?.titleAr || 'الأكثر طلباً')
+            : lang === 'en'
+            ? 'Bestsellers'
+            : (mostReqControl?.titleTr || 'En Çok Satanlar');
+
+    const sectionSubtitle =
+        lang === 'ar'
+            ? (mostReqControl?.subtitleAr || 'خدماتنا الإعلانية ومطبوعاتنا الأكثر طلباً ورواجاً في تركيا')
+            : lang === 'en'
+            ? 'Our most demanded printing and advertising services in Turkey'
+            : (mostReqControl?.subtitleTr || "Türkiye'de en çok tercih edilen reklam ve baskı çözümlerimiz");
+
     return (
         <section className="py-14 md:py-20 bg-white">
             <div className="w-full max-w-[1680px] mx-auto px-4 sm:px-6 lg:px-10">
@@ -2017,10 +2099,10 @@ const LatestProducts: React.FC<LatestProductsProps> = React.memo(({
                         {lang === 'ar' ? 'مختارات المطبعة' : lang === 'en' ? 'Featured Collection' : 'Öne Çıkan Ürünler'}
                     </p>
                     <h2 className="text-2xl md:text-3xl font-extrabold text-zinc-950 tracking-tight">
-                        {lang === 'ar' ? 'الأكثر طلباً' : lang === 'en' ? 'Bestsellers' : 'En Çok Satanlar'}
+                        {sectionTitle}
                     </h2>
                     <p className="text-zinc-500 text-sm">
-                        {lang === 'ar' ? 'خدماتنا الإعلانية ومطبوعاتنا الأكثر طلباً ورواجاً في تركيا' : lang === 'en' ? 'Our most demanded printing and advertising services in Turkey' : "Türkiye'de en çok tercih edilen reklam ve baskı çözümlerimiz"}
+                        {sectionSubtitle}
                     </p>
                 </div>
 

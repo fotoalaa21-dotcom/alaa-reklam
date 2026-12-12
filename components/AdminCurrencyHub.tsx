@@ -247,7 +247,12 @@ export const AdminCurrencyHub: React.FC<AdminCurrencyHubProps> = ({ lang, onShow
                 </div>
                 <div className="text-end">
                   <div dir="ltr" className="text-base font-black font-mono text-slate-900">
-                    {Math.round(liveRates.tryToSyp || 380).toLocaleString('en-US')} ل.س
+                    {(() => {
+                      const val = Number(liveRates.tryToSyp || 2.38);
+                      return val < 50
+                        ? val.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+                        : Math.round(val).toLocaleString('en-US');
+                    })()} ل.س
                   </div>
                   <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md ${visibilities.SYP ? 'text-emerald-700 bg-emerald-100' : 'text-slate-500 bg-slate-200/80'}`}>
                     {visibilities.SYP ? (isAr ? 'مفعلة' : 'Aktif') : (isAr ? 'غير مفعلة' : 'Pasif')}
@@ -347,7 +352,7 @@ export const AdminCurrencyHub: React.FC<AdminCurrencyHubProps> = ({ lang, onShow
               <div className="relative">
                 <input 
                   type="number"
-                  step="1"
+                  step="0.01"
                   disabled={!overrideEnabled}
                   value={customSyp}
                   onChange={(e) => setCustomSyp(parseFloat(e.target.value) || 0)}
@@ -356,12 +361,17 @@ export const AdminCurrencyHub: React.FC<AdminCurrencyHubProps> = ({ lang, onShow
                       ? 'border-orange-300 bg-white text-slate-900 focus:ring-2 focus:ring-orange-400 focus:outline-hidden' 
                       : 'border-slate-200 bg-slate-50 text-slate-400 cursor-not-allowed'
                   }`}
-                  placeholder="380"
+                  placeholder="2.38"
                 />
                 <span className="absolute inset-y-0 end-3 flex items-center text-xs font-bold text-slate-400">
                   ل.س
                 </span>
               </div>
+              <p className="text-[10px] text-slate-400 mt-1">
+                {isAr
+                  ? 'السعر العالمي المباشر يعرض الليرة السورية الجديدة بعد حذف الصفرين (1 ₺ ≈ 2.38 ل.س جديدة). إذا أردت التسعير بالليرة القديمة (مثال: 238) فعّل التثبيت اليدوي واكتب الرقم هنا.'
+                  : 'Canlı kur, iki sıfır atılmış yeni Suriye Lirasıdır (1 ₺ ≈ 2.38 SYP). Eski kurdan fiyatlamak için sabit kuru açıp dilediğiniz değeri girebilirsiniz.'}
+              </p>
             </div>
           </div>
 

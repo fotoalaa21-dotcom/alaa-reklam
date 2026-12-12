@@ -50,6 +50,8 @@ export const Error500Page: React.FC<Error500PageProps> = ({
       : String(technicalError)
     : '';
 
+  const pick = (ar: string, trVal: string, en: string) => (lang === 'ar' ? ar : lang === 'en' ? en : trVal);
+
   return (
     <div className="min-h-[75vh] flex items-center justify-center py-12 px-4 sm:px-6 lg:px-8 bg-slate-50/50 text-slate-800 font-sans">
       <div className="max-w-md w-full text-center space-y-6 bg-white border border-slate-200/90 rounded-3xl p-8 sm:p-10 shadow-xl relative overflow-hidden">
@@ -64,14 +66,14 @@ export const Error500Page: React.FC<Error500PageProps> = ({
         {/* Clean, Warm Customer Message */}
         <div className="space-y-2.5">
           <h1 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">
-            {lang === 'ar'
-              ? 'نعتذر عن هذا التوقف المؤقت 🙏'
-              : 'Geçici Bir Kesinti Yaşandı 🙏'}
+            {pick('نعتذر عن هذا التوقف المؤقت 🙏', 'Geçici Bir Kesinti Yaşandı 🙏', 'Temporary Interruption 🙏')}
           </h1>
           <p className="text-slate-500 text-xs sm:text-sm leading-relaxed max-w-sm mx-auto font-medium">
-            {lang === 'ar'
-              ? 'يرجى الضغط على إعادة التحميل أو العودة إلى الصفحة الرئيسية لمتابعة تصفح المنتجات والطلب بكل سهولة.'
-              : 'Lütfen sayfayı yenileyerek veya ana sayfaya dönerek alışverişinize devam edin.'}
+            {pick(
+              'يرجى الضغط على إعادة التحميل أو العودة إلى الصفحة الرئيسية لمتابعة تصفح المنتجات والطلب بكل سهولة.',
+              'Lütfen sayfayı yenileyerek veya ana sayfaya dönerek alışverişinize devam edin.',
+              'Please reload the page or return to the homepage to continue browsing and ordering.'
+            )}
           </p>
         </div>
 
@@ -82,7 +84,7 @@ export const Error500Page: React.FC<Error500PageProps> = ({
             className="w-full bg-orange-500 hover:bg-orange-600 active:scale-95 text-white font-black text-xs sm:text-sm py-3.5 px-6 rounded-2xl shadow-md transition flex items-center justify-center gap-2 cursor-pointer"
           >
             <i className="fas fa-sync-alt text-xs"></i>
-            <span>{lang === 'ar' ? 'إعادة تحديث الصفحة 🔄' : 'Sayfayı Yenile 🔄'}</span>
+            <span>{pick('إعادة تحديث الصفحة 🔄', 'Sayfayı Yenile 🔄', 'Reload Page 🔄')}</span>
           </button>
 
           <button
@@ -90,7 +92,7 @@ export const Error500Page: React.FC<Error500PageProps> = ({
             className="w-full bg-slate-900 hover:bg-slate-800 active:scale-95 text-white font-black text-xs sm:text-sm py-3.5 px-5 rounded-2xl transition flex items-center justify-center gap-2 cursor-pointer"
           >
             <i className="fas fa-home text-orange-400"></i>
-            <span>{lang === 'ar' ? 'الصفحة الرئيسية 🏠' : 'Ana Sayfa 🏠'}</span>
+            <span>{pick('الصفحة الرئيسية 🏠', 'Ana Sayfa 🏠', 'Homepage 🏠')}</span>
           </button>
         </div>
 
@@ -103,12 +105,8 @@ export const Error500Page: React.FC<Error500PageProps> = ({
               className="text-[11px] font-semibold text-slate-400 hover:text-slate-600 cursor-pointer"
             >
               {showDetails
-                ? lang === 'ar'
-                  ? 'إخفاء تفاصيل الخطأ التقنية'
-                  : 'Teknik detayları gizle'
-                : lang === 'ar'
-                ? 'عرض تفاصيل الخطأ للمدير'
-                : 'Yönetici için hata detayları'}
+                ? pick('إخفاء تفاصيل الخطأ التقنية', 'Teknik detayları gizle', 'Hide technical details')
+                : pick('عرض تفاصيل الخطأ للمدير', 'Yönetici için hata detayları', 'Show admin error details')}
             </button>
             {showDetails && (
               <div
@@ -124,7 +122,7 @@ export const Error500Page: React.FC<Error500PageProps> = ({
 
         {/* Footer Brand Info */}
         <div className="border-t border-slate-100 pt-4 text-[11px] text-slate-400 font-medium">
-          <span>{lang === 'ar' ? 'شركة علاء للطباعة والإعلان' : 'Alaa Reklam & Baskı Hizmetleri'}</span>
+          <span>{pick('شركة علاء للطباعة والإعلان', 'Alaa Reklam & Baskı Hizmetleri', 'Alaa Reklam & Printing')}</span>
         </div>
       </div>
     </div>

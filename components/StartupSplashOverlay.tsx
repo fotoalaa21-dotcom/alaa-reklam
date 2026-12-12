@@ -8,12 +8,15 @@ export const StartupSplashOverlay: React.FC<StartupSplashOverlayProps> = ({ onFi
   const [visible, setVisible] = useState<boolean>(true);
   const [fading, setFading] = useState<boolean>(false);
   const [showReload, setShowReload] = useState<boolean>(false);
-  const [logoSrc, setLogoSrc] = useState<string>('/loading-logo.svg');
+  const [logoSrc, setLogoSrc] = useState<string>('/assets/brand/alaa_brand_icon.jpg?v=2');
 
   useEffect(() => {
     try {
+      const savedSiteLogo = localStorage.getItem('alaa_site_logo_url');
       const savedLogo = localStorage.getItem('alaa_custom_loader_logo');
-      if (savedLogo && savedLogo.trim()) {
+      if (savedSiteLogo && savedSiteLogo.trim()) {
+        setLogoSrc(savedSiteLogo.trim());
+      } else if (savedLogo && savedLogo.trim()) {
         setLogoSrc(savedLogo.trim());
       }
     } catch (_) {}
@@ -46,24 +49,22 @@ export const StartupSplashOverlay: React.FC<StartupSplashOverlayProps> = ({ onFi
   return (
     <div
       id="startup-splash-overlay"
-      className={`fixed inset-0 z-[99999] flex flex-col items-center justify-center bg-radial from-slate-800 via-slate-900 to-slate-950 p-6 transition-all duration-500 pointer-events-none select-none ${
+      className={`fixed inset-0 z-[99999] flex flex-col items-center justify-center bg-[#141136] p-6 transition-all duration-500 pointer-events-none select-none ${
         fading ? 'opacity-0 scale-105 pointer-events-none' : 'opacity-100 scale-100'
       }`}
-      style={{
-        backdropFilter: 'blur(8px)',
-      }}
     >
-      {/* Centered Responsive Animated Logo */}
-      <div className="relative flex items-center justify-center w-[70vw] max-w-[200px] md:w-[380px] md:max-w-[400px] aspect-square animate-pulse">
-        {/* Pulsing ambient gold shimmer aura */}
-        <div className="absolute -inset-2 rounded-full border-2 border-amber-500/30 animate-ping opacity-30 pointer-events-none" />
-        
+      {/* Centered Official Alaa Reklam Opening Logo */}
+      <div className="relative flex items-center justify-center w-40 h-40 sm:w-52 sm:h-52 aspect-square">
+        <div className="absolute -inset-3 rounded-3xl border border-[#F55628]/35 animate-ping opacity-25 pointer-events-none" />
         <img
-          src={logoSrc || '/loading-logo.svg'}
+          src={logoSrc || '/assets/brand/alaa_brand_icon.jpg?v=2'}
           alt="Alaa Reklam Logo"
-          className="w-full h-full object-contain drop-shadow-[0_0_25px_rgba(245,158,11,0.5)] rounded-2xl"
+          className="w-full h-full object-cover drop-shadow-[0_14px_34px_rgba(245,86,40,0.35)] rounded-3xl border border-white/10"
           loading="eager"
-         decoding="async" width={400} height={400}/>
+          decoding="async"
+          width={208}
+          height={208}
+        />
       </div>
 
       {/* Connection retry button fallback */}

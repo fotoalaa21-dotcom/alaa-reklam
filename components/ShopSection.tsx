@@ -6,7 +6,7 @@ import { getUserInterestProfile } from '../recommendationEngine';
 import SEOHelmet from './SEOHelmet';
 import { t, getCategoryName, getProductName } from '../src/utils/translations';
 import { getProductAllCategoryIds } from '../utils/productCategoryUtils';
-import { buildCategoryFoldersAndEntries, CategoryDisplayEntry } from '../utils/productFolderGrouping';
+import { buildCategoryFoldersAndEntries, CategoryDisplayEntry, ProductSubFolder } from '../utils/productFolderGrouping';
 import { getCategoryUrl, getProductUrl, isModifiedClick } from '../utils/urlRoutes';
 
 interface ShopSectionProps {
@@ -263,8 +263,14 @@ const ShopSection: React.FC<ShopSectionProps> = ({
     if (selectedCategory !== undefined && selectedCategory !== null) {
       if (selectedCategory < 0) {
         const umbId = Math.abs(selectedCategory);
+        const umbObj = OFFICIAL_UMBRELLAS.find((u) => u.umbrellaId === umbId);
         setSelectedDept(`umbrella${umbId}`);
-        setActiveCat(0);
+        // If this umbrella has only 1 category (e.g. Umbrella 8 -> Cat 24), open it directly without redundant wrapper
+        if (umbObj && umbObj.catIds.length === 1) {
+          setActiveCat(umbObj.catIds[0]);
+        } else {
+          setActiveCat(0);
+        }
         setActiveSuperGroupId(null);
       } else if (selectedCategory === 0) {
         setSelectedDept('all');
@@ -381,17 +387,6 @@ const ShopSection: React.FC<ShopSectionProps> = ({
           return subText && (subText.includes(catAr) || catAr.includes(subText) || subText.includes(catTr));
         });
       }
-      if (products.length === 0) {
-        const group = DEPARTMENT_GROUPS.find(g => g.catIds.includes(activeCat));
-        if (group && group.catIds && group.catIds.length > 0) {
-          products = PRODUCTS_DB.filter(p =>
-            getProductAllCategoryIds(p).some(cid => group.catIds.includes(cid))
-          );
-        }
-        if (products.length === 0) {
-          products = PRODUCTS_DB;
-        }
-      }
     } else if (activeSuperGroup) {
       products = PRODUCTS_DB.filter(p =>
         getProductAllCategoryIds(p).some(cid => activeSuperGroup.catIds.includes(cid))
@@ -469,15 +464,53 @@ const ShopSection: React.FC<ShopSectionProps> = ({
     } catch (_) {}
   }, [activeSubFolderId]);
 
-  // Reset sub-folder whenever active category or top department changes (unless initial mount matches URL folder)
+  // Reset sub-folder whenever active category or top department changes (unless directly navigating to a target sub-folder)
   const initialMountRef = React.useRef(true);
+  const pendingSubFolderRef = React.useRef<string | null>(null);
   useEffect(() => {
     if (initialMountRef.current) {
       initialMountRef.current = false;
       return;
     }
+    if (pendingSubFolderRef.current !== null) {
+      const targetFolder = pendingSubFolderRef.current;
+      pendingSubFolderRef.current = null;
+      setActiveSubFolderId(targetFolder);
+      return;
+    }
     setActiveSubFolderId(null);
   }, [activeCat, selectedDept]);
+
+  // Precompute direct sub-folders for single-category umbrellas (e.g. Umbrella 8: Photography/Video/Albums -> Cat 24)
+  // so the sidebar displays the 4 real sub-sections directly under the umbrella header instead of a duplicate identical folder row.
+  const singleCatUmbrellaFoldersMap = useMemo(() => {
+    const map = new Map<number, ProductSubFolder[]>();
+    const pickFolderIcon = (title: string, fallbackIcon: string): string => {
+      const t = title.toLowerCase();
+      if (t.includes('فيديو') || t.includes('مونتاج') || t.includes('درون') || t.includes('فعاليات')) return 'fa-video';
+      if (t.includes('طباعة الصور') || t.includes('ألبوم') || t.includes('براويز')) return 'fa-images';
+      if (t.includes('معدات') || t.includes('كاميرا') || t.includes('ذواكر')) return 'fa-camera';
+      if (t.includes('تجاري') || t.includes('منتجات') || t.includes('أشخاص')) return 'fa-camera-retro';
+      return fallbackIcon || 'fa-folder-open';
+    };
+
+    for (const umb of OFFICIAL_UMBRELLAS) {
+      if (umb.catIds.length !== 1) continue;
+      const singleCatId = umb.catIds[0];
+      const catProds = PRODUCTS_DB.filter((p) => getProductAllCategoryIds(p).includes(singleCatId));
+      const { folders } = buildCategoryFoldersAndEntries(catProds, singleCatId, lang);
+      if (folders.length > 0) {
+        map.set(
+          singleCatId,
+          folders.map((f) => ({
+            ...f,
+            icon: pickFolderIcon(f.titleAr, f.icon),
+          }))
+        );
+      }
+    }
+    return map;
+  }, [productsVersion, lang]);
 
   // Build Product-Family Sub-Folders ("مجلد بقلب مجلد") + Standalone Direct Products for activeCat
   const { folders: categoryFolders, entries: categoryEntries } = useMemo(() => {
@@ -511,29 +544,30 @@ const ShopSection: React.FC<ShopSectionProps> = ({
     [categoryEntries]
   );
 
-  // Ordered direct product list for a category: grouped products together first, then standalone products together
+  // Ordered direct product list:
+  // - In "جميع المنتجات والخدمات" (activeCat === 0) or search, preserve exact official category tree + master Excel sortOrder.
+  // - Inside a specific category, walk categoryEntries in their exact single-pass catalog order so products never scramble.
   const orderedCategoryProducts = useMemo(() => {
-    if (debouncedSearchQuery.trim() || folderEntries.length === 0) {
+    if (activeCat === 0 || debouncedSearchQuery.trim() || folderEntries.length === 0) {
       return activeCategoryProducts;
     }
     const seen = new Set<string>();
     const list: Product[] = [];
-    folderEntries.forEach((entry) => {
-      entry.folder.products.forEach((p) => {
-        if (!seen.has(p.id)) {
-          seen.add(p.id);
-          list.push(p);
-        }
-      });
-    });
-    standaloneEntries.forEach((entry) => {
-      if (!seen.has(entry.product.id)) {
+    categoryEntries.forEach((entry) => {
+      if (entry.kind === 'folder') {
+        entry.folder.products.forEach((p) => {
+          if (!seen.has(p.id)) {
+            seen.add(p.id);
+            list.push(p);
+          }
+        });
+      } else if (!seen.has(entry.product.id)) {
         seen.add(entry.product.id);
         list.push(entry.product);
       }
     });
     return list;
-  }, [activeCategoryProducts, debouncedSearchQuery, folderEntries, standaloneEntries]);
+  }, [activeCat, activeCategoryProducts, debouncedSearchQuery, folderEntries.length, categoryEntries]);
 
   // O(1) Favorites lookup set to avoid O(N*M) array scans across 600+ cards
   const favoritesSet = useMemo(
@@ -726,7 +760,16 @@ const ShopSection: React.FC<ShopSectionProps> = ({
                 {/* Render All Main Categories and their Sub-categories so the full store tree stays visible */}
                 {OFFICIAL_UMBRELLAS.map(umb => {
                   const subCats = CATEGORIES.filter(c => umb.catIds.includes(c.id));
-                  const isUmbrellaActive = selectedDept === umb.id && activeCat === 0 && !activeSuperGroupId;
+                  const singleCat = subCats.length === 1 ? subCats[0] : null;
+                  const directSingleUmbrellaFolders = singleCat
+                    ? (singleCatUmbrellaFoldersMap.get(singleCat.id) || [])
+                    : [];
+                  const isFlattenedSingleUmbrella = Boolean(
+                    singleCat && directSingleUmbrellaFolders.length > 0
+                  );
+                  const isUmbrellaActive = isFlattenedSingleUmbrella
+                    ? selectedDept === umb.id && (activeCat === 0 || activeCat === singleCat!.id) && !activeSubFolderId && !activeSuperGroupId
+                    : selectedDept === umb.id && activeCat === 0 && !activeSuperGroupId;
                   const isUmbrellaSelected = selectedDept === umb.id;
                   const emittedSuperGroups = new Set<SuperGroupId>();
                   return (
@@ -744,15 +787,15 @@ const ShopSection: React.FC<ShopSectionProps> = ({
                       {/* Main Category Section Header */}
                       {!isSidebarCollapsed && (
                         <a
-                          href={getCategoryUrl(-umb.umbrellaId, lang)}
+                          href={getCategoryUrl(isFlattenedSingleUmbrella ? singleCat!.id : -umb.umbrellaId, lang)}
                           onClick={(e) => {
                             if (isModifiedClick(e)) return;
                             e.preventDefault();
                             setSelectedDept(umb.id);
-                            setActiveCat(0);
+                            setActiveCat(isFlattenedSingleUmbrella ? singleCat!.id : 0);
                             setActiveSuperGroupId(null);
                             setActiveSubFolderId(null);
-                            setSelectedCategory?.(-umb.umbrellaId);
+                            setSelectedCategory?.(isFlattenedSingleUmbrella ? singleCat!.id : -umb.umbrellaId);
                             window.scrollTo({ top: 0, left: 0, behavior: 'instant' as ScrollBehavior });
                           }}
                           className={`w-full text-start px-2.5 py-2 rounded-xl text-[11px] font-black transition flex items-center justify-between gap-2 cursor-pointer no-underline ${
@@ -773,9 +816,71 @@ const ShopSection: React.FC<ShopSectionProps> = ({
                         </a>
                       )}
 
-                      {/* Sub-Categories under this Umbrella (with unified parent folders for Flags & Stands) */}
+                      {/* Sub-Categories under this Umbrella (flattened directly to real sub-folders for single-category umbrellas like Umbrella 8) */}
                       <div className="space-y-0.5 ps-1">
-                        {subCats.map(cat => {
+                        {isFlattenedSingleUmbrella && singleCat ? (
+                          directSingleUmbrellaFolders.map((folder) => {
+                            const isSubActive = activeCat === singleCat.id && activeSubFolderId === folder.id;
+                            return (
+                              <a
+                                key={folder.id}
+                                data-sidebar-cat={singleCat.id}
+                                href={getCategoryUrl(singleCat.id, lang, folder.id)}
+                                onClick={(e) => {
+                                  if (isModifiedClick(e)) return;
+                                  e.preventDefault();
+                                  const nextFolderId = isSubActive ? null : folder.id;
+                                  if (activeCat !== singleCat.id || selectedDept !== umb.id) {
+                                    pendingSubFolderRef.current = nextFolderId;
+                                  }
+                                  setSelectedDept(umb.id);
+                                  setActiveSuperGroupId(null);
+                                  setSelectedCategory?.(singleCat.id);
+                                  setActiveCat(singleCat.id);
+                                  setActiveSubFolderId(nextFolderId);
+                                  window.scrollTo({ top: 0, left: 0, behavior: 'instant' as ScrollBehavior });
+                                }}
+                                className={`group w-full relative transition-all duration-200 flex items-center rounded-xl cursor-pointer no-underline ${
+                                  isSidebarCollapsed
+                                    ? 'justify-center p-2'
+                                    : 'justify-between px-2.5 py-2 gap-1.5'
+                                } ${
+                                  isSubActive
+                                    ? 'bg-orange-50 text-orange-950 font-black shadow-2xs border border-orange-200/80'
+                                    : 'text-slate-700 font-bold hover:bg-slate-100/80 hover:text-slate-900'
+                                }`}
+                                title={isAr ? folder.titleAr : folder.titleTr}
+                              >
+                                {isSubActive && (
+                                  <span className={`absolute top-1.5 bottom-1.5 w-1 bg-orange-500 rounded-full ${
+                                    isAr ? 'end-0.5' : 'start-0.5'
+                                  }`}></span>
+                                )}
+                                <div className="flex items-center gap-2 min-w-0">
+                                  <div className={`w-6 h-6 rounded-lg flex items-center justify-center text-[11px] transition-all duration-200 shrink-0 ${
+                                    isSubActive
+                                      ? 'bg-orange-500 text-white shadow-2xs'
+                                      : 'bg-slate-100 text-slate-500 group-hover:bg-slate-200 group-hover:text-slate-800'
+                                  }`}>
+                                    <i className={`fas ${folder.icon || 'fa-folder-open'}`}></i>
+                                  </div>
+                                  {!isSidebarCollapsed && (
+                                    <span className="text-[11px] leading-snug font-bold text-start line-clamp-2">
+                                      {isAr ? folder.titleAr : folder.titleTr}
+                                    </span>
+                                  )}
+                                </div>
+                                {!isSidebarCollapsed && (
+                                  <span className={`text-[9.5px] px-1.5 py-0.5 rounded-md font-black shrink-0 ${
+                                    isSubActive ? 'bg-orange-500 text-white' : 'bg-slate-100 text-slate-600'
+                                  }`}>
+                                    {folder.products.length}
+                                  </span>
+                                )}
+                              </a>
+                            );
+                          })
+                        ) : subCats.map(cat => {
                           const parentSuperGroup = SIDEBAR_SUPER_GROUPS.find(
                             (sg) => sg.umbrellaId === umb.id && sg.catIds.includes(cat.id)
                           );

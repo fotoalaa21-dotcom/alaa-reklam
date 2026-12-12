@@ -31,6 +31,11 @@ import {
   getProductAllCategoryIds,
 } from './productCategoryUtils';
 import { getCanonicalProductDevNote } from './productDevNotesEngine';
+import {
+  sanitizeDemoUrl,
+  getSubscriptionDurationDays,
+  isFreeTrialVariant,
+} from './digitalSubscription';
 
 export {
   normalizeCategoryCompareText,
@@ -77,8 +82,8 @@ export const resolveEnrichedSubCatTreePath = (p: Product): string => {
     if (raw.includes('كروت العمل الذكية التفاعلية (NFC)')) {
       return catNameAr || 'بطاقات العمل والكروت';
     }
-    const isUnifiedUmbrella2Cat = [5, 29, 30, 31, 6, 32, 33, 34].includes(primaryCatId);
-    const cleanPrimary = (isUnifiedUmbrella2Cat && catNameAr)
+    const isUnifiedDirectCat = [1, 2, 5, 6, 8, 11, 12, 13, 23, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 38].includes(primaryCatId);
+    const cleanPrimary = (isUnifiedDirectCat && catNameAr)
       ? catNameAr
       : (segments[0] || raw || catNameAr);
     const validSecondary = segments.slice(1).filter((seg) => {
@@ -482,6 +487,7 @@ export interface ProductExcelRow {
   isAdvantageous?: boolean;
   hasDesignTemplate?: boolean; // 📄 تفعيل تحميل قالب التصميم (PDF / AI / PSD)
   designTemplateUrl?: string; // رابط قالب التصميم
+  demo_url?: string; // رابط المعاينة الحية (Canlı Demo)
   missingLeadingColumns?: number;
 }
 
@@ -1222,7 +1228,7 @@ export const parse2DArrayToRows = (rawMatrix: any[][]): { rows: ProductExcelRow[
 
     if (matrix.length > 0 && !isBanner) {
       const prev = matrix[matrix.length - 1];
-      const exactProductTypes = new Set(['منتج', 'أب', 'متغير', 'single', 'parent', 'variant']);
+      const exactProductTypes = new Set(['منتج', 'أب', 'متغير', 'خدمة', 'single', 'parent', 'variant', 'service']);
       const looksLikeNewRow = trimmedCols.some(c => exactProductTypes.has(String(c).trim().toLowerCase()));
       const col9LooksPrice = trimmedCols.length > 9 && /^\d+([.,]\d+)?$/.test(String(trimmedCols[9] ?? '').trim());
 
@@ -1293,7 +1299,7 @@ export const parse2DArrayToRows = (rawMatrix: any[][]): { rows: ProductExcelRow[
     'sku', 'ebat', 'fiyat', 'price', 'supplier', 'المورد', 'المورد المعتمد',
     'المادة', 'السعر', 'الكمية', 'stock', 'stok', 'qty', 'quantity', 'unit', 'birim'
   ]);
-  const DATA_TYPE_TOKENS = new Set(['منتج', 'أب', 'متغير', 'single', 'parent', 'variant']);
+  const DATA_TYPE_TOKENS = new Set(['منتج', 'أب', 'متغير', 'خدمة', 'single', 'parent', 'variant', 'service']);
 
   let headerRowIndex = -1;
   for (let i = 0; i < Math.min(matrix.length, 10); i++) {
@@ -1394,6 +1400,7 @@ export const parse2DArrayToRows = (rawMatrix: any[][]): { rows: ProductExcelRow[
   const marketingBadgesIdx = findIndex(['شارات العرض والتسويق', 'شارات التسويق', 'marketing badges', 'badges', 'شارات']);
   const hasDesignTemplateIdx = findIndex(['تفعيل تحميل قالب التصميم', 'تحميل قالب التصميم', 'قالب التصميم', 'enable template download', 'template download', 'hasdesigntemplate', 'has_design_template', 'تصميم قالب', 'شابلو']);
   const designTemplateUrlIdx = findIndex(['رابط قالب التصميم', 'رابط القالب', 'template url', 'designtemplateurl', 'template_url']);
+  const demoUrlIdx = findIndex(['رابط المعاينة الحية', 'رابط المعاينة', 'معاينة تجريبية حية', 'معاينة حية', 'demo_url', 'demourl', 'demo url', 'canlı demo', 'canli demo', 'demo link']);
 
   const stockIdx = findIndex(['الكمية', 'المخزون', 'الرصيد', 'stock', 'stok', 'qty', 'quantity']);
 
@@ -1528,6 +1535,8 @@ export const parse2DArrayToRows = (rawMatrix: any[][]): { rows: ProductExcelRow[
     const marketingBadges = getVal(marketingBadgesIdx, 38);
     const rawHasDesignTemplate = getVal(hasDesignTemplateIdx, -1);
     const designTemplateUrl = getVal(designTemplateUrlIdx, -1);
+    const rawDemoUrl = getVal(demoUrlIdx, -1);
+    const demo_url = sanitizeDemoUrl(rawDemoUrl) || undefined;
     const hasDesignTemplate = (
       rawHasDesignTemplate.includes('نعم') ||
       rawHasDesignTemplate.toLowerCase().includes('yes') ||
@@ -1610,7 +1619,7 @@ export const parse2DArrayToRows = (rawMatrix: any[][]): { rows: ProductExcelRow[
     // 🌳 Unified Hierarchical Category Resolution (delegates to shared inferCategoryIdFromSubCat
     // + inferAutoRoutedUmbrellaCategory so Umbrella 1 Installation [26], Umbrella 7 Digital [27/1],
     // and Umbrella 8 Photography/Video/Albums [24] auto-separate cleanly even when pasted mixed!)
-    const autoRouted = inferAutoRoutedUmbrellaCategory(resolvedSubCatName, nameAr, nameTr);
+    const autoRouted = inferAutoRoutedUmbrellaCategory(resolvedSubCatName, nameAr, nameTr, sku);
     if (resolvedSubCatName) {
       if (resolvedSubCatName.includes('>')) {
         const parts = resolvedSubCatName.split('>').map((s: string) => s.trim()).filter(Boolean);
@@ -1690,7 +1699,12 @@ export const parse2DArrayToRows = (rawMatrix: any[][]): { rows: ProductExcelRow[
       supplierRifCostUSD,
       prepTime: prepTime || undefined,
       productionDuration: prepTime || undefined,
-      weightKg: (weightKg && weightKg !== '-') ? weightKg : undefined,
+      weightKg:
+        catId === 26 || cleanSkuUpper.startsWith('SERV-')
+          ? '0'
+          : (weightKg && weightKg !== '-')
+          ? weightKg
+          : undefined,
       descAr: desc || undefined,
       seoTitle: seoTitle || undefined,
       keywords: keywords || undefined,
@@ -1707,6 +1721,7 @@ export const parse2DArrayToRows = (rawMatrix: any[][]): { rows: ProductExcelRow[
       marketingBadges: marketingBadges || undefined,
       hasDesignTemplate: hasDesignTemplate ? true : (rawHasDesignTemplate.includes('لا') || rawHasDesignTemplate.toLowerCase().includes('no') ? false : undefined),
       designTemplateUrl: designTemplateUrl || undefined,
+      demo_url: demo_url || undefined,
       catId,
       stock: !isNaN(stock as number) ? stock : undefined,
       missingLeadingColumns: colOffset > 0 ? colOffset : undefined
@@ -1845,14 +1860,18 @@ export const validateProductExcelRows = (
       row.nameTr = row.nameAr.trim();
     }
 
-    // 5. السعر: للمنتج العادي والمتغير أكبر من صفر (> 0)، أما المنتج الأب (-SERIES / parent) فيُسمح أن يكون 0 ليأخذ سعر أول متغير تلقائياً
+    // 5. السعر: للمنتج العادي والمتغير أكبر من صفر (> 0)، أما المنتج الأب (-SERIES / parent) ومتغيرات التجربة المجانية (-TRIAL) فيُسمح أن يكون 0
     const isParentRow = row.productType === 'parent' || cleanSku.endsWith('-SERIES');
+    const isTrialRow =
+      cleanSku.endsWith('-TRIAL') ||
+      Boolean(row.nameAr && row.nameAr.includes('تجربة مجانية')) ||
+      Boolean(row.nameTr && row.nameTr.toLowerCase().includes('ücretsiz deneme'));
     if (
       row.price === undefined ||
       row.price === null ||
       isNaN(row.price) ||
-      (!isParentRow && row.price <= 0) ||
-      (isParentRow && row.price < 0) ||
+      (!isParentRow && !isTrialRow && row.price <= 0) ||
+      ((isParentRow || isTrialRow) && row.price < 0) ||
       row.price > 1000000
     ) {
       rowErrors.push({
@@ -2119,11 +2138,36 @@ export const parseExcelFile = async (file: File): Promise<{ rows: ProductExcelRo
         return { rows: [], errors: ['الملف لا يحتوي على أي ورقة عمل'], sheetNames: [], skippedRows: [], rawTotalRows: 0 };
       }
 
-      // Aggregate all rows from the first sheet (or active sheet)
-      const firstWs = wb.Sheets[sheetNames[0]];
-      const data: any[][] = XLSX.utils.sheet_to_json(firstWs, { header: 1, defval: '' });
-      const { rows, errors, skippedRows, rawTotalRows } = parse2DArrayToRows(data);
-      return { rows, errors, sheetNames, skippedRows, rawTotalRows };
+      // Iterate over ALL sheets in the workbook and merge every valid product sheet (Sheets 1..N)
+      const allRows: ProductExcelRow[] = [];
+      const allSkippedRows: SkippedExcelRow[] = [];
+      const fallbackErrors: string[] = [];
+      let totalRawRows = 0;
+
+      for (const sheetName of sheetNames) {
+        const ws = wb.Sheets[sheetName];
+        if (!ws) continue;
+        const data: any[][] = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' });
+        if (!data || data.length === 0) continue;
+
+        const parsed = parse2DArrayToRows(data);
+        if (parsed.rows.length > 0) {
+          allRows.push(...parsed.rows);
+          allSkippedRows.push(...parsed.skippedRows);
+          totalRawRows += parsed.rawTotalRows;
+        } else if (parsed.errors.length > 0) {
+          fallbackErrors.push(...parsed.errors);
+        }
+      }
+
+      const finalErrors = allRows.length > 0 ? [] : fallbackErrors;
+      return {
+        rows: allRows,
+        errors: finalErrors,
+        sheetNames,
+        skippedRows: allSkippedRows,
+        rawTotalRows: totalRawRows
+      };
     } else {
       // Text CSV / TSV
       const text = await file.text();
@@ -3368,6 +3412,7 @@ export const processProductImport = async (
         stock: row.stock !== undefined ? row.stock : (existing?.stock !== undefined ? existing.stock : 100),
         hasDesignTemplate: row.hasDesignTemplate !== undefined ? row.hasDesignTemplate : (existing?.hasDesignTemplate || false),
         designTemplateUrl: row.designTemplateUrl || existing?.designTemplateUrl,
+        demo_url: sanitizeDemoUrl(row.demo_url) || existing?.demo_url || existing?.demoUrl,
         freeShipping: row.freeShipping !== undefined ? row.freeShipping : (existing?.freeShipping || false),
         hasCoupon: row.hasCoupon !== undefined ? row.hasCoupon : existing?.hasCoupon,
         isAdvantageous: row.isAdvantageous !== undefined ? row.isAdvantageous : existing?.isAdvantageous,
@@ -3432,7 +3477,9 @@ export const processProductImport = async (
         descAr: v.descAr || parent.descAr || '',
         descTr: v.descTr || parent.descTr || '',
         pricingMode: v.pricingMode || (v.unitNote?.includes('m²') ? 'area' : parent.pricingMode || 'unit'),
-        stock: 100
+        stock: 100,
+        subscriptionDays: getSubscriptionDurationDays(v, parent) || undefined,
+        isFreeTrial: isFreeTrialVariant(v, parent) || undefined
       };
       if (varIdx !== -1) {
         parent.variants[varIdx] = varObj;

@@ -2050,9 +2050,12 @@ export function getStarterReviewsForAdminSeed(
 }
 
 function rebuildProductReviewsMap(reviews: StoredProductReview[]) {
-  globalReviewsCache = reviews;
+  const approvedReviews = (reviews || []).filter(
+    (rev) => rev && rev.moderationStatus !== 'pending' && rev.moderationStatus !== 'rejected'
+  );
+  globalReviewsCache = approvedReviews;
   const nextMap = new Map<string, Review[]>();
-  for (const rev of reviews) {
+  for (const rev of approvedReviews) {
     const pid = String(rev.productId || 'STORE_GENERAL');
     const list = nextMap.get(pid) || [];
     list.push({
@@ -2222,21 +2225,7 @@ export function addProductReview(
     isMock: false,
   };
 
-  // Update local optimistic storage so the submitter sees their review instantly
-  const existingLocal = readLocalOptimisticReviews(productId);
-  existingLocal.unshift(newReview);
-  try {
-    localStorage.setItem(
-      `user_reviews_${productId}`,
-      JSON.stringify(existingLocal.slice(0, 50))
-    );
-    localStorage.setItem(`user_rating_${productId}`, clampedRating.toString());
-    window.dispatchEvent(new Event('rating-updated'));
-  } catch (e) {
-    console.error('Error caching review locally:', e);
-  }
-
-  // Persist to Firestore for all visitors when authenticated
+  // Persist to Firestore as 'pending' awaiting admin approval before public display
   if (auth.currentUser) {
     saveReviewToFirestore({
       id: reviewId,
@@ -2250,6 +2239,7 @@ export function addProductReview(
       serviceName: newReview.serviceName,
       city: newReview.city,
       image: newReview.image,
+      moderationStatus: 'pending',
     }).catch((err) => {
       console.error('Error saving review to Firestore:', err);
     });

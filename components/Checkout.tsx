@@ -485,7 +485,7 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
                   }
                 } catch (osmErr) {
                   console.error("Nominatim fallback also failed:", osmErr);
-                  setGeoError(lang === 'ar' ? "⚠️ فشل جلب تفاصيل العنوان." : "⚠️ Konum detayları alınamadı.");
+                  setGeoError(lang === 'ar' ? "⚠️ فشل جلب تفاصيل العنوان." : lang === 'en' ? "⚠️ Could not retrieve address details." : "⚠️ Konum detayları alınamadı.");
                 } finally {
                   setGeoLoading(false);
                 }
@@ -764,8 +764,10 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
     if (isProcessing) {
       timeoutId = setTimeout(() => {
         setIsProcessing(false);
-        setCheckoutError(lang === 'ar' 
-          ? '⚠️ استغرقت عملية التحقق من بيانات الدفع وقتاً طويلاً (أكثر من 10 ثوانٍ). للقيام بالتجربة واختبار تدفق الطلبات، يرجى تفعيل الدفع التجريبي (Mock Payment).' 
+        setCheckoutError(lang === 'ar'
+          ? '⚠️ استغرقت عملية التحقق من بيانات الدفع وقتاً طويلاً (أكثر من 10 ثوانٍ). للقيام بالتجربة واختبار تدفق الطلبات، يرجى تفعيل الدفع التجريبي (Mock Payment).'
+          : lang === 'en'
+          ? '⚠️ Payment verification took longer than expected (over 10 seconds). You may retry or switch payment method.'
           : '⚠️ Doğrulama işlemi çok uzun sürdü (10 saniyeden fazla). Test amacıyla siparişi tamamlamak için lütfen Mock Ödeme (Test) seçeneğini kullanın.'
         );
         setShowMockPaymentOption(true);

@@ -40,17 +40,12 @@ import {
 } from './VirtualOffice3D';
 import { TalkingHeadAvatarStage } from './TalkingHeadAvatarStage';
 import {
-  SKIN_TONE_PRESETS,
   HAIR_COLOR_PRESETS,
-  LIP_COLOR_PRESETS,
   AvatarHairStyle,
   AvatarOutfitStyle,
   AvatarBodyShape,
   AvatarFaceShape,
   getDefaultSkinToneForEmployee,
-  processUploadedFacePhoto,
-  processUploadedAvatarPhoto,
-  processUploadedOutfitPhoto,
 } from '../utils/avatarFaceMapper';
 
 export type VirtualOfficePlaceId =
@@ -923,20 +918,16 @@ const DEFAULT_VIRTUAL_EMPLOYEES: VirtualCompanyEmployee[] = [
     icon: 'fa-headset',
     bodyGender: 'F',
     avatarGlbUrl: '/avatars/brunette.glb',
-    facePhotoUrl: '/avatars/real_face_79.png',
-    outfitPhotoUrl: '/avatars/real_outfit_79.png',
-    fullPhotoUrl: '/assets/aistudio/Screenshot_79_ec7ba85a.png',
-    faceCropVersion: 3,
+    faceCropVersion: 4,
     faceShape: 'oval_slim',
     skinTone: '#f5d6c3',
     avatarHairColor: '#141110',
-    avatarShirtColor: '#949599',
+    avatarShirtColor: '#0d9488',
     hairStyle: 'bun',
-    outfitStyle: 'dress',
+    outfitStyle: 'formal',
     bodyShape: 'slim_feminine',
-    lipColor: '#d91b26',
     showGlasses: false,
-    showEarrings: true,
+    showEarrings: false,
     linkedAdminTab: 'messages',
     linkedTabLabelAr: 'الرسائل وتذاكر الشكاوى',
     linkedTabLabelTr: 'Mesajlar & Destek Talepleri',
@@ -973,20 +964,16 @@ const DEFAULT_VIRTUAL_EMPLOYEES: VirtualCompanyEmployee[] = [
     icon: 'fa-comments-dollar',
     bodyGender: 'F',
     avatarGlbUrl: '/avatars/brunette.glb',
-    facePhotoUrl: '/avatars/real_face_79.png',
-    outfitPhotoUrl: '/avatars/real_outfit_79.png',
-    fullPhotoUrl: '/assets/aistudio/Screenshot_79_ec7ba85a.png',
-    faceCropVersion: 3,
+    faceCropVersion: 4,
     faceShape: 'oval_slim',
     skinTone: '#f5d6c3',
-    avatarHairColor: '#141110',
-    avatarShirtColor: '#949599',
-    hairStyle: 'bun',
-    outfitStyle: 'dress',
+    avatarHairColor: '#3b2416',
+    avatarShirtColor: '#7c3aed',
+    hairStyle: 'down',
+    outfitStyle: 'formal',
     bodyShape: 'slim_feminine',
-    lipColor: '#d91b26',
     showGlasses: false,
-    showEarrings: true,
+    showEarrings: false,
     linkedAdminTab: 'chats',
     linkedTabLabelAr: 'المحادثات وعروض الأسعار',
     linkedTabLabelTr: 'Canlı Sohbet & Teklifler',
@@ -1244,11 +1231,7 @@ export const AdminAIVirtualCompany: React.FC<AdminAIVirtualCompanyProps> = ({
             if (!found) return def;
 
             const isFemaleEmp = def.id === 'whatsapp_quote_specialist' || def.id === 'customer_support_sales';
-            const isLegacyGreenOrIndigoShirt =
-              isFemaleEmp && (found.avatarShirtColor === '#16a34a' || found.avatarShirtColor === '#4f46e5');
-            const isLegacyPurpleHair =
-              isFemaleEmp && (found.avatarHairColor === '#4a1d3f' || found.avatarHairColor === '#831843');
-            const needsRealPhotoUpgrade = isFemaleEmp && found.faceCropVersion !== 3;
+            const needsCleanAvatarReset = found.faceCropVersion !== 4;
 
             return {
               ...def,
@@ -1263,45 +1246,26 @@ export const AdminAIVirtualCompany: React.FC<AdminAIVirtualCompanyProps> = ({
                 typeof found.avatarGlbUrl === 'string' && !found.avatarGlbUrl.startsWith('blob:')
                   ? found.avatarGlbUrl
                   : def.avatarGlbUrl,
-              facePhotoUrl: needsRealPhotoUpgrade
-                ? def.facePhotoUrl
-                : typeof found.facePhotoUrl === 'string'
-                ? found.facePhotoUrl
-                : def.facePhotoUrl,
-              outfitPhotoUrl: needsRealPhotoUpgrade
-                ? def.outfitPhotoUrl
-                : typeof found.outfitPhotoUrl === 'string'
-                ? found.outfitPhotoUrl
-                : def.outfitPhotoUrl,
-              fullPhotoUrl: needsRealPhotoUpgrade
-                ? def.fullPhotoUrl
-                : typeof found.fullPhotoUrl === 'string'
-                ? found.fullPhotoUrl
-                : def.fullPhotoUrl,
-              faceCropVersion: 3,
-              faceZoom: typeof found.faceZoom === 'number' ? found.faceZoom : def.faceZoom,
-              faceOffsetY: typeof found.faceOffsetY === 'number' ? found.faceOffsetY : def.faceOffsetY,
+              // Explicitly clear fake/repeated 2D face & outfit photo overlays from 3D characters
+              facePhotoUrl: undefined,
+              outfitPhotoUrl: undefined,
+              fullPhotoUrl: undefined,
+              faceCropVersion: 4,
               faceShape: found.faceShape || def.faceShape,
-              skinTone:
-                typeof found.skinTone === 'string' && !isLegacyGreenOrIndigoShirt ? found.skinTone : def.skinTone,
+              skinTone: typeof found.skinTone === 'string' ? found.skinTone : def.skinTone,
               avatarHairColor:
-                typeof found.avatarHairColor === 'string' && !isLegacyPurpleHair
+                typeof found.avatarHairColor === 'string' && !needsCleanAvatarReset
                   ? found.avatarHairColor
                   : def.avatarHairColor,
               avatarShirtColor:
-                typeof found.avatarShirtColor === 'string' && !isLegacyGreenOrIndigoShirt && !needsRealPhotoUpgrade
+                typeof found.avatarShirtColor === 'string' && !(isFemaleEmp && needsCleanAvatarReset)
                   ? found.avatarShirtColor
                   : def.avatarShirtColor,
               hairStyle: found.hairStyle || def.hairStyle,
               outfitStyle: found.outfitStyle || def.outfitStyle,
               bodyShape: found.bodyShape || def.bodyShape,
-              lipColor: typeof found.lipColor === 'string' ? found.lipColor : def.lipColor,
-              showGlasses: needsRealPhotoUpgrade
-                ? false
-                : typeof found.showGlasses === 'boolean'
-                ? found.showGlasses
-                : def.showGlasses,
-              showEarrings: typeof found.showEarrings === 'boolean' ? found.showEarrings : def.showEarrings,
+              showGlasses: typeof found.showGlasses === 'boolean' ? found.showGlasses : def.showGlasses,
+              showEarrings: false,
               externalWorkUrl: typeof found.externalWorkUrl === 'string' ? found.externalWorkUrl : def.externalWorkUrl,
               externalWorkLabelAr:
                 typeof found.externalWorkLabelAr === 'string' ? found.externalWorkLabelAr : def.externalWorkLabelAr,
@@ -1660,9 +1624,9 @@ export const AdminAIVirtualCompany: React.FC<AdminAIVirtualCompanyProps> = ({
         avatarGlbUrl: emp.avatarGlbUrl,
         bodyGender: getEmployeeBodyGender(emp),
         skinTone: emp.skinTone || getDefaultSkinToneForEmployee(emp.id),
-        facePhotoUrl: emp.facePhotoUrl,
-        outfitPhotoUrl: emp.outfitPhotoUrl,
-        fullPhotoUrl: emp.fullPhotoUrl,
+        facePhotoUrl: undefined,
+        outfitPhotoUrl: undefined,
+        fullPhotoUrl: undefined,
         faceZoom: emp.faceZoom,
         faceOffsetY: emp.faceOffsetY,
         faceShape: emp.faceShape,
@@ -2393,103 +2357,6 @@ export const AdminAIVirtualCompany: React.FC<AdminAIVirtualCompanyProps> = ({
     onShowToast?.(isAr ? '✅ تم تحميل شخصية الـ 3D البشرية (Ready Player Me + TalkingHead) بنجاح!' : '✅ 3D Avatar yüklendi!', 'success');
   };
 
-  const handleUploadFacePhoto = async (file: File) => {
-    if (!selectedEmployee) return;
-    if (!file.type.startsWith('image/')) {
-      onShowToast?.(isAr ? 'يرجى اختيار صورة (JPG أو PNG أو WebP)' : 'Lütfen bir fotoğraf seçin', 'error');
-      return;
-    }
-    try {
-      const processed = await processUploadedAvatarPhoto(file);
-      handleUpdateSelectedEmployee({
-        facePhotoUrl: processed.facePhotoUrl,
-        outfitPhotoUrl: processed.outfitPhotoUrl,
-        fullPhotoUrl: processed.fullPhotoUrl,
-        avatarShirtColor: processed.sampledOutfitHex || selectedEmployee.avatarShirtColor,
-        faceCropVersion: 3,
-      });
-      onShowToast?.(
-        isAr
-          ? '📸 تم استخراج وتركيب الوجه الحقيقي واللبس الحقيقي على مجسم الموظف الـ 3D فوراً!'
-          : '📸 Gerçek yüz ve kıyafet 3D karaktere uygulandı!',
-        'success'
-      );
-    } catch {
-      onShowToast?.(isAr ? 'تعذّر قراءة الصورة، جرّب صورة أخرى' : 'Fotoğraf yüklenemedi', 'error');
-    }
-  };
-
-  const handleUploadOutfitPhoto = async (file: File) => {
-    if (!selectedEmployee) return;
-    if (!file.type.startsWith('image/')) {
-      onShowToast?.(isAr ? 'يرجى اختيار صورة لباس/فستان (JPG أو PNG أو WebP)' : 'Lütfen bir kıyafet fotoğrafı seçin', 'error');
-      return;
-    }
-    try {
-      const res = await processUploadedOutfitPhoto(file);
-      handleUpdateSelectedEmployee({
-        outfitPhotoUrl: res.outfitPhotoUrl,
-        avatarShirtColor: res.sampledOutfitHex || selectedEmployee.avatarShirtColor,
-        faceCropVersion: 3,
-      });
-      onShowToast?.(
-        isAr
-          ? '👗 تم تركيب قماش وتصميم اللبس الحقيقي على الفستان/اللباس الـ 3D بنجاح!'
-          : '👗 Gerçek kıyafet dokusu 3D modele uygulandı!',
-        'success'
-      );
-    } catch {
-      onShowToast?.(isAr ? 'تعذّر قراءة صورة اللبس' : 'Kıyafet fotoğrafı yüklenemedi', 'error');
-    }
-  };
-
-  const handleApplyAttachedRealPhoto = useCallback(() => {
-    if (!selectedEmployee) return;
-    handleUpdateSelectedEmployee({
-      bodyGender: 'F',
-      avatarGlbUrl: '/avatars/brunette.glb',
-      facePhotoUrl: '/avatars/real_face_79.png',
-      outfitPhotoUrl: '/avatars/real_outfit_79.png',
-      fullPhotoUrl: '/assets/aistudio/Screenshot_79_ec7ba85a.png',
-      faceCropVersion: 3,
-      faceShape: 'oval_slim',
-      faceZoom: 1.0,
-      faceOffsetY: 0.0,
-      skinTone: '#f5d6c3',
-      avatarHairColor: '#141110',
-      hairStyle: 'bun',
-      avatarShirtColor: '#949599',
-      outfitStyle: 'dress',
-      bodyShape: 'slim_feminine',
-      lipColor: '#d91b26',
-      showGlasses: false,
-      showEarrings: true,
-    });
-    onShowToast?.(
-      isAr
-        ? '✨ تم تطبيق الوجه الحقيقي والفستان الرمادي الحقيقي من الصورة المرفقة على الشخصية 3D!'
-        : '✨ Gerçek yüz ve gri elbise 3D karaktere uygulandı!',
-      'success'
-    );
-  }, [selectedEmployee, handleUpdateSelectedEmployee, onShowToast, isAr]);
-
-  const handleUploadCeoFacePhoto = async (file: File) => {
-    if (!file.type.startsWith('image/')) return;
-    try {
-      const dataUrl = await processUploadedFacePhoto(file);
-      setCeoFacePhotoUrl(dataUrl);
-      try { localStorage.setItem('alaa_ceo_face_photo_v1', dataUrl); } catch (_) {}
-      onShowToast?.(
-        isAr
-          ? '👑 تم تركيب صورتك الحقيقية على شخصية المدير التنفيذي (CEO) في المكتب الرئيسي!'
-          : '👑 CEO fotoğrafınız ana ofis karakterine uygulandı!',
-        'success'
-      );
-    } catch {
-      onShowToast?.(isAr ? 'تعذّر قراءة الصورة' : 'Fotoğraf yüklenemedi', 'error');
-    }
-  };
-
   const handleCreateCustomEmployee = () => {
     const cleanName = newEmpName.trim();
     const cleanRole = newEmpRole.trim();
@@ -2690,7 +2557,7 @@ export const AdminAIVirtualCompany: React.FC<AdminAIVirtualCompanyProps> = ({
           showBubbles={showBubbles}
           enableShadows={enableShadows}
           isAr={isAr}
-          ceoFacePhotoUrl={ceoFacePhotoUrl || undefined}
+          ceoFacePhotoUrl={undefined}
           onSelectEmployee={handleSelect3DEmployee}
         />
       </div>
@@ -3055,41 +2922,39 @@ export const AdminAIVirtualCompany: React.FC<AdminAIVirtualCompanyProps> = ({
       {/* INTERACTIVE 3D EMPLOYEE VOICE & TEXT DRAWER (Opens on Click in 3D)    */}
       {/* ===================================================================== */}
       {selectedEmployee && (
-        <div className="absolute top-16 bottom-24 start-3 z-30 w-[360px] max-w-[94vw] rounded-2xl bg-slate-950/95 border border-orange-500/60 text-white shadow-2xl flex flex-col overflow-hidden">
+        <div
+          className={`absolute z-30 rounded-2xl bg-slate-950/97 border border-orange-500/60 text-white shadow-2xl flex flex-col overflow-hidden transition-all duration-200 ${
+            employeeDrawerTab === 'settings'
+              ? 'top-10 bottom-14 start-4 end-4 max-w-4xl mx-auto'
+              : 'top-16 bottom-24 start-3 w-[410px] max-w-[95vw]'
+          }`}
+        >
           {/* Header */}
-          <div className="p-3 bg-slate-900 border-b border-slate-800 flex items-start justify-between gap-2">
-            <div className="flex items-center gap-2.5 min-w-0">
+          <div className="p-3.5 bg-slate-900 border-b border-slate-800 flex items-start justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
               <div
-                className="h-10 w-10 rounded-xl flex items-center justify-center text-white shrink-0 shadow overflow-hidden border border-slate-700"
+                className="h-11 w-11 rounded-xl flex items-center justify-center text-white shrink-0 shadow overflow-hidden border border-slate-700"
                 style={{ backgroundColor: selectedEmployee.avatarShirtColor }}
               >
-                {selectedEmployee.facePhotoUrl ? (
-                  <img
-                    src={selectedEmployee.facePhotoUrl}
-                    alt={selectedEmployee.customNameAr}
-                    className="w-full h-full object-cover object-top"
-                  />
-                ) : (
-                  <i className={`fas ${selectedEmployee.icon}`} />
-                )}
+                <i className={`fas ${selectedEmployee.icon} text-base`} />
               </div>
               <div className="min-w-0">
                 {editingName ? (
-                  <div className="flex items-center gap-1">
+                  <div className="flex items-center gap-1.5">
                     <input
                       value={tempNameInput}
                       onChange={(e) => setTempNameInput(e.target.value)}
                       onKeyDown={(e) => e.key === 'Enter' && handleSaveEmployeeName()}
-                      className="w-40 bg-slate-800 border border-orange-500 rounded px-2 py-0.5 text-xs text-white outline-none"
+                      className="w-52 bg-slate-800 border border-orange-500 rounded px-2.5 py-1 text-xs text-white outline-none"
                       autoFocus
                     />
-                    <button onClick={handleSaveEmployeeName} className="px-2 py-0.5 bg-emerald-600 rounded text-[11px] font-bold">
+                    <button onClick={handleSaveEmployeeName} className="px-2.5 py-1 bg-emerald-600 rounded text-xs font-bold">
                       ✓
                     </button>
                   </div>
                 ) : (
-                  <div className="flex items-center gap-1.5">
-                    <h3 className="text-sm font-black truncate">
+                  <div className="flex items-center gap-2">
+                    <h3 className="text-sm sm:text-base font-black truncate">
                       {isAr ? selectedEmployee.customNameAr : selectedEmployee.customNameTr}
                     </h3>
                     <button
@@ -3097,16 +2962,16 @@ export const AdminAIVirtualCompany: React.FC<AdminAIVirtualCompanyProps> = ({
                         setTempNameInput(isAr ? selectedEmployee.customNameAr : selectedEmployee.customNameTr);
                         setEditingName(true);
                       }}
-                      className="text-slate-400 hover:text-orange-400 text-[11px]"
+                      className="text-slate-400 hover:text-orange-400 text-xs"
                       title={isAr ? 'تعديل الاسم' : 'İsmi Düzenle'}
                     >
                       <i className="fas fa-pen" />
                     </button>
                   </div>
                 )}
-                <div className="flex items-center gap-1.5 mt-0.5">
+                <div className="flex items-center gap-2 mt-0.5 flex-wrap">
                   <span
-                    className={`px-1.5 py-0.5 rounded text-[9px] font-black shrink-0 ${
+                    className={`px-2 py-0.5 rounded text-[10px] font-black shrink-0 ${
                       selectedEmployee.employeeType === 'ceo'
                         ? 'bg-amber-500 text-slate-950'
                         : selectedEmployee.employeeType === 'human'
@@ -3120,7 +2985,7 @@ export const AdminAIVirtualCompany: React.FC<AdminAIVirtualCompanyProps> = ({
                       ? (isAr ? '👤 موظف حقيقي' : '👤 Gerçek Çalışan')
                       : (isAr ? '🤖 وكيل AI' : '🤖 AI Ajan')}
                   </span>
-                  <p className="text-[10px] text-slate-300 truncate">
+                  <p className="text-xs text-slate-300 truncate">
                     {isAr ? selectedEmployee.roleTitleAr : selectedEmployee.roleTitleTr}
                   </p>
                 </div>
@@ -3128,53 +2993,49 @@ export const AdminAIVirtualCompany: React.FC<AdminAIVirtualCompanyProps> = ({
             </div>
             <button
               onClick={() => setSelectedEmployeeId(null)}
-              className="h-7 w-7 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 flex items-center justify-center text-xs shrink-0"
+              className="h-8 w-8 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 flex items-center justify-center text-sm shrink-0 cursor-pointer"
             >
               <i className="fas fa-times" />
             </button>
           </div>
 
-          {/* Official @met4citizen/talkinghead Interactive 3D Human Viewport */}
-          <TalkingHeadAvatarStage
-            avatarUrl={
-              selectedEmployee.avatarGlbUrl && isSafeAvatarUrl(selectedEmployee.avatarGlbUrl)
-                ? selectedEmployee.avatarGlbUrl
-                : getEmployeeBodyGender(selectedEmployee) === 'F'
-                ? '/avatars/brunette.glb'
-                : '/avatars/avatarsdk.glb'
-            }
-            body={getEmployeeBodyGender(selectedEmployee)}
-            shirtColor={selectedEmployee.avatarShirtColor}
-            hairColor={selectedEmployee.avatarHairColor}
-            skinTone={selectedEmployee.skinTone || getDefaultSkinToneForEmployee(selectedEmployee.id)}
-            facePhotoUrl={selectedEmployee.facePhotoUrl}
-            outfitPhotoUrl={selectedEmployee.outfitPhotoUrl}
-            fullPhotoUrl={selectedEmployee.fullPhotoUrl}
-            faceZoom={selectedEmployee.faceZoom}
-            faceOffsetY={selectedEmployee.faceOffsetY}
-            faceShape={selectedEmployee.faceShape}
-            hairStyle={selectedEmployee.hairStyle}
-            outfitStyle={selectedEmployee.outfitStyle}
-            bodyShape={selectedEmployee.bodyShape}
-            lipColor={selectedEmployee.lipColor}
-            showGlasses={selectedEmployee.showGlasses}
-            showEarrings={selectedEmployee.showEarrings}
-            employeeName={isAr ? selectedEmployee.customNameAr : selectedEmployee.customNameTr}
-            isSpeaking={speakingAgentId === selectedEmployee.id}
-            speechText={speakingText}
-            speechNonce={speakingNonce}
-            isAr={isAr}
-            onUploadFacePhoto={handleUploadFacePhoto}
-            onUploadOutfitPhoto={handleUploadOutfitPhoto}
-            onApplyAttachedRealPhoto={handleApplyAttachedRealPhoto}
-            onOpenCharacterStudio={() => setEmployeeDrawerTab('settings')}
-          />
+          {/* Interactive 3D Character Viewport — shown in Chat/Work tabs; hidden in Settings so full workspace shows employee details */}
+          {employeeDrawerTab !== 'settings' && (
+            <TalkingHeadAvatarStage
+              avatarUrl={
+                selectedEmployee.avatarGlbUrl && isSafeAvatarUrl(selectedEmployee.avatarGlbUrl)
+                  ? selectedEmployee.avatarGlbUrl
+                  : getEmployeeBodyGender(selectedEmployee) === 'F'
+                  ? '/avatars/brunette.glb'
+                  : '/avatars/avatarsdk.glb'
+              }
+              body={getEmployeeBodyGender(selectedEmployee)}
+              shirtColor={selectedEmployee.avatarShirtColor}
+              hairColor={selectedEmployee.avatarHairColor}
+              skinTone={selectedEmployee.skinTone || getDefaultSkinToneForEmployee(selectedEmployee.id)}
+              facePhotoUrl={undefined}
+              outfitPhotoUrl={undefined}
+              fullPhotoUrl={undefined}
+              faceShape={selectedEmployee.faceShape}
+              hairStyle={selectedEmployee.hairStyle}
+              outfitStyle={selectedEmployee.outfitStyle}
+              bodyShape={selectedEmployee.bodyShape}
+              showGlasses={selectedEmployee.showGlasses}
+              showEarrings={false}
+              employeeName={isAr ? selectedEmployee.customNameAr : selectedEmployee.customNameTr}
+              isSpeaking={speakingAgentId === selectedEmployee.id}
+              speechText={speakingText}
+              speechNonce={speakingNonce}
+              isAr={isAr}
+              onOpenCharacterStudio={() => setEmployeeDrawerTab('settings')}
+            />
+          )}
 
-          {/* 3-Tab Switcher: Chat & Commands | Live Work & Links | Settings & 3D Avatar */}
-          <div className="grid grid-cols-3 bg-slate-900/90 border-b border-slate-800 p-1 gap-1 text-[11px] font-bold">
+          {/* 3-Tab Switcher: Chat & Commands | Live Work & Links | Settings & Details */}
+          <div className="grid grid-cols-3 bg-slate-900/90 border-b border-slate-800 p-1.5 gap-1.5 text-xs font-bold">
             <button
               onClick={() => setEmployeeDrawerTab('chat')}
-              className={`py-1.5 rounded-lg transition ${
+              className={`py-2 rounded-lg transition cursor-pointer ${
                 employeeDrawerTab === 'chat' ? 'bg-orange-600 text-white' : 'text-slate-300 hover:bg-slate-800'
               }`}
             >
@@ -3182,7 +3043,7 @@ export const AdminAIVirtualCompany: React.FC<AdminAIVirtualCompanyProps> = ({
             </button>
             <button
               onClick={() => setEmployeeDrawerTab('work')}
-              className={`py-1.5 rounded-lg transition ${
+              className={`py-2 rounded-lg transition cursor-pointer ${
                 employeeDrawerTab === 'work' ? 'bg-emerald-600 text-white' : 'text-slate-300 hover:bg-slate-800'
               }`}
             >
@@ -3190,11 +3051,11 @@ export const AdminAIVirtualCompany: React.FC<AdminAIVirtualCompanyProps> = ({
             </button>
             <button
               onClick={() => setEmployeeDrawerTab('settings')}
-              className={`py-1.5 rounded-lg transition ${
+              className={`py-2 rounded-lg transition cursor-pointer ${
                 employeeDrawerTab === 'settings' ? 'bg-sky-600 text-white' : 'text-slate-300 hover:bg-slate-800'
               }`}
             >
-              ⚙️ {isAr ? 'إعدادات/3D' : 'Ayar/3D'}
+              ⚙️ {isAr ? 'إعدادات ومعلومات الموظف' : 'Çalışan Ayarları'}
             </button>
           </div>
 
@@ -3533,614 +3394,320 @@ export const AdminAIVirtualCompany: React.FC<AdminAIVirtualCompanyProps> = ({
             )}
 
             {/* =============================================================== */}
-            {/* TAB 3: FULL 3D CHARACTER & FACE STUDIO FIRST + EMPLOYEE INFO    */}
+            {/* TAB 3: SPACIOUS, CLEAN EMPLOYEE SETTINGS & INFO PANEL           */}
             {/* =============================================================== */}
             {employeeDrawerTab === 'settings' && (
-              <div className="space-y-3">
-                {/* =========================================================== */}
-                {/* 1. COMPLETE 3D CHARACTER, FACE, HAIR & BODY STUDIO (TOP!)   */}
-                {/* =========================================================== */}
-                <div className="rounded-xl bg-slate-900 border-2 border-orange-500/80 p-3 space-y-3 shadow-xl">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-black text-orange-300 flex items-center gap-1.5">
-                      <i className="fas fa-sliders" />
-                      <span>
-                        {isAr
-                          ? '🎨 استوديو اختيار وتعديل شكل الموظف 3D (الوجه، الشعر، الجسم)'
-                          : '🎨 3D Karakter, Yüz, Saç ve Vücut Stüdyosu'}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 p-1">
+                {/* COLUMN 1: Employee Identity, Instructions, Tasks & Permissions */}
+                <div className="space-y-4">
+                  <div className="rounded-xl bg-slate-900 border border-slate-800 p-4 space-y-3">
+                    <div className="flex items-center justify-between border-b border-slate-800 pb-2.5">
+                      <div className="text-sm font-black text-sky-400 flex items-center gap-2">
+                        <i className="fas fa-id-card" />
+                        <span>{isAr ? 'بيانات وهوية الموظف / الوكيل' : 'Çalışan / Ajan Bilgileri'}</span>
+                      </div>
+                      <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-md bg-slate-800 text-slate-300">
+                        {isAr ? selectedEmployee.departmentNameAr : selectedEmployee.departmentNameTr}
                       </span>
-                    </span>
-                  </div>
-
-                  {/* A. Base Gender / 3D Human Model Selector */}
-                  <div>
-                    <span className="block text-[9px] text-slate-400 mb-1">
-                      {isAr ? '1. النموذج البشري الأساسي (رجل / سيدة):' : '1. Temel İnsan Modeli:'}
-                    </span>
-                    <div className="grid grid-cols-2 gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          handleUpdateSelectedEmployee({
-                            bodyGender: 'F',
-                            avatarGlbUrl: '/avatars/brunette.glb',
-                          })
-                        }
-                        className={`py-1.5 px-2 rounded-lg text-[10px] font-black border transition cursor-pointer ${
-                          getEmployeeBodyGender(selectedEmployee) === 'F'
-                            ? 'bg-rose-600 border-rose-400 text-white'
-                            : 'bg-slate-950 border-slate-700 text-slate-300 hover:bg-slate-800'
-                        }`}
-                      >
-                        👩 {isAr ? 'نموذج سيدة واقعي 3D' : 'Gerçekçi Kadın 3D'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          handleUpdateSelectedEmployee({
-                            bodyGender: 'M',
-                            avatarGlbUrl: '/avatars/avatarsdk.glb',
-                          })
-                        }
-                        className={`py-1.5 px-2 rounded-lg text-[10px] font-black border transition cursor-pointer ${
-                          getEmployeeBodyGender(selectedEmployee) === 'M'
-                            ? 'bg-sky-600 border-sky-400 text-white'
-                            : 'bg-slate-950 border-slate-700 text-slate-300 hover:bg-slate-800'
-                        }`}
-                      >
-                        👨 {isAr ? 'نموذج رجل واقعي 3D' : 'Gerçekçi Erkek 3D'}
-                      </button>
                     </div>
-                  </div>
 
-                  {/* B. 6 Ready-Made Character Look Presets (Choose Any Look Instantly) */}
-                  <div>
-                    <span className="block text-[9px] text-slate-400 mb-1">
-                      {isAr ? '2. قوالب شخصيات جاهزة (اختر إطلالة الموظف بضغطة واحدة):' : '2. Hazır Karakter Görünümleri:'}
-                    </span>
-                    <div className="grid grid-cols-2 gap-1.5">
-                      <button
-                        type="button"
-                        onClick={handleApplyAttachedRealPhoto}
-                        className="p-2 rounded-lg bg-gradient-to-r from-rose-600/90 to-orange-600/90 hover:from-rose-500 hover:to-orange-500 text-white text-[9px] font-black text-right border border-orange-300/40 transition cursor-pointer"
-                      >
-                        ✨ {isAr ? 'إطلالة الصورة الحقيقية (الوجه الحقيقي + الفستان الرمادي الحقيقي)' : 'Gerçek Fotoğraf Görünümü (Gerçek Yüz + Gri Elbise)'}
-                      </button>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-xs font-bold text-slate-300 mb-1.5">
+                          {isAr ? 'الاسم المعروض في المكتب:' : 'Görünen İsim:'}
+                        </label>
+                        <input
+                          value={isAr ? selectedEmployee.customNameAr : selectedEmployee.customNameTr}
+                          onChange={(e) =>
+                            handleUpdateSelectedEmployee(
+                              isAr ? { customNameAr: e.target.value } : { customNameTr: e.target.value }
+                            )
+                          }
+                          className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white outline-none focus:border-sky-500"
+                        />
+                      </div>
 
-                      <button
-                        type="button"
-                        onClick={() => {
-                          handleUpdateSelectedEmployee({
-                            bodyGender: 'F',
-                            avatarGlbUrl: '/avatars/brunette.glb',
-                            faceShape: 'sculpted',
-                            skinTone: '#f2ceb6',
-                            avatarHairColor: '#5c3317',
-                            hairStyle: 'down',
-                            avatarShirtColor: '#1e293b',
-                            outfitStyle: 'formal',
-                            bodyShape: 'slim_feminine',
-                            lipColor: '#d45776',
-                            showGlasses: false,
-                            showEarrings: true,
-                          });
-                        }}
-                        className="p-2 rounded-lg bg-slate-950 hover:bg-slate-800 text-slate-200 text-[9px] font-bold text-right border border-slate-700 transition cursor-pointer"
-                      >
-                        👩‍💼 {isAr ? 'سيدة أعمال رسمية (شعر منسدل + بدلة)' : 'Resmi İş Kadını (Açık Saç + Takım)'}
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          handleUpdateSelectedEmployee({
-                            bodyGender: 'F',
-                            avatarGlbUrl: '/avatars/brunette.glb',
-                            faceShape: 'oval_slim',
-                            skinTone: '#f5d6c3',
-                            avatarHairColor: '#c89d54',
-                            hairStyle: 'bun',
-                            avatarShirtColor: '#be123c',
-                            outfitStyle: 'dress',
-                            bodyShape: 'slim_feminine',
-                            lipColor: '#8f1d35',
-                            showGlasses: false,
-                            showEarrings: true,
-                          });
-                        }}
-                        className="p-2 rounded-lg bg-slate-950 hover:bg-slate-800 text-slate-200 text-[9px] font-bold text-right border border-slate-700 transition cursor-pointer"
-                      >
-                        👩‍🎨 {isAr ? 'إطلالة أنيقة (شعر أشقر + فستان عنابي)' : 'Şık Görünüm (Sarı Saç + Bordo Elbise)'}
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          handleUpdateSelectedEmployee({
-                            bodyGender: 'M',
-                            avatarGlbUrl: '/avatars/avatarsdk.glb',
-                            faceShape: 'sculpted',
-                            skinTone: '#e5b894',
-                            avatarHairColor: '#141110',
-                            avatarShirtColor: '#1e293b',
-                            outfitStyle: 'formal',
-                            bodyShape: 'standard',
-                            showGlasses: false,
-                          });
-                        }}
-                        className="p-2 rounded-lg bg-slate-950 hover:bg-slate-800 text-slate-200 text-[9px] font-bold text-right border border-slate-700 transition cursor-pointer"
-                      >
-                        👨‍💼 {isAr ? 'مدير رسمي (رجل - بدلة كحلي/أسود)' : 'Resmi Yönetici (Erkek - Koyu Takım)'}
-                      </button>
+                      <div>
+                        <label className="block text-xs font-bold text-slate-300 mb-1.5">
+                          {isAr ? 'المسمى الوظيفي / الاختصاص:' : 'Görev / Uzmanlık:'}
+                        </label>
+                        <input
+                          value={isAr ? selectedEmployee.roleTitleAr : selectedEmployee.roleTitleTr}
+                          onChange={(e) =>
+                            handleUpdateSelectedEmployee(
+                              isAr ? { roleTitleAr: e.target.value } : { roleTitleTr: e.target.value }
+                            )
+                          }
+                          className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white outline-none focus:border-sky-500"
+                        />
+                      </div>
                     </div>
-                  </div>
 
-                  {/* C. 3D Face Shape Sculptor (Choose Exact Face Proportions) */}
-                  <div className="pt-2 border-t border-slate-800">
-                    <span className="block text-[9px] text-slate-400 mb-1">
-                      {isAr ? '3. اختيار شكل ونحت الوجه 3D:' : '3. 3D Yüz Şekli Seçimi:'}
-                    </span>
-                    <div className="grid grid-cols-4 gap-1">
-                      {(
-                        [
-                          { id: 'oval_slim', labelAr: 'بيضاوي ناعم', labelTr: 'İnce Oval' },
-                          { id: 'sculpted', labelAr: 'منحوت الفك', labelTr: 'Keskin Hat' },
-                          { id: 'natural', labelAr: 'طبيعي متناسق', labelTr: 'Doğal' },
-                          { id: 'round', labelAr: 'ممتلئ', labelTr: 'Dolgun' },
-                        ] as const
-                      ).map((fs) => {
-                        const currentShape =
-                          selectedEmployee.faceShape ||
-                          (getEmployeeBodyGender(selectedEmployee) === 'F' ? 'oval_slim' : 'natural');
-                        return (
+                    <div>
+                      <label className="block text-xs font-bold text-slate-300 mb-1.5">
+                        {isAr ? 'نوع الحساب:' : 'Hesap Türü:'}
+                      </label>
+                      <div className="grid grid-cols-3 gap-2">
+                        {(
+                          [
+                            { id: 'ai_agent', labelAr: '🤖 وكيل AI', labelTr: '🤖 AI Ajan' },
+                            { id: 'human', labelAr: '👤 موظف حقيقي', labelTr: '👤 Gerçek Çalışan' },
+                            { id: 'ceo', labelAr: '👑 أنت (CEO)', labelTr: '👑 CEO' },
+                          ] as const
+                        ).map((opt) => (
                           <button
-                            key={fs.id}
+                            key={opt.id}
                             type="button"
-                            onClick={() => handleUpdateSelectedEmployee({ faceShape: fs.id })}
-                            className={`py-1.5 px-1 rounded-lg text-[9px] font-black border transition cursor-pointer ${
-                              currentShape === fs.id
-                                ? 'bg-orange-600 border-orange-400 text-white'
+                            onClick={() => handleUpdateSelectedEmployee({ employeeType: opt.id })}
+                            className={`py-2 rounded-lg text-xs font-bold border transition cursor-pointer ${
+                              (selectedEmployee.employeeType || 'ai_agent') === opt.id
+                                ? 'bg-sky-600 border-sky-400 text-white'
                                 : 'bg-slate-950 border-slate-700 text-slate-300 hover:bg-slate-800'
                             }`}
                           >
-                            {isAr ? fs.labelAr : fs.labelTr}
+                            {isAr ? opt.labelAr : opt.labelTr}
                           </button>
-                        );
-                      })}
+                        ))}
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-slate-300 mb-1.5">
+                        {isAr
+                          ? 'معلومات وتعليمات مخصصة لهذا الموظف (تُرسل مباشرة للذكاء الاصطناعي):'
+                          : 'Özel Bilgi & AI Talimatları:'}
+                      </label>
+                      <textarea
+                        rows={4}
+                        value={selectedEmployee.bioNotesAr || ''}
+                        onChange={(e) => handleUpdateSelectedEmployee({ bioNotesAr: e.target.value })}
+                        placeholder={isAr ? 'اكتب معلومات عن هذا الموظف أو تعليمات خاصة لأسلوبه ومهامه...' : 'Özel talimatlar...'}
+                        className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs sm:text-sm text-white outline-none focus:border-sky-500 leading-relaxed"
+                      />
                     </div>
                   </div>
 
-                  {/* D. Real Face Photo + Real Outfit/Dress Photo Upload + 1-Click Attached Photo */}
-                  <div className="pt-2 border-t border-slate-800 space-y-2.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[10px] font-black text-orange-300">
-                        📸 {isAr ? 'الوجه الحقيقي واللبس الحقيقي على المجسم 3D:' : 'Gerçek Yüz ve Gerçek Kıyafet:'}
+                  {/* Clear Overview of Tasks & Permissions */}
+                  <div className="rounded-xl bg-slate-900 border border-slate-800 p-4 space-y-3">
+                    <div className="text-sm font-black text-amber-400 flex items-center gap-2 border-b border-slate-800 pb-2">
+                      <i className="fas fa-list-check" />
+                      <span>{isAr ? 'المهام اليومية والصلاحيات المعتمدة' : 'Günlük Görevler ve Yetkiler'}</span>
+                    </div>
+                    <div className="space-y-1.5">
+                      <div className="text-xs font-bold text-slate-400">
+                        {isAr ? 'المهام الأساسية:' : 'Temel Görevler:'}
+                      </div>
+                      <ul className="space-y-1.5 text-xs text-slate-200 leading-relaxed">
+                        {(isAr ? selectedEmployee.tasksAr : selectedEmployee.tasksTr).map((task, idx) => (
+                          <li key={idx} className="flex items-start gap-2 bg-slate-950/70 border border-slate-800/80 rounded-lg px-3 py-2">
+                            <span className="text-orange-400 font-bold mt-0.5">•</span>
+                            <span>{task}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                    {selectedEmployee.permissionsLabelAr?.length > 0 && (
+                      <div className="space-y-1 pt-1">
+                        <div className="text-xs font-bold text-slate-400">
+                          {isAr ? 'نطاق الصلاحيات:' : 'Yetki Kapsamı:'}
+                        </div>
+                        {selectedEmployee.permissionsLabelAr.map((perm, idx) => (
+                          <div key={idx} className="text-xs text-emerald-300 bg-emerald-950/30 border border-emerald-800/40 rounded-lg px-3 py-2">
+                            <i className="fas fa-shield-halved ml-1.5" />
+                            {perm}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* COLUMN 2: Linked Admin Tab, External Links & Simple Clean 3D Appearance */}
+                <div className="space-y-4">
+                  <div className="rounded-xl bg-slate-900 border border-slate-800 p-4 space-y-3">
+                    <div className="text-sm font-black text-emerald-400 flex items-center gap-2 border-b border-slate-800 pb-2.5">
+                      <i className="fas fa-link" />
+                      <span>{isAr ? 'الربط بأقسام الإدارة وروابط العمل' : 'Yönetim Sekmesi & Harici Linkler'}</span>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-slate-300 mb-1.5">
+                        {isAr ? 'القسم المرتبط في لوحة الإدارة:' : 'Bağlı Yönetim Sekmesi:'}
+                      </label>
+                      <select
+                        value={selectedEmployee.linkedAdminTab}
+                        onChange={(e) => {
+                          const found = ADMIN_TAB_OPTIONS.find((t) => t.id === e.target.value);
+                          if (found) {
+                            handleUpdateSelectedEmployee({
+                              linkedAdminTab: found.id,
+                              linkedTabLabelAr: found.labelAr,
+                              linkedTabLabelTr: found.labelTr,
+                            });
+                          }
+                        }}
+                        className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white outline-none focus:border-emerald-500"
+                      >
+                        {ADMIN_TAB_OPTIONS.map((t) => (
+                          <option key={t.id} value={t.id}>
+                            {isAr ? t.labelAr : t.labelTr}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-slate-300 mb-1.5">
+                        {isAr ? 'اسم الرابط الخارجي:' : 'Harici Link Adı:'}
+                      </label>
+                      <input
+                        value={selectedEmployee.externalWorkLabelAr || ''}
+                        onChange={(e) => handleUpdateSelectedEmployee({ externalWorkLabelAr: e.target.value })}
+                        placeholder={isAr ? 'مثال: واتساب بيزنس / مدير إعلانات Meta' : 'Örn: WhatsApp Business'}
+                        className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white outline-none focus:border-emerald-500"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-slate-300 mb-1.5">
+                        {isAr ? 'رابط العمل الخارجي (https://...):' : 'Harici Çalışma URL (https://...):'}
+                      </label>
+                      <input
+                        dir="ltr"
+                        value={selectedEmployee.externalWorkUrl || ''}
+                        onChange={(e) => handleUpdateSelectedEmployee({ externalWorkUrl: e.target.value })}
+                        placeholder="https://web.whatsapp.com"
+                        className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs font-mono text-white outline-none focus:border-emerald-500"
+                      />
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-800">
+                      <label className="flex items-center gap-2.5 text-xs font-bold text-slate-200 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={selectedEmployee.autoExecute}
+                          onChange={(e) => handleUpdateSelectedEmployee({ autoExecute: e.target.checked })}
+                          className="accent-orange-500 w-4 h-4"
+                        />
+                        {isAr ? 'تنفيذ مباشر داخل صلاحياته المعتمدة' : 'Yetkisi Dahilinde Otomatik Uygula'}
+                      </label>
+
+                      {selectedEmployee.id.startsWith('custom_') && (
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteCustomEmployee(selectedEmployee.id)}
+                          className="px-3 py-1.5 rounded-lg bg-red-900/80 hover:bg-red-700 text-white text-xs font-bold cursor-pointer"
+                        >
+                          <i className="fas fa-trash ml-1" />
+                          {isAr ? 'حذف الموظف' : 'Sil'}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Clean & Simple 3D Appearance (No fake pasted faces) */}
+                  <div className="rounded-xl bg-slate-900 border border-slate-800 p-4 space-y-3.5">
+                    <div className="text-sm font-black text-orange-300 flex items-center gap-2 border-b border-slate-800 pb-2.5">
+                      <i className="fas fa-user-tie" />
+                      <span>{isAr ? 'المظهر البسيط في المكتب 3D' : 'Basit 3D Ofis Görünümü'}</span>
+                    </div>
+
+                    <div>
+                      <span className="block text-xs font-bold text-slate-300 mb-1.5">
+                        {isAr ? 'النموذج 3D الأساسي:' : 'Temel 3D Model:'}
                       </span>
-                      <button
-                        type="button"
-                        onClick={handleApplyAttachedRealPhoto}
-                        className="px-2 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[9px] font-black transition cursor-pointer"
-                      >
-                        ✨ {isAr ? 'تطبيق الوجه واللبس المرفق' : 'Ekli Yüz & Kıyafeti Uygula'}
-                      </button>
-                    </div>
-
-                    {/* Side-by-Side Real Face & Real Outfit Cards */}
-                    <div className="grid grid-cols-2 gap-2">
-                      {/* Card 1: Real Face Photo */}
-                      <div className="rounded-xl bg-slate-950/90 border border-orange-500/50 p-2 flex flex-col items-center gap-1.5">
-                        <span className="text-[9px] font-black text-orange-300">
-                          {isAr ? '1. صورة الوجه الحقيقي' : '1. Gerçek Yüz'}
-                        </span>
-                        <div className="h-16 w-16 rounded-xl bg-slate-900 border-2 border-orange-500/70 overflow-hidden flex items-center justify-center shrink-0">
-                          {selectedEmployee.facePhotoUrl ? (
-                            <img
-                              src={selectedEmployee.facePhotoUrl}
-                              alt={selectedEmployee.customNameAr}
-                              className="w-full h-full object-cover object-center"
-                            />
-                          ) : (
-                            <i className="fas fa-user-circle text-2xl text-slate-500" />
-                          )}
-                        </div>
-                        <label className="w-full py-1.5 px-2 rounded-lg bg-orange-600 hover:bg-orange-500 text-white text-[9px] font-black text-center cursor-pointer transition">
-                          <i className="fas fa-camera ml-1" />
-                          {isAr ? 'ارفع صورة (وجه + لبس)' : 'Fotoğraf Yükle'}
-                          <input
-                            type="file"
-                            accept="image/*"
-                            className="hidden"
-                            onChange={(e) => {
-                              const f = e.target.files?.[0];
-                              if (f) handleUploadFacePhoto(f);
-                              e.target.value = '';
-                            }}
-                          />
-                        </label>
-                      </div>
-
-                      {/* Card 2: Real Outfit / Dress Fabric Photo */}
-                      <div className="rounded-xl bg-slate-950/90 border border-rose-500/50 p-2 flex flex-col items-center gap-1.5">
-                        <span className="text-[9px] font-black text-rose-300">
-                          {isAr ? '2. صورة اللبس / الفستان الحقيقي' : '2. Gerçek Elbise / Kıyafet'}
-                        </span>
-                        <div className="h-16 w-16 rounded-xl bg-slate-900 border-2 border-rose-500/70 overflow-hidden flex items-center justify-center shrink-0">
-                          {selectedEmployee.outfitPhotoUrl ? (
-                            <img
-                              src={selectedEmployee.outfitPhotoUrl}
-                              alt="Outfit texture"
-                              className="w-full h-full object-cover object-center"
-                            />
-                          ) : (
-                            <i className="fas fa-shirt text-2xl text-slate-500" />
-                          )}
-                        </div>
-                        <label className="w-full py-1.5 px-2 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-[9px] font-black text-center cursor-pointer transition">
-                          <i className="fas fa-shirt ml-1" />
-                          {isAr ? 'تغيير صورة اللبس فقط' : 'Kıyafet Fotoğrafı'}
-                          <input
-                            type="file"
-                            accept="image/*"
-                            className="hidden"
-                            onChange={(e) => {
-                              const f = e.target.files?.[0];
-                              if (f) handleUploadOutfitPhoto(f);
-                              e.target.value = '';
-                            }}
-                          />
-                        </label>
+                      <div className="grid grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleUpdateSelectedEmployee({
+                              bodyGender: 'F',
+                              avatarGlbUrl: '/avatars/brunette.glb',
+                              facePhotoUrl: undefined,
+                              outfitPhotoUrl: undefined,
+                              fullPhotoUrl: undefined,
+                            })
+                          }
+                          className={`py-2 px-3 rounded-lg text-xs font-bold border transition cursor-pointer ${
+                            getEmployeeBodyGender(selectedEmployee) === 'F'
+                              ? 'bg-rose-600 border-rose-400 text-white'
+                              : 'bg-slate-950 border-slate-700 text-slate-300 hover:bg-slate-800'
+                          }`}
+                        >
+                          👩 {isAr ? 'شخصية سيدة 3D' : 'Kadın 3D'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleUpdateSelectedEmployee({
+                              bodyGender: 'M',
+                              avatarGlbUrl: '/avatars/avatarsdk.glb',
+                              facePhotoUrl: undefined,
+                              outfitPhotoUrl: undefined,
+                              fullPhotoUrl: undefined,
+                            })
+                          }
+                          className={`py-2 px-3 rounded-lg text-xs font-bold border transition cursor-pointer ${
+                            getEmployeeBodyGender(selectedEmployee) === 'M'
+                              ? 'bg-sky-600 border-sky-400 text-white'
+                              : 'bg-slate-950 border-slate-700 text-slate-300 hover:bg-slate-800'
+                          }`}
+                        >
+                          👨 {isAr ? 'شخصية رجل 3D' : 'Erkek 3D'}
+                        </button>
                       </div>
                     </div>
 
-                    {(selectedEmployee.facePhotoUrl || selectedEmployee.outfitPhotoUrl) && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          handleUpdateSelectedEmployee({
-                            facePhotoUrl: undefined,
-                            outfitPhotoUrl: undefined,
-                            fullPhotoUrl: undefined,
-                            faceZoom: 1.0,
-                            faceOffsetY: 0.0,
-                          })
-                        }
-                        className="w-full py-1 rounded-lg bg-slate-800 hover:bg-red-800 text-slate-200 text-[9px] font-bold transition cursor-pointer"
-                      >
-                        <i className="fas fa-trash-alt ml-1" />
-                        {isAr ? 'إزالة الصور والعودة للمجسم الثلاثي الأبعاد الافتراضي' : 'Fotoğrafları Kaldır'}
-                      </button>
-                    )}
-
-                    {/* Live Face Zoom & Vertical Offset Sliders when a face photo is active */}
-                    {selectedEmployee.facePhotoUrl && (
-                      <div className="grid grid-cols-2 gap-2 bg-slate-950/80 border border-slate-800 rounded-lg p-2">
-                        <div>
-                          <div className="flex items-center justify-between text-[9px] text-slate-300 mb-1">
-                            <span>{isAr ? 'حجم الوجه على 3D:' : 'Yüz Boyutu:'}</span>
-                            <span className="font-mono text-orange-400">
-                              {Math.round((selectedEmployee.faceZoom || 1) * 100)}%
-                            </span>
-                          </div>
-                          <input
-                            type="range"
-                            min={0.8}
-                            max={1.4}
-                            step={0.05}
-                            value={selectedEmployee.faceZoom || 1.0}
-                            onChange={(e) =>
-                              handleUpdateSelectedEmployee({ faceZoom: parseFloat(e.target.value) })
-                            }
-                            className="w-full accent-orange-500 cursor-pointer"
-                          />
-                        </div>
-                        <div>
-                          <div className="flex items-center justify-between text-[9px] text-slate-300 mb-1">
-                            <span>{isAr ? 'موضع الوجه عمودياً:' : 'Dikey Konum:'}</span>
-                            <span className="font-mono text-orange-400">
-                              {Math.round((selectedEmployee.faceOffsetY || 0) * 100)}
-                            </span>
-                          </div>
-                          <input
-                            type="range"
-                            min={-0.08}
-                            max={0.08}
-                            step={0.01}
-                            value={selectedEmployee.faceOffsetY || 0.0}
-                            onChange={(e) =>
-                              handleUpdateSelectedEmployee({ faceOffsetY: parseFloat(e.target.value) })
-                            }
-                            className="w-full accent-orange-500 cursor-pointer"
-                          />
-                        </div>
-                      </div>
-                    )}
-                  </div>
-
-                  {/* E. Full Hair, Body, Outfit, Skin & Makeup Controls with Custom Color Pickers */}
-                  <div className="space-y-2.5 pt-2 border-t border-slate-800">
-                    {/* 1. Hair Style & Hair Color */}
-                    <div className="grid grid-cols-2 gap-2">
+                    <div className="grid grid-cols-2 gap-3">
                       <div>
-                        <span className="block text-[9px] text-slate-400 mb-1">
-                          {isAr ? 'تسريحة الشعر:' : 'Saç Modeli:'}
+                        <span className="block text-xs font-bold text-slate-300 mb-1.5">
+                          {isAr ? 'لون الزي الرسمي:' : 'Kıyafet Rengi:'}
                         </span>
-                        <div className="grid grid-cols-2 gap-1">
-                          <button
-                            type="button"
-                            onClick={() => handleUpdateSelectedEmployee({ hairStyle: 'bun' })}
-                            className={`py-1 px-1.5 rounded-lg text-[9px] font-black border transition cursor-pointer ${
-                              (selectedEmployee.hairStyle || 'bun') === 'bun'
-                                ? 'bg-orange-600 border-orange-400 text-white'
-                                : 'bg-slate-950 border-slate-700 text-slate-300'
-                            }`}
-                          >
-                            {isAr ? 'مسحوب كعكة' : 'Topuz'}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleUpdateSelectedEmployee({ hairStyle: 'down' })}
-                            className={`py-1 px-1.5 rounded-lg text-[9px] font-black border transition cursor-pointer ${
-                              selectedEmployee.hairStyle === 'down'
-                                ? 'bg-orange-600 border-orange-400 text-white'
-                                : 'bg-slate-950 border-slate-700 text-slate-300'
-                            }`}
-                          >
-                            {isAr ? 'منسدل' : 'Açık'}
-                          </button>
-                        </div>
-                      </div>
-
-                      <div>
-                        <span className="block text-[9px] text-slate-400 mb-1">
-                          {isAr ? 'لون الشعر:' : 'Saç Rengi:'}
-                        </span>
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          {HAIR_COLOR_PRESETS.map((hc) => {
-                            const active =
-                              (selectedEmployee.avatarHairColor || '#141110').toLowerCase() === hc.hex.toLowerCase();
-                            return (
-                              <button
-                                key={hc.id}
-                                type="button"
-                                onClick={() => handleUpdateSelectedEmployee({ avatarHairColor: hc.hex })}
-                                className={`h-5 w-5 rounded-full border-2 transition cursor-pointer ${
-                                  active ? 'border-orange-400 scale-110' : 'border-slate-600 hover:scale-105'
-                                }`}
-                                style={{ backgroundColor: hc.hex }}
-                                title={isAr ? hc.labelAr : hc.labelTr}
-                              />
-                            );
-                          })}
-                          <input
-                            type="color"
-                            value={selectedEmployee.avatarHairColor || '#141110'}
-                            onChange={(e) => handleUpdateSelectedEmployee({ avatarHairColor: e.target.value })}
-                            className="h-5 w-5 rounded border border-slate-600 bg-transparent cursor-pointer"
-                            title={isAr ? 'اختر أي لون شعر مخصص' : 'Özel saç rengi'}
-                          />
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* 2. Outfit Cut & Body Sculpt */}
-                    <div className="grid grid-cols-2 gap-2">
-                      <div>
-                        <span className="block text-[9px] text-slate-400 mb-1">
-                          {isAr ? 'تفصيل اللباس:' : 'Kıyafet Kesimi:'}
-                        </span>
-                        <div className="grid grid-cols-2 gap-1">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              handleUpdateSelectedEmployee({ outfitStyle: 'dress', bodyShape: 'slim_feminine' })
-                            }
-                            className={`py-1 px-1.5 rounded-lg text-[9px] font-black border transition cursor-pointer ${
-                              (selectedEmployee.outfitStyle || 'dress') === 'dress'
-                                ? 'bg-rose-600 border-rose-400 text-white'
-                                : 'bg-slate-950 border-slate-700 text-slate-300'
-                            }`}
-                          >
-                            {isAr ? 'فستان بلا أكمام' : 'Askılı Elbise'}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleUpdateSelectedEmployee({ outfitStyle: 'formal' })}
-                            className={`py-1 px-1.5 rounded-lg text-[9px] font-black border transition cursor-pointer ${
-                              selectedEmployee.outfitStyle === 'formal'
-                                ? 'bg-rose-600 border-rose-400 text-white'
-                                : 'bg-slate-950 border-slate-700 text-slate-300'
-                            }`}
-                          >
-                            {isAr ? 'طقم رسمي' : 'Resmi Takım'}
-                          </button>
-                        </div>
-                      </div>
-
-                      <div>
-                        <span className="block text-[9px] text-slate-400 mb-1">
-                          {isAr ? 'نحت الجسم والخصر:' : 'Vücut Formu:'}
-                        </span>
-                        <div className="grid grid-cols-3 gap-1">
-                          <button
-                            type="button"
-                            onClick={() => handleUpdateSelectedEmployee({ bodyShape: 'slim_feminine' })}
-                            className={`py-1 px-1 rounded-lg text-[9px] font-black border transition cursor-pointer ${
-                              (selectedEmployee.bodyShape || 'slim_feminine') === 'slim_feminine'
-                                ? 'bg-emerald-600 border-emerald-400 text-white'
-                                : 'bg-slate-950 border-slate-700 text-slate-300'
-                            }`}
-                          >
-                            {isAr ? 'رشيق' : 'İnce'}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleUpdateSelectedEmployee({ bodyShape: 'standard' })}
-                            className={`py-1 px-1 rounded-lg text-[9px] font-black border transition cursor-pointer ${
-                              selectedEmployee.bodyShape === 'standard'
-                                ? 'bg-emerald-600 border-emerald-400 text-white'
-                                : 'bg-slate-950 border-slate-700 text-slate-300'
-                            }`}
-                          >
-                            {isAr ? 'متناسق' : 'Normal'}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleUpdateSelectedEmployee({ bodyShape: 'athletic' })}
-                            className={`py-1 px-1 rounded-lg text-[9px] font-black border transition cursor-pointer ${
-                              selectedEmployee.bodyShape === 'athletic'
-                                ? 'bg-emerald-600 border-emerald-400 text-white'
-                                : 'bg-slate-950 border-slate-700 text-slate-300'
-                            }`}
-                          >
-                            {isAr ? 'عريض' : 'Atletik'}
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* 3. Skin Tone & Dress / Outfit Color Swatches + Custom Color Picker */}
-                    <div className="grid grid-cols-2 gap-2">
-                      <div>
-                        <span className="block text-[9px] text-slate-400 mb-1">
-                          {isAr ? 'لون البشرة:' : 'Ten Rengi:'}
-                        </span>
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          {SKIN_TONE_PRESETS.map((tone) => {
-                            const active =
-                              (
-                                selectedEmployee.skinTone || getDefaultSkinToneForEmployee(selectedEmployee.id)
-                              ).toLowerCase() === tone.hex.toLowerCase();
-                            return (
-                              <button
-                                key={tone.id}
-                                type="button"
-                                onClick={() => handleUpdateSelectedEmployee({ skinTone: tone.hex })}
-                                className={`h-5 w-5 rounded-full border-2 transition cursor-pointer ${
-                                  active ? 'border-orange-400 scale-110' : 'border-slate-600 hover:scale-105'
-                                }`}
-                                style={{ backgroundColor: tone.hex }}
-                                title={isAr ? tone.labelAr : tone.labelTr}
-                              />
-                            );
-                          })}
-                          <input
-                            type="color"
-                            value={selectedEmployee.skinTone || getDefaultSkinToneForEmployee(selectedEmployee.id)}
-                            onChange={(e) => handleUpdateSelectedEmployee({ skinTone: e.target.value })}
-                            className="h-5 w-5 rounded border border-slate-600 bg-transparent cursor-pointer"
-                            title={isAr ? 'درجة بشرة مخصصة' : 'Özel ten rengi'}
-                          />
-                        </div>
-                      </div>
-
-                      <div>
-                        <span className="block text-[9px] text-slate-400 mb-1">
-                          {isAr ? 'لون الفستان / اللباس:' : 'Elbise / Kıyafet Rengi:'}
-                        </span>
-                        <div className="flex items-center gap-1 flex-wrap">
-                          {['#9ca3af', '#1e293b', '#be123c', '#1d4ed8', '#047857', '#6d28d9', '#d97706'].map((hex) => (
+                        <div className="flex flex-wrap gap-1.5">
+                          {['#0d9488', '#7c3aed', '#2563eb', '#1e293b', '#ea580c', '#be185d', '#047857'].map((col) => (
                             <button
-                              key={hex}
+                              key={col}
                               type="button"
-                              onClick={() => handleUpdateSelectedEmployee({ avatarShirtColor: hex })}
-                              className={`h-5 w-5 rounded-md border-2 transition cursor-pointer ${
-                                selectedEmployee.avatarShirtColor.toLowerCase() === hex.toLowerCase()
+                              onClick={() => handleUpdateSelectedEmployee({ avatarShirtColor: col })}
+                              className={`h-7 w-7 rounded-lg border-2 cursor-pointer transition ${
+                                selectedEmployee.avatarShirtColor === col
                                   ? 'border-white scale-110'
-                                  : 'border-slate-700'
+                                  : 'border-slate-700 hover:border-slate-400'
                               }`}
-                              style={{ backgroundColor: hex }}
-                              title={hex === '#9ca3af' ? (isAr ? 'رمادي فاتح (مثل الصورة)' : 'Gri (Fotoğraftaki)') : hex}
+                              style={{ backgroundColor: col }}
+                              title={col}
                             />
                           ))}
-                          <input
-                            type="color"
-                            value={selectedEmployee.avatarShirtColor || '#9ca3af'}
-                            onChange={(e) => handleUpdateSelectedEmployee({ avatarShirtColor: e.target.value })}
-                            className="h-5 w-5 rounded border border-slate-600 bg-transparent cursor-pointer"
-                            title={isAr ? 'اختر أي لون لباس مخصص' : 'Özel kıyafet rengi'}
-                          />
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* 4. Lip Color + Silver Hoop Earrings & Glasses Toggles */}
-                    <div className="grid grid-cols-2 gap-2">
-                      <div>
-                        <span className="block text-[9px] text-slate-400 mb-1">
-                          {isAr ? 'لون الشفاه والمكياج:' : 'Dudak Rengi:'}
-                        </span>
-                        <div className="flex items-center gap-1.5">
-                          {LIP_COLOR_PRESETS.map((lip) => {
-                            const active =
-                              (selectedEmployee.lipColor || '#d91b26').toLowerCase() === lip.hex.toLowerCase();
-                            return (
-                              <button
-                                key={lip.id}
-                                type="button"
-                                onClick={() => handleUpdateSelectedEmployee({ lipColor: lip.hex })}
-                                className={`h-5 w-5 rounded-full border-2 transition cursor-pointer ${
-                                  active ? 'border-white scale-110' : 'border-slate-600 hover:scale-105'
-                                }`}
-                                style={{ backgroundColor: lip.hex }}
-                                title={isAr ? lip.labelAr : lip.labelTr}
-                              />
-                            );
-                          })}
                         </div>
                       </div>
 
                       <div>
-                        <span className="block text-[9px] text-slate-400 mb-1">
-                          {isAr ? 'الإكسسوارات:' : 'Aksesuarlar:'}
+                        <span className="block text-xs font-bold text-slate-300 mb-1.5">
+                          {isAr ? 'لون الشعر:' : 'Saç Rengi:'}
                         </span>
-                        <div className="grid grid-cols-2 gap-1">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              handleUpdateSelectedEmployee({
-                                showEarrings: !(selectedEmployee.showEarrings ?? true),
-                              })
-                            }
-                            className={`py-1 px-1.5 rounded-lg text-[9px] font-black border transition cursor-pointer ${
-                              (selectedEmployee.showEarrings ?? true)
-                                ? 'bg-sky-600 border-sky-400 text-white'
-                                : 'bg-slate-950 border-slate-700 text-slate-400'
-                            }`}
-                          >
-                            {isAr ? 'حلق فضي ✓' : 'Gümüş Küpe'}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              handleUpdateSelectedEmployee({
-                                showGlasses: !selectedEmployee.showGlasses,
-                              })
-                            }
-                            className={`py-1 px-1.5 rounded-lg text-[9px] font-black border transition cursor-pointer ${
-                              selectedEmployee.showGlasses
-                                ? 'bg-sky-600 border-sky-400 text-white'
-                                : 'bg-slate-950 border-slate-700 text-slate-400'
-                            }`}
-                          >
-                            {selectedEmployee.showGlasses
-                              ? isAr
-                                ? 'نظارات: نعم'
-                                : 'Gözlük: Açık'
-                              : isAr
-                              ? 'بدون نظارات'
-                              : 'Gözlüksüz'}
-                          </button>
+                        <div className="flex flex-wrap gap-1.5">
+                          {HAIR_COLOR_PRESETS.slice(0, 6).map((hc) => (
+                            <button
+                              key={hc.id}
+                              type="button"
+                              onClick={() => handleUpdateSelectedEmployee({ avatarHairColor: hc.hex })}
+                              className={`h-7 w-7 rounded-lg border-2 cursor-pointer transition ${
+                                selectedEmployee.avatarHairColor === hc.hex
+                                  ? 'border-white scale-110'
+                                  : 'border-slate-700 hover:border-slate-400'
+                              }`}
+                              style={{ backgroundColor: hc.hex }}
+                              title={isAr ? hc.labelAr : hc.labelTr}
+                            />
+                          ))}
                         </div>
                       </div>
                     </div>
-                  </div>
 
-                  {/* F. Custom .glb Upload & CEO Photo */}
-                  <div className="pt-2 border-t border-slate-800 space-y-2">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <label className="flex-1 py-1.5 px-2.5 rounded-lg bg-purple-700 hover:bg-purple-600 text-white text-[10px] font-black text-center cursor-pointer transition">
-                        <i className="fas fa-upload ml-1" />
-                        {isAr ? 'رفع ملف 3D مخصص (.glb)' : 'Özel .glb Yükle'}
+                    <div className="pt-2 border-t border-slate-800 flex items-center justify-between gap-2">
+                      <label className="flex-1 py-2 px-3 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold text-center cursor-pointer transition border border-slate-700">
+                        <i className="fas fa-cube ml-1.5 text-purple-400" />
+                        {isAr ? 'رفع مجسم 3D مخصص (.glb)' : 'Özel 3D Model (.glb)'}
                         <input
                           type="file"
                           accept=".glb,.gltf"
@@ -4152,187 +3719,8 @@ export const AdminAIVirtualCompany: React.FC<AdminAIVirtualCompanyProps> = ({
                           }}
                         />
                       </label>
-                      <label className="py-1.5 px-2.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-slate-950 text-[10px] font-black cursor-pointer shrink-0 transition">
-                        👑 {ceoFacePhotoUrl ? (isAr ? 'تغيير صورة CEO' : 'CEO Değiştir') : (isAr ? 'صورة CEO' : 'CEO Foto')}
-                        <input
-                          type="file"
-                          accept="image/*"
-                          className="hidden"
-                          onChange={(e) => {
-                            const f = e.target.files?.[0];
-                            if (f) handleUploadCeoFacePhoto(f);
-                            e.target.value = '';
-                          }}
-                        />
-                      </label>
                     </div>
                   </div>
-                </div>
-
-                {/* =========================================================== */}
-                {/* 2. EMPLOYEE IDENTITY & ROLE                                 */}
-                {/* =========================================================== */}
-                <div className="rounded-xl bg-slate-900 border border-slate-800 p-3 space-y-2.5">
-                  <div className="text-[11px] font-black text-sky-400">
-                    <i className="fas fa-id-card ml-1" />
-                    {isAr ? 'بيانات وهوية الموظف / الوكيل' : 'Çalışan / Ajan Bilgileri'}
-                  </div>
-
-                  <div>
-                    <label className="block text-[10px] text-slate-400 mb-1">
-                      {isAr ? 'الاسم المعروض في المكتب 3D:' : 'Görünen İsim:'}
-                    </label>
-                    <input
-                      value={isAr ? selectedEmployee.customNameAr : selectedEmployee.customNameTr}
-                      onChange={(e) =>
-                        handleUpdateSelectedEmployee(
-                          isAr ? { customNameAr: e.target.value } : { customNameTr: e.target.value }
-                        )
-                      }
-                      className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white outline-none focus:border-sky-500"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-[10px] text-slate-400 mb-1">
-                      {isAr ? 'المسمى الوظيفي / الاختصاص:' : 'Görev / Uzmanlık:'}
-                    </label>
-                    <input
-                      value={isAr ? selectedEmployee.roleTitleAr : selectedEmployee.roleTitleTr}
-                      onChange={(e) =>
-                        handleUpdateSelectedEmployee(
-                          isAr ? { roleTitleAr: e.target.value } : { roleTitleTr: e.target.value }
-                        )
-                      }
-                      className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white outline-none focus:border-sky-500"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-[10px] text-slate-400 mb-1">
-                      {isAr ? 'نوع الحساب (وكيل AI أم موظف حقيقي أم أنت CEO):' : 'Tür (AI / Gerçek / CEO):'}
-                    </label>
-                    <div className="grid grid-cols-3 gap-1">
-                      {(
-                        [
-                          { id: 'ai_agent', labelAr: '🤖 وكيل AI', labelTr: '🤖 AI Ajan' },
-                          { id: 'human', labelAr: '👤 موظف حقيقي', labelTr: '👤 İnsan' },
-                          { id: 'ceo', labelAr: '👑 أنت (CEO)', labelTr: '👑 CEO' },
-                        ] as const
-                      ).map((opt) => (
-                        <button
-                          key={opt.id}
-                          onClick={() => handleUpdateSelectedEmployee({ employeeType: opt.id })}
-                          className={`py-1.5 rounded-lg text-[10px] font-bold border transition ${
-                            (selectedEmployee.employeeType || 'ai_agent') === opt.id
-                              ? 'bg-sky-600 border-sky-400 text-white'
-                              : 'bg-slate-950 border-slate-700 text-slate-300 hover:bg-slate-800'
-                          }`}
-                        >
-                          {isAr ? opt.labelAr : opt.labelTr}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="block text-[10px] text-slate-400 mb-1">
-                      {isAr
-                        ? 'معلومات وتعليمات مخصصة (تُرسل مباشرة لـ Gemini عند تشغيله):'
-                        : 'Özel Bilgi & AI Talimatları:'}
-                    </label>
-                    <textarea
-                      rows={3}
-                      value={selectedEmployee.bioNotesAr || ''}
-                      onChange={(e) => handleUpdateSelectedEmployee({ bioNotesAr: e.target.value })}
-                      placeholder={isAr ? 'اكتب معلومات عن هذا الموظف أو تعليمات خاصة لأسلوبه ومهامه...' : 'Özel talimatlar...'}
-                      className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-[11px] text-white outline-none focus:border-sky-500 leading-relaxed"
-                    />
-                  </div>
-                </div>
-
-                {/* =========================================================== */}
-                {/* 3. LINKED SITE TAB & EXTERNAL WORK URL                      */}
-                {/* =========================================================== */}
-                <div className="rounded-xl bg-slate-900 border border-slate-800 p-3 space-y-2.5">
-                  <div className="text-[11px] font-black text-emerald-400">
-                    <i className="fas fa-link ml-1" />
-                    {isAr ? 'روابط العمل (داخل وخارج الموقع)' : 'Site İçi & Harici Linkler'}
-                  </div>
-
-                  <div>
-                    <label className="block text-[10px] text-slate-400 mb-1">
-                      {isAr ? 'القسم المرتبط في لوحة الإدارة:' : 'Bağlı Yönetim Sekmesi:'}
-                    </label>
-                    <select
-                      value={selectedEmployee.linkedAdminTab}
-                      onChange={(e) => {
-                        const found = ADMIN_TAB_OPTIONS.find((t) => t.id === e.target.value);
-                        if (found) {
-                          handleUpdateSelectedEmployee({
-                            linkedAdminTab: found.id,
-                            linkedTabLabelAr: found.labelAr,
-                            linkedTabLabelTr: found.labelTr,
-                          });
-                        }
-                      }}
-                      className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white outline-none"
-                    >
-                      {ADMIN_TAB_OPTIONS.map((t) => (
-                        <option key={t.id} value={t.id}>
-                          {isAr ? t.labelAr : t.labelTr}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="block text-[10px] text-slate-400 mb-1">
-                      {isAr ? 'اسم الرابط الخارجي:' : 'Harici Link Adı:'}
-                    </label>
-                    <input
-                      value={selectedEmployee.externalWorkLabelAr || ''}
-                      onChange={(e) => handleUpdateSelectedEmployee({ externalWorkLabelAr: e.target.value })}
-                      placeholder={isAr ? 'مثال: واتساب بيزنس / مدير إعلانات Meta' : 'Örn: WhatsApp Business'}
-                      className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white outline-none focus:border-emerald-500"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-[10px] text-slate-400 mb-1">
-                      {isAr ? 'رابط العمل الخارجي (https://...):' : 'Harici Çalışma URL (https://...):'}
-                    </label>
-                    <input
-                      dir="ltr"
-                      value={selectedEmployee.externalWorkUrl || ''}
-                      onChange={(e) => handleUpdateSelectedEmployee({ externalWorkUrl: e.target.value })}
-                      placeholder="https://web.whatsapp.com"
-                      className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-[11px] text-white outline-none focus:border-emerald-500"
-                    />
-                  </div>
-                </div>
-
-                {/* Auto-Execute & Delete Custom */}
-                <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-800">
-                  <label className="flex items-center gap-2 text-[11px] text-slate-300 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={selectedEmployee.autoExecute}
-                      onChange={(e) => handleUpdateSelectedEmployee({ autoExecute: e.target.checked })}
-                      className="accent-orange-500"
-                    />
-                    {isAr ? 'تنفيذ مباشر داخل صلاحياته' : 'Yetkisi Dahilinde Uygula'}
-                  </label>
-
-                  {selectedEmployee.id.startsWith('custom_') && (
-                    <button
-                      onClick={() => handleDeleteCustomEmployee(selectedEmployee.id)}
-                      className="px-2.5 py-1 rounded-lg bg-red-900/80 hover:bg-red-700 text-white text-[10px] font-bold"
-                    >
-                      <i className="fas fa-trash ml-1" />
-                      {isAr ? 'حذف' : 'Sil'}
-                    </button>
-                  )}
                 </div>
               </div>
             )}

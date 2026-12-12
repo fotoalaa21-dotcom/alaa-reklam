@@ -62,7 +62,8 @@ export default defineConfig(({ command }) => {
               !dep.includes('vendor-charts') &&
               !dep.includes('vendor-three') &&
               !dep.includes('vendor-vapi') &&
-              !dep.includes('vendor-xlsx')
+              !dep.includes('vendor-xlsx') &&
+              !dep.includes('vendor-genai')
           );
         },
       },
@@ -86,6 +87,9 @@ export default defineConfig(({ command }) => {
               if (id.includes('/firebase/') || id.includes('/@firebase/')) {
                 return 'vendor-firebase';
               }
+              if (id.includes('/@google/genai')) {
+                return 'vendor-genai';
+              }
               if (id.includes('/recharts/') || id.includes('/d3-') || id.includes('/victory-vendor/')) {
                 return 'vendor-charts';
               }
@@ -107,6 +111,21 @@ export default defineConfig(({ command }) => {
               if (id.includes('/lucide-react')) {
                 return 'vendor-icons';
               }
+            }
+            // Split large, independently cacheable static data & i18n bundles out of main entry chunk
+            if (
+              id.endsWith('/constants.ts') ||
+              id.endsWith('/utils/cloudinaryCatalogUrls.json') ||
+              id.endsWith('/utils/productImageHelper.ts') ||
+              id.endsWith('/ratings.ts')
+            ) {
+              return 'catalog-data';
+            }
+            if (
+              id.endsWith('/translations.ts') ||
+              id.endsWith('/src/utils/translations.ts')
+            ) {
+              return 'app-i18n';
             }
           },
         },
