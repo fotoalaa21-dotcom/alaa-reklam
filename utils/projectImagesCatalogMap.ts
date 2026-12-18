@@ -1,5 +1,5 @@
 import { Lang, Product } from '../types';
-import { PRODUCTS_DB } from '../constants';
+import { CATEGORIES, OFFICIAL_UMBRELLAS, PRODUCTS_DB } from '../constants';
 import {
   PRODUCT_EXACT_PHOTOS_BY_ID,
   PRODUCT_ALAA_HOUSE_PHOTOS_BY_ID,
@@ -32,6 +32,21 @@ export interface ProjectImageResolvedMeta {
   whereUsedUrl: string | null;
   /** Detailed, photo-specific AI generation prompt tailored to the visual content of this exact image */
   visualPromptAr: string;
+  /** Official Umbrella numeric ID (1..8) if product/category belongs to an official umbrella */
+  umbrellaId: number | null;
+  /** Normalized group key ('u1'..'u8', 'portfolio', 'brand', 'site', 'archive') */
+  umbrellaGroupKey: string;
+  /** Deterministic sort order matching Official Umbrellas 1..8 then Portfolio/Brand/Site/Archive */
+  umbrellaOrder: number;
+  /** Official Umbrella name (Arabic) */
+  umbrellaNameAr: string;
+  /** Official Umbrella name (Turkish) */
+  umbrellaNameTr: string;
+  /** Subcategory name if resolved */
+  categoryNameAr: string | null;
+  categoryNameTr: string | null;
+  /** Sort order within umbrella by category */
+  catOrder: number;
 }
 
 export interface BrandStudioAssetSeed {
@@ -514,66 +529,6 @@ const SITE_SECTION_IMAGES_META: Record<
     visualPromptAr:
       'نفس سيارة الفان التجارية بعد تغليفها بالكامل بفينيل السيارات (Cast Vinyl Vehicle Wrap) بتصميم إعلاني ديناميكي باللون الأسود والبرتقالي والذهبي مع شعار الشركة وأرقام التواصل.\n[English Prompt: The exact same commercial delivery van wrapped in a sleek full-body cast vinyl vehicle wrap featuring bold black, orange, and gold corporate graphics and branding, 3/4 angle.]',
   },
-  'src/assets/images/portfolio_corporate_offset_print_1796293618848.jpg': {
-    roleAr: 'صورة باقات الشركات ومعرض الأعمال (المطبوعات الورقية)',
-    roleTr: 'Kurumsal Paketler & Portfolyo (Ofset Matbaa Seti)',
-    whereAr: 'قسم الباقات الجاهزة للشركات (Curated Bundles) + نافذة طلب عرض السعر المخصص',
-    whereTr: 'Ana Sayfa Hazır Kurumsal Paketler ve Teklif Modülü',
-    pageUrlAr: '/ar/portfolio',
-    pageUrlTr: '/tr/portfolio',
-    visualPromptAr:
-      'طقم هوية ومطبوعات شركات متكامل (Corporate Stationery Set) يضم ملفات جيب، ورق مروس A4، ظروف مراسلات، كروت شخصية فاخرة، ودفتر ملاحظات مطبوعة بتناسق احترافي.\n[English Prompt: Complete corporate offset printing stationery set including pocket folders, A4 letterheads, diplomat envelopes, luxury business cards, and branded notebooks arranged in a studio flat-lay.]',
-  },
-  'src/assets/images/portfolio_fleet_vehicle_wrap_1796293617301.jpg': {
-    roleAr: 'صورة باقات الإعلانات الخارجية وتغليف المركبات',
-    roleTr: 'Kurumsal Paketler & Portfolyo (Araç Giydirme & Filo)',
-    whereAr: 'قسم الباقات الجاهزة (Curated Bundles) + معرض الأعمال (تغليف أسطول السيارات)',
-    whereTr: 'Hazır Paketler ve Portfolyo (Araç Kaplama)',
-    pageUrlAr: '/ar/portfolio',
-    pageUrlTr: '/tr/portfolio',
-    visualPromptAr:
-      'أسطول سيارات تجارية مغلفة بالكامل بفينيل إعلاني احترافي عالي الدقة مقاوم للعوامل الجوية، مصفوفة أمام مقر الشركة.\n[English Prompt: Commercial delivery vehicle fleet professionally wrapped in high-resolution branded cast vinyl graphics parked in front of a modern business center.]',
-  },
-  'src/assets/images/portfolio_led_channel_letters_1796293614537.jpg': {
-    roleAr: 'صورة باقة تأسيس المحلات والواجهات المضيئة (LED)',
-    roleTr: 'Kurumsal Paketler & Portfolyo (LED Kutu Harf Tabela)',
-    whereAr: 'قسم الباقات الجاهزة (باقة افتتاح المحلات واللوحات المضيئة) + معرض الأعمال',
-    whereTr: 'Hazır Mağaza Açılış Paketi ve Portfolyo',
-    pageUrlAr: '/ar/portfolio',
-    pageUrlTr: '/tr/portfolio',
-    visualPromptAr:
-      'لوحة واجهة محل تجاري بحروف بارزة ثلاثية الأبعاد من الأكريليك والستانلس ستيل المضيء بإنارة LED خلفية وأمامية على واجهة ألكوبوند حديثة.\n[English Prompt: Close-up architectural photograph of illuminated 3D acrylic and brushed stainless steel LED channel letters mounted on a dark Alucobond composite facade.]',
-  },
-  'src/assets/images/portfolio_luxury_packaging_boxes_1796293617354.jpg': {
-    roleAr: 'صورة باقة المطاعم والتغليف والعلب المخصصة',
-    roleTr: 'Kurumsal Paketler & Portfolyo (Lüks Kutu & HoReCa Ambalaj)',
-    whereAr: 'قسم الباقات الجاهزة (باقة المطاعم والكافيهات والتغليف) + معرض الأعمال',
-    whereTr: 'Restoran & Kafe Ambalaj Paketi ve Portfolyo',
-    pageUrlAr: '/ar/portfolio',
-    pageUrlTr: '/tr/portfolio',
-    visualPromptAr:
-      'مجموعة متكاملة من علب التغليف المطبوعة وأكياس الكرتون الفاخرة بحبل قطني وعبوات المطاعم والكافيهات المصممة بهوية موحدة.\n[English Prompt: Luxury custom printed packaging collection featuring rigid product boxes, rope-handle paper bags, and restaurant takeaway packaging arranged in warm studio lighting.]',
-  },
-  'src/assets/images/portfolio_alucobond_facade_1796293616938.jpg': {
-    roleAr: 'صورة معرض الأعمال (كسوة واجهات ألكوبوند)',
-    roleTr: 'Portfolyo Görseli (Alüminyum Kompozit Cephe Giydirme)',
-    whereAr: 'أرشيف معرض الأعمال (مشروع واجهة ألكوبوند وحروف بارزة)',
-    whereTr: 'Portfolyo Arşivi (Kompozit Cephe Tabela Projesi)',
-    pageUrlAr: '/ar/portfolio',
-    pageUrlTr: '/tr/portfolio',
-    visualPromptAr:
-      'واجهة مبنى تجاري مكسوة بالكامل بألواح الألكوبوند (الألمنيوم كومبوزيت) المفرزة على ماكينة روتر CNC مع لوحة رئيسية مضيئة بحروف بارزة.\n[English Prompt: Full commercial building facade clad in CNC-routed aluminum composite (Alucobond) panels with a large illuminated 3D letter signboard.]',
-  },
-  'src/assets/images/portfolio_laser_acrylic_totem_1796293619750.jpg': {
-    roleAr: 'صورة معرض الأعمال (توتيم ولوحات أكريليك ليزر)',
-    roleTr: 'Portfolyo Görseli (Lazer Kesim Pleksi & Totem)',
-    whereAr: 'أرشيف معرض الأعمال (لوحة استقبال أكريليك محفورة بالليزر وتوتيم مضيء)',
-    whereTr: 'Portfolyo Arşivi (Lazer Pleksi İç/Dış Mekan Tabela)',
-    pageUrlAr: '/ar/portfolio',
-    pageUrlTr: '/tr/portfolio',
-    visualPromptAr:
-      'Laser-cut clear and black acrylic office reception sign and illuminated totem mounted with stainless steel standoffs and edge-lit LED illumination.',
-  },
   'public/assets/portfolio/portfolio-led-signage.png': {
     roleAr: 'صورة قسم بعض من أعمالنا (اللوحات والحروف البارزة المضيئة)',
     roleTr: 'Portfolyo Görseli (Işıklı Kutu Harf & Tabela)',
@@ -790,11 +745,149 @@ export function buildProjectImageMetaResolver(
     }
   }
 
+  const resolveUmbrellaDescriptor = (
+    relPath: string,
+    matchedProduct: Product | null,
+    used: boolean
+  ): {
+    umbrellaId: number | null;
+    umbrellaGroupKey: string;
+    umbrellaOrder: number;
+    umbrellaNameAr: string;
+    umbrellaNameTr: string;
+    categoryNameAr: string | null;
+    categoryNameTr: string | null;
+    catOrder: number;
+  } => {
+    const byId = (uId: number, catOrder = 999, catAr: string | null = null, catTr: string | null = null) => {
+      const umb = OFFICIAL_UMBRELLAS.find((u) => u.umbrellaId === uId);
+      return {
+        umbrellaId: uId,
+        umbrellaGroupKey: `u${uId}`,
+        umbrellaOrder: uId,
+        umbrellaNameAr: umb?.nameAr || `المظلة ${uId}`,
+        umbrellaNameTr: umb?.nameTr || `Şemsiye ${uId}`,
+        categoryNameAr: catAr,
+        categoryNameTr: catTr,
+        catOrder,
+      };
+    };
+
+    if (matchedProduct?.catId !== undefined && matchedProduct?.catId !== null) {
+      const catIdNum = Number(matchedProduct.catId);
+      const catObj = CATEGORIES.find((c) => c.id === catIdNum);
+      const umb = OFFICIAL_UMBRELLAS.find((u) => u.catIds.includes(catIdNum))
+        || (catObj ? OFFICIAL_UMBRELLAS.find((u) => u.umbrellaId === catObj.umbrellaId) : undefined);
+      if (umb) {
+        const idx = umb.catIds.indexOf(catIdNum);
+        return byId(
+          umb.umbrellaId,
+          idx >= 0 ? idx : 999,
+          catObj?.nameAr || null,
+          catObj?.nameTr || null
+        );
+      }
+    }
+
+    const lower = relPath.toLowerCase();
+    if (lower.startsWith('public/assets/portfolio/') || lower.includes('/portfolio')) {
+      return {
+        umbrellaId: null,
+        umbrellaGroupKey: 'portfolio',
+        umbrellaOrder: 9,
+        umbrellaNameAr: 'معرض الأعمال (بعض أعمالنا)',
+        umbrellaNameTr: 'Portfolyo (Çalışmalarımız)',
+        categoryNameAr: null,
+        categoryNameTr: null,
+        catOrder: 0,
+      };
+    }
+    if (lower.startsWith('public/assets/brand/')) {
+      return {
+        umbrellaId: null,
+        umbrellaGroupKey: 'brand',
+        umbrellaOrder: 10,
+        umbrellaNameAr: 'الشعارات والهوية البصرية والبنرات',
+        umbrellaNameTr: 'Logolar, Marka Kimliği & Bannerlar',
+        categoryNameAr: null,
+        categoryNameTr: null,
+        catOrder: 0,
+      };
+    }
+    if (!used && lower.startsWith('src/assets/images/')) {
+      return {
+        umbrellaId: null,
+        umbrellaGroupKey: 'archive',
+        umbrellaOrder: 99,
+        umbrellaNameAr: 'أرشيف الصور غير المستخدمة',
+        umbrellaNameTr: 'Kullanılmayan Arşiv Görselleri',
+        categoryNameAr: null,
+        categoryNameTr: null,
+        catOrder: 0,
+      };
+    }
+    if (lower.startsWith('src/assets/images/')) {
+      return {
+        umbrellaId: null,
+        umbrellaGroupKey: 'site',
+        umbrellaOrder: 11,
+        umbrellaNameAr: 'صور واجهة الموقع (من نحن / قبل وبعد)',
+        umbrellaNameTr: 'Site Bölümleri (Hakkımızda / Önce-Sonra)',
+        categoryNameAr: null,
+        categoryNameTr: null,
+        catOrder: 0,
+      };
+    }
+
+    if (lower.includes('/signage/') || lower.includes('/services/') || lower.includes('prod_tabela_signage')) {
+      return byId(1);
+    }
+    if (lower.includes('/display/') || lower.startsWith('public/assets/products/') || lower.includes('prod_stand_bayrak')) {
+      return byId(2);
+    }
+    if (
+      lower.includes('/print/') ||
+      lower.includes('/cards/') ||
+      lower.includes('/labels/') ||
+      lower.includes('prod_kartvizit_cards') ||
+      lower.includes('prod_brosur_kurumsal')
+    ) {
+      return byId(3);
+    }
+    if (lower.includes('/packaging/') || lower.includes('prod_kutu_ambalaj')) {
+      return byId(4);
+    }
+    if (lower.includes('/promo/') || lower.includes('/textile/') || lower.includes('/gifts/')) {
+      return byId(5);
+    }
+    if (lower.includes('/wood/') || lower.includes('/wedding/') || lower.includes('/resin/')) {
+      return byId(6);
+    }
+    if (lower.includes('/digital/')) {
+      return byId(7);
+    }
+    if (lower.includes('/photo/')) {
+      return byId(8);
+    }
+
+    return {
+      umbrellaId: null,
+      umbrellaGroupKey: used ? 'site' : 'archive',
+      umbrellaOrder: used ? 12 : 99,
+      umbrellaNameAr: used ? 'صور عامة في الموقع' : 'أرشيف غير مصنف',
+      umbrellaNameTr: used ? 'Genel Site Görselleri' : 'Diğer Arşiv',
+      categoryNameAr: null,
+      categoryNameTr: null,
+      catOrder: 999,
+    };
+  };
+
   return function resolveImageMeta(
     img: {
       filename: string;
       relativePath: string;
       publicUrl: string | null;
+      cloudUrl?: string | null;
       used: boolean;
       group: string;
       groupLabelAr: string;
@@ -809,13 +902,14 @@ export function buildProjectImageMetaResolver(
     const localAssetUrl =
       img.publicUrl ||
       `/api/admin/project-images/file?path=${encodeURIComponent(relPath)}`;
-    const cloudUrl = cloudinaryLinks[relPath];
+    const cloudUrl = cloudinaryLinks[relPath] || img.cloudUrl || undefined;
     const driveUrl = driveLinks[relPath];
     const imageDirectUrl = cloudUrl || img.publicUrl || driveUrl || localAssetUrl;
 
     // 1. Check if this image is a known non-product website section asset (Logo, Hero, About, Before/After, Portfolio)
     const sectionMeta = SITE_SECTION_IMAGES_META[relPath];
     if (sectionMeta) {
+      const umbDesc = resolveUmbrellaDescriptor(relPath, null, img.used);
       return {
         publicPath: img.publicUrl,
         imageDirectUrl,
@@ -830,6 +924,7 @@ export function buildProjectImageMetaResolver(
         whereUsedTr: sectionMeta.whereTr,
         whereUsedUrl: lang === 'ar' ? sectionMeta.pageUrlAr : sectionMeta.pageUrlTr,
         visualPromptAr: sectionMeta.visualPromptAr,
+        ...umbDesc,
       };
     }
 
@@ -941,6 +1036,8 @@ export function buildProjectImageMetaResolver(
       visualPromptAr = `Commercial print and advertising studio photograph for "${readableStem}" (${img.filename}), crisp studio lighting, high-detail product texture, 85mm lens, photorealistic.`;
     }
 
+    const umbDesc = resolveUmbrellaDescriptor(relPath, matchedProduct, img.used);
+
     return {
       publicPath: img.publicUrl,
       imageDirectUrl,
@@ -955,6 +1052,7 @@ export function buildProjectImageMetaResolver(
       whereUsedTr,
       whereUsedUrl: productUrl,
       visualPromptAr,
+      ...umbDesc,
     };
   };
 }

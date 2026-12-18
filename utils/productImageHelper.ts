@@ -142,9 +142,9 @@ export const PRODUCT_EXACT_PHOTOS_BY_ID: Record<string, string> = {
   'SOKAK-AFIS-2': '/assets/catalog/signage/prod_sokak_asma_branda.jpg',
 
   // Umbrella 1 / Cat 28: طباعة الفلكس والشوادر (Vinil & Branda Baskı — 10/10 = 100% COMPLETE with Dual Solvent + UV Photos!)
-  'VINIL-CIN280-SERIES': '/assets/catalog/signage/prod_vinil_cin_280gr.jpg',
-  'TKN-280S': '/assets/catalog/signage/prod_vinil_cin_280gr.jpg',
-  'RIF-280UV': '/assets/catalog/signage/prod_vinil_cin_280gr_uv.jpg',
+  'VINIL-CIN280-SERIES': '/assets/catalog/signage/prod_vinil_cin_280gr_v2.jpg',
+  'TKN-280S': '/assets/catalog/signage/prod_vinil_cin_280gr_v2.jpg',
+  'RIF-280UV': '/assets/catalog/signage/prod_vinil_cin_280gr_v2.jpg',
   'VINIL-CIN440-SERIES': '/assets/catalog/signage/prod_vinil_cin_440gr.jpg',
   '#53': '/assets/catalog/signage/prod_vinil_cin_440gr.jpg',
   'RIF-440UV': '/assets/catalog/signage/prod_vinil_cin_440gr_uv.jpg',
@@ -326,18 +326,24 @@ export const PRODUCT_EXACT_PHOTOS_BY_ID: Record<string, string> = {
   'PRJ-RAKET-KALITE': '/assets/catalog/signage/prod_raket_avm_backlit_uv.jpg',
   'PRJ-RAKET-UV': '/assets/catalog/signage/prod_raket_avm_backlit_uv.jpg',
 
-  // Umbrella 5 / Cat 17: زي العمل والملابس الموحدة (İş Kıyafetleri & Kurumsal Tekstil — 7/13)
-  'TEX-POLO': '/assets/catalog/textile/prod_tex_polo_uniform.jpg',
-  'CHEF-SERIES': '/assets/catalog/textile/prod_tex_chef_uniform.jpg',
-  'TEX-CHEF-JKT': '/assets/catalog/textile/prod_tex_chef_uniform.jpg',
-  'TEX-CHEF-SET': '/assets/catalog/textile/prod_tex_chef_uniform.jpg',
-  'TEX-RND': '/assets/catalog/textile/prod_tex_round_tshirt.jpg',
-  'TEX-SHIRT': '/assets/catalog/textile/prod_tex_oxford_shirt.jpg',
-  'TEX-POLAR': '/assets/catalog/textile/prod_tex_polar_fleece.jpg',
-  'TEX-VEST': '/assets/catalog/textile/prod_tex_puffer_vest.jpg',
+  // Umbrella 5 / Cat 17: زي العمل والملابس الموحدة (İş Kıyafetleri & Kurumsal Tekstil — 13/13, 12/13 Front & Back!)
+  'TEX-POLO': '/assets/catalog/textile/prod_tex_polo_uniform_v2.jpg',
+  'CHEF-SERIES': '/assets/catalog/textile/prod_tex_chef_uniform_v2.jpg',
+  'TEX-CHEF-JKT': '/assets/catalog/textile/prod_tex_chef_uniform_v2.jpg',
+  'TEX-CHEF-SET': '/assets/catalog/textile/prod_tex_chef_uniform_v2.jpg',
+  'TEX-RND': '/assets/catalog/textile/prod_tex_round_tshirt_v2.jpg',
+  'TEX-SHIRT': '/assets/catalog/textile/prod_tex_oxford_shirt_v2.jpg',
+  'TEX-POLAR': '/assets/catalog/textile/prod_tex_polar_fleece_v2.jpg',
+  'TEX-VEST': '/assets/catalog/textile/prod_tex_puffer_vest_v2.jpg',
   'TEX-IKAZ': '/assets/catalog/textile/prod_tex_ikaz_vest.jpg',
+  'TEX-APRON': '/assets/catalog/textile/prod_tex_apron_kitchen.jpg',
+  'TEX-BARBER': '/assets/catalog/textile/prod_tex_barber_cape.jpg',
+  'TEX-CAP': '/assets/catalog/textile/prod_tex_promo_cap.jpg',
+  'TEX-SPORT': '/assets/catalog/textile/prod_tex_sport_jersey.jpg',
+  'TEX-TWL': '/assets/catalog/textile/prod_tex_salon_towel.jpg',
+  'TEX-WORK': '/assets/catalog/textile/prod_tex_work_coat.jpg',
 
-  // Umbrella 5 / Cat 19: الطباعة الحرارية والهدايا الشخصية (Sublimasyon & Kişiye Özel Hediyeler — 6/14)
+  // Umbrella 5 / Cat 19: الطباعة الحرارية والهدايا الشخصية (Sublimasyon & Kişiye Özel Hediyeler — 14/14 = 100% COMPLETE!)
   'MUG-WHT': '/assets/catalog/gifts/prod_sub_mug_white.jpg',
   'MUG-MGC': '/assets/catalog/gifts/prod_sub_mug_magic.jpg',
   'MUG-COF': '/assets/catalog/gifts/prod_sub_turkish_coffee_cup.jpg',
@@ -346,6 +352,14 @@ export const PRODUCT_EXACT_PHOTOS_BY_ID: Record<string, string> = {
   'MAGIC-MIR-SERIES': '/assets/catalog/gifts/prod_sub_magic_mirror_led.jpg',
   'SUB-MAGIC-2025': '/assets/catalog/gifts/prod_sub_magic_mirror_led.jpg',
   'SUB-MAGIC-2535': '/assets/catalog/gifts/prod_sub_magic_mirror_led.jpg',
+  'DTF-PRINT': '/assets/catalog/gifts/prod_sub_dtf_transfer.jpg',
+  'EVT-TBL': '/assets/catalog/gifts/prod_sub_event_tablecloth.jpg',
+  'GIFT-ROSE-FRAME': '/assets/catalog/gifts/prod_sub_rose_led_frame.jpg',
+  'MUSEUM-SERIES': '/assets/catalog/gifts/prod_sub_memory_museum_box.jpg',
+  'SUB-MIR': '/assets/catalog/gifts/prod_sub_printed_mirror.jpg',
+  'BED-DBL': '/assets/catalog/gifts/prod_sub_fitted_bedsheet.jpg',
+  'BED-SGL': '/assets/catalog/gifts/prod_sub_single_bedsheet.jpg',
+  'CUSTOM-GIFT': '/assets/catalog/gifts/prod_sub_custom_gift_projects.jpg',
 
   // Category Showcase Samples (1 Signature Photo per Category — Ready for Expansion)
   // Cat 9: بطاقات العمل والكروت (Business Cards VIP 700gr)
@@ -363,12 +377,40 @@ export const PRODUCT_EXACT_PHOTOS_BY_ID: Record<string, string> = {
   'ETM': '/assets/catalog/labels/prod_label_etm_155x255.jpg',
   'EA4': '/assets/catalog/labels/prod_label_ea4_210x297.jpg',
   'ETL': '/assets/catalog/labels/prod_label_etl_255x330.jpg',
-  // Cat 18: الهدايا الترويجية والمكتبية (Executive Crystal & Walnut Desk Nameplate)
+  // Cat 18: الهدايا الترويجية والمكتبية
   'DESK-NAME': '/assets/catalog/promo/prod_promo_desk_nameplate.jpg',
-  // Cat 20: منتجات الخشب والليزر (Laser-Engraved Wood Gift Box)
+  'LANYARD': '/assets/catalog/promo/prod_promo_lanyard.jpg',
+  'PRO-TRM': '/assets/catalog/promo/prod_promo_thermos.jpg',
+  'PLAKET': '/assets/catalog/promo/prod_promo_plaket.jpg',
+  'PRO-NB': '/assets/catalog/promo/prod_promo_notebook.jpg',
+  'PRO-CLK': '/assets/catalog/promo/prod_promo_wall_clock.jpg',
+  'MPA-850': '/assets/catalog/promo/prod_promo_keychain_mpa850.jpg',
+  'MPR-20': '/assets/catalog/promo/prod_promo_button_badge_mpr20.jpg',
+  'SATEN-KUSAK': '/assets/catalog/promo/prod_promo_satin_sash.jpg',
+  // Cat 20: منتجات الخشب والليزر (6/6 = 100% COMPLETE!)
   'GIFT-BOX': '/assets/catalog/wood/prod_wood_gift_box_20x20.jpg',
-  // Cat 21: تجهيزات الأفراح والمناسبات (Engraved Acrylic Wedding Ring Box)
+  'HASH-20': '/assets/catalog/wood/prod_wood_podium_lectern.jpg',
+  '#20': '/assets/catalog/wood/prod_wood_podium_lectern.jpg',
+  'PODIUM': '/assets/catalog/wood/prod_wood_podium_lectern.jpg',
+  'LASER-SRV': '/assets/catalog/wood/prod_wood_laser_engraving.jpg',
+  'LASER': '/assets/catalog/wood/prod_wood_laser_engraving.jpg',
+  'WOOD-BOX': '/assets/catalog/wood/prod_wood_custom_boxes.jpg',
+  'WOOD-DSGN': '/assets/catalog/wood/prod_wood_cnc_decor.jpg',
+  'WOOD-GIFT': '/assets/catalog/wood/prod_wood_laser_gifts.jpg',
+  // Cat 21: تجهيزات الأفراح والمناسبات (11/11 = 100% COMPLETE!)
   'WED-BOX': '/assets/catalog/wedding/prod_wedding_acrylic_ringbox.jpg',
+  'WED-TRAY': '/assets/catalog/wedding/prod_wedding_nisan_tray.jpg',
+  'WED-NAME': '/assets/catalog/wedding/prod_wedding_pleksi_nameplate.jpg',
+  'WED-SCIS': '/assets/catalog/wedding/prod_wedding_ornate_scissors.jpg',
+  'WED-MAG': '/assets/catalog/wedding/prod_wedding_nikah_magnet.jpg',
+  'WED-WALL': '/assets/catalog/wedding/prod_wedding_wall_hoop.jpg',
+  'WED-WLC': '/assets/catalog/wedding/prod_wedding_welcome_board.jpg',
+  'WED-CARD': '/assets/catalog/wedding/prod_wedding_thankyou_cards.jpg',
+  'DAVET-WED': '/assets/catalog/wedding/prod_wedding_invitation_suite.jpg',
+  'BABY-PANO-SERIES': '/assets/catalog/wedding/prod_wedding_baby_welcome_board.jpg',
+  'BABY-PANO-5070': '/assets/catalog/wedding/prod_wedding_baby_welcome_board.jpg',
+  'BABY-PANO-70100': '/assets/catalog/wedding/prod_wedding_baby_welcome_board.jpg',
+  'PLEKSI-CAR-SUS': '/assets/catalog/wedding/prod_wedding_car_mirror_charm.jpg',
   // Cat 22: فنون الريزين والإيبوكسي (4-Piece Geode Epoxy Resin Coasters)
   'EPX-CST-4': '/assets/catalog/resin/prod_resin_coaster_set_4.jpg',
 
@@ -571,19 +613,96 @@ export const PRODUCT_EXACT_PHOTOS_BY_ID: Record<string, string> = {
   // Umbrella 4: Batch 3 — Exact 1-to-1 Boxes, Coasters & Luxury Paper Bags
   'COASTER': '/assets/catalog/packaging/prod_pkg_coaster.jpg',
   'KUTU-LOKUM-50': '/assets/catalog/packaging/prod_pkg_mini_lokum_box.jpg',
+  'KAHKE': '/assets/catalog/packaging/prod_pkg_kahke_box.jpg',
   'BOX-CARTON': '/assets/catalog/packaging/prod_pkg_kt_medium.jpg',
   'BOX-CUSTOM': '/assets/catalog/packaging/prod_pkg_kt_large.jpg',
-  'KT2': '/assets/catalog/packaging/prod_pkg_kt_small.jpg',
-  'KT2-SERIES': '/assets/catalog/packaging/prod_pkg_kt_small.jpg',
-  'KT4': '/assets/catalog/packaging/prod_pkg_kt_medium.jpg',
-  'KT4-SERIES': '/assets/catalog/packaging/prod_pkg_kt_medium.jpg',
-  'KT11': '/assets/catalog/packaging/prod_pkg_kt_large.jpg',
-  'KT11-SERIES': '/assets/catalog/packaging/prod_pkg_kt_large.jpg',
+  'KT1': '/assets/catalog/packaging/prod_pkg_kt1_closed.jpg',
+  'KT1-SERIES': '/assets/catalog/packaging/prod_pkg_kt1_closed.jpg',
+  'KT2': '/assets/catalog/packaging/prod_pkg_kt2_closed.jpg',
+  'KT2-SERIES': '/assets/catalog/packaging/prod_pkg_kt2_closed.jpg',
+  'KT3': '/assets/catalog/packaging/prod_pkg_kt3_closed.jpg',
+  'KT3-SERIES': '/assets/catalog/packaging/prod_pkg_kt3_closed.jpg',
+  'KT4': '/assets/catalog/packaging/prod_pkg_kt4_closed.jpg',
+  'KT4-SERIES': '/assets/catalog/packaging/prod_pkg_kt4_closed.jpg',
+  'KT5': '/assets/catalog/packaging/prod_pkg_kt5_closed.jpg',
+  'KT5-SERIES': '/assets/catalog/packaging/prod_pkg_kt5_closed.jpg',
+  'KT6': '/assets/catalog/packaging/prod_pkg_kt6_closed.jpg',
+  'KT6-SERIES': '/assets/catalog/packaging/prod_pkg_kt6_closed.jpg',
+  'KT7': '/assets/catalog/packaging/prod_pkg_kt7_closed.jpg',
+  'KT7-SERIES': '/assets/catalog/packaging/prod_pkg_kt7_closed.jpg',
+  'KT8': '/assets/catalog/packaging/prod_pkg_kt8_closed.jpg',
+  'KT8-SERIES': '/assets/catalog/packaging/prod_pkg_kt8_closed.jpg',
+  'KT9': '/assets/catalog/packaging/prod_pkg_kt9_closed.jpg',
+  'KT9-SERIES': '/assets/catalog/packaging/prod_pkg_kt9_closed.jpg',
+  'KT10': '/assets/catalog/packaging/prod_pkg_kt10_closed.jpg',
+  'KT10-SERIES': '/assets/catalog/packaging/prod_pkg_kt10_closed.jpg',
+  'KT11': '/assets/catalog/packaging/prod_pkg_kt11_closed.jpg',
+  'KT11-SERIES': '/assets/catalog/packaging/prod_pkg_kt11_closed.jpg',
+  'KT12': '/assets/catalog/packaging/prod_pkg_kt12_closed.jpg',
+  'KT12-SERIES': '/assets/catalog/packaging/prod_pkg_kt12_closed.jpg',
+  'KT13': '/assets/catalog/packaging/prod_pkg_kt13_closed.jpg',
+  'KT13-SERIES': '/assets/catalog/packaging/prod_pkg_kt13_closed.jpg',
+  'KT14': '/assets/catalog/packaging/prod_pkg_kt14_closed.jpg',
+  'KT14-SERIES': '/assets/catalog/packaging/prod_pkg_kt14_closed.jpg',
+  'KT-CUSTOM': '/assets/catalog/packaging/prod_pkg_kt_custom_hero.jpg',
+  'BAKLAVA-250G': '/assets/catalog/packaging/prod_pkg_baklava_250g_open.jpg',
+  'BAKLAVA-500G': '/assets/catalog/packaging/prod_pkg_baklava_500g_open.jpg',
+  'BAKLAVA-1KG': '/assets/catalog/packaging/prod_pkg_baklava_1000g_open.jpg',
+  'BAKLAVA-1000G': '/assets/catalog/packaging/prod_pkg_baklava_1000g_open.jpg',
+  'BAKLAVA-1500G': '/assets/catalog/packaging/prod_pkg_baklava_1000g_open.jpg',
+  'BAKLAVA-2KG': '/assets/catalog/packaging/prod_pkg_baklava_2000g_open.jpg',
+  'BAKLAVA-2000G': '/assets/catalog/packaging/prod_pkg_baklava_2000g_open.jpg',
+  'BURGER-BOX': '/assets/catalog/packaging/prod_pkg_burger_clamshell.jpg',
+  'SHAWARMA-SOS-BOX': '/assets/catalog/packaging/prod_pkg_shawarma_sauce_box.jpg',
+  'BEZ-CANTA': '/assets/catalog/packaging/prod_pkg_bez_canta.jpg',
+  'PASTA-KUTU': '/assets/catalog/packaging/prod_pkg_pasta_box_closed.jpg',
+  'PASTA-SM': '/assets/catalog/packaging/prod_pkg_pasta_box_closed.jpg',
+  'PASTA-MD': '/assets/catalog/packaging/prod_pkg_pasta_box_closed.jpg',
+  'PASTA-LG': '/assets/catalog/packaging/prod_pkg_pasta_box_closed.jpg',
+  'E-TICARET': '/assets/catalog/packaging/prod_pkg_eticaret_closed.jpg',
+  'AYAKKABI': '/assets/catalog/packaging/prod_pkg_ayakkabi_closed.jpg',
+  'AYAKKAB': '/assets/catalog/packaging/prod_pkg_ayakkabi_closed.jpg',
   'PAPER-BAG': '/assets/catalog/packaging/prod_pkg_karton_canta_vertical.jpg',
+  'CAN1': '/assets/catalog/packaging/prod_pkg_canta_can1.jpg',
+  'CAN1-SERIES': '/assets/catalog/packaging/prod_pkg_canta_can1.jpg',
+  'CAN2': '/assets/catalog/packaging/prod_pkg_canta_can2.jpg',
+  'CAN2-SERIES': '/assets/catalog/packaging/prod_pkg_canta_can2.jpg',
   'CAN3': '/assets/catalog/packaging/prod_pkg_karton_canta_vertical.jpg',
   'CAN3-SERIES': '/assets/catalog/packaging/prod_pkg_karton_canta_vertical.jpg',
+  'CAN4': '/assets/catalog/packaging/prod_pkg_canta_can4.jpg',
+  'CAN4-SERIES': '/assets/catalog/packaging/prod_pkg_canta_can4.jpg',
+  'CAN5': '/assets/catalog/packaging/prod_pkg_canta_can5.jpg',
+  'CAN5-SERIES': '/assets/catalog/packaging/prod_pkg_canta_can5.jpg',
+  'CAN6': '/assets/catalog/packaging/prod_pkg_canta_can6.jpg',
+  'CAN6-SERIES': '/assets/catalog/packaging/prod_pkg_canta_can6.jpg',
+  'CAN7': '/assets/catalog/packaging/prod_pkg_canta_can7.jpg',
+  'CAN7-SERIES': '/assets/catalog/packaging/prod_pkg_canta_can7.jpg',
+  'CAN8': '/assets/catalog/packaging/prod_pkg_canta_can8.jpg',
+  'CAN8-SERIES': '/assets/catalog/packaging/prod_pkg_canta_can8.jpg',
+  'CAN9': '/assets/catalog/packaging/prod_pkg_canta_can9.jpg',
+  'CAN9-SERIES': '/assets/catalog/packaging/prod_pkg_canta_can9.jpg',
+  'CAN10': '/assets/catalog/packaging/prod_pkg_canta_can10.jpg',
+  'CAN10-SERIES': '/assets/catalog/packaging/prod_pkg_canta_can10.jpg',
+  'CAN11': '/assets/catalog/packaging/prod_pkg_canta_can11.jpg',
+  'CAN11-SERIES': '/assets/catalog/packaging/prod_pkg_canta_can11.jpg',
+  'CAN12': '/assets/catalog/packaging/prod_pkg_canta_can12.jpg',
+  'CAN12-SERIES': '/assets/catalog/packaging/prod_pkg_canta_can12.jpg',
+  'CAN13': '/assets/catalog/packaging/prod_pkg_canta_can13.jpg',
+  'CAN13-SERIES': '/assets/catalog/packaging/prod_pkg_canta_can13.jpg',
+  'CAN14': '/assets/catalog/packaging/prod_pkg_canta_can14.jpg',
+  'CAN14-SERIES': '/assets/catalog/packaging/prod_pkg_canta_can14.jpg',
+  'CAN15': '/assets/catalog/packaging/prod_pkg_canta_can15.jpg',
+  'CAN15-SERIES': '/assets/catalog/packaging/prod_pkg_canta_can15.jpg',
   'CAN16': '/assets/catalog/packaging/prod_pkg_karton_canta_horizontal.jpg',
   'CAN16-SERIES': '/assets/catalog/packaging/prod_pkg_karton_canta_horizontal.jpg',
+  'CAN17': '/assets/catalog/packaging/prod_pkg_canta_can17.jpg',
+  'CAN17-SERIES': '/assets/catalog/packaging/prod_pkg_canta_can17.jpg',
+  'CAN18': '/assets/catalog/packaging/prod_pkg_canta_can18.jpg',
+  'CAN18-SERIES': '/assets/catalog/packaging/prod_pkg_canta_can18.jpg',
+  'CAN19': '/assets/catalog/packaging/prod_pkg_canta_can19.jpg',
+  'CAN19-SERIES': '/assets/catalog/packaging/prod_pkg_canta_can19.jpg',
+  'CAN20': '/assets/catalog/packaging/prod_pkg_canta_can20.jpg',
+  'CAN20-SERIES': '/assets/catalog/packaging/prod_pkg_canta_can20.jpg',
   // Umbrella 4: Batch 4 — Shipping Mailers, Nylon Retail Bags, Coffee Doypack, Tissue Paper & Packing Tape
   'KARGO-POSETI': '/assets/catalog/packaging/prod_pkg_kargo_poseti.jpg',
   'POSET-NY': '/assets/catalog/packaging/prod_pkg_nylon_poset.jpg',
@@ -666,6 +785,95 @@ export const PRODUCT_EXACT_PHOTOS_BY_ID: Record<string, string> = {
   'MIC-WIRELESS': '/assets/catalog/photo/prod_photo_wireless_mic.jpg',
   'MEM-SERIES': '/assets/catalog/photo/prod_photo_sd_card.jpg',
   'USB-SERIES': '/assets/catalog/photo/prod_photo_usb_flash.jpg',
+  // Cat 26: خدمات التركيب والتطبيق الميداني (13/13 = 100% COMPLETE — Official ALAA REKLAM Uniforms)
+  'SERV-KESIF': '/assets/catalog/services/prod_serv_kesif_v2.jpg',
+  'SERV-TAB-STD': '/assets/catalog/services/prod_serv_tab_std_v2.jpg',
+  'SERV-TAB-CRANE': '/assets/catalog/services/prod_serv_tab_crane_v2.jpg',
+  'SERV-TAB-COMP': '/assets/catalog/services/prod_serv_tab_comp_v2.jpg',
+  'SERV-MAINT': '/assets/catalog/services/prod_serv_maint.jpg',
+  'SERV-SOKUM': '/assets/catalog/services/prod_serv_sokum.jpg',
+  'SERV-VINIL-YUZ': '/assets/catalog/services/prod_serv_vinil_yuz.jpg',
+  'SERV-FOL-M2': '/assets/catalog/services/prod_serv_fol_m2.jpg',
+  'SERV-CAM-FILM': '/assets/catalog/services/prod_serv_cam_film.jpg',
+  'SERV-WALL': '/assets/catalog/services/prod_serv_wall.jpg',
+  'SERV-CAR-PART': '/assets/catalog/services/prod_serv_car_part.jpg',
+  'SERV-DEC-M2': '/assets/catalog/services/prod_serv_dec_m2.jpg',
+  'SERV-DEC-TV': '/assets/catalog/services/prod_serv_dec_tv.jpg',
+  // Cat 13 Completion (12/12 = 100% COMPLETE!)
+  'MOBI-R50': '/assets/catalog/print/prod_stamp_mobi_r50.jpg',
+  // Cat 11 Completion (13/13 = 100% COMPLETE!)
+  '8X10CM-E': '/assets/catalog/print/prod_sticker_8x10_coffee.jpg',
+  '10X17CM-E': '/assets/catalog/print/prod_sticker_10x17_gallon.jpg',
+  'EA3': '/assets/catalog/print/prod_sticker_ea3_poster.jpg',
+  // Cat 9 Completion (31/31 = 100% COMPLETE!)
+  '1HA6-1GA6': '/assets/catalog/print/prod_card_a6_thankyou.jpg',
+  '1HA6 / 1GA6': '/assets/catalog/print/prod_card_a6_thankyou.jpg',
+  '1HA6': '/assets/catalog/print/prod_card_a6_thankyou.jpg',
+  'HANG-TAG': '/assets/catalog/print/prod_card_hang_tag.jpg',
+  'MNA-MN-ATRM': '/assets/catalog/print/prod_card_mna_office.jpg',
+  'MNA / MN / ATRM': '/assets/catalog/print/prod_card_mna_office.jpg',
+  'MNA': '/assets/catalog/print/prod_card_mna_office.jpg',
+  'NFC': '/assets/catalog/print/prod_card_nfc_smart.jpg',
+  'NSK-SLFZTY': '/assets/catalog/print/prod_card_nsk_cafe.jpg',
+  'NSK / SLFZTY': '/assets/catalog/print/prod_card_nsk_cafe.jpg',
+  'NSK': '/assets/catalog/print/prod_card_nsk_cafe.jpg',
+  // Cat 40: مكعبات ودفاتر الملاحظات (14/14 = 100% COMPLETE!)
+  '500-SERIES': '/assets/catalog/print/prod_note_cube_500.jpg',
+  'NOTLUK-B31': '/assets/catalog/print/prod_note_stand_b31.jpg',
+  'NOTLUK / B31': '/assets/catalog/print/prod_note_stand_b31.jpg',
+  'NOTLUK': '/assets/catalog/print/prod_note_stand_b31.jpg',
+  'B31': '/assets/catalog/print/prod_note_stand_b31.jpg',
+  'B1-B7': '/assets/catalog/print/prod_note_spiral_a6_top.jpg',
+  'B1 / B7': '/assets/catalog/print/prod_note_spiral_a6_top.jpg',
+  'B1': '/assets/catalog/print/prod_note_spiral_a6_top.jpg',
+  'B2-500': '/assets/catalog/print/prod_note_spiral_a6_side.jpg',
+  'B2': '/assets/catalog/print/prod_note_spiral_a6_side.jpg',
+  'B6-B11-SERIES': '/assets/catalog/print/prod_note_spiral_a5_corp.jpg',
+  'B6 / B11': '/assets/catalog/print/prod_note_spiral_a5_corp.jpg',
+  'NOTE-SPIRAL-B11': '/assets/catalog/print/prod_note_spiral_a5_conf.jpg',
+  'NOTE-SPIRAL / B11': '/assets/catalog/print/prod_note_spiral_a5_conf.jpg',
+  'NOTE-SPIRAL': '/assets/catalog/print/prod_note_spiral_a5_conf.jpg',
+  'B15': '/assets/catalog/print/prod_note_spiral_a4_train.jpg',
+  'B16-B19-SERIES': '/assets/catalog/print/prod_note_amcilt_a6.jpg',
+  'B16 / B19': '/assets/catalog/print/prod_note_amcilt_a6.jpg',
+  'B20-B23-SERIES': '/assets/catalog/print/prod_note_amcilt_a5.jpg',
+  'B20 / B23': '/assets/catalog/print/prod_note_amcilt_a5.jpg',
+  'B27': '/assets/catalog/print/prod_note_amcilt_a4.jpg',
+  'B28-B34-1000': '/assets/catalog/print/prod_note_pad_a6_glued.jpg',
+  'B28 / B34': '/assets/catalog/print/prod_note_pad_a6_glued.jpg',
+  'B29-B35-SERIES': '/assets/catalog/print/prod_note_pad_a5_glued.jpg',
+  'B29 / B35': '/assets/catalog/print/prod_note_pad_a5_glued.jpg',
+  'B36': '/assets/catalog/print/prod_note_pad_a4_glued.jpg',
+  // Cat 16: منتجات وخدمات السيارات (7/12)
+  'YAG1': '/assets/catalog/print/prod_oil_card_yag1.jpg',
+  'YAG2': '/assets/catalog/print/prod_oil_card_yag2_kemer.jpg',
+  'YAG2-KEMER': '/assets/catalog/print/prod_oil_card_yag2_kemer.jpg',
+  'YAG2-BIDON': '/assets/catalog/print/prod_oil_card_yag2_bidon.jpg',
+  'YAG3': '/assets/catalog/print/prod_oil_card_yag3_kemer.jpg',
+  'YAG3-KEMER': '/assets/catalog/print/prod_oil_card_yag3_kemer.jpg',
+  'YAG3-BIDON': '/assets/catalog/print/prod_oil_card_yag3_bidon.jpg',
+  'YAG4': '/assets/catalog/print/prod_oil_card_6x10_m01.jpg',
+  'YAG4-M1': '/assets/catalog/print/prod_oil_card_6x10_m01.jpg',
+  'YAG4-M2': '/assets/catalog/print/prod_oil_card_6x10_m02.jpg',
+  'YAG4-M3': '/assets/catalog/print/prod_oil_card_6x10_m03.jpg',
+  'YAG4-M4': '/assets/catalog/print/prod_oil_card_6x10_m04.jpg',
+  'YAG4-M5': '/assets/catalog/print/prod_oil_card_6x10_m05.jpg',
+  'YAG4-M6': '/assets/catalog/print/prod_oil_card_6x10_m06.jpg',
+  'YAG4-M7': '/assets/catalog/print/prod_oil_card_6x10_m07.jpg',
+  'YAG4-M8': '/assets/catalog/print/prod_oil_card_6x10_m08.jpg',
+  'YAG4-M9': '/assets/catalog/print/prod_oil_card_6x10_m09.jpg',
+  'YAG4-M10': '/assets/catalog/print/prod_oil_card_6x10_m10.jpg',
+  'YAG5': '/assets/catalog/print/prod_oil_card_6x10_m06.jpg',
+  'YAG5-M1': '/assets/catalog/print/prod_oil_card_6x10_m01.jpg',
+  'YAG5-M2': '/assets/catalog/print/prod_oil_card_6x10_m02.jpg',
+  'YAG5-M3': '/assets/catalog/print/prod_oil_card_6x10_m03.jpg',
+  'YAG5-M4': '/assets/catalog/print/prod_oil_card_6x10_m04.jpg',
+  'YAG5-M5': '/assets/catalog/print/prod_oil_card_6x10_m05.jpg',
+  'YAG5-M6': '/assets/catalog/print/prod_oil_card_6x10_m06.jpg',
+  'YAG5-M7': '/assets/catalog/print/prod_oil_card_6x10_m07.jpg',
+  'YAG5-M8': '/assets/catalog/print/prod_oil_card_6x10_m08.jpg',
+  'YAG5-M9': '/assets/catalog/print/prod_oil_card_6x10_m09.jpg',
+  'YAG5-M10': '/assets/catalog/print/prod_oil_card_6x10_m10.jpg',
 };
 
 // Zero shared category fallback images! Every unphotographed product displays the clean "بانتظار رفع صورة المنتج" placeholder so the owner can see at a glance which exact products have their real 1-to-1 photo and which still need to be generated.
@@ -991,9 +1199,9 @@ function resolveVariantBrandedPhotoInternal(
     /^KT\d+(-SERIES)?$/.test(prodIdKey) ||
     /^KT\d+(-SERIES)?$/.test(prodSkuKey)
   ) {
-    if (varIdKey === 'KT2') return '/assets/catalog/packaging/prod_pkg_kt_small.jpg';
-    if (varIdKey === 'KT4') return '/assets/catalog/packaging/prod_pkg_kt_medium.jpg';
-    if (varIdKey === 'KT11') return '/assets/catalog/packaging/prod_pkg_kt_large.jpg';
+    if (varIdKey === 'KT2') return '/assets/catalog/packaging/prod_pkg_kt2_closed.jpg';
+    if (varIdKey === 'KT4') return '/assets/catalog/packaging/prod_pkg_kt4_closed.jpg';
+    if (varIdKey === 'KT11') return '/assets/catalog/packaging/prod_pkg_kt11_closed.jpg';
   }
 
   // Custom Boxes (BOX-CUSTOM): match distinct physical box types per variant
@@ -1024,6 +1232,104 @@ function resolveVariantBrandedPhotoInternal(
     if (varIdKey === 'S3' || varIdKey === 'CAN3') {
       return '/assets/catalog/packaging/prod_pkg_karton_canta_vertical.jpg';
     }
+  }
+
+  // Oil Change Card YAG2 (Özel Kesim 5x8 cm): 2 dedicated die-cut model shapes
+  if (prodIdKey === 'YAG2' || prodSkuKey.startsWith('YAG2')) {
+    if (
+      varIdKey === 'YAG2-BIDON' ||
+      labelText.includes('bidon') ||
+      labelText.includes('عبوة') ||
+      labelText.includes('yağ bidonu') ||
+      labelText.includes('2. model') ||
+      labelText.includes('موديل 2')
+    ) {
+      return '/assets/catalog/print/prod_oil_card_yag2_bidon.jpg';
+    }
+    if (
+      varIdKey === 'YAG2-KEMER' ||
+      labelText.includes('kemer') ||
+      labelText.includes('delikli') ||
+      labelText.includes('قوس') ||
+      labelText.includes('حزام') ||
+      labelText.includes('1. model') ||
+      labelText.includes('موديل 1')
+    ) {
+      return '/assets/catalog/print/prod_oil_card_yag2_kemer.jpg';
+    }
+  }
+
+  // Oil Change Card YAG3 (700gr Sıvama Kalın 5x8 cm): 2 dedicated die-cut model shapes
+  if (prodIdKey === 'YAG3' || prodSkuKey.startsWith('YAG3')) {
+    if (
+      varIdKey === 'YAG3-BIDON' ||
+      labelText.includes('bidon') ||
+      labelText.includes('عبوة') ||
+      labelText.includes('yağ bidonu') ||
+      labelText.includes('2. model') ||
+      labelText.includes('موديل 2')
+    ) {
+      return '/assets/catalog/print/prod_oil_card_yag3_bidon.jpg';
+    }
+    if (
+      varIdKey === 'YAG3-KEMER' ||
+      labelText.includes('kemer') ||
+      labelText.includes('delikli') ||
+      labelText.includes('قوس') ||
+      labelText.includes('حزام') ||
+      labelText.includes('1. model') ||
+      labelText.includes('موديل 1')
+    ) {
+      return '/assets/catalog/print/prod_oil_card_yag3_kemer.jpg';
+    }
+  }
+
+  // Oil Change Cards YAG4 (350gr) & YAG5 (700gr) — 6x10 cm, 10 shared die-cut model shapes (M1..M10)
+  if (
+    prodIdKey === 'YAG4' ||
+    prodSkuKey.startsWith('YAG4') ||
+    prodIdKey === 'YAG5' ||
+    prodSkuKey.startsWith('YAG5')
+  ) {
+    const idModelMatch = varIdKey.match(/-M(10|[1-9])$/);
+    if (idModelMatch) {
+      const idxStr = String(Number(idModelMatch[1])).padStart(2, '0');
+      return `/assets/catalog/print/prod_oil_card_6x10_m${idxStr}.jpg`;
+    }
+    const labelModelMatch = labelText.match(/(?:موديل|model)\s*(10|[1-9])\b|\b(10|[1-9])\.\s*model\b/i);
+    const matchedNum = labelModelMatch?.[1] || labelModelMatch?.[2];
+    if (matchedNum) {
+      const idxStr = String(Number(matchedNum)).padStart(2, '0');
+      return `/assets/catalog/print/prod_oil_card_6x10_m${idxStr}.jpg`;
+    }
+    if (labelText.includes('كبسولة') || labelText.includes('kapsül') || labelText.includes('capsule')) {
+      return '/assets/catalog/print/prod_oil_card_6x10_m10.jpg';
+    }
+    if (labelText.includes('كلاسيك') || labelText.includes('klasik')) {
+      return '/assets/catalog/print/prod_oil_card_6x10_m09.jpg';
+    }
+    if (labelText.includes('انسيابي') || labelText.includes('düz kemer') || labelText.includes('smooth arch')) {
+      return '/assets/catalog/print/prod_oil_card_6x10_m08.jpg';
+    }
+    if (labelText.includes('أفقية') || labelText.includes('yatay') || labelText.includes('10x6')) {
+      return '/assets/catalog/print/prod_oil_card_6x10_m07.jpg';
+    }
+    if (labelText.includes('عبوة') || labelText.includes('bidon')) {
+      return '/assets/catalog/print/prod_oil_card_6x10_m06.jpg';
+    }
+    if (labelText.includes('خطاف') || labelText.includes('kanca') || labelText.includes('hook')) {
+      return '/assets/catalog/print/prod_oil_card_6x10_m05.jpg';
+    }
+    if (labelText.includes('حلقة') || labelText.includes('halka') || labelText.includes('ring')) {
+      return '/assets/catalog/print/prod_oil_card_6x10_m04.jpg';
+    }
+    if (labelText.includes('قبة') || labelText.includes('kubbe') || labelText.includes('dome')) {
+      return '/assets/catalog/print/prod_oil_card_6x10_m03.jpg';
+    }
+    if (labelText.includes('كتف') || labelText.includes('omuz') || labelText.includes('shoulder')) {
+      return '/assets/catalog/print/prod_oil_card_6x10_m02.jpg';
+    }
+    return '/assets/catalog/print/prod_oil_card_6x10_m01.jpg';
   }
 
   return null;
@@ -1099,7 +1405,6 @@ export const PRODUCT_ALAA_HOUSE_PHOTOS_BY_ID: Record<string, string> = {
   'PLEKSI-PLAKALIK': '/assets/catalog/signage/alaa_pleksi_plakalik_laser.jpg',
   'STK-EPOXY-DIN': '/assets/catalog/signage/alaa_stk_epoxy_din_workshop.jpg',
   // Umbrella 1 / Cat 28: طباعة الفلكس والشوادر — Slide 2 UV Print Specimens (paired with Slide 1 Solvent Print)
-  'VINIL-CIN280-SERIES': '/assets/catalog/signage/prod_vinil_cin_280gr_uv.jpg',
   'VINIL-CIN440-SERIES': '/assets/catalog/signage/prod_vinil_cin_440gr_uv.jpg',
   'VINIL-AVR440-SERIES': '/assets/catalog/signage/prod_vinil_avr_440gr_uv.jpg',
   'VINIL-AVR510-SERIES': '/assets/catalog/signage/prod_vinil_avr_510gr_uv.jpg',
@@ -1164,9 +1469,58 @@ export const PRODUCT_ALAA_HOUSE_PHOTOS_BY_ID: Record<string, string> = {
   'DZ1': '/assets/catalog/print/alaa_print_zarf_dz1.jpg',
   'Z1-DZ2': '/assets/catalog/print/alaa_print_zarf_z1.jpg',
   'Z1': '/assets/catalog/print/alaa_print_zarf_z1.jpg',
-  // Umbrella 4: Packaging, Boxes & HoReCa — Official ALAA REKLAM • MATBAA Slide 2 Specimens (excluding table placemats per owner preference)
-  'PIZZA': '/assets/catalog/packaging/alaa_pkg_pizza_box.jpg',
-  'PATATES': '/assets/catalog/packaging/alaa_pkg_burger_fries.jpg',
+  // Umbrella 4: Packaging, Boxes & HoReCa — Slide 2: Matching unfolded flat die-cut folding reference + HoReCa house samples
+  'KT1': '/assets/catalog/packaging/prod_pkg_kt1_flat.jpg',
+  'KT1-SERIES': '/assets/catalog/packaging/prod_pkg_kt1_flat.jpg',
+  'KT2': '/assets/catalog/packaging/prod_pkg_kt2_flat.jpg',
+  'KT2-SERIES': '/assets/catalog/packaging/prod_pkg_kt2_flat.jpg',
+  'KT3': '/assets/catalog/packaging/prod_pkg_kt3_flat.jpg',
+  'KT3-SERIES': '/assets/catalog/packaging/prod_pkg_kt3_flat.jpg',
+  'KT4': '/assets/catalog/packaging/prod_pkg_kt4_flat.jpg',
+  'KT4-SERIES': '/assets/catalog/packaging/prod_pkg_kt4_flat.jpg',
+  'KT5': '/assets/catalog/packaging/prod_pkg_kt5_flat.jpg',
+  'KT5-SERIES': '/assets/catalog/packaging/prod_pkg_kt5_flat.jpg',
+  'KT6': '/assets/catalog/packaging/prod_pkg_kt6_flat.jpg',
+  'KT6-SERIES': '/assets/catalog/packaging/prod_pkg_kt6_flat.jpg',
+  'KT7': '/assets/catalog/packaging/prod_pkg_kt7_flat.jpg',
+  'KT7-SERIES': '/assets/catalog/packaging/prod_pkg_kt7_flat.jpg',
+  'KT8': '/assets/catalog/packaging/prod_pkg_kt8_flat.jpg',
+  'KT8-SERIES': '/assets/catalog/packaging/prod_pkg_kt8_flat.jpg',
+  'KT9': '/assets/catalog/packaging/prod_pkg_kt9_flat.jpg',
+  'KT9-SERIES': '/assets/catalog/packaging/prod_pkg_kt9_flat.jpg',
+  'KT10': '/assets/catalog/packaging/prod_pkg_kt10_flat.jpg',
+  'KT10-SERIES': '/assets/catalog/packaging/prod_pkg_kt10_flat.jpg',
+  'KT11': '/assets/catalog/packaging/prod_pkg_kt11_flat.jpg',
+  'KT11-SERIES': '/assets/catalog/packaging/prod_pkg_kt11_flat.jpg',
+  'KT12': '/assets/catalog/packaging/prod_pkg_kt12_flat.jpg',
+  'KT12-SERIES': '/assets/catalog/packaging/prod_pkg_kt12_flat.jpg',
+  'KT13': '/assets/catalog/packaging/prod_pkg_kt13_flat.jpg',
+  'KT13-SERIES': '/assets/catalog/packaging/prod_pkg_kt13_flat.jpg',
+  'KT14': '/assets/catalog/packaging/prod_pkg_kt14_flat.jpg',
+  'KT14-SERIES': '/assets/catalog/packaging/prod_pkg_kt14_flat.jpg',
+  'AYAKKAB': '/assets/catalog/packaging/prod_pkg_ayakkabi_unfolded.jpg',
+  'AYAKKABI': '/assets/catalog/packaging/prod_pkg_ayakkabi_unfolded.jpg',
+  'E-TICARET': '/assets/catalog/packaging/prod_pkg_eticaret_flat.jpg',
+  'PASTA-KUTU': '/assets/catalog/packaging/prod_pkg_pasta_box_flat.jpg',
+  'PASTA-SM': '/assets/catalog/packaging/prod_pkg_pasta_box_flat.jpg',
+  'PASTA-MD': '/assets/catalog/packaging/prod_pkg_pasta_box_flat.jpg',
+  'PASTA-LG': '/assets/catalog/packaging/prod_pkg_pasta_box_flat.jpg',
+  'PIZZA': '/assets/catalog/packaging/prod_pkg_pizza_box_flat.jpg',
+  'KUTU-PIZZA': '/assets/catalog/packaging/prod_pkg_pizza_box_flat.jpg',
+  'PATATES': '/assets/catalog/packaging/prod_pkg_burger_fries_flat.jpg',
+  'BURGER-FRIES': '/assets/catalog/packaging/prod_pkg_burger_fries_flat.jpg',
+  'KUTU-LOKUM-50': '/assets/catalog/packaging/prod_pkg_mini_lokum_box_flat.jpg',
+  'LOKUM-BOX': '/assets/catalog/packaging/prod_pkg_mini_lokum_box_flat.jpg',
+  'KAHKE': '/assets/catalog/packaging/prod_pkg_kahke_box_flat.jpg',
+  'BURGER-BOX': '/assets/catalog/packaging/prod_pkg_burger_clamshell_flat.jpg',
+  'SHAWARMA-SOS-BOX': '/assets/catalog/packaging/prod_pkg_shawarma_sauce_box_flat.jpg',
+  'BAKLAVA-250G': '/assets/catalog/packaging/prod_pkg_baklava_250g_flat.jpg',
+  'BAKLAVA-500G': '/assets/catalog/packaging/prod_pkg_baklava_500g_flat.jpg',
+  'BAKLAVA-1000G': '/assets/catalog/packaging/prod_pkg_baklava_1000g_flat.jpg',
+  'BAKLAVA-1KG': '/assets/catalog/packaging/prod_pkg_baklava_1000g_flat.jpg',
+  'BAKLAVA-1500G': '/assets/catalog/packaging/prod_pkg_baklava_1000g_flat.jpg',
+  'BAKLAVA-2000G': '/assets/catalog/packaging/prod_pkg_baklava_2000g_flat.jpg',
+  'BAKLAVA-2KG': '/assets/catalog/packaging/prod_pkg_baklava_2000g_flat.jpg',
   'BARDAK': '/assets/catalog/packaging/alaa_pkg_paper_cup.jpg',
   'CUP': '/assets/catalog/packaging/alaa_pkg_paper_cup.jpg',
   'PET-BARDAK': '/assets/catalog/packaging/alaa_pkg_pet_cup.jpg',
@@ -1181,15 +1535,6 @@ export const PRODUCT_ALAA_HOUSE_PHOTOS_BY_ID: Record<string, string> = {
   'STICK-SEKER': '/assets/catalog/packaging/alaa_pkg_stick_sugar.jpg',
   'STICK-SUGAR': '/assets/catalog/packaging/alaa_pkg_stick_sugar.jpg',
   'COASTER': '/assets/catalog/packaging/alaa_pkg_coaster.jpg',
-  'KUTU-LOKUM-50': '/assets/catalog/packaging/alaa_pkg_mini_lokum_box.jpg',
-  'KT2': '/assets/catalog/packaging/alaa_pkg_kt_small.jpg',
-  'KT2-SERIES': '/assets/catalog/packaging/alaa_pkg_kt_small.jpg',
-  'KT4': '/assets/catalog/packaging/alaa_pkg_kt_medium.jpg',
-  'KT4-SERIES': '/assets/catalog/packaging/alaa_pkg_kt_medium.jpg',
-  'BOX-CARTON': '/assets/catalog/packaging/alaa_pkg_kt_medium.jpg',
-  'KT11': '/assets/catalog/packaging/alaa_pkg_kt_large.jpg',
-  'KT11-SERIES': '/assets/catalog/packaging/alaa_pkg_kt_large.jpg',
-  'BOX-CUSTOM': '/assets/catalog/packaging/alaa_pkg_kt_large.jpg',
   'PAPER-BAG': '/assets/catalog/packaging/alaa_pkg_karton_canta_vertical.jpg',
   'CAN3': '/assets/catalog/packaging/alaa_pkg_karton_canta_vertical.jpg',
   'CAN3-SERIES': '/assets/catalog/packaging/alaa_pkg_karton_canta_vertical.jpg',
@@ -1212,7 +1557,7 @@ export function resolveAlaaHouseSamplePhoto(product?: Partial<Product> | null): 
 
   if (Array.isArray(product.images) && product.images.length >= 2) {
     const secondImg = product.images[1];
-    if (secondImg && !isPlaceholderImage(secondImg)) {
+    if (secondImg && !isPlaceholderImage(secondImg) && !isSupersededCatalogImage(secondImg)) {
       return resolveCloudinaryCatalogUrl(secondImg) || secondImg;
     }
   }
@@ -1234,16 +1579,43 @@ export function resolveAlaaHouseSamplePhoto(product?: Partial<Product> | null): 
  * Returns the authentic uploaded product image if present (automatically upgrading local catalog paths to Cloudinary CDN),
  * or the matching official ALAA REKLAM MATBAA studio catalog photograph for its product/category, or the clean SVG fallback.
  */
+const SUPERSEDED_CATALOG_IMAGE_FILES = [
+  '/prod_tex_polo_uniform.jpg',
+  '/prod_tex_chef_uniform.jpg',
+  '/prod_tex_round_tshirt.jpg',
+  '/prod_tex_oxford_shirt.jpg',
+  '/prod_tex_polar_fleece.jpg',
+  '/prod_tex_puffer_vest.jpg',
+  '/prod_vinil_cin_280gr.jpg',
+  '/prod_vinil_cin_280gr_uv.jpg',
+  '/prod_serv_kesif.jpg',
+  '/prod_serv_tab_std.jpg',
+  '/prod_serv_tab_crane.jpg',
+  '/prod_serv_tab_comp.jpg',
+  '/prod_oil_card_yag2.jpg',
+];
+
+function isSupersededCatalogImage(url?: string | null): boolean {
+  if (!url) return false;
+  const clean = url.split('?')[0].trim().toLowerCase();
+  return SUPERSEDED_CATALOG_IMAGE_FILES.some((f) => clean.endsWith(f));
+}
+
 export function getProductDefaultImage(product?: Partial<Product> | null): string {
-  if (product?.image && !isPlaceholderImage(product.image)) {
+  if (product?.image && !isPlaceholderImage(product.image) && !isSupersededCatalogImage(product.image)) {
     return resolveCloudinaryCatalogUrl(product.image) || product.image;
   }
   if (Array.isArray(product?.images)) {
-    const firstReal = product.images.find((u) => u && !isPlaceholderImage(u));
+    const firstReal = product.images.find(
+      (u) => u && !isPlaceholderImage(u) && !isSupersededCatalogImage(u)
+    );
     if (firstReal) return resolveCloudinaryCatalogUrl(firstReal) || firstReal;
   }
   const matched = resolveBrandedCatalogPhoto(product);
   if (matched) return matched;
+  if (product?.image && !isPlaceholderImage(product.image)) {
+    return resolveCloudinaryCatalogUrl(product.image) || product.image;
+  }
   return NO_IMAGE_PLACEHOLDER_SVG;
 }
 

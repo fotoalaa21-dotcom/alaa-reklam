@@ -2,7 +2,7 @@ import React, { useState, useRef, useMemo, useEffect } from 'react';
 import { Lang, Product, User } from '../types';
 import { PRODUCTS_DB, CONTACT_INFO } from '../constants';
 import { semanticSearchProducts } from '../searchUtils';
-import defaultPrintFallbackImg from '../src/assets/images/portfolio_corporate_offset_print_1796293618848.jpg';
+const defaultPrintFallbackImg = 'https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/alaa_reklam/site_assets/portfolio-offset-print.png';
 import {
   Dialog,
   DialogContent,

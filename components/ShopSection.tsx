@@ -8,6 +8,7 @@ import { t, getCategoryName, getProductName } from '../src/utils/translations';
 import { getProductAllCategoryIds } from '../utils/productCategoryUtils';
 import { buildCategoryFoldersAndEntries, CategoryDisplayEntry, ProductSubFolder } from '../utils/productFolderGrouping';
 import { getCategoryUrl, getProductUrl, isModifiedClick } from '../utils/urlRoutes';
+import { semanticSearchProducts } from '../searchUtils';
 
 interface ShopSectionProps {
   lang: Lang;
@@ -22,6 +23,7 @@ interface ShopSectionProps {
   onOpenAISearch?: (q?: string) => void;
   addToCart?: (item: CartItem) => void;
   currentUser?: User | null;
+  isActive?: boolean;
 }
 
 const getGroupName = (group: any, lang: Lang) => {
@@ -57,7 +59,7 @@ const SIDEBAR_SUPER_GROUPS: SidebarSuperGroup[] = [
   {
     id: 'flags',
     umbrellaId: 'umbrella2',
-    nameAr: 'الأعلام',
+    nameAr: 'الأعلام والرايات',
     nameTr: 'Bayraklar',
     nameEn: 'Flags & Feather Banners',
     icon: 'fa-flag',
@@ -66,11 +68,11 @@ const SIDEBAR_SUPER_GROUPS: SidebarSuperGroup[] = [
   {
     id: 'stands',
     umbrellaId: 'umbrella2',
-    nameAr: 'الستاندات',
-    nameTr: 'Stand Sistemleri',
-    nameEn: 'Display Stands',
+    nameAr: 'الستاندات والمجسمات والبالونات',
+    nameTr: 'Stand, Duba & Şişme Modeller',
+    nameEn: 'Stands, Cutouts & Inflatables',
     icon: 'fa-display',
-    catIds: [6, 32, 33],
+    catIds: [6, 32, 33, 34],
   },
 ];
 
@@ -93,6 +95,7 @@ const ShopSection: React.FC<ShopSectionProps> = ({
   onOpenAISearch,
   addToCart,
   currentUser,
+  isActive = true,
 }) => {
   const isAr = lang === 'ar';
   
@@ -132,6 +135,16 @@ const ShopSection: React.FC<ShopSectionProps> = ({
     if (selectedCategory && selectedCategory > 0) {
       const parentUmb = OFFICIAL_UMBRELLAS.find(u => u.catIds.includes(selectedCategory));
       if (parentUmb) return parentUmb.id;
+    }
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      const urlDept = params.get('dept');
+      if (urlDept) return urlDept;
+      const urlCat = Number(params.get('cat'));
+      if (!isNaN(urlCat) && urlCat > 0) {
+        const parentUmb = OFFICIAL_UMBRELLAS.find(u => u.catIds.includes(urlCat));
+        if (parentUmb) return parentUmb.id;
+      }
     }
     return 'all';
   });
@@ -186,9 +199,10 @@ const ShopSection: React.FC<ShopSectionProps> = ({
     return null;
   });
 
-  // Sync activeCat & activeSuperGroupId to URL query params (?cat= / ?group=) for deep linking & sharing
+  // Sync activeCat, selectedDept, activeSuperGroupId & activeSubFolderId to URL query params (only when Shop view is active)
   useEffect(() => {
-    if (typeof window === 'undefined') return;
+    if (typeof window === 'undefined' || !isActive) return;
+    if (window.location.pathname.includes('/product/')) return;
     try {
       const url = new URL(window.location.href);
       if (activeCat > 0) {
@@ -201,9 +215,14 @@ const ShopSection: React.FC<ShopSectionProps> = ({
         url.searchParams.delete('cat');
         url.searchParams.delete('group');
       }
-      window.history.replaceState({}, '', url.pathname + url.search + url.hash);
+      if (selectedDept && selectedDept !== 'all') {
+        url.searchParams.set('dept', selectedDept);
+      } else {
+        url.searchParams.delete('dept');
+      }
+      window.history.replaceState(window.history.state || {}, '', url.pathname + url.search + url.hash);
     } catch (_) {}
-  }, [activeCat, activeSuperGroupId]);
+  }, [activeCat, selectedDept, activeSuperGroupId, isActive]);
 
   // Mobile Collapsible Sidebar State
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState<boolean>(true);
@@ -213,6 +232,13 @@ const ShopSection: React.FC<ShopSectionProps> = ({
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(false);
   const desktopSidebarScrollRef = useRef<HTMLDivElement>(null);
   const mobileSidebarScrollRef = useRef<HTMLDivElement>(null);
+  const clickedInsideSidebarRef = useRef<boolean>(false);
+
+  const scrollToTopIfNeeded = () => {
+    if (typeof window !== 'undefined' && window.scrollY > 180) {
+      window.scrollTo({ top: 0, behavior: 'auto' as ScrollBehavior });
+    }
+  };
 
   // Track viewport breakpoint so we only mount ONE product grid (Mobile OR Desktop, never 660+ cards twice!)
   const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() =>
@@ -287,34 +313,56 @@ const ShopSection: React.FC<ShopSectionProps> = ({
     }
   }, [selectedCategory]);
 
-  // Auto-scroll sidebar internally so the currently active umbrella or category is always visible
+  // Scroll sidebar ONLY when navigation comes from outside the sidebar and the target item is off-screen
   useEffect(() => {
+    if (clickedInsideSidebarRef.current) {
+      clickedInsideSidebarRef.current = false;
+      return;
+    }
+
     const raf = window.requestAnimationFrame(() => {
       const desktopContainer = desktopSidebarScrollRef.current;
       if (desktopContainer) {
         if (activeCat === 0 && selectedDept === 'all' && !activeSuperGroupId) {
-          desktopContainer.scrollTo({ top: 0, behavior: 'smooth' });
+          if (desktopContainer.scrollTop > 0) {
+            desktopContainer.scrollTo({ top: 0, behavior: 'auto' });
+          }
         } else {
-          const selector =
+          const matchingSuperGroup =
             activeCat > 0
-              ? `[data-sidebar-cat="${activeCat}"]`
-              : activeSuperGroupId
-              ? `[data-sidebar-supergroup="${activeSuperGroupId}"]`
-              : `[data-sidebar-umbrella="${selectedDept}"]`;
+              ? SIDEBAR_SUPER_GROUPS.find((sg) => sg.catIds.includes(activeCat))
+              : null;
+          const selector = matchingSuperGroup
+            ? `[data-sidebar-supergroup="${matchingSuperGroup.id}"]`
+            : activeCat > 0
+            ? `[data-sidebar-cat="${activeCat}"]`
+            : activeSuperGroupId
+            ? `[data-sidebar-supergroup="${activeSuperGroupId}"]`
+            : `[data-sidebar-umbrella="${selectedDept}"]`;
           const targetEl = desktopContainer.querySelector<HTMLElement>(selector);
           if (targetEl) {
             const cRect = desktopContainer.getBoundingClientRect();
             const tRect = targetEl.getBoundingClientRect();
-            const targetTop = Math.max(0, tRect.top - cRect.top + desktopContainer.scrollTop - 8);
-            desktopContainer.scrollTo({ top: targetTop, behavior: 'smooth' });
+            const isAlreadyVisible =
+              tRect.top >= cRect.top + 8 && tRect.bottom <= cRect.bottom - 8;
+            if (!isAlreadyVisible) {
+              const targetTop = Math.max(0, tRect.top - cRect.top + desktopContainer.scrollTop - 16);
+              desktopContainer.scrollTo({ top: targetTop, behavior: 'auto' });
+            }
           }
         }
       }
 
       const mobileContainer = mobileSidebarScrollRef.current;
       if (mobileContainer) {
+        const matchingMobileGroup =
+          activeCat > 0
+            ? SIDEBAR_SUPER_GROUPS.find((sg) => sg.catIds.includes(activeCat))
+            : null;
         const mobileKey = activeSuperGroupId
           ? `group-${activeSuperGroupId}`
+          : matchingMobileGroup
+          ? `group-${matchingMobileGroup.id}`
           : String(activeCat);
         const targetMobileEl = mobileContainer.querySelector<HTMLElement>(
           `[data-mobile-sidebar-cat="${mobileKey}"]`
@@ -322,8 +370,12 @@ const ShopSection: React.FC<ShopSectionProps> = ({
         if (targetMobileEl) {
           const cRect = mobileContainer.getBoundingClientRect();
           const tRect = targetMobileEl.getBoundingClientRect();
-          const targetTop = Math.max(0, tRect.top - cRect.top + mobileContainer.scrollTop - 8);
-          mobileContainer.scrollTo({ top: targetTop, behavior: 'smooth' });
+          const isAlreadyVisible =
+            tRect.top >= cRect.top + 8 && tRect.bottom <= cRect.bottom - 8;
+          if (!isAlreadyVisible) {
+            const targetTop = Math.max(0, tRect.top - cRect.top + mobileContainer.scrollTop - 12);
+            mobileContainer.scrollTo({ top: targetTop, behavior: 'auto' });
+          }
         }
       }
     });
@@ -405,10 +457,7 @@ const ShopSection: React.FC<ShopSectionProps> = ({
     }
 
     if (debouncedSearchQuery.trim()) {
-      const q = debouncedSearchQuery.trim().toLowerCase();
-      products = products.filter(p => 
-        (p.nameAr + ' ' + p.nameTr + ' ' + (p.descAr || '') + ' ' + (p.keywords || '') + ' ' + (p.sku || '') + ' ' + (p.subCatName || '')).toLowerCase().includes(q)
-      );
+      return semanticSearchProducts(debouncedSearchQuery, lang, undefined, products);
     }
 
     // Build official tree sequence map (Umbrella 1 -> 7, then exact category order within each umbrella)
@@ -450,9 +499,10 @@ const ShopSection: React.FC<ShopSectionProps> = ({
     return null;
   });
 
-  // Sync activeSubFolderId to URL query param (?folder=) so right-click "Open link in new tab" works for folders
+  // Sync activeSubFolderId to URL query param (?folder=) so right-click "Open link in new tab" and browser Back work for folders
   useEffect(() => {
-    if (typeof window === 'undefined') return;
+    if (typeof window === 'undefined' || !isActive) return;
+    if (window.location.pathname.includes('/product/')) return;
     try {
       const url = new URL(window.location.href);
       if (activeSubFolderId) {
@@ -460,9 +510,15 @@ const ShopSection: React.FC<ShopSectionProps> = ({
       } else {
         url.searchParams.delete('folder');
       }
-      window.history.replaceState({}, '', url.pathname + url.search + url.hash);
+      window.history.replaceState(window.history.state || {}, '', url.pathname + url.search + url.hash);
     } catch (_) {}
-  }, [activeSubFolderId]);
+  }, [activeSubFolderId, isActive]);
+
+  // Keep refs of current activeCat / selectedDept for accurate popstate diffing
+  const activeCatRef = useRef<number>(activeCat);
+  activeCatRef.current = activeCat;
+  const selectedDeptRef = useRef<string>(selectedDept);
+  selectedDeptRef.current = selectedDept;
 
   // Reset sub-folder whenever active category or top department changes (unless directly navigating to a target sub-folder)
   const initialMountRef = React.useRef(true);
@@ -475,11 +531,53 @@ const ShopSection: React.FC<ShopSectionProps> = ({
     if (pendingSubFolderRef.current !== null) {
       const targetFolder = pendingSubFolderRef.current;
       pendingSubFolderRef.current = null;
-      setActiveSubFolderId(targetFolder);
+      setActiveSubFolderId(targetFolder || null);
       return;
     }
     setActiveSubFolderId(null);
   }, [activeCat, selectedDept]);
+
+  // Restore exact category/dept/folder state on browser Back/Forward (popstate)
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleShopPopState = () => {
+      if (window.location.pathname.includes('/product/')) return;
+      const params = new URLSearchParams(window.location.search);
+      const urlFolder = params.get('folder') || null;
+      const urlCat = Number(params.get('cat'));
+      const urlGroup = params.get('group');
+      const urlDept = params.get('dept');
+
+      let nextCat = 0;
+      let nextDept = urlDept || 'all';
+      let nextGroup: SuperGroupId | null = null;
+
+      if (!isNaN(urlCat) && urlCat > 0 && CATEGORIES.some(c => c.id === urlCat)) {
+        nextCat = urlCat;
+        const parentUmb = OFFICIAL_UMBRELLAS.find(u => u.catIds.includes(urlCat));
+        if (!urlDept && parentUmb) nextDept = parentUmb.id;
+      } else if (urlGroup === 'flags' || urlGroup === 'stands') {
+        nextCat = 0;
+        nextGroup = urlGroup;
+      }
+
+      const willCatOrDeptChange =
+        nextCat !== activeCatRef.current || nextDept !== selectedDeptRef.current;
+
+      if (willCatOrDeptChange) {
+        pendingSubFolderRef.current = urlFolder || '';
+      } else {
+        pendingSubFolderRef.current = null;
+        setActiveSubFolderId(urlFolder);
+      }
+
+      setActiveCat(nextCat);
+      setSelectedDept(nextDept);
+      setActiveSuperGroupId(nextGroup);
+    };
+    window.addEventListener('popstate', handleShopPopState);
+    return () => window.removeEventListener('popstate', handleShopPopState);
+  }, []);
 
   // Precompute direct sub-folders for single-category umbrellas (e.g. Umbrella 8: Photography/Video/Albums -> Cat 24)
   // so the sidebar displays the 4 real sub-sections directly under the umbrella header instead of a duplicate identical folder row.
@@ -686,11 +784,17 @@ const ShopSection: React.FC<ShopSectionProps> = ({
         {/* MAIN LAYOUT SPLIT (Desktop vs Mobile) */}
         <div className="flex flex-col md:flex-row items-start gap-4 md:gap-6 mt-1 sm:mt-2">
           
-          {/* DESKTOP CATEGORIES SIDEBAR (7 Official Umbrellas & 41 Sub-Categories) */}
-          <aside className={`hidden md:block transition-all duration-200 ease-out shrink-0 sticky top-24 z-10 ${
-            isSidebarCollapsed ? 'w-20' : 'w-72 lg:w-80'
-          }`}>
-            <div className="bg-white border border-zinc-200/90 rounded-2xl p-3 flex flex-col max-h-[calc(100vh-120px)] overflow-hidden">
+          {/* DESKTOP CATEGORIES SIDEBAR (7 Official Umbrellas & Consolidated Groups) */}
+          <aside
+            className={`hidden md:block transition-[width] duration-200 ease-out shrink-0 sticky z-10 ${
+              isSidebarCollapsed ? 'w-20' : 'w-72 lg:w-80'
+            }`}
+            style={{ top: 'calc(var(--header-height, 132px) + 12px)' }}
+          >
+            <div
+              className="bg-white border border-zinc-200/90 rounded-2xl p-3 flex flex-col overflow-hidden"
+              style={{ maxHeight: 'calc(100vh - var(--header-height, 132px) - 24px)' }}
+            >
               
               {/* Clean Editorial Sidebar Header & Collapse Toggle */}
               <div className="flex items-center justify-between pb-3 mb-2 border-b border-zinc-100 px-1.5 pt-0.5">
@@ -718,7 +822,8 @@ const ShopSection: React.FC<ShopSectionProps> = ({
               {/* Grouped Category Items List */}
               <div
                 ref={desktopSidebarScrollRef}
-                className="flex flex-col gap-2 overflow-y-auto custom-scrollbar flex-1 pe-1 py-1"
+                className="flex flex-col gap-2 overflow-y-auto overscroll-contain custom-scrollbar flex-1 pe-1 py-1"
+                style={{ scrollbarGutter: 'stable' }}
               >
                 {/* "All Products" Top Link */}
                 <a
@@ -726,14 +831,15 @@ const ShopSection: React.FC<ShopSectionProps> = ({
                   onClick={(e) => {
                     if (isModifiedClick(e)) return;
                     e.preventDefault();
+                    clickedInsideSidebarRef.current = true;
                     setSelectedDept('all');
                     setActiveCat(0);
                     setActiveSuperGroupId(null);
                     setActiveSubFolderId(null);
                     setSelectedCategory?.(0);
-                    window.scrollTo({ top: 0, left: 0, behavior: 'instant' as ScrollBehavior });
+                    scrollToTopIfNeeded();
                   }}
-                  className={`group w-full relative transition-all duration-200 flex items-center rounded-2xl cursor-pointer no-underline ${
+                  className={`group w-full relative transition-colors duration-150 flex items-center rounded-2xl cursor-pointer no-underline ${
                     isSidebarCollapsed ? 'justify-center p-2.5' : 'justify-start px-3 py-2.5'
                   } ${
                     activeCat === 0 && selectedDept === 'all' && !activeSuperGroupId
@@ -776,12 +882,12 @@ const ShopSection: React.FC<ShopSectionProps> = ({
                     <div
                       key={umb.id}
                       data-sidebar-umbrella={umb.id}
-                      className={`space-y-1 transition-colors ${
+                      className={`space-y-1 rounded-2xl p-1.5 border transition-colors ${
                         isUmbrellaActive
-                          ? 'bg-orange-50/45 border border-orange-200/80 rounded-2xl p-1.5'
+                          ? 'bg-orange-50/45 border-orange-200/80'
                           : isUmbrellaSelected
-                          ? 'border-t border-orange-200/70 pt-2 first:border-none first:pt-0'
-                          : 'border-t border-slate-100 pt-2 first:border-none first:pt-0'
+                          ? 'bg-slate-50/50 border-orange-200/50'
+                          : 'border-transparent border-t-slate-100/90'
                       }`}
                     >
                       {/* Main Category Section Header */}
@@ -791,12 +897,13 @@ const ShopSection: React.FC<ShopSectionProps> = ({
                           onClick={(e) => {
                             if (isModifiedClick(e)) return;
                             e.preventDefault();
+                            clickedInsideSidebarRef.current = true;
                             setSelectedDept(umb.id);
                             setActiveCat(isFlattenedSingleUmbrella ? singleCat!.id : 0);
                             setActiveSuperGroupId(null);
                             setActiveSubFolderId(null);
                             setSelectedCategory?.(isFlattenedSingleUmbrella ? singleCat!.id : -umb.umbrellaId);
-                            window.scrollTo({ top: 0, left: 0, behavior: 'instant' as ScrollBehavior });
+                            scrollToTopIfNeeded();
                           }}
                           className={`w-full text-start px-2.5 py-2 rounded-xl text-[11px] font-black transition flex items-center justify-between gap-2 cursor-pointer no-underline ${
                             isUmbrellaActive
@@ -829,6 +936,7 @@ const ShopSection: React.FC<ShopSectionProps> = ({
                                 onClick={(e) => {
                                   if (isModifiedClick(e)) return;
                                   e.preventDefault();
+                                  clickedInsideSidebarRef.current = true;
                                   const nextFolderId = isSubActive ? null : folder.id;
                                   if (activeCat !== singleCat.id || selectedDept !== umb.id) {
                                     pendingSubFolderRef.current = nextFolderId;
@@ -838,7 +946,7 @@ const ShopSection: React.FC<ShopSectionProps> = ({
                                   setSelectedCategory?.(singleCat.id);
                                   setActiveCat(singleCat.id);
                                   setActiveSubFolderId(nextFolderId);
-                                  window.scrollTo({ top: 0, left: 0, behavior: 'instant' as ScrollBehavior });
+                                  scrollToTopIfNeeded();
                                 }}
                                 className={`group w-full relative transition-all duration-200 flex items-center rounded-xl cursor-pointer no-underline ${
                                   isSidebarCollapsed
@@ -891,31 +999,34 @@ const ShopSection: React.FC<ShopSectionProps> = ({
                             }
                             emittedSuperGroups.add(parentSuperGroup.id);
                             const childCats = subCats.filter((c) => parentSuperGroup.catIds.includes(c.id));
-                            const isSuperActive = activeCat === 0 && activeSuperGroupId === parentSuperGroup.id;
-                            const hasActiveChild = childCats.some((c) => c.id === activeCat);
-                            const isSuperExpanded = isSuperActive || hasActiveChild;
+                            const isSuperActive =
+                              (activeCat === 0 && activeSuperGroupId === parentSuperGroup.id) ||
+                              childCats.some((c) => c.id === activeCat);
+                            const superGroupCount = PRODUCTS_DB.filter((p) =>
+                              getProductAllCategoryIds(p).some((cid) => parentSuperGroup.catIds.includes(cid))
+                            ).length;
 
                             return (
-                              <div key={`sg-${parentSuperGroup.id}`} data-sidebar-supergroup={parentSuperGroup.id} className="space-y-1">
+                              <div key={`sg-${parentSuperGroup.id}`} data-sidebar-supergroup={parentSuperGroup.id}>
                                 <button
                                   type="button"
                                   onClick={() => {
+                                    clickedInsideSidebarRef.current = true;
                                     setSelectedDept(umb.id);
                                     setActiveCat(0);
                                     setActiveSuperGroupId(parentSuperGroup.id);
                                     setActiveSubFolderId(null);
-                                    window.scrollTo({ top: 0, left: 0, behavior: 'instant' as ScrollBehavior });
+                                    setSelectedCategory?.(null);
+                                    scrollToTopIfNeeded();
                                   }}
-                                  className={`group w-full relative transition-all duration-200 flex items-center rounded-xl cursor-pointer ${
+                                  className={`group w-full relative transition-colors duration-150 flex items-center rounded-xl cursor-pointer ${
                                     isSidebarCollapsed
                                       ? 'justify-center p-2'
-                                      : 'justify-between px-2.5 py-2'
+                                      : 'justify-between px-2.5 py-2 gap-1.5'
                                   } ${
                                     isSuperActive
                                       ? 'bg-orange-50 text-orange-950 font-black shadow-2xs border border-orange-200/80'
-                                      : hasActiveChild
-                                      ? 'bg-orange-50/60 text-orange-900 font-black border border-orange-200/50'
-                                      : 'text-slate-700 font-bold hover:bg-slate-100/80 hover:text-slate-900'
+                                      : 'text-slate-700 font-bold hover:bg-slate-100/80 hover:text-slate-900 border border-transparent'
                                   }`}
                                   title={getSuperGroupLabel(parentSuperGroup, lang)}
                                 >
@@ -926,8 +1037,8 @@ const ShopSection: React.FC<ShopSectionProps> = ({
                                   )}
 
                                   <div className="flex items-center gap-2 min-w-0">
-                                    <div className={`w-6 h-6 rounded-lg flex items-center justify-center text-[11px] transition-all duration-200 shrink-0 ${
-                                      isSuperActive || hasActiveChild
+                                    <div className={`w-6 h-6 rounded-lg flex items-center justify-center text-[11px] transition-colors duration-150 shrink-0 ${
+                                      isSuperActive
                                         ? 'bg-orange-500 text-white shadow-2xs'
                                         : 'bg-slate-100 text-slate-500 group-hover:bg-slate-200 group-hover:text-slate-800'
                                     }`}>
@@ -941,55 +1052,14 @@ const ShopSection: React.FC<ShopSectionProps> = ({
                                     )}
                                   </div>
 
-                                  {!isSidebarCollapsed && (
-                                    <i className={`fas ${
-                                      isSuperExpanded ? 'fa-chevron-down text-orange-500' : (isAr ? 'fa-chevron-left text-slate-400' : 'fa-chevron-right text-slate-400')
-                                    } text-[9px] shrink-0 ms-1`}></i>
+                                  {!isSidebarCollapsed && superGroupCount > 0 && (
+                                    <span className={`text-[9.5px] px-1.5 py-0.5 rounded-md font-black shrink-0 ${
+                                      isSuperActive ? 'bg-orange-500 text-white' : 'bg-slate-100 text-slate-600'
+                                    }`}>
+                                      {superGroupCount}
+                                    </span>
                                   )}
                                 </button>
-
-                                {/* Nested Flag / Stand Sub-Categories inside Unified Parent Folder */}
-                                {isSuperExpanded && !isSidebarCollapsed && (
-                                  <div className="ms-3 ps-2.5 border-s-2 border-orange-200/80 space-y-1 py-1">
-                                    {childCats.map((child) => {
-                                      const isChildActive = child.id === activeCat;
-                                      const childCount = categoryProductCounts[child.id] || 0;
-                                      return (
-                                        <a
-                                          key={child.id}
-                                          data-sidebar-cat={child.id}
-                                          href={getCategoryUrl(child.id, lang)}
-                                          onClick={(e) => {
-                                            if (isModifiedClick(e)) return;
-                                            e.preventDefault();
-                                            setSelectedDept(umb.id);
-                                            setActiveSuperGroupId(null);
-                                            setActiveSubFolderId(null);
-                                            setSelectedCategory?.(child.id);
-                                            setActiveCat(child.id);
-                                            window.scrollTo({ top: 0, left: 0, behavior: 'instant' as ScrollBehavior });
-                                          }}
-                                          className={`w-full text-start px-2 py-1.5 rounded-lg text-[10.5px] transition flex items-center justify-between gap-1.5 cursor-pointer no-underline ${
-                                            isChildActive
-                                              ? 'bg-orange-500 text-white font-black shadow-2xs'
-                                              : 'bg-orange-50/40 hover:bg-orange-100/60 text-slate-700 font-bold'
-                                          }`}
-                                          title={getCategoryName(child, lang)}
-                                        >
-                                          <span className="flex items-center gap-1.5 min-w-0">
-                                            <i className={`fas ${child.icon || 'fa-folder'} text-[9.5px] shrink-0 ${isChildActive ? 'text-amber-200' : 'text-orange-500'}`}></i>
-                                            <span className="truncate">{getCategoryName(child, lang)}</span>
-                                          </span>
-                                          {childCount > 0 && (
-                                            <span className={`text-[9.5px] px-1.5 py-0.5 rounded-md font-black shrink-0 ${isChildActive ? 'bg-white/20 text-white' : 'bg-white text-orange-600'}`}>
-                                              {childCount}
-                                            </span>
-                                          )}
-                                        </a>
-                                      );
-                                    })}
-                                  </div>
-                                )}
                               </div>
                             );
                           }
@@ -1002,6 +1072,7 @@ const ShopSection: React.FC<ShopSectionProps> = ({
                                 onClick={(e) => {
                                   if (isModifiedClick(e)) return;
                                   e.preventDefault();
+                                  clickedInsideSidebarRef.current = true;
                                   setSelectedDept(umb.id);
                                   setActiveSuperGroupId(null);
                                   setSelectedCategory?.(cat.id);
@@ -1010,7 +1081,7 @@ const ShopSection: React.FC<ShopSectionProps> = ({
                                   } else {
                                     setActiveCat(cat.id);
                                   }
-                                  window.scrollTo({ top: 0, left: 0, behavior: 'instant' as ScrollBehavior });
+                                  scrollToTopIfNeeded();
                                 }}
                                 className={`group w-full relative transition-all duration-200 flex items-center rounded-xl cursor-pointer no-underline ${
                                   isSidebarCollapsed
@@ -1060,8 +1131,9 @@ const ShopSection: React.FC<ShopSectionProps> = ({
                                         onClick={(e) => {
                                           if (isModifiedClick(e)) return;
                                           e.preventDefault();
+                                          clickedInsideSidebarRef.current = true;
                                           setActiveSubFolderId(isSubActive ? null : folder.id);
-                                          window.scrollTo({ top: 0, left: 0, behavior: 'instant' as ScrollBehavior });
+                                          scrollToTopIfNeeded();
                                         }}
                                         className={`w-full text-start px-2 py-1.5 rounded-lg text-[10.5px] transition flex items-center justify-between gap-1.5 cursor-pointer no-underline ${
                                           isSubActive
@@ -1099,8 +1171,9 @@ const ShopSection: React.FC<ShopSectionProps> = ({
                                         onClick={(e) => {
                                           if (isModifiedClick(e)) return;
                                           e.preventDefault();
+                                          clickedInsideSidebarRef.current = true;
                                           setActiveSubFolderId(isSubActive ? null : singleId);
-                                          window.scrollTo({ top: 0, left: 0, behavior: 'instant' as ScrollBehavior });
+                                          scrollToTopIfNeeded();
                                         }}
                                         className={`w-full text-start px-2 py-1.5 rounded-lg text-[10.5px] transition flex items-center justify-between gap-1.5 cursor-pointer no-underline ${
                                           isSubActive
@@ -1138,7 +1211,7 @@ const ShopSection: React.FC<ShopSectionProps> = ({
                 {/* VERTICAL SIDEBAR MENU WITH COLLAPSIBLE SLIDE & ICONS */}
                 <div
                   ref={mobileSidebarScrollRef}
-                  className={`bg-slate-50/95 border-e border-slate-200/80 overflow-y-auto custom-scrollbar shrink-0 py-1 transition-all duration-300 ease-in-out ${
+                  className={`bg-slate-50/95 border-e border-slate-200/80 overflow-y-auto overscroll-contain custom-scrollbar shrink-0 py-1 transition-all duration-300 ease-in-out ${
                     isMobileSidebarOpen ? 'w-24 sm:w-28 opacity-100' : 'w-0 opacity-0 border-none overflow-hidden'
                   }`}
                 >
@@ -1171,6 +1244,7 @@ const ShopSection: React.FC<ShopSectionProps> = ({
                             type="button"
                             data-mobile-sidebar-cat={`group-${sg.id}`}
                             onClick={() => {
+                              clickedInsideSidebarRef.current = true;
                               setSelectedDept(sg.umbrellaId);
                               setActiveCat(0);
                               setActiveSuperGroupId(sg.id);
@@ -1210,6 +1284,7 @@ const ShopSection: React.FC<ShopSectionProps> = ({
                           onClick={(e) => {
                             if (isModifiedClick(e)) return;
                             e.preventDefault();
+                            clickedInsideSidebarRef.current = true;
                             setActiveCat(cat.id);
                             setActiveSuperGroupId(null);
                             setActiveSubFolderId(null);
@@ -1309,13 +1384,68 @@ const ShopSection: React.FC<ShopSectionProps> = ({
                       </div>
                     );
                   })()}
+                  {activeCat === 14 && (() => {
+                    const customKtProd = PRODUCTS_DB.find(
+                      (p) => String(p.sku || p.id || '').toUpperCase() === 'KT-CUSTOM'
+                    );
+                    if (!customKtProd) return null;
+                    return (
+                      <div className="mb-4 bg-slate-900 text-white rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-sm border border-slate-800">
+                        <div className="flex items-start gap-3 min-w-0">
+                          <div className="w-10 h-10 rounded-xl bg-orange-500 text-white flex items-center justify-center shrink-0">
+                            <i className="fas fa-ruler-combined text-base"></i>
+                          </div>
+                          <div className="min-w-0 text-start">
+                            <div className="text-xs sm:text-sm font-black text-white">
+                              {isAr
+                                ? 'تفصيل علبة منتجات بمقاسك الخاص'
+                                : lang === 'en'
+                                  ? 'Custom Box Size Calculator'
+                                  : 'Özel Ölçü Kutu Hesaplayıcı'}
+                            </div>
+                            <p className="text-[11px] sm:text-xs text-slate-300 mt-0.5 leading-relaxed">
+                              {isAr
+                                ? 'أدخل أبعاد علبتك (مسكّرة أو مفرودة قبل التجميع) واحصل على السعر الفوري لأي مقاس تحتاجه مباشرة.'
+                                : 'Kutu ölçünüzü (kapalı veya açık) girin ve istediğiniz her ölçü için anında fiyat alın.'}
+                            </p>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => onOpenModal(customKtProd)}
+                          className="shrink-0 px-4 py-2.5 rounded-xl bg-orange-500 hover:bg-orange-600 active:bg-orange-700 text-white text-xs font-black transition cursor-pointer flex items-center justify-center gap-2"
+                        >
+                          <i className="fas fa-calculator"></i>
+                          {isAr ? 'احسب مقاس علبتك الآن' : lang === 'en' ? 'Calculate Custom Box' : 'Kutu Ölçünü Hesapla'}
+                        </button>
+                      </div>
+                    );
+                  })()}
                   {activeCategoryProducts.length === 0 ? (
-                    <div className="bg-white rounded-2xl border border-slate-200/80 p-8 text-center my-6 w-full">
-                      <i className="fas fa-boxes-packing text-3xl text-slate-300 mb-2 block"></i>
-                      <p className="text-xs font-bold text-slate-600">
-                        {lang === 'ar' ? 'لا توجد منتجات حالياً في هذا القسم.' : lang === 'en' ? 'No products found in this category.' : 'Bu kategoride henüz ürün bulunmamaktadır.'}
-                      </p>
-                    </div>
+                    activeCat === 45 ? (
+                      <div className="bg-amber-50/70 rounded-2xl border border-amber-200/80 p-8 text-center my-6 w-full space-y-2">
+                        <i className="fas fa-moon text-3xl text-amber-500 mb-1 block"></i>
+                        <p className="text-sm font-black text-slate-900">
+                          {lang === 'ar'
+                            ? 'قريباً — تجهيز تشكيلة مستلزمات وهدايا رمضان المبارك'
+                            : lang === 'en'
+                            ? 'Coming Soon — Ramadan Supplies & Gifts Collection'
+                            : 'Yakında — Ramazan Malzemeleri ve Hediyelikler Hazırlanıyor'}
+                        </p>
+                        <p className="text-xs font-medium text-slate-600">
+                          {lang === 'ar'
+                            ? 'نعمل حالياً على إضافة علب الهدايا الرمضانية، الفوانيس، التوزيعات والأطقم المطبوعة الخاصة بالشركات والأفراد.'
+                            : 'Ramazan hediye kutuları ve özel baskılı ürünler yakında eklenecektir.'}
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="bg-white rounded-2xl border border-slate-200/80 p-8 text-center my-6 w-full">
+                        <i className="fas fa-boxes-packing text-3xl text-slate-300 mb-2 block"></i>
+                        <p className="text-xs font-bold text-slate-600">
+                          {lang === 'ar' ? 'لا توجد منتجات حالياً في هذا القسم.' : lang === 'en' ? 'No products found in this category.' : 'Bu kategoride henüz ürün bulunmamaktadır.'}
+                        </p>
+                      </div>
+                    )
                   ) : activeSubFolder ? (
                     <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 sm:gap-3.5 pb-6">
                       {activeSubFolder.products.map((product) => (
@@ -1365,6 +1495,65 @@ const ShopSection: React.FC<ShopSectionProps> = ({
           {!isMobileViewport && (
             <section className="hidden md:block flex-1 w-full min-w-0" aria-label={getCategoryName(activeCategoryObj, lang)}>
 
+              {/* Desktop Quick-Filter Bar for Unified Super-Groups (Flags / Stands + Cutouts + Balloons) */}
+              {(() => {
+                const desktopSuperGroup =
+                  activeSuperGroup ||
+                  SIDEBAR_SUPER_GROUPS.find((g) => g.catIds.includes(activeCat)) ||
+                  null;
+                if (!desktopSuperGroup) return null;
+                const childCats = CATEGORIES.filter((c) => desktopSuperGroup.catIds.includes(c.id));
+                return (
+                  <div className="flex flex-wrap items-center gap-2 bg-white border border-zinc-200/80 rounded-2xl p-2.5 mb-4">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        clickedInsideSidebarRef.current = true;
+                        setActiveCat(0);
+                        setActiveSuperGroupId(desktopSuperGroup.id);
+                        setActiveSubFolderId(null);
+                      }}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-black whitespace-nowrap cursor-pointer transition ${
+                        activeCat === 0 && activeSuperGroupId === desktopSuperGroup.id
+                          ? 'bg-orange-500 text-white shadow-2xs'
+                          : 'bg-slate-100 text-slate-700 hover:bg-orange-50 hover:text-orange-700'
+                      }`}
+                    >
+                      {isAr ? `الكل (${getSuperGroupLabel(desktopSuperGroup, lang)})` : `Tümü (${getSuperGroupLabel(desktopSuperGroup, lang)})`}
+                    </button>
+                    {childCats.map((c) => {
+                      const count = categoryProductCounts[c.id] || 0;
+                      return (
+                        <button
+                          key={c.id}
+                          type="button"
+                          onClick={() => {
+                            clickedInsideSidebarRef.current = true;
+                            setActiveSuperGroupId(null);
+                            setActiveSubFolderId(null);
+                            setActiveCat(c.id);
+                          }}
+                          className={`px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap cursor-pointer transition flex items-center gap-1.5 ${
+                            activeCat === c.id
+                              ? 'bg-orange-500 text-white font-black shadow-2xs'
+                              : 'bg-slate-100 text-slate-700 hover:bg-orange-50 hover:text-orange-700'
+                          }`}
+                        >
+                          <span>{getCategoryName(c, lang)}</span>
+                          {count > 0 && (
+                            <span className={`text-[10px] font-mono px-1.5 py-0.2 rounded ${
+                              activeCat === c.id ? 'bg-white/20 text-white' : 'bg-white text-orange-600'
+                            }`}>
+                              {count}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                );
+              })()}
+
               {/* WEB/DESKTOP RICH GRID */}
               {activeSubFolder ? (
                 <div className={`grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 ${isSidebarCollapsed ? 'xl:grid-cols-5 2xl:grid-cols-6' : 'xl:grid-cols-4 2xl:grid-cols-5'} gap-4 md:gap-5 pb-16`}>
@@ -1407,12 +1596,30 @@ const ShopSection: React.FC<ShopSectionProps> = ({
 
               {/* Empty State */}
               {activeCategoryProducts.length === 0 && (
-                <div className="bg-white rounded-2xl border border-slate-200/80 p-8 text-center my-6">
-                  <i className="fas fa-search text-3xl text-slate-300 mb-2 block"></i>
-                  <p className="text-xs font-bold text-slate-600">
-                    {lang === 'ar' ? 'لم يتم العثور على منتجات في هذا القسم.' : lang === 'en' ? 'No products found in this category.' : 'Bu kategoride ürün bulunamadı.'}
-                  </p>
-                </div>
+                activeCat === 45 ? (
+                  <div className="bg-amber-50/70 rounded-2xl border border-amber-200/80 p-10 text-center my-6 space-y-2">
+                    <i className="fas fa-moon text-4xl text-amber-500 mb-2 block"></i>
+                    <p className="text-sm font-black text-slate-900">
+                      {lang === 'ar'
+                        ? 'قريباً — تجهيز تشكيلة مستلزمات وهدايا رمضان المبارك'
+                        : lang === 'en'
+                        ? 'Coming Soon — Ramadan Supplies & Gifts Collection'
+                        : 'Yakında — Ramazan Malzemeleri ve Hediyelikler Hazırlanıyor'}
+                    </p>
+                    <p className="text-xs font-medium text-slate-600 max-w-lg mx-auto">
+                      {lang === 'ar'
+                        ? 'نعمل حالياً على إضافة علب الهدايا الرمضانية، الفوانيس، التوزيعات والأطقم المطبوعة الخاصة بالشركات والأفراد.'
+                        : 'Ramazan hediye kutuları ve özel baskılı ürünler yakında eklenecektir.'}
+                    </p>
+                  </div>
+                ) : (
+                  <div className="bg-white rounded-2xl border border-slate-200/80 p-8 text-center my-6">
+                    <i className="fas fa-search text-3xl text-slate-300 mb-2 block"></i>
+                    <p className="text-xs font-bold text-slate-600">
+                      {lang === 'ar' ? 'لم يتم العثور على منتجات في هذا القسم.' : lang === 'en' ? 'No products found in this category.' : 'Bu kategoride ürün bulunamadı.'}
+                    </p>
+                  </div>
+                )
               )}
 
             </section>

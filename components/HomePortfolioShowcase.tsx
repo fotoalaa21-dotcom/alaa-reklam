@@ -37,8 +37,11 @@ export const HomePortfolioShowcase: React.FC<HomePortfolioShowcaseProps> = ({ la
   }, []);
 
   const items = useMemo<PortfolioItem[]>(() => {
-    // 1. Prioritize real uploaded items from Firestore 'portfolio' collection
-    if (liveItems.length > 0) return liveItems;
+    // 1. Prioritize real featured items from Firestore 'portfolio' collection (fallback to all live items if none flagged)
+    if (liveItems.length > 0) {
+      const featuredItems = liveItems.filter((it) => Boolean(it?.featured));
+      return featuredItems.length > 0 ? featuredItems : liveItems;
+    }
 
     // 2. Fallback to custom CMS items only if portfolio collection was emptied
     const cmsItems = Array.isArray(siteConfig?.portfolio?.items)

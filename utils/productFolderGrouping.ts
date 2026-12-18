@@ -173,60 +173,7 @@ const PRODUCT_FAMILY_RULES: FamilyMatchRule[] = [
     },
   },
 
-  // --- Cat 26: خدمات التركيب والتطبيق الميداني (3 مجلدات معتمدة للـ 13 خدمة SERV-) ---
-  {
-    id: 'install-signage-maintenance-folder',
-    titleAr: 'تركيب وصيانة الآرمات واللوحات',
-    titleTr: 'Tabela, Kutu Harf ve Cephe Montaj / Bakım',
-    subtitleAr: 'المعاينة الميدانية بالليزر، تركيب الآرمات بالونش وبدون ونش، حروف بارزة وكومبوزيت، صيانة، فك، وشد الفلكس',
-    subtitleTr: 'Yerinde keşif, vinçli/vinçsiz tabela montajı, kompozit/harf montajı, bakım, söküm ve vinil germe',
-    icon: 'fa-screwdriver-wrench',
-    match: (p, activeCat) => {
-      if (!hasCat(p, activeCat, [26])) return false;
-      const sku = String(p.sku || p.id || '').toUpperCase();
-      if (/^SERV-(KESIF|TAB-STD|TAB-CRANE|TAB-COMP|MAINT|SOKUM|VINIL-YUZ)$/.test(sku)) return true;
-      const sub = String(p.subCatName || '').toLowerCase();
-      if (sub.includes('تركيب وصيانة الآرمات')) return true;
-      if (sub.includes('لصق الفينيل والبلور') || sub.includes('تركيب الديكورات الداخلية')) return false;
-      const txt = `${p.nameAr || ''} ${p.nameTr || ''} ${sub}`.toLowerCase();
-      return /معاينة|آرم|ارم|لوح|حروف|صيانة|كومبوزيت|ونش|فك|فلكس|keşif|tabela|harf|bakım|tamir|söküm|vinil\s*germe/.test(txt);
-    },
-  },
-  {
-    id: 'install-vinyl-wallpaper-car-folder',
-    titleAr: 'لصق الفينيل والبلور وورق الجدران وتغليف السيارات',
-    titleTr: 'Cam Folyo, Cam Filmi, Duvar Kağıdı ve Araç Uygulama',
-    subtitleAr: 'لصق الفينيل والستيكر على الزجاج، أفلام التظليل الفيميه والكوملاما، ورق الجدران 3D، وستيكر السيارات',
-    subtitleTr: 'Vitrin folyo kaplama, cam filmi/kumlama, 3D duvar kağıdı ve araç sticker montaj işçiliği',
-    icon: 'fa-paint-roller',
-    match: (p, activeCat) => {
-      if (!hasCat(p, activeCat, [26])) return false;
-      const sku = String(p.sku || p.id || '').toUpperCase();
-      if (/^SERV-(FOL-M2|CAM-FILM|WALL|CAR-PART)$/.test(sku)) return true;
-      const sub = String(p.subCatName || '').toLowerCase();
-      if (sub.includes('لصق الفينيل والبلور') || sub.includes('تغليف السيارات')) return true;
-      if (sub.includes('تركيب وصيانة الآرمات') || sub.includes('تركيب الديكورات الداخلية')) return false;
-      const txt = `${p.nameAr || ''} ${p.nameTr || ''} ${sub}`.toLowerCase();
-      return /فينيل|ستيكر|فيميه|كوملاما|تظليل|ورق\s*جدران|سيار|folyo|cam\s*film|kumlama|duvar\s*kağıdı|araç/.test(txt);
-    },
-  },
-  {
-    id: 'install-interior-decor-folder',
-    titleAr: 'تركيب الديكورات الداخلية والستاندات',
-    titleTr: 'İç Mekan Dekorasyon, Panel ve TV Ünitesi Montajı',
-    subtitleAr: 'تركيب ألواح بديل الرخام وبديل الخشب بالمتر المربع وتركيب خلفيات شاشات التلفزيون مع الليد المخفي',
-    subtitleTr: 'Mermerit/ahşap duvar paneli montajı ve gizli LED TV ünitesi uygulama paketleri',
-    icon: 'fa-couch',
-    match: (p, activeCat) => {
-      if (!hasCat(p, activeCat, [26])) return false;
-      const sku = String(p.sku || p.id || '').toUpperCase();
-      if (/^SERV-(DEC-M2|DEC-TV)$/.test(sku)) return true;
-      const sub = String(p.subCatName || '').toLowerCase();
-      if (sub.includes('تركيب الديكورات الداخلية') || sub.includes('الديكورات الداخلية والستاندات')) return true;
-      const txt = `${p.nameAr || ''} ${p.nameTr || ''} ${sub}`.toLowerCase();
-      return /بديل\s*الرخام|بديل\s*خشب|خلفي(?:ة|ات)\s*التلفزيون|ديكور(?:ات)?\s*داخلي|panel\s*montaj|tv\s*ünitesi/.test(txt);
-    },
-  },
+  // Cat 26 (خدمات التركيب والتطبيق الميداني) is unified directly under its main category (no sub-folder splits)
 
   // ============================================================================
   // المظلة 2: ستاندات العرض والرايات الإعلانية (Umbrella 2)
@@ -668,88 +615,7 @@ const PRODUCT_FAMILY_RULES: FamilyMatchRule[] = [
     },
   },
 
-  // --- Cat 18: هدايا ترويجية ومكتبية ---
-  {
-    id: 'promo-pens-folder',
-    titleAr: 'أقلام الدعاية المطبوعة والمحفورة بالليزر',
-    titleTr: 'Logolu Promosyon Plastik, Metal ve VIP Kalemler',
-    subtitleAr: 'أقلام دعاية بلاستيكية ومعدنية وأقلام تاتش بحفر ليزر أو طباعة UV للشركات والمعارض',
-    subtitleTr: 'UV baskılı plastik kalemler ve lazer kazımalı metal/dokunmatik VIP kalemler',
-    icon: 'fa-pen-clip',
-    match: (p, activeCat) => {
-      if (!hasCat(p, activeCat, [18])) return false;
-      const txt = `${p.nameAr || ''} ${p.nameTr || ''} ${p.subCatName || ''} ${p.sku || ''}`.toLowerCase();
-      return /قلم|أقلام|اقلام|kalem/.test(txt);
-    },
-  },
-  {
-    id: 'promo-keychains-lighters-folder',
-    titleAr: 'ميداليات المفاتيح والولاعات والفتاحات الدعائية',
-    titleTr: 'Promosyon Anahtarlık, Çakmak ve Açacak Magnetler',
-    subtitleAr: 'ميداليات معدن وجلد وإيبوكسي، ولاعات مطبوعة، وفتاحات زجاجات بمغناطيس للبراد',
-    subtitleTr: 'Metal/deri/damla anahtarlıklar, baskılı çakmaklar ve magnetli kapak açacakları',
-    icon: 'fa-key',
-    match: (p, activeCat) => {
-      if (!hasCat(p, activeCat, [18])) return false;
-      const txt = `${p.nameAr || ''} ${p.nameTr || ''} ${p.subCatName || ''} ${p.sku || ''}`.toLowerCase();
-      return /ميدالي|ولاع|قداح|فتاح|فلاش[ةه]|ذاكر[ةه]|باور\s*بانك|anahtarlık|çakmak|açacak|usb|powerbank/.test(txt);
-    },
-  },
-  {
-    id: 'promo-lanyards-badges-folder',
-    titleAr: 'حبال التعليق والباجات وأوشحة التخرج والدبابيس',
-    titleTr: 'Boyun İpi (Lanyard), Buton Rozet ve Tören Kuşakları',
-    subtitleAr: 'حبال تعليق البطاقات المطبوعة، دبابيس الصدر المعدنية للمؤتمرات، وأوشحة التخرج والافتتاح',
-    subtitleTr: 'Baskılı yaka kartı ipleri, iğneli buton rozetler ve saten mezuniyet kuşakları',
-    icon: 'fa-id-badge',
-    match: (p, activeCat) => {
-      if (!hasCat(p, activeCat, [18])) return false;
-      const txt = `${p.nameAr || ''} ${p.nameTr || ''} ${p.subCatName || ''} ${p.sku || ''}`.toLowerCase();
-      return /حبل\s*تعليق|حبال\s*تعليق|سبيب|دبابيس|دبوس|بروش|وشاح|أوشح|اوشح|تخرج|boyun\s*ipi|lanyard|rozet|kuşak/.test(txt);
-    },
-  },
-  {
-    id: 'promo-office-vip-folder',
-    titleAr: 'الأجندات والثيرموس وساعات الحائط والهدايا المكتبية VIP',
-    titleTr: 'Ajanda, Dijital Termos, Duvar Saati ve VIP Ofis Setleri',
-    subtitleAr: 'أجندات جلدية سنوية، ثيرموس حراري ديجيتال، ساعات حائط دعائية، وأطقم مكاتب فاخرة',
-    subtitleTr: 'Deri ajandalar, dereceli çelik termoslar, duvar saatleri ve kurumsal hediye setleri',
-    icon: 'fa-briefcase',
-    match: (p, activeCat) => {
-      if (!hasCat(p, activeCat, [18])) return false;
-      const txt = `${p.nameAr || ''} ${p.nameTr || ''} ${p.subCatName || ''} ${p.sku || ''}`.toLowerCase();
-      if (/قلم|أقلام|اقلام|kalem|ميدالي|ولاع|قداح|فتاح|anahtarlık|çakmak|açacak|حبل\s*تعليق|حبال\s*تعليق|دبابيس|وشاح|أوشح|boyun\s*ipi|rozet|kuşak/.test(txt)) return false;
-      return /أجند|اجند|ترمس|ثيرموس|حافظ[ةه]\s*حرار|ساع[ةه]|طقم|مظل[ةه]|شمسية|ستاند\s*اسم|ajanda|termos|saat|set|şemsiye|isimlik/.test(txt);
-    },
-  },
-
-  // --- Cat 19: الطباعة الحرارية والهدايا الشخصية ---
-  {
-    id: 'sublimation-mugs-cups-folder',
-    titleAr: 'الأكواب السيراميك والسحرية وفناجين القهوة المطبوعة',
-    titleTr: 'Baskılı Seramik Kupa, Sihirli Kupa ve Kahve Fincanları',
-    subtitleAr: 'طباعة حرارية عالية الدقة على الأكواب البيضاء والملونة والسحرية ومجات السفر',
-    subtitleTr: 'Kişiye ve kuruma özel beyaz, renkli, sihirli kupa ve termos bardak baskı',
-    icon: 'fa-mug-hot',
-    match: (p, activeCat) => {
-      if (!hasCat(p, activeCat, [19])) return false;
-      const txt = `${p.nameAr || ''} ${p.nameTr || ''} ${p.subCatName || ''} ${p.sku || ''}`.toLowerCase();
-      return /كوب|أكواب|اكواب|مج|فنجان|فناجين|مطري[ةه]|زمزمي[ةه]|kupa|fincan|matara/.test(txt);
-    },
-  },
-  {
-    id: 'sublimation-textiles-gifts-folder',
-    titleAr: 'الوسائد والمفارش والهدايا التذكارية المطبوعة',
-    titleTr: 'Fotoğraflı Yastık, Puzzle, Taş/Cam Çerçeve ve Hediyelikler',
-    subtitleAr: 'طباعة الصور والشعارات على الوسائد، أغطية الطاولات، كفرات الجوال، البازل، والصخور',
-    subtitleTr: 'Yastık, masa örtüsü, telefon kılıfı, puzzle, doğal taş ve ayna üzerine baskı',
-    icon: 'fa-wand-magic-sparkles',
-    match: (p, activeCat) => {
-      if (!hasCat(p, activeCat, [19])) return false;
-      const txt = `${p.nameAr || ''} ${p.nameTr || ''} ${p.subCatName || ''} ${p.sku || ''}`.toLowerCase();
-      return !/كوب|أكواب|اكواب|مج|فنجان|فناجين|مطري[ةه]|زمزمي[ةه]|kupa|fincan|matara/.test(txt);
-    },
-  },
+  // --- Cat 18 (هدايا ترويجية ومكتبية) & Cat 19 (الطباعة الحرارية والهدايا الشخصية): موحدة مباشرة بدون مجلدات فرعية ---
 ];
 
 const getProductStartingPrice = (p: Product): number => {
@@ -795,8 +661,7 @@ const RULE_CATEGORY_MAP: Record<string, number[]> = {
   'wallpaper-folder': [7],
   'canvas-folder': [7],
   'posters-billboard-folder': [7],
-  'install-signage-maintenance-folder': [26],
-  'install-vinyl-decor-folder': [26],
+  // Cat 26 is unified directly under its main category (no sub-folder splits)
 
   // Umbrella 2 categories are unified directly under their main category (no sub-folder splits)
 
@@ -831,16 +696,11 @@ const RULE_CATEGORY_MAP: Record<string, number[]> = {
   'apparel-aprons-hospitality-folder': [17],
   'apparel-vests-workwear-folder': [17],
   'apparel-caps-hats-folder': [17],
-  'promo-pens-folder': [18],
-  'promo-keychains-lighters-folder': [18],
-  'promo-lanyards-badges-folder': [18],
-  'promo-office-vip-folder': [18],
-  'sublimation-mugs-cups-folder': [19],
-  'sublimation-textiles-gifts-folder': [19],
+  // Cat 18 (هدايا ترويجية ومكتبية), Cat 19 (الطباعة الحرارية والهدايا الشخصية), Cat 20 (منتجات الخشب والليزر), Cat 21 (تجهيزات الأفراح والمناسبات), Cat 22 (فنون الريزين والإيبوكسي) are unified directly under their main category
 };
 
 // Categories where all products are unified as a single group directly inside the category without sub-folder splits
-const UNIFIED_SINGLE_GROUP_CATEGORY_IDS = new Set<number>([1, 2, 8, 28, 5, 29, 30, 31, 6, 32, 33, 34, 11, 12, 13, 23, 27, 35, 36, 38]);
+const UNIFIED_SINGLE_GROUP_CATEGORY_IDS = new Set<number>([1, 2, 8, 26, 28, 5, 29, 30, 31, 6, 32, 33, 34, 11, 12, 13, 18, 19, 20, 21, 22, 23, 27, 35, 36, 38, 45]);
 
 /**
  * Extracts an explicit custom sub-folder title from a product's `subCatName` (e.g., `القسم > اسم المجموعة`)
@@ -956,6 +816,7 @@ function resolveEffectiveCustomFolder(catId: number, rawTitle: string): Effectiv
  */
 export function getCuratedSubFoldersForCategory(catId: number): CuratedSubFolderMeta[] {
   const cid = Number(catId);
+  if (UNIFIED_SINGLE_GROUP_CATEGORY_IDS.has(cid)) return [];
   const results: CuratedSubFolderMeta[] = [];
   for (const rule of PRODUCT_FAMILY_RULES) {
     if (!(RULE_CATEGORY_MAP[rule.id] || []).includes(cid)) continue;

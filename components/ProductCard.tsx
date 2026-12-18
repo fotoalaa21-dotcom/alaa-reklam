@@ -9,6 +9,7 @@ import { getProductDisplayOldPrice } from '../utils/productPricingHelper';
 import { ProductPromoBadgesStack } from './ProductPromoBadge';
 import { getProductUrl, isModifiedClick } from '../utils/urlRoutes';
 import { prefetchProductPage } from '../utils/prefetch';
+import { AnimatedHeartIcon, AnimatedCartBagIcon } from './ui/MicroIcons';
 
 interface ProductCardProps {
   product: Product;
@@ -35,6 +36,8 @@ const ProductCard: React.FC<ProductCardProps> = ({
     [product, lang]
   );
   const [justAdded, setJustAdded] = useState(false);
+  const [cartTriggerKey, setCartTriggerKey] = useState(0);
+  const [favBurstKey, setFavBurstKey] = useState(0);
   const { formatPrice } = useCurrency();
   const isAr = lang === 'ar';
 
@@ -102,6 +105,7 @@ const ProductCard: React.FC<ProductCardProps> = ({
         image: productImage,
       });
       setJustAdded(true);
+      setCartTriggerKey((k) => k + 1);
       setTimeout(() => setJustAdded(false), 1500);
     }
   };
@@ -152,12 +156,15 @@ const ProductCard: React.FC<ProductCardProps> = ({
               onClick={(e) => {
                 e.preventDefault();
                 e.stopPropagation();
+                if (!isFavorite) {
+                  setFavBurstKey((k) => k + 1);
+                }
                 toggleFavorite(product.id);
               }}
-              className="absolute top-2.5 end-2.5 w-9 h-9 rounded-full bg-white/92 backdrop-blur-md border border-zinc-200/80 shadow-xs flex items-center justify-center text-zinc-600 hover:text-rose-600 hover:border-rose-200 active:scale-90 transition-all duration-150 z-20 cursor-pointer"
+              className="group/fav absolute top-2.5 end-2.5 w-9 h-9 rounded-full bg-white/92 backdrop-blur-md border border-zinc-200/80 shadow-xs flex items-center justify-center text-zinc-600 hover:text-rose-600 hover:border-rose-200 active:scale-90 transition-all duration-150 z-20 cursor-pointer"
               title={isAr ? 'إضافة للمفضلة' : lang === 'en' ? 'Add to Favorites' : 'Favorilere Ekle'}
             >
-              <i className={`${isFavorite ? 'fas text-rose-500' : 'far text-zinc-600'} fa-heart text-sm`}></i>
+              <AnimatedHeartIcon active={isFavorite} burstKey={favBurstKey} size={16} />
             </button>
           )}
         </div>
@@ -208,14 +215,14 @@ const ProductCard: React.FC<ProductCardProps> = ({
         <button
           type="button"
           onClick={handleCartClick}
-          className={`w-full min-h-[40px] py-2 px-3 rounded-xl border text-xs font-semibold transition-all duration-150 active:scale-[0.98] cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap ${
+          className={`group/btn w-full min-h-[40px] py-2 px-3 rounded-xl border text-xs font-semibold transition-all duration-150 active:scale-[0.98] cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap ${
             justAdded
               ? 'bg-emerald-600 text-white border-emerald-600'
               : 'bg-zinc-50 hover:bg-orange-600 text-zinc-800 hover:text-white border-zinc-200 hover:border-orange-600'
           }`}
           title={isAr ? 'إضافة إلى السلة' : lang === 'en' ? 'Add to Cart' : 'Sepete Ekle'}
         >
-          <i className={`fas ${justAdded ? 'fa-check' : 'fa-shopping-bag'} text-xs`}></i>
+          <AnimatedCartBagIcon checked={justAdded} triggerKey={cartTriggerKey} size={15} />
           <span>
             {justAdded
               ? (isAr ? 'تمت الإضافة' : lang === 'en' ? 'Added' : 'Eklendi')

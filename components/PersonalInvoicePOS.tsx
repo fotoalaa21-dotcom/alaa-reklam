@@ -234,7 +234,7 @@ export const PersonalInvoicePOS: React.FC<PersonalInvoicePOSProps> = ({
       width: w,
       height: h,
       area: w && h ? (w * h) / 10000 : undefined,
-      image: 'https://images.unsplash.com/photo-1572949645841-094f3a9c4c94?auto=format&fit=crop&w=600&q=80',
+      image: 'https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/v1797086706/alaa_reklam/catalog/categories/prod_serv_kesif_v2.jpg',
       note: specsText || undefined
     };
 

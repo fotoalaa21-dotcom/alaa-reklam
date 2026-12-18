@@ -20,6 +20,19 @@ service firebase.storage {
       );
     }
 
+    // Helper: Check if the user is authorized operational/financial order staff
+    // Aligned with firestore.rules orders read roles (excludes viewer, marketing, content_manager)
+    function isOrderStaff() {
+      return request.auth != null && (
+        request.auth.token.admin == true ||
+        (request.auth.token.email == 'fotoalaa21@gmail.com' && request.auth.token.email_verified == true) ||
+        request.auth.token.role in [
+          'super_admin', 'sales', 'designer', 'production',
+          'finance', 'accountant', 'support', 'warehouse', 'cashier'
+        ]
+      );
+    }
+
     // Helper: Verify if user is accessing their own user-scoped directory
     function isOwner(userId) {
       return isAuthenticated() && request.auth.uid == userId;
@@ -31,33 +44,33 @@ service firebase.storage {
       allow write: if false;
     }
 
-    // 2. User personal folder: Strictly private to the owner or authorized staff/admin (Read-only on storage)
+    // 2. User personal folder: Strictly private to the owner or authorized order staff (Read-only on storage)
     match /users/{userId}/{allFiles=**} {
-      allow read: if isOwner(userId) || isAdmin();
+      allow read: if isOwner(userId) || isOrderStaff();
       allow write: if false;
     }
 
-    // 3. Order attachments & print files (Owner or Admin only) (Read-only on storage)
+    // 3. Order attachments & print files (Owner or Order Staff only) (Read-only on storage)
     match /orders/{userId}/{allFiles=**} {
-      allow read: if isOwner(userId) || isAdmin();
+      allow read: if isOwner(userId) || isOrderStaff();
       allow write: if false;
     }
 
-    // 4. Custom design request files (Owner or Admin only) (Read-only on storage)
+    // 4. Custom design request files (Owner or Order Staff only) (Read-only on storage)
     match /design_requests/{userId}/{allFiles=**} {
-      allow read: if isOwner(userId) || isAdmin();
+      allow read: if isOwner(userId) || isOrderStaff();
       allow write: if false;
     }
 
-    // 5. General user uploads (Owner or Admin only) (Read-only on storage)
+    // 5. General user uploads (Owner or Order Staff only) (Read-only on storage)
     match /uploads/{userId}/{allFiles=**} {
-      allow read: if isOwner(userId) || isAdmin();
+      allow read: if isOwner(userId) || isOrderStaff();
       allow write: if false;
     }
 
-    // 6. Admin Design Proofs (Admin only) (Read-only on storage)
+    // 6. Admin Design Proofs (Order Staff only) (Read-only on storage)
     match /design_proofs/{allFiles=**} {
-      allow read: if isAdmin();
+      allow read: if isOrderStaff();
       allow write: if false;
     }
 

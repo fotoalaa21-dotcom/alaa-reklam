@@ -102,6 +102,7 @@ export function hasPermission(user: User | null | undefined, permission: AdminPe
     case 'warehouse':
       return ['orders.read', 'orders.update', 'products.read'].includes(permission);
     case 'finance':
+    case 'accountant':
       return ['finance.read', 'finance.write', 'orders.read'].includes(permission);
     case 'content_manager':
       return ['products.read', 'products.write', 'settings.write'].includes(permission);
@@ -120,20 +121,28 @@ export function canAccessFinance(user: User | null | undefined): boolean {
   if (role === 'viewer' || role === 'cashier' || role === 'sales' || role === 'support' || role === 'content_manager') {
     return false;
   }
-  return role === 'finance' || role === 'super_admin' || user.isAdmin === true;
+  return role === 'finance' || role === 'accountant' || role === 'super_admin' || user.isAdmin === true;
 }
 
 /**
- * 🔒 Rule 2: Support لا يعدّل الطلبات المالية
+ * 🔒 Rule 2: Support / Sales / Cashier لا يعدّل الطلبات المالية
  * Verifies if user can modify financial fields of orders (totalAmount, paymentStatus, paidAmount, discounts, items).
  */
 export function canModifyOrderFinancials(user: User | null | undefined): boolean {
   if (!user) return false;
   const role = (user.role || '').toLowerCase();
-  if (role === 'support' || role === 'viewer' || role === 'content_manager' || !role || role === 'customer') {
+  if (
+    role === 'support' ||
+    role === 'sales' ||
+    role === 'cashier' ||
+    role === 'viewer' ||
+    role === 'content_manager' ||
+    !role ||
+    role === 'customer'
+  ) {
     return false;
   }
-  return role === 'super_admin' || role === 'finance' || user.isAdmin === true;
+  return role === 'super_admin' || role === 'finance' || role === 'accountant' || user.isAdmin === true;
 }
 
 /**
@@ -213,7 +222,7 @@ export function validateCustomerOrderAction(
   attemptedModifications: Record<string, any>
 ): { allowed: boolean; reason?: string } {
   const role = (user?.role || '').toLowerCase();
-  const isStaff = user?.isAdmin || ['super_admin', 'finance', 'sales', 'production', 'support', 'warehouse'].includes(role);
+  const isStaff = user?.isAdmin || ['super_admin', 'finance', 'accountant', 'sales', 'cashier', 'designer', 'production', 'support', 'warehouse'].includes(role);
 
   if (isStaff) {
     return { allowed: true };

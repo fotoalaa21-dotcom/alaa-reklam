@@ -1,5 +1,6 @@
 import { authFetch } from './authFetch';
 import cloudinaryCatalogUrls from './cloudinaryCatalogUrls.json';
+import { compressImageToWebP, compressBase64ToWebP } from './imageCompressor';
 
 const CLOUDINARY_CATALOG_FALLBACK_MAP: Record<string, string> = cloudinaryCatalogUrls as Record<string, string>;
 
@@ -26,7 +27,11 @@ export function getOptimizedImageUrl(
 
   let url = rawUrl.trim();
 
-  if (url.startsWith('/assets/catalog/')) {
+  if (
+    url.startsWith('/assets/catalog/') ||
+    url.startsWith('/assets/portfolio/') ||
+    url.startsWith('/assets/products/')
+  ) {
     const cleanKey = url.split('?')[0].trim();
     const mapped = CLOUDINARY_CATALOG_FALLBACK_MAP[cleanKey];
     if (mapped && mapped.startsWith('https://')) {
@@ -149,7 +154,7 @@ export function normalizeProductStudioImageUrl(rawUrl?: string | null): string {
     if (/^([a-z]_[a-zA-Z0-9_:,-]+\/)/.test(remainder)) {
       remainder = remainder.replace(/^([a-z]_[a-zA-Z0-9_:,-]+\/)/, '');
     }
-    return `${prefix}f_webp,q_auto:best,w_1200,h_1200,c_pad,b_auto/${remainder}`;
+    return `${prefix}f_webp,q_80,w_1200,h_1200,c_pad,b_auto/${remainder}`;
   }
   return url;
 }
@@ -291,7 +296,11 @@ export async function standardizeProductStudioImage(
           } catch (_) {}
         }
 
-        const standardizedDataUrl = canvas.toDataURL('image/jpeg', 0.92);
+        const webpDataUrl = canvas.toDataURL('image/webp', 0.80);
+        const standardizedDataUrl =
+          webpDataUrl && webpDataUrl.startsWith('data:image/webp')
+            ? webpDataUrl
+            : canvas.toDataURL('image/jpeg', 0.80);
         resolve(standardizedDataUrl || dataUrl);
       } catch (_) {
         resolve(dataUrl);
@@ -615,8 +624,19 @@ export async function uploadToCloudinary(
   const filename = studioIdentity
     ? studioIdentity.studioFilename
     : options.filename || (typeof fileOrData === 'object' ? fileOrData.name : `image_${Date.now()}`);
+  const lowerName = String(filename || '').toLowerCase();
+  const isRawPrintExt = /\.(pdf|ai|cdr|svg)$/i.test(lowerName);
+  const isRawPrintMime =
+    typeof fileOrData === 'object' &&
+    Boolean(
+      fileOrData.type &&
+        /pdf|postscript|illustrator|corel|cdr|svg/i.test(fileOrData.type)
+    );
+  const isRawPrintFile = isRawPrintExt || isRawPrintMime;
+
   const shouldStandardizeProductSquare =
-    options.standardizeStudioSquare ?? ( Boolean(studioIdentity) || folder === 'products' || folder === 'catalog');
+    !isRawPrintFile &&
+    (options.standardizeStudioSquare ?? (Boolean(studioIdentity) || folder === 'products' || folder === 'catalog'));
 
   try {
     let imageBase64: string;
@@ -624,14 +644,39 @@ export async function uploadToCloudinary(
     if (shouldStandardizeProductSquare) {
       imageBase64 = await standardizeProductStudioImage(fileOrData, 1200);
     } else if (typeof fileOrData === 'string') {
-      imageBase64 = fileOrData;
+      if (!isRawPrintFile && fileOrData.startsWith('data:image/') && !fileOrData.startsWith('data:image/svg+xml')) {
+        imageBase64 = await compressBase64ToWebP(fileOrData, 1920, 0.80);
+      } else {
+        imageBase64 = fileOrData;
+      }
     } else {
-      // Convert File to base64 data URL
+      // Convert raster images (PNG/JPG/WebP) immediately to lightweight .webp @ 80% quality before cloud upload;
+      // keep raw print artwork files (AI, CDR, PDF, SVG) untouched at 100% print fidelity.
+      const isRasterImageFile =
+        !isRawPrintFile &&
+        fileOrData.type.startsWith('image/') &&
+        fileOrData.type !== 'image/svg+xml';
+
+      const preparedFile = isRasterImageFile
+        ? await compressImageToWebP(fileOrData, { maxWidth: 1920, maxHeight: 1920, quality: 0.80, outputFormat: 'image/webp' })
+        : fileOrData;
+
       imageBase64 = await new Promise<string>((resolve, reject) => {
         const reader = new FileReader();
-        reader.onload = () => resolve(reader.result as string);
+        reader.onload = () => {
+          let resStr = String(reader.result || '');
+          // Ensure .ai / .cdr files carry a valid MIME prefix even if the OS left it blank
+          if (lowerName.endsWith('.cdr') && (resStr.startsWith('data:;base64,') || resStr.startsWith('data:application/octet-stream;base64,'))) {
+            resStr = resStr.replace(/^data:[^;]*;base64,/, 'data:application/cdr;base64,');
+          } else if (lowerName.endsWith('.ai') && (resStr.startsWith('data:;base64,') || resStr.startsWith('data:application/octet-stream;base64,'))) {
+            resStr = resStr.replace(/^data:[^;]*;base64,/, 'data:application/postscript;base64,');
+          } else if (lowerName.endsWith('.svg') && (resStr.startsWith('data:;base64,') || resStr.startsWith('data:application/octet-stream;base64,'))) {
+            resStr = resStr.replace(/^data:[^;]*;base64,/, 'data:image/svg+xml;base64,');
+          }
+          resolve(resStr);
+        };
         reader.onerror = (err) => reject(err);
-        reader.readAsDataURL(fileOrData);
+        reader.readAsDataURL(preparedFile);
       });
     }
 

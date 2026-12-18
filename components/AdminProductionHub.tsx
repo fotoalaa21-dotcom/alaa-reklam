@@ -267,7 +267,10 @@ export const AdminProductionHub: React.FC<AdminProductionHubProps> = ({
 
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
             {ordersWithFiles.map((order) => {
-              const fileUrl = order.designFile || order.items?.find(i => i.uploadedFile)?.uploadedFile;
+              const rawFileUrl = order.designFile || order.items?.find(i => i.uploadedFile)?.uploadedFile;
+              const fileUrl = typeof rawFileUrl === 'string' && /^https?:\/\//i.test(rawFileUrl.trim())
+                ? rawFileUrl.trim()
+                : '';
               return (
                 <div key={order.id} className="p-4 bg-slate-50 rounded-2xl border border-slate-200 space-y-3 flex flex-col justify-between">
                   <div className="space-y-1.5">
@@ -287,7 +290,7 @@ export const AdminProductionHub: React.FC<AdminProductionHubProps> = ({
                   {fileUrl ? (
                     <div className="space-y-2 pt-2 border-t border-slate-200">
                       <div className="h-28 w-full bg-white rounded-xl border border-slate-200 overflow-hidden flex items-center justify-center p-1">
-                        {fileUrl.match(/\.(jpeg|jpg|png|webp|gif)$/i) || fileUrl.startsWith('data:image') || fileUrl.includes('unsplash') ? (
+                        {fileUrl.match(/\.(jpeg|jpg|png|webp|gif)(\?|$)/i) || fileUrl.includes('unsplash') ? (
                           <img src={fileUrl} alt="Artwork" className="max-h-full max-w-full object-contain" referrerPolicy="no-referrer"  loading="lazy" decoding="async" width={400} height={400}/>
                         ) : (
                           <div className="flex flex-col items-center justify-center text-slate-400 gap-1">

@@ -1,0 +1,29 @@
+{
+  "description": "Curated sample-5 enrichment patch (nameEn, descTr, expandedDescTr) — zero guessing of missing dimensions/weights/prepTimes.",
+  "items": {
+    "AYVG": {
+      "nameEn": "Royal Embossed & Gold Foil Business Card Single-Sided 350gr Matte (1000 Cards)",
+      "descTr": "350gr mat kuşe kağıt üzerine sıcak altın varak ve derin gofre kabartma baskılı prestijli tek yönlü kartvizit (1000 Adet).",
+      "expandedDescTr": "Gofre kabartma tekniği logonuzu kağıt dokusunun derinliğinden kabartarak sıcak altın varakla buluşturur; elinize aldığınız anda hissedilen diplomatik bir lüks ve unutulmaz bir ilk izlenim sunar."
+    },
+    "PRO-OPN": {
+      "nameEn": "Promotional Round Magnetic Bottle Opener 58mm (100 Pieces)",
+      "descTr": "58 mm çapında, ön yüzü logonuzla tam renkli baskılı ve koruyucu selefon kaplamalı, arka yüzü buzdolabına yapışan sağlam metal magnetli şişe açacağı (100 Adet).",
+      "expandedDescTr": "İki işlevi tek üründe buluşturan akıllı promosyon ürünü: Ön yüzünde parlak koruma katmanlı marka logonuz yer alırken, arka yüzündeki güçlü mıknatıs ve metal açacak sayesinde müşterilerinizin buzdolabında her gün görünür kalır."
+    },
+    "DEKOTA-5MM-SERIES": {
+      "nameEn": "5mm Rigid Dekota (PVC Foam) Board UV Print Series",
+      "descTr": "Ofis giriş tabelaları, iç mekan yönlendirmeler ve fuar stantları için eğilme yapmayan, düz ve dayanıklı 5 mm Dekota (Foreks) UV baskı serisi.",
+      "expandedDescTr": "Piyasanın en çok tercih edilen standart 5 mm kalınlığı, vida montajında veya alüminyum çerçeve içinde zamanla esneme ve dalgalanma yapmayan üstün rijitlik ve pürüzsüz yüzey sunar."
+    },
+    "SHAWARMA-SOS-BOX": {
+      "nameEn": "Shawarma & Burger Meal Box with 3 Sauce Holders (1000 Boxes)",
+      "expandedDescTr": "Paket serviste şavurma veya burger menünüzün yanında 3 adet sos kabını (sarımsaklı sos, ketçap, mayonez) dökülmeden düzenli tutmak için tasarlanmıştır; dışı markanıza özel tam renkli baskılı, içi gıdaya uygun beyaz kartondan üretilir."
+    },
+    "WIPE-LUX": {
+      "nameEn": "Luxury Wedding & Event Wet Wipes 7x14cm Full Color No Plate Fee (500 Pieces)",
+      "descTr": "Düğün, nişan, davet ve kurumsal iftar organizasyonları için klişe ücreti olmadan 500 adetlik özel üretim 7x14 cm lüks ıslak mendil paketi.",
+      "expandedDescTr": "Özel günleriniz için binlerce adet sipariş vermenize gerek yok: 500 adetlik büyük boy (7x14 cm) ambalaj üzerine gelin-damat isimleri, misafir karşılama mesajı veya şirket logonuz klişe ücreti alınmadan yüksek kalitede basılır."
+    }
+  }
+}

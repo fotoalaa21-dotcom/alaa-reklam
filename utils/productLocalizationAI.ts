@@ -4,11 +4,14 @@ export interface LocalizableProductPayload {
   key: string;
   nameAr?: string;
   nameTr?: string;
+  nameEn?: string;
   subCatName?: string;
   descAr?: string;
   descTr?: string;
+  descEn?: string;
   expandedDescAr?: string;
   expandedDescTr?: string;
+  expandedDescEn?: string;
   material?: string;
   specifications?: string;
   fileInstructions?: string;
@@ -55,11 +58,14 @@ export const isTextContainingArabic = (text?: string | string[]): boolean => {
 export const detectNeedsLocalization = (item: {
   nameAr?: string;
   nameTr?: string;
+  nameEn?: string;
   subCatName?: string;
   descAr?: string;
   descTr?: string;
+  descEn?: string;
   expandedDescAr?: string;
   expandedDescTr?: string;
+  expandedDescEn?: string;
   specifications?: string | string[];
   fileInstructions?: string | string[];
   shippingInfo?: string | string[];
@@ -68,22 +74,27 @@ export const detectNeedsLocalization = (item: {
 }): boolean => {
   const nameAr = (item.nameAr || '').trim();
   const nameTr = (item.nameTr || '').trim();
+  const nameEn = (item.nameEn || '').trim();
   const descAr = (item.descAr || '').trim();
   const descTr = (item.descTr || '').trim();
+  const descEn = (item.descEn || '').trim();
 
-  // Name checks
+  // Name checks (AR / TR / EN)
   if (!nameAr || !ARABIC_CHAR_REGEX.test(nameAr)) return true;
   if (!nameTr || isTextContainingArabic(nameTr)) return true;
+  if (!nameEn || isTextContainingArabic(nameEn)) return true;
   if (TURKISH_DIACRITIC_REGEX.test(nameAr)) return true;
 
-  // Description checks
+  // Description checks (AR / TR / EN)
   if (descAr && isTextMissingArabicOrTurkish(descAr)) return true;
   if (descAr && (!descTr || isTextContainingArabic(descTr) || descTr === nameTr)) return true;
+  if (descAr && (!descEn || isTextContainingArabic(descEn))) return true;
   if (descTr && !descAr) return true;
 
-  // Expanded descriptions
+  // Expanded descriptions (AR / TR / EN)
   if (item.expandedDescAr && isTextMissingArabicOrTurkish(item.expandedDescAr)) return true;
   if (item.expandedDescAr && (!item.expandedDescTr || isTextContainingArabic(item.expandedDescTr))) return true;
+  if (item.expandedDescAr && (!item.expandedDescEn || isTextContainingArabic(item.expandedDescEn))) return true;
   if (item.expandedDescTr && !item.expandedDescAr) return true;
 
   // Secondary Arabic-facing storefront fields (note: `material` is intentionally allowed in Turkish or Arabic)
@@ -104,11 +115,14 @@ const estimatePayloadChars = (it: LocalizableProductPayload): number => {
   return (
     (it.nameAr?.length || 0) +
     (it.nameTr?.length || 0) +
+    (it.nameEn?.length || 0) +
     (it.subCatName?.length || 0) +
     (it.descAr?.length || 0) +
     (it.descTr?.length || 0) +
+    (it.descEn?.length || 0) +
     (it.expandedDescAr?.length || 0) +
     (it.expandedDescTr?.length || 0) +
+    (it.expandedDescEn?.length || 0) +
     (it.material?.length || 0) +
     (it.specifications?.length || 0) +
     (it.fileInstructions?.length || 0) +

@@ -1,10 +1,25 @@
-import { GoogleAuthProvider, onAuthStateChanged, signInWithPopup } from 'firebase/auth';
+import {
+  GoogleAuthProvider,
+  browserPopupRedirectResolver,
+  onAuthStateChanged,
+  signInWithPopup,
+} from 'firebase/auth';
 import { auth } from '../firebase';
+
+export function isRunningInIframe(): boolean {
+  try {
+    return typeof window !== 'undefined' && window.self !== window.top;
+  } catch {
+    return true;
+  }
+}
 
 export interface ProjectImageEntry {
   filename: string;
   relativePath: string;
   publicUrl: string | null;
+  cloudUrl?: string | null;
+  storageLocation?: 'local' | 'cloudinary' | 'both';
   used: boolean;
   group: string;
   groupLabelAr: string;
@@ -68,9 +83,154 @@ export function getActiveGoogleDriveSession(): { token: string; email: string | 
   };
 }
 
+export interface GoogleDriveAuthDiagnostic {
+  code: string;
+  rawMessage: string;
+  messageAr: string;
+  messageTr: string;
+  isUnauthorizedDomain: boolean;
+  isPopupBlocked: boolean;
+  hostname: string;
+}
+
+export function formatGoogleDriveAuthError(err: any): GoogleDriveAuthDiagnostic {
+  const code = String(err?.code || '');
+  const rawMessage = String(err?.message || err || '');
+  const hostname = typeof window !== 'undefined' ? window.location.hostname : '';
+  const inIframe = isRunningInIframe();
+
+  let isUnauthorizedDomain = false;
+  let isPopupBlocked = false;
+  let messageAr = '';
+  let messageTr = '';
+
+  if (
+    code === 'auth/unauthorized-domain' ||
+    rawMessage.includes('unauthorized-domain') ||
+    rawMessage.includes('not authorized for OAuth operations')
+  ) {
+    isUnauthorizedDomain = true;
+    messageAr = `نطاق التطبيق الحالي (${hostname}) غير مدرج ضمن النطاقات المعتمدة (Authorized Domains) في Firebase Authentication. يرجى إضافته في إعدادات Firebase Console، أو استخدم خيار "إدخال رمز وصول يدوي" لتجاوز التحقق مباشرة.`;
+    messageTr = `Mevcut alan adı (${hostname}) Firebase Yetkili Alan Adları listesinde kayıtlı değil. Lütfen Firebase Console üzerinden ekleyin veya manuel erişim belirteci kullanın.`;
+  } else if (
+    code === 'auth/popup-blocked' ||
+    code === 'auth/operation-not-supported-in-this-environment' ||
+    rawMessage.includes('popup-blocked') ||
+    rawMessage.includes('Unable to establish a connection with the popup')
+  ) {
+    isPopupBlocked = true;
+    messageAr = inIframe
+      ? `تم حظر نافذة تسجيل الدخول المنبثقة من قبل إطار المعاينة (iframe). يمكنك فتح التطبيق في نافذة مستقلة (Direct Window) أو استخدام خيار "إدخال رمز وصول يدوي".`
+      : `تم حظر النافذة المنبثقة بواسطة المتصفح. يرجى السماح بالنوافذ المنبثقة أو استخدام خيار "إدخال رمز وصول يدوي".`;
+    messageTr = `Açılır pencere engellendi. Lütfen bağımsız pencerede açın veya manuel belirteç kullanın.`;
+  } else if (
+    code === 'auth/cancelled-popup-request' ||
+    code === 'auth/popup-closed-by-user' ||
+    rawMessage.includes('cancelled') ||
+    rawMessage.includes('closed')
+  ) {
+    messageAr = 'تم إغلاق أو إلغاء نافذة تسجيل الدخول من قبل المستخدم قبل اكتمال التفويض.';
+    messageTr = 'Giriş penceresi kullanıcı tarafından kapatıldı.';
+  } else if (code === 'auth/network-request-failed' || rawMessage.includes('network-request-failed')) {
+    messageAr = 'فشل الاتصال بخوادم Google Authentication. تحقق من اتصال الإنترنت.';
+    messageTr = 'Google kimlik doğrulama sunucularına bağlanılamadı.';
+  } else {
+    messageAr = `تعذر تسجيل الدخول عبر Google (${code || 'خطأ'}): ${rawMessage.slice(0, 160)}`;
+    messageTr = `Google girişi başarısız (${code || 'hata'}): ${rawMessage.slice(0, 160)}`;
+  }
+
+  return {
+    code,
+    rawMessage,
+    messageAr,
+    messageTr,
+    isUnauthorizedDomain,
+    isPopupBlocked,
+    hostname,
+  };
+}
+
+/**
+ * Manually sets an active Google Drive session token (e.g. pasted directly or borrowed from Sheets).
+ */
+export function setManualGoogleDriveSession(
+  token: string,
+  email?: string | null,
+  expiresInMinutes = 55
+): { token: string; email: string | null } {
+  const clean = token.trim();
+  if (!clean) {
+    throw new Error('رمز الوصول فارغ.');
+  }
+  cachedDriveAccessToken = clean;
+  cachedDriveTokenExpiresAt = Date.now() + expiresInMinutes * 60 * 1000;
+  cachedDriveAccountEmail = email?.trim() || null;
+  return {
+    token: cachedDriveAccessToken,
+    email: cachedDriveAccountEmail,
+  };
+}
+
+/**
+ * Validates a Google OAuth access token against the Google Drive v3 API.
+ * Optionally discovers the authenticated account's email.
+ */
+export async function verifyGoogleDriveAccessToken(token: string): Promise<{
+  valid: boolean;
+  email: string | null;
+  error?: string;
+}> {
+  const clean = token.trim();
+  if (!clean) {
+    return { valid: false, email: null, error: 'رمز الوصول فارغ.' };
+  }
+
+  try {
+    const testRes = await fetch('https://www.googleapis.com/drive/v3/files?pageSize=1&fields=files(id)', {
+      headers: { Authorization: `Bearer ${clean}` },
+    });
+
+    if (testRes.status === 401) {
+      return { valid: false, email: null, error: 'رمز الوصول غير صالح أو منتهي الصلاحية (401 Unauthorized).' };
+    }
+    if (testRes.status === 403) {
+      const errBody = await testRes.text().catch(() => '');
+      return {
+        valid: false,
+        email: null,
+        error: `صلاحية Drive غير مفعلة لهذا الرمز (403 Forbidden): ${errBody.slice(0, 120)}`,
+      };
+    }
+    if (!testRes.ok) {
+      return { valid: false, email: null, error: `فشل التحقق من الرمز (${testRes.status}).` };
+    }
+
+    // Try to retrieve user email for nice UI display
+    let email: string | null = null;
+    try {
+      const aboutRes = await fetch('https://www.googleapis.com/drive/v3/about?fields=user(emailAddress,displayName)', {
+        headers: { Authorization: `Bearer ${clean}` },
+      });
+      if (aboutRes.ok) {
+        const aboutData = await aboutRes.json();
+        email = aboutData?.user?.emailAddress || null;
+      }
+    } catch {
+      // non-fatal
+    }
+
+    return { valid: true, email };
+  } catch (err: any) {
+    return { valid: false, email: null, error: err?.message || 'تعذر الاتصال بـ Google API.' };
+  }
+}
+
 /**
  * Client-side Google Workspace OAuth via Firebase Auth popup.
- * Requests all configured Google Workspace scopes so existing Sheets + Drive permissions stay unified.
+ * Requests ONLY least-privilege scopes:
+ * - https://www.googleapis.com/auth/drive.file (Allows app to create and manage its own archive folders & files)
+ * - https://www.googleapis.com/auth/spreadsheets (For CSV / Sheets inventory integration)
+ * Excludes the high-risk restricted scope: https://www.googleapis.com/auth/drive
  */
 export async function signInForGoogleDriveArchive(loginHint?: string | null): Promise<{ token: string; email: string | null }> {
   ensureAuthSignOutListener();
@@ -78,7 +238,8 @@ export async function signInForGoogleDriveArchive(loginHint?: string | null): Pr
   const provider = new GoogleAuthProvider();
   provider.addScope('https://www.googleapis.com/auth/spreadsheets');
   provider.addScope('https://www.googleapis.com/auth/drive.file');
-  provider.addScope('https://www.googleapis.com/auth/drive');
+  // NOTE: https://www.googleapis.com/auth/drive was removed per least-privilege principles.
+
   const params: Record<string, string> = {};
   if (loginHint && loginHint.includes('@')) {
     params.login_hint = loginHint.trim();
@@ -87,23 +248,37 @@ export async function signInForGoogleDriveArchive(loginHint?: string | null): Pr
   }
   provider.setCustomParameters(params);
 
-  const result = await signInWithPopup(auth, provider);
-  const credential = GoogleAuthProvider.credentialFromResult(result);
-  const accessToken = credential?.accessToken;
+  try {
+    const result = await signInWithPopup(auth, provider, browserPopupRedirectResolver);
+    const credential = GoogleAuthProvider.credentialFromResult(result);
+    const accessToken = credential?.accessToken;
 
-  if (!accessToken) {
-    throw new Error('لم يتم الحصول على رمز صلاحية Google Drive. يرجى الموافقة على صلاحية Drive وإعادة المحاولة.');
+    if (!accessToken) {
+      throw new Error('لم يتم الحصول على رمز صلاحية Google Drive. يرجى الموافقة على صلاحية Drive وإعادة المحاولة.');
+    }
+
+    cachedDriveAccessToken = accessToken;
+    // Standard Google OAuth access tokens expire after 1 hour; refresh proactively at 50 minutes.
+    cachedDriveTokenExpiresAt = Date.now() + 50 * 60 * 1000;
+    cachedDriveAccountEmail = result.user?.email || null;
+
+    return {
+      token: accessToken,
+      email: cachedDriveAccountEmail,
+    };
+  } catch (err: any) {
+    const diag = formatGoogleDriveAuthError(err);
+    console.error('❌ [GoogleDriveAuth] Detailed Sign-in Error:', {
+      code: diag.code,
+      hostname: diag.hostname,
+      inIframe: isRunningInIframe(),
+      raw: diag.rawMessage,
+    });
+    const friendlyError: any = new Error(diag.messageAr);
+    friendlyError.code = diag.code;
+    friendlyError.diagnostic = diag;
+    throw friendlyError;
   }
-
-  cachedDriveAccessToken = accessToken;
-  // Standard Google OAuth access tokens expire after 1 hour; refresh proactively at 50 minutes.
-  cachedDriveTokenExpiresAt = Date.now() + 50 * 60 * 1000;
-  cachedDriveAccountEmail = result.user?.email || null;
-
-  return {
-    token: accessToken,
-    email: cachedDriveAccountEmail,
-  };
 }
 
 function escapeDriveQueryValue(val: string): string {

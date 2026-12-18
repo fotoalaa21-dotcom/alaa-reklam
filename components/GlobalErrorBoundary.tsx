@@ -1,12 +1,12 @@
 import React, { ReactNode } from 'react';
 import { logSystemErrorToFirestore } from '../firebaseService';
-import { Error500Page } from './Error500Page';
 import { Lang } from '../types';
 import {
   isFirestoreStorageQuotaCrash,
   purgeFirestoreAndBloatedStorage,
 } from '../utils/storageSafety';
 import { detectDeviceLanguage } from '../utils/localeFormat';
+import { Error500Page } from './Error500Page';
 
 export interface Props {
   children?: ReactNode;

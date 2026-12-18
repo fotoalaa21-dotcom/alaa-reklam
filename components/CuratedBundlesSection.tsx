@@ -6,10 +6,12 @@ import { PRODUCTS_DB } from '../constants';
 import { useHorizontalScrollArrows } from '../hooks/useDraggableScroll';
 import { getProductDefaultImage, getSafeImageSrc } from '../utils/productImageHelper';
 import { getOptimizedImageUrl } from '../utils/cloudinary';
-import bundleSignageImg from '../src/assets/images/portfolio_led_channel_letters_1796293614537.jpg';
-import bundlePackagingImg from '../src/assets/images/portfolio_luxury_packaging_boxes_1796293617354.jpg';
-import bundlePrintImg from '../src/assets/images/portfolio_corporate_offset_print_1796293618848.jpg';
-import bundleFleetImg from '../src/assets/images/portfolio_fleet_vehicle_wrap_1796293617301.jpg';
+import { localizeUnitNoteString } from '../utils/productSpecs';
+import { formatUnitsLtr, getProductName } from '../translations';
+const bundleSignageImg = 'https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/alaa_reklam/site_assets/portfolio-led-signage.png';
+const bundlePackagingImg = 'https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/alaa_reklam/site_assets/portfolio-luxury-packaging.png';
+const bundlePrintImg = 'https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/alaa_reklam/site_assets/portfolio-offset-print.png';
+const bundleFleetImg = 'https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/alaa_reklam/site_assets/portfolio-fleet-wrap.png';
 
 interface CuratedBundlesSectionProps {
   lang: Lang;
@@ -63,7 +65,7 @@ export const CuratedBundlesSection: React.FC<CuratedBundlesSectionProps> = ({
       const cartItem: CartItem = {
         id: `BUNDLE-${bundle.id}-${p.id}-${Date.now()}-${idx}`,
         productId: p.id,
-        productName: isAr ? p.nameAr : p.nameTr,
+        productName: getProductName(p, lang),
         price: effectivePrice,
         unitPrice: effectivePrice,
         quantity: 1,
@@ -103,7 +105,7 @@ export const CuratedBundlesSection: React.FC<CuratedBundlesSectionProps> = ({
       {/* Section Header - Exact Trendyol style */}
       <div className="flex items-center justify-between mb-4">
         <h3 className="text-base sm:text-lg font-black text-slate-900 tracking-tight">
-          {titleOverride || (isAr ? 'مجموعات قد تعجبك' : 'Beğenebileceğiniz Koleksiyonlar')}
+          {titleOverride || (isAr ? 'مجموعات قد تعجبك' : lang === 'en' ? 'Curated Profession Bundles' : 'Beğenebileceğiniz Koleksiyonlar')}
         </h3>
       </div>
 
@@ -179,7 +181,7 @@ export const CuratedBundlesSection: React.FC<CuratedBundlesSectionProps> = ({
                   {(bundle.badgeAr || bundle.discountPercent) && (
                     <div className="absolute top-2.5 end-2.5 bg-red-600 text-white text-[9.5px] font-black px-2 py-0.5 rounded-full shadow-md flex items-center gap-1">
                       <i className="fas fa-tags text-[11px]"></i>
-                      <span>{isAr ? (bundle.badgeAr || `وفر ${bundle.discountPercent}%`) : (bundle.badgeTr || `%${bundle.discountPercent} İndirim`)}</span>
+                      <span>{formatUnitsLtr(isAr ? (bundle.badgeAr || `وفر ${bundle.discountPercent}%`) : (bundle.badgeTr || `%${bundle.discountPercent} İndirim`))}</span>
                     </div>
                   )}
                 </div>
@@ -190,7 +192,7 @@ export const CuratedBundlesSection: React.FC<CuratedBundlesSectionProps> = ({
                     onClick={() => setSelectedBundle(bundle)}
                     className="font-bold text-xs sm:text-sm text-slate-800 hover:text-orange-600 transition cursor-pointer line-clamp-1"
                   >
-                    {isAr ? bundle.titleAr : bundle.titleTr}
+                    {formatUnitsLtr(isAr ? bundle.titleAr : bundle.titleTr)}
                   </h4>
                 </div>
               </div>
@@ -205,7 +207,9 @@ export const CuratedBundlesSection: React.FC<CuratedBundlesSectionProps> = ({
                   <span>
                     {isAr 
                       ? `عرض المجموعة • ${count} من المنتجات` 
-                      : `Koleksiyonu Gör • ${count} Ürün`}
+                      : lang === 'en'
+                        ? `View Bundle • ${count} Items`
+                        : `Koleksiyonu Gör • ${count} Ürün`}
                   </span>
                   <i className={`fas fa-chevron-${isAr ? 'left' : 'right'} text-[10px]`}></i>
                 </button>
@@ -227,17 +231,17 @@ export const CuratedBundlesSection: React.FC<CuratedBundlesSectionProps> = ({
               <div>
                 <div className="flex items-center gap-2 mb-1">
                   <span className="bg-orange-500 text-white text-[10px] font-black px-2 py-0.5 rounded-full">
-                    {isAr ? 'باقة مجمعة موفرة' : 'Özel İndirimli Paket'}
+                    {isAr ? 'باقة مجمعة موفرة' : lang === 'en' ? 'Special Value Bundle' : 'Özel İndirimli Paket'}
                   </span>
                   <span className="text-xs text-orange-300 font-bold">
-                    {isAr ? `توفير ${bundlePricing.savingsAmount} TL` : `${bundlePricing.savingsAmount} TL Tasarruf`}
+                    {isAr ? `توفير ${bundlePricing.savingsAmount} TL` : lang === 'en' ? `Save ${bundlePricing.savingsAmount} TL` : `${bundlePricing.savingsAmount} TL Tasarruf`}
                   </span>
                 </div>
                 <h3 className="text-lg font-black text-white">
-                  {isAr ? selectedBundle.titleAr : selectedBundle.titleTr}
+                  {formatUnitsLtr(isAr ? selectedBundle.titleAr : selectedBundle.titleTr)}
                 </h3>
                 <p className="text-xs text-slate-300 mt-1">
-                  {isAr ? selectedBundle.descAr : selectedBundle.descTr}
+                  {formatUnitsLtr(isAr ? selectedBundle.descAr : selectedBundle.descTr)}
                 </p>
               </div>
               <button
@@ -280,7 +284,7 @@ export const CuratedBundlesSection: React.FC<CuratedBundlesSectionProps> = ({
                           src={getOptimizedImageUrl(realImg, { width: 120, quality: 'auto', crop: 'limit' })}
                           width={96}
                           height={96}
-                          alt={prod.nameAr}
+                          alt={getProductName(prod, lang)}
                           loading="lazy"
                           decoding="async"
                           className="w-12 h-12 rounded-xl object-cover border border-slate-200 shrink-0 group-hover:scale-105 transition"
@@ -288,12 +292,12 @@ export const CuratedBundlesSection: React.FC<CuratedBundlesSectionProps> = ({
                         />
                         <div>
                           <h5 className="font-extrabold text-xs text-slate-900 group-hover:text-orange-600 transition">
-                            {isAr ? prod.nameAr : prod.nameTr}
+                            {getProductName(prod, lang)}
                           </h5>
                           <span className="text-[10px] text-slate-500 font-mono flex items-center gap-1.5 mt-0.5">
                             <span>SKU: {prod.id}</span>
                             <span>•</span>
-                            <span>{prod.unitNote || (isAr ? 'قطعة' : 'Adet')}</span>
+                            <span>{localizeUnitNoteString(prod.unitNote || '1 Adet', lang)}</span>
                           </span>
                         </div>
                       </div>

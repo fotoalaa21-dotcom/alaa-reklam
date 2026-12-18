@@ -389,7 +389,6 @@ export function formatOrderCardForTelegramCustomer(order: any): string {
 
   const st = String(order?.status || 'received');
   const safeId = escapeTelegramHtml(order?.id || '');
-  const safeName = escapeTelegramHtml(order?.customerName || 'عميلنا العزيز');
   const safeTotal = Number.isFinite(Number(order?.totalAmount)) ? Number(order.totalAmount).toFixed(2) : '0.00';
   const itemsList = Array.isArray(order?.items)
     ? order.items
@@ -399,10 +398,9 @@ export function formatOrderCardForTelegramCustomer(order: any): string {
     : '';
 
   const lines = [
-    `📦 <b>تفاصيل وحالة طلبك — ALAA REKLAM</b>`,
+    `📦 <b>حالة الطلب — ALAA REKLAM</b>`,
     ``,
     `🆔 <b>رقم الطلب:</b> <code>#${safeId}</code>`,
-    `👤 <b>الاسم:</b> ${safeName}`,
     `📌 <b>الحالة الحالية:</b> <b>${escapeTelegramHtml(statusMapAr[st] || st)}</b>`,
     `🇹🇷 <b>Durum:</b> <b>${escapeTelegramHtml(statusMapTr[st] || st)}</b>`,
     `💰 <b>الإجمالي:</b> <b>${safeTotal} TL</b>`,
@@ -416,7 +414,7 @@ export function formatOrderCardForTelegramCustomer(order: any): string {
   }
   lines.push(
     ``,
-    `✅ <i>تم ربط هذا الطلب بحسابك في تيليجرام تلقائياً — سيصلك إشعار فوري هنا عند انتقال طلبك لأي مرحلة جديدة!</i>`
+    `✅ <i>تم التحقق وربط هذا الطلب بحسابك في تيليجرام — سيصلك إشعار فوري هنا عند انتقال طلبك لأي مرحلة جديدة.</i>`
   );
 
   return lines.join('\n').slice(0, MAX_TELEGRAM_TEXT_LENGTH);

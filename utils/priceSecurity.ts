@@ -1,11 +1,34 @@
 import { CartItem, Coupon, Product } from '../types';
 import { PRODUCTS_DB } from '../constants';
+import {
+  CommercialSettings,
+  DEFAULT_COMMERCIAL_SETTINGS,
+  computeCommercialShipping,
+} from './commercialDefaults';
 
 /**
- * Standard Design Fee based on category or custom product override
+ * Thrown when an order references a productId that does not exist in the
+ * live catalog or static PRODUCTS_DB (prevents silent fallback to fake 350 TL pricing).
+ */
+export class UnknownProductError extends Error {
+  public readonly productId: string;
+  public readonly statusCode: number = 400;
+
+  constructor(productId: string) {
+    super(`المنتج غير موجود في الكتالوج (${productId}). يرجى تحديث السلة والمحاولة مجدداً.`);
+    this.name = 'UnknownProductError';
+    this.productId = productId;
+  }
+}
+
+/**
+ * Standard Design Fee based on category or explicit product/commercial override.
+ * Explicit 0 means FREE design and is NEVER replaced by category defaults.
  */
 export function getCategoryDesignFee(catId?: number, customFee?: number): number {
-  if (customFee !== undefined && customFee > 0) return customFee;
+  if (typeof customFee === 'number' && Number.isFinite(customFee) && customFee >= 0) {
+    return customFee;
+  }
   switch (catId) {
     case 9: return 150; // Kartvizit
     case 10: return 150; // Etiket & Magnet
@@ -16,6 +39,18 @@ export function getCategoryDesignFee(catId?: number, customFee?: number): number
     case 3: return 400; // Tabela & Dijital Baskı
     default: return 150;
   }
+}
+
+/**
+ * Determines whether a cart item explicitly requested the paid/managed design service.
+ * Never triggers based on free-text customer notes containing "تصميم" / "Tasarım".
+ */
+export function isExplicitDesignServiceRequested(item: Partial<CartItem>): boolean {
+  if (!item) return false;
+  return (
+    (item as any).designOption === 'request_service' ||
+    (item as any).designServiceRequested === true
+  );
 }
 
 /**
@@ -32,12 +67,14 @@ export function calculateSecureItemPrice(
   // 1. Resolve matching variant if any
   let matchedVariant = null;
   if (product.variants && Array.isArray(product.variants)) {
-    if (item.variantName) {
-      const cleanVarName = item.variantName.trim().toLowerCase();
-      matchedVariant = product.variants.find(v => 
-        (v.nameAr && v.nameAr.trim().toLowerCase() === cleanVarName) ||
-        (v.nameTr && v.nameTr.trim().toLowerCase() === cleanVarName) ||
-        (v.id && String(v.id).trim().toLowerCase() === cleanVarName)
+    if (item.variantId || item.variantName) {
+      const cleanVarId = item.variantId ? String(item.variantId).trim().toLowerCase() : '';
+      const cleanVarName = item.variantName ? item.variantName.trim().toLowerCase() : '';
+      matchedVariant = product.variants.find(v =>
+        (cleanVarId && v.id && String(v.id).trim().toLowerCase() === cleanVarId) ||
+        (cleanVarName && v.nameAr && v.nameAr.trim().toLowerCase() === cleanVarName) ||
+        (cleanVarName && v.nameTr && v.nameTr.trim().toLowerCase() === cleanVarName) ||
+        (cleanVarName && v.id && String(v.id).trim().toLowerCase() === cleanVarName)
       );
     }
   }
@@ -47,24 +84,10 @@ export function calculateSecureItemPrice(
     ? matchedVariant.price
     : (product.price && product.price > 0 ? product.price : 350);
 
-  // 3. Pricing Tiers Evaluation (Quantity or Area tiers)
-  const tiers = matchedVariant?.pricingTiers || product.pricingTiers;
-  if (tiers && Array.isArray(tiers) && tiers.length > 0) {
-    // Find highest tier threshold matching quantity
-    const sortedTiers = [...tiers].sort((a, b) => ((b.minQty || (b as any).minQuantity || (b as any).minArea || 0) - (a.minQty || (a as any).minQuantity || (a as any).minArea || 0)));
-    for (const tier of sortedTiers) {
-      const threshold = tier.minQty || (tier as any).minQuantity || (tier as any).minArea || 0;
-      if (quantity >= threshold && tier.price > 0) {
-        rawUnitPrice = tier.price;
-        break;
-      }
-    }
-  }
-
-  // 4. Area / Unit pricing calculation
-  let basePrice = 0;
+  // 3. Resolve area BEFORE evaluating pricing tiers so area products compare against area (m²)
+  let area = 0;
   if (product.pricingMode === 'area') {
-    let area = Number(item.area) || 0;
+    area = Number(item.area) || 0;
     if (area <= 0 && item.width && item.height) {
       const w = Number(item.width) || 0;
       const h = Number(item.height) || 0;
@@ -74,26 +97,61 @@ export function calculateSecureItemPrice(
       }
     }
     if (area <= 0) area = 1; // Default to 1 m² if unspecified
+  }
+
+  // 4. Pricing Tiers Evaluation
+  // - For pricingMode === 'area': compare total area (area * quantity) against tier threshold (minArea ?? minQty ?? minQuantity)
+  // - For unit/pack products: compare quantity against tier threshold (minQty ?? minQuantity ?? minArea)
+  const tiers = matchedVariant?.pricingTiers || product.pricingTiers;
+  if (tiers && Array.isArray(tiers) && tiers.length > 0) {
+    const isAreaMode = product.pricingMode === 'area';
+    const comparisonMetric = isAreaMode ? area * quantity : quantity;
+    const getTierThreshold = (tier: any): number => {
+      if (isAreaMode) {
+        return Number(tier?.minArea ?? tier?.minQty ?? tier?.minQuantity ?? 0) || 0;
+      }
+      return Number(tier?.minQty ?? tier?.minQuantity ?? tier?.minArea ?? 0) || 0;
+    };
+
+    const sortedTiers = [...tiers].sort((a, b) => getTierThreshold(b) - getTierThreshold(a));
+    for (const tier of sortedTiers) {
+      const threshold = getTierThreshold(tier);
+      if (comparisonMetric >= threshold && tier.price > 0) {
+        rawUnitPrice = tier.price;
+        break;
+      }
+    }
+  }
+
+  // 5. Area / Unit pricing calculation
+  let basePrice = 0;
+  if (product.pricingMode === 'area') {
     basePrice = Math.ceil(area * rawUnitPrice * quantity);
   } else {
     basePrice = Math.round(rawUnitPrice * quantity);
   }
 
-  // 5. Design Service Fee (Authoritative: derived strictly from product/category/commercial settings, never client item.designFee)
+  // 6. Design Service Fee
+  // - Triggered ONLY by explicit design service request field (never by customer notes).
+  // - Authoritative override preserves 0 as FREE (never replaced by getCategoryDesignFee).
   let designFee = 0;
-  const isRequestingDesign = (item as any).designOption === 'request_service' ||
-                             item.isCustomizationPending === true ||
-                             (Number((item as any).designFee) > 0) ||
-                             (typeof item.fileName === 'string' && (item.fileName.includes('طلب تصميم') || item.fileName.includes('Özel Tasarım'))) ||
-                             (typeof item.note === 'string' && (item.note.includes('تصميم') || item.note.includes('Tasarım')));
+  if (isExplicitDesignServiceRequested(item)) {
+    const productCustomFee = (product as any).customDesignFee;
+    const productDesignFee = (product as any).designFee;
+    let authoritativeOverride: number | undefined = undefined;
 
-  if (isRequestingDesign) {
-    const authoritativeOverride =
-      typeof (product as any).customDesignFee === 'number' && (product as any).customDesignFee > 0
-        ? (product as any).customDesignFee
-        : (typeof commercialCustomDesignFee === 'number' && commercialCustomDesignFee > 0
-            ? commercialCustomDesignFee
-            : undefined);
+    if (typeof productCustomFee === 'number' && Number.isFinite(productCustomFee) && productCustomFee >= 0) {
+      authoritativeOverride = productCustomFee;
+    } else if (typeof productDesignFee === 'number' && Number.isFinite(productDesignFee) && productDesignFee >= 0) {
+      authoritativeOverride = productDesignFee;
+    } else if (
+      typeof commercialCustomDesignFee === 'number' &&
+      Number.isFinite(commercialCustomDesignFee) &&
+      commercialCustomDesignFee >= 0
+    ) {
+      authoritativeOverride = commercialCustomDesignFee;
+    }
+
     designFee = getCategoryDesignFee(product.catId, authoritativeOverride);
   }
 
@@ -110,6 +168,7 @@ export function calculateSecureItemPrice(
 
 /**
  * Calculates verified coupon discount directly against verified subtotal.
+ * Respects scope === 'product_group' (applicableProductIds / applicableCategoryIds).
  */
 export function calculateSecureCouponDiscount(
   coupon: Coupon | null | undefined,
@@ -131,13 +190,18 @@ export function calculateSecureCouponDiscount(
     return 0; // Minimum order condition not met
   }
 
-  // Determine eligible subtotal if coupon has scope
+  // Determine eligible subtotal if coupon has scope === 'product_group'
   let eligibleSubtotal = subtotal;
   if (coupon.scope === 'product_group') {
     eligibleSubtotal = 0;
     for (const item of items) {
-      const isEligibleProduct = Array.isArray(coupon.applicableProductIds) && coupon.applicableProductIds.includes(item.productId);
-      const isEligibleCategory = item.catId && Array.isArray(coupon.applicableCategoryIds) && coupon.applicableCategoryIds.includes(item.catId);
+      const isEligibleProduct =
+        Array.isArray(coupon.applicableProductIds) &&
+        coupon.applicableProductIds.includes(item.productId);
+      const isEligibleCategory =
+        item.catId !== undefined &&
+        Array.isArray(coupon.applicableCategoryIds) &&
+        coupon.applicableCategoryIds.includes(item.catId);
       if (isEligibleProduct || isEligibleCategory) {
         eligibleSubtotal += item.totalPrice;
       }
@@ -145,7 +209,7 @@ export function calculateSecureCouponDiscount(
     if (eligibleSubtotal <= 0) return 0;
   }
 
-  // Calculate discount amount
+  // Calculate discount amount (bounded by eligibleSubtotal for scoped coupons, and overall subtotal)
   let discount = 0;
   if (coupon.discountType === 'fixed' && coupon.discountAmount && coupon.discountAmount > 0) {
     discount = coupon.discountAmount;
@@ -153,12 +217,26 @@ export function calculateSecureCouponDiscount(
     discount = Math.round((eligibleSubtotal * coupon.discountPercent) / 100);
   }
 
-  return Math.min(discount, subtotal);
+  return Math.min(discount, eligibleSubtotal, subtotal);
+}
+
+export interface OrderRecalculationResult {
+  verifiedItems: CartItem[];
+  subtotal: number;
+  discountAmount: number;
+  deliveryFee: number;
+  isFreeShipping: boolean;
+  freeShippingThreshold: number;
+  remainingForFreeShipping: number;
+  standardShippingFee: number;
+  pointsDiscount: number;
+  finalTotal: number;
 }
 
 /**
- * Full Order Price Recalculation and Validation Engine.
- * Fetches/cross-references products against database to guarantee price integrity.
+ * Full Unified Order Price & Shipping Recalculation Engine.
+ * Shared across CartPage, Checkout, /api/recalculate-order, and /api/create-order.
+ * Rejects unknown/missing productIds with UnknownProductError instead of fabricating a 350 TL price.
  */
 export function recalculateOrderSecurity(
   items: CartItem[],
@@ -166,53 +244,43 @@ export function recalculateOrderSecurity(
   coupon: Coupon | null | undefined,
   deliveryFee: number = 0,
   pointsDiscount: number = 0,
-  commercialSettings?: {
-    freeShippingThreshold?: number;
-    fixedShippingFee?: number;
-    customDesignFee?: number;
-  }
-): {
-  verifiedItems: CartItem[];
-  subtotal: number;
-  discountAmount: number;
-  deliveryFee: number;
-  pointsDiscount: number;
-  finalTotal: number;
-} {
-  // Build lookup helper
-  const getProduct = (productId: string): Product => {
+  commercialSettings?: Partial<CommercialSettings> | null
+): OrderRecalculationResult {
+  // Build strict catalog lookup helper
+  const getProduct = (productId: string): Product | null => {
+    const cleanId = String(productId || '').trim();
+    if (!cleanId) return null;
+
     if (productCatalog instanceof Map) {
-      if (productCatalog.has(productId)) return productCatalog.get(productId)!;
+      if (productCatalog.has(cleanId)) return productCatalog.get(cleanId)!;
     } else if (Array.isArray(productCatalog)) {
-      const found = productCatalog.find(p => p.id === productId || p.sku === productId);
+      const found = productCatalog.find(p => p.id === cleanId || p.sku === cleanId);
       if (found) return found;
     } else if (typeof productCatalog === 'object' && productCatalog !== null) {
-      if (productCatalog[productId]) return productCatalog[productId];
+      if (productCatalog[cleanId]) return productCatalog[cleanId];
     }
+
     // Fallback to static PRODUCTS_DB
-    const staticFound = PRODUCTS_DB.find(p => p.id === productId || p.sku === productId);
+    const staticFound = PRODUCTS_DB.find(p => p.id === cleanId || p.sku === cleanId);
     if (staticFound) return staticFound;
 
-    // Default placeholder product if somehow not found
-    return {
-      id: productId,
-      catId: 1,
-      nameAr: "منتج مخصص",
-      nameTr: "Özel Ürün",
-      descAr: "",
-      image: "",
-      pricingMode: 'unit',
-      price: 350
-    };
+    return null;
   };
 
   let subtotal = 0;
   const verifiedItems: CartItem[] = [];
+  const resolvedProducts: Product[] = [];
   const itemsSummaryForCoupon: { productId: string; totalPrice: number; catId?: number }[] = [];
 
   for (const item of items) {
     const product = getProduct(item.productId);
-    const { unitPrice, totalPrice } = calculateSecureItemPrice(
+    if (!product) {
+      throw new UnknownProductError(String(item.productId || ''));
+    }
+
+    resolvedProducts.push(product);
+
+    const { unitPrice, totalPrice, basePrice, designFee } = calculateSecureItemPrice(
       product,
       item,
       commercialSettings?.customDesignFee
@@ -221,46 +289,55 @@ export function recalculateOrderSecurity(
     verifiedItems.push({
       ...item,
       price: unitPrice,
-      totalPrice: totalPrice
+      unitPrice,
+      basePrice,
+      designFee,
+      totalPrice
     });
 
     itemsSummaryForCoupon.push({
       productId: item.productId,
-      totalPrice: totalPrice,
+      totalPrice,
       catId: product.catId
     });
 
     subtotal += totalPrice;
   }
 
-  // Calculate discount from coupon
+  // Calculate discount from coupon (respecting scope === 'product_group')
   const verifiedDiscount = calculateSecureCouponDiscount(coupon, subtotal, itemsSummaryForCoupon);
 
-  // Delivery fee rules: Admin defined floor in Firestore (client can never undercut standardFee)
-  const threshold = typeof commercialSettings?.freeShippingThreshold === 'number'
-    ? commercialSettings.freeShippingThreshold
-    : 500;
-  const standardFee = typeof commercialSettings?.fixedShippingFee === 'number'
-    ? commercialSettings.fixedShippingFee
-    : 50;
+  // Unified Shipping calculation using commercialSettings (single source of truth)
+  const allItemsExplicitlyFree =
+    resolvedProducts.length > 0 &&
+    resolvedProducts.every((p) => p.freeShipping === true);
 
-  const isFree = subtotal >= threshold;
-  const defaultCommercialShipping = isFree ? 0 : standardFee;
+  const shippingResult = computeCommercialShipping(
+    subtotal,
+    commercialSettings,
+    allItemsExplicitlyFree,
+    DEFAULT_COMMERCIAL_SETTINGS
+  );
+
   const requestedDeliveryFee = Number(deliveryFee);
-  const validDeliveryFee = isFree
-    ? 0
-    : Math.max(
-        defaultCommercialShipping,
-        Number.isFinite(requestedDeliveryFee) && requestedDeliveryFee > 0 ? Math.round(requestedDeliveryFee) : defaultCommercialShipping
-      );
+  const validDeliveryFee =
+    items.length === 0 || shippingResult.isFreeShipping
+      ? 0
+      : Math.max(
+          shippingResult.shippingFee,
+          Number.isFinite(requestedDeliveryFee) && requestedDeliveryFee > 0
+            ? Math.round(requestedDeliveryFee)
+            : shippingResult.shippingFee
+        );
 
-  // Loyalty points discount verification (caller must pre-verify against user's Firestore balance; clamped to subtotal)
+  // Loyalty points discount verification (caller must pre-verify against user's Firestore balance; clamped to subtotal - discount)
   const rawPts = Number(pointsDiscount);
-  const validPointsDiscount = Number.isFinite(rawPts) && rawPts > 0
-    ? Math.min(Math.floor(rawPts), Math.max(0, subtotal - verifiedDiscount))
-    : 0;
+  const validPointsDiscount =
+    Number.isFinite(rawPts) && rawPts > 0
+      ? Math.min(Math.floor(rawPts), Math.max(0, subtotal - verifiedDiscount))
+      : 0;
 
-  // Final Total calculation
+  // Final Total calculation (always in TRY)
   const finalTotal = Math.max(0, subtotal + validDeliveryFee - verifiedDiscount - validPointsDiscount);
 
   return {
@@ -268,6 +345,10 @@ export function recalculateOrderSecurity(
     subtotal,
     discountAmount: verifiedDiscount,
     deliveryFee: validDeliveryFee,
+    isFreeShipping: items.length === 0 ? true : shippingResult.isFreeShipping,
+    freeShippingThreshold: shippingResult.threshold,
+    remainingForFreeShipping: shippingResult.remainingForFreeShipping,
+    standardShippingFee: shippingResult.standardFee,
     pointsDiscount: validPointsDiscount,
     finalTotal
   };

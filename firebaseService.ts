@@ -12,8 +12,24 @@ import {
   writeBatch,
   orderBy,
   limit,
-  updateDoc
+  startAfter,
+  updateDoc,
+  type QueryDocumentSnapshot,
+  type DocumentData
 } from "firebase/firestore";
+import {
+  trackFirestoreRead,
+  markFirestoreQuotaExhaustedUI,
+  CACHE_KEYS,
+  CACHE_TTL_MS,
+  readLocalCache,
+  readStaleLocalCache,
+  writeLocalCache,
+  invalidateLocalCache,
+  isNoCacheModeEnabled,
+  type FirestoreFetchStatus
+} from "./utils/firestoreReadTracker";
+export type { FirestoreFetchStatus };
 import {
   createUserWithEmailAndPassword,
   signInWithEmailAndPassword,
@@ -41,12 +57,19 @@ import { autoDetectAndSaveUserIp } from "./utils/autoIpTracker";
 import { DEFAULT_PAYMENT_PUBLIC_CONFIG, sanitizePublicSettings } from "./utils/paymentSecurity";
 import { isPlaceholderImage, resolveBrandedCatalogPhoto, resolveAlaaHouseSamplePhoto } from "./utils/productImageHelper";
 import { loadProductsFromIdb, saveProductsToIdb } from "./utils/productsIdbCache";
-import portfolioLedImg from "./src/assets/images/portfolio_led_channel_letters_1796293614537.jpg";
-import portfolioFleetImg from "./src/assets/images/portfolio_fleet_vehicle_wrap_1796293617301.jpg";
-import portfolioFacadeImg from "./src/assets/images/portfolio_alucobond_facade_1796293616938.jpg";
-import portfolioPackagingImg from "./src/assets/images/portfolio_luxury_packaging_boxes_1796293617354.jpg";
-import portfolioOffsetImg from "./src/assets/images/portfolio_corporate_offset_print_1796293618848.jpg";
-import portfolioTotemImg from "./src/assets/images/portfolio_laser_acrylic_totem_1796293619750.jpg";
+import {
+  cleanUndefined,
+  SENSITIVE_PRODUCT_FINANCIAL_KEYS,
+  splitProductPublicAndPrivate,
+  extractPrivateFinancialFields,
+} from "./utils/productFinancialIsolation";
+export { cleanUndefined, splitProductPublicAndPrivate };
+const portfolioLedImg = "https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/alaa_reklam/site_assets/portfolio-led-signage.png";
+const portfolioFleetImg = "https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/alaa_reklam/site_assets/portfolio-fleet-wrap.png";
+const portfolioFacadeImg = "https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/alaa_reklam/site_assets/portfolio-facade-cladding.png";
+const portfolioPackagingImg = "https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/alaa_reklam/site_assets/portfolio-luxury-packaging.png";
+const portfolioOffsetImg = "https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/alaa_reklam/site_assets/portfolio-offset-print.png";
+const portfolioTotemImg = "https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/alaa_reklam/site_assets/portfolio-totem-sign.png";
 
 
 
@@ -219,6 +242,7 @@ export function isFirestoreOfflineError(error: any): boolean {
 
 export function warnFirestoreQuotaOnce(scope: string): void {
   markFirestoreQuotaExhausted();
+  markFirestoreQuotaExhaustedUI();
   if (warnedQuotaScopes.has(scope)) return;
   warnedQuotaScopes.add(scope);
   console.warn(`⚠️ [Firestore Quota] ${scope}: Daily free read quota reached; serving cached/bundled catalog cleanly.`);
@@ -312,30 +336,7 @@ export async function pushStorefrontMetaSnapshotToServer(patch: StorefrontPublic
 }
 
 
-/**
- * Recursively removes all undefined properties from an object so Firestore doesn't crash.
- */
-export function cleanUndefined<T>(obj: T): T {
-  if (obj === null || obj === undefined) {
-    return null as any;
-  }
-  if (Array.isArray(obj)) {
-    return obj.map(cleanUndefined) as any;
-  }
-  if (Object.prototype.toString.call(obj) === '[object Object]') {
-    const cleanObj: any = {};
-    for (const key in obj) {
-      if (Object.prototype.hasOwnProperty.call(obj, key)) {
-        const val = obj[key];
-        if (val !== undefined) {
-          cleanObj[key] = cleanUndefined(val);
-        }
-      }
-    }
-    return cleanObj;
-  }
-  return obj;
-}
+
 
 
 /**
@@ -382,6 +383,7 @@ export async function saveUserToFirestore(user: User): Promise<void> {
     const userToSave = cleanUndefined(cleanUser);
     const userRef = doc(db, USERS_COL, targetUid);
     await setDoc(userRef, userToSave, { merge: true });
+    invalidateLocalCache(CACHE_KEYS.ADMIN_USERS);
   } catch (error: any) {
     if (error?.code === 'permission-denied' || String(error?.message || '').includes('PERMISSION_DENIED')) {
       handleFirestoreError(error, OperationType.WRITE, `${USERS_COL}/${targetUid}`);
@@ -447,6 +449,8 @@ export async function generateUniqueOrderId(): Promise<string> {
  * Updates specific allowed fields of an order in Firestore.
  */
 export async function updateOrderFieldsInFirestore(orderId: string, fieldsToUpdate: Partial<Order>): Promise<void> {
+  // Update local session caches immediately for zero-latency in-session reactivity
+  applyOrderUpdateToLocalCaches(orderId, fieldsToUpdate);
   try {
     const orderRef = doc(db, ORDERS_COL, orderId);
     await updateDoc(orderRef, cleanUndefined(fieldsToUpdate));
@@ -471,91 +475,200 @@ export async function deleteOrderFromFirestore(orderId: string): Promise<void> {
 
 
 /**
- * Fetches all orders from Firestore
+ * Fetches latest orders from Firestore (default bounded to 20 per page)
  */
-export async function getOrdersFromFirestore(maxCount: number = 30): Promise<Order[]> {
+export async function getOrdersFromFirestore(maxCount: number = 20): Promise<Order[]> {
+  if (isFirestoreQuotaExhaustedNow()) {
+    warnFirestoreQuotaOnce('orders');
+    return cachedAllOrders || [];
+  }
   try {
     const q = query(collection(db, ORDERS_COL), orderBy("date", "desc"), limit(maxCount));
     const snapshot = await getDocs(q);
+    trackFirestoreRead(`orders (limit ${maxCount})`, Math.max(1, snapshot.size), 'admin:orders');
     const list: Order[] = [];
     snapshot.forEach((docSnap) => {
       list.push(docSnap.data() as Order);
     });
-    return list.sort((a, b) => b.date.localeCompare(a.date));
-  } catch (error) {
+    return list.sort((a, b) => (b.createdAt || b.date || '').localeCompare(a.createdAt || a.date || ''));
+  } catch (error: any) {
+    if (isFirestoreQuotaError(error)) {
+      warnFirestoreQuotaOnce('orders');
+      return cachedAllOrders || [];
+    }
     console.error("Error getting orders from Firestore:", error);
     throw error;
   }
 }
 
+export interface PaginatedOrdersResult {
+  orders: Order[];
+  lastDoc: QueryDocumentSnapshot<DocumentData> | null;
+  hasMore: boolean;
+}
 
-
-
-const ordersSubscribers = new Set<(orders: Order[]) => void>();
-let sharedOrdersUnsub: (() => void) | null = null;
-let cachedAllOrders: Order[] | null = null;
-
-function detachSharedOrdersListener() {
-  if (sharedOrdersUnsub) {
-    try { sharedOrdersUnsub(); } catch (_) {}
-    sharedOrdersUnsub = null;
+/**
+ * Paginated orders loader (20 per page) using limit() + startAfter() to avoid loading the full orders collection.
+ */
+export async function getOrdersPaginated(
+  pageSize: number = 20,
+  cursorDoc: QueryDocumentSnapshot<DocumentData> | null = null
+): Promise<PaginatedOrdersResult> {
+  if (isFirestoreQuotaExhaustedNow()) {
+    warnFirestoreQuotaOnce('orders-paginated');
+    return { orders: [], lastDoc: cursorDoc, hasMore: false };
+  }
+  try {
+    const safeLimit = Math.max(1, Math.min(pageSize, 50));
+    const q = cursorDoc
+      ? query(collection(db, ORDERS_COL), orderBy("date", "desc"), startAfter(cursorDoc), limit(safeLimit))
+      : query(collection(db, ORDERS_COL), orderBy("date", "desc"), limit(safeLimit));
+    const snapshot = await getDocs(q);
+    trackFirestoreRead(`orders paginated (${snapshot.size})`, Math.max(1, snapshot.size), 'admin:orders');
+    const list: Order[] = [];
+    snapshot.forEach((docSnap) => {
+      list.push(docSnap.data() as Order);
+    });
+    const lastVisible = snapshot.docs.length > 0 ? snapshot.docs[snapshot.docs.length - 1] : null;
+    return {
+      orders: list,
+      lastDoc: lastVisible,
+      hasMore: snapshot.docs.length === safeLimit,
+    };
+  } catch (error: any) {
+    if (isFirestoreQuotaError(error)) {
+      warnFirestoreQuotaOnce('orders-paginated');
+      return { orders: [], lastDoc: cursorDoc, hasMore: false };
+    }
+    console.error("Error fetching paginated orders:", error);
+    return { orders: [], lastDoc: cursorDoc, hasMore: false };
   }
 }
 
-function ensureSharedOrdersListener() {
-  if (sharedOrdersUnsub) return;
-  if (isFirestoreQuotaExhaustedNow()) {
-    ordersSubscribers.forEach((cb) => cb(cachedAllOrders || []));
-    return;
+const ordersSubscribers = new Set<(orders: Order[]) => void>();
+let cachedAllOrders: Order[] | null = null;
+let sharedOrdersInFlight: Promise<{ orders: Order[]; status: FirestoreFetchStatus; quotaExhausted?: boolean; error?: string }> | null = null;
+let sharedOrdersEventsBound = false;
+
+async function fetchSharedOrdersOnce(
+  forceRefresh = false
+): Promise<{ orders: Order[]; status: FirestoreFetchStatus; quotaExhausted?: boolean; error?: string }> {
+  const bypassCache = forceRefresh || isNoCacheModeEnabled();
+
+  if (!bypassCache) {
+    const cached = readLocalCache<Order[]>(CACHE_KEYS.ADMIN_ORDERS, CACHE_TTL_MS.ADMIN_ORDERS, false);
+    if (cached) {
+      cachedAllOrders = cached;
+      ordersSubscribers.forEach((cb) => cb(cached));
+      return { orders: cached, status: 'fresh' };
+    }
   }
-  try {
-    const q = query(collection(db, ORDERS_COL), orderBy("date", "desc"), limit(120));
-    sharedOrdersUnsub = onSnapshot(q, (snapshot) => {
+
+  if (isFirestoreQuotaExhaustedNow()) {
+    const stale = cachedAllOrders || readStaleLocalCache<Order[]>(CACHE_KEYS.ADMIN_ORDERS);
+    const list = stale || [];
+    ordersSubscribers.forEach((cb) => cb(list));
+    return {
+      orders: list,
+      status: stale ? 'stale' : 'failed',
+      quotaExhausted: true,
+    };
+  }
+
+  if (sharedOrdersInFlight && !bypassCache) {
+    return sharedOrdersInFlight;
+  }
+
+  sharedOrdersInFlight = (async () => {
+    try {
+      const q = query(collection(db, ORDERS_COL), orderBy("date", "desc"), limit(20));
+      const snapshot = await getDocs(q);
+      trackFirestoreRead(`orders (cached getDocs, limit 20)`, Math.max(1, snapshot.size), 'admin:orders');
       const list: Order[] = [];
       snapshot.forEach((docSnap) => {
         list.push(docSnap.data() as Order);
       });
       const sorted = list.sort((a, b) => (b.createdAt || b.date || '').localeCompare(a.createdAt || a.date || ''));
       cachedAllOrders = sorted;
+      writeLocalCache(CACHE_KEYS.ADMIN_ORDERS, sorted);
       ordersSubscribers.forEach((cb) => cb(sorted));
-    }, (error: any) => {
-      // Clear dead listener reference so future subscribers / auth hydration can re-subscribe cleanly
-      sharedOrdersUnsub = null;
+      return { orders: sorted, status: 'fresh' as const };
+    } catch (error: any) {
+      const stale = cachedAllOrders || readStaleLocalCache<Order[]>(CACHE_KEYS.ADMIN_ORDERS);
+      const list = stale || [];
       if (isFirestoreQuotaError(error)) {
         warnFirestoreQuotaOnce('orders');
-      } else if (isFirestoreOfflineError(error)) {
-        console.warn("Real-time orders listener offline warning:", error.message);
-      } else {
-        console.warn("Real-time orders listener error:", error?.code || error?.message || error);
+        ordersSubscribers.forEach((cb) => cb(list));
+        return {
+          orders: list,
+          status: stale ? ('stale' as const) : ('failed' as const),
+          quotaExhausted: true,
+          error: error?.message || String(error),
+        };
       }
-      // Always notify subscribers so loading skeletons clear instead of hanging forever
-      ordersSubscribers.forEach((cb) => cb(cachedAllOrders || []));
-    });
-  } catch (error) {
-    sharedOrdersUnsub = null;
-    console.error("Failed to setup orders real-time listener:", error);
-    ordersSubscribers.forEach((cb) => cb(cachedAllOrders || []));
-  }
+      if (isFirestoreOfflineError(error)) {
+        console.warn("Orders fetch offline warning:", error.message);
+      } else {
+        console.warn("Orders fetch warning:", error?.code || error?.message || error);
+      }
+      ordersSubscribers.forEach((cb) => cb(list));
+      return {
+        orders: list,
+        status: 'failed' as const,
+        quotaExhausted: false,
+        error: error?.message || String(error),
+      };
+    }
+  })().finally(() => {
+    sharedOrdersInFlight = null;
+  });
+
+  return sharedOrdersInFlight;
+}
+
+export async function forceRefreshSharedOrders(): Promise<{
+  orders: Order[];
+  status: FirestoreFetchStatus;
+  quotaExhausted?: boolean;
+  error?: string;
+}> {
+  return fetchSharedOrdersOnce(true);
+}
+
+function bindSharedOrdersWindowEvents() {
+  if (sharedOrdersEventsBound || typeof window === 'undefined') return;
+  sharedOrdersEventsBound = true;
+  window.addEventListener('alaa-admin-orders-updated', (e: Event) => {
+    const detail = (e as CustomEvent)?.detail;
+    // If local caches were already updated in-place with fields, skip duplicate network refetch
+    if (detail?.fieldsToUpdate) return;
+    invalidateLocalCache(CACHE_KEYS.ADMIN_ORDERS);
+    if (ordersSubscribers.size > 0 && !isFirestoreQuotaExhaustedNow()) {
+      void fetchSharedOrdersOnce(true);
+    }
+  });
 }
 
 /**
- * Shared singleton real-time listener for orders collection (deduplicates reads across AdminDashboard & ProfilePage)
+ * Cached one-time reader for latest 20 orders (converted from collection-level onSnapshot to cached getDocs).
+ * Refreshes automatically on forceRefreshSharedOrders() or order mutations.
  */
 export function listenToOrders(onUpdate: (orders: Order[]) => void) {
   try {
+    bindSharedOrdersWindowEvents();
     if (cachedAllOrders) {
       onUpdate(cachedAllOrders);
+    } else {
+      const stale = readStaleLocalCache<Order[]>(CACHE_KEYS.ADMIN_ORDERS);
+      if (stale) onUpdate(stale);
     }
     ordersSubscribers.add(onUpdate);
-    ensureSharedOrdersListener();
+    void fetchSharedOrdersOnce(false);
     return () => {
       ordersSubscribers.delete(onUpdate);
-      if (ordersSubscribers.size === 0) {
-        detachSharedOrdersListener();
-      }
     };
   } catch (error) {
-    console.error("Failed to setup orders real-time listener:", error);
+    console.error("Failed to load orders:", error);
     onUpdate(cachedAllOrders || []);
     return () => {};
   }
@@ -564,12 +677,18 @@ export function listenToOrders(onUpdate: (orders: Order[]) => void) {
 
 interface UserOrdersSharedEntry {
   subscribers: Set<(orders: Order[]) => void>;
-  unsub: () => void;
   cached: Order[] | null;
+  inFlight: Promise<Order[]> | null;
 }
 const userOrdersSharedMap = new Map<string, UserOrdersSharedEntry>();
 
+function getUserOrdersCacheKey(userId: string): string {
+  return `alaa_cache_user_orders_v1_${userId}`;
+}
+
 function readCachedUserOrders(userId: string): Order[] {
+  const ttlCached = readStaleLocalCache<Order[]>(getUserOrdersCacheKey(userId));
+  if (Array.isArray(ttlCached)) return ttlCached;
   try {
     if (typeof localStorage === 'undefined') return [];
     const raw = localStorage.getItem(`alaa_user_orders_cache_${userId}`);
@@ -582,15 +701,118 @@ function readCachedUserOrders(userId: string): Order[] {
 }
 
 function writeCachedUserOrders(userId: string, list: Order[]): void {
+  const capped = list.slice(0, 50);
+  writeLocalCache(getUserOrdersCacheKey(userId), capped);
   try {
     if (typeof localStorage === 'undefined') return;
-    localStorage.setItem(`alaa_user_orders_cache_${userId}`, JSON.stringify(list.slice(0, 50)));
+    localStorage.setItem(`alaa_user_orders_cache_${userId}`, JSON.stringify(capped));
   } catch {}
 }
 
 /**
- * Shared per-user real-time listener for current user's orders collection strictly scoped by userId & legacy uid
- * in Firestore queries (deduplicated across App.tsx & ProfilePage.tsx to minimize Firestore reads).
+ * Synchronously applies order mutations (such as status updates) to all local memory,
+ * TTL, and localStorage caches for the current session.
+ * Notifies all active subscribers immediately without requiring a network refetch.
+ */
+export function applyOrderUpdateToLocalCaches(orderId: string, fieldsToUpdate: Partial<Order>): void {
+  if (!orderId) return;
+
+  // 1. Update cachedAllOrders in memory
+  if (cachedAllOrders && Array.isArray(cachedAllOrders)) {
+    let found = false;
+    cachedAllOrders = cachedAllOrders.map((o) => {
+      if (o.id === orderId) {
+        found = true;
+        return { ...o, ...fieldsToUpdate };
+      }
+      return o;
+    });
+    if (!found && fieldsToUpdate.id && fieldsToUpdate.total !== undefined) {
+      cachedAllOrders = [fieldsToUpdate as Order, ...cachedAllOrders].slice(0, 50);
+    }
+    writeLocalCache(CACHE_KEYS.ADMIN_ORDERS, cachedAllOrders);
+    ordersSubscribers.forEach((cb) => {
+      try { cb(cachedAllOrders!); } catch {}
+    });
+  } else {
+    const stale = readStaleLocalCache<Order[]>(CACHE_KEYS.ADMIN_ORDERS);
+    if (stale && Array.isArray(stale)) {
+      const updated = stale.map((o) => (o.id === orderId ? { ...o, ...fieldsToUpdate } : o));
+      cachedAllOrders = updated;
+      writeLocalCache(CACHE_KEYS.ADMIN_ORDERS, updated);
+      ordersSubscribers.forEach((cb) => {
+        try { cb(updated); } catch {}
+      });
+    }
+  }
+
+  // 2. Update user-specific cached orders if matching user is loaded in session
+  const targetUserId = fieldsToUpdate.userId;
+  userOrdersSharedMap.forEach((entry, uid) => {
+    if (!targetUserId || targetUserId === uid) {
+      if (entry.cached && Array.isArray(entry.cached)) {
+        let changed = false;
+        entry.cached = entry.cached.map((o) => {
+          if (o.id === orderId) {
+            changed = true;
+            return { ...o, ...fieldsToUpdate };
+          }
+          return o;
+        });
+        if (changed) {
+          writeCachedUserOrders(uid, entry.cached);
+          entry.subscribers.forEach((cb) => {
+            try { cb(entry.cached!); } catch {}
+          });
+        }
+      }
+    }
+  });
+
+  // 3. Dispatch global events
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('alaa-admin-orders-updated', { detail: { orderId, fieldsToUpdate } }));
+    if (targetUserId) {
+      window.dispatchEvent(new CustomEvent('alaa-user-orders-updated', { detail: { userId: targetUserId, orderId } }));
+    }
+  }
+}
+
+/**
+ * Lightweight poll for the single latest order (exactly 1 document read).
+ * Used by admin dashboard every 3 minutes to detect incoming orders without collection-wide queries.
+ * Stops cleanly if quota is exhausted.
+ */
+export async function checkLatestOrderFromServer(): Promise<{
+  order: Order | null;
+  quotaExhausted: boolean;
+}> {
+  if (isFirestoreQuotaExhaustedNow()) {
+    return { order: null, quotaExhausted: true };
+  }
+  try {
+    const q = query(collection(db, ORDERS_COL), orderBy("date", "desc"), limit(1));
+    const snap = await getDocs(q);
+    trackFirestoreRead('orders poll (limit 1)', Math.max(1, snap.size), 'admin:orders');
+    if (snap.empty) {
+      return { order: null, quotaExhausted: false };
+    }
+    const latestDoc = snap.docs[0];
+    const latestOrder = latestDoc.data() as Order;
+    return { order: latestOrder, quotaExhausted: false };
+  } catch (error: any) {
+    if (isFirestoreQuotaError(error)) {
+      warnFirestoreQuotaOnce('orders-poll');
+      return { order: null, quotaExhausted: true };
+    }
+    console.error("Error polling for latest order:", error);
+    return { order: null, quotaExhausted: false };
+  }
+}
+
+/**
+ * Cached one-time reader for current user's orders strictly scoped by userId
+ * (converted from collection-level onSnapshot to cached getDocs with 10-min TTL).
  */
 export function listenToUserOrders(userId: string, onUpdate: (orders: Order[]) => void) {
   try {
@@ -598,85 +820,114 @@ export function listenToUserOrders(userId: string, onUpdate: (orders: Order[]) =
       onUpdate([]);
       return () => {};
     }
-    if (isFirestoreQuotaExhaustedNow()) {
-      onUpdate(readCachedUserOrders(userId));
-      return () => {};
-    }
 
     let entry = userOrdersSharedMap.get(userId);
     if (!entry) {
-      const subscribers = new Set<(orders: Order[]) => void>();
-      const byUserIdMap = new Map<string, Order>();
-      const byUidMap = new Map<string, Order>();
-
-      const newEntry: UserOrdersSharedEntry = {
-        subscribers,
-        unsub: () => {},
+      entry = {
+        subscribers: new Set<(orders: Order[]) => void>(),
         cached: readCachedUserOrders(userId),
+        inFlight: null,
       };
-
-      const emitMerged = () => {
-        const merged = new Map<string, Order>();
-        byUserIdMap.forEach((order, id) => merged.set(id, order));
-        byUidMap.forEach((order, id) => {
-          if (!merged.has(id)) merged.set(id, order);
-        });
-        const list = Array.from(merged.values()).sort((a, b) =>
-          (b.createdAt || b.date || '').localeCompare(a.createdAt || a.date || '')
-        );
-        newEntry.cached = list;
-        writeCachedUserOrders(userId, list);
-        subscribers.forEach((cb) => cb(list));
-      };
-
-      const handleListenerError = (label: string) => (error: any) => {
-        if (isFirestoreQuotaError(error)) {
-          warnFirestoreQuotaOnce(`user-orders-${label}`);
-          const fallback = newEntry.cached && newEntry.cached.length > 0 ? newEntry.cached : readCachedUserOrders(userId);
-          subscribers.forEach((cb) => cb(fallback));
-        } else if (isFirestoreOfflineError(error)) {
-          console.warn(`Real-time user orders (${label}) listener offline warning:`, error.message);
-        } else if (error?.code !== "permission-denied") {
-          console.error(`Error in real-time user orders (${label}) listener:`, error);
-        }
-      };
-
-      const qUserId = query(collection(db, ORDERS_COL), where("userId", "==", userId), limit(50));
-
-      const unsubUserId = onSnapshot(qUserId, (snapshot) => {
-        byUserIdMap.clear();
-        snapshot.forEach((docSnap) => {
-          const data = docSnap.data() as Order;
-          byUserIdMap.set(data.id || docSnap.id, { ...data, id: data.id || docSnap.id });
-        });
-        emitMerged();
-      }, handleListenerError('userId'));
-
-      newEntry.unsub = () => {
-        unsubUserId();
-      };
-
-      userOrdersSharedMap.set(userId, newEntry);
-      entry = newEntry;
+      userOrdersSharedMap.set(userId, entry);
     }
+
+    const loadUserOrders = async (forceRefresh = false) => {
+      const currentEntry = userOrdersSharedMap.get(userId);
+      if (!currentEntry) return;
+
+      const freshCached = readLocalCache<Order[]>(
+        getUserOrdersCacheKey(userId),
+        CACHE_TTL_MS.USER_ORDERS,
+        forceRefresh
+      );
+      if (freshCached) {
+        currentEntry.cached = freshCached;
+        currentEntry.subscribers.forEach((cb) => cb(freshCached));
+        return;
+      }
+
+      if (isFirestoreQuotaExhaustedNow()) {
+        const fallback = currentEntry.cached && currentEntry.cached.length > 0
+          ? currentEntry.cached
+          : readCachedUserOrders(userId);
+        currentEntry.subscribers.forEach((cb) => cb(fallback));
+        return;
+      }
+
+      if (currentEntry.inFlight && !forceRefresh) {
+        const list = await currentEntry.inFlight;
+        currentEntry.subscribers.forEach((cb) => cb(list));
+        return;
+      }
+
+      currentEntry.inFlight = (async () => {
+        try {
+          const qUserId = query(collection(db, ORDERS_COL), where("userId", "==", userId), limit(50));
+          const snapshot = await getDocs(qUserId);
+          trackFirestoreRead(`user orders (cached getDocs, limit 50)`, Math.max(1, snapshot.size), 'storefront:orders');
+          const merged = new Map<string, Order>();
+          snapshot.forEach((docSnap) => {
+            const data = docSnap.data() as Order;
+            const id = data.id || docSnap.id;
+            merged.set(id, { ...data, id });
+          });
+          const list = Array.from(merged.values()).sort((a, b) =>
+            (b.createdAt || b.date || '').localeCompare(a.createdAt || a.date || '')
+          );
+          currentEntry.cached = list;
+          writeCachedUserOrders(userId, list);
+          return list;
+        } catch (error: any) {
+          if (isFirestoreQuotaError(error)) {
+            warnFirestoreQuotaOnce('user-orders');
+          } else if (isFirestoreOfflineError(error)) {
+            console.warn("User orders fetch offline warning:", error.message);
+          } else if (error?.code !== "permission-denied") {
+            console.error("Error fetching user orders:", error);
+          }
+          return currentEntry.cached && currentEntry.cached.length > 0
+            ? currentEntry.cached
+            : readCachedUserOrders(userId);
+        }
+      })().finally(() => {
+        if (currentEntry) currentEntry.inFlight = null;
+      });
+
+      const list = await currentEntry.inFlight;
+      currentEntry.subscribers.forEach((cb) => cb(list));
+    };
 
     if (entry.cached && entry.cached.length > 0) {
       onUpdate(entry.cached);
     }
 
     entry.subscribers.add(onUpdate);
+    void loadUserOrders(false);
+
+    const handleUserOrdersUpdated = (ev: Event) => {
+      const detail = (ev as CustomEvent)?.detail;
+      if (!detail?.userId || detail.userId === userId) {
+        invalidateLocalCache(getUserOrdersCacheKey(userId));
+        void loadUserOrders(true);
+      }
+    };
+    if (typeof window !== 'undefined') {
+      window.addEventListener('alaa-user-orders-updated', handleUserOrdersUpdated);
+    }
 
     return () => {
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('alaa-user-orders-updated', handleUserOrdersUpdated);
+      }
       const current = userOrdersSharedMap.get(userId);
       if (!current) return;
       current.subscribers.delete(onUpdate);
       if (current.subscribers.size === 0) {
-        current.unsub();
         userOrdersSharedMap.delete(userId);
       }
     };
   } catch (error) {
-    console.error("Failed to setup user orders real-time listener:", error);
+    console.error("Failed to load user orders:", error);
     return () => {};
   }
 }
@@ -746,81 +997,127 @@ export async function syncUserOrdersFromFirestore(userId: string): Promise<{ ord
 
 
 /**
- * Real-time listener for users collection
+ * Cached one-time reader for users collection (replaces permanent 120-doc onSnapshot listener).
+ * Uses 15-minute localStorage TTL cache, limit(20), respects ?nocache=1, and refreshes on admin force-refresh event.
  */
 export function listenToUsers(onUpdate: (users: User[]) => void) {
-  if (isFirestoreQuotaExhaustedNow()) {
-    onUpdate([]);
-    return () => {};
-  }
-  try {
-    const q = query(collection(db, USERS_COL), limit(120));
-    return onSnapshot(q, (snapshot) => {
+  let active = true;
+
+  const load = async (forceRefresh = false) => {
+    const cached = readLocalCache<User[]>(CACHE_KEYS.ADMIN_USERS, CACHE_TTL_MS.ADMIN_USERS, forceRefresh);
+    if (cached && active) {
+      onUpdate(cached);
+      return;
+    }
+    if (isFirestoreQuotaExhaustedNow()) {
+      const stale = readStaleLocalCache<User[]>(CACHE_KEYS.ADMIN_USERS) || [];
+      if (active) onUpdate(stale);
+      return;
+    }
+    try {
+      const q = query(collection(db, USERS_COL), limit(20));
+      const snapshot = await getDocs(q);
+      trackFirestoreRead(`users (limit 20)`, Math.max(1, snapshot.size), 'admin:users');
       const list: User[] = [];
       snapshot.forEach((docSnap) => {
-        list.push(docSnap.data() as User);
+        const data = docSnap.data() as User;
+        list.push({ ...data, id: data.id || docSnap.id });
       });
-      onUpdate(list);
-    }, (error: any) => {
+      writeLocalCache(CACHE_KEYS.ADMIN_USERS, list);
+      if (active) onUpdate(list);
+    } catch (error: any) {
       if (isFirestoreQuotaError(error)) {
         warnFirestoreQuotaOnce('users');
-      } else if (isFirestoreOfflineError(error)) {
-        console.warn("Real-time users listener offline warning:", error.message);
-      } else {
-        console.error("Error in real-time users listener:", error);
+        const stale = readStaleLocalCache<User[]>(CACHE_KEYS.ADMIN_USERS) || [];
+        if (active) onUpdate(stale);
+      } else if (!isFirestoreOfflineError(error)) {
+        console.warn("Users fetch warning:", error?.code || error?.message || error);
       }
-    });
-  } catch (error) {
-    console.error("Failed to setup users real-time listener:", error);
-    return () => {};
+    }
+  };
+
+  void load(false);
+
+  const handleForceRefresh = () => {
+    void load(true);
+  };
+  if (typeof window !== 'undefined') {
+    window.addEventListener('alaa-admin-force-refresh', handleForceRefresh);
   }
+  return () => {
+    active = false;
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('alaa-admin-force-refresh', handleForceRefresh);
+    }
+  };
 }
 
 /**
- * Lightweight bounded real-time listener for latest registered users (ordered by createdAt desc, default limit 10).
- * Intended for on-demand panels such as fullscreen operations room; caller MUST unsubscribe on close.
+ * Cached one-time reader for latest registered users (ordered by createdAt desc, default limit 10).
+ * Converted from collection-level onSnapshot to cached getDocs (10-min TTL).
  */
 export function listenToRecentUsers(
   onUpdate: (users: User[]) => void,
   maxCount = 10
 ): () => void {
-  if (isFirestoreQuotaExhaustedNow()) {
-    onUpdate([]);
-    return () => {};
-  }
-  try {
-    const boundedLimit = Math.max(1, Math.min(maxCount, 20));
-    const q = query(
-      collection(db, USERS_COL),
-      orderBy("createdAt", "desc"),
-      limit(boundedLimit)
-    );
-    return onSnapshot(
-      q,
-      (snapshot) => {
-        const list: User[] = [];
-        snapshot.forEach((docSnap) => {
-          const data = docSnap.data() as User;
-          list.push({ ...data, id: data.id || docSnap.id });
-        });
-        onUpdate(list);
-      },
-      (error: any) => {
-        if (isFirestoreQuotaError(error)) {
-          warnFirestoreQuotaOnce('recent-users');
-        } else if (isFirestoreOfflineError(error)) {
-          console.warn("Recent users listener offline warning:", error.message);
-        } else {
-          console.warn("Recent users listener warning:", error?.code || error?.message || error);
-        }
-        onUpdate([]);
+  let active = true;
+  const boundedLimit = Math.max(1, Math.min(maxCount, 20));
+
+  const load = async (forceRefresh = false) => {
+    const cached = readLocalCache<User[]>(CACHE_KEYS.ADMIN_RECENT_USERS, CACHE_TTL_MS.ADMIN_COLLECTIONS, forceRefresh);
+    if (cached && active) {
+      onUpdate(cached.slice(0, boundedLimit));
+      return;
+    }
+    if (isFirestoreQuotaExhaustedNow()) {
+      const stale = readStaleLocalCache<User[]>(CACHE_KEYS.ADMIN_RECENT_USERS) || [];
+      if (active) onUpdate(stale.slice(0, boundedLimit));
+      return;
+    }
+    try {
+      const q = query(
+        collection(db, USERS_COL),
+        orderBy("createdAt", "desc"),
+        limit(boundedLimit)
+      );
+      const snapshot = await getDocs(q);
+      trackFirestoreRead(`recent users (cached getDocs, limit ${boundedLimit})`, Math.max(1, snapshot.size), 'admin:users');
+      const list: User[] = [];
+      snapshot.forEach((docSnap) => {
+        const data = docSnap.data() as User;
+        list.push({ ...data, id: data.id || docSnap.id });
+      });
+      writeLocalCache(CACHE_KEYS.ADMIN_RECENT_USERS, list);
+      if (active) onUpdate(list);
+    } catch (error: any) {
+      if (isFirestoreQuotaError(error)) {
+        warnFirestoreQuotaOnce('recent-users');
+        const stale = readStaleLocalCache<User[]>(CACHE_KEYS.ADMIN_RECENT_USERS) || [];
+        if (active) onUpdate(stale.slice(0, boundedLimit));
+      } else if (isFirestoreOfflineError(error)) {
+        console.warn("Recent users fetch offline warning:", error.message);
+        if (active) onUpdate(readStaleLocalCache<User[]>(CACHE_KEYS.ADMIN_RECENT_USERS) || []);
+      } else {
+        console.warn("Recent users fetch warning:", error?.code || error?.message || error);
+        if (active) onUpdate([]);
       }
-    );
-  } catch (error) {
-    console.warn("Failed to setup recent users listener:", error);
-    onUpdate([]);
-    return () => {};
+    }
+  };
+
+  void load(false);
+
+  const handleForceRefresh = () => {
+    void load(true);
+  };
+  if (typeof window !== 'undefined') {
+    window.addEventListener('alaa-admin-force-refresh', handleForceRefresh);
   }
+  return () => {
+    active = false;
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('alaa-admin-force-refresh', handleForceRefresh);
+    }
+  };
 }
 
 
@@ -1607,7 +1904,7 @@ export async function clearAllPromoNotifications(ids?: string[]): Promise<void> 
       }
       return;
     }
-    const snap = await getDocs(collection(db, "promotions"));
+    const snap = await getDocs(query(collection(db, "promotions"), limit(200)));
     const docs = snap.docs;
     for (let i = 0; i < docs.length; i += 200) {
       const chunk = docs.slice(i, i + 200);
@@ -1785,38 +2082,64 @@ export async function submitReviewReport(input: {
     createdAt: new Date().toISOString().slice(0, 64),
   };
 
-  let persistedByServer = false;
-  try {
-    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-    if (auth.currentUser) {
-      try {
-        const token = await auth.currentUser.getIdToken();
-        if (token) headers['Authorization'] = `Bearer ${token}`;
-      } catch {}
-    }
-    const resp = await fetch('/api/reviews/report', {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({ ...payload, reportId }),
-    });
-    if (resp.status === 429) {
-      throw new Error('RATE_LIMITED');
-    }
-    if (resp.ok) {
-      const json = await resp.json().catch(() => ({}));
-      if (json?.persisted) {
-        persistedByServer = true;
-      }
-    }
-  } catch (err: any) {
-    if (err?.message === 'RATE_LIMITED') throw err;
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (auth.currentUser) {
+    try {
+      const token = await auth.currentUser.getIdToken();
+      if (token) headers['Authorization'] = `Bearer ${token}`;
+    } catch {}
   }
 
-  if (!persistedByServer) {
-    await setDoc(doc(db, 'review_reports', reportId), cleanUndefined(payload));
+  const resp = await fetch('/api/reviews/report', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ ...payload, reportId }),
+  });
+  if (resp.status === 429) {
+    throw new Error('RATE_LIMITED');
+  }
+  const json = await resp.json().catch(() => ({}));
+  if (!resp.ok || !json?.persisted) {
+    throw new Error(json?.error || 'REPORT_FAILED');
   }
 
   return { id: reportId };
+}
+
+export async function submitManagerQuestion(input: {
+  productId: string;
+  productName?: string;
+  question: string;
+  userEmail?: string;
+  userName?: string;
+}): Promise<{ id: string }> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (auth.currentUser) {
+    try {
+      const token = await auth.currentUser.getIdToken();
+      if (token) headers['Authorization'] = `Bearer ${token}`;
+    } catch {}
+  }
+
+  const resp = await fetch('/api/manager-questions', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      productId: String(input.productId || '').trim().slice(0, 100),
+      productName: input.productName ? String(input.productName).trim().slice(0, 300) : undefined,
+      question: String(input.question || '').trim().slice(0, 2000),
+      userEmail: input.userEmail ? String(input.userEmail).trim().slice(0, 320) : undefined,
+      userName: input.userName ? String(input.userName).trim().slice(0, 200) : undefined,
+    }),
+  });
+  if (resp.status === 429) {
+    throw new Error('RATE_LIMITED');
+  }
+  const json = await resp.json().catch(() => ({}));
+  if (!resp.ok || !json?.id) {
+    throw new Error(json?.error || 'QUESTION_FAILED');
+  }
+  return { id: String(json.id) };
 }
 
 
@@ -1951,6 +2274,22 @@ export async function saveSupportMessage(msg: SupportMessage): Promise<void> {
     };
     const msgRef = doc(db, "support_messages", finalMsg.id);
     await setDoc(msgRef, cleanUndefined(finalMsg), { merge: true });
+    invalidateLocalCache('alaa_cache_admin_support_messages_v1');
+    if (finalMsg.userId) {
+      invalidateLocalCache(`alaa_cache_user_support_v1_${finalMsg.userId}`);
+    }
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('alaa-admin-cache-invalidated', {
+          detail: { cacheKey: 'alaa_cache_admin_support_messages_v1' },
+        })
+      );
+      window.dispatchEvent(
+        new CustomEvent('alaa-support-messages-updated', {
+          detail: { userId: finalMsg.userId },
+        })
+      );
+    }
   } catch (error) {
     console.error("Error saving support message:", error);
     throw error;
@@ -1958,110 +2297,195 @@ export async function saveSupportMessage(msg: SupportMessage): Promise<void> {
 }
 
 
+function getUserSupportCacheKey(userId: string): string {
+  return `alaa_cache_user_support_v1_${userId}`;
+}
+
+const userSupportFetchInFlight = new Map<string, Promise<SupportMessage[]>>();
+
+async function fetchUserSupportMessagesCached(
+  userId: string,
+  forceRefresh = false,
+  onError?: (err: { code: string; message: string }) => void
+): Promise<SupportMessage[]> {
+  const cacheKey = getUserSupportCacheKey(userId);
+  const legacyKey = `alaa_support_msgs_cache_${userId}`;
+
+  const freshCached = readLocalCache<SupportMessage[]>(cacheKey, CACHE_TTL_MS.USER_SUPPORT, forceRefresh);
+  if (freshCached) return freshCached;
+
+  const readFallback = (): SupportMessage[] => {
+    const stale = readStaleLocalCache<SupportMessage[]>(cacheKey);
+    if (Array.isArray(stale)) return stale;
+    try {
+      const legacy = localStorage.getItem(legacyKey);
+      return legacy ? JSON.parse(legacy) : [];
+    } catch {
+      return [];
+    }
+  };
+
+  if (isFirestoreQuotaExhaustedNow()) {
+    return readFallback();
+  }
+
+  const existingPromise = userSupportFetchInFlight.get(userId);
+  if (existingPromise && !forceRefresh) {
+    return existingPromise;
+  }
+
+  const promise = (async () => {
+    try {
+      const q = query(collection(db, "support_messages"), where("userId", "==", userId), limit(50));
+      const snapshot = await getDocs(q);
+      trackFirestoreRead(`support_messages (cached getDocs, limit 50)`, Math.max(1, snapshot.size), 'storefront:support');
+      const list: SupportMessage[] = [];
+      snapshot.forEach((docSnap) => {
+        list.push(docSnap.data() as SupportMessage);
+      });
+      const sorted = list.sort((a, b) => (a.timestamp || '').localeCompare(b.timestamp || ''));
+      writeLocalCache(cacheKey, sorted);
+      try {
+        localStorage.setItem(legacyKey, JSON.stringify(sorted));
+      } catch {}
+      return sorted;
+    } catch (error: any) {
+      if (isFirestoreQuotaError(error)) {
+        warnFirestoreQuotaOnce('user-support-messages');
+        return readFallback();
+      }
+      if (isFirestoreOfflineError(error)) {
+        console.warn("User support messages fetch offline warning:", error.message);
+        return readFallback();
+      }
+      console.error("Error fetching user support messages:", error);
+      onError?.({ code: error?.code || 'unknown', message: error?.message || String(error) });
+      return readFallback();
+    }
+  })().finally(() => {
+    userSupportFetchInFlight.delete(userId);
+  });
+
+  userSupportFetchInFlight.set(userId, promise);
+  return promise;
+}
+
 /**
- * Listens to support messages for a specific user.
- * Queries by userId with bounded limit so regular users satisfy Firestore security rules & quota limits.
+ * Cached one-time reader for support messages for a specific user.
+ * Converted from collection-level onSnapshot to cached getDocs (10-min TTL) with instant refresh on send/mark-read.
  */
 export function listenToSupportMessages(
   userId: string,
   onUpdate: (msgs: SupportMessage[]) => void,
   onError?: (err: { code: string; message: string }) => void
 ) {
-  const cacheKey = `alaa_support_msgs_cache_${userId}`;
-  if (isFirestoreQuotaExhaustedNow()) {
-    try {
-      const cached = localStorage.getItem(cacheKey);
-      onUpdate(cached ? JSON.parse(cached) : []);
-    } catch {
-      onUpdate([]);
+  let active = true;
+  if (!userId) {
+    onUpdate([]);
+    return () => {};
+  }
+
+  const load = async (forceRefresh = false) => {
+    const msgs = await fetchUserSupportMessagesCached(userId, forceRefresh, onError);
+    if (active) onUpdate(msgs);
+  };
+
+  void load(false);
+
+  const handleUpdated = (ev: Event) => {
+    const detail = (ev as CustomEvent)?.detail;
+    if (!detail?.userId || detail.userId === userId) {
+      void load(true);
     }
-    return () => {};
+  };
+  if (typeof window !== 'undefined') {
+    window.addEventListener('alaa-support-messages-updated', handleUpdated);
   }
-  try {
-    const q = query(collection(db, "support_messages"), where("userId", "==", userId), limit(100));
-    return onSnapshot(q, (snapshot) => {
-      const list: SupportMessage[] = [];
-      snapshot.forEach((docSnap) => {
-        const data = docSnap.data() as SupportMessage;
-        list.push(data);
-      });
-      const sorted = list.sort((a, b) => (a.timestamp || '').localeCompare(b.timestamp || ''));
-      try {
-        localStorage.setItem(cacheKey, JSON.stringify(sorted));
-      } catch {}
-      onUpdate(sorted);
-    }, (error: any) => {
-      if (isFirestoreQuotaError(error)) {
-        warnFirestoreQuotaOnce('user-support-messages');
-        try {
-          const cached = localStorage.getItem(cacheKey);
-          onUpdate(cached ? JSON.parse(cached) : []);
-        } catch {
-          onUpdate([]);
-        }
-        return;
-      }
-      if (isFirestoreOfflineError(error)) {
-        console.warn("User support messages listener offline warning:", error.message);
-        return;
-      }
-      console.error("Error listening to user support messages:", error);
-      onError?.({ code: error?.code || 'unknown', message: error?.message || String(error) });
-    });
-  } catch (error: any) {
-    console.error("Failed to setup user support messages listener:", error);
-    onError?.({ code: error?.code || 'unknown', message: error?.message || String(error) });
-    return () => {};
-  }
+
+  return () => {
+    active = false;
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('alaa-support-messages-updated', handleUpdated);
+    }
+  };
 }
 
 /**
- * Lightweight real-time listener for unread support message count ONLY.
- * Emits only a single integer without storing message bodies in Navbar state.
+ * Cached one-time reader for unread support message count (reuses shared user support cache — 0 duplicate reads).
+ * Converted from permanent Navbar collection-level onSnapshot to cached getDocs (10-min TTL).
  */
 export function listenToUnreadSupportCount(
   userId: string,
   onCountChange: (count: number) => void
 ) {
-  if (!userId || isFirestoreQuotaExhaustedNow()) {
+  let active = true;
+  if (!userId) {
     onCountChange(0);
     return () => {};
   }
-  try {
-    const q = query(collection(db, "support_messages"), where("userId", "==", userId), limit(30));
-    return onSnapshot(q, (snapshot) => {
-      let unread = 0;
-      snapshot.forEach((docSnap) => {
-        const data = docSnap.data();
-        if (data.recipientId === userId && data.read === false) {
-          unread++;
-        }
-      });
-      onCountChange(unread);
-    }, (error: any) => {
-      if (isFirestoreQuotaError(error)) {
-        warnFirestoreQuotaOnce('unread-support-count');
-      } else if (!isFirestoreOfflineError(error)) {
-        console.warn("Lightweight support badge listener error:", error?.code || error?.message);
+
+  const load = async (forceRefresh = false) => {
+    const msgs = await fetchUserSupportMessagesCached(userId, forceRefresh);
+    if (!active) return;
+    let unread = 0;
+    for (const data of msgs) {
+      if (data.recipientId === userId && data.read === false) {
+        unread++;
       }
-    });
-  } catch (error) {
-    console.warn("Failed to setup unread support count listener:", error);
-    return () => {};
+    }
+    onCountChange(unread);
+  };
+
+  void load(false);
+
+  const handleUpdated = (ev: Event) => {
+    const detail = (ev as CustomEvent)?.detail;
+    if (!detail?.userId || detail.userId === userId) {
+      void load(true);
+    }
+  };
+  if (typeof window !== 'undefined') {
+    window.addEventListener('alaa-support-messages-updated', handleUpdated);
   }
+
+  return () => {
+    active = false;
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('alaa-support-messages-updated', handleUpdated);
+    }
+  };
 }
 
 
+export function getUserFavoritesCacheKey(userId: string): string {
+  return `alaa_cache_user_favorites_v1_${userId}`;
+}
+
 /**
- * Saves a user's favorites list to Firestore
+ * Saves a user's favorites list to Firestore and updates local TTL and storage cache immediately in the current session.
  */
 export async function saveFavoritesToFirestore(userId: string, productIds: string[]): Promise<void> {
   if (!userId || !auth.currentUser || auth.currentUser.uid !== userId) {
     return;
   }
+  const capped = (productIds || []).slice(0, 500);
+
+  // Synchronously update local cache and session state immediately
+  writeLocalCache(getUserFavoritesCacheKey(userId), capped);
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem('alaa_favorites', JSON.stringify(capped));
+    }
+  } catch {}
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('alaa-user-favorites-updated', {
+      detail: { userId, productIds: capped }
+    }));
+  }
+
   try {
     const favRef = doc(db, "favorites", userId);
-    await setDoc(favRef, { productIds: (productIds || []).slice(0, 500) }, { merge: true });
+    await setDoc(favRef, { productIds: capped }, { merge: true });
   } catch (error: any) {
     if (error?.code === 'permission-denied' || String(error?.message || '').includes('PERMISSION_DENIED')) {
       handleFirestoreError(error, OperationType.WRITE, `favorites/${userId}`);
@@ -2073,48 +2497,80 @@ export async function saveFavoritesToFirestore(userId: string, productIds: strin
 
 
 /**
- * Listens to a user's favorites list in real-time from Firestore
+ * Cached one-time reader for a user's favorites list (with instant in-session reactivity via window events).
  */
 export function listenToUserFavorites(userId: string, onUpdate: (productIds: string[]) => void) {
-  if (isFirestoreQuotaExhaustedNow()) {
+  let active = true;
+  if (!userId) {
+    onUpdate([]);
+    return () => {};
+  }
+
+  const cacheKey = getUserFavoritesCacheKey(userId);
+  const readFallback = (): string[] => {
+    const stale = readStaleLocalCache<string[]>(cacheKey);
+    if (Array.isArray(stale)) return stale;
     try {
       const cached = localStorage.getItem('alaa_favorites');
       if (cached) {
         const parsed = JSON.parse(cached);
-        if (Array.isArray(parsed)) onUpdate(parsed);
+        if (Array.isArray(parsed)) return parsed;
       }
     } catch {}
-    return () => {};
+    return [];
+  };
+
+  // Instant in-session subscriber for favorites updates
+  const handleFavUpdated = (e: Event) => {
+    const detail = (e as CustomEvent<{ userId: string; productIds: string[] }>).detail;
+    if (detail && detail.userId === userId && Array.isArray(detail.productIds)) {
+      if (active) onUpdate(detail.productIds);
+    }
+  };
+  if (typeof window !== 'undefined') {
+    window.addEventListener('alaa-user-favorites-updated', handleFavUpdated);
   }
-  try {
-    const favRef = doc(db, "favorites", userId);
-    return onSnapshot(favRef, (docSnap) => {
-      if (docSnap.exists()) {
-        const data = docSnap.data();
-        onUpdate(data.productIds || []);
-      } else {
-        onUpdate([]);
-      }
-    }, (error: any) => {
+
+  const load = async () => {
+    const freshCached = readLocalCache<string[]>(cacheKey, CACHE_TTL_MS.USER_FAVORITES, false);
+    if (freshCached) {
+      if (active) onUpdate(freshCached);
+      return;
+    }
+    if (isFirestoreQuotaExhaustedNow()) {
+      if (active) onUpdate(readFallback());
+      return;
+    }
+    try {
+      const favRef = doc(db, "favorites", userId);
+      const docSnap = await getDoc(favRef);
+      trackFirestoreRead(`favorites/${userId} (cached getDoc)`, 1, 'storefront:favorites');
+      const ids = docSnap.exists() && Array.isArray(docSnap.data()?.productIds)
+        ? (docSnap.data().productIds as string[])
+        : [];
+      writeLocalCache(cacheKey, ids);
+      if (active) onUpdate(ids);
+    } catch (error: any) {
       if (isFirestoreQuotaError(error)) {
         warnFirestoreQuotaOnce('user-favorites');
-        try {
-          const cached = localStorage.getItem('alaa_favorites');
-          if (cached) {
-            const parsed = JSON.parse(cached);
-            if (Array.isArray(parsed)) onUpdate(parsed);
-          }
-        } catch {}
+        if (active) onUpdate(readFallback());
       } else if (isFirestoreOfflineError(error)) {
-        console.warn("Favorites listener offline warning:", error.message);
+        console.warn("Favorites fetch offline warning:", error.message);
+        if (active) onUpdate(readFallback());
       } else {
-        console.error("Error listening to user's favorites:", error);
+        console.error("Error fetching user's favorites:", error);
       }
-    });
-  } catch (error) {
-    console.error("Failed to setup user's favorites listener:", error);
-    return () => {};
-  }
+    }
+  };
+
+  void load();
+
+  return () => {
+    active = false;
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('alaa-user-favorites-updated', handleFavUpdated);
+    }
+  };
 }
 
 
@@ -2126,55 +2582,7 @@ export function listenToUserFavorites(userId: string, onUpdate: (productIds: str
 const RESILIENT_PRODUCTS_CACHE_KEY = 'alaa_products_resilient_cache_v2';
 
 
-const SENSITIVE_PRODUCT_FINANCIAL_KEYS = [
-  'costPriceTRY',
-  'costPriceUSD',
-  'supplier',
-  'supplier1Name',
-  'supplier1CostTRY',
-  'supplier2Name',
-  'supplier2CostTRY',
-  'supplier3Name',
-  'supplier3CostTRY',
-  'supplierToramanCostTRY',
-  'supplierTurmatsanCostTRY',
-  'supplierSentezCostTRY',
-  'supplierVinilturkCostTRY',
-  'supplierVinilturkCostUSD',
-  'supplierPrestijCostTRY',
-  'supplierPrestijCostUSD',
-  'supplierTeknobaskiCostTRY',
-  'supplierTeknobaskiCostUSD',
-  'supplierRifCostTRY',
-  'supplierRifCostUSD',
-  'internalNotes'
-] as const;
 
-
-/**
- * Splits a product object into public storefront data and private financial/supplier data.
- */
-export function splitProductPublicAndPrivate(product: Product): {
-  publicProduct: Product;
-  privateFinancials: Record<string, any> | null;
-} {
-  const publicCopy: Record<string, any> = { ...product };
-  const privateData: Record<string, any> = {};
-  let hasPrivate = false;
-
-  for (const key of SENSITIVE_PRODUCT_FINANCIAL_KEYS) {
-    if (publicCopy[key] !== undefined) {
-      privateData[key] = publicCopy[key];
-      delete publicCopy[key];
-      hasPrivate = true;
-    }
-  }
-
-  return {
-    publicProduct: cleanUndefined(publicCopy as Product),
-    privateFinancials: hasPrivate ? cleanUndefined({ ...privateData, updatedAt: new Date().toISOString() }) : null
-  };
-}
 
 
 const STATIC_SAMPLE_IMAGES_BY_ID: Record<string, string> = {
@@ -2487,6 +2895,7 @@ export async function syncProductsFromFirestore(forceRefresh = false): Promise<P
         try {
           const productsQuery = query(collection(db, "products"), limit(500));
           const snapshot = await getDocs(productsQuery);
+          trackFirestoreRead('products (catalog sync)', Math.max(1, snapshot.size), 'catalog');
           lastProductsSyncedAt = Date.now();
           hasProductsSnapshotArrived = true;
 
@@ -2599,6 +3008,127 @@ export function toSafeFirestoreDocId(rawId: string): string {
 }
 
 
+// Maximum safe size per consolidated supplierCosts document (strictly below Firestore's 1MB limit and user's 800KB ceiling)
+export const SUPPLIER_COSTS_MAX_DOC_BYTES = 800 * 1024;
+const SUPPLIER_COSTS_SHARD_TARGET_BYTES = 750 * 1024;
+const SUPPLIER_COST_SHARD_ID_RE = /^supplierCosts_[0-9]+$/;
+
+function estimateUtf8ByteLength(value: unknown): number {
+  try {
+    const json = JSON.stringify(value);
+    if (typeof TextEncoder !== 'undefined') {
+      return new TextEncoder().encode(json).length;
+    }
+    return json.length * 2;
+  } catch {
+    return 0;
+  }
+}
+
+// 🔐 Admin-only in-memory cache & shard routing map for consolidated `settings/supplierCosts` (+ shards)
+const adminPrivateFinancialsCache = new Map<string, Record<string, any>>();
+const supplierCostDocByProductId = new Map<string, string>(); // productId -> 'supplierCosts' | 'supplierCosts_1' | ...
+const supplierCostShardSizes = new Map<string, number>(); // docId -> approx bytes
+let knownSupplierCostShardIds: string[] = []; // e.g. ['supplierCosts_1', 'supplierCosts_2']
+let adminPrivateFinancialsHydratedAt = 0;
+
+interface HydrateInFlightResult {
+  cache: Map<string, Record<string, any>>;
+  status: FirestoreFetchStatus;
+  quotaExhausted?: boolean;
+  error?: string;
+}
+let adminPrivateFinancialsInFlight: Promise<HydrateInFlightResult> | null = null;
+
+/**
+ * Writes one or more product supplier-cost entries into `settings/supplierCosts` (or shards `settings/supplierCosts_N`),
+ * guaranteeing no single Firestore document approaches or exceeds 800KB.
+ */
+async function writeConsolidatedSupplierCostsSafely(
+  entries: Record<string, Record<string, any>>
+): Promise<void> {
+  const keys = Object.keys(entries);
+  if (keys.length === 0) return;
+  const nowIso = new Date().toISOString();
+
+  // Group updates by target shard doc while respecting the 750KB safe ceiling (< 800KB limit)
+  const writesByDoc = new Map<string, Record<string, Record<string, any>>>();
+  const addedShardIds: string[] = [];
+
+  let currentTailDoc =
+    knownSupplierCostShardIds.length > 0
+      ? knownSupplierCostShardIds[knownSupplierCostShardIds.length - 1]
+      : 'supplierCosts';
+
+  // Estimate current primary doc size from in-memory cache if not yet measured
+  if (!supplierCostShardSizes.has('supplierCosts')) {
+    const primaryObj: Record<string, any> = {};
+    adminPrivateFinancialsCache.forEach((v, k) => {
+      if ((supplierCostDocByProductId.get(k) || 'supplierCosts') === 'supplierCosts') {
+        primaryObj[k] = v;
+      }
+    });
+    supplierCostShardSizes.set('supplierCosts', estimateUtf8ByteLength({ costs: primaryObj }));
+  }
+
+  for (const safeId of keys) {
+    const payload = entries[safeId];
+    const entryBytes = estimateUtf8ByteLength({ [safeId]: payload }) + 64;
+    let targetDoc = supplierCostDocByProductId.get(safeId) || currentTailDoc;
+    const currentSize = supplierCostShardSizes.get(targetDoc) || 0;
+
+    if (currentSize + entryBytes > SUPPLIER_COSTS_SHARD_TARGET_BYTES) {
+      // Allocate next shard document so no single document exceeds 800KB
+      const nextIndex = knownSupplierCostShardIds.length + 1;
+      const nextShardId = `supplierCosts_${nextIndex}`;
+      if (!knownSupplierCostShardIds.includes(nextShardId)) {
+        knownSupplierCostShardIds.push(nextShardId);
+        addedShardIds.push(nextShardId);
+      }
+      currentTailDoc = nextShardId;
+      targetDoc = nextShardId;
+      supplierCostShardSizes.set(targetDoc, 256);
+    }
+
+    const bucket = writesByDoc.get(targetDoc) || {};
+    bucket[safeId] = payload;
+    writesByDoc.set(targetDoc, bucket);
+    supplierCostDocByProductId.set(safeId, targetDoc);
+    supplierCostShardSizes.set(targetDoc, (supplierCostShardSizes.get(targetDoc) || 0) + entryBytes);
+  }
+
+  // Write shard documents first, then update primary settings/supplierCosts metadata if new shards were added
+  for (const [docId, costsChunk] of writesByDoc.entries()) {
+    const isPrimary = docId === 'supplierCosts';
+    const docData: Record<string, any> = {
+      costs: costsChunk,
+      updatedAt: nowIso,
+    };
+    if (isPrimary && knownSupplierCostShardIds.length > 0) {
+      docData.sharded = true;
+      docData.shardIds = knownSupplierCostShardIds;
+      docData.shardCount = 1 + knownSupplierCostShardIds.length;
+    } else if (!isPrimary) {
+      const idx = Number(docId.replace('supplierCosts_', '')) || 1;
+      docData.shardIndex = idx;
+    }
+    await setDoc(doc(db, "settings", docId), docData, { merge: true });
+  }
+
+  if (addedShardIds.length > 0 && !writesByDoc.has('supplierCosts')) {
+    await setDoc(
+      doc(db, "settings", "supplierCosts"),
+      {
+        sharded: true,
+        shardIds: knownSupplierCostShardIds,
+        shardCount: 1 + knownSupplierCostShardIds.length,
+        updatedAt: nowIso,
+      },
+      { merge: true }
+    );
+  }
+}
+
 export async function saveProductToFirestore(product: Product): Promise<void> {
   try {
     const safeId = toSafeFirestoreDocId(product.id || product.sku || '');
@@ -2609,10 +3139,17 @@ export async function saveProductToFirestore(product: Product): Promise<void> {
 
     if (privateFinancials) {
       try {
+        // Keep consolidated settings/supplierCosts (and auto-shards < 800KB) in sync
+        await writeConsolidatedSupplierCostsSafely({ [safeId]: privateFinancials });
+        // Also keep legacy per-product private doc updated for backward compatibility
         const privRef = doc(db, "products", safeId, "private_financials", "costs");
         await setDoc(privRef, privateFinancials, { merge: true });
+
+        // Update RAM cache & invalidate localStorage supplier costs cache immediately so edits appear without F5
+        adminPrivateFinancialsCache.set(safeId, privateFinancials);
+        invalidateLocalCache(CACHE_KEYS.SUPPLIER_COSTS);
       } catch (privErr) {
-        // Non-finance staff (e.g., sales/content_manager) may not have write access to private_financials
+        // Non-finance staff (e.g., sales/content_manager) may not have write access to supplierCosts/private_financials
         console.warn("Skipped writing private financials (requires Super Admin or Finance role):", privErr);
       }
     }
@@ -2626,40 +3163,34 @@ export async function saveProductToFirestore(product: Product): Promise<void> {
 }
 
 
-// 🔐 Admin-only in-memory cache for `/products/{id}/private_financials/costs`
-// Strictly kept in RAM (never written to public snapshots or unauthenticated caches).
-const adminPrivateFinancialsCache = new Map<string, Record<string, any>>();
-let adminPrivateFinancialsHydratedAt = 0;
-let adminPrivateFinancialsInFlight: Promise<Map<string, Record<string, any>>> | null = null;
-const ADMIN_PRIVATE_FINANCIALS_TTL_MS = 5 * 60 * 1000;
 
-function extractPrivateFinancialFields(data: Record<string, any> | undefined): Record<string, any> | null {
-  if (!data || typeof data !== 'object') return null;
-  const extracted: Record<string, any> = {};
-  let hasAny = false;
-  for (const key of SENSITIVE_PRODUCT_FINANCIAL_KEYS) {
-    if (data[key] !== undefined && data[key] !== null && data[key] !== '') {
-      extracted[key] = data[key];
-      hasAny = true;
-    }
-  }
-  if (Array.isArray(data.customSuppliers) && data.customSuppliers.length > 0) {
-    extracted.customSuppliers = data.customSuppliers;
-    hasAny = true;
-  }
-  return hasAny ? extracted : null;
-}
 
 /**
- * Fetches `/products/{safeId}/private_financials/costs` for a single product on demand (Admin/Finance only).
+ * Fetches private supplier costs for a single product on demand (checks RAM/localStorage cache first, then 1 doc read).
  */
 export async function fetchSingleProductPrivateFinancials(
   productId: string
 ): Promise<Record<string, any> | null> {
   if (!auth.currentUser || !productId) return null;
   const safeId = toSafeFirestoreDocId(productId);
+  if (adminPrivateFinancialsCache.has(safeId)) {
+    return adminPrivateFinancialsCache.get(safeId) || null;
+  }
+  const cachedMap = readLocalCache<Record<string, Record<string, any>>>(
+    CACHE_KEYS.SUPPLIER_COSTS,
+    CACHE_TTL_MS.SUPPLIER_COSTS
+  );
+  if (cachedMap && cachedMap[safeId]) {
+    adminPrivateFinancialsCache.set(safeId, cachedMap[safeId]);
+    return cachedMap[safeId];
+  }
+  if (isFirestoreQuotaExhaustedNow()) {
+    warnFirestoreQuotaOnce('single_private_financials');
+    return null;
+  }
   try {
     const snap = await getDoc(doc(db, 'products', safeId, 'private_financials', 'costs'));
+    trackFirestoreRead(`products/${safeId}/private_financials/costs`, 1, 'admin:products');
     if (!snap.exists()) return null;
     const parsed = extractPrivateFinancialFields(snap.data());
     if (parsed) {
@@ -2667,101 +3198,294 @@ export async function fetchSingleProductPrivateFinancials(
     }
     return parsed;
   } catch (err: any) {
-    if (err?.code !== 'permission-denied') {
+    if (isFirestoreQuotaError(err)) {
+      warnFirestoreQuotaOnce('single_private_financials');
+    } else if (err?.code !== 'permission-denied') {
       console.warn(`Could not fetch private financials for ${safeId}:`, err?.message || err);
     }
     return null;
   }
 }
 
+export interface HydratePrivateFinancialsResult {
+  products: Product[];
+  hydratedCount: number;
+  status: FirestoreFetchStatus;
+  quotaExhausted?: boolean;
+  error?: string;
+}
+
 /**
- * Hydrates confidential supplier prices and wholesale costs from `/products/{id}/private_financials/costs`
- * into the provided products array for authenticated Super Admin / Finance / Accountant users.
+ * Hydrates confidential supplier prices and wholesale costs from the consolidated
+ * Firestore document `settings/supplierCosts` (and any `< 800KB` shards `settings/supplierCosts_N`),
+ * backed by a 60-minute `localStorage` TTL cache (bypassed via `forceRefresh` or `?nocache=1`).
+ * Always returns an explicit `status` (`fresh` | `stale` | `failed`) so callers never mistake stale cache for a live refresh.
  */
 export async function hydrateAdminPrivateFinancials(
   products: Product[],
   forceRefresh = false
-): Promise<{ products: Product[]; hydratedCount: number }> {
-  if (!auth.currentUser || !Array.isArray(products) || products.length === 0) {
-    return { products, hydratedCount: 0 };
+): Promise<HydratePrivateFinancialsResult> {
+  if (!Array.isArray(products) || products.length === 0) {
+    return { products, hydratedCount: 0, status: 'fresh' };
   }
+  if (!auth.currentUser) {
+    return { products, hydratedCount: 0, status: forceRefresh ? 'failed' : 'fresh' };
+  }
+
+  const bypassCache = forceRefresh || isNoCacheModeEnabled();
+
+  const mergeSingleProductPrivate = (p: Product, priv: Record<string, any>): Product => {
+    const { variantFinancials, ...topPriv } = priv;
+    let nextVariants = p.variants;
+    if (variantFinancials && typeof variantFinancials === 'object' && Array.isArray(p.variants)) {
+      nextVariants = p.variants.map((v) => {
+        const rawId = String(v.id || '').trim();
+        const rawSku = String(v.sku || '').trim();
+        const safeId = rawId ? toSafeFirestoreDocId(rawId) : '';
+        const safeSku = rawSku ? toSafeFirestoreDocId(rawSku) : '';
+        const vPriv =
+          (rawId && variantFinancials[rawId]) ||
+          (rawSku && variantFinancials[rawSku]) ||
+          (safeId && variantFinancials[safeId]) ||
+          (safeSku && variantFinancials[safeSku]);
+        return vPriv ? { ...v, ...vPriv } : v;
+      });
+    }
+    return { ...p, ...topPriv, ...(nextVariants ? { variants: nextVariants } : {}) };
+  };
 
   const applyCache = (list: Product[]) => {
     let hydratedCount = 0;
     const merged = list.map((p) => {
       const safeId = toSafeFirestoreDocId(p.id || p.sku || '');
-      const priv = adminPrivateFinancialsCache.get(safeId) || adminPrivateFinancialsCache.get(p.id);
+      const priv =
+        adminPrivateFinancialsCache.get(safeId) ||
+        adminPrivateFinancialsCache.get(p.id) ||
+        (p.sku ? adminPrivateFinancialsCache.get(toSafeFirestoreDocId(p.sku)) : undefined);
       if (!priv) return p;
       hydratedCount += 1;
-      return { ...p, ...priv };
+      return mergeSingleProductPrivate(p, priv);
     });
     return { products: merged, hydratedCount };
   };
 
-  const now = Date.now();
-  if (!forceRefresh && adminPrivateFinancialsHydratedAt > 0 && now - adminPrivateFinancialsHydratedAt < ADMIN_PRIVATE_FINANCIALS_TTL_MS) {
-    return applyCache(products);
-  }
-
-  if (!adminPrivateFinancialsInFlight || forceRefresh) {
-    const uniqueSafeIds = Array.from(
-      new Set(products.map((p) => toSafeFirestoreDocId(p.id || p.sku || '')).filter(Boolean))
+  // Step 1: Hydrate from 60-minute localStorage cache (0 Firestore reads) unless bypassed or sparse (< 5 entries)
+  if (!bypassCache) {
+    const cachedMap = readLocalCache<Record<string, Record<string, any>>>(
+      CACHE_KEYS.SUPPLIER_COSTS,
+      CACHE_TTL_MS.SUPPLIER_COSTS,
+      false
     );
-
-    adminPrivateFinancialsInFlight = (async () => {
-      const chunkSize = 25;
-      let permissionDeniedAbort = false;
-
-      for (let i = 0; i < uniqueSafeIds.length && !permissionDeniedAbort; i += chunkSize) {
-        const chunk = uniqueSafeIds.slice(i, i + chunkSize);
-        let deniedInChunk = 0;
-
-        await Promise.all(
-          chunk.map(async (safeId) => {
-            try {
-              const snap = await getDoc(doc(db, 'products', safeId, 'private_financials', 'costs'));
-              if (snap.exists()) {
-                const parsed = extractPrivateFinancialFields(snap.data());
-                if (parsed) {
-                  adminPrivateFinancialsCache.set(safeId, parsed);
-                }
-              }
-            } catch (err: any) {
-              if (err?.code === 'permission-denied' || String(err?.message || '').includes('PERMISSION_DENIED')) {
-                deniedInChunk += 1;
-              }
-            }
-          })
-        );
-
-        // If the entire first chunk is denied, current user is not Super Admin / Finance / Accountant -> stop cleanly
-        if (i === 0 && deniedInChunk === chunk.length) {
-          permissionDeniedAbort = true;
+    if (cachedMap && typeof cachedMap === 'object' && Object.keys(cachedMap).length >= 5) {
+      adminPrivateFinancialsCache.clear();
+      for (const [k, v] of Object.entries(cachedMap)) {
+        if (v && typeof v === 'object') {
+          adminPrivateFinancialsCache.set(k, v);
         }
       }
-
       adminPrivateFinancialsHydratedAt = Date.now();
-      return adminPrivateFinancialsCache;
+      return { ...applyCache(products), status: 'fresh' };
+    }
+    if (
+      adminPrivateFinancialsHydratedAt > 0 &&
+      adminPrivateFinancialsCache.size >= 5 &&
+      Date.now() - adminPrivateFinancialsHydratedAt < CACHE_TTL_MS.SUPPLIER_COSTS
+    ) {
+      return { ...applyCache(products), status: 'fresh' };
+    }
+  }
+
+  // Step 2: Fetch complete merged supplier & variant wholesale costs from authenticated server endpoint first
+  // (recovers all 475 legacy private_financials + 305 variant costs + consolidated settings/supplierCosts with 0 client quota reads!)
+  if (!adminPrivateFinancialsInFlight || bypassCache) {
+    adminPrivateFinancialsInFlight = (async (): Promise<HydrateInFlightResult> => {
+      try {
+        const idToken = await auth.currentUser?.getIdToken().catch(() => null);
+        if (idToken) {
+          const url = bypassCache ? '/api/admin/supplier-costs?refresh=1' : '/api/admin/supplier-costs';
+          const resp = await fetch(url, {
+            method: 'GET',
+            headers: { Authorization: `Bearer ${idToken}` },
+          });
+          if (resp.ok) {
+            const payload = await resp.json().catch(() => null);
+            const serverCosts = payload?.costs;
+            if (payload?.success && serverCosts && typeof serverCosts === 'object' && Object.keys(serverCosts).length > 0) {
+              const serializable: Record<string, Record<string, any>> = {};
+              adminPrivateFinancialsCache.clear();
+              for (const [rawKey, entry] of Object.entries(serverCosts)) {
+                const parsed = extractPrivateFinancialFields(entry as Record<string, any>);
+                if (parsed) {
+                  const safeId = toSafeFirestoreDocId(rawKey);
+                  adminPrivateFinancialsCache.set(safeId, parsed);
+                  if (rawKey !== safeId) {
+                    adminPrivateFinancialsCache.set(rawKey, parsed);
+                  }
+                  serializable[safeId] = parsed;
+                }
+              }
+              adminPrivateFinancialsHydratedAt = Date.now();
+              if (Object.keys(serializable).length >= 5) {
+                writeLocalCache(CACHE_KEYS.SUPPLIER_COSTS, serializable);
+              }
+              return { cache: adminPrivateFinancialsCache, status: 'fresh' };
+            }
+          } else if (resp.status === 403) {
+            // Non-finance staff role (sales/content_manager) — cleanly skip without error spam
+            return { cache: adminPrivateFinancialsCache, status: 'fresh' };
+          }
+        }
+      } catch (serverErr: any) {
+        console.warn('[Supplier Costs] Server hydration fallback to Firestore:', serverErr?.message || serverErr);
+      }
+
+      // Fallback Step 3: Quota guard before direct Firestore read
+      if (isFirestoreQuotaExhaustedNow()) {
+        warnFirestoreQuotaOnce('supplierCosts');
+        const staleMap = readStaleLocalCache<Record<string, Record<string, any>>>(CACHE_KEYS.SUPPLIER_COSTS);
+        if (staleMap) {
+          for (const [k, v] of Object.entries(staleMap)) {
+            if (v && typeof v === 'object') adminPrivateFinancialsCache.set(k, v);
+          }
+        }
+        const hasStale = Boolean(staleMap && Object.keys(staleMap).length > 0) || adminPrivateFinancialsCache.size > 0;
+        return {
+          cache: adminPrivateFinancialsCache,
+          status: hasStale ? 'stale' : 'failed',
+          quotaExhausted: true,
+        };
+      }
+
+      // Fallback Step 4: Read consolidated `settings/supplierCosts` (+ any sharded `settings/supplierCosts_N` docs)
+      try {
+        const consolidatedSnap = await getDoc(doc(db, 'settings', 'supplierCosts'));
+        trackFirestoreRead('settings/supplierCosts (consolidated)', 1, 'admin:products');
+
+        if (consolidatedSnap.exists()) {
+          const rawData = consolidatedSnap.data() || {};
+          const serializable: Record<string, Record<string, any>> = {};
+          adminPrivateFinancialsCache.clear();
+          supplierCostDocByProductId.clear();
+          supplierCostShardSizes.clear();
+          knownSupplierCostShardIds = [];
+
+          const absorbDocCosts = (docId: string, docRaw: Record<string, any>) => {
+            const mapObj = docRaw.costs && typeof docRaw.costs === 'object' ? docRaw.costs : docRaw;
+            supplierCostShardSizes.set(docId, estimateUtf8ByteLength(docRaw));
+            for (const [rawKey, entry] of Object.entries(mapObj)) {
+              if (
+                rawKey === 'updatedAt' ||
+                rawKey === 'migratedAt' ||
+                rawKey === 'count' ||
+                rawKey === 'chunkCount' ||
+                rawKey === 'sharded' ||
+                rawKey === 'shardIds' ||
+                rawKey === 'shardCount' ||
+                rawKey === 'shardIndex' ||
+                rawKey === 'totalBytes' ||
+                rawKey === 'maxDocBytes'
+              ) {
+                continue;
+              }
+              const parsed = extractPrivateFinancialFields(entry as Record<string, any>);
+              if (parsed) {
+                const safeId = toSafeFirestoreDocId(rawKey);
+                adminPrivateFinancialsCache.set(safeId, parsed);
+                supplierCostDocByProductId.set(safeId, docId);
+                serializable[safeId] = parsed;
+              }
+            }
+          };
+
+          absorbDocCosts('supplierCosts', rawData);
+
+          const validShardIds: string[] = Array.isArray(rawData.shardIds)
+            ? rawData.shardIds.filter(
+                (id: unknown): id is string => typeof id === 'string' && SUPPLIER_COST_SHARD_ID_RE.test(id)
+              )
+            : [];
+
+          if (validShardIds.length > 0) {
+            knownSupplierCostShardIds = [...validShardIds];
+            const shardSnaps = await Promise.all(
+              validShardIds.map((shardId) => getDoc(doc(db, 'settings', shardId)))
+            );
+            trackFirestoreRead(
+              `settings/supplierCosts shards (${validShardIds.length})`,
+              validShardIds.length,
+              'admin:products'
+            );
+            shardSnaps.forEach((sSnap, idx) => {
+              if (sSnap.exists()) {
+                absorbDocCosts(validShardIds[idx], sSnap.data() || {});
+              }
+            });
+          }
+
+          adminPrivateFinancialsHydratedAt = Date.now();
+          if (Object.keys(serializable).length >= 5) {
+            writeLocalCache(CACHE_KEYS.SUPPLIER_COSTS, serializable);
+          }
+          return { cache: adminPrivateFinancialsCache, status: 'fresh' };
+        } else {
+          adminPrivateFinancialsHydratedAt = Date.now();
+          return { cache: adminPrivateFinancialsCache, status: 'fresh' };
+        }
+      } catch (err: any) {
+        if (isFirestoreQuotaError(err)) {
+          warnFirestoreQuotaOnce('supplierCosts');
+          const staleMap = readStaleLocalCache<Record<string, Record<string, any>>>(CACHE_KEYS.SUPPLIER_COSTS);
+          if (staleMap) {
+            for (const [k, v] of Object.entries(staleMap)) {
+              if (v && typeof v === 'object') adminPrivateFinancialsCache.set(k, v);
+            }
+          }
+          const hasStale = Boolean(staleMap && Object.keys(staleMap).length > 0) || adminPrivateFinancialsCache.size > 0;
+          return {
+            cache: adminPrivateFinancialsCache,
+            status: hasStale ? 'stale' : 'failed',
+            quotaExhausted: true,
+            error: err?.message || String(err),
+          };
+        }
+        if (err?.code !== 'permission-denied') {
+          console.warn('Could not read consolidated settings/supplierCosts:', err?.message || err);
+        }
+        return {
+          cache: adminPrivateFinancialsCache,
+          status: 'failed',
+          quotaExhausted: false,
+          error: err?.message || err?.code || String(err),
+        };
+      }
     })().finally(() => {
       adminPrivateFinancialsInFlight = null;
     });
   }
 
-  await adminPrivateFinancialsInFlight;
+  const fetchOutcome = await adminPrivateFinancialsInFlight;
   const result = applyCache(products);
 
-  // Sync hydrated supplier costs into RAM PRODUCTS_DB (never to public snapshots/IDB)
+  // Sync hydrated product & variant supplier costs into RAM PRODUCTS_DB (never to public snapshots/IDB)
   if (result.hydratedCount > 0 && PRODUCTS_DB.length > 0) {
     for (let i = 0; i < PRODUCTS_DB.length; i++) {
       const safeId = toSafeFirestoreDocId(PRODUCTS_DB[i].id || PRODUCTS_DB[i].sku || '');
-      const priv = adminPrivateFinancialsCache.get(safeId) || adminPrivateFinancialsCache.get(PRODUCTS_DB[i].id);
+      const priv =
+        adminPrivateFinancialsCache.get(safeId) ||
+        adminPrivateFinancialsCache.get(PRODUCTS_DB[i].id) ||
+        (PRODUCTS_DB[i].sku ? adminPrivateFinancialsCache.get(toSafeFirestoreDocId(PRODUCTS_DB[i].sku)) : undefined);
       if (priv) {
-        PRODUCTS_DB[i] = { ...PRODUCTS_DB[i], ...priv };
+        PRODUCTS_DB[i] = mergeSingleProductPrivate(PRODUCTS_DB[i], priv);
       }
     }
   }
 
-  return result;
+  return {
+    ...result,
+    status: fetchOutcome.status,
+    quotaExhausted: fetchOutcome.quotaExhausted,
+    error: fetchOutcome.error,
+  };
 }
 
 
@@ -2777,8 +3501,8 @@ export interface BatchSaveProgressInfo {
 
 /**
  * Saves a batch of products to Firestore using chunked batch writes,
- * separating public catalog attributes from private financial/supplier records.
- * Supports an optional onProgress callback for real-time progress bars.
+ * separating public catalog attributes from private financial/supplier records
+ * and keeping the consolidated `settings/supplierCosts` document in sync.
  */
 export async function saveProductsBatchToFirestore(
   products: Product[],
@@ -2790,6 +3514,7 @@ export async function saveProductsBatchToFirestore(
     const total = products.length;
     const totalBatches = Math.ceil(total / chunkSize);
     let totalSaved = 0;
+    const allConsolidatedCosts: Record<string, any> = {};
 
     onProgress?.({
       current: 0,
@@ -2814,6 +3539,7 @@ export async function saveProductsBatchToFirestore(
         batch.set(prodRef, publicProduct, { merge: true });
         if (privateFinancials) {
           privWrites.push({ id: safeId, data: privateFinancials });
+          allConsolidatedCosts[safeId] = privateFinancials;
         }
       }
       await batch.commit();
@@ -2831,6 +3557,7 @@ export async function saveProductsBatchToFirestore(
           const privBatch = writeBatch(db);
           for (const pw of privWrites) {
             privBatch.set(doc(db, "products", pw.id, "private_financials", "costs"), pw.data, { merge: true });
+            adminPrivateFinancialsCache.set(pw.id, pw.data);
           }
           await privBatch.commit();
         } catch (privErr) {
@@ -2848,6 +3575,17 @@ export async function saveProductsBatchToFirestore(
         totalBatches,
       });
     }
+
+    // Merge all updated supplier costs into consolidated settings/supplierCosts (auto-sharded < 800KB)
+    if (Object.keys(allConsolidatedCosts).length > 0) {
+      try {
+        await writeConsolidatedSupplierCostsSafely(allConsolidatedCosts);
+        invalidateLocalCache(CACHE_KEYS.SUPPLIER_COSTS);
+      } catch (consolidatedErr) {
+        console.warn("Skipped updating consolidated settings/supplierCosts:", consolidatedErr);
+      }
+    }
+
     const normalizedBatch = products.map((p) => ({ ...p, id: toSafeFirestoreDocId(p.id || p.sku || '') }));
     notifyLocalProductsUpserted(normalizedBatch);
     await pushCatalogUpsertToServer(normalizedBatch);
@@ -3267,6 +4005,13 @@ export async function submitComplaint(complaintData: Omit<Complaint, 'id' | 'cre
     };
     const compRef = doc(db, COMPLAINTS_COL, complaintId);
     await setDoc(compRef, cleanUndefined(newComplaint), { merge: true });
+    if (typeof window !== 'undefined') {
+      const cacheKeyId = currentUid || complaintData.customerEmail || '';
+      if (cacheKeyId) {
+        invalidateLocalCache(`alaa_cache_user_complaints_v1_${cacheKeyId}`);
+      }
+      window.dispatchEvent(new CustomEvent('alaa-user-complaints-updated', { detail: { identifier: cacheKeyId } }));
+    }
     return complaintId;
   } catch (error) {
     console.error("Error submitting complaint:", error);
@@ -3276,50 +4021,80 @@ export async function submitComplaint(complaintData: Omit<Complaint, 'id' | 'cre
 
 
 /**
- * Real-time listener for user complaints by userId (preferred) or email
+ * Cached one-time reader for user complaints by userId (preferred) or email.
+ * Converted from collection-level onSnapshot to cached getDocs (10-min TTL).
  */
 export function listenToUserComplaints(
   emailOrUserId: string,
   callback: (complaints: Complaint[]) => void,
   onError?: (err: any) => void
 ) {
-  if (isFirestoreQuotaExhaustedNow()) {
-    callback([]);
-    return () => {};
-  }
-  try {
-    const currentUid = auth.currentUser?.uid;
-    const targetUid = currentUid || (emailOrUserId && !emailOrUserId.includes('@') ? emailOrUserId : null);
-    
-    // Using where() filter ensures Firestore rules can validate the read request for non-admin users
-    const q = targetUid
-      ? query(collection(db, COMPLAINTS_COL), where("userId", "==", targetUid), limit(50))
-      : query(collection(db, COMPLAINTS_COL), where("customerEmail", "==", emailOrUserId), limit(50));
+  let active = true;
+  const currentUid = auth.currentUser?.uid;
+  const targetUid = currentUid || (emailOrUserId && !emailOrUserId.includes('@') ? emailOrUserId : null);
+  const identifierKey = targetUid || emailOrUserId || '';
+  const cacheKey = `alaa_cache_user_complaints_v1_${identifierKey}`;
 
-    return onSnapshot(q, (snapshot) => {
+  const load = async (forceRefresh = false) => {
+    if (!identifierKey) {
+      if (active) callback([]);
+      return;
+    }
+    const freshCached = readLocalCache<Complaint[]>(cacheKey, CACHE_TTL_MS.USER_COMPLAINTS, forceRefresh);
+    if (freshCached) {
+      if (active) callback(freshCached);
+      return;
+    }
+    if (isFirestoreQuotaExhaustedNow()) {
+      const stale = readStaleLocalCache<Complaint[]>(cacheKey) || [];
+      if (active) callback(stale);
+      return;
+    }
+    try {
+      // Using where() filter ensures Firestore rules can validate the read request for non-admin users
+      const q = targetUid
+        ? query(collection(db, COMPLAINTS_COL), where("userId", "==", targetUid), limit(50))
+        : query(collection(db, COMPLAINTS_COL), where("customerEmail", "==", emailOrUserId), limit(50));
+
+      const snapshot = await getDocs(q);
+      trackFirestoreRead(`user complaints (cached getDocs, limit 50)`, Math.max(1, snapshot.size), 'storefront:complaints');
       const list: Complaint[] = [];
       snapshot.forEach((docSnap) => {
         const data = docSnap.data() as Complaint;
         list.push(data);
       });
       list.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-      callback(list);
-    }, (error: any) => {
+      writeLocalCache(cacheKey, list);
+      if (active) callback(list);
+    } catch (error: any) {
       if (isFirestoreQuotaError(error)) {
         warnFirestoreQuotaOnce('user-complaints');
-        callback([]);
+        const stale = readStaleLocalCache<Complaint[]>(cacheKey) || [];
+        if (active) callback(stale);
         return;
       }
-      console.warn("Error listening to user complaints:", error);
+      console.warn("Error fetching user complaints:", error);
       onError?.(error);
-      callback([]);
-    });
-  } catch (err: any) {
-    console.error("Error setting up user complaints listener:", err);
-    onError?.(err);
-    callback([]);
-    return () => {};
+      if (active) callback(readStaleLocalCache<Complaint[]>(cacheKey) || []);
+    }
+  };
+
+  void load(false);
+
+  const handleUpdated = () => {
+    invalidateLocalCache(cacheKey);
+    void load(true);
+  };
+  if (typeof window !== 'undefined') {
+    window.addEventListener('alaa-user-complaints-updated', handleUpdated);
   }
+
+  return () => {
+    active = false;
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('alaa-user-complaints-updated', handleUpdated);
+    }
+  };
 }
 
 
@@ -3489,9 +4264,9 @@ export const DEFAULT_SITE_CONFIG: SiteConfig = {
       titleTr: 'Benzer Ürünler',
       subtitleAr: 'منتجات ذات صلة بنفس المجال ونفس فئة المطبوعات',
       subtitleTr: 'Bu ürünle aynı kategorideki ilgili alternatif ürünler',
-      maxDisplayCount: 6,
+      maxDisplayCount: 8,
       selectionMode: 'auto',
-      customSkus: []
+      customSkus: ['NFC', 'O-SEK-SVKBLK', '115-A5-SERIES', 'E', 'EO', 'MAK-1420-SERIES']
     },
     inspiredByInterests: {
       id: 'inspired_by_interests',
@@ -3500,9 +4275,9 @@ export const DEFAULT_SITE_CONFIG: SiteConfig = {
       titleTr: 'İlginizi Çekebilecek Seçimler',
       subtitleAr: 'مقترحات مخصصة تم اختيارها آلياً بناءً على تصفحك واهتماماتك',
       subtitleTr: 'Gezinme geçmişinize ve ilgi alanlarınıza özel akıllı öneriler',
-      maxDisplayCount: 6,
+      maxDisplayCount: 8,
       selectionMode: 'auto',
-      customSkus: []
+      customSkus: ['KHT-GOLD', 'NEON-CUST', 'BARDAK', 'MENU', 'PLEKSI-OFIS-SERIES', 'PRJ-PLAJ-3M']
     },
     shoppersAlsoViewed: {
       id: 'shoppers_also_viewed',
@@ -3511,27 +4286,27 @@ export const DEFAULT_SITE_CONFIG: SiteConfig = {
       titleTr: 'Diğer Müşterilerin İnceledikleri',
       subtitleAr: 'منتجات ومطبوعات قام المتسوقون الآخرون بتصفحها وطلبها بكثرة',
       subtitleTr: 'Diğer alıcıların sıklıkla birlikte incelediği ve satın aldığı ürünler',
-      maxDisplayCount: 6,
+      maxDisplayCount: 8,
       selectionMode: 'auto',
-      customSkus: []
+      customSkus: ['ROLLUP-SERIES', 'VINIL-AVR440-SERIES', 'BASKES-NORMAL-SERIES', 'DIK-KASE-M', 'DOSYA-STD-SERIES', 'YAG3']
     },
     curatedBundles: {
       id: 'curated_bundles',
       enabled: true,
       titleAr: 'مجموعات قد تعجبك',
       titleTr: 'Sizin İçin Paket ve Setler',
-      subtitleAr: 'باقات متكاملة ومجموعات هويات بأسعار موفرة وشاملة التجهيز',
-      subtitleTr: 'İşletmeniz için özenle hazırlanmış avantajlı baskı ve ambalaj setleri',
-      maxDisplayCount: 4,
+      subtitleAr: 'باقات متكاملة حسب المهن والتخصصات بأسعار موفرة وشاملة التجهيز',
+      subtitleTr: 'Meslek ve sektörlere göre özenle hazırlanmış avantajlı baskı ve ambalaj setleri',
+      maxDisplayCount: 6,
       selectionMode: 'auto',
-      customSkus: []
+      customSkus: ['MENU', 'BARDAK', 'KHT-GOLD', 'NEON-CUST', 'DOSYA-STD-SERIES', 'ROLLUP-SERIES', 'PLEKSI-OFIS-SERIES', 'YAG3']
     }
   },
   partners: [
-    { id: 'partner_1', name: 'Al-Shami Holding', logoUrl: 'https://images.unsplash.com/photo-1599305445671-ac291c95aaa9?w=200&auto=format&fit=crop&q=80', websiteUrl: 'https://alshami.com' },
-    { id: 'partner_2', name: 'Turkish Delight Co.', logoUrl: 'https://images.unsplash.com/photo-1516876437184-593fda40c7ce?w=200&auto=format&fit=crop&q=80', websiteUrl: 'https://turkishdelight.com' },
-    { id: 'partner_3', name: 'Mersin Logistics', logoUrl: 'https://images.unsplash.com/photo-1572021335469-31706a17aaef?w=200&auto=format&fit=crop&q=80', websiteUrl: 'https://mersinlogistics.com' },
-    { id: 'partner_4', name: 'Golden Coffee Roasters', logoUrl: 'https://images.unsplash.com/photo-1542744094-3a31f272c490?w=200&auto=format&fit=crop&q=80', websiteUrl: 'https://goldencoffee.com' }
+    { id: 'partner_1', name: 'Al-Shami Holding', logoUrl: 'https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/alaa_reklam/site_assets/portfolio-led-signage.png', websiteUrl: 'https://alshami.com' },
+    { id: 'partner_2', name: 'Turkish Delight Co.', logoUrl: 'https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/alaa_reklam/site_assets/portfolio-luxury-packaging.png', websiteUrl: 'https://turkishdelight.com' },
+    { id: 'partner_3', name: 'Mersin Logistics', logoUrl: 'https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/alaa_reklam/site_assets/portfolio-fleet-wrap.png', websiteUrl: 'https://mersinlogistics.com' },
+    { id: 'partner_4', name: 'Golden Coffee Roasters', logoUrl: 'https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/alaa_reklam/site_assets/portfolio-offset-print.png', websiteUrl: 'https://goldencoffee.com' }
   ],
   mostRequested: {
     titleAr: 'الأكثر طلباً',
@@ -3540,48 +4315,92 @@ export const DEFAULT_SITE_CONFIG: SiteConfig = {
     subtitleTr: "Türkiye'de en çok tercih edilen reklam ve baskı çözümlerimiz",
     items: [
       {
-        id: 'mr_1',
-        titleAr: 'كروت فيزيت فاخرة وسلفنة حرارية',
-        titleTr: 'Lüks Mat Selefonlu Kartvizit',
+        id: 'S-COK-KKBL',
+        titleAr: 'كرت فيزيت الإبداع المخصص كتابة بارزة نافر وقص خاص على شكل شعارك (1000 كرت)',
+        titleTr: 'Özel Kesim Kabartma Laklı Kreatif Kartvizit',
         categoryNameAr: 'كروت ومطبوعات',
         categoryNameTr: 'Kartvizitler',
-        imageUrl: 'https://images.unsplash.com/photo-1589330694653-dad6d3240a2b?auto=format&fit=crop&w=600&q=80',
+        imageUrl: 'https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/v1796906178/alaa_reklam/catalog/categories/prod_card_s_cok_kkbl.jpg',
         badgeAr: 'الأكثر مبيعاً 🔥',
         badgeTr: 'Çok Satan 🔥',
-        price: '350 ₺ / 1000 قطعة'
+        price: '1,150 ₺'
       },
       {
-        id: 'mr_2',
-        titleAr: 'لوحات نيون LED مضيئة مخصصة',
-        titleTr: 'Özel Tasarım Neon LED Tabela',
-        categoryNameAr: 'لوحات وأرمات',
-        categoryNameTr: 'Tabelalar',
-        imageUrl: 'https://images.unsplash.com/photo-1563245372-f21724e3856d?auto=format&fit=crop&w=600&q=80',
-        badgeAr: 'ضمان سنتين ✨',
-        badgeTr: '2 Yıl Garanti ✨',
-        price: '1,450 ₺'
+        id: '115-A4-SERIES',
+        titleAr: 'بروشور العروض والمنيو المطوي كبير A4 115gr ملون وجهين',
+        titleTr: 'A4 Kuşe Broşür ve Katlamalı Menü 115gr',
+        categoryNameAr: 'مطبوعات ورقية',
+        categoryNameTr: 'Broşür & Matbaa',
+        imageUrl: 'https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/v1796471151/alaa_reklam/catalog/categories/prod_brosur_kurumsal.jpg',
+        badgeAr: 'طباعة أوفست ✨',
+        badgeTr: 'Ofset Baskı ✨',
+        price: '2,990 ₺'
       },
       {
-        id: 'mr_3',
-        titleAr: 'ستيكرات فينيل وقص ليزري دقيق',
-        titleTr: 'Özel Kesim Vinil ve Etiketler',
-        categoryNameAr: 'ستيكرات ولاصق',
-        categoryNameTr: 'Etiket & Folyo',
-        imageUrl: 'https://images.unsplash.com/photo-1572375992501-4b0892d50c69?auto=format&fit=crop&w=600&q=80',
-        badgeAr: 'مقاوم للماء 💧',
-        badgeTr: 'Suya Dayanıklı 💧',
-        price: '180 ₺ / م²'
+        id: 'KRAFT-BAG',
+        titleAr: 'أكياس ورق كرافت بني بيد مجدولة 90gr مطبوعة للمطاعم والمتاجر (500 كيس)',
+        titleTr: 'Baskılı Burgu Saplı Kraft Çanta 90gr',
+        categoryNameAr: 'تغليف وأكياس',
+        categoryNameTr: 'Ambalaj & Çanta',
+        imageUrl: 'https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/v1796471148/alaa_reklam/catalog/packaging/prod_pkg_kraft_bag.jpg',
+        badgeAr: 'للمطاعم والمتاجر 🛍️',
+        badgeTr: 'Mağaza & Restoran 🛍️',
+        price: '5,690 ₺'
       },
       {
-        id: 'mr_4',
-        titleAr: 'أكياس وعلب تغليف هدايا وبراندنج',
-        titleTr: 'Baskılı Ambalaj ve Kutu Çözümleri',
+        id: 'Pizza',
+        titleAr: 'علب بيتزا كرتون مضلع آمن غذائياً مع فتحات تهوية وشعار المطعم (1000 علبة)',
+        titleTr: 'Özel Baskılı Oluklu Pizza Kutusu',
         categoryNameAr: 'تغليف وعلب',
-        categoryNameTr: 'Ambalaj',
-        imageUrl: 'https://images.unsplash.com/photo-1530587191325-3db32d826c18?auto=format&fit=crop&w=600&q=80',
-        badgeAr: 'تصميم مجاني 🎁',
-        badgeTr: 'Ücretsiz Tasarım 🎁',
-        price: '4.5 ₺ / قطعة'
+        categoryNameTr: 'Kutu & Ambalaj',
+        imageUrl: 'https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/v1796471150/alaa_reklam/catalog/packaging/prod_pkg_pizza_box.jpg',
+        badgeAr: 'آمن غذائياً ✅',
+        badgeTr: 'Gıdaya Uygun ✅',
+        price: '7,450 ₺'
+      },
+      {
+        id: 'PRJ-DAMLA',
+        titleAr: 'طقم علم الدمعة (قطرة الماء) المشدود كامل مع القاعدة والسارية',
+        titleTr: 'Damla Bayrak Tam Set (Direk + Bidon)',
+        categoryNameAr: 'أعلام وستاندات',
+        categoryNameTr: 'Bayrak & Stant',
+        imageUrl: 'https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/v1796471139/alaa_reklam/catalog/display/prod_damla_bayrak.jpg',
+        badgeAr: 'جاهز للتركيب ⚡',
+        badgeTr: 'Hemen Teslim ⚡',
+        price: '1,750 ₺'
+      },
+      {
+        id: 'ORUMCEK-STAND',
+        titleAr: 'ستاند بوب أب مسرح معارض ومؤتمرات عنكبوتي مع الحقيبة الصلبة',
+        titleTr: 'Örümcek Stant (Hardcase Çantalı)',
+        categoryNameAr: 'معارض ومؤتمرات',
+        categoryNameTr: 'Fuar Standı',
+        imageUrl: 'https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/v1796471140/alaa_reklam/catalog/display/prod_orumcek_stand.jpg',
+        badgeAr: 'للمعارض الكبرى 🏆',
+        badgeTr: 'Fuar VIP 🏆',
+        price: '22,500 ₺'
+      },
+      {
+        id: 'FOLYO-GRI-SERIES',
+        titleAr: 'فينيل لاصق بظهر رمادي عازل لتغطية الإعلانات القديمة',
+        titleTr: 'Gri Arkası Folyo Baskı (Örtücü)',
+        categoryNameAr: 'ستيكرات وفينيل',
+        categoryNameTr: 'Folyo & Etiket',
+        imageUrl: 'https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/v1796678451/alaa_reklam/catalog/signage/prod_vinil_avr_440gr.jpg',
+        badgeAr: 'عازل للشمس ☀️',
+        badgeTr: 'Yüksek Örtücülük ☀️',
+        price: '390 ₺'
+      },
+      {
+        id: 'MAG-56',
+        titleAr: 'مغناطيس البراد الكبير لأرقام التوصيل 5x6 cm قص خاص لامع (1000 قطعة)',
+        titleTr: 'Özel Kesim Buzdolabı Magneti 5x6 cm',
+        categoryNameAr: 'دعاية وتوزيع',
+        categoryNameTr: 'Promosyon Magnet',
+        imageUrl: 'https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/v1796471151/alaa_reklam/catalog/categories/prod_kartvizit_cards.jpg',
+        badgeAr: 'للتوصيل والمطاعم 🚀',
+        badgeTr: 'Paket Servis 🚀',
+        price: '1,790 ₺'
       }
     ]
   },
@@ -3602,37 +4421,46 @@ export const DEFAULT_SITE_CONFIG: SiteConfig = {
     }))
   },
   journey: {
-    titleAr: 'رحلة منتجك معنا',
-    titleTr: 'Sipariş Süreciniz',
-    subtitleAr: 'كيف نعمل؟ من الفكرة إلى باب بيتك',
+    titleAr: 'كيف نعمل؟ من الفكرة إلى التسليم',
+    titleTr: 'Nasıl Çalışıyoruz? Fikirden Kapınıza',
+    subtitleAr: 'كيف نعمل؟ من الفكرة إلى التسليم',
     subtitleTr: 'Nasıl Çalışıyoruz? Fikirden Kapınıza',
     steps: [
       {
         id: 'step_1',
         stepNumber: '01',
-        titleAr: '1. تصميم احترافي ومبتكر',
-        titleTr: '1. Profesyonel Tasarım',
-        descAr: 'نقدم خدمة تصميم الهوية البصرية للعلامة التجارية وتجهيز ملفات الطباعة بدقة ألوان فائقة ومطابقة للمعايير.',
-        descTr: 'Markanız için kurumsal kimlik tasarımı ve yüksek renk doğruluğu ile baskı dosyalarının hazırlanması.',
-        icon: 'fas fa-pen-nib'
+        titleAr: 'تخصيص وطلب',
+        titleTr: 'Özelleştir ve Sipariş Ver',
+        descAr: 'اختر المنتج والمقاس والكمية المطلوبة، وارفع تصميمك الجاهز أو اطلب خدمة التصميم الاحترافي بسهولة.',
+        descTr: 'Ürünü, ölçüyü ve adedi seçin; hazır tasarımınızı yükleyin veya profesyonel tasarım desteği talep edin.',
+        icon: 'fa-sliders'
       },
       {
         id: 'step_2',
         stepNumber: '02',
-        titleAr: '2. تصنيع وطباعة بأحدث الماكينات',
-        titleTr: '2. Son Teknoloji Üretim',
-        descAr: 'نستخدم أحدث ماكينات الطباعة اليابانية وقواطع الليزر الدقيقة ومواد خام عالية الجودة لضمان أطول عمر افتراضي.',
-        descTr: 'Japon baskı makineleri, hassas lazer kesim ve birinci sınıf ham maddelerle uzun ömürlü üretim.',
-        icon: 'fas fa-print'
+        titleAr: 'مراجعة وتجهيز الملفات',
+        titleTr: 'Dosya Kontrolü ve Hazırlık',
+        descAr: 'فحص وتدقيق دقة الألوان بنظام CMYK وتأكيد أمان المقاسات وهوامش القص بواسطة فريقنا الفني المتخصص.',
+        descTr: 'Uzman grafik ekibimiz tarafından CMYK renk profili, çözünürlük ve kesim payı kontrolleri titizlikle yapılır.',
+        icon: 'fa-check-double'
       },
       {
         id: 'step_3',
         stepNumber: '03',
-        titleAr: '3. تغليف آمن وشحن سريع',
-        titleTr: '3. Güvenli Paketleme ve Teslimat',
-        descAr: 'تغليف محكم ضد الصدمات والرطوبة مع شحن مباشر وسريع لكافة الولايات الـ 81 وتتبع مباشر للشحنة.',
-        descTr: 'Darbe ve neme dayanıklı ambalaj, 81 ile hızlı kargo ve canlı kargo takibi.',
-        icon: 'fas fa-truck-fast'
+        titleAr: 'إنتاج وطباعة فائقة',
+        titleTr: 'Yüksek Kaliteli Baskı ve Üretim',
+        descAr: 'تنفيذ وطباعة طلبك بأحدث ماكينات الطباعة الرقمية والليزر وخامات تركية معتمدة بأعلى معايير الإتقان.',
+        descTr: 'Son teknoloji dijital baskı ve lazer makineleriyle birinci sınıf malzemeler kullanılarak kusursuz üretim.',
+        icon: 'fa-print'
+      },
+      {
+        id: 'step_4',
+        stepNumber: '04',
+        titleAr: 'شحن وتسليم آمن',
+        titleTr: 'Güvenli Kargo ve Teslimat',
+        descAr: 'تغليف متين مقاوم للصدمات وشحن سريع وموثوق من ورشتنا مباشرة إلى عنوانك في كافة الولايات.',
+        descTr: 'Darbeye dayanıklı özel ambalajlama ile atölyemizden doğrudan adresinize hızlı ve güvenli sevkiyat.',
+        icon: 'fa-truck-fast'
       }
     ]
   },
@@ -3799,6 +4627,127 @@ export function resolveSiteFaqConfig(faqData?: any) {
 }
 
 
+function sanitizeSiteConfigMedia(data: Partial<SiteConfig> | null | undefined): SiteConfig {
+  const safeInput = data && typeof data === 'object' ? data : {};
+  const cleanedHero = sanitizeHeroConfig(safeInput?.hero);
+  if (Array.isArray(cleanedHero.showcaseCards)) {
+    const defaultCards = DEFAULT_SITE_CONFIG.hero.showcaseCards || [];
+    cleanedHero.showcaseCards = cleanedHero.showcaseCards.map((card: any, idx: number) => {
+      const url = typeof card?.imageUrl === 'string' ? card.imageUrl.trim() : '';
+      if (url.includes('images.unsplash.com') && defaultCards[idx % defaultCards.length]?.imageUrl) {
+        return { ...card, imageUrl: defaultCards[idx % defaultCards.length].imageUrl };
+      }
+      return card;
+    });
+  }
+
+  const sanitizedSystem = sanitizePublicSettings({
+    ...(safeInput?.systemSettings || {}),
+    paymentPublic: safeInput?.paymentPublic || (safeInput?.systemSettings as any)?.paymentPublic,
+  });
+
+  const mergedPromos = { ...DEFAULT_SITE_CONFIG.promos, ...(safeInput?.promos || {}) };
+  const defaultBanners = DEFAULT_SITE_CONFIG.promos.banners || [];
+  if (Array.isArray(mergedPromos.banners)) {
+    mergedPromos.banners = mergedPromos.banners.map((banner: any, idx: number) => {
+      const fallbackBanner = defaultBanners[idx % defaultBanners.length];
+      const url = typeof banner?.imageUrl === 'string' ? banner.imageUrl.trim() : '';
+      const fixedUrl = !url || url.includes('images.unsplash.com')
+        ? (fallbackBanner?.imageUrl || url)
+        : url;
+      const rawSubTr = typeof banner?.subtitleTr === 'string' ? banner.subtitleTr : '';
+      const fixedSubTr = rawSubTr.includes('الجدير بالثقة')
+        ? (fallbackBanner?.subtitleTr || 'Pleksi, Paslanmaz Krom, Neon ve Kompozit İmalatı')
+        : rawSubTr;
+      return {
+        ...banner,
+        imageUrl: fixedUrl,
+        ...(banner?.subtitleTr !== undefined ? { subtitleTr: fixedSubTr } : {}),
+      };
+    });
+  }
+
+  const rawPartners = Array.isArray(safeInput?.partners) ? safeInput.partners : DEFAULT_SITE_CONFIG.partners;
+  const defaultPartners = DEFAULT_SITE_CONFIG.partners || [];
+  const cleanedPartners = rawPartners.map((partner: any, idx: number) => {
+    const url = typeof partner?.logoUrl === 'string' ? partner.logoUrl.trim() : '';
+    if (!url || url.includes('images.unsplash.com')) {
+      return { ...partner, logoUrl: defaultPartners[idx % defaultPartners.length]?.logoUrl || url };
+    }
+    return partner;
+  });
+
+  const defaultMostReqItems = DEFAULT_SITE_CONFIG.mostRequested.items || [];
+  const rawMostReqItems = Array.isArray(safeInput?.mostRequested?.items) ? safeInput.mostRequested!.items : [];
+  const isLegacyDummyMostReq =
+    rawMostReqItems.length === 0 ||
+    rawMostReqItems.every((it: any) => /^mr_\d+$/i.test(String(it?.id || '')));
+
+  const mergedMostReq = {
+    ...DEFAULT_SITE_CONFIG.mostRequested,
+    ...(safeInput?.mostRequested || {}),
+    items: (isLegacyDummyMostReq ? defaultMostReqItems : rawMostReqItems).map((item: any, idx: number) => {
+      const url = typeof item?.imageUrl === 'string' ? item.imageUrl.trim() : '';
+      if (!url || url.includes('images.unsplash.com')) {
+        return { ...item, imageUrl: defaultMostReqItems[idx % defaultMostReqItems.length]?.imageUrl || url };
+      }
+      return item;
+    }),
+  };
+
+  const defaultRec = DEFAULT_SITE_CONFIG.recommendationsControl!;
+  const incomingRec = safeInput?.recommendationsControl || ({} as any);
+  const mergeRecSection = (key: keyof NonNullable<SiteConfig['recommendationsControl']>) => {
+    const defSec = defaultRec[key];
+    const incSec = incomingRec?.[key];
+    const incSkus = Array.isArray(incSec?.customSkus) ? incSec.customSkus.filter(Boolean) : [];
+    return {
+      ...defSec,
+      ...(incSec || {}),
+      enabled: incSec && typeof incSec.enabled === 'boolean' ? incSec.enabled : defSec.enabled,
+      customSkus: incSkus.length > 0 ? incSkus : defSec.customSkus,
+    };
+  };
+  const mergedRecommendationsControl = {
+    mostRequested: mergeRecSection('mostRequested'),
+    similarProducts: mergeRecSection('similarProducts'),
+    inspiredByInterests: mergeRecSection('inspiredByInterests'),
+    shoppersAlsoViewed: mergeRecSection('shoppersAlsoViewed'),
+    curatedBundles: mergeRecSection('curatedBundles'),
+  };
+
+  const rawQuickCats = Array.isArray(safeInput?.quickCategories)
+    ? safeInput.quickCategories
+    : DEFAULT_SITE_CONFIG.quickCategories;
+  const cleanedQuickCats = Array.isArray(rawQuickCats)
+    ? rawQuickCats.map((item: any) => {
+        const url = typeof item?.customImageUrl === 'string' ? item.customImageUrl.trim() : '';
+        return url.includes('images.unsplash.com') ? { ...item, customImageUrl: '' } : item;
+      })
+    : rawQuickCats;
+
+  return {
+    ...DEFAULT_SITE_CONFIG,
+    ...safeInput,
+    hero: cleanedHero,
+    quickCategories: cleanedQuickCats,
+    paymentPublic: sanitizedSystem.paymentPublic,
+    systemSettings: sanitizedSystem,
+    promos: mergedPromos,
+    stats: { ...DEFAULT_SITE_CONFIG.stats, ...(safeInput?.stats || {}) },
+    recommendationsControl: mergedRecommendationsControl,
+    partners: cleanedPartners,
+    mostRequested: mergedMostReq,
+    portfolio: { ...DEFAULT_SITE_CONFIG.portfolio, ...(safeInput?.portfolio || {}) },
+    journey: { ...DEFAULT_SITE_CONFIG.journey, ...(safeInput?.journey || {}) },
+    testimonials: { ...DEFAULT_SITE_CONFIG.testimonials, ...(safeInput?.testimonials || {}) },
+    faq: resolveSiteFaqConfig(safeInput?.faq),
+    legalDocs: safeInput?.legalDocs,
+    footerSocial: { ...DEFAULT_SITE_CONFIG.footerSocial, ...(safeInput?.footerSocial || {}) }
+  };
+}
+
+
 /**
  * Fetch Home Page Site Configuration from Firestore
  */
@@ -3807,29 +4756,7 @@ export async function getSiteConfigFromFirestore(): Promise<SiteConfig> {
     const configRef = doc(db, SITE_CONFIG_COL, HOMEPAGE_CONFIG_DOC);
     const docSnap = await getDoc(configRef);
     if (docSnap.exists()) {
-      const data = docSnap.data() as SiteConfig;
-      const cleanedHero = sanitizeHeroConfig(data?.hero);
-      const sanitizedSystem = sanitizePublicSettings({
-        ...(data?.systemSettings || {}),
-        paymentPublic: data?.paymentPublic || data?.systemSettings?.paymentPublic,
-      });
-      return {
-        ...DEFAULT_SITE_CONFIG,
-        ...data,
-        hero: cleanedHero,
-        paymentPublic: sanitizedSystem.paymentPublic,
-        systemSettings: sanitizedSystem,
-        promos: { ...DEFAULT_SITE_CONFIG.promos, ...(data?.promos || {}) },
-        stats: { ...DEFAULT_SITE_CONFIG.stats, ...(data?.stats || {}) },
-        partners: Array.isArray(data?.partners) ? data.partners : DEFAULT_SITE_CONFIG.partners,
-        mostRequested: { ...DEFAULT_SITE_CONFIG.mostRequested, ...(data?.mostRequested || {}) },
-        portfolio: { ...DEFAULT_SITE_CONFIG.portfolio, ...(data?.portfolio || {}) },
-        journey: { ...DEFAULT_SITE_CONFIG.journey, ...(data?.journey || {}) },
-        testimonials: { ...DEFAULT_SITE_CONFIG.testimonials, ...(data?.testimonials || {}) },
-        faq: resolveSiteFaqConfig(data?.faq),
-        legalDocs: data?.legalDocs,
-        footerSocial: { ...DEFAULT_SITE_CONFIG.footerSocial, ...(data?.footerSocial || {}) }
-      };
+      return sanitizeSiteConfigMedia(docSnap.data() as SiteConfig);
     }
     return DEFAULT_SITE_CONFIG;
   } catch (error) {
@@ -3847,28 +4774,7 @@ let siteConfigSyncInFlight = false;
 
 function normalizeSiteConfigPayload(data: Partial<SiteConfig> | null | undefined): SiteConfig {
   if (!data || typeof data !== 'object') return DEFAULT_SITE_CONFIG;
-  const cleanedHero = sanitizeHeroConfig(data?.hero);
-  const sanitizedSystem = sanitizePublicSettings({
-    ...(data?.systemSettings || {}),
-    paymentPublic: data?.paymentPublic || (data?.systemSettings as any)?.paymentPublic,
-  });
-  return {
-    ...DEFAULT_SITE_CONFIG,
-    ...data,
-    hero: cleanedHero,
-    paymentPublic: sanitizedSystem.paymentPublic,
-    systemSettings: sanitizedSystem,
-    promos: { ...DEFAULT_SITE_CONFIG.promos, ...(data?.promos || {}) },
-    stats: { ...DEFAULT_SITE_CONFIG.stats, ...(data?.stats || {}) },
-    partners: Array.isArray(data?.partners) ? data.partners : DEFAULT_SITE_CONFIG.partners,
-    mostRequested: { ...DEFAULT_SITE_CONFIG.mostRequested, ...(data?.mostRequested || {}) },
-    portfolio: { ...DEFAULT_SITE_CONFIG.portfolio, ...(data?.portfolio || {}) },
-    journey: { ...DEFAULT_SITE_CONFIG.journey, ...(data?.journey || {}) },
-    testimonials: { ...DEFAULT_SITE_CONFIG.testimonials, ...(data?.testimonials || {}) },
-    faq: resolveSiteFaqConfig(data?.faq),
-    legalDocs: data?.legalDocs,
-    footerSocial: { ...DEFAULT_SITE_CONFIG.footerSocial, ...(data?.footerSocial || {}) }
-  };
+  return sanitizeSiteConfigMedia(data);
 }
 
 function applySiteConfigUpdate(rawData: Partial<SiteConfig> | null | undefined): SiteConfig {

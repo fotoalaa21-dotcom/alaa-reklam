@@ -24,7 +24,9 @@ import {
   inferCategoryIdFromSubCat,
   resolveEnrichedSubCatTreePath
 } from '../utils/excelProductSync';
+import { hasProductAssignedSupplier, sanitizeExternalSupplierUrl } from '../utils/excelProductValidation';
 import { getProductSubFolderTitleAr } from '../utils/productFolderGrouping';
+import { resolveEffectiveFieldInstallEnabled } from '../utils/productSpecs';
 import { uploadProductStudioImage, getOptimizedImageUrl, buildProductStudioAssetIdentity } from '../utils/cloudinary';
 import { sanitizeDemoUrl } from '../utils/digitalSubscription';
 import { authFetch } from '../utils/authFetch';
@@ -385,6 +387,7 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
   const [selectedCategoryFilter, setSelectedCategoryFilter] = useState<string>('all');
   const [typeFilter, setTypeFilter] = useState<'all' | 'single' | 'parent' | 'has_variants'>('all');
   const [stockFilter, setStockFilter] = useState<'all' | 'in_stock' | 'low_stock' | 'out_of_stock'>('all');
+  const [supplierFilter, setSupplierFilter] = useState<'all' | 'no_supplier' | 'has_supplier'>('all');
 
   // Financial Analysis Exchange Rate & Currency View Toggle (Live Synced)
   const { rates } = useCurrency();
@@ -403,10 +406,10 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
   useEffect(() => {
     if (!products || products.length === 0) return;
     if (hydratedFinancialsForCountRef.current === products.length) return;
-    hydratedFinancialsForCountRef.current = products.length;
     let cancelled = false;
     hydrateAdminPrivateFinancials(products).then(({ products: hydrated, hydratedCount }) => {
       if (!cancelled && hydratedCount > 0) {
+        hydratedFinancialsForCountRef.current = products.length;
         setProducts(hydrated);
       }
     }).catch(() => {});
@@ -530,7 +533,34 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
   const [formDescTr, setFormDescTr] = useState('');
   const [formImage, setFormImage] = useState('');
   const [formImages, setFormImages] = useState<string[]>([]);
+  const formImagesRef = React.useRef<string[]>([]);
+  formImagesRef.current = formImages;
+  const formImageRef = React.useRef<string>('');
+  formImageRef.current = formImage;
   const [isUploadingGalleryImage, setIsUploadingGalleryImage] = useState(false);
+  const [draggedGalleryIdx, setDraggedGalleryIdx] = useState<number | null>(null);
+  const [dragOverGalleryIdx, setDragOverGalleryIdx] = useState<number | null>(null);
+  const [centerSaveNotice, setCenterSaveNotice] = useState<{ title: string; subtitle?: string } | null>(null);
+  const centerSaveTimerRef = React.useRef<number | null>(null);
+
+  const triggerCenterSaveNotice = (title: string, subtitle?: string) => {
+    setCenterSaveNotice({ title, subtitle });
+    if (centerSaveTimerRef.current !== null) {
+      window.clearTimeout(centerSaveTimerRef.current);
+    }
+    centerSaveTimerRef.current = window.setTimeout(() => {
+      setCenterSaveNotice(null);
+      centerSaveTimerRef.current = null;
+    }, 2300);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (centerSaveTimerRef.current !== null) {
+        window.clearTimeout(centerSaveTimerRef.current);
+      }
+    };
+  }, []);
   const [formPricingMode, setFormPricingMode] = useState<'unit' | 'area'>('unit');
   const [formPrice, setFormPrice] = useState<number | string>(0);
   const [formCostPriceTRY, setFormCostPriceTRY] = useState<number | string>('');
@@ -546,7 +576,7 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
   const [formSupplierPrestijCostUSD, setFormSupplierPrestijCostUSD] = useState<number | string>('');
   const [formSupplierRifCostTRY, setFormSupplierRifCostTRY] = useState<number | string>('');
   const [formSupplierRifCostUSD, setFormSupplierRifCostUSD] = useState<number | string>('');
-  const [formCustomSuppliers, setFormCustomSuppliers] = useState<{ id: string; name: string; costTRY: number | string; costUSD: number | string }[]>([]);
+  const [formCustomSuppliers, setFormCustomSuppliers] = useState<{ id: string; name: string; code: string; url: string; costTRY: number | string; costUSD: number | string }[]>([]);
   const [formSupplier1Name, setFormSupplier1Name] = useState('');
   const [formSupplier1CostTRY, setFormSupplier1CostTRY] = useState<number | string>('');
   const [formSupplier2Name, setFormSupplier2Name] = useState('');
@@ -565,6 +595,8 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
   const [formPrintType, setFormPrintType] = useState('');
   const [formDevNotes, setFormDevNotes] = useState('');
   const [formSupplier, setFormSupplier] = useState('');
+  const [formSupplierCode, setFormSupplierCode] = useState('');
+  const [formSupplierUrl, setFormSupplierUrl] = useState('');
   const [formInternalNotes, setFormInternalNotes] = useState('');
   const [formStock, setFormStock] = useState<number | string>(100);
   const [formKeywords, setFormKeywords] = useState('');
@@ -593,6 +625,7 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
   const [formHasDesignTemplate, setFormHasDesignTemplate] = useState(false);
   const [formDesignTemplateUrl, setFormDesignTemplateUrl] = useState('');
   const [formDemoUrl, setFormDemoUrl] = useState('');
+  const [formFieldInstallMode, setFormFieldInstallMode] = useState<'auto' | 'enabled' | 'disabled'>('auto');
 
   // 🏛️ Product Page Concept Pillars & Detailed Breakdown
   const [formConceptSummary, setFormConceptSummary] = useState('');
@@ -632,6 +665,7 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
   const [newVarDescAr, setNewVarDescAr] = useState('');
   const [newVarDescTr, setNewVarDescTr] = useState('');
   const [newVarImage, setNewVarImage] = useState('');
+  const [newVarDesignTemplateUrl, setNewVarDesignTemplateUrl] = useState('');
   const [newVarSku, setNewVarSku] = useState('');
   const [newVarPrice, setNewVarPrice] = useState<number | string>(0);
   const [newVarCostTRY, setNewVarCostTRY] = useState<number | string>('');
@@ -713,6 +747,11 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
 
   const totalVariantsCount = useMemo(
     () => safeUniqueProducts.reduce((sum, p) => sum + (Array.isArray(p.variants) ? p.variants.length : 0), 0),
+    [safeUniqueProducts]
+  );
+
+  const noSupplierCount = useMemo(
+    () => safeUniqueProducts.filter((p) => !hasProductAssignedSupplier(p)).length,
     [safeUniqueProducts]
   );
 
@@ -891,6 +930,10 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
         if (!isComplete) return false;
       }
 
+      // Supplier Assignment Filter (Products without supplier for research & price comparison)
+      if (supplierFilter === 'no_supplier' && hasProductAssignedSupplier(p)) return false;
+      if (supplierFilter === 'has_supplier' && !hasProductAssignedSupplier(p)) return false;
+
       // Central Smart Semantic Search
       if (searchQuery.trim()) {
         const isMatchedBySemantic = searchMatchedProductIds ? searchMatchedProductIds.has(p.id) : false;
@@ -907,7 +950,7 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
 
       return true;
     });
-  }, [safeUniqueProducts, filterZeroPriceOnly, catalogAuditStats.zeroPriceProductIdSet, searchQuery, searchMatchedProductIds, selectedCategoryFilter, typeFilter, stockFilter, filterCompleteness, lang]);
+  }, [safeUniqueProducts, filterZeroPriceOnly, catalogAuditStats.zeroPriceProductIdSet, searchQuery, searchMatchedProductIds, selectedCategoryFilter, typeFilter, stockFilter, filterCompleteness, supplierFilter, lang]);
 
   // Real-time calculation of supplier pricing & profit inside product editor
   const liveSupplierCosts = useMemo(() => {
@@ -1056,7 +1099,11 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
 
     CATEGORIES.forEach(cat => {
       const catProds = filteredProducts.filter(p => p.catId === cat.id);
-      if (catProds.length > 0 || (selectedCategoryFilter === String(cat.id) && searchQuery === '')) {
+      if (
+        catProds.length > 0 ||
+        (cat.id === 45 && !searchQuery.trim() && supplierFilter === 'all' && (selectedCategoryFilter === 'all' || selectedCategoryFilter === '45')) ||
+        (selectedCategoryFilter === String(cat.id) && searchQuery === '')
+      ) {
         const totalVariants = catProds.reduce((sum, p) => sum + (p.variants?.length || 0), 0);
         groups.push({
           category: cat,
@@ -1077,7 +1124,7 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
     }
 
     return groups;
-  }, [filteredProducts, selectedCategoryFilter, searchQuery, catUpdateVersion]);
+  }, [filteredProducts, selectedCategoryFilter, searchQuery, supplierFilter, catUpdateVersion]);
 
   // Export to Desktop (Excel XLSX)
   const handleExportXlsx = () => {
@@ -1215,6 +1262,8 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
           ? prod.customSuppliers.map((cs, idx) => ({
               id: cs.id || `cs_${idx}_${Date.now()}`,
               name: cs.name || '',
+              code: cs.code || '',
+              url: cs.url || '',
               costTRY: cs.costTRY !== undefined ? cs.costTRY : '',
               costUSD: cs.costUSD !== undefined ? cs.costUSD : ''
             }))
@@ -1238,8 +1287,10 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
       setFormPrintType(prod.printType || '');
       setFormDevNotes(prod.devNotes || '');
       setFormSupplier(prod.supplier || '');
+      setFormSupplierCode(prod.supplierCode || '');
+      setFormSupplierUrl(prod.supplierUrl || '');
       setFormInternalNotes(prod.internalNotes || '');
-      // 🔐 Fetch latest confidential supplier costs on-demand when opening editor
+      // 🔐 Fetch latest confidential supplier prices on-demand when opening editor
       fetchSingleProductPrivateFinancials(prod.id).then((priv) => {
         if (!priv) return;
         if (priv.costPriceTRY !== undefined) setFormCostPriceTRY(priv.costPriceTRY);
@@ -1262,12 +1313,16 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
         if (priv.supplier3Name) setFormSupplier3Name(priv.supplier3Name);
         if (priv.supplier3CostTRY !== undefined) setFormSupplier3CostTRY(priv.supplier3CostTRY);
         if (priv.supplier) setFormSupplier(priv.supplier);
+        if (priv.supplierCode) setFormSupplierCode(priv.supplierCode);
+        if (priv.supplierUrl) setFormSupplierUrl(priv.supplierUrl);
         if (priv.internalNotes) setFormInternalNotes(priv.internalNotes);
         if (Array.isArray(priv.customSuppliers) && priv.customSuppliers.length > 0) {
           setFormCustomSuppliers(
             priv.customSuppliers.map((cs: any, idx: number) => ({
               id: cs.id || `cs_${idx}_${Date.now()}`,
               name: cs.name || '',
+              code: cs.code || '',
+              url: cs.url || '',
               costTRY: cs.costTRY !== undefined ? cs.costTRY : '',
               costUSD: cs.costUSD !== undefined ? cs.costUSD : ''
             }))
@@ -1287,6 +1342,7 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
       setFormHasDesignTemplate(Boolean(prod.hasDesignTemplate || prod.enableTemplateDownload));
       setFormDesignTemplateUrl(prod.designTemplateUrl || '');
       setFormDemoUrl(prod.demo_url || prod.demoUrl || '');
+      setFormFieldInstallMode(prod.fieldInstallMode || 'auto');
       setFormAvailabilityStatus(prod.availabilityStatus || 'available');
       setFormSpecifications(Array.isArray(prod.specifications) ? prod.specifications.join('\n') : (prod.specifications || ''));
       setFormFileInstructions(Array.isArray(prod.fileInstructions) ? prod.fileInstructions.join('\n') : (prod.fileInstructions || ''));
@@ -1378,6 +1434,8 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
       setFormPrintType('');
       setFormDevNotes('');
       setFormSupplier('');
+      setFormSupplierCode('');
+      setFormSupplierUrl('');
       setFormInternalNotes('');
       setFormStock(100);
       setFormKeywords('');
@@ -1393,6 +1451,7 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
       setFormHasDesignTemplate(false);
       setFormDesignTemplateUrl('');
       setFormDemoUrl('');
+      setFormFieldInstallMode('auto');
       setFormConceptSummary('');
       setFormMaterialAndLetterType('');
       setFormLightingAndPower('');
@@ -1581,8 +1640,37 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
     if (!file) return;
     setIsUploadingGalleryImage(true);
     try {
-      const targetSlideIndex =
-        typeof replaceIndex === 'number' && replaceIndex >= 0 ? replaceIndex : formImages.length;
+      const currentGallery =
+        formImagesRef.current.length > 0
+          ? [...formImagesRef.current]
+          : formImageRef.current.trim() && !isPlaceholderImage(formImageRef.current)
+          ? [formImageRef.current.trim()]
+          : [];
+
+      const isExplicitReplace =
+        typeof replaceIndex === 'number' && replaceIndex >= 0 && replaceIndex < currentGallery.length;
+
+      // Pick a slideIndex that never collides with existing image filenames when appending
+      let targetSlideIndex = isExplicitReplace ? replaceIndex! : currentGallery.length;
+      if (!isExplicitReplace) {
+        const existingBasenames = new Set(
+          currentGallery.map((u) => (u || '').split('?')[0].split('/').pop()?.toLowerCase() || '')
+        );
+        while (targetSlideIndex < 50) {
+          const probe = buildProductStudioAssetIdentity({
+            productId: editingProduct?.id || formSku || undefined,
+            sku: formSku || editingProduct?.sku || undefined,
+            categoryId: Number(formCatId || editingProduct?.catId || 9),
+            subCategoryAr: formSubCatName || editingProduct?.subCatName || '',
+            nameAr: formNameAr || editingProduct?.nameAr || '',
+            nameTr: formNameTr || editingProduct?.nameTr || '',
+            slideIndex: targetSlideIndex,
+          });
+          if (!existingBasenames.has(probe.studioFilename.toLowerCase())) break;
+          targetSlideIndex += 1;
+        }
+      }
+
       const namingCtx = {
         productId: editingProduct?.id || formSku || undefined,
         sku: formSku || editingProduct?.sku || undefined,
@@ -1601,31 +1689,24 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
       );
       const uploaded = await uploadProductStudioImage(file, namingCtx);
       const url = uploaded.url;
-      const stemLower = uploaded.studioFilename.toLowerCase();
-      const matchesSameAsset = (u: string) => {
-        const clean = (u || '').split('?')[0].trim();
-        return clean === uploaded.cleanPublicPath || clean.toLowerCase().endsWith(`/${stemLower}`);
-      };
 
-      const nextGallery = [...formImages];
-      let nextMain = formImage;
-      if (typeof replaceIndex === 'number' && replaceIndex >= 0 && replaceIndex < nextGallery.length) {
-        nextGallery[replaceIndex] = url;
+      const nextGallery = [...currentGallery];
+      let nextMain = formImageRef.current;
+      if (isExplicitReplace) {
+        nextGallery[replaceIndex!] = url;
         if (replaceIndex === 0) nextMain = url;
       } else {
-        if (nextGallery.length === 0 && !nextMain.trim()) {
+        if (nextGallery.length === 0 && (!nextMain.trim() || isPlaceholderImage(nextMain))) {
           nextMain = url;
         }
-        const existingIdx = nextGallery.findIndex((u) => matchesSameAsset(u));
-        if (existingIdx !== -1) {
-          nextGallery[existingIdx] = url;
-          if (existingIdx === 0) nextMain = url;
-        } else {
-          nextGallery.push(url);
-        }
+        nextGallery.push(url);
       }
-      if (!nextMain.trim() && nextGallery[0]) nextMain = nextGallery[0];
+      if ((!nextMain.trim() || isPlaceholderImage(nextMain)) && nextGallery[0]) {
+        nextMain = nextGallery[0];
+      }
 
+      formImagesRef.current = nextGallery;
+      formImageRef.current = nextMain;
       setFormImages(nextGallery);
       setFormImage(nextMain);
 
@@ -1648,9 +1729,21 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
 
       showToast(
         lang === 'ar'
-          ? `✅ تم رفع الصورة (${uploaded.studioFilename}) مباشرة إلى Cloudinary ${persistedToDb ? 'وتثبيتها في معرض المنتج فوراً' : ''} — بانتظار رفعك لها على Google Drive!`
-          : `✅ Görsel (${uploaded.studioFilename}) Cloudinary'ye yüklendi ve galeriye kaydedildi — Google Drive için hazır!`,
+          ? `✅ تم رفع الصورة (${uploaded.studioFilename}) مباشرة إلى Cloudinary ${persistedToDb ? 'وتثبيتها في معرض المنتج فوراً' : ''}`
+          : `✅ Görsel (${uploaded.studioFilename}) Cloudinary'ye yüklendi ve galeriye kaydedildi`,
         'success'
+      );
+      triggerCenterSaveNotice(
+        lang === 'ar'
+          ? isExplicitReplace
+            ? 'تم استبدال الصورة وحفظ التعديل'
+            : `تمت إضافة الصورة رقم ${nextGallery.length} بنجاح`
+          : isExplicitReplace
+          ? 'Görsel güncellendi'
+          : `${nextGallery.length}. görsel eklendi`,
+        lang === 'ar'
+          ? `إجمالي صور المنتج الآن: ${nextGallery.length}`
+          : `Toplam ürün görseli: ${nextGallery.length}`
       );
     } catch (err: any) {
       console.error('Upload gallery image error:', err);
@@ -1661,6 +1754,7 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
   };
 
   // Direct Drag-and-Drop / Quick Upload on any Product Row Thumbnail in the Catalog Table
+  // Always APPENDS new images to existing product gallery instead of deleting old images!
   const handleQuickRowImageUpload = async (prod: Product, rawFiles: FileList | File[]) => {
     const files = Array.from(rawFiles || []).filter(
       (f) => f && (f.type.startsWith('image/') || /\.(png|jpe?g|webp|gif|avif|bmp|svg)$/i.test(f.name))
@@ -1668,12 +1762,32 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
     if (files.length === 0) return;
     setUploadingRowImageId(prod.id);
     try {
+      const existingImages = (
+        prod.images && prod.images.length > 0 ? prod.images : prod.image ? [prod.image] : []
+      ).filter((u) => Boolean(u) && !isPlaceholderImage(u));
+
+      const existingBasenames = new Set(
+        existingImages.map((u) => u.split('?')[0].split('/').pop()?.toLowerCase() || '')
+      );
+      let nextSlideIdx = existingImages.length;
+
       const assignedNames: string[] = [];
       const uploadedUrls: string[] = [];
-      const uploadedStems = new Set<string>();
-      const uploadedCleanSet = new Set<string>();
       for (let idx = 0; idx < files.length; idx++) {
         const file = files[idx];
+        while (nextSlideIdx < 50) {
+          const probe = buildProductStudioAssetIdentity({
+            productId: prod.id,
+            sku: prod.sku,
+            categoryId: prod.catId,
+            subCategoryAr: prod.subCatName,
+            nameAr: prod.nameAr,
+            nameTr: prod.nameTr,
+            slideIndex: nextSlideIdx,
+          });
+          if (!existingBasenames.has(probe.studioFilename.toLowerCase())) break;
+          nextSlideIdx += 1;
+        }
         const namingCtx = {
           productId: prod.id,
           sku: prod.sku,
@@ -1681,36 +1795,29 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
           subCategoryAr: prod.subCatName,
           nameAr: prod.nameAr,
           nameTr: prod.nameTr,
-          slideIndex: idx,
+          slideIndex: nextSlideIdx,
         };
         const identity = buildProductStudioAssetIdentity(namingCtx);
+        existingBasenames.add(identity.studioFilename.toLowerCase());
+        nextSlideIdx += 1;
+
         if (idx === 0) {
           showToast(
             lang === 'ar'
-              ? `⏳ جاري توحيد الصورة (1200×1200 HD) ورفعها مباشرة إلى Cloudinary (${identity.studioFilename}) للمنتج "${prod.nameAr}"...`
-              : `⏳ "${prod.nameTr}" için görsel (${identity.studioFilename}) doğrudan Cloudinary'ye yükleniyor...`,
+              ? `⏳ جاري إضافة ${files.length > 1 ? `${files.length} صور` : 'صورة'} (${identity.studioFilename}) إلى معرض "${prod.nameAr}"...`
+              : `⏳ "${prod.nameTr}" galerisine görsel (${identity.studioFilename}) ekleniyor...`,
             'info'
           );
         }
         const uploaded = await uploadProductStudioImage(file, namingCtx);
         assignedNames.push(uploaded.studioFilename);
         uploadedUrls.push(uploaded.url);
-        uploadedStems.add(uploaded.studioFilename.toLowerCase());
-        uploadedCleanSet.add(uploaded.cleanPublicPath);
       }
       if (uploadedUrls.length === 0) return;
 
-      const existingImages = (
-        prod.images && prod.images.length > 0 ? prod.images : prod.image ? [prod.image] : []
-      ).filter((u) => {
-        if (!u || isPlaceholderImage(u)) return false;
-        const clean = u.split('?')[0].trim();
-        if (uploadedCleanSet.has(clean)) return false;
-        const baseName = clean.split('/').pop()?.toLowerCase() || '';
-        return !uploadedStems.has(baseName);
-      });
-      const combined = Array.from(new Set([...uploadedUrls, ...existingImages]));
-      const nextMain = uploadedUrls[0] || combined[0] || prod.image || '';
+      // Preserve existing images in their original order and append newly dropped images
+      const combined = Array.from(new Set([...existingImages, ...uploadedUrls]));
+      const nextMain = existingImages[0] || uploadedUrls[0] || prod.image || '';
 
       const syncedProduct = syncImageAcrossQuantityVariants(prod, nextMain, combined);
       await saveProductToFirestore(syncedProduct);
@@ -1722,9 +1829,15 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
       window.dispatchEvent(new Event('alaa-products-updated'));
       showToast(
         lang === 'ar'
-          ? `✅ تم رفع الصورة (${assignedNames.join(' ، ')}) مباشرة إلى Cloudinary وحفظها في المنتج — جاهزة الآن للأرشفة على Google Drive!`
-          : `✅ Görsel (${assignedNames.join(', ')}) Cloudinary'ye yüklendi ve ürüne kaydedildi — Google Drive için hazır!`,
+          ? `✅ تمت إضافة ${assignedNames.length === 1 ? 'صورة إضافية' : `${assignedNames.length} صور إضافية`} (${assignedNames.join(' ، ')}) مع الحفاظ على الصور القديمة!`
+          : `✅ ${assignedNames.length} yeni görsel mevcut görseller korunarak eklendi!`,
         'success'
+      );
+      triggerCenterSaveNotice(
+        lang === 'ar' ? 'تم حفظ الصور الجديدة بنجاح' : 'Yeni görseller kaydedildi',
+        lang === 'ar'
+          ? `${prod.nameAr} — إجمالي الصور: ${combined.length}`
+          : `${prod.nameTr} — Toplam görsel: ${combined.length}`
       );
     } catch (err: any) {
       console.error('Quick row image upload error:', err);
@@ -1754,18 +1867,47 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
     }
   };
 
+  const handleMoveGalleryImage = (fromIdx: number, toIdx: number) => {
+    const baseList =
+      formImages.length > 0
+        ? [...formImages]
+        : formImage.trim()
+        ? [formImage.trim()]
+        : [];
+    if (
+      fromIdx === toIdx ||
+      fromIdx < 0 ||
+      toIdx < 0 ||
+      fromIdx >= baseList.length ||
+      toIdx >= baseList.length
+    ) {
+      return;
+    }
+    const [moved] = baseList.splice(fromIdx, 1);
+    baseList.splice(toIdx, 0, moved);
+    const nextMain = baseList[0] || '';
+    formImagesRef.current = baseList;
+    formImageRef.current = nextMain;
+    setFormImages(baseList);
+    setFormImage(nextMain);
+    void persistModalGalleryChange(nextMain, baseList);
+    triggerCenterSaveNotice(
+      lang === 'ar' ? 'تم حفظ ترتيب الصور' : 'Görsel sırası kaydedildi',
+      lang === 'ar'
+        ? `تم نقل الصورة إلى الترتيب رقم ${toIdx + 1}${toIdx === 0 ? ' (الصورة الرئيسية)' : ''}`
+        : `Görsel ${toIdx + 1}. sıraya taşındı`
+    );
+  };
+
   const handleSetGalleryImageAsMain = (idx: number) => {
-    if (idx < 0 || idx >= formImages.length) return;
-    const chosen = formImages[idx];
-    const next = [chosen, ...formImages.filter((_, i) => i !== idx)];
-    setFormImages(next);
-    setFormImage(chosen);
-    void persistModalGalleryChange(chosen, next);
+    handleMoveGalleryImage(idx, 0);
   };
 
   const handleRemoveGalleryImage = (idx: number) => {
     const next = formImages.filter((_, i) => i !== idx);
     const nextMain = idx === 0 ? next[0] || '' : formImage;
+    formImagesRef.current = next;
+    formImageRef.current = nextMain;
     setFormImages(next);
     if (idx === 0) {
       setFormImage(nextMain);
@@ -1777,7 +1919,11 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
     setFormImages((prev) => {
       const next = [...prev];
       next[idx] = newUrl;
-      if (idx === 0) setFormImage(newUrl);
+      formImagesRef.current = next;
+      if (idx === 0) {
+        formImageRef.current = newUrl;
+        setFormImage(newUrl);
+      }
       return next;
     });
   };
@@ -1853,23 +1999,69 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
             {galleryList.map((imgUrl, idx) => (
               <div
                 key={`gal-slot-${idx}`}
+                draggable={galleryList.length > 1}
+                onDragStart={(e) => {
+                  if ((e.target as HTMLElement)?.tagName === 'INPUT') {
+                    e.preventDefault();
+                    return;
+                  }
+                  setDraggedGalleryIdx(idx);
+                  e.dataTransfer.effectAllowed = 'move';
+                  e.dataTransfer.setData('text/plain', String(idx));
+                }}
+                onDragEnd={() => {
+                  setDraggedGalleryIdx(null);
+                  setDragOverGalleryIdx(null);
+                }}
                 onDragOver={(e) => {
                   e.preventDefault();
                   e.stopPropagation();
+                  if (draggedGalleryIdx !== null && draggedGalleryIdx !== idx) {
+                    setDragOverGalleryIdx(idx);
+                  }
+                }}
+                onDragLeave={() => {
+                  if (dragOverGalleryIdx === idx) setDragOverGalleryIdx(null);
                 }}
                 onDrop={async (e) => {
                   e.preventDefault();
                   e.stopPropagation();
-                  const file = e.dataTransfer?.files?.[0];
-                  if (file) {
-                    await handleUploadGalleryImageFile(file, idx);
+                  const files = Array.from(e.dataTransfer?.files || []).filter(
+                    (f) => f && (f.type.startsWith('image/') || /\.(png|jpe?g|webp|gif|avif|bmp|svg)$/i.test(f.name))
+                  );
+                  if (files.length > 0) {
+                    setDraggedGalleryIdx(null);
+                    setDragOverGalleryIdx(null);
+                    for (const file of files) {
+                      await handleUploadGalleryImageFile(file);
+                    }
+                    return;
                   }
+                  if (draggedGalleryIdx !== null && draggedGalleryIdx !== idx) {
+                    handleMoveGalleryImage(draggedGalleryIdx, idx);
+                  }
+                  setDraggedGalleryIdx(null);
+                  setDragOverGalleryIdx(null);
                 }}
-                className={`flex flex-col sm:flex-row sm:items-center gap-2.5 p-2.5 rounded-xl border ${
-                  idx === 0 ? 'bg-emerald-50/50 border-emerald-200' : 'bg-slate-50 border-slate-200'
+                className={`flex flex-col sm:flex-row sm:items-center gap-2.5 p-2.5 rounded-xl border transition ${
+                  dragOverGalleryIdx === idx
+                    ? 'border-2 border-dashed border-orange-500 bg-orange-50/70 ring-2 ring-orange-500/20'
+                    : draggedGalleryIdx === idx
+                    ? 'opacity-50 border-slate-300 bg-slate-100'
+                    : idx === 0
+                    ? 'bg-emerald-50/50 border-emerald-200'
+                    : 'bg-slate-50 border-slate-200'
                 }`}
               >
-                <div className="flex items-center gap-2.5 shrink-0">
+                <div className="flex items-center gap-2 shrink-0">
+                  {galleryList.length > 1 && (
+                    <span
+                      title={lang === 'ar' ? 'اسحب لتغيير ترتيب العرض' : 'Sırayı değiştirmek için sürükleyin'}
+                      className="text-slate-400 hover:text-slate-700 cursor-grab active:cursor-grabbing px-1 py-1"
+                    >
+                      <i className="fas fa-grip-vertical text-xs"></i>
+                    </span>
+                  )}
                   <span
                     className={`px-2 py-0.5 rounded-md text-[10px] font-black shrink-0 ${
                       idx === 0 ? 'bg-emerald-600 text-white' : 'bg-slate-700 text-white'
@@ -1906,8 +2098,30 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
                 />
 
                 <div className="flex items-center gap-1 shrink-0">
+                  {galleryList.length > 1 && (
+                    <>
+                      <button
+                        type="button"
+                        disabled={idx === 0}
+                        onClick={() => handleMoveGalleryImage(idx, idx - 1)}
+                        title={lang === 'ar' ? 'تقديم للأعلى في الترتيب' : 'Yukarı taşı'}
+                        className="px-2 py-1.5 rounded-lg bg-white hover:bg-slate-100 disabled:opacity-30 text-slate-700 border border-slate-200 text-[10px] font-bold transition cursor-pointer disabled:cursor-not-allowed"
+                      >
+                        <i className="fas fa-arrow-up"></i>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={idx === galleryList.length - 1}
+                        onClick={() => handleMoveGalleryImage(idx, idx + 1)}
+                        title={lang === 'ar' ? 'تأخير للأسفل في الترتيب' : 'Aşağı taşı'}
+                        className="px-2 py-1.5 rounded-lg bg-white hover:bg-slate-100 disabled:opacity-30 text-slate-700 border border-slate-200 text-[10px] font-bold transition cursor-pointer disabled:cursor-not-allowed"
+                      >
+                        <i className="fas fa-arrow-down"></i>
+                      </button>
+                    </>
+                  )}
                   <label
-                    title={lang === 'ar' ? 'استبدال هذه الصورة من جهازك' : 'Bu görseli değiştir'}
+                    title={lang === 'ar' ? 'استبدال هذه الصورة فقط من جهازك' : 'Bu görseli değiştir'}
                     className="px-2 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[10px] font-bold cursor-pointer transition"
                   >
                     <i className="fas fa-upload"></i>
@@ -2389,11 +2603,14 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
         key: `p:${p.id}`,
         nameAr: p.nameAr,
         nameTr: p.nameTr,
+        nameEn: p.nameEn,
         subCatName: p.subCatName,
         descAr: p.descAr,
         descTr: p.descTr,
+        descEn: p.descEn,
         expandedDescAr: p.expandedDescAr,
         expandedDescTr: p.expandedDescTr,
+        expandedDescEn: p.expandedDescEn,
         material: p.material,
         specifications: Array.isArray(p.specifications) ? p.specifications.join('\n') : p.specifications,
         fileInstructions: Array.isArray(p.fileInstructions) ? p.fileInstructions.join('\n') : p.fileInstructions,
@@ -2410,8 +2627,10 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
               key: `v:${p.id}:${vIdx}`,
               nameAr: v.nameAr,
               nameTr: v.nameTr,
+              nameEn: v.nameEn,
               descAr: v.descAr,
               descTr: v.descTr,
+              descEn: (v as any).descEn,
               material: v.material,
               prepTime: v.prepTime,
               unitNote: v.unitNote,
@@ -2437,6 +2656,7 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
                 ...v,
                 nameAr: vLoc.nameAr?.trim() || v.nameAr,
                 nameTr: vLoc.nameTr?.trim() || v.nameTr,
+                nameEn: vLoc.nameEn?.trim() || v.nameEn,
                 descAr: vLoc.descAr?.trim() || v.descAr,
                 descTr: vLoc.descTr?.trim() || v.descTr,
                 material: vLoc.material?.trim() || v.material,
@@ -2450,11 +2670,14 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
           ...p,
           nameAr: pLoc?.nameAr?.trim() || p.nameAr,
           nameTr: pLoc?.nameTr?.trim() || p.nameTr,
+          nameEn: pLoc?.nameEn?.trim() || p.nameEn,
           subCatName: pLoc?.subCatName?.trim() || p.subCatName,
           descAr: pLoc?.descAr?.trim() || p.descAr,
           descTr: pLoc?.descTr?.trim() || p.descTr,
+          descEn: pLoc?.descEn?.trim() || p.descEn,
           expandedDescAr: pLoc?.expandedDescAr?.trim() || p.expandedDescAr,
           expandedDescTr: pLoc?.expandedDescTr?.trim() || p.expandedDescTr,
+          expandedDescEn: pLoc?.expandedDescEn?.trim() || p.expandedDescEn,
           material: pLoc?.material?.trim() || p.material,
           specifications: pLoc?.specifications?.trim() || p.specifications,
           fileInstructions: pLoc?.fileInstructions?.trim() || p.fileInstructions,
@@ -2527,13 +2750,18 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
       const rifUSD = formSupplierRifCostUSD !== '' && !isNaN(Number(formSupplierRifCostUSD)) ? Number(formSupplierRifCostUSD) : undefined;
 
       const processedCustomSuppliers = formCustomSuppliers
-        .filter(cs => cs.name && cs.name.trim())
-        .map(cs => ({
-          id: cs.id,
-          name: cs.name.trim(),
-          costTRY: cs.costTRY !== '' && !isNaN(Number(cs.costTRY)) ? Number(cs.costTRY) : undefined,
-          costUSD: cs.costUSD !== '' && !isNaN(Number(cs.costUSD)) ? Number(cs.costUSD) : undefined
-        }));
+        .filter(cs => cs.name.trim() || cs.url.trim() || cs.code.trim())
+        .map(cs => {
+          const cleanUrl = sanitizeExternalSupplierUrl(cs.url);
+          return {
+            id: cs.id,
+            name: cs.name.trim() || 'مورد خارجي',
+            code: cs.code.trim() || undefined,
+            url: cleanUrl || undefined,
+            costTRY: cs.costTRY !== '' && !isNaN(Number(cs.costTRY)) ? Number(cs.costTRY) : undefined,
+            costUSD: cs.costUSD !== '' && !isNaN(Number(cs.costUSD)) ? Number(cs.costUSD) : undefined
+          };
+        });
 
       // Effective lowest cost calculation
       const s1 = formSupplier1CostTRY !== '' && !isNaN(Number(formSupplier1CostTRY)) ? Number(formSupplier1CostTRY) : undefined;
@@ -2592,6 +2820,7 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
         enableTemplateDownload: formHasDesignTemplate,
         designTemplateUrl: formDesignTemplateUrl.trim() || undefined,
         demo_url: sanitizeDemoUrl(formDemoUrl) || undefined,
+        fieldInstallMode: formFieldInstallMode !== 'auto' ? formFieldInstallMode : undefined,
         conceptSummary: formConceptSummary.trim() || undefined,
         materialAndLetterType: formMaterialAndLetterType.trim() || undefined,
         lightingAndPower: formLightingAndPower.trim() || undefined,
@@ -2639,6 +2868,8 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
         printType: formPrintType.trim() || undefined,
         devNotes: formDevNotes.trim() || undefined,
         supplier: formSupplier.trim() || undefined,
+        supplierCode: formSupplierCode.trim() || undefined,
+        supplierUrl: sanitizeExternalSupplierUrl(formSupplierUrl) || undefined,
         internalNotes: formInternalNotes.trim() || undefined,
         stock: Number(formStock) || 0,
         availabilityStatus: formAvailabilityStatus,
@@ -2690,6 +2921,10 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
           ? `🎉 تم حفظ المنتج "${productPayload.nameAr}" بنجاح!`
           : `🎉 "${productPayload.nameTr}" başarıyla kaydedildi!`,
         'success'
+      );
+      triggerCenterSaveNotice(
+        lang === 'ar' ? 'تم حفظ التعديل بنجاح' : 'Değişiklikler kaydedildi',
+        lang === 'ar' ? productPayload.nameAr : productPayload.nameTr
       );
 
       setIsEditorOpen(false);
@@ -3066,6 +3301,8 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
       descAr: newVarDescAr.trim() || undefined,
       descTr: newVarDescTr.trim() || undefined,
       image: newVarImage.trim() || undefined,
+      designTemplateUrl: newVarDesignTemplateUrl.trim() || undefined,
+      hasDesignTemplate: newVarDesignTemplateUrl.trim() ? true : undefined,
       price: Number(newVarPrice) || 0,
       costPriceTRY: newVarCostTRY !== '' ? Number(newVarCostTRY) : undefined,
       ebat: newVarEbat.trim() || undefined,
@@ -3089,6 +3326,7 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
     setNewVarDescAr('');
     setNewVarDescTr('');
     setNewVarImage('');
+    setNewVarDesignTemplateUrl('');
     setNewVarSku('');
     setNewVarPrice(0);
     setNewVarCostTRY('');
@@ -3105,6 +3343,7 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
     setNewVarDescAr(v.descAr || '');
     setNewVarDescTr(v.descTr || '');
     setNewVarImage(v.image || '');
+    setNewVarDesignTemplateUrl(v.designTemplateUrl || '');
     setNewVarSku(v.sku || v.id || '');
     setNewVarPrice(v.price ?? 0);
     setNewVarCostTRY(v.costPriceTRY ?? '');
@@ -3454,7 +3693,7 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
                     onClick={() => {
                       setFormCustomSuppliers(prev => [
                         ...prev,
-                        { id: `cs_${Date.now()}`, name: '', costTRY: '', costUSD: '' }
+                        { id: `cs_${Date.now()}`, name: '', code: '', url: '', costTRY: '', costUSD: '' }
                       ]);
                     }}
                     className="px-3 py-1.5 bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 rounded-xl text-[11px] font-bold transition flex items-center gap-1.5 cursor-pointer shadow-2xs shrink-0"
@@ -3704,62 +3943,108 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
                       {lang === 'ar' ? 'المطابع الإضافية المخصصة:' : 'Ekstra Özel Matbaalar:'}
                     </span>
                     <div className="space-y-2">
-                      {formCustomSuppliers.map((cs, idx) => (
-                        <div key={cs.id} className="flex items-center gap-2 bg-white p-2.5 rounded-xl border border-slate-200 shadow-2xs">
-                          <input
-                            type="text"
-                            placeholder="اسم المطبعة (مثال: مطبعة إسطنبول الرقمية)"
-                            value={cs.name}
-                            onChange={(e) => {
-                              const val = e.target.value;
-                              setFormCustomSuppliers(prev => {
-                                const next = [...prev];
-                                next[idx].name = val;
-                                return next;
-                              });
-                            }}
-                            className="flex-1 bg-slate-50 border border-slate-200 rounded-lg p-1.5 text-xs font-bold"
-                          />
-                          <input
-                            type="number"
-                            placeholder="التكلفة (₺TRY)"
-                            value={cs.costTRY}
-                            onChange={(e) => {
-                              const val = e.target.value;
-                              setFormCustomSuppliers(prev => {
-                                const next = [...prev];
-                                next[idx].costTRY = val;
-                                return next;
-                              });
-                            }}
-                            className="w-28 bg-slate-50 border border-slate-200 rounded-lg p-1.5 text-xs font-mono font-bold"
-                          />
-                          <input
-                            type="number"
-                            placeholder="التكلفة ($USD)"
-                            value={cs.costUSD}
-                            onChange={(e) => {
-                              const val = e.target.value;
-                              setFormCustomSuppliers(prev => {
-                                const next = [...prev];
-                                next[idx].costUSD = val;
-                                return next;
-                              });
-                            }}
-                            className="w-28 bg-slate-50 border border-slate-200 rounded-lg p-1.5 text-xs font-mono font-bold"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setFormCustomSuppliers(prev => prev.filter((_, i) => i !== idx));
-                            }}
-                            className="text-rose-500 hover:text-rose-700 p-1.5 transition cursor-pointer"
-                            title="حذف"
-                          >
-                            <i className="fas fa-trash text-xs"></i>
-                          </button>
-                        </div>
-                      ))}
+                      {formCustomSuppliers.map((cs, idx) => {
+                        const safeRowUrl = sanitizeExternalSupplierUrl(cs.url);
+                        return (
+                          <div key={cs.id} className="flex flex-wrap items-center gap-2 bg-white p-2.5 rounded-xl border border-slate-200 shadow-2xs">
+                            <input
+                              type="text"
+                              placeholder="اسم المورد / المطبعة"
+                              value={cs.name}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setFormCustomSuppliers(prev => {
+                                  const next = [...prev];
+                                  next[idx] = { ...next[idx], name: val };
+                                  return next;
+                                });
+                              }}
+                              className="flex-1 min-w-[140px] bg-slate-50 border border-slate-200 rounded-lg p-1.5 text-xs font-bold"
+                            />
+                            <input
+                              type="text"
+                              dir="ltr"
+                              placeholder="كود المورد (Code)"
+                              value={cs.code}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setFormCustomSuppliers(prev => {
+                                  const next = [...prev];
+                                  next[idx] = { ...next[idx], code: val };
+                                  return next;
+                                });
+                              }}
+                              className="w-28 bg-slate-50 border border-slate-200 rounded-lg p-1.5 text-xs font-mono font-bold"
+                            />
+                            <div className="flex items-center gap-1 flex-1 min-w-[180px]">
+                              <input
+                                type="url"
+                                dir="ltr"
+                                placeholder="رابط المورد (https://...)"
+                                value={cs.url}
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  setFormCustomSuppliers(prev => {
+                                    const next = [...prev];
+                                    next[idx] = { ...next[idx], url: val };
+                                    return next;
+                                  });
+                                }}
+                                className="w-full bg-slate-50 border border-slate-200 rounded-lg p-1.5 text-xs font-mono"
+                              />
+                              {safeRowUrl && (
+                                <a
+                                  href={safeRowUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="px-2 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-xs font-bold shrink-0"
+                                  title={lang === 'ar' ? 'فتح رابط المورد' : 'Tedarikçi Linkini Aç'}
+                                >
+                                  <i className="fas fa-external-link-alt text-[10px]"></i>
+                                </a>
+                              )}
+                            </div>
+                            <input
+                              type="number"
+                              placeholder="التكلفة (₺TRY)"
+                              value={cs.costTRY}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setFormCustomSuppliers(prev => {
+                                  const next = [...prev];
+                                  next[idx] = { ...next[idx], costTRY: val };
+                                  return next;
+                                });
+                              }}
+                              className="w-24 bg-slate-50 border border-slate-200 rounded-lg p-1.5 text-xs font-mono font-bold"
+                            />
+                            <input
+                              type="number"
+                              placeholder="التكلفة ($USD)"
+                              value={cs.costUSD}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setFormCustomSuppliers(prev => {
+                                  const next = [...prev];
+                                  next[idx] = { ...next[idx], costUSD: val };
+                                  return next;
+                                });
+                              }}
+                              className="w-24 bg-slate-50 border border-slate-200 rounded-lg p-1.5 text-xs font-mono font-bold"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setFormCustomSuppliers(prev => prev.filter((_, i) => i !== idx));
+                              }}
+                              className="text-rose-500 hover:text-rose-700 p-1.5 transition cursor-pointer"
+                              title="حذف"
+                            >
+                              <i className="fas fa-trash text-xs"></i>
+                            </button>
+                          </div>
+                        );
+                      })}
                     </div>
                   </div>
                 )}
@@ -4187,6 +4472,17 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
                         className="w-full border border-slate-200 rounded-xl p-2.5 text-xs font-mono"
                       />
                     </div>
+                    <div>
+                      <label className="block font-bold text-slate-700 text-xs mb-1">{lang === 'ar' ? 'رابط قالب القص PDF الخاص بالخيار (اختياري)' : 'Varyant Kesim Şablonu PDF URL'}</label>
+                      <input
+                        type="url"
+                        dir="ltr"
+                        value={newVarDesignTemplateUrl}
+                        onChange={(e) => setNewVarDesignTemplateUrl(e.target.value)}
+                        placeholder="https://... (قالب هذه القصة تحديداً)"
+                        className="w-full border border-slate-200 rounded-xl p-2.5 text-xs font-mono"
+                      />
+                    </div>
                   </div>
 
                   {/* Variant Description with AI Magic Wand */}
@@ -4290,9 +4586,16 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
                     (f) => f && (f.type.startsWith('image/') || /\.(png|jpe?g|webp|gif|avif|bmp|svg)$/i.test(f.name))
                   );
                   if (files.length > 0) {
-                    await handleUploadImageFile(files[0]);
-                    for (let i = 1; i < files.length; i++) {
-                      await handleUploadGalleryImageFile(files[i]);
+                    const hasExistingMain = Boolean(formImageRef.current.trim()) && !isPlaceholderImage(formImageRef.current);
+                    if (hasExistingMain) {
+                      for (const file of files) {
+                        await handleUploadGalleryImageFile(file);
+                      }
+                    } else {
+                      await handleUploadImageFile(files[0]);
+                      for (let i = 1; i < files.length; i++) {
+                        await handleUploadGalleryImageFile(files[i]);
+                      }
                     }
                   }
                 }}
@@ -4702,6 +5005,48 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
                     placeholder="مثال: مطبعة تورامان - إسطنبول"
                     className="w-full border border-slate-300 rounded-xl p-2.5 text-xs font-bold bg-white focus:outline-hidden focus:ring-2 focus:ring-slate-500/20 focus:border-slate-600 transition shadow-2xs"
                   />
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                    <div>
+                      <label className="block font-bold text-slate-600 text-[11px] mb-1">
+                        {lang === 'ar' ? 'كود المورد / المصنع (سري للأدمن)' : 'Tedarikçi Kodu (Gizli)'}
+                      </label>
+                      <input
+                        type="text"
+                        dir="ltr"
+                        value={formSupplierCode}
+                        onChange={(e) => setFormSupplierCode(e.target.value)}
+                        placeholder="مثال: TRD-8821 أو KT1-M"
+                        className="w-full border border-slate-300 rounded-xl p-2 text-xs font-mono font-bold bg-white focus:outline-hidden focus:ring-2 focus:ring-slate-500/20"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-bold text-slate-600 text-[11px] mb-1">
+                        {lang === 'ar' ? 'رابط المنتج عند المورد (سري للأدمن)' : 'Tedarikçi URL (Gizli)'}
+                      </label>
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="url"
+                          dir="ltr"
+                          value={formSupplierUrl}
+                          onChange={(e) => setFormSupplierUrl(e.target.value)}
+                          placeholder="https://..."
+                          className="flex-1 border border-slate-300 rounded-xl p-2 text-xs font-mono bg-white focus:outline-hidden focus:ring-2 focus:ring-slate-500/20"
+                        />
+                        {sanitizeExternalSupplierUrl(formSupplierUrl) && (
+                          <a
+                            href={sanitizeExternalSupplierUrl(formSupplierUrl)}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="px-2.5 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-300 text-[11px] font-black shrink-0 flex items-center gap-1"
+                            title={lang === 'ar' ? 'فتح رابط المورد' : 'Linki Aç'}
+                          >
+                            <span>{lang === 'ar' ? 'فتح' : 'Aç'}</span>
+                            <i className="fas fa-external-link-alt text-[10px]"></i>
+                          </a>
+                        )}
+                      </div>
+                    </div>
+                  </div>
                 </div>
 
                 {/* Print Type */}
@@ -5026,6 +5371,57 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
                     {formLocalProduction && <i className="fas fa-check"></i>}
                   </div>
                 </div>
+
+                {/* Badge 8: Field Installation Service (خدمة التركيب الميداني) */}
+                {(() => {
+                  const effOn = resolveEffectiveFieldInstallEnabled({
+                    id: editingProduct?.id || formSku,
+                    sku: formSku,
+                    catId: Number(formCatId),
+                    nameAr: formNameAr,
+                    nameTr: formNameTr,
+                    subCatName: formSubCatName,
+                    descAr: formDescAr,
+                    ebat: formEbat,
+                    unitNote: formUnitNote,
+                    fieldInstallMode: formFieldInstallMode,
+                  });
+                  return (
+                    <div
+                      onClick={() =>
+                        setFormFieldInstallMode((prev) =>
+                          prev === 'auto' ? (effOn ? 'disabled' : 'enabled') : prev === 'enabled' ? 'disabled' : 'auto'
+                        )
+                      }
+                      className={`border-2 rounded-2xl p-3.5 cursor-pointer transition flex items-center justify-between ${
+                        effOn
+                          ? 'bg-orange-600 border-orange-600 text-white shadow-sm'
+                          : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <div className={`w-8 h-8 rounded-xl flex items-center justify-center text-xs shrink-0 ${effOn ? 'bg-orange-700 text-white' : 'bg-orange-50 text-orange-600'}`}>
+                          <i className="fas fa-tools"></i>
+                        </div>
+                        <div className="min-w-0">
+                          <p className="font-black text-xs leading-snug truncate">
+                            {lang === 'ar' ? 'خدمة التركيب الميداني' : 'Yerinde Montaj'}
+                          </p>
+                          <p className={`text-[11px] truncate ${effOn ? 'text-orange-100' : 'text-slate-400'}`}>
+                            {formFieldInstallMode === 'auto'
+                              ? (effOn ? (lang === 'ar' ? 'تلقائي (مفعّل)' : 'Otomatik (Açık)') : (lang === 'ar' ? 'تلقائي (ملغى)' : 'Otomatik (Kapalı)'))
+                              : formFieldInstallMode === 'enabled'
+                              ? (lang === 'ar' ? 'مفعّل يدوياً' : 'Manuel Açık')
+                              : (lang === 'ar' ? 'ملغى يدوياً' : 'Manuel Kapalı')}
+                          </p>
+                        </div>
+                      </div>
+                      <div className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] shrink-0 ${effOn ? 'bg-white text-orange-600 font-bold' : 'border border-slate-300 text-slate-400'}`}>
+                        {effOn ? <i className="fas fa-check"></i> : <i className="fas fa-ban"></i>}
+                      </div>
+                    </div>
+                  );
+                })()}
               </div>
 
               {/* Optional custom URL for design template when enabled */}
@@ -5149,13 +5545,33 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
                 setLivePreviewProduct(null);
                 handleOpenEditor(prod);
               }}
+              {...(() => {
+                const navList = filteredProducts.length > 0 ? filteredProducts : products;
+                const curIdx = navList.findIndex((p) => p.id === livePreviewProduct.id);
+                if (curIdx === -1) return {};
+                const scrollTopOverlay = () => {
+                  const overlayEl = document.getElementById('admin-customer-storefront-overlay');
+                  if (overlayEl) overlayEl.scrollTo({ top: 0, behavior: 'smooth' });
+                };
+                return {
+                  adminProductPositionLabel: `${curIdx + 1} / ${navList.length}`,
+                  onPrevAdminProduct: curIdx > 0 ? () => {
+                    setLivePreviewProduct(navList[curIdx - 1]);
+                    scrollTopOverlay();
+                  } : undefined,
+                  onNextAdminProduct: curIdx < navList.length - 1 ? () => {
+                    setLivePreviewProduct(navList[curIdx + 1]);
+                    scrollTopOverlay();
+                  } : undefined,
+                };
+              })()}
               onAdminProductUpdated={(updatedProd) => {
                 setLivePreviewProduct(updatedProd);
                 setProducts((prev) => prev.map((p) => (p.id === updatedProd.id ? updatedProd : p)));
                 showToast(
                   lang === 'ar'
-                    ? `✅ تم حفظ تعديلات "${updatedProd.nameAr}" من صفحة العرض المباشر!`
-                    : `✅ "${updatedProd.nameTr}" değişiklikleri kaydedildi!`,
+                    ? `✅ تم حفظ تعديلات "${updatedProd.nameAr}" وتحديث السيرفر مباشرة!`
+                    : `✅ "${updatedProd.nameTr}" değişiklikleri sunucuda kaydedildi!`,
                   'success'
                 );
               }}
@@ -5720,6 +6136,26 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
               <option value="all">{lang === 'ar' ? '🛡️ اكتمال البيانات (الكل)' : '🛡️ Veri Tamlığı (Tümü)'}</option>
               <option value="incomplete">{lang === 'ar' ? '⚠️ بيانات ناقصة فقط' : '⚠️ Sadece Eksik Veriler'}</option>
               <option value="complete">{lang === 'ar' ? '✅ بيانات مكتملة بالكامل' : '✅ Tamamlanmış Ürünler'}</option>
+            </select>
+
+            {/* Supplier Filter (Find products without a supplier or link to compare online prices) */}
+            <select
+              value={supplierFilter}
+              onChange={(e) => setSupplierFilter(e.target.value as any)}
+              className={`px-3 py-2 border rounded-xl text-xs font-bold focus:outline-hidden cursor-pointer ${
+                supplierFilter === 'no_supplier'
+                  ? 'bg-rose-50 border-rose-300 text-rose-800'
+                  : supplierFilter === 'has_supplier'
+                  ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                  : 'bg-slate-50 border-slate-200 text-slate-700'
+              }`}
+              title={lang === 'ar' ? 'تصفية المنتجات حسب وجود مورد أو كود/رابط مورد' : 'Tedarikçisiz ürünleri filtrele'}
+            >
+              <option value="all">{lang === 'ar' ? '🏢 كل الموردين' : '🏢 Tüm Tedarikçiler'}</option>
+              <option value="no_supplier">
+                {lang === 'ar' ? `🚨 بدون مورد (${noSupplierCount})` : `🚨 Tedarikçisiz (${noSupplierCount})`}
+              </option>
+              <option value="has_supplier">{lang === 'ar' ? '✅ لها مورد محدد' : '✅ Tedarikçisi Var'}</option>
             </select>
 
             {/* Expand / Collapse All Folders */}
@@ -6578,8 +7014,34 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
       ) : catalogDisplayMode === 'excel' ? (
         <React.Suspense
           fallback={
-            <div className="bg-white border border-slate-200 rounded-2xl p-6 text-center text-xs font-bold text-slate-500">
-              {lang === 'ar' ? 'جاري فتح جدول الإكسل...' : 'Excel tablosu açılıyor...'}
+            <div dir={lang === 'ar' ? 'rtl' : 'ltr'} className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 shadow-xs max-w-2xl mx-auto my-6 text-start space-y-4">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-11 h-11 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-700 flex items-center justify-center text-lg shrink-0">
+                    <i className="fas fa-file-excel animate-pulse"></i>
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-sm font-black text-slate-900">
+                      {lang === 'ar' ? 'جاري فتح جدول الإكسل وتحميل البيانات...' : 'Excel tablosu ve veriler yükleniyor...'}
+                    </div>
+                    <div className="text-xs font-semibold text-slate-500 mt-0.5">
+                      {lang === 'ar'
+                        ? `المرحلة 1 من 3: تحميل محرك جدول الإكسل (${safeUniqueProducts.length} منتج)`
+                        : `Aşama 1 / 3: Excel motoru yükleniyor (${safeUniqueProducts.length} ürün)`}
+                    </div>
+                  </div>
+                </div>
+                <span className="font-black text-xs text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-xl shrink-0">
+                  {lang === 'ar' ? 'جاري التحميل...' : 'Yükleniyor...'}
+                </span>
+              </div>
+              <div className="w-full h-2.5 bg-slate-100 rounded-full overflow-hidden">
+                <div className="h-full w-2/5 rounded-full bg-gradient-to-l from-emerald-500 via-teal-500 to-emerald-600 animate-pulse" />
+              </div>
+              <div className="flex items-center justify-between text-[11px] font-bold text-slate-500">
+                <span>{lang === 'ar' ? 'انتظر لحظات حتى تصل جميع الصفوف وأسعار الموردين...' : 'Tüm satırlar ve maliyetler hazırlanıyor...'}</span>
+                <span dir="ltr" className="font-mono">{safeUniqueProducts.length} SKU</span>
+              </div>
             </div>
           }
         >
@@ -7379,7 +7841,7 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
                       onClick={() => {
                         setFormCustomSuppliers(prev => [
                           ...prev,
-                          { id: `cs_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`, name: '', costTRY: '', costUSD: '' }
+                          { id: `cs_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`, name: '', code: '', url: '', costTRY: '', costUSD: '' }
                         ]);
                       }}
                       className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-[11px] font-black transition flex items-center gap-1 cursor-pointer shadow-2xs"
@@ -7534,61 +7996,107 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
                         {lang === 'ar' ? 'المطابع الإضافية المخصصة لهذا المنتج:' : 'Ekstra Özel Matbaalar:'}
                       </span>
                       <div className="space-y-2">
-                        {formCustomSuppliers.map((cs, idx) => (
-                          <div key={cs.id} className="flex items-center gap-2 bg-white p-2 rounded-xl border border-slate-200 shadow-2xs">
-                            <input
-                              type="text"
-                              placeholder="اسم المطبعة (مثال: مطبعة القدس)"
-                              value={cs.name}
-                              onChange={(e) => {
-                                const val = e.target.value;
-                                setFormCustomSuppliers(prev => {
-                                  const next = [...prev];
-                                  next[idx].name = val;
-                                  return next;
-                                });
-                              }}
-                              className="flex-1 bg-slate-50 border border-slate-200 rounded-lg p-1.5 text-xs font-bold"
-                            />
-                            <input
-                              type="number"
-                              placeholder="التكلفة (₺TRY)"
-                              value={cs.costTRY}
-                              onChange={(e) => {
-                                const val = e.target.value;
-                                setFormCustomSuppliers(prev => {
-                                  const next = [...prev];
-                                  next[idx].costTRY = val;
-                                  return next;
-                                });
-                              }}
-                              className="w-28 bg-slate-50 border border-slate-200 rounded-lg p-1.5 text-xs font-mono font-bold"
-                            />
-                            <input
-                              type="number"
-                              placeholder="التكلفة ($USD)"
-                              value={cs.costUSD}
-                              onChange={(e) => {
-                                const val = e.target.value;
-                                setFormCustomSuppliers(prev => {
-                                  const next = [...prev];
-                                  next[idx].costUSD = val;
-                                  return next;
-                                });
-                              }}
-                              className="w-28 bg-slate-50 border border-slate-200 rounded-lg p-1.5 text-xs font-mono font-bold"
-                            />
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setFormCustomSuppliers(prev => prev.filter((_, i) => i !== idx));
-                              }}
-                              className="p-1.5 text-rose-500 hover:bg-rose-50 rounded-lg"
-                            >
-                              <i className="fas fa-trash text-xs"></i>
-                            </button>
-                          </div>
-                        ))}
+                        {formCustomSuppliers.map((cs, idx) => {
+                          const safeRowUrl = sanitizeExternalSupplierUrl(cs.url);
+                          return (
+                            <div key={cs.id} className="flex flex-wrap items-center gap-2 bg-white p-2 rounded-xl border border-slate-200 shadow-2xs">
+                              <input
+                                type="text"
+                                placeholder="اسم المطبعة / المورد"
+                                value={cs.name}
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  setFormCustomSuppliers(prev => {
+                                    const next = [...prev];
+                                    next[idx] = { ...next[idx], name: val };
+                                    return next;
+                                  });
+                                }}
+                                className="flex-1 min-w-[130px] bg-slate-50 border border-slate-200 rounded-lg p-1.5 text-xs font-bold"
+                              />
+                              <input
+                                type="text"
+                                dir="ltr"
+                                placeholder="كود المورد"
+                                value={cs.code}
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  setFormCustomSuppliers(prev => {
+                                    const next = [...prev];
+                                    next[idx] = { ...next[idx], code: val };
+                                    return next;
+                                  });
+                                }}
+                                className="w-28 bg-slate-50 border border-slate-200 rounded-lg p-1.5 text-xs font-mono font-bold"
+                              />
+                              <div className="flex items-center gap-1 flex-1 min-w-[170px]">
+                                <input
+                                  type="url"
+                                  dir="ltr"
+                                  placeholder="رابط المورد (https://...)"
+                                  value={cs.url}
+                                  onChange={(e) => {
+                                    const val = e.target.value;
+                                    setFormCustomSuppliers(prev => {
+                                      const next = [...prev];
+                                      next[idx] = { ...next[idx], url: val };
+                                      return next;
+                                    });
+                                  }}
+                                  className="w-full bg-slate-50 border border-slate-200 rounded-lg p-1.5 text-xs font-mono"
+                                />
+                                {safeRowUrl && (
+                                  <a
+                                    href={safeRowUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="px-2 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-xs font-bold shrink-0"
+                                    title={lang === 'ar' ? 'فتح رابط المورد' : 'Linki Aç'}
+                                  >
+                                    <i className="fas fa-external-link-alt text-[10px]"></i>
+                                  </a>
+                                )}
+                              </div>
+                              <input
+                                type="number"
+                                placeholder="التكلفة (₺TRY)"
+                                value={cs.costTRY}
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  setFormCustomSuppliers(prev => {
+                                    const next = [...prev];
+                                    next[idx] = { ...next[idx], costTRY: val };
+                                    return next;
+                                  });
+                                }}
+                                className="w-24 bg-slate-50 border border-slate-200 rounded-lg p-1.5 text-xs font-mono font-bold"
+                              />
+                              <input
+                                type="number"
+                                placeholder="التكلفة ($USD)"
+                                value={cs.costUSD}
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  setFormCustomSuppliers(prev => {
+                                    const next = [...prev];
+                                    next[idx] = { ...next[idx], costUSD: val };
+                                    return next;
+                                  });
+                                }}
+                                className="w-24 bg-slate-50 border border-slate-200 rounded-lg p-1.5 text-xs font-mono font-bold"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setFormCustomSuppliers(prev => prev.filter((_, i) => i !== idx));
+                                }}
+                                className="p-1.5 text-rose-500 hover:bg-rose-50 rounded-lg"
+                              >
+                                <i className="fas fa-trash text-xs"></i>
+                              </button>
+                            </div>
+                          );
+                        })}
                       </div>
                     </div>
                   )}
@@ -8322,6 +8830,47 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
                       placeholder="المورد..."
                       className="w-full border border-slate-300 rounded-xl p-2 text-xs font-bold bg-white focus:outline-hidden shadow-2xs"
                     />
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                      <div>
+                        <label className="block font-bold text-slate-600 text-[11px] mb-1">
+                          {lang === 'ar' ? 'كود المورد (سري للأدمن)' : 'Tedarikçi Kodu'}
+                        </label>
+                        <input
+                          type="text"
+                          dir="ltr"
+                          value={formSupplierCode}
+                          onChange={(e) => setFormSupplierCode(e.target.value)}
+                          placeholder="TRD-101..."
+                          className="w-full border border-slate-300 rounded-xl p-2 text-xs font-mono font-bold bg-white focus:outline-hidden shadow-2xs"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-bold text-slate-600 text-[11px] mb-1">
+                          {lang === 'ar' ? 'رابط المورد (سري للأدمن)' : 'Tedarikçi URL'}
+                        </label>
+                        <div className="flex items-center gap-1">
+                          <input
+                            type="url"
+                            dir="ltr"
+                            value={formSupplierUrl}
+                            onChange={(e) => setFormSupplierUrl(e.target.value)}
+                            placeholder="https://..."
+                            className="flex-1 border border-slate-300 rounded-xl p-2 text-xs font-mono bg-white focus:outline-hidden shadow-2xs"
+                          />
+                          {sanitizeExternalSupplierUrl(formSupplierUrl) && (
+                            <a
+                              href={sanitizeExternalSupplierUrl(formSupplierUrl)}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="px-2 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-300 text-[11px] font-black shrink-0"
+                              title={lang === 'ar' ? 'فتح رابط المورد' : 'Linki Aç'}
+                            >
+                              <i className="fas fa-external-link-alt text-[10px]"></i>
+                            </a>
+                          )}
+                        </div>
+                      </div>
+                    </div>
                   </div>
 
                   {/* Print Type */}
@@ -8537,6 +9086,56 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
                       {formIsAdvantageous && <i className="fas fa-check"></i>}
                     </div>
                   </div>
+                  {/* Badge 4: Field Installation Service (خدمة التركيب الميداني) */}
+                  {(() => {
+                    const effOn = resolveEffectiveFieldInstallEnabled({
+                      id: editingProduct?.id || formSku,
+                      sku: formSku,
+                      catId: Number(formCatId),
+                      nameAr: formNameAr,
+                      nameTr: formNameTr,
+                      subCatName: formSubCatName,
+                      descAr: formDescAr,
+                      ebat: formEbat,
+                      unitNote: formUnitNote,
+                      fieldInstallMode: formFieldInstallMode,
+                    });
+                    return (
+                      <div
+                        onClick={() =>
+                          setFormFieldInstallMode((prev) =>
+                            prev === 'auto' ? (effOn ? 'disabled' : 'enabled') : prev === 'enabled' ? 'disabled' : 'auto'
+                          )
+                        }
+                        className={`border-2 rounded-xl p-3 cursor-pointer transition flex items-center justify-between ${
+                          effOn
+                            ? 'bg-orange-600 border-orange-600 text-white shadow-sm'
+                            : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <div className={`w-8 h-8 rounded-lg flex items-center justify-center text-xs shrink-0 ${effOn ? 'bg-orange-700 text-white' : 'bg-orange-50 text-orange-600'}`}>
+                            <i className="fas fa-tools"></i>
+                          </div>
+                          <div className="min-w-0">
+                            <p className="font-black text-xs leading-snug truncate">
+                              {lang === 'ar' ? 'التركيب الميداني' : 'Yerinde Montaj'}
+                            </p>
+                            <p className={`text-[10px] truncate ${effOn ? 'text-orange-100' : 'text-slate-400'}`}>
+                              {formFieldInstallMode === 'auto'
+                                ? (effOn ? (lang === 'ar' ? 'تلقائي (مفعّل)' : 'Oto (Açık)') : (lang === 'ar' ? 'تلقائي (ملغى)' : 'Oto (Kapalı)'))
+                                : formFieldInstallMode === 'enabled'
+                                ? (lang === 'ar' ? 'مفعّل يدوياً' : 'Açık')
+                                : (lang === 'ar' ? 'ملغى يدوياً' : 'Kapalı')}
+                            </p>
+                          </div>
+                        </div>
+                        <div className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] shrink-0 ${effOn ? 'bg-white text-orange-600 font-bold' : 'border border-slate-300 text-slate-400'}`}>
+                          {effOn ? <i className="fas fa-check"></i> : <i className="fas fa-ban"></i>}
+                        </div>
+                      </div>
+                    );
+                  })()}
                 </div>
               </div>
 
@@ -8808,6 +9407,24 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
             showToast={showToast}
           />
         </React.Suspense>
+      )}
+      {/* Centered Auto-Dismissing Save Confirmation Popup */}
+      {centerSaveNotice && (
+        <div
+          className="fixed inset-0 z-[200] pointer-events-none flex items-center justify-center p-4"
+          role="status"
+          aria-live="polite"
+        >
+          <div className="bg-slate-900/95 text-white border border-emerald-400/40 rounded-2xl shadow-2xl px-7 py-5 flex flex-col items-center text-center gap-2 max-w-sm backdrop-blur-md animate-[fadeIn_0.18s_ease-out]">
+            <div className="w-12 h-12 rounded-full bg-emerald-500/20 border border-emerald-400/50 flex items-center justify-center text-emerald-400 text-xl">
+              <i className="fas fa-check"></i>
+            </div>
+            <div className="text-base font-black tracking-tight">{centerSaveNotice.title}</div>
+            {centerSaveNotice.subtitle && (
+              <div className="text-xs text-slate-300 font-medium line-clamp-2">{centerSaveNotice.subtitle}</div>
+            )}
+          </div>
+        </div>
       )}
     </div>
   );

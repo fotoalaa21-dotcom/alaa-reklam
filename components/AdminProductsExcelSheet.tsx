@@ -12,6 +12,7 @@ import {
   generateProductsTsv,
   resolveEnrichedSubCatTreePath,
 } from '../utils/excelProductSync';
+import { sanitizeExternalSupplierUrl } from '../utils/excelProductValidation';
 import {
   buildCategoryFoldersAndEntries,
   getProductSubFolderTitleAr,
@@ -19,7 +20,12 @@ import {
 } from '../utils/productFolderGrouping';
 import { normalizeCategoryAliasKey } from '../utils/categoryTreeSync';
 import { isQuantityOnlyVariant } from '../utils/productQuantityFamily';
-import { isPlaceholderImage, resolveCloudinaryCatalogUrl } from '../utils/productImageHelper';
+import {
+  getProductDefaultImage,
+  isPlaceholderImage,
+  resolveCloudinaryCatalogUrl,
+  resolveVariantBrandedPhoto,
+} from '../utils/productImageHelper';
 import { uploadProductStudioImage, normalizeProductStudioImageUrl, buildProductStudioAssetIdentity } from '../utils/cloudinary';
 import { runCategoryTreeAutoSyncAdvisor } from '../utils/aiCategoryTreeHelper';
 import {
@@ -39,12 +45,30 @@ import {
   savePrintHousesRegistry,
 } from '../utils/printHousesRegistry';
 import { getCanonicalProductDevNote } from '../utils/productDevNotesEngine';
+import {
+  getPreferredVariantNameArForExcel,
+  parseFieldInstallModeValue,
+  resolveEffectiveFieldInstallEnabled,
+} from '../utils/productSpecs';
 import type {
   OcrCatalogRowSummary,
   OcrPublishPayload,
   EngineeredRowPayload,
 } from './AdminInvoiceOcrModal';
 import { OperationProgressBar, OperationProgressState } from './OperationProgressBar';
+import {
+  cleanCatalogTextValue,
+  explainCatalogTextFix,
+  isIntentionalFreeTrialItem,
+  buildFullCatalogAuditSummary,
+} from '../utils/catalogFixSuggestions';
+import {
+  AdminCatalogFixReviewerModal,
+  CatalogFixApplyPayload,
+  ReviewerTabKey,
+  renderHighlightedDiffBefore,
+} from './AdminCatalogFixReviewerModal';
+import { stripBidiMarks } from '../translations';
 
 const AdminPrintHousesModal = React.lazy(() => import('./AdminPrintHousesModal'));
 const AdminInvoiceOcrModal = React.lazy(() => import('./AdminInvoiceOcrModal'));
@@ -75,7 +99,7 @@ export interface AdminProductsExcelSheetProps {
 type ColumnGroupKey = 'core' | 'pricing' | 'content' | 'all';
 
 interface SheetColumnDef {
-  colIndex: number; // 0..38 matching EXCEL_COLUMNS
+  colIndex: number; // 0..39 matching EXCEL_COLUMNS
   letter: string;
   key: keyof SheetRowData;
   labelAr: string;
@@ -83,7 +107,7 @@ interface SheetColumnDef {
   width: number;
   numeric?: boolean;
   group: 'core' | 'pricing' | 'content';
-  type?: 'text' | 'number' | 'select_type';
+  type?: 'text' | 'number' | 'select_type' | 'select_install';
 }
 
 interface SheetRowData {
@@ -131,6 +155,8 @@ interface SheetRowData {
   seoMetaDesc: string;
   image: string;
   supplier: string;
+  supplierCode: string;
+  supplierUrl: string;
   internalNotes: string;
   printType: string;
   expandedDescAr: string;
@@ -139,6 +165,13 @@ interface SheetRowData {
   shippingInfo: string;
   devNotes: string;
   marketingBadges: string;
+  fieldInstallMode: string;
+  // Optional translated fields managed via Before/After Reviewer & preserved on Save
+  _pendingNameEn?: string;
+  _pendingDescTr?: string;
+  _pendingExpandedDescTr?: string;
+  _pendingDescEn?: string;
+  _pendingExpandedDescEn?: string;
 }
 
 interface SheetAuditIssue {
@@ -161,6 +194,11 @@ interface SheetAuditIssue {
     | 'dirty_text';
   messageAr: string;
   messageTr: string;
+  detailReasonAr?: string;
+  detailReasonTr?: string;
+  beforeValue?: string;
+  afterValue?: string;
+  isFreeTrial?: boolean;
   autoFixable: boolean;
 }
 
@@ -189,8 +227,8 @@ const SHEET_COLUMNS: SheetColumnDef[] = [
   { colIndex: 8, letter: getExcelColLetter(8), key: 'material', labelAr: 'المادة', labelTr: 'Materyal', width: 185, group: 'core' },
   { colIndex: 9, letter: getExcelColLetter(9), key: 'price', labelAr: 'سعر المبيع (₺)', labelTr: 'Satış (₺)', width: 112, numeric: true, group: 'core', type: 'number' },
 
-  { colIndex: 10, letter: getExcelColLetter(10), key: 'costPriceTRY', labelAr: 'التكلفة (₺)', labelTr: 'Maliyet (₺)', width: 105, numeric: true, group: 'pricing', type: 'number' },
-  { colIndex: 11, letter: getExcelColLetter(11), key: 'costPriceUSD', labelAr: 'التكلفة ($)', labelTr: 'Maliyet ($)', width: 105, numeric: true, group: 'pricing', type: 'number' },
+  { colIndex: 10, letter: getExcelColLetter(10), key: 'costPriceTRY', labelAr: 'سعر الجملة / التكلفة (₺)', labelTr: 'Toptan Maliyet (₺)', width: 132, numeric: true, group: 'pricing', type: 'number' },
+  { colIndex: 11, letter: getExcelColLetter(11), key: 'costPriceUSD', labelAr: 'سعر الجملة ($)', labelTr: 'Toptan ($)', width: 108, numeric: true, group: 'pricing', type: 'number' },
   { colIndex: 12, letter: getExcelColLetter(12), key: 'supplierTurmatsanCostTRY', labelAr: 'Turmatsan (₺)', labelTr: 'Turmatsan (₺)', width: 110, numeric: true, group: 'pricing', type: 'number' },
   { colIndex: 13, letter: getExcelColLetter(13), key: 'supplierSentezCostTRY', labelAr: 'SENTEZ (₺)', labelTr: 'SENTEZ (₺)', width: 105, numeric: true, group: 'pricing', type: 'number' },
   { colIndex: 14, letter: getExcelColLetter(14), key: 'supplierToramanCostTRY', labelAr: 'Toraman (₺)', labelTr: 'Toraman (₺)', width: 105, numeric: true, group: 'pricing', type: 'number' },
@@ -210,8 +248,8 @@ const SHEET_COLUMNS: SheetColumnDef[] = [
   { colIndex: 27, letter: getExcelColLetter(27), key: 'keywords', labelAr: 'الكلمات المفتاحية', labelTr: 'Anahtar Kelimeler', width: 200, group: 'content' },
   { colIndex: 28, letter: getExcelColLetter(28), key: 'seoMetaDesc', labelAr: 'وصف الميتا (Meta)', labelTr: 'Meta Açıklama', width: 220, group: 'content' },
   { colIndex: 29, letter: getExcelColLetter(29), key: 'image', labelAr: 'رابط الصورة', labelTr: 'Görsel URL', width: 190, group: 'content' },
-  { colIndex: 30, letter: getExcelColLetter(30), key: 'supplier', labelAr: 'المورد', labelTr: 'Tedarikçi', width: 130, group: 'content' },
-  { colIndex: 31, letter: getExcelColLetter(31), key: 'internalNotes', labelAr: 'ملاحظات داخلية', labelTr: 'İç Notlar', width: 180, group: 'content' },
+  { colIndex: 30, letter: getExcelColLetter(30), key: 'supplier', labelAr: 'المورد / المصدر', labelTr: 'Tedarikçi / Kaynak', width: 155, group: 'content' },
+  { colIndex: 31, letter: getExcelColLetter(31), key: 'internalNotes', labelAr: 'ملاحظات المورد الداخلية', labelTr: 'İç Notlar', width: 210, group: 'content' },
   { colIndex: 32, letter: getExcelColLetter(32), key: 'printType', labelAr: 'نوع المطبوعات', labelTr: 'Baskı Türü', width: 140, group: 'content' },
   { colIndex: 33, letter: getExcelColLetter(33), key: 'expandedDescAr', labelAr: 'الوصف الموسّع', labelTr: 'Detaylı Açıklama', width: 250, group: 'content' },
   { colIndex: 34, letter: getExcelColLetter(34), key: 'specifications', labelAr: 'المواصفات الفنية', labelTr: 'Teknik Özellikler', width: 210, group: 'content' },
@@ -219,6 +257,9 @@ const SHEET_COLUMNS: SheetColumnDef[] = [
   { colIndex: 36, letter: getExcelColLetter(36), key: 'shippingInfo', labelAr: 'الإنتاج والشحن', labelTr: 'Üretim & Kargo', width: 185, group: 'content' },
   { colIndex: 37, letter: getExcelColLetter(37), key: 'devNotes', labelAr: 'ملاحظة البرمجة', labelTr: 'Sistem Notu', width: 170, group: 'content' },
   { colIndex: 38, letter: getExcelColLetter(38), key: 'marketingBadges', labelAr: 'شارات التسويق', labelTr: 'Pazarlama Rozetleri', width: 185, group: 'content' },
+  { colIndex: 39, letter: getExcelColLetter(39), key: 'fieldInstallMode', labelAr: 'التركيب الميداني', labelTr: 'Yerinde Montaj', width: 160, group: 'core', type: 'select_install' },
+  { colIndex: 40, letter: getExcelColLetter(40), key: 'supplierCode', labelAr: 'كود المورد', labelTr: 'Tedarikçi Kodu', width: 135, group: 'content' },
+  { colIndex: 41, letter: getExcelColLetter(41), key: 'supplierUrl', labelAr: 'رابط المورد', labelTr: 'Tedarikçi URL', width: 220, group: 'content' },
 ];
 
 const numToStr = (v: number | undefined | null): string =>
@@ -252,8 +293,8 @@ const emptyBannerFields = (): Omit<SheetRowData, '_uid' | '_kind' | '_catId' | '
   supplierPrestijCostTRY: '', supplierPrestijCostUSD: '',
   supplierRifCostTRY: '', supplierRifCostUSD: '',
   prepTime: '', weightKg: '', descAr: '', seoTitle: '', keywords: '', seoMetaDesc: '',
-  image: '', supplier: '', internalNotes: '', printType: '', expandedDescAr: '',
-  specifications: '', fileInstructions: '', shippingInfo: '', devNotes: '', marketingBadges: '',
+  image: '', supplier: '', supplierCode: '', supplierUrl: '', internalNotes: '', printType: '', expandedDescAr: '',
+  specifications: '', fileInstructions: '', shippingInfo: '', devNotes: '', marketingBadges: '', fieldInstallMode: '',
 });
 
 /**
@@ -434,8 +475,10 @@ const buildFlatSheetRows = (products: Product[]): SheetRowData[] => {
       seoTitle: p.seoTitle || '',
       keywords: kwStr,
       seoMetaDesc: p.seoMetaDesc || '',
-      image: resolveSheetImageCell(p.image),
+      image: resolveSheetImageCell(getProductDefaultImage(p)),
       supplier: p.supplier || '',
+      supplierCode: p.supplierCode || '',
+      supplierUrl: p.supplierUrl || '',
       internalNotes: p.internalNotes || '',
       printType: p.printType || '',
       expandedDescAr: p.expandedDescAr || '',
@@ -444,9 +487,16 @@ const buildFlatSheetRows = (products: Product[]): SheetRowData[] => {
       shippingInfo: valToStr(p.shippingInfo),
       devNotes: getCanonicalProductDevNote(p),
       marketingBadges: p.marketingBadges || '',
+      fieldInstallMode: p.fieldInstallMode || 'auto',
+      _pendingNameEn: p.nameEn || undefined,
+      _pendingDescTr: p.descTr || undefined,
+      _pendingExpandedDescTr: p.expandedDescTr || undefined,
+      _pendingDescEn: p.descEn || undefined,
+      _pendingExpandedDescEn: p.expandedDescEn || undefined,
     });
 
     for (const v of variants) {
+      const preferredVarNameAr = getPreferredVariantNameArForExcel(v, p) || v.nameAr || '';
       result.push({
         _uid: `var-${p.id}::${v.id}`,
         _kind: 'variant',
@@ -456,7 +506,7 @@ const buildFlatSheetRows = (products: Product[]): SheetRowData[] => {
         _productId: p.id,
         _variantId: v.id,
         subCatName: enrichedSubCat,
-        nameAr: (v.nameAr || '').startsWith('⬅') ? (v.nameAr || '') : `⬅️ ${v.nameAr || ''}`,
+        nameAr: preferredVarNameAr.startsWith('⬅') ? preferredVarNameAr : `⬅️ ${preferredVarNameAr}`,
         nameTr: v.nameTr || '',
         sku: v.sku || v.id,
         parentSku: p.sku || p.id,
@@ -485,9 +535,12 @@ const buildFlatSheetRows = (products: Product[]): SheetRowData[] => {
         keywords: '',
         seoMetaDesc: v.seoMetaDesc || '',
         image:
+          resolveSheetImageCell(resolveVariantBrandedPhoto(p, v)) ||
           resolveSheetImageCell(v.image) ||
-          (isQuantityOnlyVariant(v, p) ? resolveSheetImageCell(p.image) : ''),
+          (isQuantityOnlyVariant(v, p) ? resolveSheetImageCell(getProductDefaultImage(p)) : ''),
         supplier: v.supplier || '',
+        supplierCode: v.supplierCode || '',
+        supplierUrl: v.supplierUrl || '',
         internalNotes: v.internalNotes || '',
         printType: v.printType || '',
         expandedDescAr: v.expandedDescAr || '',
@@ -496,6 +549,8 @@ const buildFlatSheetRows = (products: Product[]): SheetRowData[] => {
         shippingInfo: valToStr(v.shippingInfo),
         devNotes: v.devNotes || '',
         marketingBadges: '',
+        fieldInstallMode: '',
+        _pendingNameEn: v.nameEn || undefined,
       });
     }
   };
@@ -561,12 +616,272 @@ const buildFlatSheetRows = (products: Product[]): SheetRowData[] => {
   return result;
 };
 
+/**
+ * Builds the flat sheet rows incrementally across animation frames (by category chunks)
+ * so the progress bar reports REAL processed product/row counts and true completion percentage.
+ */
+const buildFlatSheetRowsChunked = (
+  products: Product[],
+  onProgress: (info: { processedProducts: number; totalProducts: number; builtRows: number; percent: number }) => void,
+  isCancelled: () => boolean
+): Promise<SheetRowData[]> => {
+  return new Promise((resolve) => {
+    const result: SheetRowData[] = [];
+    const sortedProds = [...products].sort((a, b) => {
+      const ao = a.sortOrder ?? 999999;
+      const bo = b.sortOrder ?? 999999;
+      if (ao !== bo) return ao - bo;
+      return (a.catId || 1) - (b.catId || 1);
+    });
+
+    const totalProducts = sortedProds.length;
+    if (totalProducts === 0) {
+      resolve([]);
+      return;
+    }
+
+    const usedIds = new Set<string>();
+    let processedProducts = 0;
+
+    // Group products by category upfront in O(N)
+    const prodsByCat = new Map<number, Product[]>();
+    for (const p of sortedProds) {
+      const cid = Number(p.catId) || 0;
+      const list = prodsByCat.get(cid) || [];
+      list.push(p);
+      prodsByCat.set(cid, list);
+    }
+
+    // Build flat task list of (umbrellaId, catId) chunks
+    const catTasks: Array<{ umbrellaId: number; catId: number }> = [];
+    for (const umb of OFFICIAL_UMBRELLAS) {
+      for (const cid of umb.catIds) {
+        if ((prodsByCat.get(cid) || []).length > 0) {
+          catTasks.push({ umbrellaId: umb.umbrellaId, catId: cid });
+        }
+      }
+    }
+
+    let taskIdx = 0;
+    const CATS_PER_FRAME = 10;
+
+    const runChunk = () => {
+      if (isCancelled()) {
+        resolve([]);
+        return;
+      }
+
+      const endIdx = Math.min(catTasks.length, taskIdx + CATS_PER_FRAME);
+      for (; taskIdx < endIdx; taskIdx++) {
+        const { catId } = catTasks[taskIdx];
+        const catProds = prodsByCat.get(catId) || [];
+        if (catProds.length === 0) continue;
+        // Reuse exact canonical row builder per category so output matches 100%
+        const subRows = buildFlatSheetRows(catProds);
+        for (const sr of subRows) {
+          result.push(sr);
+        }
+        for (const p of catProds) {
+          usedIds.add(p.id);
+        }
+        processedProducts += catProds.length;
+      }
+
+      if (taskIdx < catTasks.length) {
+        const editableNow = result.filter((r) => r._kind !== 'category_header').length;
+        const realPct = Math.min(99, Math.round((processedProducts / Math.max(1, totalProducts)) * 100));
+        onProgress({
+          processedProducts,
+          totalProducts,
+          builtRows: editableNow,
+          percent: realPct,
+        });
+        window.requestAnimationFrame(runChunk);
+        return;
+      }
+
+      // Leftovers (uncategorized)
+      const leftovers = sortedProds.filter((p) => !usedIds.has(p.id));
+      if (leftovers.length > 0) {
+        const leftRows = buildFlatSheetRows(leftovers);
+        for (const sr of leftRows) {
+          result.push(sr);
+        }
+        processedProducts += leftovers.length;
+      }
+
+      const finalEditable = result.filter((r) => r._kind !== 'category_header').length;
+      onProgress({
+        processedProducts: totalProducts,
+        totalProducts,
+        builtRows: finalEditable,
+        percent: 100,
+      });
+      resolve(result);
+    };
+
+    window.requestAnimationFrame(runChunk);
+  });
+};
+
+const reorganizeSheetRowsPreserveState = (allRows: SheetRowData[]): SheetRowData[] => {
+  const deletedRows = allRows.filter((r) => r._deleted);
+  const activeProducts = allRows.filter((r) => !r._deleted && r._kind === 'product');
+  const activeVariants = allRows.filter((r) => !r._deleted && r._kind === 'variant');
+
+  const variantsByParentId = new Map<string, SheetRowData[]>();
+  const variantsByParentSku = new Map<string, SheetRowData[]>();
+  const orphanVariants: SheetRowData[] = [];
+
+  for (const v of activeVariants) {
+    let linked = false;
+    if (v._productId) {
+      const list = variantsByParentId.get(v._productId) || [];
+      list.push(v);
+      variantsByParentId.set(v._productId, list);
+      linked = true;
+    }
+    if (v.parentSku.trim()) {
+      const key = v.parentSku.trim().toUpperCase();
+      const list = variantsByParentSku.get(key) || [];
+      list.push(v);
+      variantsByParentSku.set(key, list);
+      linked = true;
+    }
+    if (!linked) {
+      orphanVariants.push(v);
+    }
+  }
+
+  const usedProductUids = new Set<string>();
+  const usedVariantUids = new Set<string>();
+  const result: SheetRowData[] = [];
+
+  const pushParentAndChildren = (pRow: SheetRowData, cid: number, umbId: number, folderTitle?: string) => {
+    if (usedProductUids.has(pRow._uid)) return;
+    usedProductUids.add(pRow._uid);
+    const updatedParent: SheetRowData = {
+      ...pRow,
+      _catId: cid,
+      _umbrellaId: umbId,
+      _subFolderTitle: folderTitle !== undefined ? folderTitle : pRow._subFolderTitle,
+    };
+    result.push(updatedParent);
+
+    const byId = pRow._productId ? (variantsByParentId.get(pRow._productId) || []) : [];
+    const skuKey = pRow.sku.trim().toUpperCase();
+    const bySku = skuKey ? (variantsByParentSku.get(skuKey) || []) : [];
+    const seen = new Set<string>();
+    for (const v of [...byId, ...bySku]) {
+      if (usedVariantUids.has(v._uid) || seen.has(v._uid)) continue;
+      seen.add(v._uid);
+      usedVariantUids.add(v._uid);
+      result.push({
+        ...v,
+        _catId: cid,
+        _umbrellaId: umbId,
+        _subFolderTitle: updatedParent._subFolderTitle,
+        subCatName: updatedParent.subCatName,
+      });
+    }
+  };
+
+  for (const umb of OFFICIAL_UMBRELLAS) {
+    for (const cid of umb.catIds) {
+      const cat = CATEGORIES.find((c) => c.id === cid);
+      const catProds = activeProducts.filter((p) => Number(p._catId) === cid);
+      if (catProds.length === 0) continue;
+
+      result.push({
+        _uid: `hdr-cat-${cid}`,
+        _kind: 'category_header',
+        _catId: cid,
+        _umbrellaId: umb.umbrellaId,
+        _productId: '',
+        subCatName: `📁 ${cat?.nameAr || `قسم #${cid}`} (${cat?.nameTr || ''})`,
+        ...emptyBannerFields(),
+      });
+
+      const rowByUid = new Map(catProds.map((r) => [r._uid, r]));
+      const proxyProds = catProds.map((r, idx) => ({
+        id: r._uid,
+        sku: r.sku,
+        catId: cid,
+        nameAr: r.nameAr,
+        nameTr: r.nameTr,
+        subCatName: r.subCatName,
+        sortOrder: idx + 1,
+      } as Product));
+
+      const grouped = buildCategoryFoldersAndEntries(proxyProds, cid, 'ar');
+      for (const item of grouped.entries) {
+        if (item.kind === 'folder') {
+          const folder = item.folder;
+          result.push({
+            _uid: `hdr-folder-${cid}-${folder.id}`,
+            _kind: 'category_header',
+            _isSubFolderHeader: true,
+            _subFolderTitle: folder.titleAr,
+            _subFolderCount: folder.products.length,
+            _catId: cid,
+            _umbrellaId: umb.umbrellaId,
+            _productId: '',
+            subCatName: `📂 مجلد: ${folder.titleAr} (${folder.products.length} منتجات) — ضمن فئة: ${cat?.nameAr || ''}`,
+            ...emptyBannerFields(),
+          });
+          for (const proxy of folder.products) {
+            const match = rowByUid.get(proxy.id);
+            if (match) pushParentAndChildren(match, cid, umb.umbrellaId, folder.titleAr);
+          }
+        } else {
+          const match = rowByUid.get(item.product.id);
+          if (match) pushParentAndChildren(match, cid, umb.umbrellaId, match._subFolderTitle);
+        }
+      }
+    }
+  }
+
+  const leftovers = activeProducts.filter((p) => !usedProductUids.has(p._uid));
+  const leftoverVars = [
+    ...activeVariants.filter((v) => !usedVariantUids.has(v._uid)),
+    ...orphanVariants.filter((v) => !usedVariantUids.has(v._uid)),
+  ];
+  if (leftovers.length > 0 || leftoverVars.length > 0) {
+    result.push({
+      _uid: 'hdr-cat-other',
+      _kind: 'category_header',
+      _catId: 0,
+      _umbrellaId: 0,
+      _productId: '',
+      subCatName: '⚠️ منتجات غير مصنفة (بدون فئة رئيسية في الشجرة)',
+      ...emptyBannerFields(),
+    });
+    for (const p of leftovers) {
+      pushParentAndChildren(p, Number(p._catId) || 0, p._umbrellaId || 0);
+    }
+    for (const v of leftoverVars) {
+      if (!usedVariantUids.has(v._uid)) {
+        usedVariantUids.add(v._uid);
+        result.push(v);
+      }
+    }
+  }
+
+  return [...result, ...deletedRows];
+};
+
 interface CellCoord {
   r: number;
   c: number;
 }
 
-export const AdminProductsExcelSheet: React.FC<AdminProductsExcelSheetProps> = ({
+// Skips re-rendering the heavy hidden Excel <table> while the full-screen Fix Reviewer modal is open
+const FrozenWhileModalOpen = React.memo(
+  ({ render }: { paused: boolean; render: () => React.ReactNode }) => <>{render()}</>,
+  (prev, next) => prev.paused && next.paused
+);
+
+export const AdminProductsExcelSheet: React.FC<AdminProductsExcelSheetProps> = React.memo(({
   lang,
   products,
   setProducts,
@@ -574,12 +889,29 @@ export const AdminProductsExcelSheet: React.FC<AdminProductsExcelSheetProps> = (
   searchQuery: externalSearch = '',
   selectedCategoryFilter = 'all',
 }) => {
-  const [rows, setRows] = useState<SheetRowData[]>(() => buildFlatSheetRows(products));
+  const [rows, setRows] = useState<SheetRowData[]>([]);
+  const [isInitialSheetBuilding, setIsInitialSheetBuilding] = useState<boolean>(() => products.length > 0);
+  const [initialLoadProgress, setInitialLoadProgress] = useState<OperationProgressState | null>(() =>
+    products.length > 0
+      ? {
+          status: 'running',
+          title: lang === 'ar' ? 'المرحلة 1 من 2: بناء صفوف جدول الإكسل...' : 'Aşama 1 / 2: Excel satırları hazırlanıyor...',
+          detail:
+            lang === 'ar'
+              ? `بدء معالجة ${products.length} منتج`
+              : `${products.length} ürün işleniyor`,
+          current: 0,
+          total: products.length,
+          percent: 0,
+        }
+      : null
+  );
   const [undoStack, setUndoStack] = useState<SheetRowData[][]>([]);
   const [redoStack, setRedoStack] = useState<SheetRowData[][]>([]);
   const [activeUmbrella, setActiveUmbrella] = useState<number | 'all' | 'unassigned'>(1);
   const [activeFolderCatId, setActiveFolderCatId] = useState<number | 'all' | 'unassigned'>('all');
   const [colGroup, setColGroup] = useState<ColumnGroupKey>('core');
+  const [supplierFilter, setSupplierFilter] = useState<'all' | 'no_supplier' | 'has_supplier'>('all');
   const [localSearch, setLocalSearch] = useState('');
   const [activeCell, setActiveCell] = useState<CellCoord | null>(null);
   const [selectionEnd, setSelectionEnd] = useState<CellCoord | null>(null);
@@ -628,6 +960,11 @@ export const AdminProductsExcelSheet: React.FC<AdminProductsExcelSheetProps> = (
   const [showOcrModal, setShowOcrModal] = useState<boolean>(false);
   const [showBadgesAdvisorModal, setShowBadgesAdvisorModal] = useState<boolean>(false);
   const [showCatalogPromptStudio, setShowCatalogPromptStudio] = useState<boolean>(false);
+  const [showFixReviewerModal, setShowFixReviewerModal] = useState<boolean>(false);
+  const [fixReviewerInitialTab, setFixReviewerInitialTab] = useState<ReviewerTabKey>('guided');
+  const [showPreSaveConfirmModal, setShowPreSaveConfirmModal] = useState<boolean>(false);
+  const [highlightedJumpRowUid, setHighlightedJumpRowUid] = useState<string | null>(null);
+  const jumpHighlightTimerRef = useRef<number | null>(null);
   const [showTreeFolderGuideModal, setShowTreeFolderGuideModal] = useState<boolean>(false);
   const [subCatPickerTarget, setSubCatPickerTarget] = useState<{
     r: number;
@@ -701,30 +1038,156 @@ export const AdminProductsExcelSheet: React.FC<AdminProductsExcelSheetProps> = (
     [rows, deletedProductIds]
   );
 
-  // 🔐 Hydrate private supplier prices (/products/{id}/private_financials/costs) on Excel mount
+  // 🚀 Real Staged Initial Build (StrictMode-safe) + Honest Server Hydration Stage (no fake %)
+  const hasCompletedInitialBuildRef = useRef<boolean>(false);
+  const lastSyncedProductsRef = useRef<Product[] | null>(null);
   const hydratedExcelCountRef = useRef<number>(0);
+
   useEffect(() => {
-    if (!products || products.length === 0) return;
-    if (hydratedExcelCountRef.current === products.length) return;
-    hydratedExcelCountRef.current = products.length;
+    if (!products || products.length === 0) {
+      setIsInitialSheetBuilding(false);
+      setInitialLoadProgress(null);
+      return;
+    }
+    if (hasCompletedInitialBuildRef.current) return;
+
     let cancelled = false;
-    hydrateAdminPrivateFinancials(products).then(({ products: hydrated, hydratedCount }) => {
-      if (!cancelled && hydratedCount > 0) {
-        setProducts(hydrated);
+    const totalProds = products.length;
+
+    // Stage 1: Real chunked row building reporting actual processed products & built rows
+    buildFlatSheetRowsChunked(
+      products,
+      ({ processedProducts, totalProducts, builtRows, percent }) => {
+        if (cancelled) return;
+        setInitialLoadProgress({
+          status: 'running',
+          title:
+            lang === 'ar'
+              ? 'المرحلة 1 من 2: تجهيز صفوف المنتجات والمتغيرات...'
+              : 'Aşama 1 / 2: Ürün ve varyant satırları hazırlanıyor...',
+          detail:
+            lang === 'ar'
+              ? `تمت معالجة ${processedProducts} من ${totalProducts} منتج (تم بناء ${builtRows} صف فعلي)`
+              : `${processedProducts} / ${totalProducts} ürün işlendi (${builtRows} satır)`,
+          current: processedProducts,
+          total: totalProducts,
+          percent,
+        });
+      },
+      () => cancelled
+    ).then((builtRows) => {
+      if (cancelled) return;
+      hasCompletedInitialBuildRef.current = true;
+      lastSyncedProductsRef.current = products;
+      const editableCount = builtRows.filter((r) => r._kind !== 'category_header').length;
+      setRows(builtRows);
+      setIsInitialSheetBuilding(false);
+
+      // Stage 2: Hydrate private supplier prices — honest indeterminate waiting stage (no fake percentage)
+      if (hydratedExcelCountRef.current === totalProds) {
+        setInitialLoadProgress({
+          status: 'success',
+          title:
+            lang === 'ar'
+              ? `اكتمل تحميل جدول الإكسل بنجاح (${totalProds} منتج • ${editableCount} صف) ✓`
+              : `Excel tablosu yüklendi (${totalProds} ürün • ${editableCount} satır) ✓`,
+          detail: lang === 'ar' ? 'جميع الصفوف وأسعار الموردين جاهزة للعمل' : 'Tüm veriler hazır',
+          current: editableCount,
+          total: editableCount,
+          percent: 100,
+        });
+        window.setTimeout(() => {
+          if (!cancelled) setInitialLoadProgress(null);
+        }, 1600);
+        return;
       }
-    }).catch(() => {});
+
+      setInitialLoadProgress({
+        status: 'running',
+        title:
+          lang === 'ar'
+            ? 'المرحلة 2 من 2: جلب أسعار الجملة والموردين الخاصة من قاعدة البيانات...'
+            : 'Aşama 2 / 2: Tedarikçi maliyetleri veritabanından getiriliyor...',
+        detail:
+          lang === 'ar'
+            ? `تم بناء ${editableCount} صف لـ ${totalProds} منتج — جاري تحميل أسعار الجملة والمصادر`
+            : `${editableCount} satır hazırlandı — sunucu yanıtı bekleniyor`,
+        // Intentionally omit percent/current/total here so no fake percentage is shown during network wait
+      });
+
+      hydrateAdminPrivateFinancials(products)
+        .then(({ products: hydrated, hydratedCount, status }) => {
+          if (cancelled) return;
+          if (hydratedCount > 0) {
+            hydratedExcelCountRef.current = totalProds;
+            lastSyncedProductsRef.current = hydrated;
+            setProducts(hydrated);
+            setRows((prevRows) => {
+              const hasDirty = prevRows.some((r) => r._dirty || r._isNew);
+              return hasDirty ? prevRows : buildFlatSheetRows(hydrated);
+            });
+          }
+          if (status === 'failed') {
+            setInitialLoadProgress({
+              status: 'error',
+              title:
+                lang === 'ar'
+                  ? 'تعذر جلب أسعار الموردين الخاصة حالياً (الجدول مفتوح بالبيانات الأساسية)'
+                  : 'Gizli tedarikçi maliyetleri getirilemedi',
+              detail:
+                lang === 'ar'
+                  ? `تم تحميل ${editableCount} صف بنجاح — تحقق من الاتصال أو صلاحيات المدير ثم أعد المحاولة`
+                  : `${editableCount} satır yüklendi`,
+            });
+            return;
+          }
+          setInitialLoadProgress({
+            status: 'success',
+            title:
+              lang === 'ar'
+                ? `اكتمل تحميل جدول الإكسل بنجاح (${totalProds} منتج • ${editableCount} صف) ✓`
+                : `Excel verileri hazır (${totalProds} ürün • ${editableCount} satır) ✓`,
+            detail:
+              lang === 'ar'
+                ? hydratedCount > 0
+                  ? `تمت مزامنة أسعار الموردين لـ ${hydratedCount} منتج بنجاح — الجدول ومصحح الأخطاء جاهزان`
+                  : 'الكتالوج ومصحح الأخطاء جاهزان بالكامل'
+                : 'Tüm veriler ve denetçi hazır',
+            current: editableCount,
+            total: editableCount,
+            percent: 100,
+          });
+          window.setTimeout(() => {
+            if (!cancelled) setInitialLoadProgress(null);
+          }, 2200);
+        })
+        .catch((err: any) => {
+          if (cancelled) return;
+          setInitialLoadProgress({
+            status: 'error',
+            title:
+              lang === 'ar'
+                ? 'حدث خطأ أثناء جلب أسعار الموردين الخاصة'
+                : 'Tedarikçi maliyetleri yüklenirken hata oluştu',
+            detail:
+              err?.message ||
+              (lang === 'ar'
+                ? `تم بناء ${editableCount} صف بنجاح ويمكنك استخدام الجدول، لكن أسعار المطابع لم تتحدث.`
+                : 'Tablo açıldı ancak maliyetler güncellenemedi.'),
+          });
+        });
+    });
+
     return () => {
       cancelled = true;
     };
   }, [products.length]);
 
-  // Sync from upstream products ONLY when no local unsaved changes exist (skip redundant first mount run)
-  const isInitialMountRef = useRef(true);
+  // Sync from upstream products ONLY when products genuinely change after initial build completes
   useEffect(() => {
-    if (isInitialMountRef.current) {
-      isInitialMountRef.current = false;
-      return;
-    }
+    if (!hasCompletedInitialBuildRef.current) return;
+    if (lastSyncedProductsRef.current === products) return;
+    lastSyncedProductsRef.current = products;
     if (dirtyRowsCount === 0 && !isSaving) {
       setRows(buildFlatSheetRows(products));
     }
@@ -797,9 +1260,15 @@ export const AdminProductsExcelSheet: React.FC<AdminProductsExcelSheetProps> = (
 
   const visibleColumns = useMemo(() => {
     if (colGroup === 'all') return SHEET_COLUMNS;
-    if (colGroup === 'core') return SHEET_COLUMNS.filter((c) => c.group === 'core');
+    if (colGroup === 'core') {
+      // Show wholesale cost (TRY & USD) and supplier/source directly next to selling price by default
+      const coreOrder = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 30, 39];
+      return coreOrder
+        .map((idx) => SHEET_COLUMNS[idx])
+        .filter((c): c is SheetColumnDef => Boolean(c));
+    }
     if (colGroup === 'pricing') {
-      return SHEET_COLUMNS.filter((c) => [1, 3, 5, 9].includes(c.colIndex) || c.group === 'pricing');
+      return SHEET_COLUMNS.filter((c) => [1, 3, 5, 9, 30, 31, 40, 41].includes(c.colIndex) || c.group === 'pricing');
     }
     return SHEET_COLUMNS.filter((c) => [0, 1, 3].includes(c.colIndex) || c.group === 'content');
   }, [colGroup]);
@@ -862,26 +1331,39 @@ export const AdminProductsExcelSheet: React.FC<AdminProductsExcelSheetProps> = (
     window.addEventListener('mouseup', onUp);
   };
 
+  // Freeze background Excel grid/sidebar row source while the full-screen Reviewer modal is open
+  // so clicking "Approve / Apply All" inside the modal updates ONLY the modal in <10ms with zero table hang!
+  const frozenModalRowsRef = useRef<SheetRowData[]>(rows);
+  if (!showFixReviewerModal) {
+    frozenModalRowsRef.current = rows;
+  }
+  const gridRowsForBackground = showFixReviewerModal ? frozenModalRowsRef.current : rows;
+
+  // O(1) category lookup map so the table never runs linear CATEGORIES.find() per row
+  const categoryByIdMap = useMemo(() => new Map(CATEGORIES.map((c) => [c.id, c])), [categoriesTick]);
+
   // Fast O(N) category counts for sidebar/tabs (instant, zero regex work)
   const categoryRowCounts = useMemo(() => {
     const catCounts = new Map<number, number>();
-    for (const r of rows) {
+    for (const r of gridRowsForBackground) {
       if (r._kind !== 'category_header' && !r._deleted) {
         catCounts.set(r._catId, (catCounts.get(r._catId) || 0) + 1);
       }
     }
     return catCounts;
-  }, [rows]);
+  }, [gridRowsForBackground]);
 
-  // Defer & debounce the heavy 1000-row Category Tree & Advisor Audit so the sheet opens instantaneously
+  // Defer & debounce the heavy 1000-row Category Tree & Advisor Audit so clicks/typing stay instant
+  // Paused while Reviewer modal is open so no phantom 1.2s freeze triggers after clicking Approve!
   const [auditSnapshotRows, setAuditSnapshotRows] = useState<SheetRowData[] | null>(null);
   useEffect(() => {
-    const delay = auditSnapshotRows === null ? 140 : 350;
+    if (showFixReviewerModal) return;
+    const delay = auditSnapshotRows === null ? 160 : 1200;
     const timer = window.setTimeout(() => {
       setAuditSnapshotRows(rows);
     }, delay);
     return () => window.clearTimeout(timer);
-  }, [rows, categoriesTick]);
+  }, [rows, categoriesTick, showFixReviewerModal]);
 
   // Live Category Tree & Advisor Error Audit across ALL rows (runs after initial paint)
   const { auditIssues, issueByCellKey, unassignedUids, missingTreeSections } = useMemo(() => {
@@ -990,9 +1472,10 @@ export const AdminProductsExcelSheet: React.FC<AdminProductsExcelSheetProps> = (
         });
       }
 
-      // 2. Price check (non-parent items must have selling price > 0)
+      // 2. Price check (non-parent items must have selling price > 0; separate intentional free trials)
       const sellNum = strToOptionalNum(r.price) ?? 0;
       if (!isParent && sellNum <= 0) {
+        const isFreeTrial = isIntentionalFreeTrialItem(r.sku, r.nameAr, r.nameTr);
         pushIssue({
           id: `${r._uid}-price0`,
           uid: r._uid,
@@ -1000,10 +1483,18 @@ export const AdminProductsExcelSheet: React.FC<AdminProductsExcelSheetProps> = (
           sku: r.sku,
           colIndex: 9,
           fieldKey: 'price',
-          severity: 'error',
+          severity: isFreeTrial ? 'warning' : 'error',
           code: 'zero_price',
-          messageAr: 'سعر البيع يساوي 0 أو فارغ',
-          messageTr: 'Satış fiyatı 0 veya boş',
+          messageAr: isFreeTrial
+            ? 'تجربة مجانية مقصودة (سعر 0 ₺ — ليس خطأ)'
+            : 'سعر البيع يساوي 0 أو فارغ',
+          messageTr: isFreeTrial
+            ? 'Ücretsiz deneme paketi (0 ₺ kasıtlı)'
+            : 'Satış fiyatı 0 veya boş',
+          detailReasonAr: isFreeTrial
+            ? 'هذه باقة تجربة مجانية 7 أيام بسعر 0 مقصود ليجرب العميل الخدمة — لا تحتاج تعديلاً.'
+            : 'يجب تحديد سعر بيع أكبر من 0 لهذا المنتج.',
+          isFreeTrial,
           autoFixable: false,
         });
       }
@@ -1078,19 +1569,70 @@ export const AdminProductsExcelSheet: React.FC<AdminProductsExcelSheetProps> = (
         });
       }
 
-      // 7. Dirty text / stray emojis in marketing badges or extra double spaces
-      if (/[📁📂📌📎]/.test(r.marketingBadges) || /\s{2,}/.test(r.nameAr)) {
+      // 7. Dirty text / stray emojis in marketing badges, double spaces, or broken parentheses with exact Before/After
+      const rawNameArNoArrow = r.nameAr.replace(/^⬅️?\s*/g, '');
+      const cleanedNameArCore = cleanCatalogTextValue(rawNameArNoArrow, r.sku, 'nameAr');
+      if (cleanedNameArCore !== rawNameArNoArrow) {
+        const exp = explainCatalogTextFix(rawNameArNoArrow, cleanedNameArCore, 'nameAr');
         pushIssue({
-          id: `${r._uid}-dirtytext`,
+          id: `${r._uid}-dirtytext-ar`,
           uid: r._uid,
           rowLabel: label,
           sku: r.sku,
-          colIndex: /[📁📂📌📎]/.test(r.marketingBadges) ? 38 : 1,
-          fieldKey: /[📁📂📌📎]/.test(r.marketingBadges) ? 'marketingBadges' : 'nameAr',
+          colIndex: 1,
+          fieldKey: 'nameAr',
           severity: 'warning',
           code: 'dirty_text',
-          messageAr: 'رموز غريبة أو مسافات زائدة يمكن تنظيفها تلقائياً',
-          messageTr: 'Fazla boşluk veya gereksiz simge var',
+          messageAr: exp.reasonAr,
+          messageTr: exp.reasonTr,
+          detailReasonAr: exp.reasonAr,
+          detailReasonTr: exp.reasonTr,
+          beforeValue: rawNameArNoArrow,
+          afterValue: cleanedNameArCore,
+          autoFixable: true,
+        });
+      }
+
+      const cleanedNameTr = cleanCatalogTextValue(r.nameTr, r.sku, 'nameTr');
+      if (r.nameTr && cleanedNameTr !== r.nameTr) {
+        const exp = explainCatalogTextFix(r.nameTr, cleanedNameTr, 'nameTr');
+        pushIssue({
+          id: `${r._uid}-dirtytext-tr`,
+          uid: r._uid,
+          rowLabel: label,
+          sku: r.sku,
+          colIndex: 2,
+          fieldKey: 'nameTr',
+          severity: 'warning',
+          code: 'dirty_text',
+          messageAr: `الاسم التركي: ${exp.reasonAr}`,
+          messageTr: `Türkçe Ad: ${exp.reasonTr}`,
+          detailReasonAr: `الاسم التركي: ${exp.reasonAr}`,
+          detailReasonTr: exp.reasonTr,
+          beforeValue: r.nameTr,
+          afterValue: cleanedNameTr,
+          autoFixable: true,
+        });
+      }
+
+      if (/[📁📂📌📎]/.test(r.marketingBadges)) {
+        const cleanedBadges = cleanCatalogTextValue(r.marketingBadges, r.sku, 'marketingBadges');
+        const exp = explainCatalogTextFix(r.marketingBadges, cleanedBadges, 'marketingBadges');
+        pushIssue({
+          id: `${r._uid}-dirtytext-badges`,
+          uid: r._uid,
+          rowLabel: label,
+          sku: r.sku,
+          colIndex: 38,
+          fieldKey: 'marketingBadges',
+          severity: 'warning',
+          code: 'dirty_text',
+          messageAr: exp.reasonAr,
+          messageTr: exp.reasonTr,
+          detailReasonAr: exp.reasonAr,
+          detailReasonTr: exp.reasonTr,
+          beforeValue: r.marketingBadges,
+          afterValue: cleanedBadges,
           autoFixable: true,
         });
       }
@@ -1106,8 +1648,92 @@ export const AdminProductsExcelSheet: React.FC<AdminProductsExcelSheetProps> = (
 
   const effectiveSearch = (localSearch || externalSearch).trim().toLowerCase();
 
+  const productsWithCustomSupSet = useMemo(() => {
+    const s = new Set<string>();
+    for (const p of products) {
+      if (
+        Array.isArray(p.customSuppliers) &&
+        p.customSuppliers.some(
+          (cs) =>
+            Boolean(cs.name?.trim() || cs.code?.trim() || cs.url?.trim()) ||
+            Number(cs.costTRY) > 0 ||
+            Number(cs.costUSD) > 0
+        )
+      ) {
+        s.add(p.id);
+      }
+      if (
+        p.supplier1Name?.trim() ||
+        p.supplier2Name?.trim() ||
+        p.supplier3Name?.trim() ||
+        Number(p.supplier1CostTRY) > 0 ||
+        Number(p.supplier2CostTRY) > 0 ||
+        Number(p.supplier3CostTRY) > 0
+      ) {
+        s.add(p.id);
+      }
+    }
+    return s;
+  }, [products]);
+
+  const rowHasSupplier = useCallback(
+    (r: SheetRowData): boolean => {
+      if (r._kind === 'category_header') return false;
+      if (r.supplier.trim() || r.supplierCode.trim() || r.supplierUrl.trim()) return true;
+      const costCols: (keyof SheetRowData)[] = [
+        'costPriceTRY',
+        'costPriceUSD',
+        'supplierTurmatsanCostTRY',
+        'supplierSentezCostTRY',
+        'supplierToramanCostTRY',
+        'supplierVinilturkCostTRY',
+        'supplierVinilturkCostUSD',
+        'supplierTeknobaskiCostTRY',
+        'supplierTeknobaskiCostUSD',
+        'supplierPrestijCostTRY',
+        'supplierPrestijCostUSD',
+        'supplierRifCostTRY',
+        'supplierRifCostUSD',
+      ];
+      for (const k of costCols) {
+        const raw = String(r[k] ?? '').trim();
+        if (!raw || raw === '0') continue;
+        const n = Number(raw);
+        if (Number.isFinite(n) ? n > 0 : (strToOptionalNum(raw) ?? 0) > 0) return true;
+      }
+      if (r._productId && productsWithCustomSupSet.has(r._productId)) return true;
+      return false;
+    },
+    [productsWithCustomSupSet]
+  );
+
+  // Use debounced snapshot for heavy supplier scans so typing/approving never parses 13k cost cells per click
+  const supplierScanRows = auditSnapshotRows ?? gridRowsForBackground;
+
+  const productIdsWithSupplier = useMemo(() => {
+    const s = new Set<string>(productsWithCustomSupSet);
+    for (const r of supplierScanRows) {
+      if (r._deleted || r._kind === 'category_header') continue;
+      if (rowHasSupplier(r) && r._productId) {
+        s.add(r._productId);
+      }
+    }
+    return s;
+  }, [supplierScanRows, rowHasSupplier, productsWithCustomSupSet]);
+
+  const noSupplierRowsCount = useMemo(() => {
+    let count = 0;
+    for (const r of supplierScanRows) {
+      if (r._deleted || r._kind !== 'product') continue;
+      if (!productIdsWithSupplier.has(r._productId) && !rowHasSupplier(r)) {
+        count++;
+      }
+    }
+    return count;
+  }, [supplierScanRows, productIdsWithSupplier, rowHasSupplier]);
+
   const visibleRows = useMemo(() => {
-    return rows.filter((row) => {
+    return gridRowsForBackground.filter((row) => {
       if (row._deleted) return false;
 
       if (activeUmbrella === 'unassigned' || activeFolderCatId === 'unassigned') {
@@ -1126,39 +1752,49 @@ export const AdminProductsExcelSheet: React.FC<AdminProductsExcelSheetProps> = (
       if (activeFolderCatId !== 'all' && row._catId !== activeFolderCatId) return false;
       if (selectedCategoryFilter !== 'all' && String(row._catId) !== selectedCategoryFilter) return false;
 
+      if (supplierFilter !== 'all') {
+        if (row._kind === 'category_header') return false;
+        const hasSup =
+          row._kind === 'product'
+            ? productIdsWithSupplier.has(row._productId) || rowHasSupplier(row)
+            : rowHasSupplier(row);
+        if (supplierFilter === 'no_supplier' && hasSup) return false;
+        if (supplierFilter === 'has_supplier' && !hasSup) return false;
+      }
+
       if (effectiveSearch) {
         if (row._kind === 'category_header') return false;
-        const hay = `${row.subCatName} ${row._subFolderTitle || ''} ${row.nameAr} ${row.nameTr} ${row.sku} ${row.parentSku} ${row.material} ${row.ebat} ${row.price} ${row.marketingBadges}`.toLowerCase();
+        const hay = `${row.subCatName} ${row._subFolderTitle || ''} ${row.nameAr} ${row.nameTr} ${row.sku} ${row.parentSku} ${row.material} ${row.ebat} ${row.price} ${row.marketingBadges} ${row.supplier} ${row.supplierCode} ${row.supplierUrl}`.toLowerCase();
         return hay.includes(effectiveSearch);
       }
       return true;
     });
-  }, [rows, activeUmbrella, activeFolderCatId, selectedCategoryFilter, effectiveSearch, unassignedUids]);
+  }, [gridRowsForBackground, activeUmbrella, activeFolderCatId, selectedCategoryFilter, supplierFilter, productIdsWithSupplier, rowHasSupplier, effectiveSearch, unassignedUids]);
 
   const umbrellaCounts = useMemo(() => {
     const map: Record<number, number> = {};
-    for (const r of rows) {
+    for (const r of gridRowsForBackground) {
       if (r._kind !== 'category_header' && !r._deleted) {
         map[r._umbrellaId] = (map[r._umbrellaId] || 0) + 1;
       }
     }
     return map;
-  }, [rows]);
+  }, [gridRowsForBackground]);
 
   const totalEditableRows = useMemo(
-    () => rows.filter((r) => r._kind !== 'category_header' && !r._deleted).length,
-    [rows]
+    () => gridRowsForBackground.filter((r) => r._kind !== 'category_header' && !r._deleted).length,
+    [gridRowsForBackground]
   );
 
-  // Progressive DOM windowing: render first 80 rows instantaneously and load +100 smoothly on scroll
-  const [renderedRowLimit, setRenderedRowLimit] = useState<number>(80);
+  // Progressive DOM windowing: render first 35 rows instantaneously (fills ~2 screens) and load +60 smoothly on scroll
+  const [renderedRowLimit, setRenderedRowLimit] = useState<number>(35);
   useEffect(() => {
-    setRenderedRowLimit(80);
-  }, [activeUmbrella, activeFolderCatId, selectedCategoryFilter, effectiveSearch]);
+    setRenderedRowLimit(35);
+  }, [activeUmbrella, activeFolderCatId, selectedCategoryFilter, supplierFilter, effectiveSearch]);
 
   useEffect(() => {
     if (activeCell && activeCell.r >= renderedRowLimit - 10 && renderedRowLimit < visibleRows.length) {
-      setRenderedRowLimit((prev) => Math.min(visibleRows.length, Math.max(prev + 120, activeCell.r + 40)));
+      setRenderedRowLimit((prev) => Math.min(visibleRows.length, Math.max(prev + 80, activeCell.r + 30)));
     }
   }, [activeCell, renderedRowLimit, visibleRows.length]);
 
@@ -1202,13 +1838,18 @@ export const AdminProductsExcelSheet: React.FC<AdminProductsExcelSheetProps> = (
 
   const applyCellUpdate = useCallback(
     (uid: string, fieldKey: keyof SheetRowData, rawNewVal: string) => {
-      const newVal = fieldKey === 'image' && rawNewVal.trim() ? normalizeProductStudioImageUrl(rawNewVal) : rawNewVal;
+      const newVal =
+        fieldKey === 'image' && rawNewVal.trim()
+          ? normalizeProductStudioImageUrl(rawNewVal)
+          : fieldKey === 'fieldInstallMode'
+          ? (parseFieldInstallModeValue(rawNewVal) || 'auto')
+          : rawNewVal;
       setRows((prev) => {
         const idx = prev.findIndex((x) => x._uid === uid);
         if (idx === -1) return prev;
         if (String(prev[idx][fieldKey] ?? '') === newVal) return prev;
         pushUndoSnapshot(prev);
-        const next = [...prev];
+        let next = [...prev];
         const updated = { ...next[idx], [fieldKey]: newVal, _dirty: true };
         if (fieldKey === 'subCatName') {
           const inferred = inferCategoryIdFromSubCat(newVal);
@@ -1216,8 +1857,48 @@ export const AdminProductsExcelSheet: React.FC<AdminProductsExcelSheetProps> = (
             updated._catId = inferred;
             updated._umbrellaId = getUmbrellaForCat(inferred);
           }
+          const subParts = newVal.split(/\s*[,،]\s*/)[0]?.split('>').map((s) => s.trim()).filter(Boolean) || [];
+          const childPart = subParts.length > 1 ? subParts.slice(1).join(' > ') : '';
+          const matchedCurated = inferred
+            ? getCuratedSubFoldersForCategory(inferred).find((f) => f.titleAr === childPart)?.titleAr
+            : undefined;
+          updated._subFolderTitle =
+            matchedCurated ||
+            getProductSubFolderTitleAr({
+              id: updated._productId,
+              sku: updated.sku,
+              catId: updated._catId,
+              nameAr: updated.nameAr,
+              nameTr: updated.nameTr,
+              subCatName: newVal,
+            } as Product) ||
+            undefined;
         }
         next[idx] = updated;
+
+        // Propagate parent/family category move to all sibling/child variants & parent row, then re-group under new section!
+        if (fieldKey === 'subCatName') {
+          const familyProdId = updated._productId;
+          const familyParentSku = (updated._kind === 'variant' ? updated.parentSku : updated.sku).trim().toUpperCase();
+          next = next.map((cand, cIdx) => {
+            if (cIdx === idx || cand._deleted || cand._kind === 'category_header') return cand;
+            const matchesFamily =
+              (familyProdId && cand._productId === familyProdId) ||
+              (familyParentSku &&
+                ((cand._kind === 'variant' && cand.parentSku.trim().toUpperCase() === familyParentSku) ||
+                  (cand._kind === 'product' && cand.sku.trim().toUpperCase() === familyParentSku)));
+            if (!matchesFamily) return cand;
+            return {
+              ...cand,
+              subCatName: updated.subCatName,
+              _catId: updated._catId,
+              _umbrellaId: updated._umbrellaId,
+              _subFolderTitle: updated._subFolderTitle,
+              _dirty: true,
+            };
+          });
+          return reorganizeSheetRowsPreserveState(next);
+        }
 
         // Auto-propagate image URL across quantity-only variants (e.g. 250 / 500 / 1000 / 2000 قطعة)
         if (fieldKey === 'image') {
@@ -1337,8 +2018,10 @@ export const AdminProductsExcelSheet: React.FC<AdminProductsExcelSheetProps> = (
     [visibleRows, visibleColumns]
   );
 
-  // Collect all unique sub-paths used per category for the Column A Picker
+  // Collect all unique sub-paths used per category ONLY when Column A Picker modal is open
   const existingSubPathsByCat = useMemo(() => {
+    const result = new Map<number, string[]>();
+    if (!subCatPickerTarget) return result;
     const map = new Map<number, Set<string>>();
     for (const r of rows) {
       if (r._deleted || r._kind === 'category_header' || !r.subCatName) continue;
@@ -1350,12 +2033,11 @@ export const AdminProductsExcelSheet: React.FC<AdminProductsExcelSheetProps> = (
         map.get(r._catId)!.add(child);
       }
     }
-    const result = new Map<number, string[]>();
     map.forEach((set, cid) => result.set(cid, Array.from(set)));
     return result;
-  }, [rows]);
+  }, [rows, subCatPickerTarget]);
 
-  // Apply chosen Tree Category & Sub-Folder from Column A Picker (to 1 row or all selected rows)
+  // Apply chosen Tree Category & Sub-Folder from Column A Picker (moves product + its variants immediately!)
   const handleApplySubCatPicker = useCallback(
     (payload: { catId: number; subCatName: string; applyToSelection: boolean }) => {
       if (!subCatPickerTarget) return;
@@ -1370,8 +2052,18 @@ export const AdminProductsExcelSheet: React.FC<AdminProductsExcelSheetProps> = (
         }
       }
 
+      const targetParentIds = new Set<string>();
+      const targetParentSkus = new Set<string>();
+      for (const r of rows) {
+        if (!targetUids.has(r._uid)) continue;
+        if (r._productId) targetParentIds.add(r._productId);
+        if (r._kind === 'product' && r.sku.trim()) targetParentSkus.add(r.sku.trim().toUpperCase());
+        if (r._kind === 'variant' && r.parentSku.trim()) targetParentSkus.add(r.parentSku.trim().toUpperCase());
+      }
+
       pushUndoSnapshot(rows);
       const targetUmbrella = getUmbrellaForCat(payload.catId);
+      const targetCat = CATEGORIES.find((c) => c.id === payload.catId);
       // Extract curated folder title if user chose one after ">"
       const primarySeg = payload.subCatName.split(/\s*[,،]\s*/)[0] || '';
       const parts = primarySeg.split('>').map((s) => s.trim()).filter(Boolean);
@@ -1380,9 +2072,17 @@ export const AdminProductsExcelSheet: React.FC<AdminProductsExcelSheetProps> = (
       const curatedForTarget = getCuratedSubFoldersForCategory(payload.catId);
       const chosenCuratedTitle = curatedForTarget.find((f) => f.titleAr === chosenChild)?.titleAr;
 
-      setRows((prev) =>
-        prev.map((row) => {
-          if (!targetUids.has(row._uid)) return row;
+      let movedProductsCount = 0;
+      setRows((prev) => {
+        const mapped = prev.map((row) => {
+          if (row._kind === 'category_header' || row._deleted) return row;
+          const matchesFamily =
+            targetUids.has(row._uid) ||
+            (row._productId && targetParentIds.has(row._productId)) ||
+            (row._kind === 'variant' && row.parentSku.trim() && targetParentSkus.has(row.parentSku.trim().toUpperCase())) ||
+            (row._kind === 'product' && row.sku.trim() && targetParentSkus.has(row.sku.trim().toUpperCase()));
+          if (!matchesFamily) return row;
+          if (row._kind === 'product') movedProductsCount++;
           const nextRow: SheetRowData = {
             ...row,
             _catId: payload.catId,
@@ -1402,17 +2102,27 @@ export const AdminProductsExcelSheet: React.FC<AdminProductsExcelSheetProps> = (
             } as Product);
           nextRow._subFolderTitle = matchedCurated || undefined;
           return nextRow;
-        })
-      );
+        });
+        return reorganizeSheetRowsPreserveState(mapped);
+      });
 
+      // Keep the moved product in view if user had filtered to another category or umbrella
+      if (activeFolderCatId !== 'all' && activeFolderCatId !== 'unassigned' && Number(activeFolderCatId) !== payload.catId) {
+        setActiveFolderCatId(payload.catId);
+      }
+      if (activeUmbrella !== 'all' && activeUmbrella !== 'unassigned' && Number(activeUmbrella) !== targetUmbrella) {
+        setActiveUmbrella(targetUmbrella);
+      }
+
+      const displayCount = Math.max(1, movedProductsCount || targetUids.size);
       showToast(
         lang === 'ar'
-          ? `🌳 تم تحديث الشجرة والمجلد لـ ${targetUids.size} صف بنجاح`
-          : `🌳 ${targetUids.size} satır güncellendi`,
+          ? `🌳 تم نقل ${displayCount} منتج إلى «${targetCat?.nameAr || payload.subCatName}» ووضعه تحت قسمه الجديد بالجدول`
+          : `🌳 ${displayCount} ürün «${targetCat?.nameTr || payload.subCatName}» bölümüne taşındı`,
         'success'
       );
     },
-    [subCatPickerTarget, getSelectionRange, visibleRows, pushUndoSnapshot, rows, lang, showToast]
+    [subCatPickerTarget, getSelectionRange, visibleRows, pushUndoSnapshot, rows, activeFolderCatId, activeUmbrella, lang, showToast]
   );
 
   // Full Synchronized Tree & Sub-Folder Rename / Merge / Create Handler
@@ -1748,7 +2458,13 @@ export const AdminProductsExcelSheet: React.FC<AdminProductsExcelSheetProps> = (
         for (let c = range.c1; c <= range.c2; c++) {
           const col = visibleColumns[c];
           if (!col) continue;
-          const val = String(row[col.key] ?? '').replace(/\t/g, ' ').replace(/\r?\n/g, ' ');
+          let val = String(row[col.key] ?? '').replace(/\t/g, ' ').replace(/\r?\n/g, ' ');
+          if (col.key === 'fieldInstallMode') {
+            if (row._kind === 'variant') val = '';
+            else if (val === 'enabled') val = 'مفعّل';
+            else if (val === 'disabled') val = 'ملغى';
+            else val = 'تلقائي';
+          }
           cells.push(val);
           if (isCut) clearTargets.push({ uid: row._uid, key: col.key });
         }
@@ -2067,7 +2783,8 @@ export const AdminProductsExcelSheet: React.FC<AdminProductsExcelSheetProps> = (
         for (let mc = 0; mc < sourceCols.length; mc++) {
           const col = resolveColumnForOffset(mc);
           if (!col) break;
-          const val = sourceCols[mc];
+          const rawVal = sourceCols[mc];
+          const val = col.key === 'fieldInstallMode' ? (parseFieldInstallModeValue(rawVal) || 'auto') : rawVal;
           (patch as any)[col.key] = val;
           if (col.key === 'subCatName') {
             const inferred = inferCategoryIdFromSubCat(val);
@@ -2594,8 +3311,9 @@ export const AdminProductsExcelSheet: React.FC<AdminProductsExcelSheetProps> = (
       supplierPrestijCostTRY: '', supplierPrestijCostUSD: '',
       supplierRifCostTRY: '', supplierRifCostUSD: '',
       prepTime: '2-3 أيام', weightKg: '', descAr: '', seoTitle: '', keywords: '', seoMetaDesc: '',
-      image: '', supplier: '', internalNotes: '', printType: '', expandedDescAr: '',
+      image: '', supplier: '', supplierCode: '', supplierUrl: '', internalNotes: '', printType: '', expandedDescAr: '',
       specifications: '', fileInstructions: '', shippingInfo: '', devNotes: '', marketingBadges: '',
+      fieldInstallMode: kind === 'variant' ? '' : 'auto',
     };
 
     pushUndoSnapshot(rows);
@@ -2663,56 +3381,356 @@ export const AdminProductsExcelSheet: React.FC<AdminProductsExcelSheetProps> = (
     showToast(lang === 'ar' ? '🗑️ تم حذف الصف' : '🗑️ Satır silindi', 'info');
   };
 
-  // Smart Advisor 1-Click Auto-Fixer for safe errors
-  const handleAutoFixSafeIssues = () => {
-    let fixedCount = 0;
+  // Pause Auto-Save whenever the user approves batch/single fixes from the Reviewer/Auditor
+  // so nothing is ever pushed to Firebase until they inspect the sheet and click "حفظ".
+  const ensureSafePreviewModeBeforeApply = () => {
+    if (autoSaveEnabled) {
+      setAutoSaveEnabled(false);
+      return true;
+    }
+    return false;
+  };
+
+  // Apply ONE specific audit issue after the user reviews Before/After
+  const handleApplySingleAuditIssue = (issue: SheetAuditIssue) => {
+    if (!issue.autoFixable) return;
+    const pausedAutoSave = ensureSafePreviewModeBeforeApply();
     pushUndoSnapshot(rows);
     setRows((prev) =>
       prev.map((row) => {
-        if (row._kind === 'category_header' || row._deleted) return row;
-        let changed = false;
+        if (row._uid !== issue.uid) return row;
         const next = { ...row };
-
-        // 1. Clean stray emojis from marketing badges & collapse double spaces in names
-        const cleanedBadges = next.marketingBadges.replace(/[📁📂📌📎]/g, '').replace(/\s{2,}/g, ' ').trim();
-        if (cleanedBadges !== next.marketingBadges) {
-          next.marketingBadges = cleanedBadges;
-          changed = true;
-        }
-        const cleanedNameAr = next.nameAr.replace(/\s{2,}/g, ' ').trim();
-        if (cleanedNameAr !== next.nameAr) {
-          next.nameAr = cleanedNameAr;
-          changed = true;
-        }
-
-        // 2. Generate missing SKU
-        if (!next.sku.trim()) {
-          next.sku = `AUTO-${Math.random().toString(36).slice(2, 7).toUpperCase()}`;
-          changed = true;
-        }
-
-        // 3. Auto-align category from subCatName
-        const inferred = inferCategoryIdFromSubCat(next.subCatName);
-        if (inferred && inferred !== next._catId) {
-          next._catId = inferred;
-          next._umbrellaId = getUmbrellaForCat(inferred);
-          changed = true;
-        }
-
-        if (changed) {
-          fixedCount++;
+        if (issue.code === 'dirty_text' && issue.afterValue !== undefined) {
+          if (issue.fieldKey === 'nameAr') {
+            next.nameAr = row._kind === 'variant' ? `⬅️ ${issue.afterValue}` : issue.afterValue;
+          } else {
+            (next as any)[issue.fieldKey] = issue.afterValue;
+          }
           next._dirty = true;
           return next;
+        }
+        if (issue.code === 'missing_sku' && !next.sku.trim()) {
+          next.sku = `AUTO-${Math.random().toString(36).slice(2, 7).toUpperCase()}`;
+          next._dirty = true;
+          return next;
+        }
+        if (issue.code === 'category_mismatch') {
+          const inferred = inferCategoryIdFromSubCat(next.subCatName);
+          if (inferred && inferred !== next._catId) {
+            next._catId = inferred;
+            next._umbrellaId = getUmbrellaForCat(inferred);
+            next._dirty = true;
+            return next;
+          }
         }
         return row;
       })
     );
+    showToast(
+      lang === 'ar'
+        ? pausedAutoSave
+          ? `✅ تم تطبيق التصحيح في الجدول للمعاينة (أُوقف الحفظ اللحظي مؤقتاً — اضغط «حفظ» للنشر)`
+          : `✅ تم تطبيق التصحيح في الجدول للمعاينة — اضغط «حفظ» لنشره في قاعدة البيانات`
+        : '✅ Düzeltme tabloya önizleme olarak uygulandı',
+      'success'
+    );
+  };
+
+  // Live products overlay reflecting uncommitted sheet edits:
+  // Only overlays DIRTY rows so untouched products & variants keep original object references (0 cloning overhead!)
+  const reviewerSourceRows = showFixReviewerModal ? rows : auditSnapshotRows;
+  const effectiveProductsForReviewer = useMemo<Product[]>(() => {
+    if (!reviewerSourceRows || reviewerSourceRows.length === 0) return products;
+    const prodRowById = new Map<string, SheetRowData>();
+    const varRowByKey = new Map<string, SheetRowData>();
+    const dirtyVarProdIds = new Set<string>();
+    for (const r of reviewerSourceRows) {
+      if (r._deleted || r._kind === 'category_header') continue;
+      if (!r._dirty && !r._isNew) continue;
+      if (r._kind === 'product' && r._productId) {
+        prodRowById.set(r._productId, r);
+      } else if (r._kind === 'variant' && r._productId && r._variantId) {
+        varRowByKey.set(`${r._productId}::${r._variantId}`, r);
+        dirtyVarProdIds.add(r._productId);
+      }
+    }
+    if (prodRowById.size === 0 && varRowByKey.size === 0) return products;
+    return products.map((p) => {
+      const pRow = prodRowById.get(p.id);
+      const hasDirtyVar = dirtyVarProdIds.has(p.id);
+      if (!pRow && !hasDirtyVar) return p;
+      const nextVariants =
+        hasDirtyVar && Array.isArray(p.variants)
+          ? p.variants.map((v) => {
+              const vRow = varRowByKey.get(`${p.id}::${v.id}`);
+              if (!vRow) return v;
+              const cleanVarAr = vRow.nameAr.replace(/^⬅️?\s*/g, '').trim();
+              return {
+                ...v,
+                nameAr: cleanVarAr || v.nameAr,
+                nameTr: vRow.nameTr || v.nameTr,
+                nameEn: vRow._pendingNameEn ?? v.nameEn,
+              };
+            })
+          : p.variants;
+      if (!pRow) return { ...p, variants: nextVariants };
+      return {
+        ...p,
+        nameAr: pRow.nameAr,
+        nameTr: pRow.nameTr,
+        marketingBadges: pRow.marketingBadges,
+        nameEn: pRow._pendingNameEn ?? p.nameEn,
+        descTr: pRow._pendingDescTr ?? p.descTr,
+        expandedDescTr: pRow._pendingExpandedDescTr ?? p.expandedDescTr,
+        descEn: pRow._pendingDescEn ?? p.descEn,
+        expandedDescEn: pRow._pendingExpandedDescEn ?? p.expandedDescEn,
+        variants: nextVariants,
+      };
+    });
+  }, [products, reviewerSourceRows]);
+
+  const catalogAuditSummary = useMemo(
+    () =>
+      isInitialSheetBuilding || (!showFixReviewerModal && !auditSnapshotRows)
+        ? buildFullCatalogAuditSummary([])
+        : buildFullCatalogAuditSummary(effectiveProductsForReviewer),
+    [isInitialSheetBuilding, showFixReviewerModal, auditSnapshotRows, effectiveProductsForReviewer]
+  );
+
+  // Apply approved items from the Before/After Reviewer Modal to the local Excel grid ONLY
+  const handleApplyReviewerFixes = (payload: CatalogFixApplyPayload, summaryLabelAr: string) => {
+    const pausedAutoSave = ensureSafePreviewModeBeforeApply();
+    pushUndoSnapshot(rows);
+
+    const spacingByProdId = new Map<string, Array<{ field: 'nameAr' | 'nameTr' | 'marketingBadges'; after: string }>>();
+    for (const sf of payload.spacingFixes || []) {
+      const list = spacingByProdId.get(sf.productId) || [];
+      list.push({ field: sf.field, after: sf.after });
+      spacingByProdId.set(sf.productId, list);
+    }
+
+    const unitByProdId = new Map<string, Array<{ field: 'nameAr' | 'unitNote' | 'nameEn'; after: string }>>();
+    for (const uf of payload.unitFixes || []) {
+      const list = unitByProdId.get(uf.productId) || [];
+      list.push({ field: uf.field, after: uf.after });
+      unitByProdId.set(uf.productId, list);
+    }
+
+    const variantByKey = new Map<string, { afterNameAr: string; afterNameEn: string }>();
+    for (const vt of payload.variantTranslations || []) {
+      variantByKey.set(`${vt.productId}::${vt.variantId}`, {
+        afterNameAr: vt.afterNameAr,
+        afterNameEn: vt.afterNameEn,
+      });
+    }
+
+    const sampleByProdId = new Map<
+      string,
+      {
+        nameEn?: string;
+        descTr?: string;
+        expandedDescTr?: string;
+        descEn?: string;
+        expandedDescEn?: string;
+      }
+    >();
+    for (const s5 of payload.sample5Enrichments || []) {
+      sampleByProdId.set(s5.productId, {
+        nameEn: s5.nameEn,
+        descTr: s5.descTr,
+        expandedDescTr: s5.expandedDescTr,
+        descEn: s5.descEn,
+        expandedDescEn: s5.expandedDescEn,
+      });
+    }
+
+    const longNameByProdId = new Map<string, string>();
+    for (const ln of payload.longNameUpdates || []) {
+      longNameByProdId.set(ln.productId, ln.afterNameAr);
+    }
+
+    let touchedRows = 0;
+    const nextRows = rows.map((row) => {
+      if (row._kind === 'category_header' || row._deleted) return row;
+      let changed = false;
+      const next = { ...row };
+
+      if (row._kind === 'product') {
+        const spList = spacingByProdId.get(row._productId);
+        if (spList) {
+          for (const sf of spList) {
+            const cleanAfter = stripBidiMarks(sf.after);
+            if (next[sf.field] !== cleanAfter) {
+              next[sf.field] = cleanAfter;
+              changed = true;
+            }
+          }
+        }
+        const uList = unitByProdId.get(row._productId);
+        if (uList) {
+          for (const uf of uList) {
+            const cleanAfter = stripBidiMarks(uf.after);
+            if (uf.field === 'nameEn') {
+              if (next._pendingNameEn !== cleanAfter) {
+                next._pendingNameEn = cleanAfter;
+                changed = true;
+              }
+            } else if (next[uf.field] !== cleanAfter) {
+              next[uf.field] = cleanAfter;
+              changed = true;
+            }
+          }
+        }
+        const s5 = sampleByProdId.get(row._productId);
+        if (s5) {
+          if (s5.nameEn && next._pendingNameEn !== stripBidiMarks(s5.nameEn)) {
+            next._pendingNameEn = stripBidiMarks(s5.nameEn);
+            changed = true;
+          }
+          if (s5.descTr && next._pendingDescTr !== stripBidiMarks(s5.descTr)) {
+            next._pendingDescTr = stripBidiMarks(s5.descTr);
+            changed = true;
+          }
+          if (s5.expandedDescTr && next._pendingExpandedDescTr !== stripBidiMarks(s5.expandedDescTr)) {
+            next._pendingExpandedDescTr = stripBidiMarks(s5.expandedDescTr);
+            changed = true;
+          }
+          if (s5.descEn && next._pendingDescEn !== stripBidiMarks(s5.descEn)) {
+            next._pendingDescEn = stripBidiMarks(s5.descEn);
+            changed = true;
+          }
+          if (s5.expandedDescEn && next._pendingExpandedDescEn !== stripBidiMarks(s5.expandedDescEn)) {
+            next._pendingExpandedDescEn = stripBidiMarks(s5.expandedDescEn);
+            changed = true;
+          }
+        }
+        const shorter = longNameByProdId.get(row._productId);
+        if (shorter && next.nameAr !== stripBidiMarks(shorter)) {
+          next.nameAr = stripBidiMarks(shorter);
+          changed = true;
+        }
+      } else if (row._kind === 'variant' && row._variantId) {
+        const vt = variantByKey.get(`${row._productId}::${row._variantId}`);
+        if (vt) {
+          const formattedAr = `⬅️ ${stripBidiMarks(vt.afterNameAr)}`;
+          if (next.nameAr !== formattedAr) {
+            next.nameAr = formattedAr;
+            changed = true;
+          }
+          if (vt.afterNameEn && next._pendingNameEn !== stripBidiMarks(vt.afterNameEn)) {
+            next._pendingNameEn = stripBidiMarks(vt.afterNameEn);
+            changed = true;
+          }
+        }
+      }
+
+      if (changed) {
+        touchedRows++;
+        next._dirty = true;
+        return next;
+      }
+      return row;
+    });
+
+    setRows(nextRows);
+
+    if (touchedRows > 0) {
+      showToast(
+        lang === 'ar'
+          ? pausedAutoSave
+            ? `✅ ${summaryLabelAr} (${touchedRows} صف في الجدول — أُوقف الحفظ اللحظي مؤقتاً للمراجعة قبل الضغط على «حفظ»)`
+            : `✅ ${summaryLabelAr} (${touchedRows} صف في الجدول — اضغط «حفظ» لنشر التعديلات على Firebase)`
+          : `✅ ${touchedRows} satır tabloya önizleme olarak uygulandı`,
+        'success'
+      );
+    } else {
+      showToast(
+        lang === 'ar'
+          ? `✅ ${summaryLabelAr} — التعديل مطبّق مسبقاً في الجدول`
+          : `✅ Değişiklik zaten tabloda uygulanmış`,
+        'info'
+      );
+    }
+  };
+
+  const handleJumpToProductRowById = (productId: string, colKey?: string) => {
+    const targetRow = rows.find((r) => !r._deleted && r._kind === 'product' && r._productId === productId);
+    if (!targetRow) return;
+    const colDef = colKey ? SHEET_COLUMNS.find((c) => c.key === colKey) : SHEET_COLUMNS[1];
+    jumpToIssue({
+      id: `jump-${productId}`,
+      uid: targetRow._uid,
+      rowLabel: targetRow.nameAr,
+      sku: targetRow.sku,
+      colIndex: colDef ? colDef.colIndex : 1,
+      fieldKey: (colDef?.key || 'nameAr') as keyof SheetRowData,
+      severity: 'warning',
+      code: 'dirty_text',
+      messageAr: '',
+      messageTr: '',
+      autoFixable: false,
+    });
+  };
+
+  // Smart Advisor 1-Click Auto-Fixer for safe errors (staged in sheet with auto-save paused)
+  const handleAutoFixSafeIssues = () => {
+    let fixedCount = 0;
+    const pausedAutoSave = ensureSafePreviewModeBeforeApply();
+    pushUndoSnapshot(rows);
+    const nextRows = rows.map((row) => {
+      if (row._kind === 'category_header' || row._deleted) return row;
+      let changed = false;
+      const next = { ...row };
+
+      // 1. Clean stray emojis from marketing badges & collapse double spaces / broken parens in names
+      const cleanedBadges = cleanCatalogTextValue(next.marketingBadges, next.sku, 'marketingBadges');
+      if (cleanedBadges !== next.marketingBadges) {
+        next.marketingBadges = cleanedBadges;
+        changed = true;
+      }
+      const rawAr = next.nameAr.replace(/^⬅️?\s*/g, '');
+      const cleanedArCore = cleanCatalogTextValue(rawAr, next.sku, 'nameAr');
+      if (cleanedArCore !== rawAr) {
+        next.nameAr = next._kind === 'variant' ? `⬅️ ${cleanedArCore}` : cleanedArCore;
+        changed = true;
+      }
+      const cleanedTr = cleanCatalogTextValue(next.nameTr, next.sku, 'nameTr');
+      if (next.nameTr && cleanedTr !== next.nameTr) {
+        next.nameTr = cleanedTr;
+        changed = true;
+      }
+
+      // 2. Generate missing SKU
+      if (!next.sku.trim()) {
+        next.sku = `AUTO-${Math.random().toString(36).slice(2, 7).toUpperCase()}`;
+        changed = true;
+      }
+
+      // 3. Auto-align category from subCatName
+      const inferred = inferCategoryIdFromSubCat(next.subCatName);
+      if (inferred && inferred !== next._catId) {
+        next._catId = inferred;
+        next._umbrellaId = getUmbrellaForCat(inferred);
+        changed = true;
+      }
+
+      if (changed) {
+        fixedCount++;
+        next._dirty = true;
+        return next;
+      }
+      return row;
+    });
+
+    setRows(nextRows);
 
     if (fixedCount > 0) {
       showToast(
         lang === 'ar'
-          ? `🪄 تم تصحيح وتنظيم ${fixedCount} صف تلقائياً (الرموز، المسافات، والأقسام)!`
-          : `🪄 ${fixedCount} satır otomatik düzeltildi!`,
+          ? pausedAutoSave
+            ? `🪄 تم تصحيح ${fixedCount} صف في الجدول للمعاينة (أُوقف الحفظ اللحظي مؤقتاً — اضغط «حفظ» للنشر)`
+            : `🪄 تم تصحيح ${fixedCount} صف في الجدول للمعاينة — اضغط «حفظ» لنشر التعديلات`
+          : `🪄 ${fixedCount} satır önizleme olarak düzeltildi!`,
         'success'
       );
     } else {
@@ -2814,7 +3832,7 @@ export const AdminProductsExcelSheet: React.FC<AdminProductsExcelSheetProps> = (
     }
   };
 
-  // Jump directly to a cell from the Error Checker panel
+  // Jump directly to a cell from the Error Checker / Reviewer with DOM expansion + bright spotlight + center arrival toast
   const jumpToIssue = (issue: SheetAuditIssue) => {
     // Ensure column is visible
     let targetColIdx = visibleColumns.findIndex((c) => c.colIndex === issue.colIndex);
@@ -2827,17 +3845,36 @@ export const AdminProductsExcelSheet: React.FC<AdminProductsExcelSheetProps> = (
     setActiveFolderCatId('all');
     setLocalSearch('');
 
+    const allNonDel = rows.filter((r) => !r._deleted);
+    const rIdx = allNonDel.findIndex((r) => r._uid === issue.uid);
+
+    // Guarantee the row is rendered in DOM even if far down the sheet
+    if (rIdx !== -1) {
+      setRenderedRowLimit((prev) => Math.max(prev, rIdx + 40));
+    }
+
+    // Highlight the arrived row brightly for 4.5s so user immediately spots it
+    setHighlightedJumpRowUid(issue.uid);
+    if (jumpHighlightTimerRef.current) window.clearTimeout(jumpHighlightTimerRef.current);
+    jumpHighlightTimerRef.current = window.setTimeout(() => {
+      setHighlightedJumpRowUid((cur) => (cur === issue.uid ? null : cur));
+    }, 4500);
+
     setTimeout(() => {
-      // Find row in full non-deleted list
-      const allNonDel = rows.filter((r) => !r._deleted);
-      const rIdx = allNonDel.findIndex((r) => r._uid === issue.uid);
       if (rIdx !== -1 && targetColIdx !== -1) {
         setActiveCell({ r: rIdx, c: targetColIdx });
         setSelectionEnd({ r: rIdx, c: targetColIdx });
-        const el = document.getElementById(`excel-row-${issue.uid}`);
-        el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
       }
-    }, 60);
+      const el = document.getElementById(`excel-row-${issue.uid}`);
+      el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 110);
+
+    showToast(
+      lang === 'ar'
+        ? `📍 تم الوصول إلى الصف المطلوب: ${issue.sku ? `[${issue.sku}] ` : ''}${issue.rowLabel} (الصف المضيء باللون الأصفر أمامك)`
+        : `📍 Satıra gidildi: ${issue.sku || ''} ${issue.rowLabel}`,
+      'info'
+    );
   };
 
   // Find & Replace across visible rows
@@ -2846,22 +3883,21 @@ export const AdminProductsExcelSheet: React.FC<AdminProductsExcelSheetProps> = (
     let replacements = 0;
     const visUidSet = new Set(visibleRows.filter((r) => r._kind !== 'category_header').map((r) => r._uid));
     pushUndoSnapshot(rows);
-    setRows((prev) =>
-      prev.map((row) => {
-        if (!visUidSet.has(row._uid)) return row;
-        let rowChanged = false;
-        const next = { ...row };
-        for (const col of visibleColumns) {
-          const val = String(next[col.key] ?? '');
-          if (val.includes(findQuery)) {
-            (next as any)[col.key] = val.split(findQuery).join(replaceQuery);
-            replacements++;
-            rowChanged = true;
-          }
+    const nextRows = rows.map((row) => {
+      if (!visUidSet.has(row._uid)) return row;
+      let rowChanged = false;
+      const next = { ...row };
+      for (const col of visibleColumns) {
+        const val = String(next[col.key] ?? '');
+        if (val.includes(findQuery)) {
+          (next as any)[col.key] = val.split(findQuery).join(replaceQuery);
+          replacements++;
+          rowChanged = true;
         }
-        return rowChanged ? { ...next, _dirty: true } : row;
-      })
-    );
+      }
+      return rowChanged ? { ...next, _dirty: true } : row;
+    });
+    setRows(nextRows);
     showToast(
       lang === 'ar'
         ? replacements > 0
@@ -2886,6 +3922,12 @@ export const AdminProductsExcelSheet: React.FC<AdminProductsExcelSheetProps> = (
         const productByNormalizedSku = new Map<string, Product>();
         const origProdIdToSavedId = new Map<string, string>();
         const dirtyProductIds = new Set<string>();
+        const dirtyCatIds = new Set<number>();
+        for (const r of activeDataRows) {
+          if (r._dirty || r._isNew) {
+            dirtyCatIds.add(Number(r._catId) || 2);
+          }
+        }
 
         const normalizeSkuKey = (s: string) => s.trim().toUpperCase().replace(/[\s_-]+/g, '');
         const allocateUniqueProdId = (preferredId: string, fallbackPrefix: string): string => {
@@ -2925,10 +3967,11 @@ export const AdminProductsExcelSheet: React.FC<AdminProductsExcelSheetProps> = (
             })(),
             subCatName: r.subCatName.trim() || prevProd?.subCatName,
             sortOrder: sortCursor++,
-            nameAr: r.nameAr.trim(),
-            nameTr: r.nameTr.trim() || r.nameAr.trim(),
-            ebat: r.ebat.trim() || undefined,
-            unitNote: r.unitNote.trim() || undefined,
+            nameAr: stripBidiMarks(r.nameAr.trim()),
+            nameTr: stripBidiMarks(r.nameTr.trim() || r.nameAr.trim()),
+            nameEn: stripBidiMarks((r._pendingNameEn ?? prevProd?.nameEn) || '') || undefined,
+            ebat: stripBidiMarks(r.ebat.trim()) || undefined,
+            unitNote: stripBidiMarks(r.unitNote.trim()) || undefined,
             material: r.material.trim() || undefined,
             pricingMode: prevProd?.pricingMode || 'unit',
             price: strToOptionalNum(r.price) ?? 0,
@@ -2948,8 +3991,9 @@ export const AdminProductsExcelSheet: React.FC<AdminProductsExcelSheetProps> = (
             prepTime: r.prepTime.trim() || undefined,
             productionDuration: r.prepTime.trim() || prevProd?.productionDuration,
             weightKg: r.weightKg.trim() || undefined,
-            descAr: r.descAr.trim(),
-            descTr: prevProd?.descTr || '',
+            descAr: stripBidiMarks(r.descAr.trim()),
+            descTr: stripBidiMarks((r._pendingDescTr ?? prevProd?.descTr) || ''),
+            descEn: stripBidiMarks((r._pendingDescEn ?? prevProd?.descEn) || '') || undefined,
             seoTitle: r.seoTitle.trim() || undefined,
             keywords: r.keywords
               ? r.keywords.split(',').map((k) => k.trim()).filter(Boolean)
@@ -2957,14 +4001,22 @@ export const AdminProductsExcelSheet: React.FC<AdminProductsExcelSheetProps> = (
             seoMetaDesc: r.seoMetaDesc.trim() || undefined,
             image: r.image.trim(),
             supplier: r.supplier.trim() || undefined,
+            supplierCode: r.supplierCode.trim() || undefined,
+            supplierUrl: sanitizeExternalSupplierUrl(r.supplierUrl) || undefined,
             internalNotes: r.internalNotes.trim() || undefined,
             printType: r.printType.trim() || undefined,
-            expandedDescAr: r.expandedDescAr.trim() || undefined,
+            expandedDescAr: stripBidiMarks(r.expandedDescAr.trim()) || undefined,
+            expandedDescTr: stripBidiMarks((r._pendingExpandedDescTr ?? prevProd?.expandedDescTr) || '') || undefined,
+            expandedDescEn: stripBidiMarks((r._pendingExpandedDescEn ?? prevProd?.expandedDescEn) || '') || undefined,
             specifications: r.specifications.trim() || undefined,
             fileInstructions: r.fileInstructions.trim() || undefined,
             shippingInfo: r.shippingInfo.trim() || undefined,
             devNotes: r.devNotes.trim() || undefined,
-            marketingBadges: r.marketingBadges.trim() || undefined,
+            marketingBadges: stripBidiMarks(r.marketingBadges.trim()) || undefined,
+            fieldInstallMode: (() => {
+              const parsed = parseFieldInstallModeValue(r.fieldInstallMode);
+              return parsed === 'enabled' || parsed === 'disabled' ? parsed : undefined;
+            })(),
             stock: prevProd?.stock ?? 100,
             variants: [],
           };
@@ -2980,6 +4032,7 @@ export const AdminProductsExcelSheet: React.FC<AdminProductsExcelSheetProps> = (
           }
           if (r._dirty || r._isNew) {
             dirtyProductIds.add(prodId);
+            dirtyCatIds.add(Number(resolvedCatId));
           }
         }
 
@@ -3004,6 +4057,7 @@ export const AdminProductsExcelSheet: React.FC<AdminProductsExcelSheetProps> = (
             sku: r.sku.trim() || r._variantId,
             nameAr: cleanVarNameAr,
             nameTr: r.nameTr.trim() || cleanVarNameAr,
+            nameEn: r._pendingNameEn ?? prevVar?.nameEn,
             ebat: r.ebat.trim() || undefined,
             unitNote: r.unitNote.trim() || undefined,
             material: r.material.trim() || undefined,
@@ -3029,6 +4083,8 @@ export const AdminProductsExcelSheet: React.FC<AdminProductsExcelSheetProps> = (
             seoMetaDesc: r.seoMetaDesc.trim() || undefined,
             image: r.image.trim() || undefined,
             supplier: r.supplier.trim() || undefined,
+            supplierCode: r.supplierCode.trim() || undefined,
+            supplierUrl: sanitizeExternalSupplierUrl(r.supplierUrl) || undefined,
             internalNotes: r.internalNotes.trim() || undefined,
             printType: r.printType.trim() || undefined,
             expandedDescAr: r.expandedDescAr.trim() || undefined,
@@ -3051,6 +4107,7 @@ export const AdminProductsExcelSheet: React.FC<AdminProductsExcelSheetProps> = (
             }
             if (r._dirty || r._isNew) {
               dirtyProductIds.add(parent.id);
+              dirtyCatIds.add(Number(parent.catId));
             }
           } else {
             // Never silently drop an orphan variant — preserve it as a standalone product
@@ -3098,6 +4155,8 @@ export const AdminProductsExcelSheet: React.FC<AdminProductsExcelSheetProps> = (
               seoMetaDesc: r.seoMetaDesc.trim() || undefined,
               image: r.image.trim(),
               supplier: r.supplier.trim() || undefined,
+              supplierCode: r.supplierCode.trim() || undefined,
+              supplierUrl: sanitizeExternalSupplierUrl(r.supplierUrl) || undefined,
               internalNotes: r.internalNotes.trim() || undefined,
               printType: r.printType.trim() || undefined,
               expandedDescAr: r.expandedDescAr.trim() || undefined,
@@ -3106,11 +4165,16 @@ export const AdminProductsExcelSheet: React.FC<AdminProductsExcelSheetProps> = (
               shippingInfo: r.shippingInfo.trim() || undefined,
               devNotes: r.devNotes.trim() || undefined,
               marketingBadges: r.marketingBadges.trim() || undefined,
+              fieldInstallMode: (() => {
+                const parsed = parseFieldInstallModeValue(r.fieldInstallMode);
+                return parsed === 'enabled' || parsed === 'disabled' ? parsed : undefined;
+              })(),
               stock: 100,
               variants: [],
             };
             nextProductsMap.set(orphanId, orphanProd);
             dirtyProductIds.add(orphanId);
+            dirtyCatIds.add(Number(resolvedCatId));
           }
         }
 
@@ -3131,7 +4195,13 @@ export const AdminProductsExcelSheet: React.FC<AdminProductsExcelSheetProps> = (
 
         const toSaveBatch: Product[] = [];
         for (const prod of nextProductsMap.values()) {
-          if (dirtyProductIds.has(prod.id) || !existingById.has(prod.id)) {
+          const prevProd = existingById.get(prod.id);
+          const sortOrderShiftedInDirtyCat = Boolean(
+            prevProd &&
+            dirtyCatIds.has(Number(prod.catId)) &&
+            prevProd.sortOrder !== prod.sortOrder
+          );
+          if (dirtyProductIds.has(prod.id) || !prevProd || sortOrderShiftedInDirtyCat) {
             toSaveBatch.push(prod);
           }
         }
@@ -3183,7 +4253,7 @@ export const AdminProductsExcelSheet: React.FC<AdminProductsExcelSheetProps> = (
         void pushCatalogSnapshotToServer(finalProducts);
 
         setDeletedProductIds([]);
-        setRows((prev) => prev.filter((r) => !r._deleted).map((r) => ({ ...r, _dirty: false, _isNew: false })));
+        setRows(buildFlatSheetRows(finalProducts));
         setLastSavedAt(new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
 
         if (!silent || toSaveBatch.length >= 5) {
@@ -3268,14 +4338,15 @@ export const AdminProductsExcelSheet: React.FC<AdminProductsExcelSheetProps> = (
     try {
       const tsv = generateProductsTsv(products);
       await navigator.clipboard.writeText(tsv);
-      showToast(lang === 'ar' ? '📋 تم نسخ الجدول كاملاً (39 عمود)' : '📋 Tüm tablo kopyalandı', 'success');
+      showToast(lang === 'ar' ? `📋 تم نسخ الجدول كاملاً (${SHEET_COLUMNS.length} عمود)` : '📋 Tüm tablo kopyalandı', 'success');
     } catch {
       showToast(lang === 'ar' ? '⚠️ تعذر النسخ' : '⚠️ Kopyalanamadı', 'error');
     }
   };
 
-  // Compact catalog summary passed to Smart Invoice OCR Modal
+  // Compact catalog summary passed to Smart Invoice OCR Modal (computed ONLY when OCR modal is open)
   const ocrCatalogSummary = useMemo<OcrCatalogRowSummary[]>(() => {
+    if (!showOcrModal) return [];
     return rows
       .filter((r) => !r._deleted && r._kind !== 'category_header')
       .map((r) => ({
@@ -3308,7 +4379,7 @@ export const AdminProductsExcelSheet: React.FC<AdminProductsExcelSheetProps> = (
           supplierRifCostUSD: r.supplierRifCostUSD,
         },
       }));
-  }, [rows]);
+  }, [rows, showOcrModal]);
 
   // Apply OCR price updates and new items directly into the Excel rows (with Undo & Auto-Save)
   const handlePublishOcr = useCallback(
@@ -3406,6 +4477,8 @@ export const AdminProductsExcelSheet: React.FC<AdminProductsExcelSheetProps> = (
           seoMetaDesc: '',
           image: '',
           supplier: payload.printHouseName,
+          supplierCode: '',
+          supplierUrl: '',
           internalNotes: item.notes || `مضاف عبر قارئ فواتير ${payload.printHouseName}`,
           printType: '',
           expandedDescAr: '',
@@ -3414,6 +4487,7 @@ export const AdminProductsExcelSheet: React.FC<AdminProductsExcelSheetProps> = (
           shippingInfo: '',
           devNotes: '',
           marketingBadges: '',
+          fieldInstallMode: 'auto',
         };
         (baseRow as any)[item.targetColumnKey] = String(item.price);
         return baseRow;
@@ -3507,6 +4581,8 @@ export const AdminProductsExcelSheet: React.FC<AdminProductsExcelSheetProps> = (
           seoMetaDesc: er.seoMetaDesc || '',
           image: '',
           supplier: er.supplier || '',
+          supplierCode: '',
+          supplierUrl: '',
           internalNotes: '',
           printType: er.printType || '',
           expandedDescAr: '',
@@ -3515,6 +4591,7 @@ export const AdminProductsExcelSheet: React.FC<AdminProductsExcelSheetProps> = (
           shippingInfo: er.shippingInfo || '',
           devNotes: '',
           marketingBadges: er.marketingBadges || '',
+          fieldInstallMode: isVariant ? '' : 'auto',
         };
       });
 
@@ -3681,10 +4758,10 @@ export const AdminProductsExcelSheet: React.FC<AdminProductsExcelSheetProps> = (
           <div className="inline-flex items-center bg-white border border-slate-200 rounded-lg p-0.5">
             {(
               [
-                { id: 'core', ar: 'الأساسية (A-J)', tr: 'Temel' },
-                { id: 'pricing', ar: 'المطابع (K-W)', tr: 'Maliyet' },
+                { id: 'core', ar: 'الأساسية + الجملة والمورد', tr: 'Temel + Toptan' },
+                { id: 'pricing', ar: 'أسعار الجملة والمطابع (7)', tr: 'Toptan & Matbaa' },
                 { id: 'content', ar: 'الوصف والـ SEO', tr: 'SEO' },
-                { id: 'all', ar: 'الكل (39)', tr: 'Tümü (39)' },
+                { id: 'all', ar: `الكل (${SHEET_COLUMNS.length})`, tr: `Tümü (${SHEET_COLUMNS.length})` },
               ] as const
             ).map((grp) => (
               <button
@@ -3753,6 +4830,28 @@ export const AdminProductsExcelSheet: React.FC<AdminProductsExcelSheetProps> = (
             <button type="button" onClick={() => handleMoveActiveRow(1)} disabled={!activeCell || activeRowObj?._kind === 'category_header'} title={lang === 'ar' ? 'تحريك الصف للأسفل' : 'Aşağı Taşı'} className="w-7 h-8 rounded-lg bg-white hover:bg-slate-100 disabled:opacity-35 border border-slate-200 text-slate-700 flex items-center justify-center text-[11px] cursor-pointer">
               <i className="fas fa-arrow-down"></i>
             </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (!activeCell) return;
+                const vr = visibleRows[activeCell.r];
+                if (!vr || vr._kind === 'category_header') return;
+                setSubCatPickerTarget({
+                  r: activeCell.r,
+                  c: 0,
+                  uid: vr._uid,
+                  catId: vr._catId,
+                  subCatName: vr.subCatName || '',
+                  rowLabel: vr.nameAr.replace(/^⬅️?\s*/g, '').trim() || vr.sku || 'منتج',
+                });
+              }}
+              disabled={!activeCell || activeRowObj?._kind === 'category_header'}
+              title={lang === 'ar' ? 'نقل المنتج المحدد إلى قسم أو مجلد آخر في المتجر' : 'Seçili ürünü başka kategoriye taşı'}
+              className="h-8 px-2 rounded-lg bg-amber-50 hover:bg-amber-100 disabled:opacity-35 border border-amber-300 text-amber-800 text-[11px] font-black flex items-center gap-1 cursor-pointer whitespace-nowrap"
+            >
+              <i className="fas fa-folder-tree text-[10px]"></i>
+              <span>{lang === 'ar' ? 'نقل لقسم' : 'Taşı'}</span>
+            </button>
             <button type="button" onClick={handleDuplicateActiveRow} disabled={!activeCell || activeRowObj?._kind === 'category_header'} title={lang === 'ar' ? 'تكرار الصف' : 'Çoğalt'} className="w-7 h-8 rounded-lg bg-white hover:bg-slate-100 disabled:opacity-35 border border-slate-200 text-slate-700 flex items-center justify-center text-[11px] cursor-pointer">
               <i className="fas fa-clone"></i>
             </button>
@@ -3764,6 +4863,29 @@ export const AdminProductsExcelSheet: React.FC<AdminProductsExcelSheetProps> = (
 
         {/* Right: Error Checker + Zoom/Wrap/Freeze + Auto-Save + Save + F11 */}
         <div className="flex flex-wrap items-center gap-1.5">
+          {/* Before/After Catalog Fix Reviewer Button */}
+          <button
+            type="button"
+            onClick={() => {
+              setFixReviewerInitialTab('guided');
+              setShowFixReviewerModal(true);
+            }}
+            title={
+              lang === 'ar'
+                ? 'شاهد كل ما رصدناه في الكتالوج خطوة بخطوة مع قبل / بعد والسبب وخيارات الموافقة والرفض وسجل القرارات'
+                : 'Önce / Sonra Katalog İnceleyici'
+            }
+            className="h-8 px-2.5 rounded-lg border bg-indigo-600 hover:bg-indigo-700 text-white border-indigo-600 text-[11px] font-black flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap shadow-2xs"
+          >
+            <i className="fas fa-columns text-[11px]"></i>
+            <span>{lang === 'ar' ? 'مراجعة قبل / بعد' : 'Önce / Sonra'}</span>
+            {catalogAuditSummary.spacingItems.length + catalogAuditSummary.pendingVariantCount > 0 && (
+              <span className="font-mono text-[10px] px-1.5 py-0.2 rounded-md bg-white/20 text-white font-black">
+                {catalogAuditSummary.spacingItems.length + catalogAuditSummary.pendingVariantCount}
+              </span>
+            )}
+          </button>
+
           {/* Advisor Error Checker Toggle */}
           <button
             type="button"
@@ -3785,6 +4907,30 @@ export const AdminProductsExcelSheet: React.FC<AdminProductsExcelSheetProps> = (
                 : lang === 'ar' ? `مصحح الأخطاء (${auditIssues.length})` : `Denetim (${auditIssues.length})`}
             </span>
           </button>
+
+          {/* Supplier Filter (Find items without supplier/link) */}
+          <select
+            value={supplierFilter}
+            onChange={(e) => {
+              setSupplierFilter(e.target.value as any);
+              setActiveCell(null);
+              setSelectionEnd(null);
+            }}
+            title={lang === 'ar' ? 'تصفية المنتجات بدون مورد أو رابط مورد لإضافتها ومقارنة أسعارها' : 'Tedarikçisiz ürünleri filtrele'}
+            className={`h-8 px-2 rounded-lg border text-[11px] font-black cursor-pointer focus:outline-hidden ${
+              supplierFilter === 'no_supplier'
+                ? 'bg-rose-50 border-rose-300 text-rose-800'
+                : supplierFilter === 'has_supplier'
+                ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                : 'bg-white border-slate-200 text-slate-700'
+            }`}
+          >
+            <option value="all">{lang === 'ar' ? '🏢 كل الموردين' : '🏢 Tüm Tedarikçiler'}</option>
+            <option value="no_supplier">
+              {lang === 'ar' ? `🚨 بدون مورد (${noSupplierRowsCount})` : `🚨 Tedarikçisiz (${noSupplierRowsCount})`}
+            </option>
+            <option value="has_supplier">{lang === 'ar' ? '✅ لها مورد' : '✅ Tedarikçisi Var'}</option>
+          </select>
 
           {/* Zoom + Wrap + Freeze + Reset Size */}
           <select
@@ -3839,7 +4985,14 @@ export const AdminProductsExcelSheet: React.FC<AdminProductsExcelSheetProps> = (
           </button>
 
           {/* Auto-Save Live Toggle */}
-          <label className="h-8 px-2 rounded-lg bg-white border border-slate-200 flex items-center gap-1.5 text-[11px] font-bold text-slate-700 cursor-pointer select-none whitespace-nowrap">
+          <label
+            title={
+              lang === 'ar'
+                ? 'الحفظ اللحظي يرسل المنتجات المعدّلة فقط بعد 1.3 ثانية من التوقف عن الكتابة لتقليل استهلاك حصة Firestore. عند إعادة الترتيب أو تعديل عشرات الصفوف دفعة واحدة يُنصح بإيقافه مؤقتاً ثم الضغط على حفظ يدوياً.'
+                : 'Otomatik kayıt: düzenlemeyi durdurduktan 1.3 sn sonra yalnızca değişen ürünleri kaydeder.'
+            }
+            className="h-8 px-2 rounded-lg bg-white border border-slate-200 flex items-center gap-1.5 text-[11px] font-bold text-slate-700 cursor-pointer select-none whitespace-nowrap"
+          >
             <input
               type="checkbox"
               checked={autoSaveEnabled}
@@ -3847,6 +5000,7 @@ export const AdminProductsExcelSheet: React.FC<AdminProductsExcelSheetProps> = (
               className="accent-emerald-600 w-3.5 h-3.5 cursor-pointer"
             />
             <span>{lang === 'ar' ? 'حفظ لحظي' : 'Oto Kayıt'}</span>
+            <i className="fas fa-circle-info text-[10px] text-slate-400"></i>
           </label>
 
           {/* Manual Save / Sync Status */}
@@ -3858,7 +5012,7 @@ export const AdminProductsExcelSheet: React.FC<AdminProductsExcelSheetProps> = (
 
           <button
             type="button"
-            onClick={() => handleSaveSheetToDatabase(false)}
+            onClick={() => setShowPreSaveConfirmModal(true)}
             disabled={isSaving || dirtyRowsCount === 0}
             className={`h-8 px-3 rounded-lg text-[11px] font-black flex items-center gap-1.5 transition whitespace-nowrap cursor-pointer ${
               dirtyRowsCount > 0
@@ -3894,6 +5048,18 @@ export const AdminProductsExcelSheet: React.FC<AdminProductsExcelSheetProps> = (
           </button>
         </div>
       </div>
+
+      {/* Initial Excel Loading & Supplier Hydration Progress Bar with Counter */}
+      {initialLoadProgress && (
+        <div className="bg-emerald-50/70 border-b border-emerald-200 px-3 py-2">
+          <OperationProgressBar
+            state={initialLoadProgress}
+            lang={lang}
+            compact
+            onDismiss={() => setInitialLoadProgress(null)}
+          />
+        </div>
+      )}
 
       {/* Live Batch Save / AI Progress Strip */}
       {sheetOpProgress && (
@@ -3980,19 +5146,34 @@ export const AdminProductsExcelSheet: React.FC<AdminProductsExcelSheetProps> = (
         </div>
       )}
 
-      {/* Optional Advisor Error Checker & Auto-Fixer Panel */}
+      {/* Optional Advisor Error Checker & Before/After Preview Panel */}
       {showErrorPanel && (
-        <div className="bg-amber-50/80 border-b border-amber-200 px-3.5 py-2.5 space-y-2 text-start">
+        <div className="bg-amber-50/85 border-b border-amber-200 px-3.5 py-3 space-y-2.5 text-start">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-xs font-black text-amber-950">
               <i className="fas fa-stethoscope text-amber-600"></i>
               <span>
                 {lang === 'ar'
-                  ? `فاحص ومصحح الأخطاء الذكي: ${auditIssues.length} ملاحظة تم رصدها في جدولك`
+                  ? `فاحص ومصحح الأخطاء الذكي: ${auditIssues.length} ملاحظة تم رصدها في جدولك (مع عرض قبل / بعد للموافقة)`
                   : `Akıllı Denetçi: ${auditIssues.length} bulgu`}
               </span>
             </div>
             <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setFixReviewerInitialTab('spacing');
+                  setShowFixReviewerModal(true);
+                }}
+                className="h-7 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-black flex items-center gap-1.5 cursor-pointer shadow-2xs"
+              >
+                <i className="fas fa-columns text-[10px]"></i>
+                <span>
+                  {lang === 'ar'
+                    ? `عرض التقرير الكامل قبل / بعد (المتغيرات ${catalogAuditSummary.pendingVariantCount} + الترجمة + النواقص)`
+                    : `Tam Önce / Sonra Raporu (${catalogAuditSummary.pendingVariantCount})`}
+                </span>
+              </button>
               {missingTreeSections.length > 0 && (
                 <button
                   type="button"
@@ -4016,11 +5197,11 @@ export const AdminProductsExcelSheet: React.FC<AdminProductsExcelSheetProps> = (
                   onClick={handleAutoFixSafeIssues}
                   className="h-7 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-black flex items-center gap-1.5 cursor-pointer shadow-2xs"
                 >
-                  <i className="fas fa-wand-magic-sparkles text-[10px]"></i>
+                  <i className="fas fa-check-double text-[10px]"></i>
                   <span>
                     {lang === 'ar'
-                      ? `تصحيح تلقائي (${autoFixableCount} قابلة للإصلاح الفوري)`
-                      : `Otomatik Düzelt (${autoFixableCount})`}
+                      ? `موافقة وتطبيق الكل في الجدول (${autoFixableCount})`
+                      : `Tümünü Tabloya Uygula (${autoFixableCount})`}
                   </span>
                 </button>
               )}
@@ -4033,32 +5214,89 @@ export const AdminProductsExcelSheet: React.FC<AdminProductsExcelSheetProps> = (
           {auditIssues.length === 0 ? (
             <div className="text-xs font-bold text-emerald-700 py-1">
               {lang === 'ar'
-                ? '✅ جدول المنتجات سليم 100% — لا توجد أسعار صفرية أو أكواد ناقصة أو أقسام غير منظمة.'
+                ? '✅ جدول المنتجات سليم 100% — لا توجد مسافات زائدة أو أسعار صفرية غير مقصودة أو أكواد ناقصة.'
                 : '✅ Tüm veriler eksiksiz ve hatasız!'}
             </div>
           ) : (
-            <div className="max-h-40 overflow-y-auto custom-scrollbar grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-1.5">
+            <div className="max-h-72 overflow-y-auto custom-scrollbar grid grid-cols-1 lg:grid-cols-2 gap-2">
               {auditIssues.slice(0, 60).map((issue) => (
-                <button
+                <div
                   key={issue.id}
-                  type="button"
-                  onClick={() => jumpToIssue(issue)}
-                  className={`text-start px-2.5 py-1.5 rounded-lg border text-[11px] flex items-start justify-between gap-2 cursor-pointer transition ${
-                    issue.severity === 'error'
-                      ? 'bg-white border-rose-200 hover:border-rose-400 text-rose-950'
-                      : 'bg-white border-amber-200 hover:border-amber-400 text-amber-950'
+                  className={`rounded-xl border p-2.5 text-[11px] space-y-2 transition ${
+                    issue.isFreeTrial
+                      ? 'bg-cyan-50/70 border-cyan-200 text-cyan-950'
+                      : issue.severity === 'error'
+                      ? 'bg-white border-rose-200 text-rose-950'
+                      : 'bg-white border-amber-200 text-amber-950'
                   }`}
                 >
-                  <div className="min-w-0">
-                    <div className="font-black truncate">{issue.rowLabel}</div>
-                    <div className="text-[10px] opacity-85 truncate">
-                      {lang === 'ar' ? issue.messageAr : issue.messageTr}
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="font-mono text-[10px] font-black px-1.5 py-0.5 rounded bg-slate-900 text-white shrink-0">
+                          {issue.sku}
+                        </span>
+                        <span className="font-mono text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 shrink-0">
+                          {lang === 'ar' ? `عمود ${getExcelColLetter(issue.colIndex)}` : getExcelColLetter(issue.colIndex)}
+                        </span>
+                        {issue.isFreeTrial && (
+                          <span className="text-[10px] font-black px-1.5 py-0.5 rounded bg-cyan-600 text-white">
+                            {lang === 'ar' ? 'تجربة مجانية مقصودة ✓' : 'Ücretsiz Deneme ✓'}
+                          </span>
+                        )}
+                      </div>
+                      <div className="font-black text-slate-900 mt-1 truncate" title={issue.rowLabel}>
+                        {issue.rowLabel}
+                      </div>
+                      <div className={`text-[11px] font-bold mt-0.5 ${issue.isFreeTrial ? 'text-cyan-800' : 'text-rose-700'}`}>
+                        <i className={`fas ${issue.isFreeTrial ? 'fa-circle-info' : 'fa-circle-exclamation'} ms-1`}></i>
+                        {lang === 'ar' ? (issue.detailReasonAr || issue.messageAr) : (issue.detailReasonTr || issue.messageTr)}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => jumpToIssue(issue)}
+                        className="h-7 px-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-black cursor-pointer"
+                      >
+                        {lang === 'ar' ? 'فتح الصف' : 'Git'}
+                      </button>
+                      {issue.autoFixable && (
+                        <button
+                          type="button"
+                          onClick={() => handleApplySingleAuditIssue(issue)}
+                          className="h-7 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-black cursor-pointer"
+                        >
+                          <i className="fas fa-check ms-1"></i>
+                          {lang === 'ar' ? 'موافقة وتطبيق' : 'Onayla'}
+                        </button>
+                      )}
                     </div>
                   </div>
-                  <span className="font-mono text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 shrink-0">
-                    {getExcelColLetter(issue.colIndex)}
-                  </span>
-                </button>
+
+                  {/* Exact Before / After Comparison Box when available */}
+                  {issue.beforeValue !== undefined && issue.afterValue !== undefined && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pt-1 border-t border-slate-100">
+                      <div className="rounded-lg bg-rose-50/80 border border-rose-200 px-2 py-1.5">
+                        <div className="text-[9px] font-black text-rose-700 mb-0.5">
+                          {lang === 'ar' ? 'قبل (الخطأ الحالي):' : 'Önce:'}
+                        </div>
+                        <div className="text-[11px] font-bold text-slate-900 break-words leading-snug">
+                          {renderHighlightedDiffBefore(issue.beforeValue, String(issue.fieldKey))}
+                        </div>
+                      </div>
+                      <div className="rounded-lg bg-emerald-50/80 border border-emerald-200 px-2 py-1.5">
+                        <div className="text-[9px] font-black text-emerald-700 mb-0.5">
+                          {lang === 'ar' ? 'بعد (التصحيح المقترح):' : 'Sonra:'}
+                        </div>
+                        <div className="text-[11px] font-bold text-emerald-950 break-words leading-snug">
+                          {issue.afterValue}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
               ))}
             </div>
           )}
@@ -4129,7 +5367,7 @@ export const AdminProductsExcelSheet: React.FC<AdminProductsExcelSheetProps> = (
                   <div className="ps-3 space-y-0.5">
                     {CATEGORIES.filter((c) => umb.catIds.includes(c.id)).map((cat) => {
                       const cnt = categoryRowCounts.get(cat.id) || 0;
-                      if (cnt === 0) return null;
+                      if (cnt === 0 && cat.id !== 45) return null;
                       return (
                         <button
                           key={cat.id}
@@ -4163,10 +5401,14 @@ export const AdminProductsExcelSheet: React.FC<AdminProductsExcelSheetProps> = (
           onCut={handleGridCut}
           onPaste={handleGridPaste}
           onScroll={handleGridScroll}
+          style={{ contain: 'layout style' }}
           className={`flex-1 overflow-auto focus:outline-hidden select-none bg-white ${
             isFullScreen ? 'h-full' : 'max-h-[70vh] min-h-[440px]'
           }`}
         >
+          <FrozenWhileModalOpen
+            paused={showFixReviewerModal}
+            render={() => (
           <table
             className="border-collapse table-fixed w-max min-w-full"
             style={{ fontSize: `${Math.round(12 * (zoomPercent / 100))}px` }}
@@ -4291,10 +5533,58 @@ export const AdminProductsExcelSheet: React.FC<AdminProductsExcelSheetProps> = (
             </thead>
 
             <tbody>
-              {visibleRows.length === 0 ? (
+              {isInitialSheetBuilding && rows.length === 0 ? (
                 <tr>
-                  <td colSpan={visibleColumns.length + 1} className="py-12 text-center text-slate-400 text-xs font-bold border border-slate-200">
-                    {lang === 'ar' ? 'لا توجد صفوف مطابقة للفلتر الحالي.' : 'Uygun satır bulunamadı.'}
+                  <td colSpan={visibleColumns.length + 1} className="py-16 px-4 text-center border border-slate-200 bg-slate-50/50">
+                    <div dir={lang === 'ar' ? 'rtl' : 'ltr'} className="flex flex-col items-center gap-3 max-w-md mx-auto">
+                      <div className="w-12 h-12 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-700 flex items-center justify-center text-xl">
+                        <i className="fas fa-spinner fa-spin"></i>
+                      </div>
+                      <div className="text-sm font-black text-slate-900">
+                        {lang === 'ar'
+                          ? `جاري بناء جدول الإكسل وتجهيز ${products.length} منتج...`
+                          : `${products.length} ürün için Excel tablosu hazırlanıyor...`}
+                      </div>
+                      <div className="text-xs font-semibold text-slate-500">
+                        {lang === 'ar'
+                          ? 'يرجى الانتظار لحظات حتى تكتمل الصفوف وأسعار الموردين (تابع العداد بالأعلى).'
+                          : 'Satırlar ve tedarikçi maliyetleri hazırlanıyor.'}
+                      </div>
+                    </div>
+                  </td>
+                </tr>
+              ) : visibleRows.length === 0 ? (
+                <tr>
+                  <td colSpan={visibleColumns.length + 1} className="py-12 px-4 text-center border border-slate-200 bg-slate-50/40">
+                    {activeFolderCatId !== 'all' ? (
+                      (() => {
+                        const emptyCat = CATEGORIES.find((c) => c.id === activeFolderCatId);
+                        return (
+                          <div className="flex flex-col items-center gap-2.5">
+                            <div className="w-11 h-11 rounded-2xl bg-amber-50 border border-amber-200 text-amber-600 flex items-center justify-center text-lg">
+                              <i className={`fas ${emptyCat?.icon || 'fa-folder-open'}`}></i>
+                            </div>
+                            <div className="text-xs font-black text-slate-700">
+                              {lang === 'ar'
+                                ? `المجلد «${emptyCat?.nameAr || `#${activeFolderCatId}`}» فارغ حالياً أو لا يطابق الفلتر الحالي`
+                                : `«${emptyCat?.nameTr || `#${activeFolderCatId}`}» klasörü şu anda boş`}
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => handleAddRow('product')}
+                              className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-black transition flex items-center gap-1.5 cursor-pointer shadow-xs"
+                            >
+                              <i className="fas fa-plus"></i>
+                              <span>{lang === 'ar' ? '+ إضافة أول منتج في هذا المجلد' : '+ Bu Klasöre İlk Ürünü Ekle'}</span>
+                            </button>
+                          </div>
+                        );
+                      })()
+                    ) : (
+                      <span className="text-slate-400 text-xs font-bold">
+                        {lang === 'ar' ? 'لا توجد صفوف مطابقة للفلتر الحالي.' : 'Uygun satır bulunamadı.'}
+                      </span>
+                    )}
                   </td>
                 </tr>
               ) : (
@@ -4356,8 +5646,17 @@ export const AdminProductsExcelSheet: React.FC<AdminProductsExcelSheetProps> = (
                     ? 'bg-slate-50/40'
                     : 'bg-white';
 
+                  const isJumpSpotlit = highlightedJumpRowUid === row._uid;
                   return (
-                    <tr id={`excel-row-${row._uid}`} key={row._uid} className={`${rowBgClass} hover:bg-blue-50/25`}>
+                    <tr
+                      id={`excel-row-${row._uid}`}
+                      key={row._uid}
+                      className={`${
+                        isJumpSpotlit
+                          ? 'bg-amber-200 ring-2 ring-inset ring-amber-500 shadow-sm'
+                          : `${rowBgClass} hover:bg-blue-50/25`
+                      } transition-colors duration-300`}
+                    >
                       {/* Sticky Row Number with Bottom Row-Height Resize Handle */}
                       <td
                         onClick={() => {
@@ -4369,7 +5668,9 @@ export const AdminProductsExcelSheet: React.FC<AdminProductsExcelSheetProps> = (
                         title={lang === 'ar' ? `انقر لتحديد الصف ${excelRowNum} بالكامل` : `${excelRowNum}. satırı tamamen seç`}
                         style={{ left: 0 }}
                         className={`sticky z-10 border border-slate-300 text-center font-mono text-[10px] font-bold cursor-pointer relative ${
-                          isRowActive
+                          isJumpSpotlit
+                            ? 'bg-amber-500 text-white animate-pulse'
+                            : isRowActive
                             ? 'bg-blue-100 text-blue-800'
                             : isUnassigned
                             ? 'bg-amber-200 text-amber-900'
@@ -4378,7 +5679,7 @@ export const AdminProductsExcelSheet: React.FC<AdminProductsExcelSheetProps> = (
                             : 'bg-slate-100 text-slate-500'
                         }`}
                       >
-                        <span>{excelRowNum}</span>
+                        <span>{isJumpSpotlit ? `📍 ${excelRowNum}` : excelRowNum}</span>
                         <div
                           onMouseDown={(e) => startRowResize(e, row._uid)}
                           onDoubleClick={(e) => {
@@ -4487,6 +5788,22 @@ export const AdminProductsExcelSheet: React.FC<AdminProductsExcelSheetProps> = (
                                   <option value="أب">أب</option>
                                   <option value="متغير">متغير</option>
                                 </select>
+                              ) : col.type === 'select_install' && row._kind !== 'variant' ? (
+                                <select
+                                  autoFocus
+                                  value={parseFieldInstallModeValue(editDraft) || 'auto'}
+                                  onChange={(e) => {
+                                    setEditDraft(e.target.value);
+                                    applyCellUpdate(row._uid, col.key, e.target.value);
+                                    setEditingCell(null);
+                                  }}
+                                  onBlur={commitActiveEdit}
+                                  className="w-full h-full px-1.5 py-1 bg-white text-xs font-bold text-slate-900 focus:outline-hidden"
+                                >
+                                  <option value="auto">{lang === 'ar' ? 'تلقائي (حسب القسم)' : 'Otomatik'}</option>
+                                  <option value="enabled">{lang === 'ar' ? '✅ مفعّل (إظهار)' : '✅ Aktif'}</option>
+                                  <option value="disabled">{lang === 'ar' ? '⛔ ملغى (إخفاء)' : '⛔ Kapalı'}</option>
+                                </select>
                               ) : (
                                 <input
                                   ref={cellInputRef}
@@ -4524,7 +5841,7 @@ export const AdminProductsExcelSheet: React.FC<AdminProductsExcelSheetProps> = (
                               >
                                 {col.key === 'subCatName' ? (
                                   (() => {
-                                    const liveTreeCat = CATEGORIES.find((c) => c.id === row._catId);
+                                    const liveTreeCat = categoryByIdMap.get(row._catId);
                                     const segments = (cellVal || '').split(/\s*[,،]\s*/).filter(Boolean);
                                     const primarySeg = segments[0] || '';
                                     const primaryParts = primarySeg.split('>').map((s) => s.trim()).filter(Boolean);
@@ -4779,6 +6096,99 @@ export const AdminProductsExcelSheet: React.FC<AdminProductsExcelSheetProps> = (
                                       />
                                     </label>
                                   </div>
+                                ) : col.key === 'fieldInstallMode' ? (
+                                  row._kind === 'variant' ? (
+                                    <span className="text-[10px] text-slate-400 font-semibold truncate">
+                                      — {lang === 'ar' ? 'يتبع الأب' : 'Ana ürün'}
+                                    </span>
+                                  ) : (
+                                    (() => {
+                                      const rawMode = parseFieldInstallModeValue(cellVal) || 'auto';
+                                      const effOn = resolveEffectiveFieldInstallEnabled({
+                                        id: row._productId,
+                                        sku: row.sku,
+                                        catId: row._catId,
+                                        nameAr: row.nameAr,
+                                        nameTr: row.nameTr,
+                                        subCatName: row.subCatName,
+                                        descAr: row.descAr,
+                                        ebat: row.ebat,
+                                        unitNote: row.unitNote,
+                                        fieldInstallMode: rawMode,
+                                      });
+                                      return (
+                                        <div className="flex items-center justify-between gap-1 w-full min-w-0">
+                                          <button
+                                            type="button"
+                                            onMouseDown={(e) => e.stopPropagation()}
+                                            onClick={(e) => {
+                                              e.stopPropagation();
+                                              applyCellUpdate(row._uid, 'fieldInstallMode', effOn ? 'disabled' : 'enabled');
+                                            }}
+                                            title={
+                                              lang === 'ar'
+                                                ? 'انقر للتبديل المباشر بين تفعيل وإلغاء خدمة التركيب الميداني لهذا المنتج'
+                                                : 'Yerinde montaj hizmetini aç/kapat'
+                                            }
+                                            className={`px-2 py-0.5 rounded-md border text-[10px] font-black flex items-center gap-1 cursor-pointer transition truncate ${
+                                              effOn
+                                                ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-300'
+                                                : 'bg-slate-100 hover:bg-rose-50 text-slate-600 hover:text-rose-700 border-slate-300'
+                                            }`}
+                                          >
+                                            <i className={`fas ${effOn ? 'fa-tools text-emerald-600' : 'fa-ban text-slate-400'} text-[9px]`}></i>
+                                            <span className="truncate">
+                                              {effOn
+                                                ? rawMode === 'auto'
+                                                  ? (lang === 'ar' ? 'مفعّل (تلقائي)' : 'Açık (Oto)')
+                                                  : (lang === 'ar' ? 'مفعّل ✓' : 'Aktif ✓')
+                                                : rawMode === 'auto'
+                                                ? (lang === 'ar' ? 'ملغى (تلقائي)' : 'Kapalı (Oto)')
+                                                : (lang === 'ar' ? 'ملغى ✕' : 'Kapalı ✕')}
+                                            </span>
+                                          </button>
+                                          {rawMode !== 'auto' && (
+                                            <button
+                                              type="button"
+                                              onMouseDown={(e) => e.stopPropagation()}
+                                              onClick={(e) => {
+                                                e.stopPropagation();
+                                                applyCellUpdate(row._uid, 'fieldInstallMode', 'auto');
+                                              }}
+                                              title={lang === 'ar' ? 'إرجاع للوضع التلقائي' : 'Otomatiğe döndür'}
+                                              className="w-5 h-5 rounded bg-slate-100 hover:bg-slate-200 text-slate-500 flex items-center justify-center text-[9px] shrink-0 cursor-pointer transition"
+                                            >
+                                              <i className="fas fa-rotate-left"></i>
+                                            </button>
+                                          )}
+                                        </div>
+                                      );
+                                    })()
+                                  )
+                                ) : col.key === 'supplierUrl' ? (
+                                  (() => {
+                                    const safeUrl = sanitizeExternalSupplierUrl(cellVal);
+                                    return safeUrl ? (
+                                      <div className="flex items-center gap-1.5 w-full min-w-0 justify-between">
+                                        <span dir="ltr" className="truncate text-[11px] font-mono text-emerald-700">
+                                          {cellVal}
+                                        </span>
+                                        <a
+                                          href={safeUrl}
+                                          target="_blank"
+                                          rel="noopener noreferrer"
+                                          onMouseDown={(e) => e.stopPropagation()}
+                                          onClick={(e) => e.stopPropagation()}
+                                          title={lang === 'ar' ? 'فتح رابط المورد' : 'Tedarikçi Linkini Aç'}
+                                          className="w-5 h-5 rounded bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 flex items-center justify-center text-[9px] shrink-0"
+                                        >
+                                          <i className="fas fa-external-link-alt"></i>
+                                        </a>
+                                      </div>
+                                    ) : (
+                                      <span dir="auto" className={wrapText ? 'block w-full' : 'truncate block w-full'}>{cellVal}</span>
+                                    );
+                                  })()
                                 ) : (
                                   <span dir="auto" className={wrapText ? 'block w-full' : 'truncate block w-full'}>{cellVal}</span>
                                 )}
@@ -4834,6 +6244,8 @@ export const AdminProductsExcelSheet: React.FC<AdminProductsExcelSheetProps> = (
               )}
             </tbody>
           </table>
+            )}
+          />
         </div>
       </div>
 
@@ -5022,7 +6434,138 @@ export const AdminProductsExcelSheet: React.FC<AdminProductsExcelSheetProps> = (
             onOpenTreeGuide={() => setShowTreeFolderGuideModal(true)}
           />
         )}
+        {/* Interactive Before / After Catalog Fix Reviewer Modal (mounted ONLY when open) */}
+        {showFixReviewerModal && (
+          <AdminCatalogFixReviewerModal
+            isOpen={showFixReviewerModal}
+            onClose={() => setShowFixReviewerModal(false)}
+            lang={lang}
+            products={effectiveProductsForReviewer}
+            precomputedAudit={catalogAuditSummary}
+            initialTab={fixReviewerInitialTab}
+            onApplyFixesToSheet={handleApplyReviewerFixes}
+            onJumpToProductRow={handleJumpToProductRowById}
+          />
+        )}
+
+        {/* Pre-Save Summary Confirmation Modal before writing approved edits to Firebase */}
+        {showPreSaveConfirmModal && (() => {
+          const origById = new Map<string, Product>(products.map((p) => [p.id, p]));
+          const dirtyRows = rows.filter((r) => (r._dirty || r._isNew) && r._kind !== 'category_header' && !r._deleted);
+          const affectedProductIds = new Set<string>(dirtyRows.map((r) => r._productId || r._uid));
+          let priceChangedCount = 0;
+          let imageChangedCount = 0;
+          for (const r of dirtyRows) {
+            const origP = origById.get(r._productId);
+            if (!origP) continue;
+            if (r._kind === 'product') {
+              if ((strToOptionalNum(r.price) ?? 0) !== (origP.price ?? 0)) priceChangedCount++;
+              if (r.image.trim() !== resolveSheetImageCell(getProductDefaultImage(origP))) imageChangedCount++;
+            } else if (r._kind === 'variant') {
+              const origV = origP.variants?.find((v) => v.id === r._variantId || v.sku === r.sku);
+              if (origV && (strToOptionalNum(r.price) ?? 0) !== (origV.price ?? 0)) priceChangedCount++;
+            }
+          }
+          return (
+            <div
+              dir={lang === 'ar' ? 'rtl' : 'ltr'}
+              className="fixed inset-0 z-[130] bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4"
+              onClick={(e) => {
+                if (e.target === e.currentTarget) setShowPreSaveConfirmModal(false);
+              }}
+            >
+              <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-lg p-5 space-y-4 text-start">
+                <div className="flex items-center gap-3">
+                  <div className="w-11 h-11 rounded-2xl bg-emerald-100 text-emerald-700 flex items-center justify-center text-lg shrink-0">
+                    <i className="fas fa-cloud-arrow-up"></i>
+                  </div>
+                  <div>
+                    <h3 className="text-sm sm:text-base font-black text-slate-900">
+                      {lang === 'ar' ? 'ملخص قبل الحفظ النهائي في قاعدة البيانات' : 'Kaydetmeden Önce Özet'}
+                    </h3>
+                    <p className="text-xs text-slate-500">
+                      {lang === 'ar'
+                        ? 'راجع هذا الملخص السريع قبل حفظ التعديلات المعتمدة في Firebase'
+                        : 'Onayladığınız değişiklikleri Firebase veritabanına kaydetmeden önce inceleyin'}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2.5 text-xs">
+                  <div className="rounded-xl bg-slate-50 border border-slate-200 p-3">
+                    <div className="text-slate-500 font-bold">{lang === 'ar' ? 'عدد المنتجات المتأثرة' : 'Etkilenen Ürün'}</div>
+                    <div className="text-lg font-black text-slate-900 font-mono mt-0.5">{affectedProductIds.size}</div>
+                  </div>
+                  <div className="rounded-xl bg-slate-50 border border-slate-200 p-3">
+                    <div className="text-slate-500 font-bold">{lang === 'ar' ? 'عدد الصفوف المعدّلة' : 'Değişen Satır'}</div>
+                    <div className="text-lg font-black text-emerald-700 font-mono mt-0.5">{dirtyRows.length}</div>
+                  </div>
+                </div>
+
+                <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-3 space-y-1 text-xs font-bold text-emerald-950">
+                  <div>
+                    {priceChangedCount === 0
+                      ? (lang === 'ar' ? '✓ الأسعار لم تتغير أبداً (0 تعديل على الأسعار)' : '✓ Fiyatlar değişmedi')
+                      : (lang === 'ar' ? `⚠️ تم تعديل السعر في ${priceChangedCount} صف` : `⚠️ ${priceChangedCount} satırda fiyat değişti`)}
+                  </div>
+                  <div>
+                    {imageChangedCount === 0
+                      ? (lang === 'ar' ? '✓ الصور والمعرفات وبيانات الموردين لم تتغير' : '✓ Görseller ve SKU korunuyor')
+                      : (lang === 'ar' ? `ℹ️ تم تحديث رابط الصورة في ${imageChangedCount} صف` : `ℹ️ ${imageChangedCount} görsel güncellendi`)}
+                  </div>
+                  {deletedProductIds.length > 0 && (
+                    <div className="text-rose-700">
+                      {lang === 'ar' ? `⚠️ تنبيه: يوجد ${deletedProductIds.length} صف محذوف` : `⚠️ ${deletedProductIds.length} satır silinecek`}
+                    </div>
+                  )}
+                </div>
+
+                {dirtyRows.length > 0 && (
+                  <div className="rounded-xl bg-slate-50 border border-slate-200 p-3 max-h-36 overflow-y-auto space-y-1 text-[11px]">
+                    <div className="font-black text-slate-700 mb-1">
+                      {lang === 'ar' ? 'عينة من الصفوف التي سيتم حفظها:' : 'Kaydedilecek satırlar:'}
+                    </div>
+                    {dirtyRows.slice(0, 8).map((r) => (
+                      <div key={r._uid} className="flex items-center gap-2 text-slate-800 truncate">
+                        <span className="font-mono text-[10px] font-black px-1.5 py-0.2 rounded bg-slate-200 text-slate-800 shrink-0">
+                          {r.sku || r._productId}
+                        </span>
+                        <span className="truncate font-semibold">{r.nameAr}</span>
+                      </div>
+                    ))}
+                    {dirtyRows.length > 8 && (
+                      <div className="text-slate-500 font-bold pt-1">
+                        {lang === 'ar' ? `+ ${dirtyRows.length - 8} صف آخر...` : `+ ${dirtyRows.length - 8} satır daha...`}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <div className="flex items-center justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setShowPreSaveConfirmModal(false)}
+                    className="h-9 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-black cursor-pointer"
+                  >
+                    {lang === 'ar' ? 'إلغاء والعودة للجدول' : 'İptal'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowPreSaveConfirmModal(false);
+                      handleSaveSheetToDatabase(false);
+                    }}
+                    className="h-9 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black cursor-pointer shadow-xs flex items-center gap-1.5"
+                  >
+                    <i className="fas fa-check"></i>
+                    <span>{lang === 'ar' ? 'تأكيد الحفظ النهائي الآن' : 'Şimdi Kaydet'}</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          );
+        })()}
       </React.Suspense>
     </div>
   );
-};
+});

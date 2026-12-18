@@ -12,15 +12,21 @@ export const ProcessWorkflow: React.FC<{
   const isAr = lang === 'ar';
   const isEn = lang === 'en';
   const cj = siteConfig?.customerJourney || DEFAULT_SITE_CONFIG.customerJourney;
+  const journey = siteConfig?.journey;
   const contactPhone = siteConfig?.contactInfo?.phone || CONTACT_INFO.phone;
 
+  const isLegacyThreeStepPlaceholder =
+    Array.isArray(journey?.steps) &&
+    journey.steps.length === 3 &&
+    ['اختيار المنتج والمواصفات', '1. تصميم احترافي ومبتكر'].includes((journey.steps[0]?.titleAr || '').trim());
+
   const sectionHeading = isAr
-    ? (cj?.headingAr || 'كيف نعمل؟ من الفكرة إلى التسليم')
+    ? (!isLegacyThreeStepPlaceholder ? (journey?.titleAr || journey?.subtitleAr || cj?.headingAr || 'كيف نعمل؟ من الفكرة إلى التسليم') : 'كيف نعمل؟ من الفكرة إلى التسليم')
     : isEn
     ? 'How We Work: From Artwork to Delivery'
-    : (cj?.headingTr || 'Nasıl Çalışıyoruz? Fikirden Kapınıza');
+    : (!isLegacyThreeStepPlaceholder ? (journey?.titleTr || journey?.subtitleTr || cj?.headingTr || 'Nasıl Çalışıyoruz? Fikirden Kapınıza') : 'Nasıl Çalışıyoruz? Fikirden Kapınıza');
 
-  const steps = [
+  const defaultSteps = [
     {
       num: '01',
       titleAr: 'تخصيص وطلب',
@@ -59,6 +65,19 @@ export const ProcessWorkflow: React.FC<{
     },
   ];
 
+  const cmsSteps = !isLegacyThreeStepPlaceholder && Array.isArray(journey?.steps) && journey.steps.length > 0 ? journey.steps : null;
+  const steps = cmsSteps
+    ? cmsSteps.map((s, idx) => ({
+        num: String(idx + 1).padStart(2, '0'),
+        titleAr: (s.titleAr || '').replace(/^\d+\.\s*/, '').trim(),
+        titleTr: (s.titleTr || s.titleAr || '').replace(/^\d+\.\s*/, '').trim(),
+        titleEn: defaultSteps[idx]?.titleEn || (s.titleTr || s.titleAr || '').replace(/^\d+\.\s*/, '').trim(),
+        descAr: s.descAr || '',
+        descTr: s.descTr || s.descAr || '',
+        descEn: defaultSteps[idx]?.descEn || s.descTr || s.descAr || '',
+      }))
+    : defaultSteps;
+
   return (
     <section className="py-14 md:py-20 bg-white border-t border-zinc-200/80">
       <div className="w-full max-w-[1680px] mx-auto px-4 sm:px-6 lg:px-10">
@@ -72,8 +91,8 @@ export const ProcessWorkflow: React.FC<{
           </h2>
         </div>
 
-        {/* 4 Editorial Numbered Steps */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+        {/* Editorial Numbered Steps (synced with CMS Section 06) */}
+        <div className={`grid grid-cols-1 sm:grid-cols-2 ${steps.length === 3 ? 'lg:grid-cols-3' : 'lg:grid-cols-4'} gap-5`}>
           {steps.map((step) => (
             <div
               key={step.num}

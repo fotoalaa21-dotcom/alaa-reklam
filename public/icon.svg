@@ -1,58 +1,33 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
-  <defs>
-    <!-- Background Gradient -->
-    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#18181b" />
-      <stop offset="50%" stop-color="#2563eb" />
-      <stop offset="100%" stop-color="#3b82f6" />
-    </linearGradient>
-    
-    <!-- Gold Gradient for Logo -->
-    <linearGradient id="goldGrad" x1="0%" y1="100%" x2="100%" y2="0%">
-      <stop offset="0%" stop-color="#fbbf24" />
-      <stop offset="50%" stop-color="#f59e0b" />
-      <stop offset="100%" stop-color="#d97706" />
-    </linearGradient>
+  <rect width="512" height="512" rx="108" fill="#171444" />
 
-    <!-- Printing Cyan Gradient -->
-    <linearGradient id="cyanGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#06b6d4" />
-      <stop offset="100%" stop-color="#0891b2" />
-    </linearGradient>
-
-    <!-- Printing Magenta Gradient -->
-    <linearGradient id="magentaGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#ec4899" />
-      <stop offset="100%" stop-color="#db2777" />
-    </linearGradient>
-  </defs>
-
-  <!-- Smooth Rounded Base -->
-  <rect width="512" height="512" rx="112" fill="url(#bgGrad)" />
-
-  <!-- Outer Ring Design representing print registration / lens -->
-  <circle cx="256" cy="256" r="220" fill="none" stroke="#ffffff" stroke-width="8" stroke-opacity="0.15" />
-  <circle cx="256" cy="256" r="200" fill="none" stroke="#ffffff" stroke-width="2" stroke-opacity="0.1" />
-
-  <!-- CMYK-style Printing Spots/Spheres representing professional advertisement -->
-  <circle cx="120" cy="120" r="30" fill="url(#cyanGrad)" opacity="0.9" />
-  <circle cx="392" cy="120" r="30" fill="url(#magentaGrad)" opacity="0.9" />
-  <circle cx="392" cy="392" r="30" fill="url(#goldGrad)" opacity="0.9" />
-
-  <!-- Central Elegant Letter "A" representing Alaa Reklam -->
-  <!-- Designed with sharp printing cuts and premium golden ratio styling -->
-  <g transform="translate(146, 120)">
-    <!-- Main A left pillar -->
-    <path d="M 110,0 L 0,272 L 45,272 L 110,105 L 175,272 L 220,272 Z" fill="url(#goldGrad)" />
-    
-    <!-- A crossbar with customized professional print slice -->
-    <path d="M 68,190 L 152,190 L 138,150 L 82,150 Z" fill="#ffffff" />
-    
-    <!-- Inner letter crown element -->
-    <polygon points="110,35 77,115 143,115" fill="none" />
+  <!-- Official Orange & White Crown -->
+  <g transform="translate(216, 84)">
+    <polygon points="40,0 24,42 40,42" fill="#f15a24" />
+    <polygon points="40,0 56,42 40,42" fill="#ffffff" />
+    <polygon points="4,12 24,42 12,42" fill="#f15a24" />
+    <polygon points="76,12 56,42 68,42" fill="#f15a24" />
+    <rect x="12" y="46" width="56" height="9" rx="2" fill="#f15a24" />
+    <rect x="40" y="46" width="28" height="9" rx="2" fill="#ffffff" />
   </g>
 
-  <!-- Arabic Calligraphy style Lettering Accent on right side -->
-  <path d="M 230,340 C 230,310 282,310 282,340 C 282,370 230,370 230,340 Z" fill="none" stroke="#ffffff" stroke-width="4" stroke-linecap="round" opacity="0.8" />
-  <path d="M 245,340 L 267,340" stroke="#ffffff" stroke-width="6" stroke-linecap="round" />
+  <!-- Official Pixel Accents (Top Right) -->
+  <rect x="314" y="160" width="24" height="24" rx="3" fill="#ffffff" />
+  <rect x="348" y="182" width="20" height="20" rx="2" fill="#ffffff" />
+  <rect x="334" y="206" width="16" height="16" rx="2" fill="#f15a24" />
+  <rect x="372" y="200" width="16" height="16" rx="2" fill="#ffffff" />
+  <rect x="354" y="222" width="14" height="14" rx="2" fill="#ffffff" />
+
+  <!-- Official Geometric Stylized "A" -->
+  <!-- Left Orange Pillar -->
+  <polygon points="222,152 128,376 178,376 244,218" fill="#f15a24" />
+  <polygon points="128,376 178,376 196,332 152,332" fill="#ffffff" />
+  <!-- Right White Pillar -->
+  <polygon points="222,152 290,152 368,348 320,372 256,218" fill="#ffffff" />
+  <!-- Inner Orange Triangle -->
+  <polygon points="256,258 198,366 312,366" fill="#f15a24" />
+  <polygon points="256,258 228,312 256,312" fill="#ffffff" />
+
+  <!-- Brand Wordmark -->
+  <text x="256" y="438" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="36" font-weight="700" letter-spacing="7" fill="#ffffff">ALAA REKLAM<tspan fill="#f15a24">.</tspan></text>
 </svg>

@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { formatOrderId } from '../utils/orderUtils';
-import defaultPrintFallbackImg from '../src/assets/images/portfolio_corporate_offset_print_1796293618848.jpg';
+const defaultPrintFallbackImg = 'https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/alaa_reklam/site_assets/portfolio-offset-print.png';
 import { auth } from '../firebase';
 import { authFetch } from '../utils/authFetch';
 import { Lang, Order, OrderStatus, CartItem, PaymentStatus, User, TokenizedPaymentMethod, SupportMessage, Complaint } from '../types';
@@ -41,6 +41,7 @@ import { requestFCMPermission, sendOfferFCMNotification } from '../fcm';
 import { getProductDefaultImage } from '../utils/productImageHelper';
 import { playStatusUpdateSound } from '../utils/sound';
 import { checkRateLimit, resetRateLimit, LOGIN_RATE_LIMIT_CONFIG } from '../utils/rateLimiter';
+import { triggerSignupSuccessModal, setSignupPendingState } from '../utils/actionPopup';
 
 const LiveTrackingMap = React.lazy(() => import('./LiveTrackingMap'));
 const TaxInvoiceModal = React.lazy(() => import('./TaxInvoiceModal').then(m => ({ default: m.TaxInvoiceModal })));
@@ -67,6 +68,7 @@ interface ProfilePageProps {
   setPage: (p: string) => void;
   currentUser: User | null;
   setCurrentUser: (u: User | null) => void;
+  onLoginSuccess?: (user: User) => void;
   favorites?: string[];
   toggleFavorite?: (id: string) => void;
   addToCart?: (item: any) => void;
@@ -330,6 +332,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
   setPage, 
   currentUser, 
   setCurrentUser,
+  onLoginSuccess,
   favorites = [],
   toggleFavorite,
   addToCart,
@@ -430,6 +433,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
         `👤 تم تسجيل الدخول عبر Google باسم: ${loggedUser.name}`,
         `👤 Google ile giriş yapıldı: ${loggedUser.name}`
       );
+      onLoginSuccess?.(loggedUser);
     } catch (err: any) {
       console.error(err);
       if (err?.code !== 'auth/popup-closed-by-user' && err?.code !== 'auth/cancelled-popup-request') {
@@ -1670,6 +1674,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
         `👤 تم تسجيل الدخول باسم: ${loggedUser.name}`,
         `👤 Giriş yapıldı: ${loggedUser.name}`
       );
+      onLoginSuccess?.(loggedUser);
     } catch (err: any) {
       console.error(err);
       let errorMsg = lang === 'ar' 
@@ -2295,6 +2300,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
     }
 
     try {
+      setSignupPendingState(true);
       // Call Firebase Auth sign up
       const newUser = await signUpWithAuth(
         signupName.trim(),
@@ -2327,10 +2333,9 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
       setSignupCitySearch('');
       setSignupDistrictSearch('');
 
-      addToast(
-        `🎉 مرحباً بك في عائلتنا، ${newUser.name}!`,
-        `🎉 Ailemize hoş geldiniz, ${newUser.name}!`
-      );
+      // Trigger celebratory welcome modal + 3-second confetti burst
+      triggerSignupSuccessModal();
+      onLoginSuccess?.(newUser);
     } catch (err: any) {
       console.error(err);
       let errorMsg = lang === 'ar' ? 'حدث خطأ أثناء إنشاء الحساب. يرجى المحاولة مجدداً.' : 'Hesap oluşturulurken bir hata oluştu. Lütfen tekrar deneyin.';
@@ -2343,6 +2348,7 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
       }
       setAuthError(errorMsg);
     } finally {
+      setSignupPendingState(false);
       setIsAuthLoading(false);
     }
   };
@@ -5712,14 +5718,14 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                                   ))}
                                 </div>
 
-                                {order.proofDesignUrl && (
+                                {order.proofDesignUrl && /^https?:\/\//i.test(order.proofDesignUrl.trim()) && (
                                   <div className="bg-amber-50 border border-amber-200 rounded-xl p-2.5 flex items-center justify-between gap-2">
                                     <span className="text-[11px] font-bold text-amber-900">
                                       {lang === 'ar' ? '🎨 بروفا التصميم بانتظار اعتمادك:' : '🎨 Tasarım Onayınızı Bekliyor:'}
                                     </span>
                                     <div className="flex items-center gap-2">
                                       <a
-                                        href={order.proofDesignUrl}
+                                        href={order.proofDesignUrl.trim()}
                                         target="_blank"
                                         rel="noopener noreferrer"
                                         className="bg-amber-600 hover:bg-amber-700 text-white font-bold text-[10px] py-1 px-2.5 rounded-lg"
@@ -7771,10 +7777,10 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                           {item.note}
                         </p>
                       )}
-                      {item.fileUrl && (
+                      {item.fileUrl && /^https?:\/\//i.test(item.fileUrl.trim()) && (
                         <div className="pt-1 text-start">
                           <a 
-                            href={item.fileUrl} 
+                            href={item.fileUrl.trim()} 
                             target="_blank" 
                             rel="noopener noreferrer"
                             className="inline-flex items-center gap-1.5 text-[11px] font-black text-indigo-600 bg-indigo-50 hover:bg-indigo-100 p-1.5 rounded-md transition text-start"

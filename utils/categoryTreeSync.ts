@@ -226,10 +226,12 @@ export function applyDynamicCategoriesToRuntime(
         if (override.icon) target.icon = override.icon;
 
         // Prevent stale pre-8-umbrella overrides from pulling Cat 24 (Photography -> Umbrella 8)
-        // or Cat 26 (Field Installation -> Umbrella 1) back into Umbrella 7
-        const isStaleUmbrella7Override =
-          override.umbrellaId === 7 && (catId === 24 || catId === 26);
-        if (override.umbrellaId && !isStaleUmbrella7Override && override.umbrellaId !== target.umbrellaId) {
+        // or Cat 26 (Field Installation -> Umbrella 1) back into Umbrella 7,
+        // and prevent stale Umbrella 5 overrides from pulling Cat 45 (Ramadan -> Umbrella 6)
+        const isStaleUmbrellaOverride =
+          (override.umbrellaId === 7 && (catId === 24 || catId === 26)) ||
+          (override.umbrellaId === 5 && catId === 45);
+        if (override.umbrellaId && !isStaleUmbrellaOverride && override.umbrellaId !== target.umbrellaId) {
           const oldUmb = OFFICIAL_UMBRELLAS.find((u) => u.umbrellaId === target.umbrellaId);
           if (oldUmb) {
             oldUmb.catIds = oldUmb.catIds.filter((id) => id !== catId);

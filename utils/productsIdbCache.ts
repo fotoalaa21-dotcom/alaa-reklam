@@ -3,7 +3,7 @@ import { Product } from '../types';
 const IDB_NAME = 'AlaaReklamCatalogDB';
 const IDB_VERSION = 1;
 const STORE_NAME = 'catalog';
-const PRODUCTS_KEY = 'products_v1';
+const PRODUCTS_KEY = 'products_v3';
 
 interface CachedCatalogRecord {
   key: string;

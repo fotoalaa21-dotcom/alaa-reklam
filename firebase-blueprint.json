@@ -129,7 +129,7 @@
     },
     "ReviewReport": {
       "title": "ReviewReport",
-      "description": "User-submitted moderation report for an offensive, spam, or misleading product review",
+      "description": "User-submitted moderation report for an offensive, spam, or misleading product review (created via server Admin SDK)",
       "type": "object",
       "properties": {
         "reviewId": { "type": "string", "maxLength": 128, "description": "Identifier of the reported review" },
@@ -143,6 +143,21 @@
         "createdAt": { "type": "string", "maxLength": 64, "description": "ISO timestamp when report was submitted" }
       },
       "required": ["reviewId", "productId", "reason", "status", "createdAt"]
+    },
+    "ManagerQuestion": {
+      "title": "ManagerQuestion",
+      "description": "Product manager question submitted through rate-limited server endpoint",
+      "type": "object",
+      "properties": {
+        "productId": { "type": "string", "maxLength": 100, "description": "Associated product ID" },
+        "productName": { "type": "string", "maxLength": 300, "description": "Product display name" },
+        "question": { "type": "string", "maxLength": 2000, "description": "Customer question text" },
+        "userEmail": { "type": "string", "maxLength": 320, "description": "Reporter email or guest label" },
+        "userName": { "type": "string", "maxLength": 200, "description": "Reporter display name" },
+        "userId": { "type": "string", "maxLength": 128, "description": "Verified Firebase Auth UID if signed in" },
+        "createdAt": { "type": "string", "maxLength": 64, "description": "ISO timestamp when question was submitted" }
+      },
+      "required": ["productId", "question", "createdAt"]
     }
   },
   "firestore": {
@@ -168,7 +183,17 @@
     },
     "/review_reports/{reportId}": {
       "schema": "ReviewReport",
-      "description": "User-submitted reports on product reviews for staff moderation"
+      "description": "User-submitted reports on product reviews for staff moderation (server-only create)"
+    },
+    "/manager_questions/{questionId}": {
+      "schema": "ManagerQuestion",
+      "description": "Product Q&A submissions created strictly by server Admin SDK"
+    },
+    "/spin_wheel_locks/{lockId}": {
+      "description": "Deterministic transactional concurrency locks for spin wheel claims (server-only)"
+    },
+    "/admin_login_fingerprints/{fingerprintId}": {
+      "description": "Hashed IP+User-Agent fingerprints for super_admin 30-day security alerting (server-only)"
     },
     "/carts/{userId}": {
       "description": "Persistent user shopping carts"
@@ -190,6 +215,9 @@
     },
     "/settings/{docId}": {
       "description": "Public storefront keys/settings and isolated server/admin vaults"
+    },
+    "/settings/supplierCosts": {
+      "description": "Consolidated map of confidential product supplier and wholesale costs (1 read instead of ~220 reads; auto-sharded into /settings/supplierCosts_N if approaching 800KB; strictly super_admin/finance/accountant)"
     },
     "/admin_settings/{docId}": {
       "description": "Category overrides and Super Admin subsite sync configuration"

@@ -1,7 +1,7 @@
 import { spawn, ChildProcess } from 'child_process';
 import path from 'path';
 import fs from 'fs';
-import { cleanNumericPrice, validateProductExcelRows } from '../utils/excelProductSync';
+import { cleanNumericPrice, validateProductExcelRows } from '../utils/excelProductValidation';
 
 const TEST_PORT = 3099;
 const BASE_URL = `http://127.0.0.1:${TEST_PORT}`;
@@ -311,16 +311,33 @@ async function runSmokeTests() {
 
     // 4. Observability, Health, Request-ID & Auth Boundary Integration Checks
     const healthRes = await fetch(`${BASE_URL}/api/health`);
-    const healthJson: any = await healthRes.json().catch(() => ({}));
+    const healthRawText = await healthRes.text();
+    let healthJson: any = {};
+    try {
+      healthJson = JSON.parse(healthRawText);
+    } catch (_) {}
     const reqIdHeader = healthRes.headers.get('x-request-id') || '';
-    assertCheck(
-      'GET /api/health returns 200 with uptimeSec, release, timestamp, and X-Request-Id header',
+    const isHealthy200 =
       healthRes.status === 200 &&
-        healthJson.status === 'ok' &&
+      healthJson.status === 'ok' &&
+      healthJson.firestore === 'ok';
+    const isDegraded503 =
+      healthRes.status === 503 &&
+      healthJson.status === 'degraded' &&
+      healthJson.firestore === 'denied';
+    const hasLeakedHealthDetails =
+      'error' in healthJson ||
+      'stack' in healthJson ||
+      /private_key|apiKey|GEMINI_API_KEY|\/app\/applet/i.test(healthRawText);
+    assertCheck(
+      'GET /api/health returns 200 (ok) or 503 (degraded) cleanly with uptimeSec, release, timestamp, X-Request-Id, and zero internal leaks',
+      (isHealthy200 || isDegraded503) &&
+        !hasLeakedHealthDetails &&
         typeof healthJson.uptimeSec === 'number' &&
         typeof healthJson.release === 'string' &&
+        typeof healthJson.timestamp === 'string' &&
         reqIdHeader.length >= 4,
-      `status=${healthRes.status}, body=${JSON.stringify(healthJson)}, x-request-id=${reqIdHeader}`
+      `status=${healthRes.status}, body=${healthRawText}, x-request-id=${reqIdHeader}`
     );
 
     const unauthObsRes = await fetch(`${BASE_URL}/api/admin/observability`);

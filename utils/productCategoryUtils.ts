@@ -252,6 +252,15 @@ export const inferCategoryIdFromSubCat = (subCatName?: string): number | null =>
     return 12;
   }
   if (
+    primaryFullLower.includes('مستلزمات وهدايا رمضان') ||
+    primaryFullLower.includes('هدايا رمضان') ||
+    primaryFullLower.includes('مستلزمات رمضان') ||
+    primaryFullLower.includes('ramazan') ||
+    primaryFullLower.includes('رمضان')
+  ) {
+    return 45;
+  }
+  if (
     primaryFullLower.includes('الأكياس والحقائب المطبوعة') ||
     primaryFullLower.includes('أكياس وحقائب الكرتون') ||
     primaryFullLower.includes('أكياس المتجر الورقية والقماشية والنايلون')

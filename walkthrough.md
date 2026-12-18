@@ -1,97 +1,123 @@
 # Security Summary
 
-**Reviewed Files**: 14  
-**Issues Resolved**: 4 (plus 2 manual / transitive follow-up items noted below)
+**Reviewed Files**: 22  
+**Issues Resolved**: 6 (plus 2 manual / transitive follow-up items noted below)
 
 ### Issues Resolved
 | Area | File | Line | What Was Happening | Impact | Status | How It Was Fixed |
 |---|---|---|---|---|---|---|
-| Overly Permissive Client Error Log Rule | `firestore.rules` | 323 | Any signed-in user could create documents in `system_logs` with arbitrary field names, unvalidated log types, unbounded metadata maps, or unvalidated document IDs. | Medium | Fixed | Added document ID format validation (`isValidId(logId)`), a strict `keys().hasOnly(...)` field allowlist, allowed log `type` values, field length limits, `resolved == false` enforcement, and `userId` ownership binding for non-staff submissions. |
-| Secret & Token Exposure in Error Logs | `utils/observability.ts` | 77 | Free-form error messages or Firebase failure strings containing Bearer tokens, JWTs, API keys, Telegram bot tokens, or `?key=`/`?token=` query strings could be persisted into the error log buffer. | High | Fixed | Added `sanitizeLogMessage` and wired it into `redactSensitiveData`, `recordApiRequest`, `recordServerOrFirebaseError`, and `recordClientError` so credentials and sensitive query parameters are automatically masked before storage or display. |
-| API Vault Key Status Mismatch | `components/AdminMasterSystemSettings.tsx` | 619 | The admin vault panel checked non-existent camelCase property names against the `UPPER_SNAKE_CASE` object returned by `/api/admin/api-vault-status`, hiding real active key states (`Configured`) and risking accidental overwrites. | Medium | Fixed | Aligned all secret key checks and save payloads with exact server `UPPER_SNAKE_CASE` keys while keeping raw secrets exclusively on the server and exposing only masked `••••last4` indicators to Super Admins. |
-| Receipt Print Popup Window | `components/AdminMasterSystemSettings.tsx` | 247 | The printer test receipt used `window.open` with a new browser window, which triggers popup blockers inside embedded frames and carries opener risks. | Low | Fixed | Replaced `window.open` with a sandboxed hidden `iframe` print flow while keeping dynamic shop header/footer fields HTML-escaped via `escapeHtml`. |
-| Transitive Runtime Dependencies | `package.json` | 1 | Production dependency audit (`npm audit --omit=dev`) flagged 10 transitive advisories (6 moderate, 4 high, 0 critical) inside `@firebase/firestore`, `@grpc/grpc-js`, `gaxios`, and `google-gax`, whose automated fix would force a breaking Firebase v9 downgrade. | Medium | Needs Follow-Up | Retained current stable Firebase SDK v12 compatibility without a breaking downgrade; plan a scheduled upstream minor/patch upgrade when `@firebase/firestore` and `firebase-admin` publish non-breaking patched transitive resolutions. |
-| External Vault Key Rotation & Rules Deploy | `firestore.rules` | 1 | Hardened rules and vault isolation are ready in source files and must be deployed to the live Firebase project; any API credentials entered prior to vault isolation should be rotated from provider consoles. | Medium | Needs Follow-Up | Deploy the updated `firestore.rules` to the live project and rotate any pre-existing external provider keys when convenient. |
+| Static Brotli Path Resolution | `server.ts` | 748 | The pre-compressed `.br` static middleware joined `req.path` into `dist/` without explicit normalized boundary verification and appended `.br` after query strings. | Medium | Fixed | Added `..` / null-byte rejection, `path.resolve` confinement inside `dist/`, and query-preserving pathname rewriting. |
+| Email Unsubscribe Auth Fallback | `server.ts` | 16870 | On `POST /api/unsubscribe`, a signed-in Bearer token lacking a verified email could skip the signed-token check and unsubscribe an arbitrary email passed in the request body. | High | Fixed | Required a verified `decoded.email` whenever Bearer authentication is used; otherwise returns HTTP 403. |
+| Outbound Fetch URL & Redirect Validation | `server.ts` | 6213, 13485 | `handleSheetsSync` followed arbitrary redirects without a timeout, and `/api/ai/generate-portfolio-copy` validated Cloudinary URLs with a prefix regex instead of full URL parsing and redirect blocking. | Medium | Fixed | Added `new URL(...)` strict protocol/hostname/credential validation, manual Google-host redirect verification, `redirect: 'error'` on Cloudinary fetches, and 8-second request timeouts. |
+| Review Notification Flooding & Formatting | `server.ts` | 14980 | `POST /api/notify-review-pending` lacked a dedicated per-user rate limit and passed unescaped user fields into Telegram Markdown alerts. | Medium | Fixed | Attached `contactFormRateLimiter` and escaped Markdown control characters on dynamic review fields. |
+| Unsafe External Link Schemes | `components/AdminProductionHub.tsx`, `components/ProfilePage.tsx` | 270, 5715, 7772 | Order attachment and design-proof URLs from Firestore were rendered directly into `<a href={...}>` without verifying `http://` or `https://` schemes. | Medium | Fixed | Added explicit `^https?:\/\/` protocol validation before rendering clickable attachment and design-proof links. |
+| Backup Path Confinement | `server.ts` | 5544 | Backup download, delete, and restore handlers sanitized IDs with a regex but did not enforce an explicit normalized directory boundary check. | Low | Fixed | Added `path.resolve` + `startsWith(backupsRoot + path.sep)` confinement checks across all backup file operations. |
+| Transitive Runtime Dependencies | `package.json` | 1 | `npm audit` flags 11 transitive advisories (7 moderate, 4 high, 0 critical) inside `@firebase/firestore`, `@grpc/grpc-js`, `gaxios`, `glob`, `minimatch`, `protobufjs`, `rimraf`, and `uuid`; the automated fix requires a breaking `firebase` v13 major jump. | Medium | Needs Follow-Up | Kept stable Firebase v12 compatibility without breaking runtime auth/Firestore APIs; upgrade `firebase` and `firebase-admin` in a dedicated SDK migration window. |
+| External Vault Key Rotation & Rules Deploy | `firestore.rules` | 1 | Security rules are hardened in source and should be reviewed and deployed to Firebase; pre-existing provider keys should be periodically rotated. | Low | Needs Follow-Up | Review and deploy `firestore.rules` to Firebase and rotate provider keys periodically from their dashboards. |
 
 ### Safeguards Verified
 | Area | File | How It's Protected |
 |---|---|---|
-| API Vault & Secret Boundaries | `server.ts` | Private keys (`GEMINI_API_KEY`, payment secrets, `TELEGRAM_BOT_TOKEN`, `WHATSAPP_BUSINESS_TOKEN`) stay strictly inside server `process.env` / `settings/api_vault`, which denies all client Firestore read/write access; admin status endpoints return masked `••••last4` values only to verified Super Admins. |
-| Client & Migration Export Isolation | `components/AdminMigrationReadiness.tsx` | The external hosting readiness screen exports only service inventory metadata and public `.env` variable names—never raw secret values or credentials. |
-| Input Validation & Rate Limiting on Error Logging | `server.ts` | `/api/log-error` enforces `logErrorRateLimiter`, strict JSON object checks, a 20 KB payload ceiling, field length truncation, query stripping on page paths, and credential redaction before persisting to `server/data/system_error_logs.json`. |
-| HTML & Template Escaping | `components/AdminMasterSystemSettings.tsx` | Printable receipt fields (`headerTitle`, `footerText`, `contactWhatsapp`) are escaped with `escapeHtml` and formatted using Latin-digit date utilities before rendering into the hidden print frame. |
-| Role-Based Access Control | `firestore.rules` | Protected administrative documents (`system_logs`, `settings/api_vault`, `settings/admin_security`, `settings/financial_secrets`, `admin_settings/subsite_sync`) enforce strict role checks or complete client denial. |
+| API Keys & Secret Boundaries | `server.ts`, `firestore.rules` | Private keys (`GEMINI_API_KEY`, payment secrets, `TELEGRAM_BOT_TOKEN`, `RESEND_API_KEY`) stay strictly server-side in `process.env` / `settings/api_vault` with client Firestore reads/writes denied. |
+| Role-Based Access Control | `firestore.rules`, `storage.rules`, `server.ts` | Admin endpoints enforce verified Firebase ID tokens and role allowlists (`requireSuperAdmin`, `requireRoles`); public settings scrub all secrets and supplier wholesale costs. |
+| Server-Authoritative Pricing & Payments | `server.ts`, `utils/priceSecurity.ts` | Order totals, discounts, shipping, and refunds are recalculated server-side from catalog records; payment webhooks verify provider signatures, amounts, currencies, and idempotency. |
+| Cloud-Only Media Storage & Clean Assets | `server.ts`, `components/AdminProjectImagesArchiver.tsx` | Redundant local catalog images were removed (all verified live on Cloudinary CDN); upload/AI image endpoints now write directly to Cloudinary without duplicating files locally, and Google Drive archival can fetch blobs from Cloudinary when local copies are absent. |
+| Print & Receipt Output Safety | `components/AdminProductionHub.tsx`, `components/AdminDashboard.tsx` | Dynamic order and receipt fields are escaped via `escapeHtml` before rendering printable HTML. |
 
 ---
 
 ## PoC Verification
 
-### 1. Arbitrary Fields & User Impersonation in `system_logs`
+### 1. Email Unsubscribe Authorization Bypass
 #### Summary
 | Field | Value |
 |---|---|
-| Issue Type | Insufficient Database Schema & Ownership Validation |
-| Impact | Medium |
-| Affected File | `firestore.rules:323` |
-| Test Scenario | A signed-in non-staff user attempts to create `system_logs/../../evil` or `system_logs/err_test_1` containing `userId: "victim_uid"`, `resolved: true`, or an unapproved field `extraAdminFlag: true`. |
-
-#### How It Was Fixed
-Restricted non-staff `create` operations on `match /system_logs/{logId}` to valid document IDs (`isValidId`), a 16-key allowlist (`keys().hasOnly(...)`), allowlisted `type` values, bounded string/map sizes, `resolved == false`, and `userId == request.auth.uid` (or `null`).
-
-#### Step-by-Step Trace
-| Step | What Happens in the Code | Outcome |
-|---|---|---|
-| 1 | Client sends `setDoc` to `/system_logs/..%2Fevil` or with extra property `extraAdminFlag: true` or forged `userId` | Request reaches Firestore security rules evaluator |
-| 2 | Evaluates `isValidId(logId)` at `firestore.rules:325`, `keys().hasOnly(...)` at `firestore.rules:329`, and `userId == request.auth.uid` at `firestore.rules:352` | Any invalid ID, extra key, `resolved: true`, or mismatched `userId` evaluates to `false` |
-| 3 | Firestore denies the write before document persistence | **Handled Safely** |
-
-#### Conclusion
-**Fix Verified** - Verified by static rule assertions in `scripts/test-security-hardening.ts`; signed-in customers can no longer inject arbitrary fields, spoof another user's ID, or pre-mark logs as resolved.
-
----
-
-### 2. Credential & Token Leakage in Server / Firebase Error Logs
-#### Summary
-| Field | Value |
-|---|---|
-| Issue Type | Sensitive Data Exposure in Logs |
+| Issue Type | Missing Verified Email Check on Authenticated Preference Endpoint |
 | Impact | High |
-| Affected File | `utils/observability.ts:77` |
-| Test Scenario | An error string containing `Bearer eyJ...`, `key=AIzaSy...`, `sk_live_...`, or `123456789:AAH...` arrives via a failed external request, Firebase Admin error, or `POST /api/log-error`. |
+| Affected File | `server.ts:16870` |
+| Test Scenario | A caller sends `POST /api/unsubscribe` with a valid Firebase Bearer token that has no verified email (e.g., anonymous/phone auth) and body `{ "email": "victim@example.com", "action": "unsubscribe" }`. |
 
 #### How It Was Fixed
-Implemented `sanitizeLogMessage` in `utils/observability.ts` to detect and mask Bearer credentials, JWT tokens, Google API keys, payment secret prefixes, Telegram bot tokens, and sensitive query string parameters across both structured JSON logs and persisted recent error entries.
+When a Bearer token is supplied, the handler now requires `decoded?.email` to be present and not marked unverified (`decoded.email_verified !== false`), returning HTTP `403` before touching `unsubscribedEmailsSet`.
 
 #### Step-by-Step Trace
 | Step | What Happens in the Code | Outcome |
 |---|---|---|
-| 1 | Error payload enters `POST /api/log-error` (`server.ts:9263`) or server error hooks (`server.ts:153`) | Enforces size/rate limits and passes message to `observabilityStore` |
-| 2 | Calls `sanitizeLogMessage(...)` (`utils/observability.ts:77`) inside `recordServerOrFirebaseError` (`utils/observability.ts:423`) and `recordClientError` (`utils/observability.ts:455`) | Matches token, key, and query-param patterns and replaces values with `[REDACTED]` markers |
-| 3 | Writes redacted object to `server/data/system_error_logs.json` and returns redacted summary to `/api/admin/observability` | **Handled Safely** |
+| 1 | Request arrives at `POST /api/unsubscribe` (`server.ts:16863`) with Bearer token and victim body email | Enters Bearer verification branch (`server.ts:16870`) |
+| 2 | `adminAuth.verifyIdToken(idToken)` returns decoded token without verified email | Guard at `server.ts:16873` evaluates `(!decoded?.email \|\| decoded.email_verified === false)` as `true` |
+| 3 | Server responds with HTTP `403` and does not modify `unsubscribedEmailsSet` | **Handled Safely** |
 
 #### Conclusion
-**Fix Verified** - Verified via automated unit tests in `scripts/test-observability.ts`; raw API keys, JWTs, Bearer headers, and Telegram tokens are stripped before disk persistence or admin log rendering.
+**Fix Verified** - An authenticated token without a verified email can no longer bypass signed-token validation to alter another user's email subscription state.
 
 ---
 
-### 3. Safe Receipt Printing Without Popup Windows (`window.open`)
+### 2. Static Brotli Path Confinement
 #### Summary
 | Field | Value |
 |---|---|
-| Issue Type | Unsafe Window Creation & Dynamic Print HTML |
-| Impact | Low |
-| Affected File | `components/AdminMasterSystemSettings.tsx:247` |
-| Test Scenario | An administrator triggers a test receipt print when custom receipt headers or WhatsApp strings contain HTML characters (`<script>`). |
+| Issue Type | Unbounded Filesystem Path Resolution |
+| Impact | Medium |
+| Affected File | `server.ts:748` |
+| Test Scenario | A production request arrives with `Accept-Encoding: br` and a crafted path such as `/../../secret.json` or `/assets/app.js?v=123`. |
 
 #### How It Was Fixed
-Replaced `window.open('', '_blank')` with a hidden same-origin `iframe` removed immediately after printing, and wrapped dynamic receipt text fields in `escapeHtml(...)`.
+Added explicit rejection of `..` and null bytes, normalized the target with `path.resolve(distRoot, relativeReqPath + '.br')`, enforced `candidateBrPath.startsWith(distRoot + path.sep)`, and updated `req.url` while preserving query parameters.
 
 #### Step-by-Step Trace
 | Step | What Happens in the Code | Outcome |
 |---|---|---|
-| 1 | User clicks the printer test button (`handleTestPrintReceipt` at `components/AdminMasterSystemSettings.tsx:184`) | Reads receipt header, footer, and WhatsApp values |
-| 2 | Escapes every dynamic string via `escapeHtml(...)` (`components/AdminMasterSystemSettings.tsx:184-194`) and writes HTML to a hidden `iframe` (`components/AdminMasterSystemSettings.tsx:247`) | No new browser window or opener reference is opened, and HTML entities are neutralized |
-| 3 | Triggers `iframe.contentWindow.print()` and removes the temporary frame | **Handled Safely** |
+| 1 | Request enters compression middleware (`server.ts:739`) with traversal segments | Fails `!req.path.includes('..')` check at `server.ts:747` |
+| 2 | Any normalized path is further resolved against `distRoot` (`server.ts:750-753`) | Verified with `candidateBrPath.startsWith(distRoot + path.sep)` |
+| 3 | Traversal attempt is skipped and never reaches `fs.existsSync` outside `dist/` | **Handled Safely** |
 
 #### Conclusion
-**Fix Verified** - Verified by inspection and compilation; receipt printing works inside embedded frames without popup windows or HTML injection risks.
+**Fix Verified** - Brotli lookup is strictly confined to `dist/` and safely preserves query strings on valid static asset requests.
+
+---
+
+### 3. Outbound Fetch URL & Redirect Hardening
+#### Summary
+| Field | Value |
+|---|---|
+| Issue Type | Permissive Outbound Request & Redirect Handling |
+| Impact | Medium |
+| Affected File | `server.ts:6213`, `server.ts:13485` |
+| Test Scenario | A request supplies `https://res.cloudinary.com@169.254.169.254/latest/meta-data/` to `/api/ai/generate-portfolio-copy`, or a Google Sheets export triggers a redirect to a non-Google host. |
+
+#### How It Was Fixed
+Replaced prefix regex matching with `new URL(...)` strict `https:` + exact `res.cloudinary.com` hostname + no-credentials validation, disabled redirects (`redirect: 'error'`) on Cloudinary vision fetches, enforced manual Google-host redirect allowlisting in `handleSheetsSync`, and added 8-second timeouts.
+
+#### Step-by-Step Trace
+| Step | What Happens in the Code | Outcome |
+|---|---|---|
+| 1 | Crafted URL enters `/api/ai/generate-portfolio-copy` (`server.ts:13485`) | Parsed via `new URL(imageUrl.trim())` |
+| 2 | Hostname evaluates to `169.254.169.254` and `username` is non-empty | Blocked by exact hostname and `!parsedImgUrl.username` check (`server.ts:13489-13493`) |
+| 3 | Outbound `fetch` is never invoked; any redirect on allowed hosts is rejected or allowlist-checked | **Handled Safely** |
+
+#### Conclusion
+**Fix Verified** - Server-side fetches are restricted to verified HTTPS hosts with bounded timeouts and redirect controls.
+
+---
+
+### 4. Unsafe URL Schemes in Order Attachment & Design Proof Links
+#### Summary
+| Field | Value |
+|---|---|
+| Issue Type | Unsafe Dynamic Anchor URL Rendering |
+| Impact | Medium |
+| Affected File | `components/AdminProductionHub.tsx:270`, `components/ProfilePage.tsx:5715,7772` |
+| Test Scenario | An order record contains `designFile: "javascript:alert(1)"` or `proofDesignUrl: "data:text/html,<script>..."`. |
+
+#### How It Was Fixed
+Validated `designFile`, `uploadedFile`, `proofDesignUrl`, and `item.fileUrl` against `/^https?:\/\//i` before rendering `<a href={...}>` or preview `<img>` elements.
+
+#### Step-by-Step Trace
+| Step | What Happens in the Code | Outcome |
+|---|---|---|
+| 1 | Order with `javascript:alert(1)` loads in Production Hub or Customer Profile | Evaluated by `/^https?:\/\//i.test(...)` guard |
+| 2 | Guard returns `false` and omits the link/preview | Unsafe URL never reaches DOM `href` or `src` |
+| 3 | Safe empty/fallback UI renders instead | **Handled Safely** |
+
+#### Conclusion
+**Fix Verified** - Only standard `http://` and `https://` links are rendered for order attachments and design proofs.

@@ -3,7 +3,7 @@ import { db } from '../firebase';
 import { doc, getDoc } from 'firebase/firestore';
 import { Order, Lang } from '../types';
 import { CONTACT_INFO } from '../constants';
-import velvetCardsSampleImg from '../src/assets/images/after_cards_gold_1796294376860.jpg';
+const velvetCardsSampleImg = 'https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/alaa_reklam/site_assets/after_cards_gold_1796294376860.jpg';
 import { 
   Search, 
   Truck, 
@@ -1009,7 +1009,7 @@ export const TrackingHub: React.FC<TrackingHubProps> = ({ lang, setPage }) => {
                     {/* Right image/illustration column */}
                     <div className="relative rounded-2xl overflow-hidden h-60 bg-slate-100 border border-slate-200 shadow-md">
                       <img 
-                        src="https://images.unsplash.com/photo-1566576912321-d58def7a6088?auto=format&fit=crop&w=600&q=80" 
+                        src="https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/v1796678419/alaa_reklam/catalog/packaging/alaa_pkg_kargo_poseti.jpg" 
                         alt="Alaa Logistics" 
                         referrerPolicy="no-referrer"
                         className="w-full h-full object-cover" loading="lazy" decoding="async"  width={400} height={400}/>

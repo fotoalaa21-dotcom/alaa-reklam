@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { doc, getDoc, setDoc, onSnapshot } from 'firebase/firestore';
+import { doc, getDoc, setDoc } from 'firebase/firestore';
 import { isFirestoreQuotaError, isFirestoreQuotaExhaustedNow, warnFirestoreQuotaOnce } from '../firebaseService';
 import { db, auth } from '../firebase';
 import { cleanUndefined } from '../firebaseService';
@@ -135,17 +135,18 @@ export const AdminSettingsPage: React.FC<AdminSettingsPageProps> = ({ lang, show
   // and load secrets status from /api/admin/secrets-status
   useEffect(() => {
     let isCancelled = false;
-    let unsubscribe: (() => void) | undefined;
 
     const loadSettings = async () => {
       try {
         setLoading(true);
         await fetchSecretsStatus();
 
+        if (isCancelled || isFirestoreQuotaExhaustedNow()) return;
+
         const docRef = doc(db, SETTINGS_COLLECTION, PUBLIC_KEYS_DOC_ID);
         const snap = await getDoc(docRef);
 
-        if (snap.exists()) {
+        if (!isCancelled && snap.exists()) {
           const remoteData = snap.data() as Partial<EnvApiKeysSettings>;
           setFormData(prev => ({
             ...prev,
@@ -161,39 +162,13 @@ export const AdminSettingsPage: React.FC<AdminSettingsPageProps> = ({ lang, show
           }
         }
       } catch (err) {
-        console.warn("Could not load settings from Firestore settings/public_keys:", err);
+        if (isFirestoreQuotaError(err)) {
+          warnFirestoreQuotaOnce('admin-settings-public-keys');
+        } else {
+          console.warn("Could not load settings from Firestore settings/public_keys:", err);
+        }
       } finally {
-        setLoading(false);
-      }
-
-      if (isCancelled || isFirestoreQuotaExhaustedNow()) return;
-      try {
-        const docRef = doc(db, SETTINGS_COLLECTION, PUBLIC_KEYS_DOC_ID);
-        unsubscribe = onSnapshot(docRef, (docSnap) => {
-          if (isCancelled) return;
-          if (docSnap.exists()) {
-            const remoteData = docSnap.data() as Partial<EnvApiKeysSettings>;
-            setFormData(prev => ({
-              ...prev,
-              ...remoteData,
-              GEMINI_API_KEY: prev.GEMINI_API_KEY,
-              RESEND_API_KEY: prev.RESEND_API_KEY,
-              CLOUDINARY_API_SECRET: prev.CLOUDINARY_API_SECRET,
-              SAAS_SECRET_KEY: prev.SAAS_SECRET_KEY
-            }));
-            if (remoteData.lastUpdated) {
-              setLastSavedAt(formatTimeLatin(remoteData.lastUpdated, lang));
-            }
-          }
-        }, (err) => {
-          if (isFirestoreQuotaError(err)) {
-            warnFirestoreQuotaOnce('admin-settings-public-keys');
-          } else {
-            console.warn("Settings realtime listener warning:", err);
-          }
-        });
-      } catch (err) {
-        console.warn("Could not attach settings realtime listener:", err);
+        if (!isCancelled) setLoading(false);
       }
     };
 
@@ -201,9 +176,8 @@ export const AdminSettingsPage: React.FC<AdminSettingsPageProps> = ({ lang, show
 
     return () => {
       isCancelled = true;
-      if (unsubscribe) unsubscribe();
     };
-  }, [isAr]);
+  }, []);
 
   const isKeySecret = (k: keyof EnvApiKeysSettings) => {
     return ['GEMINI_API_KEY', 'RESEND_API_KEY', 'CLOUDINARY_API_SECRET', 'SAAS_SECRET_KEY', 'WHATSAPP_BUSINESS_TOKEN'].includes(k);

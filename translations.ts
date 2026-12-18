@@ -664,9 +664,9 @@ export const TRANSLATIONS: any = {
       en: "File selected ✓ Click to change"
     },
     supportedFormats: {
-      ar: "اضغط لاختيار ملف من جهازك (PDF, AI, PSD, CDR, JPG, PNG)",
-      tr: "Dosya seçmek için tıklayın (PDF, AI, PSD, CDR, JPG, PNG)",
-      en: "Click to choose file (PDF, AI, PSD, CDR, JPG, PNG)"
+      ar: "اضغط لاختيار ملف من جهازك (AI, CDR, PDF, SVG, JPG, PNG, WebP)",
+      tr: "Dosya seçmek için tıklayın (AI, CDR, PDF, SVG, JPG, PNG, WebP)",
+      en: "Click to choose file (AI, CDR, PDF, SVG, JPG, PNG, WebP)"
     },
     proDesignWelcome: {
       ar: "أرسل تفاصيل التصميم المطلوب وسيجهز مصممونا البروفا ويرسلونها لك للمراجعة قبل الطباعة.",
@@ -936,7 +936,7 @@ export const SECTORS_DICTIONARY = [
 const PRODUCTS_EN_OVERRIDES: Record<string, { name: string; desc?: string }> = {
   "LOGO": {
     name: "Professional Logo & Corporate Identity Design",
-    desc: "Complete corporate identity design with professional vector files (AI, PDF, SVG, PNG) ready for all print and signage media."
+    desc: "Complete corporate identity design with professional vector files (AI, CDR, PDF, SVG, PNG) ready for all print and signage media."
   },
   "KARTVIZIT": {
     name: "Luxury Matte Coated Business Cards",
@@ -1318,23 +1318,33 @@ export function tr(ar: string, trVal: string, en: string, lang: Lang): string {
 }
 
 /**
- * Ensures numbers and dimensions always render BEFORE (to the left of) Latin measurement units
- * (e.g., "50 cm", "150 DPI", "6 cm", "17x25x7 cm", "350 gr", "10 kg") inside Arabic RTL text
- * by wrapping them with Left-to-Right Marks (\u200E...\u200E) so the browser Bidi algorithm
- * never flips "50 cm" into "cm 50" or "150 DPI" into "DPI 150".
+ * Strips invisible Unicode BiDi control characters before saving or exporting catalog text.
+ */
+export function stripBidiMarks(text: string): string {
+  if (!text) return '';
+  return text.replace(/[\u200E\u200F\u202A-\u202E\u2066-\u2069]/g, '');
+}
+
+/**
+ * Ensures numbers, ranges, and dimensions always render BEFORE (to the left of) Latin measurement units
+ * (e.g., "5-10 mm", "50 cm", "150 DPI", "75×200", "17x25x7 cm", "350gr", "10 kg") inside Arabic RTL text
+ * by wrapping them with Unicode Left-to-Right Isolates (\u2066...\u2069) so the browser Bidi algorithm
+ * never flips "5-10 mm" into "mm 10-5" or "75×200" into "200×75".
  */
 export function formatUnitsLtr(text: string): string {
   if (!text) return '';
-  let out = text.replace(/\u200E/g, '');
-  // 1. Normalize any reversed unit-before-number strings (e.g. "cm 50" -> "50 cm", "DPI 150" -> "150 DPI")
+  let out = stripBidiMarks(text);
+  // 1. Normalize genuinely reversed unit-before-number strings (e.g. "cm 50" -> "50 cm", "mm 5-10" -> "5-10 mm")
+  //    without touching valid pairs like "6x10 cm 700gr".
   out = out.replace(
-    /\b(cm|mm|dpi|gr|gsm|kg|px|pt|ml|lt|m2|m²)\s+(\d+(?:[.,]\d+)?(?:\s*[x×*]\s*\d+(?:[.,]\d+)?)*)\b/gi,
-    '$2 $1'
+    /(^|[^\dA-Za-z])(cm|mm|dpi|gr|gsm|kg|px|pt|ml|lt|m2|m²)\s+(\d+(?:[.,]\d+)?(?:\s*[xX×*\-–]\s*\d+(?:[.,]\d+)?)*)(?![\d.,a-zA-Z]|(?:\s*(?:cm|mm|dpi|gr|gsm|kg|px|pt|ml|lt|m2|m²)\b))/gi,
+    '$1$3 $2'
   );
-  // 2. Wrap every <number/dimensions/range> + <Latin unit> in Left-to-Right Marks (\u200E...\u200E)
+  // 2. Wrap every dimension/range (e.g. "75×200", "5-10 mm", "85×200 / 100×200", "45mm x 100m")
+  //    or number + Latin unit (e.g. "10 mm", "350gr", "150 DPI", "1.00 m²") in LRI/PDI (\u2066...\u2069)
   out = out.replace(
-    /(\d+(?:[.,]\d+)?(?:\s*(?:[x×*\-–]\s*\d+(?:[.,]\d+)?)+)?\s*(?:cm|mm|DPI|dpi|gr|gsm|kg|px|pt|ml|lt|m2|m²)(?![a-zA-Z]))/g,
-    '\u200E$1\u200E'
+    /(?:\d+(?:[.,]\d+)?(?:\s*(?:mm|cm))?(?:\s*[xX×*\-–]\s*\d+(?:[.,]\d+)?)+(?:\s*\/\s*\d+(?:[.,]\d+)?(?:\s*[xX×*\-–]\s*\d+(?:[.,]\d+)?)+)*(?:\s*(?:cm|mm|DPI|dpi|gr|gsm|kg|px|pt|ml|lt|m2|m²|m)(?![a-zA-Z]))?|\d+(?:[.,]\d+)?\s*(?:cm|mm|DPI|dpi|gr|gsm|kg|px|pt|ml|lt|m2|m²)(?![a-zA-Z]))/g,
+    '\u2066$&\u2069'
   );
   return out;
 }
@@ -1368,25 +1378,50 @@ export function getCategoryName(cat: Category | { id: number; nameAr?: string; n
   return stripInternalCustomerPrefixes((cat as any).nameTr || (cat as any).name || '');
 }
 
+function normalizeCatalogDisplayText(text: string, lang: Lang): string {
+  if (!text) return '';
+  let out = text;
+  if (lang === 'tr') {
+    out = out.replace(/\(\s*serisi\s*\)/gi, '').replace(/\bserisi\b/gi, '');
+  } else if (lang === 'en') {
+    out = out.replace(/\(\s*series\s*\)/gi, '').replace(/\bseries\b/gi, '');
+  } else {
+    out = out.replace(/سلسلة\s+/g, '').replace(/\s+سلسلة/g, '');
+  }
+  out = out
+    .replace(/(\d+(?:[.,]\d+)?)\s*[×]\s*(\d+(?:[.,]\d+)?)(?:\s*[×]\s*(\d+(?:[.,]\d+)?))?/g, (_, a, b, c) =>
+      c ? `${a}x${b}x${c}` : `${a}x${b}`
+    )
+    .replace(/(\d+(?:[.,]\d+)?)\s*(?:مم|ملم)(?=$|[\s،,.)\-\/])/g, '$1 mm')
+    .replace(/(\d+(?:[.,]\d+)?)\s*سم(?=$|[\s،,.)\-\/])/g, '$1 cm')
+    .replace(/(\d+(?:[.,]\d+)?)\s*(?:غرام|جم)(?=$|[\s،,.)\-\/])/g, '$1gr')
+    .replace(/(\d+(?:[.,]\d+)?)(mm|cm)\b/gi, '$1 $2')
+    .replace(/(\d+(?:[.,]\d+)?)\s*(?:gsm|grm)\b/gi, '$1gr')
+    .replace(/\(\s*\)/g, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+  return out;
+}
+
 /**
  * Get product name in user language
  */
 export function getProductName(prod: Product | { id: string; nameAr: string; nameTr: string }, lang: Lang): string {
   if (!prod) return '';
-  if (lang === 'ar') return stripInternalCustomerPrefixes(prod.nameAr);
-  if (lang === 'tr') return stripInternalCustomerPrefixes(prod.nameTr);
+  if (lang === 'ar') return stripInternalCustomerPrefixes(normalizeCatalogDisplayText(prod.nameAr, 'ar'));
+  if (lang === 'tr') return stripInternalCustomerPrefixes(normalizeCatalogDisplayText(prod.nameTr, 'tr'));
 
   // Check overrides first
   if ((prod as any).nameEn && String((prod as any).nameEn).trim()) {
-    return stripInternalCustomerPrefixes(String((prod as any).nameEn));
+    return stripInternalCustomerPrefixes(normalizeCatalogDisplayText(String((prod as any).nameEn), 'en'));
   }
 
   if (PRODUCTS_EN_OVERRIDES[prod.id]) {
-    return stripInternalCustomerPrefixes(PRODUCTS_EN_OVERRIDES[prod.id].name);
+    return stripInternalCustomerPrefixes(normalizeCatalogDisplayText(PRODUCTS_EN_OVERRIDES[prod.id].name, 'en'));
   }
 
   // Intelligent translation from Turkish printing & signage terminology
-  let name = stripInternalCustomerPrefixes(prod.nameTr);
+  let name = stripInternalCustomerPrefixes(normalizeCatalogDisplayText(prod.nameTr, 'tr'));
   name = name
     .replace(/Işıklı Tabela/gi, "Illuminated Signboard")
     .replace(/Işıksız Tabela/gi, "Non-Illuminated Signboard")
@@ -1472,19 +1507,19 @@ export function getProductName(prod: Product | { id: string; nameAr: string; nam
  */
 export function getProductDesc(prod: Product | { id: string; descAr: string; descTr?: string; descEn?: string }, lang: Lang): string {
   if (!prod) return '';
-  if (lang === 'ar') return formatUnitsLtr(prod.descAr);
-  if (lang === 'tr') return formatUnitsLtr(prod.descTr || prod.descAr);
+  if (lang === 'ar') return formatUnitsLtr(normalizeCatalogDisplayText(prod.descAr, 'ar'));
+  if (lang === 'tr') return formatUnitsLtr(normalizeCatalogDisplayText(prod.descTr || prod.descAr, 'tr'));
 
   if ((prod as any).descEn && String((prod as any).descEn).trim()) {
-    return formatUnitsLtr(String((prod as any).descEn));
+    return formatUnitsLtr(normalizeCatalogDisplayText(String((prod as any).descEn), 'en'));
   }
 
   if (PRODUCTS_EN_OVERRIDES[prod.id]?.desc) {
-    return PRODUCTS_EN_OVERRIDES[prod.id].desc!;
+    return formatUnitsLtr(normalizeCatalogDisplayText(PRODUCTS_EN_OVERRIDES[prod.id].desc!, 'en'));
   }
 
   if (prod.descTr) {
-    let desc = prod.descTr;
+    let desc = normalizeCatalogDisplayText(prod.descTr, 'tr');
     desc = desc
       .replace(/kaliteli baskı/gi, "high-quality printing")
       .replace(/hızlı teslimat/gi, "fast delivery")
@@ -1494,7 +1529,7 @@ export function getProductDesc(prod: Product | { id: string; descAr: string; des
     return formatUnitsLtr(desc);
   }
 
-  return formatUnitsLtr(prod.descAr);
+  return formatUnitsLtr(normalizeCatalogDisplayText(prod.descAr, 'ar'));
 }
 
 /**

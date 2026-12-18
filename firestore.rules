@@ -83,20 +83,6 @@ service cloud.firestore {
       return docId is string && docId.size() > 0 && docId.size() <= 128 && docId.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
-    function isValidReviewReportCreate(d) {
-      return d.keys().hasAll(['reviewId', 'productId', 'reason', 'status', 'createdAt'])
-        && d.keys().hasOnly(['reviewId', 'productId', 'reviewerName', 'reviewSnippet', 'reason', 'details', 'reporterUid', 'status', 'createdAt'])
-        && d.reviewId is string && d.reviewId.size() > 0 && d.reviewId.size() <= 128
-        && d.productId is string && d.productId.size() > 0 && d.productId.size() <= 128
-        && d.reason is string && d.reason in ['spam', 'offensive', 'misleading', 'inappropriate', 'other']
-        && d.status == 'open'
-        && d.createdAt is string && d.createdAt.size() > 0 && d.createdAt.size() <= 64
-        && (!('reviewerName' in d) || (d.reviewerName is string && d.reviewerName.size() <= 120))
-        && (!('reviewSnippet' in d) || (d.reviewSnippet is string && d.reviewSnippet.size() <= 400))
-        && (!('details' in d) || (d.details is string && d.details.size() <= 500))
-        && (!('reporterUid' in d) || d.reporterUid == null || (isAuthenticated() && d.reporterUid == request.auth.uid));
-    }
-
     // ===============================================================
     // Collection Rules
     // ===============================================================
@@ -132,9 +118,9 @@ service cloud.firestore {
       // Customer orders are created strictly by the backend server (/api/create-order via Admin SDK)
       allow create: if hasStaffRole(['super_admin', 'sales', 'cashier']);
 
-      // Designer & Production can only update operational stage, notes, and design files (no financial or ownership tampering)
-      allow update: if hasStaffRole(['super_admin', 'sales', 'cashier']) || (
-        hasStaffRole(['designer', 'production']) &&
+      // Sales, Cashier, Designer & Production can only update operational stage, notes, and design files (no financial or ownership tampering; financial updates go strictly via server)
+      allow update: if isSuperAdmin() || (
+        hasStaffRole(['sales', 'cashier', 'designer', 'production']) &&
         !request.resource.data.diff(resource.data).affectedKeys().hasAny([
           'total', 'totalAmount', 'totalPrice', 'subtotal', 'discount', 'discountAmount',
           'tax', 'deliveryFee', 'pointsDiscount', 'paymentStatus', 'items', 'userId', 'uid', 'financials'
@@ -233,18 +219,30 @@ service cloud.firestore {
       allow write: if isSuperAdmin();
     }
 
-    // Only allowlisted public UI documents can be read by visitors; all other docIds require isStaff().
+    // Consolidated supplier/wholesale costs map & shards (strictly finance/admin only — replaces ~220 per-product reads with 1 read, auto-sharded < 800KB)
+    match /settings/supplierCosts {
+      allow read, write: if hasStaffRole(['super_admin', 'accountant', 'finance']);
+    }
+
+    // 8. Site Configuration & Settings — Single match block with strict ternary RBAC for supplierCosts_*
     match /settings/{docId} {
-      allow read: if !(docId in ['api_vault', 'admin_security', 'financial_secrets', 'commercial_private', 'alert_settings']) && (
-        docId in ['site_config', 'public_keys', 'commercial_settings', 'currency_rates', 'company_profile', 'home_cms', 'curated_bundles', 'featured_products', 'currency_settings', 'category_overrides'] ||
-        isStaff()
-      );
-      allow write: if !(docId in ['api_vault', 'admin_security', 'financial_secrets']) && (
-        isSuperAdmin() || (
-          docId in ['site_config', 'home_cms', 'curated_bundles', 'featured_products'] &&
-          hasStaffRole(['content_manager'])
-        )
-      );
+      allow read: if docId.matches('^supplierCosts_.*')
+        ? hasStaffRole(['super_admin', 'accountant', 'finance'])
+        : (!docId.matches('^supplierCosts_.*') &&
+           !(docId in ['api_vault', 'admin_security', 'financial_secrets', 'commercial_private', 'alert_settings', 'supplierCosts']) && (
+             docId in ['site_config', 'public_keys', 'commercial_settings', 'currency_rates', 'company_profile', 'home_cms', 'curated_bundles', 'featured_products', 'currency_settings', 'category_overrides'] ||
+             isStaff()
+           ));
+
+      allow write: if docId.matches('^supplierCosts_.*')
+        ? hasStaffRole(['super_admin', 'accountant', 'finance'])
+        : (!docId.matches('^supplierCosts_.*') &&
+           !(docId in ['api_vault', 'admin_security', 'financial_secrets', 'supplierCosts']) && (
+             isSuperAdmin() || (
+               docId in ['site_config', 'home_cms', 'curated_bundles', 'featured_products'] &&
+               hasStaffRole(['content_manager'])
+             )
+           ));
     }
 
     // 9. Site Config (Public storefront homepage & CMS documents; order_counters & main restricted to staff)
@@ -433,8 +431,17 @@ service cloud.firestore {
       ));
       allow create: if isAuthenticated()
         && request.resource.data.userId == request.auth.uid
-        && request.resource.data.keys().size() <= 25
-        && (!('status' in request.resource.data) || request.resource.data.status in ['open', 'pending', 'new']);
+        && request.resource.data.keys().hasAll(['userId', 'customerEmail', 'customerName', 'subject', 'message', 'orderId', 'status', 'createdAt'])
+        && request.resource.data.keys().hasOnly(['id', 'userId', 'orderId', 'orderNumber', 'customerEmail', 'customerName', 'subject', 'message', 'status', 'createdAt'])
+        && (!('id' in request.resource.data) || (request.resource.data.id is string && request.resource.data.id.size() > 0 && request.resource.data.id.size() <= 128))
+        && request.resource.data.orderId is string && request.resource.data.orderId.size() > 0 && request.resource.data.orderId.size() <= 128
+        && (!('orderNumber' in request.resource.data) || (request.resource.data.orderNumber is string && request.resource.data.orderNumber.size() <= 128))
+        && request.resource.data.customerEmail is string && request.resource.data.customerEmail.size() > 0 && request.resource.data.customerEmail.size() <= 320
+        && request.resource.data.customerName is string && request.resource.data.customerName.size() > 0 && request.resource.data.customerName.size() <= 200
+        && request.resource.data.subject is string && request.resource.data.subject.size() > 0 && request.resource.data.subject.size() <= 300
+        && request.resource.data.message is string && request.resource.data.message.size() > 0 && request.resource.data.message.size() <= 4000
+        && request.resource.data.status in ['open', 'pending', 'new']
+        && request.resource.data.createdAt is string && request.resource.data.createdAt.size() > 0 && request.resource.data.createdAt.size() <= 64;
       allow update: if hasStaffRole(['super_admin', 'sales', 'support']);
       allow delete: if isSuperAdmin();
     }
@@ -473,22 +480,10 @@ service cloud.firestore {
       allow delete: if isSuperAdmin();
     }
 
-    // 25. Product Manager Questions (Public product Q&A form with strict field/size/UID allowlist)
+    // 25. Product Manager Questions (Server-only create via POST /api/manager-questions with rate limiting)
     match /manager_questions/{questionId} {
       allow read, update: if hasStaffRole(['super_admin', 'sales', 'support']);
-      allow create: if request.resource.data.keys().hasAll(['productId', 'question', 'createdAt'])
-        && request.resource.data.keys().hasOnly(['productId', 'productName', 'question', 'userEmail', 'userName', 'userId', 'createdAt'])
-        && request.resource.data.productId is string
-        && request.resource.data.productId.size() <= 100
-        && request.resource.data.question is string
-        && request.resource.data.question.size() > 0
-        && request.resource.data.question.size() <= 2000
-        && request.resource.data.createdAt is string
-        && request.resource.data.createdAt.size() <= 64
-        && (!('userId' in request.resource.data) || request.resource.data.userId == null || (isAuthenticated() && request.resource.data.userId == request.auth.uid))
-        && (!('productName' in request.resource.data) || (request.resource.data.productName is string && request.resource.data.productName.size() <= 300))
-        && (!('userEmail' in request.resource.data) || (request.resource.data.userEmail is string && request.resource.data.userEmail.size() <= 320))
-        && (!('userName' in request.resource.data) || (request.resource.data.userName is string && request.resource.data.userName.size() <= 200));
+      allow create: if false;
       allow delete: if isSuperAdmin();
     }
 
@@ -541,10 +536,20 @@ service cloud.firestore {
       allow create: if false;
     }
 
-    // 31. Customer Review Moderation Reports (UGC Report Tool)
+    // 31. Customer Review Moderation Reports (Server-only create via POST /api/reviews/report with rate limiting)
     match /review_reports/{reportId} {
       allow read, update, delete: if hasStaffRole(['super_admin', 'sales', 'support', 'content_manager']);
-      allow create: if isValidId(reportId) && isValidReviewReportCreate(request.resource.data);
+      allow create: if false;
+    }
+
+    // 31b. Spin Wheel Concurrency Locks (Server Admin SDK Transaction Only)
+    match /spin_wheel_locks/{lockId} {
+      allow read, write: if false;
+    }
+
+    // 31c. Super Admin Login Fingerprints (Server Admin SDK Only — 30-day TTL security alert tracking)
+    match /admin_login_fingerprints/{fingerprintId} {
+      allow read, write: if false;
     }
 
     // 32. Default Deny-All Safety Net (covers any unreferenced/legacy/server-only collections)

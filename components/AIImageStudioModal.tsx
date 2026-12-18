@@ -139,7 +139,7 @@ export const AIImageStudioModal: React.FC<AIImageStudioModalProps> = ({
                   type="text"
                   value={weight}
                   onChange={(e) => setWeight(e.target.value)}
-                  placeholder={isAr ? 'مثال: 700 غرام / 350 GSM' : 'Örn: 700 gr / 350 GSM'}
+                  placeholder={isAr ? 'مثال: 700 غرام / 350gr' : 'Örn: 700 gr / 350gr'}
                   className="w-full bg-slate-50 border border-slate-200 focus:border-orange-500 rounded-xl py-2 px-3 outline-none text-xs font-bold text-slate-800 transition"
                 />
               </div>

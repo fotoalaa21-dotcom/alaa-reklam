@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { Lang, Product } from '../types';
-import { PRODUCTS_DB } from '../constants';
+import { CATEGORIES, OFFICIAL_UMBRELLAS, PRODUCTS_DB } from '../constants';
 import { resolveCloudinaryCatalogUrl, isPlaceholderImage } from '../utils/productImageHelper';
 import { buildProductStudioAssetIdentity } from '../utils/cloudinary';
 import { authFetch } from '../utils/authFetch';
@@ -43,7 +43,7 @@ const ALL_BRAND_ASSETS: BrandAssetItem[] = [
     subtitleTr: '3D krom kutu harf ve enerji tasarruflu LED gece aydınlatmalı cephe tabelası',
     usageAr: 'الصفحة الرئيسية (قسم بعض من أعمالنا) + صفحة معرض الأعمال (/ar/portfolio)',
     usageTr: 'Ana Sayfa (Çalışmalarımız) + Portfolyo Sayfası (/tr/portfolio)',
-    imageUrl: '/assets/portfolio/portfolio-led-signage.png',
+    imageUrl: 'https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/alaa_reklam/site_assets/portfolio-led-signage.png',
     downloadName: 'ALAA_Portfolio_LED_Signage.png',
     surfaceBg: 'bg-slate-900',
     badgeAr: 'بعض أعمالنا ★',
@@ -59,7 +59,7 @@ const ALL_BRAND_ASSETS: BrandAssetItem[] = [
     subtitleTr: 'Güneşe ve dış etkenlere dayanıklı cast folyo ile tam kurumsal araç kaplama',
     usageAr: 'الصفحة الرئيسية (قسم بعض من أعمالنا) + صفحة معرض الأعمال (/ar/portfolio)',
     usageTr: 'Ana Sayfa (Çalışmalarımız) + Portfolyo Sayfası (/tr/portfolio)',
-    imageUrl: '/assets/portfolio/portfolio-fleet-wrap.png',
+    imageUrl: 'https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/alaa_reklam/site_assets/portfolio-fleet-wrap.png',
     downloadName: 'ALAA_Portfolio_Fleet_Wrap.png',
     surfaceBg: 'bg-slate-100',
     badgeAr: 'بعض أعمالنا ★',
@@ -75,7 +75,7 @@ const ALL_BRAND_ASSETS: BrandAssetItem[] = [
     subtitleTr: 'Kompozit cephe kaplama ve gizli LED aydınlatmalı CNC oyma tabela',
     usageAr: 'الصفحة الرئيسية (قسم بعض من أعمالنا) + صفحة معرض الأعمال (/ar/portfolio)',
     usageTr: 'Ana Sayfa (Çalışmalarımız) + Portfolyo Sayfası (/tr/portfolio)',
-    imageUrl: '/assets/portfolio/portfolio-facade-cladding.png',
+    imageUrl: 'https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/alaa_reklam/site_assets/portfolio-facade-cladding.png',
     downloadName: 'ALAA_Portfolio_Facade_Cladding.png',
     surfaceBg: 'bg-slate-100',
     badgeAr: 'بعض أعمالنا ★',
@@ -91,7 +91,7 @@ const ALL_BRAND_ASSETS: BrandAssetItem[] = [
     subtitleTr: 'Yüksek çözünürlüklü ofset baskı kartvizit, broşür, antetli ve sunum dosyaları',
     usageAr: 'الصفحة الرئيسية (قسم بعض من أعمالنا) + صفحة معرض الأعمال (/ar/portfolio)',
     usageTr: 'Ana Sayfa (Çalışmalarımız) + Portfolyo Sayfası (/tr/portfolio)',
-    imageUrl: '/assets/portfolio/portfolio-offset-print.png',
+    imageUrl: 'https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/alaa_reklam/site_assets/portfolio-offset-print.png',
     downloadName: 'ALAA_Portfolio_Offset_Print.png',
     surfaceBg: 'bg-stone-100',
     badgeAr: 'بعض أعمالنا ★',
@@ -107,7 +107,7 @@ const ALL_BRAND_ASSETS: BrandAssetItem[] = [
     subtitleTr: 'Mat selefon ve altın varak yaldızlı özel üretim lüks kutu ve karton çantalar',
     usageAr: 'الصفحة الرئيسية (قسم بعض من أعمالنا) + صفحة معرض الأعمال (/ar/portfolio)',
     usageTr: 'Ana Sayfa (Çalışmalarımız) + Portfolyo Sayfası (/tr/portfolio)',
-    imageUrl: '/assets/portfolio/portfolio-luxury-packaging.png',
+    imageUrl: 'https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/alaa_reklam/site_assets/portfolio-luxury-packaging.png',
     downloadName: 'ALAA_Portfolio_Luxury_Packaging.png',
     surfaceBg: 'bg-stone-100',
     badgeAr: 'بعض أعمالنا ★',
@@ -123,7 +123,7 @@ const ALL_BRAND_ASSETS: BrandAssetItem[] = [
     subtitleTr: 'Çelik şase kaynak, kompozit gövde ve ışıklı pleksi harfli yol totemi',
     usageAr: 'الصفحة الرئيسية (قسم بعض من أعمالنا) + صفحة معرض الأعمال (/ar/portfolio)',
     usageTr: 'Ana Sayfa (Çalışmalarımız) + Portfolyo Sayfası (/tr/portfolio)',
-    imageUrl: '/assets/portfolio/portfolio-totem-sign.png',
+    imageUrl: 'https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/alaa_reklam/site_assets/portfolio-totem-sign.png',
     downloadName: 'ALAA_Portfolio_Totem_Sign.png',
     surfaceBg: 'bg-slate-900',
     badgeAr: 'بعض أعمالنا ★',
@@ -227,8 +227,8 @@ const ALL_BRAND_ASSETS: BrandAssetItem[] = [
     titleTr: 'Mini Lokum & İkram Kutusu — ALAA REKLAM MATBAA Kurumsal Numune (2. Fotoğraf)',
     subtitleAr: 'نفس علبة الحلقوم الميني الصغيرة بجانب فنجان القهوة مطبوعة باسم ALAA REKLAM MATBAA والـ QR — تظهر كصورة ثانية في المعرض',
     subtitleTr: 'Aynı mini lokum ve ikram kutusunun ALAA REKLAM MATBAA logolu 2. galeri kurumsal numunesi',
-    usageAr: 'الصورة الثانية (Slide 2) لمنتجات KUTU-LOKUM-50 و KAHKE',
-    usageTr: 'KUTU-LOKUM-50 & KAHKE ürünleri 2. galeri fotoğrafı',
+    usageAr: 'الصورة الثانية (Slide 2) لمنتج KUTU-LOKUM-50',
+    usageTr: 'KUTU-LOKUM-50 ürünü 2. galeri fotoğrafı',
     imageUrl: '/assets/catalog/packaging/alaa_pkg_mini_lokum_box.jpg',
     downloadName: 'ALAA_House_Mini_Lokum_Box.jpg',
     surfaceBg: 'bg-stone-100',
@@ -366,7 +366,7 @@ const ALL_BRAND_ASSETS: BrandAssetItem[] = [
     subtitleAr: 'نفس مفرش الطاولة الكرافت العريض مطبوع بلونين باسم ALAA REKLAM MATBAA مع الرقم والـ QR — يظهر كصورة ثانية في المعرض',
     subtitleTr: 'Aynı kahverengi kraft Amerikan servisin ALAA REKLAM MATBAA logolu 2. galeri kurumsal numunesi',
     usageAr: 'الصورة الثانية (Slide 2) لمفارش الطاولة الكرافت',
-    usageTr: 'Kraft Amerikan Servis serisi 2. galeri fotoğrafı',
+    usageTr: 'Kraft Amerikan Servis 2. galeri fotoğrafı',
     imageUrl: '/assets/catalog/packaging/alaa_pkg_placemat_kraft.jpg',
     downloadName: 'ALAA_House_Placemat_Kraft.jpg',
     surfaceBg: 'bg-stone-100',
@@ -643,8 +643,8 @@ const ALL_BRAND_ASSETS: BrandAssetItem[] = [
     titleTr: 'Mini Baskılı Lokum & İkram Kutusu (300gr Gıda Bristol)',
     subtitleAr: 'نموذج محل حلويات واقعي (Hacı Zade Lokum) يبرز الحجم الصغير الميني بحجم راحة اليد بجانب فنجان القهوة التركية مع علبة مفتوحة بحلقوم الفستق',
     subtitleTr: 'Türk kahvesi fincanı yanında gerçek mini 8x8x4cm boyutu, beyaz bristol kenarları ve QR adres baskısı',
-    usageAr: 'مربوط بمنتجات KUTU-LOKUM-50 و KAHKE',
-    usageTr: 'KUTU-LOKUM-50 & KAHKE ürünlerine bağlandı',
+    usageAr: 'مربوط 1-لـ-1 بمنتج KUTU-LOKUM-50',
+    usageTr: 'KUTU-LOKUM-50 ürününe özel 1:1 bağlandı',
     imageUrl: '/assets/catalog/packaging/prod_pkg_mini_lokum_box.jpg',
     downloadName: 'ALAA_Packaging_Mini_Lokum_Box.jpg',
     surfaceBg: 'bg-stone-100',
@@ -711,8 +711,8 @@ const ALL_BRAND_ASSETS: BrandAssetItem[] = [
     titleTr: 'Dikey İpli Lüks Karton Çanta (250gr Mat Selefonlu Bristol)',
     subtitleAr: 'نموذج بوتيك أزياء واقعي (Moda Vera Boutique) يُبرز الحبل القطني المجدول والكسرة الجانبية المطبوعة بالـ QR والهاتف بجانب ملابس وهاتف لبيان المقاس',
     subtitleTr: 'Örgü pamuk ip saplı, mat selefonlu dikey butik karton çanta — yan körükte adres, telefon ve QR',
-    usageAr: 'مربوط بمنتج PAPER-BAG وسلسلة حقائب الكرتون العمودية CAN*',
-    usageTr: 'PAPER-BAG ve CAN* dikey karton çanta serisine bağlandı',
+    usageAr: 'مربوط بمنتج PAPER-BAG وحقائب الكرتون العمودية CAN*',
+    usageTr: 'PAPER-BAG ve CAN* dikey karton çanta bağlandı',
     imageUrl: '/assets/catalog/packaging/prod_pkg_karton_canta_vertical.jpg',
     downloadName: 'ALAA_Packaging_Karton_Canta_Vertical.jpg',
     surfaceBg: 'bg-stone-100',
@@ -764,7 +764,7 @@ const ALL_BRAND_ASSETS: BrandAssetItem[] = [
     titleTr: 'Amerikan Servis 28x40 cm 80gr 1. Hamur (Ekonomik Kafe & Bistro Boy)',
     subtitleAr: 'مفرش طاولة ورقي مقاس مدمج 28×40 سم من ورق 1. Hamur أبيض مطفي 80 غرام على طاولة كافيه خشبية مع فنجان كابتشينو وكرواسون يبرز تناسب المقاس الاقتصادي',
     subtitleTr: '28x40 cm kompakt ebatlı 80gr 1. hamur mat beyaz kağıt Amerikan servis, kahve fincanı ve kruvasan tabağıyla gerçek kafe sunumu',
-    usageAr: 'مربوط 1-لـ-1 بسلسلة SERVIS-2840-80-SERIES',
+    usageAr: 'مربوط 1-لـ-1 بSERVIS-2840-80-SERIES',
     usageTr: 'SERVIS-2840-80-SERIES ürününe özel 1:1 bağlandı',
     imageUrl: '/assets/catalog/packaging/prod_pkg_placemat_2840_80gr.jpg',
     downloadName: 'ALAA_HoReCa_Placemat_28x40_80gr.jpg',
@@ -781,7 +781,7 @@ const ALL_BRAND_ASSETS: BrandAssetItem[] = [
     titleTr: 'Parlak Kuşe Amerikan Servis 28x40 cm (Canlı Yemek Fotoğraf Baskılı)',
     subtitleAr: 'مفرش طاولة مقاس 28×40 سم من ورق الكوشيه اللامع المطبوع بصور برجر ووافل وحلويات بألوان CMYK زاهية ولمعة استوديو واضحة مع طبق حلى على الزاوية',
     subtitleTr: '28x40 cm parlak kuşe kağıt üzerine yüksek çözünürlüklü burger, waffle ve tatlı fotoğrafları baskılı Amerikan servis',
-    usageAr: 'مربوط 1-لـ-1 بسلسلة SERVIS-2840-KUSE-SERIES',
+    usageAr: 'مربوط 1-لـ-1 بSERVIS-2840-KUSE-SERIES',
     usageTr: 'SERVIS-2840-KUSE-SERIES ürününe özel 1:1 bağlandı',
     imageUrl: '/assets/catalog/packaging/prod_pkg_placemat_2840_kuse.jpg',
     downloadName: 'ALAA_HoReCa_Placemat_28x40_Kuse.jpg',
@@ -798,7 +798,7 @@ const ALL_BRAND_ASSETS: BrandAssetItem[] = [
     titleTr: 'Amerikan Servis 31x44 cm 80gr 1. Hamur (Klasik Geniş Aile Restoranı Boyu)',
     subtitleAr: 'مفرش طاولة متوسط واسع 31×44 سم من ورق 80 غرام أبيض غير لامع مطبوع بقائمة مطعم مشاوي ومأكولات بحرية تحت طبق رئيسي وشوكة وسكين وكأس ماء',
     subtitleTr: '31x44 cm geniş ebat 80gr 1. hamur kağıt Amerikan servis, ana yemek tabağı ve çatal-bıçak takımıyla klasik restoran sunumu',
-    usageAr: 'مربوط 1-لـ-1 بسلسلة SERVIS-3144-80-SERIES',
+    usageAr: 'مربوط 1-لـ-1 بSERVIS-3144-80-SERIES',
     usageTr: 'SERVIS-3144-80-SERIES ürününe özel 1:1 bağlandı',
     imageUrl: '/assets/catalog/packaging/prod_pkg_placemat_3144_80gr.jpg',
     downloadName: 'ALAA_HoReCa_Placemat_31x44_80gr.jpg',
@@ -815,7 +815,7 @@ const ALL_BRAND_ASSETS: BrandAssetItem[] = [
     titleTr: 'Parlak Kuşe Amerikan Servis 31x44 cm 90gr (Fotoğraf Kalitesinde Menü Baskı)',
     subtitleAr: 'مفرش طاولة واسع 31×44 سم من ورق الكوشيه اللامع 90 غرام يبرز صور المشاوي والفطائر والسلطات بدقة فوتوغرافية عالية تحت طبق التقديم',
     subtitleTr: '31x44 cm 90gr parlak kuşe kağıt üzerine canlı kebap, pide ve salata fotoğrafları baskılı geniş Amerikan servis',
-    usageAr: 'مربوط 1-لـ-1 بسلسلة SERVIS-3144-KUSE-SERIES',
+    usageAr: 'مربوط 1-لـ-1 بSERVIS-3144-KUSE-SERIES',
     usageTr: 'SERVIS-3144-KUSE-SERIES ürününe özel 1:1 bağlandı',
     imageUrl: '/assets/catalog/packaging/prod_pkg_placemat_3144_kuse.jpg',
     downloadName: 'ALAA_HoReCa_Placemat_31x44_Kuse.jpg',
@@ -829,10 +829,10 @@ const ALL_BRAND_ASSETS: BrandAssetItem[] = [
     productId: 'SERVIS-3449-80-SERIES',
     section: 'catalog',
     titleAr: 'مفرش طاولة جامبو كبير 34×49 سم ورق 80gr للمطاعم والفنادق (Jumbo Amerikan Servis 34x49 80gr)',
-    titleTr: 'Jumbo Boy Amerikan Servis 34x49 cm 80gr 1. Hamur (Otel & Restoran Serisi)',
+    titleTr: 'Jumbo Boy Amerikan Servis 34x49 cm 80gr 1. Hamur (Otel & Restoran)',
     subtitleAr: 'مفرش طاولة جامبو كبير 34×49 سم ورق أبيض 80 غرام يغطي مساحة السفرة بالكامل ويتسع لطبق رئيسي وطبق سلطة جانبي وطقم ملاعق وكأس',
     subtitleTr: '34x49 cm jumbo ebat 80gr 1. hamur beyaz kağıt Amerikan servis, ana tabak ve yan salata kasesini birlikte alan tam masa kaplama ölçüsü',
-    usageAr: 'مربوط 1-لـ-1 بسلسلة SERVIS-3449-80-SERIES',
+    usageAr: 'مربوط 1-لـ-1 بSERVIS-3449-80-SERIES',
     usageTr: 'SERVIS-3449-80-SERIES ürününe özel 1:1 bağlandı',
     imageUrl: '/assets/catalog/packaging/prod_pkg_placemat_3449_80gr.jpg',
     downloadName: 'ALAA_HoReCa_Placemat_34x49_80gr.jpg',
@@ -846,10 +846,10 @@ const ALL_BRAND_ASSETS: BrandAssetItem[] = [
     productId: 'SERVIS-3449-KUSE-SERIES',
     section: 'catalog',
     titleAr: 'مفرش طاولة جامبو كوشيه لامع 34×49 سم ورق 90gr للمطاعم الفاخرة (Parlak Kuşe 34x49 90gr)',
-    titleTr: 'Parlak Kuşe Amerikan Servis 34x49 cm 90gr Serisi',
+    titleTr: 'Parlak Kuşe Amerikan Servis 34x49 cm 90gr',
     subtitleAr: 'نموذج مطعم واقعي (Galata Mutfağı) يُظهر مساحة المفرش الجامبو 34×49 سم الكاملة من ورق الكوشيه اللامع 90 غرام أسفل الطبق والشوكة والسكين وكوب الماء مع تصميم قائمة وQR',
     subtitleTr: 'Tabak, çatal-bıçak ve bardak altında gerçek 34x49 cm jumbo genişliğini gösteren 90gr parlak kuşe Amerikan servis baskısı',
-    usageAr: 'مربوط 1-لـ-1 بسلسلة SERVIS-3449-KUSE-SERIES',
+    usageAr: 'مربوط 1-لـ-1 بSERVIS-3449-KUSE-SERIES',
     usageTr: 'SERVIS-3449-KUSE-SERIES ürününe özel 1:1 bağlandı',
     imageUrl: '/assets/catalog/packaging/prod_pkg_placemat_white.jpg',
     downloadName: 'ALAA_HoReCa_Placemat_White.jpg',
@@ -866,7 +866,7 @@ const ALL_BRAND_ASSETS: BrandAssetItem[] = [
     titleTr: 'Baskılı Kahverengi Kraft Amerikan Servis 34x49 cm 90gr (Geniş Boy)',
     subtitleAr: 'نموذج ستيك هاوس واقعي (Smokehouse Steak & Burger) يُبرز المقاس الجامبو العريض 34×49 سم لمفرش الكرافت الطبيعي البني 90 غرام على طاولة خشبية داكنة',
     subtitleTr: 'Doğal kahverengi kraft dokusu ve 34x49 cm geniş masa kaplama ölçüsüyle gerçek restoran Amerikan servisi',
-    usageAr: 'مربوط 1-لـ-1 بسلسلة SERVIS-3449-KRAFT-SERIES',
+    usageAr: 'مربوط 1-لـ-1 بSERVIS-3449-KRAFT-SERIES',
     usageTr: 'SERVIS-3449-KRAFT-SERIES ürününe özel 1:1 bağlandı',
     imageUrl: '/assets/catalog/packaging/prod_pkg_placemat_kraft.jpg',
     downloadName: 'ALAA_HoReCa_Placemat_Kraft.jpg',
@@ -1001,10 +1001,10 @@ const ALL_BRAND_ASSETS: BrandAssetItem[] = [
     productId: 'IM-67-T-SERIES',
     section: 'catalog',
     titleAr: 'مناديل معطرة ميني 6×7 سم طباعة لون واحد فقط للمطاعم والكافيهات (Tek Renk 6x7)',
-    titleTr: 'Mini Kare Islak Mendil 6x7 cm Tek Renk Baskılı Serisi',
+    titleTr: 'Mini Kare Islak Mendil 6x7 cm Tek Renk Baskılı',
     subtitleAr: 'مقاس ميني مربع 6×7 سم بجانب فنجان قهوة تركية مطبوع بلون واحد فقط (Tek Renk) على غلاف Triplex أبيض مع منديل مفتوح',
     subtitleTr: 'Türk kahvesi fincanı yanında 6x7 cm mini kare ebat, sadece Tek Renk baskılı triplex ambalaj',
-    usageAr: 'مربوط 1-لـ-1 بسلسلة IM-67-T-SERIES (6×7 سم لون واحد)',
+    usageAr: 'مربوط 1-لـ-1 بIM-67-T-SERIES (6×7 سم لون واحد)',
     usageTr: 'IM-67-T-SERIES (6x7 cm Tek Renk) ürününe özel 1:1 bağlandı',
     imageUrl: '/assets/catalog/packaging/prod_pkg_wet_wipes_6x7_mono.jpg',
     downloadName: 'ALAA_HoReCa_Wet_Wipes_6x7_TekRenk.jpg',
@@ -1018,10 +1018,10 @@ const ALL_BRAND_ASSETS: BrandAssetItem[] = [
     productId: 'IM-67-C-SERIES',
     section: 'catalog',
     titleAr: 'مناديل معطرة ميني 6×7 سم طباعة ملونة كاملة CMYK للمقاهي والمطاعم (Çok Renk 6x7)',
-    titleTr: 'Mini Kare Islak Mendil 6x7 cm Çok Renk CMYK Baskılı Serisi',
+    titleTr: 'Mini Kare Islak Mendil 6x7 cm Çok Renk CMYK Baskılı',
     subtitleAr: 'مقاس ميني مربع 6×7 سم بجانب فنجان إسبريسو وماكرون مطبوع بألوان كاملة 4 ألوان CMYK (Çok Renk) مع منديل معطر مفتوح',
     subtitleTr: 'Espresso ve makaron yanında 6x7 cm mini kare ebat, tam renkli CMYK fotoğraf baskılı triplex ambalaj',
-    usageAr: 'مربوط 1-لـ-1 بسلسلة IM-67-C-SERIES (6×7 سم ملون CMYK)',
+    usageAr: 'مربوط 1-لـ-1 بIM-67-C-SERIES (6×7 سم ملون CMYK)',
     usageTr: 'IM-67-C-SERIES (6x7 cm Çok Renk CMYK) ürününe özel 1:1 bağlandı',
     imageUrl: '/assets/catalog/packaging/prod_pkg_wet_wipes_6x7_cmyk.jpg',
     downloadName: 'ALAA_HoReCa_Wet_Wipes_6x7_CMYK.jpg',
@@ -1035,10 +1035,10 @@ const ALL_BRAND_ASSETS: BrandAssetItem[] = [
     productId: 'IM-610-T-SERIES',
     section: 'catalog',
     titleAr: 'مناديل معطرة قياسية 6×10 سم طباعة لون واحد فقط للمطاعم (Tek Renk 6x10)',
-    titleTr: 'Standart Boy Islak Mendil 6x10 cm Tek Renk Baskılı Serisi',
+    titleTr: 'Standart Boy Islak Mendil 6x10 cm Tek Renk Baskılı',
     subtitleAr: 'المقاس القياسي 6×10 سم بجانب طبق مطعم مطبوع بلون واحد فقط (Tek Renk) كلاسيكي على غلاف Triplex أبيض مع منديل مفتوح بعطر الليمون',
     subtitleTr: 'Restoran tabağı yanında 6x10 cm standart boy, sadece Tek Renk baskılı triplex ıslak mendil',
-    usageAr: 'مربوط 1-لـ-1 بسلسلة IM-610-T-SERIES (6×10 سم لون واحد)',
+    usageAr: 'مربوط 1-لـ-1 بIM-610-T-SERIES (6×10 سم لون واحد)',
     usageTr: 'IM-610-T-SERIES (6x10 cm Tek Renk) ürününe özel 1:1 bağlandı',
     imageUrl: '/assets/catalog/packaging/prod_pkg_wet_wipes_610_mono.jpg',
     downloadName: 'ALAA_HoReCa_Wet_Wipes_6x10_TekRenk.jpg',
@@ -1052,10 +1052,10 @@ const ALL_BRAND_ASSETS: BrandAssetItem[] = [
     productId: 'IM-610-C-SERIES',
     section: 'catalog',
     titleAr: 'مناديل معطرة قياسية 6×10 سم طباعة ملونة CMYK للمطاعم الفاخرة (Çok Renk 6x10)',
-    titleTr: 'Standart Restoran Islak Mendil 6x10 cm Çok Renk CMYK Serisi',
+    titleTr: 'Standart Restoran Islak Mendil 6x10 cm Çok Renk CMYK',
     subtitleAr: 'المقاس القياسي 6×10 سم (Anadolu Ocakbaşı) يُظهر الكبس الحراري المحبب للأطراف وتغليف التريبلكس المعقم مع طباعة ملونة CMYK وQR',
     subtitleTr: 'Gerçek ısıl yapıştırma tırtıklı 6x10 cm standart triplex ambalaj ve canlı CMYK restoran ıslak mendil baskısı',
-    usageAr: 'مربوط 1-لـ-1 بسلسلة IM-610-C-SERIES (6×10 سم ملون CMYK)',
+    usageAr: 'مربوط 1-لـ-1 بIM-610-C-SERIES (6×10 سم ملون CMYK)',
     usageTr: 'IM-610-C-SERIES (6x10 cm Çok Renk CMYK) ürününe özel 1:1 bağlandı',
     imageUrl: '/assets/catalog/packaging/prod_pkg_wet_wipes.jpg',
     downloadName: 'ALAA_HoReCa_Wet_Wipes_6x10_CMYK.jpg',
@@ -1069,10 +1069,10 @@ const ALL_BRAND_ASSETS: BrandAssetItem[] = [
     productId: 'IM-5414-T-SERIES',
     section: 'catalog',
     titleAr: 'مناديل معطرة رفيعة وطويلة 5.4×14 سم طباعة لون واحد للمقاهي العصرية (Tek Renk 5.4x14)',
-    titleTr: 'İnce Uzun Islak Mendil 5.4x14 cm Tek Renk Baskılı Serisi',
+    titleTr: 'İnce Uzun Islak Mendil 5.4x14 cm Tek Renk Baskılı',
     subtitleAr: 'مقاس طولي رفيع وأنيق 5.4×14 سم بجانب شوكة وملعقة وفنجان قهوة مطبوع بلون واحد فقط (Tek Renk) بتصميم محمصة قهوة مختصة',
     subtitleTr: 'Çatal ve kahve yanında 5.4x14 cm ince uzun ebat, sadece Tek Renk baskılı modern kafe ıslak mendili',
-    usageAr: 'مربوط 1-لـ-1 بسلسلة IM-5414-T-SERIES (5.4×14 سم لون واحد)',
+    usageAr: 'مربوط 1-لـ-1 بIM-5414-T-SERIES (5.4×14 سم لون واحد)',
     usageTr: 'IM-5414-T-SERIES (5.4x14 cm Tek Renk) ürününe özel 1:1 bağlandı',
     imageUrl: '/assets/catalog/packaging/prod_pkg_wet_wipes_5414_mono.jpg',
     downloadName: 'ALAA_HoReCa_Wet_Wipes_54x14_TekRenk.jpg',
@@ -1086,10 +1086,10 @@ const ALL_BRAND_ASSETS: BrandAssetItem[] = [
     productId: 'IM-5414-C-SERIES',
     section: 'catalog',
     titleAr: 'مناديل معطرة رفيعة وطويلة 5.4×14 سم طباعة ملونة CMYK للمقاهي (Çok Renk 5.4x14)',
-    titleTr: 'İnce Uzun Islak Mendil 5.4x14 cm Çok Renk CMYK Baskılı Serisi',
+    titleTr: 'İnce Uzun Islak Mendil 5.4x14 cm Çok Renk CMYK Baskılı',
     subtitleAr: 'مقاس طولي رفيع 5.4×14 سم بجانب شوكة وكأس آيس لاتيه مطبوع بألوان كاملة 4 ألوان CMYK زاهية على كامل الغلاف مع منديل مفتوح',
     subtitleTr: 'Soğuk kahve ve çatal yanında 5.4x14 cm ince uzun ebat, tam renkli CMYK tropikal ve gurme baskılı ıslak mendil',
-    usageAr: 'مربوط 1-لـ-1 بسلسلة IM-5414-C-SERIES (5.4×14 سم ملون CMYK)',
+    usageAr: 'مربوط 1-لـ-1 بIM-5414-C-SERIES (5.4×14 سم ملون CMYK)',
     usageTr: 'IM-5414-C-SERIES (5.4x14 cm Çok Renk CMYK) ürününe özel 1:1 bağlandı',
     imageUrl: '/assets/catalog/packaging/prod_pkg_wet_wipes_5414_cmyk.jpg',
     downloadName: 'ALAA_HoReCa_Wet_Wipes_54x14_CMYK.jpg',
@@ -1103,10 +1103,10 @@ const ALL_BRAND_ASSETS: BrandAssetItem[] = [
     productId: 'IM-6112-T-SERIES',
     section: 'catalog',
     titleAr: 'مناديل معطرة طولية 6.1×12 سم طباعة لون واحد للمطاعم والسياحة (Tek Renk 6.1x12)',
-    titleTr: 'Uzun Boy Islak Mendil 6.1x12 cm Tek Renk Baskılı Serisi',
+    titleTr: 'Uzun Boy Islak Mendil 6.1x12 cm Tek Renk Baskılı',
     subtitleAr: 'مقاس طولي متوسط 6.1×12 سم على طاولة فندقية مطبوع بلون واحد كحلي رسمي (Tek Renk) للفنادق وشركات السياحة مع منديل مفتوح بعطر الليمون',
     subtitleTr: 'Otel masasında 6.1x12 cm uzun boy ebat, sadece Tek Renk lacivert otel ve turizm logolu ıslak mendil',
-    usageAr: 'مربوط 1-لـ-1 بسلسلة IM-6112-T-SERIES (6.1×12 سم لون واحد)',
+    usageAr: 'مربوط 1-لـ-1 بIM-6112-T-SERIES (6.1×12 سم لون واحد)',
     usageTr: 'IM-6112-T-SERIES (6.1x12 cm Tek Renk) ürününe özel 1:1 bağlandı',
     imageUrl: '/assets/catalog/packaging/prod_pkg_wet_wipes_6112_mono.jpg',
     downloadName: 'ALAA_HoReCa_Wet_Wipes_61x12_TekRenk.jpg',
@@ -1120,10 +1120,10 @@ const ALL_BRAND_ASSETS: BrandAssetItem[] = [
     productId: 'IM-6112-C-SERIES',
     section: 'catalog',
     titleAr: 'مناديل معطرة طولية 6.1×12 سم طباعة ملونة CMYK للفنادق والأعراس (Çok Renk 6.1x12)',
-    titleTr: 'Uzun Boy Islak Mendil 6.1x12 cm Çok Renk CMYK Baskılı Serisi',
+    titleTr: 'Uzun Boy Islak Mendil 6.1x12 cm Çok Renk CMYK Baskılı',
     subtitleAr: 'مقاس طولي فندقي 6.1×12 سم على طاولة ضيافة فاخرة مطبوع بـ 4 ألوان CMYK زاهية بتصميم زهور وذهب للفنادق وقاعات الأفراح',
     subtitleTr: 'Otel ve davet masasında 6.1x12 cm uzun boy ebat, tam renkli CMYK botanik ve altın detaylı lüks ıslak mendil',
-    usageAr: 'مربوط 1-لـ-1 بسلسلة IM-6112-C-SERIES (6.1×12 سم ملون CMYK)',
+    usageAr: 'مربوط 1-لـ-1 بIM-6112-C-SERIES (6.1×12 سم ملون CMYK)',
     usageTr: 'IM-6112-C-SERIES (6.1x12 cm Çok Renk CMYK) ürününe özel 1:1 bağlandı',
     imageUrl: '/assets/catalog/packaging/prod_pkg_wet_wipes_6112_cmyk.jpg',
     downloadName: 'ALAA_HoReCa_Wet_Wipes_61x12_CMYK.jpg',
@@ -1137,10 +1137,10 @@ const ALL_BRAND_ASSETS: BrandAssetItem[] = [
     productId: 'IM-714-T-SERIES',
     section: 'catalog',
     titleAr: 'مناديل معطرة جامبو كبير 7×14 سم طباعة لون واحد لمطاعم الشواء والأسماك (Tek Renk 7x14)',
-    titleTr: 'Jumbo Büyük Boy Islak Mendil 7x14 cm Tek Renk Baskılı Serisi',
+    titleTr: 'Jumbo Büyük Boy Islak Mendil 7x14 cm Tek Renk Baskılı',
     subtitleAr: 'أكبر مقاس جامبو 7×14 سم بجانب طبق سمك مشوي وليمون مطبوع بلون واحد كحلي فقط (Tek Renk) مع منديل قماشي سميك مفتوح',
     subtitleTr: 'Izgara balık tabağı yanında 7x14 cm jumbo büyük boy, sadece Tek Renk lacivert baskılı ıslak mendil',
-    usageAr: 'مربوط 1-لـ-1 بسلسلة IM-714-T-SERIES (7×14 سم جامبو لون واحد)',
+    usageAr: 'مربوط 1-لـ-1 بIM-714-T-SERIES (7×14 سم جامبو لون واحد)',
     usageTr: 'IM-714-T-SERIES (7x14 cm Tek Renk) ürününe özel 1:1 bağlandı',
     imageUrl: '/assets/catalog/packaging/prod_pkg_wet_wipes_714_mono.jpg',
     downloadName: 'ALAA_HoReCa_Wet_Wipes_7x14_TekRenk.jpg',
@@ -1154,10 +1154,10 @@ const ALL_BRAND_ASSETS: BrandAssetItem[] = [
     productId: 'IM-714-C-SERIES',
     section: 'catalog',
     titleAr: 'مناديل معطرة جامبو كبير 7×14 سم طباعة ملونة CMYK للمطاعم الفاخرة VIP (Çok Renk 7x14)',
-    titleTr: 'Jumbo Büyük Boy Islak Mendil 7x14 cm Çok Renk CMYK Baskılı Serisi',
+    titleTr: 'Jumbo Büyük Boy Islak Mendil 7x14 cm Çok Renk CMYK Baskılı',
     subtitleAr: 'أكبر مقاس جامبو 7×14 سم بجانب طبق ستيك على طاولة خشب جوز داكنة مطبوع بـ 4 ألوان CMYK فوتوغرافية كاملة عالية الدقة',
     subtitleTr: 'Steakhouse masasında 7x14 cm jumbo büyük boy, tam renkli CMYK alev ve bakır-altın detaylı VIP ıslak mendil',
-    usageAr: 'مربوط 1-لـ-1 بسلسلة IM-714-C-SERIES (7×14 سم جامبو ملون CMYK)',
+    usageAr: 'مربوط 1-لـ-1 بIM-714-C-SERIES (7×14 سم جامبو ملون CMYK)',
     usageTr: 'IM-714-C-SERIES (7x14 cm Çok Renk CMYK) ürününe özel 1:1 bağlandı',
     imageUrl: '/assets/catalog/packaging/prod_pkg_wet_wipes_714_cmyk.jpg',
     downloadName: 'ALAA_HoReCa_Wet_Wipes_7x14_CMYK.jpg',
@@ -1174,7 +1174,7 @@ const ALL_BRAND_ASSETS: BrandAssetItem[] = [
     titleTr: 'Toptan Islak Mendil Özel Kampanya Paketleri (10.000 Adet — 5.4x8 & 5.4x12 cm)',
     subtitleAr: 'كرتون شحن جملة مفتوح يحتوي على صفوف مرتبة من مناديل المطاعم الاقتصادية بمقاسي 5.4×8 سم و 5.4×12 سم لسلاسل المطاعم والكافيهات',
     subtitleTr: '10.000 adetlik toptan kampanya kolisi içinde düzenli dizilmiş 5.4x8 cm ve 5.4x12 cm restoran ıslak mendilleri',
-    usageAr: 'مربوط 1-لـ-1 بسلسلة عروض الجملة OFFER-10K-SERIES',
+    usageAr: 'مربوط 1-لـ-1 بعروض الجملة OFFER-10K-SERIES',
     usageTr: 'OFFER-10K-SERIES (10.000 Adet Kampanya) ürününe özel 1:1 bağlandı',
     imageUrl: '/assets/catalog/packaging/prod_pkg_wet_wipes_offer_10k.jpg',
     downloadName: 'ALAA_HoReCa_Wet_Wipes_Offer_10K.jpg',
@@ -3271,37 +3271,20 @@ const ALL_BRAND_ASSETS: BrandAssetItem[] = [
   },
   // --- CAT 28: FLEX, BANNER & TARPAULIN PRINTING MATERIALS IN PRINT WORKSHOP (18 PHOTOS: SOLVENT SLIDE 1 + UV SLIDE 2) ---
   {
-    id: 'prod_vinil_cin_280gr',
+    id: 'prod_vinil_cin_280gr_v2',
     productId: 'VINIL-CIN280-SERIES',
     section: 'catalog',
-    titleAr: 'مشمع فلكس خفيف 280 غرام — طباعة سولفنت (280 Gr. Çin Vinil • SOLVENT BASKI)',
-    titleTr: '280 Gr. Çin Vinil — SOLVENT BASKI (1. Fotoğraf)',
-    subtitleAr: 'تصوير داخل المطبعة — رول فلكس 280غ مطبوع باللوغو الرسمي واسم مختصر بارز: 280 Gr. ÇİN VİNİL • SOLVENT BASKI',
-    subtitleTr: '280 Gr. Çin Vinil • SOLVENT BASKI • HAFİF SERİ (1. Galeri Fotoğrafı)',
-    usageAr: 'الصورة الأولى (Slide 1 — سولفنت) لمنتج VINIL-CIN280-SERIES',
-    usageTr: 'VINIL-CIN280-SERIES 1. Fotoğraf (Solvent)',
-    imageUrl: '/assets/catalog/signage/prod_vinil_cin_280gr.jpg',
-    downloadName: 'ALAA_Vinil_Cin_280gr_Solvent.jpg',
+    titleAr: 'مشمع فلكس خفيف 280 غرام للحملات المؤقتة والكميات الكبيرة (280 Gr. Çin Vinil)',
+    titleTr: '280 Gr. Hafif Kampanya ve Toplu Vinil Branda Baskı',
+    subtitleAr: 'لقطة داخل المطبعة تُظهر طباعة لافتات فلكس 280غ خفيفة ومثقبة بحلقات معدنية مع تكديس رولات الحملات المؤقتة والكميات التجارية الكبيرة',
+    subtitleTr: '280 Gr. hafif kampanya vinil afiş baskısı, kuşgözü kapsül kenarları ve toplu rulo stok görünümü',
+    usageAr: 'مربوط 1-لـ-1 بمنتج VINIL-CIN280-SERIES (TKN-280S / RIF-280UV)',
+    usageTr: 'VINIL-CIN280-SERIES (TKN-280S / RIF-280UV) ürününe özel 1:1',
+    imageUrl: '/assets/catalog/signage/prod_vinil_cin_280gr_v2.jpg',
+    downloadName: 'ALAA_Vinil_Cin_280gr_v2.jpg',
     surfaceBg: 'bg-stone-100',
-    badgeAr: 'صورة 1 — سولفنت 280غ ★',
-    badgeTr: '1. Fotoğraf — Solvent 280 Gr ★',
-    liveInStore: true,
-  },
-  {
-    id: 'prod_vinil_cin_280gr_uv',
-    productId: 'VINIL-CIN280-SERIES',
-    section: 'catalog',
-    titleAr: 'مشمع فلكس خفيف 280 غرام — طباعة يوفي (280 Gr. Çin Vinil • UV BASKI)',
-    titleTr: '280 Gr. Çin Vinil — UV BASKI (2. Fotoğraf)',
-    subtitleAr: 'تصوير تحت لمبة الـ UV البنفسجية — رول فلكس 280غ مطبوع باللوغو الرسمي واسم مختصر بارز: 280 Gr. ÇİN VİNİL • UV BASKI',
-    subtitleTr: '280 Gr. Çin Vinil • UV BASKI • HAFİF SERİ (2. Galeri Fotoğrafı)',
-    usageAr: 'الصورة الثانية (Slide 2 — يوفي UV) لمنتج VINIL-CIN280-SERIES',
-    usageTr: 'VINIL-CIN280-SERIES 2. Fotoğraf (UV)',
-    imageUrl: '/assets/catalog/signage/prod_vinil_cin_280gr_uv.jpg',
-    downloadName: 'ALAA_Vinil_Cin_280gr_UV.jpg',
-    surfaceBg: 'bg-stone-100',
-    badgeAr: 'صورة 2 — طباعة UV 280غ ★',
-    badgeTr: '2. Fotoğraf — UV 280 Gr ★',
+    badgeAr: 'فلكس حملات 280غ (محدّث v2) ★',
+    badgeTr: '280 Gr. Kampanya Vinil (v2) ★',
     liveInStore: true,
   },
   {
@@ -3583,7 +3566,7 @@ const ALL_BRAND_ASSETS: BrandAssetItem[] = [
     productId: 'FOLYO-NORMAL-SERIES',
     section: 'catalog',
     titleAr: 'فينيل ولاصق بلور عادي لامع للواجهات والديكور — على الواجهة الزجاجية',
-    titleTr: 'Normal Parlak Folyo Serisi — Vitrin & Cam Uygulaması',
+    titleTr: 'Normal Parlak Folyo — Vitrin & Cam Uygulaması',
     subtitleAr: 'لقطة واقعية لواجهة مخبز وكافيه زجاجية (AROMA BAKERY) مغلفة بفينيل عادي لامع بألوان زاهية ولمعة زجاجية أنيقة',
     subtitleTr: 'AROMA BAKERY vitrin camında canlı parlak yüzeyli standart normal folyo uygulaması',
     usageAr: 'الصورة الأولى (الواجهة الزجاجية) لمنتج FOLYO-NORMAL-SERIES',
@@ -3617,7 +3600,7 @@ const ALL_BRAND_ASSETS: BrandAssetItem[] = [
     productId: 'FOLYO-GRI-SERIES',
     section: 'catalog',
     titleAr: 'فينيل لاصق بظهر رمادي عازل لتغطية الإعلانات القديمة — على الواجهة الزجاجية',
-    titleTr: 'Arkası Gri Folyo Serisi — %100 Kapatıcı Vitrin Uygulaması',
+    titleTr: 'Arkası Gri Folyo — %100 Kapatıcı Vitrin Uygulaması',
     subtitleAr: 'تطبيق واقعي لواجهة نادي رياضي زجاجية (APEX FITNESS) بفينيل بظهر رمادي عازل يمنع نفاذ الضوء ويغطي الإعلانات القديمة بنسبة 100%',
     subtitleTr: 'APEX FITNESS vitrin camında ışığı ve eski yazıları %100 kapatan arkası gri folyo uygulaması',
     usageAr: 'الصورة الأولى (الواجهة الزجاجية) لمنتج FOLYO-GRI-SERIES',
@@ -4118,7 +4101,7 @@ const ALL_BRAND_ASSETS: BrandAssetItem[] = [
     productId: 'FOLYO-MAT-SERIES',
     section: 'catalog',
     titleAr: 'فينيل ولاصق بلور مطفي (مات) مانع للانعكاس الضوئي — على الواجهة الزجاجية',
-    titleTr: 'Yansıma Yapmayan Mat Folyo Serisi — Vitrin & Cam Uygulaması',
+    titleTr: 'Yansıma Yapmayan Mat Folyo — Vitrin & Cam Uygulaması',
     subtitleAr: 'لقطة واقعية لواجهة مكتب معماري تحت الشمس المباشرة (VELA STUDIO) بفينيل مطفي مخملي مانع تماماً للوهج والانعكاسات',
     subtitleTr: 'VELA STUDIO cephesinde güneş ışığı altında sıfır parlama yapan kadifemsi mat folyo uygulaması',
     usageAr: 'الصورة الأولى (الواجهة الزجاجية) لمنتج FOLYO-MAT-SERIES',
@@ -4186,7 +4169,7 @@ const ALL_BRAND_ASSETS: BrandAssetItem[] = [
     productId: 'FOLYO-SEFFAF-SERIES',
     section: 'catalog',
     titleAr: 'فينيل ولاصق بلور شفاف لواجهات البلور والزجاج — على الواجهة الزجاجية',
-    titleTr: 'Şeffaf Cam Folyosu Serisi — Vitrin & Cam Uygulaması',
+    titleTr: 'Şeffaf Cam Folyosu — Vitrin & Cam Uygulaması',
     subtitleAr: 'تطبيق نهاري واقعي لواجهة بوتيك زهور وعطور زجاجية (FLORA BOUTIQUE) بفينيل شفاف نقي يظهر الداخل بوضوح مع ألوان زاهية',
     subtitleTr: 'FLORA BOUTIQUE vitrin camında içeriyi gösteren kristal netliğinde renkli şeffaf folyo uygulaması',
     usageAr: 'الصورة الأولى (الواجهة الزجاجية) لمنتج FOLYO-SEFFAF-SERIES',
@@ -4563,7 +4546,7 @@ const ALL_BRAND_ASSETS: BrandAssetItem[] = [
     productId: 'DEKOTA-3MM-SERIES',
     section: 'catalog',
     titleAr: 'ألواح فوم ديكوتا خفيفة سماكة 3 مم للمعارض والجدران (3 mm Dekota)',
-    titleTr: '3 mm Dekota (Foreks) UV Baskı Serisi (DERMA LAB)',
+    titleTr: '3 mm Dekota (Foreks) UV Baskı (DERMA LAB)',
     subtitleAr: 'تصوير معرض عصري لعلامة DERMA LAB — لوح فوم ديكوتا أبيض خفيف 3 مم بحافة دقيقة واضحة وطباعة UV مطفية بدون لمعان',
     subtitleTr: 'DERMA LAB fuar duvarında ince 3 mm beyaz PVC kenar profilli mat düz yatak UV baskılı Dekota pano',
     usageAr: 'مربوط 1-لـ-1 بمنتج DEKOTA-3MM-SERIES (#14-3MM / CNC / وجهين / دونكارت — الألواح الصلبة UV)',
@@ -4580,7 +4563,7 @@ const ALL_BRAND_ASSETS: BrandAssetItem[] = [
     productId: 'DEKOTA-5MM-SERIES',
     section: 'catalog',
     titleAr: 'ألواح فوم ديكوتا متينة سماكة 5 مم للوحات المكاتب والستاندات (5 mm Dekota)',
-    titleTr: '5 mm Dekota (Foreks) UV Baskı Serisi (VERA MİMARLIK)',
+    titleTr: '5 mm Dekota (Foreks) UV Baskı (VERA MİMARLIK)',
     subtitleAr: 'تصوير مكتبي معماري لعلامة VERA MİMARLIK — لوح فوم ديكوتا متين ومستوٍ 5 مم الأكثر طلباً للشركات والستاندات',
     subtitleTr: 'VERA MİMARLIK ofis duvarında sağlam 5 mm beyaz kenarlı düz yatak UV baskılı Foreks tabela',
     usageAr: 'مربوط 1-لـ-1 بمنتج DEKOTA-5MM-SERIES (#14-5MM / CNC / وجهين — الألواح الصلبة UV)',
@@ -4597,7 +4580,7 @@ const ALL_BRAND_ASSETS: BrandAssetItem[] = [
     productId: 'DEKOTA-7MM-SERIES',
     section: 'catalog',
     titleAr: 'ألواح فوم ديكوتا سميكة 7 مم للمساحات الجدارية الضخمة (7 mm Dekota)',
-    titleTr: '7 mm Kalın Dekota (Foreks) UV Baskı Serisi (KÖRFEZ YAPI)',
+    titleTr: '7 mm Kalın Dekota (Foreks) UV Baskı (KÖRFEZ YAPI)',
     subtitleAr: 'تصوير صالة عرض عقارية لمشروع KÖRFEZ YAPI — لوح فوم ديكوتا سميك وصلب 7 مم للمساحات الجدارية الكبيرة والستاندات الخارجية',
     subtitleTr: 'KÖRFEZ YAPI satış ofisinde yüksek mukavemetli 7 mm kalın kenarlı UV baskılı Dekota duvar panosu',
     usageAr: 'مربوط 1-لـ-1 بمنتج DEKOTA-7MM-SERIES (#14-7MM / #14-7MM2 — الألواح الصلبة UV)',
@@ -4614,7 +4597,7 @@ const ALL_BRAND_ASSETS: BrandAssetItem[] = [
     productId: 'DEKOTA-10MM-SERIES',
     section: 'catalog',
     titleAr: 'ألواح فوم ديكوتا فائقة السماكة 10 مم للمجسمات والحروف (10 mm Dekota CNC)',
-    titleTr: '10 mm Kalın Dekota & CNC Kesim UV Serisi (ROASTERY 33)',
+    titleTr: '10 mm Kalın Dekota & CNC Kesim UV (ROASTERY 33)',
     subtitleAr: 'تصوير استوديو مقرب لمجسم ROASTERY 33 — لوح فوم ديكوتا فائق السماكة 10 مم (1 سم) مقصوص بالـ CNC بحواف بارزة ونقية',
     subtitleTr: 'ROASTERY 33 için 10 mm (1 cm) kalınlığında CNC özel kesimli ayaklı 3D Foreks UV logo maketi',
     usageAr: 'مربوط 1-لـ-1 بمنتج DEKOTA-10MM-SERIES (#14-10MM / PRJ-10MM-CNC — الألواح الصلبة UV)',
@@ -4871,7 +4854,7 @@ const ALL_BRAND_ASSETS: BrandAssetItem[] = [
     productId: 'BASKES-NORMAL-SERIES',
     section: 'catalog',
     titleAr: 'ستيكرات ولواصق فينيل عادي مطبوعة ومقصوصة حسب الشكل (باس كيس)',
-    titleTr: 'Normal Parlak Folyo Bas-Kes Sticker Serisi (BAL BAHÇESİ)',
+    titleTr: 'Normal Parlak Folyo Bas-Kes Sticker (BAL BAHÇESİ)',
     subtitleAr: 'تصوير ماكرو لورقة ستيكرات BAL BAHÇESİ — قص آلي دقيق حسب شكل الشعار (سداسي ودائري) على فينيل لامع مقاوم للماء',
     subtitleTr: 'BAL BAHÇESİ için özel kontür kesimli (Bas-Kes) parlak suya dayanıklı normal folyo sticker tabakası',
     usageAr: 'مربوط 1-لـ-1 بمنتج BASKES-NORMAL-SERIES (#26 / UV / لامينيشن — ستيكرات باس كيس)',
@@ -5073,38 +5056,38 @@ const ALL_BRAND_ASSETS: BrandAssetItem[] = [
     liveInStore: true,
   },
 
-  // --- UMBRELLA 5 / CAT 17: زي العمل والملابس الموحدة (7/13) ---
+  // --- UMBRELLA 5 / CAT 17: زي العمل والملابس الموحدة (13/13 = 100% — Front & Back) ---
   {
     id: 'prod_tex_polo_uniform',
     productId: 'TEX-POLO',
     section: 'catalog',
-    titleAr: 'تيشيرت بولو ياقة أزرار قماش لاكوست قطن بيكيه مطبوع أو مطرز (S–XXL)',
-    titleTr: 'Logo Nakışlı Lacoste Pike Polo Yaka Tişört — S–XXL (NOVA LOJİSTİK)',
-    subtitleAr: 'نموذج زي عمل استوديو (NOVA LOJİSTİK) — تيشيرت بولو كحلي قطن بيكيه مع عدسة مكبرة لغرز التطريز وشريط المقاسات S M L XL XXL',
-    subtitleTr: 'NOVA LOJİSTİK nakışlı lacivert pike polo tişört — yakın çekim nakış merceği ve S–XXL beden şeridi',
+    titleAr: 'تيشيرت بولو ياقة أزرار قماش لاكوست قطن بيكيه مطبوع أو مطرز (أمام وخلف)',
+    titleTr: 'Ön & Arka Logo Nakışlı Lacoste Pike Polo Yaka Tişört (NOVA LOJİSTİK)',
+    subtitleAr: 'تصوير استوديو أمامي وخلفي لتيشيرت بولو كحلي قطن بيكيه مع تطريز شعار الصدر والظهر NOVA LOJİSTİK',
+    subtitleTr: 'NOVA LOJİSTİK göğüs ve sırt nakışlı lacivert pike polo tişört (ön ve arka görünüm)',
     usageAr: 'مربوط 1-لـ-1 بمنتج TEX-POLO (زي العمل والملابس الموحدة)',
     usageTr: 'TEX-POLO ürününe özel 1:1',
-    imageUrl: '/assets/catalog/textile/prod_tex_polo_uniform.jpg',
-    downloadName: 'Tekstil_Polo_Yaka_Nakisl_S_XXL.jpg',
+    imageUrl: '/assets/catalog/textile/prod_tex_polo_uniform_v2.jpg',
+    downloadName: 'Tekstil_Polo_Yaka_On_Arka.jpg',
     surfaceBg: 'bg-slate-100',
-    badgeAr: 'زي عمل — بولو مطرز S–XXL ★',
-    badgeTr: 'Nakışlı Polo Tişört ★',
+    badgeAr: 'زي عمل — بولو أمام/خلف ★',
+    badgeTr: 'Nakışlı Polo (Ön & Arka) ★',
     liveInStore: true,
   },
   {
     id: 'prod_tex_chef_uniform',
     productId: 'CHEF-SERIES',
     section: 'catalog',
-    titleAr: 'جاكيت وطقم شيف وطهاة احترافي مطرز بالاسم والشعار (S–XXL)',
-    titleTr: 'İsim Nakışlı Aşçı Ceketi ve Şef Takımı — S–XXL (ŞEF KEMAL)',
-    subtitleAr: 'تصوير استوديو لجاكيت شيف أسود بحواف بيضاء وتطريز ذهبي (ŞEF KEMAL — OSMANLI MUTFAĞI) مع عدسة تطريز وشريط S–XXL',
-    subtitleTr: 'ŞEF KEMAL altın nakışlı siyah aşçı ceketi — yakın çekim nakış merceği ve S–XXL beden şeridi',
+    titleAr: 'جاكيت وطقم شيف وطهاة احترافي مطرز بالاسم والشعار (أمام وخلف)',
+    titleTr: 'Ön & Arka İsim Nakışlı Aşçı Ceketi ve Şef Takımı (ŞEF KEMAL)',
+    subtitleAr: 'تصوير استوديو أمامي وخلفي لجاكيت شيف أسود بحواف بيضاء وتطريز ذهبي ŞEF KEMAL وOSMANLI MUTFAĞI على الظهر',
+    subtitleTr: 'ŞEF KEMAL göğüs ve OSMANLI MUTFAĞI sırt nakışlı siyah aşçı ceketi (ön ve arka)',
     usageAr: 'مربوط 1-لـ-1 بمنتج CHEF-SERIES (TEX-CHEF-JKT / TEX-CHEF-SET — زي العمل)',
     usageTr: 'CHEF-SERIES ürününe özel 1:1',
-    imageUrl: '/assets/catalog/textile/prod_tex_chef_uniform.jpg',
-    downloadName: 'Tekstil_Sef_Ceketi_Nakisl_S_XXL.jpg',
+    imageUrl: '/assets/catalog/textile/prod_tex_chef_uniform_v2.jpg',
+    downloadName: 'Tekstil_Sef_Ceketi_On_Arka.jpg',
     surfaceBg: 'bg-slate-100',
-    badgeAr: 'زي عمل — جاكيت شيف S–XXL ★',
+    badgeAr: 'زي عمل — جاكيت شيف أمام/خلف ★',
     badgeTr: 'Nakışlı Şef Ceketi ★',
     liveInStore: true,
   },
@@ -5112,16 +5095,16 @@ const ALL_BRAND_ASSETS: BrandAssetItem[] = [
     id: 'prod_tex_round_tshirt',
     productId: 'TEX-RND',
     section: 'catalog',
-    titleAr: 'تيشيرت قطن ناعم ياقة دائرية راوند للحملات الترويجية (S–XXL)',
-    titleTr: 'Baskılı Yuvarlak Yaka %100 Pamuk Penye Tişört — S–XXL (MARS FESTİVAL)',
-    subtitleAr: 'تصوير استوديو لتيشيرت قطن أزرق ملكي مطبوع (MARS FESTİVAL — MERSİN 2026) مع عدسة طباعة قماش وشريط مقاسات S–XXL',
-    subtitleTr: 'MARS FESTİVAL baskılı %100 pamuklu penye tişört — yakın çekim baskı merceği ve S–XXL beden şeridi',
+    titleAr: 'تيشيرت قطن ناعم ياقة دائرية راوند للحملات الترويجية (أمام وخلف)',
+    titleTr: 'Ön & Arka Baskılı %100 Pamuk Penye Tişört (MARS FESTİVAL)',
+    subtitleAr: 'تصوير استوديو أمامي وخلفي لتيشيرت قطن أزرق ملكي مطبوع MARS FESTİVAL على الصدر و2026 على الظهر',
+    subtitleTr: 'MARS FESTİVAL göğüs ve sırt baskılı %100 pamuklu penye tişört (ön ve arka)',
     usageAr: 'مربوط 1-لـ-1 بمنتج TEX-RND (زي العمل والملابس الموحدة)',
     usageTr: 'TEX-RND ürününe özel 1:1',
-    imageUrl: '/assets/catalog/textile/prod_tex_round_tshirt.jpg',
-    downloadName: 'Tekstil_Yuvarlak_Yaka_Tisort_S_XXL.jpg',
+    imageUrl: '/assets/catalog/textile/prod_tex_round_tshirt_v2.jpg',
+    downloadName: 'Tekstil_Yuvarlak_Yaka_On_Arka.jpg',
     surfaceBg: 'bg-slate-100',
-    badgeAr: 'زي عمل — تيشيرت راوند S–XXL ★',
+    badgeAr: 'زي عمل — تيشيرت راوند أمام/خلف ★',
     badgeTr: 'Baskılı Penye Tişört ★',
     liveInStore: true,
   },
@@ -5129,16 +5112,16 @@ const ALL_BRAND_ASSETS: BrandAssetItem[] = [
     id: 'prod_tex_oxford_shirt',
     productId: 'TEX-SHIRT',
     section: 'catalog',
-    titleAr: 'قميص رسمي لموظفي الشركات والفنادق قماش أكسفورد مطرز (S–XXL)',
-    titleTr: 'Logo Nakışlı Kurumsal Oxford Personel Gömleği — S–XXL (LİMAN OTEL)',
-    subtitleAr: 'تصوير استوديو لقميص أكسفورد أبيض رسمي بتطريز كحلي وفضي (LİMAN OTEL) مع عدسة نسيج وتطريز وشريط مقاسات S–XXL',
-    subtitleTr: 'LİMAN OTEL nakışlı beyaz Oxford kurumsal gömlek — yakın çekim nakış merceği ve S–XXL beden şeridi',
+    titleAr: 'قميص رسمي لموظفي الشركات والفنادق قماش أكسفورد مطرز (أمام وخلف)',
+    titleTr: 'Ön & Arka Logo Nakışlı Kurumsal Oxford Personel Gömleği (LİMAN OTEL)',
+    subtitleAr: 'تصوير استوديو أمامي وخلفي لقميص أكسفورد أبيض رسمي بتطريز كحلي LİMAN OTEL على الجيب وأسفل الياقة الخلفية',
+    subtitleTr: 'LİMAN OTEL göğüs ve ense nakışlı beyaz Oxford kurumsal gömlek (ön ve arka)',
     usageAr: 'مربوط 1-لـ-1 بمنتج TEX-SHIRT (زي العمل والملابس الموحدة)',
     usageTr: 'TEX-SHIRT ürününe özel 1:1',
-    imageUrl: '/assets/catalog/textile/prod_tex_oxford_shirt.jpg',
-    downloadName: 'Tekstil_Oxford_Gomlek_Nakisl_S_XXL.jpg',
+    imageUrl: '/assets/catalog/textile/prod_tex_oxford_shirt_v2.jpg',
+    downloadName: 'Tekstil_Oxford_Gomlek_On_Arka.jpg',
     surfaceBg: 'bg-slate-100',
-    badgeAr: 'زي عمل — قميص أكسفورد S–XXL ★',
+    badgeAr: 'زي عمل — قميص أكسفورد أمام/خلف ★',
     badgeTr: 'Kurumsal Oxford Gömlek ★',
     liveInStore: true,
   },
@@ -5146,16 +5129,16 @@ const ALL_BRAND_ASSETS: BrandAssetItem[] = [
     id: 'prod_tex_polar_fleece',
     productId: 'TEX-POLAR',
     section: 'catalog',
-    titleAr: 'جاكيت بولار شتوي صوف دافئ بسحاب كامل مطرز بالشعار (S–XXL)',
-    titleTr: 'Tam Fermuarlı Logolu Kışlık Polar Ceket — S–XXL (ALP ENERJİ)',
-    subtitleAr: 'تصوير استوديو لجاكيت بولار رمادي فحمي بسحاب كامل وتطريز بارز (ALP ENERJİ) مع عدسة نسيج الصوف وشريط مقاسات S–XXL',
-    subtitleTr: 'ALP ENERJİ nakışlı antrasit tam fermuarlı kışlık polar ceket — yakın çekim nakış merceği ve S–XXL beden şeridi',
+    titleAr: 'جاكيت بولار شتوي صوف دافئ بسحاب كامل مطرز بالشعار (أمام وخلف)',
+    titleTr: 'Ön & Arka Logolu Tam Fermuarlı Kışlık Polar Ceket (ALP ENERJİ)',
+    subtitleAr: 'تصوير استوديو أمامي وخلفي لجاكيت بولار رمادي فحمي بسحاب كامل وتطريز شعار الصدر والظهر ALP ENERJİ',
+    subtitleTr: 'ALP ENERJİ göğüs ve sırt nakışlı antrasit tam fermuarlı polar ceket (ön ve arka)',
     usageAr: 'مربوط 1-لـ-1 بمنتج TEX-POLAR (زي العمل والملابس الموحدة)',
     usageTr: 'TEX-POLAR ürününe özel 1:1',
-    imageUrl: '/assets/catalog/textile/prod_tex_polar_fleece.jpg',
-    downloadName: 'Tekstil_Polar_Ceket_Nakisl_S_XXL.jpg',
+    imageUrl: '/assets/catalog/textile/prod_tex_polar_fleece_v2.jpg',
+    downloadName: 'Tekstil_Polar_Ceket_On_Arka.jpg',
     surfaceBg: 'bg-slate-100',
-    badgeAr: 'زي عمل — جاكيت بولار S–XXL ★',
+    badgeAr: 'زي عمل — جاكيت بولار أمام/خلف ★',
     badgeTr: 'Nakışlı Polar Ceket ★',
     liveInStore: true,
   },
@@ -5163,16 +5146,16 @@ const ALL_BRAND_ASSETS: BrandAssetItem[] = [
     id: 'prod_tex_puffer_vest',
     productId: 'TEX-VEST',
     section: 'catalog',
-    titleAr: 'فيست نفخ شتوي بدون أكمام مقاوم للمطر والرياح مطرز (S–XXL)',
-    titleTr: 'Su ve Rüzgar Geçirmez Logolu Şişme Yelek — S–XXL (KUZEY KARGO)',
-    subtitleAr: 'تصوير استوديو لفيست نفخ أسود مبطن بالفايبر وتطريز شعار (KUZEY KARGO) مع عدسة خياطة وتطريز وشريط مقاسات S–XXL',
-    subtitleTr: 'KUZEY KARGO nakışlı siyah kışlık şişme yelek — yakın çekim nakış merceği ve S–XXL beden şeridi',
+    titleAr: 'فيست نفخ شتوي بدون أكمام مقاوم للمطر والرياح مطرز (أمام وخلف)',
+    titleTr: 'Ön & Arka Logolu Su Geçirmez Şişme Yelek (KUZEY KARGO)',
+    subtitleAr: 'تصوير استوديو أمامي وخلفي لفيست نفخ أسود مبطن مع تطريز شعار الصدر والظهر KUZEY KARGO',
+    subtitleTr: 'KUZEY KARGO göğüs ve sırt logolu siyah kışlık şişme yelek (ön ve arka)',
     usageAr: 'مربوط 1-لـ-1 بمنتج TEX-VEST (زي العمل والملابس الموحدة)',
     usageTr: 'TEX-VEST ürününe özel 1:1',
-    imageUrl: '/assets/catalog/textile/prod_tex_puffer_vest.jpg',
-    downloadName: 'Tekstil_Sisme_Yelek_Nakisl_S_XXL.jpg',
+    imageUrl: '/assets/catalog/textile/prod_tex_puffer_vest_v2.jpg',
+    downloadName: 'Tekstil_Sisme_Yelek_On_Arka.jpg',
     surfaceBg: 'bg-slate-100',
-    badgeAr: 'زي عمل — فيست نفخ S–XXL ★',
+    badgeAr: 'زي عمل — فيست نفخ أمام/خلف ★',
     badgeTr: 'Nakışlı Şişme Yelek ★',
     liveInStore: true,
   },
@@ -5193,8 +5176,110 @@ const ALL_BRAND_ASSETS: BrandAssetItem[] = [
     badgeTr: 'Fosforlu İkaz Yeleği ★',
     liveInStore: true,
   },
+  {
+    id: 'prod_tex_apron_kitchen',
+    productId: 'TEX-APRON',
+    section: 'catalog',
+    titleAr: 'مريول مطبخ وشيف وباريستا قطن جبردين مقاوم للغسيل بالشعار (أمام وخلف)',
+    titleTr: 'Ön & Arka Logolu Şef ve Garson Mutfak Önlüğü — Gabardin (ROAST KAFE)',
+    subtitleAr: 'تصوير استوديو أمامي وخلفي لمريول جبردين فحمي ثقيل بجيوب أمامية وأحزمة كتف متقاطعة خلفية وتطريز ROAST KAFE',
+    subtitleTr: 'ROAST KAFE logolu çapraz askılı gabardin mutfak ve barista önlüğü (ön ve arka görünüm)',
+    usageAr: 'مربوط 1-لـ-1 بمنتج TEX-APRON (زي العمل والملابس الموحدة)',
+    usageTr: 'TEX-APRON ürününe özel 1:1',
+    imageUrl: '/assets/catalog/textile/prod_tex_apron_kitchen.jpg',
+    downloadName: 'Tekstil_Mutfak_Onlugu_On_Arka.jpg',
+    surfaceBg: 'bg-slate-100',
+    badgeAr: 'زي عمل — مريول مطبخ أمام/خلف ★',
+    badgeTr: 'Mutfak Önlüğü ★',
+    liveInStore: true,
+  },
+  {
+    id: 'prod_tex_barber_cape',
+    productId: 'TEX-BARBER',
+    section: 'catalog',
+    titleAr: 'مريول حلاقة وقص شعر مقاوم للماء والشعر مطبوع بالشعار (أمام وخلف)',
+    titleTr: 'Ön & Arka Logolu Su Geçirmez Berber/Kuaför Kesim Önlüğü (MAKAS STUDIO)',
+    subtitleAr: 'تصوير استوديو أمامي وخلفي لرداء حلاقة أسود مطفي مقاوم للماء مع كباسين ياقة خلفية قابلة للتعديل وشعار MAKAS STUDIO',
+    subtitleTr: 'MAKAS STUDIO baskılı çıtçıtlı yaka ayarlı kuaför kesim pelerini (ön ve arka)',
+    usageAr: 'مربوط 1-لـ-1 بمنتج TEX-BARBER (زي العمل والملابس الموحدة)',
+    usageTr: 'TEX-BARBER ürününe özel 1:1',
+    imageUrl: '/assets/catalog/textile/prod_tex_barber_cape.jpg',
+    downloadName: 'Tekstil_Berber_Pelerin_On_Arka.jpg',
+    surfaceBg: 'bg-slate-100',
+    badgeAr: 'زي عمل — مريول حلاقة أمام/خلف ★',
+    badgeTr: 'Berber Kesim Önlüğü ★',
+    liveInStore: true,
+  },
+  {
+    id: 'prod_tex_promo_cap',
+    productId: 'TEX-CAP',
+    section: 'catalog',
+    titleAr: 'قبعات كاب دعائية مطرزة أو مطبوعة بالشعار بإبزيم معدني (أمام وخلف)',
+    titleTr: 'Ön & Arka Metal Tokalı Logolu Promosyon Şapka (ALFA GRUP)',
+    subtitleAr: 'تصوير استوديو أمامي وخلفي لكاب كحلي قطن جبردين بتطريز بارز ALFA GRUP من الأمام وإبزيم معدني فضي من الخلف',
+    subtitleTr: 'ALFA GRUP 3D nakışlı ve metal tokalı gabardin promosyon şapka (ön ve arka)',
+    usageAr: 'مربوط 1-لـ-1 بمنتج TEX-CAP (زي العمل والملابس الموحدة)',
+    usageTr: 'TEX-CAP ürününe özel 1:1',
+    imageUrl: '/assets/catalog/textile/prod_tex_promo_cap.jpg',
+    downloadName: 'Tekstil_Promosyon_Sapka_On_Arka.jpg',
+    surfaceBg: 'bg-slate-100',
+    badgeAr: 'زي عمل — كاب دعائي أمام/خلف ★',
+    badgeTr: 'Metal Tokalı Şapka ★',
+    liveInStore: true,
+  },
+  {
+    id: 'prod_tex_sport_jersey',
+    productId: 'TEX-SPORT',
+    section: 'catalog',
+    titleAr: 'طقم رياضي كامل (تيشيرت وشورت) بطباعة الأسماء والأرقام (أمام وخلف)',
+    titleTr: 'Ön & Arka Dijital Baskılı Spor Forma ve Şort Takımı (KARTAL SPOR)',
+    subtitleAr: 'تصوير استوديو أمامي وخلفي لطقم رياضي أزرق وأبيض بشعار KARTAL SPOR على الصدر والرقم 10 والاسم YILMAZ على الظهر',
+    subtitleTr: 'KARTAL SPOR göğüs logolu ve YILMAZ 10 sırt baskılı dijital forma takımı (ön ve arka)',
+    usageAr: 'مربوط 1-لـ-1 بمنتج TEX-SPORT (زي العمل والملابس الموحدة)',
+    usageTr: 'TEX-SPORT ürününe özel 1:1',
+    imageUrl: '/assets/catalog/textile/prod_tex_sport_jersey.jpg',
+    downloadName: 'Tekstil_Spor_Forma_Takim_On_Arka.jpg',
+    surfaceBg: 'bg-slate-100',
+    badgeAr: 'زي عمل — طقم رياضي أمام/خلف ★',
+    badgeTr: 'Baskılı Spor Forma ★',
+    liveInStore: true,
+  },
+  {
+    id: 'prod_tex_salon_towel',
+    productId: 'TEX-TWL',
+    section: 'catalog',
+    titleAr: 'منشفة صالونات قطن 100% مقاس 50×90 سم مطرزة بالاسم (أمام وخلف)',
+    titleTr: 'Ön & Arka Nakışlı 50x90 cm Kuaför ve Berber Havlusu (ELİT SALON)',
+    subtitleAr: 'تصوير استوديو لوجه وظهر منشفة صالون قطن فاحم 50×90 سم مع تطريز ذهبي وأبيض ELİT SALON على الحافة الساتان',
+    subtitleTr: 'ELİT SALON nakışlı %100 pamuklu 50x90 cm berber/kuaför havlusu (ön ve arka doku)',
+    usageAr: 'مربوط 1-لـ-1 بمنتج TEX-TWL (زي العمل والملابس الموحدة)',
+    usageTr: 'TEX-TWL ürününe özel 1:1',
+    imageUrl: '/assets/catalog/textile/prod_tex_salon_towel.jpg',
+    downloadName: 'Tekstil_Kuafor_Havlusu_On_Arka.jpg',
+    surfaceBg: 'bg-slate-100',
+    badgeAr: 'زي عمل — منشفة صالون أمام/خلف ★',
+    badgeTr: 'Nakışlı Kuaför Havlusu ★',
+    liveInStore: true,
+  },
+  {
+    id: 'prod_tex_work_coat',
+    productId: 'TEX-WORK',
+    section: 'catalog',
+    titleAr: 'مريول وبالطو عمل كحلي طويل للمستودعات والورش بالشعار (أمام وخلف)',
+    titleTr: 'Ön & Arka Logolu Uzun Lacivert İş ve Depo Önlüğü (DEPO LOJİSTİK)',
+    subtitleAr: 'تصوير استوديو أمامي وخلفي لبالطو عمل كحلي بجيوب عملية وحزام خلفي وتطريز صدر وطباعة ظهر DEPO LOJİSTİK',
+    subtitleTr: 'DEPO LOJİSTİK göğüs ve sırt logolu lacivert uzun iş ve depo önlüğü (ön ve arka)',
+    usageAr: 'مربوط 1-لـ-1 بمنتج TEX-WORK (زي العمل والملابس الموحدة)',
+    usageTr: 'TEX-WORK ürününe özel 1:1',
+    imageUrl: '/assets/catalog/textile/prod_tex_work_coat.jpg',
+    downloadName: 'Tekstil_Uzun_Is_Onlugu_On_Arka.jpg',
+    surfaceBg: 'bg-slate-100',
+    badgeAr: 'زي عمل — بالطو مستودع أمام/خلف ★',
+    badgeTr: 'Uzun İş Önlüğü ★',
+    liveInStore: true,
+  },
 
-  // --- UMBRELLA 5 / CAT 19: الطباعة الحرارية والهدايا الشخصية (BATCH 1 — 6/14) ---
+  // --- UMBRELLA 5 / CAT 19: الطباعة الحرارية والهدايا الشخصية (14/14 = 100% COMPLETE!) ---
   {
     id: 'prod_sub_mug_white',
     productId: 'MUG-WHT',
@@ -5288,13 +5373,149 @@ const ALL_BRAND_ASSETS: BrandAssetItem[] = [
     titleTr: 'LED Işıklı Sihirli Ayna Fotoğraf Çerçevesi (20×25 / 25×35 cm)',
     subtitleAr: 'مرآة سحرية مضيئة تتحول إلى برواز صور دافئ (ANILARIMIZ 2026) مع دائرة توضيحية لحالة المرآة عند الإطفاء',
     subtitleTr: 'Işığı açıldığında fotoğraf gösteren LED sihirli ayna çerçeve + kapalı ayna görünümü',
-    usageAr: 'مربوط 1-لـ-1 بسلسلة MAGIC-MIR-SERIES (SUB-MAGIC-2025 / SUB-MAGIC-2535)',
+    usageAr: 'مربوط 1-لـ-1 بMAGIC-MIR-SERIES (SUB-MAGIC-2025 / SUB-MAGIC-2535)',
     usageTr: 'MAGIC-MIR-SERIES ürününe özel 1:1',
     imageUrl: '/assets/catalog/gifts/prod_sub_magic_mirror_led.jpg',
     downloadName: 'Hediye_Sihirli_Ayna_LED.jpg',
     surfaceBg: 'bg-amber-50',
     badgeAr: 'هدايا شخصية — مرآة سحرية LED ★',
     badgeTr: 'LED Sihirli Ayna ★',
+    liveInStore: true,
+  },
+  {
+    id: 'prod_sub_dtf_transfer',
+    productId: 'DTF-PRINT',
+    section: 'catalog',
+    titleAr: 'طباعة تصاميم DTF على الملابس الخاصة (فلم نقل حراري A4 / A3)',
+    titleTr: 'Kendi Kıyafetine DTF ve Transfer Baskı Hizmeti (A4 / A3)',
+    subtitleAr: 'تصوير واقعي لورقة ترانسفير DTF شفافة مطبوعة مع تيشيرت قطن أسود مطبق عليه الشعار بدقة عالية',
+    subtitleTr: 'PET film DTF baskı ve pamuklu tişört üzerine net ısı transfer uygulaması',
+    usageAr: 'مربوط 1-لـ-1 بمنتج DTF-PRINT (الطباعة الحرارية والهدايا الشخصية)',
+    usageTr: 'DTF-PRINT ürününe özel 1:1',
+    imageUrl: '/assets/catalog/gifts/prod_sub_dtf_transfer.jpg',
+    downloadName: 'Hediye_DTF_Transfer_Baski.jpg',
+    surfaceBg: 'bg-amber-50',
+    badgeAr: 'طباعة حرارية — DTF ملابس ★',
+    badgeTr: 'DTF Transfer Baskı ★',
+    liveInStore: true,
+  },
+  {
+    id: 'prod_sub_event_tablecloth',
+    productId: 'EVT-TBL',
+    section: 'catalog',
+    titleAr: 'أغطية وشراشف طاولات المعارض المنسدلة 160×220 سم مطبوعة بالشعار',
+    titleTr: 'Logolu Fuar ve Etkinlik Masa Örtüsü (160×220 cm — ALFA EXPO)',
+    subtitleAr: 'تصوير استوديو لشرشف طاولة معرض أزرق كحلي منسدل مطبوع بشعار ALFA EXPO 2026 على الواجهة الأمامية',
+    subtitleTr: 'ALFA EXPO 2026 ön baskılı lacivert fuar ve etkinlik masa örtüsü',
+    usageAr: 'مربوط 1-لـ-1 بمنتج EVT-TBL (الطباعة الحرارية والهدايا الشخصية)',
+    usageTr: 'EVT-TBL ürününe özel 1:1',
+    imageUrl: '/assets/catalog/gifts/prod_sub_event_tablecloth.jpg',
+    downloadName: 'Hediye_Fuar_Masa_Ortusu.jpg',
+    surfaceBg: 'bg-slate-100',
+    badgeAr: 'معارض — شرشف طاولة مطبوع ★',
+    badgeTr: 'Logolu Masa Örtüsü ★',
+    liveInStore: true,
+  },
+  {
+    id: 'prod_sub_rose_led_frame',
+    productId: 'GIFT-ROSE-FRAME',
+    section: 'catalog',
+    titleAr: 'برواز الذكريات العميق بالورد والإضاءة الليد 25×35 سم (ذهبي / أبيض)',
+    titleTr: 'LED Işıklı Gül Kutusu Tasarım Anı Çerçevesi (25×35 cm — ELİF & MERT)',
+    subtitleAr: 'تصوير واقعي لإطار صندوق عميق أبيض بإطار داخلي ذهبي مملوء بالورد وإضاءة الليد الدافئة مع صورة واسم ELİF & MERT',
+    subtitleTr: 'ELİF & MERT isimli LED ışıklı gül kutusu tasarım hediyelik anı çerçevesi',
+    usageAr: 'مربوط 1-لـ-1 بمنتج GIFT-ROSE-FRAME (الطباعة الحرارية والهدايا الشخصية)',
+    usageTr: 'GIFT-ROSE-FRAME ürününe özel 1:1',
+    imageUrl: '/assets/catalog/gifts/prod_sub_rose_led_frame.jpg',
+    downloadName: 'Hediye_Ledli_Gul_Cerceve.jpg',
+    surfaceBg: 'bg-rose-50',
+    badgeAr: 'هدايا شخصية — برواز ورد LED ★',
+    badgeTr: 'Gül Kutusu Anı Çerçevesi ★',
+    liveInStore: true,
+  },
+  {
+    id: 'prod_sub_memory_museum_box',
+    productId: 'MUSEUM-SERIES',
+    section: 'catalog',
+    titleAr: 'برواز وصندوق متحف الذكريات والحب بالصور والمجسمات الخشبية',
+    titleTr: 'Kişiye Özel Anı Müzesi Çerçevesi ve Kutusu (BİZİM HİKAYEMİZ)',
+    subtitleAr: 'تصوير واقعي لصندوق خشب وزجاج عميق (Anı Müzesi) يضم صوراً فورية ومجسمات خشبية مصغرة وتذاكر ذكريات',
+    subtitleTr: 'BİZİM HİKAYEMİZ ahşap & cam derin anı müzesi fotoğraf ve hatıra çerçevesi',
+    usageAr: 'مربوط 1-لـ-1 بمنتج MUSEUM-SERIES (الطباعة الحرارية والهدايا الشخصية)',
+    usageTr: 'MUSEUM-SERIES ürününe özel 1:1',
+    imageUrl: '/assets/catalog/gifts/prod_sub_memory_museum_box.jpg',
+    downloadName: 'Hediye_Ani_Muzesi_Cerceve.jpg',
+    surfaceBg: 'bg-amber-50',
+    badgeAr: 'هدايا شخصية — متحف الذكريات ★',
+    badgeTr: 'Anı Müzesi Çerçevesi ★',
+    liveInStore: true,
+  },
+  {
+    id: 'prod_sub_printed_mirror',
+    productId: 'SUB-MIR',
+    section: 'catalog',
+    titleAr: 'طباعة فوتوغرافية مباشرة على زجاج المرايا الديكورية للمناسبات',
+    titleTr: 'Kişiye Özel Resimli ve Yazılı Dekoratif Ayna Baskı (AİLEMİZ)',
+    subtitleAr: 'تصوير واقعي لمرآة زجاجية مشطوفة الحواف مطبوع عليها إكليل زهور وعبارة AİLEMİZ • 2026 مع انعكاس ضوئي حقيقي',
+    subtitleTr: 'AİLEMİZ • 2026 çiçek çelenkli yüksek çözünürlüklü dekoratif ayna baskı',
+    usageAr: 'مربوط 1-لـ-1 بمنتج SUB-MIR (الطباعة الحرارية والهدايا الشخصية)',
+    usageTr: 'SUB-MIR ürününe özel 1:1',
+    imageUrl: '/assets/catalog/gifts/prod_sub_printed_mirror.jpg',
+    downloadName: 'Hediye_Baskili_Dekoratif_Ayna.jpg',
+    surfaceBg: 'bg-stone-100',
+    badgeAr: 'هدايا شخصية — مرآة مطبوعة ★',
+    badgeTr: 'Dekoratif Ayna Baskı ★',
+    liveInStore: true,
+  },
+  {
+    id: 'prod_sub_fitted_bedsheet',
+    productId: 'BED-DBL',
+    section: 'catalog',
+    titleAr: 'وجه فرشة سرير مزدوج بمغيط مطبوع بالكامل 150×200×25 سم',
+    titleTr: 'Çift Kişilik Özel Baskılı Lastikli Çarşaf (150×200×25 cm)',
+    subtitleAr: 'تصوير واقعي لغرفة نوم بسرير مزدوج مفروش بشرشف مطاطي مخصص مطبوع بنقشة نباتية ناعمة ومتقنة عند الزوايا',
+    subtitleTr: '150×200×25 cm tam desen baskılı pamuk-saten çift kişilik lastikli çarşaf',
+    usageAr: 'مربوط 1-لـ-1 بمنتج BED-DBL (الطباعة الحرارية والهدايا الشخصية)',
+    usageTr: 'BED-DBL ürününe özel 1:1',
+    imageUrl: '/assets/catalog/gifts/prod_sub_fitted_bedsheet.jpg',
+    downloadName: 'Hediye_Baskili_Lastikli_Carsaf.jpg',
+    surfaceBg: 'bg-emerald-50',
+    badgeAr: 'منسوجات — شرشف سرير مطبوع ★',
+    badgeTr: 'Lastikli Çarşaf Baskı ★',
+    liveInStore: true,
+  },
+  {
+    id: 'prod_sub_single_bedsheet',
+    productId: 'BED-SGL',
+    section: 'catalog',
+    titleAr: 'وجه فرشة سرير مفرد بمغيط مطبوع بالكامل 90×190×15 سم',
+    titleTr: 'Tek Kişilik Özel Baskılı Lastikli Çarşaf (90×190×15 cm)',
+    subtitleAr: 'تصوير واقعي لسرير مفرد ملبس بشرشف مطاطي مخصص بنقشة هندسية سماوية هادئة مشدود الحواف حول المرتبة',
+    subtitleTr: '90×190×15 cm tam desen baskılı pamuk-saten tek kişilik lastikli çarşaf',
+    usageAr: 'مربوط 1-لـ-1 بمنتج BED-SGL (الطباعة الحرارية والهدايا الشخصية)',
+    usageTr: 'BED-SGL ürününe özel 1:1',
+    imageUrl: '/assets/catalog/gifts/prod_sub_single_bedsheet.jpg',
+    downloadName: 'Hediye_Tek_Kisilik_Lastikli_Carsaf.jpg',
+    surfaceBg: 'bg-sky-50',
+    badgeAr: 'منسوجات — شرشف مفرد مطبوع ★',
+    badgeTr: 'Tek Kişilik Çarşaf ★',
+    liveInStore: true,
+  },
+  {
+    id: 'prod_sub_custom_gift_projects',
+    productId: 'CUSTOM-GIFT',
+    section: 'catalog',
+    titleAr: 'خدمة تنفيذ الهدايا المبتكرة والمشاريع الإعلانية الخاصة حسب المواصفات',
+    titleTr: 'Kişiye Özel Proje ve Kurumsal Hediye Baskıları (Özel Tasarım)',
+    subtitleAr: 'مجموعة واقعية للهدايا الدعائية المطبوعة: مطرة ستانلس، لوح حجر صخري طبيعي، كوستر سيراميك، وعلبة إهداء كرافت',
+    subtitleTr: 'ALFA YAPI baskılı çelik matara, doğal taş fotoğraf baskı, seramik bardak altlığı ve kraft kutu',
+    usageAr: 'مربوط 1-لـ-1 بمنتج CUSTOM-GIFT (الطباعة الحرارية والهدايا الشخصية)',
+    usageTr: 'CUSTOM-GIFT ürününe özel 1:1',
+    imageUrl: '/assets/catalog/gifts/prod_sub_custom_gift_projects.jpg',
+    downloadName: 'Hediye_Ozel_Proje_Baskilari.jpg',
+    surfaceBg: 'bg-amber-50',
+    badgeAr: 'هدايا خاصة — مشاريع مخصصة ★',
+    badgeTr: 'Özel Proje Hediyelik ★',
     liveInStore: true,
   },
 
@@ -5545,13 +5766,98 @@ const ALL_BRAND_ASSETS: BrandAssetItem[] = [
     titleTr: 'Lazer Kazımalı Doğal Ahşap Hediye Kutusu 20×20×10 cm — ANADOLU KAHVE',
     subtitleAr: 'صندوق خشب طبيعي بتعشيق فاخر وقفل نحاسي عتيق وحفر ليزر عميق لشعار ANADOLU KAHVE على الغطاء',
     subtitleTr: 'ANADOLU KAHVE lazer işlemeli doğal kayın-ceviz ahşap hediye kutusu',
-    usageAr: 'مربوط 1-لـ-1 بمنتج GIFT-BOX (نموذج قسم منتجات الخشب والليزر)',
+    usageAr: 'مربوط 1-لـ-1 بمنتج GIFT-BOX (قسم منتجات الخشب والليزر 1/6)',
     usageTr: 'GIFT-BOX ürününe özel 1:1',
     imageUrl: '/assets/catalog/wood/prod_wood_gift_box_20x20.jpg',
     downloadName: 'Ahsap_Lazer_Hediye_Kutusu.jpg',
     surfaceBg: 'bg-stone-100',
     badgeAr: 'خشب وليزر — صندوق هدايا ★',
     badgeTr: 'Ahşap Hediye Kutusu ★',
+    liveInStore: true,
+  },
+  {
+    id: 'prod_wood_podium_lectern',
+    productId: 'HASH-20',
+    section: 'catalog',
+    titleAr: 'منصة خطابة (ستاند بوديوم) مودرن للمؤتمرات والمساجد مع شعار المؤسسة',
+    titleTr: 'Kurumsal Logolu Modern Ahşap & Metal Konuşma Kürsüsü (Podyum)',
+    subtitleAr: 'منصة خطابة خشبية فخمة بخشب الجوز وهيكل ستانلس أسود مطفي مع لوحة شعار محفورة بالليزر على الواجهة',
+    subtitleTr: 'Ceviz ahşap gövdeli, mat siyah çelik çerçeveli ve ön panel logolu modern konferans konuşma kürsüsü',
+    usageAr: 'مربوط 1-لـ-1 بمنتج HASH-20 / #20 (قسم منتجات الخشب والليزر 2/6)',
+    usageTr: 'HASH-20 (#20) ürününe özel 1:1',
+    imageUrl: '/assets/catalog/wood/prod_wood_podium_lectern.jpg',
+    downloadName: 'Ahsap_Konusma_Kursusu_Podyum.jpg',
+    surfaceBg: 'bg-stone-100',
+    badgeAr: 'خشب وليزر — منصة خطابة ★',
+    badgeTr: 'Konuşma Kürsüsü ★',
+    liveInStore: true,
+  },
+  {
+    id: 'prod_wood_laser_engraving',
+    productId: 'LASER-SRV',
+    section: 'catalog',
+    titleAr: 'خدمة النقش والحفر الخشبي الدقيق بالليزر للشعارات والعبارات',
+    titleTr: 'Hassas CO2 Lazer Ahşap Kazıma ve Markalama Hizmeti',
+    subtitleAr: 'لقطة مقربة من ورشة الليزر أثناء نقش الشعارات والزخارف والخطوط الدقيقة على ألواح الخشب الطبيعي',
+    subtitleTr: 'Doğal ahşap yüzeylere yüksek hassasiyetli CO2 lazer ile logo, yazı ve desen işleme uygulaması',
+    usageAr: 'مربوط 1-لـ-1 بمنتج LASER-SRV (قسم منتجات الخشب والليزر 3/6)',
+    usageTr: 'LASER-SRV ürününe özel 1:1',
+    imageUrl: '/assets/catalog/wood/prod_wood_laser_engraving.jpg',
+    downloadName: 'Ahsap_Lazer_Kazima_Hizmeti.jpg',
+    surfaceBg: 'bg-amber-50',
+    badgeAr: 'خشب وليزر — خدمة حفر ليزر ★',
+    badgeTr: 'Lazer Ahşap İşleme ★',
+    liveInStore: true,
+  },
+  {
+    id: 'prod_wood_custom_boxes',
+    productId: 'WOOD-BOX',
+    section: 'catalog',
+    titleAr: 'تصنيع وتفصيل صناديق خشبية فاخرة حسب المقاس المطلوب',
+    titleTr: 'Özel Ölçü Ahşap Hediye & Ürün Kutusu İmalatı',
+    subtitleAr: 'مجموعة صناديق خشب جوز وزان وبيرش بتفصيل حسب الطلب وتعشيق دقيق مع حفر الشعار بالليزر',
+    subtitleTr: 'Ceviz, kayın ve huş ağacından özel ölçü, geçmeli ve lazer logolu lüks ahşap kutu üretimi',
+    usageAr: 'مربوط 1-لـ-1 بمنتج WOOD-BOX (قسم منتجات الخشب والليزر 4/6)',
+    usageTr: 'WOOD-BOX ürününe özel 1:1',
+    imageUrl: '/assets/catalog/wood/prod_wood_custom_boxes.jpg',
+    downloadName: 'Ahsap_Ozel_Kutu_Imalati.jpg',
+    surfaceBg: 'bg-stone-100',
+    badgeAr: 'خشب وليزر — تفصيل صناديق ★',
+    badgeTr: 'Ahşap Kutu İmalatı ★',
+    liveInStore: true,
+  },
+  {
+    id: 'prod_wood_cnc_decor',
+    productId: 'WOOD-DSGN',
+    section: 'catalog',
+    titleAr: 'تصميم وتنفيذ ديكورات ومشاريع خشبية خاصة بالليزر والـ CNC',
+    titleTr: 'Kişiye Özel CNC & Lazer Kesim Ahşap Dekorasyon ve Paravan',
+    subtitleAr: 'ديكورات جدارية وقواطع خشبية هندسية بإضاءة ليد مخفية منفذة على ماكينات الليزر والـ CNC',
+    subtitleTr: 'Ofis ve mağaza girişleri için CNC ve lazer kesim özel tasarım ahşap duvar paneli ve seperatör',
+    usageAr: 'مربوط 1-لـ-1 بمنتج WOOD-DSGN (قسم منتجات الخشب والليزر 5/6)',
+    usageTr: 'WOOD-DSGN ürününe özel 1:1',
+    imageUrl: '/assets/catalog/wood/prod_wood_cnc_decor.jpg',
+    downloadName: 'Ahsap_CNC_Lazer_Dekorasyon.jpg',
+    surfaceBg: 'bg-stone-900',
+    badgeAr: 'خشب وليزر — ديكورات CNC ★',
+    badgeTr: 'Özel Ahşap Tasarım ★',
+    liveInStore: true,
+  },
+  {
+    id: 'prod_wood_laser_gifts',
+    productId: 'WOOD-GIFT',
+    section: 'catalog',
+    titleAr: 'هدايا وتذكارات ودروع خشبية مخصصة بالليزر حسب الطلب',
+    titleTr: 'Lazer Kesim Kişiye Özel Ahşap Hediyelik, Plaket & Masa Seti',
+    subtitleAr: 'تشكيلة هدايا ودروع تكريم وكوسترات وميداليات وحاملات مكتب خشبية محفورة بالليزر حسب الطلب',
+    subtitleTr: 'Kurumsal ve özel günler için lazer kesim ahşap plaket, masa düzenleyici, bardak altlığı ve anahtarlık',
+    usageAr: 'مربوط 1-لـ-1 بمنتج WOOD-GIFT (ختام قسم منتجات الخشب والليزر 6/6)',
+    usageTr: 'WOOD-GIFT ürününe özel 1:1',
+    imageUrl: '/assets/catalog/wood/prod_wood_laser_gifts.jpg',
+    downloadName: 'Ahsap_Lazer_Hediyelik_Set.jpg',
+    surfaceBg: 'bg-amber-50',
+    badgeAr: 'خشب وليزر — هدايا وتذكارات ★',
+    badgeTr: 'Kişiye Özel Ahşap Hediye ★',
     liveInStore: true,
   },
   {
@@ -5569,6 +5875,176 @@ const ALL_BRAND_ASSETS: BrandAssetItem[] = [
     surfaceBg: 'bg-rose-50',
     badgeAr: 'أفراح — علبة خواتم أكريليك ★',
     badgeTr: 'Pleksi Yüzük Kutusu ★',
+    liveInStore: true,
+  },
+  {
+    id: 'prod_wedding_nisan_tray',
+    productId: 'WED-TRAY',
+    section: 'catalog',
+    titleAr: 'طقم صينية خطوبة فاخرة مرايا وأكريليك مع حوامل الخواتم والمقص 30×40 سم',
+    titleTr: 'Aynalı Gold Pleksi Söz ve Nişan Tepsisi Takımı — ELİF & MERT',
+    subtitleAr: 'صينية خطوبة مرايا ذهبية بمقابض معدنية وورد مجفف وحوامل خواتم أسطوانية ومقص مزين بحفر ELİF & MERT',
+    subtitleTr: 'Yüzük yükselticili, çiçek süslemeli ve makaslı aynalı pleksi söz/nişan tepsisi',
+    usageAr: 'مربوط 1-لـ-1 بمنتج WED-TRAY (قسم تجهيزات الأفراح والمناسبات)',
+    usageTr: 'WED-TRAY ürününe özel 1:1',
+    imageUrl: '/assets/catalog/wedding/prod_wedding_nisan_tray.jpg',
+    downloadName: 'Soz_ve_Nisan_Tepsisi.jpg',
+    surfaceBg: 'bg-rose-50',
+    badgeAr: 'أفراح — طقم صينية خطوبة ★',
+    badgeTr: 'Söz ve Nişan Tepsisi ★',
+    liveInStore: true,
+  },
+  {
+    id: 'prod_wedding_pleksi_nameplate',
+    productId: 'WED-NAME',
+    section: 'catalog',
+    titleAr: 'ستاند أسماء عرسان للطاولة أكريليك مرايا مع قاعدة 50×30 سم',
+    titleTr: 'Pleksi Ayaklı Masa İsimliği — Elif & Mert 50x30 cm',
+    subtitleAr: 'أسماء عرسان مقصوصة بالليزر من الأكريليك المرايا الذهبي 3D مع تاريخ المناسبة على قاعدة أكريليك شفافة',
+    subtitleTr: 'Şeffaf pleksi tabanlı gold aynalı pleksi masaüstü nişan/düğün isimliği',
+    usageAr: 'مربوط 1-لـ-1 بمنتج WED-NAME (قسم تجهيزات الأفراح والمناسبات)',
+    usageTr: 'WED-NAME ürününe özel 1:1',
+    imageUrl: '/assets/catalog/wedding/prod_wedding_pleksi_nameplate.jpg',
+    downloadName: 'Pleksi_Masa_Isimligi.jpg',
+    surfaceBg: 'bg-rose-50',
+    badgeAr: 'أفراح — ستاند أسماء للطاولة ★',
+    badgeTr: 'Pleksi Masa İsimliği ★',
+    liveInStore: true,
+  },
+  {
+    id: 'prod_wedding_ornate_scissors',
+    productId: 'WED-SCIS',
+    section: 'catalog',
+    titleAr: 'مقص خطوبة وافتتاح ذهبي مزين باللؤلؤ وشرائط الساتان الفاخرة',
+    titleTr: 'İnci ve Saten Kurdele Süslemeli Gold Nişan/Açılış Makası',
+    subtitleAr: 'مقص معدني ذهبي فاخر مزين بشريط الساتان الكريمي وحبات اللؤلؤ مع شريط القص الأحمر للخطوبة والافتتاحات',
+    subtitleTr: 'Söz, nişan ve resmi açılış kurdelesi kesimi için süslemeli gold makas',
+    usageAr: 'مربوط 1-لـ-1 بمنتج WED-SCIS (قسم تجهيزات الأفراح والمناسبات)',
+    usageTr: 'WED-SCIS ürününe özel 1:1',
+    imageUrl: '/assets/catalog/wedding/prod_wedding_ornate_scissors.jpg',
+    downloadName: 'Suslemeli_Nisan_Makasi.jpg',
+    surfaceBg: 'bg-rose-50',
+    badgeAr: 'أفراح — مقص خطوبة مزين ★',
+    badgeTr: 'Süslemeli Makas ★',
+    liveInStore: true,
+  },
+  {
+    id: 'prod_wedding_nikah_magnet',
+    productId: 'WED-MAG',
+    section: 'catalog',
+    titleAr: 'توزيعات مغناطيس أكريليك مرايا محفورة بالأسماء 7×7 سم (50 قطعة)',
+    titleTr: 'Aynalı Pleksi Nikah Şekeri Magnet (50 Adet) — 7x7 cm',
+    subtitleAr: 'توزيعات معازيم دائرية وسداسية من الأكريليك المرايا الذهبي والفضي محفورة بالليزر مع مغناطيس خلفي وتول',
+    subtitleTr: 'Lazer kazımalı gold ve gümüş aynalı pleksi nikah ve söz magnetleri',
+    usageAr: 'مربوط 1-لـ-1 بمنتج WED-MAG (قسم تجهيزات الأفراح والمناسبات)',
+    usageTr: 'WED-MAG ürününe özel 1:1',
+    imageUrl: '/assets/catalog/wedding/prod_wedding_nikah_magnet.jpg',
+    downloadName: 'Nikah_Sekeri_Pleksi_Magnet.jpg',
+    surfaceBg: 'bg-rose-50',
+    badgeAr: 'أفراح — توزيعات مغناطيس ★',
+    badgeTr: 'Nikah Şekeri Magnet ★',
+    liveInStore: true,
+  },
+  {
+    id: 'prod_wedding_wall_hoop',
+    productId: 'WED-WALL',
+    section: 'catalog',
+    titleAr: 'تعليقة طارة دائرية لخلفية العرسان والستارة بالأسماء 50×70 سم',
+    titleTr: 'Ahşap & Aynalı Pleksi Arka Fon Kapı/Duvar Süsü (50x70 cm)',
+    subtitleAr: 'طارة خشب وأكريليك مرايا ذهبي مقصوصة بالليزر بالأسماء والتاريخ ومزينة بالورد لخلفية الستارة والكوشة',
+    subtitleTr: 'Söz ve nişan perde arka fonu için çiçekli isimli yuvarlak kasnak duvar süsü',
+    usageAr: 'مربوط 1-لـ-1 بمنتج WED-WALL (قسم تجهيزات الأفراح والمناسبات)',
+    usageTr: 'WED-WALL ürününe özel 1:1',
+    imageUrl: '/assets/catalog/wedding/prod_wedding_wall_hoop.jpg',
+    downloadName: 'Arka_Fon_Kapi_Duvar_Susu.jpg',
+    surfaceBg: 'bg-rose-50',
+    badgeAr: 'أفراح — تعليقة طارة خلفية ★',
+    badgeTr: 'Kapı/Duvar Süsü ★',
+    liveInStore: true,
+  },
+  {
+    id: 'prod_wedding_welcome_board',
+    productId: 'WED-WLC',
+    section: 'catalog',
+    titleAr: 'ستاند ترحيب زفاف ومناسبات (فوتوبلوك سميك 10 مم) 50×70 سم',
+    titleTr: 'Düğün & Nişan Karşılama Panosu (10mm Fotoblok) — 50x70 cm',
+    subtitleAr: 'لوحة ترحيب لمداخل القاعات بطباعة ملونة عالية الدقة على فوتوبلوك 10 مم مطفي مقاوم لانعكاس الفلاش',
+    subtitleTr: 'Giriş karşılamaları için 10mm mat fotoblok özel baskılı karşılama panosu',
+    usageAr: 'مربوط 1-لـ-1 بمنتج WED-WLC (قسم تجهيزات الأفراح والمناسبات)',
+    usageTr: 'WED-WLC ürününe özel 1:1',
+    imageUrl: '/assets/catalog/wedding/prod_wedding_welcome_board.jpg',
+    downloadName: 'Dugun_Karsilama_Panosu.jpg',
+    surfaceBg: 'bg-rose-50',
+    badgeAr: 'أفراح — لوحة ترحيب قاعات ★',
+    badgeTr: 'Karşılama Panosu ★',
+    liveInStore: true,
+  },
+  {
+    id: 'prod_wedding_thankyou_cards',
+    productId: 'WED-CARD',
+    section: 'catalog',
+    titleAr: 'توزيعات بطاقات شكر للمناسبات والطاولات 5×9 سم مع شريط ساتان',
+    titleTr: 'Kurdeleli Nişan & Düğün Teşekkür Kartı (5×9 cm — 1000 Adet)',
+    subtitleAr: 'تصوير واقعي لبطاقات شكر مقاس 5×9 سم على كرتون بريستول 350gr مخرمة بشريط ساتان شامبانيا وطباعة TEŞEKKÜR EDERİZ',
+    subtitleTr: 'Elif & Mert baskılı 350gr bristol kurdeleli masa & nikah teşekkür kartları',
+    usageAr: 'مربوط 1-لـ-1 بمنتج WED-CARD (قسم تجهيزات الأفراح والمناسبات)',
+    usageTr: 'WED-CARD ürününe özel 1:1',
+    imageUrl: '/assets/catalog/wedding/prod_wedding_thankyou_cards.jpg',
+    downloadName: 'Dugun_Tesekkur_Karti_5x9.jpg',
+    surfaceBg: 'bg-rose-50',
+    badgeAr: 'أفراح — بطاقات شكر توزيعات ★',
+    badgeTr: 'Teşekkür Kartı ★',
+    liveInStore: true,
+  },
+  {
+    id: 'prod_wedding_invitation_suite',
+    productId: 'DAVET-WED',
+    section: 'catalog',
+    titleAr: 'بطاقات دعوة أعراس ومناسبات فاخرة شاملة الطباعة والظرف (100 دعوة)',
+    titleTr: 'Zarflı ve Mühürlü Özel Baskılı Düğün Davetiyesi (100 Adet)',
+    subtitleAr: 'تصوير واقعي لدعوة زفاف مطبوعة على ورق قطني كريمي مزينة بأغصان الأوكالبتوس مع ظرف متناسق وختم شمعي ذهبي',
+    subtitleTr: 'Elif & Mert DAVETLİSİNİZ baskılı okaliptus çerçeveli davetiye ve mühürlü zarf seti',
+    usageAr: 'مربوط 1-لـ-1 بمنتج DAVET-WED (قسم تجهيزات الأفراح والمناسبات)',
+    usageTr: 'DAVET-WED ürününe özel 1:1',
+    imageUrl: '/assets/catalog/wedding/prod_wedding_invitation_suite.jpg',
+    downloadName: 'Dugun_Davetiyesi_Zarfli.jpg',
+    surfaceBg: 'bg-rose-50',
+    badgeAr: 'أفراح — بطاقة دعوة وظرف ★',
+    badgeTr: 'Düğün Davetiyesi ★',
+    liveInStore: true,
+  },
+  {
+    id: 'prod_wedding_baby_welcome_board',
+    productId: 'BABY-PANO-SERIES',
+    section: 'catalog',
+    titleAr: 'لوحة ترحيب وتصوير حفلات الأطفال والمواليد (سن الحبوب وأعياد الميلاد)',
+    titleTr: 'Diş Buğdayı ve Doğum Günü Karşılama Panosu (50×70 / 70×100 cm)',
+    subtitleAr: 'تصوير واقعي للوحة فوتوبلوك مطفية على حامل خشبي لحفل سن الحبوب وعيد الميلاد الأول باسم ARDA’NIN DİŞ BUĞDAYI',
+    subtitleTr: 'ARDA’NIN DİŞ BUĞDAYI baskılı 50×70 / 70×100 cm fotoblok doğum günü karşılama panosu',
+    usageAr: 'مربوط 1-لـ-1 بBABY-PANO-SERIES (BABY-PANO-5070 / BABY-PANO-70100)',
+    usageTr: 'BABY-PANO-SERIES ürününe özel 1:1',
+    imageUrl: '/assets/catalog/wedding/prod_wedding_baby_welcome_board.jpg',
+    downloadName: 'Dis_Bugdayi_Dogum_Gunu_Panosu.jpg',
+    surfaceBg: 'bg-sky-50',
+    badgeAr: 'مناسبات — لوحة مواليد وأطفال ★',
+    badgeTr: 'Diş Buğdayı Panosu ★',
+    liveInStore: true,
+  },
+  {
+    id: 'prod_wedding_car_mirror_charm',
+    productId: 'PLEKSI-CAR-SUS',
+    section: 'catalog',
+    titleAr: 'تعليقة مرآة سيارة أكريليك مرايا مزدوجة الطبقات بالليزر (8×13 سم)',
+    titleTr: 'Çift Katmanlı Aynalı Pleksi Araba Dikiz Aynası Süsü (8×13 cm)',
+    subtitleAr: 'تصوير واقعي لتعليقة سيارة مثمنة بطبقتي أكريليك أسود ومرايا ذهبية محفورة بالليزر معلقة على مرآة السيارة',
+    subtitleTr: 'Gold aynalı & siyah pleksi çift katmanlı lazer kesim araç dikiz aynası süsü',
+    usageAr: 'مربوط 1-لـ-1 بمنتج PLEKSI-CAR-SUS (قسم تجهيزات الأفراح والمناسبات)',
+    usageTr: 'PLEKSI-CAR-SUS ürününe özel 1:1',
+    imageUrl: '/assets/catalog/wedding/prod_wedding_car_mirror_charm.jpg',
+    downloadName: 'Pleksi_Araba_Dikiz_Aynasi_Susu.jpg',
+    surfaceBg: 'bg-amber-50',
+    badgeAr: 'مناسبات — تعليقة سيارة أكريليك ★',
+    badgeTr: 'Pleksi Dikiz Aynası Süsü ★',
     liveInStore: true,
   },
   {
@@ -5595,7 +6071,7 @@ const ALL_BRAND_ASSETS: BrandAssetItem[] = [
     productId: 'KIRLANGIC-RASEL-SERIES',
     section: 'display_flags',
     titleAr: 'أعلام ورايات ذيل السنونو المعلقة قماش راشيل خارجي',
-    titleTr: 'Dış Mekan Raşel Kırlangıç Bayrak Serisi',
+    titleTr: 'Dış Mekan Raşel Kırlangıç Bayrak',
     subtitleAr: 'تصوير شارع تجاري مشمس — رايات ذيل السنونو راشيل خارجي • DIŞ MEKAN RAŞEL BAYRAK • +90 53 606 18 314',
     subtitleTr: 'Cadde direk tipi dış mekan raşel kırlangıç bayraklar — HIZLI KARGO • +90 53 606 18 314',
     usageAr: 'مربوط 1-لـ-1 حصرياً بمنتج KIRLANGIC-RASEL-SERIES فقط',
@@ -5612,7 +6088,7 @@ const ALL_BRAND_ASSETS: BrandAssetItem[] = [
     productId: 'KUMAS-BASKI-SERIES',
     section: 'display_flags',
     titleAr: 'أقمشة إعلانية مطبوعة بالمتر المربع بدون خياطة',
-    titleTr: 'Dijital Tekstil Kumaş Baskı Serisi (m²)',
+    titleTr: 'Dijital Tekstil Kumaş Baskı (m²)',
     subtitleAr: 'تصوير حقيقي داخل صالة الطباعة الرقمية — رول قماش سبليميشن عريض • RAŞEL • SATEN • ALPACA',
     subtitleTr: 'Gerçek baskı atölyesi çekimi — rulo dijital tekstil kumaş baskısı (m²)',
     usageAr: 'مربوط 1-لـ-1 حصرياً بمنتج KUMAS-BASKI-SERIES فقط',
@@ -6079,7 +6555,7 @@ const ALL_BRAND_ASSETS: BrandAssetItem[] = [
     productId: 'GONDER-SERIES',
     section: 'display_flags',
     titleAr: 'أعلام السواري الخارجية للمباني والشركات',
-    titleTr: 'Gönder Bayrağı Serisi (Dış Mekan Direk)',
+    titleTr: 'Gönder Bayrağı (Dış Mekan Direk)',
     subtitleAr: 'تصوير سارية ألمنيوم منفردة ترفرف بعلم راشيل بنفسجي ملكي مع شعار ALAA REKLAM MATBAA والشحن الدولي',
     subtitleTr: 'Kurumsal bina önünde tekil Kraliyet Moru gönder bayrağı',
     usageAr: 'مربوط 1-لـ-1 حصرياً بمنتج GONDER-SERIES فقط',
@@ -6351,7 +6827,7 @@ const ALL_BRAND_ASSETS: BrandAssetItem[] = [
     productId: 'KIRLANGIC-SATEN-SERIES',
     section: 'display_flags',
     titleAr: 'أعلام ورايات ذيل السنونو المعلقة ساتان لامع',
-    titleTr: 'Saten Kırlangıç Bayrak Serisi',
+    titleTr: 'Saten Kırlangıç Bayrak',
     subtitleAr: 'تصوير معماري داخلي في صالة معارض لأعلام ذيل السنونو الساتان بالبنفسجي الملكي والأبيض والبرتقالي',
     subtitleTr: 'Fuar koridorunda asılı Kraliyet Moru & Beyaz saten kırlangıç bayraklar',
     usageAr: 'مربوط 1-لـ-1 حصرياً بمنتج KIRLANGIC-SATEN-SERIES فقط',
@@ -6704,7 +7180,7 @@ const ALL_BRAND_ASSETS: BrandAssetItem[] = [
     productId: 'ADS-MNG-SERIES',
     section: 'catalog',
     titleAr: 'إدارة الحملات الإعلانية الممولة على منصات التواصل وجوجل',
-    titleTr: 'Meta & Google Ads Dijital Reklam Yönetimi Serisi',
+    titleTr: 'Meta & Google Ads Dijital Reklam Yönetimi',
     subtitleAr: 'إدارة احترافية لحملات Meta Ads وGoogle Ads مع استهداف دقيق وتحسين العائد الإعلاني ROAS والمبيعات',
     subtitleTr: 'Yüksek ROAS odaklı profesyonel Meta ve Google Ads reklam kampanyası yönetimi',
     usageAr: 'مربوط 1-لـ-1 بمنتج ADS-MNG-SERIES (إدارة الحملات الإعلانية الممولة)',
@@ -6789,7 +7265,7 @@ const ALL_BRAND_ASSETS: BrandAssetItem[] = [
     productId: 'BOOK-SYS-SERIES',
     section: 'catalog',
     titleAr: 'نظام وموقع حجز مواعيد إلكتروني للعيادات والمهن والخدمات',
-    titleTr: 'Online Randevu ve Rezervasyon Sistemi Serisi',
+    titleTr: 'Online Randevu ve Rezervasyon Sistemi',
     subtitleAr: 'موقع ونظام حجز مواعيد أونلاين للأطباء والمحامين والصالونات مع إشعار واتساب وتقويم جوجل',
     subtitleTr: 'Doktor, klinik ve salonlar için WhatsApp onaylı ve Google Takvim entegreli online randevu sistemi',
     usageAr: 'مربوط 1-لـ-1 بمنتج BOOK-SYS-SERIES (نظام وموقع حجز مواعيد إلكتروني)',
@@ -7607,7 +8083,7 @@ const ALL_BRAND_ASSETS: BrandAssetItem[] = [
     titleAr: 'إطارات وبراويز صور خشبية أنيقة بكافة المقاسات القياسية',
     titleTr: 'Doğal Ahşap Fotoğraf ve Tablo Çerçevesi (Tüm Standart Ölçüler)',
     subtitleAr: 'تشكيلة براويز وإطارات صور خشبية أنيقة بألوان البلوط والجوز والأسود المطفي للمنازل والمكاتب والشهادات',
-    subtitleTr: 'Meşe, ceviz ve mat siyah seçenekleriyle ev, ofis ve sertifikalar için şık ahşap çerçeve serisi',
+    subtitleTr: 'Meşe, ceviz ve mat siyah seçenekleriyle ev, ofis ve sertifikalar için şık ahşap çerçeve',
     usageAr: 'مربوط 1-لـ-1 بمنتج FRM-SERIES (إطارات وبراويز صور خشبية)',
     usageTr: 'FRM-SERIES ürününe özel 1:1 bağlandı',
     imageUrl: '/assets/catalog/photo/prod_photo_wood_frames.jpg',
@@ -8131,16 +8607,1078 @@ const ALL_BRAND_ASSETS: BrandAssetItem[] = [
     badgeTr: 'Fosfor & Makine ★',
     liveInStore: true,
   },
+  {
+    id: 'prod_pkg_kahke_box',
+    productId: 'KAHKE',
+    section: 'catalog',
+    titleAr: 'علب كحك وبقلاوة وحلويات ومعجنات مطبوعة (Kahke, Kurabiye & Baklava Kutusu)',
+    titleTr: 'Baskılı Kahke, Kurabiye ve Baklava Kutusu (Gıda Bristol)',
+    subtitleAr: 'تصوير داخل مخبز وحلويات تركي — علبة كرتون غذائي بيضاء 300غ مفتوحة ومغلقة لحلقات الكحك بالسمسم والحلويات والبقلاوة',
+    subtitleTr: 'Gıdaya uygun 300gr beyaz bristol baskılı kahke, kurabiye ve baklava kutusu',
+    usageAr: 'مربوط 1-لـ-1 بمنتج KAHKE (علب الوجبات السريعة والبيتزا والحلويات)',
+    usageTr: 'KAHKE ürününe özel 1:1',
+    imageUrl: '/assets/catalog/packaging/prod_pkg_kahke_box.jpg',
+    downloadName: 'ALAA_Packaging_Kahke_Box.jpg',
+    surfaceBg: 'bg-stone-100',
+    badgeAr: 'تغليف حلويات وكحك ★',
+    badgeTr: 'Kahke & Tatlı Kutusu ★',
+    liveInStore: true,
+  },
+  {
+    id: 'prod_serv_kesif_v2',
+    productId: 'SERV-KESIF',
+    section: 'catalog',
+    titleAr: 'خدمة المعاينة الميدانية والرفع المساحي بالليزر للواجهات',
+    titleTr: 'Yerinde Keşif ve Lazer Cephe Ölçüm Hizmeti',
+    subtitleAr: 'فني علاء ريكلام باللباس الرسمي للشركة يقيس واجهة محل تجاري بجهاز الليزر والتابلت لتحديد المقاسات بدقة',
+    subtitleTr: 'ALAA REKLAM resmi üniformalı teknik ekiple mağaza cephesinde lazer metre ve tablet ile keşif ölçümü',
+    usageAr: 'مربوط 1-لـ-1 بمنتج SERV-KESIF (قسم خدمات التركيب والتطبيق الميداني)',
+    usageTr: 'SERV-KESIF hizmetine özel 1:1',
+    imageUrl: '/assets/catalog/services/prod_serv_kesif_v2.jpg',
+    downloadName: 'ALAA_Service_Kesif_Olcum_v2.jpg',
+    surfaceBg: 'bg-stone-100',
+    badgeAr: 'تركيب ميداني — معاينة ليزر ★',
+    badgeTr: 'Yerinde Keşif ★',
+    liveInStore: true,
+  },
+  {
+    id: 'prod_serv_tab_std_v2',
+    productId: 'SERV-TAB-STD',
+    section: 'catalog',
+    titleAr: 'تركيب الآرمات واللوحات المضيئة بدون ونش (للطابق الأرضي)',
+    titleTr: 'Vinçsiz Standart Tabela Montaj Hizmeti (Zemin Kat)',
+    subtitleAr: 'طاقم علاء ريكلام باللباس الرسمي يثبت لوحة حروف مضيئة (AKDENİZ OPTİK) على مدخل محل بالطابق الأرضي',
+    subtitleTr: 'ALAA REKLAM resmi üniformalı montaj ekibi ile zemin kat AKDENİZ OPTİK ışıklı kutu harf tabela montajı',
+    usageAr: 'مربوط 1-لـ-1 بمنتج SERV-TAB-STD (قسم خدمات التركيب والتطبيق الميداني)',
+    usageTr: 'SERV-TAB-STD hizmetine özel 1:1',
+    imageUrl: '/assets/catalog/services/prod_serv_tab_std_v2.jpg',
+    downloadName: 'ALAA_Service_Tabela_Montaj_Std_v2.jpg',
+    surfaceBg: 'bg-stone-100',
+    badgeAr: 'تركيب آرمات بدون ونش ★',
+    badgeTr: 'Vinçsiz Tabela Montaj ★',
+    liveInStore: true,
+  },
+  {
+    id: 'prod_serv_tab_crane_v2',
+    productId: 'SERV-TAB-CRANE',
+    section: 'catalog',
+    titleAr: 'تركيب الآرمات واللوحات المرتفعة برافعة السلة والونش',
+    titleTr: 'Sepetli Vinçli Yüksek Cephe Tabela Montajı',
+    subtitleAr: 'طاقم علاء ريكلام باللباس الرسمي للشركة داخل رافعة السلة الهيدروليكية يثبت حروفاً بارزة (KAYA MOBİLYA) على واجهة مرتفعة',
+    subtitleTr: 'ALAA REKLAM resmi üniformalı teknik ekibi ile sepetli vinç üzerinde KAYA MOBİLYA yüksek cephe kutu harf montajı',
+    usageAr: 'مربوط 1-لـ-1 بمنتج SERV-TAB-CRANE (قسم خدمات التركيب والتطبيق الميداني)',
+    usageTr: 'SERV-TAB-CRANE hizmetine özel 1:1',
+    imageUrl: '/assets/catalog/services/prod_serv_tab_crane_v2.jpg',
+    downloadName: 'ALAA_Service_Tabela_Montaj_Vinc_v2.jpg',
+    surfaceBg: 'bg-stone-100',
+    badgeAr: 'تركيب مرتفع بالونش ★',
+    badgeTr: 'Sepetli Vinç Montaj ★',
+    liveInStore: true,
+  },
+  {
+    id: 'prod_serv_tab_comp_v2',
+    productId: 'SERV-TAB-COMP',
+    section: 'catalog',
+    titleAr: 'تركيب وتلبيس واجهات الألكوبوند والحروف البارزة على الشاسيه',
+    titleTr: 'Kompozit Cephe Giydirme ve Kutu Harf Montaj Hizmeti',
+    subtitleAr: 'فنيو علاء ريكلام باللباس الرسمي يلبّسون واجهة ألكوبوند أسود مطفي ويثبتون حروفاً ذهبية بارزة (NOVA OPTİK)',
+    subtitleTr: 'ALAA REKLAM resmi üniformalı ekibi ile mat siyah kompozit panel giydirme ve NOVA OPTİK altın 3D kutu harf montajı',
+    usageAr: 'مربوط 1-لـ-1 بمنتج SERV-TAB-COMP (قسم خدمات التركيب والتطبيق الميداني)',
+    usageTr: 'SERV-TAB-COMP hizmetine özel 1:1',
+    imageUrl: '/assets/catalog/services/prod_serv_tab_comp_v2.jpg',
+    downloadName: 'ALAA_Service_Kompozit_Montaj_v2.jpg',
+    surfaceBg: 'bg-stone-100',
+    badgeAr: 'تلبيس ألكوبوند وحروف ★',
+    badgeTr: 'Kompozit & Kutu Harf ★',
+    liveInStore: true,
+  },
+  {
+    id: 'prod_serv_maint',
+    productId: 'SERV-MAINT',
+    section: 'catalog',
+    titleAr: 'صيانة وإصلاح الآرمات وتبديل الليدات والمحولات الكهربائية',
+    titleTr: 'Tabela Tamir, LED Modül ve Trafo Değişim Bakım Hizmeti',
+    subtitleAr: 'فنيو علاء ريكلام باللباس الرسمي للشركة وسيارة الصيانة يفحصون ويستبدلون وحدات الليد والمحولات داخل لوحة محل تجاري',
+    subtitleTr: 'ALAA REKLAM resmi üniformalı ekibi ile tabela içi LED modül, trafo değişimi ve elektrik arıza tamiri',
+    usageAr: 'مربوط 1-لـ-1 بمنتج SERV-MAINT (قسم خدمات التركيب والتطبيق الميداني)',
+    usageTr: 'SERV-MAINT hizmetine özel 1:1',
+    imageUrl: '/assets/catalog/services/prod_serv_maint.jpg',
+    downloadName: 'ALAA_Service_Tabela_Tamir_Bakim.jpg',
+    surfaceBg: 'bg-stone-100',
+    badgeAr: 'صيانة آرمات وليد ★',
+    badgeTr: 'Tabela Tamir & Bakım ★',
+    liveInStore: true,
+  },
+  {
+    id: 'prod_serv_sokum',
+    productId: 'SERV-SOKUM',
+    section: 'catalog',
+    titleAr: 'فك وإزالة الآرمات واللوحات القديمة وتنظيف الواجهة',
+    titleTr: 'Eski Tabela Söküm ve Cephe Temizleme Hizmeti',
+    subtitleAr: 'طاقم علاء ريكلام باللباس الرسمي للشركة يفك لوحة محل قديمة بأمان باستخدام المفكات والمقابض الهوائية',
+    subtitleTr: 'ALAA REKLAM resmi üniformalı ekibi ile eski cephe tabelalarının güvenli söküm ve kaldırma işlemi',
+    usageAr: 'مربوط 1-لـ-1 بمنتج SERV-SOKUM (قسم خدمات التركيب والتطبيق الميداني)',
+    usageTr: 'SERV-SOKUM hizmetine özel 1:1',
+    imageUrl: '/assets/catalog/services/prod_serv_sokum.jpg',
+    downloadName: 'ALAA_Service_Eski_Tabela_Sokum.jpg',
+    surfaceBg: 'bg-stone-100',
+    badgeAr: 'فك وإزالة اللوحات ★',
+    badgeTr: 'Eski Tabela Söküm ★',
+    liveInStore: true,
+  },
+  {
+    id: 'prod_serv_vinil_yuz',
+    productId: 'SERV-VINIL-YUZ',
+    section: 'catalog',
+    titleAr: 'تبديل وشد وجه الفلكس الجديد على الشاسيه الحديدي القديم',
+    titleTr: 'Vinil Germe Yüz Değişimi İşçiliği (m²)',
+    subtitleAr: 'طاقم علاء ريكلام باللباس الرسمي يشد وجه فلكس جديداً (LUNA MARKET) على شاسيه حديد مضيء قائم بإحكام واحترافية',
+    subtitleTr: 'ALAA REKLAM resmi üniformalı montaj ekibi ile mevcut ışıklı kasa üzerine yeni LUNA MARKET vinil germe yüz değişimi',
+    usageAr: 'مربوط 1-لـ-1 بمنتج SERV-VINIL-YUZ (قسم خدمات التركيب والتطبيق الميداني)',
+    usageTr: 'SERV-VINIL-YUZ hizmetine özel 1:1',
+    imageUrl: '/assets/catalog/services/prod_serv_vinil_yuz.jpg',
+    downloadName: 'ALAA_Service_Vinil_Yuz_Degisimi.jpg',
+    surfaceBg: 'bg-stone-100',
+    badgeAr: 'تبديل وشد وجه الفلكس ★',
+    badgeTr: 'Vinil Yüz Değişimi ★',
+    liveInStore: true,
+  },
+  {
+    id: 'prod_serv_fol_m2',
+    productId: 'SERV-FOL-M2',
+    section: 'catalog',
+    titleAr: 'تركيب ولصق الفينيل والستيكر على واجهات الزجاج بالمتر المربع',
+    titleTr: 'Cam Giydirme ve Folyo Uygulama İşçiliği (m²)',
+    subtitleAr: 'فني علاء ريكلام باللباس الرسمي يطبق فينيل إعلاني ملون (ATLAS EMLAK) على واجهة زجاجية بالراكيل بدون فقاعات',
+    subtitleTr: 'ALAA REKLAM resmi üniformalı uygulama ustası ile mağaza vitrin camına sıfır kabarcıkla ATLAS EMLAK folyo giydirme',
+    usageAr: 'مربوط 1-لـ-1 بمنتج SERV-FOL-M2 (قسم خدمات التركيب والتطبيق الميداني)',
+    usageTr: 'SERV-FOL-M2 hizmetine özel 1:1',
+    imageUrl: '/assets/catalog/services/prod_serv_fol_m2.jpg',
+    downloadName: 'ALAA_Service_Cam_Folyo_Giydirme.jpg',
+    surfaceBg: 'bg-stone-100',
+    badgeAr: 'لصق فينيل الواجهات ★',
+    badgeTr: 'Cam Folyo Uygulama ★',
+    liveInStore: true,
+  },
+  {
+    id: 'prod_serv_cam_film',
+    productId: 'SERV-CAM-FILM',
+    section: 'catalog',
+    titleAr: 'تركيب أفلام التظليل الحراري وفينيل التغبيش الرملي (كوملاما)',
+    titleTr: 'Cam Filmi ve Kumlama Folyo Uygulama İşçiliği (m²)',
+    subtitleAr: 'فني علاء ريكلام باللباس الرسمي يركّب فينيل التغبيش الرملي المخطط على قواطع زجاج مكتب (DENİZ KLİNİK) بدقة عالية',
+    subtitleTr: 'ALAA REKLAM resmi üniformalı teknisyeni ile DENİZ KLİNİK ofis cam bölmelerine şeritli kumlama folyo uygulaması',
+    usageAr: 'مربوط 1-لـ-1 بمنتج SERV-CAM-FILM (قسم خدمات التركيب والتطبيق الميداني)',
+    usageTr: 'SERV-CAM-FILM hizmetine özel 1:1',
+    imageUrl: '/assets/catalog/services/prod_serv_cam_film.jpg',
+    downloadName: 'ALAA_Service_Cam_Filmi_Kumlama.jpg',
+    surfaceBg: 'bg-stone-100',
+    badgeAr: 'أفلام زجاج وكوملاما ★',
+    badgeTr: 'Cam Filmi & Kumlama ★',
+    liveInStore: true,
+  },
+  {
+    id: 'prod_serv_wall',
+    productId: 'SERV-WALL',
+    section: 'catalog',
+    titleAr: 'تركيب ولصق ورق الجدران الديكوري المطبوع بالمتر المربع',
+    titleTr: 'Dekoratif Duvar Kağıdı Uygulama Hizmeti (m²)',
+    subtitleAr: 'فنيو علاء ريكلام باللباس الرسمي يثبتون لوحة ورق جدران ديكوري فاخر بميزان الليزر وفرشاة التمليس بدقة متناهية',
+    subtitleTr: 'ALAA REKLAM resmi üniformalı ekibi ile lazer hizalamalı özel baskı dekoratif duvar kağıdı uygulaması',
+    usageAr: 'مربوط 1-لـ-1 بمنتج SERV-WALL (قسم خدمات التركيب والتطبيق الميداني)',
+    usageTr: 'SERV-WALL hizmetine özel 1:1',
+    imageUrl: '/assets/catalog/services/prod_serv_wall.jpg',
+    downloadName: 'ALAA_Service_Duvar_Kagidi_Uygulama.jpg',
+    surfaceBg: 'bg-stone-100',
+    badgeAr: 'لصق ورق الجدران ★',
+    badgeTr: 'Duvar Kağıdı Uygulama ★',
+    liveInStore: true,
+  },
+  {
+    id: 'prod_serv_car_part',
+    productId: 'SERV-CAR-PART',
+    section: 'catalog',
+    titleAr: 'تركيب ولصق ستيكر وإعلانات السيارات جزئياً (أجرة تركيب)',
+    titleTr: 'Kısmi Araç Sticker ve Logo Uygulama Hizmeti',
+    subtitleAr: 'فني علاء ريكلام باللباس الرسمي يطبّق شعار وستيكر إعلاني (MERT LOJİSTİK) على باب سيارة تجارية بدقة عالية داخل الورشة',
+    subtitleTr: 'ALAA REKLAM resmi üniformalı ustası ile ticari araç kapısına MERT LOJİSTİK kısmi folyo logo uygulaması',
+    usageAr: 'مربوط 1-لـ-1 بمنتج SERV-CAR-PART (قسم خدمات التركيب والتطبيق الميداني)',
+    usageTr: 'SERV-CAR-PART hizmetine özel 1:1',
+    imageUrl: '/assets/catalog/services/prod_serv_car_part.jpg',
+    downloadName: 'ALAA_Service_Arac_Sticker_Uygulama.jpg',
+    surfaceBg: 'bg-stone-100',
+    badgeAr: 'تطبيق ستيكر السيارات ★',
+    badgeTr: 'Araç Sticker Uygulama ★',
+    liveInStore: true,
+  },
+  {
+    id: 'prod_serv_dec_m2',
+    productId: 'SERV-DEC-M2',
+    section: 'catalog',
+    titleAr: 'تركيب ألواح بديل الرخام وبديل الخشب الديكوري بالمتر المربع',
+    titleTr: 'PVC Mermer Panel ve Akustik Lambri Montajı (m²)',
+    subtitleAr: 'طاقم علاء ريكلام باللباس الرسمي يثبّت شرائح بديل الخشب وألواح بديل الرخام على الجدران بالسيليكون وميزان الماء',
+    subtitleTr: 'ALAA REKLAM resmi üniformalı montaj ekibi ile PVC mermer duvar paneli ve ahşap akustik lambri montajı',
+    usageAr: 'مربوط 1-لـ-1 بمنتج SERV-DEC-M2 (قسم خدمات التركيب والتطبيق الميداني)',
+    usageTr: 'SERV-DEC-M2 hizmetine özel 1:1',
+    imageUrl: '/assets/catalog/services/prod_serv_dec_m2.jpg',
+    downloadName: 'ALAA_Service_Duvar_Paneli_Montaj.jpg',
+    surfaceBg: 'bg-stone-100',
+    badgeAr: 'تركيب بديل رخام وخشب ★',
+    badgeTr: 'Duvar Paneli Montaj ★',
+    liveInStore: true,
+  },
+  {
+    id: 'prod_serv_dec_tv',
+    productId: 'SERV-DEC-TV',
+    section: 'catalog',
+    titleAr: 'تركيب خلفيات التلفزيون الفاخرة (بديل رخام وخشب وإضاءة ليد)',
+    titleTr: 'LED Işıklı Mermer & Lambri TV Ünitesi Uygulama (Paket)',
+    subtitleAr: 'فنيو علاء ريكلام باللباس الرسمي ينفّذون خلفية تلفزيون فاخرة من بديل الرخام والخشب مع إضاءة ليد مخفية وتثبيت القاعدة',
+    subtitleTr: 'ALAA REKLAM resmi üniformalı ekibi ile gizli LED ışıklı mermer desenli ve lambrili TV ünitesi montajı',
+    usageAr: 'مربوط 1-لـ-1 بمنتج SERV-DEC-TV (قسم خدمات التركيب والتطبيق الميداني)',
+    usageTr: 'SERV-DEC-TV hizmetine özel 1:1',
+    imageUrl: '/assets/catalog/services/prod_serv_dec_tv.jpg',
+    downloadName: 'ALAA_Service_TV_Unitesi_Montaj.jpg',
+    surfaceBg: 'bg-stone-100',
+    badgeAr: 'تركيب خلفيات التلفزيون ★',
+    badgeTr: 'TV Ünitesi Uygulama ★',
+    liveInStore: true,
+  },
+  {
+    id: 'prod_stamp_mobi_r50',
+    productId: 'MOBI-R50',
+    section: 'catalog',
+    titleAr: 'الختم الدائري الرسمي العملاق R50 (قطر 50 mm)',
+    titleTr: 'Büyük Yuvarlak Resmi Mühür R50 (Çap 50 mm)',
+    subtitleAr: 'ختم أوتوماتيكي دائري بقطر 50 مم مع حفر ليزري دقيق للمطاط وطبعة رسمية للنقابات والجامعات والمؤسسات',
+    subtitleTr: '50 mm çapında lazer kazımalı otomatik yuvarlak resmi mühür ve temiz baskı izi',
+    usageAr: 'مربوط 1-لـ-1 بمنتج MOBI-R50 (قسم الأختام والشهادات والتقاويم)',
+    usageTr: 'MOBI-R50 ürününe özel 1:1',
+    imageUrl: '/assets/catalog/print/prod_stamp_mobi_r50.jpg',
+    downloadName: 'ALAA_Stamp_Mobi_R50.jpg',
+    surfaceBg: 'bg-stone-100',
+    badgeAr: 'أختام دائرية رسمية R50 ★',
+    badgeTr: 'Yuvarlak Kaşe R50 ★',
+    liveInStore: true,
+  },
+  {
+    id: 'prod_sticker_8x10_coffee',
+    productId: '8x10CM-E',
+    section: 'catalog',
+    titleAr: 'ستيكر أكياس القهوة والعبوات الغذائية متوسط 8×10 سم لامع',
+    titleTr: '80x100 mm Parlak Selefonlu Kuşe Çıkartma Etiket',
+    subtitleAr: 'ملصقات ورق كوشيه 90 غرام مسلفن لامع مقاس 8×10 سم مثالية لأكياس القهوة ومرطبانات العسل والعبوات الغذائية',
+    subtitleTr: 'Kahve poşetleri ve kavanozlar için 8x10 cm parlak selefonlu 90gr kuşe etiket',
+    usageAr: 'مربوط 1-لـ-1 بمنتج 8x10CM-E (قسم الملصقات والستيكرات الورقية)',
+    usageTr: '8x10CM-E ürününe özel 1:1',
+    imageUrl: '/assets/catalog/print/prod_sticker_8x10_coffee.jpg',
+    downloadName: 'ALAA_Sticker_8x10cm.jpg',
+    surfaceBg: 'bg-stone-100',
+    badgeAr: 'ستيكر عبوات 8×10 سم ★',
+    badgeTr: '8x10 cm Etiket ★',
+    liveInStore: true,
+  },
+  {
+    id: 'prod_sticker_10x17_gallon',
+    productId: '10x17CM-E',
+    section: 'catalog',
+    titleAr: 'ستيكر العبوات العائلية والجالونات كبير 10×17 سم لامع',
+    titleTr: '100x170 mm Parlak Selefonlu Kuşe Çıkartma Etiket',
+    subtitleAr: 'ملصقات كبيرة مقاس 10×17 سم بسلفان لامع لغالونات الزيت والعسل والعبوات الغذائية العائلية',
+    subtitleTr: '5 litrelik bidon ve büyük ambalajlar için 10x17 cm parlak selefonlu kuşe etiket',
+    usageAr: 'مربوط 1-لـ-1 بمنتج 10x17CM-E (قسم الملصقات والستيكرات الورقية)',
+    usageTr: '10x17CM-E ürününe özel 1:1',
+    imageUrl: '/assets/catalog/print/prod_sticker_10x17_gallon.jpg',
+    downloadName: 'ALAA_Sticker_10x17cm.jpg',
+    surfaceBg: 'bg-stone-100',
+    badgeAr: 'ستيكر جالونات 10×17 سم ★',
+    badgeTr: '10x17 cm Bidon Etiketi ★',
+    liveInStore: true,
+  },
+  {
+    id: 'prod_sticker_ea3_poster',
+    productId: 'EA3',
+    section: 'catalog',
+    titleAr: 'بوستر الحائط اللاصق العملاق مقاس A3 جامبو لامع',
+    titleTr: 'A3 (297x420 mm) Parlak Selefonlu Yapışkanlı Kuşe Poster',
+    subtitleAr: 'بوسترات لاصقة عملاقة مقاس A3 بسلفان لامع وظهر مقسوم سهل النزع للإعلانات والعروض داخل المتاجر',
+    subtitleTr: 'Mağaza içi kampanyalar için A3 jumbo boy parlak selefonlu yapışkanlı kuşe etiket poster',
+    usageAr: 'مربوط 1-لـ-1 بمنتج EA3 (قسم الملصقات والستيكرات الورقية)',
+    usageTr: 'EA3 ürününe özel 1:1',
+    imageUrl: '/assets/catalog/print/prod_sticker_ea3_poster.jpg',
+    downloadName: 'ALAA_Sticker_EA3_Jumbo.jpg',
+    surfaceBg: 'bg-stone-100',
+    badgeAr: 'بوستر لاصق A3 جامبو ★',
+    badgeTr: 'A3 Yapışkanlı Poster ★',
+    liveInStore: true,
+  },
+  {
+    id: 'prod_card_a6_thankyou',
+    productId: '1HA6-1GA6',
+    section: 'catalog',
+    titleAr: 'بروشور ميني وبطاقة شكر المتاجر الإلكترونية A6 وجهين',
+    titleTr: 'A6 Çift Yön 130gr Kuşe Broşür ve Teşekkür Kartı',
+    subtitleAr: 'بطاقات شكر وكوبونات خصم QR للطرود والشحن الإلكتروني مطبوعة على وجهين بورق كوشيه لامع 130 غرام',
+    subtitleTr: 'E-ticaret kargo kutuları için çift yön baskılı 130gr kuşe A6 teşekkür kartı ve mini broşür',
+    usageAr: 'مربوط 1-لـ-1 بمنتج 1HA6 / 1GA6 (قسم بطاقات العمل والكروت)',
+    usageTr: '1HA6 / 1GA6 ürününe özel 1:1',
+    imageUrl: '/assets/catalog/print/prod_card_a6_thankyou.jpg',
+    downloadName: 'ALAA_Card_A6_ThankYou.jpg',
+    surfaceBg: 'bg-stone-100',
+    badgeAr: 'بطاقة شكر A6 للمتاجر ★',
+    badgeTr: 'A6 Teşekkür Kartı ★',
+    liveInStore: true,
+  },
+  {
+    id: 'prod_card_hang_tag',
+    productId: 'HANG-TAG',
+    section: 'catalog',
+    titleAr: 'ليبل وكرت تعليق الملابس الكرتوني مع ثقب وخيط (Hang Tag)',
+    titleTr: 'Karton Sallama Etiket (Hang Tag) 350gr Mat Selefonlu Delikli',
+    subtitleAr: 'بطاقات تعليق فاخرة لبراندات ومصانع الملابس كرتون 350 غرام سلوفان مات مثقوبة وجاهزة للتعليق',
+    subtitleTr: 'Tekstil ve moda markaları için 350gr mat selefonlu delikli karton sallama etiket',
+    usageAr: 'مربوط 1-لـ-1 بمنتج HANG-TAG (قسم بطاقات العمل والكروت)',
+    usageTr: 'HANG-TAG ürününe özel 1:1',
+    imageUrl: '/assets/catalog/print/prod_card_hang_tag.jpg',
+    downloadName: 'ALAA_Card_HangTag_Apparel.jpg',
+    surfaceBg: 'bg-stone-100',
+    badgeAr: 'ليبل تعليق ملابس ★',
+    badgeTr: 'Karton Sallama Etiket ★',
+    liveInStore: true,
+  },
+  {
+    id: 'prod_card_mna_office',
+    productId: 'MNA-MN-ATRM',
+    section: 'catalog',
+    titleAr: 'كرت فيزيت المكاتب الرسمي وجه مات وظهر أسود 350gr',
+    titleTr: '350gr Bristol Tek Yön Mat Selefonlu Arkası Siyah Kartvizit',
+    subtitleAr: 'كروت عمل رسمية بوجه ملون سلوفان مات وظهر أبيض قابل للكتابة مطبوع باللون الأسود للمكاتب والمحامين والعيادات',
+    subtitleTr: 'Ön yüzü mat selefonlu renkli, arka yüzü not yazılabilir tek renk siyah 350gr bristol kartvizit',
+    usageAr: 'مربوط 1-لـ-1 بمنتج MNA / MN / ATRM (قسم بطاقات العمل والكروت)',
+    usageTr: 'MNA / MN / ATRM ürününe özel 1:1',
+    imageUrl: '/assets/catalog/print/prod_card_mna_office.jpg',
+    downloadName: 'ALAA_Card_MNA_Office.jpg',
+    surfaceBg: 'bg-stone-100',
+    badgeAr: 'كرت مكاتب وجه مات وظهر أسود ★',
+    badgeTr: 'Tek Yön Mat Kartvizit ★',
+    liveInStore: true,
+  },
+  {
+    id: 'prod_card_nfc_smart',
+    productId: 'NFC',
+    section: 'catalog',
+    titleAr: 'كرت العمل الذكي التفاعلي NFC (بلمسة واحدة على الجوال)',
+    titleTr: 'NFC Dijital Akıllı PVC Kartvizit (800 Mikron)',
+    subtitleAr: 'بطاقة عمل ذكية PVC بشريحة NFC لنقل كافة بياناتك وموقعك وروابطك فوراً بلمسة واحدة على أي هاتف ذكي',
+    subtitleTr: 'Tek dokunuşla tüm iletişim bilgilerinizi telefona aktaran 800 mikron PVC akıllı NFC kartvizit',
+    usageAr: 'مربوط 1-لـ-1 بمنتج NFC (قسم بطاقات العمل والكروت)',
+    usageTr: 'NFC ürününe özel 1:1',
+    imageUrl: '/assets/catalog/print/prod_card_nfc_smart.jpg',
+    downloadName: 'ALAA_Card_NFC_Smart.jpg',
+    surfaceBg: 'bg-stone-100',
+    badgeAr: 'كرت ذكي تفاعلي NFC ★',
+    badgeTr: 'Akıllı NFC Kartvizit ★',
+    liveInStore: true,
+  },
+  {
+    id: 'prod_card_nsk_cafe',
+    productId: 'NSK-SLFZTY',
+    section: 'catalog',
+    titleAr: 'كرت فيزيت وبطاقة ولاء المقاهي 250gr قابل للختم (بدون سلوفان)',
+    titleTr: '250gr Bristol Selefonsuz Kafe & Sadakat Kartı',
+    subtitleAr: 'بطاقات مقاهي ومطاعم بدون سلوفان بوجه ملون وظهر أبيض جاهز للختم وجمع النقاط (Loyalty Card)',
+    subtitleTr: 'Kaşelenebilir selefonsuz 250gr bristol ön renkli arka siyah kafe sadakat kartı',
+    usageAr: 'مربوط 1-لـ-1 بمنتج NSK / SLFZTY (قسم بطاقات العمل والكروت)',
+    usageTr: 'NSK / SLFZTY ürününe özel 1:1',
+    imageUrl: '/assets/catalog/print/prod_card_nsk_cafe.jpg',
+    downloadName: 'ALAA_Card_NSK_Cafe_Loyalty.jpg',
+    surfaceBg: 'bg-stone-100',
+    badgeAr: 'بطاقة ولاء مقاهي قابلة للختم ★',
+    badgeTr: 'Selefonsuz Sadakat Kartı ★',
+    liveInStore: true,
+  },
+  {
+    id: 'prod_note_cube_500',
+    productId: '500-SERIES',
+    section: 'catalog',
+    titleAr: 'مكعب الملاحظات المكتبي السميك 500 ورقة 7.8×7.8 سم بعلبة ملونة',
+    titleTr: '500’lik Logo Baskılı Kutulu Küp Bloknot (7.8x7.8 cm)',
+    subtitleAr: 'مكعب أوراق ملاحظات مكتبي 500 ورقة 80gr مطبوع بشعار الشركة داخل علبة كرتون فاخرة مخصصة',
+    subtitleTr: 'Kurumsal logolu özel kesim karton kutu içinde 500 yaprak 80gr 1. hamur küp bloknot',
+    usageAr: 'مربوط 1-لـ-1 بمنتج 500-SERIES (قسم مكعبات ودفاتر الملاحظات)',
+    usageTr: '500-SERIES ürününe özel 1:1',
+    imageUrl: '/assets/catalog/print/prod_note_cube_500.jpg',
+    downloadName: 'ALAA_Note_Cube_500.jpg',
+    surfaceBg: 'bg-stone-100',
+    badgeAr: 'مكعب ملاحظات 500 ورقة ★',
+    badgeTr: '500’lik Küp Bloknot ★',
+    liveInStore: true,
+  },
+  {
+    id: 'prod_note_stand_b31',
+    productId: 'NOTLUK-B31',
+    section: 'catalog',
+    titleAr: 'ستاند وحافظة الملاحظات المكتبية الطولية الفاخرة 7.8×14 سم',
+    titleTr: 'Özel Kesim Dik Kutu Notluk 7.8x14 cm (110gr Renkli İç)',
+    subtitleAr: 'حافظة ملاحظات مكتبية طولية بقص خاص كرتون 350gr مع أوراق داخلية مطبوعة 110gr بشعار الشركة',
+    subtitleTr: '350gr bristol özel kesim dik kutulu ve 110gr renkli logolu yapraklı kurumsal masa notluğu',
+    usageAr: 'مربوط 1-لـ-1 بمنتج NOTLUK / B31 (قسم مكعبات ودفاتر الملاحظات)',
+    usageTr: 'NOTLUK / B31 ürününe özel 1:1',
+    imageUrl: '/assets/catalog/print/prod_note_stand_b31.jpg',
+    downloadName: 'ALAA_Note_Stand_B31.jpg',
+    surfaceBg: 'bg-stone-100',
+    badgeAr: 'ستاند ملاحظات طولي فاخر ★',
+    badgeTr: 'Özel Kesim Kutu Notluk ★',
+    liveInStore: true,
+  },
+  {
+    id: 'prod_note_spiral_a6_top',
+    productId: 'B1-B7',
+    section: 'catalog',
+    titleAr: 'دفتر ملاحظات جيب بسلك سبيرال علوي مقاس A6 غلاف ملون',
+    titleTr: 'A6 Üstten Spiralli Bloknot 9.4x13.3 cm (300gr Kapak)',
+    subtitleAr: 'دفتر ملاحظات جيب عملي بسلك سبيرال معدني علوي مقاس A6 بغلاف ملون 300gr وأوراق مسطّرة 80gr',
+    subtitleTr: 'Üstten çift telli spiralli, renkli 300gr bristol kapaklı ve 80gr çizgili iç sayfalı A6 cep bloknot',
+    usageAr: 'مربوط 1-لـ-1 بمنتج B1 / B7 (قسم مكعبات ودفاتر الملاحظات)',
+    usageTr: 'B1 / B7 ürününe özel 1:1',
+    imageUrl: '/assets/catalog/print/prod_note_spiral_a6_top.jpg',
+    downloadName: 'ALAA_Note_Spiral_A6_Top.jpg',
+    surfaceBg: 'bg-stone-100',
+    badgeAr: 'دفتر جيب سبيرال علوي A6 ★',
+    badgeTr: 'A6 Üstten Spiralli ★',
+    liveInStore: true,
+  },
+  {
+    id: 'prod_note_spiral_a6_side',
+    productId: 'B2-500',
+    section: 'catalog',
+    titleAr: 'دفتر ملاحظات جيب بسلك سبيرال جانبي مقاس A6 غلاف لامع 350gr',
+    titleTr: 'A6 Yandan Spiralli Bloknot 9.4x13.3 cm (350gr Parlak Selefon)',
+    subtitleAr: 'دفتر ملاحظات جيب عملي بسلك سبيرال جانبي مع غلاف 350gr بسلوفان لامع وأوراق داخلية 80gr مسطّرة',
+    subtitleTr: 'Yandan çift telli spiralli, 350gr parlak selefonlu kapak ve 80gr çizgili iç sayfalı A6 bloknot',
+    usageAr: 'مربوط 1-لـ-1 بمنتج B2-500 (قسم مكعبات ودفاتر الملاحظات)',
+    usageTr: 'B2-500 ürününe özel 1:1',
+    imageUrl: '/assets/catalog/print/prod_note_spiral_a6_side.jpg',
+    downloadName: 'ALAA_Note_Spiral_A6_Side.jpg',
+    surfaceBg: 'bg-stone-100',
+    badgeAr: 'دفتر جيب سبيرال جانبي A6 ★',
+    badgeTr: 'A6 Yandan Spiralli ★',
+    liveInStore: true,
+  },
+  {
+    id: 'prod_note_spiral_a5_corp',
+    productId: 'B6-B11-SERIES',
+    section: 'catalog',
+    titleAr: 'دفتر الشركات الترويجي بسلك سبيرال مقاس A5 غلاف ملون',
+    titleTr: 'A5 Spiralli Kurumsal Bloknot 14x20 cm (Renkli Kapak, 500 Cilt)',
+    subtitleAr: 'دفتر شركات احترافي مقاس A5 بغلاف كرتون ملون سميك وسلك سبيرال معدني مزدوج للشركات والوكالات',
+    subtitleTr: 'Kurumsal promosyon ve toplantılar için 14x20 cm renkli kapaklı ve çift telli spiralli A5 bloknot',
+    usageAr: 'مربوط 1-لـ-1 بمنتج B6-B11-SERIES (قسم مكعبات ودفاتر الملاحظات)',
+    usageTr: 'B6-B11-SERIES ürününe özel 1:1',
+    imageUrl: '/assets/catalog/print/prod_note_spiral_a5_corp.jpg',
+    downloadName: 'ALAA_Note_Spiral_A5_Corp.jpg',
+    surfaceBg: 'bg-stone-100',
+    badgeAr: 'دفتر شركات سبيرال A5 ★',
+    badgeTr: 'A5 Kurumsal Spiralli ★',
+    liveInStore: true,
+  },
+  {
+    id: 'prod_note_spiral_a5_conf',
+    productId: 'NOTE-SPIRAL-B11',
+    section: 'catalog',
+    titleAr: 'دفتر المؤتمرات والندوات بسلك سبيرال مقاس A5 (100 دفتر)',
+    titleTr: 'A5 Konferans & Seminer Spiralli Bloknot 14x20 cm (100 Cilt)',
+    subtitleAr: 'باقة مؤتمرات وفعاليات سريعة بكمية 100 دفتر A5 سبيرال مع غلاف ملون وطباعة شعارك على كل صفحة',
+    subtitleTr: 'Seminer, fuar ve kurumsal etkinlikler için 100 adetlik renkli kapaklı A5 spiralli bloknot paketi',
+    usageAr: 'مربوط 1-لـ-1 بمنتج NOTE-SPIRAL-B11 (قسم مكعبات ودفاتر الملاحظات)',
+    usageTr: 'NOTE-SPIRAL-B11 ürününe özel 1:1',
+    imageUrl: '/assets/catalog/print/prod_note_spiral_a5_conf.jpg',
+    downloadName: 'ALAA_Note_Spiral_A5_Conf.jpg',
+    surfaceBg: 'bg-stone-100',
+    badgeAr: 'دفتر مؤتمرات A5 (100 قطعة) ★',
+    badgeTr: 'A5 Konferans Bloknot ★',
+    liveInStore: true,
+  },
+  {
+    id: 'prod_note_spiral_a4_train',
+    productId: 'B15',
+    section: 'catalog',
+    titleAr: 'دفتر التدريب والاجتماعات الكبير بسلك سبيرال مقاس A4',
+    titleTr: 'A4 Büyük Boy Spiralli Eğitim & Toplantı Bloknotu 20x28 cm',
+    subtitleAr: 'دفتر تدريبي وهندسي كبير مقاس A4 بسلك سبيرال معدني متين وغلاف ملون وأوراق 80gr عالية الجودة',
+    subtitleTr: 'Eğitim, mühendislik ve toplantılar için 20x28 cm büyük boy spiralli renkli kapaklı A4 bloknot',
+    usageAr: 'مربوط 1-لـ-1 بمنتج B15 (قسم مكعبات ودفاتر الملاحظات)',
+    usageTr: 'B15 ürününe özel 1:1',
+    imageUrl: '/assets/catalog/print/prod_note_spiral_a4_train.jpg',
+    downloadName: 'ALAA_Note_Spiral_A4_Train.jpg',
+    surfaceBg: 'bg-stone-100',
+    badgeAr: 'دفتر تدريب كبير A4 ★',
+    badgeTr: 'A4 Spiralli Bloknot ★',
+    liveInStore: true,
+  },
+  {
+    id: 'prod_note_amcilt_a6',
+    productId: 'B16-B19-SERIES',
+    section: 'catalog',
+    titleAr: 'دفتر الملاحظات الأنيق بغلاف كبس أمريكي مقاس A6 بدون سلك',
+    titleTr: 'A6 Kapaklı Amerikan Cilt Bloknot 9.4x13.3 cm (Telsiz Sırt)',
+    subtitleAr: 'دفتر ملاحظات جيب أنيق بكعب مسطح كبس أمريكي بدون سلك وغلاف مطبوع فاخر مقاس A6',
+    subtitleTr: 'Telsiz düz sırtlı Amerikan cilt yapıştırmalı, şık kurumsal kapaklı A6 cep bloknotu',
+    usageAr: 'مربوط 1-لـ-1 بمنتج B16-B19-SERIES (قسم مكعبات ودفاتر الملاحظات)',
+    usageTr: 'B16-B19-SERIES ürününe özel 1:1',
+    imageUrl: '/assets/catalog/print/prod_note_amcilt_a6.jpg',
+    downloadName: 'ALAA_Note_AmCilt_A6.jpg',
+    surfaceBg: 'bg-stone-100',
+    badgeAr: 'دفتر كبس أمريكي A6 ★',
+    badgeTr: 'A6 Amerikan Cilt ★',
+    liveInStore: true,
+  },
+  {
+    id: 'prod_note_amcilt_a5',
+    productId: 'B20-B23-SERIES',
+    section: 'catalog',
+    titleAr: 'دفتر الشركات الرسمي بغلاف كبس أمريكي مقاس A5 بدون سلك',
+    titleTr: 'A5 Kapaklı Amerikan Cilt Kurumsal Bloknot 14x20 cm',
+    subtitleAr: 'دفتر الشركات الرسمي الفاخر بكعب كبس أمريكي مسطح بدون سلك وغلاف سميك مطبوع بالهوية المؤسسية',
+    subtitleTr: 'Kurumsal prestij için düz sırtlı Amerikan cilt, kalın kapaklı ve logolu iç sayfalı A5 bloknot',
+    usageAr: 'مربوط 1-لـ-1 بمنتج B20-B23-SERIES (قسم مكعبات ودفاتر الملاحظات)',
+    usageTr: 'B20-B23-SERIES ürününe özel 1:1',
+    imageUrl: '/assets/catalog/print/prod_note_amcilt_a5.jpg',
+    downloadName: 'ALAA_Note_AmCilt_A5.jpg',
+    surfaceBg: 'bg-stone-100',
+    badgeAr: 'دفتر شركات كبس أمريكي A5 ★',
+    badgeTr: 'A5 Amerikan Cilt ★',
+    liveInStore: true,
+  },
+  {
+    id: 'prod_note_amcilt_a4',
+    productId: 'B27',
+    section: 'catalog',
+    titleAr: 'دفتر المؤتمرات الفاخر بغلاف كبس أمريكي كبير A4 بدون سلك',
+    titleTr: 'A4 Kapaklı Amerikan Cilt Konferans Bloknotu 20x28 cm',
+    subtitleAr: 'أضخم دفتر ملاحظات بغلاف كبس أمريكي مسطح مقاس A4 كامل للمؤتمرات الكبرى والملفات التدريبية',
+    subtitleTr: 'Büyük konferans ve eğitimler için düz sırtlı Amerikan cilt A4 kapaklı kurumsal bloknot',
+    usageAr: 'مربوط 1-لـ-1 بمنتج B27 (قسم مكعبات ودفاتر الملاحظات)',
+    usageTr: 'B27 ürününe özel 1:1',
+    imageUrl: '/assets/catalog/print/prod_note_amcilt_a4.jpg',
+    downloadName: 'ALAA_Note_AmCilt_A4.jpg',
+    surfaceBg: 'bg-stone-100',
+    badgeAr: 'دفتر مؤتمرات كبس أمريكي A4 ★',
+    badgeTr: 'A4 Amerikan Cilt ★',
+    liveInStore: true,
+  },
+  {
+    id: 'prod_note_pad_a6_glued',
+    productId: 'B28-B34-1000',
+    section: 'catalog',
+    titleAr: 'مفكرة مكتب عملية بدون غلاف A6 غراء علوي 50 ورقة',
+    titleTr: 'A6 Kapaksız Tutkallı Bloknot 9.4x13.3 cm (80gr, 50 Yaprak)',
+    subtitleAr: 'مفكرة ملاحظات مكتبية اقتصادية بدون غلاف مقاس A6 بتجليد غراء علوي لسهولة نزع الأوراق',
+    subtitleTr: 'Üstten tutkallı kolay koparılabilir 50 yaprak 80gr 1. hamur A6 kapaksız masa bloknotu',
+    usageAr: 'مربوط 1-لـ-1 بمنتج B28-B34-1000 (قسم مكعبات ودفاتر الملاحظات)',
+    usageTr: 'B28-B34-1000 ürününe özel 1:1',
+    imageUrl: '/assets/catalog/print/prod_note_pad_a6_glued.jpg',
+    downloadName: 'ALAA_Note_Pad_A6_Glued.jpg',
+    surfaceBg: 'bg-stone-100',
+    badgeAr: 'مفكرة غراء علوي A6 ★',
+    badgeTr: 'A6 Tutkallı Bloknot ★',
+    liveInStore: true,
+  },
+  {
+    id: 'prod_note_pad_a5_glued',
+    productId: 'B29-B35-SERIES',
+    section: 'catalog',
+    titleAr: 'مفكرة مكتب واجتماعات بدون غلاف A5 غراء علوي 50 ورقة',
+    titleTr: 'A5 Kapaksız Tutkallı Toplantı Bloknotu 14x20 cm (50 Yaprak)',
+    subtitleAr: 'مفكرة اجتماعات مقاس A5 بدون غلاف ورق 80 غرام ملصوقة بغراء علوي بمساحة كتابة واسعة وشعارك',
+    subtitleTr: 'Toplantı ve ofis kullanımı için üstten tutkallı 80gr 1. hamur A5 kapaksız bloknot',
+    usageAr: 'مربوط 1-لـ-1 بمنتج B29-B35-SERIES (قسم مكعبات ودفاتر الملاحظات)',
+    usageTr: 'B29-B35-SERIES ürününe özel 1:1',
+    imageUrl: '/assets/catalog/print/prod_note_pad_a5_glued.jpg',
+    downloadName: 'ALAA_Note_Pad_A5_Glued.jpg',
+    surfaceBg: 'bg-stone-100',
+    badgeAr: 'مفكرة اجتماعات A5 غراء ★',
+    badgeTr: 'A5 Tutkallı Bloknot ★',
+    liveInStore: true,
+  },
+  {
+    id: 'prod_note_pad_a4_glued',
+    productId: 'B36',
+    section: 'catalog',
+    titleAr: 'مفكرة مخططات ومسودات كبيرة A4 بدون غلاف غراء علوي',
+    titleTr: 'A4 Kapaksız Tutkallı Proje & Taslak Bloknotu 20x28 cm',
+    subtitleAr: 'مفكرة مكتبية كبيرة مقاس A4 بدون غلاف بتجليد غراء علوي للمخططات والمسودات الهندسية والاجتماعات',
+    subtitleTr: 'Mühendislik, mimarlık ve proje taslakları için büyük boy A4 üstten tutkallı bloknot',
+    usageAr: 'مربوط 1-لـ-1 بمنتج B36 (قسم مكعبات ودفاتر الملاحظات)',
+    usageTr: 'B36 ürününe özel 1:1',
+    imageUrl: '/assets/catalog/print/prod_note_pad_a4_glued.jpg',
+    downloadName: 'ALAA_Note_Pad_A4_Glued.jpg',
+    surfaceBg: 'bg-stone-100',
+    badgeAr: 'مفكرة مخططات A4 غراء ★',
+    badgeTr: 'A4 Tutkallı Bloknot ★',
+    liveInStore: true,
+  },
+  {
+    id: 'prod_oil_card_yag1',
+    productId: 'YAG1',
+    section: 'catalog',
+    titleAr: 'كرت صيانة وتغيير الزيت الاقتصادي 5×8 سم وجه لامع وظهر للكتابة',
+    titleTr: '5x8 cm Oto Yağ Değişim Kartı (250gr Bristol, Ön Parlak Selefon)',
+    subtitleAr: 'كرت غيار زيت اقتصادي بوجه أمامي ملون لامع وظهر أملس مخصص للكتابة بالقلم الجاف مع خيط تعليق',
+    subtitleTr: 'Ön yüzü parlak selefon renkli, arka yüzü tükenmez kalemle yazılabilir 5x8 cm yağ bakım kartı',
+    usageAr: 'مربوط 1-لـ-1 بمنتج YAG1 (قسم منتجات وخدمات السيارات)',
+    usageTr: 'YAG1 ürününe özel 1:1',
+    imageUrl: '/assets/catalog/print/prod_oil_card_yag1.jpg',
+    downloadName: 'ALAA_Oil_Card_YAG1.jpg',
+    surfaceBg: 'bg-stone-100',
+    badgeAr: 'كرت غيار زيت 5×8 اقتصادي ★',
+    badgeTr: '5x8 cm Yağ Kartı ★',
+    liveInStore: true,
+  },
+  {
+    id: 'prod_oil_card_yag2_kemer',
+    productId: 'YAG2',
+    section: 'catalog',
+    titleAr: 'كرت صيانة وتغيير الزيت المميز YAG2 — موديل 1 (قصّة القوس / Kemer Kesim)',
+    titleTr: '5x8 cm Kabartma Laklı Yağ Bakım Kartı — 1. Model: Kemer Kesim',
+    subtitleAr: 'الموديل الأول من كرت الزيت 5×8 سم (350gr كوشيه مات سلوفان + طباعة نافرة بارزة) بقصّة القوس وثقب التعليق الواسع',
+    subtitleTr: '350gr mat selefonlu, kabartma laklı ve büyük delikli kemer kesim 5x8 cm oto yağ bakım kartı (1. Model)',
+    usageAr: 'مربوط بالموديل 1 من منتج YAG2 (قسم منتجات وخدمات السيارات)',
+    usageTr: 'YAG2 1. Model (Kemer Kesim)',
+    imageUrl: '/assets/catalog/print/prod_oil_card_yag2_kemer.jpg',
+    downloadName: 'ALAA_Oil_Card_YAG2_Model1_Kemer.jpg',
+    surfaceBg: 'bg-stone-100',
+    badgeAr: 'YAG2 · موديل 1 قصّة القوس ★',
+    badgeTr: 'YAG2 · 1. Model Kemer ★',
+    liveInStore: true,
+  },
+  {
+    id: 'prod_oil_card_yag2_bidon',
+    productId: 'YAG2',
+    section: 'catalog',
+    titleAr: 'كرت صيانة وتغيير الزيت المميز YAG2 — موديل 2 (قصّة عبوة الزيت / Yağ Bidonu)',
+    titleTr: '5x8 cm Kabartma Laklı Yağ Bakım Kartı — 2. Model: Yağ Bidonu Kesim',
+    subtitleAr: 'الموديل الثاني من كرت الزيت 5×8 سم (350gr كوشيه مات سلوفان + طباعة نافرة بارزة) بقصّة عبوة الزيت المفرغة',
+    subtitleTr: '350gr mat selefonlu, kabartma laklı ve özel yağ bidonu kesimli 5x8 cm oto yağ bakım kartı (2. Model)',
+    usageAr: 'مربوط بالموديل 2 من منتج YAG2 (قسم منتجات وخدمات السيارات)',
+    usageTr: 'YAG2 2. Model (Yağ Bidonu)',
+    imageUrl: '/assets/catalog/print/prod_oil_card_yag2_bidon.jpg',
+    downloadName: 'ALAA_Oil_Card_YAG2_Model2_Bidon.jpg',
+    surfaceBg: 'bg-stone-100',
+    badgeAr: 'YAG2 · موديل 2 عبوة الزيت ★',
+    badgeTr: 'YAG2 · 2. Model Bidon ★',
+    liveInStore: true,
+  },
+  {
+    id: 'prod_oil_card_yag3_kemer',
+    productId: 'YAG3',
+    section: 'catalog',
+    titleAr: 'كرت صيانة وتغيير الزيت السميك 700gr YAG3 — موديل 1 (قصّة القوس / Kemer Kesim)',
+    titleTr: '5x8 cm 700gr Sıvama Kalın Yağ Bakım Kartı — 1. Model: Kemer Kesim',
+    subtitleAr: 'الموديل الأول من كرت الزيت الفاخر 700gr بسماكة صلبة وسلوفان مات وكتابة نافرة بقصّة القوس (YAG3)',
+    subtitleTr: '700gr kalın bristol sıvama, mat selefonlu ve kabartma laklı büyük delikli kemer kesim yağ bakım kartı (YAG3 1. Model)',
+    usageAr: 'مربوط بالموديل 1 من منتج YAG3 (قسم منتجات وخدمات السيارات)',
+    usageTr: 'YAG3 1. Model (Kemer Kesim)',
+    imageUrl: '/assets/catalog/print/prod_oil_card_yag3_kemer.jpg',
+    downloadName: 'ALAA_Oil_Card_YAG3_Model1_Kemer.jpg',
+    surfaceBg: 'bg-stone-100',
+    badgeAr: 'YAG3 · موديل 1 قصّة القوس ★',
+    badgeTr: 'YAG3 · 1. Model Kemer ★',
+    liveInStore: true,
+  },
+  {
+    id: 'prod_oil_card_yag3_bidon',
+    productId: 'YAG3',
+    section: 'catalog',
+    titleAr: 'كرت صيانة وتغيير الزيت السميك 700gr YAG3 — موديل 2 (قصّة عبوة الزيت / Yağ Bidonu)',
+    titleTr: '5x8 cm 700gr Sıvama Kalın Yağ Bakım Kartı — 2. Model: Yağ Bidonu Kesim',
+    subtitleAr: 'الموديل الثاني من كرت الزيت الفاخر 700gr بسماكة صلبة وسلوفان مات وكتابة نافرة بقصّة عبوة الزيت المفرغة (YAG3)',
+    subtitleTr: '700gr kalın bristol sıvama, mat selefonlu ve kabartma laklı özel yağ bidonu kesimli yağ bakım kartı (YAG3 2. Model)',
+    usageAr: 'مربوط بالموديل 2 من منتج YAG3 (قسم منتجات وخدمات السيارات)',
+    usageTr: 'YAG3 2. Model (Yağ Bidonu)',
+    imageUrl: '/assets/catalog/print/prod_oil_card_yag3_bidon.jpg',
+    downloadName: 'ALAA_Oil_Card_YAG3_Model2_Bidon.jpg',
+    surfaceBg: 'bg-stone-100',
+    badgeAr: 'YAG3 · موديل 2 عبوة الزيت ★',
+    badgeTr: 'YAG3 · 2. Model Bidon ★',
+    liveInStore: true,
+  },
+  {
+    id: 'prod_oil_card_6x10_m01',
+    productId: 'YAG4',
+    section: 'catalog',
+    titleAr: 'كرت زيت 6×10 سم (YAG4 / YAG5) — موديل 1: قصّة القوس المفتاحي',
+    titleTr: '6x10 cm Yağ Bakım Kartı (YAG4/YAG5) — 1. Model: Anahtar Kemer Kesim',
+    subtitleAr: 'قالب القص 1 لكروت الزيت 6×10 سم (متاح بخامة 350gr YAG4 أو 700gr سميك YAG5) بقصّة القوس وثقب المفتاح العلوي',
+    subtitleTr: '6x10 cm YAG4 (350gr) ve YAG5 (700gr) için 1. Model anahtar delikli kemer kesim şablonu',
+    usageAr: 'مربوط بالموديل 1 لمنتجي YAG4 (350gr) و YAG5 (700gr) في قسم منتجات السيارات',
+    usageTr: 'YAG4 & YAG5 1. Model (Anahtar Kemer Kesim)',
+    imageUrl: '/assets/catalog/print/prod_oil_card_6x10_m01.jpg',
+    downloadName: 'ALAA_Oil_Card_6x10_Model01_Keyhole.jpg',
+    surfaceBg: 'bg-stone-100',
+    badgeAr: 'YAG4 / YAG5 · موديل 1 ★',
+    badgeTr: 'YAG4 / YAG5 · 1. Model ★',
+    liveInStore: true,
+  },
+  {
+    id: 'prod_oil_card_6x10_m02',
+    productId: 'YAG4',
+    section: 'catalog',
+    titleAr: 'كرت زيت 6×10 سم (YAG4 / YAG5) — موديل 2: قصّة الكتف الدائري',
+    titleTr: '6x10 cm Yağ Bakım Kartı (YAG4/YAG5) — 2. Model: Omuzlu Kemer Kesim',
+    subtitleAr: 'قالب القص 2 لكروت الزيت 6×10 سم (متاح بخامة 350gr YAG4 أو 700gr سميك YAG5) برأس دائري وثقب مفتاح مزدوج',
+    subtitleTr: '6x10 cm YAG4 (350gr) ve YAG5 (700gr) için 2. Model omuzlu kemer kesim şablonu',
+    usageAr: 'مربوط بالموديل 2 لمنتجي YAG4 (350gr) و YAG5 (700gr) في قسم منتجات السيارات',
+    usageTr: 'YAG4 & YAG5 2. Model (Omuzlu Kemer)',
+    imageUrl: '/assets/catalog/print/prod_oil_card_6x10_m02.jpg',
+    downloadName: 'ALAA_Oil_Card_6x10_Model02_Shoulder.jpg',
+    surfaceBg: 'bg-stone-100',
+    badgeAr: 'YAG4 / YAG5 · موديل 2 ★',
+    badgeTr: 'YAG4 / YAG5 · 2. Model ★',
+    liveInStore: true,
+  },
+  {
+    id: 'prod_oil_card_6x10_m03',
+    productId: 'YAG4',
+    section: 'catalog',
+    titleAr: 'كرت زيت 6×10 سم (YAG4 / YAG5) — موديل 3: قصّة القبة المنحنية',
+    titleTr: '6x10 cm Yağ Bakım Kartı (YAG4/YAG5) — 3. Model: Oval Kubbe Kesim',
+    subtitleAr: 'قالب القص 3 لكروت الزيت 6×10 سم (متاح بخامة 350gr YAG4 أو 700gr سميك YAG5) بقصّة القبة الانسيابية وفتحة مفتاح',
+    subtitleTr: '6x10 cm YAG4 (350gr) ve YAG5 (700gr) için 3. Model oval kubbe kesim şablonu',
+    usageAr: 'مربوط بالموديل 3 لمنتجي YAG4 (350gr) و YAG5 (700gr) في قسم منتجات السيارات',
+    usageTr: 'YAG4 & YAG5 3. Model (Oval Kubbe)',
+    imageUrl: '/assets/catalog/print/prod_oil_card_6x10_m03.jpg',
+    downloadName: 'ALAA_Oil_Card_6x10_Model03_Dome.jpg',
+    surfaceBg: 'bg-stone-100',
+    badgeAr: 'YAG4 / YAG5 · موديل 3 ★',
+    badgeTr: 'YAG4 / YAG5 · 3. Model ★',
+    liveInStore: true,
+  },
+  {
+    id: 'prod_oil_card_6x10_m04',
+    productId: 'YAG4',
+    section: 'catalog',
+    titleAr: 'كرت زيت 6×10 سم (YAG4 / YAG5) — موديل 4: قصّة الحلقة الدائرية',
+    titleTr: '6x10 cm Yağ Bakım Kartı (YAG4/YAG5) — 4. Model: Halka Başlı Kare Kesim',
+    subtitleAr: 'قالب القص 4 لكروت الزيت 6×10 سم (متاح بخامة 350gr YAG4 أو 700gr سميك YAG5) بحلقة تعليق دائرية كبيرة فوق قاعدة مربعة',
+    subtitleTr: '6x10 cm YAG4 (350gr) ve YAG5 (700gr) için 4. Model halka başlı kare kesim şablonu',
+    usageAr: 'مربوط بالموديل 4 لمنتجي YAG4 (350gr) و YAG5 (700gr) في قسم منتجات السيارات',
+    usageTr: 'YAG4 & YAG5 4. Model (Halka Başlı)',
+    imageUrl: '/assets/catalog/print/prod_oil_card_6x10_m04.jpg',
+    downloadName: 'ALAA_Oil_Card_6x10_Model04_Ring.jpg',
+    surfaceBg: 'bg-stone-100',
+    badgeAr: 'YAG4 / YAG5 · موديل 4 ★',
+    badgeTr: 'YAG4 / YAG5 · 4. Model ★',
+    liveInStore: true,
+  },
+  {
+    id: 'prod_oil_card_6x10_m05',
+    productId: 'YAG4',
+    section: 'catalog',
+    titleAr: 'كرت زيت 6×10 سم (YAG4 / YAG5) — موديل 5: قصّة الخطاف المفتوح',
+    titleTr: '6x10 cm Yağ Bakım Kartı (YAG4/YAG5) — 5. Model: Açık Kanca (C) Kesim',
+    subtitleAr: 'قالب القص 5 لكروت الزيت 6×10 سم (متاح بخامة 350gr YAG4 أو 700gr سميك YAG5) بخطاف تعليق مفتوح على شكل حرف C',
+    subtitleTr: '6x10 cm YAG4 (350gr) ve YAG5 (700gr) için 5. Model açık kanca C kesim şablonu',
+    usageAr: 'مربوط بالموديل 5 لمنتجي YAG4 (350gr) و YAG5 (700gr) في قسم منتجات السيارات',
+    usageTr: 'YAG4 & YAG5 5. Model (Açık Kanca)',
+    imageUrl: '/assets/catalog/print/prod_oil_card_6x10_m05.jpg',
+    downloadName: 'ALAA_Oil_Card_6x10_Model05_Hook.jpg',
+    surfaceBg: 'bg-stone-100',
+    badgeAr: 'YAG4 / YAG5 · موديل 5 ★',
+    badgeTr: 'YAG4 / YAG5 · 5. Model ★',
+    liveInStore: true,
+  },
+  {
+    id: 'prod_oil_card_6x10_m06',
+    productId: 'YAG4',
+    section: 'catalog',
+    titleAr: 'كرت زيت 6×10 سم (YAG4 / YAG5) — موديل 6: قصّة عبوة الزيت',
+    titleTr: '6x10 cm Yağ Bakım Kartı (YAG4/YAG5) — 6. Model: Yağ Bidonu Kesim',
+    subtitleAr: 'قالب القص 6 لكروت الزيت 6×10 سم (متاح بخامة 350gr YAG4 أو 700gr سميك YAG5) بقصّة مجسم عبوة/جالون الزيت بمقبض جانبي',
+    subtitleTr: '6x10 cm YAG4 (350gr) ve YAG5 (700gr) için 6. Model özel yağ bidonu kesim şablonu',
+    usageAr: 'مربوط بالموديل 6 لمنتجي YAG4 (350gr) و YAG5 (700gr) في قسم منتجات السيارات',
+    usageTr: 'YAG4 & YAG5 6. Model (Yağ Bidonu)',
+    imageUrl: '/assets/catalog/print/prod_oil_card_6x10_m06.jpg',
+    downloadName: 'ALAA_Oil_Card_6x10_Model06_Bidon.jpg',
+    surfaceBg: 'bg-stone-100',
+    badgeAr: 'YAG4 / YAG5 · موديل 6 ★',
+    badgeTr: 'YAG4 / YAG5 · 6. Model ★',
+    liveInStore: true,
+  },
+  {
+    id: 'prod_oil_card_6x10_m07',
+    productId: 'YAG4',
+    section: 'catalog',
+    titleAr: 'كرت زيت 6×10 سم (YAG4 / YAG5) — موديل 7: قصّة أفقية بزاوية تعليق 10×6',
+    titleTr: '6x10 cm Yağ Bakım Kartı (YAG4/YAG5) — 7. Model: Yatay 10x6 Köşe Askılı',
+    subtitleAr: 'قالب القص 7 لكروت الزيت 6×10 سم بالتصميم الأفقي (10×6 سم) مع أذن تعليق جانبية مفرغة',
+    subtitleTr: '6x10 cm YAG4 (350gr) ve YAG5 (700gr) için 7. Model yatay 10x6 cm köşe askılı kesim',
+    usageAr: 'مربوط بالموديل 7 لمنتجي YAG4 (350gr) و YAG5 (700gr) في قسم منتجات السيارات',
+    usageTr: 'YAG4 & YAG5 7. Model (Yatay 10x6)',
+    imageUrl: '/assets/catalog/print/prod_oil_card_6x10_m07.jpg',
+    downloadName: 'ALAA_Oil_Card_6x10_Model07_Horizontal.jpg',
+    surfaceBg: 'bg-stone-100',
+    badgeAr: 'YAG4 / YAG5 · موديل 7 ★',
+    badgeTr: 'YAG4 / YAG5 · 7. Model ★',
+    liveInStore: true,
+  },
+  {
+    id: 'prod_oil_card_6x10_m08',
+    productId: 'YAG4',
+    section: 'catalog',
+    titleAr: 'كرت زيت 6×10 سم (YAG4 / YAG5) — موديل 8: قصّة القوس الانسيابي',
+    titleTr: '6x10 cm Yağ Bakım Kartı (YAG4/YAG5) — 8. Model: Düz Kemer Kesim',
+    subtitleAr: 'قالب القص 8 لكروت الزيت 6×10 سم (متاح بخامة 350gr YAG4 أو 700gr سميك YAG5) بقوس علوي متدرج وثقب تعليق واسع',
+    subtitleTr: '6x10 cm YAG4 (350gr) ve YAG5 (700gr) için 8. Model düz kemer kesim şablonu',
+    usageAr: 'مربوط بالموديل 8 لمنتجي YAG4 (350gr) و YAG5 (700gr) في قسم منتجات السيارات',
+    usageTr: 'YAG4 & YAG5 8. Model (Düz Kemer)',
+    imageUrl: '/assets/catalog/print/prod_oil_card_6x10_m08.jpg',
+    downloadName: 'ALAA_Oil_Card_6x10_Model08_SmoothArch.jpg',
+    surfaceBg: 'bg-stone-100',
+    badgeAr: 'YAG4 / YAG5 · موديل 8 ★',
+    badgeTr: 'YAG4 / YAG5 · 8. Model ★',
+    liveInStore: true,
+  },
+  {
+    id: 'prod_oil_card_6x10_m09',
+    productId: 'YAG4',
+    section: 'catalog',
+    titleAr: 'كرت زيت 6×10 سم (YAG4 / YAG5) — موديل 9: قصّة المفتاح الكلاسيكية',
+    titleTr: '6x10 cm Yağ Bakım Kartı (YAG4/YAG5) — 9. Model: Klasik Anahtar Delikli',
+    subtitleAr: 'قالب القص 9 لكروت الزيت 6×10 سم (متاح بخامة 350gr YAG4 أو 700gr سميك YAG5) بقصّة المفتاح الكلاسيكية الشائعة للورش',
+    subtitleTr: '6x10 cm YAG4 (350gr) ve YAG5 (700gr) için 9. Model klasik anahtar delikli kesim şablonu',
+    usageAr: 'مربوط بالموديل 9 لمنتجي YAG4 (350gr) و YAG5 (700gr) في قسم منتجات السيارات',
+    usageTr: 'YAG4 & YAG5 9. Model (Klasik Anahtar)',
+    imageUrl: '/assets/catalog/print/prod_oil_card_6x10_m09.jpg',
+    downloadName: 'ALAA_Oil_Card_6x10_Model09_ClassicKeyhole.jpg',
+    surfaceBg: 'bg-stone-100',
+    badgeAr: 'YAG4 / YAG5 · موديل 9 ★',
+    badgeTr: 'YAG4 / YAG5 · 9. Model ★',
+    liveInStore: true,
+  },
+  {
+    id: 'prod_oil_card_6x10_m10',
+    productId: 'YAG4',
+    section: 'catalog',
+    titleAr: 'كرت زيت 6×10 سم (YAG4 / YAG5) — موديل 10: قصّة الكبسولة البيضاوية',
+    titleTr: '6x10 cm Yağ Bakım Kartı (YAG4/YAG5) — 10. Model: Kapsül Oval Kesim',
+    subtitleAr: 'قالب القص 10 لكروت الزيت 6×10 سم (متاح بخامة 350gr YAG4 أو 700gr سميك YAG5) بقصّة الكبسولة الدائرية من الأعلى والأسفل',
+    subtitleTr: '6x10 cm YAG4 (350gr) ve YAG5 (700gr) için 10. Model tam kapsül oval kesim şablonu',
+    usageAr: 'مربوط بالموديل 10 لمنتجي YAG4 (350gr) و YAG5 (700gr) في قسم منتجات السيارات',
+    usageTr: 'YAG4 & YAG5 10. Model (Kapsül Oval)',
+    imageUrl: '/assets/catalog/print/prod_oil_card_6x10_m10.jpg',
+    downloadName: 'ALAA_Oil_Card_6x10_Model10_Capsule.jpg',
+    surfaceBg: 'bg-stone-100',
+    badgeAr: 'YAG4 / YAG5 · موديل 10 ★',
+    badgeTr: 'YAG4 / YAG5 · 10. Model ★',
+    liveInStore: true,
+  },
 ];
 
-// Next Catalog Umbrellas ready for 1-to-1 Royal Purple + Orange production (Umbrella 2 is 35/35 = 100% DONE!)
-const NEXT_CATALOG_UMBRELLAS = [
-  { id: 'UMBRELLA-1', ar: 'اللوحات والواجهات المضيئة والطباعة الرقمية (Tabela & Cephe)', tr: 'Tabela, Cephe & Dijital Baskı' },
-  { id: 'UMBRELLA-3', ar: 'المطبوعات الورقية والكروت والبروشورات (Matbaa & Kurumsal)', tr: 'Kartvizit, Broşür & Kurumsal Matbaa' },
-  { id: 'UMBRELLA-4', ar: 'العلب والتغليف والأكياس والهدايا (Ambalaj & Kutu)', tr: 'Kutu, Ambalaj & Çanta' },
-  { id: 'UMBRELLA-5', ar: 'الهدايا الدعائية والمنسوجات (Promosyon & Tekstil)', tr: 'Promosyon Ürünleri & Tekstil' },
-  { id: 'UMBRELLA-6', ar: 'قص الليزر والأكريليك والإيبوكسي والدعوات (Lazer & Epoksi)', tr: 'Lazer Kesim, Pleksi & Davetiye' },
-];
+type BrandStudioUmbrellaFilter =
+  | 'all'
+  | 'u1'
+  | 'u2'
+  | 'u3'
+  | 'u4'
+  | 'u5'
+  | 'u6'
+  | 'u7'
+  | 'u8'
+  | 'portfolio'
+  | 'banners'
+  | 'logos';
+
+interface ResolvedBrandAssetItem extends BrandAssetItem {
+  rawLocalPath?: string;
+  umbrellaKey: Exclude<BrandStudioUmbrellaFilter, 'all'>;
+  umbrellaId: number | null;
+  umbrellaOrder: number;
+  umbrellaNameAr: string;
+  umbrellaNameTr: string;
+  umbrellaIcon: string;
+  catOrder: number;
+  catNameAr: string;
+  catNameTr: string;
+  slideOrder: number;
+}
+
+const CAT_INDEX_BY_ID = new Map<number, { index: number; cat: (typeof CATEGORIES)[number] }>(
+  CATEGORIES.map((cat, index) => [cat.id, { index, cat }])
+);
+
+const UMBRELLA_BY_ID = new Map<number, (typeof OFFICIAL_UMBRELLAS)[number]>(
+  OFFICIAL_UMBRELLAS.map((u) => [u.umbrellaId, u])
+);
+
+function buildUmbrellaMeta(
+  umbrellaId: number,
+  catOrder = 999,
+  catNameAr = '',
+  catNameTr = ''
+): Pick<
+  ResolvedBrandAssetItem,
+  | 'umbrellaKey'
+  | 'umbrellaId'
+  | 'umbrellaOrder'
+  | 'umbrellaNameAr'
+  | 'umbrellaNameTr'
+  | 'umbrellaIcon'
+  | 'catOrder'
+  | 'catNameAr'
+  | 'catNameTr'
+> {
+  const umb = UMBRELLA_BY_ID.get(umbrellaId) || OFFICIAL_UMBRELLAS[0];
+  return {
+    umbrellaKey: `u${umb.umbrellaId}` as Exclude<BrandStudioUmbrellaFilter, 'all'>,
+    umbrellaId: umb.umbrellaId,
+    umbrellaOrder: umb.umbrellaId,
+    umbrellaNameAr: umb.nameAr,
+    umbrellaNameTr: umb.nameTr,
+    umbrellaIcon: umb.icon || 'fa-layer-group',
+    catOrder,
+    catNameAr,
+    catNameTr,
+  };
+}
+
+function resolveStudioAssetUmbrella(
+  item: BrandAssetItem,
+  rawPath: string,
+  matchedProd?: Product
+): Pick<
+  ResolvedBrandAssetItem,
+  | 'umbrellaKey'
+  | 'umbrellaId'
+  | 'umbrellaOrder'
+  | 'umbrellaNameAr'
+  | 'umbrellaNameTr'
+  | 'umbrellaIcon'
+  | 'catOrder'
+  | 'catNameAr'
+  | 'catNameTr'
+  | 'slideOrder'
+> {
+  const slideOrder =
+    item.id.startsWith('alaa_') ||
+    item.id.includes('_s2_') ||
+    item.badgeAr.includes('صورة ثانية') ||
+    item.usageAr.includes('Slide 2')
+      ? 2
+      : 1;
+
+  const lowerPath = rawPath.toLowerCase();
+  const lowerId = item.id.toLowerCase();
+
+  if (item.section === 'portfolio' || lowerId.startsWith('portfolio_') || lowerPath.includes('/portfolio/')) {
+    return {
+      umbrellaKey: 'portfolio',
+      umbrellaId: null,
+      umbrellaOrder: 9,
+      umbrellaNameAr: 'بعض أعمالنا (معرض الأعمال الميداني)',
+      umbrellaNameTr: 'Portfolyo (Gerçek Çalışmalarımız)',
+      umbrellaIcon: 'fa-images',
+      catOrder: 1000,
+      catNameAr: 'معرض الأعمال',
+      catNameTr: 'Portfolyo',
+      slideOrder,
+    };
+  }
+
+  if (item.section === 'logos') {
+    return {
+      umbrellaKey: 'logos',
+      umbrellaId: null,
+      umbrellaOrder: 11,
+      umbrellaNameAr: 'الشعارات والأيقونات الرسمية للهوية',
+      umbrellaNameTr: 'Resmi Marka Logoları ve İkonlar',
+      umbrellaIcon: 'fa-crown',
+      catOrder: 1020,
+      catNameAr: 'الشعارات',
+      catNameTr: 'Logolar',
+      slideOrder,
+    };
+  }
+
+  if (item.section === 'banners') {
+    return {
+      umbrellaKey: 'banners',
+      umbrellaId: null,
+      umbrellaOrder: 10,
+      umbrellaNameAr: 'البنرات الدعائية والأغلفة الرئيسية',
+      umbrellaNameTr: 'Ana Reklam ve Tanıtım Bannerları',
+      umbrellaIcon: 'fa-panorama',
+      catOrder: 1010,
+      catNameAr: 'البنرات',
+      catNameTr: 'Bannerlar',
+      slideOrder,
+    };
+  }
+
+  if (matchedProd?.catId) {
+    const catInfo = CAT_INDEX_BY_ID.get(matchedProd.catId);
+    if (catInfo) {
+      return {
+        ...buildUmbrellaMeta(
+          catInfo.cat.umbrellaId,
+          catInfo.index,
+          catInfo.cat.nameAr,
+          catInfo.cat.nameTr
+        ),
+        slideOrder,
+      };
+    }
+  }
+
+  if (
+    lowerPath.includes('/signage/') ||
+    lowerPath.includes('/services/') ||
+    lowerId.includes('tabela') ||
+    lowerId.startsWith('alaa_sign')
+  ) {
+    return { ...buildUmbrellaMeta(1), slideOrder };
+  }
+  if (
+    lowerPath.includes('/display/') ||
+    lowerPath.includes('/products/') ||
+    lowerId.includes('stand_bayrak') ||
+    item.section === 'display_flags'
+  ) {
+    return { ...buildUmbrellaMeta(2), slideOrder };
+  }
+  if (
+    lowerPath.includes('/print/') ||
+    lowerPath.includes('/cards/') ||
+    lowerPath.includes('/labels/') ||
+    lowerId.includes('kartvizit') ||
+    lowerId.includes('brosur') ||
+    item.section === 'print_paper'
+  ) {
+    return { ...buildUmbrellaMeta(3), slideOrder };
+  }
+  if (
+    lowerPath.includes('/packaging/') ||
+    lowerId.includes('kutu_ambalaj') ||
+    lowerId.startsWith('alaa_pkg_')
+  ) {
+    return { ...buildUmbrellaMeta(4), slideOrder };
+  }
+  if (lowerPath.includes('/promo/') || lowerPath.includes('/textile/') || lowerPath.includes('/gifts/')) {
+    return { ...buildUmbrellaMeta(5), slideOrder };
+  }
+  if (lowerPath.includes('/wood/') || lowerPath.includes('/wedding/') || lowerPath.includes('/resin/')) {
+    return { ...buildUmbrellaMeta(6), slideOrder };
+  }
+  if (lowerPath.includes('/digital/')) {
+    return { ...buildUmbrellaMeta(7), slideOrder };
+  }
+  if (lowerPath.includes('/photo/')) {
+    return { ...buildUmbrellaMeta(8), slideOrder };
+  }
+
+  return { ...buildUmbrellaMeta(1), slideOrder };
+}
 
 // Official Updated Brand Color Palette — Dark Royal Purple + Vibrant Amethyst + Print Orange (NO NAVY!)
 const BRAND_COLORS = [
@@ -8229,8 +9767,8 @@ interface CatalogHistoryEntry {
 
 export const AdminBrandStudio: React.FC<AdminBrandStudioProps> = ({ lang, showToast, products }) => {
   const isAr = lang === 'ar';
-  const [activeFilter, setActiveFilter] = useState<'print_paper' | 'display_flags' | 'all' | 'banners' | 'catalog' | 'portfolio' | 'logos'>('all');
-  const [lightboxAsset, setLightboxAsset] = useState<BrandAssetItem | null>(null);
+  const [activeFilter, setActiveFilter] = useState<BrandStudioUmbrellaFilter>('all');
+  const [lightboxAsset, setLightboxAsset] = useState<ResolvedBrandAssetItem | null>(null);
   const [showOriginalCompare, setShowOriginalCompare] = useState(false);
   const [studioSyncTick, setStudioSyncTick] = useState(0);
 
@@ -8286,7 +9824,7 @@ export const AdminBrandStudio: React.FC<AdminBrandStudioProps> = ({ lang, showTo
       const cLinks: Record<string, string> = syncData?.cloudinaryLinks || {};
       const dLinks: Record<string, string> = syncData?.driveLinks || {};
       const usedImgs = invData.images.filter((img: any) => img?.used);
-      const pendingCloud = usedImgs.filter((img: any) => !cLinks[img.relativePath]).length;
+      const pendingCloud = usedImgs.filter((img: any) => !cLinks[img.relativePath] && !img.cloudUrl).length;
       const pendingDrive = invData.images.filter((img: any) => !dLinks[img.relativePath]).length;
       setPendingSyncCounts({ cloudinary: pendingCloud, drive: pendingDrive });
     });
@@ -8395,13 +9933,15 @@ export const AdminBrandStudio: React.FC<AdminBrandStudioProps> = ({ lang, showTo
       }
     }
 
-    const baseAssets: BrandAssetItem[] = ALL_BRAND_ASSETS.filter(
+    const baseAssets: ResolvedBrandAssetItem[] = ALL_BRAND_ASSETS.filter(
       (item) => !item.imageUrl.includes('/alaa_pkg_placemat_')
     ).map((item) => {
+      const rawPath = item.imageUrl.split('?')[0].trim();
       let resolvedUrl = resolveCloudinaryCatalogUrl(item.imageUrl) || item.imageUrl;
       let downloadName = item.downloadName;
+      let matchedProd: Product | undefined;
       if (item.productId) {
-        const matchedProd = prodById.get(String(item.productId).trim().toUpperCase());
+        matchedProd = prodById.get(String(item.productId).trim().toUpperCase());
         const isSlide2Item =
           item.id.startsWith('alaa_') ||
           item.badgeAr.includes('صورة ثانية') ||
@@ -8429,10 +9969,13 @@ export const AdminBrandStudio: React.FC<AdminBrandStudioProps> = ({ lang, showTo
           }
         }
       }
+      const umbrellaMeta = resolveStudioAssetUmbrella(item, rawPath, matchedProd);
       return {
         ...item,
+        rawLocalPath: rawPath.startsWith('/assets/') ? rawPath : undefined,
         imageUrl: resolvedUrl,
         downloadName,
+        ...umbrellaMeta,
       };
     });
 
@@ -8444,14 +9987,14 @@ export const AdminBrandStudio: React.FC<AdminBrandStudioProps> = ({ lang, showTo
     for (const a of baseAssets) {
       if (!a.productId) continue;
       const key = String(a.productId).trim().toUpperCase();
-      if (a.id.startsWith('alaa_') || a.badgeAr.includes('صورة ثانية') || a.usageAr.includes('Slide 2')) {
+      if (a.slideOrder === 2) {
         representedSlide2ProdIds.add(key);
       } else {
         representedSlide1ProdIds.add(key);
       }
     }
 
-    const dynamicProductAssets: BrandAssetItem[] = [];
+    const dynamicProductAssets: ResolvedBrandAssetItem[] = [];
     for (const p of effectiveProducts) {
       if (!p?.id) continue;
       const prodKey = String(p.id).trim().toUpperCase();
@@ -8461,6 +10004,7 @@ export const AdminBrandStudio: React.FC<AdminBrandStudioProps> = ({ lang, showTo
       const mainImg = p.image && !isPlaceholderImage(p.image) ? p.image : gallery[0] || '';
 
       if (mainImg && !representedSlide1ProdIds.has(prodKey)) {
+        const rawMainPath = mainImg.split('?')[0].trim();
         const cleanMainUrl = (resolveCloudinaryCatalogUrl(mainImg) || mainImg).trim();
         const urlNoQuery = cleanMainUrl.split('?')[0];
         if (!representedUrlSet.has(urlNoQuery)) {
@@ -8475,7 +10019,7 @@ export const AdminBrandStudio: React.FC<AdminBrandStudioProps> = ({ lang, showTo
             nameTr: p.nameTr,
             slideIndex: 0,
           });
-          dynamicProductAssets.push({
+          const itemBase: BrandAssetItem = {
             id: `live_studio_s1_${p.id}`,
             productId: p.id,
             section: s1Identity.brandStudioSection,
@@ -8491,11 +10035,18 @@ export const AdminBrandStudio: React.FC<AdminBrandStudioProps> = ({ lang, showTo
             badgeAr: 'معتمد في المتجر ★',
             badgeTr: 'Mağazada Aktif ★',
             liveInStore: true,
+          };
+          dynamicProductAssets.push({
+            ...itemBase,
+            rawLocalPath: rawMainPath.startsWith('/assets/') ? rawMainPath : undefined,
+            ...resolveStudioAssetUmbrella(itemBase, rawMainPath, p),
+            slideOrder: 1,
           });
         }
       }
 
       if (gallery.length >= 2 && gallery[1] && !representedSlide2ProdIds.has(prodKey)) {
+        const rawSlide2Path = gallery[1].split('?')[0].trim();
         const cleanSlide2Url = (resolveCloudinaryCatalogUrl(gallery[1]) || gallery[1]).trim();
         const urlNoQuery = cleanSlide2Url.split('?')[0];
         if (!representedUrlSet.has(urlNoQuery)) {
@@ -8510,7 +10061,7 @@ export const AdminBrandStudio: React.FC<AdminBrandStudioProps> = ({ lang, showTo
             nameTr: p.nameTr,
             slideIndex: 1,
           });
-          dynamicProductAssets.push({
+          const itemBase: BrandAssetItem = {
             id: `live_studio_s2_${p.id}`,
             productId: p.id,
             section: s2Identity.brandStudioSection,
@@ -8526,23 +10077,51 @@ export const AdminBrandStudio: React.FC<AdminBrandStudioProps> = ({ lang, showTo
             badgeAr: 'صورة ثانية باسم ALAA ★',
             badgeTr: 'ALAA 2. Fotoğraf ★',
             liveInStore: true,
+          };
+          dynamicProductAssets.push({
+            ...itemBase,
+            rawLocalPath: rawSlide2Path.startsWith('/assets/') ? rawSlide2Path : undefined,
+            ...resolveStudioAssetUmbrella(itemBase, rawSlide2Path, p),
+            slideOrder: 2,
           });
         }
       }
     }
 
-    return [...dynamicProductAssets, ...baseAssets];
+    const combined = [...dynamicProductAssets, ...baseAssets];
+    combined.sort((a, b) => {
+      if (a.umbrellaOrder !== b.umbrellaOrder) return a.umbrellaOrder - b.umbrellaOrder;
+      if (a.catOrder !== b.catOrder) return a.catOrder - b.catOrder;
+      const skuA = (a.productId || a.id).toUpperCase();
+      const skuB = (b.productId || b.id).toUpperCase();
+      if (skuA !== skuB) return skuA.localeCompare(skuB);
+      if (a.slideOrder !== b.slideOrder) return a.slideOrder - b.slideOrder;
+      return (a.downloadName || a.id).localeCompare(b.downloadName || b.id);
+    });
+    return combined;
   }, [products, studioSyncTick]);
 
-  const sectionCounts = {
-    all: approvedAssets.length,
-    catalog: approvedAssets.filter((i) => i.section === 'catalog').length,
-    print_paper: approvedAssets.filter((i) => i.section === 'print_paper').length,
-    display_flags: approvedAssets.filter((i) => i.section === 'display_flags').length,
-    portfolio: approvedAssets.filter((i) => i.section === 'portfolio').length,
-    banners: approvedAssets.filter((i) => i.section === 'banners').length,
-    logos: approvedAssets.filter((i) => i.section === 'logos').length,
-  };
+  const sectionCounts = useMemo(() => {
+    const counts: Record<BrandStudioUmbrellaFilter, number> = {
+      all: approvedAssets.length,
+      u1: 0,
+      u2: 0,
+      u3: 0,
+      u4: 0,
+      u5: 0,
+      u6: 0,
+      u7: 0,
+      u8: 0,
+      portfolio: 0,
+      banners: 0,
+      logos: 0,
+    };
+    for (const item of approvedAssets) {
+      counts[item.umbrellaKey] = (counts[item.umbrellaKey] || 0) + 1;
+    }
+    return counts;
+  }, [approvedAssets]);
+
   const cloudinaryHostedCount = approvedAssets.filter((i) =>
     i.imageUrl.startsWith('https://res.cloudinary.com/')
   ).length;
@@ -8552,14 +10131,43 @@ export const AdminBrandStudio: React.FC<AdminBrandStudioProps> = ({ lang, showTo
     const bySection =
       activeFilter === 'all'
         ? approvedAssets
-        : approvedAssets.filter((item) => item.section === activeFilter);
+        : approvedAssets.filter((item) => item.umbrellaKey === activeFilter);
     const q = studioSearchQuery.trim().toLowerCase();
     if (!q) return bySection;
     return bySection.filter((item) => {
-      const haystack = `${item.productId || ''} ${item.downloadName || ''} ${item.titleAr || ''} ${item.titleTr || ''} ${item.subtitleAr || ''} ${item.usageAr || ''}`.toLowerCase();
+      const haystack = `${item.productId || ''} ${item.downloadName || ''} ${item.titleAr || ''} ${item.titleTr || ''} ${item.subtitleAr || ''} ${item.usageAr || ''} ${item.umbrellaNameAr || ''} ${item.umbrellaNameTr || ''} ${item.catNameAr || ''}`.toLowerCase();
       return haystack.includes(q);
     });
   }, [approvedAssets, activeFilter, studioSearchQuery]);
+
+  const groupedVisibleAssets = useMemo(() => {
+    const groups: Array<{
+      key: Exclude<BrandStudioUmbrellaFilter, 'all'>;
+      umbrellaId: number | null;
+      umbrellaNameAr: string;
+      umbrellaNameTr: string;
+      umbrellaIcon: string;
+      items: ResolvedBrandAssetItem[];
+    }> = [];
+    const byKey = new Map<string, (typeof groups)[number]>();
+    for (const item of visibleAssets) {
+      let grp = byKey.get(item.umbrellaKey);
+      if (!grp) {
+        grp = {
+          key: item.umbrellaKey,
+          umbrellaId: item.umbrellaId,
+          umbrellaNameAr: item.umbrellaNameAr,
+          umbrellaNameTr: item.umbrellaNameTr,
+          umbrellaIcon: item.umbrellaIcon,
+          items: [],
+        };
+        byKey.set(item.umbrellaKey, grp);
+        groups.push(grp);
+      }
+      grp.items.push(item);
+    }
+    return groups;
+  }, [visibleAssets]);
 
   const handleCopyHex = async (hex: string) => {
     try {
@@ -8681,17 +10289,20 @@ export const AdminBrandStudio: React.FC<AdminBrandStudioProps> = ({ lang, showTo
           </div>
         </div>
 
-        {/* Single-Row Segmented Filter Tabs */}
+        {/* All 8 Official Umbrellas + Site Sections Filter Strip */}
         <div className="mt-5 pt-4 border-t border-white/10">
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+          <div className="flex flex-wrap items-center gap-1.5">
             {[
-              { id: 'all', labelAr: 'الكل', labelTr: 'Tümü', count: sectionCounts.all },
-              { id: 'print_paper', labelAr: 'المطبوعات الورقية والكروت', labelTr: 'Matbaa & Kartvizit', count: sectionCounts.print_paper },
-              { id: 'display_flags', labelAr: 'الستاندات والأعلام', labelTr: 'Display & Bayrak', count: sectionCounts.display_flags },
-              { id: 'catalog', labelAr: 'التغليف والعلب والمطاعم', labelTr: 'Ambalaj & HoReCa', count: sectionCounts.catalog },
-              { id: 'portfolio', labelAr: 'بعض أعمالنا (المعرض)', labelTr: 'Portfolyo (Çalışmalarımız)', count: sectionCounts.portfolio },
-              { id: 'banners', labelAr: 'البنرات', labelTr: 'Bannerlar', count: sectionCounts.banners },
-              { id: 'logos', labelAr: 'الشعارات والأيقونات', labelTr: 'Logolar', count: sectionCounts.logos },
+              { id: 'all' as BrandStudioUmbrellaFilter, labelAr: 'عرض الكل (مرتب بالمظلات)', labelTr: 'Tümü (Sıralı)', count: sectionCounts.all },
+              ...OFFICIAL_UMBRELLAS.map((u) => ({
+                id: `u${u.umbrellaId}` as BrandStudioUmbrellaFilter,
+                labelAr: `${u.umbrellaId}. ${u.shortNameAr || u.nameAr}`,
+                labelTr: `${u.umbrellaId}. ${u.shortNameTr || u.nameTr}`,
+                count: sectionCounts[`u${u.umbrellaId}` as BrandStudioUmbrellaFilter] || 0,
+              })),
+              { id: 'portfolio' as BrandStudioUmbrellaFilter, labelAr: 'بعض أعمالنا (المعرض)', labelTr: 'Portfolyo', count: sectionCounts.portfolio },
+              { id: 'banners' as BrandStudioUmbrellaFilter, labelAr: 'البنرات', labelTr: 'Bannerlar', count: sectionCounts.banners },
+              { id: 'logos' as BrandStudioUmbrellaFilter, labelAr: 'الشعارات والأيقونات', labelTr: 'Logolar', count: sectionCounts.logos },
             ].map((tab) => {
               const isActiveTab = !showDriveArchiver && activeFilter === tab.id;
               return (
@@ -8699,13 +10310,13 @@ export const AdminBrandStudio: React.FC<AdminBrandStudioProps> = ({ lang, showTo
                   key={tab.id}
                   type="button"
                   onClick={() => {
-                    setActiveFilter(tab.id as any);
+                    setActiveFilter(tab.id);
                     setShowDriveArchiver(false);
                   }}
-                  className={`px-3.5 py-2 rounded-lg text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-2 tabular-nums ${
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-2 tabular-nums ${
                     isActiveTab
                       ? 'bg-white text-[#230B3E]'
-                      : 'text-purple-100/85 hover:bg-white/10 hover:text-white'
+                      : 'text-purple-100/85 hover:bg-white/10 hover:text-white bg-white/5'
                   }`}
                 >
                   <span>{isAr ? tab.labelAr : tab.labelTr}</span>
@@ -8731,16 +10342,26 @@ export const AdminBrandStudio: React.FC<AdminBrandStudioProps> = ({ lang, showTo
           products={products}
           brandStudioAssets={approvedAssets}
           defaultPromptsByPath={Object.fromEntries(
-            approvedAssets.filter((item) => item.imageUrl.startsWith('/assets/')).map((item) => [
-              `public${item.imageUrl}`,
-              [
-                item.productId ? `[${item.productId}] ${item.titleAr}` : item.titleAr,
-                item.subtitleAr,
-                item.usageAr ? `الاستخدام: ${item.usageAr}` : '',
-              ]
-                .filter(Boolean)
-                .join('\n'),
-            ])
+            approvedAssets
+              .map((item) => {
+                const localKey = item.rawLocalPath
+                  ? `public${item.rawLocalPath}`
+                  : item.imageUrl.startsWith('/assets/')
+                  ? `public${item.imageUrl.split('?')[0]}`
+                  : null;
+                if (!localKey) return null;
+                return [
+                  localKey,
+                  [
+                    item.productId ? `[${item.productId}] ${item.titleAr}` : item.titleAr,
+                    item.subtitleAr,
+                    item.usageAr ? `الاستخدام: ${item.usageAr}` : '',
+                  ]
+                    .filter(Boolean)
+                    .join('\n'),
+                ] as [string, string];
+              })
+              .filter((entry): entry is [string, string] => Boolean(entry))
           )}
         />
       )}
@@ -8775,7 +10396,7 @@ export const AdminBrandStudio: React.FC<AdminBrandStudioProps> = ({ lang, showTo
             <label className="block text-xs font-bold text-slate-700">
               {isAr
                 ? 'اختر منتجاً من المقاسات التي تنتظر صورتها الخاصة (أو اكتب أي كود SKU أدناه):'
-                : 'Fotoğraf جekimi Bekleyen Ürün Ebatları (Hızlı Seçim):'}
+                : 'Fotoğraf Çekimi Bekleyen Ürün Ebatları (Hızlı Seçim):'}
             </label>
             <div className="flex flex-wrap gap-2">
               {MISSING_PACKAGING_PRESETS.map((p) => (
@@ -9011,23 +10632,23 @@ export const AdminBrandStudio: React.FC<AdminBrandStudioProps> = ({ lang, showTo
         <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs">
           <div className="flex items-center justify-between mb-3">
             <h3 className="text-sm font-bold text-slate-900">
-              {isAr ? 'الشعار الأصلي المرفق منك مقابل التطوير الرسمي' : 'Orijinal Logo ve Yeni Resmi Kimlik Karşılaştırması'}
+              {isAr ? 'مقارنة الهوية الرسمية: النسخة الداكنة مقابل النسخة الفاتحة' : 'Resmi Kimlik Karşılaştırması: Koyu ve Açık Logo'}
             </h3>
-            <span className="text-xs font-medium text-slate-500">ALAA REKLAM → ALAA REKLAM MATBAA</span>
+            <span className="text-xs font-medium text-slate-500">ALAA REKLAM MATBAA</span>
           </div>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-center">
-            <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 p-6 flex items-center justify-center h-56">
+            <div className="rounded-xl border border-purple-900/30 bg-[#230B3E] p-6 flex items-center justify-center h-56">
               <img
-                src="/assets/aistudio/Untitl6666e___d-1_12adc3b0.png"
-                alt="Original ALAA REKLAM logo"
+                src="/assets/brand/alaa_logo_dark.jpg?v=royal"
+                alt="Official ALAA REKLAM MATBAA Dark Logo"
                 referrerPolicy="no-referrer"
                 className="max-h-full max-w-full object-contain"
               />
             </div>
             <div className="rounded-xl border border-purple-200 bg-white p-4 flex items-center justify-center h-56">
               <img
-                src="/assets/brand/alaa_logo_light.jpg"
-                alt="Upgraded ALAA REKLAM MATBAA logo"
+                src="/assets/brand/alaa_logo_light.jpg?v=royal"
+                alt="Official ALAA REKLAM MATBAA Light Logo"
                 referrerPolicy="no-referrer"
                 className="max-h-full max-w-full object-contain"
               />
@@ -9101,145 +10722,206 @@ export const AdminBrandStudio: React.FC<AdminBrandStudioProps> = ({ lang, showTo
         </div>
       )}
 
-      {/* Assets Grid (Hidden while Drive Archiver full-panel is open so switching tabs is instant and crisp) */}
+      {/* Assets Grid — Grouped & Ordered Strictly by Official Umbrellas */}
       {!showDriveArchiver && (
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {visibleAssets.map((asset) => {
-          const isWideBanner = asset.section === 'banners';
-          const isCloudinaryHosted = asset.imageUrl.startsWith('https://res.cloudinary.com/');
-          const isPendingLocalUpload = asset.imageUrl.startsWith('/assets/catalog/') && !isCloudinaryHosted;
-          return (
-            <div
-              key={asset.id}
-              className={`bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs hover:shadow-md transition-shadow flex flex-col ${
-                isWideBanner ? 'lg:col-span-2' : ''
-              }`}
-            >
-              <div
-                onClick={() => setLightboxAsset(asset)}
-                className={`relative ${asset.surfaceBg} cursor-zoom-in group overflow-hidden border-b border-slate-100 flex items-center justify-center ${
-                  isWideBanner ? 'h-80 md:h-[420px] p-3' : 'h-72 p-3'
-                }`}
-              >
-                <img
-                  src={asset.imageUrl}
-                  alt={isAr ? asset.titleAr : asset.titleTr}
-                  referrerPolicy="no-referrer"
-                  className="max-h-full max-w-full object-contain rounded-lg transition-transform duration-300 group-hover:scale-[1.02]"
-                />
-                {asset.productId && (
-                  <div className="absolute top-3 start-3 px-2.5 py-1 rounded-lg bg-[#2A0E4A]/90 text-orange-300 font-mono text-[10px] font-bold backdrop-blur-xs">
-                    {asset.productId}
-                  </div>
-                )}
-                {isCloudinaryHosted ? (
-                  <div className="absolute bottom-3 start-3 px-2 py-0.5 rounded-md bg-sky-600/90 text-white text-[10px] font-bold backdrop-blur-xs flex items-center gap-1">
-                    <i className="fas fa-cloud"></i>
-                    <span>Cloudinary CDN ✓</span>
-                  </div>
-                ) : isPendingLocalUpload ? (
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setShowDriveArchiver(true);
-                    }}
-                    className="absolute bottom-3 start-3 px-2.5 py-1 rounded-md bg-amber-500 hover:bg-amber-600 text-slate-950 text-[10px] font-black backdrop-blur-xs flex items-center gap-1 cursor-pointer shadow-xs"
-                  >
-                    <i className="fas fa-cloud-arrow-up"></i>
-                    <span>{isAr ? 'محلي • بانتظار رفع Cloudinary و Drive' : 'Yerel • Cloudinary & Drive Bekliyor'}</span>
-                  </button>
-                ) : null}
-                <div
-                  className={`absolute top-3 end-3 px-2.5 py-1 rounded-lg text-white text-[11px] font-bold backdrop-blur-xs ${
-                    asset.badgeAr.includes('بنفسجي') ? 'bg-[#5E239D]/95' : asset.liveInStore ? 'bg-emerald-600/90' : 'bg-slate-900/80'
-                  }`}
-                >
-                  {isAr ? asset.badgeAr : asset.badgeTr}
-                </div>
-                <div className="absolute bottom-3 end-3 px-2.5 py-1.5 rounded-lg bg-black/65 text-white text-xs font-semibold opacity-0 group-hover:opacity-100 transition-opacity flex items-center gap-1.5">
-                  <i className="fas fa-search-plus"></i>
-                  <span>{isAr ? 'تكبير' : 'Büyüt'}</span>
-                </div>
-              </div>
-
-              <div className="p-5 flex-1 flex flex-col justify-between gap-4">
-                <div className="space-y-1.5">
-                  <h3 className="text-base font-extrabold text-slate-900">
-                    {isAr ? asset.titleAr : asset.titleTr}
-                  </h3>
-                  <p className="text-xs font-semibold text-[#5E239D]">
-                    {isAr ? asset.subtitleAr : asset.subtitleTr}
-                  </p>
-                  <p className="text-xs text-slate-600 leading-relaxed pt-1">
-                    <span className="font-bold text-slate-800">{isAr ? 'الربط: ' : 'Bağlantı: '}</span>
-                    {isAr ? asset.usageAr : asset.usageTr}
-                  </p>
-                </div>
-
-                <div className="flex items-center gap-2 pt-2 border-t border-slate-100">
-                  <button
-                    type="button"
-                    onClick={() => setLightboxAsset(asset)}
-                    className="flex-1 py-2 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
-                  >
-                    <i className="fas fa-expand"></i>
-                    <span>{isAr ? 'معاينة كاملة' : 'Tam Ekran'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleCopyHex(asset.downloadName)}
-                    className="py-2 px-3 rounded-xl bg-purple-50 hover:bg-purple-100 text-[#5E239D] border border-purple-200 text-[11px] font-mono font-bold transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
-                    title={asset.downloadName}
-                  >
-                    <i className="fas fa-tag"></i>
-                    <span className="truncate max-w-[140px]">{asset.downloadName}</span>
-                  </button>
-                  <a
-                    href={asset.imageUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    download={asset.downloadName}
-                    className="flex-1 py-2 px-3 rounded-xl bg-[#2A0E4A] hover:bg-[#3B1464] text-white text-xs font-bold transition-colors flex items-center justify-center gap-1.5"
-                  >
-                    <i className="fas fa-download"></i>
-                    <span>{isAr ? 'تحميل' : 'İndir'}</span>
-                  </a>
-                </div>
-              </div>
+        <div className="space-y-8">
+          {groupedVisibleAssets.length === 0 ? (
+            <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center text-xs font-semibold text-slate-500">
+              {isAr ? 'لا توجد صور مطابقة للبحث أو المظلة المختارة.' : 'Eşleşen görsel bulunamadı.'}
             </div>
-          );
-        })}
-      </div>
+          ) : (
+            groupedVisibleAssets.map((group) => (
+              <div key={group.key} className="space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 rounded-2xl bg-gradient-to-r from-[#230B3E] to-[#4A1C7A] text-white shadow-xs border border-[#5E239D]/40">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <span className="w-8 h-8 rounded-xl bg-white/10 border border-white/15 flex items-center justify-center text-[#F55628] shrink-0">
+                      <i className={`fas ${group.umbrellaIcon} text-sm`}></i>
+                    </span>
+                    {group.umbrellaId !== null && (
+                      <span className="px-2.5 py-0.5 rounded-lg bg-[#F55628] text-white text-xs font-black shrink-0">
+                        {isAr ? `المظلة ${group.umbrellaId}` : `Şemsiye ${group.umbrellaId}`}
+                      </span>
+                    )}
+                    <h3 className="text-sm md:text-base font-extrabold truncate">
+                      {isAr ? group.umbrellaNameAr : group.umbrellaNameTr}
+                    </h3>
+                  </div>
+                  <span className="px-3 py-1 rounded-full bg-white/15 text-purple-100 text-xs font-mono font-bold tabular-nums shrink-0">
+                    {isAr ? `${group.items.length} صورة` : `${group.items.length} görsel`}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                  {group.items.map((asset) => {
+                    const isWideBanner = asset.section === 'banners';
+                    const isCloudinaryHosted = asset.imageUrl.startsWith('https://res.cloudinary.com/');
+                    const isPendingLocalUpload = asset.imageUrl.startsWith('/assets/catalog/') && !isCloudinaryHosted;
+                    return (
+                      <div
+                        key={asset.id}
+                        className={`bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs hover:shadow-md transition-shadow flex flex-col ${
+                          isWideBanner ? 'lg:col-span-2' : ''
+                        }`}
+                      >
+                        <div
+                          onClick={() => setLightboxAsset(asset)}
+                          className={`relative ${asset.surfaceBg} cursor-zoom-in group overflow-hidden border-b border-slate-100 flex items-center justify-center ${
+                            isWideBanner ? 'h-80 md:h-[420px] p-3' : 'h-72 p-3'
+                          }`}
+                        >
+                          <img
+                            src={asset.imageUrl}
+                            alt={isAr ? asset.titleAr : asset.titleTr}
+                            referrerPolicy="no-referrer"
+                            className="max-h-full max-w-full object-contain rounded-lg transition-transform duration-300 group-hover:scale-[1.02]"
+                          />
+                          {asset.productId && (
+                            <div className="absolute top-3 start-3 px-2.5 py-1 rounded-lg bg-[#2A0E4A]/90 text-orange-300 font-mono text-[10px] font-bold backdrop-blur-xs">
+                              {asset.productId}
+                            </div>
+                          )}
+                          {isCloudinaryHosted ? (
+                            <div className="absolute bottom-3 start-3 px-2 py-0.5 rounded-md bg-sky-600/90 text-white text-[10px] font-bold backdrop-blur-xs flex items-center gap-1">
+                              <i className="fas fa-cloud"></i>
+                              <span>Cloudinary CDN ✓</span>
+                            </div>
+                          ) : isPendingLocalUpload ? (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setShowDriveArchiver(true);
+                              }}
+                              className="absolute bottom-3 start-3 px-2.5 py-1 rounded-md bg-amber-500 hover:bg-amber-600 text-slate-950 text-[10px] font-black backdrop-blur-xs flex items-center gap-1 cursor-pointer shadow-xs"
+                            >
+                              <i className="fas fa-cloud-arrow-up"></i>
+                              <span>{isAr ? 'محلي • بانتظار رفع Cloudinary و Drive' : 'Yerel • Cloudinary & Drive Bekliyor'}</span>
+                            </button>
+                          ) : null}
+                          <div
+                            className={`absolute top-3 end-3 px-2.5 py-1 rounded-lg text-white text-[11px] font-bold backdrop-blur-xs ${
+                              asset.badgeAr.includes('بنفسجي') ? 'bg-[#5E239D]/95' : asset.liveInStore ? 'bg-emerald-600/90' : 'bg-slate-900/80'
+                            }`}
+                          >
+                            {isAr ? asset.badgeAr : asset.badgeTr}
+                          </div>
+                          <div className="absolute bottom-3 end-3 px-2.5 py-1.5 rounded-lg bg-black/65 text-white text-xs font-semibold opacity-0 group-hover:opacity-100 transition-opacity flex items-center gap-1.5">
+                            <i className="fas fa-search-plus"></i>
+                            <span>{isAr ? 'تكبير' : 'Büyüt'}</span>
+                          </div>
+                        </div>
+
+                        <div className="p-5 flex-1 flex flex-col justify-between gap-4">
+                          <div className="space-y-1.5">
+                            {asset.catNameAr && (
+                              <div className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-purple-50 text-[#5E239D] border border-purple-200/80 text-[10px] font-bold">
+                                <i className={`fas ${asset.umbrellaIcon} text-[9px]`}></i>
+                                <span>{isAr ? asset.catNameAr : asset.catNameTr || asset.catNameAr}</span>
+                              </div>
+                            )}
+                            <h3 className="text-base font-extrabold text-slate-900">
+                              {isAr ? asset.titleAr : asset.titleTr}
+                            </h3>
+                            <p className="text-xs font-semibold text-[#5E239D]">
+                              {isAr ? asset.subtitleAr : asset.subtitleTr}
+                            </p>
+                            <p className="text-xs text-slate-600 leading-relaxed pt-1">
+                              <span className="font-bold text-slate-800">{isAr ? 'الربط: ' : 'Bağlantı: '}</span>
+                              {isAr ? asset.usageAr : asset.usageTr}
+                            </p>
+                          </div>
+
+                          <div className="flex items-center gap-2 pt-2 border-t border-slate-100">
+                            <button
+                              type="button"
+                              onClick={() => setLightboxAsset(asset)}
+                              className="flex-1 py-2 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+                            >
+                              <i className="fas fa-expand"></i>
+                              <span>{isAr ? 'معاينة كاملة' : 'Tam Ekran'}</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleCopyHex(asset.downloadName)}
+                              className="py-2 px-3 rounded-xl bg-purple-50 hover:bg-purple-100 text-[#5E239D] border border-purple-200 text-[11px] font-mono font-bold transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+                              title={asset.downloadName}
+                            >
+                              <i className="fas fa-tag"></i>
+                              <span className="truncate max-w-[140px]">{asset.downloadName}</span>
+                            </button>
+                            <a
+                              href={asset.imageUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              download={asset.downloadName}
+                              className="flex-1 py-2 px-3 rounded-xl bg-[#2A0E4A] hover:bg-[#3B1464] text-white text-xs font-bold transition-colors flex items-center justify-center gap-1.5"
+                            >
+                              <i className="fas fa-download"></i>
+                              <span>{isAr ? 'تحميل' : 'İndir'}</span>
+                            </a>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            ))
+          )}
+        </div>
       )}
 
-      {/* Umbrella 2 Complete Celebration + Next Umbrellas Roadmap */}
+      {/* Official 8 Umbrellas Live Overview (Clickable Quick Jump) */}
       <div className="bg-purple-50/50 rounded-2xl border border-purple-200/80 p-5">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-3">
           <h3 className="text-sm font-extrabold text-[#2A0E4A]">
             {isAr
-              ? '🎉 قسم «ستاندات العرض والرايات الإعلانية» مكتمل 100% — الأقسام التالية الجاهزة للانطلاق'
-              : '🎉 Display & Bayrak Bölümü %100 Tamamlandı — Sıradaki Katalog Bölümleri'}
+              ? 'ملخص المظلات الثمانية الرسمية في الكتالوج (اضغط على أي مظلة للعرض المرتب)'
+              : 'Resmi 8 Katalog Şemsiyesi Özeti (Filtrelemek İçin Tıklayın)'}
           </h3>
-          <span className="text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-lg">
-            {isAr ? '35 / 35 منتج 1:1 مكتمل ✓' : '35 / 35 Ürün 1:1 Tamamlandı ✓'}
+          <span className="text-xs font-bold text-[#5E239D] bg-white border border-purple-200 px-2.5 py-1 rounded-lg tabular-nums">
+            {isAr ? `${sectionCounts.all} صورة معتمدة إجمالاً` : `${sectionCounts.all} Toplam Görsel`}
           </span>
         </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 text-xs">
-          {NEXT_CATALOG_UMBRELLAS.map((item) => (
-            <div
-              key={item.id}
-              className="bg-white rounded-xl px-3.5 py-2.5 border border-purple-100 flex items-center justify-between gap-2"
-            >
-              <div className="min-w-0">
-                <div className="font-bold text-slate-800 truncate">{isAr ? item.ar : item.tr}</div>
-                <div className="text-[11px] text-slate-500 font-mono truncate">{item.id}</div>
-              </div>
-              <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-purple-50 text-[#5E239D] border border-purple-200 shrink-0">
-                {isAr ? 'القسم التالي' : 'Sıradaki'}
-              </span>
-            </div>
-          ))}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
+          {OFFICIAL_UMBRELLAS.map((umb) => {
+            const key = `u${umb.umbrellaId}` as BrandStudioUmbrellaFilter;
+            const count = sectionCounts[key] || 0;
+            const isSelected = !showDriveArchiver && activeFilter === key;
+            return (
+              <button
+                key={umb.id}
+                type="button"
+                onClick={() => {
+                  setActiveFilter(key);
+                  setShowDriveArchiver(false);
+                }}
+                className={`rounded-xl px-3.5 py-2.5 border flex items-center justify-between gap-2 text-start transition-colors cursor-pointer ${
+                  isSelected
+                    ? 'bg-[#2A0E4A] text-white border-[#2A0E4A] shadow-xs'
+                    : 'bg-white hover:bg-purple-50 border-purple-100 text-slate-800'
+                }`}
+              >
+                <div className="min-w-0">
+                  <div className="font-extrabold truncate">
+                    {umb.umbrellaId}. {isAr ? umb.shortNameAr || umb.nameAr : umb.shortNameTr || umb.nameTr}
+                  </div>
+                  <div className={`text-[10px] font-mono truncate ${isSelected ? 'text-purple-200' : 'text-slate-500'}`}>
+                    {umb.id.toUpperCase()}
+                  </div>
+                </div>
+                <span
+                  className={`text-[11px] font-mono font-black px-2 py-0.5 rounded-md shrink-0 tabular-nums ${
+                    isSelected
+                      ? 'bg-[#F55628] text-white'
+                      : 'bg-purple-50 text-[#5E239D] border border-purple-200'
+                  }`}
+                >
+                  {count}
+                </span>
+              </button>
+            );
+          })}
         </div>
       </div>
 

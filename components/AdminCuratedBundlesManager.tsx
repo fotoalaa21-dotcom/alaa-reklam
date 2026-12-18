@@ -201,7 +201,7 @@ export const AdminCuratedBundlesManager: React.FC<AdminCuratedBundlesManagerProp
         },
         body: JSON.stringify({
           mode: 'generate_all',
-          bundleCount: 4,
+          bundleCount: 6,
           lang,
           existingTitles: bundles.map((b) => (isAr ? b.titleAr : b.titleTr)).filter(Boolean),
           products: products.map((p) => ({

@@ -74,7 +74,7 @@ export const OFFICIAL_UMBRELLAS: UmbrellaGroup[] = [
     shortNameAr: 'منتجات الليزر والمناسبات والإيبوكسي',
     shortNameTr: 'Lazer ve Epoksi',
     icon: 'fa-tree',
-    catIds: [20, 21, 22]
+    catIds: [20, 45, 21, 22]
   },
   {
     id: 'umbrella7',
@@ -149,6 +149,7 @@ export const CATEGORIES: Category[] = [
 
   // --- المظلة 6: منتجات الليزر والمناسبات والإيبوكسي (Lazer, Epoksi ve Özel Hediyeler) ---
   { id: 20, umbrellaId: 6, umbrellaNameAr: "منتجات الليزر والمناسبات والإيبوكسي", umbrellaNameTr: "Lazer, Epoksi ve Özel Hediyeler", nameAr: "منتجات الخشب والليزر", nameTr: "Ahşap ve Lazer Kesim Ürünleri", nameEn: "Wood & Laser Cut Products", icon: "fa-tree" },
+  { id: 45, umbrellaId: 6, umbrellaNameAr: "منتجات الليزر والمناسبات والإيبوكسي", umbrellaNameTr: "Lazer, Epoksi ve Özel Hediyeler", nameAr: "مستلزمات وهدايا رمضان", nameTr: "Ramazan Malzemeleri ve Hediyelikler", nameEn: "Ramadan Supplies & Gifts", icon: "fa-moon" },
   { id: 21, umbrellaId: 6, umbrellaNameAr: "منتجات الليزر والمناسبات والإيبوكسي", umbrellaNameTr: "Lazer, Epoksi ve Özel Hediyeler", nameAr: "تجهيزات الأفراح والمناسبات", nameTr: "Söz, Nişan, Düğün ve Organizasyon Ürünleri", nameEn: "Wedding, Engagement & Event Supplies", icon: "fa-heart" },
   { id: 22, umbrellaId: 6, umbrellaNameAr: "منتجات الليزر والمناسبات والإيبوكسي", umbrellaNameTr: "Lazer, Epoksi ve Özel Hediyeler", nameAr: "فنون الريزين والإيبوكسي", nameTr: "Epoksi ve Reçine Özel Tasarımlar", nameEn: "Epoxy & Resin Art Designs", icon: "fa-fill-drip" },
 
@@ -786,7 +787,7 @@ export const LEGACY_PRODUCTS_BACKUP: Product[] = [];
   },
   { id: "BADGE-BTN", catId: 18, nameAr: "دبابيس صدر (100)", nameTr: "Buton Rozet", descAr: "بروش خفيف! دبابيس معدنية دائرية للحملات.", descTr: "İğneli buton rozet.", image: "https://images.unsplash.com/photo-1596205776269-826c71be68b0?auto=format&fit=crop&w=600&q=80", pricingMode: 'unit' },
   { id: "DESK-NAME", catId: 18, nameAr: "ستاند اسم مكتبي", nameTr: "Masa İsimliği", descAr: "عنوانك في المكتب! ستاند اسم فاخر (خشب/كريستال).", descTr: "Masa üstü ad soyad isimliği.", image: "https://images.unsplash.com/photo-1595163359657-3a137e5c5450?auto=format&fit=crop&w=600&q=80", pricingMode: 'unit' },
-  { id: "PLAQUE", catId: 18, nameAr: "دروع تكريم", nameTr: "Plaket", descAr: "شكراً لك! دروع تقدير في علبة مخملية.", descTr: "Kadife kutulu plaket.", image: "https://images.unsplash.com/photo-1533228876829-65c94e7b5025?auto=format&fit=crop&w=600&q=80", pricingMode: 'unit' },
+  { id: "PLAQUE", catId: 43, nameAr: "دروع تكريم", nameTr: "Plaket", descAr: "شكراً لك! دروع تقدير في علبة مخملية.", descTr: "Kadife kutulu plaket.", image: "https://images.unsplash.com/photo-1533228876829-65c94e7b5025?auto=format&fit=crop&w=600&q=80", pricingMode: 'unit' },
 
   // --- 19. Kişiye Özel ---
   { id: "PILLOW", catId: 19, nameAr: "وسائد مطبوعة", nameTr: "Yastık Baskı", descAr: "ذكرى مريحة! طباعة صورك على المخدات.", descTr: "Kişiye özel fotoğraflı yastık.", image: "https://images.unsplash.com/photo-1584100936595-c0654b55a2e6?auto=format&fit=crop&w=600&q=80", pricingMode: 'unit' },

@@ -1,18 +1,25 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Lang, Product } from '../types';
+import { OFFICIAL_UMBRELLAS } from '../constants';
 import { authFetch } from '../utils/authFetch';
 import { uploadToCloudinary } from '../utils/cloudinary';
 import { syncProductsFromFirestore } from '../firebaseService';
+import { getSheetsAccessToken } from '../adminFirebaseService';
 import {
   ProjectImageEntry,
   ProjectImagesSummary,
+  GoogleDriveAuthDiagnostic,
   buildImagesInventoryCsvBlob,
   clearGoogleDriveSessionToken,
   findOrCreateDriveFolder,
+  formatGoogleDriveAuthError,
   getActiveGoogleDriveSession,
+  isRunningInIframe,
   scanExistingDriveArchive,
+  setManualGoogleDriveSession,
   signInForGoogleDriveArchive,
   uploadBlobToDriveFolder,
+  verifyGoogleDriveAccessToken,
 } from '../utils/googleDriveArchiver';
 import {
   BrandStudioAssetSeed,
@@ -60,20 +67,22 @@ function formatBytes(bytes: number): string {
  */
 const ProjectImageThumb: React.FC<{
   image: ProjectImageEntry;
+  cloudUrl?: string | null;
   cacheVersion?: number;
   sizeClass?: string;
   onClick?: () => void;
-}> = ({ image, cacheVersion = 0, sizeClass = 'w-16 h-16', onClick }) => {
-  const [blobUrl, setBlobUrl] = useState<string | null>(
-    image.publicUrl ? `${image.publicUrl}${cacheVersion ? `?v=${cacheVersion}` : ''}` : null
-  );
+}> = ({ image, cloudUrl, cacheVersion = 0, sizeClass = 'w-16 h-16', onClick }) => {
+  const effectiveCloud = cloudUrl || image.cloudUrl || null;
+  const initialDirect = effectiveCloud || (image.publicUrl ? `${image.publicUrl}${cacheVersion ? `?v=${cacheVersion}` : ''}` : null);
+  const [blobUrl, setBlobUrl] = useState<string | null>(initialDirect);
   const [failed, setFailed] = useState(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     setFailed(false);
-    if (image.publicUrl) {
-      setBlobUrl(`${image.publicUrl}${cacheVersion ? `?v=${cacheVersion}` : ''}`);
+    const nextDirect = effectiveCloud || (image.publicUrl ? `${image.publicUrl}${cacheVersion ? `?v=${cacheVersion}` : ''}` : null);
+    if (nextDirect) {
+      setBlobUrl(nextDirect);
       return;
     }
 
@@ -126,7 +135,7 @@ const ProjectImageThumb: React.FC<{
       observer.disconnect();
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [image.publicUrl, image.relativePath, cacheVersion]);
+  }, [effectiveCloud, image.publicUrl, image.relativePath, cacheVersion]);
 
   return (
     <div
@@ -169,8 +178,9 @@ export const AdminProjectImagesArchiver: React.FC<AdminProjectImagesArchiverProp
   const [statusFilter, setStatusFilter] = useState<
     'all' | 'used' | 'portfolio' | 'unused' | 'pending_drive' | 'pending_cloudinary'
   >('all');
+  const [umbrellaFilter, setUmbrellaFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
-  const [visibleLimit, setVisibleLimit] = useState(36);
+  const [visibleLimit, setVisibleLimit] = useState(60);
 
   // Cache-bust versions per replaced image so updated photos render immediately
   const [imageVersions, setImageVersions] = useState<Record<string, number>>({});
@@ -190,6 +200,14 @@ export const AdminProjectImagesArchiver: React.FC<AdminProjectImagesArchiverProp
   const [extractingVisionPrompt, setExtractingVisionPrompt] = useState(false);
   const [driveRootFolderUrl, setDriveRootFolderUrl] = useState<string | null>(null);
   const autoCloudScanTriggeredRef = useRef(false);
+
+  // Diagnostic and manual token state for Google Drive auth (supports iframe and restricted domain bypass)
+  const inIframe = useMemo(() => isRunningInIframe(), []);
+  const [authDiagnostic, setAuthDiagnostic] = useState<GoogleDriveAuthDiagnostic | null>(null);
+  const [showManualTokenModal, setShowManualTokenModal] = useState(false);
+  const [manualTokenInput, setManualTokenInput] = useState('');
+  const [manualTokenTesting, setManualTokenTesting] = useState(false);
+  const [manualTokenError, setManualTokenError] = useState<string | null>(null);
 
   // Persisted per-file sync maps & prompts
   const [driveLinks, setDriveLinks] = useState<Record<string, string>>({});
@@ -217,6 +235,26 @@ export const AdminProjectImagesArchiver: React.FC<AdminProjectImagesArchiverProp
   // Explicit confirmation modal state (required before any Drive / Cloudinary / delete mutation)
   const [confirmAction, setConfirmAction] = useState<ConfirmActionState>(null);
   const [confirmDangerChecked, setConfirmDangerChecked] = useState(false);
+
+  // Clear completion popup modal shown when Drive / Cloudinary / cleanup job completes
+  const [completionModal, setCompletionModal] = useState<{
+    target: 'drive' | 'cloudinary' | 'cleanup';
+    title: string;
+    subtitle: string;
+    uploaded: number;
+    skipped: number;
+    failed: number;
+    extraNote?: string;
+  } | null>(null);
+
+  // Automatic cleanup of unused server archive files right after verified Google Drive backup
+  const [autoCleanUnusedAfterDrive, setAutoCleanUnusedAfterDrive] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('alaa_drive_auto_clean_unused') !== 'false';
+    } catch {
+      return true;
+    }
+  });
 
   const persistSyncState = async (payload: {
     driveLinks?: Record<string, string>;
@@ -262,15 +300,28 @@ export const AdminProjectImagesArchiver: React.FC<AdminProjectImagesArchiverProp
         authFetch(`/api/admin/project-images/sync-state?_t=${Date.now()}`, { cache: 'no-store' }).catch(() => null),
       ]);
 
-      const invData = await invRes.json();
+      let invData: any = null;
+      try {
+        const text = await invRes.text();
+        invData = text && text.trim().startsWith('{') ? JSON.parse(text) : null;
+      } catch {
+        invData = null;
+      }
+
       if (!invRes.ok || !invData?.success) {
-        throw new Error(invData?.error || 'تعذر تحميل قائمة صور المشروع.');
+        throw new Error(invData?.error || `تعذر تحميل قائمة صور المشروع (${invRes.status}).`);
       }
       setImages(Array.isArray(invData.images) ? invData.images : []);
       setSummary(invData.summary || null);
 
       if (syncRes && syncRes.ok) {
-        const syncData = await syncRes.json().catch(() => null);
+        let syncData: any = null;
+        try {
+          const sText = await syncRes.text();
+          syncData = sText && sText.trim().startsWith('{') ? JSON.parse(sText) : null;
+        } catch {
+          syncData = null;
+        }
         if (syncData?.success) {
           if (syncData.driveLinks && typeof syncData.driveLinks === 'object') {
             setDriveLinks(() => {
@@ -343,11 +394,11 @@ export const AdminProjectImagesArchiver: React.FC<AdminProjectImagesArchiverProp
 
   // Cloudinary is STRICTLY for LIVE/USED website images (never wastes CDN space on unused archive files!)
   const cloudinaryUsedSyncedCount = useMemo(
-    () => usedImages.filter((i) => Boolean(cloudinaryLinks[i.relativePath])).length,
+    () => usedImages.filter((i) => Boolean(cloudinaryLinks[i.relativePath] || i.cloudUrl)).length,
     [usedImages, cloudinaryLinks]
   );
   const pendingCloudinaryUsed = useMemo(
-    () => usedImages.filter((i) => !cloudinaryLinks[i.relativePath]),
+    () => usedImages.filter((i) => !cloudinaryLinks[i.relativePath] && !i.cloudUrl),
     [usedImages, cloudinaryLinks]
   );
   const unusedOnCloudinary = useMemo(
@@ -399,9 +450,37 @@ export const AdminProjectImagesArchiver: React.FC<AdminProjectImagesArchiverProp
     [images]
   );
 
-  const filteredImages = useMemo(() => {
+  const sortedResolvedEntries = useMemo(() => {
+    const list = images.map((img) => ({
+      img,
+      meta: resolveImageMeta(img, lang),
+    }));
+    list.sort((a, b) => {
+      if (a.meta.umbrellaOrder !== b.meta.umbrellaOrder) {
+        return a.meta.umbrellaOrder - b.meta.umbrellaOrder;
+      }
+      if (a.meta.catOrder !== b.meta.catOrder) {
+        return a.meta.catOrder - b.meta.catOrder;
+      }
+      const keyA = (a.meta.productId || a.img.filename).toUpperCase();
+      const keyB = (b.meta.productId || b.img.filename).toUpperCase();
+      if (keyA !== keyB) return keyA.localeCompare(keyB);
+      return a.img.filename.localeCompare(b.img.filename);
+    });
+    return list;
+  }, [images, resolveImageMeta, lang]);
+
+  const umbrellaCounts = useMemo(() => {
+    const counts: Record<string, number> = { all: sortedResolvedEntries.length };
+    for (const { meta } of sortedResolvedEntries) {
+      counts[meta.umbrellaGroupKey] = (counts[meta.umbrellaGroupKey] || 0) + 1;
+    }
+    return counts;
+  }, [sortedResolvedEntries]);
+
+  const filteredEntries = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return images.filter((img) => {
+    return sortedResolvedEntries.filter(({ img, meta }) => {
       if (statusFilter === 'used' && !img.used) return false;
       if (
         statusFilter === 'portfolio' &&
@@ -415,17 +494,22 @@ export const AdminProjectImagesArchiver: React.FC<AdminProjectImagesArchiverProp
       }
       if (statusFilter === 'unused' && img.used) return false;
       if (statusFilter === 'pending_drive' && driveLinks[img.relativePath]) return false;
-      if (statusFilter === 'pending_cloudinary' && (!img.used || cloudinaryLinks[img.relativePath])) {
+      if (statusFilter === 'pending_cloudinary' && (!img.used || cloudinaryLinks[img.relativePath] || img.cloudUrl)) {
+        return false;
+      }
+      if (umbrellaFilter !== 'all' && meta.umbrellaGroupKey !== umbrellaFilter) {
         return false;
       }
       if (!q) return true;
-      const meta = resolveImageMeta(img, lang);
       const promptText = (savedPrompts[img.relativePath] || meta.visualPromptAr || '').toLowerCase();
       return (
         img.filename.toLowerCase().includes(q) ||
         img.relativePath.toLowerCase().includes(q) ||
         img.groupLabelAr.toLowerCase().includes(q) ||
         img.groupLabelTr.toLowerCase().includes(q) ||
+        meta.umbrellaNameAr.toLowerCase().includes(q) ||
+        meta.umbrellaNameTr.toLowerCase().includes(q) ||
+        (meta.categoryNameAr && meta.categoryNameAr.toLowerCase().includes(q)) ||
         (meta.productId && meta.productId.toLowerCase().includes(q)) ||
         (meta.productNameAr && meta.productNameAr.toLowerCase().includes(q)) ||
         (meta.productNameTr && meta.productNameTr.toLowerCase().includes(q)) ||
@@ -433,7 +517,51 @@ export const AdminProjectImagesArchiver: React.FC<AdminProjectImagesArchiverProp
         promptText.includes(q)
       );
     });
-  }, [images, statusFilter, searchQuery, driveLinks, cloudinaryLinks, savedPrompts, resolveImageMeta, lang]);
+  }, [
+    sortedResolvedEntries,
+    statusFilter,
+    umbrellaFilter,
+    searchQuery,
+    driveLinks,
+    cloudinaryLinks,
+    savedPrompts,
+  ]);
+
+  const filteredImages = useMemo(
+    () => filteredEntries.map((entry) => entry.img),
+    [filteredEntries]
+  );
+
+  const groupedVisibleSections = useMemo(() => {
+    const slice = filteredEntries.slice(0, visibleLimit);
+    const groups: Array<{
+      key: string;
+      titleAr: string;
+      titleTr: string;
+      umbrellaId: number | null;
+      totalInGroup: number;
+      items: typeof slice;
+    }> = [];
+    const byKey = new Map<string, (typeof groups)[number]>();
+    for (const entry of slice) {
+      const k = entry.meta.umbrellaGroupKey;
+      let grp = byKey.get(k);
+      if (!grp) {
+        grp = {
+          key: k,
+          titleAr: entry.meta.umbrellaNameAr,
+          titleTr: entry.meta.umbrellaNameTr,
+          umbrellaId: entry.meta.umbrellaId,
+          totalInGroup: filteredEntries.filter((e) => e.meta.umbrellaGroupKey === k).length,
+          items: [],
+        };
+        byKey.set(k, grp);
+        groups.push(grp);
+      }
+      grp.items.push(entry);
+    }
+    return groups;
+  }, [filteredEntries, visibleLimit]);
 
   const unusedBackedUpToDrive = useMemo(
     () => unusedImages.length > 0 && pendingDriveUnused.length === 0,
@@ -557,8 +685,54 @@ export const AdminProjectImagesArchiver: React.FC<AdminProjectImagesArchiverProp
     }
   };
 
+  const handleValidateAndSaveManualToken = async (tokenToTest: string) => {
+    const clean = tokenToTest.trim();
+    if (!clean) {
+      setManualTokenError(isAr ? 'يرجى إدخال رمز وصول Google Drive أولاً.' : 'Lütfen geçerli bir belirteç girin.');
+      return;
+    }
+    setManualTokenTesting(true);
+    setManualTokenError(null);
+    try {
+      const res = await verifyGoogleDriveAccessToken(clean);
+      if (!res.valid) {
+        setManualTokenError(res.error || (isAr ? 'الرمز غير صالح أو منتهي الصلاحية.' : 'Belirteç geçersiz.'));
+        return;
+      }
+
+      setManualGoogleDriveSession(clean, res.email);
+      setDriveConnected(true);
+      setDriveEmail(res.email);
+      if (res.email) {
+        setLastDriveEmail(res.email);
+      }
+      await persistSyncState({
+        ...(res.email ? { lastDriveEmail: res.email } : {}),
+      });
+
+      setShowManualTokenModal(false);
+      setManualTokenInput('');
+      setAuthDiagnostic(null);
+
+      showToast?.(
+        isAr
+          ? `تم تفعيل جلسة Google Drive بنجاح (${res.email || 'حساب Google'}) ✓ يمكنك الآن بدء الرفع مباشرة.`
+          : `Google Drive oturumu başarıyla etkinleştirildi (${res.email || 'Google Hesabı'}) ✓`,
+        'success'
+      );
+
+      await syncExistingFilesFromDrive(clean, res.email, true);
+    } catch (err: any) {
+      console.error('❌ [handleValidateAndSaveManualToken] Error:', err);
+      setManualTokenError(err?.message || (isAr ? 'حدث خطأ أثناء التحقق من الرمز.' : 'Belirteç doğrulanırken hata oluştu.'));
+    } finally {
+      setManualTokenTesting(false);
+    }
+  };
+
   const handleGoogleSignIn = async () => {
     setConnectingDrive(true);
+    setAuthDiagnostic(null);
     try {
       const session = await signInForGoogleDriveArchive(lastDriveEmail);
       setDriveConnected(true);
@@ -577,11 +751,17 @@ export const AdminProjectImagesArchiver: React.FC<AdminProjectImagesArchiverProp
       );
       await syncExistingFilesFromDrive(session.token, session.email, true);
     } catch (err: any) {
+      console.error('❌ [GoogleDriveAuth] handleGoogleSignIn failed:', err);
+      const diag: GoogleDriveAuthDiagnostic = err?.diagnostic || formatGoogleDriveAuthError(err);
+      setAuthDiagnostic(diag);
       showToast?.(
         err?.message ||
           (isAr ? 'تعذر تسجيل الدخول عبر Google Drive.' : 'Google Drive girişi başarısız.'),
         'error'
       );
+      if (diag.isUnauthorizedDomain || diag.isPopupBlocked) {
+        setShowManualTokenModal(true);
+      }
     } finally {
       setConnectingDrive(false);
     }
@@ -598,13 +778,26 @@ export const AdminProjectImagesArchiver: React.FC<AdminProjectImagesArchiverProp
   };
 
   const fetchImageBlob = async (img: ProjectImageEntry): Promise<Blob> => {
+    const cloudUrl = cloudinaryLinks[img.relativePath] || img.cloudUrl;
+    if (img.storageLocation === 'cloudinary' && cloudUrl && /^https:\/\/res\.cloudinary\.com\//i.test(cloudUrl)) {
+      const cloudRes = await fetch(cloudUrl);
+      if (cloudRes.ok) {
+        return await cloudRes.blob();
+      }
+    }
     const res = await authFetch(
       `/api/admin/project-images/file?path=${encodeURIComponent(img.relativePath)}`
     );
-    if (!res.ok) {
-      throw new Error(`تعذر قراءة الملف ${img.filename} (${res.status})`);
+    if (res.ok) {
+      return await res.blob();
     }
-    return await res.blob();
+    if (cloudUrl && /^https:\/\/res\.cloudinary\.com\//i.test(cloudUrl)) {
+      const cloudRes = await fetch(cloudUrl);
+      if (cloudRes.ok) {
+        return await cloudRes.blob();
+      }
+    }
+    throw new Error(`تعذر قراءة الملف ${img.filename} (${res.status})`);
   };
 
   const runGoogleDriveUpload = async (targetImages: ProjectImageEntry[]) => {
@@ -618,10 +811,25 @@ export const AdminProjectImagesArchiver: React.FC<AdminProjectImagesArchiverProp
 
     let session = getActiveGoogleDriveSession();
     if (!session) {
-      session = await signInForGoogleDriveArchive(lastDriveEmail);
-      setDriveConnected(true);
-      setDriveEmail(session.email);
-      if (session.email) setLastDriveEmail(session.email);
+      try {
+        session = await signInForGoogleDriveArchive(lastDriveEmail);
+        setDriveConnected(true);
+        setDriveEmail(session.email);
+        if (session.email) setLastDriveEmail(session.email);
+        await persistSyncState({
+          ...(session.email ? { lastDriveEmail: session.email } : {}),
+        });
+      } catch (authErr: any) {
+        console.error('❌ [GoogleDriveArchiver] Failed to acquire Google session during upload:', authErr);
+        const diag: GoogleDriveAuthDiagnostic = authErr?.diagnostic || formatGoogleDriveAuthError(authErr);
+        setAuthDiagnostic(diag);
+        showToast?.(
+          authErr?.message || (isAr ? 'تعذر تفويض Google Drive لإتمام الرفع.' : 'Google Drive yetkilendirmesi başarısız.'),
+          'error'
+        );
+        setShowManualTokenModal(true);
+        return;
+      }
     }
 
     const token = session.token;
@@ -735,6 +943,37 @@ export const AdminProjectImagesArchiver: React.FC<AdminProjectImagesArchiverProp
         }
       }
 
+      // Auto-clean unused server archive files (src/assets/images) ONLY after confirming they are backed up on Drive
+      let autoCleanedCount = 0;
+      let autoCleanedBytes = 0;
+      if (!cancelJobRef.current && autoCleanUnusedAfterDrive) {
+        const verifiedUnusedPaths = deletableUnusedImages
+          .filter((img) => Boolean(uploadedDriveLinks[img.relativePath]))
+          .map((img) => img.relativePath);
+        if (verifiedUnusedPaths.length > 0) {
+          setJobLabel(
+            isAr
+              ? `جاري تنظيف ${verifiedUnusedPaths.length} صورة غير مستخدمة من السيرفر بعد حفظها في Drive...`
+              : `Drive'a yedeklenen ${verifiedUnusedPaths.length} arşiv görseli sunucudan temizleniyor...`
+          );
+          try {
+            const cleanRes = await authFetch('/api/admin/project-images/delete-unused', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ paths: verifiedUnusedPaths, confirmBackupDone: true }),
+            });
+            const cleanData = await cleanRes.json().catch(() => null);
+            if (cleanRes.ok && cleanData?.success) {
+              autoCleanedCount = Number(cleanData.deletedCount || 0);
+              autoCleanedBytes = Number(cleanData.freedBytes || 0);
+              await loadInventory(true);
+            }
+          } catch {
+            // Non-fatal; user can still click manual cleanup button
+          }
+        }
+      }
+
       setJobFailures(failures);
       showToast?.(
         cancelJobRef.current
@@ -742,10 +981,34 @@ export const AdminProjectImagesArchiver: React.FC<AdminProjectImagesArchiverProp
             ? `تم الإيقاف المؤقت بعد ${done} صورة وحفظ السجل (بدون تكرار عند الاستكمال).`
             : `Yükleme ${done} görsel sonrası durduruldu ve kaydedildi.`
           : isAr
-          ? `اكتملت المزامنة مع Drive ✓ (جديد: ${uploadedFresh} · موجود مسبقاً: ${skippedDupes})`
-          : `Google Drive tamamlandı ✓ (Yeni: ${uploadedFresh}, Mevcut: ${skippedDupes})`,
+          ? `اكتملت المزامنة مع Drive ✓ (جديد: ${uploadedFresh} · موجود مسبقاً: ${skippedDupes})${
+              autoCleanedCount > 0
+                ? ` — وتم تنظيف ${autoCleanedCount} صورة غير مستخدمة من السيرفر تلقائياً (توفير ${formatBytes(autoCleanedBytes)})`
+                : ''
+            }`
+          : `Google Drive tamamlandı ✓ (Yeni: ${uploadedFresh}, Mevcut: ${skippedDupes})${
+              autoCleanedCount > 0 ? ` — ${autoCleanedCount} arşiv görseli sunucudan temizlendi` : ''
+            }`,
         failures.length > 0 ? 'info' : 'success'
       );
+
+      setCompletionModal({
+        target: 'drive',
+        title: cancelJobRef.current
+          ? (isAr ? 'تم إيقاف المزامنة مؤقتاً وحفظ ما تم رفعه' : 'Yükleme duraklatıldı ve kaydedildi')
+          : (isAr ? 'تم الرفع والمزامنة مع Google Drive بنجاح ✓' : 'Google Drive Yedekleme Tamamlandı ✓'),
+        subtitle: isAr
+          ? 'تم حفظ روابط الصور والتأكد من عدم وجود أي ملف مكرر في Google Drive.'
+          : 'Tüm görsel bağlantıları kaydedildi ve yinelenen dosya oluşmadı.',
+        uploaded: uploadedFresh,
+        skipped: skippedDupes,
+        failed: failures.length,
+        extraNote: autoCleanedCount > 0
+          ? (isAr
+              ? `تم تنظيف ${autoCleanedCount} صورة أرشيف غير مستخدمة من السيرفر وتوفير ${formatBytes(autoCleanedBytes)}.`
+              : `${autoCleanedCount} kullanılmayan arşiv görseli temizlendi (${formatBytes(autoCleanedBytes)}).`)
+          : undefined,
+      });
     } catch (err: any) {
       showToast?.(err?.message || 'تعذر الاتصال بـ Google Drive.', 'error');
     } finally {
@@ -785,6 +1048,16 @@ export const AdminProjectImagesArchiver: React.FC<AdminProjectImagesArchiverProp
         isAr ? 'جميع صور الموقع مرفوعة مسبقاً على Cloudinary ✓ لا يوجد أي ملف مكرر.' : 'Tüm aktif görseller Cloudinary’de ✓',
         'info'
       );
+      setCompletionModal({
+        target: 'cloudinary',
+        title: isAr ? 'كل صور الموقع محفوظة مسبقاً على Cloudinary ✓' : 'Tüm Aktif Görseller Cloudinary’de ✓',
+        subtitle: isAr
+          ? 'تم فحص سحابة Cloudinary وتأكدنا أن جميع صور الموقع النشطة مرفوعة بالفعل ولا يوجد أي صور متبقية.'
+          : 'Cloudinary tarandı, tüm aktif görseller zaten mevcut.',
+        uploaded: 0,
+        skipped: targetImages.filter((i) => i.used).length,
+        failed: 0,
+      });
       return;
     }
 
@@ -855,6 +1128,19 @@ export const AdminProjectImagesArchiver: React.FC<AdminProjectImagesArchiverProp
           : `${done - failures.length} yeni görsel Cloudinary’ye yüklendi ✓`,
         failures.length > 0 ? 'info' : 'success'
       );
+
+      setCompletionModal({
+        target: 'cloudinary',
+        title: cancelJobRef.current
+          ? (isAr ? 'تم إيقاف الرفع مؤقتاً وحفظ الروابط' : 'Cloudinary yüklemesi duraklatıldı')
+          : (isAr ? 'تم رفع صور الموقع إلى Cloudinary بنجاح ✓' : 'Cloudinary Yükleme Tamamlandı ✓'),
+        subtitle: isAr
+          ? 'أصبحت صور الموقع مرفوعة ومحفوظة على السحابة وجاهزة للعرض السريع.'
+          : 'Aktif site görselleri Cloudinary bulutuna başarıyla yüklendi.',
+        uploaded: Math.max(0, done - failures.length),
+        skipped: Math.max(0, targetImages.filter((i) => i.used).length - usedPendingOnly.length),
+        failed: failures.length,
+      });
     } finally {
       setIsRunningJob(false);
       setJobCurrentFile('');
@@ -908,6 +1194,16 @@ export const AdminProjectImagesArchiver: React.FC<AdminProjectImagesArchiverProp
         isAr ? `تم حذف ${data.deletedCount} صورة غير مستخدمة وتوفير ${formatBytes(data.freedBytes)} ✓` : 'Temizlendi ✓',
         'success'
       );
+      setCompletionModal({
+        target: 'cleanup',
+        title: isAr ? 'تم تنظيف الصور غير المستخدمة بنجاح ✓' : 'Temizlik Tamamlandı ✓',
+        subtitle: isAr
+          ? `تم حذف ${data.deletedCount} صورة غير مستخدمة من السيرفر وتوفير مساحة ${formatBytes(data.freedBytes)}.`
+          : `${data.deletedCount} kullanılmayan görsel silindi (${formatBytes(data.freedBytes)}).`,
+        uploaded: Number(data.deletedCount || 0),
+        skipped: 0,
+        failed: 0,
+      });
       await loadInventory(true);
     } catch (err: any) {
       showToast?.(err?.message || 'حدث خطأ أثناء الحذف.', 'error');
@@ -1118,8 +1414,23 @@ export const AdminProjectImagesArchiver: React.FC<AdminProjectImagesArchiverProp
       setImageVersions((prev) => ({ ...prev, [relPath]: Date.now() }));
       setImages((prev) =>
         prev.map((item) =>
-          item.relativePath === relPath ? { ...item, sizeBytes: data.sizeBytes || item.sizeBytes } : item
+          item.relativePath === relPath
+            ? {
+                ...item,
+                sizeBytes: data.sizeBytes ?? item.sizeBytes,
+                ...(data.cloudinaryUrl ? { cloudUrl: data.cloudinaryUrl } : {}),
+              }
+            : item
         )
+      );
+      setEditingImage((prev) =>
+        prev && prev.relativePath === relPath
+          ? {
+              ...prev,
+              sizeBytes: data.sizeBytes ?? prev.sizeBytes,
+              ...(data.cloudinaryUrl ? { cloudUrl: data.cloudinaryUrl } : {}),
+            }
+          : prev
       );
       if (data.cloudinaryUrl) {
         setCloudinaryLinks((prev) => ({ ...prev, [relPath]: data.cloudinaryUrl }));
@@ -1202,20 +1513,25 @@ export const AdminProjectImagesArchiver: React.FC<AdminProjectImagesArchiverProp
     setConfirmAction(null);
     setConfirmDangerChecked(false);
 
-    if (action.type === 'drive_pending_all') {
-      await runGoogleDriveUpload(pendingDriveAll);
-    } else if (action.type === 'drive_pending_used') {
-      await runGoogleDriveUpload(pendingDriveUsed);
-    } else if (action.type === 'drive_pending_unused') {
-      await runGoogleDriveUpload(pendingDriveUnused);
-    } else if (action.type === 'cloudinary_pending_used') {
-      await runCloudinaryUpload(pendingCloudinaryUsed);
-    } else if (action.type === 'cleanup_unused_cloudinary') {
-      await runCleanupUnusedCloudinary();
-    } else if (action.type === 'delete_unused_bulk') {
-      await runBulkDeleteUnused();
-    } else if (action.type === 'delete_single' && action.singleImage) {
-      await runSingleDelete(action.singleImage);
+    try {
+      if (action.type === 'drive_pending_all') {
+        await runGoogleDriveUpload(pendingDriveAll);
+      } else if (action.type === 'drive_pending_used') {
+        await runGoogleDriveUpload(pendingDriveUsed);
+      } else if (action.type === 'drive_pending_unused') {
+        await runGoogleDriveUpload(pendingDriveUnused);
+      } else if (action.type === 'cloudinary_pending_used') {
+        await runCloudinaryUpload(pendingCloudinaryUsed);
+      } else if (action.type === 'cleanup_unused_cloudinary') {
+        await runCleanupUnusedCloudinary();
+      } else if (action.type === 'delete_unused_bulk') {
+        await runBulkDeleteUnused();
+      } else if (action.type === 'delete_single' && action.singleImage) {
+        await runSingleDelete(action.singleImage);
+      }
+    } catch (err: any) {
+      console.error('❌ [executeConfirmedAction] Unhandled action failure:', err);
+      showToast?.(err?.message || (isAr ? 'حدث خطأ أثناء تنفيذ الإجراء.' : 'İşlem sırasında hata oluştu.'), 'error');
     }
   };
 
@@ -1255,32 +1571,60 @@ export const AdminProjectImagesArchiver: React.FC<AdminProjectImagesArchiverProp
         <div className="flex flex-col items-start lg:items-end gap-1.5 shrink-0">
           <div className="flex flex-wrap items-center gap-2">
             {!driveConnected ? (
-              <button
-                type="button"
-                disabled={connectingDrive || isRunningJob}
-                onClick={handleGoogleSignIn}
-                className="inline-flex items-center gap-2.5 h-10 px-4 rounded-lg bg-white hover:bg-[#f8f9fa] active:bg-[#f1f3f4] text-[#1f1f1f] border border-[#747775] text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
-              >
-                <svg width="16" height="16" viewBox="0 0 48 48" aria-hidden="true">
-                  <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" />
-                  <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z" />
-                  <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z" />
-                  <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" />
-                </svg>
-                <span>
-                  {connectingDrive
-                    ? isAr
-                      ? 'جاري الاتصال...'
-                      : 'Bağlanıyor...'
-                    : lastDriveEmail
-                    ? isAr
-                      ? 'تفعيل جلسة Drive ومطابقة المرفوع'
-                      : 'Drive Oturumunu Aç'
-                    : isAr
-                    ? 'ربط Google Drive ومطابقة المرفوع'
-                    : 'Sign in with Google'}
-                </span>
-              </button>
+              <>
+                <button
+                  type="button"
+                  disabled={connectingDrive || isRunningJob}
+                  onClick={handleGoogleSignIn}
+                  className="inline-flex items-center gap-2.5 h-10 px-4 rounded-lg bg-white hover:bg-[#f8f9fa] active:bg-[#f1f3f4] text-[#1f1f1f] border border-[#747775] text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 shadow-sm"
+                >
+                  <svg width="16" height="16" viewBox="0 0 48 48" aria-hidden="true">
+                    <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" />
+                    <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z" />
+                    <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z" />
+                    <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" />
+                  </svg>
+                  <span>
+                    {connectingDrive
+                      ? isAr
+                        ? 'جاري الاتصال...'
+                        : 'Bağlanıyor...'
+                      : lastDriveEmail
+                      ? isAr
+                        ? 'تفعيل جلسة Drive ومطابقة المرفوع'
+                        : 'Drive Oturumunu Aç'
+                      : isAr
+                      ? 'ربط Google Drive ومطابقة المرفوع'
+                      : 'Sign in with Google'}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={isRunningJob}
+                  onClick={() => {
+                    setManualTokenError(null);
+                    setShowManualTokenModal(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 h-10 px-3 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-sm"
+                  title={isAr ? 'إدخال رمز وصول Google Drive يدوياً' : 'Manuel Erişim Belirteci Gir'}
+                >
+                  <i className="fas fa-key text-amber-600"></i>
+                  <span>{isAr ? 'رمز يدوي 🔑' : 'Manuel Kod 🔑'}</span>
+                </button>
+
+                {inIframe && (
+                  <button
+                    type="button"
+                    onClick={() => window.open(window.location.href, '_blank', 'noopener,noreferrer')}
+                    className="inline-flex items-center gap-1.5 h-10 px-3 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    title={isAr ? 'فتح في نافذة مستقلة لتفادي حظر النوافذ المنبثقة داخل الـ iframe' : 'Bağımsız pencerede aç'}
+                  >
+                    <i className="fas fa-external-link-alt text-xs"></i>
+                    <span>{isAr ? 'نافذة مستقلة ↗' : 'Yeni Sekme ↗'}</span>
+                  </button>
+                )}
+              </>
             ) : (
               <div className="flex items-center gap-2.5 bg-slate-50 border border-slate-200 rounded-lg px-3 py-1.5 text-xs">
                 <i className="fab fa-google-drive text-blue-600 text-sm"></i>
@@ -1332,6 +1676,110 @@ export const AdminProjectImagesArchiver: React.FC<AdminProjectImagesArchiverProp
           </div>
         </div>
       </div>
+
+      {/* Google Drive Auth Diagnostic & Action Banner */}
+      {authDiagnostic && !driveConnected && (
+        <div
+          className={`p-4 rounded-xl border text-xs leading-relaxed ${
+            authDiagnostic.isUnauthorizedDomain
+              ? 'bg-amber-50 border-amber-300 text-amber-900'
+              : authDiagnostic.isPopupBlocked
+              ? 'bg-blue-50 border-blue-300 text-blue-900'
+              : 'bg-rose-50 border-rose-300 text-rose-900'
+          }`}
+        >
+          <div className="flex items-start justify-between gap-3">
+            <div className="space-y-2 flex-1">
+              <div className="flex items-center gap-2 font-black text-sm">
+                <i
+                  className={`fas ${
+                    authDiagnostic.isUnauthorizedDomain
+                      ? 'fa-exclamation-triangle text-amber-600'
+                      : authDiagnostic.isPopupBlocked
+                      ? 'fa-info-circle text-blue-600'
+                      : 'fa-exclamation-circle text-rose-600'
+                  }`}
+                />
+                <span>
+                  {authDiagnostic.isUnauthorizedDomain
+                    ? isAr
+                      ? 'النطاق غير مصرح به في Firebase Authentication'
+                      : 'Yetkisiz Alan Adı'
+                    : authDiagnostic.isPopupBlocked
+                    ? isAr
+                      ? 'تم حظر نافذة تسجيل الدخول المنبثقة'
+                      : 'Açılır Pencere Engellendi'
+                    : isAr
+                    ? 'تنبيه تفويض Google Drive'
+                    : 'Google Drive Yetkilendirme Uyarısı'}
+                </span>
+              </div>
+              <p>{isAr ? authDiagnostic.messageAr : authDiagnostic.messageTr}</p>
+
+              {authDiagnostic.isUnauthorizedDomain && (
+                <div className="p-3 bg-white/90 border border-amber-300 rounded-lg text-[11px] font-mono space-y-1.5 shadow-xs">
+                  <div className="font-bold text-slate-800">
+                    {isAr ? '📌 النطاق المطلوب إضافته إلى Firebase Console:' : '📌 Firebase Console’a eklenecek alan adı:'}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="select-all text-amber-900 bg-amber-100 px-2 py-1 rounded font-bold font-mono">
+                      {authDiagnostic.hostname}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void navigator.clipboard?.writeText(authDiagnostic.hostname);
+                        showToast?.(isAr ? 'تم نسخ النطاق إلى الحافظة ✓' : 'Alan adı kopyalandı ✓', 'info');
+                      }}
+                      className="px-2 py-0.5 rounded bg-white border border-amber-300 text-[10px] text-slate-700 hover:bg-amber-50 cursor-pointer font-sans"
+                    >
+                      {isAr ? 'نسخ النطاق' : 'Kopyala'}
+                    </button>
+                  </div>
+                  <div className="text-[10px] text-slate-500 font-sans">
+                    {isAr
+                      ? 'الخطوات: Firebase Console ➔ Authentication ➔ Settings ➔ Authorized Domains ➔ إضافة النطاق أعلاه.'
+                      : 'Firebase Console ➔ Authentication ➔ Settings ➔ Authorized Domains ➔ Alan Adı Ekle.'}
+                  </div>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setManualTokenError(null);
+                    setShowManualTokenModal(true);
+                  }}
+                  className="px-3.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs transition cursor-pointer shadow-sm flex items-center gap-1.5"
+                >
+                  <i className="fas fa-key text-amber-400"></i>
+                  <span>{isAr ? 'تخطي واستخدام رمز وصول يدوي (الرفع الآن)' : 'Manuel Belirteçle Yükle'}</span>
+                </button>
+                {inIframe && (
+                  <button
+                    type="button"
+                    onClick={() => window.open(window.location.href, '_blank', 'noopener,noreferrer')}
+                    className="px-3 py-1.5 rounded-lg bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 font-bold text-xs transition cursor-pointer flex items-center gap-1.5"
+                  >
+                    <i className="fas fa-external-link-alt text-blue-600"></i>
+                    <span>{isAr ? 'فتح في نافذة مستقلة' : 'Bağımsız Sekmede Aç'}</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setAuthDiagnostic(null)}
+              className="text-slate-400 hover:text-slate-600 p-1 cursor-pointer"
+              title={isAr ? 'إغلاق التنبيه' : 'Kapat'}
+            >
+              <i className="fas fa-times"></i>
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Exact 4-Column KPI Strip */}
       {summary && (
@@ -1391,6 +1839,16 @@ export const AdminProjectImagesArchiver: React.FC<AdminProjectImagesArchiverProp
                 : `Site için bekleyen: ${pendingCloudinaryUsed.length}`}
             </div>
           </div>
+        </div>
+      )}
+
+      {summary && (
+        <div className="rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-[11px] text-slate-600 flex flex-wrap items-center justify-between gap-2">
+          <span>
+            {isAr
+              ? `توضيح الأرقام: صور الموقع النشطة (${summary.usedCount}) هي نفسها المرفوعة على Cloudinary (${cloudinaryUsedSyncedCount}/${usedImages.length})، بينما الأرشيف (${summary.unusedCount}) صور قديمة على السيرفر فقط وتُحفظ في Drive (${driveSyncedCount}/${summary.total}) ثم يمكن تنظيفها لتخفيف حجم المشروع.`
+              : `Özet: Aktif site görselleri (${summary.usedCount}) Cloudinary ile eşleşir (${cloudinaryUsedSyncedCount}/${usedImages.length}); arşiv (${summary.unusedCount}) yalnızca sunucudaki eski görsellerdir ve Drive'a yedeklendikten sonra temizlenebilir.`}
+          </span>
         </div>
       )}
 
@@ -1497,6 +1955,26 @@ export const AdminProjectImagesArchiver: React.FC<AdminProjectImagesArchiverProp
               {isAr ? `غير المستخدمة (${pendingDriveUnused.length})` : `Arşiv (${pendingDriveUnused.length})`}
             </button>
           </div>
+
+          <label className="flex items-center gap-2 pt-1 text-[11px] text-slate-700 font-semibold cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={autoCleanUnusedAfterDrive}
+              onChange={(e) => {
+                const next = e.target.checked;
+                setAutoCleanUnusedAfterDrive(next);
+                try {
+                  localStorage.setItem('alaa_drive_auto_clean_unused', next ? 'true' : 'false');
+                } catch {}
+              }}
+              className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+            />
+            <span>
+              {isAr
+                ? 'تنظيف تلقائي للصور غير المستخدمة من السيرفر فور التأكد من حفظها في Google Drive (لتخفيف حجم المشروع دون لمس صور الموقع)'
+                : 'Google Drive yedeklemesi doğrulandıktan sonra kullanılmayan arşiv görsellerini sunucudan otomatik temizle'}
+            </span>
+          </label>
         </div>
 
         {/* Panel 2: Cloudinary (Live Website Images ONLY) + Export & Cleanup */}
@@ -1680,359 +2158,459 @@ export const AdminProjectImagesArchiver: React.FC<AdminProjectImagesArchiverProp
       )}
 
       {/* Segmented Filter Bar + Search */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-        <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-xl overflow-x-auto tabular-nums">
+      <div className="space-y-2.5">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+          <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-xl overflow-x-auto tabular-nums">
+            {[
+              { id: 'all', labelAr: 'الكل', labelTr: 'Tümü', count: images.length },
+              { id: 'used', labelAr: 'المستخدمة بالموقع', labelTr: 'Aktif Site', count: usedImages.length },
+              { id: 'portfolio', labelAr: 'بعض أعمالنا', labelTr: 'Portfolyo', count: portfolioImages.length },
+              { id: 'unused', labelAr: 'أرشيف غير مستخدم', labelTr: 'Arşiv', count: unusedImages.length },
+              { id: 'pending_drive', labelAr: 'بانتظار Drive', labelTr: 'Drive Bekleyen', count: pendingDriveAll.length },
+              {
+                id: 'pending_cloudinary',
+                labelAr: 'بانتظار Cloudinary',
+                labelTr: 'Cloudinary Bekleyen',
+                count: pendingCloudinaryUsed.length,
+              },
+            ].map((tab) => {
+              const active = statusFilter === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => {
+                    setStatusFilter(tab.id as any);
+                    setVisibleLimit(60);
+                  }}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-1.5 ${
+                    active
+                      ? 'bg-white text-slate-900 shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <span>{isAr ? tab.labelAr : tab.labelTr}</span>
+                  <span className={`font-mono text-[11px] ${active ? 'text-[#F55628] font-bold' : 'text-slate-400'}`}>
+                    {tab.count}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="relative w-full md:w-72 shrink-0">
+            <i className="fas fa-search absolute top-1/2 -translate-y-1/2 end-3 text-slate-400 text-xs"></i>
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                setVisibleLimit(60);
+              }}
+              placeholder={
+                isAr ? 'ابحث باسم الصورة أو المظلة أو البرومبت...' : 'Dosya, şemsiye veya prompt ara...'
+              }
+              className="w-full pe-8 ps-3 py-2 rounded-lg border border-slate-200 text-xs bg-white focus:outline-none focus:border-slate-400"
+            />
+          </div>
+        </div>
+
+        {/* All Official Umbrellas + Site Section Filter Strip */}
+        <div className="flex flex-wrap items-center gap-1.5 p-2 rounded-xl border border-purple-200/70 bg-purple-50/40 tabular-nums">
           {[
-            { id: 'all', labelAr: 'الكل', labelTr: 'Tümü', count: images.length },
-            { id: 'used', labelAr: 'المستخدمة بالموقع', labelTr: 'Aktif Site', count: usedImages.length },
-            { id: 'portfolio', labelAr: 'بعض أعمالنا', labelTr: 'Portfolyo', count: portfolioImages.length },
-            { id: 'unused', labelAr: 'أرشيف غير مستخدم', labelTr: 'Arşiv', count: unusedImages.length },
-            { id: 'pending_drive', labelAr: 'بانتظار Drive', labelTr: 'Drive Bekleyen', count: pendingDriveAll.length },
-            {
-              id: 'pending_cloudinary',
-              labelAr: 'بانتظار Cloudinary',
-              labelTr: 'Cloudinary Bekleyen',
-              count: pendingCloudinaryUsed.length,
-            },
-          ].map((tab) => {
-            const active = statusFilter === tab.id;
+            { id: 'all', labelAr: 'كل المظلات والأقسام', labelTr: 'Tüm Bölümler', count: umbrellaCounts.all || 0 },
+            ...OFFICIAL_UMBRELLAS.map((u) => ({
+              id: `u${u.umbrellaId}`,
+              labelAr: `${u.umbrellaId}. ${u.shortNameAr || u.nameAr}`,
+              labelTr: `${u.umbrellaId}. ${u.shortNameTr || u.nameTr}`,
+              count: umbrellaCounts[`u${u.umbrellaId}`] || 0,
+            })),
+            { id: 'portfolio', labelAr: 'بعض أعمالنا', labelTr: 'Portfolyo', count: umbrellaCounts.portfolio || 0 },
+            { id: 'brand', labelAr: 'الشعارات والبنرات', labelTr: 'Logolar & Banner', count: umbrellaCounts.brand || 0 },
+            { id: 'site', labelAr: 'واجهة الموقع', labelTr: 'Site Görselleri', count: umbrellaCounts.site || 0 },
+            ...(umbrellaCounts.archive
+              ? [{ id: 'archive', labelAr: 'أرشيف', labelTr: 'Arşiv', count: umbrellaCounts.archive }]
+              : []),
+          ].map((uTab) => {
+            const active = umbrellaFilter === uTab.id;
             return (
               <button
-                key={tab.id}
+                key={uTab.id}
                 type="button"
                 onClick={() => {
-                  setStatusFilter(tab.id as any);
-                  setVisibleLimit(36);
+                  setUmbrellaFilter(uTab.id);
+                  setVisibleLimit(60);
                 }}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-1.5 ${
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-1.5 border ${
                   active
-                    ? 'bg-white text-slate-900 shadow-2xs'
-                    : 'text-slate-600 hover:text-slate-900'
+                    ? 'bg-[#2A0E4A] text-white border-[#2A0E4A] shadow-2xs'
+                    : 'bg-white text-slate-700 border-slate-200 hover:border-purple-300 hover:text-[#2A0E4A]'
                 }`}
               >
-                <span>{isAr ? tab.labelAr : tab.labelTr}</span>
-                <span className={`font-mono text-[11px] ${active ? 'text-[#F55628] font-bold' : 'text-slate-400'}`}>
-                  {tab.count}
+                <span>{isAr ? uTab.labelAr : uTab.labelTr}</span>
+                <span className={`font-mono text-[10px] ${active ? 'text-orange-300' : 'text-slate-400'}`}>
+                  {uTab.count}
                 </span>
               </button>
             );
           })}
         </div>
-
-        <div className="relative w-full md:w-72 shrink-0">
-          <i className="fas fa-search absolute top-1/2 -translate-y-1/2 end-3 text-slate-400 text-xs"></i>
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => {
-              setSearchQuery(e.target.value);
-              setVisibleLimit(36);
-            }}
-            placeholder={
-              isAr ? 'ابحث باسم الصورة أو القسم أو البرومبت...' : 'Dosya, kategori veya prompt ara...'
-            }
-            className="w-full pe-8 ps-3 py-2 rounded-lg border border-slate-200 text-xs bg-white focus:outline-none focus:border-slate-400"
-          />
-        </div>
       </div>
 
-      {/* Inventory Grid — Clean Cards with Prompt + Replace/Edit + Delete on EVERY Card */}
+      {/* Inventory Grid — Grouped Strictly by Official Umbrellas in Order */}
       {loading ? (
         <div className="py-10 text-center text-xs font-semibold text-slate-500">
           <i className="fas fa-spinner fa-spin text-lg text-slate-400 mb-2 block"></i>
           {isAr ? 'جاري فحص الصور ومطابقة سجل المزامنة...' : 'Görseller taranıyor...'}
         </div>
-      ) : errorMsg ? (
-        <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-xs font-semibold text-red-700">
-          {errorMsg}
-        </div>
-      ) : filteredImages.length === 0 ? (
-        <div className="py-8 text-center text-xs text-slate-500">
-          {isAr ? 'لا توجد صور مطابقة للفلتر الحالي.' : 'Eşleşen görsel bulunamadı.'}
-        </div>
       ) : (
-        <div className="space-y-3">
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">
-            {filteredImages.slice(0, visibleLimit).map((img) => {
-              const driveUrl = driveLinks[img.relativePath];
-              const cloudUrl = cloudinaryLinks[img.relativePath];
-              const meta = resolveImageMeta(img, lang);
-              const promptText = getEffectivePrompt(img);
-              const hasCustomPrompt = Boolean(savedPrompts[img.relativePath]);
-              const isUploadingThisCloud = uploadingSingleCloudPath === img.relativePath;
+        <div className="space-y-4">
+          {errorMsg && (
+            <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs font-semibold text-red-700 flex items-center justify-between gap-2 shadow-xs">
+              <div className="flex items-center gap-2">
+                <i className="fas fa-exclamation-circle text-red-500"></i>
+                <span>{errorMsg}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setErrorMsg(null)}
+                className="text-red-400 hover:text-red-600 p-1 cursor-pointer"
+              >
+                <i className="fas fa-times"></i>
+              </button>
+            </div>
+          )}
+          {filteredImages.length === 0 ? (
+            <div className="py-8 text-center text-xs text-slate-500">
+              {isAr ? 'لا توجد صور مطابقة للفلتر الحالي.' : 'Eşleşen görsel bulunamadı.'}
+            </div>
+          ) : (
+        <div className="space-y-6">
+          {groupedVisibleSections.map((group) => (
+            <div key={group.key} className="space-y-3">
+              {/* Official Umbrella Section Header */}
+              <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-gradient-to-r from-[#2A0E4A] to-[#4A1C7A] text-white shadow-2xs">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  {group.umbrellaId !== null && (
+                    <span className="px-2 py-0.5 rounded-md bg-[#F55628] text-white text-[11px] font-black shrink-0">
+                      {isAr ? `المظلة ${group.umbrellaId}` : `Şemsiye ${group.umbrellaId}`}
+                    </span>
+                  )}
+                  <h4 className="text-xs sm:text-sm font-extrabold truncate">
+                    {isAr ? group.titleAr : group.titleTr}
+                  </h4>
+                </div>
+                <span className="px-2.5 py-0.5 rounded-full bg-white/15 text-purple-100 text-[11px] font-mono font-bold tabular-nums shrink-0">
+                  {isAr ? `${group.items.length} / ${group.totalInGroup} صورة` : `${group.items.length} / ${group.totalInGroup}`}
+                </span>
+              </div>
 
-              // Full openable URL for the image itself
-              const fullImageLink =
-                cloudUrl ||
-                (img.publicUrl
-                  ? typeof window !== 'undefined'
-                    ? `${window.location.origin}${img.publicUrl}`
-                    : img.publicUrl
-                  : driveUrl || meta.localAssetUrl);
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">
+                {group.items.map(({ img, meta }) => {
+                  const driveUrl = driveLinks[img.relativePath];
+                  const cloudUrl = cloudinaryLinks[img.relativePath] || img.cloudUrl || undefined;
+                  const promptText = getEffectivePrompt(img);
+                  const hasCustomPrompt = Boolean(savedPrompts[img.relativePath]);
+                  const isUploadingThisCloud = uploadingSingleCloudPath === img.relativePath;
 
-              // Full openable URL for the linked product or website section
-              const targetPagePath = meta.productUrl || meta.whereUsedUrl;
-              const fullProductOrPageLink =
-                targetPagePath && typeof window !== 'undefined' && targetPagePath.startsWith('/')
-                  ? `${window.location.origin}${targetPagePath}`
-                  : targetPagePath;
+                  // Full openable URL for the image itself
+                  const fullImageLink =
+                    cloudUrl ||
+                    (img.publicUrl
+                      ? typeof window !== 'undefined'
+                        ? `${window.location.origin}${img.publicUrl}`
+                        : img.publicUrl
+                      : driveUrl || meta.localAssetUrl);
 
-              return (
-                <div
-                  key={img.relativePath}
-                  className="rounded-xl border border-slate-200 bg-white flex flex-col justify-between hover:border-slate-300 transition-colors overflow-hidden shadow-2xs"
-                >
-                  {/* Card Top: Thumbnail + Filename + Role Badge + Status */}
-                  <div className="p-3.5 flex items-start gap-3">
-                    <ProjectImageThumb
-                      image={img}
-                      cacheVersion={imageVersions[img.relativePath] || 0}
-                      sizeClass="w-20 h-20"
-                      onClick={() => openImageControlModal(img)}
-                    />
+                  // Full openable URL for the linked product or website section
+                  const targetPagePath = meta.productUrl || meta.whereUsedUrl;
+                  const fullProductOrPageLink =
+                    targetPagePath && typeof window !== 'undefined' && targetPagePath.startsWith('/')
+                      ? `${window.location.origin}${targetPagePath}`
+                      : targetPagePath;
 
-                    <div className="min-w-0 flex-1 space-y-1.5">
-                      <div className="font-mono text-xs font-bold text-slate-900 truncate" title={img.filename}>
-                        {img.filename}
+                  return (
+                    <div
+                      key={img.relativePath}
+                      className="rounded-xl border border-slate-200 bg-white flex flex-col justify-between hover:border-slate-300 transition-colors overflow-hidden shadow-2xs"
+                    >
+                      {/* Card Top: Thumbnail + Filename + Role Badge + Status */}
+                      <div className="p-3.5 flex items-start gap-3">
+                        <ProjectImageThumb
+                          image={img}
+                          cloudUrl={cloudUrl}
+                          cacheVersion={imageVersions[img.relativePath] || 0}
+                          sizeClass="w-20 h-20"
+                          onClick={() => openImageControlModal(img)}
+                        />
+
+                        <div className="min-w-0 flex-1 space-y-1.5">
+                          <div className="font-mono text-xs font-bold text-slate-900 truncate" title={img.filename}>
+                            {img.filename}
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-1.5 text-[11px] tabular-nums">
+                            <span
+                              className={`px-2 py-0.5 rounded-md font-bold ${
+                                img.used
+                                  ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                                  : 'bg-amber-50 text-amber-800 border border-amber-200'
+                              }`}
+                            >
+                              {isAr ? meta.roleBadgeAr : meta.roleBadgeTr}
+                            </span>
+                            {img.sizeBytes > 0 ? (
+                              <span className="font-mono text-slate-500">{formatBytes(img.sizeBytes)}</span>
+                            ) : (
+                              <span className="px-1.5 py-0.5 rounded bg-sky-50 text-sky-700 border border-sky-200 text-[10px] font-semibold">
+                                {isAr ? 'سحابي فقط ✓' : 'Bulut ✓'}
+                              </span>
+                            )}
+                          </div>
+
+                          {meta.categoryNameAr && (
+                            <div className="text-[10px] font-bold text-[#5E239D] truncate">
+                              {isAr ? meta.categoryNameAr : meta.categoryNameTr || meta.categoryNameAr}
+                            </div>
+                          )}
+
+                          {/* Sync Status Badges (Drive + Cloudinary) */}
+                          <div className="flex flex-wrap items-center gap-2 pt-0.5 text-[11px]">
+                            {driveUrl ? (
+                              <a
+                                href={driveUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="font-semibold text-blue-700 hover:underline inline-flex items-center gap-1"
+                              >
+                                <i className="fab fa-google-drive"></i>
+                                <span>Drive ✓</span>
+                              </a>
+                            ) : (
+                              <span className="text-amber-700 font-bold">{isAr ? 'Drive: بانتظار الرفع' : 'Drive: Bekliyor'}</span>
+                            )}
+
+                            <span aria-hidden="true" className="text-slate-300">·</span>
+
+                            {!img.used ? (
+                              <span className="text-slate-400">
+                                {isAr ? 'أرشيف Drive فقط' : 'Sadece Drive'}
+                              </span>
+                            ) : cloudUrl ? (
+                              <a
+                                href={cloudUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="font-semibold text-[#5E239D] hover:underline inline-flex items-center gap-1"
+                              >
+                                <i className="fas fa-cloud"></i>
+                                <span>Cloudinary ✓</span>
+                              </a>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={isUploadingThisCloud || isRunningJob}
+                                onClick={() => void handleUploadSingleToCloudinary(img)}
+                                className="font-bold text-[#F55628] hover:underline inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                                title={isAr ? 'رفع هذه الصورة فوراً إلى Cloudinary' : 'Hemen Cloudinary’ye yükle'}
+                              >
+                                <i className={`fas ${isUploadingThisCloud ? 'fa-spinner fa-spin' : 'fa-cloud-upload-alt'}`}></i>
+                                <span>
+                                  {isUploadingThisCloud
+                                    ? isAr
+                                      ? 'جاري الرفع...'
+                                      : 'Yükleniyor...'
+                                    : isAr
+                                    ? 'رفع لـ Cloudinary الآن'
+                                    : 'Cloudinary’ye Yükle'}
+                                </span>
+                              </button>
+                            )}
+                          </div>
+                        </div>
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-1.5 text-[11px] tabular-nums">
-                        <span
-                          className={`px-2 py-0.5 rounded-md font-bold ${
-                            img.used
-                              ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                              : 'bg-amber-50 text-amber-800 border border-amber-200'
-                          }`}
-                        >
-                          {isAr ? meta.roleBadgeAr : meta.roleBadgeTr}
-                        </span>
-                        <span className="font-mono text-slate-500">{formatBytes(img.sizeBytes)}</span>
-                      </div>
-
-                      {/* Sync Status Badges (Drive + Cloudinary) */}
-                      <div className="flex flex-wrap items-center gap-2 pt-0.5 text-[11px]">
-                        {driveUrl ? (
-                          <a
-                            href={driveUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="font-semibold text-blue-700 hover:underline inline-flex items-center gap-1"
-                          >
-                            <i className="fab fa-google-drive"></i>
-                            <span>Drive ✓</span>
-                          </a>
-                        ) : (
-                          <span className="text-slate-400">{isAr ? 'Drive: بانتظار' : 'Drive: -'}</span>
-                        )}
-
-                        <span aria-hidden="true" className="text-slate-300">·</span>
-
-                        {!img.used ? (
-                          <span className="text-slate-400">
-                            {isAr ? 'أرشيف Drive فقط' : 'Sadece Drive'}
+                      {/* Exact Location & Direct Clickable Links Box (Image Link + Product Page Link) */}
+                      <div className="mx-3.5 mb-2.5 p-2.5 rounded-xl bg-slate-50 border border-slate-200/80 space-y-2 text-[11px]">
+                        {/* Where Used Description */}
+                        <div className="text-slate-700 leading-snug">
+                          <span className="font-bold text-slate-900 me-1">
+                            <i className="fas fa-map-marker-alt text-[#F55628] me-1"></i>
+                            {isAr ? 'مكانها بالموقع:' : 'Sitedeki Yeri:'}
                           </span>
-                        ) : cloudUrl ? (
+                          <span>{isAr ? meta.whereUsedAr : meta.whereUsedTr}</span>
+                        </div>
+
+                        {/* Row 1: Direct Image URL (فتح رابط الصورة + نسخ رابط الصورة) */}
+                        <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-200/70">
                           <a
-                            href={cloudUrl}
+                            href={fullImageLink}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="font-semibold text-[#5E239D] hover:underline inline-flex items-center gap-1"
+                            className="font-bold text-[#5E239D] hover:underline inline-flex items-center gap-1.5 truncate"
+                            title={fullImageLink}
                           >
-                            <i className="fas fa-cloud"></i>
-                            <span>Cloudinary ✓</span>
+                            <i className="fas fa-image text-[10px]"></i>
+                            <span className="truncate">
+                              {isAr
+                                ? cloudUrl
+                                  ? 'رابط الصورة المباشر (Cloudinary CDN)'
+                                  : 'رابط الصورة المباشر'
+                                : 'Doğrudan Görsel Linki'}
+                            </span>
+                            <i className="fas fa-external-link-alt text-[9px] shrink-0"></i>
                           </a>
-                        ) : (
+
                           <button
                             type="button"
-                            disabled={isUploadingThisCloud || isRunningJob}
-                            onClick={() => void handleUploadSingleToCloudinary(img)}
-                            className="font-bold text-[#F55628] hover:underline inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
-                            title={isAr ? 'رفع هذه الصورة فوراً إلى Cloudinary' : 'Hemen Cloudinary’ye yükle'}
+                            onClick={() =>
+                              void handleCopyText(
+                                fullImageLink,
+                                'رابط الصورة',
+                                'Görsel linki'
+                              )
+                            }
+                            className="px-2 py-0.5 rounded bg-white hover:bg-purple-50 text-slate-700 hover:text-[#5E239D] border border-slate-200 text-[10px] font-semibold shrink-0 cursor-pointer inline-flex items-center gap-1"
                           >
-                            <i className={`fas ${isUploadingThisCloud ? 'fa-spinner fa-spin' : 'fa-cloud-upload-alt'}`}></i>
-                            <span>
-                              {isUploadingThisCloud
-                                ? isAr
-                                  ? 'جاري الرفع...'
-                                  : 'Yükleniyor...'
-                                : isAr
-                                ? 'رفع لـ Cloudinary الآن'
-                                : 'Cloudinary’ye Yükle'}
-                            </span>
+                            <i className="fas fa-copy text-[9px]"></i>
+                            <span>{isAr ? 'نسخ رابط الصورة' : 'Kopyala'}</span>
                           </button>
+                        </div>
+
+                        {/* Row 2: Direct Product Page URL (رابط المنتج التابع له الصورة + نسخ رابط المنتج) */}
+                        {targetPagePath && (
+                          <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-200/70">
+                            <a
+                              href={targetPagePath}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="font-bold text-emerald-700 hover:underline inline-flex items-center gap-1.5 truncate"
+                              title={`${meta.productNameAr || ''} (${targetPagePath})`}
+                            >
+                              <i className="fas fa-box-open text-[10px]"></i>
+                              <span className="truncate">
+                                {meta.productId
+                                  ? isAr
+                                    ? `رابط المنتج: [${meta.productId}] ${meta.productNameAr || ''}`
+                                    : `Ürün Linki: [${meta.productId}] ${meta.productNameTr || ''}`
+                                  : isAr
+                                  ? 'فتح الصفحة في الموقع'
+                                  : 'Sayfayı Aç'}
+                              </span>
+                              <i className="fas fa-external-link-alt text-[9px] shrink-0"></i>
+                            </a>
+
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void handleCopyText(
+                                  fullProductOrPageLink || targetPagePath,
+                                  'رابط المنتج',
+                                  'Ürün linki'
+                                )
+                              }
+                              className="px-2 py-0.5 rounded bg-white hover:bg-emerald-50 text-slate-700 hover:text-emerald-700 border border-slate-200 text-[10px] font-semibold shrink-0 cursor-pointer inline-flex items-center gap-1"
+                            >
+                              <i className="fas fa-copy text-[9px]"></i>
+                              <span>{isAr ? 'نسخ رابط المنتج' : 'Kopyala'}</span>
+                            </button>
+                          </div>
                         )}
                       </div>
-                    </div>
-                  </div>
 
-                  {/* Exact Location & Direct Clickable Links Box (Image Link + Product Page Link) */}
-                  <div className="mx-3.5 mb-2.5 p-2.5 rounded-xl bg-slate-50 border border-slate-200/80 space-y-2 text-[11px]">
-                    {/* Where Used Description */}
-                    <div className="text-slate-700 leading-snug">
-                      <span className="font-bold text-slate-900 me-1">
-                        <i className="fas fa-map-marker-alt text-[#F55628] me-1"></i>
-                        {isAr ? 'مكانها بالموقع:' : 'Sitedeki Yeri:'}
-                      </span>
-                      <span>{isAr ? meta.whereUsedAr : meta.whereUsedTr}</span>
-                    </div>
+                      {/* Clean Action Card Footer (Copy Prompt + Full Prompt / Replace + Delete) */}
+                      <div className="px-3 py-2 bg-slate-50/70 border-t border-slate-100 flex items-center justify-between gap-1.5">
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => void handleCopyText(promptText, 'برومبت الصورة', 'Prompt')}
+                            className="px-2.5 py-1.5 rounded-lg bg-white hover:bg-purple-50 text-[#5E239D] border border-purple-200 text-[11px] font-semibold transition-colors flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                            title={isAr ? 'نسخ البرومبت الخاص بهذه الصورة' : 'Promptu Kopyala'}
+                          >
+                            <i className="fas fa-copy text-[10px]"></i>
+                            <span>{isAr ? 'نسخ البرومبت' : 'Prompt Kopyala'}</span>
+                          </button>
 
-                    {/* Row 1: Direct Image URL (فتح رابط الصورة + نسخ رابط الصورة) */}
-                    <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-200/70">
-                      <a
-                        href={fullImageLink}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="font-bold text-[#5E239D] hover:underline inline-flex items-center gap-1.5 truncate"
-                        title={fullImageLink}
-                      >
-                        <i className="fas fa-image text-[10px]"></i>
-                        <span className="truncate">
-                          {isAr
-                            ? cloudUrl
-                              ? 'رابط الصورة المباشر (Cloudinary CDN)'
-                              : 'رابط الصورة المباشر'
-                            : 'Doğrudan Görsel Linki'}
-                        </span>
-                        <i className="fas fa-external-link-alt text-[9px] shrink-0"></i>
-                      </a>
-
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void handleCopyText(
-                            fullImageLink,
-                            'رابط الصورة',
-                            'Görsel linki'
-                          )
-                        }
-                        className="px-2 py-0.5 rounded bg-white hover:bg-purple-50 text-slate-700 hover:text-[#5E239D] border border-slate-200 text-[10px] font-semibold shrink-0 cursor-pointer inline-flex items-center gap-1"
-                      >
-                        <i className="fas fa-copy text-[9px]"></i>
-                        <span>{isAr ? 'نسخ رابط الصورة' : 'Kopyala'}</span>
-                      </button>
-                    </div>
-
-                    {/* Row 2: Direct Product Page URL (رابط المنتج التابع له الصورة + نسخ رابط المنتج) */}
-                    {targetPagePath && (
-                      <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-200/70">
-                        <a
-                          href={targetPagePath}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="font-bold text-emerald-700 hover:underline inline-flex items-center gap-1.5 truncate"
-                          title={`${meta.productNameAr || ''} (${targetPagePath})`}
-                        >
-                          <i className="fas fa-box-open text-[10px]"></i>
-                          <span className="truncate">
-                            {meta.productId
-                              ? isAr
-                                ? `رابط المنتج: [${meta.productId}] ${meta.productNameAr || ''}`
-                                : `Ürün Linki: [${meta.productId}] ${meta.productNameTr || ''}`
-                              : isAr
-                              ? 'فتح الصفحة في الموقع'
-                              : 'Sayfayı Aç'}
-                          </span>
-                          <i className="fas fa-external-link-alt text-[9px] shrink-0"></i>
-                        </a>
+                          <button
+                            type="button"
+                            onClick={() => openImageControlModal(img)}
+                            className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold transition-colors flex items-center gap-1.5 whitespace-nowrap cursor-pointer border ${
+                              hasCustomPrompt
+                                ? 'bg-purple-50 text-[#5E239D] border-purple-300'
+                                : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                            }`}
+                          >
+                            <i className="fas fa-pen text-[10px]"></i>
+                            <span>{isAr ? 'تعديل / رفع بديل' : 'Düzenle / Değiştir'}</span>
+                          </button>
+                        </div>
 
                         <button
                           type="button"
-                          onClick={() =>
-                            void handleCopyText(
-                              fullProductOrPageLink || targetPagePath,
-                              'رابط المنتج',
-                              'Ürün linki'
-                            )
-                          }
-                          className="px-2 py-0.5 rounded bg-white hover:bg-emerald-50 text-slate-700 hover:text-emerald-700 border border-slate-200 text-[10px] font-semibold shrink-0 cursor-pointer inline-flex items-center gap-1"
+                          title={isAr ? 'حذف هذه الصورة' : 'Görseli Sil'}
+                          onClick={() => {
+                            setConfirmDangerChecked(false);
+                            setConfirmAction({
+                              type: 'delete_single',
+                              title: isAr ? `حذف الصورة: ${img.filename}` : `Görseli Sil: ${img.filename}`,
+                              description: img.used
+                                ? isAr
+                                  ? 'تنبيه: هذه الصورة مستخدمة حالياً في الموقع. إذا حذفتها قد يظهر المنتج بدون صورة حتى ترفع بديلاً عنها.'
+                                  : 'Dikkat: Bu görsel sitede aktif olarak kullanılıyor.'
+                                : isAr
+                                ? 'هل أنت متأكد من حذف هذه الصورة غير المستخدمة من المشروع نهائياً؟'
+                                : 'Bu kullanılmayan görsel projeden kalıcı olarak silinsin mi?',
+                              count: 1,
+                              skippedAlreadySynced: 0,
+                              targetLabel: img.relativePath,
+                              singleImage: img,
+                            });
+                          }}
+                          className="px-2.5 py-1.5 rounded-lg bg-white hover:bg-red-50 text-slate-500 hover:text-red-600 border border-slate-200 hover:border-red-200 text-[11px] font-semibold transition-colors flex items-center gap-1 whitespace-nowrap cursor-pointer"
                         >
-                          <i className="fas fa-copy text-[9px]"></i>
-                          <span>{isAr ? 'نسخ رابط المنتج' : 'Kopyala'}</span>
+                          <i className="fas fa-trash-alt text-[10px]"></i>
+                          <span>{isAr ? 'حذف' : 'Sil'}</span>
                         </button>
                       </div>
-                    )}
-                  </div>
-
-                  {/* Clean Action Card Footer (Copy Prompt + Full Prompt / Replace + Delete) */}
-                  <div className="px-3 py-2 bg-slate-50/70 border-t border-slate-100 flex items-center justify-between gap-1.5">
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => void handleCopyText(promptText, 'برومبت الصورة', 'Prompt')}
-                        className="px-2.5 py-1.5 rounded-lg bg-white hover:bg-purple-50 text-[#5E239D] border border-purple-200 text-[11px] font-semibold transition-colors flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
-                        title={isAr ? 'نسخ البرومبت الخاص بهذه الصورة' : 'Promptu Kopyala'}
-                      >
-                        <i className="fas fa-copy text-[10px]"></i>
-                        <span>{isAr ? 'نسخ البرومبت' : 'Prompt Kopyala'}</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => openImageControlModal(img)}
-                        className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold transition-colors flex items-center gap-1.5 whitespace-nowrap cursor-pointer border ${
-                          hasCustomPrompt
-                            ? 'bg-purple-50 text-[#5E239D] border-purple-300'
-                            : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
-                        }`}
-                      >
-                        <i className="fas fa-pen text-[10px]"></i>
-                        <span>{isAr ? 'تعديل / رفع بديل' : 'Düzenle / Değiştir'}</span>
-                      </button>
                     </div>
-
-                    <button
-                      type="button"
-                      title={isAr ? 'حذف هذه الصورة' : 'Görseli Sil'}
-                      onClick={() => {
-                        setConfirmDangerChecked(false);
-                        setConfirmAction({
-                          type: 'delete_single',
-                          title: isAr ? `حذف الصورة: ${img.filename}` : `Görseli Sil: ${img.filename}`,
-                          description: img.used
-                            ? isAr
-                              ? 'تنبيه: هذه الصورة مستخدمة حالياً في الموقع. إذا حذفتها قد يظهر المنتج بدون صورة حتى ترفع بديلاً عنها.'
-                              : 'Dikkat: Bu görsel sitede aktif olarak kullanılıyor.'
-                            : isAr
-                            ? 'هل أنت متأكد من حذف هذه الصورة غير المستخدمة من المشروع نهائياً؟'
-                            : 'Bu kullanılmayan görsel projeden kalıcı olarak silinsin mi?',
-                          count: 1,
-                          skippedAlreadySynced: 0,
-                          targetLabel: img.relativePath,
-                          singleImage: img,
-                        });
-                      }}
-                      className="px-2.5 py-1.5 rounded-lg bg-white hover:bg-red-50 text-slate-500 hover:text-red-600 border border-slate-200 hover:border-red-200 text-[11px] font-semibold transition-colors flex items-center gap-1 whitespace-nowrap cursor-pointer"
-                    >
-                      <i className="fas fa-trash-alt text-[10px]"></i>
-                      <span>{isAr ? 'حذف' : 'Sil'}</span>
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
 
           {filteredImages.length > visibleLimit && (
-            <div className="text-center pt-1">
+            <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
               <button
                 type="button"
-                onClick={() => setVisibleLimit((v) => v + 60)}
+                onClick={() => setVisibleLimit((v) => v + 80)}
                 className="px-4 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold cursor-pointer"
               >
                 {isAr
-                  ? `عرض المزيد (${filteredImages.length - visibleLimit} متبقية)`
+                  ? `عرض المزيد (+80 من ${filteredImages.length - visibleLimit} متبقية)`
                   : `Daha Fazla Göster (${filteredImages.length - visibleLimit})`}
+              </button>
+              <button
+                type="button"
+                onClick={() => setVisibleLimit(filteredImages.length)}
+                className="px-4 py-2 rounded-lg bg-[#2A0E4A] hover:bg-[#3B1464] text-white text-xs font-bold cursor-pointer"
+              >
+                {isAr
+                  ? `عرض الكل (${filteredImages.length} صورة)`
+                  : `Tümünü Göster (${filteredImages.length})`}
               </button>
             </div>
           )}
         </div>
       )}
+    </div>
+  )}
 
       {/* Per-Image Control Modal: Prompt Editor + Vision Prompt Extractor + Direct Links + Replace/Upload Image */}
       {editingImage &&
         (() => {
           const modalMeta = resolveImageMeta(editingImage, lang);
-          const modalCloudUrl = cloudinaryLinks[editingImage.relativePath];
+          const modalCloudUrl = cloudinaryLinks[editingImage.relativePath] || editingImage.cloudUrl || undefined;
           const modalDriveUrl = driveLinks[editingImage.relativePath];
           const modalFullImageLink =
             modalCloudUrl ||
@@ -2159,6 +2737,7 @@ export const AdminProjectImagesArchiver: React.FC<AdminProjectImagesArchiverProp
                     </div>
                     <ProjectImageThumb
                       image={editingImage}
+                      cloudUrl={modalCloudUrl}
                       cacheVersion={imageVersions[editingImage.relativePath] || 0}
                       sizeClass="w-full h-52"
                     />
@@ -2462,6 +3041,207 @@ export const AdminProjectImagesArchiver: React.FC<AdminProjectImagesArchiverProp
                 }`}
               >
                 {isAr ? 'تأكيد والبدء الآن' : 'Onayla ve Başlat'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Clear Completion Confirmation Popup Modal */}
+      {completionModal && (
+        <div
+          className="fixed inset-0 z-[110] bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setCompletionModal(null)}
+        >
+          <div
+            className="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-md w-full p-6 space-y-4 text-start animate-fadeIn"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start gap-3">
+              <div className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 text-xl ${
+                completionModal.failed > 0
+                  ? 'bg-amber-100 text-amber-700'
+                  : 'bg-emerald-100 text-emerald-700'
+              }`}>
+                <i className={`fas ${completionModal.failed > 0 ? 'fa-check-double' : 'fa-check-circle'}`}></i>
+              </div>
+              <div className="space-y-1">
+                <h4 className="text-base font-black text-slate-900">{completionModal.title}</h4>
+                <p className="text-xs text-slate-600 leading-relaxed">{completionModal.subtitle}</p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2.5 pt-1">
+              <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-2.5 text-center">
+                <div className="text-[10px] font-bold text-emerald-700">
+                  {completionModal.target === 'cleanup'
+                    ? (isAr ? 'تم تنظيفه' : 'Temizlenen')
+                    : (isAr ? 'تم رفعه جديداً' : 'Yeni Yüklenen')}
+                </div>
+                <div className="text-lg font-black text-emerald-800 font-mono tabular-nums">
+                  {completionModal.uploaded.toLocaleString('en-US')}
+                </div>
+              </div>
+              <div className="bg-blue-50 border border-blue-200 rounded-xl p-2.5 text-center">
+                <div className="text-[10px] font-bold text-blue-700">
+                  {isAr ? 'محفوظ مسبقاً' : 'Zaten Mevcut'}
+                </div>
+                <div className="text-lg font-black text-blue-800 font-mono tabular-nums">
+                  {completionModal.skipped.toLocaleString('en-US')}
+                </div>
+              </div>
+              <div className="bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-center">
+                <div className="text-[10px] font-bold text-slate-600">
+                  {isAr ? 'أخطاء' : 'Hata'}
+                </div>
+                <div className={`text-lg font-black font-mono tabular-nums ${completionModal.failed > 0 ? 'text-rose-600' : 'text-slate-800'}`}>
+                  {completionModal.failed.toLocaleString('en-US')}
+                </div>
+              </div>
+            </div>
+
+            {completionModal.extraNote && (
+              <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs text-slate-700 font-medium">
+                {completionModal.extraNote}
+              </div>
+            )}
+
+            <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
+              {completionModal.target === 'drive' && driveRootFolderUrl ? (
+                <a
+                  href={driveRootFolderUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-xs font-bold text-blue-600 hover:underline flex items-center gap-1.5"
+                >
+                  <i className="fab fa-google-drive"></i>
+                  <span>{isAr ? 'فتح مجلد Drive' : 'Drive Klasörünü Aç'}</span>
+                </a>
+              ) : (
+                <span />
+              )}
+              <button
+                type="button"
+                onClick={() => setCompletionModal(null)}
+                className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black shadow-sm cursor-pointer transition"
+              >
+                {isAr ? 'تم — إغلاق' : 'Tamam — Kapat'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Manual Google Drive Access Token Modal */}
+      {showManualTokenModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-lg w-full p-6 space-y-4 animate-in fade-in zoom-in-95 duration-150">
+            <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-10 h-10 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center text-lg font-bold shrink-0">
+                  <i className="fas fa-key"></i>
+                </div>
+                <div>
+                  <h4 className="text-base font-black text-slate-900">
+                    {isAr ? 'ربط Google Drive برمز وصول يدوي' : 'Google Drive Manuel Erişim Belirteci'}
+                  </h4>
+                  <p className="text-xs text-slate-500">
+                    {isAr
+                      ? 'لتجاوز حظر الـ iframe أو النطاقات غير المسجلة في Firebase'
+                      : 'Iframe engellemesini ve yetkisiz alan adlarını doğrudan atlayın'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowManualTokenModal(false);
+                  setManualTokenError(null);
+                }}
+                className="text-slate-400 hover:text-slate-600 p-1 rounded-lg hover:bg-slate-100 cursor-pointer"
+              >
+                <i className="fas fa-times"></i>
+              </button>
+            </div>
+
+            {/* If Sheets Token is already active in memory */}
+            {getSheetsAccessToken() && (
+              <div className="p-3.5 bg-emerald-50 border border-emerald-200 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                <div className="text-xs text-emerald-950 space-y-0.5">
+                  <div className="font-extrabold flex items-center gap-1.5 text-emerald-800">
+                    <i className="fas fa-check-circle"></i>
+                    <span>{isAr ? 'يوجد تفويض Google Sheets نشط' : 'Aktif Google Sheets oturumu mevcut'}</span>
+                  </div>
+                  <div className="text-[11px] text-emerald-700">
+                    {isAr
+                      ? 'يمكنك تفعيل Google Drive فوراً بنقرة واحدة باستخدام نفس الرمز المصرح به.'
+                      : 'Aynı oturum belirtecini kullanarak Drive’ı tek tıkla bağlayabilirsiniz.'}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={manualTokenTesting}
+                  onClick={() => void handleValidateAndSaveManualToken(getSheetsAccessToken()!)}
+                  className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition shadow-xs whitespace-nowrap cursor-pointer shrink-0"
+                >
+                  {manualTokenTesting ? (
+                    <i className="fas fa-spinner fa-spin"></i>
+                  ) : isAr ? (
+                    'تفعيل بالرمز الحالي ✓'
+                  ) : (
+                    'Bu Belirteci Kullan ✓'
+                  )}
+                </button>
+              </div>
+            )}
+
+            <div className="space-y-2">
+              <label className="block text-xs font-bold text-slate-700">
+                {isAr ? 'رمز Google OAuth Access Token:' : 'Google OAuth Erişim Belirteci (Access Token):'}
+              </label>
+              <textarea
+                value={manualTokenInput}
+                onChange={(e) => {
+                  setManualTokenInput(e.target.value);
+                  if (manualTokenError) setManualTokenError(null);
+                }}
+                placeholder="ya29.a0AcM61..."
+                rows={3}
+                className="w-full text-xs font-mono p-3 rounded-xl border border-slate-300 focus:border-blue-500 focus:ring-2 focus:ring-blue-100 outline-none transition"
+              />
+              <p className="text-[11px] text-slate-500 leading-relaxed">
+                {isAr
+                  ? 'الصلاحية المطلوبة فقط: https://www.googleapis.com/auth/drive.file — يمكنك الحصول على رمز تجريبي سريع من Google OAuth 2.0 Playground أو أداة gcloud.'
+                  : 'Gerekli kapsam: https://www.googleapis.com/auth/drive.file'}
+              </p>
+            </div>
+
+            {manualTokenError && (
+              <div className="p-3 bg-rose-50 border border-rose-200 text-rose-800 rounded-xl text-xs font-medium flex items-start gap-2">
+                <i className="fas fa-exclamation-circle mt-0.5 text-rose-600 shrink-0"></i>
+                <div className="flex-1">{manualTokenError}</div>
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowManualTokenModal(false);
+                  setManualTokenError(null);
+                }}
+                className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold cursor-pointer transition"
+              >
+                {isAr ? 'إلغاء' : 'İptal'}
+              </button>
+              <button
+                type="button"
+                disabled={manualTokenTesting || !manualTokenInput.trim()}
+                onClick={() => void handleValidateAndSaveManualToken(manualTokenInput)}
+                className="px-5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-black shadow-sm cursor-pointer transition disabled:opacity-50 flex items-center gap-1.5"
+              >
+                {manualTokenTesting && <i className="fas fa-spinner fa-spin"></i>}
+                <span>{isAr ? 'فحص وتفعيل الجلسة' : 'Doğrula ve Bağlan'}</span>
               </button>
             </div>
           </div>

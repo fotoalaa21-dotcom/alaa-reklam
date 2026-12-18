@@ -25,26 +25,21 @@ import {
   pushStorefrontMetaSnapshotToServer
 } from '../firebaseService';
 import { db, auth } from '../firebase';
+import {
+  CommercialSettings,
+  ShippingCalculationResult,
+  DEFAULT_COMMERCIAL_SETTINGS,
+  normalizeCommercialSettings,
+  computeCommercialShipping,
+} from './commercialDefaults';
 
-export interface CommercialSettings {
-  kdvTaxPercent: number;          // Tax % (e.g. 20, or 0)
-  freeShippingThreshold: number;  // Order Total threshold (e.g. 500)
-  fixedShippingFee: number;       // Fee if below threshold (e.g. 50)
-  customDesignFee: number;        // Price for design service (0 or empty = FREE)
-  updatedAt?: string;
-}
+export type { CommercialSettings, ShippingCalculationResult };
+export { DEFAULT_COMMERCIAL_SETTINGS, normalizeCommercialSettings, computeCommercialShipping };
 
 export interface CommercialPrivateSettings {
   updatedBy?: string;
   updatedAt?: string;
 }
-
-export const DEFAULT_COMMERCIAL_SETTINGS: CommercialSettings = {
-  kdvTaxPercent: 20,
-  freeShippingThreshold: 500,
-  fixedShippingFee: 150,
-  customDesignFee: 150,
-};
 
 const LOCAL_STORAGE_KEY = 'alaa_commercial_settings';
 const SETTINGS_COLLECTION = 'settings';
@@ -52,13 +47,7 @@ const SETTINGS_DOC_ID = 'commercial_settings';
 const PRIVATE_SETTINGS_DOC_ID = 'commercial_private';
 
 function pickPublicCommercialFields(data: Partial<CommercialSettings>): CommercialSettings {
-  return {
-    kdvTaxPercent: typeof data.kdvTaxPercent === 'number' ? data.kdvTaxPercent : DEFAULT_COMMERCIAL_SETTINGS.kdvTaxPercent,
-    freeShippingThreshold: typeof data.freeShippingThreshold === 'number' ? data.freeShippingThreshold : DEFAULT_COMMERCIAL_SETTINGS.freeShippingThreshold,
-    fixedShippingFee: typeof data.fixedShippingFee === 'number' ? data.fixedShippingFee : DEFAULT_COMMERCIAL_SETTINGS.fixedShippingFee,
-    customDesignFee: typeof data.customDesignFee === 'number' ? data.customDesignFee : DEFAULT_COMMERCIAL_SETTINGS.customDesignFee,
-    updatedAt: data.updatedAt,
-  };
+  return normalizeCommercialSettings(data, DEFAULT_COMMERCIAL_SETTINGS);
 }
 
 // Cache in memory for instantaneous zero-latency access across calculations
@@ -253,37 +242,17 @@ export function useCommercialSettings() {
 // 🚚 Dynamic Shipping Calculation
 // --------------------------------------------------------------------------
 
-export interface ShippingCalculationResult {
-  shippingFee: number;
-  isFreeShipping: boolean;
-  remainingForFreeShipping: number;
-  progressPercent: number;
-  threshold: number;
-  standardFee: number;
-}
-
 export function calculateCommercialShipping(
   orderSubtotal: number,
   settings: Partial<CommercialSettings> = inMemorySettings,
   explicitAllItemsFreeShipping: boolean = false
 ): ShippingCalculationResult {
-  const subtotal = Math.max(0, Number(orderSubtotal) || 0);
-  const threshold = Math.max(0, Number(settings.freeShippingThreshold ?? inMemorySettings.freeShippingThreshold) || 0);
-  const standardFee = Math.max(0, Number(settings.fixedShippingFee ?? inMemorySettings.fixedShippingFee) || 150);
-
-  const isFree = explicitAllItemsFreeShipping === true;
-  const remaining = 0;
-  const fee = isFree ? 0 : standardFee;
-  const progress = isFree ? 100 : 0;
-
-  return {
-    shippingFee: fee,
-    isFreeShipping: isFree,
-    remainingForFreeShipping: remaining,
-    progressPercent: progress,
-    threshold,
-    standardFee,
-  };
+  return computeCommercialShipping(
+    orderSubtotal,
+    settings,
+    explicitAllItemsFreeShipping,
+    inMemorySettings
+  );
 }
 
 // --------------------------------------------------------------------------

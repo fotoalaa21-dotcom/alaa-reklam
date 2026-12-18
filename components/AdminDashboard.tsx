@@ -1,8 +1,9 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { useDraggableScroll } from '../hooks/useDraggableScroll';
 import { formatOrderId, formatOrderDate } from '../utils/orderUtils';
 import { escapeHtml } from '../utils/escapeHtml';
 import { getSafeImageSrc } from '../utils/productImageHelper';
+import { classifyToastForPopup, triggerActionPopup } from '../utils/actionPopup';
 import { 
   AreaChart, 
   Area, 
@@ -19,6 +20,9 @@ import {
 } from 'recharts';
 import {
   getOrdersFromFirestore,
+  getOrdersPaginated,
+  forceRefreshSharedOrders,
+  hydrateAdminPrivateFinancials,
   saveUserToFirestore,
   listenToOrders,
   listenToPromoNotifications,
@@ -28,10 +32,15 @@ import {
   listenToProducts,
   listenToPortfolio,
   updateOrderFieldsInFirestore,
-  getFirestoreQuotaControls
+  getFirestoreQuotaControls,
+  isFirestoreQuotaExhaustedNow,
+  isFirestoreQuotaError,
+  checkLatestOrderFromServer,
+  applyOrderUpdateToLocalCaches
 } from '../firebaseService';
 import {
   getUsersFromFirestore,
+  getUsersPaginated,
   saveOrderToFirestore,
   listenToChatLogs,
   savePromoNotification,
@@ -57,12 +66,21 @@ import {
   fetchFullFirestoreBackup,
   listenToContactMessages
 } from '../adminFirebaseService';
+import {
+  subscribeFirestoreReadStats,
+  setFirestoreReadPageContext,
+  markAdminCacheRefreshed,
+  invalidateLocalCache,
+  CACHE_KEYS,
+  formatLatinNumber,
+  type FirestoreReadStats
+} from '../utils/firestoreReadTracker';
 import { AdminInboxProvider, useAdminInbox } from '../context/AdminInboxContext';
 import { Order, User, OrderStatus, PaymentStatus, Lang, SupportMessage, Product, Variant, ActivityLog, OrderAuditLog, Coupon, PortfolioItem, SearchLogItem, Complaint, SpinWheelConfig, SpinWheelPrize, ContactMessage, EmployeeRole } from '../types';
 import { sendOrderStatusFCMNotification, sendOfferFCMNotification } from '../fcm';
 import { playOrderAlertSound, unlockAudioContext } from '../utils/sound';
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
-import { doc, updateDoc } from 'firebase/firestore';
+import { doc, updateDoc, type QueryDocumentSnapshot, type DocumentData } from 'firebase/firestore';
 import { storage, auth, db } from '../firebase';
 import { authFetch } from '../utils/authFetch';
 import { uploadToCloudinary, getOptimizedImageUrl } from '../utils/cloudinary';
@@ -564,46 +582,54 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
     | 'notifications'
     | 'search_analytics'
     | 'activity_log'
-  >('dashboard');
-
-  // Auto-restore & persist activeTab on refresh (URL ?adminTab= takes priority for Open-in-New-Tab!)
-  React.useEffect(() => {
+  >(() => {
     try {
       const params = new URLSearchParams(window.location.search);
       const urlTab = params.get('adminTab') || params.get('tab');
-      const urlSub = params.get('subView') || params.get('sub');
-      if (urlTab) {
-        setActiveTab(urlTab as any);
-        if (urlSub && ['catalog', 'excel_sheet', 'categories', 'excel_sync', 'financial', 'bundles'].includes(urlSub)) {
-          setProductSubView(urlSub as any);
-        }
-        // Auto-expand the matching sidebar section for the opened tab
-        if (['orders', 'invoices', 'personal_invoice', 'financial_reports', 'users', 'sales'].includes(urlTab)) {
-          setOpenSections((prev) => ({ ...prev, sales: true }));
-        } else if (['products', 'featured_products', 'featured_manager'].includes(urlTab)) {
-          setOpenSections((prev) => ({ ...prev, products: true }));
-        } else if (['kanban', 'print_files', 'manufacturing'].includes(urlTab)) {
-          setOpenSections((prev) => ({ ...prev, production: true }));
-        } else if (['coupons', 'spin_wheel', 'homepage_cms', 'reviews', 'portfolio', 'analytics_hub'].includes(urlTab)) {
-          setOpenSections((prev) => ({ ...prev, marketing: true }));
-        } else if (['messages', 'chats', 'complaints', 'live_notifications'].includes(urlTab)) {
-          setOpenSections((prev) => ({ ...prev, support: true }));
-        } else if (['currency_hub', 'employees_management', 'api_vault', 'telegram_settings', 'firestore_quota', 'brand_studio', 'subscription_requests', 'subsite_sync', 'system_settings', 'system_logs'].includes(urlTab)) {
-          setOpenSections((prev) => ({ ...prev, system: true }));
-        }
-        return;
-      }
+      if (urlTab) return urlTab as any;
       const savedTab = localStorage.getItem('alaa_admin_active_tab');
-      if (savedTab) {
-        setActiveTab(savedTab as any);
+      if (savedTab) return savedTab as any;
+    } catch (_) {}
+    return 'dashboard';
+  });
+
+  const [productSubView, setProductSubView] = useState<'catalog' | 'excel_sheet' | 'categories' | 'excel_sync' | 'financial' | 'bundles'>(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const urlSub = params.get('subView') || params.get('sub');
+      if (urlSub && ['catalog', 'excel_sheet', 'categories', 'excel_sync', 'financial', 'bundles'].includes(urlSub)) {
+        return urlSub as any;
+      }
+      const savedSub = localStorage.getItem('alaa_admin_product_subview');
+      if (savedSub && ['catalog', 'excel_sheet', 'categories', 'excel_sync', 'financial', 'bundles'].includes(savedSub)) {
+        return savedSub as any;
       }
     } catch (_) {}
+    return 'catalog';
+  });
+
+  // Auto-expand the matching sidebar section for the initial activeTab (Open-in-New-Tab & F5 refresh)
+  React.useEffect(() => {
+    const t = activeTab;
+    if (['orders', 'invoices', 'personal_invoice', 'financial_reports', 'commercial_settings', 'currency_hub', 'users', 'sales'].includes(t)) {
+      setOpenSections((prev) => ({ ...prev, sales: true }));
+    } else if (['products', 'featured_products', 'featured_manager'].includes(t)) {
+      setOpenSections((prev) => ({ ...prev, products: true }));
+    } else if (['kanban', 'print_files', 'manufacturing'].includes(t)) {
+      setOpenSections((prev) => ({ ...prev, production: true }));
+    } else if (['brand_studio', 'coupons', 'spin_wheel', 'homepage_cms', 'reviews', 'portfolio', 'analytics_hub'].includes(t)) {
+      setOpenSections((prev) => ({ ...prev, marketing: true }));
+    } else if (['messages', 'chats', 'complaints', 'live_notifications'].includes(t)) {
+      setOpenSections((prev) => ({ ...prev, support: true }));
+    } else if (['employees_management', 'api_vault', 'telegram_settings', 'firestore_quota', 'subscription_requests', 'subsite_sync', 'system_settings', 'system_logs'].includes(t)) {
+      setOpenSections((prev) => ({ ...prev, system: true }));
+    }
   }, []);
 
   const [tabHistory, setTabHistory] = useState<Array<{ tab: string; subView?: string }>>([]);
   const [isBreadcrumbGroupMenuOpen, setIsBreadcrumbGroupMenuOpen] = useState(false);
   const breadcrumbMenuRef = React.useRef<HTMLDivElement | null>(null);
-  const lastTrackedTabRef = React.useRef<{ tab: string; subView: string }>({ tab: 'dashboard', subView: 'catalog' });
+  const lastTrackedTabRef = React.useRef<{ tab: string; subView: string }>({ tab: activeTab, subView: productSubView });
   const isPoppingHistoryRef = React.useRef(false);
 
   React.useEffect(() => {
@@ -619,7 +645,7 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
   React.useEffect(() => {
     if (activeTab) {
       const prev = lastTrackedTabRef.current;
-      if (!isPoppingHistoryRef.current && prev.tab && prev.tab !== activeTab) {
+      if (!isPoppingHistoryRef.current && prev.tab && (prev.tab !== activeTab || prev.subView !== productSubView)) {
         setTabHistory((hist) => [...hist.slice(-19), prev]);
       }
       isPoppingHistoryRef.current = false;
@@ -627,14 +653,20 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
       setIsBreadcrumbGroupMenuOpen(false);
       try {
         localStorage.setItem('alaa_admin_active_tab', activeTab);
+        if (activeTab === 'products') {
+          localStorage.setItem('alaa_admin_product_subview', productSubView);
+        }
         const url = new URL(window.location.href);
         url.searchParams.set('adminTab', activeTab);
-        window.history.replaceState({ adminTab: activeTab, page: 'admin' }, '', url.pathname + url.search);
+        if (activeTab === 'products' && productSubView) {
+          url.searchParams.set('subView', productSubView);
+        } else {
+          url.searchParams.delete('subView');
+        }
+        window.history.replaceState({ adminTab: activeTab, subView: productSubView, page: 'admin' }, '', url.pathname + url.search);
       } catch (_) {}
     }
-  }, [activeTab]);
-
-  const [productSubView, setProductSubView] = useState<'catalog' | 'excel_sheet' | 'categories' | 'excel_sync' | 'financial' | 'bundles'>('catalog');
+  }, [activeTab, productSubView]);
   const [shippingLabelOrder, setShippingLabelOrder] = useState<Order | null>(null);
   const orderStatusTabsRef = useDraggableScroll<HTMLDivElement>();
   const kanbanScrollRef = useDraggableScroll<HTMLDivElement>();
@@ -657,14 +689,222 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
     };
   }, []);
 
+  // Firestore Read Telemetry + 20-Item Pagination State (Orders & Users)
+  const [firestoreReadStats, setFirestoreReadStats] = useState<FirestoreReadStats>(() => ({
+    totalReads: 0,
+    byPage: {},
+    recentEvents: [],
+    quotaExhausted: false,
+    quotaMessage: '',
+    noCacheActive: false,
+    lastRefreshAt: 0,
+  }));
+  const [isForceRefreshingAll, setIsForceRefreshingAll] = useState(false);
+
+  const [ordersPageCursor, setOrdersPageCursor] = useState<QueryDocumentSnapshot<DocumentData> | null>(null);
+  const [ordersHasMore, setOrdersHasMore] = useState(true);
+  const [loadingMoreOrders, setLoadingMoreOrders] = useState(false);
+  const [extraPaginatedOrders, setExtraPaginatedOrders] = useState<Order[]>([]);
+
+  const [usersPageCursor, setUsersPageCursor] = useState<QueryDocumentSnapshot<DocumentData> | null>(null);
+  const [usersHasMore, setUsersHasMore] = useState(true);
+  const [loadingMoreUsers, setLoadingMoreUsers] = useState(false);
+
+  useEffect(() => {
+    return subscribeFirestoreReadStats(setFirestoreReadStats);
+  }, []);
+
+  useEffect(() => {
+    setFirestoreReadPageContext(`admin:${activeTab}`);
+  }, [activeTab]);
+
+  const handleLoadMoreOrders = async () => {
+    if (loadingMoreOrders || !ordersHasMore) return;
+    setLoadingMoreOrders(true);
+    try {
+      let cursor = ordersPageCursor;
+      // First click bootstraps cursor at the end of the initial 20 orders
+      if (!cursor) {
+        const firstPage = await getOrdersPaginated(20, null);
+        cursor = firstPage.lastDoc;
+        if (!firstPage.hasMore || !cursor) {
+          setOrdersHasMore(false);
+          setLoadingMoreOrders(false);
+          return;
+        }
+      }
+      const nextPage = await getOrdersPaginated(20, cursor);
+      setOrdersPageCursor(nextPage.lastDoc);
+      setOrdersHasMore(nextPage.hasMore);
+      if (nextPage.orders.length > 0) {
+        setExtraPaginatedOrders((prev) => {
+          const seen = new Set(prev.map((o) => o.id));
+          const merged = [...prev];
+          for (const ord of nextPage.orders) {
+            if (!seen.has(ord.id)) {
+              seen.add(ord.id);
+              merged.push(ord);
+            }
+          }
+          return merged;
+        });
+        setOrders((prev) => {
+          const seen = new Set(prev.map((o) => o.id));
+          const merged = [...prev];
+          for (const ord of nextPage.orders) {
+            if (!seen.has(ord.id)) {
+              seen.add(ord.id);
+              merged.push(ord);
+            }
+          }
+          return merged.sort((a, b) => (b.createdAt || b.date || '').localeCompare(a.createdAt || a.date || ''));
+        });
+      }
+    } catch (err) {
+      console.error('Error loading next 20 orders:', err);
+    } finally {
+      setLoadingMoreOrders(false);
+    }
+  };
+
+  const handleLoadMoreUsers = async () => {
+    if (loadingMoreUsers || !usersHasMore) return;
+    setLoadingMoreUsers(true);
+    try {
+      let cursor = usersPageCursor;
+      if (!cursor) {
+        const firstPage = await getUsersPaginated(20, null);
+        cursor = firstPage.lastDoc;
+        if (!firstPage.hasMore || !cursor) {
+          setUsersHasMore(false);
+          setLoadingMoreUsers(false);
+          return;
+        }
+      }
+      const nextPage = await getUsersPaginated(20, cursor);
+      setUsersPageCursor(nextPage.lastDoc);
+      setUsersHasMore(nextPage.hasMore);
+      if (nextPage.users.length > 0) {
+        setUsers((prev) => {
+          const seen = new Set(prev.map((u) => u.id));
+          const merged = [...prev];
+          for (const usr of nextPage.users) {
+            if (!seen.has(usr.id)) {
+              seen.add(usr.id);
+              merged.push(usr);
+            }
+          }
+          return merged;
+        });
+      }
+    } catch (err) {
+      console.error('Error loading next 20 users:', err);
+    } finally {
+      setLoadingMoreUsers(false);
+    }
+  };
+
+  const handleForceRefreshAllAdminData = async () => {
+    if (isForceRefreshingAll) return;
+
+    const quotaExhaustedMessage =
+      lang === 'ar'
+        ? 'تعذّر التحديث لأن حصة قاعدة البيانات منتهية، عم يعرض آخر بيانات محفوظة'
+        : 'Veritabanı kotası dolduğu için yenileme başarısız oldu, son kayıtlı veriler gösteriliyor';
+
+    // Stop immediately without wiping cached data if Firestore quota is already exhausted
+    if (isFirestoreQuotaExhaustedNow()) {
+      showToast(quotaExhaustedMessage, 'error');
+      return;
+    }
+
+    setIsForceRefreshingAll(true);
+    try {
+      // Bypass cache on read (forceRefresh = true) WITHOUT wiping saved localStorage first,
+      // so if Firebase returns resource-exhausted, the saved cache remains intact.
+      const [usersResult, financialsResult, ordersResult] = await Promise.all([
+        getUsersFromFirestore(true, 20),
+        products.length > 0
+          ? hydrateAdminPrivateFinancials(products, true)
+          : Promise.resolve({ products, hydratedCount: 0, status: 'fresh' as const }),
+        forceRefreshSharedOrders(),
+      ]);
+
+      const anyStaleOrFailed =
+        usersResult.status !== 'fresh' ||
+        financialsResult.status !== 'fresh' ||
+        ordersResult.status !== 'fresh';
+
+      // If ANY result is stale or failed (e.g. resource-exhausted), show warning and do NOT mark cache as updated
+      if (anyStaleOrFailed || isFirestoreQuotaExhaustedNow()) {
+        showToast(quotaExhaustedMessage, 'error');
+        return;
+      }
+
+      if (Array.isArray(usersResult.users)) {
+        setUsers(usersResult.users);
+        setUsersHasMore(usersResult.users.length >= 20);
+      }
+
+      setOrdersPageCursor(null);
+      setOrdersHasMore(true);
+      setExtraPaginatedOrders([]);
+      setUsersPageCursor(null);
+
+      // All direct Firebase reads returned fresh -> now refresh active cached tabs & CurrencyContext
+      window.dispatchEvent(new CustomEvent('alaa-admin-force-refresh'));
+      markAdminCacheRefreshed();
+      setTabRefreshVersion((v) => v + 1);
+
+      showToast(
+        lang === 'ar'
+          ? 'تم تحديث البيانات مباشرة من Firebase وتحديث الكاش بنجاح ✓'
+          : 'Veriler Firebase üzerinden doğrudan yenilendi ve önbellek güncellendi ✓',
+        'success'
+      );
+    } catch (err: any) {
+      console.error('Force refresh error:', err);
+      if (isFirestoreQuotaError(err) || isFirestoreQuotaExhaustedNow()) {
+        showToast(quotaExhaustedMessage, 'error');
+      } else {
+        showToast(quotaExhaustedMessage, 'error');
+      }
+    } finally {
+      setIsForceRefreshingAll(false);
+    }
+  };
+
   const handleRefreshCurrentTab = () => {
     if (isRefreshingTab) return;
+    if (isFirestoreQuotaExhaustedNow()) {
+      showToast(
+        lang === 'ar'
+          ? 'تعذّر التحديث لأن حصة قاعدة البيانات منتهية، عم يعرض آخر بيانات محفوظة'
+          : 'Veritabanı kotası dolduğu için yenileme başarısız oldu, son kayıtlı veriler gösteriliyor',
+        'error'
+      );
+      return;
+    }
     setIsRefreshingTab(true);
     setTabRefreshVersion((v) => v + 1);
     window.dispatchEvent(new CustomEvent('alaa-admin-tab-refresh', { detail: { tab: activeTab } }));
-    getUsersFromFirestore()
-      .then((fetchedUsers) => setUsers(fetchedUsers))
-      .catch(() => {});
+    if (activeTab === 'users') {
+      getUsersFromFirestore(true, 20)
+        .then((res) => {
+          if (res.status === 'fresh') {
+            setUsers(res.users);
+            setUsersHasMore(res.users.length >= 20);
+          } else {
+            showToast(
+              lang === 'ar'
+                ? 'تعذّر التحديث لأن حصة قاعدة البيانات منتهية، عم يعرض آخر بيانات محفوظة'
+                : 'Veritabanı kotası dolduğu için yenileme başarısız oldu, son kayıtlı veriler gösteriliyor',
+              'error'
+            );
+          }
+        })
+        .catch(() => {});
+    }
     if (tabRefreshTimerRef.current !== null) {
       window.clearTimeout(tabRefreshTimerRef.current);
     }
@@ -672,7 +912,9 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
       setIsRefreshingTab(false);
       tabRefreshTimerRef.current = null;
     }, 550);
-    showToast(lang === 'ar' ? 'تم تحديث الصفحة الحالية بنجاح ✓' : 'Mevcut sayfa yenilendi ✓', 'success');
+    if (activeTab !== 'users') {
+      showToast(lang === 'ar' ? 'تم تحديث الصفحة الحالية بنجاح ✓' : 'Mevcut sayfa yenilendi ✓', 'success');
+    }
   };
 
   // States for Invoices & Complaints Management
@@ -1358,15 +1600,46 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
     }
   };
 
-  // Custom toast notification system
-  const [toast, setToast] = useState<{ message: string; type: 'success' | 'info' | 'error' } | null>(null);
+  // Center-screen notification dispatcher (self-contained event -> zero re-render of AdminDashboard / Excel grid!)
+  const showToast = useCallback(
+    (message: string, type: 'success' | 'info' | 'error' = 'success') => {
+      const cleanedMsg = String(message || '')
+        .replace(/^[\s✅🎉🔔☁️📦🛡️✨📊🧾🚀✓⚠️❌🪄🔄↩️🗑️📋📥⏳ℹ️]+/, '')
+        .trim();
+      if (!cleanedMsg) return;
 
-  const showToast = (message: string, type: 'success' | 'info' | 'error' = 'success') => {
-    setToast({ message, type });
-    setTimeout(() => {
-      setToast(null);
-    }, 4000);
-  };
+      const classified = classifyToastForPopup(message, type, lang);
+      if (classified) {
+        triggerActionPopup({
+          ...classified,
+          id: Date.now(),
+          // Auto-dismiss quick non-blocking updates after 3.2s while staying clearly visible in center of screen
+          autoDismissMs: classified.category === 'save' || classified.category === 'success' ? 3200 : undefined,
+        });
+        return;
+      }
+
+      triggerActionPopup({
+        id: Date.now(),
+        category: type === 'error' ? 'error' : type === 'info' ? 'info' : 'success',
+        title:
+          type === 'error'
+            ? lang === 'ar'
+              ? 'تنبيه — حدث خطأ'
+              : 'Uyarı — Hata Oluştu'
+            : type === 'info'
+              ? lang === 'ar'
+                ? 'تم التحديث'
+                : 'Bilgi / Güncelleme'
+              : lang === 'ar'
+                ? 'تم التطبيق بنجاح'
+                : 'Başarıyla Uygulandı',
+        message: cleanedMsg,
+        autoDismissMs: type === 'error' ? undefined : 2800,
+      });
+    },
+    [lang]
+  );
 
   // Export full JSON backup of all Firestore collections
   const handleExportFullDatabaseJSON = async () => {
@@ -1671,7 +1944,7 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
       };
     }
 
-    // Core authenticated real-time listeners needed across the admin workspace
+    // Core authenticated real-time listener bounded to latest 20 orders (older orders loaded 20/page on demand)
     const unsubscribeOrders = listenToOrders((updatedOrders) => {
       if (knownOrderIdsRef.current === null) {
         knownOrderIdsRef.current = new Set(updatedOrders.map(o => o.id));
@@ -1684,23 +1957,80 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
         });
       }
       previousOrdersCountRef.current = updatedOrders.length;
-      setOrders(updatedOrders);
+      setOrders((prev) => {
+        if (extraPaginatedOrders.length === 0) return updatedOrders;
+        const map = new Map<string, Order>();
+        for (const o of extraPaginatedOrders) map.set(o.id, o);
+        for (const o of updatedOrders) map.set(o.id, o);
+        return Array.from(map.values()).sort((a, b) => (b.createdAt || b.date || '').localeCompare(a.createdAt || a.date || ''));
+      });
       setLoading(false);
     });
 
-    // One-time fetch for users list
+    // Cached one-time fetch for users list (15-min localStorage TTL, limit 20)
     const fetchUsers = async () => {
       try {
-        const fetchedUsers = await getUsersFromFirestore();
-        setUsers(fetchedUsers);
+        const usersResult = await getUsersFromFirestore(false, 20);
+        setUsers(usersResult.users);
+        setUsersHasMore(usersResult.users.length >= 20);
       } catch (err) {
         console.error("Error fetching users for admin:", err);
       }
     };
     fetchUsers();
 
+    // Lightweight polling every 5 minutes for new incoming orders (limit 1 = 1 document read).
+    // Automatically pauses when the browser tab is hidden (0 background reads) and stops if quota is exhausted.
+    const pollIntervalMs = 5 * 60 * 1000;
+    let pollTimer: number | null = null;
+    let isPollingHalted = false;
+
+    const pollForNewOrders = async () => {
+      if (typeof document !== 'undefined' && document.hidden) {
+        return;
+      }
+      if (isPollingHalted || isFirestoreQuotaExhaustedNow()) {
+        isPollingHalted = true;
+        if (pollTimer) window.clearInterval(pollTimer);
+        return;
+      }
+      try {
+        const result = await checkLatestOrderFromServer();
+        if (result.quotaExhausted) {
+          isPollingHalted = true;
+          if (pollTimer) window.clearInterval(pollTimer);
+          return;
+        }
+        if (result.order && knownOrderIdsRef.current) {
+          const latestId = result.order.id;
+          if (!knownOrderIdsRef.current.has(latestId)) {
+            knownOrderIdsRef.current.add(latestId);
+            triggerNewOrderAlerts(result.order).catch(err => console.error("Error triggering new order alerts:", err));
+            setLatestOrderToast(result.order);
+            showToast(
+              lang === 'ar'
+                ? `🔔 وصل طلب جديد (#${latestId.slice(-6)}) من ${result.order.customerName || 'عميل'}!`
+                : `🔔 Yeni sipariş geldi (#${latestId.slice(-6)})!`,
+              'success'
+            );
+            await forceRefreshSharedOrders();
+          }
+        }
+      } catch (err: any) {
+        if (isFirestoreQuotaError(err) || isFirestoreQuotaExhaustedNow()) {
+          isPollingHalted = true;
+          if (pollTimer) window.clearInterval(pollTimer);
+        }
+      }
+    };
+
+    if (firebaseAuthUid && !isFirestoreQuotaExhaustedNow()) {
+      pollTimer = window.setInterval(pollForNewOrders, pollIntervalMs);
+    }
+
     return () => {
       window.clearTimeout(loadingSafetyTimer);
+      if (pollTimer) window.clearInterval(pollTimer);
       unsubscribeOrders();
       unsubscribeProducts();
     };
@@ -1971,6 +2301,10 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
         status: newStatus,
         ...(autoTracking ? { trackingNumber: autoTracking } : {})
       };
+
+      // Immediately update local state in AdminDashboard with zero latency
+      setOrders(prev => prev.map(o => (o.id === orderId ? updatedOrder : o)));
+      applyOrderUpdateToLocalCaches(orderId, updatedOrder);
 
       await saveOrderToFirestore(updatedOrder);
       
@@ -2817,7 +3151,7 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
         nameTr: prodNameTr,
         descAr: prodDescAr,
         descTr: prodDescTr,
-        image: prodImage || 'https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?q=80&w=300&auto=format&fit=crop',
+        image: prodImage || 'https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/v1796471151/alaa_reklam/catalog/categories/prod_tabela_signage.jpg',
         aiDraftImage: prodAiDraftImage || undefined,
         aiImageStatus: prodAiImageStatus || undefined,
         pricingMode: prodPricingMode,
@@ -3398,21 +3732,7 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
         </div>
       )}
 
-      {/* Visual Toast Notification Banner */}
-      {toast && (
-        <div className="fixed bottom-24 right-6 left-6 md:left-auto md:w-96 z-50 px-4 py-3.5 rounded-2xl shadow-[0_12px_32px_-8px_rgba(24,24,27,0.18)] border flex items-center gap-3 transition-all duration-200 bg-white text-zinc-900 border-zinc-200/90">
-          <span className={`w-7 h-7 rounded-xl flex items-center justify-center shrink-0 text-xs ${
-            toast.type === 'success'
-              ? 'bg-emerald-50 text-emerald-700'
-              : toast.type === 'error'
-              ? 'bg-rose-50 text-rose-700'
-              : 'bg-zinc-100 text-zinc-700'
-          }`}>
-            <i className={`fas ${toast.type === 'success' ? 'fa-check' : toast.type === 'error' ? 'fa-exclamation-triangle' : 'fa-info'}`}></i>
-          </span>
-          <p className="text-xs font-semibold leading-relaxed text-zinc-800">{toast.message}</p>
-        </div>
-      )}
+      {/* Center-screen notifications are rendered globally via GlobalActionPopupHost */}
 
       {/* Main Layout Container: Sidebar + Content Area */}
       <div className="flex flex-col lg:flex-row gap-5 items-start relative w-full min-w-0 max-w-[1600px] mx-auto">
@@ -4070,15 +4390,19 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
 
           {/* Clean Sidebar Footer: Storefront Exit */}
           <div className="mt-4 pt-3 border-t border-zinc-100">
-            <button
-              type="button"
-              onClick={() => setPage('home')}
+            <a
+              href={`/${lang}/`}
+              onClick={(e) => {
+                if (e.metaKey || e.ctrlKey || e.shiftKey || e.button === 1) return;
+                e.preventDefault();
+                setPage('home');
+              }}
               className="w-full h-9 flex items-center justify-center gap-2 px-3 rounded-lg bg-zinc-100 hover:bg-zinc-200/80 text-zinc-800 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/40"
-              title={lang === 'ar' ? 'العودة للمتجر الرئيسي' : 'Mağazaya Dön'}
+              title={lang === 'ar' ? 'العودة للمتجر الرئيسي (زر أيمن للفتح في تبويب جديد)' : 'Mağazaya Dön'}
             >
               <i className="fas fa-store text-xs text-zinc-500"></i>
               {!isSidebarCollapsed && <span>{lang === 'ar' ? 'العودة إلى المتجر' : 'Mağazaya Dön'}</span>}
-            </button>
+            </a>
           </div>
         </aside>
 
@@ -4107,24 +4431,26 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
                   <span>{lang === 'ar' ? 'رجوع' : 'Geri'}</span>
                 </button>
               )}
-              <button 
-                type="button"
-                onClick={() => {
+              <a
+                href={getAdminTabUrl('dashboard')}
+                onClick={(e) => {
+                  if (e.metaKey || e.ctrlKey || e.shiftKey || e.button === 1) return;
+                  e.preventDefault();
                   setIsBreadcrumbGroupMenuOpen(false);
                   setActiveTab('dashboard');
                   setProductSubView('catalog');
                   setResetProductEditorTrigger(prev => prev + 1);
                   try {
-                    window.history.pushState({ adminTab: 'dashboard', page: 'admin' }, '', '#/admin');
+                    window.history.pushState({ adminTab: 'dashboard', page: 'admin' }, '', getAdminTabUrl('dashboard'));
                   } catch (_) {}
-                }} 
+                }}
                 className={`hover:text-zinc-950 flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap px-1.5 py-1 rounded-lg hover:bg-zinc-100/80 ${
                   activeTab === 'dashboard' ? 'text-zinc-950 font-bold' : 'text-zinc-500 font-medium'
                 }`}
               >
                 <i className={`fas fa-home text-xs ${activeTab === 'dashboard' ? 'text-orange-600' : 'text-zinc-400'}`}></i>
                 <span>{lang === 'ar' ? 'الرئيسية' : 'Ana Sayfa'}</span>
-              </button>
+              </a>
               {activeTab !== 'dashboard' && (() => {
                 const groupCfg = getBreadcrumbGroupConfig(activeTab, lang);
                 return (
@@ -4170,10 +4496,12 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
                                 ? activeTab === item.tab && productSubView === item.subView
                                 : activeTab === item.tab;
                               return (
-                                <button
+                                <a
                                   key={`${item.tab}-${item.subView || ''}`}
-                                  type="button"
-                                  onClick={() => {
+                                  href={getAdminTabUrl(item.tab, item.subView)}
+                                  onClick={(e) => {
+                                    if (e.metaKey || e.ctrlKey || e.shiftKey || e.button === 1) return;
+                                    e.preventDefault();
                                     navigateToTab(item.tab, item.subView);
                                     setResetProductEditorTrigger((prev) => prev + 1);
                                     setIsBreadcrumbGroupMenuOpen(false);
@@ -4189,7 +4517,7 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
                                     <span className="truncate">{item.label}</span>
                                   </span>
                                   {isCurrent && <i className="fas fa-check text-[10px] text-orange-600 shrink-0"></i>}
-                                </button>
+                                </a>
                               );
                             })}
                           </div>
@@ -4197,9 +4525,11 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
                       )}
                     </div>
                     <i className="fas fa-chevron-left text-[10px] text-zinc-300 rtl:rotate-0 ltr:rotate-180"></i>
-                    <button
-                      type="button"
-                      onClick={() => {
+                    <a
+                      href={getAdminTabUrl(activeTab, activeTab === 'products' ? productSubView : undefined)}
+                      onClick={(e) => {
+                        if (e.metaKey || e.ctrlKey || e.shiftKey || e.button === 1) return;
+                        e.preventDefault();
                         if (activeTab === 'products') {
                           setProductSubView('catalog');
                           setResetProductEditorTrigger(prev => prev + 1);
@@ -4210,7 +4540,7 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
                       className="text-zinc-950 font-bold transition-colors cursor-pointer flex items-center gap-1 whitespace-nowrap"
                     >
                       <span>{getTabLabel(activeTab, productSubView, lang)}</span>
-                    </button>
+                    </a>
                   </>
                 );
               })()}
@@ -4262,15 +4592,19 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
                 {lang === 'ar' ? 'TR' : 'AR'}
               </button>
 
-              <button
-                type="button"
-                onClick={() => setPage('home')}
+              <a
+                href={`/${lang}/`}
+                onClick={(e) => {
+                  if (e.metaKey || e.ctrlKey || e.shiftKey || e.button === 1) return;
+                  e.preventDefault();
+                  setPage('home');
+                }}
                 className="h-9 px-3.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white flex items-center gap-1.5 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/40"
-                title={lang === 'ar' ? 'العودة للمتجر الرئيسي' : 'Mağazaya Dön'}
+                title={lang === 'ar' ? 'العودة للمتجر الرئيسي (زر أيمن للفتح في تبويب جديد)' : 'Mağazaya Dön'}
               >
                 <i className="fas fa-external-link-alt text-[10px]"></i>
                 <span className="hidden sm:inline">{lang === 'ar' ? 'المتجر' : 'Mağaza'}</span>
-              </button>
+              </a>
             </div>
           </div>
 
@@ -5488,11 +5822,11 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
                                         {/* 2. Admin Action: Upload Proposed Design */}
                                         <div className="bg-white border border-amber-200/80 rounded-xl p-3 space-y-2 text-start">
                                           <label className="block text-[11px] font-black text-slate-800">
-                                            📤 {lang === 'ar' ? 'رفع التصميم المقترح للعميل (PDF/صورة):' : 'Önerilen Tasarım Dosyasını Yükle (PDF/Görsel):'}
+                                            📤 {lang === 'ar' ? 'رفع التصميم المقترح للعميل (AI, CDR, PDF, SVG أو صورة):' : 'Önerilen Tasarım Dosyasını Yükle (AI, CDR, PDF, SVG / Görsel):'}
                                           </label>
                                           <input
                                             type="file"
-                                            accept="image/*,.pdf,.ai,.psd"
+                                            accept="image/*,.pdf,.ai,.cdr,.svg,.psd"
                                             onChange={(e) => {
                                               const file = e.target.files?.[0];
                                               if (file) {
@@ -5530,9 +5864,21 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
                                               }
                                               const adminNote = proofNoteInputs[order.id] || (lang === 'ar' ? 'يرجى معاينة بروفا التصميم المرفقة واعتمادها لبدء الطباعة.' : 'Tasarım önizlemesi hazırlanmıştır, lütfen onaylayınız.');
 
+                                              let finalProofUrl = proofData.url;
+                                              if (proofData.file) {
+                                                try {
+                                                  finalProofUrl = await uploadToCloudinary(proofData.file, {
+                                                    folder: 'design_proofs',
+                                                    filename: `${order.id}_${Date.now()}_${proofData.file.name}`,
+                                                  });
+                                                } catch (_) {
+                                                  // Fallback to existing url if cloud upload fails
+                                                }
+                                              }
+
                                               const updatedOrders = orders.map(o => o.id === order.id ? {
                                                 ...o,
-                                                proofDesignUrl: proofData.url,
+                                                proofDesignUrl: finalProofUrl,
                                                 proofDesignName: proofData.name,
                                                 proofDesignStatus: 'proof_uploaded' as const,
                                                 proofDesignNote: adminNote,
@@ -5705,6 +6051,26 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
                    </table>
                  </div>
                )}
+
+               {/* 20-Item Pagination Footer for Orders */}
+               <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-100 text-xs">
+                 <span className="text-slate-500 font-semibold font-mono">
+                   {lang === 'ar'
+                     ? `المعروض حالياً: ${formatLatinNumber(orders.length)} طلب (20 بالصفحة)`
+                     : `Gösterilen: ${formatLatinNumber(orders.length)} sipariş (sayfa başı 20)`}
+                 </span>
+                 {ordersHasMore && orders.length >= 20 && (
+                   <button
+                     type="button"
+                     onClick={handleLoadMoreOrders}
+                     disabled={loadingMoreOrders}
+                     className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs flex items-center gap-2 transition cursor-pointer disabled:opacity-50"
+                   >
+                     <i className={`fas ${loadingMoreOrders ? 'fa-spinner animate-spin' : 'fa-chevron-down'}`}></i>
+                     <span>{lang === 'ar' ? 'تحميل 20 طلب إضافي' : '20 Sipariş Daha Yükle'}</span>
+                   </button>
+                 )}
+               </div>
              </div>
            </AdminTabErrorBoundary>
           )}
@@ -6467,6 +6833,26 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
                      </tbody>
                    </table>
                  </div>
+
+                 {/* 20-Item Pagination Footer for Customers */}
+                 <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-100 text-xs">
+                   <span className="text-slate-500 font-semibold font-mono">
+                     {lang === 'ar'
+                       ? `العملاء المحمّلون: ${formatLatinNumber(users.length)} عميل (20 بالصفحة · كاش 15 دقيقة)`
+                       : `Yüklenen müşteri: ${formatLatinNumber(users.length)} (sayfa başı 20 · 15 dk önbellek)`}
+                   </span>
+                   {usersHasMore && users.length >= 20 && (
+                     <button
+                       type="button"
+                       onClick={handleLoadMoreUsers}
+                       disabled={loadingMoreUsers}
+                       className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs flex items-center gap-2 transition cursor-pointer disabled:opacity-50"
+                     >
+                       <i className={`fas ${loadingMoreUsers ? 'fa-spinner animate-spin' : 'fa-chevron-down'}`}></i>
+                       <span>{lang === 'ar' ? 'تحميل 20 عميل إضافي' : '20 Müşteri Daha Yükle'}</span>
+                     </button>
+                   )}
+                 </div>
                </div>
 
               {/* Customer Full Profile Modal */}
@@ -6575,6 +6961,7 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
                                     await saveUserToFirestore(updatedUser);
                                     setSelectedCustomerDetail(updatedUser);
                                     setUsers(prev => prev.map(u => u.id === updatedUser.id ? updatedUser : u));
+                                    invalidateLocalCache(CACHE_KEYS.ADMIN_USERS);
                                     showToast(lang === 'ar' ? `✅ تم تعديل وحفظ نقاط الولاء للعميل إلى ${newPts} نقطة بنجاح!` : `✅ Müşteri puanı ${newPts} olarak güncellendi!`, 'success');
                                   } catch (err) {
                                     console.error("Failed to save loyalty points:", err);
@@ -7538,11 +7925,11 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
          <div className="space-y-4">
            <div>
              <label className="block text-xs font-black text-slate-700 mb-2">
-               {lang === 'ar' ? 'اختر ملف البروفا (صورة / PDF / AI):' : 'Önizleme Dosyası Seç (Resim / PDF):'}
+               {lang === 'ar' ? 'اختر ملف البروفا (AI / CDR / PDF / SVG / صورة):' : 'Önizleme Dosyası Seç (AI / CDR / PDF / SVG / Görsel):'}
              </label>
              <input
                type="file"
-               accept="image/*,.pdf,.ai,.psd"
+               accept="image/*,.pdf,.ai,.cdr,.svg,.psd"
                onChange={(e) => {
                  if (e.target.files?.[0]) {
                    setProofFile(e.target.files[0]);
@@ -7942,11 +8329,62 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
       </div>
     )}
 
+   {/* Quota Exhausted Clear Banner (Stops Retries Automatically) */}
+   {firestoreReadStats.quotaExhausted && (
+     <div className="fixed bottom-12 inset-x-4 sm:inset-x-auto sm:left-6 sm:right-auto z-50 max-w-xl bg-amber-50 border border-amber-300 text-amber-950 rounded-xl px-4 py-3 shadow-lg flex items-start gap-3 text-xs">
+       <i className="fas fa-exclamation-triangle text-amber-600 text-base mt-0.5 shrink-0"></i>
+       <div className="space-y-1">
+         <div className="font-black">
+           {lang === 'ar' ? 'تم الوصول لحد الحصة اليومية المجانية لقاعدة البيانات (50,000 قراءة)' : 'Günlük Ücretsiz Firestore Okuma Kotasına Ulaşıldı (50,000)'}
+         </div>
+         <p className="text-amber-900/85 leading-relaxed">
+           {firestoreReadStats.quotaMessage}
+         </p>
+       </div>
+     </div>
+   )}
+
+   {/* Compact Admin Footer Bar: Firestore Session Read Counter + Direct Firebase Refresh Button */}
+   <div className="fixed bottom-0 inset-x-0 z-40 bg-slate-950/95 backdrop-blur-md text-slate-200 border-t border-slate-800 px-3 sm:px-5 py-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] font-medium">
+     <div className="flex items-center gap-3 flex-wrap">
+       <span className="inline-flex items-center gap-1.5 font-bold text-white">
+         <span className={`w-2 h-2 rounded-full ${firestoreReadStats.quotaExhausted ? 'bg-amber-400' : 'bg-emerald-400'}`}></span>
+         <span className="font-mono tabular-nums">
+           {lang === 'ar'
+             ? `قراءات هالجلسة: ${formatLatinNumber(firestoreReadStats.totalReads)}`
+             : `Oturum Okumaları: ${formatLatinNumber(firestoreReadStats.totalReads)}`}
+         </span>
+       </span>
+       <span className="text-slate-400 hidden sm:inline font-mono tabular-nums">
+         {lang === 'ar'
+           ? `التبويب الحالي: ${formatLatinNumber(firestoreReadStats.byPage[`admin:${activeTab}`] || 0)} قراءة`
+           : `Aktif Sekme: ${formatLatinNumber(firestoreReadStats.byPage[`admin:${activeTab}`] || 0)}`}
+       </span>
+       {firestoreReadStats.noCacheActive && (
+         <span className="px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40 font-mono text-[10px]">
+           ?nocache=1
+         </span>
+       )}
+     </div>
+     <div className="flex items-center gap-2">
+       <button
+         type="button"
+         onClick={() => void handleForceRefreshAllAdminData()}
+         disabled={isForceRefreshingAll}
+         className="px-3 py-1 rounded-lg bg-orange-600 hover:bg-orange-500 text-white font-bold text-[11px] flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50"
+         title={lang === 'ar' ? 'يتجاوز الكاش ويقرأ مباشرة من Firebase ويحدّث الكاش' : 'Önbelleği atlayarak Firebase üzerinden yeniler'}
+       >
+         <i className={`fas fa-sync-alt text-[10px] ${isForceRefreshingAll ? 'animate-spin' : ''}`}></i>
+         <span>{lang === 'ar' ? 'تحديث البيانات الآن' : 'Verileri Şimdi Yenile'}</span>
+       </button>
+     </div>
+   </div>
+
    {/* Floating Quick Voice / Command Button (Matches Bottom-Right Orange Mic Button in Wireframe) */}
    <button
      type="button"
      onClick={() => setActiveTab('chats')}
-     className="fixed bottom-6 rtl:right-6 ltr:left-6 z-40 w-13 h-13 rounded-full bg-gradient-to-br from-brand to-brand-strong text-white shadow-xl shadow-orange-500/30 ring-4 ring-orange-200/60 flex items-center justify-center cursor-pointer hover:scale-105 active:scale-95 transition-transform"
+     className="fixed bottom-12 rtl:right-6 ltr:left-6 z-40 w-13 h-13 rounded-full bg-gradient-to-br from-brand to-brand-strong text-white shadow-xl shadow-orange-500/30 ring-4 ring-orange-200/60 flex items-center justify-center cursor-pointer hover:scale-105 active:scale-95 transition-transform"
      title={lang === 'ar' ? 'المساعد الإداري والدعم المباشر' : 'Sesli Komut & Canlı Destek'}
    >
      <i className="fas fa-microphone text-lg"></i>

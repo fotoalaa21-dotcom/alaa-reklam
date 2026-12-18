@@ -6,10 +6,11 @@ import { signInWithGoogleAuth, getGoogleAuthErrorMessage, listenToPromoNotificat
 import { 
   normalizeText, 
   findCategoryForSearch, 
-  semanticSearchProducts, 
+  getPredictiveSearchSuggestions,
   AR_COLLOQUIAL_MAPS, 
   TR_COLLOQUIAL_MAPS 
 } from '../searchUtils';
+import { getProductDefaultImage } from '../utils/productImageHelper';
 
 import NavbarMegaMenu from './NavbarMegaMenu';
 import NavbarMobileMenu from './NavbarMobileMenu';
@@ -21,6 +22,7 @@ import { t, getCategoryName, getProductName, applyPageTranslation } from '../src
 import { useHorizontalScrollArrows } from '../hooks/useDraggableScroll';
 import { getCategoryUrl, getProductUrl, getPageUrl, isModifiedClick } from '../utils/urlRoutes';
 import { useSiteConfig } from '../SiteConfigContext';
+import { AnimatedHeartIcon, AnimatedCartBagIcon } from './ui/MicroIcons';
 
 interface NavbarProps {
   lang: Lang;
@@ -106,12 +108,17 @@ const Navbar: React.FC<NavbarProps> = ({
   const { canScrollPrev: canScrollCatPrev, canScrollNext: canScrollCatNext } = useHorizontalScrollArrows(categoryBarRef, [lang]);
   const [profileMobileSubTitle, setProfileMobileSubTitle] = useState<string>('');
   const [profileMobileView, setProfileMobileView] = useState<string>('menu');
-  const [, setCategoriesSyncTick] = useState(0);
+  const [catalogSyncTick, setCatalogSyncTick] = useState(0);
+  const [activeSuggestionIdx, setActiveSuggestionIdx] = useState<number>(-1);
 
   useEffect(() => {
-    const onCategoriesUpdated = () => setCategoriesSyncTick((t) => t + 1);
-    window.addEventListener('alaa-categories-updated', onCategoriesUpdated);
-    return () => window.removeEventListener('alaa-categories-updated', onCategoriesUpdated);
+    const onCatalogUpdated = () => setCatalogSyncTick((t) => t + 1);
+    window.addEventListener('alaa-categories-updated', onCatalogUpdated);
+    window.addEventListener('alaa-products-synced', onCatalogUpdated);
+    return () => {
+      window.removeEventListener('alaa-categories-updated', onCatalogUpdated);
+      window.removeEventListener('alaa-products-synced', onCatalogUpdated);
+    };
   }, []);
 
   const scrollCategoryBar = (direction: 'prev' | 'next') => {
@@ -187,11 +194,11 @@ const Navbar: React.FC<NavbarProps> = ({
     setLocalQuery(searchQuery);
   }, [searchQuery]);
 
-  // Debounce input to prevent freezes
+  // Debounce input to prevent freezes while keeping shop filtering snappy
   useEffect(() => {
     const handler = setTimeout(() => {
       setSearchQuery(localQuery);
-    }, 300);
+    }, 150);
     return () => clearTimeout(handler);
   }, [localQuery, setSearchQuery]);
 
@@ -250,8 +257,10 @@ const Navbar: React.FC<NavbarProps> = ({
       } catch (_) {}
       window.dispatchEvent(new Event('alaa-user-changed'));
       
-      // Redirect to home page
-      setPage('home');
+      // Return to home only if the user was standing on the profile login view
+      if (currentPage === 'profile') {
+        setPage('home');
+      }
     } catch (err: any) {
       console.error(err);
       if (err?.code !== 'auth/popup-closed-by-user' && err?.code !== 'auth/cancelled-popup-request') {
@@ -266,169 +275,99 @@ const Navbar: React.FC<NavbarProps> = ({
     setShowNotificationsDropdown((prev) => !prev);
   };
 
-  // Advanced Autocomplete suggestions based on input (Colloquial Arabic/Turkish, Plurals, Synonyms, and Typos)
-  const getSmartSuggestions = () => {
-    const trimmed = searchQuery.trim();
+  // Live Keystroke-by-Keystroke Predictive Autocomplete ("reads the customer's mind as they type")
+  const smartSuggestions = React.useMemo(() => {
+    return getPredictiveSearchSuggestions(localQuery, lang);
+  }, [localQuery, lang, catalogSyncTick]);
 
-    // Default popular searches and quick categories when search input is empty or focused
-    if (!trimmed) {
-      return {
-        categories: CATEGORIES.slice(0, 5).map(cat => ({
-          id: cat.id,
-          text: getCategoryName(cat, lang),
-          icon: cat.icon
-        })),
-        products: [],
-        popular: lang === 'ar' 
-          ? ["كروت شخصية", "لوحات مضيئة", "ملصقات وستيكرات", "أعلام مكاتب", "علب كرتون"]
-          : lang === 'en'
-            ? ["Business Cards", "Lightboxes", "Stickers", "Desk Flags", "Cardboard Boxes"]
-            : ["Kartvizit", "Işıklı Tabela", "Cam Sticker", "Masa Bayrağı", "Karton Kutu"]
-      };
+  // Reset highlighted keyboard row whenever query changes
+  useEffect(() => {
+    setActiveSuggestionIdx(-1);
+  }, [localQuery]);
+
+  const executeLiveSearch = (queryValue: string, explicitCatId?: number | null) => {
+    const trimmed = queryValue.trim();
+    if (trimmed) {
+      trackUserBehavior({ action: 'search', query: trimmed });
     }
-
-    const queryLower = trimmed.toLowerCase();
-    const normQuery = normalizeText(queryLower);
-    const queryTokens = normQuery.split(/\s+/).filter(Boolean);
-
-    const matchedCats: Array<{ id: number; text: string; icon: string }> = [];
-    const matchedProds: Array<{ id: string; text: string; category: string; catId: number }> = [];
-    const matchedPopular: string[] = [];
-
-    // Tracks matched categories so we don't duplicate them
-    const matchedCatIds = new Set<number>();
-
-    // 1. Synonym-based colloquial mapping matching
-    const colloquialMaps = lang === 'ar' ? AR_COLLOQUIAL_MAPS : TR_COLLOQUIAL_MAPS;
-    
-    colloquialMaps.forEach(map => {
-      // Check if any search token matches/contains or is contained within any map keys
-      const hasMatch = queryTokens.some(token => 
-        map.keys.some(k => {
-          const normKey = normalizeText(k);
-          return token.includes(normKey) || normKey.includes(token);
-        })
-      );
-
-      if (hasMatch) {
-        // Add popular searches of this colloquial map
-        map.popular.forEach(pop => {
-          if (!matchedPopular.includes(pop)) {
-            matchedPopular.push(pop);
-          }
-        });
-
-        // Add the Category to match list
-        if (!matchedCatIds.has(map.catId)) {
-          const cat = CATEGORIES.find(c => c.id === map.catId);
-          if (cat) {
-            matchedCatIds.add(cat.id);
-            matchedCats.push({
-              id: cat.id,
-              text: getCategoryName(cat, lang),
-              icon: cat.icon
-            });
-          }
-        }
-      }
-    });
-
-    // 2. Categories Direct Search Matching (if query directly matches category name)
-    CATEGORIES.forEach(cat => {
-      if (matchedCatIds.has(cat.id)) return;
-      const name = getCategoryName(cat, lang);
-      const normName = normalizeText(name);
-      
-      const matchesAllTokens = queryTokens.every(token => normName.includes(token));
-      if (matchesAllTokens || normName.includes(normQuery)) {
-        matchedCatIds.add(cat.id);
-        matchedCats.push({
-          id: cat.id,
-          text: name,
-          icon: cat.icon
-        });
-      }
-    });
-
-    // 3. Products Search Matching (using high-performance semantic search)
-    const semMatches = semanticSearchProducts(trimmed, lang);
-    semMatches.forEach(prod => {
-      const name = getProductName(prod, lang);
-      const cat = CATEGORIES.find(c => c.id === prod.catId);
-      matchedProds.push({
-        id: prod.id,
-        text: name,
-        category: cat ? getCategoryName(cat, lang) : '',
-        catId: prod.catId
-      });
-    });
-
-    // Add extra popular fallback recommendations if popular list is short
-    if (matchedPopular.length < 3) {
-      const fallbackSuggestions = lang === 'ar'
-        ? ["كروت شخصية", "لوحات مضيئة", "ملصقات وستيكرات", "أعلام مكاتب", "علب كرتون"]
-        : lang === 'en'
-          ? ["Business Cards", "Lightboxes", "Stickers", "Desk Flags", "Cardboard Boxes"]
-          : ["Kartvizit", "Işıklı Tabela", "Cam Sticker", "Masa Bayrağı", "Karton Kutu"];
-        
-      fallbackSuggestions.forEach(fav => {
-        if (!matchedPopular.includes(fav) && matchedPopular.length < 5) {
-          // Only add if it partially matches or if matched list is super empty
-          const normFav = normalizeText(fav);
-          const sharesToken = queryTokens.some(token => normFav.includes(token));
-          if (sharesToken || matchedPopular.length < 2) {
-            matchedPopular.push(fav);
-          }
-        }
-      });
-    }
-
-    return {
-      categories: matchedCats.slice(0, 4),
-      products: matchedProds.slice(0, 6),
-      popular: matchedPopular.slice(0, 5)
-    };
+    setLocalQuery(queryValue);
+    setSearchQuery(queryValue);
+    setPage('shop');
+    const matchedCatId = explicitCatId !== undefined ? explicitCatId : findCategoryForSearch(trimmed, lang);
+    setSelectedCategory(matchedCatId);
+    setShowSuggestions(false);
   };
 
-  const smartSuggestions = React.useMemo(() => {
-    return getSmartSuggestions();
-  }, [searchQuery, lang]);
+  const renderHighlightedMatch = (text: string, query: string) => {
+    const q = query.trim();
+    if (!q) return text;
+    const tokens = q.split(/\s+/).filter(t => t.length >= 1);
+    if (tokens.length === 0) return text;
+    try {
+      const escaped = tokens.map(t => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+      const regex = new RegExp(`(${escaped})`, 'gi');
+      const parts = text.split(regex);
+      return parts.map((part, i) =>
+        tokens.some(t => part.toLowerCase() === t.toLowerCase()) ? (
+          <mark key={i} className="bg-orange-100 text-orange-800 rounded px-0.5 font-black">{part}</mark>
+        ) : (
+          <React.Fragment key={i}>{part}</React.Fragment>
+        )
+      );
+    } catch {
+      return text;
+    }
+  };
 
   const renderUnifiedSuggestionsDropdown = () => {
     if (!showSuggestions) return null;
-    const hasContent = smartSuggestions.categories.length > 0 || smartSuggestions.products.length > 0 || smartSuggestions.popular.length > 0;
+    const hasContent =
+      smartSuggestions.completions.length > 0 ||
+      smartSuggestions.categories.length > 0 ||
+      smartSuggestions.products.length > 0 ||
+      smartSuggestions.popular.length > 0;
     if (!hasContent) return null;
 
+    const trimmedLocal = localQuery.trim();
+
     return (
-      <div className="absolute top-full left-0 right-0 mt-1 bg-white border border-slate-200/90 shadow-2xl rounded-2xl z-[9999] overflow-hidden p-3 animate-fade-in flex flex-col gap-3 max-w-full max-h-[340px] overflow-y-auto custom-scrollbar text-start">
+      <div className="absolute top-full left-0 right-0 mt-1.5 bg-white border border-slate-200 shadow-2xl rounded-2xl z-[9999] overflow-hidden p-3 animate-fade-in flex flex-col gap-3 max-w-full max-h-[440px] overflow-y-auto custom-scrollbar text-start ring-1 ring-slate-900/5">
         
-        {/* AI Smart Search Banner Prompt */}
-        {onOpenAISearch && localQuery.trim().length > 0 && (
-          <div 
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={() => {
-              onOpenAISearch(localQuery);
-              setShowSuggestions(false);
-            }}
-            className="p-2.5 bg-gradient-to-r from-orange-500/10 via-amber-500/10 to-orange-500/5 hover:from-orange-500/20 border border-orange-300/80 rounded-xl cursor-pointer transition flex items-center justify-between gap-2"
-          >
-            <div className="flex items-center gap-2 min-w-0">
-              <div className="w-7 h-7 rounded-lg bg-orange-600 text-white flex items-center justify-center font-black text-xs shrink-0 shadow-xs">
-                <i className="fas fa-sparkles"></i>
-              </div>
-              <div className="min-w-0">
-                <h5 className="text-[11px] font-black text-slate-900 flex items-center gap-1">
-                  <span>{tr3('تشغيل مستشار المبيعات لمطابقة المطبوعات', 'Satış Danışmanı İle Arama', 'Smart Sales Consultant')}</span>
-                </h5>
-                <p className="text-[10px] text-slate-600 font-semibold truncate">
-                  "{localQuery}"
-                </p>
-              </div>
+        {/* 0. Instant Predictive Auto-Completions as Customer Types */}
+        {trimmedLocal.length > 0 && smartSuggestions.completions.length > 0 && (
+          <div>
+            <div className="text-[11px] font-black text-orange-600 uppercase tracking-wider mb-1.5 px-1 flex items-center justify-between gap-2">
+              <span className="flex items-center gap-1.5">
+                <i className="fas fa-bolt text-orange-500"></i>
+                <span>{tr3('توقعات البحث الفورية', 'Anlık Arama Tahminleri', 'Instant Search Predictions')}</span>
+              </span>
+              <span className="text-[10px] font-bold text-slate-400">
+                {tr3('يتم التحديث مع كل حرف', 'Yazdıkça güncellenir', 'Live as you type')}
+              </span>
             </div>
-            <span className="text-[10px] font-black text-orange-600 shrink-0 flex items-center gap-1">
-              <span>{tr3('تشغيل', 'Başlat', 'Start')}</span>
-              <i className="fas fa-arrow-left rtl:rotate-0 ltr:rotate-180 text-[10px]"></i>
-            </span>
+            <div className="flex flex-col gap-0.5">
+              {smartSuggestions.completions.map((comp, idx) => (
+                <button
+                  key={`${comp}-${idx}`}
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => executeLiveSearch(comp)}
+                  className={`w-full text-start px-2.5 py-1.5 rounded-xl text-xs font-bold transition flex items-center justify-between gap-2 cursor-pointer ${
+                    activeSuggestionIdx === idx
+                      ? 'bg-orange-50 text-orange-700'
+                      : 'text-slate-700 hover:bg-orange-50/70 hover:text-orange-700'
+                  }`}
+                >
+                  <span className="flex items-center gap-2 min-w-0">
+                    <i className="fas fa-search text-[10px] text-orange-400 shrink-0"></i>
+                    <span className="truncate">{renderHighlightedMatch(comp, trimmedLocal)}</span>
+                  </span>
+                  <span className="text-[10px] font-bold text-slate-400 shrink-0">
+                    {tr3('بحث', 'Ara', 'Search')}
+                  </span>
+                </button>
+              ))}
+            </div>
           </div>
         )}
 
@@ -437,9 +376,9 @@ const Navbar: React.FC<NavbarProps> = ({
           <div>
             <div className="text-[11px] font-black text-slate-400 uppercase tracking-wider mb-1 px-1 flex items-center gap-1">
               <i className="fas fa-th-large text-slate-400"></i>
-              <span>{tr3('الأقسام المقترحة', 'Önerilen Kategoriler', 'Suggested Categories')}</span>
+              <span>{tr3('الأقسام المطابقة', 'Eşleşen Kategoriler', 'Matching Categories')}</span>
             </div>
-            <div className="flex flex-wrap gap-1">
+            <div className="flex flex-wrap gap-1.5">
               {smartSuggestions.categories.map((cat) => (
                 <a
                   key={cat.id}
@@ -457,31 +396,47 @@ const Navbar: React.FC<NavbarProps> = ({
                     setSearchQuery('');
                     setShowSuggestions(false);
                   }}
-                  className="bg-slate-50 hover:bg-orange-50 text-slate-700 hover:text-orange-600 border border-slate-100 hover:border-orange-200 rounded-lg px-2 py-1 text-[10px] font-bold transition flex items-center gap-1 cursor-pointer no-underline"
+                  className="bg-slate-50 hover:bg-orange-50 text-slate-700 hover:text-orange-600 border border-slate-200/80 hover:border-orange-300 rounded-lg px-2.5 py-1 text-[11px] font-bold transition flex items-center gap-1.5 cursor-pointer no-underline"
                 >
-                  <i className={`fas ${cat.icon} text-[11px]`}></i>
+                  <i className={`fas ${cat.icon} text-[11px] text-orange-500`}></i>
                   <span>{cat.text}</span>
+                  {cat.count > 0 && (
+                    <span className="text-[10px] text-slate-400 font-mono">({cat.count})</span>
+                  )}
                 </a>
               ))}
             </div>
           </div>
         )}
 
-        {/* 2. Product Matches with Product Thumbnail Image */}
+        {/* 2. Live Product Matches with Product Thumbnail Image */}
         {smartSuggestions.products.length > 0 && (
           <div>
-            <div className="text-[11px] font-black text-slate-400 uppercase tracking-wider mb-1 px-1 flex items-center gap-1">
-              <i className="fas fa-box text-slate-400"></i>
-              <span>{tr3('المنتجات المطابقة', 'Eşleşen Ürünler', 'Matching Products')}</span>
+            <div className="text-[11px] font-black text-slate-400 uppercase tracking-wider mb-1 px-1 flex items-center justify-between gap-2">
+              <span className="flex items-center gap-1">
+                <i className="fas fa-box text-slate-400"></i>
+                <span>{tr3('المنتجات المطابقة فوراً', 'Anında Eşleşen Ürünler', 'Instant Product Matches')}</span>
+              </span>
+              {trimmedLocal && (
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => executeLiveSearch(trimmedLocal)}
+                  className="text-[10px] font-black text-orange-600 hover:text-orange-700 cursor-pointer"
+                >
+                  {tr3('عرض كل النتائج', 'Tümünü Gör', 'View All')}
+                </button>
+              )}
             </div>
             <div className="grid grid-cols-1 gap-1">
               {smartSuggestions.products.map((prod) => {
                 const actualProduct = PRODUCTS_DB.find(p => p.id === String(prod.id));
                 const prodHref = actualProduct ? getProductUrl(actualProduct, lang) : getCategoryUrl(prod.catId, lang);
+                const thumbSrc = actualProduct ? getProductDefaultImage(actualProduct) : prod.image;
                 return (
                   <div
                     key={prod.id}
-                    className="w-full flex items-center justify-between p-1 rounded-xl hover:bg-slate-50 border border-transparent hover:border-slate-100 transition group/prod"
+                    className="w-full flex items-center justify-between p-1.5 rounded-xl hover:bg-orange-50/50 border border-transparent hover:border-orange-200/60 transition group/prod"
                   >
                     <a
                       href={prodHref}
@@ -497,33 +452,33 @@ const Navbar: React.FC<NavbarProps> = ({
                           setShowSuggestions(false);
                           return;
                         }
-                        setLocalQuery(prod.text);
-                        setSearchQuery(prod.text);
-                        setPage('shop');
-                        setSelectedCategory(prod.catId);
-                        setShowSuggestions(false);
+                        executeLiveSearch(prod.text, prod.catId);
                       }}
-                      className="text-start text-xs font-black text-slate-700 hover:text-orange-600 transition flex items-center gap-2 flex-grow cursor-pointer min-w-0 no-underline"
+                      className="text-start text-xs font-black text-slate-700 hover:text-orange-600 transition flex items-center gap-2.5 flex-grow cursor-pointer min-w-0 no-underline"
                     >
-                      {actualProduct?.image?.trim() ? (
+                      {thumbSrc?.trim() ? (
                         <img 
-                          src={actualProduct.image.trim()} 
+                          src={thumbSrc.trim()} 
                           alt={prod.text} 
-                          className="w-8 h-8 rounded-lg object-cover shrink-0 border border-slate-100 shadow-2xs" loading="lazy" decoding="async"  width={32} height={32}/>
+                          className="w-9 h-9 rounded-lg object-cover shrink-0 border border-slate-200/80 shadow-2xs" loading="lazy" decoding="async" width={36} height={36}
+                        />
                       ) : (
-                        <div className="w-8 h-8 rounded-lg bg-slate-100 flex items-center justify-center text-slate-400 shrink-0">
+                        <div className="w-9 h-9 rounded-lg bg-slate-100 flex items-center justify-center text-slate-400 shrink-0">
                           <i className="fas fa-search text-[10px]"></i>
                         </div>
                       )}
                       <div className="min-w-0 flex-1">
-                        <p className="text-[11px] font-extrabold text-slate-800 group-hover/prod:text-orange-600 truncate">
-                          {prod.text}
+                        <p className="text-[11.5px] font-extrabold text-slate-800 group-hover/prod:text-orange-600 truncate">
+                          {renderHighlightedMatch(prod.text, trimmedLocal)}
                         </p>
-                        {prod.category && (
-                          <p className="text-[11px] text-slate-400 truncate">
-                            {prod.category}
-                          </p>
-                        )}
+                        <div className="flex items-center gap-2 text-[10.5px] text-slate-400 truncate">
+                          {prod.category && <span className="truncate">{prod.category}</span>}
+                          {prod.price > 0 && (
+                            <span dir="ltr" className="font-mono font-black text-emerald-600 shrink-0">
+                              {prod.price} TL
+                            </span>
+                          )}
+                        </div>
                       </div>
                     </a>
 
@@ -535,23 +490,21 @@ const Navbar: React.FC<NavbarProps> = ({
                           e.stopPropagation();
                           if ((actualProduct.variants && actualProduct.variants.length > 0) || actualProduct.pricingMode === 'area') {
                             if (onOpenProductModal) onOpenProductModal(actualProduct);
-                          } else {
-                            if (addToCart) {
-                              addToCart({
-                                id: actualProduct.id + "_" + Date.now(),
-                                productId: actualProduct.id,
-                                productName: getProductName(actualProduct, lang),
-                                price: actualProduct.price || 0,
-                                quantity: 1,
-                                image: actualProduct.image
-                              });
-                            }
+                          } else if (addToCart) {
+                            addToCart({
+                              id: actualProduct.id + "_" + Date.now(),
+                              productId: actualProduct.id,
+                              productName: getProductName(actualProduct, lang),
+                              price: actualProduct.price || 0,
+                              quantity: 1,
+                              image: thumbSrc || actualProduct.image
+                            });
                           }
                           setShowSuggestions(false);
                         }}
-                        className="px-2 py-1 bg-orange-50 hover:bg-orange-600 text-orange-600 hover:text-white rounded-lg text-[11px] font-bold transition flex items-center gap-1 cursor-pointer shrink-0 ms-1"
+                        className="px-2.5 py-1 bg-orange-50 hover:bg-orange-600 text-orange-600 hover:text-white rounded-lg text-[11px] font-bold transition flex items-center gap-1 cursor-pointer shrink-0 ms-1"
                       >
-                        <i className="fas fa-plus text-[11px]"></i>
+                        <i className="fas fa-plus text-[10px]"></i>
                         <span>
                           {((actualProduct.variants && actualProduct.variants.length > 0) || actualProduct.pricingMode === 'area') 
                             ? tr3('تحديد', 'Seç', 'Select')
@@ -566,33 +519,50 @@ const Navbar: React.FC<NavbarProps> = ({
           </div>
         )}
 
-        {/* 3. Popular / Quick Suggestions */}
-        {smartSuggestions.popular.length > 0 && (
+        {/* 3. Popular / Quick Suggestions (when input is empty) */}
+        {!trimmedLocal && smartSuggestions.popular.length > 0 && (
           <div>
             <div className="text-[11px] font-black text-slate-400 uppercase tracking-wider mb-1 px-1 flex items-center gap-1">
               <i className="fas fa-lightbulb text-amber-500"></i>
               <span>{t('quick_search_suggestions', lang)}</span>
             </div>
-            <div className="flex flex-wrap gap-1">
+            <div className="flex flex-wrap gap-1.5">
               {smartSuggestions.popular.map((sug, idx) => (
                 <button
                   key={idx}
                   type="button"
                   onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => {
-                    setLocalQuery(sug);
-                    setSearchQuery(sug);
-                    setPage('shop');
-                    const matchedCatId = findCategoryForSearch(sug, lang);
-                    setSelectedCategory(matchedCatId);
-                    setShowSuggestions(false);
-                  }}
-                  className="bg-slate-50 hover:bg-orange-50 text-slate-600 hover:text-orange-600 border border-slate-100 text-[10px] font-bold px-2 py-0.5 rounded-lg transition cursor-pointer"
+                  onClick={() => executeLiveSearch(sug)}
+                  className="bg-slate-50 hover:bg-orange-50 text-slate-600 hover:text-orange-600 border border-slate-200/80 text-[11px] font-bold px-2.5 py-1 rounded-lg transition cursor-pointer"
                 >
                   {sug}
                 </button>
               ))}
             </div>
+          </div>
+        )}
+
+        {/* 4. Optional AI Consultant / Visual Search Banner */}
+        {onOpenAISearch && trimmedLocal.length > 0 && (
+          <div 
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => {
+              onOpenAISearch(localQuery);
+              setShowSuggestions(false);
+            }}
+            className="p-2 bg-gradient-to-r from-orange-500/10 via-amber-500/10 to-orange-500/5 hover:from-orange-500/20 border border-orange-200/80 rounded-xl cursor-pointer transition flex items-center justify-between gap-2"
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <div className="w-6 h-6 rounded-lg bg-orange-600 text-white flex items-center justify-center font-black text-[10px] shrink-0">
+                <i className="fas fa-camera"></i>
+              </div>
+              <span className="text-[11px] font-bold text-slate-700 truncate">
+                {tr3(`البحث بالصور والمواصفات عن "${trimmedLocal}"`, `"${trimmedLocal}" için görsel/detaylı ara`, `Visual & Spec Search for "${trimmedLocal}"`)}
+              </span>
+            </div>
+            <span className="text-[10px] font-black text-orange-600 shrink-0">
+              {tr3('فتح', 'Aç', 'Open')}
+            </span>
           </div>
         )}
 
@@ -795,8 +765,8 @@ const Navbar: React.FC<NavbarProps> = ({
 
       {/* Sticky Header Container (Contains Main Header & Category Row) */}
       <div className="bg-white nav-main-wrapper relative z-30">
-        {/* 2. Main Header Bar */}
-        <div className={`bg-white border-b border-slate-100 transition-all duration-300 px-3 sm:px-5 lg:px-8 ${currentPage === 'shop' ? 'pt-2.5 pb-3.5 md:py-3.5 shadow-2xs' : (currentPage === 'product' || currentPage === 'product-detail' || currentPage === 'profile' || currentPage === 'profile-page' || currentPage === 'cart-page') ? 'py-2 shadow-2xs' : scrolled ? 'py-2 shadow-md shadow-slate-100/30' : 'py-2 md:py-3.5'}`}>
+        {/* 2. Main Header Bar (z-50 keeps search suggestions dropdown cleanly above the Category Row z-40) */}
+        <div className={`bg-white border-b border-slate-100 relative z-50 transition-all duration-300 px-3 sm:px-5 lg:px-8 ${currentPage === 'shop' ? 'pt-2.5 pb-3.5 md:py-3.5 shadow-2xs' : (currentPage === 'product' || currentPage === 'product-detail' || currentPage === 'profile' || currentPage === 'profile-page' || currentPage === 'cart-page') ? 'py-2 shadow-2xs' : scrolled ? 'py-2 shadow-md shadow-slate-100/30' : 'py-2 md:py-3.5'}`}>
         <div className="w-full max-w-[1680px] mx-auto">
           {/* Mobile Top Header */}
           {currentPage === 'cart-page' ? (
@@ -861,11 +831,8 @@ const Navbar: React.FC<NavbarProps> = ({
                     }}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter') {
-                        setPage('shop');
-                        const matchedCatId = findCategoryForSearch(localQuery, lang);
-                        setSelectedCategory(matchedCatId);
-                        setSearchQuery(localQuery);
-                        setShowSuggestions(false);
+                        e.preventDefault();
+                        executeLiveSearch(localQuery);
                         (e.target as HTMLInputElement).blur();
                       }
                     }}
@@ -902,7 +869,7 @@ const Navbar: React.FC<NavbarProps> = ({
                   className="relative w-8 h-8 flex items-center justify-center rounded-full text-slate-700 hover:text-rose-500 hover:bg-slate-100 transition active:scale-95 cursor-pointer"
                   title={tr3('المفضلة', 'Favorilerim', 'Favorites')}
                 >
-                  <i className="far fa-heart text-sm"></i>
+                  <AnimatedHeartIcon active={favCount > 0} size={15} />
                   {favCount > 0 && (
                     <span className="absolute -top-0.5 -right-0.5 bg-rose-500 text-white font-black font-mono text-[11px] w-3.5 h-3.5 rounded-full flex items-center justify-center border-2 border-white">
                       {favCount}
@@ -917,7 +884,7 @@ const Navbar: React.FC<NavbarProps> = ({
                   className="relative w-8 h-8 flex items-center justify-center rounded-full text-slate-700 hover:text-orange-600 hover:bg-slate-100 transition active:scale-95 cursor-pointer"
                   title={tr3('سلة التسوق', 'Sepetim', 'My Cart')}
                 >
-                  <i className="fas fa-shopping-cart text-sm"></i>
+                  <AnimatedCartBagIcon triggerKey={cartCount} size={15} />
                   {cartCount > 0 && (
                     <span className="absolute -top-0.5 -right-0.5 bg-orange-500 text-white font-black font-mono text-[11px] w-3.5 h-3.5 rounded-full flex items-center justify-center border-2 border-white">
                       {cartCount}
@@ -968,10 +935,8 @@ const Navbar: React.FC<NavbarProps> = ({
                     }}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter') {
-                        const matchedCatId = findCategoryForSearch(localQuery, lang);
-                        setSelectedCategory(matchedCatId);
-                        setSearchQuery(localQuery);
-                        setShowSuggestions(false);
+                        e.preventDefault();
+                        executeLiveSearch(localQuery);
                         (e.target as HTMLInputElement).blur();
                       }
                     }}
@@ -979,12 +944,7 @@ const Navbar: React.FC<NavbarProps> = ({
                   <button 
                     type="button"
                     aria-label={tr3('بحث', 'Ara', 'Search')}
-                    onClick={() => {
-                      const matchedCatId = findCategoryForSearch(localQuery, lang);
-                      setSelectedCategory(matchedCatId);
-                      setSearchQuery(localQuery);
-                      setShowSuggestions(false);
-                    }}
+                    onClick={() => executeLiveSearch(localQuery)}
                     className="w-7 h-7 rounded-full bg-orange-500 hover:bg-orange-600 text-white flex items-center justify-center shrink-0 transition-transform active:scale-95 shadow-xs cursor-pointer"
                   >
                     <i className="fas fa-search text-xs"></i>
@@ -1140,7 +1100,7 @@ const Navbar: React.FC<NavbarProps> = ({
                 className="relative w-9 h-9 flex items-center justify-center rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 transition cursor-pointer shrink-0"
                 title={tr3('السلة', 'Sepet', 'Cart')}
               >
-                <i className="fas fa-shopping-cart text-xs"></i>
+                <AnimatedCartBagIcon triggerKey={cartCount} size={15} />
                 {cartCount > 0 && (
                   <span className="absolute -top-1 -right-1 bg-orange-500 text-white font-black font-mono text-[11px] w-4 h-4 rounded-full flex items-center justify-center border-2 border-white">
                     {cartCount}
@@ -1217,16 +1177,8 @@ const Navbar: React.FC<NavbarProps> = ({
                     }}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter') {
-                        if (onOpenAISearch && localQuery.length > 8) {
-                          onOpenAISearch(localQuery);
-                          setShowSuggestions(false);
-                          return;
-                        }
-                        setPage('shop');
-                        const matchedCatId = findCategoryForSearch(localQuery, lang);
-                        setSelectedCategory(matchedCatId);
-                        setSearchQuery(localQuery);
-                        setShowSuggestions(false);
+                        e.preventDefault();
+                        executeLiveSearch(localQuery);
                         (e.target as HTMLInputElement).blur();
                       }
                     }}
@@ -1234,18 +1186,7 @@ const Navbar: React.FC<NavbarProps> = ({
                   <button 
                     type="button"
                     aria-label={tr3('بحث', 'Ara', 'Search')}
-                    onClick={() => {
-                      if (onOpenAISearch && localQuery.length > 5) {
-                        onOpenAISearch(localQuery);
-                        setShowSuggestions(false);
-                        return;
-                      }
-                      setPage('shop');
-                      const matchedCatId = findCategoryForSearch(localQuery, lang);
-                      setSelectedCategory(matchedCatId);
-                      setSearchQuery(localQuery);
-                      setShowSuggestions(false);
-                    }}
+                    onClick={() => executeLiveSearch(localQuery)}
                     className="w-7 h-7 rounded-full bg-orange-500 hover:bg-orange-600 text-white flex items-center justify-center shrink-0 transition-transform active:scale-95 shadow-xs cursor-pointer"
                   >
                     <i className="fas fa-search text-[10px]"></i>
@@ -1317,29 +1258,41 @@ const Navbar: React.FC<NavbarProps> = ({
                 value={localQuery}
                 aria-label="Search"
                 id="search-input-field"
+                autoComplete="off"
                 onFocus={() => setShowSuggestions(true)}
+                onClick={() => setShowSuggestions(true)}
                 onBlur={() => {
-                  setTimeout(() => setShowSuggestions(false), 200);
+                  setTimeout(() => setShowSuggestions(false), 220);
                 }}
                 onChange={(e) => {
                   setLocalQuery(e.target.value);
                   setShowSuggestions(true);
                 }}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    if (localQuery.trim()) {
-                      trackUserBehavior({ action: 'search', query: localQuery.trim() });
-                    }
-                    if (onOpenAISearch && (localQuery.length > 8 || localQuery.includes('أريد') || localQuery.includes('بدي') || localQuery.includes('كرت') || localQuery.includes('لوحة'))) {
-                      onOpenAISearch(localQuery);
-                      setShowSuggestions(false);
-                      return;
-                    }
-                    setPage('shop');
-                    const matchedCatId = findCategoryForSearch(localQuery, lang);
-                    setSelectedCategory(matchedCatId);
-                    setSearchQuery(localQuery);
+                  if (e.key === 'ArrowDown') {
+                    e.preventDefault();
+                    setShowSuggestions(true);
+                    setActiveSuggestionIdx(prev =>
+                      Math.min(smartSuggestions.completions.length - 1, prev + 1)
+                    );
+                    return;
+                  }
+                  if (e.key === 'ArrowUp') {
+                    e.preventDefault();
+                    setActiveSuggestionIdx(prev => Math.max(-1, prev - 1));
+                    return;
+                  }
+                  if (e.key === 'Escape') {
                     setShowSuggestions(false);
+                    return;
+                  }
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    const picked =
+                      activeSuggestionIdx >= 0 && smartSuggestions.completions[activeSuggestionIdx]
+                        ? smartSuggestions.completions[activeSuggestionIdx]
+                        : localQuery;
+                    executeLiveSearch(picked);
                     (e.target as HTMLInputElement).blur();
                   }
                 }}
@@ -1362,11 +1315,7 @@ const Navbar: React.FC<NavbarProps> = ({
               <button 
                 aria-label={tr3('بحث', 'Ara', 'Search')}
                 onClick={() => {
-                  setPage('shop');
-                  const matchedCatId = findCategoryForSearch(localQuery, lang);
-                  setSelectedCategory(matchedCatId);
-                  setSearchQuery(localQuery);
-                  setShowSuggestions(false);
+                  executeLiveSearch(localQuery);
                 }} 
                 className="bg-zinc-900 hover:bg-orange-600 text-white py-2.5 px-4 flex items-center justify-center transition-colors duration-150 cursor-pointer shrink-0"
                 id="search-submit-btn"
@@ -1434,7 +1383,7 @@ const Navbar: React.FC<NavbarProps> = ({
               className="flex items-center gap-1.5 text-xs font-semibold hover:text-red-500 transition group relative cursor-pointer"
             >
               <div className="w-8.5 h-8.5 rounded-full bg-slate-50 text-slate-600 flex items-center justify-center group-hover:bg-red-50 group-hover:text-red-500 transition relative">
-                <i className={`fas fa-heart text-sm ${favCount > 0 ? 'text-red-500' : ''}`}></i>
+                <AnimatedHeartIcon active={favCount > 0} size={15} />
                 {favCount > 0 && (
                   <span 
                     key={favCount}
@@ -1454,17 +1403,12 @@ const Navbar: React.FC<NavbarProps> = ({
               onMouseEnter={() => onPrefetchPage?.('cart-page')}
               onTouchStart={() => onPrefetchPage?.('cart-page')}
               onClick={() => {
-                if (!currentUser) {
-                  showToast(tr3('يرجى تسجيل الدخول أولاً لعرض السلة', 'Sepeti görmek için lütfen önce giriş yapın', 'Please log in first to view your cart'), 'info');
-                  setPage('profile');
-                  return;
-                }
                 openCart();
               }} 
               className="flex items-center gap-1.5 text-xs font-semibold hover:text-orange-600 transition group relative animate-fade-in cursor-pointer"
             >
               <div className="w-8.5 h-8.5 rounded-full bg-orange-50 text-orange-600 flex items-center justify-center group-hover:bg-orange-600 group-hover:text-white transition relative">
-                <i className="fas fa-shopping-basket text-sm"></i>
+                <AnimatedCartBagIcon triggerKey={cartCount} size={15} />
                 {cartCount > 0 && (
                   <span 
                     key={cartCount} 
@@ -1480,27 +1424,35 @@ const Navbar: React.FC<NavbarProps> = ({
             {/* PWA Install Button */}
             <PWAInstallButton lang={lang} className="hidden md:flex" />
 
-            {/* Elegant Admin Pill Button - Strictly Restricted to Admin / Staff Role */}
-            {currentUser && (currentUser.isAdmin || (currentUser.role && ['super_admin', 'sales', 'production', 'finance', 'support', 'content_manager', 'warehouse'].includes(currentUser.role))) && (
-              <button 
+            {/* Elegant Admin Pill Link - Strictly Restricted to Admin / Staff Role */}
+            {currentUser && (currentUser.isAdmin || (currentUser.role && ['super_admin', 'sales', 'production', 'finance', 'accountant', 'support', 'content_manager', 'warehouse'].includes(currentUser.role))) && (
+              <a
+                href={`/${lang}/admin`}
                 onMouseEnter={() => onPrefetchPage?.('admin')}
                 onTouchStart={() => onPrefetchPage?.('admin')}
-                onClick={() => setPage('admin')}
+                onClick={(e) => {
+                  if (isModifiedClick(e)) return;
+                  e.preventDefault();
+                  setPage('admin');
+                }}
                 className="flex items-center gap-1.5 text-xs font-black bg-orange-50 hover:bg-orange-100 border border-orange-200 text-orange-700 rounded-full py-2 px-3.5 md:px-4 shadow-2xs hover:shadow-xs transition-all duration-200 cursor-pointer"
                 id="header-admin-pill"
                 title={t('nav.adminPanel', lang, 'Yönetim Paneline Git')}
               >
                 <i className="fas fa-chart-line text-[11px] text-orange-600"></i>
                 <span className="text-[11px] font-black">{t('nav.adminPanelShort', lang, 'Yönetim Paneli')}</span>
-              </button>
+              </a>
             )}
 
 
             {currentUser ? (
-              <button 
+              <a
+                href={`/${lang}/profile`}
                 onMouseEnter={() => onPrefetchPage?.('profile')}
                 onTouchStart={() => onPrefetchPage?.('profile')}
-                onClick={() => {
+                onClick={(e) => {
+                  if (isModifiedClick(e)) return;
+                  e.preventDefault();
                   try {
                     localStorage.setItem('alaa_active_dashboard_tab', 'orders');
                     window.dispatchEvent(new CustomEvent('alaa-switch-profile-tab', { detail: 'orders' }));
@@ -1520,13 +1472,17 @@ const Navbar: React.FC<NavbarProps> = ({
                   ) : null}
                 </div>
                 <span>{currentUser.name}</span>
-              </button>
+              </a>
             ) : (
-              <button 
-                type="button"
+              <a
+                href={`/${lang}/profile`}
                 onMouseEnter={() => onPrefetchPage?.('profile')}
                 onTouchStart={() => onPrefetchPage?.('profile')}
-                onClick={() => setPage('profile')}
+                onClick={(e) => {
+                  if (isModifiedClick(e)) return;
+                  e.preventDefault();
+                  setPage('profile');
+                }}
                 className="flex items-center gap-2 text-xs font-black transition-all duration-300 bg-white border border-slate-200/90 hover:border-orange-500 hover:text-orange-600 rounded-full py-2 px-4.5 text-slate-700 shadow-xs shrink-0 hover:shadow-md hover:scale-[1.02] cursor-pointer"
                 id="header-login-pill"
               >
@@ -1534,7 +1490,7 @@ const Navbar: React.FC<NavbarProps> = ({
                   <i className="far fa-user text-sm text-slate-500 hover:text-orange-500"></i>
                 </div>
                 <span>{t('nav.login', lang, 'Giriş Yap')}</span>
-              </button>
+              </a>
             )}
 
             {/* Language & Currency quick buttons on mobile */}

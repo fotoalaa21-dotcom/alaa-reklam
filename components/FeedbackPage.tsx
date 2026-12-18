@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { doc, getDoc, setDoc, getDocs, collection } from 'firebase/firestore';
+import { doc, getDoc, setDoc, getDocs, collection, query, limit } from 'firebase/firestore';
 import { db } from '../firebase';
 import { Order, Lang } from '../types';
 import { addProductReview } from '../ratings';
@@ -89,7 +89,7 @@ export const FeedbackPage: React.FC<FeedbackPageProps> = ({ lang, orderId, setPa
       // Try to auto sync to Google Sheets if token exists
       const sheetsToken = getSheetsAccessToken();
       if (sheetsToken) {
-        const querySnapshot = await getDocs(collection(db, 'orders'));
+        const querySnapshot = await getDocs(query(collection(db, 'orders'), limit(200)));
         const allOrders: Order[] = [];
         querySnapshot.forEach((docSnap) => {
           allOrders.push(docSnap.data() as Order);
@@ -152,7 +152,7 @@ export const FeedbackPage: React.FC<FeedbackPageProps> = ({ lang, orderId, setPa
       // Try to auto sync to Google Sheets if token exists
       const sheetsToken = getSheetsAccessToken();
       if (sheetsToken) {
-        const querySnapshot = await getDocs(collection(db, 'orders'));
+        const querySnapshot = await getDocs(query(collection(db, 'orders'), limit(200)));
         const allOrders: Order[] = [];
         querySnapshot.forEach((docSnap) => {
           allOrders.push(docSnap.data() as Order);

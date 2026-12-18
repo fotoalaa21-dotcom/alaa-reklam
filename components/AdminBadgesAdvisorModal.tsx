@@ -59,6 +59,23 @@ export const AdminBadgesAdvisorModal: React.FC<AdminBadgesAdvisorModalProps> = (
     [suggestions]
   );
 
+  const badgeHealth = useMemo(() => {
+    let withText = 0;
+    let bestSellers = 0;
+    let withDiscount = 0;
+    let fastDel = 0;
+    let clippingLong = 0;
+    for (const p of products) {
+      const b = String(p.marketingBadges || '').trim();
+      if (b.length >= 2) withText++;
+      if (b.length > 26) clippingLong++;
+      if (p.bestSeller) bestSellers++;
+      if (p.showDiscountPrice) withDiscount++;
+      if (p.fastDelivery) fastDel++;
+    }
+    return { total: products.length, withText, bestSellers, withDiscount, fastDel, clippingLong };
+  }, [products]);
+
   if (!isOpen) return null;
 
   const handleRunAdvisor = async () => {
@@ -74,25 +91,70 @@ export const AdminBadgesAdvisorModal: React.FC<AdminBadgesAdvisorModalProps> = (
 
     try {
       const token = await auth.currentUser?.getIdToken();
-      const res = await fetch('/api/admin/ai-badges-advisor', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        body: JSON.stringify({
-          products,
-          strategy,
-          campaignHint: campaignHint.trim(),
-          lang,
-        }),
+      // Send only compact fields needed by the advisor (~70KB instead of ~2.8MB full catalog)
+      const slimProducts = products.map((p) => {
+        const firstVarPrice = Array.isArray(p.variants)
+          ? Number(p.variants.find((v) => Number(v?.price) > 0)?.price) || 0
+          : 0;
+        return {
+          id: p.id,
+          nameAr: String(p.nameAr || '').slice(0, 85),
+          nameTr: String(p.nameTr || '').slice(0, 75),
+          catId: p.catId,
+          subCatName: String(p.subCatName || '').slice(0, 45),
+          price: Number(p.price) || 0,
+          firstVarPrice,
+          prepTime: String(p.prepTime || p.productionDuration || '').slice(0, 30),
+          marketingBadges: String(p.marketingBadges || '').slice(0, 45),
+          bestSeller: Boolean(p.bestSeller),
+          fastDelivery: Boolean(p.fastDelivery),
+          isAdvantageous: Boolean(p.isAdvantageous),
+          hasCoupon: Boolean(p.hasCoupon),
+          localProduction: Boolean(p.localProduction),
+          showDiscountPrice: Boolean(p.showDiscountPrice),
+        };
       });
 
-      const data = await res.json();
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 90000);
+      let res: Response;
+      try {
+        res = await fetch('/api/admin/ai-badges-advisor', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
+          body: JSON.stringify({
+            products: slimProducts,
+            strategy,
+            campaignHint: campaignHint.trim(),
+            lang,
+          }),
+          signal: controller.signal,
+        });
+      } finally {
+        clearTimeout(timeoutId);
+      }
+
+      const rawText = await res.text();
+      let data: any = null;
+      try {
+        data = rawText ? JSON.parse(rawText) : null;
+      } catch {
+        data = null;
+      }
+
       if (!res.ok || !data?.success) {
         throw new Error(
           data?.error ||
-            (isAr ? 'تعذر تشغيل مستشار الشارات حالياً.' : 'Rozet danışmanı şu an çalıştırılamadı.')
+            (res.status === 413
+              ? isAr
+                ? 'حجم بيانات الكتالوج كبير جداً — تم ضغط الطلب تلقائياً، أعد المحاولة.'
+                : 'Katalog boyutu çok büyük.'
+              : isAr
+              ? `تعذر تشغيل مستشار الشارات حالياً (${res.status}).`
+              : `Rozet danışmanı çalıştırılamadı (${res.status}).`)
         );
       }
 
@@ -125,9 +187,14 @@ export const AdminBadgesAdvisorModal: React.FC<AdminBadgesAdvisorModalProps> = (
         setAdvisorSummary(String(data.strategySummary));
       }
     } catch (err: any) {
+      const isAbort = err?.name === 'AbortError';
       setErrorMsg(
-        err?.message ||
-          (isAr ? 'حدث خطأ أثناء الاتصال بالمستشار الذكي.' : 'Yapay zeka bağlantısında hata oluştu.')
+        isAbort
+          ? (isAr
+              ? 'استغرق التحليل وقتاً أطول من المتوقع — يرجى المحاولة مرة أخرى.'
+              : 'Analiz beklenenden uzun sürdü — lütfen tekrar deneyin.')
+          : err?.message ||
+            (isAr ? 'حدث خطأ أثناء الاتصال بالمستشار الذكي.' : 'Yapay zeka bağlantısında hata oluştu.')
       );
     } finally {
       setIsAnalyzing(false);
@@ -350,6 +417,32 @@ export const AdminBadgesAdvisorModal: React.FC<AdminBadgesAdvisorModalProps> = (
                   : 'Rozetleri Analiz Et'}
               </span>
             </button>
+          </div>
+
+          {/* Live Catalog Badge Health Strip */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
+            <div className="bg-white border border-slate-200 rounded-xl px-3 py-1.5 flex items-center justify-between">
+              <span className="font-bold text-slate-500">{isAr ? 'بشارة نصية' : 'Metin Rozetli'}</span>
+              <span className="font-black text-slate-900">{badgeHealth.withText}/{badgeHealth.total}</span>
+            </div>
+            <div className="bg-white border border-slate-200 rounded-xl px-3 py-1.5 flex items-center justify-between">
+              <span className="font-bold text-slate-500">{isAr ? 'الأكثر طلباً' : 'Çok Satan'}</span>
+              <span className={`font-black ${badgeHealth.bestSellers < 8 ? 'text-amber-600' : 'text-emerald-700'}`}>
+                {badgeHealth.bestSellers}
+              </span>
+            </div>
+            <div className="bg-white border border-slate-200 rounded-xl px-3 py-1.5 flex items-center justify-between">
+              <span className="font-bold text-slate-500">{isAr ? 'سعر قديم/جديد' : 'Eski/Yeni Fiyat'}</span>
+              <span className={`font-black ${badgeHealth.withDiscount === 0 ? 'text-amber-600' : 'text-orange-600'}`}>
+                {badgeHealth.withDiscount}
+              </span>
+            </div>
+            <div className="bg-white border border-slate-200 rounded-xl px-3 py-1.5 flex items-center justify-between">
+              <span className="font-bold text-slate-500">{isAr ? 'شارات طويلة (>26)' : 'Uzun Rozet'}</span>
+              <span className={`font-black ${badgeHealth.clippingLong > 0 ? 'text-rose-600' : 'text-emerald-700'}`}>
+                {badgeHealth.clippingLong}
+              </span>
+            </div>
           </div>
 
           {advisorSummary && (

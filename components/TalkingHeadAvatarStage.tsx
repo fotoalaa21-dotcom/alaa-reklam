@@ -278,7 +278,7 @@ export const TalkingHeadAvatarStage: React.FC<TalkingHeadAvatarStageProps> = ({
         lipColor,
         showGlasses,
         showEarrings,
-        isFemale: body === 'F' || avatarUrl.includes('brunette.glb'),
+        isFemale: body === 'F',
         maxAnisotropy: 4,
       });
     };
@@ -298,9 +298,9 @@ export const TalkingHeadAvatarStage: React.FC<TalkingHeadAvatarStageProps> = ({
       })
       .catch((err: any) => {
         if (cancelled) return;
-        if (avatarUrl !== '/avatars/brunette.glb' && avatarUrl !== '/avatars/avatarsdk.glb') {
+        if (avatarUrl !== '/avatars/avatarsdk.glb') {
           head
-            .showAvatar({ url: body === 'F' ? '/avatars/brunette.glb' : '/avatars/avatarsdk.glb', body, avatarMood: 'happy' })
+            .showAvatar({ url: '/avatars/avatarsdk.glb', body, avatarMood: 'happy' })
             .then(async () => {
               if (cancelled) return;
               await applyStyling();

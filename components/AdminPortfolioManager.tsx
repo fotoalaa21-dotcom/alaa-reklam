@@ -862,7 +862,7 @@ export const AdminPortfolioManager: React.FC<AdminPortfolioManagerProps> = ({
                       required
                       value={imageUrl}
                       onChange={(e) => setImageUrl(e.target.value)}
-                      placeholder="https://images.unsplash.com/... أو رابط الصورة المباشر"
+                      placeholder="https://res.cloudinary.com/... أو رابط الصورة المباشر"
                       className="w-full text-xs bg-white border border-slate-200 rounded-xl p-2.5 font-mono text-slate-700"
                     />
                   </div>

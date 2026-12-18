@@ -2748,7 +2748,7 @@ export const VirtualOffice3D: React.FC<VirtualOffice3DProps> = ({
         .catch(() => {
           if (rig.loadingGlbUrl === cleanUrl) {
             rig.loadingGlbUrl = '';
-            const fallbackBuiltIn = appearance.isFemale ? '/avatars/brunette.glb' : '/avatars/avatarsdk.glb';
+            const fallbackBuiltIn = '/avatars/avatarsdk.glb';
             if (cleanUrl !== fallbackBuiltIn) {
               loadRpmAvatarForRig(rig, fallbackBuiltIn, appearance);
             } else {
@@ -2821,10 +2821,13 @@ export const VirtualOffice3D: React.FC<VirtualOffice3DProps> = ({
           emp.bodyGender === 'F' ||
           emp.id === 'customer_support_sales' ||
           emp.id === 'whatsapp_quote_specialist';
-        const defaultGlb = isFemaleDefault ? '/avatars/brunette.glb' : '/avatars/avatarsdk.glb';
+        const defaultGlb = '/avatars/avatarsdk.glb';
+        const rawAvatarGlb = emp.avatarGlbUrl?.trim() || '';
         const desiredGlb =
-          emp.avatarGlbUrl && /^(\/avatars\/|https?:\/\/|blob:)/i.test(emp.avatarGlbUrl.trim())
-            ? emp.avatarGlbUrl.trim()
+          rawAvatarGlb &&
+          !rawAvatarGlb.includes('brunette.glb') &&
+          /^(\/avatars\/|https?:\/\/|blob:)/i.test(rawAvatarGlb)
+            ? rawAvatarGlb
             : defaultGlb;
 
         loadRpmAvatarForRig(rig, desiredGlb, {
@@ -2843,7 +2846,7 @@ export const VirtualOffice3D: React.FC<VirtualOffice3DProps> = ({
           lipColor: emp.lipColor,
           showGlasses: emp.showGlasses,
           showEarrings: emp.showEarrings,
-          isFemale: isFemaleDefault || desiredGlb.includes('brunette.glb'),
+          isFemale: isFemaleDefault,
         });
 
         // Load real face portrait image for the floating 3D nameplate badge

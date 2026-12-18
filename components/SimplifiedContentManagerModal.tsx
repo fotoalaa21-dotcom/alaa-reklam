@@ -124,7 +124,7 @@ export const SimplifiedContentManagerModal: React.FC<SimplifiedContentManagerMod
     setIsSubmitting(true);
 
     try {
-      let finalImageUrl = imagePreview || 'https://images.unsplash.com/photo-1562654501-a0ccc0fc3fb1?auto=format&fit=crop&w=800&q=80';
+      let finalImageUrl = imagePreview || 'https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/v1796471151/alaa_reklam/catalog/categories/prod_tabela_signage.jpg';
 
       // Upload base64 image if user uploaded a file
       if (imagePreview.startsWith('data:image')) {

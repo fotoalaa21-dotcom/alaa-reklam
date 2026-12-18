@@ -23,9 +23,11 @@ import {
   collection as webCollection,
   getDocs as webGetDocs
 } from "firebase/firestore";
-import { recalculateOrderSecurity } from "./utils/priceSecurity";
+import { recalculateOrderSecurity, UnknownProductError } from "./utils/priceSecurity";
+import { DEFAULT_COMMERCIAL_SETTINGS, normalizeCommercialSettings } from "./utils/commercialDefaults";
 import { sanitizeDataForAI, checkAndIncrementAIQuota, checkAndIncrementAIQuotaAsync, bindAIQuotaFirestore, withAITimeout, recordAIUsage, getAIMetrics } from "./utils/aiSecurity";
-import { getEnabledValidBankAccounts, sanitizePublicSettings, SECRET_KEY_NAMES } from "./utils/paymentSecurity";
+import { getEnabledValidBankAccounts, isWesternUnionReady, sanitizePublicSettings, SECRET_KEY_NAMES } from "./utils/paymentSecurity";
+import { extractPrivateFinancialFields, SENSITIVE_PRODUCT_FINANCIAL_KEYS } from "./utils/productFinancialIsolation";
 import {
   isStaffUploadPrivileged,
   validateBase64DataUriUpload,
@@ -35,8 +37,45 @@ import {
   resolveSafeEmailOrigin,
   sanitizeHttpsAttachmentUrl,
   sanitizeTrustedAttachmentUrl,
-  escapeHtmlSafe as escapeHtmlUtil
+  escapeHtmlSafe as escapeHtmlUtil,
+  FINANCIAL_ORDER_ROLES,
+  MANUAL_REFUND_SUCCESS_MESSAGE,
+  isProtectedStaffRole,
+  getAllowedRolesForSheetsExport,
+  calculateEarnedLoyaltyPoints,
+  computeLoyaltyPointsToAwardOnPaid,
+  computeLoyaltyPointsToRevokeOnRefund,
+  computeInventoryRestockMap,
+  authorizeIdempotentOrderReplay,
+  ORDER_READ_ROLES_SET,
+  isOrderReadRole,
+  authorizeOrderTrackRead,
+  executeSpinWheelWithLock,
+  verifyTelegramOrderLookupAccess,
+  normalizeLast9PhoneDigits,
+  normalizeOrderLast4,
+  ADMIN_FINGERPRINT_TTL_MS,
+  computeAdminFingerprintHash,
+  buildAdminFingerprintDocId,
+  isAdminFingerprintExpired,
+  formatSuperAdminNewFingerprintTelegramMessage,
+  formatAdminPrivilegedActionTelegramMessage,
+  normalizeClientIp,
+  isValidFirestoreDocId,
+  isValidEmailAddress,
+  sanitizeOrderDesignUrl,
+  canStartPaymentForOrder,
+  canWebhookTransitionOrderPayment,
+  COUPON_UNIFORM_INVALID_RESPONSE,
+  checkTelegramVerifyRateLimit,
+  recordTelegramVerifyFailure,
+  resetTelegramVerifyFailures
 } from "./utils/serverSecurity";
+import {
+  MAX_ATTACHMENT_BYTES,
+  validateCheckoutPhone,
+  validateCheckoutAddress,
+} from "./utils/uploadAndCheckoutValidation";
 import {
   PRODUCT_EXACT_PHOTOS_BY_ID,
   PRODUCT_ALAA_HOUSE_PHOTOS_BY_ID,
@@ -231,6 +270,9 @@ async function mirrorServerErrorToSystemLogs(entry: {
 
 // 🛡️ Authoritative Admin SDK Document Writer (No Web SDK write fallback — returns true/false explicitly)
 async function saveDocReliable(collectionName: string, docId: string, data: any, options?: { merge?: boolean }): Promise<boolean> {
+  if (Date.now() < serverFirestoreQuotaCooldownUntil) {
+    return false;
+  }
   const cleanData = cleanUndefined(data);
   try {
     if (options?.merge) {
@@ -240,6 +282,10 @@ async function saveDocReliable(collectionName: string, docId: string, data: any,
     }
     return true;
   } catch (adminErr: any) {
+    if (isServerFirestoreQuotaError(adminErr)) {
+      activateServerFirestoreQuotaCooldown(adminErr);
+      return false;
+    }
     const errMsg = String(adminErr?.message || adminErr || 'Unknown Firestore write error');
     const errCode = adminErr?.code !== undefined ? String(adminErr.code) : undefined;
     console.warn(`⚠️ [saveDocReliable] Failed writing ${collectionName}/${docId}:`, errCode || errMsg);
@@ -263,10 +309,17 @@ async function saveDocReliable(collectionName: string, docId: string, data: any,
 
 // 🛡️ Firestore Document Reader (Admin SDK primary; Web SDK fallback restricted strictly to public collections)
 async function getDocReliable(collectionName: string, docId: string): Promise<{ exists: boolean; data: () => any } | null> {
+  if (Date.now() < serverFirestoreQuotaCooldownUntil) {
+    return null;
+  }
   try {
     const snap = await adminDb.collection(collectionName).doc(docId).get();
     return snap;
   } catch (adminErr: any) {
+    if (isServerFirestoreQuotaError(adminErr)) {
+      activateServerFirestoreQuotaCooldown(adminErr);
+      return null;
+    }
     const errMsg = String(adminErr?.message || adminErr || 'Unknown Firestore read error');
     const errCode = adminErr?.code !== undefined ? String(adminErr.code) : undefined;
     observabilityStore.recordServerOrFirebaseError({
@@ -300,11 +353,18 @@ async function getDocReliable(collectionName: string, docId: string): Promise<{ 
 
 // 🛡️ Authoritative Admin SDK Document Adder (No Web SDK write fallback — returns { id } or null)
 async function addDocReliable(collectionName: string, data: any): Promise<{ id: string } | null> {
+  if (Date.now() < serverFirestoreQuotaCooldownUntil) {
+    return null;
+  }
   const cleanData = cleanUndefined(data);
   try {
     const docRef = await adminDb.collection(collectionName).add(cleanData);
     return { id: docRef.id };
   } catch (adminErr: any) {
+    if (isServerFirestoreQuotaError(adminErr)) {
+      activateServerFirestoreQuotaCooldown(adminErr);
+      return null;
+    }
     const errMsg = String(adminErr?.message || adminErr || 'Unknown Firestore add error');
     const errCode = adminErr?.code !== undefined ? String(adminErr.code) : undefined;
     console.warn(`⚠️ [addDocReliable] Failed adding doc to ${collectionName}:`, errCode || errMsg);
@@ -395,6 +455,16 @@ function isServerFirestoreQuotaError(err: any): boolean {
   );
 }
 
+function activateServerFirestoreQuotaCooldown(err: any): void {
+  serverFirestoreQuotaCooldownUntil = Date.now() + 30 * 60 * 1000;
+  if (!serverFirestoreQuotaLoggedOnce) {
+    serverFirestoreQuotaLoggedOnce = true;
+    const errCode = err?.code !== undefined ? String(err.code) : 'RESOURCE_EXHAUSTED';
+    console.info("ℹ️ [Firestore Quota] Daily free read/write quota reached; pausing server Firestore reads for 30m and serving fallback/cached data.");
+    logStructured('info', 'FIREBASE_QUOTA_COOLDOWN_ACTIVE', { code: errCode, cooldownMinutes: 30 });
+  }
+}
+
 async function safeAdminDb<T>(fn: () => Promise<T>): Promise<T | null> {
   if (Date.now() < serverFirestoreQuotaCooldownUntil) {
     return null;
@@ -419,19 +489,7 @@ async function safeAdminDb<T>(fn: () => Promise<T>): Promise<T | null> {
       return null;
     }
     if (isServerFirestoreQuotaError(err)) {
-      serverFirestoreQuotaCooldownUntil = Date.now() + 10 * 60 * 1000;
-      if (!serverFirestoreQuotaLoggedOnce) {
-        serverFirestoreQuotaLoggedOnce = true;
-        console.info("ℹ️ [Firestore Quota] Daily free read/write quota reached; pausing server Firestore reads for 10m and serving fallback/cached data.");
-        observabilityStore.recordServerOrFirebaseError({
-          source: 'firebase_admin',
-          message: `Firestore quota exceeded: ${errMsg}`,
-          route: '/firestore/quota',
-          code: errCode || 'RESOURCE_EXHAUSTED',
-          severity: 'warn',
-        });
-        logStructured('warn', 'FIREBASE_QUOTA_EXHAUSTED', { code: errCode, error: errMsg.slice(0, 300) });
-      }
+      activateServerFirestoreQuotaCooldown(err);
       return null;
     }
     console.warn("⚠️ [safeAdminDb] Operation failed:", errMsg);
@@ -486,6 +544,8 @@ function getFriendlyServerErrorMessage(err: any, fallbackMsg: string = "حدث �
 interface IdempotencyRecord {
   order: any;
   orderId: string;
+  userId?: string | null;
+  guestSessionId?: string | null;
   timestamp: number;
 }
 const idempotencyStore = new Map<string, IdempotencyRecord>();
@@ -558,30 +618,32 @@ async function loadFirestoreVaultCached(): Promise<Record<string, string>> {
     return secretsCache.data;
   }
 
-  if (firestoreSecretsUnavailableUntil > now) {
+  if (firestoreSecretsUnavailableUntil > now || now < serverFirestoreQuotaCooldownUntil) {
     return runtimeVaultMemory;
   }
 
   const merged: Record<string, string> = {};
   try {
-    // Legacy read-only fallback underneath primary vault (migration compatibility)
-    const legacySnap = await safeAdminDb(() => adminDb.collection("private_config").doc("api_keys").get());
-    if (legacySnap && legacySnap.exists) {
-      const legacyData = legacySnap.data() || {};
-      for (const [k, v] of Object.entries(legacyData)) {
-        if (!VAULT_META_KEYS.has(k) && isUsableSecretValue(k, v)) {
-          merged[k] = v.trim();
-        }
-      }
-    }
-
-    // Primary Single Source of Truth: settings/api_vault (always overrides legacy docs)
+    // Primary Single Source of Truth: settings/api_vault (read first to avoid extra legacy read)
     const vaultSnap = await safeAdminDb(() => adminDb.collection("settings").doc("api_vault").get());
     if (vaultSnap && vaultSnap.exists) {
       const vaultData = vaultSnap.data() || {};
       for (const [k, v] of Object.entries(vaultData)) {
         if (!VAULT_META_KEYS.has(k) && isUsableSecretValue(k, v)) {
           merged[k] = v.trim();
+        }
+      }
+    }
+
+    // Legacy read-only fallback ONLY if primary vault had no keys and quota cooldown is not active
+    if (Object.keys(merged).length === 0 && Date.now() >= serverFirestoreQuotaCooldownUntil) {
+      const legacySnap = await safeAdminDb(() => adminDb.collection("private_config").doc("api_keys").get());
+      if (legacySnap && legacySnap.exists) {
+        const legacyData = legacySnap.data() || {};
+        for (const [k, v] of Object.entries(legacyData)) {
+          if (!VAULT_META_KEYS.has(k) && isUsableSecretValue(k, v)) {
+            merged[k] = v.trim();
+          }
         }
       }
     }
@@ -710,10 +772,14 @@ async function startServer() {
       process.env.NODE_ENV === 'production' &&
       /\bbr\b/.test(acceptEncoding) &&
       (req.method === 'GET' || req.method === 'HEAD') &&
-      /\.(js|css|svg|json|html|txt|xml)$/i.test(req.path)
+      /\.(js|css|svg|json|html|txt|xml)$/i.test(req.path) &&
+      !req.path.includes('..') &&
+      !req.path.includes('\0')
     ) {
-      const candidateBrPath = path.join(process.cwd(), 'dist', req.path + '.br');
-      if (fs.existsSync(candidateBrPath)) {
+      const distRoot = path.resolve(process.cwd(), 'dist');
+      const relativeReqPath = req.path.replace(/^\/+/, '');
+      const candidateBrPath = path.resolve(distRoot, relativeReqPath + '.br');
+      if (candidateBrPath.startsWith(distRoot + path.sep) && fs.existsSync(candidateBrPath)) {
         const ext = path.extname(req.path).toLowerCase();
         const mimeMap: Record<string, string> = {
           '.js': 'application/javascript; charset=utf-8',
@@ -731,7 +797,10 @@ async function startServer() {
         if (req.path.startsWith('/assets/')) {
           res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
         }
-        req.url = req.url + '.br';
+        const qIdx = req.url.indexOf('?');
+        req.url = qIdx >= 0
+          ? `${req.url.slice(0, qIdx)}.br${req.url.slice(qIdx)}`
+          : `${req.url}.br`;
       }
     }
     next();
@@ -1160,7 +1229,10 @@ async function startServer() {
     '/api/ai/full-product-generate',
     '/api/ai/enhance-product-field',
     '/api/ai/generate-catalog-photos',
-    '/api/admin/ai-featured-advisor'
+    '/api/admin/ai-featured-advisor',
+    '/api/admin/ai-badges-advisor',
+    '/api/admin/ai-bundles-advisor',
+    '/api/admin/ai-category-tree-advisor'
   ]);
 
   app.use(async (req, res, next) => {
@@ -1267,7 +1339,7 @@ async function startServer() {
         })(req, res, next);
       }
 
-      const limit = MEDIUM_PAYLOAD_PATHS.has(req.path) ? '250kb' : '100kb';
+      const limit = MEDIUM_PAYLOAD_PATHS.has(req.path) ? '500kb' : '100kb';
       return express.json({
         limit,
         verify: (req: any, _res: any, buf: Buffer) => {
@@ -1351,6 +1423,109 @@ async function startServer() {
 
   const WRITE_HTTP_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 
+  const knownAdminFingerprintsCache = new Map<string, number>();
+  const inFlightFingerprintChecks = new Set<string>();
+  let lastFingerprintPruneAtMs = 0;
+
+  async function pruneExpiredAdminFingerprints(nowMs: number): Promise<void> {
+    if (!adminDb || nowMs < serverFirestoreQuotaCooldownUntil) return;
+    if (nowMs - lastFingerprintPruneAtMs < 6 * 60 * 60 * 1000) return;
+    lastFingerprintPruneAtMs = nowMs;
+    try {
+      const cutoffMs = nowMs - ADMIN_FINGERPRINT_TTL_MS;
+      const expiredSnap = await adminDb
+        .collection("admin_login_fingerprints")
+        .where("lastSeenMs", "<", cutoffMs)
+        .limit(50)
+        .get();
+      if (!expiredSnap.empty) {
+        const batch = adminDb.batch();
+        expiredSnap.docs.forEach((d) => batch.delete(d.ref));
+        await batch.commit();
+      }
+    } catch {
+      // Non-fatal cleanup
+    }
+  }
+
+  function trackAndAlertSuperAdminFingerprint(
+    req: express.Request,
+    decoded: any,
+    userRole: string | null
+  ): void {
+    if (userRole !== 'super_admin' || !decoded?.uid || !adminDb) return;
+    const nowMs = Date.now();
+    if (nowMs < serverFirestoreQuotaCooldownUntil) return;
+
+    const ip = normalizeClientIp(req.ip || req.socket?.remoteAddress);
+    const ua = String(req.headers['user-agent'] || '').trim().slice(0, 300) || 'unknown';
+    const fpHash = computeAdminFingerprintHash(ip, ua);
+    const uid = String(decoded.uid);
+    const docId = buildAdminFingerprintDocId(uid, fpHash);
+
+    const cachedUntil = knownAdminFingerprintsCache.get(docId);
+    if (cachedUntil && cachedUntil > nowMs) {
+      return;
+    }
+    if (inFlightFingerprintChecks.has(docId)) {
+      return;
+    }
+    inFlightFingerprintChecks.add(docId);
+
+    void (async () => {
+      try {
+        const docRef = adminDb.collection("admin_login_fingerprints").doc(docId);
+        const snap = await docRef.get();
+        const nowIso = new Date(nowMs).toISOString();
+        const prevLastSeenMs = snap.exists ? Number(snap.data()?.lastSeenMs || 0) : 0;
+        const isNewOrExpired = !snap.exists || isAdminFingerprintExpired(prevLastSeenMs, nowMs);
+
+        if (isNewOrExpired) {
+          await docRef.set({
+            uid,
+            fingerprintHash: fpHash,
+            firstSeenAt: nowIso,
+            lastSeenAt: nowIso,
+            lastSeenMs: nowMs,
+            expiresAtMs: nowMs + ADMIN_FINGERPRINT_TTL_MS,
+          });
+          void sendAdminTelegramAlert(
+            formatSuperAdminNewFingerprintTelegramMessage({
+              email: typeof decoded.email === 'string' ? decoded.email : undefined,
+              uid,
+              ip,
+              userAgent: ua,
+              route: req.path || '/',
+              timestamp: nowIso,
+            }),
+            `super-admin-fp-${docId.slice(0, 16)}`
+          ).catch(() => {});
+        } else if (nowMs - prevLastSeenMs > 12 * 60 * 60 * 1000) {
+          await docRef.set(
+            {
+              lastSeenAt: nowIso,
+              lastSeenMs: nowMs,
+              expiresAtMs: nowMs + ADMIN_FINGERPRINT_TTL_MS,
+            },
+            { merge: true }
+          );
+        }
+
+        if (knownAdminFingerprintsCache.size > 500) {
+          knownAdminFingerprintsCache.clear();
+        }
+        knownAdminFingerprintsCache.set(docId, nowMs + 60 * 60 * 1000);
+        void pruneExpiredAdminFingerprints(nowMs).catch(() => {});
+      } catch (err: any) {
+        if (isServerFirestoreQuotaError(err)) {
+          serverFirestoreQuotaCooldownUntil = Date.now() + 10 * 60 * 1000;
+        }
+      } finally {
+        inFlightFingerprintChecks.delete(docId);
+      }
+    })();
+  }
+
   // 🛡️ Middleware: Enforces that the request has a valid Bearer token with staff/admin role claim
   const requireAdmin = async (req: express.Request, res: express.Response, next: express.NextFunction) => {
     const authHeader = req.headers.authorization || '';
@@ -1369,6 +1544,8 @@ async function startServer() {
       if (userRole === 'viewer' && WRITE_HTTP_METHODS.has(req.method.toUpperCase())) {
         return res.status(403).json({ error: "تم رفض الوصول: دور المشاهد (viewer) للعرض فقط ولا يملك صلاحية التعديل أو الحذف." });
       }
+
+      trackAndAlertSuperAdminFingerprint(req, decoded, userRole);
 
       (req as any).user = {
         ...decoded,
@@ -1395,6 +1572,8 @@ async function startServer() {
       if (userRole !== 'super_admin') {
         return res.status(403).json({ error: "تم رفض الوصول: يتطلب صلاحيات المدير العام (Super Admin)." });
       }
+
+      trackAndAlertSuperAdminFingerprint(req, decoded, userRole);
 
       (req as any).user = {
         ...decoded,
@@ -1429,6 +1608,8 @@ async function startServer() {
           });
         }
 
+        trackAndAlertSuperAdminFingerprint(req, decoded, userRole);
+
         (req as any).user = {
           ...decoded,
           role: userRole,
@@ -1450,6 +1631,10 @@ async function startServer() {
     }
     try {
       const decoded = await adminAuth.verifyIdToken(idToken);
+      const claimRole = resolveUserRole(decoded);
+      if (claimRole === 'super_admin') {
+        trackAndAlertSuperAdminFingerprint(req, decoded, 'super_admin');
+      }
       (req as any).user = decoded;
       next();
     } catch (err: any) {
@@ -1477,6 +1662,7 @@ async function startServer() {
         res.status(403).json({ error: "Forbidden. Viewer role is read-only." });
         return false;
       }
+      trackAndAlertSuperAdminFingerprint(req, decoded, userRole);
       (req as any).user = {
         ...decoded,
         role: userRole,
@@ -1489,17 +1675,21 @@ async function startServer() {
     }
   }
 
-  // Health check endpoint (includes lightweight Firestore Admin SDK read check without sensitive details)
+  // Health check endpoint (returns 200 when healthy, 503 when Firestore is unavailable; zero secrets/paths/raw errors)
   app.get("/api/health", async (_req, res) => {
     let firestore: "ok" | "denied" = "denied";
     try {
-      await adminDb.collection("site_config").limit(1).get();
+      await Promise.race([
+        adminDb.collection("site_config").limit(1).get(),
+        new Promise<never>((_, reject) => setTimeout(() => reject(new Error("health_timeout")), 2500)),
+      ]);
       firestore = "ok";
     } catch {
       firestore = "denied";
     }
-    res.json({
-      status: "ok",
+    const isHealthy = firestore === "ok";
+    return res.status(isHealthy ? 200 : 503).json({
+      status: isHealthy ? "ok" : "degraded",
       firestore,
       uptimeSec: Math.round(process.uptime()),
       release: RELEASE_VERSION,
@@ -1617,6 +1807,10 @@ async function startServer() {
       }
 
       const contactPhone = msg?.contact?.phone_number ? String(msg.contact.phone_number).trim() : '';
+      const isVerifiedOwnContact = Boolean(
+        contactPhone &&
+        (!msg?.contact?.user_id || String(msg.contact.user_id) === String(msg?.from?.id || chatId))
+      );
       const rawText = String(msg?.text ?? callbackQuery?.data ?? '').trim().slice(0, 800);
       if (!rawText && !contactPhone) return;
 
@@ -1653,12 +1847,15 @@ async function startServer() {
         .toLowerCase();
       autoSyncCustomerDeviceLang(chatId, deviceLanguageCode, rawText);
       const session = getCustomerSession(chatId, deviceLanguageCode);
+      if (isVerifiedOwnContact) {
+        session.verifiedTelegramPhone = contactPhone;
+      }
       const isNewCustomerFirstSeen = !getTelegramRegisteredUsers().some((u) => u.chatId === chatId);
       const registeredRecord = upsertTelegramRegisteredUser({
         chatId,
         name: senderName,
         username: senderUsername,
-        phone: contactPhone || undefined,
+        phone: isVerifiedOwnContact ? contactPhone : undefined,
         lang: session.lang,
         primaryAdminChatId,
       });
@@ -1941,6 +2138,8 @@ async function startServer() {
       // 6. Order Tracking (`CMD_TRACK`)
       if (rawText === 'CMD_TRACK' || /^\/track$/i.test(rawText)) {
         session.mode = 'awaiting_track';
+        session.pendingTrackPhone = undefined;
+        session.pendingTrackOrderId = undefined;
         await dispatchTelegramMessage({
           botToken,
           chatId,
@@ -1948,16 +2147,16 @@ async function startServer() {
             session.lang === 'tr'
               ? [
                   `📦 <b>Sipariş Takibi ve Canlı Bildirimler</b>`,
-                  `Lütfen <b>Sipariş Numaranızı</b> (Örn: <code>ORD-...</code>) veya sipariş verirken kullandığınız <b>Telefon Numaranızı</b> (Örn: <code>0536...</code>) gönderin:`,
+                  `Lütfen güvenlik doğrulaması için <b>Telefon Numaranızla birlikte Sipariş Kodunuzun son 4 hanesini</b> gönderin (Örn: <code>0536... 1234</code> veya <code>ORD-...</code>):`,
                 ].join('\n')
               : session.lang === 'en'
               ? [
                   `📦 <b>Order Status Tracking & Live Alerts</b>`,
-                  `Please send your <b>Order ID</b> (e.g., <code>ORD-...</code>) or the <b>Phone Number</b> used when placing the order:`,
+                  `For account security, please send your <b>Phone Number followed by the last 4 digits of your Order ID</b> (e.g., <code>0536... 1234</code> or <code>ORD-...</code>):`,
                 ].join('\n')
               : [
                   `📦 <b>تتبع حالة الطلب وتفعيل الإشعارات الفورية:</b>`,
-                  `أرسل الآن <b>رقم طلبك</b> (مثال: <code>ORD-...</code>) أو <b>رقم الجوال</b> المسجل في الطلب (مثال: <code>0536...</code>)، وسأعرض لك مرحلة الطلب الحالية وأربطه بحسابك تلقائياً!`,
+                  `لحماية خصوصية طلبك، أرسل <b>رقم الجوال المسجل مع آخر 4 أرقام من رقم الطلب</b> (مثال: <code>0536... 1234</code>) أو أرسل <b>رقم الطلب</b> وسنطلب منك التحقق السريع.`,
                 ].join('\n'),
           replyMarkup: {
             inline_keyboard: [[{ text: session.lang === 'tr' ? '🏠 Ana Menü' : session.lang === 'en' ? '🏠 Main Menu' : '🏠 القائمة الرئيسية', callback_data: 'CMD_MENU' }]],
@@ -2156,12 +2355,33 @@ async function startServer() {
         return;
       }
 
-      // 10. Check if message looks like an Order ID or Phone Number for instant order tracking
+      if (session.mode === 'awaiting_track_verify_last4' && session.pendingTrackPhone) {
+        const pendingPhone = session.pendingTrackPhone;
+        session.pendingTrackPhone = undefined;
+        session.mode = 'idle';
+        await lookupAndBindCustomerOrderOnTelegram(botToken, chatId, `${pendingPhone} ${rawText}`);
+        return;
+      }
+
+      if (session.mode === 'awaiting_track_verify_phone' && session.pendingTrackOrderId) {
+        const pendingOrderId = session.pendingTrackOrderId;
+        session.pendingTrackOrderId = undefined;
+        session.mode = 'idle';
+        const phoneToVerify = isVerifiedOwnContact ? contactPhone : rawText;
+        await lookupAndBindCustomerOrderOnTelegram(botToken, chatId, `${pendingOrderId} ${phoneToVerify}`);
+        return;
+      }
+
+      // 10. Check if message looks like an Order ID or Phone Number (+ optional last-4) for order tracking
       const cleanedDigits = rawText.replace(/\D/g, '');
       const looksLikeOrderId = /^(#?ORD[-_A-Z0-9]{3,32}|#[A-Z0-9_-]{4,24})$/i.test(rawText);
       const looksLikePhone = cleanedDigits.length >= 9 && cleanedDigits.length <= 15 && /^[\d+\s()-]+$/.test(rawText);
+      const looksLikePhoneWithCode =
+        cleanedDigits.length >= 13 &&
+        /^[\d+\s()#A-Za-z-]+$/.test(rawText) &&
+        Boolean(rawText.match(/\d{9,}/));
 
-      if (looksLikeOrderId || looksLikePhone) {
+      if (looksLikeOrderId || looksLikePhone || looksLikePhoneWithCode) {
         const found = await lookupAndBindCustomerOrderOnTelegram(botToken, chatId, rawText);
         if (found) return;
       }
@@ -2293,20 +2513,75 @@ async function startServer() {
   ): Promise<boolean> {
     try {
       const normalized = queryText.replace(/^#/, '').trim();
-      const digitsOnly = normalized.replace(/\D/g, '');
+      const tokens = normalized.split(/[\s,;]+/).filter(Boolean);
+
+      let providedOrderId = '';
+      let providedPhone = '';
+      let providedLast4 = '';
+
+      for (const tok of tokens) {
+        const cleanTok = tok.replace(/^#/, '');
+        const tokDigits = cleanTok.replace(/\D/g, '');
+        if (/^ORD[-_A-Z0-9]{3,32}$/i.test(cleanTok) || (tokens.length === 1 && !/^\d{9,15}$/.test(tokDigits) && cleanTok.length >= 5)) {
+          providedOrderId = cleanTok;
+        } else if (tokDigits.length >= 9 && tokDigits.length <= 15 && /^[\d+()-]+$/.test(cleanTok)) {
+          providedPhone = tokDigits;
+        } else if (cleanTok.length >= 4 && cleanTok.length <= 8) {
+          providedLast4 = cleanTok;
+        }
+      }
+
+      // Single phone+last4 without spaces fallback (only if not standard 10-12 digit phone)
+      if (!providedPhone && !providedOrderId) {
+        const digitsOnly = normalized.replace(/\D/g, '');
+        if (digitsOnly.length >= 9 && digitsOnly.length <= 15) {
+          providedPhone = digitsOnly;
+        } else if (normalized.length >= 3) {
+          providedOrderId = normalized;
+        }
+      }
+
+      const providedPhoneLast9 = normalizeLast9PhoneDigits(providedPhone);
+      const providedOrderLast4 = normalizeOrderLast4(providedLast4 || providedOrderId);
+
+      const session = getCustomerSession(chatId);
+      const primaryAdminChatId =
+        (await getSecret('TELEGRAM_CHAT_ID')) || process.env.TELEGRAM_CHAT_ID || '';
+      const isStaff = isAuthorizedStaffOrAdmin(chatId, primaryAdminChatId);
+      const mainMenuMarkup = buildMainMenuKeyboard(session.lang, isStaff);
+
+      if (!isStaff) {
+        const rateCheck = checkTelegramVerifyRateLimit(chatId);
+        if (!rateCheck.allowed) {
+          await dispatchTelegramMessage({
+            botToken,
+            chatId,
+            htmlMessage:
+              session.lang === 'tr'
+                ? `⏳ Çok fazla hatalı doğrulama denemesi. Lütfen ${Math.ceil(rateCheck.retryAfterSec / 60)} dakika sonra tekrar deneyin.`
+                : session.lang === 'en'
+                ? `⏳ Too many verification attempts. Please try again in ${Math.ceil(rateCheck.retryAfterSec / 60)} minute(s).`
+                : `⏳ تم تجاوز الحد المسموح لمحاولات التحقق. يرجى الانتظار ${Math.ceil(rateCheck.retryAfterSec / 60)} دقيقة والمحاولة لاحقاً.`,
+            replyMarkup: mainMenuMarkup,
+          });
+          return true;
+        }
+      }
+
       let matchedOrder: any = null;
       let matchedDocRef: any = null;
+      let phoneOnlyMatchedOrder: any = null;
 
-      // 1. Direct lookup by order ID
-      if (normalized.length >= 3) {
-        const directSnap = await safeAdminDb(() => adminDb.collection("orders").doc(normalized).get());
+      // 1. Direct lookup by full Order ID if provided (strict Firestore doc ID validation)
+      if (providedOrderId && providedOrderId.length >= 3 && isValidFirestoreDocId(providedOrderId)) {
+        const directSnap = await safeAdminDb(() => adminDb.collection("orders").doc(providedOrderId).get());
         if (directSnap && directSnap.exists) {
           matchedOrder = { id: directSnap.id, ...directSnap.data() };
           matchedDocRef = directSnap.ref;
         }
       }
 
-      // 2. Fallback: lookup recent orders matching order ID prefix or customer phone digits
+      // 2. Scoped scan of recent orders matching Order ID OR Phone (+ optional last4)
       if (!matchedOrder) {
         const recentSnap = await safeAdminDb(() =>
           adminDb.collection("orders").orderBy("date", "desc").limit(80).get()
@@ -2316,52 +2591,132 @@ async function startServer() {
             if (matchedOrder) return;
             const data = docSnap.data() || {};
             const idStr = String(data.id || docSnap.id);
-            const phoneDigits = String(data.customerPhone || '').replace(/\D/g, '');
-            const idMatch = idStr.toLowerCase() === normalized.toLowerCase();
-            const phoneMatch =
-              digitsOnly.length >= 9 &&
-              phoneDigits.length >= 9 &&
-              (phoneDigits.endsWith(digitsOnly.slice(-9)) || digitsOnly.endsWith(phoneDigits.slice(-9)));
-            if (idMatch || phoneMatch) {
+            const docPhoneLast9 = normalizeLast9PhoneDigits(data.customerPhone);
+            const docLast4 = normalizeOrderLast4(idStr);
+
+            const idMatch = Boolean(providedOrderId && idStr.toLowerCase() === providedOrderId.toLowerCase());
+            const phoneMatch = Boolean(providedPhoneLast9 && docPhoneLast9 && docPhoneLast9 === providedPhoneLast9);
+
+            if (idMatch) {
               matchedOrder = { id: idStr, ...data };
               matchedDocRef = docSnap.ref;
+              return;
+            }
+
+            if (phoneMatch) {
+              // Exact match if caller also supplied matching last 4 OR order is already bound to this Telegram chatId
+              if (
+                String(data.customerTelegramChatId || '') === String(chatId) ||
+                (providedOrderLast4 && docLast4 === providedOrderLast4) ||
+                (session.verifiedTelegramPhone && normalizeLast9PhoneDigits(session.verifiedTelegramPhone) === docPhoneLast9)
+              ) {
+                matchedOrder = { id: idStr, ...data };
+                matchedDocRef = docSnap.ref;
+              } else if (!phoneOnlyMatchedOrder) {
+                phoneOnlyMatchedOrder = { id: idStr, ...data };
+              }
             }
           });
         }
       }
 
-      const session = getCustomerSession(chatId);
-      const primaryAdminChatId =
-        (await getSecret('TELEGRAM_CHAT_ID')) || process.env.TELEGRAM_CHAT_ID || '';
-      const isStaff = isAuthorizedStaffOrAdmin(chatId, primaryAdminChatId);
-      const mainMenuMarkup = buildMainMenuKeyboard(session.lang, isStaff);
-
-      if (!matchedOrder) {
+      const candidateOrder = matchedOrder || phoneOnlyMatchedOrder;
+      if (!candidateOrder) {
+        if (!isStaff) {
+          recordTelegramVerifyFailure(chatId);
+        }
         await dispatchTelegramMessage({
           botToken,
           chatId,
           htmlMessage:
             session.lang === 'tr'
               ? [
-                  `🔍 <code>${escapeTelegramHtml(queryText)}</code> ile eşleşen bir sipariş bulunamadı.`,
-                  `Lütfen <b>Sipariş Numaranızı</b> (Örn: <code>ORD-...</code>) veya sipariş verirken kullandığınız <b>Telefon Numaranızı</b> kontrol edip tekrar gönderin.`,
+                  `🔍 Eşleşen bir sipariş bulunamadı.`,
+                  `Lütfen <b>Telefon Numaranızı + Sipariş Kodunun son 4 hanesini</b> (Örn: <code>0536... 1234</code>) kontrol edip tekrar gönderin.`,
                 ].join('\n')
               : session.lang === 'en'
               ? [
-                  `🔍 No order found matching <code>${escapeTelegramHtml(queryText)}</code>.`,
-                  `Please double-check your <b>Order ID</b> (e.g., <code>ORD-...</code>) or the <b>Phone Number</b> registered with the order.`,
+                  `🔍 No matching order found.`,
+                  `Please double-check your <b>Phone Number + last 4 digits of Order ID</b> (e.g., <code>0536... 1234</code>).`,
                 ].join('\n')
               : [
-                  `🔍 لم نتمكن من العثور على طلب مطابق لـ <code>${escapeTelegramHtml(queryText)}</code>.`,
-                  `تأكد من كتابة <b>رقم الطلب</b> بشكل صحيح (مثل <code>ORD-...</code>) أو إرسال <b>رقم الجوال</b> المسجل في الطلب.`,
+                  `🔍 لم نتمكن من العثور على طلب مطابق.`,
+                  `تأكد من إرسال <b>رقم الجوال المسجل + آخر 4 أرقام من رقم الطلب</b> (مثال: <code>0536... 1234</code>).`,
                 ].join('\n'),
           replyMarkup: mainMenuMarkup,
         });
         return true;
       }
 
-      // Bind customer's Telegram chat_id to the order so future status changes push automatically
-      if (matchedDocRef) {
+      // Enforce Telegram account binding or additional ownership verification before displaying or binding
+      const verification = verifyTelegramOrderLookupAccess({
+        orderId: candidateOrder.id,
+        orderPhone: candidateOrder.customerPhone,
+        boundChatId: candidateOrder.customerTelegramChatId,
+        callerChatId: chatId,
+        isStaff,
+        verifiedContactPhone: session.verifiedTelegramPhone,
+        providedPhone,
+        providedOrderLast4: providedLast4,
+        providedFullOrderId: providedOrderId,
+      });
+
+      if (!verification.authorized) {
+        if (providedPhoneLast9 && !providedOrderLast4) {
+          session.mode = 'awaiting_track_verify_last4';
+          session.pendingTrackPhone = providedPhone;
+          await dispatchTelegramMessage({
+            botToken,
+            chatId,
+            htmlMessage:
+              session.lang === 'tr'
+                ? `🔐 <b>Güvenlik Doğrulaması:</b> Sipariş durumunu görmek için lütfen sipariş numaranızın <b>son 4 hanesini</b> gönderin (Örn: <code>1234</code>):`
+                : session.lang === 'en'
+                ? `🔐 <b>Security Verification:</b> Please send the <b>last 4 characters/digits of your Order ID</b> (e.g., <code>1234</code>) to verify ownership:`
+                : `🔐 <b>تحقق من الملكية:</b> لحماية بيانات الطلب، يرجى إرسال <b>آخر 4 أرقام أو أحرف من رقم الطلب</b> (مثال: <code>1234</code>) للمتابعة:`,
+            replyMarkup: mainMenuMarkup,
+          });
+          return true;
+        }
+
+        if (providedOrderId && !providedPhoneLast9) {
+          session.mode = 'awaiting_track_verify_phone';
+          session.pendingTrackOrderId = candidateOrder.id;
+          await dispatchTelegramMessage({
+            botToken,
+            chatId,
+            htmlMessage:
+              session.lang === 'tr'
+                ? `🔐 <b>Güvenlik Doğrulaması:</b> Lütfen bu siparişte kayıtlı <b>telefon numaranızı</b> gönderin:`
+                : session.lang === 'en'
+                ? `🔐 <b>Security Verification:</b> Please send the <b>phone number</b> registered on this order:`
+                : `🔐 <b>تحقق من الملكية:</b> لحماية بيانات الطلب، يرجى إرسال <b>رقم الجوال المسجل في هذا الطلب</b> للتحقق:`,
+            replyMarkup: mainMenuMarkup,
+          });
+          return true;
+        }
+
+        if (!isStaff) {
+          recordTelegramVerifyFailure(chatId);
+        }
+        await dispatchTelegramMessage({
+          botToken,
+          chatId,
+          htmlMessage:
+            session.lang === 'tr'
+              ? `⛔ <b>Doğrulama Başarısız:</b> Gönderilen telefon numarası veya sipariş son 4 hanesi eşleşmedi.`
+              : session.lang === 'en'
+              ? `⛔ <b>Verification Failed:</b> The phone number or last 4 digits of the Order ID did not match.`
+              : `⛔ <b>تعذر التحقق:</b> رقم الجوال أو آخر 4 أرقام من رقم الطلب غير متطابقة.`,
+          replyMarkup: mainMenuMarkup,
+        });
+        return true;
+      }
+
+      resetTelegramVerifyFailures(chatId);
+
+      // Bind customer's Telegram chat_id ONLY after verification succeeds (never overwrite on staff checks)
+      if (verification.shouldBindChat && matchedDocRef) {
         void safeAdminDb(() =>
           matchedDocRef.set({ customerTelegramChatId: chatId }, { merge: true })
         ).catch(() => {});
@@ -2370,7 +2725,7 @@ async function startServer() {
       await dispatchTelegramMessage({
         botToken,
         chatId,
-        htmlMessage: formatOrderCardForTelegramCustomer(matchedOrder),
+        htmlMessage: formatOrderCardForTelegramCustomer(candidateOrder),
         replyMarkup: mainMenuMarkup,
       });
       return true;
@@ -2454,8 +2809,8 @@ async function startServer() {
     });
   });
 
-  // Staff-only live observability snapshot (API latency P50/P95, 5xx error rates, Web Vitals, memory)
-  app.get("/api/admin/observability", requireAdmin, async (_req, res) => {
+  // Super-Admin live observability snapshot (API latency P50/P95, 5xx error rates, Web Vitals, memory)
+  app.get("/api/admin/observability", requireRoles(['super_admin']), async (_req, res) => {
     const botToken = (await getSecret('TELEGRAM_BOT_TOKEN')) || process.env.TELEGRAM_BOT_TOKEN || '';
     const chatId = (await getSecret('TELEGRAM_CHAT_ID')) || process.env.TELEGRAM_CHAT_ID || '';
     const telegramConfigured = isValidTelegramBotToken(botToken) && isValidTelegramChatId(chatId);
@@ -2818,6 +3173,487 @@ async function startServer() {
     return res.json({ success: true });
   });
 
+  // 🔐 Authenticated Admin/Finance Supplier & Wholesale Costs Endpoint (RAM-cached 5m, 0 client quota reads)
+  // Merges legacy /products/{id}/private_financials/costs + /products/{id}.variants[] costs + /settings/supplierCosts (+ shards)
+  // so 100% of product & variant wholesale prices and suppliers are ALWAYS visible even before one-time migration runs.
+  const SERVER_SUPPLIER_COSTS_TTL_MS = 5 * 60 * 1000;
+  let serverSupplierCostsCache: {
+    costs: Record<string, Record<string, any>>;
+    productCount: number;
+    pricedProductCount: number;
+    variantCostCount: number;
+    updatedAt: number;
+    source: string;
+  } | null = null;
+  let serverSupplierCostsInFlight: Promise<NonNullable<typeof serverSupplierCostsCache>> | null = null;
+
+  const invalidateServerSupplierCostsCache = () => {
+    serverSupplierCostsCache = null;
+  };
+
+  const mergeSupplierCostEntry = (
+    base: Record<string, any> | undefined,
+    incoming: Record<string, any> | undefined
+  ): Record<string, any> => {
+    const merged: Record<string, any> = { ...(base || {}) };
+    if (!incoming || typeof incoming !== 'object') return merged;
+    for (const [k, v] of Object.entries(incoming)) {
+      if (k === 'variantFinancials' && v && typeof v === 'object') {
+        const nextVarMap: Record<string, Record<string, any>> = { ...(merged.variantFinancials || {}) };
+        for (const [vk, vv] of Object.entries(v as Record<string, any>)) {
+          if (vv && typeof vv === 'object') {
+            nextVarMap[vk] = { ...(nextVarMap[vk] || {}), ...vv };
+          }
+        }
+        if (Object.keys(nextVarMap).length > 0) {
+          merged.variantFinancials = nextVarMap;
+        }
+        continue;
+      }
+      if (v === undefined || v === null || v === '') continue;
+      // Do not overwrite a positive numeric wholesale cost with 0 from a sparse/unhydrated entry
+      if (typeof v === 'number' && v === 0 && typeof merged[k] === 'number' && merged[k] > 0) {
+        continue;
+      }
+      merged[k] = v;
+    }
+    return merged;
+  };
+
+  const buildCompleteSupplierCostsFromDb = async () => {
+    if (!adminDb) {
+      throw new Error("اتصال قاعدة البيانات على السيرفر غير مهيأ حالياً.");
+    }
+    const SHARD_ID_RE = /^supplierCosts_[0-9]+$/;
+    const mergedCosts: Record<string, Record<string, any>> = {};
+    let variantCostCount = 0;
+
+    // 1. Read products collection to recover legacy top-level & variant-level wholesale costs/suppliers
+    const productsSnap = await adminDb.collection('products').get();
+    for (const pDoc of productsSnap.docs) {
+      const pData = pDoc.data() || {};
+      const topExtracted = extractPrivateFinancialFields(pData);
+      if (topExtracted) {
+        mergedCosts[pDoc.id] = mergeSupplierCostEntry(mergedCosts[pDoc.id], topExtracted);
+      }
+      if (Array.isArray(pData.variants) && pData.variants.length > 0) {
+        const varMap: Record<string, Record<string, any>> = {};
+        for (const v of pData.variants) {
+          if (!v || typeof v !== 'object') continue;
+          const vPriv: Record<string, any> = {};
+          let vHas = false;
+          for (const key of SENSITIVE_PRODUCT_FINANCIAL_KEYS) {
+            const val = v[key];
+            if (val !== undefined && val !== null && val !== '') {
+              if (Array.isArray(val) && val.length === 0) continue;
+              vPriv[key] = val;
+              vHas = true;
+            }
+          }
+          if (vHas) {
+            const vKey = String(v.id || v.sku || '').trim();
+            if (vKey) {
+              varMap[vKey] = vPriv;
+              variantCostCount++;
+            }
+          }
+        }
+        if (Object.keys(varMap).length > 0) {
+          mergedCosts[pDoc.id] = mergeSupplierCostEntry(mergedCosts[pDoc.id], { variantFinancials: varMap });
+        }
+      }
+    }
+
+    // 2. Read ALL legacy private_financials/costs subcollection docs in a single collectionGroup query
+    const pfSnap = await adminDb.collectionGroup('private_financials').get();
+    for (const pfDoc of pfSnap.docs) {
+      const prodId = pfDoc.ref.parent.parent?.id;
+      if (!prodId) continue;
+      const extracted = extractPrivateFinancialFields(pfDoc.data() || {});
+      if (extracted) {
+        mergedCosts[prodId] = mergeSupplierCostEntry(mergedCosts[prodId], extracted);
+      }
+    }
+
+    // 3. Layer consolidated settings/supplierCosts (+ any shards) on top so newest edits always win
+    const primarySnap = await adminDb.collection('settings').doc('supplierCosts').get();
+    if (primarySnap.exists) {
+      const primaryData = primarySnap.data() || {};
+      const absorbConsolidated = (docRaw: Record<string, any>) => {
+        const mapObj = docRaw.costs && typeof docRaw.costs === 'object' ? docRaw.costs : docRaw;
+        for (const [rawKey, entry] of Object.entries(mapObj)) {
+          if (
+            rawKey === 'updatedAt' || rawKey === 'migratedAt' || rawKey === 'count' ||
+            rawKey === 'chunkCount' || rawKey === 'sharded' || rawKey === 'shardIds' ||
+            rawKey === 'shardCount' || rawKey === 'shardIndex' || rawKey === 'totalBytes' || rawKey === 'maxDocBytes'
+          ) {
+            continue;
+          }
+          const extracted = extractPrivateFinancialFields(entry as Record<string, any>);
+          if (extracted) {
+            mergedCosts[rawKey] = mergeSupplierCostEntry(mergedCosts[rawKey], extracted);
+          }
+        }
+      };
+      absorbConsolidated(primaryData);
+      const shardIds: string[] = Array.isArray(primaryData.shardIds)
+        ? primaryData.shardIds.filter((id: unknown): id is string => typeof id === 'string' && SHARD_ID_RE.test(id))
+        : [];
+      if (shardIds.length > 0) {
+        const shardRefs = shardIds.map((sid) => adminDb.collection('settings').doc(sid));
+        const shardSnaps = await adminDb.getAll(...shardRefs);
+        for (const sSnap of shardSnaps) {
+          if (sSnap.exists) absorbConsolidated(sSnap.data() || {});
+        }
+      }
+    }
+
+    let pricedProductCount = 0;
+    for (const entry of Object.values(mergedCosts)) {
+      const hasTopPrice =
+        Number(entry.costPriceTRY) > 0 ||
+        Number(entry.costPriceUSD) > 0 ||
+        Number(entry.supplierTurmatsanCostTRY) > 0 ||
+        Number(entry.supplierSentezCostTRY) > 0 ||
+        Number(entry.supplierToramanCostTRY) > 0 ||
+        Number(entry.supplierVinilturkCostTRY) > 0 ||
+        Number(entry.supplierVinilturkCostUSD) > 0 ||
+        Number(entry.supplierTeknobaskiCostTRY) > 0 ||
+        Number(entry.supplierTeknobaskiCostUSD) > 0 ||
+        Number(entry.supplierPrestijCostTRY) > 0 ||
+        Number(entry.supplierPrestijCostUSD) > 0 ||
+        Number(entry.supplierRifCostTRY) > 0 ||
+        Number(entry.supplierRifCostUSD) > 0;
+      const hasVarPrice =
+        entry.variantFinancials &&
+        Object.values(entry.variantFinancials).some(
+          (vv: any) =>
+            Number(vv?.costPriceTRY) > 0 ||
+            Number(vv?.costPriceUSD) > 0 ||
+            Number(vv?.supplierTurmatsanCostTRY) > 0 ||
+            Number(vv?.supplierSentezCostTRY) > 0 ||
+            Number(vv?.supplierToramanCostTRY) > 0 ||
+            Number(vv?.supplierVinilturkCostTRY) > 0 ||
+            Number(vv?.supplierTeknobaskiCostTRY) > 0 ||
+            Number(vv?.supplierPrestijCostTRY) > 0 ||
+            Number(vv?.supplierRifCostTRY) > 0
+        );
+      if (hasTopPrice || hasVarPrice) pricedProductCount++;
+    }
+
+    return {
+      costs: mergedCosts,
+      productCount: Object.keys(mergedCosts).length,
+      pricedProductCount,
+      variantCostCount,
+      updatedAt: Date.now(),
+      source: 'merged_live_db',
+    };
+  };
+
+  app.get("/api/admin/supplier-costs", requireAdmin, async (req, res) => {
+    res.setHeader("Cache-Control", "private, no-store");
+    const callerRole = (req as any).user?.role;
+    if (!['super_admin', 'accountant', 'finance'].includes(callerRole)) {
+      return res.status(403).json({
+        success: false,
+        error: "تم رفض الوصول: أسعار الجملة وتكاليف الموردين مقصورة على المدير العام والمحاسبة فقط.",
+      });
+    }
+    if (!adminDb) {
+      return res.status(503).json({
+        success: false,
+        error: "اتصال قاعدة البيانات على السيرفر غير مهيأ حالياً.",
+      });
+    }
+    try {
+      const forceRefresh = req.query.refresh === '1' || req.query.nocache === '1';
+      const now = Date.now();
+      if (
+        !forceRefresh &&
+        serverSupplierCostsCache &&
+        now - serverSupplierCostsCache.updatedAt < SERVER_SUPPLIER_COSTS_TTL_MS
+      ) {
+        return res.json({
+          success: true,
+          cached: true,
+          ...serverSupplierCostsCache,
+        });
+      }
+      if (!serverSupplierCostsInFlight || forceRefresh) {
+        serverSupplierCostsInFlight = buildCompleteSupplierCostsFromDb()
+          .then((result) => {
+            serverSupplierCostsCache = result;
+            return result;
+          })
+          .finally(() => {
+            serverSupplierCostsInFlight = null;
+          });
+      }
+      const data = await serverSupplierCostsInFlight;
+      return res.json({
+        success: true,
+        cached: false,
+        ...data,
+      });
+    } catch (err: any) {
+      console.error("❌ [GET /api/admin/supplier-costs] Error:", err);
+      return res.status(500).json({
+        success: false,
+        error: getFriendlyServerErrorMessage(err, "تعذر جلب أسعار الجملة والموردين من قاعدة البيانات."),
+      });
+    }
+  });
+
+  // 🔐 Super-Admin One-Time Migration: Consolidate /products/{id}/private_financials/costs -> /settings/supplierCosts (+ <800KB shards)
+  app.post("/api/admin/migrate-supplier-costs", requireAdmin, async (req, res) => {
+    invalidateServerSupplierCostsCache();
+    const callerRole = (req as any).user?.role;
+    if (callerRole !== 'super_admin') {
+      return res.status(403).json({
+        success: false,
+        error: "تم رفض الوصول: هذه العملية مقصورة على المدير العام (super_admin) فقط.",
+      });
+    }
+
+    if (!adminDb) {
+      return res.status(503).json({
+        success: false,
+        error: "اتصال قاعدة البيانات على السيرفر غير مهيأ حالياً.",
+      });
+    }
+
+    const MAX_ALLOWED_BYTES = 800 * 1024; // 800 KB hard ceiling requested
+    const SAFE_SHARD_TARGET_BYTES = 750 * 1024; // Leave 50 KB headroom for Firestore metadata/overhead
+    const SHARD_ID_RE = /^supplierCosts_[0-9]+$/;
+
+    try {
+      const productsSnap = await adminDb.collection('products').select().get();
+      const totalProducts = productsSnap.size;
+
+      const migratedCosts: Record<string, Record<string, any>> = {};
+      let migratedCount = 0;
+      let skippedCount = 0;
+
+      const docRefs = productsSnap.docs.map((pDoc) =>
+        adminDb.collection('products').doc(pDoc.id).collection('private_financials').doc('costs')
+      );
+
+      // Batch read in chunks of 100 using adminDb.getAll(...) — NEVER deletes any legacy doc
+      const chunkSize = 100;
+      for (let i = 0; i < docRefs.length; i += chunkSize) {
+        const chunkRefs = docRefs.slice(i, i + chunkSize);
+        if (chunkRefs.length === 0) continue;
+        const snapshots = await adminDb.getAll(...chunkRefs);
+
+        for (const snap of snapshots) {
+          if (!snap.exists) {
+            skippedCount += 1;
+            continue;
+          }
+          const data = snap.data();
+          if (!data || Object.keys(data).length === 0) {
+            skippedCount += 1;
+            continue;
+          }
+          const productId = snap.ref.parent.parent?.id;
+          if (!productId) {
+            skippedCount += 1;
+            continue;
+          }
+
+          migratedCosts[productId] = data;
+          migratedCount += 1;
+        }
+      }
+
+      // Check existing consolidated document (+ any existing shards) to merge safely and guarantee < 800KB per doc
+      const mergedAllCosts: Record<string, Record<string, any>> = {};
+      const existingPrimarySnap = await adminDb.collection('settings').doc('supplierCosts').get();
+      if (existingPrimarySnap.exists) {
+        const existingData = existingPrimarySnap.data() || {};
+        if (existingData.costs && typeof existingData.costs === 'object') {
+          for (const [k, v] of Object.entries(existingData.costs)) {
+            if (v && typeof v === 'object') mergedAllCosts[k] = v as Record<string, any>;
+          }
+        }
+        const existingShardIds: string[] = Array.isArray(existingData.shardIds)
+          ? existingData.shardIds.filter((id: unknown): id is string => typeof id === 'string' && SHARD_ID_RE.test(id))
+          : [];
+        if (existingShardIds.length > 0) {
+          const existingShardRefs = existingShardIds.map((sid) => adminDb.collection('settings').doc(sid));
+          const existingShardSnaps = await adminDb.getAll(...existingShardRefs);
+          for (const sSnap of existingShardSnaps) {
+            if (!sSnap.exists) continue;
+            const sData = sSnap.data() || {};
+            if (sData.costs && typeof sData.costs === 'object') {
+              for (const [k, v] of Object.entries(sData.costs)) {
+                if (v && typeof v === 'object') mergedAllCosts[k] = v as Record<string, any>;
+              }
+            }
+          }
+        }
+      }
+
+      // Apply newly migrated entries on top of existing consolidated entries (merge semantics, zero data loss)
+      for (const [k, v] of Object.entries(migratedCosts)) {
+        mergedAllCosts[k] = v;
+      }
+
+      const nowIso = new Date().toISOString();
+      const totalMergedEntries = Object.keys(mergedAllCosts).length;
+      const singleDocCandidate = {
+        costs: mergedAllCosts,
+        count: totalMergedEntries,
+        sharded: false,
+        shardIds: [] as string[],
+        shardCount: 1,
+        migratedAt: nowIso,
+        updatedAt: nowIso,
+      };
+      const singleDocBytes = Buffer.byteLength(JSON.stringify(singleDocCandidate), 'utf8');
+
+      if (singleDocBytes <= SAFE_SHARD_TARGET_BYTES) {
+        // Fits safely inside 1 single document (< 750KB, well below 800KB ceiling)
+        const finalPayload = {
+          costs: migratedCosts,
+          count: totalMergedEntries,
+          sharded: false,
+          shardIds: [] as string[],
+          shardCount: 1,
+          totalBytes: singleDocBytes,
+          maxDocBytes: singleDocBytes,
+          migratedAt: nowIso,
+          updatedAt: nowIso,
+        };
+        await adminDb.collection('settings').doc('supplierCosts').set(finalPayload, { merge: true });
+
+        return res.json({
+          success: true,
+          totalProducts,
+          migratedCount,
+          skippedCount,
+          totalConsolidatedCount: totalMergedEntries,
+          documentSizeBytes: singleDocBytes,
+          maxDocSizeBytes: singleDocBytes,
+          maxAllowedBytes: MAX_ALLOWED_BYTES,
+          sharded: false,
+          shardCount: 1,
+          shardIds: ['supplierCosts'],
+          migratedAt: nowIso,
+        });
+      }
+
+      // Approaching/exceeding 800KB -> automatically partition into multiple < 750KB shard documents
+      const chunks: Array<Record<string, Record<string, any>>> = [{}];
+      let currentChunkBytes = 512; // Reserve overhead for metadata fields
+      for (const [prodId, costData] of Object.entries(mergedAllCosts)) {
+        const entryBytes = Buffer.byteLength(JSON.stringify({ [prodId]: costData }), 'utf8') + 16;
+        if (currentChunkBytes + entryBytes > SAFE_SHARD_TARGET_BYTES && Object.keys(chunks[chunks.length - 1]).length > 0) {
+          chunks.push({});
+          currentChunkBytes = 512;
+        }
+        chunks[chunks.length - 1][prodId] = costData;
+        currentChunkBytes += entryBytes;
+      }
+
+      const extraShardIds: string[] = [];
+      let totalBytesAcrossShards = 0;
+      let maxDocBytes = 0;
+
+      // Write shards 1..N-1 first so primary pointer always references ready documents
+      for (let idx = 1; idx < chunks.length; idx++) {
+        const shardId = `supplierCosts_${idx}`;
+        extraShardIds.push(shardId);
+        const shardPayload = {
+          costs: chunks[idx],
+          shardIndex: idx,
+          count: Object.keys(chunks[idx]).length,
+          migratedAt: nowIso,
+          updatedAt: nowIso,
+        };
+        const shardBytes = Buffer.byteLength(JSON.stringify(shardPayload), 'utf8');
+        totalBytesAcrossShards += shardBytes;
+        if (shardBytes > maxDocBytes) maxDocBytes = shardBytes;
+        await adminDb.collection('settings').doc(shardId).set(shardPayload, {
+          mergeFields: ['costs', 'shardIndex', 'count', 'migratedAt', 'updatedAt'],
+        });
+      }
+
+      const primaryPayload = {
+        costs: chunks[0],
+        count: totalMergedEntries,
+        chunkCount: Object.keys(chunks[0]).length,
+        sharded: true,
+        shardIds: extraShardIds,
+        shardCount: chunks.length,
+        migratedAt: nowIso,
+        updatedAt: nowIso,
+      };
+      const primaryBytes = Buffer.byteLength(JSON.stringify(primaryPayload), 'utf8');
+      totalBytesAcrossShards += primaryBytes;
+      if (primaryBytes > maxDocBytes) maxDocBytes = primaryBytes;
+
+      await adminDb.collection('settings').doc('supplierCosts').set(
+        {
+          ...primaryPayload,
+          totalBytes: totalBytesAcrossShards,
+          maxDocBytes,
+        },
+        {
+          mergeFields: [
+            'costs',
+            'count',
+            'chunkCount',
+            'sharded',
+            'shardIds',
+            'shardCount',
+            'totalBytes',
+            'maxDocBytes',
+            'migratedAt',
+            'updatedAt',
+          ],
+        }
+      );
+
+      return res.json({
+        success: true,
+        totalProducts,
+        migratedCount,
+        skippedCount,
+        totalConsolidatedCount: totalMergedEntries,
+        documentSizeBytes: totalBytesAcrossShards,
+        maxDocSizeBytes: maxDocBytes,
+        maxAllowedBytes: MAX_ALLOWED_BYTES,
+        sharded: true,
+        shardCount: chunks.length,
+        shardIds: ['supplierCosts', ...extraShardIds],
+        migratedAt: nowIso,
+      });
+    } catch (err: any) {
+      if (isServerFirestoreQuotaError(err)) {
+        activateServerFirestoreQuotaCooldown(err);
+        return res.status(429).json({
+          success: false,
+          quotaExhausted: true,
+          error: "تعذّر ترحيل تكاليف الموردين لأن حصة قاعدة البيانات اليومية منتهية (RESOURCE_EXHAUSTED). يرجى المحاولة بعد تجدد الحصة.",
+        });
+      }
+      const errMsg = String(err?.message || err || '');
+      if (err?.code === 7 || errMsg.includes('PERMISSION_DENIED')) {
+        return res.status(403).json({
+          success: false,
+          error: "تعذّر الوصول إلى قاعدة البيانات من السيرفر (PERMISSION_DENIED). يرجى التحقق من صلاحيات حساب الخدمة في IAM.",
+        });
+      }
+      console.error("❌ [migrate-supplier-costs] Migration error:", err);
+      return res.status(500).json({
+        success: false,
+        error: "حدث خطأ غير متوقع أثناء ترحيل تكاليف الموردين.",
+      });
+    }
+  });
+
   // Super-Admin test endpoint to verify live Telegram Bot alert delivery (and optionally save/override token & chatId)
   app.post("/api/admin/test-telegram-alert", requireSuperAdmin, async (req, res) => {
     const rawToken = typeof req.body?.botToken === 'string' ? req.body.botToken.trim() : '';
@@ -3053,8 +3889,9 @@ async function startServer() {
   const verifySheetsOrStaffAuth = async (
     req: express.Request,
     allowedRoles: string[] = ['super_admin', 'sales', 'content_manager']
-  ): Promise<{ authorizedCaller: string; configuredSecretExists: boolean }> => {
+  ): Promise<{ authorizedCaller: string; configuredSecretExists: boolean; authenticatedRole: string | null }> => {
     let authorizedCaller = '';
+    let authenticatedRole: string | null = null;
     const configuredSecret = (await getSecret('SHEETS_WEBHOOK_SECRET')).trim();
     const configuredSecretExists = Boolean(configuredSecret);
 
@@ -3065,6 +3902,7 @@ async function startServer() {
       try {
         const decoded = await adminAuth.verifyIdToken(idToken);
         const role = await resolveUserRoleWithDbFallback(decoded);
+        authenticatedRole = role || null;
         if (role && (role === 'super_admin' || allowedRoles.includes(role))) {
           authorizedCaller = `staff:${decoded.email || decoded.uid} (${role})`;
         }
@@ -3082,7 +3920,7 @@ async function startServer() {
       }
     }
 
-    return { authorizedCaller, configuredSecretExists };
+    return { authorizedCaller, configuredSecretExists, authenticatedRole };
   };
 
   // In-memory backup mirror (up to 10 snapshots) + Firestore `products_backups`
@@ -3100,12 +3938,16 @@ async function startServer() {
     const backupId = `backup_${Date.now()}`;
     let currentProducts: any[] = [];
 
-    try {
-      const snap = await adminDb.collection("products").limit(1000).get();
-      if (!snap.empty) {
-        snap.forEach((doc: any) => currentProducts.push({ id: doc.id, ...doc.data() }));
-      }
-    } catch (_) {}
+    if (Array.isArray(serverCatalogCache.products) && serverCatalogCache.products.length > 0) {
+      currentProducts = serverCatalogCache.products.map((p: any) => ({ ...p }));
+    } else {
+      try {
+        const snap = await adminDb.collection("products").limit(1000).get();
+        if (!snap.empty) {
+          snap.forEach((doc: any) => currentProducts.push({ id: doc.id, ...doc.data() }));
+        }
+      } catch (_) {}
+    }
 
     if (currentProducts.length === 0 && Array.isArray(PRODUCTS_DB) && PRODUCTS_DB.length > 0) {
       currentProducts = PRODUCTS_DB.map(p => ({ ...p }));
@@ -3153,7 +3995,16 @@ async function startServer() {
   const SERVER_CATALOG_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours shared across ALL visitors (admin edits push immediately via cache-snapshot)
   const SENSITIVE_CATALOG_KEYS = [
     'costPriceTRY', 'costPriceUSD', 'costPrice', 'costPerSqm',
-    'supplierCost', 'supplierName', 'supplierId', 'profitMargin', 'internalNotes'
+    'supplierCost', 'supplierName', 'supplierId', 'profitMargin', 'internalNotes',
+    'supplier', 'supplierCode', 'supplierUrl', 'customSuppliers',
+    'supplier1Name', 'supplier1CostTRY',
+    'supplier2Name', 'supplier2CostTRY',
+    'supplier3Name', 'supplier3CostTRY',
+    'supplierToramanCostTRY', 'supplierTurmatsanCostTRY', 'supplierSentezCostTRY',
+    'supplierVinilturkCostTRY', 'supplierVinilturkCostUSD',
+    'supplierTeknobaskiCostTRY', 'supplierTeknobaskiCostUSD',
+    'supplierPrestijCostTRY', 'supplierPrestijCostUSD',
+    'supplierRifCostTRY', 'supplierRifCostUSD'
   ];
 
   const sanitizePublicCatalogProducts = (items: any[]): any[] => {
@@ -3165,6 +4016,16 @@ async function startServer() {
         const clean: Record<string, any> = { ...item };
         for (const k of SENSITIVE_CATALOG_KEYS) {
           delete clean[k];
+        }
+        if (Array.isArray(clean.variants)) {
+          clean.variants = clean.variants.map((v: any) => {
+            if (!v || typeof v !== 'object') return v;
+            const cleanV: Record<string, any> = { ...v };
+            for (const k of SENSITIVE_CATALOG_KEYS) {
+              delete cleanV[k];
+            }
+            return cleanV;
+          });
         }
         return clean;
       });
@@ -3289,8 +4150,11 @@ async function startServer() {
   app.get("/api/products/catalog", async (req, res) => {
     try {
       const now = Date.now();
-      const force = req.query.force === '1';
-      const products = await getOrHydrateSharedCatalogProducts(force);
+      const canForceRefresh =
+        req.query.force === '1' &&
+        now >= serverFirestoreQuotaCooldownUntil &&
+        (now - serverCatalogCache.updatedAt) > 5 * 60 * 1000;
+      const products = await getOrHydrateSharedCatalogProducts(canForceRefresh);
 
       res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
       return res.json({
@@ -3353,6 +4217,7 @@ async function startServer() {
         source: 'admin_upsert',
       };
       saveDiskCatalogSnapshot(nextList);
+      invalidateServerSupplierCostsCache();
       return res.json({ success: true, upserted: sanitizedIncoming.length, count: nextList.length, updatedAt: now });
     } catch (err: any) {
       return res.status(500).json({ success: false, error: getFriendlyServerErrorMessage(err, "تعذر مزامنة المنتج مع الذاكرة.") });
@@ -3402,6 +4267,7 @@ async function startServer() {
         source: 'admin_snapshot'
       };
       saveDiskCatalogSnapshot(sanitized);
+      invalidateServerSupplierCostsCache();
       return res.json({ success: true, count: sanitized.length, updatedAt: now });
     } catch (err: any) {
       return res.status(500).json({ success: false, error: getFriendlyServerErrorMessage(err, "تعذر تحديث ذاكرة الكتالوج.") });
@@ -3460,13 +4326,169 @@ async function startServer() {
 
   const sanitizePublicCommercialMeta = (raw: any) => {
     if (!raw || typeof raw !== 'object') return null;
-    return {
-      kdvTaxPercent: Math.max(0, Number(raw.kdvTaxPercent ?? 20) || 0),
-      freeShippingThreshold: Math.max(0, Number(raw.freeShippingThreshold ?? 5000) || 0),
-      fixedShippingFee: Math.max(0, Number(raw.fixedShippingFee ?? 150) || 0),
-      customDesignFee: Math.max(0, Number(raw.customDesignFee ?? 250) || 0),
-      ...(typeof raw.updatedAt === 'string' ? { updatedAt: raw.updatedAt } : {})
-    };
+    return normalizeCommercialSettings(raw, DEFAULT_COMMERCIAL_SETTINGS);
+  };
+
+  const CLOUDINARY_FALLBACK_BANNERS = [
+    'https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/v1796471151/alaa_reklam/catalog/categories/prod_brosur_kurumsal.jpg',
+    'https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/v1796471151/alaa_reklam/catalog/categories/prod_tabela_signage.jpg'
+  ];
+  const CLOUDINARY_FALLBACK_PARTNERS = [
+    'https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/alaa_reklam/site_assets/portfolio-led-signage.png',
+    'https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/alaa_reklam/site_assets/portfolio-luxury-packaging.png',
+    'https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/alaa_reklam/site_assets/portfolio-fleet-wrap.png',
+    'https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/alaa_reklam/site_assets/portfolio-offset-print.png'
+  ];
+  const CLOUDINARY_FALLBACK_MOST_REQ = [
+    'https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/v1796471152/alaa_reklam/catalog/categories/prod_kartvizit_cards.jpg',
+    'https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/v1796806675/alaa_reklam/catalog/signage/prod_neon_led_silikon.jpg',
+    'https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/v1796678451/alaa_reklam/catalog/signage/prod_folyo_normal_parlak.jpg',
+    'https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/v1796471151/alaa_reklam/catalog/categories/prod_kutu_ambalaj.jpg'
+  ];
+  const CLOUDINARY_FALLBACK_SHOWCASE = [
+    'https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/v1796471151/alaa_reklam/catalog/categories/prod_brosur_kurumsal.jpg',
+    'https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/v1796471152/alaa_reklam/catalog/categories/prod_kartvizit_cards.jpg',
+    'https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/v1796471151/alaa_reklam/catalog/categories/prod_tabela_signage.jpg',
+    'https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/v1796471151/alaa_reklam/catalog/categories/prod_kutu_ambalaj.jpg'
+  ];
+  const CLOUDINARY_FALLBACK_BUNDLE_IMAGES: Record<string, string[]> = {
+    'bundle-prof-restaurants': [
+      'https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/v1796908574/alaa_reklam/catalog/print/prod_print_menu.jpg',
+      'https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/v1796471149/alaa_reklam/catalog/packaging/prod_pkg_paper_cup.jpg',
+      'https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/v1796678424/alaa_reklam/catalog/packaging/prod_pkg_placemat_2840_80gr.jpg',
+      'https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/v1796471148/alaa_reklam/catalog/packaging/prod_pkg_kraft_bag.jpg'
+    ],
+    'bundle-prof-clinics': [
+      'https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/v1796807119/alaa_reklam/catalog/signage/prod_pleksi_ofis_tabela.jpg',
+      'https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/v1796900324/alaa_reklam/catalog/categories/prod_card_nka_atrp.jpg',
+      'https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/v1796678440/alaa_reklam/catalog/print/prod_print_antetli_a5_medical.jpg',
+      'https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/v1796911568/alaa_reklam/catalog/categories/prod_digital_book_sys.jpg'
+    ],
+    'bundle-prof-retail': [
+      'https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/v1796756678/alaa_reklam/catalog/signage/prod_kht_gold_krom.jpg',
+      'https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/v1796806675/alaa_reklam/catalog/signage/prod_neon_led_silikon.jpg',
+      'https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/v1796471141/alaa_reklam/catalog/display/prod_plaj_bayrak_3m.jpg',
+      'https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/v1796471135/alaa_reklam/catalog/display/disp_duba_tiktak.jpg'
+    ],
+    'bundle-prof-corporate': [
+      'https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/v1796678441/alaa_reklam/catalog/print/prod_print_dosya_std_350.jpg',
+      'https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/v1796678440/alaa_reklam/catalog/print/prod_print_antetli_a4.jpg',
+      'https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/v1796678448/alaa_reklam/catalog/print/prod_print_otomatik_kase.jpg',
+      'https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/v1796678446/alaa_reklam/catalog/print/prod_print_kup_bloknot_cube.jpg'
+    ],
+    'bundle-prof-events': [
+      'https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/v1796471140/alaa_reklam/catalog/display/prod_orumcek_stand.jpg',
+      'https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/v1796471136/alaa_reklam/catalog/display/disp_promo_counter.jpg',
+      'https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/v1796471144/alaa_reklam/catalog/display/rollup_alaa_sample.jpg',
+      'https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/v1796471139/alaa_reklam/catalog/display/prod_damla_bayrak.jpg'
+    ],
+    'bundle-prof-auto-workshop': [
+      'https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/v1797177068/alaa_reklam/catalog/print/prod_oil_card_yag3_kemer.jpg',
+      'https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/v1796678448/alaa_reklam/catalog/print/prod_print_oto_paspas_kraft.jpg',
+      'https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/v1796678447/alaa_reklam/catalog/print/prod_print_oto_kokusu_auto.jpg',
+      'https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/v1797083118/alaa_reklam/catalog/categories/prod_tex_polo_uniform_v2.jpg'
+    ]
+  };
+
+  const sanitizeSiteConfigUnsplashServer = (raw: any): { data: any; changed: boolean } => {
+    if (!raw || typeof raw !== 'object') return { data: raw, changed: false };
+    let changed = false;
+    const next = { ...raw };
+
+    if (next.promos && Array.isArray(next.promos.banners)) {
+      next.promos = {
+        ...next.promos,
+        banners: next.promos.banners.map((b: any, idx: number) => {
+          const url = typeof b?.imageUrl === 'string' ? b.imageUrl.trim() : '';
+          let bannerChanged = false;
+          const updatedBanner = { ...b };
+          if (!url || url.includes('images.unsplash.com')) {
+            updatedBanner.imageUrl = CLOUDINARY_FALLBACK_BANNERS[idx % CLOUDINARY_FALLBACK_BANNERS.length];
+            bannerChanged = true;
+          }
+          if (typeof updatedBanner.subtitleTr === 'string' && updatedBanner.subtitleTr.includes('الجدير بالثقة')) {
+            updatedBanner.subtitleTr = 'Pleksi, Paslanmaz Krom, Neon ve Kompozit İmalatı';
+            bannerChanged = true;
+          }
+          if (bannerChanged) changed = true;
+          return updatedBanner;
+        })
+      };
+    }
+
+    if (Array.isArray(next.partners)) {
+      next.partners = next.partners.map((p: any, idx: number) => {
+        const url = typeof p?.logoUrl === 'string' ? p.logoUrl.trim() : '';
+        if (!url || url.includes('images.unsplash.com')) {
+          changed = true;
+          return { ...p, logoUrl: CLOUDINARY_FALLBACK_PARTNERS[idx % CLOUDINARY_FALLBACK_PARTNERS.length] };
+        }
+        return p;
+      });
+    }
+
+    if (next.mostRequested && Array.isArray(next.mostRequested.items)) {
+      next.mostRequested = {
+        ...next.mostRequested,
+        items: next.mostRequested.items.map((it: any, idx: number) => {
+          const url = typeof it?.imageUrl === 'string' ? it.imageUrl.trim() : '';
+          if (!url || url.includes('images.unsplash.com')) {
+            changed = true;
+            return { ...it, imageUrl: CLOUDINARY_FALLBACK_MOST_REQ[idx % CLOUDINARY_FALLBACK_MOST_REQ.length] };
+          }
+          return it;
+        })
+      };
+    }
+
+    if (next.hero && Array.isArray(next.hero.showcaseCards)) {
+      next.hero = {
+        ...next.hero,
+        showcaseCards: next.hero.showcaseCards.map((c: any, idx: number) => {
+          const url = typeof c?.imageUrl === 'string' ? c.imageUrl.trim() : '';
+          if (url.includes('images.unsplash.com')) {
+            changed = true;
+            return { ...c, imageUrl: CLOUDINARY_FALLBACK_SHOWCASE[idx % CLOUDINARY_FALLBACK_SHOWCASE.length] };
+          }
+          return c;
+        })
+      };
+    }
+
+    if (Array.isArray(next.quickCategories)) {
+      next.quickCategories = next.quickCategories.map((qc: any) => {
+        const url = typeof qc?.customImageUrl === 'string' ? qc.customImageUrl.trim() : '';
+        if (url.includes('images.unsplash.com')) {
+          changed = true;
+          return { ...qc, customImageUrl: '' };
+        }
+        return qc;
+      });
+    }
+
+    return { data: next, changed };
+  };
+
+  const sanitizeBundlesUnsplashServer = (list: any[]): { data: any[]; changed: boolean } => {
+    if (!Array.isArray(list)) return { data: list, changed: false };
+    let changed = false;
+    const defaultKeys = Object.keys(CLOUDINARY_FALLBACK_BUNDLE_IMAGES);
+    const cleaned = list.map((b: any, idx: number) => {
+      if (!b || !Array.isArray(b.previewImages)) return b;
+      const fallbackArr =
+        CLOUDINARY_FALLBACK_BUNDLE_IMAGES[b.id] ||
+        CLOUDINARY_FALLBACK_BUNDLE_IMAGES[defaultKeys[idx % defaultKeys.length]];
+      const nextImgs = b.previewImages.map((img: any, i: number) => {
+        const url = typeof img === 'string' ? img.trim() : '';
+        if (!url || url.includes('images.unsplash.com')) {
+          changed = true;
+          return fallbackArr[i % fallbackArr.length];
+        }
+        return url;
+      });
+      return { ...b, previewImages: nextImgs };
+    });
+    return { data: cleaned, changed };
   };
 
   const sanitizeStorefrontMetaPatch = (incoming: any): StorefrontMetaData => {
@@ -3474,7 +4496,7 @@ async function startServer() {
     if (!incoming || typeof incoming !== 'object') return clean;
 
     if (incoming.siteConfig && typeof incoming.siteConfig === 'object' && !Array.isArray(incoming.siteConfig)) {
-      clean.siteConfig = stripSensitiveMetaDeep(incoming.siteConfig);
+      clean.siteConfig = sanitizeSiteConfigUnsplashServer(stripSensitiveMetaDeep(incoming.siteConfig)).data;
     }
     if (incoming.categoryOverrides && typeof incoming.categoryOverrides === 'object') {
       clean.categoryOverrides = {
@@ -3497,7 +4519,7 @@ async function startServer() {
       clean.promotions = stripSensitiveMetaDeep(incoming.promotions.slice(0, 60));
     }
     if (Array.isArray(incoming.curatedBundles)) {
-      clean.curatedBundles = stripSensitiveMetaDeep(incoming.curatedBundles.slice(0, 60));
+      clean.curatedBundles = sanitizeBundlesUnsplashServer(stripSensitiveMetaDeep(incoming.curatedBundles.slice(0, 60))).data;
     }
     if (incoming.commercialSettings && typeof incoming.commercialSettings === 'object') {
       clean.commercialSettings = sanitizePublicCommercialMeta(incoming.commercialSettings);
@@ -3624,7 +4646,7 @@ async function startServer() {
         tasks.push(runSafe('siteConfig', async () => {
           const snap = await adminDb.collection("site_config").doc("homepage").get();
           if (snap.exists) {
-            serverStorefrontMetaCache.data.siteConfig = stripSensitiveMetaDeep(snap.data() || {});
+            serverStorefrontMetaCache.data.siteConfig = sanitizeSiteConfigUnsplashServer(stripSensitiveMetaDeep(snap.data() || {})).data;
           }
         }));
       }
@@ -3691,7 +4713,7 @@ async function startServer() {
           snap.forEach((docSnap: any) => list.push({ ...docSnap.data(), id: docSnap.id }));
           list.sort((a, b) => (a.order || 99) - (b.order || 99));
           if (list.length > 0 || serverStorefrontMetaCache.data.curatedBundles === undefined) {
-            serverStorefrontMetaCache.data.curatedBundles = stripSensitiveMetaDeep(list);
+            serverStorefrontMetaCache.data.curatedBundles = sanitizeBundlesUnsplashServer(stripSensitiveMetaDeep(list)).data;
           }
         }));
       }
@@ -3723,8 +4745,11 @@ async function startServer() {
   app.get("/api/storefront/public-cache", async (req, res) => {
     try {
       const now = Date.now();
-      const force = req.query.force === '1';
-      await hydrateMissingStorefrontMetaFromFirestore(force);
+      const canForceRefresh =
+        req.query.force === '1' &&
+        now >= serverFirestoreQuotaCooldownUntil &&
+        (now - serverStorefrontMetaCache.updatedAt) > 5 * 60 * 1000;
+      await hydrateMissingStorefrontMetaFromFirestore(canForceRefresh);
 
       res.setHeader("Cache-Control", "public, max-age=120");
       return res.json({
@@ -3784,7 +4809,7 @@ async function startServer() {
       titleTr: "Işıklı Kutu Harf Tabela",
       descAr: "لافتات حروف بارزة مضيئة وغير مضيئة مصنوعة من الستانلس ستيل والأكريليك بإضاءة LED عالية الكفاءة.",
       descTr: "Paslanmaz krom ve pleksi malzemeden üretilen yüksek verimli LED aydınlatmalı 3D kutu harf tabelalar.",
-      imageUrl: "/assets/portfolio/portfolio-led-signage.png",
+      imageUrl: "https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/alaa_reklam/site_assets/portfolio-led-signage.png",
       category: "signage",
       tags: ["لوحات مضيئة", "حروف بارزة", "LED", "أكريليك"],
       featured: true,
@@ -3797,7 +4822,7 @@ async function startServer() {
       titleTr: "Araç Giydirme ve Filo Kaplama",
       descAr: "تغليف كامل وجزئي لأساطيل المركبات التجارية والشاحنات بفينيل مقاوم للشمس والأمطار مع ضمان الألوان.",
       descTr: "Ticari araç filoları için güneş ve hava koşullarına dayanıklı tam ve kısmi profesyonel vinil araç giydirme.",
-      imageUrl: "/assets/portfolio/portfolio-fleet-wrap.png",
+      imageUrl: "https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/alaa_reklam/site_assets/portfolio-fleet-wrap.png",
       category: "vehicles",
       tags: ["تغليف سيارات", "فينيل", "أساطيل"],
       featured: true,
@@ -3810,7 +4835,7 @@ async function startServer() {
       titleTr: "Kompozit Cephe Kaplama",
       descAr: "تجديد وتكسية واجهات المباني والمحلات التجارية بألواح الألمنيوم المركّب (Alucobond) والواجهات الزجاجية.",
       descTr: "Mağaza ve iş yerleri için modern alüminyum kompozit panel cephe kaplama ve ışıklı alın tabelası uygulamaları.",
-      imageUrl: "/assets/portfolio/portfolio-facade-cladding.png",
+      imageUrl: "https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/alaa_reklam/site_assets/portfolio-facade-cladding.png",
       category: "signage",
       tags: ["ألكوبوند", "كلادينج", "تكسية واجهات"],
       featured: true,
@@ -3823,7 +4848,7 @@ async function startServer() {
       titleTr: "Lüks Kutu ve Karton Çanta",
       descAr: "تصميم وتصنيع علب كرتون مقوّى وأكياس ورقية فاخرة بختم ذهبي حراري وطباعة أوفست عالية الدقة.",
       descTr: "Markanıza özel altın yaldızlı sert kutular, mat selefonlu lüks karton çantalar ve ofset ambalaj üretimi.",
-      imageUrl: "/assets/portfolio/portfolio-luxury-packaging.png",
+      imageUrl: "https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/alaa_reklam/site_assets/portfolio-luxury-packaging.png",
       category: "packaging",
       tags: ["علب كرتون", "أكياس ورقية", "ختم ذهبي"],
       featured: true,
@@ -3836,7 +4861,7 @@ async function startServer() {
       titleTr: "Kurumsal Kimlik ve Ofset Baskı",
       descAr: "كروت عمل فاخرة بطبقة Spot UV، ملفات شركات، دفاتر ملاحظات، ومطبوعات رسمية بهوية متكاملة.",
       descTr: "Kabartma laklı lüks kartvizit, kurumsal sunum dosyası, antetli kâğıt ve özel baskılı defter setleri.",
-      imageUrl: "/assets/portfolio/portfolio-offset-print.png",
+      imageUrl: "https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/alaa_reklam/site_assets/portfolio-offset-print.png",
       category: "printing",
       tags: ["كروت شخصية", "Spot UV", "هوية بصرية"],
       featured: true,
@@ -3849,7 +4874,7 @@ async function startServer() {
       titleTr: "Totem Tabela ve Yönlendirme",
       descAr: "تصنيع وتركيب أعمدة التوتيم المضيئة ولوحات الإرشاد والتوجيه الخارجية والداخلية بقص CNC والليزر.",
       descTr: "Plaza ve iş merkezleri için ışıklı dış mekân totem tabelaları ve CNC / lazer kesim yönlendirme sistemleri.",
-      imageUrl: "/assets/portfolio/portfolio-totem-sign.png",
+      imageUrl: "https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/alaa_reklam/site_assets/portfolio-totem-sign.png",
       category: "signage",
       tags: ["توتيم", "قص ليزر", "CNC"],
       featured: true,
@@ -3996,10 +5021,10 @@ async function startServer() {
       productsCount: 4,
       productSkus: ["VINIL-SERIES", "PAPER-BAG", "S-SEK", "RECEIPT"],
       previewImages: [
-        "https://images.unsplash.com/photo-1612831455359-970e23a1e4e8?auto=format&fit=crop&w=500&q=80",
-        "https://images.unsplash.com/photo-1622557404176-13a8634842d2?auto=format&fit=crop&w=500&q=80",
-        "https://images.unsplash.com/photo-1606166325683-e6deb697d301?auto=format&fit=crop&w=500&q=80",
-        "https://images.unsplash.com/photo-1628146927515-d72562479f97?auto=format&fit=crop&w=500&q=80"
+        "https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/v1796678451/alaa_reklam/catalog/signage/prod_vinil_avr_510gr.jpg",
+        "https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/v1796471148/alaa_reklam/catalog/packaging/prod_pkg_kraft_bag.jpg",
+        "https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/v1796471152/alaa_reklam/catalog/categories/prod_kartvizit_cards.jpg",
+        "https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/v1796678436/alaa_reklam/catalog/print/alaa_print_makbuz_1014.jpg"
       ],
       isActive: true,
       order: 1,
@@ -4019,10 +5044,10 @@ async function startServer() {
       productsCount: 4,
       productSkus: ["KHT-SERIES", "NEON-CUST", "SIGN-GEN", "FOLYO-SERIES"],
       previewImages: [
-        "https://images.unsplash.com/photo-1513542789411-b6a5d4f31634?auto=format&fit=crop&w=500&q=80",
-        "https://images.unsplash.com/photo-1540959733332-eab4deceeaf7?auto=format&fit=crop&w=500&q=80",
-        "https://images.unsplash.com/photo-1521790563852-62bdc4fc90cd?auto=format&fit=crop&w=500&q=80",
-        "https://images.unsplash.com/photo-1616400619175-5beda3a17896?auto=format&fit=crop&w=500&q=80"
+        "https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/v1796756678/alaa_reklam/catalog/signage/prod_kht_gold_krom.jpg",
+        "https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/v1796806675/alaa_reklam/catalog/signage/prod_neon_led_silikon.jpg",
+        "https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/v1796807119/alaa_reklam/catalog/signage/prod_bombeli_yonlendirme_tabela.jpg",
+        "https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/v1796807613/alaa_reklam/catalog/signage/prod_folyo_seffaf_cam.jpg"
       ],
       isActive: true,
       order: 2,
@@ -4042,10 +5067,10 @@ async function startServer() {
       productsCount: 4,
       productSkus: ["PLAQUE", "STAMP", "FOLDER", "CUBE-NOTE"],
       previewImages: [
-        "https://images.unsplash.com/photo-1533228876829-65c94e7b5025?auto=format&fit=crop&w=500&q=80",
-        "https://images.unsplash.com/photo-1620606772719-74d6c4217117?auto=format&fit=crop&w=500&q=80",
-        "https://images.unsplash.com/photo-1586075010923-2dd4570fb338?auto=format&fit=crop&w=500&q=80",
-        "https://images.unsplash.com/photo-1531346878377-a513bc95f30f?auto=format&fit=crop&w=500&q=80"
+        "https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/v1796471151/alaa_reklam/catalog/categories/prod_brosur_kurumsal.jpg",
+        "https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/v1796678437/alaa_reklam/catalog/print/alaa_print_otomatik_kase.jpg",
+        "https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/v1796678440/alaa_reklam/catalog/print/prod_print_cepli_dosya_vip.jpg",
+        "https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/v1797089867/alaa_reklam/catalog/print/prod_note_cube_500.jpg"
       ],
       isActive: true,
       order: 3,
@@ -4167,7 +5192,7 @@ async function startServer() {
           buttonTextTr: "Paketi İncele",
           badgeAr: "وفر حتى 30%",
           badgeTr: "%30'a Varan İndirim",
-          imageUrl: "https://images.unsplash.com/photo-1586075010923-2dd4570fb338?auto=format&fit=crop&w=800&q=80",
+          imageUrl: "https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/v1796471151/alaa_reklam/catalog/categories/prod_brosur_kurumsal.jpg",
           isActive: true,
           theme: "orange"
         },
@@ -4176,22 +5201,22 @@ async function startServer() {
           titleAr: "تصنيع وتركيب أرمات الحروف البارزة المضيئة (3D)",
           titleTr: "3D Kutu Harf ve Işıklı Cephe Tabelaları",
           subtitleAr: "أكريليك، ستانلس ستيل، نيون وألكوبوند مع ضمان مقاومة العوامل الجوية",
-          subtitleTr: "Pleksi, Paslanmaz Krom, Neon ve Kompozit الجدير بالثقة",
+          subtitleTr: "Pleksi, Paslanmaz Krom, Neon ve Kompozit İmalatı",
           buttonTextAr: "احسب تكلفة لوحتك",
           buttonTextTr: "Fiyat Hesapla",
           badgeAr: "تركيب احترافي",
           badgeTr: "Profesyonel Montaj",
-          imageUrl: "https://images.unsplash.com/photo-1563245372-f21724e3856d?auto=format&fit=crop&w=800&q=80",
+          imageUrl: "https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/v1796471151/alaa_reklam/catalog/categories/prod_tabela_signage.jpg",
           isActive: true,
           theme: "dark"
         }
       ]
     },
     partners: [
-      { id: "partner_1", name: "Al-Shami Holding", logoUrl: "https://images.unsplash.com/photo-1599305445671-ac291c95aaa9?w=200&auto=format&fit=crop&q=80", websiteUrl: "https://alshami.com" },
-      { id: "partner_2", name: "Turkish Delight Co.", logoUrl: "https://images.unsplash.com/photo-1516876437184-593fda40c7ce?w=200&auto=format&fit=crop&q=80", websiteUrl: "https://turkishdelight.com" },
-      { id: "partner_3", name: "Mersin Logistics", logoUrl: "https://images.unsplash.com/photo-1572021335469-31706a17aaef?w=200&auto=format&fit=crop&q=80", websiteUrl: "https://mersinlogistics.com" },
-      { id: "partner_4", name: "Golden Coffee Roasters", logoUrl: "https://images.unsplash.com/photo-1542744094-3a31f272c490?w=200&auto=format&fit=crop&q=80", websiteUrl: "https://goldencoffee.com" }
+      { id: "partner_1", name: "Al-Shami Holding", logoUrl: "https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/alaa_reklam/site_assets/portfolio-led-signage.png", websiteUrl: "https://alshami.com" },
+      { id: "partner_2", name: "Turkish Delight Co.", logoUrl: "https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/alaa_reklam/site_assets/portfolio-luxury-packaging.png", websiteUrl: "https://turkishdelight.com" },
+      { id: "partner_3", name: "Mersin Logistics", logoUrl: "https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/alaa_reklam/site_assets/portfolio-fleet-wrap.png", websiteUrl: "https://mersinlogistics.com" },
+      { id: "partner_4", name: "Golden Coffee Roasters", logoUrl: "https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/alaa_reklam/site_assets/portfolio-offset-print.png", websiteUrl: "https://goldencoffee.com" }
     ],
     mostRequested: {
       titleAr: "الأكثر طلباً",
@@ -4205,7 +5230,7 @@ async function startServer() {
           titleTr: "Lüks Mat Selefonlu Kartvizit",
           categoryNameAr: "كروت ومطبوعات",
           categoryNameTr: "Kartvizitler",
-          imageUrl: "https://images.unsplash.com/photo-1589330694653-dad6d3240a2b?auto=format&fit=crop&w=600&q=80",
+          imageUrl: "https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/v1796471152/alaa_reklam/catalog/categories/prod_kartvizit_cards.jpg",
           badgeAr: "الأكثر مبيعاً 🔥",
           badgeTr: "Çok Satan 🔥",
           price: "350 ₺ / 1000 قطعة"
@@ -4216,7 +5241,7 @@ async function startServer() {
           titleTr: "Özel Tasarım Neon LED Tabela",
           categoryNameAr: "لوحات وأرمات",
           categoryNameTr: "Tabelalar",
-          imageUrl: "https://images.unsplash.com/photo-1563245372-f21724e3856d?auto=format&fit=crop&w=600&q=80",
+          imageUrl: "https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/v1796806675/alaa_reklam/catalog/signage/prod_neon_led_silikon.jpg",
           badgeAr: "ضمان سنتين ✨",
           badgeTr: "2 Yıl Garanti ✨",
           price: "1,450 ₺"
@@ -4227,7 +5252,7 @@ async function startServer() {
           titleTr: "Özel Kesim Vinil ve Etiketler",
           categoryNameAr: "ستيكرات ولاصق",
           categoryNameTr: "Etiket & Folyo",
-          imageUrl: "https://images.unsplash.com/photo-1572375992501-4b0892d50c69?auto=format&fit=crop&w=600&q=80",
+          imageUrl: "https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/v1796678451/alaa_reklam/catalog/signage/prod_folyo_normal_parlak.jpg",
           badgeAr: "مقاوم للماء 💧",
           badgeTr: "Suya Dayanıklı 💧",
           price: "180 ₺ / م²"
@@ -4238,7 +5263,7 @@ async function startServer() {
           titleTr: "Baskılı Ambalaj ve Kutu Çözümleri",
           categoryNameAr: "تغليف وعلب",
           categoryNameTr: "Ambalaj",
-          imageUrl: "https://images.unsplash.com/photo-1530587191325-3db32d826c18?auto=format&fit=crop&w=600&q=80",
+          imageUrl: "https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/v1796471151/alaa_reklam/catalog/categories/prod_kutu_ambalaj.jpg",
           badgeAr: "تصميم مجاني 🎁",
           badgeTr: "Ücretsiz Tasarım 🎁",
           price: "4.5 ₺ / قطعة"
@@ -4246,37 +5271,46 @@ async function startServer() {
       ]
     },
     journey: {
-      titleAr: "رحلة منتجك من الفكرة إلى التسليم",
-      titleTr: "Fikirden Teslimata Sipariş Sürecimiz",
-      subtitleAr: "نضمن لك تجربة طلب سهلة، شفافة، وسريعة في 3 خطوات مدروسة",
-      subtitleTr: "3 adımda kolay, şeffaf ve hızlı sipariş deneyimi",
+      titleAr: "كيف نعمل؟ من الفكرة إلى التسليم",
+      titleTr: "Nasıl Çalışıyoruz? Fikirden Kapınıza",
+      subtitleAr: "كيف نعمل؟ من الفكرة إلى التسليم",
+      subtitleTr: "Nasıl Çalışıyoruz? Fikirden Kapınıza",
       steps: [
         {
           id: "step_1",
           stepNumber: "01",
-          titleAr: "اختيار المنتج والمواصفات",
-          titleTr: "Ürün ve Özellik Seçimi",
-          descAr: "حدد المقاس، الخامة، والكمية المطلوبة وارفع ملف تصميمك أو اطلب تصميماً جديداً من فريقنا.",
-          descTr: "Ölçü, malzeme ve adedi seçin; tasarımınızı yükleyin veya tasarım ekibimizden destek alın.",
-          icon: "fa-ruler-combined"
+          titleAr: "تخصيص وطلب",
+          titleTr: "Özelleştir ve Sipariş Ver",
+          descAr: "اختر المنتج والمقاس والكمية المطلوبة، وارفع تصميمك الجاهز أو اطلب خدمة التصميم الاحترافي بسهولة.",
+          descTr: "Ürünü, ölçüyü ve adedi seçin; hazır tasarımınızı yükleyin veya profesyonel tasarım desteği talep edin.",
+          icon: "fa-sliders"
         },
         {
           id: "step_2",
           stepNumber: "02",
-          titleAr: "المراجعة الفنية والطباعة",
-          titleTr: "Teknik Kontrol ve Baskı",
-          descAr: "يقوم مهندسونا بفحص دقة الألوان والملف قبل البدء الفوري بالطباعة والتصنيع بأحدث المكائن.",
-          descTr: "Uzman ekibimiz renk ve baskı kontrolünü yaptıktan sonra son teknoloji makinelerde üretime geçer.",
-          icon: "fa-print"
+          titleAr: "مراجعة وتجهيز الملفات",
+          titleTr: "Dosya Kontrolü ve Hazırlık",
+          descAr: "فحص وتدقيق دقة الألوان بنظام CMYK وتأكيد أمان المقاسات وهوامش القص بواسطة فريقنا الفني المتخصص.",
+          descTr: "Uzman grafik ekibimiz tarafından CMYK renk profili, çözünürlük ve kesim payı kontrolleri titizlikle yapılır.",
+          icon: "fa-check-double"
         },
         {
           id: "step_3",
           stepNumber: "03",
-          titleAr: "التغليف والشحن السريع",
-          titleTr: "Özenli Paketleme ve Hızlı Kargo",
-          descAr: "نغلف طلبك بعناية فائقة لحمايته ونرسله عبر شركات الشحن المعتمدة لباب محلك أو شركتك.",
-          descTr: "Siparişiniz özenle paketlenir ve anlaşmalı kargo ile kapınıza kadar güvenle teslim edilir.",
-          icon: "fa-box-open"
+          titleAr: "إنتاج وطباعة فائقة",
+          titleTr: "Yüksek Kaliteli Baskı ve Üretim",
+          descAr: "تنفيذ وطباعة طلبك بأحدث ماكينات الطباعة الرقمية والليزر وخامات تركية معتمدة بأعلى معايير الإتقان.",
+          descTr: "Son teknoloji dijital baskı ve lazer makineleriyle birinci sınıf malzemeler kullanılarak kusursuz üretim.",
+          icon: "fa-print"
+        },
+        {
+          id: "step_4",
+          stepNumber: "04",
+          titleAr: "شحن وتسليم آمن",
+          titleTr: "Güvenli Kargo ve Teslimat",
+          descAr: "تغليف متين مقاوم للصدمات وشحن سريع وموثوق من ورشتنا مباشرة إلى عنوانك في كافة الولايات.",
+          descTr: "Darbeye dayanıklı özel ambalajlama ile atölyemizden doğrudan adresinize hızlı ve güvenli sevkiyat.",
+          icon: "fa-truck-fast"
         }
       ]
     }
@@ -4361,6 +5395,145 @@ async function startServer() {
       console.log("🌱 [OwnedShowcaseInit v3] Promoted all showcase sections (portfolio, reviews, bundles, siteConfig sections, and coupons) into real editable Firestore records.");
     } catch (err: any) {
       console.warn("⚠️ [OwnedShowcaseInit] Non-fatal init warning:", err?.message || err);
+    }
+  })();
+
+  // One-time cleanup: purge any legacy Unsplash URLs left over in Firestore `site_config/homepage` and `curated_bundles`
+  const SERVER_CLOUDINARY_MEDIA_CLEANUP_SENTINEL = path.join(
+    process.cwd(),
+    "server",
+    "data",
+    ".cleaned_site_config_cloudinary_v4.json"
+  );
+  void (async () => {
+    try {
+      if (fs.existsSync(SERVER_CLOUDINARY_MEDIA_CLEANUP_SENTINEL)) return;
+      const now = Date.now();
+      let diskDirty = false;
+
+      if (serverStorefrontMetaCache.data.siteConfig) {
+        const res = sanitizeSiteConfigUnsplashServer(serverStorefrontMetaCache.data.siteConfig);
+        if (res.changed) {
+          serverStorefrontMetaCache.data.siteConfig = res.data;
+          serverStorefrontMetaCache.sectionUpdatedAt.siteConfig = now;
+          diskDirty = true;
+        }
+      }
+      if (Array.isArray(serverStorefrontMetaCache.data.curatedBundles)) {
+        const res = sanitizeBundlesUnsplashServer(serverStorefrontMetaCache.data.curatedBundles);
+        if (res.changed) {
+          serverStorefrontMetaCache.data.curatedBundles = res.data;
+          serverStorefrontMetaCache.sectionUpdatedAt.curatedBundles = now;
+          diskDirty = true;
+        }
+      }
+
+      if (adminDb && now >= serverFirestoreQuotaCooldownUntil) {
+        const siteSnap = await adminDb.collection("site_config").doc("homepage").get().catch(() => null);
+        if (siteSnap && siteSnap.exists) {
+          const sanitized = sanitizeSiteConfigUnsplashServer(siteSnap.data() || {});
+          if (sanitized.changed) {
+            await adminDb.collection("site_config").doc("homepage").set(sanitized.data, { merge: true }).catch(() => {});
+            serverStorefrontMetaCache.data.siteConfig = stripSensitiveMetaDeep(sanitized.data);
+            serverStorefrontMetaCache.sectionUpdatedAt.siteConfig = now;
+            diskDirty = true;
+          }
+        }
+        const bundlesSnap = await adminDb.collection("curated_bundles").limit(50).get().catch(() => null);
+        if (bundlesSnap && !bundlesSnap.empty) {
+          const rawList: any[] = [];
+          bundlesSnap.forEach((d: any) => rawList.push({ ...d.data(), id: d.id }));
+          const sanitizedBundles = sanitizeBundlesUnsplashServer(rawList);
+          if (sanitizedBundles.changed) {
+            for (const b of sanitizedBundles.data) {
+              await adminDb.collection("curated_bundles").doc(b.id).set(b, { merge: true }).catch(() => {});
+            }
+            serverStorefrontMetaCache.data.curatedBundles = stripSensitiveMetaDeep(sanitizedBundles.data);
+            serverStorefrontMetaCache.sectionUpdatedAt.curatedBundles = now;
+            diskDirty = true;
+          }
+        }
+      }
+
+      if (diskDirty) {
+        serverStorefrontMetaCache.updatedAt = now;
+        saveDiskStorefrontMetaSnapshot();
+      }
+      const dir = path.dirname(SERVER_CLOUDINARY_MEDIA_CLEANUP_SENTINEL);
+      if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(
+        SERVER_CLOUDINARY_MEDIA_CLEANUP_SENTINEL,
+        JSON.stringify({ cleanedAt: new Date(now).toISOString() }),
+        "utf-8"
+      );
+      console.log("✨ [CloudinaryMediaCleanup v4] Sanitized legacy Unsplash URLs in site_config & curated_bundles.");
+    } catch (err: any) {
+      console.warn("⚠️ [CloudinaryMediaCleanup v4] Non-fatal cleanup warning:", err?.message || err);
+    }
+  })();
+
+  // One-time upgrade: restore the 4-step "كيف نعمل؟ من الفكرة إلى التسليم" journey in Firestore & disk cache if still on legacy 3-step template
+  const SERVER_JOURNEY_4STEPS_SENTINEL = path.join(
+    process.cwd(),
+    "server",
+    "data",
+    ".restored_journey_4steps_v5.json"
+  );
+  void (async () => {
+    try {
+      if (fs.existsSync(SERVER_JOURNEY_4STEPS_SENTINEL)) return;
+      const now = Date.now();
+      const isLegacyJourney = (j: any) =>
+        !j ||
+        !Array.isArray(j.steps) ||
+        j.steps.length === 0 ||
+        (j.steps.length === 3 &&
+          ['اختيار المنتج والمواصفات', '1. تصميم احترافي ومبتكر'].includes(String(j.steps[0]?.titleAr || '').trim()));
+
+      let diskDirty = false;
+      if (serverStorefrontMetaCache.data.siteConfig && isLegacyJourney(serverStorefrontMetaCache.data.siteConfig.journey)) {
+        serverStorefrontMetaCache.data.siteConfig = {
+          ...serverStorefrontMetaCache.data.siteConfig,
+          journey: INITIAL_OWNED_SITE_CONFIG.journey,
+        };
+        serverStorefrontMetaCache.sectionUpdatedAt.siteConfig = now;
+        diskDirty = true;
+      }
+
+      if (adminDb && now >= serverFirestoreQuotaCooldownUntil) {
+        const siteSnap = await adminDb.collection("site_config").doc("homepage").get().catch(() => null);
+        if (siteSnap && siteSnap.exists) {
+          const siteData = siteSnap.data() || {};
+          if (isLegacyJourney(siteData.journey)) {
+            await adminDb
+              .collection("site_config")
+              .doc("homepage")
+              .set({ journey: INITIAL_OWNED_SITE_CONFIG.journey }, { merge: true })
+              .catch(() => {});
+            serverStorefrontMetaCache.data.siteConfig = stripSensitiveMetaDeep({
+              ...siteData,
+              journey: INITIAL_OWNED_SITE_CONFIG.journey,
+            });
+            serverStorefrontMetaCache.sectionUpdatedAt.siteConfig = now;
+            diskDirty = true;
+          }
+        }
+      }
+
+      if (diskDirty) {
+        serverStorefrontMetaCache.updatedAt = now;
+        saveDiskStorefrontMetaSnapshot();
+      }
+      const dir = path.dirname(SERVER_JOURNEY_4STEPS_SENTINEL);
+      if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(
+        SERVER_JOURNEY_4STEPS_SENTINEL,
+        JSON.stringify({ restoredAt: new Date(now).toISOString() }),
+        "utf-8"
+      );
+      console.log("✅ [RestoreJourney4Steps v5] Synced 4-step 'كيف نعمل؟ من الفكرة إلى التسليم' workflow across Firestore & cache.");
+    } catch (err: any) {
+      console.warn("⚠️ [RestoreJourney4Steps v5] Non-fatal warning:", err?.message || err);
     }
   })();
 
@@ -4558,12 +5731,10 @@ async function startServer() {
 
     const metaData = serverStorefrontMetaCache.data || {};
     const siteConfig = metaData.siteConfig || clientData?.siteConfig || {};
-    const commercialSettings = metaData.commercialSettings || clientData?.commercialSettings || {
-      kdvTaxPercent: 20,
-      freeShippingThreshold: 5000,
-      fixedShippingFee: 150,
-      customDesignFee: 250
-    };
+    const commercialSettings = normalizeCommercialSettings(
+      metaData.commercialSettings || clientData?.commercialSettings,
+      DEFAULT_COMMERCIAL_SETTINGS
+    );
     const categoryOverrides = metaData.categoryOverrides || clientData?.categoryOverrides || {
       overridesMap: {},
       customCategories: []
@@ -4940,15 +6111,16 @@ async function startServer() {
     }
   });
 
-  // GET /api/admin/backups/:id/download — Downloads a specific archived backup JSON file
-  app.get("/api/admin/backups/:id/download", requireRoles(['super_admin', 'sales', 'content_manager']), async (req, res) => {
+  // GET /api/admin/backups/:id/download — Downloads a specific archived backup JSON file (Super Admin Only)
+  app.get("/api/admin/backups/:id/download", requireRoles(['super_admin']), async (req, res) => {
     try {
       const cleanId = String(req.params.id || '').replace(/[^a-zA-Z0-9_-]/g, '');
       if (!cleanId) {
         return res.status(400).json({ success: false, error: "معرف النسخة غير صالح." });
       }
-      const targetPath = path.join(SERVER_BACKUPS_DIR, `${cleanId}.json`);
-      if (!fs.existsSync(targetPath)) {
+      const backupsRoot = path.resolve(SERVER_BACKUPS_DIR);
+      const targetPath = path.resolve(backupsRoot, `${cleanId}.json`);
+      if (!targetPath.startsWith(backupsRoot + path.sep) || !fs.existsSync(targetPath)) {
         return res.status(404).json({ success: false, error: "لم يتم العثور على ملف النسخة الاحتياطية." });
       }
       const raw = fs.readFileSync(targetPath, "utf-8");
@@ -4972,8 +6144,9 @@ async function startServer() {
       if (!cleanId) {
         return res.status(400).json({ success: false, error: "معرف النسخة غير صالح." });
       }
-      const targetPath = path.join(SERVER_BACKUPS_DIR, `${cleanId}.json`);
-      if (fs.existsSync(targetPath)) {
+      const backupsRoot = path.resolve(SERVER_BACKUPS_DIR);
+      const targetPath = path.resolve(backupsRoot, `${cleanId}.json`);
+      if (targetPath.startsWith(backupsRoot + path.sep) && fs.existsSync(targetPath)) {
         fs.unlinkSync(targetPath);
       }
       const backups = listSavedServerBackups();
@@ -5002,8 +6175,9 @@ async function startServer() {
 
       if (!incomingBundle && typeof req.body?.backupId === 'string') {
         const cleanId = req.body.backupId.replace(/[^a-zA-Z0-9_-]/g, '');
-        const archivePath = path.join(SERVER_BACKUPS_DIR, `${cleanId}.json`);
-        if (fs.existsSync(archivePath)) {
+        const backupsRoot = path.resolve(SERVER_BACKUPS_DIR);
+        const archivePath = path.resolve(backupsRoot, `${cleanId}.json`);
+        if (cleanId && archivePath.startsWith(backupsRoot + path.sep) && fs.existsSync(archivePath)) {
           incomingBundle = JSON.parse(fs.readFileSync(archivePath, "utf-8"));
         }
       }
@@ -5349,7 +6523,7 @@ async function startServer() {
 
   // GET /api/admin/site-traffic: For staff to load last 7 or 30 days traffic data (5-minute in-memory cache to conserve Firestore quota)
   let siteTrafficCache: { stats: any[]; expiresAt: number } | null = null;
-  app.get("/api/admin/site-traffic", requireRoles(['super_admin', 'sales', 'content_manager', 'accountant', 'production']), async (_req, res) => {
+  app.get("/api/admin/site-traffic", requireRoles(['super_admin', 'sales', 'content_manager', 'accountant', 'finance', 'production']), async (_req, res) => {
     try {
       const now = Date.now();
       if (siteTrafficCache && siteTrafficCache.expiresAt > now) {
@@ -5384,21 +6558,28 @@ async function startServer() {
 
   app.get("/api/sheets-export/:type", sheetsExportLimiter, async (req, res) => {
     try {
-      const { authorizedCaller } = await verifySheetsOrStaffAuth(req, ['super_admin', 'sales', 'accountant', 'finance']);
-      if (!authorizedCaller) {
-        await recordSecurityIncident("UNAUTHORIZED_SHEETS_EXPORT_ATTEMPT", { ip: req.ip, type: req.params.type }, req);
-        return res.status(401).json({
-          success: false,
-          error: "غير مصرح: يتطلب مفتاح x-sheets-secret صالح أو رمز دخول لموظف مخول."
-        });
-      }
-
       const exportType = String(req.params.type || '').toLowerCase().trim();
       const allowedTypes = ['products', 'orders', 'customers', 'purchases', 'summary'];
       if (!allowedTypes.includes(exportType)) {
         return res.status(400).json({
           success: false,
           error: `نوع التقرير غير صالح. الأنواع المتاحة: ${allowedTypes.join(', ')}`
+        });
+      }
+
+      const allowedRolesForExport = getAllowedRolesForSheetsExport(exportType);
+      const { authorizedCaller, authenticatedRole } = await verifySheetsOrStaffAuth(req, allowedRolesForExport);
+      if (!authorizedCaller) {
+        await recordSecurityIncident("UNAUTHORIZED_SHEETS_EXPORT_ATTEMPT", { ip: req.ip, type: exportType, role: authenticatedRole || 'anonymous' }, req);
+        if (authenticatedRole) {
+          return res.status(403).json({
+            success: false,
+            error: "غير مصرح لدورك بتصدير هذا التقرير المالي."
+          });
+        }
+        return res.status(401).json({
+          success: false,
+          error: "غير مصرح: يتطلب مفتاح x-sheets-secret صالح أو رمز دخول لموظف مخول."
         });
       }
 
@@ -5612,15 +6793,40 @@ async function startServer() {
       }
 
       const csvExportUrl = `https://docs.google.com/spreadsheets/d/${sheetId}/export?format=csv`;
-      const response = await fetch(csvExportUrl, {
-        headers: { "User-Agent": "Mozilla/5.0 (Alaa-Reklam-Product-Sync)" },
-        redirect: 'follow'
-      });
+      let currentSyncUrl = csvExportUrl;
+      let response: Response | null = null;
+      const syncAllowedHosts = new Set(['docs.google.com', 'drive.google.com', 'drive.usercontent.google.com']);
+      for (let hop = 0; hop < 4; hop++) {
+        const hopRes = await fetch(currentSyncUrl, {
+          headers: { "User-Agent": "Mozilla/5.0 (Alaa-Reklam-Product-Sync)" },
+          redirect: 'manual',
+          signal: AbortSignal.timeout(8000),
+        });
+        if (hopRes.status >= 300 && hopRes.status < 400) {
+          const location = hopRes.headers.get('location');
+          if (!location) break;
+          const resolved = new URL(location, currentSyncUrl);
+          const hostLower = resolved.hostname.toLowerCase();
+          if (
+            resolved.protocol !== 'https:' ||
+            (!syncAllowedHosts.has(hostLower) && !hostLower.endsWith('.googleusercontent.com'))
+          ) {
+            return res.status(400).json({
+              success: false,
+              error: 'تم حظر إعادة توجيه غير مسموح بها أثناء جلب جدول Google Sheets.'
+            });
+          }
+          currentSyncUrl = resolved.toString();
+          continue;
+        }
+        response = hopRes;
+        break;
+      }
 
-      if (!response.ok) {
+      if (!response || !response.ok) {
         return res.status(400).json({
           success: false,
-          error: `تعذر الوصول إلى رابط Google Sheets (HTTP ${response.status}). يرجى التأكد من أن المستند عام للتصفح (Anyone with the link).`
+          error: `تعذر الوصول إلى رابط Google Sheets (HTTP ${response?.status || 0}). يرجى التأكد من أن المستند عام للتصفح (Anyone with the link).`
         });
       }
 
@@ -5715,6 +6921,8 @@ async function startServer() {
       const shippingInfoIdx = findColIdx(['معلومات الإنتاج والشحن', 'معلومات الشحن'], 36);
       const devNotesIdx = findColIdx(['ملاحظة البرمجة', 'dev notes'], 37);
       const badgesIdx = findColIdx(['شارات العرض والتسويق', 'شارات'], 38);
+      const supplierCodeIdx = findColIdx(['كود المورد', 'supplier code', 'tedarikçi kodu'], 40);
+      const supplierUrlIdx = findColIdx(['رابط المورد', 'supplier url', 'tedarikçi linki', 'tedarikçi url'], 41);
 
       const resolveSyncCatId = (subCatStr: string): number => {
         const lower = (subCatStr || '').toLowerCase();
@@ -5903,6 +7111,9 @@ async function startServer() {
           const supplierRifCostUSD = normalizeSyncNumericValue(getVal(rifUsdIdx, 22));
           const supplier = getVal(supplierIdx, 30).slice(0, 200);
           const internalNotes = getVal(internalNotesIdx, 31).slice(0, 1000);
+          const supplierCode = getVal(supplierCodeIdx, 40).slice(0, 120);
+          const rawSupplierUrl = getVal(supplierUrlIdx, 41).slice(0, 500);
+          const supplierUrl = /^https?:\/\//i.test(rawSupplierUrl) ? rawSupplierUrl : '';
 
           if (
             costPriceTRY > 0 || costPriceUSD > 0 ||
@@ -5911,7 +7122,7 @@ async function startServer() {
             supplierPrestijCostTRY > 0 || supplierPrestijCostUSD > 0 ||
             supplierTeknobaskiCostTRY > 0 || supplierTeknobaskiCostUSD > 0 ||
             supplierRifCostTRY > 0 || supplierRifCostUSD > 0 ||
-            supplier || internalNotes || nameTr
+            supplier || supplierCode || supplierUrl || internalNotes || nameTr
           ) {
             try {
               if (adminDb) {
@@ -5930,6 +7141,8 @@ async function startServer() {
                   ...(supplierRifCostTRY > 0 ? { supplierRifCostTRY } : {}),
                   ...(supplierRifCostUSD > 0 ? { supplierRifCostUSD } : {}),
                   ...(supplier ? { supplier } : {}),
+                  ...(supplierCode ? { supplierCode } : {}),
+                  ...(supplierUrl ? { supplierUrl } : {}),
                   ...(internalNotes ? { internalNotes } : {}),
                   ...(nameTr ? { printHouseNameTr: nameTr } : {}),
                   updatedAt: new Date().toISOString(),
@@ -6002,6 +7215,8 @@ async function startServer() {
     try {
       const decoded = await adminAuth.verifyIdToken(idToken);
       const userRole = await resolveUserRoleWithDbFallback(decoded);
+
+      trackAndAlertSuperAdminFingerprint(req, decoded, userRole);
 
       return res.json({
         success: true,
@@ -6080,6 +7295,18 @@ async function startServer() {
           timestamp: new Date().toISOString()
         });
       });
+
+      void sendAdminTelegramAlert(
+        formatAdminPrivilegedActionTelegramMessage({
+          actionType: 'set-user-role',
+          actorEmail: (req as any).user?.email,
+          actorUid: String((req as any).user?.uid || 'super_admin'),
+          summary: `Target UID: ${targetUid} -> Role: ${role}`,
+          ip: normalizeClientIp(req.ip || req.socket?.remoteAddress),
+          timestamp: new Date().toISOString(),
+        }),
+        'admin-set-user-role'
+      ).catch(() => {});
 
       return res.json({
         success: true,
@@ -6418,6 +7645,8 @@ async function startServer() {
     mode: 'sandbox' | 'live';
     providerReady: boolean;
     enabledBankAccounts: ReturnType<typeof getEnabledValidBankAccounts>;
+    westernUnionReady: boolean;
+    cashOnDeliveryEnabled: boolean;
   }> {
     let rawSiteConfig: any = {};
     try {
@@ -6445,6 +7674,14 @@ async function startServer() {
     const enabledBankAccounts = getEnabledValidBankAccounts(
       Array.isArray(publicAccounts) && publicAccounts.length > 0 ? publicAccounts : fallbackAccounts
     );
+    const westernUnionReady = isWesternUnionReady(
+      publicPayment?.westernUnion || rawSiteConfig?.systemSettings?.paymentGateways?.westernUnion
+    );
+    const cashOnDeliveryEnabled = Boolean(
+      publicPayment?.cashOnDelivery?.enabled ??
+        rawSiteConfig?.systemSettings?.paymentGateways?.cashOnDelivery?.enabled ??
+        false
+    );
 
     let providerReady = false;
     if (activeProvider === 'iyzico') {
@@ -6462,7 +7699,7 @@ async function startServer() {
       providerReady = Boolean(sk && wh);
     }
 
-    return { activeProvider, mode, providerReady, enabledBankAccounts };
+    return { activeProvider, mode, providerReady, enabledBankAccounts, westernUnionReady, cashOnDeliveryEnabled };
   }
 
   // Helper: Hydrate provider secrets from settings/api_vault into process.env for provider adapters
@@ -6503,7 +7740,7 @@ async function startServer() {
       }
 
       const orderId = String(req.body?.orderId || '').replace('#', '').trim();
-      if (!orderId) {
+      if (!orderId || !isValidFirestoreDocId(orderId)) {
         return res.status(400).json({ error: "orderId is required" });
       }
 
@@ -6523,18 +7760,23 @@ async function startServer() {
           const decoded = await adminAuth.verifyIdToken(idToken);
           callerUid = decoded.uid;
           const role = await resolveUserRoleWithDbFallback(decoded);
-          isStaffCaller = Boolean(role && VALID_ROLES.has(role));
+          isStaffCaller = isOrderReadRole(role);
         } catch (_) {}
       }
       if (orderData.userId) {
         if (orderData.userId !== callerUid && !isStaffCaller) {
-          return res.status(403).json({ error: "Forbidden: order ownership mismatch" });
+          return res.status(404).json({ error: "Order not found" });
         }
       } else if (!isStaffCaller) {
         const providedToken = req.body?.token || req.body?.trackingToken || req.query?.token || req.headers['x-order-token'];
         if (!verifyOrderTrackingToken(orderData.trackingToken, providedToken)) {
-          return res.status(403).json({ error: "Forbidden: valid tracking token required for guest order" });
+          return res.status(404).json({ error: "Order not found" });
         }
+      }
+
+      const paymentEligibility = canStartPaymentForOrder(orderData);
+      if (!paymentEligibility.allowed) {
+        return res.status(400).json({ error: paymentEligibility.reason || "Order is not eligible for payment" });
       }
 
       // CRITICAL: Ignore any amount sent by the client; strictly use orderData.totalAmount from Firestore
@@ -6599,7 +7841,7 @@ async function startServer() {
     }
   });
 
-  // 2. POST /api/webhooks/payment/:provider — Verifies signature, checks amount & currency, enforces idempotency
+  // 2. POST /api/webhooks/payment/:provider — Verifies signature, checks amount & currency, enforces transactional idempotency
   app.post("/api/webhooks/payment/:provider", async (req, res) => {
     try {
       const providerParam = String(req.params.provider || '').toLowerCase() as PaymentProviderName;
@@ -6625,52 +7867,97 @@ async function startServer() {
       const orderId = String(verifiedEvent.orderId || '').replace('#', '').trim();
       const webhookAmount = Number(verifiedEvent.amount ?? 0);
       const webhookCurrency = String(verifiedEvent.currency || 'TRY').toUpperCase();
-      if (!eventId || !orderId) {
-        return res.status(400).json({ error: "Missing eventId or orderId in webhook" });
+      if (!eventId || !orderId || !isValidFirestoreDocId(eventId) || !isValidFirestoreDocId(orderId)) {
+        return res.status(400).json({ error: "Invalid or missing eventId/orderId in webhook" });
       }
 
-      // Idempotency check in payment_events/{eventId}
-      const eventRef = adminDb.collection("payment_events").doc(eventId);
-      const existingEvent = await eventRef.get();
-      if (existingEvent.exists) {
-        return res.status(200).json({ success: true, idempotent: true });
-      }
-
-      const orderRef = adminDb.collection("orders").doc(orderId);
-      const orderSnap = await orderRef.get();
-      if (!orderSnap.exists) {
-        return res.status(404).json({ error: "Order not found" });
-      }
-
-      const orderData = orderSnap.data() as any;
-      const expectedAmount = Number(orderData.totalAmount || orderData.totalPrice || 0);
       const nowIso = new Date().toISOString();
+      const eventRef = adminDb.collection("payment_events").doc(eventId);
+      const orderRef = adminDb.collection("orders").doc(orderId);
 
-      // Verify exact amount and currency match
-      if (Math.abs(webhookAmount - expectedAmount) >= 0.01 || webhookCurrency !== 'TRY') {
-        await eventRef.set({
+      const txOutcome = await adminDb.runTransaction(async (tx) => {
+        const existingEvent = await tx.get(eventRef);
+        if (existingEvent.exists) {
+          return { kind: 'idempotent' as const };
+        }
+
+        const orderSnap = await tx.get(orderRef);
+        if (!orderSnap.exists) {
+          return { kind: 'not_found' as const };
+        }
+
+        const orderData = orderSnap.data() as any;
+        const expectedAmount = Number(orderData.totalAmount || orderData.totalPrice || 0);
+
+        if (!Number.isFinite(webhookAmount) || Math.abs(webhookAmount - expectedAmount) >= 0.01 || webhookCurrency !== 'TRY') {
+          tx.set(eventRef, {
+            eventId,
+            provider: providerParam,
+            orderId,
+            status: 'rejected_amount_mismatch',
+            webhookAmount,
+            expectedAmount,
+            currency: webhookCurrency,
+            ip: req.ip || 'unknown',
+            createdAt: nowIso
+          });
+          return { kind: 'amount_mismatch' as const, expectedAmount };
+        }
+
+        tx.set(eventRef, {
           eventId,
           provider: providerParam,
           orderId,
-          status: 'rejected_amount_mismatch',
-          webhookAmount,
-          expectedAmount,
+          providerRef: verifiedEvent.providerRef,
+          status: verifiedEvent.status,
+          amount: webhookAmount,
           currency: webhookCurrency,
           ip: req.ip || 'unknown',
           createdAt: nowIso
         });
+
+        const incomingPayStatus = verifiedEvent.status === 'paid' ? 'paid' : 'failed';
+        if (canWebhookTransitionOrderPayment(orderData.paymentStatus, incomingPayStatus)) {
+          if (incomingPayStatus === 'paid') {
+            tx.set(orderRef, {
+              paymentStatus: 'paid',
+              status: 'review',
+              paymentProvider: providerParam,
+              paymentProviderRef: verifiedEvent.providerRef,
+              paidAt: nowIso
+            }, { merge: true });
+            return { kind: 'processed' as const, becamePaid: true };
+          } else {
+            tx.set(orderRef, {
+              paymentStatus: 'failed',
+              status: 'pending_payment',
+              paymentProvider: providerParam,
+              paymentProviderRef: verifiedEvent.providerRef
+            }, { merge: true });
+          }
+        }
+        return { kind: 'processed' as const, becamePaid: false };
+      });
+
+      if (txOutcome.kind === 'idempotent') {
+        return res.status(200).json({ success: true, idempotent: true });
+      }
+      if (txOutcome.kind === 'not_found') {
+        return res.status(404).json({ error: "Order not found" });
+      }
+      if (txOutcome.kind === 'amount_mismatch') {
         await recordSecurityIncident("WEBHOOK_AMOUNT_MISMATCH", {
           provider: providerParam,
           orderId,
           webhookAmount,
-          expectedAmount,
+          expectedAmount: txOutcome.expectedAmount,
           currency: webhookCurrency
         }, req);
         await safeAdminDb(async () => {
           await adminDb.collection("admin_notifications").add({
             type: "security_alert",
             title: `🚨 تعارض مبلغ الدفع للطلب #${orderId}`,
-            message: `المبلغ الوارد من المزود (${webhookAmount} ${webhookCurrency}) لا يطابق مبلغ الطلب (${expectedAmount} TRY).`,
+            message: `المبلغ الوارد من المزود (${webhookAmount} ${webhookCurrency}) لا يطابق مبلغ الطلب (${txOutcome.expectedAmount} TRY).`,
             createdAt: nowIso,
             read: false
           });
@@ -6678,34 +7965,8 @@ async function startServer() {
         return res.status(400).json({ error: "amount_mismatch" });
       }
 
-      // Record event for idempotency & audit
-      await eventRef.set({
-        eventId,
-        provider: providerParam,
-        orderId,
-        providerRef: verifiedEvent.providerRef,
-        status: verifiedEvent.status,
-        amount: webhookAmount,
-        currency: webhookCurrency,
-        ip: req.ip || 'unknown',
-        createdAt: nowIso
-      });
-
-      if (verifiedEvent.status === 'paid') {
-        await orderRef.set({
-          paymentStatus: 'paid',
-          status: 'review',
-          paymentProvider: providerParam,
-          paymentProviderRef: verifiedEvent.providerRef,
-          paidAt: nowIso
-        }, { merge: true });
-      } else if (verifiedEvent.status === 'failed') {
-        await orderRef.set({
-          paymentStatus: 'failed',
-          status: 'pending_payment',
-          paymentProvider: providerParam,
-          paymentProviderRef: verifiedEvent.providerRef
-        }, { merge: true });
+      if (txOutcome.becamePaid) {
+        await awardOrderLoyaltyPointsOnce(orderId);
       }
 
       return res.status(200).json({ success: true, idempotent: false });
@@ -6740,7 +8001,7 @@ async function startServer() {
           const decoded = await adminAuth.verifyIdToken(idToken);
           authenticatedUid = decoded.uid;
           const role = await resolveUserRoleWithDbFallback(decoded);
-          isStaffCaller = Boolean(role && VALID_ROLES.has(role));
+          isStaffCaller = isOrderReadRole(role);
         } catch (_) {}
       }
 
@@ -6785,35 +8046,32 @@ async function startServer() {
         return res.status(404).json({ error: "Order not found" });
       }
 
-      const orderData = orderDoc.data() as any;
+      const orderData = orderDoc.exists ? (orderDoc.data() as any) : null;
       const authHeader = req.headers.authorization || '';
       const idToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : null;
       let authenticatedUid: string | null = null;
-      let isStaffCaller = false;
+      let staffRole: string | null = null;
 
       if (idToken) {
         try {
           const decoded = await adminAuth.verifyIdToken(idToken);
           authenticatedUid = decoded.uid;
-          const role = await resolveUserRoleWithDbFallback(decoded);
-          isStaffCaller = Boolean(role && VALID_ROLES.has(role));
+          staffRole = await resolveUserRoleWithDbFallback(decoded);
         } catch (_) {}
       }
 
       const providedToken = req.query?.token || req.headers['x-order-token'];
-      const hasValidToken = verifyOrderTrackingToken(orderData.trackingToken, providedToken);
-      const isOwner = Boolean(authenticatedUid && orderData.userId && orderData.userId === authenticatedUid);
+      const trackAccess = authorizeOrderTrackRead({
+        orderExists: orderDoc.exists,
+        orderData,
+        authenticatedUid,
+        staffRole,
+        providedToken,
+        verifyTokenFn: verifyOrderTrackingToken,
+      });
 
-      if (!orderData.userId) {
-        // Guest order: strictly requires orderId + valid trackingToken (unless staff)
-        if (!isStaffCaller && !hasValidToken) {
-          return res.status(403).json({ error: "Forbidden: valid tracking token required for guest order" });
-        }
-      } else {
-        // Registered user order: requires owner, staff, or valid trackingToken
-        if (!isOwner && !isStaffCaller && !hasValidToken) {
-          return res.status(403).json({ error: "Forbidden" });
-        }
+      if (!trackAccess.allowed) {
+        return res.status(404).json({ error: "Order not found" });
       }
 
       const { trackingToken: _omitToken, ...safeOrder } = orderData;
@@ -6891,8 +8149,78 @@ async function startServer() {
     }
   });
 
-  // 5. Admin Refund Endpoint (Super Admin & Finance Only)
-  app.post("/api/payments/refund", requireRoles(['super_admin', 'finance']), async (req, res) => {
+  // 🛡️ Atomic Loyalty Points Award (ONLY when paymentStatus === 'paid', strictly once per order)
+  async function awardOrderLoyaltyPointsOnce(orderId: string): Promise<{ awarded: number }> {
+    try {
+      let awarded = 0;
+      await adminDb.runTransaction(async (t) => {
+        const orderRef = adminDb.collection("orders").doc(orderId);
+        const orderSnap = await t.get(orderRef);
+        if (!orderSnap.exists) return;
+        const orderData = orderSnap.data() as any;
+        const pointsToAward = computeLoyaltyPointsToAwardOnPaid(orderData);
+        if (pointsToAward <= 0 || !orderData.userId) return;
+
+        const userRef = adminDb.collection("users").doc(String(orderData.userId));
+        const userSnap = await t.get(userRef);
+        const nowIso = new Date().toISOString();
+
+        if (userSnap.exists) {
+          const currentPoints = Number(userSnap.data()?.loyaltyPoints) || 0;
+          t.set(userRef, { loyaltyPoints: currentPoints + pointsToAward }, { merge: true });
+        }
+
+        t.set(orderRef, {
+          loyaltyPointsAwarded: true,
+          loyaltyPointsAwardedAmount: pointsToAward,
+          loyaltyPointsAwardedAt: nowIso
+        }, { merge: true });
+        awarded = pointsToAward;
+      });
+      return { awarded };
+    } catch (err) {
+      console.error(`⚠️ [Loyalty] Failed to award points for order #${orderId}:`, err);
+      return { awarded: 0 };
+    }
+  }
+
+  // 🛡️ Atomic Loyalty Points Clawback on Refund (strictly once per order)
+  async function revokeOrderLoyaltyPointsOnce(orderId: string): Promise<{ revoked: number }> {
+    try {
+      let revoked = 0;
+      await adminDb.runTransaction(async (t) => {
+        const orderRef = adminDb.collection("orders").doc(orderId);
+        const orderSnap = await t.get(orderRef);
+        if (!orderSnap.exists) return;
+        const orderData = orderSnap.data() as any;
+        const pointsToRevoke = computeLoyaltyPointsToRevokeOnRefund(orderData);
+        if (pointsToRevoke <= 0 || !orderData.userId) return;
+
+        const userRef = adminDb.collection("users").doc(String(orderData.userId));
+        const userSnap = await t.get(userRef);
+        const nowIso = new Date().toISOString();
+
+        if (userSnap.exists) {
+          const currentPoints = Number(userSnap.data()?.loyaltyPoints) || 0;
+          t.set(userRef, { loyaltyPoints: Math.max(0, currentPoints - pointsToRevoke) }, { merge: true });
+        }
+
+        t.set(orderRef, {
+          loyaltyPointsRevoked: true,
+          loyaltyPointsRevokedAmount: pointsToRevoke,
+          loyaltyPointsRevokedAt: nowIso
+        }, { merge: true });
+        revoked = pointsToRevoke;
+      });
+      return { revoked };
+    } catch (err) {
+      console.error(`⚠️ [Loyalty] Failed to revoke points for order #${orderId}:`, err);
+      return { revoked: 0 };
+    }
+  }
+
+  // 5. Admin Refund Endpoint (Super Admin, Finance & Accountant Only)
+  app.post("/api/payments/refund", requireRoles([...FINANCIAL_ORDER_ROLES]), async (req, res) => {
     try {
       const { orderId, amount, reason } = req.body || {};
       if (!orderId) {
@@ -6900,42 +8228,116 @@ async function startServer() {
       }
 
       const cleanOrderId = String(orderId).replace('#', '').trim();
-      const orderDoc = await adminDb.collection("orders").doc(cleanOrderId).get();
-      if (!orderDoc.exists) {
-        return res.status(404).json({ error: "الطلب غير موجود" });
-      }
-
-      const orderData = orderDoc.data() as Order;
-      if (orderData.paymentStatus !== 'paid') {
-        return res.status(400).json({ error: "لا يمكن استرجاع طلب غير مدفوع" });
-      }
-
-      const refundCheck = validateRefundAmount(amount, orderData.totalAmount ?? orderData.totalPrice);
-      if (!refundCheck.valid || refundCheck.amount === undefined) {
-        return res.status(400).json({ error: refundCheck.error || "مبلغ الاسترجاع غير صالح" });
-      }
-      const refundAmount = refundCheck.amount;
       const nowIso = new Date().toISOString();
 
-      const refundSaved = await saveDocReliable("orders", cleanOrderId, {
-        paymentStatus: 'refunded',
-        status: 'cancelled',
-        refundAmount,
-        refundReason: reason || 'طلب الإدارة',
-        refundedAt: nowIso
-      }, { merge: true });
-      if (!refundSaved) {
-        return res.status(503).json({
-          success: false,
-          error: "تعذر حفظ حالة الاسترجاع في قاعدة البيانات حالياً."
-        });
+      let txOutcome: {
+        status: number;
+        error?: string;
+        refundAmount?: number;
+        restockedItemsCount?: number;
+        revokedLoyaltyPoints?: number;
+      } = { status: 200 };
+
+      await adminDb.runTransaction(async (t) => {
+        const orderRef = adminDb.collection("orders").doc(cleanOrderId);
+        const orderDoc = await t.get(orderRef);
+        if (!orderDoc.exists) {
+          txOutcome = { status: 404, error: "الطلب غير موجود" };
+          return;
+        }
+
+        const orderData = orderDoc.data() as any;
+        if (orderData.paymentStatus !== 'paid') {
+          txOutcome = { status: 400, error: "لا يمكن استرجاع طلب غير مدفوع" };
+          return;
+        }
+
+        const refundCheck = validateRefundAmount(amount, orderData.totalAmount ?? orderData.totalPrice);
+        if (!refundCheck.valid || refundCheck.amount === undefined) {
+          txOutcome = { status: 400, error: refundCheck.error || "مبلغ الاسترجاع غير صالح" };
+          return;
+        }
+        const refundAmount = refundCheck.amount;
+
+        // Prepare reads BEFORE any writes (Firestore transaction invariant)
+        const pointsToRevoke = computeLoyaltyPointsToRevokeOnRefund(orderData);
+        let userRef: FirebaseFirestore.DocumentReference | null = null;
+        let userSnap: FirebaseFirestore.DocumentSnapshot | null = null;
+        if (pointsToRevoke > 0 && orderData.userId) {
+          userRef = adminDb.collection("users").doc(String(orderData.userId));
+          userSnap = await t.get(userRef);
+        }
+
+        const restockMap = !orderData.inventoryRestocked
+          ? computeInventoryRestockMap(orderData.items)
+          : new Map<string, number>();
+        const productRestocks: Array<{ ref: FirebaseFirestore.DocumentReference; snap: FirebaseFirestore.DocumentSnapshot; qty: number }> = [];
+        for (const [pid, qty] of restockMap.entries()) {
+          const pRef = adminDb.collection("products").doc(pid);
+          const pSnap = await t.get(pRef);
+          if (pSnap.exists) {
+            productRestocks.push({ ref: pRef, snap: pSnap, qty });
+          }
+        }
+
+        // Atomic writes: order refund state + inventory restock + loyalty points clawback
+        const orderUpdate: Record<string, any> = {
+          paymentStatus: 'refunded',
+          status: 'cancelled',
+          refundAmount,
+          refundReason: reason || 'طلب الإدارة',
+          refundedAt: nowIso,
+          inventoryRestocked: true,
+          inventoryRestockedAt: orderData.inventoryRestockedAt || nowIso
+        };
+
+        let revokedLoyaltyPoints = 0;
+        if (pointsToRevoke > 0) {
+          if (userRef && userSnap && userSnap.exists) {
+            const currentPts = Number(userSnap.data()?.loyaltyPoints) || 0;
+            t.set(userRef, { loyaltyPoints: Math.max(0, currentPts - pointsToRevoke) }, { merge: true });
+          }
+          orderUpdate.loyaltyPointsRevoked = true;
+          orderUpdate.loyaltyPointsRevokedAmount = pointsToRevoke;
+          orderUpdate.loyaltyPointsRevokedAt = nowIso;
+          revokedLoyaltyPoints = pointsToRevoke;
+        }
+
+        let restockedItemsCount = 0;
+        for (const { ref, snap, qty } of productRestocks) {
+          const pData = snap.data() || {};
+          if (typeof pData.stock === 'number' && Number.isFinite(pData.stock)) {
+            t.update(ref, { stock: pData.stock + qty });
+            restockedItemsCount += qty;
+          }
+        }
+
+        t.set(orderRef, orderUpdate, { merge: true });
+        txOutcome = {
+          status: 200,
+          refundAmount,
+          restockedItemsCount,
+          revokedLoyaltyPoints
+        };
+      });
+
+      if (txOutcome.status !== 200) {
+        return res.status(txOutcome.status).json({ error: txOutcome.error || "فشل إجراء الاسترجاع" });
       }
+
+      await addDocReliable("activity_logs", {
+        action: `↩️ تم تسجيل استرجاع الطلب #${cleanOrderId} بمبلغ ${txOutcome.refundAmount} TL (مخزون مسترد: ${txOutcome.restockedItemsCount || 0} | نقاط مسحوبة: ${txOutcome.revokedLoyaltyPoints || 0})`,
+        adminEmail: (req as any).user?.email || 'admin',
+        timestamp: nowIso
+      });
 
       return res.status(200).json({
         success: true,
-        message: "تم استرجاع المبلغ وتحديث حالة الطلب إلى refunded بنجاح",
+        message: MANUAL_REFUND_SUCCESS_MESSAGE,
         orderId: cleanOrderId,
-        refundAmount
+        refundAmount: txOutcome.refundAmount,
+        restockedItemsCount: txOutcome.restockedItemsCount || 0,
+        revokedLoyaltyPoints: txOutcome.revokedLoyaltyPoints || 0
       });
     } catch (err: any) {
       console.error("Refund error:", err);
@@ -6954,9 +8356,9 @@ async function startServer() {
     'partially_refunded'
   ]);
 
-  // 🛡️ AUTHORITATIVE PAYMENT STATUS UPDATE ENDPOINT (Staff / Admin Only)
-  // Strictly forbids frontend client from directly updating payment status.
-  app.patch("/api/admin/orders/:orderId/payment-status", requireRoles(['super_admin', 'finance', 'sales']), async (req, res) => {
+  // 🛡️ AUTHORITATIVE PAYMENT STATUS UPDATE ENDPOINT (Super Admin, Finance & Accountant Only)
+  // Strictly forbids frontend client and non-financial staff (such as sales) from updating payment status.
+  app.patch("/api/admin/orders/:orderId/payment-status", requireRoles([...FINANCIAL_ORDER_ROLES]), async (req, res) => {
     try {
       const orderId = String(req.params.orderId).replace('#', '').trim();
       const { paymentStatus, reason, refundAmount } = req.body || {};
@@ -7000,6 +8402,13 @@ async function startServer() {
           error: "تعذر تحديث حالة الدفع في قاعدة البيانات حالياً."
         });
       }
+
+      if (paymentStatus === 'paid') {
+        await awardOrderLoyaltyPointsOnce(orderId);
+      } else if (paymentStatus === 'refunded') {
+        await revokeOrderLoyaltyPointsOnce(orderId);
+      }
+
       await addDocReliable("activity_logs", {
         action: `💳 تم تحديث حالة دفع الطلب #${orderId} إلى [${paymentStatus}] بواسطة الإدارة`,
         adminEmail: (req as any).user?.email || 'admin',
@@ -7059,10 +8468,11 @@ async function startServer() {
   app.post("/api/subscription-requests", subscriptionRequestsRateLimiter, async (req, res) => {
     try {
       const { restaurantId, email, plan } = req.body || {};
-      if (!restaurantId || typeof restaurantId !== 'string' || restaurantId.trim().length === 0 || restaurantId.length > 100) {
-        return res.status(400).json({ error: "Invalid restaurantId. Must be a non-empty string under 100 characters." });
+      const cleanRestaurantId = typeof restaurantId === 'string' ? restaurantId.trim() : '';
+      if (!cleanRestaurantId || cleanRestaurantId.length > 100 || !isValidFirestoreDocId(cleanRestaurantId, 100)) {
+        return res.status(400).json({ error: "Invalid restaurantId. Must be an alphanumeric/dash ID under 100 characters." });
       }
-      if (!email || typeof email !== 'string' || !email.includes('@') || email.length > 100) {
+      if (!isValidEmailAddress(email)) {
         return res.status(400).json({ error: "Invalid email address." });
       }
       if (plan !== 'monthly' && plan !== 'yearly') {
@@ -7080,13 +8490,17 @@ async function startServer() {
 
       const newReq: SubscriptionRequestRecord = {
         id: requestId,
-        restaurantId: restaurantId.trim(),
-        email: email.trim(),
+        restaurantId: cleanRestaurantId,
+        email: String(email).trim().slice(0, 254),
         plan,
         status: 'pending',
         createdAt: now.toISOString()
       };
 
+      if (subscriptionRequestsMap.size >= 500) {
+        const oldestKey = subscriptionRequestsMap.keys().next().value;
+        if (oldestKey) subscriptionRequestsMap.delete(oldestKey);
+      }
       subscriptionRequestsMap.set(requestId, newReq);
       saveSubscriptionRequestsToDisk();
 
@@ -7531,7 +8945,7 @@ async function startServer() {
           material: item.material || undefined,
           prepTime: item.prepTime || undefined,
           productionDuration: item.productionDuration || item.prepTime || undefined,
-          image: item.image || 'https://images.unsplash.com/photo-1572021335469-31706a17aaef?w=600&q=80',
+          image: item.image || 'https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/v1796471151/alaa_reklam/catalog/categories/prod_tabela_signage.jpg',
           pricingMode: item.pricingMode || (item.unitNote?.includes('m²') ? 'area' : 'unit'),
           keywords: Array.isArray(item.keywords) ? item.keywords : (typeof item.keywords === 'string' ? item.keywords.split(',').map((k: string) => k.trim()).filter(Boolean) : []),
           stock: item.stock !== undefined ? Number(item.stock) : 100,
@@ -7898,6 +9312,7 @@ async function startServer() {
     try {
       const decoded = await adminAuth.verifyIdToken(idToken);
       const userRole = (await resolveUserRoleWithDbFallback(decoded)) || 'customer';
+      trackAndAlertSuperAdminFingerprint(req, decoded, userRole);
       (req as any).user = {
         ...decoded,
         role: userRole,
@@ -8019,6 +9434,115 @@ async function startServer() {
     return text;
   }
 
+  const PROJECT_IMAGES_SYNC_STATE_PATH = path.join(process.cwd(), "utils", "projectImagesSyncState.json");
+  const CLOUDINARY_CATALOG_MAP_PATH = path.join(process.cwd(), "utils", "cloudinaryCatalogUrls.json");
+
+  function readCloudinaryCatalogMapRaw(): Record<string, string> {
+    try {
+      if (fs.existsSync(CLOUDINARY_CATALOG_MAP_PATH)) {
+        const parsed = JSON.parse(fs.readFileSync(CLOUDINARY_CATALOG_MAP_PATH, "utf8"));
+        if (parsed && typeof parsed === "object") return parsed;
+      }
+    } catch {
+      // non-fatal
+    }
+    return {};
+  }
+
+  function readProjectImagesSyncState(): {
+    driveLinks: Record<string, string>;
+    cloudinaryLinks: Record<string, string>;
+    prompts: Record<string, string>;
+    driveRootFolderUrl: string | null;
+    lastDriveEmail: string | null;
+    updatedAt: string | null;
+  } {
+    let persisted: any = {};
+    try {
+      if (fs.existsSync(PROJECT_IMAGES_SYNC_STATE_PATH)) {
+        persisted = JSON.parse(fs.readFileSync(PROJECT_IMAGES_SYNC_STATE_PATH, "utf8")) || {};
+      }
+    } catch {
+      persisted = {};
+    }
+
+    const mergedCloudinary: Record<string, string> = {};
+    // Pre-populate from utils/cloudinaryCatalogUrls.json so already-hosted catalog images are recognized immediately
+    try {
+      const catalogMap = readCloudinaryCatalogMapRaw();
+      for (const [publicPath, cdnUrl] of Object.entries(catalogMap)) {
+        if (typeof publicPath === "string" && typeof cdnUrl === "string" && cdnUrl.startsWith("https://")) {
+          const relKey = publicPath.startsWith("/assets/")
+            ? `public${publicPath}`
+            : publicPath.replace(/^\/+/, "");
+          mergedCloudinary[relKey] = cdnUrl;
+        }
+      }
+    } catch {
+      // non-fatal
+    }
+
+    if (persisted.cloudinaryLinks && typeof persisted.cloudinaryLinks === "object") {
+      for (const [k, v] of Object.entries(persisted.cloudinaryLinks)) {
+        if (typeof k === "string" && typeof v === "string" && v.startsWith("https://")) {
+          mergedCloudinary[k] = v;
+        }
+      }
+    }
+
+    const driveLinks: Record<string, string> = {};
+    if (persisted.driveLinks && typeof persisted.driveLinks === "object") {
+      for (const [k, v] of Object.entries(persisted.driveLinks)) {
+        if (typeof k === "string" && typeof v === "string" && v.startsWith("https://")) {
+          driveLinks[k] = v;
+        }
+      }
+    }
+
+    const prompts: Record<string, string> = {};
+    if (persisted.prompts && typeof persisted.prompts === "object") {
+      for (const [k, v] of Object.entries(persisted.prompts)) {
+        if (typeof k === "string" && typeof v === "string") {
+          prompts[k] = v.slice(0, 4000);
+        }
+      }
+    }
+
+    return {
+      driveLinks,
+      cloudinaryLinks: mergedCloudinary,
+      prompts,
+      driveRootFolderUrl: typeof persisted.driveRootFolderUrl === "string" ? persisted.driveRootFolderUrl : null,
+      lastDriveEmail: typeof persisted.lastDriveEmail === "string" ? persisted.lastDriveEmail : null,
+      updatedAt: typeof persisted.updatedAt === "string" ? persisted.updatedAt : null,
+    };
+  }
+
+  function validateAllowedProjectRelPath(rawRelPath: unknown): { relPath: string; resolvedPath: string; baseKey: string; mimeType: string; ext: string } | null {
+    if (typeof rawRelPath !== 'string') return null;
+    const cleaned = rawRelPath.trim().replace(/\\/g, '/');
+    if (!cleaned || cleaned.includes('\0') || cleaned.startsWith('/') || cleaned.includes('..')) {
+      return null;
+    }
+    const candidate = path.resolve(process.cwd(), cleaned);
+    const ext = path.extname(candidate).toLowerCase();
+    if (!ALLOWED_PROJECT_IMAGE_EXTS.has(ext)) return null;
+
+    const matchedBase = PROJECT_IMAGE_DIRS.find(
+      (dir) => candidate.startsWith(dir.abs + path.sep)
+    );
+    if (!matchedBase) return null;
+
+    const relNorm = path.relative(process.cwd(), candidate).replace(/\\/g, '/');
+    return {
+      relPath: relNorm,
+      resolvedPath: candidate,
+      baseKey: matchedBase.key,
+      mimeType: IMAGE_MIME_BY_EXT[ext] || 'image/jpeg',
+      ext,
+    };
+  }
+
   function classifyImageGroup(relPath: string, used: boolean): { group: string; groupLabelAr: string; groupLabelTr: string } {
     if (!used) {
       return {
@@ -8027,44 +9551,110 @@ async function startServer() {
         groupLabelTr: 'Kullanılmayan Görseller (Eski Arşiv)',
       };
     }
+    if (relPath.startsWith('public/assets/catalog/signage/') || relPath.startsWith('public/assets/catalog/services/')) {
+      return { group: 'catalog_signage', groupLabelAr: 'المظلة 1: اللوحات الإعلانية والطباعة الكبرى', groupLabelTr: 'Şemsiye 1: Tabela & Dış Mekan' };
+    }
+    if (relPath.startsWith('public/assets/catalog/display/') || relPath.startsWith('public/assets/products/')) {
+      return { group: 'catalog_display', groupLabelAr: 'المظلة 2: ستاندات العرض والرايات الإعلانية', groupLabelTr: 'Şemsiye 2: Bayrak & Stand' };
+    }
+    if (
+      relPath.startsWith('public/assets/catalog/print/') ||
+      relPath.startsWith('public/assets/catalog/cards/') ||
+      relPath.startsWith('public/assets/catalog/labels/')
+    ) {
+      return { group: 'catalog_print', groupLabelAr: 'المظلة 3: المطبوعات الورقية والشركات', groupLabelTr: 'Şemsiye 3: Matbaa & Kurumsal' };
+    }
     if (relPath.startsWith('public/assets/catalog/packaging/')) {
-      return { group: 'catalog_packaging', groupLabelAr: 'كتالوج التغليف والعلب والمطاعم', groupLabelTr: 'Ambalaj & HoReCa Kataloğu' };
+      return { group: 'catalog_packaging', groupLabelAr: 'المظلة 4: التغليف والعلب وحلول المطاعم', groupLabelTr: 'Şemsiye 4: Ambalaj & Kutu' };
     }
-    if (relPath.startsWith('public/assets/catalog/display/')) {
-      return { group: 'catalog_display', groupLabelAr: 'كتالوج ستاندات العرض والأعلام', groupLabelTr: 'Display & Bayrak Kataloğu' };
+    if (
+      relPath.startsWith('public/assets/catalog/promo/') ||
+      relPath.startsWith('public/assets/catalog/textile/') ||
+      relPath.startsWith('public/assets/catalog/gifts/')
+    ) {
+      return { group: 'catalog_promo', groupLabelAr: 'المظلة 5: الهدايا الدعائية والملابس والحراري', groupLabelTr: 'Şemsiye 5: Promosyon & Tekstil' };
     }
-    if (relPath.startsWith('public/assets/catalog/print/')) {
-      return { group: 'catalog_print', groupLabelAr: 'كتالوج المطبوعات الورقية والكروت', groupLabelTr: 'Matbaa & Kartvizit Kataloğu' };
+    if (
+      relPath.startsWith('public/assets/catalog/wood/') ||
+      relPath.startsWith('public/assets/catalog/wedding/') ||
+      relPath.startsWith('public/assets/catalog/resin/')
+    ) {
+      return { group: 'catalog_laser', groupLabelAr: 'المظلة 6: منتجات الليزر والمناسبات والإيبوكسي', groupLabelTr: 'Şemsiye 6: Lazer & Epoksi' };
+    }
+    if (relPath.startsWith('public/assets/catalog/digital/')) {
+      return { group: 'catalog_digital', groupLabelAr: 'المظلة 7: الوكالة الرقمية والتصميم والتسويق', groupLabelTr: 'Şemsiye 7: Dijital Ajans' };
+    }
+    if (relPath.startsWith('public/assets/catalog/photo/')) {
+      return { group: 'catalog_photo', groupLabelAr: 'المظلة 8: التصوير الفوتوغرافي والإنتاج المرئي', groupLabelTr: 'Şemsiye 8: Fotoğraf & Video' };
     }
     if (relPath.startsWith('public/assets/catalog/')) {
-      return { group: 'catalog_general', groupLabelAr: 'كتالوج المنتجات العام', groupLabelTr: 'Genel Ürün Kataloğu' };
+      return { group: 'catalog_general', groupLabelAr: 'بطاقات واجهة الأقسام والكتالوج', groupLabelTr: 'Kategori Vitrin Görselleri' };
     }
     if (relPath.startsWith('public/assets/brand/')) {
       return { group: 'brand_logos', groupLabelAr: 'الشعارات والهوية البصرية', groupLabelTr: 'Logolar & Marka Kimliği' };
     }
-    if (relPath.startsWith('public/assets/products/')) {
-      return { group: 'product_samples', groupLabelAr: 'عينات منتجات المتجر', groupLabelTr: 'Ürün Numuneleri' };
-    }
     if (relPath.startsWith('public/assets/portfolio/')) {
       return { group: 'portfolio_showcase', groupLabelAr: 'معرض الأعمال (بعض أعمالنا)', groupLabelTr: 'Portfolyo (Çalışmalarımız)' };
     }
-    return { group: 'site_and_portfolio', groupLabelAr: 'صور الموقع ومعرض الأعمال', groupLabelTr: 'Site & Portfolyo Görselleri' };
+    return { group: 'site_and_portfolio', groupLabelAr: 'صور الموقع (من نحن / قبل وبعد)', groupLabelTr: 'Site & Karşılaştırma Görselleri' };
   }
 
   function scanProjectImagesInventory(forceCorpusRefresh = false) {
     const corpus = buildCodeReferenceCorpus(forceCorpusRefresh);
-    const images: Array<{
-      filename: string;
-      relativePath: string;
-      publicUrl: string | null;
-      used: boolean;
-      group: string;
-      groupLabelAr: string;
-      groupLabelTr: string;
-      sizeBytes: number;
-      mimeType: string;
-      canSafeDelete: boolean;
-    }> = [];
+    const syncState = readProjectImagesSyncState();
+    const byRelPath = new Map<
+      string,
+      {
+        filename: string;
+        relativePath: string;
+        publicUrl: string | null;
+        cloudUrl: string | null;
+        storageLocation: 'local' | 'cloudinary' | 'both';
+        used: boolean;
+        group: string;
+        groupLabelAr: string;
+        groupLabelTr: string;
+        sizeBytes: number;
+        mimeType: string;
+        canSafeDelete: boolean;
+      }
+    >();
+    const seenCloudUrlsNoQuery = new Set<string>();
+
+    // Collect live catalog URLs from serverCatalogCache or disk snapshot so custom product uploads are recognized as used
+    const liveProducts: any[] =
+      (Array.isArray(serverCatalogCache.products) && serverCatalogCache.products.length > 0
+        ? serverCatalogCache.products
+        : loadDiskCatalogSnapshot()?.products) || [];
+    const liveCatalogUrlsNoQuery = new Set<string>();
+    const liveProductImgUrls: Array<{ url: string; prod: any; slideIndex: number }> = [];
+    for (const p of liveProducts) {
+      if (!p || typeof p !== 'object') continue;
+      const imgs: string[] = [];
+      if (typeof p.image === 'string' && p.image.trim()) imgs.push(p.image.trim());
+      if (Array.isArray(p.images)) {
+        for (const im of p.images) {
+          if (typeof im === 'string' && im.trim() && !imgs.includes(im.trim())) imgs.push(im.trim());
+        }
+      }
+      imgs.forEach((rawUrl, idx) => {
+        const clean = rawUrl.split('?')[0].trim();
+        if (!clean || clean.startsWith('data:')) return;
+        liveCatalogUrlsNoQuery.add(clean);
+        liveProductImgUrls.push({ url: clean, prod: p, slideIndex: idx });
+      });
+      if (Array.isArray(p.variants)) {
+        for (const v of p.variants) {
+          if (v && typeof v.image === 'string' && v.image.trim()) {
+            const clean = v.image.trim().split('?')[0];
+            if (clean && !clean.startsWith('data:')) {
+              liveCatalogUrlsNoQuery.add(clean);
+              liveProductImgUrls.push({ url: clean, prod: p, slideIndex: 2 });
+            }
+          }
+        }
+      }
+    }
 
     const walkImages = (dirAbs: string, baseKey: string) => {
       if (!fs.existsSync(dirAbs)) return;
@@ -8082,13 +9672,24 @@ async function startServer() {
           } catch {
             continue;
           }
-          const used = corpus.includes(entry.name) || relPath.startsWith('public/assets/catalog/');
-          const { group, groupLabelAr, groupLabelTr } = classifyImageGroup(relPath, used);
+          const cloudUrlRaw = syncState.cloudinaryLinks[relPath] || null;
+          const cloudUrl = cloudUrlRaw ? toOptimizedCloudinaryUrl(cloudUrlRaw) : null;
+          if (cloudUrl) seenCloudUrlsNoQuery.add(cloudUrl.split('?')[0]);
           const publicUrl = relPath.startsWith('public/') ? `/${relPath.slice('public/'.length)}` : null;
-          images.push({
+          const used =
+            corpus.includes(entry.name) ||
+            relPath.startsWith('public/assets/catalog/') ||
+            relPath.startsWith('public/assets/brand/') ||
+            relPath.startsWith('public/assets/portfolio/') ||
+            (publicUrl ? liveCatalogUrlsNoQuery.has(publicUrl) : false) ||
+            (cloudUrl ? liveCatalogUrlsNoQuery.has(cloudUrl.split('?')[0]) : false);
+          const { group, groupLabelAr, groupLabelTr } = classifyImageGroup(relPath, used);
+          byRelPath.set(relPath, {
             filename: entry.name,
             relativePath: relPath,
             publicUrl,
+            cloudUrl,
+            storageLocation: cloudUrl ? 'both' : 'local',
             used,
             group,
             groupLabelAr,
@@ -8105,8 +9706,127 @@ async function startServer() {
       walkImages(dir.abs, dir.key);
     }
 
+    // Include ALL Cloudinary-hosted project & catalog images so the archiver displays the full cloud catalog
+    // and accurately tracks every cloud image awaiting Google Drive backup.
+    for (const [rawRelKey, rawCloudUrl] of Object.entries(syncState.cloudinaryLinks)) {
+      if (typeof rawRelKey !== 'string' || typeof rawCloudUrl !== 'string' || !rawCloudUrl.startsWith('https://')) {
+        continue;
+      }
+      const validated = validateAllowedProjectRelPath(rawRelKey);
+      if (!validated) continue;
+      const cloudUrl = toOptimizedCloudinaryUrl(rawCloudUrl);
+      const cloudNoQuery = cloudUrl.split('?')[0];
+      seenCloudUrlsNoQuery.add(cloudNoQuery);
+
+      const existing = byRelPath.get(validated.relPath);
+      if (existing) {
+        existing.cloudUrl = existing.cloudUrl || cloudUrl;
+        existing.storageLocation = 'both';
+        continue;
+      }
+
+      const fname = path.basename(validated.relPath);
+      const pubEquiv = validated.relPath.startsWith('public/') ? `/${validated.relPath.slice('public/'.length)}` : '';
+      const used =
+        validated.relPath.startsWith('public/assets/catalog/') ||
+        validated.relPath.startsWith('public/assets/brand/') ||
+        validated.relPath.startsWith('public/assets/portfolio/') ||
+        validated.relPath.startsWith('public/assets/products/') ||
+        corpus.includes(fname) ||
+        liveCatalogUrlsNoQuery.has(cloudNoQuery) ||
+        (pubEquiv ? liveCatalogUrlsNoQuery.has(pubEquiv) : false);
+      const { group, groupLabelAr, groupLabelTr } = classifyImageGroup(validated.relPath, used);
+
+      byRelPath.set(validated.relPath, {
+        filename: fname,
+        relativePath: validated.relPath,
+        publicUrl: null,
+        cloudUrl,
+        storageLocation: 'cloudinary',
+        used,
+        group,
+        groupLabelAr,
+        groupLabelTr,
+        sizeBytes: 0,
+        mimeType: validated.mimeType,
+        canSafeDelete: false,
+      });
+    }
+
+    // Also ensure any live catalog product image URL not yet represented in local disk or cloudinaryLinks appears clearly
+    for (const entry of liveProductImgUrls) {
+      const clean = entry.url;
+      if (seenCloudUrlsNoQuery.has(clean)) continue;
+      if (clean.startsWith('/assets/')) {
+        const validated = validateAllowedProjectRelPath(`public${clean}`);
+        if (!validated || byRelPath.has(validated.relPath)) continue;
+        const cloudUrlRaw = syncState.cloudinaryLinks[validated.relPath] || null;
+        const cloudUrl = cloudUrlRaw ? toOptimizedCloudinaryUrl(cloudUrlRaw) : null;
+        if (cloudUrl) seenCloudUrlsNoQuery.add(cloudUrl.split('?')[0]);
+        const { group, groupLabelAr, groupLabelTr } = classifyImageGroup(validated.relPath, true);
+        byRelPath.set(validated.relPath, {
+          filename: path.basename(validated.relPath),
+          relativePath: validated.relPath,
+          publicUrl: null,
+          cloudUrl,
+          storageLocation: cloudUrl ? 'cloudinary' : 'local',
+          used: true,
+          group,
+          groupLabelAr,
+          groupLabelTr,
+          sizeBytes: 0,
+          mimeType: validated.mimeType,
+          canSafeDelete: false,
+        });
+      } else if (clean.startsWith('https://res.cloudinary.com/')) {
+        seenCloudUrlsNoQuery.add(clean);
+        const slugRaw = path.basename(clean).split('.')[0] || `prod_${entry.prod?.id || 'item'}`;
+        const safeName = slugRaw.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 80) || 'item';
+        const ext = path.extname(clean).toLowerCase();
+        const finalExt = ALLOWED_PROJECT_IMAGE_EXTS.has(ext) ? ext : '.jpg';
+        const synthRelPath = `public/assets/catalog/${safeName}${finalExt}`;
+        if (byRelPath.has(synthRelPath)) continue;
+        const { group, groupLabelAr, groupLabelTr } = classifyImageGroup(synthRelPath, true);
+        byRelPath.set(synthRelPath, {
+          filename: `${safeName}${finalExt}`,
+          relativePath: synthRelPath,
+          publicUrl: null,
+          cloudUrl: toOptimizedCloudinaryUrl(clean),
+          storageLocation: 'cloudinary',
+          used: true,
+          group,
+          groupLabelAr,
+          groupLabelTr,
+          sizeBytes: 0,
+          mimeType: IMAGE_MIME_BY_EXT[finalExt] || 'image/jpeg',
+          canSafeDelete: false,
+        });
+      }
+    }
+
+    const GROUP_SORT_ORDER: Record<string, number> = {
+      catalog_signage: 1,
+      catalog_display: 2,
+      catalog_print: 3,
+      catalog_packaging: 4,
+      catalog_promo: 5,
+      catalog_laser: 6,
+      catalog_digital: 7,
+      catalog_photo: 8,
+      catalog_general: 9,
+      product_samples: 10,
+      portfolio_showcase: 11,
+      brand_logos: 12,
+      site_and_portfolio: 13,
+      unused_archive: 99,
+    };
+
+    const images = Array.from(byRelPath.values());
     images.sort((a, b) => {
       if (a.used !== b.used) return a.used ? -1 : 1;
+      const ga = GROUP_SORT_ORDER[a.group] ?? 50;
+      const gb = GROUP_SORT_ORDER[b.group] ?? 50;
+      if (ga !== gb) return ga - gb;
       if (a.group !== b.group) return a.group.localeCompare(b.group);
       return a.filename.localeCompare(b.filename);
     });
@@ -8162,80 +9882,6 @@ async function startServer() {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     return res.sendFile(resolved.resolvedPath);
   });
-
-  const PROJECT_IMAGES_SYNC_STATE_PATH = path.join(process.cwd(), "utils", "projectImagesSyncState.json");
-  const CLOUDINARY_CATALOG_MAP_PATH = path.join(process.cwd(), "utils", "cloudinaryCatalogUrls.json");
-
-  function readProjectImagesSyncState(): {
-    driveLinks: Record<string, string>;
-    cloudinaryLinks: Record<string, string>;
-    prompts: Record<string, string>;
-    driveRootFolderUrl: string | null;
-    lastDriveEmail: string | null;
-    updatedAt: string | null;
-  } {
-    let persisted: any = {};
-    try {
-      if (fs.existsSync(PROJECT_IMAGES_SYNC_STATE_PATH)) {
-        persisted = JSON.parse(fs.readFileSync(PROJECT_IMAGES_SYNC_STATE_PATH, "utf8")) || {};
-      }
-    } catch {
-      persisted = {};
-    }
-
-    const mergedCloudinary: Record<string, string> = {};
-    // Pre-populate from utils/cloudinaryCatalogUrls.json so already-hosted catalog images are recognized immediately
-    try {
-      if (fs.existsSync(CLOUDINARY_CATALOG_MAP_PATH)) {
-        const catalogMap = JSON.parse(fs.readFileSync(CLOUDINARY_CATALOG_MAP_PATH, "utf8")) || {};
-        for (const [publicPath, cdnUrl] of Object.entries(catalogMap)) {
-          if (typeof publicPath === "string" && typeof cdnUrl === "string" && cdnUrl.startsWith("https://")) {
-            const relKey = publicPath.startsWith("/assets/")
-              ? `public${publicPath}`
-              : publicPath.replace(/^\/+/, "");
-            mergedCloudinary[relKey] = cdnUrl;
-          }
-        }
-      }
-    } catch {
-      // non-fatal
-    }
-
-    if (persisted.cloudinaryLinks && typeof persisted.cloudinaryLinks === "object") {
-      for (const [k, v] of Object.entries(persisted.cloudinaryLinks)) {
-        if (typeof k === "string" && typeof v === "string" && v.startsWith("https://")) {
-          mergedCloudinary[k] = v;
-        }
-      }
-    }
-
-    const driveLinks: Record<string, string> = {};
-    if (persisted.driveLinks && typeof persisted.driveLinks === "object") {
-      for (const [k, v] of Object.entries(persisted.driveLinks)) {
-        if (typeof k === "string" && typeof v === "string" && v.startsWith("https://")) {
-          driveLinks[k] = v;
-        }
-      }
-    }
-
-    const prompts: Record<string, string> = {};
-    if (persisted.prompts && typeof persisted.prompts === "object") {
-      for (const [k, v] of Object.entries(persisted.prompts)) {
-        if (typeof k === "string" && typeof v === "string") {
-          prompts[k] = v.slice(0, 4000);
-        }
-      }
-    }
-
-    return {
-      driveLinks,
-      cloudinaryLinks: mergedCloudinary,
-      prompts,
-      driveRootFolderUrl: typeof persisted.driveRootFolderUrl === "string" ? persisted.driveRootFolderUrl : null,
-      lastDriveEmail: typeof persisted.lastDriveEmail === "string" ? persisted.lastDriveEmail : null,
-      updatedAt: typeof persisted.updatedAt === "string" ? persisted.updatedAt : null,
-    };
-  }
 
   let firestoreDriveSyncCache: {
     driveLinks: Record<string, string>;
@@ -8618,7 +10264,7 @@ async function startServer() {
       let uploadedCount = 0;
       if (cloudinaryClient && toUpload.length > 0) {
         console.log(`☁️ [StartupCloudinarySync] Uploading ${toUpload.length} missing catalog images to Cloudinary...`);
-        const CONCURRENCY = 6;
+        const CONCURRENCY = 2;
         for (let i = 0; i < toUpload.length; i += CONCURRENCY) {
           const slice = toUpload.slice(i, i + CONCURRENCY);
           await Promise.all(
@@ -8633,6 +10279,7 @@ async function startServer() {
                   overwrite: true,
                   invalidate: true,
                   resource_type: "image",
+                  timeout: 30000,
                   tags: ["alaa_reklam", "used_in_project", "catalog"],
                 });
                 const optUrl = toOptimizedCloudinaryUrl(String(up?.secure_url || ""));
@@ -8660,63 +10307,376 @@ async function startServer() {
         clearLegacyPlaceholders: true,
       });
 
-      // Also ensure any Firestore product docs still storing legacy /image/upload/f_auto are upgraded to strict f_webp
+      // One-time upgrade for any Firestore product docs still storing legacy /image/upload/f_auto -> f_webp.
+      // Guarded by a persistent disk sentinel so server restarts consume 0 Firestore reads once migrated.
       let upgradedWebpDocs = 0;
-      try {
-        const snap = await safeAdminDb(() => adminDb.collection("products").get());
-        if (snap && !snap.empty) {
-          const toFix: Array<{ id: string; image: string; images: string[]; variants?: any[] }> = [];
-          snap.docs.forEach((docSnap) => {
-            const d = docSnap.data() || {};
-            let docDirty = false;
-            const fixUrl = (u: any): any => {
-              if (typeof u === "string" && /\/image\/upload\/f_auto(?=[,/])/.test(u)) {
-                docDirty = true;
-                return u.replace(/\/image\/upload\/f_auto(?=[,/])/g, "/image/upload/f_webp");
-              }
-              return u;
-            };
-            const nextImg = fixUrl(d.image);
-            const nextImgs = Array.isArray(d.images) ? d.images.map(fixUrl) : d.images;
-            let nextVars = d.variants;
-            if (Array.isArray(d.variants)) {
-              nextVars = d.variants.map((v: any) => {
-                if (v && typeof v === "object" && typeof v.image === "string") {
-                  const fixedV = fixUrl(v.image);
-                  return fixedV !== v.image ? { ...v, image: fixedV } : v;
-                }
-                return v;
-              });
-            }
-            if (docDirty) {
-              toFix.push({
-                id: docSnap.id,
-                image: typeof nextImg === "string" ? nextImg : "",
-                images: Array.isArray(nextImgs) ? nextImgs : [],
-                ...(Array.isArray(nextVars) ? { variants: nextVars } : {}),
-              });
-            }
-          });
-
-          if (toFix.length > 0) {
-            const CHUNK = 200;
-            for (let i = 0; i < toFix.length; i += CHUNK) {
-              const batch = adminDb.batch();
-              for (const item of toFix.slice(i, i + CHUNK)) {
-                const payload: Record<string, any> = {
-                  image: item.image,
-                  images: item.images,
+      const WEBP_UPGRADE_SENTINEL_PATH = path.join(process.cwd(), "server", "data", ".webp_firestore_upgraded_v1.json");
+      const shouldRunWebpUpgrade = uploadedCount > 0 || !fs.existsSync(WEBP_UPGRADE_SENTINEL_PATH);
+      if (shouldRunWebpUpgrade && Date.now() >= serverFirestoreQuotaCooldownUntil) {
+        try {
+          const snap = await safeAdminDb(() => adminDb.collection("products").get());
+          if (snap) {
+            if (!snap.empty) {
+              const toFix: Array<{ id: string; image: string; images: string[]; variants?: any[] }> = [];
+              snap.docs.forEach((docSnap) => {
+                const d = docSnap.data() || {};
+                let docDirty = false;
+                const fixUrl = (u: any): any => {
+                  if (typeof u === "string" && /\/image\/upload\/f_auto(?=[,/])/.test(u)) {
+                    docDirty = true;
+                    return u.replace(/\/image\/upload\/f_auto(?=[,/])/g, "/image/upload/f_webp");
+                  }
+                  return u;
                 };
-                if (item.variants) payload.variants = item.variants;
-                batch.set(adminDb.collection("products").doc(item.id), payload, { merge: true });
+                const nextImg = fixUrl(d.image);
+                const nextImgs = Array.isArray(d.images) ? d.images.map(fixUrl) : d.images;
+                let nextVars = d.variants;
+                if (Array.isArray(d.variants)) {
+                  nextVars = d.variants.map((v: any) => {
+                    if (v && typeof v === "object" && typeof v.image === "string") {
+                      const fixedV = fixUrl(v.image);
+                      return fixedV !== v.image ? { ...v, image: fixedV } : v;
+                    }
+                    return v;
+                  });
+                }
+                if (docDirty) {
+                  toFix.push({
+                    id: docSnap.id,
+                    image: typeof nextImg === "string" ? nextImg : "",
+                    images: Array.isArray(nextImgs) ? nextImgs : [],
+                    ...(Array.isArray(nextVars) ? { variants: nextVars } : {}),
+                  });
+                }
+              });
+
+              if (toFix.length > 0) {
+                const CHUNK = 200;
+                for (let i = 0; i < toFix.length; i += CHUNK) {
+                  const batch = adminDb.batch();
+                  for (const item of toFix.slice(i, i + CHUNK)) {
+                    const payload: Record<string, any> = {
+                      image: item.image,
+                      images: item.images,
+                    };
+                    if (item.variants) payload.variants = item.variants;
+                    batch.set(adminDb.collection("products").doc(item.id), payload, { merge: true });
+                  }
+                  await safeAdminDb(() => batch.commit());
+                }
+                upgradedWebpDocs = toFix.length;
               }
-              await safeAdminDb(() => batch.commit());
             }
-            upgradedWebpDocs = toFix.length;
+            try {
+              const sentinelDir = path.dirname(WEBP_UPGRADE_SENTINEL_PATH);
+              if (!fs.existsSync(sentinelDir)) fs.mkdirSync(sentinelDir, { recursive: true });
+              fs.writeFileSync(
+                WEBP_UPGRADE_SENTINEL_PATH,
+                JSON.stringify({ completedAt: new Date().toISOString(), upgradedWebpDocs }, null, 2),
+                "utf8"
+              );
+            } catch (_) {}
+          }
+        } catch (webpErr: any) {
+          console.warn("⚠️ [StartupCloudinarySync] Firestore f_webp upgrade warning:", webpErr?.message || webpErr);
+        }
+      }
+
+      // Sync YAG2 & YAG3 two die-cut models (Kemer Kesim + Yağ Bidonu Kesim) once Cloudinary URLs are live
+      try {
+        const oilCardModelSpecs = [
+          {
+            sku: "YAG2",
+            fallbackPrice: 1090,
+            kemerAssetKey: "/assets/catalog/print/prod_oil_card_yag2_kemer.jpg",
+            bidonAssetKey: "/assets/catalog/print/prod_oil_card_yag2_bidon.jpg",
+            sentinelName: ".synced_yag2_models_v2.json",
+          },
+          {
+            sku: "YAG3",
+            fallbackPrice: 1550,
+            kemerAssetKey: "/assets/catalog/print/prod_oil_card_yag3_kemer.jpg",
+            bidonAssetKey: "/assets/catalog/print/prod_oil_card_yag3_bidon.jpg",
+            sentinelName: ".synced_yag3_models_v1.json",
+          },
+        ];
+
+        const diskSnap = loadDiskCatalogSnapshot();
+        const activeList: any[] =
+          serverCatalogCache.products && serverCatalogCache.products.length > 0
+            ? [...serverCatalogCache.products]
+            : diskSnap?.products
+            ? [...diskSnap.products]
+            : [];
+        let listUpdated = false;
+
+        for (const spec of oilCardModelSpecs) {
+          const kemerUrl = toOptimizedCloudinaryUrl(catalogMap[spec.kemerAssetKey] || "");
+          const bidonUrl = toOptimizedCloudinaryUrl(catalogMap[spec.bidonAssetKey] || "");
+          if (!kemerUrl.startsWith("https://") || !bidonUrl.startsWith("https://")) continue;
+
+          const sentinelPath = path.join(process.cwd(), "server", "data", spec.sentinelName);
+          const idx = activeList.findIndex(
+            (item: any) =>
+              String(item?.id || "").trim().toUpperCase() === spec.sku ||
+              String(item?.sku || "").trim().toUpperCase() === spec.sku
+          );
+          const curItem = idx >= 0 ? activeList[idx] : null;
+          if (!curItem) continue;
+
+          const kemerId = `${spec.sku}-KEMER`;
+          const bidonId = `${spec.sku}-BIDON`;
+          const alreadySynced =
+            fs.existsSync(sentinelPath) &&
+            curItem.productType === "parent" &&
+            Array.isArray(curItem.variants) &&
+            curItem.variants.length === 2 &&
+            curItem.variants[0]?.id === kemerId &&
+            curItem.variants[1]?.id === bidonId &&
+            curItem.variants[0]?.image === kemerUrl &&
+            curItem.variants[1]?.image === bidonUrl;
+
+          if (alreadySynced) continue;
+
+          const basePrice = Number(curItem.price) > 0 ? Number(curItem.price) : spec.fallbackPrice;
+          const baseCostTRY = Number(curItem.costPriceTRY) > 0 ? Number(curItem.costPriceTRY) : undefined;
+          const baseCost = Number(curItem.costPrice) > 0 ? Number(curItem.costPrice) : undefined;
+          const modelVariants = [
+            {
+              id: kemerId,
+              sku: kemerId,
+              nameAr: "موديل 1: قصّة القوس (Kemer Kesim)",
+              nameTr: "Model 1: Kemer Kesim (Büyük Delikli)",
+              nameEn: "Model 1: Arch Cut (Kemer Kesim)",
+              ebat: "5x8 cm",
+              unitNote: "1000 Adet",
+              price: basePrice,
+              ...(baseCostTRY !== undefined ? { costPriceTRY: baseCostTRY } : {}),
+              ...(baseCost !== undefined ? { costPrice: baseCost } : {}),
+              pricingMode: "unit",
+              image: kemerUrl,
+            },
+            {
+              id: bidonId,
+              sku: bidonId,
+              nameAr: "موديل 2: قصّة عبوة الزيت (Yağ Bidonu)",
+              nameTr: "Model 2: Yağ Bidonu Kesim (Özel Kesim)",
+              nameEn: "Model 2: Oil Bottle Cut (Yağ Bidonu)",
+              ebat: "5x8 cm",
+              unitNote: "1000 Adet",
+              price: basePrice,
+              ...(baseCostTRY !== undefined ? { costPriceTRY: baseCostTRY } : {}),
+              ...(baseCost !== undefined ? { costPrice: baseCost } : {}),
+              pricingMode: "unit",
+              image: bidonUrl,
+            },
+          ];
+
+          activeList[idx] = {
+            ...curItem,
+            productType: "parent",
+            image: kemerUrl,
+            images: [kemerUrl, bidonUrl],
+            variants: modelVariants,
+          };
+          listUpdated = true;
+
+          await safeAdminDb(() =>
+            adminDb
+              .collection("products")
+              .doc(String(curItem.id || spec.sku))
+              .set(
+                {
+                  productType: "parent",
+                  image: kemerUrl,
+                  images: [kemerUrl, bidonUrl],
+                  variants: modelVariants,
+                },
+                { merge: true }
+              )
+          );
+          fs.writeFileSync(
+            sentinelPath,
+            JSON.stringify({ syncedAt: new Date().toISOString(), sku: spec.sku, kemerUrl, bidonUrl }, null, 2),
+            "utf8"
+          );
+          console.log(`✅ [StartupCloudinarySync] ${spec.sku} synced with 2 die-cut model variants (Kemer + Yağ Bidonu).`);
+        }
+
+        // Sync YAG4 (350gr) & YAG5 (700gr) — 10 shared 6x10 cm die-cut models once Cloudinary URLs are live
+        const yag6x10Templates = [
+          {
+            code: "M1",
+            assetKey: "/assets/catalog/print/prod_oil_card_6x10_m01.jpg",
+            nameAr: "موديل 1: قصّة القوس المفتاحي",
+            nameTr: "Model 1: Anahtar Kemer Kesim",
+            nameEn: "Model 1: Keyhole Arch Cut",
+          },
+          {
+            code: "M2",
+            assetKey: "/assets/catalog/print/prod_oil_card_6x10_m02.jpg",
+            nameAr: "موديل 2: قصّة الكتف الدائري",
+            nameTr: "Model 2: Omuzlu Kemer Kesim",
+            nameEn: "Model 2: Shoulder Arch Cut",
+          },
+          {
+            code: "M3",
+            assetKey: "/assets/catalog/print/prod_oil_card_6x10_m03.jpg",
+            nameAr: "موديل 3: قصّة القبة المنحنية",
+            nameTr: "Model 3: Oval Kubbe Kesim",
+            nameEn: "Model 3: Rounded Dome Cut",
+          },
+          {
+            code: "M4",
+            assetKey: "/assets/catalog/print/prod_oil_card_6x10_m04.jpg",
+            nameAr: "موديل 4: قصّة الحلقة الدائرية",
+            nameTr: "Model 4: Halka Başlı Kare Kesim",
+            nameEn: "Model 4: Top Ring Square Cut",
+          },
+          {
+            code: "M5",
+            assetKey: "/assets/catalog/print/prod_oil_card_6x10_m05.jpg",
+            nameAr: "موديل 5: قصّة الخطاف المفتوح",
+            nameTr: "Model 5: Açık Kanca (C) Kesim",
+            nameEn: "Model 5: Open C-Hook Cut",
+          },
+          {
+            code: "M6",
+            assetKey: "/assets/catalog/print/prod_oil_card_6x10_m06.jpg",
+            nameAr: "موديل 6: قصّة عبوة الزيت",
+            nameTr: "Model 6: Yağ Bidonu Kesim",
+            nameEn: "Model 6: Oil Bottle Cut",
+          },
+          {
+            code: "M7",
+            assetKey: "/assets/catalog/print/prod_oil_card_6x10_m07.jpg",
+            nameAr: "موديل 7: قصّة أفقية 10×6",
+            nameTr: "Model 7: Yatay 10x6 Köşe Askılı",
+            nameEn: "Model 7: Horizontal 10x6 Cut",
+          },
+          {
+            code: "M8",
+            assetKey: "/assets/catalog/print/prod_oil_card_6x10_m08.jpg",
+            nameAr: "موديل 8: قصّة القوس الانسيابي",
+            nameTr: "Model 8: Düz Kemer Kesim",
+            nameEn: "Model 8: Smooth Arch Cut",
+          },
+          {
+            code: "M9",
+            assetKey: "/assets/catalog/print/prod_oil_card_6x10_m09.jpg",
+            nameAr: "موديل 9: قصّة المفتاح الكلاسيكي",
+            nameTr: "Model 9: Klasik Anahtar Delikli",
+            nameEn: "Model 9: Classic Keyhole Cut",
+          },
+          {
+            code: "M10",
+            assetKey: "/assets/catalog/print/prod_oil_card_6x10_m10.jpg",
+            nameAr: "موديل 10: قصّة الكبسولة البيضاوية",
+            nameTr: "Model 10: Kapsül Oval Kesim",
+            nameEn: "Model 10: Vertical Capsule Cut",
+          },
+        ];
+
+        const resolved6x10Models = yag6x10Templates.map((tpl) => ({
+          ...tpl,
+          url: toOptimizedCloudinaryUrl(catalogMap[tpl.assetKey] || ""),
+        }));
+        const all6x10Ready = resolved6x10Models.every((m) => m.url.startsWith("https://"));
+
+        if (all6x10Ready) {
+          const all6x10Urls = resolved6x10Models.map((m) => m.url);
+          const yag45Targets = [
+            { sku: "YAG4", fallbackPrice: 1850, sentinelName: ".synced_yag4_models_v1.json" },
+            { sku: "YAG5", fallbackPrice: 2550, sentinelName: ".synced_yag5_models_v1.json" },
+          ];
+
+          for (const target of yag45Targets) {
+            const sentinelPath = path.join(process.cwd(), "server", "data", target.sentinelName);
+            const idx = activeList.findIndex(
+              (item: any) =>
+                String(item?.id || "").trim().toUpperCase() === target.sku ||
+                String(item?.sku || "").trim().toUpperCase() === target.sku
+            );
+            const curItem = idx >= 0 ? activeList[idx] : null;
+            if (!curItem) continue;
+
+            const alreadySynced =
+              fs.existsSync(sentinelPath) &&
+              curItem.productType === "parent" &&
+              Array.isArray(curItem.variants) &&
+              curItem.variants.length === resolved6x10Models.length &&
+              resolved6x10Models.every(
+                (tpl, i) =>
+                  curItem.variants[i]?.id === `${target.sku}-${tpl.code}` &&
+                  curItem.variants[i]?.image === tpl.url
+              );
+
+            if (alreadySynced) continue;
+
+            const basePrice = Number(curItem.price) > 0 ? Number(curItem.price) : target.fallbackPrice;
+            const baseCostTRY = Number(curItem.costPriceTRY) > 0 ? Number(curItem.costPriceTRY) : undefined;
+            const baseCost = Number(curItem.costPrice) > 0 ? Number(curItem.costPrice) : undefined;
+            const modelVariants = resolved6x10Models.map((tpl) => {
+              const varId = `${target.sku}-${tpl.code}`;
+              return {
+                id: varId,
+                sku: varId,
+                nameAr: tpl.nameAr,
+                nameTr: tpl.nameTr,
+                nameEn: tpl.nameEn,
+                ebat: curItem.ebat || "6x10 cm",
+                unitNote: curItem.unitNote || "1000 Adet",
+                price: basePrice,
+                ...(baseCostTRY !== undefined ? { costPriceTRY: baseCostTRY } : {}),
+                ...(baseCost !== undefined ? { costPrice: baseCost } : {}),
+                pricingMode: "unit",
+                image: tpl.url,
+              };
+            });
+
+            activeList[idx] = {
+              ...curItem,
+              productType: "parent",
+              image: all6x10Urls[0],
+              images: all6x10Urls,
+              variants: modelVariants,
+            };
+            listUpdated = true;
+
+            await safeAdminDb(() =>
+              adminDb
+                .collection("products")
+                .doc(String(curItem.id || target.sku))
+                .set(
+                  {
+                    productType: "parent",
+                    image: all6x10Urls[0],
+                    images: all6x10Urls,
+                    variants: modelVariants,
+                  },
+                  { merge: true }
+                )
+            );
+            fs.writeFileSync(
+              sentinelPath,
+              JSON.stringify({ syncedAt: new Date().toISOString(), sku: target.sku, urls: all6x10Urls }, null, 2),
+              "utf8"
+            );
+            console.log(`✅ [StartupCloudinarySync] ${target.sku} synced with 10 die-cut model variants.`);
           }
         }
-      } catch (webpErr: any) {
-        console.warn("⚠️ [StartupCloudinarySync] Firestore f_webp upgrade warning:", webpErr?.message || webpErr);
+
+        if (listUpdated) {
+          serverCatalogCache = {
+            products: activeList,
+            updatedAt: Date.now(),
+            source: "oil_card_models_sync",
+          };
+          saveDiskCatalogSnapshot(activeList);
+          sheetsExportCache.delete("products");
+        }
+      } catch (oilSyncErr: any) {
+        console.warn("⚠️ [StartupCloudinarySync] Oil card models sync warning:", oilSyncErr?.message || oilSyncErr);
       }
 
       if (uploadedCount > 0 || updatedProducts > 0 || upgradedWebpDocs > 0) {
@@ -9000,42 +10960,15 @@ async function startServer() {
           const syncRes = await syncCloudinaryLinksToCatalogAndFirestore({ [publicKey]: optimizedUrl });
           syncedProducts = syncRes.updatedProducts;
 
-          // Also scan live Firestore products in case a newly-saved product wasn't in serverCatalogCache yet
-          if (syncedProducts === 0) {
+          // Quota protection: NEVER run a full adminDb.collection("products").get() per uploaded image
+          // (uploading 50+ images would scan the entire catalog 50+ times and exhaust the 50k daily read quota).
+          // Hydrate the shared 24h RAM cache once only if completely empty, then re-run in-memory sync.
+          if (syncedProducts === 0 && serverCatalogCache.products.length === 0) {
             try {
-              const allProdSnap = await safeAdminDb(() => adminDb.collection("products").get());
-              if (allProdSnap && !allProdSnap.empty) {
-                const batch = adminDb.batch();
-                let fsUpdated = 0;
-                allProdSnap.forEach((docSnap: any) => {
-                  const p = docSnap.data() || {};
-                  const origImg = typeof p.image === "string" ? p.image : "";
-                  const origImgs = Array.isArray(p.images) ? p.images : [];
-                  const matchesMain = origImg.split("?")[0].trim() === publicKey;
-                  const matchesGallery = origImgs.some(
-                    (u: any) => typeof u === "string" && u.split("?")[0].trim() === publicKey
-                  );
-                  if (!matchesMain && !matchesGallery) return;
-                  const nextImage = matchesMain ? optimizedUrl : origImg;
-                  const nextImages = origImgs.map((u: any) =>
-                    typeof u === "string" && u.split("?")[0].trim() === publicKey ? optimizedUrl : u
-                  );
-                  const nextVariants = Array.isArray(p.variants)
-                    ? p.variants.map((v: any) =>
-                        v && typeof v.image === "string" && v.image.split("?")[0].trim() === publicKey
-                          ? { ...v, image: optimizedUrl }
-                          : v
-                      )
-                    : undefined;
-                  const updatePayload: Record<string, any> = { image: nextImage, images: nextImages };
-                  if (nextVariants) updatePayload.variants = nextVariants;
-                  batch.set(docSnap.ref, updatePayload, { merge: true });
-                  fsUpdated += 1;
-                });
-                if (fsUpdated > 0) {
-                  await safeAdminDb(() => batch.commit());
-                  syncedProducts += fsUpdated;
-                }
+              const hydrated = await getOrHydrateSharedCatalogProducts(false);
+              if (hydrated.length > 0) {
+                const retryRes = await syncCloudinaryLinksToCatalogAndFirestore({ [publicKey]: optimizedUrl });
+                syncedProducts += retryRes.updatedProducts;
               }
             } catch {
               // non-fatal
@@ -9063,7 +10996,11 @@ async function startServer() {
     try {
       const { relativePath, contextLabel, lang } = req.body || {};
       const resolved = resolveAllowedProjectImage(relativePath);
-      if (!resolved) {
+      const validated = resolved ? null : validateAllowedProjectRelPath(relativePath);
+      const syncState = readProjectImagesSyncState();
+      const cloudCdnUrl = validated ? syncState.cloudinaryLinks[validated.relPath] : undefined;
+
+      if (!resolved && !cloudCdnUrl) {
         return res.status(400).json({ error: "مسار الصورة غير صالح أو غير موجود." });
       }
       const apiKey = (await getSecret("GEMINI_API_KEY")) || process.env.GEMINI_API_KEY;
@@ -9071,7 +11008,33 @@ async function startServer() {
         return res.status(503).json({ error: "مفتاح Gemini غير مهيأ على الخادم حالياً." });
       }
 
-      const imgBuffer = fs.readFileSync(resolved.resolvedPath);
+      let imgBuffer: Buffer;
+      let imgMimeType: string;
+      if (resolved) {
+        imgBuffer = fs.readFileSync(resolved.resolvedPath);
+        imgMimeType = resolved.mimeType;
+      } else {
+        let parsedCloudUrl: URL;
+        try {
+          parsedCloudUrl = new URL(String(cloudCdnUrl));
+        } catch {
+          return res.status(400).json({ error: "رابط Cloudinary غير صالح." });
+        }
+        if (parsedCloudUrl.protocol !== "https:" || parsedCloudUrl.hostname !== "res.cloudinary.com") {
+          return res.status(400).json({ error: "مصدر الصورة السحابية غير مسموح به." });
+        }
+        const cdnResp = await fetch(parsedCloudUrl.toString(), {
+          redirect: "error",
+          signal: AbortSignal.timeout(10000),
+        });
+        if (!cdnResp.ok) {
+          return res.status(502).json({ error: "تعذر تحميل الصورة من Cloudinary للتحليل البصري." });
+        }
+        const arrBuf = await cdnResp.arrayBuffer();
+        imgBuffer = Buffer.from(arrBuf);
+        imgMimeType = validated?.mimeType || "image/jpeg";
+      }
+
       if (!imgBuffer.length || imgBuffer.length > 10 * 1024 * 1024) {
         return res.status(400).json({ error: "حجم الصورة غير صالح للتحليل البصري." });
       }
@@ -9106,7 +11069,7 @@ ${safeContext ? `معلومات إضافية عن مكان الصورة في ا�
           parts: [
             {
               inlineData: {
-                mimeType: resolved.mimeType,
+                mimeType: imgMimeType,
                 data: imgBuffer.toString("base64"),
               },
             },
@@ -9137,12 +11100,16 @@ ${safeContext ? `معلومات إضافية عن مكان الصورة في ا�
     }
   });
 
-  // Replace an existing project image safely (re-encoded & compressed via sharp, confined strictly to allowed dirs)
+  // Replace an existing project image safely (re-encoded & compressed via sharp, confined strictly to allowed dirs & cloud-first)
   app.post("/api/admin/project-images/replace", requireRoles(['super_admin', 'content_manager']), async (req, res) => {
     try {
       const { relativePath, imageBase64, syncToCloudinary } = req.body || {};
       const resolved = resolveAllowedProjectImage(relativePath);
-      if (!resolved) {
+      const validated = resolved ? null : validateAllowedProjectRelPath(relativePath);
+      const syncState = readProjectImagesSyncState();
+      const isKnownCloudAsset = Boolean(validated && syncState.cloudinaryLinks[validated.relPath]);
+
+      if (!resolved && !isKnownCloudAsset) {
         return res.status(400).json({ error: "مسار الصورة غير صالح أو غير مسموح بتعديله." });
       }
       if (typeof imageBase64 !== "string") {
@@ -9157,9 +11124,14 @@ ${safeContext ? `معلومات إضافية عن مكان الصورة في ا�
         return res.status(400).json({ error: "حجم الصورة يتجاوز الحد الأقصى المسموح (15 MB)." });
       }
 
+      const targetFilePath = resolved ? resolved.resolvedPath : validated!.resolvedPath;
+      const relStr = resolved
+        ? String(relativePath).trim().replace(/\\/g, "/")
+        : validated!.relPath;
+      const ext = path.extname(targetFilePath).toLowerCase();
+
       const sharpModule = await import("sharp");
       const sharpFn = sharpModule.default || (sharpModule as any);
-      const ext = path.extname(resolved.resolvedPath).toLowerCase();
       let pipeline = sharpFn(rawBuf)
         .rotate()
         .resize({ width: 1024, height: 1024, fit: "inside", withoutEnlargement: true });
@@ -9173,11 +11145,14 @@ ${safeContext ? `معلومات إضافية عن مكان الصورة في ا�
       }
 
       const outBuf: Buffer = await pipeline.toBuffer();
-      fs.writeFileSync(resolved.resolvedPath, outBuf);
+
+      // Only write to local disk if this asset lives on local disk (brand files, etc.); cloud-only assets stay cloud-first!
+      if (resolved) {
+        fs.writeFileSync(resolved.resolvedPath, outBuf);
+      }
 
       let cloudinaryUrl: string | null = null;
       let syncedProducts = 0;
-      const relStr = String(relativePath).trim().replace(/\\/g, "/");
 
       // Clear stale Drive link so the newly replaced image queues under "بانتظار Drive" for backup
       try {
@@ -9208,11 +11183,11 @@ ${safeContext ? `معلومات إضافية عن مكان الصورة في ا�
         // non-fatal
       }
 
-      if (syncToCloudinary !== false) {
+      if (syncToCloudinary !== false || isKnownCloudAsset) {
         try {
           const cloudinaryClient = await getCloudinaryClient();
           if (cloudinaryClient) {
-            const safeStem = path.basename(resolved.resolvedPath, ext);
+            const safeStem = path.basename(targetFilePath, ext);
             const targetFolder = resolveProjectImageCloudinaryFolder(relStr);
             const uploadMime = ext === ".png" ? "image/png" : ext === ".webp" ? "image/webp" : "image/jpeg";
             const dataUri = `data:${uploadMime};base64,${outBuf.toString("base64")}`;
@@ -9338,16 +11313,11 @@ ${safeContext ? `معلومات إضافية عن مكان الصورة في ا�
           .jpeg({ quality: 88, progressive: true, mozjpeg: true })
           .toBuffer();
 
-        fs.mkdirSync(targetDir, { recursive: true });
-        fs.writeFileSync(resolvedTarget, outBuf);
-        cachedProjectImageCorpus = null;
-
         const cleanPublicPath = `/assets/catalog/${safeSubfolder}/${studioFilename}`;
         const relativePath = `public${cleanPublicPath}`;
 
-        // ☁️ Upload IMMEDIATELY to Cloudinary CDN so the uploaded product image persists permanently
-        // across page refreshes, Cloud Run instances, and restarts — while intentionally leaving
-        // driveLinks cleared so it queues under "بانتظار Drive" for manual Google Drive archival!
+        // ☁️ Upload IMMEDIATELY to Cloudinary CDN (cloud-first — avoid leaving duplicate local copies on disk).
+        // Only fall back to writing locally if Cloudinary is unavailable so the repository stays clean.
         let uploadedCloudinaryUrl: string | null = null;
         try {
           const cloudinaryClient = await getCloudinaryClient();
@@ -9368,6 +11338,14 @@ ${safeContext ? `معلومات إضافية عن مكان الصورة في ا�
           }
         } catch (cloudErr: any) {
           console.warn("⚠️ [ProjectImages] Direct Cloudinary upload on save-catalog-upload warning:", cloudErr?.message || cloudErr);
+        }
+
+        if (!uploadedCloudinaryUrl) {
+          fs.mkdirSync(targetDir, { recursive: true });
+          fs.writeFileSync(resolvedTarget, outBuf);
+          cachedProjectImageCorpus = null;
+        } else if (fs.existsSync(resolvedTarget)) {
+          try { fs.unlinkSync(resolvedTarget); } catch {}
         }
 
         // Update local sync state: record Cloudinary URL immediately, clear Drive link so it waits for Drive backup
@@ -9483,7 +11461,7 @@ ${safeContext ? `معلومات إضافية عن مكان الصورة في ا�
     }
   );
 
-  // Delete a single explicitly confirmed project image (unused OR explicitly confirmed used image)
+  // Delete a single explicitly confirmed project image (local disk OR cloud registry entry)
   app.post("/api/admin/project-images/delete-file", requireRoles(['super_admin']), (req, res) => {
     try {
       const { relativePath, confirmDelete } = req.body || {};
@@ -9491,19 +11469,28 @@ ${safeContext ? `معلومات إضافية عن مكان الصورة في ا�
         return res.status(400).json({ error: "يجب تأكيد الحذف صراحةً قبل إزالة الملف." });
       }
       const resolved = resolveAllowedProjectImage(relativePath);
-      if (!resolved) {
+      const validated = resolved ? null : validateAllowedProjectRelPath(relativePath);
+      const current = readProjectImagesSyncState();
+      const relStr = validated ? validated.relPath : String(relativePath || "").trim().replace(/\\/g, "/");
+      const existsInCloudRegistry = Boolean(current.cloudinaryLinks[relStr] || current.driveLinks[relStr]);
+
+      if (!resolved && (!validated || !existsInCloudRegistry)) {
         return res.status(404).json({ error: "الملف غير موجود أو غير مسموح بحذفه." });
       }
-      const stat = fs.statSync(resolved.resolvedPath);
-      fs.unlinkSync(resolved.resolvedPath);
-      cachedProjectImageCorpus = null;
+
+      let freedBytes = 0;
+      if (resolved) {
+        const stat = fs.statSync(resolved.resolvedPath);
+        freedBytes = stat.size;
+        fs.unlinkSync(resolved.resolvedPath);
+        cachedProjectImageCorpus = null;
+      }
 
       // Remove deleted path from sync state cleanly
       try {
-        const current = readProjectImagesSyncState();
-        delete current.driveLinks[String(relativePath)];
-        delete current.cloudinaryLinks[String(relativePath)];
-        delete current.prompts[String(relativePath)];
+        delete current.driveLinks[relStr];
+        delete current.cloudinaryLinks[relStr];
+        delete current.prompts[relStr];
         current.updatedAt = new Date().toISOString();
         fs.writeFileSync(PROJECT_IMAGES_SYNC_STATE_PATH, JSON.stringify(current, null, 2), "utf8");
       } catch {
@@ -9512,8 +11499,8 @@ ${safeContext ? `معلومات إضافية عن مكان الصورة في ا�
 
       return res.json({
         success: true,
-        deletedPath: relativePath,
-        freedBytes: stat.size,
+        deletedPath: relStr,
+        freedBytes,
       });
     } catch (err: any) {
       console.error("❌ [ProjectImages] Single file delete failed:", err?.message || err);
@@ -9769,14 +11756,22 @@ ${safeContext ? `معلومات إضافية عن مكان الصورة في ا�
         }
       }
 
-      // Validate base64 image size (max 8MB), strict MIME allowlist, and matching Magic Bytes
+      // Validate base64 file size (max 8MB unified), strict MIME allowlist, and matching Magic Bytes
+      let isRawPrintFileUpload = /\.(pdf|ai|cdr|svg)$/i.test(String(filename || studioFilenameStem || ''));
       if (image.startsWith('data:')) {
-        const uploadValidation = validateBase64DataUriUpload(image, 8 * 1024 * 1024);
+        const uploadValidation = validateBase64DataUriUpload(
+          image,
+          MAX_ATTACHMENT_BYTES,
+          String(filename || studioFilenameStem || '')
+        );
         if (!uploadValidation.valid) {
           return res.status(400).json({ error: uploadValidation.error || "محتوى الملف غير صالح." });
         }
+        isRawPrintFileUpload = Boolean(uploadValidation.isRawPrintFile);
       } else if (!sanitizeHttpsAttachmentUrl(image)) {
         return res.status(400).json({ error: "صيغة الملف أو الرابط غير صالحة." });
+      } else if (/\.(pdf|ai|cdr|svg)(\?|$)/i.test(image)) {
+        isRawPrintFileUpload = true;
       }
 
       const cleanSubfolder = String(catalogSubfolder || '').trim().toLowerCase();
@@ -9797,7 +11792,7 @@ ${safeContext ? `معلومات إضافية عن مكان الصورة في ا�
       );
       const uploadOptions: any = {
         folder: uploadFolder,
-        resource_type: "auto",
+        resource_type: isRawPrintFileUpload ? "raw" : "auto",
         use_filename: true,
         unique_filename: !allowDeterministicOverwrite,
         overwrite: allowDeterministicOverwrite,
@@ -9811,36 +11806,29 @@ ${safeContext ? `معلومات إضافية عن مكان الصورة في ا�
         uploadOptions.tags = sanitizedTags;
       }
 
-      console.log(`☁️ [Cloudinary] Uploading file '${rawStemCandidate}' to folder '${uploadFolder}'...`);
+      console.log(`☁️ [Cloudinary] Uploading file '${rawStemCandidate}' (${isRawPrintFileUpload ? 'raw print' : 'image'}) to folder '${uploadFolder}'...`);
       const result = await client.uploader.upload(image, uploadOptions);
 
-      // Build ultra-optimized URL with strict WebP format (never JXL), automatic quality compression,
-      // and 1200×1200 1:1 Square Studio HD standardization for product/catalog assets
+      // Build ultra-optimized URL with strict WebP format (80% quality) for images only;
+      // NEVER rewrite raw print-file URLs (PDF, AI, CDR, SVG) with f_webp.
       let optimizedUrl = result.secure_url;
-      if (optimizedUrl && optimizedUrl.includes("/upload/")) {
+      if (!isRawPrintFileUpload && result.resource_type === "image" && optimizedUrl && optimizedUrl.includes("/upload/")) {
         const isProductCatalogAsset = Boolean(validCatalogSubfolder) || cleanFolder === "products" || cleanFolder === "catalog";
         const transformSegment = isProductCatalogAsset
-          ? "/upload/f_webp,q_auto:best,w_1200,h_1200,c_pad,b_auto/"
-          : "/upload/f_webp,q_auto/";
+          ? "/upload/f_webp,q_80,w_1200,h_1200,c_pad,b_auto/"
+          : "/upload/f_webp,q_80/";
         optimizedUrl = optimizedUrl.replace("/upload/", transformSegment);
       }
 
       let syncedCatalogPublicPath: string | null = null;
       let syncedStudioFilename: string | null = null;
 
-      // Sync standardized studio design directly into Brand & Catalog Studio (public/assets/catalog, cloudinaryCatalogUrls.json, projectImagesSyncState.json)
+      // Sync standardized studio design metadata directly into Cloudinary map & sync state (cloud-only, no local disk duplicate)
       if (validCatalogSubfolder && rawStemCandidate && image.startsWith("data:")) {
         try {
           syncedStudioFilename = `${rawStemCandidate}.jpg`;
           syncedCatalogPublicPath = `/assets/catalog/${validCatalogSubfolder}/${syncedStudioFilename}`;
           const syncedCatalogRelativePath = `public${syncedCatalogPublicPath}`;
-          const localAbsPath = path.join(process.cwd(), "public", "assets", "catalog", validCatalogSubfolder, syncedStudioFilename);
-
-          const base64Part = image.split(",")[1] || "";
-          if (base64Part) {
-            fs.mkdirSync(path.dirname(localAbsPath), { recursive: true });
-            fs.writeFileSync(localAbsPath, Buffer.from(base64Part, "base64"));
-          }
 
           // Update utils/cloudinaryCatalogUrls.json
           const catalogMap = fs.existsSync(CLOUDINARY_CATALOG_MAP_PATH)
@@ -9935,7 +11923,7 @@ ${safeContext ? `معلومات إضافية عن مكان الصورة في ا�
       const cleanMessage = String(message).trim().slice(0, 3000);
       const nowIso = new Date().toISOString();
 
-      // Process up to 3 optional file/image attachments safely (strict trusted host OR MIME + magic bytes + 5MB cap)
+      // Process up to 3 optional file/image attachments safely (strict trusted host OR MIME + magic bytes + unified 8MB cap)
       const savedAttachments: Array<{ name: string; url: string; type: string; size: number }> = [];
       if (Array.isArray(attachments) && attachments.length > 0) {
         const cloudinaryClient = await getCloudinaryClient().catch(() => null);
@@ -9946,34 +11934,48 @@ ${safeContext ? `معلومات إضافية عن مكان الصورة في ا�
           const attSize = Number(rawAtt.size) || 0;
           let finalUrl = '';
 
-          const safeExternalUrl = sanitizeTrustedAttachmentUrl(rawAtt.url);
-          if (safeExternalUrl) {
+          if (typeof rawAtt.url === 'string' && rawAtt.url.trim()) {
+            const safeExternalUrl = sanitizeTrustedAttachmentUrl(rawAtt.url);
+            if (!safeExternalUrl) {
+              return res.status(400).json({ error: "رابط المرفق غير صالح أو غير موثوق." });
+            }
             finalUrl = safeExternalUrl;
-          } else if (
-            cloudinaryClient &&
-            typeof rawAtt.dataUrl === 'string' &&
-            rawAtt.dataUrl.startsWith('data:')
-          ) {
-            const attValidation = validateBase64DataUriUpload(rawAtt.dataUrl, 5 * 1024 * 1024);
+          } else if (typeof rawAtt.dataUrl === 'string' && rawAtt.dataUrl.startsWith('data:')) {
+            const attValidation = validateBase64DataUriUpload(rawAtt.dataUrl, MAX_ATTACHMENT_BYTES, attName);
             if (!attValidation.valid) {
               return res.status(400).json({
-                error: attValidation.error || "المرفق غير مدعوم. الصيغ المسموحة: JPEG, PNG, WebP, PDF بحد أقصى 5 ميغابايت."
+                error: attValidation.error || "المرفق غير مدعوم. الصيغ المسموحة: AI, CDR, PDF, SVG, JPEG, PNG, WebP بحد أقصى 8 ميغابايت."
+              });
+            }
+            if (!cloudinaryClient) {
+              return res.status(503).json({
+                error: "تعذر رفع المرفق لأن خدمة التخزين السحابي غير مهيأة حالياً."
               });
             }
             try {
               const uploadRes = await cloudinaryClient.uploader.upload(rawAtt.dataUrl, {
                 folder: 'alaa_reklam/contact_attachments',
-                resource_type: attValidation.mime === 'application/pdf' ? 'raw' : 'image',
+                resource_type: attValidation.isRawPrintFile ? 'raw' : 'image',
                 use_filename: true,
                 unique_filename: true,
                 tags: ['alaa_reklam', 'contact_form'],
               });
-              if (uploadRes?.secure_url) {
-                finalUrl = uploadRes.secure_url;
+              if (!uploadRes?.secure_url) {
+                return res.status(502).json({
+                  error: "فشل رفع أحد المرفقات إلى التخزين السحابي. يرجى المحاولة مرة أخرى."
+                });
               }
+              finalUrl = uploadRes.secure_url;
             } catch (uploadErr) {
-              console.warn("Contact attachment Cloudinary upload warning:", uploadErr);
+              console.warn("Contact attachment Cloudinary upload error:", uploadErr);
+              return res.status(502).json({
+                error: "فشل رفع أحد المرفقات إلى التخزين السحابي. يرجى المحاولة مرة أخرى."
+              });
             }
+          } else {
+            return res.status(400).json({
+              error: "تعذر قراءة بيانات المرفق المرسل. يرجى إعادة إرفاق الملف والمحاولة مرة أخرى."
+            });
           }
 
           savedAttachments.push({
@@ -10158,20 +12160,80 @@ ${safeContext ? `معلومات إضافية عن مكان الصورة في ا�
         createdAt: new Date().toISOString().slice(0, 64),
       };
 
-      let persisted = false;
-      if (adminDb) {
-        try {
-          await adminDb.collection('review_reports').doc(cleanReportId).set(record);
-          persisted = true;
-        } catch (dbErr) {
-          console.warn("Could not persist review report via Admin DB (client fallback will handle):", dbErr);
-        }
+      if (!adminDb) {
+        return res.status(503).json({ error: "تعذّر حفظ البلاغ حالياً. يرجى المحاولة لاحقاً." });
+      }
+      try {
+        await adminDb.collection('review_reports').doc(cleanReportId).set(record);
+      } catch (dbErr) {
+        console.warn("Could not persist review report via Admin DB:", dbErr);
+        return res.status(503).json({ error: "تعذّر حفظ البلاغ حالياً. يرجى المحاولة لاحقاً." });
       }
 
-      return res.json({ success: true, id: cleanReportId, persisted });
+      return res.json({ success: true, id: cleanReportId, persisted: true });
     } catch (err: any) {
       console.error("Error in /api/reviews/report:", err);
       return res.status(500).json({ error: "تعذّر إرسال البلاغ حالياً." });
+    }
+  });
+
+  // 🛡️ Product Manager Questions Endpoint (Rate-limited, Strict Field/Size Validation, Admin SDK Only)
+  const managerQuestionRateLimiter = createRateLimiter({
+    bucketName: "manager_questions",
+    windowMs: 15 * 60 * 1000,
+    max: 10,
+    message: "تم إرسال عدد كبير من الأسئلة. يرجى المحاولة لاحقاً."
+  });
+
+  app.post("/api/manager-questions", managerQuestionRateLimiter, async (req, res) => {
+    try {
+      const body = req.body;
+      if (!body || typeof body !== 'object' || Array.isArray(body)) {
+        return res.status(400).json({ error: "بيانات السؤال غير صالحة." });
+      }
+
+      const cleanProductId = typeof body.productId === 'string' ? body.productId.trim() : '';
+      const cleanQuestion = typeof body.question === 'string' ? body.question.trim() : '';
+      const cleanProductName = typeof body.productName === 'string' ? body.productName.trim().slice(0, 300) : '';
+      const cleanUserEmail = typeof body.userEmail === 'string' ? body.userEmail.trim().slice(0, 320) : '';
+      const cleanUserName = typeof body.userName === 'string' ? body.userName.trim().slice(0, 200) : '';
+
+      if (!cleanProductId || cleanProductId.length > 100) {
+        return res.status(400).json({ error: "معرّف المنتج غير صالح." });
+      }
+      if (!cleanQuestion || cleanQuestion.length > 2000) {
+        return res.status(400).json({ error: "يرجى كتابة سؤال صالح (بحد أقصى 2000 حرف)." });
+      }
+
+      // Optionally resolve verified UID from Bearer token (never trust client-supplied userId)
+      let verifiedUserId: string | null = null;
+      const authHeader = req.headers.authorization;
+      if (authHeader && authHeader.startsWith('Bearer ') && adminAuth) {
+        try {
+          const decoded = await adminAuth.verifyIdToken(authHeader.split('Bearer ')[1].trim());
+          verifiedUserId = decoded?.uid || null;
+        } catch {}
+      }
+
+      if (!adminDb) {
+        return res.status(503).json({ error: "تعذّر حفظ سؤالك حالياً. يرجى المحاولة لاحقاً." });
+      }
+
+      const record = cleanUndefined({
+        productId: cleanProductId,
+        productName: cleanProductName || undefined,
+        question: cleanQuestion,
+        userEmail: cleanUserEmail || undefined,
+        userName: cleanUserName || undefined,
+        userId: verifiedUserId,
+        createdAt: new Date().toISOString().slice(0, 64),
+      });
+
+      const docRef = await adminDb.collection('manager_questions').add(record);
+      return res.json({ success: true, id: docRef.id });
+    } catch (err: any) {
+      console.error("Error in /api/manager-questions:", err);
+      return res.status(500).json({ error: "تعذّر إرسال السؤال حالياً." });
     }
   });
 
@@ -10384,18 +12446,17 @@ ${safeContext ? `معلومات إضافية عن مكان الصورة في ا�
     }
   });
 
-  // 🎟️ Server-Side Coupon Validation Endpoint (Protects Firestore coupons collection from public scraping)
+  // 🎟️ Server-Side Coupon Validation Endpoint (Protects Firestore coupons collection & prevents coupon enumeration)
   app.post("/api/coupons/validate", couponValidationRateLimiter, async (req, res) => {
     try {
       const { code, orderSubtotal = 0 } = req.body || {};
       const cleanCode = String(code || '').trim().toUpperCase();
-      if (!cleanCode || cleanCode.length > 50) {
-        return res.status(400).json({
-          valid: false,
-          messageAr: "يرجى إدخال كود كوبون صالح.",
-          messageTr: "Lütfen geçerli bir kupon kodu girin."
-        });
+      if (!cleanCode || cleanCode.length > 50 || !isValidFirestoreDocId(cleanCode, 50)) {
+        return res.status(400).json(COUPON_UNIFORM_INVALID_RESPONSE);
       }
+
+      const rawSubtotal = Number(orderSubtotal);
+      const subtotalNum = Number.isFinite(rawSubtotal) && rawSubtotal >= 0 ? rawSubtotal : 0;
 
       let foundCoupon: Coupon | null = null;
       try {
@@ -10418,36 +12479,23 @@ ${safeContext ? `معلومات إضافية عن مكان الصورة في ا�
       }
 
       if (!foundCoupon || (foundCoupon as Coupon).isActive === false) {
-        return res.status(404).json({
-          valid: false,
-          messageAr: "كود الخصم غير صالح أو غير مفعّل.",
-          messageTr: "Kupon kodu geçersiz veya aktif değil."
-        });
+        return res.status(400).json(COUPON_UNIFORM_INVALID_RESPONSE);
       }
 
       const couponObj = foundCoupon as Coupon;
       if (couponObj.expiryDate) {
         const expTime = new Date(couponObj.expiryDate).getTime();
         if (!isNaN(expTime) && Date.now() > expTime) {
-          return res.status(400).json({
-            valid: false,
-            messageAr: "انتهت صلاحية كود الخصم هذا.",
-            messageTr: "Bu kupon kodunun süresi dolmuş."
-          });
+          return res.status(400).json(COUPON_UNIFORM_INVALID_RESPONSE);
         }
       }
 
-      // Check global usageLimit vs usedCount
       if (
         typeof couponObj.usageLimit === 'number' &&
         couponObj.usageLimit > 0 &&
         (Number(couponObj.usedCount) || 0) >= couponObj.usageLimit
       ) {
-        return res.status(400).json({
-          valid: false,
-          messageAr: "تم استنفاد الحد الأقصى لاستخدام كود الخصم هذا.",
-          messageTr: "Bu kupon kodunun kullanım limiti dolmuştur."
-        });
+        return res.status(400).json(COUPON_UNIFORM_INVALID_RESPONSE);
       }
 
       // Optional authenticated user extraction for user-bound or perUserLimit coupons
@@ -10460,31 +12508,19 @@ ${safeContext ? `معلومات إضافية عن مكان الصورة في ا�
         } catch {}
       }
 
+      // Uniform response prevents attackers from probing user-bound / SPIN- coupon existence
       if (couponObj.userId && couponObj.userId !== callerUid) {
-        return res.status(403).json({
-          valid: false,
-          messageAr: "كود الخصم هذا مخصص لحساب مستخدم آخر.",
-          messageTr: "Bu kupon kodu başka bir kullanıcı hesabına özeldir."
-        });
+        return res.status(400).json(COUPON_UNIFORM_INVALID_RESPONSE);
       }
 
       if (typeof couponObj.perUserLimit === 'number' && couponObj.perUserLimit > 0) {
         const usedByMap = (couponObj as any).usedBy || {};
         const userUsedCount = callerUid ? (Number(usedByMap[callerUid]) || 0) : 0;
         if (!callerUid || userUsedCount >= couponObj.perUserLimit) {
-          return res.status(400).json({
-            valid: false,
-            messageAr: !callerUid
-              ? "يرجى تسجيل الدخول للتحقق من صلاحية استخدام هذا الكوبون."
-              : "لقد استنفدت الحد الأقصى المسموح به لاستخدام هذا الكوبون.",
-            messageTr: !callerUid
-              ? "Bu kuponu kullanmak için lütfen giriş yapın."
-              : "Bu kupon için kullanıcı başına kullanım limitini doldurdunuz."
-          });
+          return res.status(400).json(COUPON_UNIFORM_INVALID_RESPONSE);
         }
       }
 
-      const subtotalNum = Number(orderSubtotal) || 0;
       const minOrder = Number(couponObj.minOrderAmount) || 0;
       if (subtotalNum > 0 && minOrder > 0 && subtotalNum < minOrder) {
         return res.status(400).json({
@@ -10710,7 +12746,7 @@ ${safeContext ? `معلومات إضافية عن مكان الصورة في ا�
         });
       }
 
-      // If afterPurchase, strictly validate orderId ownership, paymentStatus === 'paid', and !spinWheelUsed
+      // If afterPurchase, normalize cleanOrderId before running atomic Firestore transaction
       let cleanOrderId = '';
       if (triggerType === 'afterPurchase') {
         cleanOrderId = String(orderId || '').trim().replace(/^#/, '');
@@ -10720,163 +12756,64 @@ ${safeContext ? `معلومات إضافية عن مكان الصورة في ا�
             reason: "رقم الطلب مطلوب لتفعيل عجلة الحظ بعد الشراء."
           });
         }
-        let orderSnap: FirebaseFirestore.DocumentSnapshot;
-        try {
-          orderSnap = await adminDb.collection("orders").doc(cleanOrderId).get();
-        } catch {
-          return res.status(503).json({
-            success: false,
-            reason: "تعذر التحقق من الطلب في قاعدة البيانات حالياً، يرجى المحاولة لاحقاً."
-          });
-        }
-        if (!orderSnap.exists) {
-          return res.status(404).json({
-            success: false,
-            reason: "لم يتم العثور على الطلب المحدد."
-          });
-        }
-        const orderData = orderSnap.data() || {};
-        if (orderData.userId !== userId) {
-          return res.status(403).json({
-            success: false,
-            reason: "غير مصرح: هذا الطلب لا ينتمي لحسابك."
-          });
-        }
-        if (orderData.paymentStatus !== 'paid') {
-          return res.status(400).json({
-            success: false,
-            reason: "يجب أن يكون الطلب مدفوعاً ومؤكداً لتفعيل عجلة الحظ بعد الشراء."
-          });
-        }
-        if (orderData.spinWheelUsed === true) {
-          return res.status(400).json({
-            success: false,
-            reason: "تم استخدام فرصة عجلة الحظ لهذا الطلب مسبقاً."
-          });
-        }
       }
 
-      // 2. Check spin history for user within periodInDays (fail-closed if DB unavailable)
-      const periodInDays = triggerType === 'afterLogin' ? 1 : (Number(config.periodInDays) || 1);
-      const spinsAllowed = triggerType === 'afterLogin' ? 1 : (Number(config.spinsAllowedPerPeriod) || 1);
-      const cutoffMs = Date.now() - (periodInDays * 24 * 60 * 60 * 1000);
-
-      let recentSpinsCount = 0;
-      let historySnap: FirebaseFirestore.QuerySnapshot;
-      try {
-        historySnap = await adminDb
-          .collection("spin_wheel_history")
-          .where("userId", "==", userId)
-          .get();
-      } catch {
-        return res.status(503).json({
-          success: false,
-          reason: "تعذر التحقق من سجل عجلة الحظ حالياً، يرجى المحاولة لاحقاً."
-        });
-      }
-
-      historySnap.forEach((doc) => {
-        const data = doc.data();
-        const ts = data.timestampMs || (data.timestamp ? new Date(data.timestamp).getTime() : 0);
-        const sameTrigger = triggerType === 'afterLogin' ? data.triggerType === 'afterLogin' : true;
-        if (ts >= cutoffMs && sameTrigger) {
-          recentSpinsCount++;
-        }
-      });
-
-      if (recentSpinsCount >= spinsAllowed) {
-        return res.status(429).json({
-          success: false,
-          reason: "لقد استنفدت عدد مرات اللف المسموحة لهذه الفترة.",
-          remainingSpins: 0
-        });
-      }
-
-      // 3. Server-side Weighted Random prize selection
       const prizes = config.prizes || [];
       if (prizes.length === 0) {
         return res.status(500).json({ success: false, reason: "No prizes configured" });
       }
 
-      const totalProb = prizes.reduce((sum: number, p: any) => sum + (Number(p.probability) || 0), 0) || 100;
-      const rand = Math.random() * totalProb;
-
-      let cumulative = 0;
-      let winningIndex = 0;
-      for (let i = 0; i < prizes.length; i++) {
-        cumulative += Number(prizes[i].probability) || 0;
-        if (rand <= cumulative) {
-          winningIndex = i;
-          break;
-        }
-      }
-      const winningPrize = prizes[winningIndex];
-
-      // 4. Generate unique single-use user-bound coupon
-      const randomSuffix = crypto.randomBytes(4).toString('hex').toUpperCase();
-      const couponCode = `SPIN-${randomSuffix}`;
-      const expiryDate = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
-
-      const newCoupon = {
-        id: couponCode,
-        code: couponCode,
-        discountAmount: Number(winningPrize.discountAmount) || 0,
-        discountPercent: 0,
-        discountType: 'fixed' as const,
-        isActive: true,
-        minOrderAmount: Number(winningPrize.minOrderValue) || 0,
-        createdDate: new Date().toISOString(),
-        expiryDate: expiryDate,
-        titleAr: `جائزة عجلة الحظ - خصم ${winningPrize.discountAmount} TL`,
-        titleTr: `Çark Felek Ödülü - ${winningPrize.discountAmount} TL İndirim`,
-        badgeAr: 'جائزة عجلة الحظ 🎡',
-        badgeTr: 'Şans Çarkı Ödülü 🎡',
-        descriptionAr: `كوبون خصم بقيمة ${winningPrize.discountAmount} TL للطلبات بقيمة ${winningPrize.minOrderValue} TL أو أكثر`,
-        descriptionTr: `${winningPrize.minOrderValue} TL üzeri siparişlerde ${winningPrize.discountAmount} TL indirim`,
-        userId: userId,
-        usageLimit: 1,
-        perUserLimit: 1,
-        usedCount: 0
-      };
-
-      const historyRec = cleanUndefined({
-        userId,
-        orderId: cleanOrderId || undefined,
-        timestamp: new Date().toISOString(),
-        timestampMs: Date.now(),
-        prizeId: winningPrize.id || `prize_${winningIndex}`,
-        couponCode,
-        triggerType
-      });
-
-      // Persist coupon, spin history, and order spinWheelUsed atomically — fail closed on error
+      // 2. Atomic Transaction with deterministic lock docs:
+      // - afterLogin: spin_wheel_locks/{userId}_{YYYY-MM-DD}_{n} (UTC, n = 1..spinsAllowedPerPeriod)
+      // - afterPurchase: spin_wheel_locks/order_{cleanOrderId}
+      let txResult: Awaited<ReturnType<typeof executeSpinWheelWithLock>>;
       try {
-        const batch = adminDb.batch();
-        batch.set(adminDb.collection("coupons").doc(couponCode), newCoupon);
-        batch.set(adminDb.collection("spin_wheel_history").doc(), historyRec);
-        if (triggerType === 'afterPurchase' && cleanOrderId) {
-          batch.set(adminDb.collection("orders").doc(cleanOrderId), {
-            spinWheelUsed: true,
-            spinWheelUsedAt: new Date().toISOString()
-          }, { merge: true });
-        }
-        await batch.commit();
-      } catch (batchErr: any) {
-        console.warn("⚠️ [Spin Wheel] Firestore commit failed:", batchErr?.message || batchErr);
+        txResult = await executeSpinWheelWithLock(
+          {
+            runTransaction: (fn) =>
+              adminDb.runTransaction(async (tx) =>
+                fn({
+                  get: async (colName: string, docId: string) => {
+                    const snap = await tx.get(adminDb.collection(colName).doc(docId));
+                    return { exists: snap.exists, data: () => snap.data() };
+                  },
+                  set: (colName: string, docId: string, data: Record<string, any>, options?: { merge?: boolean }) => {
+                    if (options?.merge) {
+                      tx.set(adminDb.collection(colName).doc(docId), cleanUndefined(data), { merge: true });
+                    } else {
+                      tx.set(adminDb.collection(colName).doc(docId), cleanUndefined(data));
+                    }
+                  },
+                })
+              ),
+          },
+          {
+            userId,
+            triggerType,
+            cleanOrderId,
+            spinsAllowedPerPeriod: config.spinsAllowedPerPeriod,
+            prizes,
+            generateCouponSuffix: () => crypto.randomBytes(4).toString('hex').toUpperCase(),
+            generateHistoryId: () => adminDb.collection("spin_wheel_history").doc().id,
+          }
+        );
+      } catch (txErr: any) {
+        console.warn("⚠️ [Spin Wheel] Firestore transaction failed:", txErr?.message || txErr);
         return res.status(503).json({
           success: false,
           reason: "تعذر حفظ جائزة عجلة الحظ حالياً، يرجى المحاولة لاحقاً."
         });
       }
 
-      memorySpinHistory.push(historyRec as any);
+      if (!txResult.ok) {
+        return res.status(txResult.status).json(txResult.body);
+      }
 
-      return res.json({
-        success: true,
-        prizeIndex: winningIndex,
-        prize: winningPrize,
-        coupon: newCoupon
-      });
+      if (txResult.historyRec) {
+        memorySpinHistory.push(txResult.historyRec as any);
+      }
+
+      return res.json(txResult.body);
     } catch (err: any) {
       console.error("Error in /api/spin-wheel:", err);
       return res.status(500).json({ success: false, reason: "Spin processing failed" });
@@ -10927,8 +12864,8 @@ ${safeContext ? `معلومات إضافية عن مكان الصورة في ا�
     throw lastError || new Error("AI generation unavailable");
   }
 
-  // 📊 Admin AI Cost & Metrics Endpoint
-  app.get("/api/admin/ai-metrics", requireAdmin, (req, res) => {
+  // 📊 Admin AI Cost & Metrics Endpoint (excludes read-only viewer role)
+  app.get("/api/admin/ai-metrics", requireRoles(['super_admin', 'content_manager', 'sales', 'finance']), (req, res) => {
     try {
       const metrics = getAIMetrics();
       return res.json({ success: true, metrics });
@@ -11166,20 +13103,20 @@ ${JSON.stringify(snapshot)}
         const lang = req.body?.lang === 'tr' ? 'tr' : 'ar';
         const maxDisplayCount = Math.min(24, Math.max(1, Number(req.body?.maxDisplayCount) || 8));
 
-        const compactCatalog = rawProducts.slice(0, 120).map((p: any) => {
+        const compactCatalog = rawProducts.slice(0, 600).map((p: any) => {
           const cat = CATEGORIES.find((c) => c.id === Number(p.catId));
           return {
             id: String(p.id || '').trim(),
-            name: String(p.nameAr || p.nameTr || p.id || '').slice(0, 90),
-            category: cat ? cat.nameAr : String(p.subCatName || '').slice(0, 50),
+            name: String(p.nameAr || p.nameTr || p.id || '').slice(0, 80),
+            category: cat ? cat.nameAr : String(p.subCatName || '').slice(0, 40),
             price: Number(p.price) || 0,
             cost: Number(p.costPriceTRY) || 0,
             freeShipping: Boolean(p.freeShipping),
             hasCoupon: Boolean(p.hasCoupon),
             isAdvantageous: Boolean(p.isAdvantageous),
-            badges: String(p.marketingBadges || '').slice(0, 60),
+            badges: String(p.marketingBadges || '').slice(0, 45),
           };
-        }).filter((p: any) => p.id.length > 0);
+        }).filter((p: any) => p.id.length > 0 && p.price > 0);
 
         const validIdsSet = new Set<string>(compactCatalog.map((p: any) => p.id));
 
@@ -11339,11 +13276,11 @@ ${JSON.stringify(compactCatalog)}`;
         const existingTitles = Array.isArray(req.body?.existingTitles)
           ? req.body.existingTitles.map((t: any) => String(t || '').trim()).filter(Boolean).slice(0, 12)
           : [];
-        const bundleCount = Math.min(6, Math.max(2, Number(req.body?.bundleCount) || 4));
+        const bundleCount = Math.min(8, Math.max(2, Number(req.body?.bundleCount) || 6));
 
-        // Build canonical lookup of REAL products in the catalog
+        // Build canonical lookup of ALL REAL products in the catalog (up to 600)
         const canonicalByKey = new Map<string, { id: string; price: number; nameAr: string; nameTr: string; image: string }>();
-        const compactCatalog = rawProducts.slice(0, 220).map((p: any) => {
+        const compactCatalog = rawProducts.slice(0, 600).map((p: any) => {
           const id = String(p.id || '').trim();
           const sku = String(p.sku || '').trim();
           const cat = CATEGORIES.find((c) => c.id === Number(p.catId));
@@ -11357,8 +13294,8 @@ ${JSON.stringify(compactCatalog)}`;
           const entry = {
             id,
             price: effectivePrice,
-            nameAr: String(p.nameAr || p.nameTr || id).slice(0, 90),
-            nameTr: String(p.nameTr || p.nameAr || id).slice(0, 90),
+            nameAr: String(p.nameAr || p.nameTr || id).slice(0, 80),
+            nameTr: String(p.nameTr || p.nameAr || id).slice(0, 80),
             image: String(p.image || ''),
           };
           if (id) {
@@ -11374,15 +13311,11 @@ ${JSON.stringify(compactCatalog)}`;
             id,
             sku: sku || undefined,
             nameAr: entry.nameAr,
-            nameTr: entry.nameTr,
-            category: cat ? cat.nameAr : String(p.subCatName || '').slice(0, 50),
-            subCat: String(p.subCatName || '').slice(0, 60),
+            category: cat ? cat.nameAr : String(p.subCatName || '').slice(0, 40),
             price: effectivePrice,
-            cost: Number(p.costPriceTRY) || 0,
             hasImage: Boolean(p.image && !String(p.image).includes('unsplash') && !String(p.image).startsWith('data:image/svg')),
-            badges: String(p.marketingBadges || '').slice(0, 50),
           };
-        }).filter((p: any) => p.id.length > 0);
+        }).filter((p: any) => p.id.length > 0 && p.price > 0 && p.hasImage);
 
         const ai = new GoogleGenAI({
           apiKey,
@@ -11394,33 +13327,33 @@ ${JSON.stringify(compactCatalog)}`;
         });
 
         const systemInstruction = `أنت مستشار تجاري وترويجي محترف (E-Commerce Merchandising & Bundles Advisor) متخصص في سوق الطباعة والدعاية واللوحات الإعلانية في تركيا (متجر علاء ريكلام).
-مهمتك: تحليل كتالوج المنتجات الحقيقي المرفق وتصميم باقات تجارية متكاملة واقعية (Cross-Sell Bundles) يطلبها التجار وأصحاب المحلات والمطاعم والشركات معاً.
+مهمتك: تحليل كتالوج المنتجات الحقيقي المرفق وتصميم باقات تجارية متكاملة مصنّفة **حسب المهن والأنشطة التجارية** (Profession-Based Bundles) يطلبها أصحاب المشاريع معاً.
 القواعد الصارمة:
 1. استخدم فقط معرّفات المنتجات (id) الموجودة حرفياً داخل قائمة الكتالوج المرفقة. ممنوع اختراع أي id غير موجود.
-2. اختر في كل باقة 3 إلى 4 منتجات متكاملة منطقياً وتجارياً من الكتالوج (مثلاً: لوحة واجهة + كروت أعمال + ستيكرات/أكياس، أو أدوات مكتب/أختام + فولدرات + مفكرات، أو تجهيز مطعم/كافيه + منيو + علب/أكياس، أو معارض ورايات + رول أب + أعلام).
+2. نظّم كل باقة لتخدم مهنة أو قطاعاً واضحاً (مثل: المطاعم والكافيهات، العيادات والمراكز الطبية، المحلات التجارية والافتتاحات، الشركات والمكاتب العقارية، المعارض والمؤتمرات، مراكز السيارات والورش)، واختر 4 منتجات متكاملة منطقياً وتجارياً لكل باقة.
 3. فضّل المنتجات ذات الأسعار الواضحة (> 0) وتجنب تكرار نفس المنتج داخل نفس الباقة.
-4. حدد نسبة خصم تجارية منطقية بين 10% و 20% تحافظ على ربحية المتجر.
+4. حدد نسبة خصم تجارية منطقية بين 12% و 20% تحافظ على ربحية المتجر.
 5. اكتب العناوين والأوصاف والشارات وملخص العناصر باللغتين العربية والتركية بأسلوب تجاري مقنع وواضح.
-6. اكتب سبباً مختصراً (جملة واحدة) لكل باقة يوضح لصاحب المتجر لماذا تم اختيار هذه التوليفة بالذات.`;
+6. اكتب سبباً مختصراً (جملة واحدة) لكل باقة يوضح لصاحب المتجر لماذا تناسب هذه التوليفة هذه المهنة بالذات.`;
 
         const bundleItemSchema = {
           type: Type.OBJECT,
           properties: {
-            titleAr: { type: Type.STRING, description: "Arabic bundle title (concise & commercial)" },
+            titleAr: { type: Type.STRING, description: "Arabic bundle title named after target profession e.g. باقة المطاعم والكافيهات" },
             titleTr: { type: Type.STRING, description: "Turkish bundle title" },
             descAr: { type: Type.STRING, description: "Arabic marketing description (1-2 sentences)" },
             descTr: { type: Type.STRING, description: "Turkish marketing description (1-2 sentences)" },
-            badgeAr: { type: Type.STRING, description: "Short Arabic promotional badge e.g. الأكثر طلباً • وفر 15%" },
-            badgeTr: { type: Type.STRING, description: "Short Turkish promotional badge e.g. Çok Satan • %15 İndirim" },
-            itemsSummaryAr: { type: Type.STRING, description: "Arabic short summary separated by + e.g. لوحة + كروت + أكياس" },
+            badgeAr: { type: Type.STRING, description: "Short Arabic promotional badge e.g. للمطاعم • وفر 18%" },
+            badgeTr: { type: Type.STRING, description: "Short Turkish promotional badge e.g. Restoran & Kafe • %18 İndirim" },
+            itemsSummaryAr: { type: Type.STRING, description: "Arabic short summary separated by + e.g. منيو + أكواب + مفارش + أكياس" },
             itemsSummaryTr: { type: Type.STRING, description: "Turkish short summary separated by +" },
-            discountPercent: { type: Type.INTEGER, description: "Recommended discount percentage between 10 and 20" },
+            discountPercent: { type: Type.INTEGER, description: "Recommended discount percentage between 12 and 20" },
             productSkus: {
               type: Type.ARRAY,
               items: { type: Type.STRING },
               description: "3 to 4 exact product id strings from the provided catalog",
             },
-            reasonAr: { type: Type.STRING, description: "1 short sentence explaining why these products pair well commercially" },
+            reasonAr: { type: Type.STRING, description: "1 short sentence explaining why these products pair well for this profession" },
             reasonTr: { type: Type.STRING, description: "1 short Turkish sentence explaining the bundle pairing" },
           },
           required: [
@@ -11441,12 +13374,12 @@ ${JSON.stringify(compactCatalog)}`;
 
         const promptText =
           mode === 'suggest_single'
-            ? `قم باقتراح باقة واحدة متكاملة وذكية من كتالوج المنتجات التالي.${
-                bundleHint ? `\nفكرة أو عنوان الباقة المطلوبة من صاحب المتجر: "${bundleHint}"` : '\nاختر أفضل فكرة باقة تجارية مطلوبة في السوق لم تُغطَّ بعد.'
+            ? `قم باقتراح باقة واحدة متكاملة ومخصصة حسب المهنة أو القطاع من كتالوج المنتجات التالي.${
+                bundleHint ? `\nفكرة أو عنوان الباقة المطلوبة من صاحب المتجر: "${bundleHint}"` : '\nاختر أفضل مهنة أو نشاط تجاري مطلوب في السوق لم يُغطَّ بعد.'
               }${
                 existingTitles.length > 0 ? `\nالباقات الموجودة حالياً (يفضل التنوع وعدم التكرار): ${existingTitles.join(' | ')}` : ''
               }\n\nالكتالوج المتاح:\n${JSON.stringify(compactCatalog)}`
-            : `قم بتحليل الكتالوج التالي وابتكار ${bundleCount} باقات تجارية متنوعة وعالية الطلب (تغطي شرائح مختلفة مثل افتتاح متجر/محل، اللوحات والواجهات، تجهيز شركات ومكاتب، مطاعم وتغليف، أو معارض ورايات حسب المنتجات الفعلية المتاحة في الكتالوج).${
+            : `قم بتحليل الكتالوج التالي وابتكار ${bundleCount} باقات متكاملة مصنّفة حسب المهن والشغل (مثلاً: باقة المطاعم والكافيهات، باقة العيادات والمراكز الطبية، باقة المحلات والافتتاحات، باقة الشركات والمكاتب العقارية، باقة المعارض والمؤتمرات، وباقة مراكز السيارات والورش).${
                 existingTitles.length > 0 ? `\nالباقات الموجودة حالياً في المتجر: ${existingTitles.join(' | ')}` : ''
               }\n\nالكتالوج المتاح:\n${JSON.stringify(compactCatalog)}`;
 
@@ -11600,24 +13533,49 @@ ${JSON.stringify(compactCatalog)}`;
         const lang = req.body?.lang === 'tr' ? 'tr' : 'ar';
         const campaignHint = String(req.body?.campaignHint || '').trim().slice(0, 180);
 
-        const candidateProducts = rawProducts
-          .filter((p: any) => {
-            if (!p || !String(p.id || '').trim()) return false;
-            if (strategy === 'missing_only') {
-              const existingBadge = String(p.marketingBadges || '').trim();
-              return existingBadge.length < 2;
+        const filteredProducts = rawProducts.filter((p: any) => {
+          if (!p || !String(p.id || '').trim()) return false;
+          if (strategy === 'missing_only') {
+            const existingBadge = String(p.marketingBadges || '').trim();
+            const hasAnyPromoFlag = Boolean(
+              p.bestSeller || p.fastDelivery || p.isAdvantageous || p.hasCoupon || p.showDiscountPrice
+            );
+            return existingBadge.length < 2 || !hasAnyPromoFlag;
+          }
+          return true;
+        });
+
+        // Balanced round-robin sampling across categories so all departments get fair badge coverage (max 32 items for ultra-fast 2-5s response)
+        const byCat = new Map<string, any[]>();
+        for (const p of filteredProducts) {
+          const catKey = String(p.catId ?? p.subCatName ?? 'other');
+          const list = byCat.get(catKey) || [];
+          list.push(p);
+          byCat.set(catKey, list);
+        }
+        const candidateProducts: any[] = [];
+        const catBuckets = Array.from(byCat.values());
+        let round = 0;
+        while (candidateProducts.length < 32 && catBuckets.length > 0) {
+          let addedInRound = false;
+          for (const bucket of catBuckets) {
+            if (round < bucket.length) {
+              candidateProducts.push(bucket[round]);
+              addedInRound = true;
+              if (candidateProducts.length >= 32) break;
             }
-            return true;
-          })
-          .slice(0, 160);
+          }
+          if (!addedInRound) break;
+          round++;
+        }
 
         if (candidateProducts.length === 0) {
           return res.json({
             success: true,
             strategySummary:
               lang === 'ar'
-                ? 'جميع منتجات الكتالوج الحالية تحتوي على شارات تسويقية بالفعل.'
-                : 'Tüm ürünlerin pazarlama rozeti zaten mevcut.',
+                ? 'جميع منتجات الكتالوج الحالية تحتوي على شارات ترويجية وخصائص تسويقية مكتملة بالفعل.'
+                : 'Tüm ürünlerin pazarlama rozetleri zaten mevcut.',
             suggestions: [],
           });
         }
@@ -11627,23 +13585,21 @@ ${JSON.stringify(compactCatalog)}`;
           const id = String(p.id || '').trim();
           validIdsSet.add(id);
           const cat = CATEGORIES.find((c) => c.id === Number(p.catId));
-          const firstVarPrice = Array.isArray(p.variants)
+          const firstVarPrice = Number(p.firstVarPrice) > 0
+            ? Number(p.firstVarPrice)
+            : Array.isArray(p.variants)
             ? Number(p.variants.find((v: any) => Number(v?.price) > 0)?.price) || 0
             : 0;
           const effectivePrice = firstVarPrice > 0 ? firstVarPrice : Number(p.price) || 0;
+          const curBadge = String(p.marketingBadges || '').slice(0, 32).trim();
           return {
             id,
-            nameAr: String(p.nameAr || '').slice(0, 85),
-            nameTr: String(p.nameTr || '').slice(0, 85),
-            category: cat ? cat.nameAr : String(p.subCatName || '').slice(0, 50),
+            nameAr: String(p.nameAr || '').slice(0, 62),
+            category: (cat ? cat.nameAr : String(p.subCatName || '')).slice(0, 28),
             price: effectivePrice,
-            prepTime: String(p.prepTime || p.productionDuration || '').slice(0, 30),
-            currentBadge: String(p.marketingBadges || '').slice(0, 45),
-            bestSeller: Boolean(p.bestSeller),
-            fastDelivery: Boolean(p.fastDelivery),
-            isAdvantageous: Boolean(p.isAdvantageous),
-            hasCoupon: Boolean(p.hasCoupon),
-            localProduction: Boolean(p.localProduction),
+            ...(curBadge ? { currentBadge: curBadge } : {}),
+            ...(p.bestSeller ? { bestSeller: true } : {}),
+            ...(p.fastDelivery ? { fastDelivery: true } : {}),
           };
         });
 
@@ -11656,59 +13612,37 @@ ${JSON.stringify(compactCatalog)}`;
           },
         });
 
-        const targetCount =
-          strategy === 'missing_only'
-            ? Math.min(24, compactCatalog.length)
-            : Math.min(28, Math.max(8, Math.round(compactCatalog.length * 0.35)));
+        const systemInstruction = `أنت مستشار تسويق وتجارة إلكترونية لمتجر «علاء ريكلام» للطباعة والدعاية في تركيا.
+حلل المنتجات المرفقة واقترح أفضل الشارات الترويجية لرفع المبيعات وفق هذه القواعد:
+1. استخدم فقط productId من القائمة المرفقة.
+2. ممنوع ذكر «شحن مجاني» أو «توصيل مجاني» في marketingBadges.
+3. اجعل marketingBadges قصيراً (كلمتين إلى 3 كلمات، بحد أقصى 24 حرفاً، بدون إيموجي) مثل: "تريند إنستغرام #1"، "جودة ملكية VIP"، "الأكثر طلباً"، "طباعة فورية"، "تجهيز سريع"، "مقاوم للعوامل الجوية"، "أفضل قيمة".
+4. اختر خاصية أو اثنتين فقط من (bestSeller, fastDelivery, isAdvantageous, hasCoupon, localProduction) عند انطباقها فعلاً.
+5. فعّل showDiscountPrice: true (مع discountPercent بين 12 و 22) فقط لأبرز المنتجات الأكثر مبيعاً، و false لباقي المنتجات.
+6. اكتب سبباً مختصراً من جملة واحدة قصيرة في reason.`;
 
-        const systemInstruction = `أنت مستشار تسويق وتجارة إلكترونية محترف (Promotional Badges Merchandising Advisor) لمتجر «علاء ريكلام» للطباعة والدعاية واللوحات الإعلانية في تركيا.
-مهمتك: تحليل كتالوج المنتجات الحقيقي المرفق واختيار أفضل ${targetCount} منتج تقريباً لوضع شارات ترويجية مميزة ومقنعة عليها ترفع نسبة النقر والمبيعات مع الحفاظ على فخامة ومصداقية المتجر.
-
-قواعد صارمة لا يجوز مخالفتها:
-1. استخدم فقط معرّفات المنتجات (productId) الموجودة حرفياً في القائمة المرفقة.
-2. ممنوع تماماً اقتراح أو ذكر «شحن مجاني» أو «توصيل مجاني» في نص الشارة (marketingBadges) لأن صاحب المتجر يحدد الشحن المجاني يدوياً فقط.
-3. اجعل نص الشارة التسويقية (marketingBadges) قصيراً جداً وجذاباً (من كلمتين إلى 3 كلمات كحد أقصى، بدون إيموجي) ومناسباً لطبيعة كل منتج، أمثلة:
-   - للمنتجات الفاخرة واللوحات المضيئة والمرايا: "تريند إنستغرام #1" أو "جودة ملكية VIP" أو "تصميم فاخر"
-   - للمنتجات ذات الطلب العالي للمحلات والشركات: "خيار الشركات الأول" أو "الأكثر طلباً للمحلات"
-   - للمطبوعات السريعة والملصقات والكروت: "طباعة فورية" أو "تجهيز سريع" أو "عرض الكميات"
-   - للوحات الخارجية والأعلام: "مقاوم للعوامل الجوية" أو "صناعة ورشتنا"
-   - للمنتجات الاقتصادية: "أفضل قيمة" أو "سعر اقتصادي"
-4. لا تفعّل جميع الخصائص المنطقية (bestSeller, fastDelivery, isAdvantageous, hasCoupon, localProduction) معاً لكل منتج! اختر خاصية واحدة أو اثنتين بحد أقصى عندما تنطبق فعلاً على المنتج.
-5. إذا كان للمنتج شارة حالية ممتازة مثل "تريند إنستغرام #1" يمكنك الحفاظ عليها أو تحسينها باقتراح أدق.
-6. السعر القديم المشطوب والسعر الجديد (showDiscountPrice & discountPercent): ممنوع تماماً تفعيله لكل المنتجات! فعّل showDiscountPrice: true (مع discountPercent بين 12 و 22) فقط للمنتجات الأكثر مبيعاً وطلباً فعلياً في السوق التركي والتجاري (مثل كروت الفيزيت التجارية، الفلايرات، الأكياس، العلب، الستاندات، المناديل المعطرة، واللوحات الأكثر مبيعاً للمحلات)، واجعل showDiscountPrice: false لباقي المنتجات لتحافظ على مصداقية الأسعار في المتجر.
-7. اكتب سبباً مختصراً (جملة واحدة) لكل منتج يوضح لماذا تناسبه هذه الشارة (وهل يستحق عرض سعر قديم وجديد).`;
-
-        const promptText = `الوضع المطلوب: ${
-          strategy === 'missing_only'
-            ? 'إكمال الشارات للمنتجات التي لا تملك شارة تسويقية بعد'
-            : 'توزيع ذكي ومتوازن لأبرز المنتجات في الكتالوج'
-        }
-${campaignHint ? `توجيه صاحب المتجر الإضافي: ${campaignHint}` : ''}
-الكتالوج المتاح (${compactCatalog.length} منتج):
-${JSON.stringify(compactCatalog)}`;
-
-        const responseSchema = {
-          type: Type.OBJECT,
+        const jsonSchema = {
+          type: "object",
           properties: {
             strategySummary: {
-              type: Type.STRING,
+              type: "string",
               description: "Short 1-2 sentence Arabic summary of the badge distribution strategy",
             },
             suggestions: {
-              type: Type.ARRAY,
+              type: "array",
               items: {
-                type: Type.OBJECT,
+                type: "object",
                 properties: {
-                  productId: { type: Type.STRING },
-                  marketingBadges: { type: Type.STRING },
-                  bestSeller: { type: Type.BOOLEAN },
-                  fastDelivery: { type: Type.BOOLEAN },
-                  isAdvantageous: { type: Type.BOOLEAN },
-                  hasCoupon: { type: Type.BOOLEAN },
-                  localProduction: { type: Type.BOOLEAN },
-                  showDiscountPrice: { type: Type.BOOLEAN },
-                  discountPercent: { type: Type.INTEGER },
-                  reason: { type: Type.STRING },
+                  productId: { type: "string" },
+                  marketingBadges: { type: "string" },
+                  bestSeller: { type: "boolean" },
+                  fastDelivery: { type: "boolean" },
+                  isAdvantageous: { type: "boolean" },
+                  hasCoupon: { type: "boolean" },
+                  localProduction: { type: "boolean" },
+                  showDiscountPrice: { type: "boolean" },
+                  discountPercent: { type: "integer" },
+                  reason: { type: "string" },
                 },
                 required: ["productId", "marketingBadges", "showDiscountPrice", "reason"],
               },
@@ -11717,22 +13651,54 @@ ${JSON.stringify(compactCatalog)}`;
           required: ["strategySummary", "suggestions"],
         };
 
-        const aiResponse = await withAITimeout(
-          ai.models.generateContent({
-            model: 'gemini-4-hydrogen',
-            contents: sanitizeDataForAI(promptText),
-            config: {
-              systemInstruction,
-              responseMimeType: 'application/json',
-              responseSchema,
-            },
-          }),
-          30000
-        );
+        const runBadgesInference = async (
+          batchCatalog: typeof compactCatalog,
+          modelName: 'gemini-3.5-flash-lite' | 'gemini-4-hydrogen',
+          timeoutMs: number
+        ) => {
+          const batchTarget =
+            strategy === 'missing_only'
+              ? Math.min(14, batchCatalog.length)
+              : Math.min(15, Math.max(8, Math.round(batchCatalog.length * 0.4)));
+          const promptText = `المطلوب: اختيار أفضل ${batchTarget} منتج.
+الوضع: ${
+            strategy === 'missing_only'
+              ? 'إكمال الشارات والخصائص للمنتجات الناقصة'
+              : 'توزيع ذكي ومتوازن لأبرز المنتجات'
+          }${campaignHint ? `\nتوجيه إضافي: ${campaignHint}` : ''}
+الكتالوج (${batchCatalog.length} منتج):
+${JSON.stringify(batchCatalog)}`;
 
-        const rawText = (aiResponse?.text || '{}').trim();
-        recordAIUsage('gemini-4-hydrogen', promptText, rawText);
-        const parsed = JSON.parse(rawText);
+          const interaction = await withAITimeout(
+            ai.interactions.create({
+              model: modelName,
+              input: sanitizeDataForAI(promptText),
+              system_instruction: systemInstruction,
+              generation_config: {
+                thinking_level: modelName === 'gemini-3.5-flash-lite' ? 'minimal' : 'low',
+              },
+              response_format: {
+                type: 'text',
+                mime_type: 'application/json',
+                schema: jsonSchema,
+              },
+              store: false,
+            }),
+            timeoutMs
+          );
+
+          const rawText = (interaction?.output_text || '{}').trim();
+          recordAIUsage(modelName, promptText, rawText);
+          return JSON.parse(rawText);
+        };
+
+        let parsed: any;
+        try {
+          parsed = await runBadgesInference(compactCatalog, 'gemini-3.5-flash-lite', 25000);
+        } catch (firstErr: any) {
+          console.warn('⚠️ /api/admin/ai-badges-advisor retrying smaller batch after error:', firstErr?.message || firstErr);
+          parsed = await runBadgesInference(compactCatalog.slice(0, 16), 'gemini-3.5-flash-lite', 25000);
+        }
 
         const seen = new Set<string>();
         const sanitizedSuggestions: any[] = [];
@@ -11788,11 +13754,18 @@ ${JSON.stringify(compactCatalog)}`;
         });
       } catch (err: any) {
         console.error("Error in /api/admin/ai-badges-advisor:", err);
-        return res.status(500).json({
-          error: getFriendlyServerErrorMessage(
-            err,
-            "تعذر الاتصال بمستشار الشارات الذكي حالياً. يرجى المحاولة مرة أخرى."
-          ),
+        const msg = String(err?.message || '');
+        const isTimeout = msg.includes('استغرقت وقتاً أطول') || err?.name === 'AbortError';
+        const status = isTimeout ? 504 : err?.status === 429 ? 429 : 500;
+        return res.status(status).json({
+          error: isTimeout
+            ? "استغرقت استجابة مستشار الشارات وقتاً أطول من المعتاد. يرجى المحاولة مرة أخرى."
+            : err?.status === 429
+            ? "تم تجاوز حد الطلبات المؤقت للذكاء الاصطناعي. يرجى الانتظار قليلاً والمحاولة مجدداً."
+            : getFriendlyServerErrorMessage(
+                err,
+                "تعذر الاتصال بمستشار الشارات الذكي حالياً. يرجى المحاولة مرة أخرى."
+              ),
         });
       }
     }
@@ -12443,21 +14416,32 @@ ${keywords ? `الكلمات المفتاحية: ${keywords}` : ''}
             data: stripped
           }
         });
-      } else if (typeof imageUrl === 'string' && /^https:\/\/res\.cloudinary\.com\//i.test(imageUrl.trim())) {
-        // Safely fetch trusted Cloudinary image for vision analysis
+      } else if (typeof imageUrl === 'string' && imageUrl.trim()) {
+        // Safely fetch strictly validated Cloudinary image for vision analysis (SSRF & redirect protected)
         try {
-          const imgResp = await fetch(imageUrl.trim());
-          if (imgResp.ok) {
-            const contentType = (imgResp.headers.get('content-type') || 'image/jpeg').split(';')[0].trim().toLowerCase();
-            if (allowedMimes.has(contentType)) {
-              const arrayBuf = await imgResp.arrayBuffer();
-              if (arrayBuf.byteLength > 0 && arrayBuf.byteLength <= 3_500_000) {
-                parts.push({
-                  inlineData: {
-                    mimeType: contentType === 'image/jpg' ? 'image/jpeg' : contentType,
-                    data: Buffer.from(arrayBuf).toString('base64')
-                  }
-                });
+          const parsedImgUrl = new URL(imageUrl.trim());
+          if (
+            parsedImgUrl.protocol === 'https:' &&
+            parsedImgUrl.hostname.toLowerCase() === 'res.cloudinary.com' &&
+            !parsedImgUrl.username &&
+            !parsedImgUrl.password
+          ) {
+            const imgResp = await fetch(parsedImgUrl.toString(), {
+              redirect: 'error',
+              signal: AbortSignal.timeout(8000),
+            });
+            if (imgResp.ok) {
+              const contentType = (imgResp.headers.get('content-type') || 'image/jpeg').split(';')[0].trim().toLowerCase();
+              if (allowedMimes.has(contentType)) {
+                const arrayBuf = await imgResp.arrayBuffer();
+                if (arrayBuf.byteLength > 0 && arrayBuf.byteLength <= 3_500_000) {
+                  parts.push({
+                    inlineData: {
+                      mimeType: contentType === 'image/jpg' ? 'image/jpeg' : contentType,
+                      data: Buffer.from(arrayBuf).toString('base64')
+                    }
+                  });
+                }
               }
             }
           }
@@ -12579,11 +14563,14 @@ ${category ? `- التصنيف المبدئي المختار: ${category}` : ''}
         const fields: Array<[string, any, number]> = [
           ['nameAr', it?.nameAr, 300],
           ['nameTr', it?.nameTr, 300],
+          ['nameEn', it?.nameEn, 300],
           ['subCatName', it?.subCatName, 150],
           ['descAr', it?.descAr, 1200],
           ['descTr', it?.descTr, 1200],
+          ['descEn', it?.descEn, 1200],
           ['expandedDescAr', it?.expandedDescAr, 2000],
           ['expandedDescTr', it?.expandedDescTr, 2000],
+          ['expandedDescEn', it?.expandedDescEn, 2000],
           ['material', it?.material, 250],
           ['specifications', it?.specifications, 1200],
           ['fileInstructions', it?.fileInstructions, 1200],
@@ -12605,19 +14592,23 @@ ${category ? `- التصنيف المبدئي المختار: ${category}` : ''}
         httpOptions: { headers: { 'User-Agent': 'aistudio-build' } }
       });
 
-      const prompt = `أنت المترجم والمصحح الإملائي الرسمي لكتالوج منتجات "علاء ريكلام" (Alaa Reklam) للطباعة والإعلان في مرسين - تركيا.
+      const prompt = `أنت المترجم والمصحح الرسمي ثلاثي اللغات (العربية + التركية + الإنجليزية) لكتالوج منتجات "علاء ريكلام" (Alaa Reklam) للطباعة والدعاية والإعلان في مرسين - تركيا.
 
 لكل عنصر في المصفوفة (حقول الإدخال الفارغة محذوفة للاختصار):
 1. العربية (نقاء عربي وتدقيق إملائي 100%):
-   - الحقول (nameAr, subCatName, descAr, expandedDescAr, specifications, fileInstructions, shippingInfo, prepTime, unitNote, seoTitle, seoMetaDesc): يجب أن تكون عربية تجارية فصيحة مصححة إملائياً (دون أي كلمات تركية)، مع الحفاظ على الأرقام والمقاسات (مثل 350gr أو 8.5x5 cm أو CMYK أو 1000 قطعة).
-   - إذا توفر nameAr أو nameTr فأعد كليهما مترجمين ومصححين.
-   - إذا توفر descAr أو descTr فأعد كليهما مترجمين ومصححين.
-   - إذا توفر expandedDescAr أو expandedDescTr فأعد كليهما مترجمين ومصححين.
-   - الحقول الاختيارية غير الموجودة في الإدخال لا تخترع لها نصاً ولا تُعدها فارغة.
-2. التركية:
-   - الحقول (nameTr, descTr, expandedDescTr): تركية تجارية طبيعية 100% بمصطلحات المطابع القياسية (Kartvizit, Broşür, Kuşe, Selefon, Vinil Branda, Kutu Harf) وخالية تماماً من أي حرف عربي.
-3. المادة (material): حافظ على مصطلح الخامة المطبعي كما ورد بدقة.
-4. حافظ على key كما هو تماماً وأعد جميع العناصر بنفس العدد والترتيب.
+   - الحقول (nameAr, subCatName, descAr, expandedDescAr, specifications, fileInstructions, shippingInfo, prepTime, unitNote, seoTitle, seoMetaDesc): عربية تجارية فصيحة مصححة إملائياً (دون كلمات تركية).
+2. التركية (nameTr, descTr, expandedDescTr):
+   - تركية تجارية طبيعية 100% بمصطلحات المطابع القياسية (Kartvizit, Broşür, Kuşe, Selefon, Vinil Branda, Kutu Harf) وخالية تماماً من أي حرف عربي.
+   - إذا توفر descAr أو expandedDescAr ولم يتوفر descTr أو expandedDescTr فأنتِجهما بالتركية الاحترافية الكاملة.
+3. الإنجليزية (nameEn, descEn, expandedDescEn):
+   - إنجليزية تجارية احترافية لمجال المطابع والإعلانات (Business Cards, Flyer, 3D Channel Letters, Vinyl Banner, Feather Flag, Kraft Bags).
+   - إذا توفر nameAr/nameTr فأرجع nameEn. وإذا توفر descAr/descTr فأرجع descEn. وإذا توفر expandedDescAr/expandedDescTr فأرجع expandedDescEn.
+4. قاعدة صارمة للمقاسات والوحدات:
+   - لا تعكس ولا تغيّر أرقام المقاسات الأصلية أبداً (مثلاً 75x200 أو 100x400 أو 5-10 mm تبقى كما هي بالضبط).
+   - وحدة القياس دائماً بعد الرقم بترتيب أجنبي قياسي في جميع اللغات بما فيها العربية (مثل: 4 mm أو 8.5x5.4 cm أو 10 mm أو 5-10 mm أو 350gr) وليس العكس ولا تكتب "مم" أو "سم".
+5. ممنوع نهائياً إضافة كلمات حشو مثل "Serisi" في التركية أو "Series" في الإنجليزية أو "سلسلة" في العربية لأسماء المنتجات أو أوصافها.
+6. المادة (material): حافظ على مصطلح الخامة المطبعي كما ورد بدقة.
+7. حافظ على key كما هو تماماً وأعد جميع العناصر بنفس العدد والترتيب.
 
 البيانات:
 ${JSON.stringify(sanitizedItems)}`;
@@ -12628,7 +14619,7 @@ ${JSON.stringify(sanitizedItems)}`;
           contents: prompt,
           config: {
             thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-            systemInstruction: "You are a fast, strict bilingual Arabic & Turkish print-industry translator and proofreader for Alaa Reklam. Arabic fields must contain 100% proofread commercial Arabic (zero Turkish words). Turkish fields must contain 100% proofread commercial Turkish (zero Arabic script). Preserve print-house material specs and all numbers/dimensions accurately. Only include optional fields that were provided or need paired translation. Return strictly valid JSON matching the schema.",
+            systemInstruction: "You are a fast, strict trilingual Arabic, Turkish, and English print-industry translator and proofreader for Alaa Reklam matching authentic Turkish printing market style. Arabic fields must contain 100% proofread commercial Arabic (zero Turkish words). Turkish fields must contain 100% natural commercial Turkish (zero Arabic script). English fields (nameEn, descEn, expandedDescEn) must contain natural commercial printing & signage English whenever source Arabic/Turkish names or descriptions exist. NEVER append filler words like 'Serisi', 'Series', or 'سلسلة' to product names or descriptions. Strictly preserve original catalog numeric dimensions (e.g., 75x200, 100x400) without flipping width/height, and always keep units AFTER numbers in standard foreign style across ALL languages (e.g., 4 mm, 8.5x5.4 cm, 350gr). Return strictly valid JSON matching the schema.",
             responseMimeType: "application/json",
             responseSchema: {
               type: Type.OBJECT,
@@ -12641,11 +14632,14 @@ ${JSON.stringify(sanitizedItems)}`;
                       key: { type: Type.STRING },
                       nameAr: { type: Type.STRING },
                       nameTr: { type: Type.STRING },
+                      nameEn: { type: Type.STRING },
                       subCatName: { type: Type.STRING },
                       descAr: { type: Type.STRING },
                       descTr: { type: Type.STRING },
+                      descEn: { type: Type.STRING },
                       expandedDescAr: { type: Type.STRING },
                       expandedDescTr: { type: Type.STRING },
+                      expandedDescEn: { type: Type.STRING },
                       material: { type: Type.STRING },
                       specifications: { type: Type.STRING },
                       fileInstructions: { type: Type.STRING },
@@ -12655,7 +14649,7 @@ ${JSON.stringify(sanitizedItems)}`;
                       seoTitle: { type: Type.STRING },
                       seoMetaDesc: { type: Type.STRING }
                     },
-                    required: ["key", "nameAr", "nameTr"]
+                    required: ["key", "nameAr", "nameTr", "nameEn"]
                   }
                 }
               },
@@ -12673,7 +14667,27 @@ ${JSON.stringify(sanitizedItems)}`;
 
       recordAIUsage('gemini-4-hydrogen', `localize-batch:${sanitizedItems.length}`, rawText);
       const parsed = JSON.parse(rawText);
-      const outItems = Array.isArray(parsed?.items) ? parsed.items : [];
+      const rawOutItems = Array.isArray(parsed?.items) ? parsed.items : [];
+      const stripForbiddenWords = (v: unknown, langKind: 'tr' | 'en' | 'ar'): string | undefined => {
+        if (typeof v !== 'string') return undefined;
+        let out = v;
+        if (langKind === 'tr') out = out.replace(/\(\s*serisi\s*\)/gi, '').replace(/\bserisi\b/gi, '');
+        if (langKind === 'en') out = out.replace(/\(\s*series\s*\)/gi, '').replace(/\bseries\b/gi, '');
+        if (langKind === 'ar') out = out.replace(/سلسلة\s+/g, '').replace(/\s+سلسلة/g, '');
+        return out.replace(/\(\s*\)/g, '').replace(/\s{2,}/g, ' ').trim();
+      };
+      const outItems = rawOutItems.map((it: any) => ({
+        ...it,
+        ...(it?.nameTr !== undefined ? { nameTr: stripForbiddenWords(it.nameTr, 'tr') } : {}),
+        ...(it?.descTr !== undefined ? { descTr: stripForbiddenWords(it.descTr, 'tr') } : {}),
+        ...(it?.expandedDescTr !== undefined ? { expandedDescTr: stripForbiddenWords(it.expandedDescTr, 'tr') } : {}),
+        ...(it?.nameEn !== undefined ? { nameEn: stripForbiddenWords(it.nameEn, 'en') } : {}),
+        ...(it?.descEn !== undefined ? { descEn: stripForbiddenWords(it.descEn, 'en') } : {}),
+        ...(it?.expandedDescEn !== undefined ? { expandedDescEn: stripForbiddenWords(it.expandedDescEn, 'en') } : {}),
+        ...(it?.nameAr !== undefined ? { nameAr: stripForbiddenWords(it.nameAr, 'ar') } : {}),
+        ...(it?.descAr !== undefined ? { descAr: stripForbiddenWords(it.descAr, 'ar') } : {}),
+        ...(it?.expandedDescAr !== undefined ? { expandedDescAr: stripForbiddenWords(it.expandedDescAr, 'ar') } : {}),
+      }));
 
       return res.json({ success: true, items: outItems });
     } catch (err: any) {
@@ -12810,7 +14824,7 @@ ${JSON.stringify(sanitizedItems)}`;
 • هوامش الأمان والقص (Bleed)
 • دقة الصور (300 DPI على الأقل)
 • تحويل الخطوط إلى Outlines / Curves
-• الصيغ المقبولة (PDF, AI, TIFF)
+• الصيغ المقبولة (AI, CDR, PDF, SVG)
 اكتب النقاط مباشرة بدون أي مقدمة.`;
       } else if (field === 'shippingInfo') {
         fieldPrompt = hasCurrent
@@ -12880,7 +14894,7 @@ ${JSON.stringify(sanitizedItems)}`;
   "expandedDescAr": "وصف شامل وتفصيلي موسّع جداً باللغة العربية يشمل الفخامة والأداء والدقة",
   "expandedDescTr": "Alaa Reklam kalitesiyle hazırlanmış detaylı Türkçe ürün açıklaması ve teknik özellikleri",
   "specifications": "• دقة الطباعة: 1440 DPI ألوان CMYK حية\\n• الخامة: خامة عالية الجودة مطابقة للمواصفات\\n• التشطيب: قص آلي دقيق مع طبقة سلوفان لحماية المنتج\\n• المقاومة: مقاوم للرطوبة والاستخدام المستمر",
-  "fileInstructions": "• نظام الألوان: CMYK حصراً لتفادي تفاوت الألوان الطباعية\\n• هوامش الأمان: ترك 3 مم من الأطراف عن خط القص\\n• دقة التصميم: 300 DPI بكسل لكل بوصة كحد أدنى\\n• الخطوط: تحويل جميع الخطوط إلى Curves / Outlines\\n• الصيغ المقبولة: PDF أو AI أو TIFF",
+  "fileInstructions": "• نظام الألوان: CMYK حصراً لتفادي تفاوت الألوان الطباعية\\n• هوامش الأمان: ترك 3 mm من الأطراف عن خط القص\\n• دقة التصميم: 300 DPI بكسل لكل بوصة كحد أدنى\\n• الخطوط: تحويل جميع الخطوط إلى Curves / Outlines\\n• الصيغ المقبولة: AI, CDR, PDF, SVG",
   "careInstructions": "ينصح بالتنظيف بقطعة قماش ناعمة وجافة، والحفظ بعيداً عن السوائل الكيميائية المباشرة",
   "safetyInfo": "منتجاتنا خالية من المواد الضارة ومطابقة لمعايير السلامة والجودة الأوروبية CE و RoHS",
   "warrantyPolicy": "تتوفر خدمة الإرجاع واستبدال المنتج في حال وجود خطأ طباعي أو تصنيعي خلال 15 يوماً",
@@ -12930,7 +14944,7 @@ ${JSON.stringify(sanitizedItems)}`;
             expandedDescAr: `يتميز منتج ${pName} بتصميم عصري وخامات متينة تم تصنيعها بعناية فائقة في ورشات ومطابع ريكلام العلاء. نضمن لك ألواناً حية CMYK تشبعاً عالي ودقة طباعة تصل إلى 1440 DPI مع تشطيب احترافي يحمي المنتج ويكفله لفترة طويلة.`,
             expandedDescTr: `${pName} ürünü Alaa Reklam güvencesiyle en yüksek baskı kalitesi ve dayanıklı malzeme kullanılarak üretilmiştir. Canlı renkler ve profesyonel işçilik ile iş yerinize değer katar.`,
             specifications: `• تقنية الطباعة: طباعة رقمية / أوفست بأعلى دقة 1440 DPI\n• خامة المنتج: ${mat || 'خامة معتمدة ومطابقة للمواصفات القياسية'}\n• الألوان: نظام CMYK عالي التشبع لمطابقة دقيقة بنسبة 100%\n• التشطيب: قص دقيق وتشطيب متين مقاوم للاستخدام اليومي`,
-            fileInstructions: `• نظام الألوان: CMYK حصراً لتفادي تفاوت الألوان الطباعية\n• هوامش الأمان: ترك 3 مم من الأطراف عن خط القص\n• دقة التصميم: 300 DPI بكسل لكل بوصة كحد أدنى\n• النصوص: تحويل كافة الخطوط إلى منحنيات Outlines / Curves\n• الصيغ المعتمدة: PDF جاهز للطباعة أو AI أو TIFF`,
+            fileInstructions: `• نظام الألوان: CMYK حصراً لتفادي تفاوت الألوان الطباعية\n• هوامش الأمان: ترك 3 mm من الأطراف عن خط القص\n• دقة التصميم: 300 DPI بكسل لكل بوصة كحد أدنى\n• النصوص: تحويل كافة الخطوط إلى منحنيات Outlines / Curves\n• الصيغ المعتمدة: AI, CDR, PDF, SVG`,
             careInstructions: `ينصح بتنظيف المنتج بقطعة قماش ناعمة وتجنب الكيماويات المباشرة`,
             safetyInfo: `خامات معتمدة آمنة ومطابقة لمعايير السلامة والجودة CE و RoHS`,
             warrantyPolicy: `ضمان الجودة وحق الاستبدال والإرجاع في حال وجود أي ملاحظة خلال 15 يوماً`,
@@ -12944,7 +14958,7 @@ ${JSON.stringify(sanitizedItems)}`;
         if (!fullSpecsResult || !fullSpecsResult.specifications) {
           fullSpecsResult = {
             specifications: `• تقنية الطباعة: طباعة رقمية / أوفست بأعلى دقة 1440 DPI\n• خامة المنتج: ${mat || 'خامة معتمدة ومطابقة للمواصفات القياسية'}\n• الألوان: نظام CMYK عالي التشبع لمطابقة دقيقة بنسبة 100%\n• التشطيب: قص دقيق وتشطيب متين مقاوم للاستخدام اليومي`,
-            fileInstructions: `• نظام الألوان: CMYK حصراً لتفادي تفاوت الألوان الطباعية\n• هوامش الأمان: ترك 3 مم من الأطراف عن خط القص\n• دقة التصميم: 300 DPI بكسل لكل بوصة كحد أدنى\n• النصوص: تحويل كافة الخطوط إلى منحنيات Outlines / Curves\n• الصيغ المعتمدة: PDF جاهز للطباعة أو AI أو TIFF`,
+            fileInstructions: `• نظام الألوان: CMYK حصراً لتفادي تفاوت الألوان الطباعية\n• هوامش الأمان: ترك 3 mm من الأطراف عن خط القص\n• دقة التصميم: 300 DPI بكسل لكل بوصة كحد أدنى\n• النصوص: تحويل كافة الخطوط إلى منحنيات Outlines / Curves\n• الصيغ المعتمدة: AI, CDR, PDF, SVG`,
             shippingInfo: `• مدة التجهيز: 1-3 أيام عمل بعد اعتماد البروفة\n• التغليف: تغليف كرتوني مقوى ومحمي بعناية ضد الصدمات\n• الشحن: شحن سريع وآمن لكافة الولايات التركية مع كود تتبع فوري`
           };
         }
@@ -12955,7 +14969,7 @@ ${JSON.stringify(sanitizedItems)}`;
         if (field === 'specifications') {
           generatedText = `• دقة الطباعة: 1440 DPI ألوان CMYK حية\n• الخامة: ${mat || 'ورق كوشيه فاخر أو فينيل متين معالج'}\n• التشطيب: قص آلي دقيق مع طبقة حماية سلوفان\n• مقاومة العوامل الجوية وثبات طويل للألوان`;
         } else if (field === 'fileInstructions') {
-          generatedText = `• نظام الألوان: CMYK حصراً\n• هوامش الأمان: 3 مم من كل طرف عن خط القص\n• دقة الصور: لا تقل عن 300 DPI\n• الخطوط: تحويل جميع الخطوط إلى Curves / Outlines\n• الصيغ المقبولة: PDF أو AI أو TIFF`;
+          generatedText = `• نظام الألوان: CMYK حصراً\n• هوامش الأمان: 3 mm من كل طرف عن خط القص\n• دقة الصور: لا تقل عن 300 DPI\n• الخطوط: تحويل جميع الخطوط إلى Curves / Outlines\n• الصيغ المقبولة: AI, CDR, PDF, SVG`;
         } else if (field === 'shippingInfo') {
           generatedText = `• مدة التجهيز: 1-3 أيام عمل للطباعة والتجهيز\n• التغليف: تغليف كرتوني متين ومقاوم للرطوبة والصدمات\n• الشحن: شحن سريع لكافة الولايات التركية مع كود تتبع`;
         } else if (field === 'material') {
@@ -12991,18 +15005,27 @@ ${JSON.stringify(sanitizedItems)}`;
     } catch {}
   }
 
+  let catalogHistoryLastSyncAt = 0;
+
   app.get("/api/ai/catalog-generation-history", requireRoles(['super_admin', 'content_manager', 'sales', 'designer']), async (_req, res) => {
     try {
       let entries = loadCatalogHistoryFromDisk();
-      try {
-        const snap = await getDocReliable("admin_settings", "ai_image_generation_history");
-        if (snap && snap.exists) {
-          const data = snap.data() || {};
-          if (Array.isArray(data.entries) && data.entries.length > 0) {
-            entries = data.entries;
+      const shouldSyncFromFirestore =
+        Date.now() - catalogHistoryLastSyncAt > 10 * 60 * 1000 &&
+        Date.now() >= serverFirestoreQuotaCooldownUntil;
+      if (shouldSyncFromFirestore) {
+        catalogHistoryLastSyncAt = Date.now();
+        try {
+          const snap = await getDocReliable("admin_settings", "ai_image_generation_history");
+          if (snap && snap.exists) {
+            const data = snap.data() || {};
+            if (Array.isArray(data.entries) && data.entries.length > 0) {
+              entries = data.entries;
+              saveCatalogHistoryToDisk(entries);
+            }
           }
-        }
-      } catch {}
+        } catch {}
+      }
       return res.json({ success: true, entries });
     } catch (err: any) {
       return res.status(500).json({ error: err?.message || "Failed to load generation history" });
@@ -13105,12 +15128,6 @@ ${JSON.stringify(sanitizedItems)}`;
 
         const safeFileKey = `${publicIdPrefix}_${cleanSku.toLowerCase()}`;
         const localRelPath = `/assets/catalog/packaging/${safeFileKey}.jpg`;
-        const localAbsPath = path.join(process.cwd(), "public", localRelPath);
-
-        try {
-          fs.mkdirSync(path.dirname(localAbsPath), { recursive: true });
-          fs.writeFileSync(localAbsPath, Buffer.from(base64Image, "base64"));
-        } catch {}
 
         const dataUri = `data:${mimeType};base64,${base64Image}`;
         const uploadRes = await cloudinaryClient!.uploader.upload(dataUri, {
@@ -13125,7 +15142,7 @@ ${JSON.stringify(sanitizedItems)}`;
           ? uploadRes.secure_url.replace("/upload/", "/upload/f_webp,q_auto/")
           : uploadRes.secure_url;
 
-        // Also update utils/cloudinaryCatalogUrls.json so local helper mappings resolve immediately
+        // Update utils/cloudinaryCatalogUrls.json & projectImagesSyncState.json (cloud-only, zero local disk duplicate)
         try {
           const mapPath = path.join(process.cwd(), "utils", "cloudinaryCatalogUrls.json");
           const currentMap = fs.existsSync(mapPath)
@@ -13133,6 +15150,11 @@ ${JSON.stringify(sanitizedItems)}`;
             : {};
           currentMap[localRelPath] = optimizedUrl;
           fs.writeFileSync(mapPath, JSON.stringify(currentMap, null, 2));
+
+          const syncState = readProjectImagesSyncState();
+          syncState.cloudinaryLinks[`public${localRelPath}`] = optimizedUrl;
+          syncState.updatedAt = new Date().toISOString();
+          fs.writeFileSync(PROJECT_IMAGES_SYNC_STATE_PATH, JSON.stringify(syncState, null, 2), "utf8");
         } catch {}
 
         return { cloudinaryUrl: optimizedUrl, localPath: localRelPath };
@@ -13626,8 +15648,14 @@ ${String(rawText || '').trim().slice(0, 20000)}`;
 
 القواعد الصارمة:
 - **ممنوع تماماً** تعديل أو حذف أو الاعتراض على كود SKU لمنتج موجود مسبقاً إلا إذا طلب المستخدم تغييره صراحةً.
+- **ممنوع تماماً** استخدام كلمة «Serisi» أو «Series» أو «سلسلة» في أي عنوان عربي أو تركي أو إنجليزي.
+- اكتب المقاسات والأوزان دائماً بنمط صاحب المتجر: «4 mm»، «8.5x5.4 cm»، «350gr» (الوحدة بعد الرقم، بدون قلب العرض×الارتفاع، والوزن ملتصق بـ gr).
+- **تحليل الصور المرفقة وتحديد موقع المنتج:** إذا أرفق صاحب المتجر صورة منتج (مع اسم أو بدون اسم):
+  1. تعرّف بصرياً بدقة على نوع المنتج، خامته، استخدامه التجاري، ومقاساته المحتملة.
+  2. ابحث في فهرس الكتالوج المرسل (catalogSummary) وأخبره صراحةً هل هذا المنتج **موجود مسبقاً** في الكتالوج (اذكر كوده SKU والقسم والمسار) أم هو **منتج جديد**.
+  3. حدد بدقة مكانه الصحيح (catId و subCatName)، وجهز فوراً مسودة كاملة (nameAr, nameTr, nameEn, descAr, descTr, descEn, material, ebat, specifications, fileInstructions, variants) في proposedActions حتى يضغط زر «اعتماد» فقط.
 - لا تخترع أرقاماً وهمية لم يذكرها المستخدم دون تنبيهه في الرد أن السعر المقترح استرشادي ويمكن تعديله.
-- في كل تعديل/إضافة منتج، وفّر دائماً الترجمة التركية الدقيقة الاحترافية (nameTr, descTr, material).
+- في كل تعديل/إضافة منتج، وفّر دائماً الترجمة التركية الدقيقة الاحترافية للسوق التركي + الإنجليزية التلقائية (nameTr, descTr, nameEn, descEn, material).
 - اختر \`catId\` حصراً من قائمة الأقسام المتاحة أدناه، واذكر اسم القسم الفرعي (\`subCatName\`) بشكل واضح.
 - عند تحديث \`variants\` لمنتج موجود، استخدم \`variantsMode: "merge"\` لإضافة/تحديث خيارات مع الإبقاء على الخيارات القديمة، أو \`variantsMode: "replace"\` فقط إذا طلب استبدال كل الخيارات.
 - أرجع دائماً JSON مطابقاً تماماً للمخطط المطلوب.
@@ -13640,10 +15668,10 @@ ${JSON.stringify(categoriesContext)}`;
         .join('\n\n');
 
       const contextText = `المنتج المحدد حالياً في الجلسة:
-${selectedProduct ? JSON.stringify(selectedProduct) : 'لا يوجد منتج محدد (استشارة عامة أو إنشاء منتج جديد)'}
+${selectedProduct ? JSON.stringify(selectedProduct) : 'لا يوجد منتج محدد (استشارة عامة، كشف منتج من صورة، أو إنشاء منتج جديد)'}
 
-عينة من المنتجات ذات الصلة في الكتالوج للاسترشاد بالنمط والأسعار:
-${JSON.stringify((Array.isArray(catalogSummary) ? catalogSummary : []).slice(0, 20))}
+فهرس المنتجات والأقسام الحالية في الكتالوج للاسترشاد وتحديد المكان:
+${JSON.stringify((Array.isArray(catalogSummary) ? catalogSummary : []).slice(0, 500))}
 
 سجل المحادثة:
 ${conversationTranscript}
@@ -13698,6 +15726,7 @@ ${conversationTranscript}
                     sku: { type: Type.STRING },
                     nameAr: { type: Type.STRING },
                     nameTr: { type: Type.STRING },
+                    nameEn: { type: Type.STRING },
                     catId: { type: Type.INTEGER },
                     subCatName: { type: Type.STRING },
                     pricingMode: { type: Type.STRING },
@@ -13705,6 +15734,7 @@ ${conversationTranscript}
                     costPriceTRY: { type: Type.NUMBER },
                     descAr: { type: Type.STRING },
                     descTr: { type: Type.STRING },
+                    descEn: { type: Type.STRING },
                     expandedDescAr: { type: Type.STRING },
                     expandedDescTr: { type: Type.STRING },
                     material: { type: Type.STRING },
@@ -13933,7 +15963,7 @@ Kurallar:
   });
 
   // Notify Admin (In-App Notification + Telegram) when a Customer Submits a Review Awaiting Moderation
-  app.post("/api/notify-review-pending", async (req, res) => {
+  app.post("/api/notify-review-pending", contactFormRateLimiter, async (req, res) => {
     try {
       const authHeader = req.headers.authorization || '';
       const idToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
@@ -13946,6 +15976,7 @@ Kurallar:
       const safeRating = Math.min(5, Math.max(1, Math.round(Number(rating) || 5)));
       const safeComment = String(comment || '').trim().slice(0, 500);
       const safeService = String(serviceName || (productId === 'STORE_GENERAL' ? 'تقييم عام للمتجر' : productId || '')).trim().slice(0, 120);
+      const escapeTgMd = (val: string) => val.replace(/([*_`\[\]])/g, '\\$1');
 
       // 1. Save persistent Admin Notification in Firestore
       try {
@@ -13958,7 +15989,7 @@ Kurallar:
           titleTr: `⭐ Onay Bekleyen Yeni Müşteri Yorumu (${safeRating}/5)`,
           messageAr: `كتب العميل "${safeName}" تقييماً جديداً${safeService ? ` (${safeService})` : ''}: "${safeComment.slice(0, 140)}" — راجعه من محتوى الرئيسية (ماذا يقول عملاؤنا) للموافقة والنشر.`,
           messageTr: `"${safeName}" yeni bir yorum gönderdi (${safeRating}/5): "${safeComment.slice(0, 140)}"`,
-          reviewId: String(reviewId || ''),
+          reviewId: String(reviewId || '').slice(0, 128),
           isRead: false,
           createdAt: new Date().toISOString(),
         });
@@ -13969,10 +16000,10 @@ Kurallar:
       // 2. Dispatch instant Telegram notification to Admin if configured
       const tgMsg = [
         `⭐ *تقييم عميل جديد بانتظار موافقتك للنشر*`,
-        `👤 العميل: ${safeName}`,
+        `👤 العميل: ${escapeTgMd(safeName)}`,
         `🌟 التقييم: ${safeRating}/5`,
-        safeService ? `🏷️ القسم/الخدمة: ${safeService}` : '',
-        `💬 التعليق: "${safeComment}"`,
+        safeService ? `🏷️ القسم/الخدمة: ${escapeTgMd(safeService)}` : '',
+        `💬 التعليق: "${escapeTgMd(safeComment)}"`,
         ``,
         `✅ للموافقة والنشر: لوحة التحكم ← محتوى الرئيسية (CMS) ← ماذا يقول عملاؤنا`,
       ].filter(Boolean).join('\n');
@@ -14171,30 +16202,30 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
       if (!imageBase64) {
         const queryLower = `${cleanProductName} ${category} ${productDescription}`.toLowerCase();
         
-        let realisticPhotoUrl = "https://images.unsplash.com/photo-1542744094-3a31b272c490?w=800&q=80"; // default studio branding photo
+        let realisticPhotoUrl = "https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/v1796471151/alaa_reklam/catalog/categories/prod_tabela_signage.jpg"; // default studio branding photo
         
         if (queryLower.includes('علم') || queryLower.includes('bayrak') || queryLower.includes('flag') || queryLower.includes('شراع')) {
-          realisticPhotoUrl = "https://images.unsplash.com/photo-1528605248644-14dd04022da1?w=800&q=80"; // corporate flag / sail flag
+          realisticPhotoUrl = "https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/v1796471137/alaa_reklam/catalog/display/disp_yelken_flag.jpg"; // corporate flag / sail flag
         } else if (queryLower.includes('لوحة') || queryLower.includes('tabela') || queryLower.includes('أكرليك') || queryLower.includes('sign') || queryLower.includes('شعار') || queryLower.includes('نيون') || queryLower.includes('neon')) {
-          realisticPhotoUrl = "https://images.unsplash.com/photo-1563986768609-322da13575f3?w=800&q=80"; // 3d illuminated acrylic sign
+          realisticPhotoUrl = "https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/v1796756678/alaa_reklam/catalog/signage/prod_kht_pleksi_full.jpg"; // 3d illuminated acrylic sign
         } else if (queryLower.includes('علب') || queryLower.includes('kutu') || queryLower.includes('تغليف') || queryLower.includes('box') || queryLower.includes('صندوق')) {
-          realisticPhotoUrl = "https://images.unsplash.com/photo-1589939705384-5185137a7f0f?w=800&q=80"; // luxury packaging box
+          realisticPhotoUrl = "https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/v1796471151/alaa_reklam/catalog/categories/prod_kutu_ambalaj.jpg"; // luxury packaging box
         } else if (queryLower.includes('كيس') || queryLower.includes('poşet') || queryLower.includes('bag') || queryLower.includes('حقيبة')) {
-          realisticPhotoUrl = "https://images.unsplash.com/photo-1598532163257-ae3c6b2524b6?w=800&q=80"; // printed shopping bag
+          realisticPhotoUrl = "https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/v1796471148/alaa_reklam/catalog/packaging/prod_pkg_karton_canta_vertical.jpg"; // printed shopping bag
         } else if (queryLower.includes('كرت') || queryLower.includes('kartvizit') || queryLower.includes('بطاقة') || queryLower.includes('card')) {
-          realisticPhotoUrl = "https://images.unsplash.com/photo-1586281380349-632531db7ed4?w=800&q=80"; // gold foil business card
+          realisticPhotoUrl = "https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/v1796471152/alaa_reklam/catalog/categories/prod_kartvizit_cards.jpg"; // gold foil business card
         } else if (queryLower.includes('رول') || queryLower.includes('rollup') || queryLower.includes('بنر') || queryLower.includes('banner')) {
-          realisticPhotoUrl = "https://images.unsplash.com/photo-1557804506-669a67965ba0?w=800&q=80"; // exhibition rollup banner
+          realisticPhotoUrl = "https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/v1796471136/alaa_reklam/catalog/display/disp_rollup_mekanizma.jpg"; // exhibition rollup banner
         } else if (queryLower.includes('بروشور') || queryLower.includes('فلاير') || queryLower.includes('brochure') || queryLower.includes('ورق') || queryLower.includes('كتالوج')) {
-          realisticPhotoUrl = "https://images.unsplash.com/photo-1561070791-2526d30994b5?w=800&q=80"; // brochure flyer showcase
+          realisticPhotoUrl = "https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/v1796471151/alaa_reklam/catalog/categories/prod_brosur_kurumsal.jpg"; // brochure flyer showcase
         } else if (queryLower.includes('ستيكر') || queryLower.includes('لاصق') || queryLower.includes('sticker') || queryLower.includes('etiket')) {
-          realisticPhotoUrl = "https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?w=800&q=80"; // custom die-cut vinyl stickers
+          realisticPhotoUrl = "https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/v1796809496/alaa_reklam/catalog/signage/prod_baskes_normal_gloss.jpg"; // custom die-cut vinyl stickers
         } else if (queryLower.includes('تيشيرت') || queryLower.includes('قميص') || queryLower.includes('tshirt') || queryLower.includes('لباس') || queryLower.includes('مريول') || queryLower.includes('أزياء')) {
-          realisticPhotoUrl = "https://images.unsplash.com/photo-1521572267360-ee0c2909d518?w=800&q=80"; // printed apparel / t-shirt
+          realisticPhotoUrl = "https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/v1796810433/alaa_reklam/catalog/categories/prod_tex_polo_uniform.jpg"; // printed apparel / t-shirt
         } else if (queryLower.includes('كوب') || queryLower.includes('فنجان') || queryLower.includes('mug') || queryLower.includes('bardak')) {
-          realisticPhotoUrl = "https://images.unsplash.com/photo-1514432324607-a09d9b4aefdd?w=800&q=80"; // ceramic printed mug
+          realisticPhotoUrl = "https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/v1796811142/alaa_reklam/catalog/categories/prod_sub_mug_white.jpg"; // ceramic printed mug
         } else if (queryLower.includes('ختم') || queryLower.includes('طابع') || queryLower.includes('stamp') || queryLower.includes('mühür')) {
-          realisticPhotoUrl = "https://images.unsplash.com/photo-1589829545856-d10d557cf95f?w=800&q=80"; // official legal stamp
+          realisticPhotoUrl = "https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/v1796678448/alaa_reklam/catalog/print/prod_print_otomatik_kase.jpg"; // official legal stamp
         }
 
         imageBase64 = realisticPhotoUrl;
@@ -14207,37 +16238,96 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
     }
   });
 
-  // Server-side price security recalculation endpoint (Admin Only)
-  app.post("/api/recalculate-order", requireAdmin, async (req, res) => {
+  // Authoritative Commercial Settings loader with 5-minute RAM cache for live previews
+  // (0 Firestore reads on cached Checkout previews; forceFresh=true reads directly on actual order creation)
+  const COMMERCIAL_SETTINGS_CACHE_TTL_MS = 5 * 60 * 1000;
+  let lastCommercialSettingsFetchedAt = 0;
+
+  const getAuthoritativeCommercialSettings = async (forceFresh = false) => {
+    const now = Date.now();
+    const cachedCommercial = serverStorefrontMetaCache.data?.commercialSettings;
+    if (
+      !forceFresh &&
+      cachedCommercial &&
+      (now - lastCommercialSettingsFetchedAt < COMMERCIAL_SETTINGS_CACHE_TTL_MS ||
+        now < serverFirestoreQuotaCooldownUntil)
+    ) {
+      return normalizeCommercialSettings(cachedCommercial, DEFAULT_COMMERCIAL_SETTINGS);
+    }
+
+    if (now >= serverFirestoreQuotaCooldownUntil) {
+      try {
+        const commSnap = await adminDb.collection("settings").doc("commercial_settings").get();
+        lastCommercialSettingsFetchedAt = Date.now();
+        if (commSnap.exists) {
+          const normalized = normalizeCommercialSettings(commSnap.data(), DEFAULT_COMMERCIAL_SETTINGS);
+          if (serverStorefrontMetaCache.data) {
+            serverStorefrontMetaCache.data.commercialSettings = normalized;
+          }
+          return normalized;
+        }
+      } catch (err: any) {
+        if (isServerFirestoreQuotaError(err)) {
+          serverFirestoreQuotaCooldownUntil = Date.now() + 10 * 60 * 1000;
+        }
+        // Fall back to server storefront cache or canonical defaults
+      }
+    }
+
+    return normalizeCommercialSettings(
+      serverStorefrontMetaCache.data?.commercialSettings,
+      DEFAULT_COMMERCIAL_SETTINGS
+    );
+  };
+
+  // Rate limiter for public/customer Checkout live server recalculation
+  const recalculateOrderRateLimiter = createRateLimiter({
+    bucketName: "recalculate_order",
+    windowMs: 60 * 1000,
+    max: 60,
+    message: "تم تجاوز الحد المسموح لإعادة حساب الطلب، يرجى المحاولة بعد قليل."
+  });
+
+  // Server-authoritative price & shipping recalculation endpoint (shared by Checkout & Admin)
+  app.post("/api/recalculate-order", recalculateOrderRateLimiter, async (req, res) => {
     try {
-      const { items, couponCode, deliveryFee, pointsDiscount } = req.body;
+      const { items, couponCode, deliveryFee, pointsDiscount } = req.body || {};
       if (!Array.isArray(items) || items.length === 0) {
-        return res.status(400).json({ error: "Invalid or empty items list" });
+        return res.status(400).json({ error: "قائمة المنتجات بالطلب فارغة أو غير صالحة" });
+      }
+      if (items.length > 50) {
+        return res.status(400).json({ error: "الحد الأقصى لعدد عناصر الطلب هو 50 عنصراً" });
       }
 
-      // 1. Fetch relevant product documents from Firestore / fallback catalog
+      // 1. Build live product catalog (static PRODUCTS_DB -> server 24h RAM cache -> Firestore only for uncached IDs)
       const productCatalog = new Map<string, Product>();
-
-      // Preload from static PRODUCTS_DB
       for (const prod of PRODUCTS_DB) {
         productCatalog.set(prod.id, prod);
         if (prod.sku) productCatalog.set(prod.sku, prod);
       }
+      if (Array.isArray(serverCatalogCache.products)) {
+        for (const cachedProd of serverCatalogCache.products) {
+          if (cachedProd?.id) productCatalog.set(String(cachedProd.id), cachedProd);
+          if (cachedProd?.sku) productCatalog.set(String(cachedProd.sku), cachedProd);
+        }
+      }
 
-      // Fetch live product overrides from Firestore
       try {
-        const productIdsToFetch = Array.from(new Set(items.map(i => i.productId).filter(Boolean)));
-        for (const pid of productIdsToFetch) {
-          const docSnap = await adminDb.collection("products").doc(String(pid)).get();
-          if (docSnap.exists) {
-            const data = docSnap.data() as Product;
-            productCatalog.set(String(pid), data);
-            if (data.sku) productCatalog.set(data.sku, data);
-            if (data.id) productCatalog.set(data.id, data);
+        const productIdsToFetch = Array.from(new Set(items.map((i: any) => i?.productId).filter(Boolean)))
+          .filter((pid) => !productCatalog.has(String(pid)));
+        if (productIdsToFetch.length > 0 && Date.now() >= serverFirestoreQuotaCooldownUntil) {
+          for (const pid of productIdsToFetch) {
+            const docSnap = await adminDb.collection("products").doc(String(pid)).get();
+            if (docSnap.exists) {
+              const data = docSnap.data() as Product;
+              productCatalog.set(String(pid), data);
+              if (data.sku) productCatalog.set(data.sku, data);
+              if (data.id) productCatalog.set(data.id, data);
+            }
           }
         }
       } catch (fsErr) {
-        console.warn("Could not load products from Firestore admin SDK, falling back to static DB:", fsErr);
+        console.warn("Could not load products from Firestore admin SDK, falling back to cached catalog:", fsErr);
       }
 
       // 2. Fetch and validate coupon from Firestore if provided
@@ -14249,11 +16339,10 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
             .where("code", "==", cleanCode)
             .limit(1)
             .get();
-          
+
           if (!couponQuery.empty) {
             verifiedCoupon = couponQuery.docs[0].data() as Coupon;
           } else {
-            // Also try fetching by doc ID in coupons
             const docSnap = await adminDb.collection("coupons").doc(cleanCode).get();
             if (docSnap.exists) {
               verifiedCoupon = docSnap.data() as Coupon;
@@ -14264,13 +16353,36 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
         }
       }
 
-      // 3. Perform strict recalculation
+      // 3. Optionally verify loyalty points balance if caller provides a valid Bearer token
+      let effectivePointsDiscount = 0;
+      const requestedPts = Math.max(0, Math.floor(Number(pointsDiscount) || 0));
+      if (requestedPts > 0) {
+        const authHeader = req.headers.authorization || '';
+        const idToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : null;
+        if (idToken) {
+          try {
+            const decoded = await adminAuth.verifyIdToken(idToken);
+            const userSnap = await adminDb.collection("users").doc(decoded.uid).get();
+            const availablePoints = userSnap.exists ? (Number(userSnap.data()?.loyaltyPoints) || 0) : 0;
+            const maxRedeemableTL = Math.floor(Math.max(0, availablePoints) / 10);
+            effectivePointsDiscount = Math.min(requestedPts, maxRedeemableTL);
+          } catch (_) {
+            effectivePointsDiscount = 0;
+          }
+        }
+      }
+
+      // 4. Fetch authoritative commercialSettings from Firestore
+      const serverCommercialSettings = await getAuthoritativeCommercialSettings();
+
+      // 5. Perform strict server-authoritative recalculation
       const result = recalculateOrderSecurity(
         items,
         productCatalog,
         verifiedCoupon,
         Number(deliveryFee) || 0,
-        Number(pointsDiscount) || 0
+        effectivePointsDiscount,
+        serverCommercialSettings
       );
 
       return res.json({
@@ -14278,12 +16390,25 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
         subtotal: result.subtotal,
         discountAmount: result.discountAmount,
         deliveryFee: result.deliveryFee,
+        isFreeShipping: result.isFreeShipping,
+        freeShippingThreshold: result.freeShippingThreshold,
+        remainingForFreeShipping: result.remainingForFreeShipping,
+        standardShippingFee: result.standardShippingFee,
         pointsDiscount: result.pointsDiscount,
         finalTotal: result.finalTotal,
         verifiedItems: result.verifiedItems,
-        couponApplied: verifiedCoupon ? verifiedCoupon.code : null
+        couponApplied: verifiedCoupon ? verifiedCoupon.code : null,
+        commercialSettings: serverCommercialSettings
       });
     } catch (err: any) {
+      if (err instanceof UnknownProductError) {
+        return res.status(400).json({
+          success: false,
+          code: 'UNKNOWN_PRODUCT',
+          productId: err.productId,
+          error: err.message
+        });
+      }
       console.error("Error in /api/recalculate-order:", err);
       return res.status(500).json({ error: "Failed to recalculate total" });
     }
@@ -14301,8 +16426,8 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
       const user = (req as any).user;
       const userRole = await resolveUserRoleWithDbFallback(user);
       const isSuper = userRole === 'super_admin' || user.admin === true;
-      const isFinance = userRole === 'finance' || isSuper;
-      const isStaffMember = Boolean(userRole && VALID_ROLES.has(userRole));
+      const isFinance = userRole === 'finance' || userRole === 'accountant' || isSuper;
+      const isStaffMember = isOrderReadRole(userRole);
 
       const { 
         status, 
@@ -14393,7 +16518,12 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
 
         if (paymentStatus !== undefined) {
           if (!isFinance) {
-            return res.status(403).json({ error: "غير مصرح: تعديل حالة الدفع محصور بقسم المالية والمدير العام." });
+            return res.status(403).json({ error: "غير مصرح: تعديل حالة الدفع محصور بقسم المالية والمحاسبة والمدير العام." });
+          }
+          if (typeof paymentStatus !== 'string' || !VALID_PAYMENT_STATUSES.has(paymentStatus)) {
+            return res.status(400).json({
+              error: `حالة الدفع غير صالحة. الحالات المعتمدة: [${Array.from(VALID_PAYMENT_STATUSES).join(', ')}]`
+            });
           }
           oldValues.paymentStatus = orderData.paymentStatus;
           updatePayload.paymentStatus = paymentStatus;
@@ -14484,6 +16614,12 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
       batch.set(adminDb.collection("order_audit_logs").doc(auditId), auditEntry);
       await batch.commit();
 
+      if (updatePayload.paymentStatus === 'paid') {
+        await awardOrderLoyaltyPointsOnce(orderId);
+      } else if (updatePayload.paymentStatus === 'refunded') {
+        await revokeOrderLoyaltyPointsOnce(orderId);
+      }
+
       return res.json({ success: true, message: "Order status updated securely", updatedFields: Object.keys(updatePayload) });
     } catch (err: any) {
       console.error("Error securely updating order status:", err);
@@ -14505,23 +16641,72 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
         return res.status(400).json({ error: "بيانات الطلب مطلوبة" });
       }
 
-      // 🛡️ 1. IDEMPOTENCY KEY CHECK (Prevent duplicate orders on repeated clicks/network retries)
-      const idempotencyKey = String(
+      // 🔒 1. User Authentication FIRST (required before checking idempotency ownership & POS access)
+      const authHeader = req.headers.authorization || '';
+      const idToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : null;
+      let decodedCallerToken: any = null;
+      let authenticatedUid: string | null = null;
+      let authenticatedEmail: string | null = null;
+
+      if (idToken) {
+        try {
+          decodedCallerToken = await adminAuth.verifyIdToken(idToken);
+          authenticatedUid = decodedCallerToken.uid;
+          authenticatedEmail = decodedCallerToken.email || null;
+        } catch (authErr) {
+          console.warn("⚠️ [Create Order] Provided ID Token could not be verified:", authErr);
+          return res.status(401).json({ error: "رمز المصادقة غير صالح أو منتهي الصلاحية. يرجى إعادة تسجيل الدخول أو إتمام الطلب كزائر." });
+        }
+      }
+
+      // 🛡️ 2. IDEMPOTENCY KEY CHECK (With strict userId ownership, docId validation & trackingToken leak protection)
+      const rawIdempotencyKey = String(
         req.headers['idempotency-key'] ||
         req.headers['x-idempotency-key'] ||
         orderPayload.idempotencyKey ||
         ''
       ).trim();
+      const idempotencyKey = rawIdempotencyKey && isValidFirestoreDocId(rawIdempotencyKey, 128) ? rawIdempotencyKey : '';
+
+      const callerGuestSessionId = String(
+        req.headers['x-guest-session-id'] ||
+        orderPayload.guestSessionId ||
+        ''
+      ).trim() || null;
+      const callerOrderToken = String(
+        req.headers['x-order-token'] ||
+        orderPayload.trackingToken ||
+        ''
+      ).trim() || null;
 
       if (idempotencyKey) {
         // A. Check in-memory fast cache
         const cachedMem = idempotencyStore.get(idempotencyKey);
         if (cachedMem) {
+          const replayAuth = authorizeIdempotentOrderReplay({
+            storedOrder: cachedMem.order,
+            storedUserId: cachedMem.userId ?? cachedMem.order?.userId ?? null,
+            storedGuestSessionId: cachedMem.guestSessionId ?? cachedMem.order?.guestSessionId ?? null,
+            callerUid: authenticatedUid,
+            callerGuestSessionId,
+            callerOrderToken
+          });
+          if (!replayAuth.allowed) {
+            await recordSecurityIncident("IDEMPOTENCY_OWNERSHIP_MISMATCH", {
+              idempotencyKey,
+              orderId: cachedMem.orderId,
+              callerUid: authenticatedUid || 'anonymous'
+            }, req);
+            return res.status(replayAuth.statusCode).json({ error: replayAuth.error });
+          }
           console.log(`🛡️ [Idempotency] Memory cache hit for key: ${idempotencyKey}, returning existing order #${cachedMem.orderId}`);
           return res.status(200).json({
             success: true,
-            order: cachedMem.order,
+            order: replayAuth.sanitizedOrder,
             orderId: cachedMem.orderId,
+            ...(replayAuth.includeTrackingToken && replayAuth.sanitizedOrder?.trackingToken
+              ? { trackingToken: replayAuth.sanitizedOrder.trackingToken }
+              : {}),
             idempotentReplay: true
           });
         }
@@ -14532,16 +16717,42 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
           if (idemSnap.exists) {
             const data = idemSnap.data() as any;
             if (data?.order) {
+              const storedOrderId = data.orderId || data.order.id;
+              const storedUserId = data.userId ?? data.order?.userId ?? null;
+              const storedGuestSessionId = data.guestSessionId ?? data.order?.guestSessionId ?? null;
               idempotencyStore.set(idempotencyKey, {
                 order: data.order,
-                orderId: data.orderId || data.order.id,
+                orderId: storedOrderId,
+                userId: storedUserId,
+                guestSessionId: storedGuestSessionId,
                 timestamp: Date.now()
               });
-              console.log(`🛡️ [Idempotency] Firestore cache hit for key: ${idempotencyKey}, returning existing order #${data.orderId}`);
+
+              const replayAuth = authorizeIdempotentOrderReplay({
+                storedOrder: data.order,
+                storedUserId,
+                storedGuestSessionId,
+                callerUid: authenticatedUid,
+                callerGuestSessionId,
+                callerOrderToken
+              });
+              if (!replayAuth.allowed) {
+                await recordSecurityIncident("IDEMPOTENCY_OWNERSHIP_MISMATCH", {
+                  idempotencyKey,
+                  orderId: storedOrderId,
+                  callerUid: authenticatedUid || 'anonymous'
+                }, req);
+                return res.status(replayAuth.statusCode).json({ error: replayAuth.error });
+              }
+
+              console.log(`🛡️ [Idempotency] Firestore cache hit for key: ${idempotencyKey}, returning existing order #${storedOrderId}`);
               return res.status(200).json({
                 success: true,
-                order: data.order,
-                orderId: data.orderId || data.order.id,
+                order: replayAuth.sanitizedOrder,
+                orderId: storedOrderId,
+                ...(replayAuth.includeTrackingToken && replayAuth.sanitizedOrder?.trackingToken
+                  ? { trackingToken: replayAuth.sanitizedOrder.trackingToken }
+                  : {}),
                 idempotentReplay: true
               });
             }
@@ -14551,25 +16762,17 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
         }
       }
 
-      // 🔒 2. POS Order Authorization Check (Staff: super_admin, sales, cashier)
+      // 🔒 3. POS Order Authorization Check (Staff: super_admin, sales, cashier)
       const isPosOrderRequested = Boolean(orderPayload.isPosOrder);
       let verifiedIsPosStaff = false;
 
       if (isPosOrderRequested) {
-        const authHeader = req.headers.authorization || '';
-        const idToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : null;
-
-        if (!idToken) {
+        if (!decodedCallerToken) {
           return res.status(401).json({ error: "طلبات POS تتطلب تسجيل دخول الموظف أو الأدمن" });
         }
 
-        try {
-          const decodedToken = await adminAuth.verifyIdToken(idToken);
-          const callerRole = await resolveUserRoleWithDbFallback(decodedToken);
-          verifiedIsPosStaff = Boolean(callerRole && ['super_admin', 'sales', 'cashier'].includes(callerRole));
-        } catch (authErr) {
-          return res.status(401).json({ error: "رمز الدخول غير صالح" });
-        }
+        const callerRole = await resolveUserRoleWithDbFallback(decodedCallerToken);
+        verifiedIsPosStaff = Boolean(callerRole && ['super_admin', 'sales', 'cashier'].includes(callerRole));
 
         if (!verifiedIsPosStaff) {
           return res.status(403).json({ error: "هذا الإجراء متاح فقط للمدير العام أو قسم المبيعات أو الكاشير" });
@@ -14577,23 +16780,6 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
       }
 
       const isPosOrder = isPosOrderRequested && verifiedIsPosStaff;
-
-      // 🔒 3. User Authentication & Identity Spoofing Protection
-      const authHeader = req.headers.authorization || '';
-      const idToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : null;
-      let authenticatedUid: string | null = null;
-      let authenticatedEmail: string | null = null;
-
-      if (idToken) {
-        try {
-          const decodedToken = await adminAuth.verifyIdToken(idToken);
-          authenticatedUid = decodedToken.uid;
-          authenticatedEmail = decodedToken.email || null;
-        } catch (authErr) {
-          console.warn("⚠️ [Create Order] Provided ID Token could not be verified:", authErr);
-          return res.status(401).json({ error: "رمز المصادقة غير صالح أو منتهي الصلاحية. يرجى إعادة تسجيل الدخول أو إتمام الطلب كزائر." });
-        }
-      }
 
       let finalUserId: string | undefined = undefined;
       let isGuestOrder = false;
@@ -14668,10 +16854,29 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
         proofDesignName
       } = orderPayload;
 
-      // 🛡️ Validate paymentMethod against active server payment configuration
-      const normalizedPaymentMethod = String(paymentMethod || 'bank').toLowerCase();
+      // 🛡️ Validate paymentMethod against allowlist & active server payment configuration
+      const normalizedPaymentMethod = String(paymentMethod || 'bank').toLowerCase().trim();
       if (!isPosOrder) {
-        const { activeProvider, providerReady, enabledBankAccounts } = await getServerPaymentConfig();
+        const ALLOWED_STOREFRONT_METHODS = new Set([
+          'card',
+          'bank',
+          'bank_transfer',
+          'western',
+          'western_union',
+          'cod',
+          'cash_on_delivery',
+        ]);
+        if (!ALLOWED_STOREFRONT_METHODS.has(normalizedPaymentMethod)) {
+          return res.status(400).json({ error: "طريقة الدفع المختارة غير صالحة." });
+        }
+
+        const {
+          activeProvider,
+          providerReady,
+          enabledBankAccounts,
+          westernUnionReady,
+          cashOnDeliveryEnabled
+        } = await getServerPaymentConfig();
 
         if (normalizedPaymentMethod === 'card') {
           if (activeProvider === 'none' || !providerReady) {
@@ -14683,6 +16888,18 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
           if (enabledBankAccounts.length === 0) {
             return res.status(400).json({
               error: "التحويل البنكي غير متاح حالياً لعدم وجود حساب بنكي مفعّل. يرجى التواصل معنا مباشرة على +905360618314. / Aktif banka hesabı bulunmadığından havale ile ödeme şu anda kullanılamıyor."
+            });
+          }
+        } else if (normalizedPaymentMethod === 'western' || normalizedPaymentMethod === 'western_union') {
+          if (!westernUnionReady) {
+            return res.status(400).json({
+              error: "تحويل ويسترن يونيون غير مفعّل حالياً. يرجى اختيار طريقة دفع أخرى."
+            });
+          }
+        } else if (normalizedPaymentMethod === 'cod' || normalizedPaymentMethod === 'cash_on_delivery') {
+          if (!cashOnDeliveryEnabled) {
+            return res.status(400).json({
+              error: "الدفع عند الاستلام غير مفعّل حالياً. يرجى اختيار طريقة دفع أخرى."
             });
           }
         }
@@ -14701,13 +16918,9 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
         return res.status(400).json({ error: "اسم العميل مطلوب" });
       }
 
-      if (!customerPhone || !String(customerPhone).trim()) {
-        return res.status(400).json({ error: "رقم هاتف العميل مطلوب" });
-      }
-
-      const cleanPhoneDigits = String(customerPhone).replace(/\D/g, '');
-      if (cleanPhoneDigits.length < 7) {
-        return res.status(400).json({ error: "رقم الهاتف غير صالح" });
+      const phoneCheck = validateCheckoutPhone(customerPhone);
+      if (!phoneCheck.valid) {
+        return res.status(400).json({ error: phoneCheck.errorAr || "رقم الهاتف غير صالح" });
       }
 
       // 🛡️ Loyalty Points Verification: Strictly verify balance in Firestore (10 points = 1 TL)
@@ -14809,46 +17022,66 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
         }
       }
 
-      // 6.5. Fetch Admin Master Commercial Settings from Firestore
-      let serverCommercialSettings: any = null;
-      try {
-        const commSnap = await adminDb.collection("settings").doc("commercial_settings").get();
-        if (commSnap.exists) {
-          serverCommercialSettings = commSnap.data();
-        }
-      } catch (commErr) {
-        // Fallback handled
-      }
+      // 6.5. Fetch Admin Master Commercial Settings from Firestore (Single Source of Truth)
+      const serverCommercialSettings = await getAuthoritativeCommercialSettings(true);
 
       // 7. Perform strict recalculation of prices (Server-Authoritative)
-      let recalc = recalculateOrderSecurity(
-        items,
-        productCatalog,
-        verifiedCoupon,
-        Number(deliveryFee) || 0,
-        effectivePointsDiscount,
-        serverCommercialSettings
-      );
-
-      // Handle custom POS item exceptions where admin specifies prices
+      let recalc: ReturnType<typeof recalculateOrderSecurity>;
       if (isPosOrder && items.some((i: any) => !i.productId || i.productId === 'custom_pos')) {
         let customSubtotal = 0;
         const posVerifiedItems = items.map((i: any) => {
           const p = Number(i.price) || 0;
-          const q = Number(i.quantity) || 1;
+          const q = Math.max(1, Number(i.quantity) || 1);
           const t = p * q;
           customSubtotal += t;
-          return { ...i, price: p, totalPrice: t };
+          return { ...i, price: p, unitPrice: p, totalPrice: t };
         });
-        const posTotal = Math.max(0, customSubtotal + (Number(deliveryFee) || 0) - effectivePointsDiscount);
+        const posDelivery = Math.max(0, Number(deliveryFee) || 0);
+        const posTotal = Math.max(0, customSubtotal + posDelivery - effectivePointsDiscount);
         recalc = {
           verifiedItems: posVerifiedItems,
           subtotal: customSubtotal,
           discountAmount: 0,
-          deliveryFee: Number(deliveryFee) || 0,
+          deliveryFee: posDelivery,
+          isFreeShipping: posDelivery === 0,
+          freeShippingThreshold: serverCommercialSettings.freeShippingThreshold,
+          remainingForFreeShipping: 0,
+          standardShippingFee: serverCommercialSettings.fixedShippingFee,
           pointsDiscount: effectivePointsDiscount,
           finalTotal: posTotal
         };
+      } else {
+        try {
+          // Also include cached catalog products before Firestore overrides
+          if (Array.isArray(serverCatalogCache.products)) {
+            for (const cachedProd of serverCatalogCache.products) {
+              if (cachedProd?.id && !productCatalog.has(String(cachedProd.id))) {
+                productCatalog.set(String(cachedProd.id), cachedProd);
+              }
+              if (cachedProd?.sku && !productCatalog.has(String(cachedProd.sku))) {
+                productCatalog.set(String(cachedProd.sku), cachedProd);
+              }
+            }
+          }
+          recalc = recalculateOrderSecurity(
+            items,
+            productCatalog,
+            verifiedCoupon,
+            Number(deliveryFee) || 0,
+            effectivePointsDiscount,
+            serverCommercialSettings
+          );
+        } catch (recalcErr: any) {
+          if (recalcErr instanceof UnknownProductError) {
+            return res.status(400).json({
+              success: false,
+              code: 'UNKNOWN_PRODUCT',
+              productId: recalcErr.productId,
+              error: recalcErr.message
+            });
+          }
+          throw recalcErr;
+        }
       }
 
       // 🛡️ 8. Audit and Detect Price Tampering Attempts from Frontend
@@ -14890,23 +17123,25 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
       const cleanEmail = String(customerEmail || (authenticatedEmail || `${cleanPhone}@alaa.com`)).trim();
       const cleanCustomerSlug = cleanCustName.replace(/[^a-zA-Z0-9_\-\u0600-\u06FF]/g, '_');
 
-      // 10. Format items and filenames
+      // 10. Format items, filenames, and sanitize design attachment URLs
       const processedItems = recalc.verifiedItems.map((item: any) => {
+        const safeItemFileUrl = sanitizeOrderDesignUrl(item.fileUrl);
         let finalFileName = item.fileName;
-        if (item.fileName || item.fileUrl) {
+        if (item.fileName || safeItemFileUrl) {
           const origName = item.fileName || 'design.pdf';
           const cleanOriginal = origName.replace(/[^a-zA-Z0-9_.-]/g, '_');
           finalFileName = `${finalOrderId}_${cleanCustomerSlug}_${cleanOriginal}`;
         }
         return {
           ...item,
+          fileUrl: safeItemFileUrl,
           fileName: finalFileName
         };
       });
 
       const primaryFileItem = processedItems.find((i: any) => i.fileUrl);
       const primaryDesignName = primaryFileItem?.fileName || `${finalOrderId}_${cleanCustomerSlug}_design.pdf`;
-      const computedAddress = detailedAddress || `${street || ''} ${neighborhood || ''} ${district || ''} ${city || ''}`.trim() || 'العنوان الافتراضي';
+      const safeProofDesignUrl = sanitizeOrderDesignUrl(proofDesignUrl);
 
       // 10.5. Server-Authoritative Subscription Expiry Calculation (for paid 3M / 6M / 1Y digital subscriptions)
       let orderMaxSubDays = 0;
@@ -14938,6 +17173,26 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
         }
       }
       const computedOrderExpiryDate = orderMaxSubDays > 0 ? computeSubscriptionExpiryDate(orderMaxSubDays) : undefined;
+      const isAllDigitalOrder =
+        processedItems.length > 0 &&
+        processedItems.every((it: any) => Number(it.subscriptionDays || 0) > 0);
+
+      let computedAddress = String(detailedAddress || '').trim() || `${street || ''} ${neighborhood || ''} ${district || ''} ${city || ''}`.trim();
+      if (!isPosOrder && !isAllDigitalOrder) {
+        const addressCheck = validateCheckoutAddress({
+          detailedAddress,
+          city,
+          district,
+          neighborhood,
+          street,
+        });
+        if (!addressCheck.valid) {
+          return res.status(400).json({ error: addressCheck.errorAr || "يرجى إدخال عنوان شحن واضح ومكتمل." });
+        }
+        computedAddress = addressCheck.normalizedAddress;
+      } else if (!computedAddress) {
+        computedAddress = isPosOrder ? 'نقطة البيع (استلام مباشر)' : 'تسليم رقمي';
+      }
 
       // 11. Build the authentic Order object with random trackingToken
       const guestSessionId = isGuestOrder ? (orderPayload.guestSessionId || `gst_${Date.now()}_${crypto.randomBytes(6).toString('hex')}`) : undefined;
@@ -14964,7 +17219,7 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
           if (isPosOrder && orderPayload.status) {
             return orderPayload.status;
           }
-          return paymentMethod === 'card' ? 'pending_payment' : 'received';
+          return normalizedPaymentMethod === 'card' ? 'pending_payment' : 'received';
         })() as any,
         paymentStatus: (() => {
           // 🛡️ CRITICAL PAYMENT STATUS SECURITY:
@@ -14974,7 +17229,7 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
           }
           return 'pending';
         })() as any,
-        paymentMethod: paymentMethod as any,
+        paymentMethod: normalizedPaymentMethod as any,
         selectedBankAccountSnapshot: orderPayload.selectedBankAccountSnapshot
           ? {
               bankName: String(orderPayload.selectedBankAccountSnapshot.bankName || '').trim(),
@@ -14988,13 +17243,38 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
         totalPrice: recalc.finalTotal,
         subtotal: recalc.subtotal,
         discountAmount: recalc.discountAmount,
-        appliedCoupon: verifiedCoupon ? verifiedCoupon.code : (appliedCoupon || undefined),
-        couponCode: verifiedCoupon ? verifiedCoupon.code : (couponCode || undefined),
+        appliedCoupon: (verifiedCoupon && recalc.discountAmount > 0) ? verifiedCoupon.code : undefined,
+        couponCode: (verifiedCoupon && recalc.discountAmount > 0) ? verifiedCoupon.code : undefined,
         deliveryFee: recalc.deliveryFee,
         pointsDiscount: recalc.pointsDiscount,
-        note: note || (paymentMethod === 'card' ? 'طلب جديد - بانتظار إتمام الدفع عبر بوابة الدفع' : paymentStatus === 'paid' ? 'تم الدفع وتأكيد الطلب بنجاح' : 'بانتظار تأكيد الدفع'),
+        settlementCurrency: 'TRY',
+        displayCurrency: (() => {
+          const rawCurr = String(orderPayload.displayCurrency || 'TRY').trim().toUpperCase();
+          return (rawCurr === 'USD' || rawCurr === 'EUR' || rawCurr === 'SYP' || rawCurr === 'TRY')
+            ? (rawCurr as 'TRY' | 'USD' | 'EUR' | 'SYP')
+            : 'TRY';
+        })(),
+        displayExchangeRate: (() => {
+          const rawRate = Number(orderPayload.displayExchangeRate);
+          return Number.isFinite(rawRate) && rawRate > 0 ? Number(rawRate.toFixed(4)) : 1;
+        })(),
+        displayTotalAmount: (() => {
+          const rawCurr = String(orderPayload.displayCurrency || 'TRY').trim().toUpperCase();
+          const rawRate = Number(orderPayload.displayExchangeRate);
+          if (rawCurr === 'USD' || rawCurr === 'EUR') {
+            if (Number.isFinite(rawRate) && rawRate > 0) {
+              return Number((recalc.finalTotal / rawRate).toFixed(2));
+            }
+          } else if (rawCurr === 'SYP') {
+            if (Number.isFinite(rawRate) && rawRate > 0) {
+              return Math.round(recalc.finalTotal * rawRate);
+            }
+          }
+          return recalc.finalTotal;
+        })(),
+        note: note || (normalizedPaymentMethod === 'card' ? 'طلب جديد - بانتظار إتمام الدفع عبر بوابة الدفع' : paymentStatus === 'paid' ? 'تم الدفع وتأكيد الطلب بنجاح' : 'بانتظار تأكيد الدفع'),
         invoiceId: invoiceId || `INV-${finalOrderId}`,
-        proofDesignUrl: proofDesignUrl || (primaryFileItem?.fileUrl ? primaryFileItem.fileUrl : undefined),
+        proofDesignUrl: safeProofDesignUrl || (primaryFileItem?.fileUrl ? primaryFileItem.fileUrl : undefined),
         proofDesignName: proofDesignName || (primaryFileItem?.fileUrl ? primaryDesignName : undefined),
         expiry_date: computedOrderExpiryDate,
         subscriptionDays: orderMaxSubDays > 0 ? orderMaxSubDays : undefined,
@@ -15008,7 +17288,21 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
         (finalOrder as any).guestSessionId = guestSessionId;
       }
 
-      // 12. Write Order + Loyalty Points + Stock Deduction + Coupon Usage Increment atomically via Firestore Transaction (with fallback)
+      // 🛡️ Loyalty Points Lifecycle Flags:
+      // - Used points are deducted atomically ONCE inside the transaction (never bypassed by fallback).
+      // - Earned points are NEVER awarded on pending order creation; only when paymentStatus === 'paid'.
+      const ptsUsedForOrder = (!isGuestOrder && finalUserId && recalc.pointsDiscount > 0) ? recalc.pointsDiscount * 10 : 0;
+      const shouldAwardPointsImmediately = finalOrder.paymentStatus === 'paid' && Boolean(finalUserId && !isGuestOrder);
+      const immediatePointsEarned = shouldAwardPointsImmediately ? calculateEarnedLoyaltyPoints(recalc.finalTotal) : 0;
+
+      (finalOrder as any).loyaltyPointsUsed = ptsUsedForOrder;
+      (finalOrder as any).loyaltyPointsDeducted = ptsUsedForOrder > 0;
+      (finalOrder as any).loyaltyPointsAwarded = shouldAwardPointsImmediately && immediatePointsEarned > 0;
+      (finalOrder as any).loyaltyPointsAwardedAmount = shouldAwardPointsImmediately ? immediatePointsEarned : 0;
+      (finalOrder as any).loyaltyPointsRevoked = false;
+      (finalOrder as any).inventoryRestocked = false;
+
+      // 12. Write Order + Loyalty Points Deduction + Stock Deduction + Coupon Usage Increment atomically via Firestore Transaction (with safe fallback)
       let transactionSucceeded = false;
       let couponExhaustedInTx = false;
       let pointsInsufficientInTx = false;
@@ -15023,10 +17317,9 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
           if (finalUserId && !isGuestOrder) {
             userRef = adminDb.collection("users").doc(String(finalUserId));
             userSnap = await t.get(userRef);
-            if (recalc.pointsDiscount > 0) {
+            if (ptsUsedForOrder > 0) {
               const currentPtsInTx = userSnap.exists ? (Number(userSnap.data()?.loyaltyPoints) || 0) : 0;
-              const requiredPtsInTx = recalc.pointsDiscount * 10;
-              if (currentPtsInTx < requiredPtsInTx) {
+              if (currentPtsInTx < ptsUsedForOrder) {
                 pointsInsufficientInTx = true;
                 throw new Error("INSUFFICIENT_LOYALTY_POINTS");
               }
@@ -15087,13 +17380,11 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
             t.set(couponRef, couponUpdates, { merge: true });
           }
 
-          // Update loyalty points atomically
-          if (userRef && userSnap && userSnap.exists) {
+          // Deduct redeemed loyalty points once atomically; ONLY award earned points if already paid (POS paid)
+          if (userRef && userSnap && userSnap.exists && (ptsUsedForOrder > 0 || immediatePointsEarned > 0)) {
             const userData = userSnap.data() || {};
             const currentPoints = Number(userData.loyaltyPoints) || 0;
-            const pointsEarned = Math.max(10, Math.floor(recalc.finalTotal * 0.05));
-            const ptsUsed = recalc.pointsDiscount > 0 ? recalc.pointsDiscount * 10 : 0;
-            const newPointsBalance = Math.max(0, currentPoints - ptsUsed + pointsEarned);
+            const newPointsBalance = Math.max(0, currentPoints - ptsUsedForOrder + immediatePointsEarned);
             t.set(userRef, { loyaltyPoints: newPointsBalance }, { merge: true });
           }
 
@@ -15117,8 +17408,18 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
             error: "تم استنفاد الحد الأقصى لاستخدام كود الخصم هذا قبل إتمام الطلب."
           });
         }
-        // Fallback via Admin SDK only if transaction failed transiently (never Web SDK, never silent success)
+        // Fail closed when loyalty points discount is requested so redeemed points can NEVER be bypassed or reused
+        if (ptsUsedForOrder > 0) {
+          console.error(`❌ [Order Transaction Aborted] Refusing fallback for order #${finalOrderId} because loyalty points (${ptsUsedForOrder}) could not be atomically deducted:`, txErr);
+          return res.status(503).json({
+            success: false,
+            error: "تعذر خصم نقاط الولاء وإتمام الطلب بشكل آمن حالياً، يرجى المحاولة مرة أخرى."
+          });
+        }
+        // Fallback via Admin SDK only if transaction failed transiently and NO points were redeemed
         finalOrder.needsStockReview = true;
+        (finalOrder as any).loyaltyPointsAwarded = false;
+        (finalOrder as any).loyaltyPointsAwardedAmount = 0;
         const txErrorMessage = String(txErr?.message || txErr);
         console.warn(`⚠️ [Order Transaction Fallback] Order #${finalOrderId} attempting direct Admin SDK write:`, txErrorMessage);
         const directOrderSaved = await saveDocReliable("orders", finalOrderId, finalOrder);
@@ -15144,10 +17445,12 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
 
       console.log(`✅ [Server Order] Order #${finalOrderId} securely persisted in Firestore (tx=${transactionSucceeded}) with total: ${finalOrder.totalAmount} TL`);
 
-      // 13. Persist Idempotency Key record ONLY after confirmed Firestore save
+      // 13. Persist Idempotency Key record ONLY after confirmed Firestore save (with owner binding)
       if (idempotencyKey) {
         const idemSaved = await saveDocReliable("idempotency_keys", idempotencyKey, {
           orderId: finalOrderId,
+          userId: finalUserId || null,
+          guestSessionId: guestSessionId || null,
           order: finalOrder,
           createdAt: nowIso
         });
@@ -15159,6 +17462,8 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
           idempotencyStore.set(idempotencyKey, {
             order: finalOrder,
             orderId: finalOrderId,
+            userId: finalUserId || null,
+            guestSessionId: guestSessionId || null,
             timestamp: Date.now()
           });
         }
@@ -15606,9 +17911,10 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
       if (authHeader.startsWith('Bearer ') && adminAuth) {
         const idToken = authHeader.slice(7).trim();
         const decoded = await adminAuth.verifyIdToken(idToken);
-        if (decoded?.email) {
-          email = normalizeEmailForUnsubscribe(decoded.email);
+        if (!decoded?.email || decoded.email_verified === false) {
+          return res.status(403).json({ success: false, error: "Verified account email required to update preference" });
         }
+        email = normalizeEmailForUnsubscribe(decoded.email);
       } else if (!verifyUnsubscribeToken(email, token)) {
         return res.status(401).json({ success: false, error: "Unauthorized unsubscribe request" });
       }
@@ -15846,7 +18152,7 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
           const decoded = await adminAuth.verifyIdToken(idToken);
           callerUid = decoded.uid;
           const role = await resolveUserRoleWithDbFallback(decoded);
-          isStaffCaller = Boolean(role && VALID_ROLES.has(role));
+          isStaffCaller = isOrderReadRole(role);
         } catch (_) {}
       }
 
@@ -16624,7 +18930,7 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
             const phone = String(data.phone || '').trim();
             const role = data.role;
             const isAdmin = data.isAdmin === true || data.admin === true || role === 'super_admin' || role === 'admin';
-            const isStaff = ['super_admin', 'admin', 'sales', 'production', 'finance', 'support', 'content_manager', 'warehouse', 'viewer'].includes(role);
+            const isStaff = isProtectedStaffRole(role);
 
             if (!isAdmin && !isStaff && !staffIds.has(email) && (!phone || !staffIds.has(phone)) && email !== 'fotoalaa21@gmail.com') {
               dummyCustomersCount++;
@@ -16647,7 +18953,7 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
             const phone = String(data.phone || '').trim();
             const role = data.role;
             const isAdmin = data.isAdmin === true || data.admin === true || role === 'super_admin' || role === 'admin';
-            const isStaff = ['super_admin', 'admin', 'sales', 'production', 'finance', 'support', 'content_manager', 'warehouse', 'viewer'].includes(role);
+            const isStaff = isProtectedStaffRole(role);
 
             if (!isAdmin && !isStaff && !staffIds.has(email) && (!phone || !staffIds.has(phone)) && email !== 'fotoalaa21@gmail.com') {
               dummyCustomersCount++;
@@ -16877,7 +19183,7 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
               const phone = String(data.phone || '').trim();
               const role = data.role;
               const isAdmin = data.isAdmin === true || data.admin === true || role === 'super_admin' || role === 'admin';
-              const isStaff = ['super_admin', 'admin', 'sales', 'production', 'finance', 'support', 'content_manager', 'warehouse', 'viewer'].includes(role);
+              const isStaff = isProtectedStaffRole(role);
 
               // 🛡️ STRICT WHITELIST GUARD: Never delete super_admin, staff, employees, or applet owner!
               if (isAdmin || isStaff || staffIdentifiers.has(email) || (phone && staffIdentifiers.has(phone)) || email === 'fotoalaa21@gmail.com') {
@@ -16920,7 +19226,7 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
               const phone = String(data.phone || '').trim();
               const role = data.role;
               const isAdmin = data.isAdmin === true || data.admin === true || role === 'super_admin' || role === 'admin';
-              const isStaff = ['super_admin', 'admin', 'sales', 'production', 'finance', 'support', 'content_manager', 'warehouse', 'viewer'].includes(role);
+              const isStaff = isProtectedStaffRole(role);
 
               if (isAdmin || isStaff || staffIdentifiers.has(email) || (phone && staffIdentifiers.has(phone)) || email === 'fotoalaa21@gmail.com') {
                 continue;
@@ -17060,6 +19366,19 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
         }
         clearSecretsCache();
       }
+
+      const updatedSecretKeys = Object.keys(toMerge);
+      void sendAdminTelegramAlert(
+        formatAdminPrivilegedActionTelegramMessage({
+          actionType: 'secrets',
+          actorEmail: updatedByEmail,
+          actorUid: String((req as any).user?.uid || 'super_admin'),
+          summary: updatedSecretKeys.length > 0 ? `Updated keys: ${updatedSecretKeys.join(', ')}` : 'No keys modified',
+          ip: normalizeClientIp(req.ip || req.socket?.remoteAddress),
+          timestamp: now,
+        }),
+        'admin-secrets'
+      ).catch(() => {});
 
       return res.json({
         success: true,
@@ -17325,6 +19644,18 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
           );
         }
       }
+
+      void sendAdminTelegramAlert(
+        formatAdminPrivilegedActionTelegramMessage({
+          actionType: 'save-api-vault',
+          actorEmail: updatedByEmail,
+          actorUid: String((req as any).user?.uid || 'super_admin'),
+          summary: `Secret keys updated: ${savedSecretKeys.length > 0 ? savedSecretKeys.join(', ') : 'none'} | Public keys: ${Object.keys(safePublic).length}`,
+          ip: normalizeClientIp(req.ip || req.socket?.remoteAddress),
+          timestamp: now,
+        }),
+        'admin-save-api-vault'
+      ).catch(() => {});
 
       return res.json({
         success: true,
@@ -18076,9 +20407,9 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
     }
   }));
 
-  // Fallback redirect for archived /assets/catalog/* images removed from local disk
+  // ☁️ Fallback CDN redirect for archived /assets/(catalog|portfolio|products)/* images served via Cloudinary WebP
   let cachedCatalogRedirectMap: { loadedAt: number; map: Record<string, string> } | null = null;
-  app.get(/^\/assets\/catalog\/.+/, (req, res, next) => {
+  app.get(/^\/assets\/(catalog|portfolio|products)\/.+/, (req, res, next) => {
     try {
       const now = Date.now();
       if (!cachedCatalogRedirectMap || now - cachedCatalogRedirectMap.loadedAt > 60_000) {
@@ -18308,7 +20639,7 @@ ${orderDetails ? `تفاصيل الطلب المرتبط: ${JSON.stringify(order
       '- Illuminated 3D channel letters (Kutu Harf), acrylic & LED signage, storefront fascias',
       '- Waterproof vinyl stickers, die-cut labels, banners, and vehicle wrapping',
       '- Custom packaging boxes, paper & kraft bags, promotional gifts, and exhibition displays',
-      '- In-house graphic design & pre-press file verification (PDF, AI, PSD, CMYK 300 DPI)',
+      '- In-house graphic design & pre-press file verification (AI, CDR, PDF, SVG, CMYK 300 DPI)',
       '',
       '## Operations & Shipping',
       '- Location: Demirtaş, 203. Cad. NO: 133, Toroslar, Mersin 33090, Turkey',

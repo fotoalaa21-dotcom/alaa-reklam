@@ -186,8 +186,6 @@ const FEMALE_EXACT_NAMES = new Set([
 
 const getEmployeeBodyGender = (emp: VirtualCompanyEmployee): 'M' | 'F' => {
   if (emp.bodyGender === 'F' || emp.bodyGender === 'M') return emp.bodyGender;
-  if (emp.avatarGlbUrl?.includes('brunette.glb')) return 'F';
-  if (emp.avatarGlbUrl?.includes('avatarsdk.glb')) return 'M';
   if (emp.id === 'customer_support_sales' || emp.id === 'whatsapp_quote_specialist') return 'F';
   const tokens = `${emp.customNameAr} ${emp.customNameTr}`
     .toLowerCase()
@@ -917,7 +915,7 @@ const DEFAULT_VIRTUAL_EMPLOYEES: VirtualCompanyEmployee[] = [
     departmentNameTr: 'Müşteri Destek',
     icon: 'fa-headset',
     bodyGender: 'F',
-    avatarGlbUrl: '/avatars/brunette.glb',
+    avatarGlbUrl: '/avatars/avatarsdk.glb',
     faceCropVersion: 4,
     faceShape: 'oval_slim',
     skinTone: '#f5d6c3',
@@ -963,7 +961,7 @@ const DEFAULT_VIRTUAL_EMPLOYEES: VirtualCompanyEmployee[] = [
     departmentNameTr: 'WhatsApp Satış & Teklif',
     icon: 'fa-comments-dollar',
     bodyGender: 'F',
-    avatarGlbUrl: '/avatars/brunette.glb',
+    avatarGlbUrl: '/avatars/avatarsdk.glb',
     faceCropVersion: 4,
     faceShape: 'oval_slim',
     skinTone: '#f5d6c3',
@@ -3003,10 +3001,10 @@ export const AdminAIVirtualCompany: React.FC<AdminAIVirtualCompanyProps> = ({
           {employeeDrawerTab !== 'settings' && (
             <TalkingHeadAvatarStage
               avatarUrl={
-                selectedEmployee.avatarGlbUrl && isSafeAvatarUrl(selectedEmployee.avatarGlbUrl)
+                selectedEmployee.avatarGlbUrl &&
+                !selectedEmployee.avatarGlbUrl.includes('brunette.glb') &&
+                isSafeAvatarUrl(selectedEmployee.avatarGlbUrl)
                   ? selectedEmployee.avatarGlbUrl
-                  : getEmployeeBodyGender(selectedEmployee) === 'F'
-                  ? '/avatars/brunette.glb'
                   : '/avatars/avatarsdk.glb'
               }
               body={getEmployeeBodyGender(selectedEmployee)}
@@ -3622,7 +3620,7 @@ export const AdminAIVirtualCompany: React.FC<AdminAIVirtualCompanyProps> = ({
                           onClick={() =>
                             handleUpdateSelectedEmployee({
                               bodyGender: 'F',
-                              avatarGlbUrl: '/avatars/brunette.glb',
+                              avatarGlbUrl: '/avatars/avatarsdk.glb',
                               facePhotoUrl: undefined,
                               outfitPhotoUrl: undefined,
                               fullPhotoUrl: undefined,

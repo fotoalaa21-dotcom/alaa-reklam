@@ -1,8 +1,8 @@
 import React from 'react';
 import { Lang } from '../types';
 import SEOHelmet from './SEOHelmet';
-import aboutPrintingPressImg from '../src/assets/images/about_printing_press_1796294382271.jpg';
-import aboutLaserWorkshopImg from '../src/assets/images/about_laser_workshop_1796294371722.jpg';
+const aboutPrintingPressImg = 'https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/alaa_reklam/site_assets/about_printing_press_1796294382271.jpg';
+const aboutLaserWorkshopImg = 'https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/alaa_reklam/site_assets/about_laser_workshop_1796294371722.jpg';
 
 interface AboutProps {
   lang: Lang;

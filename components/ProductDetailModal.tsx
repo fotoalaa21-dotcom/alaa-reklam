@@ -1,13 +1,10 @@
 
 import React, { useState, useEffect, useRef } from 'react';
-import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
-import { collection, addDoc } from 'firebase/firestore';
-import { storage, db } from '../firebase';
 import { Lang, Product, Variant, CartItem, SmartCalcResult, User } from '../types';
 import SmartCalculator from './SmartCalculator';
 import { LogoVisualizer } from './LogoVisualizer';
 import { getProductRatingData, addProductReview } from '../ratings';
-import { saveUserToFirestore } from '../firebaseService';
+import { saveUserToFirestore, submitManagerQuestion } from '../firebaseService';
 import { PRODUCTS_DB } from '../constants';
 import { trackUserBehavior } from '../recommendationEngine';
 import ComplementaryProductsWidget from './ComplementaryProductsWidget';
@@ -15,6 +12,11 @@ import DpiCheckerBadge from './DpiCheckerBadge';
 import { motion } from 'motion/react';
 import SEOHelmet from './SEOHelmet';
 import { getOptimizedImageUrl, uploadToCloudinary } from '../utils/cloudinary';
+import {
+  ALLOWED_ATTACHMENT_ACCEPT,
+  ALLOWED_ATTACHMENT_IMAGE_ACCEPT,
+  validateClientAttachmentFile,
+} from '../utils/uploadAndCheckoutValidation';
 import { t, getProductName, getProductDesc, getCategoryName } from '../src/utils/translations';
 import { parseProductDevNotesDirectives } from '../utils/productDevNotesEngine';
 import { 
@@ -29,8 +31,11 @@ import {
   getProductSpecificationsList,
   formatDurationWithShipping,
   getCleanVariantDisplayLabel,
+  getCompactVariantCardLabel,
   hasDistinctVariantSizes,
-  getLocalizedProductDescriptions
+  localizeUnitNoteString,
+  getLocalizedProductDescriptions,
+  resolveQuantityStepperDisplay
 } from '../utils/productSpecs';
 import { calculateBusinessDeliveryDate, PROFESSIONAL_DESIGN_FEE } from '../utils/commercialLogic';
 import { getProductDefaultImage, isPlaceholderImage, resolveVariantBrandedPhoto } from '../utils/productImageHelper';
@@ -87,8 +92,8 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
     const shareUrl = `${window.location.origin}/#/product/${product.id}`;
     const shareTitle = getProductName(product, lang);
     const shareText = tr3(
-      `شاهد هذا المنتج الرائع من علاء ريكلام: *${product.nameAr}* 🌟`,
-      `Alaa Reklam'daki bu harika ürüne göz atın: *${product.nameTr}* 🌟`,
+      `شاهد هذا المنتج الرائع من علاء ريكلام: *${getProductName(product, 'ar')}* 🌟`,
+      `Alaa Reklam'daki bu harika ürüne göz atın: *${getProductName(product, 'tr')}* 🌟`,
       `Check out this great product from Alaa Reklam: *${getProductName(product, lang)}* 🌟`
     );
 
@@ -429,8 +434,14 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
     }
     if (e.target.files && e.target.files.length > 0) {
       const file = e.target.files[0];
-      setFileName(file.name);
-      setUploadedFileObj(file);
+      const validation = validateClientAttachmentFile(file);
+      if (!validation.valid) {
+        setFileName('');
+        setFileUrl('');
+        setUploadedFileObj(null);
+        showModalAlert(`⚠️ ${tr3(validation.errorAr || '', validation.errorTr || '', validation.errorEn || '')}`, "error");
+        return;
+      }
       setIsUploading(true);
       try {
         const fileExtension = file.name.split('.').pop() || '';
@@ -442,9 +453,17 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
         const uniqueFileName = `${uuid}.${fileExtension}`;
 
         const url = await uploadToCloudinary(file, { folder: 'design_requests', filename: uniqueFileName });
+        if (!url) {
+          throw new Error('empty_upload_url');
+        }
+        setFileName(file.name);
+        setUploadedFileObj(file);
         setFileUrl(url);
       } catch (err) {
         console.error("Storage upload failed:", err);
+        setFileName('');
+        setFileUrl('');
+        setUploadedFileObj(null);
         showModalAlert(tr3("⚠️ فشل رفع الملف. يرجى إعادة المحاولة.", "⚠️ Dosya yüklenemedi. Lütfen tekrar deneyin.", "⚠️ File upload failed. Please try again."), "error");
       } finally {
         setIsUploading(false);
@@ -459,10 +478,16 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
     }
     if (e.target.files && e.target.files.length > 0) {
       const file = e.target.files[0];
-      setShopPhotoName(file.name);
+      const validation = validateClientAttachmentFile(file, { imagesOnly: true });
+      if (!validation.valid) {
+        setShopPhotoName('');
+        setShopPhotoUrl('');
+        showModalAlert(`⚠️ ${tr3(validation.errorAr || '', validation.errorTr || '', validation.errorEn || '')}`, "error");
+        return;
+      }
       setIsUploadingShopPhoto(true);
       try {
-        const fileExtension = file.name.split('.').pop() || '';
+        const fileExtension = file.name.split('.').pop() || 'jpg';
         const uuid = 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function(c) {
           const r = Math.random() * 16 | 0;
           const v = c === 'x' ? r : (r & 0x3 | 0x8);
@@ -470,10 +495,16 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
         });
         const uniqueFileName = `shop_photo_${uuid}.${fileExtension}`;
 
-        const url = await uploadToCloudinary(file, { folder: 'uploads', filename: uniqueFileName });
+        const url = await uploadToCloudinary(file, { folder: 'order_files', filename: uniqueFileName });
+        if (!url) {
+          throw new Error('empty_shop_photo_url');
+        }
+        setShopPhotoName(file.name);
         setShopPhotoUrl(url);
       } catch (err) {
         console.error("Shop photo upload failed:", err);
+        setShopPhotoName('');
+        setShopPhotoUrl('');
         showModalAlert(tr3("⚠️ فشل رفع صورة المحل. يرجى المحاولة ثانية.", "⚠️ Mağaza fotoğrafı yüklenemedi.", "⚠️ Shop photo upload failed. Please try again."), "error");
       } finally {
         setIsUploadingShopPhoto(false);
@@ -590,7 +621,7 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
       {/* 🚀 Dynamic SEO metadata for quick product view modal */}
       <SEOHelmet
         lang={lang}
-        title={lang === 'ar' ? `${product.nameAr} - تفاصيل المنتج` : lang === 'en' ? `${getProductName(product, lang)} - Product Details` : `${product.nameTr} - Ürün Detayı`}
+        title={lang === 'ar' ? `${getProductName(product, lang)} - تفاصيل المنتج` : lang === 'en' ? `${getProductName(product, lang)} - Product Details` : `${getProductName(product, lang)} - Ürün Detayı`}
         description={currentDescription}
         image={product.image}
         keywords={product.keywords || getProductName(product, lang)}
@@ -817,8 +848,8 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                               `${window.location.origin}/#/product/${product.id}`
                             )}&text=${encodeURIComponent(
                               tr3(
-                                `السلام عليكم، أود مشاركة هذا المنتج الرائع معك: ${product.nameAr}`,
-                                `Merhaba, bu harika ürünü seninle paylaşmak istedim: ${product.nameTr}`,
+                                `السلام عليكم، أود مشاركة هذا المنتج الرائع معك: ${getProductName(product, 'ar')}`,
+                                `Merhaba, bu harika ürünü seninle paylaşmak istedim: ${getProductName(product, 'tr')}`,
                                 `Hello, check out this product: ${getProductName(product, lang)}`
                               )
                             )}`}
@@ -973,7 +1004,10 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                       {tr3('الكمية في العبوة', 'Paket İçi Adet', 'Pack Quantity')}
                     </span>
                     <span className="text-xs sm:text-sm font-extrabold text-slate-900 truncate block">
-                      {selectedVariant?.unitNote || product.unitNote || (qtyRule.isFixedPack ? `${qtyRule.minQuantity} Adet` : (isAr ? '1 قطعة' : '1 Adet'))}
+                      {localizeUnitNoteString(
+                        selectedVariant?.unitNote || product.unitNote || (qtyRule.isFixedPack ? `${qtyRule.minQuantity} Adet` : '1 Adet'),
+                        lang
+                      )}
                     </span>
                   </div>
                 </div>
@@ -999,7 +1033,7 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                   </span>
                   <span className="text-[10.5px] text-slate-500 font-medium block truncate">
                     {designOption === 'upload'
-                      ? (fileName ? fileName : tr3('اضغط لرفع ملف التصميم (PDF, AI, PSD)', 'Tasarım dosyası yüklemek için tıkla', 'Click to upload design file'))
+                      ? (fileName ? fileName : tr3('اضغط لرفع ملف التصميم (AI, CDR, PDF, SVG)', 'Tasarım dosyası yüklemek için tıkla (AI, CDR, PDF, SVG)', 'Click to upload design file (AI, CDR, PDF, SVG)'))
                       : tr3('تم اختيار: طلب تصميم مخصص من فريقنا', 'Özel tasarım hizmeti seçildi', 'Custom design requested')}
                   </span>
                 </div>
@@ -1070,7 +1104,7 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                         ref={fileInputRef} 
                         disabled={isUploading}
                         onChange={handleFileChange}
-                        accept="image/*,.pdf,.ai,.psd,.cdr,.eps"
+                        accept={ALLOWED_ATTACHMENT_ACCEPT}
                     />
                     {isUploading ? (
                       <div className="flex flex-col items-center justify-center py-2 space-y-2">
@@ -1081,14 +1115,14 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                       </div>
                     ) : (
                       <div className="space-y-1.5">
-                        <i className={`fas ${fileName ? 'fa-check-circle text-emerald-500' : 'fa-cloud-upload-alt text-slate-400 group-hover:text-orange-500'} text-2xl sm:text-3xl mb-1`}></i>
+                        <i className={`fas ${fileName && fileUrl ? 'fa-check-circle text-emerald-500' : 'fa-cloud-upload-alt text-slate-400 group-hover:text-orange-500'} text-2xl sm:text-3xl mb-1`}></i>
                         <div className="text-xs sm:text-sm font-bold text-slate-700">
-                            {fileName ? fileName : tr3('ارفع ملف التصميم الخاص بك', 'Tasarım Dosyanızı Yükleyin', 'Upload Your Design File')}
+                            {fileName && fileUrl ? fileName : tr3('ارفع ملف التصميم الخاص بك', 'Tasarım Dosyanızı Yükleyin', 'Upload Your Design File')}
                         </div>
                         <div className="text-[11px] text-slate-400 leading-normal">
-                          {fileName 
-                            ? tr3('تم اختيار الملف بنجاح — اضغط للتغيير', 'Dosya seçildi — Değiştirmek için tıklayın', 'File selected — Click to change') 
-                            : tr3('اضغط لاختيار ملف من جهازك (PDF, AI, PSD, CDR, JPG, PNG)', 'Dosya seçmek için tıklayın (PDF, AI, PSD, CDR, JPG, PNG)', 'Click to select file from your device (PDF, AI, PSD, CDR, JPG, PNG)')}
+                          {fileName && fileUrl
+                            ? tr3('تم رفع الملف بنجاح — اضغط للتغيير', 'Dosya yüklendi — Değiştirmek için tıklayın', 'File uploaded — Click to change') 
+                            : tr3('اضغط لاختيار ملف (AI, CDR, PDF, SVG, JPG, PNG, WebP — حتى 8MB)', 'Dosya seçmek için tıklayın (AI, CDR, PDF, SVG, JPG, PNG, WebP — maks. 8MB)', 'Click to select file (AI, CDR, PDF, SVG, JPG, PNG, WebP — max 8MB)')}
                         </div>
                       </div>
                     )}
@@ -1144,7 +1178,7 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                       ref={shopPhotoInputRef}
                       disabled={isUploadingShopPhoto}
                       onChange={handleShopPhotoChange}
-                      accept="image/*"
+                      accept={ALLOWED_ATTACHMENT_IMAGE_ACCEPT}
                     />
                     {isUploadingShopPhoto ? (
                       <span className="text-xs font-bold text-amber-700 flex items-center gap-2">
@@ -1294,7 +1328,7 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                     const showVariantEbat = hasDistinctVariantSizes(variantsList, product.ebat);
                     const allShortLabels =
                       variantsList.length > 0 &&
-                      variantsList.every((v) => getCleanVariantDisplayLabel(v, product, lang).length <= 18);
+                      variantsList.every((v) => getCompactVariantCardLabel(v, product, lang).length <= 18);
                     const gridColsClass =
                       allShortLabels && variantsList.length === 4
                         ? 'grid-cols-2 sm:grid-cols-4'
@@ -1304,7 +1338,10 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                       <div className={`grid ${gridColsClass} gap-2 sm:gap-2.5`}>
                         {variantsList.map((v) => {
                           const isSelected = selectedVariant?.id === v.id;
-                          const cleanLabel = getCleanVariantDisplayLabel(v, product, lang);
+                          const cleanLabel = getCompactVariantCardLabel(v, product, lang);
+                          const ebatNorm = (v.ebat || '').toLowerCase().replace(/[×*]/g, 'x').replace(/\s+/g, '');
+                          const labelNorm = cleanLabel.toLowerCase().replace(/[×*]/g, 'x').replace(/\s+/g, '');
+                          const alreadyInLabel = Boolean(ebatNorm) && labelNorm.includes(ebatNorm.replace(/\(.*\)/, '').replace(/(cm|mm|سم|مم)$/i, ''));
                           return (
                             <button
                               key={v.id}
@@ -1337,7 +1374,7 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                                 ) : (
                                   <span className="text-[10px] opacity-70">{tr3('حسب الطلب', 'İsteğe Bağlı', 'On Request')}</span>
                                 )}
-                                {showVariantEbat && v.ebat && (
+                                {showVariantEbat && v.ebat && !alreadyInLabel && (
                                   <span className={`text-[11px] font-bold px-1.5 py-0.5 rounded ${isSelected ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-600'}`}>
                                     {v.ebat}
                                   </span>
@@ -1470,12 +1507,15 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                 </div>
               )}
 
-              {/* Quantity Input Box (Input shows 1, 2, 3... while yellow badge shows total count: 1,000 كرت, 2,000 كرت...) */}
+              {/* Quantity Input Box (Input shows 1, 2, 3... with semantic unit suffix & unified +/- placement across AR/TR/EN) */}
+              {(() => {
+                const modalQtyDisplay = resolveQuantityStepperDisplay(product, selectedVariant, lang);
+                return (
               <div className="bg-slate-50 border border-slate-200 p-3.5 sm:p-4 rounded-2xl flex justify-between items-center gap-3">
                 <div className="flex flex-col items-start gap-1">
                   <h4 className="font-bold text-slate-800 text-xs sm:text-sm flex items-center gap-2">
                     <i className="fas fa-cubes text-slate-500"></i>
-                    <span>{tr3('الكمية المطلوبة', 'Adet', 'Quantity')}</span>
+                    <span>{modalQtyDisplay.label}</span>
                   </h4>
                   {qtyRule.isFixedPack && (() => {
                     const isCardItem = /(كرت|كروت|بطاق|kartvizit)/i.test(`${product.nameAr || ''} ${product.nameTr || ''} ${product.printType || ''}`);
@@ -1489,43 +1529,53 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                     );
                   })()}
                 </div>
-                <div dir="ltr" className="flex items-center gap-2">
+                <div className="flex items-center gap-1.5">
                   <button 
                     onClick={() => setQuantity((prev) => Math.max(1, (Number(prev) || 1) - 1))}
                     disabled={(Number(quantity) || 1) <= 1}
+                    aria-label={tr3('تقليل الكمية', 'Miktarı Azalt', 'Decrease quantity')}
                     className="w-9 h-9 sm:w-10 sm:h-10 bg-white border border-slate-200 rounded-xl shadow-2xs hover:bg-slate-100 active:scale-95 font-bold text-slate-700 flex items-center justify-center cursor-pointer transition disabled:opacity-40 disabled:cursor-not-allowed"
                     type="button"
                   >−</button>
-                  <input 
-                    type="number" 
-                    min={1}
-                    step={1} 
-                    max="999999" 
-                    value={quantity === 0 ? '' : quantity} 
-                    onFocus={(e) => e.target.select()}
-                    onChange={(e) => {
-                      const raw = e.target.value;
-                      if (raw === '') {
-                        setQuantity(0);
-                        return;
-                      }
-                      const val = parseInt(raw, 10);
-                      if (!isNaN(val)) {
-                        setQuantity(Math.max(0, val));
-                      }
-                    }}
-                    onBlur={() => {
-                      setQuantity((prev) => (!prev || Number(prev) < 1 ? 1 : Number(prev)));
-                    }}
-                    className="w-16 sm:w-20 text-center font-bold font-mono text-sm sm:text-base bg-white border border-slate-300 rounded-xl py-1.5 text-slate-900 focus:outline-none focus:ring-2 focus:ring-orange-500 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none cursor-text select-all"
-                  />
+                  <div className="flex items-center justify-center gap-1 bg-white border border-slate-300 rounded-xl px-2 py-1.5 min-w-[68px] sm:min-w-[82px]">
+                    <input 
+                      dir="ltr"
+                      type="number" 
+                      min={1}
+                      step={1} 
+                      max="999999" 
+                      value={quantity === 0 ? '' : quantity} 
+                      onFocus={(e) => e.target.select()}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        if (raw === '') {
+                          setQuantity(0);
+                          return;
+                        }
+                        const val = parseInt(raw, 10);
+                        if (!isNaN(val)) {
+                          setQuantity(Math.max(0, val));
+                        }
+                      }}
+                      onBlur={() => {
+                        setQuantity((prev) => (!prev || Number(prev) < 1 ? 1 : Number(prev)));
+                      }}
+                      className={`${modalQtyDisplay.unitSuffix ? 'w-10 sm:w-12' : 'w-14 sm:w-16'} text-center font-bold font-mono text-sm sm:text-base bg-transparent text-slate-900 focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none cursor-text select-all`}
+                    />
+                    {modalQtyDisplay.unitSuffix && (
+                      <span className="text-[11px] font-bold text-slate-500 select-none shrink-0">{modalQtyDisplay.unitSuffix}</span>
+                    )}
+                  </div>
                   <button 
                     onClick={() => setQuantity((prev) => Math.max(1, (Number(prev) || 1) + 1))}
+                    aria-label={tr3('زيادة الكمية', 'Miktarı Artır', 'Increase quantity')}
                     className="w-9 h-9 sm:w-10 sm:h-10 bg-white border border-slate-200 rounded-xl shadow-2xs hover:bg-slate-100 active:scale-95 font-bold text-slate-700 flex items-center justify-center cursor-pointer transition"
                     type="button"
                   >+</button>
                 </div>
               </div>
+                );
+              })()}
 
               {/* Total Price Display Card (No Total Cost label, formatted with + KDV) */}
               {totalPrice !== null && (
@@ -2162,22 +2212,21 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                       if (!managerQuestionText.trim()) return;
                       setIsSendingManagerQuestion(true);
                       try {
-                        await addDoc(collection(db, 'manager_questions'), {
+                        await submitManagerQuestion({
                           productId: product.id,
                           productName: getProductName(product, lang),
                           question: managerQuestionText.trim(),
                           userEmail: currentUser?.email || 'guest',
                           userName: currentUser?.name || 'Visitor',
-                          createdAt: new Date().toISOString()
                         });
-                      } catch (err) {
-                        console.warn('Question submit fallback:', err);
-                      } finally {
-                        setIsSendingManagerQuestion(false);
                         setManagerQuestionSent(true);
                         try {
                           localStorage.removeItem(draftKey);
                         } catch (_) {}
+                      } catch (err) {
+                        console.warn('Manager question submit error:', err);
+                      } finally {
+                        setIsSendingManagerQuestion(false);
                       }
                     }}
                     className="px-5 py-2 bg-orange-500 hover:bg-orange-600 disabled:opacity-50 text-white font-black text-xs rounded-xl transition cursor-pointer shadow-sm flex items-center gap-1.5"

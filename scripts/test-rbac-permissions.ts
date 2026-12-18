@@ -9,6 +9,8 @@
  * 5. العميل لا يستطيع تغيير السعر أو paymentStatus.
  */
 
+import fs from 'node:fs';
+import path from 'node:path';
 import { 
   hasPermission, 
   canAccessFinance, 
@@ -99,6 +101,15 @@ const financeUser: User = {
   email: 'finance@alaareklam.com',
   phone: CONTACT_INFO.phone,
   role: 'finance',
+  isAdmin: false
+};
+
+const accountantUser: User = {
+  id: 'usr_accountant',
+  name: 'المحاسب القانوني',
+  email: 'accountant@alaareklam.com',
+  phone: CONTACT_INFO.phone,
+  role: 'accountant',
   isAdmin: false
 };
 
@@ -212,28 +223,36 @@ assert(
   '1.5 حماية ضد محاولة حقن صلاحيات مالية للكاشير (تم الحظر الصارم)'
 );
 
-// التأكد من أن المدير العام والمسؤول المالي فقط يدخلون المالية
+// التأكد من أن المدير العام والمسؤول المالي والمحاسب فقط يدخلون المالية
 assert(
-  canAccessFinance(financeUser) && canAccessFinance(superAdminUser),
-  '1.6 التأكيد أن المالية متاحة حصراً للمدير العام ومسؤول الحسابات والمالية'
+  canAccessFinance(financeUser) && canAccessFinance(accountantUser) && canAccessFinance(superAdminUser),
+  '1.6 التأكيد أن المالية متاحة حصراً للمدير العام ومسؤول المالية والمحاسب'
+);
+
+assert(
+  hasPermission(accountantUser, 'finance.read') &&
+    hasPermission(accountantUser, 'finance.write') &&
+    hasPermission(accountantUser, 'orders.read') &&
+    !hasPermission(accountantUser, 'settings.write'),
+  '1.7 المحاسب (accountant) يملك صلاحيات المالية وقراءة الطلبات دون إعدادات النظام'
 );
 
 console.log('');
 
 // -------------------------------------------------------------
-// TEST 2: Support لا يعدّل الطلبات المالية
+// TEST 2: Support / Sales / Cashier لا يعدّلون الطلبات المالية
 // -------------------------------------------------------------
-console.log('📌 [اختبار 2]: التحقق من منع الدعم الفني (Support) من تعديل المبالغ والبيانات المالية...');
+console.log('📌 [اختبار 2]: التحقق من منع الدعم الفني والمبيعات والكاشير من تعديل المبالغ والبيانات المالية...');
 
 assert(
   !canModifyOrderFinancials(supportUser),
   '2.1 موظف الدعم الفني ممنوع من تعديل البيانات المالية للطلبات (canModifyOrderFinancials === false)'
 );
 
-// محاولة Support تعديل paymentStatus إلى paid
+// محاولة Sales و Cashier تعديل البيانات المالية للطلبات
 assert(
-  !canModifyOrderFinancials(supportUser),
-  '2.2 موظف الدعم ممنوع من تحويل حالة الدفع paymentStatus إلى مدفوع'
+  !canModifyOrderFinancials(salesUser) && !canModifyOrderFinancials(cashierUser),
+  '2.2 موظف المبيعات (sales) والكاشير (cashier) ممنوعان من تعديل البيانات المالية أو حالة الدفع للطلبات'
 );
 
 // موظف الدعم يمكنه قراءة الطلبات وخدمة العميل
@@ -242,10 +261,12 @@ assert(
   '2.3 موظف الدعم يملك صلاحية قراءة الطلبات ومساعدة العملاء'
 );
 
-// المقارنة بالمدير والمسؤول المالي
+// المقارنة بالمدير والمسؤول المالي والمحاسب
 assert(
-  canModifyOrderFinancials(financeUser) && canModifyOrderFinancials(superAdminUser),
-  '2.4 التعديل المالي مسموح حصراً للإدارة المالية والمدير العام'
+  canModifyOrderFinancials(financeUser) &&
+    canModifyOrderFinancials(accountantUser) &&
+    canModifyOrderFinancials(superAdminUser),
+  '2.4 التعديل المالي مسموح حصراً للإدارة المالية والمحاسبة والمدير العام'
 );
 
 console.log('');
@@ -382,10 +403,126 @@ assert(
   '5.4 السماح للعميل فقط بالحقول الآمنة (الملاحظات والتقييمات)'
 );
 
+console.log('');
+
+// -------------------------------------------------------------
+// TEST 6: صلاحيات التخزين (storage.rules) — عزل ملفات العملاء عن marketing و viewer و content_manager
+// -------------------------------------------------------------
+console.log('📌 [اختبار 6]: التحقق من صلاحيات التخزين (storage.rules) ومنع marketing و viewer من قراءة orders/ و design_requests/...');
+
+const storageRulesPath = path.resolve(process.cwd(), 'storage.rules');
+const storageRulesSrc = fs.readFileSync(storageRulesPath, 'utf8');
+
+const orderStaffFnMatch = storageRulesSrc.match(/function\s+isOrderStaff\s*\(\)\s*\{([\s\S]*?)\n\s*\}/);
+const orderStaffFnBody = orderStaffFnMatch ? orderStaffFnMatch[1] : '';
+const extractedOrderStaffRoles = new Set(
+  Array.from(orderStaffFnBody.matchAll(/'([a-z_]+)'/g))
+    .map((m) => m[1])
+    .filter((v) => v !== 'gmail')
+);
+
+const canReadProtectedStorageFolder = (
+  folder: 'orders' | 'design_requests' | 'users' | 'uploads',
+  token: { uid: string; role?: string; admin?: boolean; email?: string; email_verified?: boolean },
+  ownerUserId: string
+): boolean => {
+  const folderRegex = new RegExp(`match\\s+\\/${folder}\\/\\{userId\\}\\/\\{allFiles=\\*\\*\\}\\s*\\{([\\s\\S]*?)\\}`, 'm');
+  const blockMatch = storageRulesSrc.match(folderRegex);
+  if (!blockMatch) return false;
+  const block = blockMatch[1];
+  if (!/allow\s+read:\s*if\s*isOwner\(userId\)\s*\|\|\s*isOrderStaff\(\);/.test(block)) {
+    return false;
+  }
+  const isOwner = Boolean(token.uid && token.uid === ownerUserId);
+  const isOrderStaff =
+    token.admin === true ||
+    (token.email === 'fotoalaa21@gmail.com' && token.email_verified === true) ||
+    Boolean(token.role && extractedOrderStaffRoles.has(token.role));
+  return isOwner || isOrderStaff;
+};
+
+const canReadDesignProofs = (
+  token: { uid: string; role?: string; admin?: boolean; email?: string; email_verified?: boolean }
+): boolean => {
+  const blockMatch = storageRulesSrc.match(/match\s+\/design_proofs\/\{allFiles=\*\*\}\s*\{([\s\S]*?)\}/m);
+  if (!blockMatch) return false;
+  if (!/allow\s+read:\s*if\s*isOrderStaff\(\);/.test(blockMatch[1])) return false;
+  return (
+    token.admin === true ||
+    (token.email === 'fotoalaa21@gmail.com' && token.email_verified === true) ||
+    Boolean(token.role && extractedOrderStaffRoles.has(token.role))
+  );
+};
+
+assert(
+  Boolean(orderStaffFnMatch) &&
+    orderStaffFnBody.includes('request.auth.token.admin == true') &&
+    orderStaffFnBody.includes('request.auth.token.email_verified == true'),
+  '6.1 دالة isOrderStaff() معرّفة في storage.rules وتتحقق من token.admin و email_verified'
+);
+
+assert(
+  !extractedOrderStaffRoles.has('marketing') &&
+    !extractedOrderStaffRoles.has('viewer') &&
+    !extractedOrderStaffRoles.has('content_manager'),
+  '6.2 قائمة أدوار isOrderStaff() تستبعد marketing و viewer و content_manager تماماً'
+);
+
+assert(
+  !canReadProtectedStorageFolder('orders', { uid: 'u_mkt', role: 'marketing' }, 'u_cust_1') &&
+    !canReadProtectedStorageFolder('design_requests', { uid: 'u_mkt', role: 'marketing' }, 'u_cust_1') &&
+    !canReadProtectedStorageFolder('users', { uid: 'u_mkt', role: 'marketing' }, 'u_cust_1') &&
+    !canReadProtectedStorageFolder('uploads', { uid: 'u_mkt', role: 'marketing' }, 'u_cust_1') &&
+    !canReadDesignProofs({ uid: 'u_mkt', role: 'marketing' }),
+  '6.3 دور marketing ممنوع من قراءة orders/ و design_requests/ و users/ و uploads/ و design_proofs/'
+);
+
+assert(
+  !canReadProtectedStorageFolder('orders', { uid: 'u_view', role: 'viewer' }, 'u_cust_1') &&
+    !canReadProtectedStorageFolder('design_requests', { uid: 'u_view', role: 'viewer' }, 'u_cust_1') &&
+    !canReadProtectedStorageFolder('users', { uid: 'u_view', role: 'viewer' }, 'u_cust_1') &&
+    !canReadProtectedStorageFolder('uploads', { uid: 'u_view', role: 'viewer' }, 'u_cust_1') &&
+    !canReadDesignProofs({ uid: 'u_view', role: 'viewer' }),
+  '6.4 دور viewer ممنوع من قراءة orders/ و design_requests/ و users/ و uploads/ و design_proofs/'
+);
+
+assert(
+  !canReadProtectedStorageFolder('orders', { uid: 'u_cm', role: 'content_manager' }, 'u_cust_1') &&
+    !canReadProtectedStorageFolder('design_requests', { uid: 'u_cm', role: 'content_manager' }, 'u_cust_1') &&
+    !canReadProtectedStorageFolder('users', { uid: 'u_cm', role: 'content_manager' }, 'u_cust_1') &&
+    !canReadProtectedStorageFolder('uploads', { uid: 'u_cm', role: 'content_manager' }, 'u_cust_1') &&
+    !canReadDesignProofs({ uid: 'u_cm', role: 'content_manager' }),
+  '6.5 دور content_manager ممنوع من الوصول لملفات العملاء في orders/ و design_requests/ و users/ و uploads/ و design_proofs/'
+);
+
+assert(
+  canReadProtectedStorageFolder('orders', { uid: 'u_sales', role: 'sales' }, 'u_cust_1') &&
+    canReadProtectedStorageFolder('design_requests', { uid: 'u_sales', role: 'sales' }, 'u_cust_1') &&
+    canReadProtectedStorageFolder('users', { uid: 'u_sales', role: 'sales' }, 'u_cust_1') &&
+    canReadProtectedStorageFolder('uploads', { uid: 'u_sales', role: 'sales' }, 'u_cust_1') &&
+    canReadDesignProofs({ uid: 'u_sales', role: 'sales' }) &&
+    canReadDesignProofs({ uid: 'u_super', role: 'super_admin', admin: true }),
+  '6.6 دور sales و super_admin مسموح لهما بقراءة orders/ و design_requests/ و users/ و uploads/ و design_proofs/'
+);
+
+assert(
+  /match\s+\/\{allPaths=\*\*\}\s*\{\s*allow\s+read:\s*if\s+false;\s*allow\s+write:\s*if\s+false;\s*\}/m.test(storageRulesSrc),
+  '6.7 قاعدة المنع الافتراضي (Default Deny) محفوظة في storage.rules دون تغيير'
+);
+
+const serverTsPath = path.resolve(process.cwd(), 'server.ts');
+const serverTsSrc = fs.readFileSync(serverTsPath, 'utf8');
+assert(
+  serverTsSrc.includes('app.get("/api/admin/observability", requireRoles([\'super_admin\'])') &&
+    serverTsSrc.includes('app.get("/api/admin/ai-metrics", requireRoles([\'super_admin\', \'content_manager\', \'sales\', \'finance\'])') &&
+    !/app\.get\(["']\/api\/[^"']+["'],\s*requireAdmin\b/.test(serverTsSrc),
+  '6.8 مسارات GET الإدارية الحساسة (/api/admin/observability و /api/admin/ai-metrics) تمنع دور viewer عبر requireRoles الصريح'
+);
+
 console.log('\n================================================================');
 console.log(`📊 النتيجة النهائية للاختبار: ${passedTests}/${totalTests} اختبارات ناجحة`);
 if (failedTests === 0) {
-  console.log('🎉 جميع اختبارات الصلاحيات الخمسة اجتازت الفحص بنجاح 100%! منظومة الأمان محكمة.');
+  console.log('🎉 جميع اختبارات الصلاحيات اجتازت الفحص بنجاح 100%! منظومة الأمان محكمة.');
 } else {
   console.error(`⚠️ يوجد ${failedTests} اختبارات فاشلة، يرجى المراجعة.`);
 }

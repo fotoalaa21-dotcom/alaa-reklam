@@ -31,7 +31,7 @@ export interface Variant {
   supplierTeknobaskiCostUSD?: number; // Cost Teknobaski USD
   supplierRifCostTRY?: number; // Cost rif (₺)
   supplierRifCostUSD?: number; // Cost rif ($)
-  customSuppliers?: { id?: string; name: string; costTRY?: number; costUSD?: number }[]; // Custom added print houses
+  customSuppliers?: { id?: string; name: string; code?: string; url?: string; costTRY?: number; costUSD?: number }[]; // Custom added print houses
   ebat?: string; // Size / Dimensions (e.g. 35x50 cm, A4)
   unitNote?: string;
   material?: string; // Material specs (e.g. كروم ذهبي + LED)
@@ -48,7 +48,9 @@ export interface Variant {
   expandedDescEn?: string;
   printType?: string;
   devNotes?: string;
-  supplier?: string; // Printing partner / supplier
+  supplier?: string; // Printing partner / supplier (Admin-only confidential)
+  supplierCode?: string; // Supplier / manufacturer item code (Admin-only confidential)
+  supplierUrl?: string; // Supplier reference URL for price comparison (Admin-only confidential)
   internalNotes?: string; // Internal shop notes
   designFee?: number; // Custom design fee in TRY
   stock?: number; // Stock count for this variant
@@ -111,7 +113,7 @@ export interface Product {
   supplierTeknobaskiCostUSD?: number; // Cost Teknobaski USD
   supplierRifCostTRY?: number; // Cost rif (₺)
   supplierRifCostUSD?: number; // Cost rif ($)
-  customSuppliers?: { id?: string; name: string; costTRY?: number; costUSD?: number }[]; // Custom added print houses
+  customSuppliers?: { id?: string; name: string; code?: string; url?: string; costTRY?: number; costUSD?: number }[]; // Custom added print houses
   designFee?: number; // Design service fee in TRY (اختيار مع تصميم / بدون تصميم)
   pricingTiers?: { minQty?: number; minQuantity?: number; minArea?: number; price: number }[];
   minPrice?: number;
@@ -127,6 +129,8 @@ export interface Product {
   seoTitle?: string; // SEO meta title
   seoMetaDesc?: string; // SEO meta description
   supplier?: string; // Confidential supplier / printing house name (المورد / اسم المطبعة)
+  supplierCode?: string; // Confidential supplier product code (كود المنتج لدى المورد)
+  supplierUrl?: string; // Confidential supplier URL for price comparison (رابط المورد للمقارنة)
   internalNotes?: string; // Confidential workshop notes & profit margins (ملاحظات داخلية)
   printType?: string; // Print technology type (نوع المطبوعات)
   devNotes?: string; // Developer & API integration notes (ملاحظات برمجة)
@@ -161,6 +165,7 @@ export interface Product {
   fastDelivery?: boolean; // تسليم سريع خلال 24 ساعة ⚡
   bestSeller?: boolean; // الأكثر مبيعاً 🔥
   localProduction?: boolean; // إنتاج محلي تركي 100% 🇹🇷
+  fieldInstallMode?: 'auto' | 'enabled' | 'disabled'; // 🛠️ التحكم بإظهار خدمة التركيب الميداني للمنتج
 }
 
 export interface CuratedBundle {
@@ -397,6 +402,10 @@ export interface Order {
   pointsDiscount?: number;
   couponCode?: string;
   appliedCoupon?: string;
+  settlementCurrency?: 'TRY';
+  displayCurrency?: 'TRY' | 'USD' | 'EUR' | 'SYP';
+  displayExchangeRate?: number;
+  displayTotalAmount?: number;
   designFile?: string;
   note?: string;
   notes?: string;

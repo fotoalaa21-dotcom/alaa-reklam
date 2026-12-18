@@ -5,17 +5,27 @@ import { useSiteConfig } from '../SiteConfigContext';
 import { getEnabledValidBankAccounts, formatTurkishIban, isWesternUnionReady } from '../utils/paymentSecurity';
 import { triggerNewOrderAlerts } from '../utils/adminAlerts';
 import { CONTACT_INFO, PRODUCTS_DB } from '../constants';
+import { useCurrency } from '../CurrencyContext';
+import {
+  recalculateOrderSecurity,
+  calculateSecureCouponDiscount
+} from '../utils/priceSecurity';
 import { 
   calculateCommercialShipping, 
   calculateBusinessDeliveryDate, 
   useCommercialSettings,
   getDesignServiceFeeInfo,
-  isArabDestination,
-  FREE_SHIPPING_THRESHOLD, 
-  STANDARD_SHIPPING_FEE 
+  isArabDestination
 } from '../utils/commercialLogic';
-import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
-import { storage, auth } from '../firebase';
+import { auth } from '../firebase';
+import { uploadToCloudinary } from '../utils/cloudinary';
+import {
+  ALLOWED_ATTACHMENT_ACCEPT,
+  MAX_ATTACHMENT_MB,
+  validateClientAttachmentFile,
+  validateCheckoutPhone,
+  validateCheckoutAddress,
+} from '../utils/uploadAndCheckoutValidation';
 import { ALL_COUNTRIES, getCountryByPhoneOrCode, TURKEY_CITIES, CityData, DistrictData, NeighborhoodData, getCountryDisplayName, getCityDisplayName, getDistrictDisplayName, matchLocationHierarchy, buildGoogleFormattedAddress } from '../locations_data';
 import { getNeighborhoodsForDistrict, matchNeighborhood, getNeighborhoodDisplayName } from '../neighborhoods_data';
 import { InternationalPhoneInput } from './InternationalPhoneInput';
@@ -23,8 +33,10 @@ import { parseTurkishAddressString, syncAddressToDOMInputs } from '../utils/smar
 import { reverseGeocodeCoordinates } from '../utils/accurateGeocoding';
 import UnifiedAddressForm, { UnifiedAddressData } from './UnifiedAddressForm';
 import ShippingDeliveryEstimateBox from './ShippingDeliveryEstimateBox';
+import { AnimatedOrbitalLoader } from './ui/MicroIcons';
 import { getSafeImageSrc } from '../utils/productImageHelper';
 import { sanitizeErrorMessage } from '../utils/errorSanitizer';
+import { triggerActionPopup } from '../utils/actionPopup';
 import { extractSafePaymentIframeUrl, isTrustedPaymentUrl } from '../utils/escapeHtml';
 
 interface CheckoutProps {
@@ -66,6 +78,7 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
   setCart
 }) => {
   const isAr = lang === 'ar';
+  const { currency, formatPrice, usdToTry, eurToTry, tryToSyp } = useCurrency();
 
   // 💎 Master Commercial Settings Dynamic Sync (Admin Controlled in Firestore)
   const { settings: commercialSettings } = useCommercialSettings();
@@ -630,6 +643,9 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
   const [bankTrNo, setBankTrNo] = useState('');
   const [bankReceiptName, setBankReceiptName] = useState('');
   const [bankReceiptPreview, setBankReceiptPreview] = useState<string | null>(null);
+  const [bankReceiptUrl, setBankReceiptUrl] = useState<string>('');
+  const [isUploadingReceipt, setIsUploadingReceipt] = useState(false);
+  const [receiptUploadError, setReceiptUploadError] = useState('');
   const [isDragOverBank, setIsDragOverBank] = useState(false);
 
   // Western Union States
@@ -724,14 +740,67 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
     }
   }, []);
 
-  // Helper simulated receipt upload handler
-  const handleFileDropSimulated = (file: File, type: 'bank' | 'wu') => {
-    if (type === 'bank') {
-      setBankReceiptName(file.name);
-      setBankReceiptPreview(URL.createObjectURL(file));
-    } else {
-      setWuReceiptName(file.name);
-      setWuReceiptPreview(URL.createObjectURL(file));
+  // Real validated receipt upload handler (no fake local-only success)
+  const handleReceiptUpload = async (file: File, type: 'bank' | 'wu') => {
+    setReceiptUploadError('');
+    const validation = validateClientAttachmentFile(file);
+    if (!validation.valid) {
+      if (type === 'bank') {
+        setBankReceiptName('');
+        setBankReceiptPreview(null);
+        setBankReceiptUrl('');
+      } else {
+        setWuReceiptName('');
+        setWuReceiptPreview(null);
+      }
+      setReceiptUploadError((isAr ? validation.errorAr : validation.errorTr) || 'File invalid');
+      return;
+    }
+
+    if (!auth.currentUser) {
+      setReceiptUploadError(
+        isAr
+          ? '⚠️ لرفع صورة الإيصال، يرجى تسجيل الدخول أولاً أو الاكتفاء بإدخال رقم المعاملة أعلاه.'
+          : '⚠️ Dekont yüklemek için lütfen giriş yapın veya yukarıya işlem numarasını yazın.'
+      );
+      return;
+    }
+
+    setIsUploadingReceipt(true);
+    try {
+      const ext = (file.name.split('.').pop() || 'jpg').replace(/[^a-zA-Z0-9]/g, '');
+      const uploadedUrl = await uploadToCloudinary(file, {
+        folder: 'order_files',
+        filename: `receipt_${type}_${Date.now()}.${ext}`,
+      });
+      if (!uploadedUrl) {
+        throw new Error('empty_receipt_url');
+      }
+      if (type === 'bank') {
+        setBankReceiptName(file.name);
+        setBankReceiptPreview(uploadedUrl);
+        setBankReceiptUrl(uploadedUrl);
+      } else {
+        setWuReceiptName(file.name);
+        setWuReceiptPreview(uploadedUrl);
+      }
+    } catch (err) {
+      console.error('Receipt upload failed:', err);
+      if (type === 'bank') {
+        setBankReceiptName('');
+        setBankReceiptPreview(null);
+        setBankReceiptUrl('');
+      } else {
+        setWuReceiptName('');
+        setWuReceiptPreview(null);
+      }
+      setReceiptUploadError(
+        isAr
+          ? '⚠️ فشل رفع الإيصال إلى الخادم. يرجى المحاولة مرة أخرى أو إدخال رقم العملية يدوياً.'
+          : '⚠️ Dekont sunucuya yüklenemedi. Lütfen tekrar deneyin veya işlem numarasını girin.'
+      );
+    } finally {
+      setIsUploadingReceipt(false);
     }
   };
 
@@ -739,9 +808,21 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
   const [couponInput, setCouponInput] = useState('');
   const [showCouponInput, setShowCouponInput] = useState(false);
   const [appliedCoupon, setAppliedCoupon] = useState<string | null>(null);
+  const [appliedCouponObj, setAppliedCouponObj] = useState<Coupon | null>(null);
   const [couponError, setCouponError] = useState('');
   const [discountValue, setDiscountValue] = useState(0);
   const [useLoyaltyPoints, setUseLoyaltyPoints] = useState(false);
+  const [serverQuote, setServerQuote] = useState<{
+    subtotal: number;
+    discountAmount: number;
+    deliveryFee: number;
+    isFreeShipping: boolean;
+    freeShippingThreshold: number;
+    pointsDiscount: number;
+    finalTotal: number;
+    verifiedItems: CartItem[];
+    couponApplied: string | null;
+  } | null>(null);
 
   // 4. Submission & Loading State
   const [showCartSummary, setShowCartSummary] = useState(true);
@@ -750,11 +831,11 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
   const [validationErrors, setValidationErrors] = useState<Record<string, boolean>>({});
   const [showMockPaymentOption, setShowMockPaymentOption] = useState(false);
 
-  // ⚖️ Turkey Legal Compliance States (Pre-checked by default for seamless experience)
-  const [legalSalesAccepted, setLegalSalesAccepted] = useState(true);
-  const [legalDesignAccepted, setLegalDesignAccepted] = useState(true);
-  const [legalKvkkAccepted, setLegalKvkkAccepted] = useState(true);
-  const [legalReturnAccepted, setLegalReturnAccepted] = useState(true);
+  // ⚖️ Turkey Legal Compliance States (Must be explicitly chosen by customer — never pre-checked)
+  const [legalSalesAccepted, setLegalSalesAccepted] = useState(false);
+  const [legalDesignAccepted, setLegalDesignAccepted] = useState(false);
+  const [legalKvkkAccepted, setLegalKvkkAccepted] = useState(false);
+  const [legalReturnAccepted, setLegalReturnAccepted] = useState(false);
 
   const allLegalAccepted = legalSalesAccepted && legalDesignAccepted && legalKvkkAccepted && legalReturnAccepted;
 
@@ -778,6 +859,12 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
     };
   }, [isProcessing, lang]);
 
+  /*
+   * TEMPORARILY DISABLED (Phase 2 cost optimization):
+   * Google Maps Routes API result (calculatedDeliveryFee, shippingDistance, shippingDuration)
+   * is not used in commercial shipping pricing (commercialSettings is the sole source of truth).
+   * Code preserved below for future re-enablement if distance-based shipping is introduced.
+   *
   // Google Maps Dynamic Shipping Calculator States
   const [mapsLoaded, setMapsLoaded] = useState(false);
   const [mapAuthError, setMapAuthError] = useState(false);
@@ -968,6 +1055,7 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
 
     return () => clearTimeout(delayDebounce);
   }, [city, district, neighborhood, street, mapsLoaded]);
+  */
 
   // Set initial state from currentUser
   useEffect(() => {
@@ -1106,114 +1194,177 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
       })
     : [];
 
-  // Helper to ensure correct, live prices are pulled from Firestore/PRODUCTS_DB
-  const getItemPrice = (item: CartItem) => {
-    const DEFAULT_PRICES: Record<string, number> = {
-      // Tasarım Hizmetleri (1)
-      'LOGO': 450,
-      'DSG-ID': 1500,
-      'DSG-ADS': 600,
-      // Tabela (2)
-      'KHT-SERIES': 3800,
-      'VINIL-SERIES': 1200,
-      'MESH': 1500,
-      'NEON-CUST': 2800,
-      'SIGN-GEN': 950,
-      'GOLD-ACR': 1800,
-      'LB-SERIES': 2400,
-      // Sticker (3)
-      'FOLYO-SERIES': 350,
-      'ONEWAY': 450,
-      'KUMLAMA-SERIES': 400,
-      'LAM': 250,
-      'REFLECT': 650,
-      'BASKES-SERIES': 550,
-      'DURATRANS': 500,
-      'HONEY': 650,
-      'LUMEN': 750,
-      // Sert Zemin UV (4)
-      'DEKOTA-SERIES': 450,
-      'COMP-PRINT': 850,
-      'PLEXI-SERIES': 950,
-      'METAL-LBL': 350,
-      // Bayrak (5)
-      'OFFICE-FLAG-90': 350,
-      'OFFICE-FLAG-48': 250,
-      'OFFICE-FAB-79': 450,
-      'YELKEN-SERIES': 850,
-      'POLE-FLAG': 600,
-      // Kartvizit (9)
-      'NFC-CARD': 450,
-      'CYP': 650,
-      'CVM': 550,
-      'CYML4': 850,
-      'O-COK': 450,
-      'S-COK': 450,
-      // Ambalaj (14)
-      'PAPER-BAG': 650,
-      'BOX-CARTON': 950,
-      'BOX-CUSTOM': 1200,
-      'BAG-POUCH': 450,
-    };
+  // Unified local calculation fallback (uses the exact same engine as server /api/recalculate-order)
+  const localCheckoutRecalc = React.useMemo(() => {
+    if (!cart || cart.length === 0) {
+      const emptyShip = calculateCommercialShipping(0, commercialSettings, false);
+      return {
+        verifiedItems: [] as CartItem[],
+        subtotal: 0,
+        discountAmount: 0,
+        deliveryFee: 0,
+        isFreeShipping: true,
+        freeShippingThreshold: emptyShip.threshold,
+        remainingForFreeShipping: emptyShip.remainingForFreeShipping,
+        standardShippingFee: emptyShip.standardFee,
+        pointsDiscount: 0,
+        finalTotal: 0,
+      };
+    }
 
-    const matchingProduct = PRODUCTS_DB.find(p => p.id === item.productId);
-    let currentUnitPrice = 0;
+    const userPts = currentUser?.loyaltyPoints || 0;
+    const requestedPtsTL = useLoyaltyPoints ? Math.floor(userPts / 10) : 0;
 
-    if (matchingProduct) {
-      if (item.variantName) {
-        // Try to find the exact variant matching by name (Arabic or Turkish)
-        const matchingVariant = matchingProduct.variants?.find(
-          v => v.nameAr === item.variantName || v.nameTr === item.variantName
-        );
-        if (matchingVariant && typeof matchingVariant.price === 'number' && matchingVariant.price > 0) {
-          currentUnitPrice = matchingVariant.price;
-        } else if (typeof matchingProduct.price === 'number' && matchingProduct.price > 0) {
-          currentUnitPrice = matchingProduct.price;
+    try {
+      return recalculateOrderSecurity(
+        cart,
+        PRODUCTS_DB,
+        appliedCouponObj,
+        0,
+        requestedPtsTL,
+        commercialSettings
+      );
+    } catch (_) {
+      // Safe fallback while waiting for /api/recalculate-order if cart contains live-only Firestore products
+      const fallbackItems = cart.map((item) => {
+        const qty = Math.max(1, Math.floor(Number(item.quantity) || 1));
+        const match = PRODUCTS_DB.find((p) => p.id === item.productId || p.sku === item.productId);
+        // Never divide unit price by quantity: item.unitPrice / item.price already represent unit price
+        const unitPrice =
+          typeof item.unitPrice === 'number' && item.unitPrice > 0
+            ? item.unitPrice
+            : typeof item.price === 'number' && item.price > 0
+              ? item.price
+              : match?.price || 0;
+        const isArea = match?.pricingMode === 'area';
+        const area = isArea && item.width && item.height ? Math.max(1, (item.width * item.height) / 10000) : (Number(item.area) || 1);
+        const addedDesignFee =
+          item.designOption === 'request_service'
+            ? (typeof commercialSettings.customDesignFee === 'number' ? commercialSettings.customDesignFee : 0)
+            : 0;
+        const basePrice = isArea ? Math.ceil(area * unitPrice * qty) : Math.round(unitPrice * qty);
+        const totalPrice = basePrice + addedDesignFee;
+        return {
+          ...item,
+          price: qty > 0 ? Math.round((totalPrice / qty) * 100) / 100 : totalPrice,
+          unitPrice,
+          totalPrice,
+        };
+      });
+      const fallbackSub = fallbackItems.reduce((s, i) => s + (Number(i.totalPrice) || 0), 0);
+      const summary = fallbackItems.map((fi) => {
+        const match = PRODUCTS_DB.find((p) => p.id === fi.productId || p.sku === fi.productId);
+        return { productId: fi.productId, totalPrice: Number(fi.totalPrice) || 0, catId: match?.catId };
+      });
+      const fallbackDisc = calculateSecureCouponDiscount(appliedCouponObj, fallbackSub, summary);
+      const allFree = cart.every((i) => {
+        const match = PRODUCTS_DB.find((p) => p.id === i.productId || p.sku === i.productId);
+        return match?.freeShipping === true;
+      });
+      const ship = calculateCommercialShipping(fallbackSub, commercialSettings, allFree);
+      const validPts = useLoyaltyPoints ? Math.min(requestedPtsTL, Math.max(0, fallbackSub - fallbackDisc)) : 0;
+      return {
+        verifiedItems: fallbackItems,
+        subtotal: fallbackSub,
+        discountAmount: fallbackDisc,
+        deliveryFee: ship.shippingFee,
+        isFreeShipping: ship.isFreeShipping,
+        freeShippingThreshold: ship.threshold,
+        remainingForFreeShipping: ship.remainingForFreeShipping,
+        standardShippingFee: ship.standardFee,
+        pointsDiscount: validPts,
+        finalTotal: Math.max(0, fallbackSub + ship.shippingFee - fallbackDisc - validPts),
+      };
+    }
+  }, [cart, appliedCouponObj, useLoyaltyPoints, currentUser?.loyaltyPoints, commercialSettings]);
+
+  // Fetch authoritative live prices, shipping & coupon discount from server (/api/recalculate-order)
+  useEffect(() => {
+    if (!cart || cart.length === 0) {
+      setServerQuote(null);
+      return;
+    }
+
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      try {
+        const headers: Record<string, string> = { "Content-Type": "application/json" };
+        if (auth.currentUser) {
+          try {
+            const token = await auth.currentUser.getIdToken();
+            if (token) headers["Authorization"] = `Bearer ${token}`;
+          } catch (_) {}
         }
-      } else if (typeof matchingProduct.price === 'number' && matchingProduct.price > 0) {
-        currentUnitPrice = matchingProduct.price;
+        const userPts = currentUser?.loyaltyPoints || 0;
+        const requestedPtsTL = useLoyaltyPoints ? Math.floor(userPts / 10) : 0;
+
+        const res = await fetch("/api/recalculate-order", {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            items: cart,
+            couponCode: appliedCoupon || undefined,
+            deliveryFee: 0,
+            pointsDiscount: requestedPtsTL,
+          }),
+        });
+
+        const data = await res.json().catch(() => null);
+        if (!cancelled && res.ok && data?.success) {
+          setServerQuote({
+            subtotal: Number(data.subtotal) || 0,
+            discountAmount: Number(data.discountAmount) || 0,
+            deliveryFee: Number(data.deliveryFee) || 0,
+            isFreeShipping: Boolean(data.isFreeShipping),
+            freeShippingThreshold: Number(data.freeShippingThreshold ?? commercialSettings.freeShippingThreshold) || 0,
+            pointsDiscount: Number(data.pointsDiscount) || 0,
+            finalTotal: Number(data.finalTotal) || 0,
+            verifiedItems: Array.isArray(data.verifiedItems) ? data.verifiedItems : [],
+            couponApplied: data.couponApplied || null,
+          });
+          if (appliedCoupon) {
+            setDiscountValue(Number(data.discountAmount) || 0);
+          }
+        }
+      } catch (err) {
+        console.warn("Live /api/recalculate-order preview unavailable, using unified local fallback:", err);
       }
-    }
+    }, 180);
 
-    // Fallback to DEFAULT_PRICES map if price is still 0
-    if (!currentUnitPrice || currentUnitPrice <= 0) {
-      currentUnitPrice = DEFAULT_PRICES[item.productId] || 0;
-    }
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [cart, appliedCoupon, useLoyaltyPoints, currentUser?.loyaltyPoints, commercialSettings]);
 
-    // Fallback to item price stored in cart if still 0
-    if (!currentUnitPrice || currentUnitPrice <= 0) {
-      currentUnitPrice = (item.price || 0) / (item.quantity || 1);
+  // Authoritative per-item total price helper (prefers server /api/recalculate-order quote)
+  const getItemPrice = (item: CartItem) => {
+    const quoteItems = serverQuote?.verifiedItems || localCheckoutRecalc.verifiedItems;
+    const matched = quoteItems.find(
+      (vi) =>
+        (item.id && vi.id === item.id) ||
+        (vi.productId === item.productId &&
+          (vi.variantName || '') === (item.variantName || '') &&
+          Number(vi.quantity) === Number(item.quantity))
+    );
+    if (matched && typeof matched.totalPrice === 'number') {
+      return matched.totalPrice;
     }
-
-    // Absolute fallback minimum price to avoid ever having a 0 TL item
-    if (!currentUnitPrice || currentUnitPrice <= 0) {
-      currentUnitPrice = 250;
-    }
-
-    // Check if this product uses area pricing ('area')
-    const isArea = matchingProduct ? matchingProduct.pricingMode === 'area' : false;
-    const addedDesignFee = item.designOption === 'request_service' 
-      ? (typeof item.designFee === 'number' ? item.designFee : commercialSettings.customDesignFee) 
-      : 0;
-    if (isArea && item.width && item.height) {
-      const area = (item.width * item.height) / 10000;
-      return Math.ceil(area * currentUnitPrice * item.quantity) + addedDesignFee;
-    }
-    return Math.ceil(currentUnitPrice * item.quantity) + addedDesignFee;
+    const qty = Math.max(1, Math.floor(Number(item.quantity) || 1));
+    const unitPrice =
+      typeof item.unitPrice === 'number' && item.unitPrice > 0
+        ? item.unitPrice
+        : typeof item.price === 'number' && item.price > 0
+          ? item.price
+          : 0;
+    return Math.round(unitPrice * qty);
   };
 
-  // Totals calculations pulling live Firestore data via PRODUCTS_DB lookup
-  const rawSubtotal = (cart || []).reduce((sum, item) => sum + getItemPrice(item), 0);
-  const allCheckoutItemsExplicitlyFree =
-    Boolean(cart && cart.length > 0) &&
-    (cart || []).every((item) => {
-      const match = PRODUCTS_DB.find((p) => p.id === item.productId);
-      return match?.freeShipping === true;
-    });
-  const checkoutShipping = calculateCommercialShipping(rawSubtotal, commercialSettings, allCheckoutItemsExplicitlyFree);
-  const deliveryFee = (cart && cart.length > 0) ? checkoutShipping.shippingFee : 0;
-  const isFreeShipping = checkoutShipping.isFreeShipping;
-  const freeShippingThreshold = commercialSettings.freeShippingThreshold;
+  // Authoritative Totals (Server /api/recalculate-order primary, unified local engine immediate fallback)
+  const rawSubtotal = serverQuote ? serverQuote.subtotal : localCheckoutRecalc.subtotal;
+  const deliveryFee = cart && cart.length > 0 ? (serverQuote ? serverQuote.deliveryFee : localCheckoutRecalc.deliveryFee) : 0;
+  const isFreeShipping = serverQuote ? serverQuote.isFreeShipping : localCheckoutRecalc.isFreeShipping;
+  const freeShippingThreshold = serverQuote ? serverQuote.freeShippingThreshold : localCheckoutRecalc.freeShippingThreshold;
   const deliveryDiscount = 0;
 
   // Destination Country & Weekend-Aware Delivery Date Estimation
@@ -1231,26 +1382,37 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
   const includedKdvAmount = kdvTaxPercent > 0 
     ? Math.round(rawSubtotal - (rawSubtotal / (1 + (kdvTaxPercent / 100))))
     : 0;
-  
-  // Helper to calculate exact discount for any coupon object
-  const calculateCouponDiscount = (coupon: Coupon, subtotal: number, cartItems: CartItem[]) => {
-    if (!coupon.isActive) return 0;
-    if (coupon.minOrderAmount && subtotal < coupon.minOrderAmount) return 0;
-    if (coupon.expiryDate && new Date(coupon.expiryDate).getTime() < Date.now()) return 0;
 
-    let discount = 0;
-    if (coupon.discountType === 'fixed' && coupon.discountAmount) {
-      discount = coupon.discountAmount;
-    } else if (coupon.discountPercent) {
-      discount = Math.round((subtotal * coupon.discountPercent) / 100);
-    }
-    return Math.min(discount, subtotal);
+  // Helper to calculate exact scoped discount using the SAME server engine (supports scope === 'product_group')
+  const calculateCouponDiscount = (coupon: Coupon, subtotal: number, cartItems: CartItem[]) => {
+    const itemsSummary = (cartItems || []).map((itm) => {
+      const matchedProd = PRODUCTS_DB.find((p) => p.id === itm.productId || p.sku === itm.productId);
+      return {
+        productId: itm.productId,
+        totalPrice: getItemPrice(itm),
+        catId: matchedProd?.catId,
+      };
+    });
+    return calculateSecureCouponDiscount(coupon, subtotal, itemsSummary);
   };
 
   const [liveCoupons, setLiveCoupons] = React.useState<Coupon[]>([]);
   React.useEffect(() => {
     getCouponsFromFirestore().then(list => setLiveCoupons(list || [])).catch(() => setLiveCoupons([]));
   }, []);
+
+  // Carry over coupon applied in CartPage automatically on mount
+  const carriedCouponRef = React.useRef(false);
+  useEffect(() => {
+    if (carriedCouponRef.current || appliedCoupon || !cart || cart.length === 0) return;
+    try {
+      const carriedCode = (sessionStorage.getItem('alaa_checkout_coupon') || '').trim().toUpperCase();
+      if (carriedCode) {
+        carriedCouponRef.current = true;
+        void handleApplyCoupon(carriedCode);
+      }
+    } catch (_) {}
+  }, [cart.length]);
 
   // Find best auto-suggested coupon from real Firestore coupons
   const bestSuggestedCoupon = React.useMemo(() => {
@@ -1268,7 +1430,7 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
     return best;
   }, [appliedCoupon, rawSubtotal, cart, liveCoupons]);
 
-  // Apply coupon strictly from Firestore/Server
+  // Apply coupon strictly from Firestore/Server (honoring scope === 'product_group')
   const handleApplyCoupon = async (codeToApply?: string) => {
     setCouponError('');
     const code = (codeToApply || couponInput).trim().toUpperCase();
@@ -1288,8 +1450,8 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
       }
 
       if (coupon.expiryDate) {
-        const expiry = new Date(coupon.expiryDate);
-        if (expiry.getTime() < Date.now()) {
+        const today = new Date().toISOString().split('T')[0];
+        if (today > coupon.expiryDate) {
           setCouponError(isAr ? '⚠️ انتهت صلاحية الكوبون' : '⚠️ Kuponun süresi dolmuş');
           return;
         }
@@ -1303,9 +1465,22 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
       }
 
       const discount = calculateCouponDiscount(coupon, rawSubtotal, cart);
-      setAppliedCoupon(code);
+      if (discount <= 0) {
+        setCouponError(
+          isAr
+            ? '⚠️ هذا الكوبون لا ينطبق على المنتجات الموجودة في السلة'
+            : '⚠️ Bu kupon sepetinizdeki ürünler için geçerli değil'
+        );
+        return;
+      }
+
+      setAppliedCoupon(coupon.code || code);
+      setAppliedCouponObj(coupon);
       setDiscountValue(discount);
       setCouponInput('');
+      try {
+        sessionStorage.setItem('alaa_checkout_coupon', coupon.code || code);
+      } catch (_) {}
     } catch (err) {
       console.error("Error applying coupon:", err);
       setCouponError(isAr ? '⚠️ حدث خطأ أثناء التحقق من الكوبون' : '⚠️ Kupon doğrulanırken bir hata oluştu');
@@ -1314,15 +1489,27 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
 
   const handleRemoveCoupon = () => {
     setAppliedCoupon(null);
+    setAppliedCouponObj(null);
     setDiscountValue(0);
+    try {
+      sessionStorage.removeItem('alaa_checkout_coupon');
+    } catch (_) {}
   };
+
+  const effectiveDiscountValue = serverQuote
+    ? serverQuote.discountAmount
+    : (appliedCouponObj ? localCheckoutRecalc.discountAmount : discountValue);
 
   const userLoyaltyPoints = currentUser?.loyaltyPoints || 0;
   // 10 points = 1 TL discount
   const maxPointsDiscount = Math.floor(userLoyaltyPoints / 10);
-  const pointsDiscount = useLoyaltyPoints ? Math.min(maxPointsDiscount, Math.max(0, rawSubtotal - discountValue)) : 0;
+  const pointsDiscount = serverQuote
+    ? serverQuote.pointsDiscount
+    : (useLoyaltyPoints ? Math.min(maxPointsDiscount, Math.max(0, rawSubtotal - effectiveDiscountValue)) : 0);
 
-  const finalTotal = Math.max(0, rawSubtotal + deliveryFee - discountValue - pointsDiscount);
+  const finalTotal = serverQuote
+    ? serverQuote.finalTotal
+    : Math.max(0, rawSubtotal + deliveryFee - effectiveDiscountValue - pointsDiscount);
 
   // Formatting date for Order Object
   const formatDatePlain = (d: Date, isArabic: boolean) => {
@@ -1339,19 +1526,33 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
     setValidationErrors({});
 
     const errors: Record<string, boolean> = {};
+    const phoneCheck = validateCheckoutPhone(phone);
+    const addressCheck = validateCheckoutAddress({
+      detailedAddress: address,
+      city,
+      district,
+      neighborhood,
+      street,
+    });
+
     if (!fullName.trim()) errors.fullName = true;
-    if (!phone.trim()) errors.phone = true;
+    if (!phoneCheck.valid) errors.phone = true;
     if (!city.trim()) errors.city = true;
     if (!district.trim()) errors.district = true;
     if (!neighborhood.trim()) errors.neighborhood = true;
-    if (!address.trim()) errors.address = true;
+    if (!address.trim() || !addressCheck.valid) errors.address = true;
 
     if (Object.keys(errors).length > 0) {
       setValidationErrors(errors);
-      setCheckoutError(isAr 
-        ? '⚠️ يرجى إكمال جميع بيانات الشحن والتوصيل المحددة باللون الأحمر أولاً' 
-        : '⚠️ Lütfen kırmızı ile vurgulanmış kargo ve teslimat bilgilerini doldurun');
-      
+      const specificError = !phoneCheck.valid
+        ? `⚠️ ${isAr ? phoneCheck.errorAr : phoneCheck.errorTr}`
+        : (!addressCheck.valid && address.trim())
+          ? `⚠️ ${isAr ? addressCheck.errorAr : addressCheck.errorTr}`
+          : (isAr
+            ? '⚠️ يرجى إكمال جميع بيانات الشحن والتوصيل المحددة باللون الأحمر أولاً'
+            : '⚠️ Lütfen kırmızı ile vurgulanmış kargo ve teslimat bilgilerini doldurun');
+      setCheckoutError(specificError);
+
       // Auto-scroll and focus to the first error element!
       setTimeout(() => {
         const firstErrorEl = document.querySelector('.border-red-500, .ring-red-500') as HTMLElement;
@@ -1362,6 +1563,15 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
           }
         }
       }, 50);
+      return;
+    }
+
+    if (!allLegalAccepted) {
+      setCheckoutError(
+        isAr
+          ? '⚠️ يرجى قراءة وتحديد جميع الموافقات القانونية وسياسة الخصوصية يدوياً قبل تأكيد الطلب.'
+          : '⚠️ Lütfen siparişi onaylamadan önce tüm yasal sözleşme ve gizlilik onaylarını işaretleyin.'
+      );
       return;
     }
 
@@ -1589,10 +1799,21 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
       appliedCoupon: appliedCoupon || undefined,
       deliveryFee: deliveryFee,
       pointsDiscount: (verifiedAuthUid && useLoyaltyPoints) ? pointsDiscount : 0,
+      settlementCurrency: 'TRY',
+      displayCurrency: currency,
+      displayExchangeRate:
+        currency === 'USD'
+          ? usdToTry
+          : currency === 'EUR'
+            ? eurToTry
+            : currency === 'SYP'
+              ? tryToSyp
+              : 1,
       note: customNote || (isAr ? 'تم تأكيد الطلب بنجاح' : 'Sipariş başarıyla onaylandı'),
       invoiceId: `INV-${orderId.replace(/[^\d]/g, '')}`,
       proofDesignUrl: primaryFileItem?.fileUrl ? primaryFileItem.fileUrl : undefined,
-      proofDesignName: primaryFileItem?.fileUrl ? primaryDesignName : undefined
+      proofDesignName: primaryFileItem?.fileUrl ? primaryDesignName : undefined,
+      ...(bankReceiptUrl ? { bankReceiptUrl } : {})
     };
 
     let newOrder: Order;
@@ -1675,10 +1896,10 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
         localStorage.removeItem('alaa_orders');
       } catch (_) {}
 
-      // Update user loyalty points in local state
+      // Update user loyalty points in local state (points are only awarded when paymentStatus === 'paid')
       if (currentUser) {
-        const pointsEarned = Math.max(10, Math.floor(newOrder.totalAmount * 0.05));
-        const ptsUsed = useLoyaltyPoints ? pointsDiscount * 10 : 0;
+        const pointsEarned = newOrder.paymentStatus === 'paid' ? Math.max(10, Math.floor(newOrder.totalAmount * 0.05)) : 0;
+        const ptsUsed = useLoyaltyPoints ? (Number(newOrder.pointsDiscount ?? pointsDiscount) || 0) * 10 : 0;
         const currentPts = currentUser.loyaltyPoints || 0;
         const newPtsBalance = Math.max(0, currentPts - ptsUsed + pointsEarned);
 
@@ -1700,7 +1921,16 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
       window.dispatchEvent(new Event('order-placed'));
       window.dispatchEvent(new CustomEvent('alaa-purchase', { detail: { order: newOrder } }));
 
-      // Construct a highly detailed and beautifully structured WhatsApp message for direct order coordination
+      // Clear carried coupon from sessionStorage after confirmed order creation
+      try {
+        sessionStorage.removeItem('alaa_checkout_coupon');
+      } catch (_) {}
+
+      // Construct WhatsApp message strictly from server-authoritative newOrder totals & items
+      const confirmedItems = Array.isArray(newOrder.items) && newOrder.items.length > 0 ? newOrder.items : cart;
+      const confirmedShipping = Number(newOrder.deliveryFee) || 0;
+      const confirmedDiscount = Number(newOrder.discountAmount) || 0;
+      const confirmedPointsDisc = Number(newOrder.pointsDiscount) || 0;
       let waMessage = '';
       if (isAr) {
         waMessage += `🔔 *طلب جديد من متجر العلاء ريكلام*\n\n`;
@@ -1712,17 +1942,24 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
         waMessage += `• *طريقة الدفع:* ${paymentMethod === 'bank' ? 'حوالة بنكية محلية' : paymentMethod === 'card' ? 'بطاقة الائتمان' : 'حوالة Western Union'}\n\n`;
         
         waMessage += `📦 *المنتجات المطلوبة:*\n`;
-        cart.forEach((item, index) => {
+        confirmedItems.forEach((item, index) => {
+          const itemAuthoritativeTotal =
+            typeof item.totalPrice === 'number'
+              ? item.totalPrice
+              : Math.round((Number(item.price) || 0) * Math.max(1, Number(item.quantity) || 1));
           waMessage += `*${index + 1}. ${item.productName}*\n`;
           if (item.variantName) waMessage += `   - *المواصفات:* ${item.variantName}\n`;
           if (item.width && item.height) waMessage += `   - *المقاس:* ${item.width} × ${item.height} سم\n`;
           waMessage += `   - *الكمية:* ${item.quantity}\n`;
-          waMessage += `   - *السعر:* ${getItemPrice(item)} TL\n`;
+          waMessage += `   - *السعر:* ${itemAuthoritativeTotal} TL\n`;
           if (item.fileUrl) waMessage += `   - *ملف التصميم:* ${item.fileUrl}\n`;
           if (item.note) waMessage += `   - *ملاحظة:* ${item.note}\n`;
           waMessage += `\n`;
         });
-        
+        if (confirmedShipping > 0) waMessage += `🚚 *الشحن:* ${confirmedShipping} TL\n`;
+        else waMessage += `🚚 *الشحن:* مجاني (0 TL)\n`;
+        if (confirmedDiscount > 0) waMessage += `🏷️ *خصم الكوبون:* -${confirmedDiscount} TL\n`;
+        if (confirmedPointsDisc > 0) waMessage += `🎁 *خصم النقاط:* -${confirmedPointsDisc} TL\n`;
         waMessage += `💰 *المجموع الإجمالي:* *${newOrder.totalAmount} TL*\n\n`;
         waMessage += `📱 يرجى تأكيد استلام هذا الطلب والبدء بالتصميم والتجهيز في أقرب وقت. شكراً جزيلاً!`;
       } else {
@@ -1735,17 +1972,24 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
         waMessage += `• *Ödeme Tipi:* ${paymentMethod === 'bank' ? 'Banka Havalesi' : paymentMethod === 'card' ? 'Kredi Kartı' : 'Western Union Havalesi'}\n\n`;
         
         waMessage += `📦 *Sipariş Edilen Ürünler:*\n`;
-        cart.forEach((item, index) => {
+        confirmedItems.forEach((item, index) => {
+          const itemAuthoritativeTotal =
+            typeof item.totalPrice === 'number'
+              ? item.totalPrice
+              : Math.round((Number(item.price) || 0) * Math.max(1, Number(item.quantity) || 1));
           waMessage += `*${index + 1}. ${item.productName}*\n`;
           if (item.variantName) waMessage += `   - *Özellik:* ${item.variantName}\n`;
           if (item.width && item.height) waMessage += `   - *Ölçü:* ${item.width} × ${item.height} cm\n`;
           waMessage += `   - *Adet:* ${item.quantity}\n`;
-          waMessage += `   - *Fiyat:* ${getItemPrice(item)} TL\n`;
+          waMessage += `   - *Fiyat:* ${itemAuthoritativeTotal} TL\n`;
           if (item.fileUrl) waMessage += `   - *Tasarım Dosyası:* ${item.fileUrl}\n`;
           if (item.note) waMessage += `   - *Not:* ${item.note}\n`;
           waMessage += `\n`;
         });
-        
+        if (confirmedShipping > 0) waMessage += `🚚 *Kargo:* ${confirmedShipping} TL\n`;
+        else waMessage += `🚚 *Kargo:* Ücretsiz (0 TL)\n`;
+        if (confirmedDiscount > 0) waMessage += `🏷️ *Kupon İndirimi:* -${confirmedDiscount} TL\n`;
+        if (confirmedPointsDisc > 0) waMessage += `🎁 *Puan İndirimi:* -${confirmedPointsDisc} TL\n`;
         waMessage += `💰 *Toplam Tutar:* *${newOrder.totalAmount} TL*\n\n`;
         waMessage += `📱 Lütfen bu siparişi onaylayıp tasarım ve üretime başlayın. Teşekkürler!`;
       }
@@ -1778,6 +2022,33 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
       localStorage.setItem('alaa_active_dashboard_tab', 'orders');
       window.dispatchEvent(new Event('order-placed'));
       window.dispatchEvent(new Event('alaa-user-changed'));
+      triggerActionPopup({
+        category: 'order',
+        title: isAr ? 'تم تأكيد طلبك بنجاح!' : 'Siparişiniz Başarıyla Alındı!',
+        message: isAr
+          ? 'تم تسجيل طلبك في نظام علاء ريكلام وسيتواصل معك فريقنا للبدء بالتنفيذ.'
+          : 'Siparişiniz Alaa Reklam sistemine başarıyla kaydedildi. Ekibimiz en kısa sürede sizinle iletişime geçecektir.',
+        details: [
+          {
+            label: isAr ? 'رقم الطلب' : 'Sipariş No',
+            value: String(newOrder.id || ''),
+          },
+          {
+            label: isAr ? 'الإجمالي النهائي' : 'Toplam Tutar',
+            value: `${newOrder.totalAmount} TL`,
+          },
+          {
+            label: isAr ? 'طريقة الدفع' : 'Ödeme Yöntemi',
+            value:
+              paymentMethod === 'bank'
+                ? (isAr ? 'حوالة بنكية محلية' : 'Banka Havalesi / EFT')
+                : paymentMethod === 'card'
+                  ? (isAr ? 'بطاقة ائتمان' : 'Kredi Kartı')
+                  : 'Western Union',
+          },
+        ],
+        confirmLabel: isAr ? 'حسناً، عرض تفاصيل الطلب' : 'Tamam, Siparişi Gör',
+      });
     } catch (postErr) {
       console.error('[POST-ORDER NAVIGATION ERROR] Failed dispatching events:', postErr);
     }
@@ -2389,12 +2660,13 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
                               e.preventDefault();
                               setIsDragOverBank(false);
                               const files = e.dataTransfer.files;
-                              if (files && files.length > 0) {
-                                handleFileDropSimulated(files[0], 'bank');
+                              if (files && files.length > 0 && !isUploadingReceipt) {
+                                void handleReceiptUpload(files[0], 'bank');
                               }
                             }}
                             className={`border-2 border-dashed rounded-2xl p-6 text-center transition cursor-pointer flex flex-col items-center justify-center gap-2 ${isDragOverBank ? 'border-orange-500 bg-orange-50/10' : 'border-zinc-200 bg-zinc-50/20 hover:bg-zinc-50'}`}
                             onClick={() => {
+                              if (isUploadingReceipt) return;
                               const input = document.getElementById('bank_receipt_file') as HTMLInputElement;
                               if (input) input.click();
                             }}
@@ -2402,21 +2674,29 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
                             <input
                               id="bank_receipt_file"
                               type="file"
-                              accept="image/*,application/pdf"
+                              accept={ALLOWED_ATTACHMENT_ACCEPT}
+                              disabled={isUploadingReceipt}
                               className="hidden"
                               onChange={(e) => {
                                 const files = e.target.files;
                                 if (files && files.length > 0) {
-                                  handleFileDropSimulated(files[0], 'bank');
+                                  void handleReceiptUpload(files[0], 'bank');
                                 }
                               }}
                             />
-                            {bankReceiptPreview ? (
+                            {isUploadingReceipt ? (
+                              <div className="flex flex-col items-center gap-2">
+                                <i className="fas fa-spinner fa-spin text-2xl text-orange-600"></i>
+                                <p className="text-xs font-bold text-zinc-700">
+                                  {isAr ? 'جاري رفع الإيصال والتحقق منه...' : 'Dekont yükleniyor ve doğrulanıyor...'}
+                                </p>
+                              </div>
+                            ) : bankReceiptUrl && bankReceiptPreview ? (
                               <div className="flex flex-col items-center gap-2">
                                 <i className="fas fa-check-circle text-3xl text-emerald-600"></i>
                                 <p className="text-xs font-bold text-zinc-800">{bankReceiptName}</p>
                                 <p className="text-[10px] text-emerald-600 font-bold bg-emerald-50 px-2.5 py-0.5 rounded-md border border-emerald-100">
-                                  {isAr ? 'تم رفع الإيصال بنجاح' : 'Dekont başarıyla yüklendi'}
+                                  {isAr ? 'تم رفع الإيصال وحفظه بنجاح' : 'Dekont başarıyla yüklendi'}
                                 </p>
                               </div>
                             ) : (
@@ -2427,12 +2707,17 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
                                     {isAr ? 'قم بسحب وإفلات ملف الإيصال هنا أو انقر للتصفح' : 'Dekont dosyasını sürükleyip bırakın veya seçin'}
                                   </p>
                                   <p className="text-[10px] text-zinc-400 mt-1">
-                                    {isAr ? 'الصيغ المدعومة: PNG, JPG, PDF (بحد أقصى 10MB)' : 'Desteklenen formatlar: PNG, JPG, PDF (Maks 10MB)'}
+                                    {isAr
+                                      ? `الصيغ المدعومة: JPG, PNG, WebP, PDF (بحد أقصى ${MAX_ATTACHMENT_MB}MB)`
+                                      : `Desteklenen formatlar: JPG, PNG, WebP, PDF (Maks ${MAX_ATTACHMENT_MB}MB)`}
                                   </p>
                                 </div>
                               </>
                             )}
                           </div>
+                          {receiptUploadError && (
+                            <p className="text-xs font-bold text-rose-600 mt-1.5">{receiptUploadError}</p>
+                          )}
                         </div>
                       </div>
                     </div>
@@ -2611,13 +2896,13 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
                   )}
                 </div>
 
-                {appliedCoupon && (
+                {appliedCoupon && effectiveDiscountValue > 0 && (
                   <div className="flex justify-between items-center text-orange-600 font-bold">
                     <span className="flex items-center gap-1.5">
                       <i className="fas fa-tag text-[10px]"></i>
                       <span>{isAr ? `كود خصم (${appliedCoupon}):` : `Kupon İndirimi (${appliedCoupon}):`}</span>
                     </span>
-                    <span dir="ltr" className="tabular-nums">-{discountValue} TL</span>
+                    <span dir="ltr" className="tabular-nums">-{effectiveDiscountValue} TL</span>
                   </div>
                 )}
 
@@ -2632,10 +2917,25 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
                 )}
               </div>
 
-              {/* Total Row */}
-              <div className="flex justify-between items-center text-base font-extrabold text-zinc-950 pt-1">
-                <span>{isAr ? 'الإجمالي النهائي:' : 'Ödenecek Toplam:'}</span>
-                <span dir="ltr" className="text-xl text-orange-600 font-extrabold tabular-nums">{finalTotal} TL</span>
+              {/* Total Row (Always Settled in TRY) */}
+              <div className="space-y-1.5 pt-1">
+                <div className="flex justify-between items-center text-base font-extrabold text-zinc-950">
+                  <span>{isAr ? 'الإجمالي النهائي (بالليرة التركية):' : 'Ödenecek Toplam (TRY):'}</span>
+                  <span dir="ltr" className="text-xl text-orange-600 font-extrabold tabular-nums">{finalTotal} TL</span>
+                </div>
+                {currency !== 'TRY' && (
+                  <div className="text-[11px] text-zinc-600 bg-zinc-50 border border-zinc-200/80 rounded-xl px-3 py-2 space-y-0.5 text-start">
+                    <div className="flex justify-between items-center font-bold text-zinc-700">
+                      <span>{isAr ? `المقابل التقريبي (${currency}):` : `Tahmini Karşılık (${currency}):`}</span>
+                      <span dir="ltr" className="tabular-nums">≈ {formatPrice(finalTotal)}</span>
+                    </div>
+                    <p className="text-[10px] text-zinc-500 leading-relaxed">
+                      {isAr
+                        ? 'الأسعار بالعملات الأخرى تقريبية، يتم الدفع بالليرة التركية'
+                        : 'Diğer para birimlerindeki fiyatlar tahminidir, ödeme Türk Lirası (TRY) ile yapılır'}
+                    </p>
+                  </div>
+                )}
               </div>
 
               {/* Coupon input (Collapsible) */}
@@ -2780,7 +3080,7 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
       {isProcessing && (
         <div className="fixed inset-0 z-[999999] bg-zinc-900/40 backdrop-blur-xs flex items-center justify-center">
           <div className="bg-white rounded-2xl p-6 shadow-2xl flex flex-col items-center gap-3 border border-zinc-100">
-            <div className="w-10 h-10 border-4 border-orange-500 border-t-transparent rounded-full animate-spin"></div>
+            <AnimatedOrbitalLoader size={38} className="text-orange-600" />
             <p className="text-xs font-bold text-zinc-700">
               {isAr ? 'جاري معالجة وتأكيد الطلب بأمان...' : 'Siparişiniz güvenle işleniyor...'}
             </p>

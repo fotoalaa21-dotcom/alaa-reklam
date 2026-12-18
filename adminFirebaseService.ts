@@ -5,14 +5,26 @@ import {
   getDoc,
   getDocs,
   deleteDoc,
-  onSnapshot,
   query,
   where,
   writeBatch,
   orderBy,
   limit,
-  updateDoc
+  startAfter,
+  updateDoc,
+  type QueryDocumentSnapshot,
+  type DocumentData
 } from "firebase/firestore";
+import {
+  CACHE_KEYS,
+  CACHE_TTL_MS,
+  readLocalCache,
+  readStaleLocalCache,
+  writeLocalCache,
+  invalidateLocalCache,
+  trackFirestoreRead,
+  type FirestoreFetchStatus,
+} from "./utils/firestoreReadTracker";
 import {
   GoogleAuthProvider,
   signInWithPopup,
@@ -32,7 +44,8 @@ import {
   broadcastPortfolioUpdatedLocally,
   broadcastCategoryOverridesUpdatedLocally,
   broadcastStoreReviewsUpdatedLocally,
-  StoredProductReview
+  StoredProductReview,
+  applyOrderUpdateToLocalCaches
 } from "./firebaseService";
 import {
   User,
@@ -85,25 +98,212 @@ const CATEGORY_OVERRIDES_DOC_ID = "category_overrides_v7";
 
 
 
+// Helper to notify cached admin collection views immediately after a mutation (so edits show live without F5)
+function dispatchCacheInvalidated(cacheKey: string): void {
+  invalidateLocalCache(cacheKey);
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('alaa-admin-cache-invalidated', { detail: { cacheKey } }));
+  }
+}
+
 /**
- * Fetches all users from Firestore
+ * Shared factory: converts a large Admin collection listener into a cached one-time `getDocs` reader
+ * with automatic `localStorage` TTL caching, `?nocache=1` bypass, quota guard, read counter tracking,
+ * instant refresh on mutation (`alaa-admin-cache-invalidated`), and manual force-refresh (`alaa-admin-force-refresh`).
  */
-export async function getUsersFromFirestore(): Promise<User[]> {
-  if (isFirestoreQuotaExhaustedNow()) return [];
+function createCachedAdminCollectionSubscription<T>(opts: {
+  cacheKey: string;
+  ttlMs?: number;
+  sourceLabel: string;
+  pageLabel: string;
+  fetcher: () => Promise<T[]>;
+  fallback?: () => Promise<T[]> | T[];
+  onUpdate: (items: T[]) => void;
+  onError?: (err: { code: string; message: string }) => void;
+}): () => void {
+  let active = true;
+  const ttl = opts.ttlMs ?? CACHE_TTL_MS.ADMIN_COLLECTIONS;
+
+  const load = async (forceRefresh = false) => {
+    const cached = readLocalCache<T[]>(opts.cacheKey, ttl, forceRefresh);
+    if (cached) {
+      if (active) opts.onUpdate(cached);
+      return;
+    }
+
+    if (isFirestoreQuotaExhaustedNow()) {
+      const stale = readStaleLocalCache<T[]>(opts.cacheKey);
+      if (stale) {
+        if (active) opts.onUpdate(stale);
+        return;
+      }
+      if (opts.fallback) {
+        try {
+          const fb = await opts.fallback();
+          if (active) opts.onUpdate(fb);
+          return;
+        } catch (_) {}
+      }
+      if (active) opts.onUpdate([]);
+      return;
+    }
+
+    try {
+      const list = await opts.fetcher();
+      writeLocalCache(opts.cacheKey, list);
+      if (active) opts.onUpdate(list);
+    } catch (error: any) {
+      if (isFirestoreQuotaError(error)) {
+        warnFirestoreQuotaOnce(opts.sourceLabel);
+        const stale = readStaleLocalCache<T[]>(opts.cacheKey);
+        if (stale) {
+          if (active) opts.onUpdate(stale);
+          return;
+        }
+      } else if (!isFirestoreOfflineError(error)) {
+        console.warn(`[Admin Cached Fetch] ${opts.sourceLabel}:`, error?.code || error?.message || error);
+        opts.onError?.({ code: error?.code || 'unknown', message: error?.message || String(error) });
+      }
+      if (opts.fallback) {
+        try {
+          const fb = await opts.fallback();
+          if (active) opts.onUpdate(fb);
+          return;
+        } catch (_) {}
+      }
+      if (active) opts.onUpdate(readStaleLocalCache<T[]>(opts.cacheKey) || []);
+    }
+  };
+
+  void load(false);
+
+  const handleForceRefresh = () => {
+    void load(true);
+  };
+  const handleKeyInvalidated = (e: Event) => {
+    const detail = (e as CustomEvent)?.detail;
+    if (!detail?.cacheKey || detail.cacheKey === opts.cacheKey) {
+      void load(true);
+    }
+  };
+
+  if (typeof window !== 'undefined') {
+    window.addEventListener('alaa-admin-force-refresh', handleForceRefresh);
+    window.addEventListener('alaa-admin-cache-invalidated', handleKeyInvalidated);
+  }
+
+  return () => {
+    active = false;
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('alaa-admin-force-refresh', handleForceRefresh);
+      window.removeEventListener('alaa-admin-cache-invalidated', handleKeyInvalidated);
+    }
+  };
+}
+
+export interface PaginatedUsersResult {
+  users: User[];
+  lastDoc: QueryDocumentSnapshot<DocumentData> | null;
+  hasMore: boolean;
+}
+
+/**
+ * Paginated customer/user loader (20 per page) using limit() + startAfter().
+ */
+export async function getUsersPaginated(
+  pageSize: number = 20,
+  cursorDoc: QueryDocumentSnapshot<DocumentData> | null = null
+): Promise<PaginatedUsersResult> {
+  if (isFirestoreQuotaExhaustedNow()) {
+    warnFirestoreQuotaOnce('users-paginated');
+    return { users: [], lastDoc: cursorDoc, hasMore: false };
+  }
   try {
-    const snapshot = await getDocs(query(collection(db, USERS_COL), limit(120)));
+    const safeLimit = Math.max(1, Math.min(pageSize, 50));
+    const q = cursorDoc
+      ? query(collection(db, USERS_COL), startAfter(cursorDoc), limit(safeLimit))
+      : query(collection(db, USERS_COL), limit(safeLimit));
+    const snapshot = await getDocs(q);
+    trackFirestoreRead(`users paginated (${snapshot.size})`, Math.max(1, snapshot.size), 'admin:users');
     const list: User[] = [];
     snapshot.forEach((docSnap) => {
-      list.push(docSnap.data() as User);
+      const data = docSnap.data() as User;
+      list.push({ ...data, id: data.id || docSnap.id });
     });
-    return list;
-  } catch (error) {
+    const lastVisible = snapshot.docs.length > 0 ? snapshot.docs[snapshot.docs.length - 1] : null;
+    return {
+      users: list,
+      lastDoc: lastVisible,
+      hasMore: snapshot.docs.length === safeLimit,
+    };
+  } catch (error: any) {
+    if (isFirestoreQuotaError(error)) {
+      warnFirestoreQuotaOnce('users-paginated');
+      return { users: [], lastDoc: cursorDoc, hasMore: false };
+    }
+    console.error("Error fetching paginated users:", error);
+    return { users: [], lastDoc: cursorDoc, hasMore: false };
+  }
+}
+
+export interface UsersFetchResult {
+  users: User[];
+  status: FirestoreFetchStatus;
+  quotaExhausted?: boolean;
+  error?: string;
+}
+
+/**
+ * Fetches users from Firestore with a 15-minute localStorage TTL cache (supports ?nocache=1 and limit 20).
+ * Always returns an explicit `status` (`fresh` | `stale` | `failed`) so callers never mistake stale cache for a live refresh.
+ */
+export async function getUsersFromFirestore(
+  forceRefresh = false,
+  maxCount = 20
+): Promise<UsersFetchResult> {
+  const cached = readLocalCache<User[]>(CACHE_KEYS.ADMIN_USERS, CACHE_TTL_MS.ADMIN_USERS, forceRefresh);
+  if (cached) {
+    return { users: cached, status: 'fresh' };
+  }
+
+  if (isFirestoreQuotaExhaustedNow()) {
+    const stale = readStaleLocalCache<User[]>(CACHE_KEYS.ADMIN_USERS);
+    return {
+      users: stale || [],
+      status: stale ? 'stale' : 'failed',
+      quotaExhausted: true,
+    };
+  }
+
+  try {
+    const safeLimit = Math.max(1, Math.min(maxCount, 50));
+    const snapshot = await getDocs(query(collection(db, USERS_COL), limit(safeLimit)));
+    trackFirestoreRead(`users (limit ${safeLimit})`, Math.max(1, snapshot.size), 'admin:users');
+    const list: User[] = [];
+    snapshot.forEach((docSnap) => {
+      const data = docSnap.data() as User;
+      list.push({ ...data, id: data.id || docSnap.id });
+    });
+    writeLocalCache(CACHE_KEYS.ADMIN_USERS, list);
+    return { users: list, status: 'fresh' };
+  } catch (error: any) {
+    const stale = readStaleLocalCache<User[]>(CACHE_KEYS.ADMIN_USERS);
     if (isFirestoreQuotaError(error)) {
       warnFirestoreQuotaOnce('get-users');
-      return [];
+      return {
+        users: stale || [],
+        status: stale ? 'stale' : 'failed',
+        quotaExhausted: true,
+        error: error?.message || String(error),
+      };
     }
     console.error("Error getting users from Firestore:", error);
-    return [];
+    return {
+      users: stale || [],
+      status: 'failed',
+      quotaExhausted: false,
+      error: error?.message || String(error),
+    };
   }
 }
 
@@ -181,6 +381,9 @@ export async function saveOrderToFirestore(order: Order): Promise<void> {
       }
     }
 
+    // Update in-memory and local session caches immediately
+    applyOrderUpdateToLocalCaches(secureOrder.id, secureOrder);
+
     const orderRef = doc(db, ORDERS_COL, secureOrder.id);
     await setDoc(orderRef, cleanUndefined(secureOrder), { merge: true });
   } catch (error) {
@@ -232,34 +435,23 @@ export async function resetFirestoreDemoData(initialUsers: User[], initialOrders
 
 
 /**
- * Real-time listener for all AI chat logs (useful for Admin Dashboard)
+ * Cached one-time reader for AI chat logs (converted from heavy onSnapshot limit(80) -> cached getDocs limit(25))
  */
 export function listenToChatLogs(onUpdate: (logs: any[]) => void) {
-  if (isFirestoreQuotaExhaustedNow()) {
-    onUpdate([]);
-    return () => {};
-  }
-  try {
-    const q = query(collection(db, "chatLogs"), orderBy("updatedAt", "desc"), limit(80));
-    return onSnapshot(q, (snapshot) => {
+  return createCachedAdminCollectionSubscription<any>({
+    cacheKey: CACHE_KEYS.ADMIN_CHAT_LOGS,
+    sourceLabel: 'chatLogs (limit 25)',
+    pageLabel: 'admin:chat_logs',
+    onUpdate,
+    fetcher: async () => {
+      const q = query(collection(db, "chatLogs"), orderBy("updatedAt", "desc"), limit(25));
+      const snapshot = await getDocs(q);
+      trackFirestoreRead('chatLogs (limit 25)', Math.max(1, snapshot.size), 'admin:chat_logs');
       const list: any[] = [];
-      snapshot.forEach((docSnap) => {
-        list.push(docSnap.data());
-      });
-      onUpdate(list.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)));
-    }, (error: any) => {
-      if (isFirestoreQuotaError(error)) {
-        warnFirestoreQuotaOnce('chatLogs');
-      } else if (isFirestoreOfflineError(error)) {
-        console.warn("Real-time chatLogs listener offline warning:", error.message);
-      } else {
-        console.error("Error in real-time chatLogs listener:", error);
-      }
-    });
-  } catch (error) {
-    console.error("Failed to setup chatLogs real-time listener:", error);
-    return () => {};
-  }
+      snapshot.forEach((docSnap) => list.push(docSnap.data()));
+      return list.sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
+    },
+  });
 }
 
 
@@ -303,49 +495,37 @@ export interface ReviewReportRecord {
 
 
 /**
- * Real-time listener for staff moderation of reported reviews.
+ * Cached one-time reader for staff moderation of reported reviews (converted from onSnapshot -> cached getDocs limit(25))
  */
 export function listenToReviewReports(onUpdate: (reports: ReviewReportRecord[]) => void) {
-  if (isFirestoreQuotaExhaustedNow()) {
-    onUpdate([]);
-    return () => {};
-  }
-  try {
-    const q = query(collection(db, 'review_reports'), limit(60));
-    return onSnapshot(
-      q,
-      (snapshot) => {
-        const list: ReviewReportRecord[] = [];
-        snapshot.forEach((docSnap) => {
-          const data = docSnap.data() as any;
-          list.push({
-            id: docSnap.id,
-            reviewId: data.reviewId || '',
-            productId: data.productId || '',
-            reviewerName: data.reviewerName || '',
-            reviewSnippet: data.reviewSnippet || '',
-            reason: data.reason || 'other',
-            details: data.details || '',
-            reporterUid: data.reporterUid || null,
-            status: data.status || 'open',
-            createdAt: data.createdAt || '',
-          });
+  return createCachedAdminCollectionSubscription<ReviewReportRecord>({
+    cacheKey: CACHE_KEYS.ADMIN_REVIEW_REPORTS,
+    sourceLabel: 'review_reports (limit 25)',
+    pageLabel: 'admin:reviews',
+    onUpdate,
+    fetcher: async () => {
+      const q = query(collection(db, 'review_reports'), limit(25));
+      const snapshot = await getDocs(q);
+      trackFirestoreRead('review_reports (limit 25)', Math.max(1, snapshot.size), 'admin:reviews');
+      const list: ReviewReportRecord[] = [];
+      snapshot.forEach((docSnap) => {
+        const data = docSnap.data() as any;
+        list.push({
+          id: docSnap.id,
+          reviewId: data.reviewId || '',
+          productId: data.productId || '',
+          reviewerName: data.reviewerName || '',
+          reviewSnippet: data.reviewSnippet || '',
+          reason: data.reason || 'other',
+          details: data.details || '',
+          reporterUid: data.reporterUid || null,
+          status: data.status || 'open',
+          createdAt: data.createdAt || '',
         });
-        list.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
-        onUpdate(list);
-      },
-      (err) => {
-        if (isFirestoreQuotaError(err)) {
-          warnFirestoreQuotaOnce('review-reports');
-          onUpdate([]);
-          return;
-        }
-        console.warn('Review reports listener warning:', err?.message || err);
-      }
-    );
-  } catch {
-    return () => {};
-  }
+      });
+      return list.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+    },
+  });
 }
 
 
@@ -354,6 +534,7 @@ export async function updateReviewReportStatus(
   status: 'reviewed' | 'dismissed' | 'removed'
 ): Promise<void> {
   await updateDoc(doc(db, 'review_reports', reportId), { status });
+  dispatchCacheInvalidated(CACHE_KEYS.ADMIN_REVIEW_REPORTS);
 }
 
 
@@ -398,42 +579,28 @@ export async function saveStoreReviewByAdmin(review: StoredProductReview): Promi
 
 
 /**
- * Listens to ALL support messages (for store admin).
+ * Cached bounded reader for support messages (converted from onSnapshot limit(80) -> cached getDocs limit(30))
  */
 export function listenToAllSupportMessages(
   onUpdate: (msgs: SupportMessage[]) => void,
   onError?: (err: { code: string; message: string }) => void
 ) {
-  if (isFirestoreQuotaExhaustedNow()) {
-    onUpdate([]);
-    return () => {};
-  }
-  try {
-    const q = query(collection(db, "support_messages"), limit(80));
-    return onSnapshot(q, (snapshot) => {
+  return createCachedAdminCollectionSubscription<SupportMessage>({
+    cacheKey: 'alaa_cache_admin_support_messages_v1',
+    ttlMs: 5 * 60 * 1000,
+    sourceLabel: 'support_messages (limit 30)',
+    pageLabel: 'admin:messages',
+    onUpdate,
+    onError,
+    fetcher: async () => {
+      const q = query(collection(db, "support_messages"), limit(30));
+      const snapshot = await getDocs(q);
+      trackFirestoreRead('support_messages (limit 30)', Math.max(1, snapshot.size), 'admin:messages');
       const list: SupportMessage[] = [];
-      snapshot.forEach((docSnap) => {
-        list.push(docSnap.data() as SupportMessage);
-      });
-      // Sort oldest first
-      onUpdate(list.sort((a, b) => (a.timestamp || '').localeCompare(b.timestamp || '')));
-    }, (error: any) => {
-      if (isFirestoreQuotaError(error)) {
-        warnFirestoreQuotaOnce('admin-support-messages');
-        return;
-      }
-      if (isFirestoreOfflineError(error)) {
-        console.warn("All support messages listener offline warning:", error.message);
-        return;
-      }
-      console.error("Error listening to all support messages:", error);
-      onError?.({ code: error?.code || 'unknown', message: error?.message || String(error) });
-    });
-  } catch (error: any) {
-    console.error("Failed to setup all support messages listener:", error);
-    onError?.({ code: error?.code || 'unknown', message: error?.message || String(error) });
-    return () => {};
-  }
+      snapshot.forEach((docSnap) => list.push(docSnap.data() as SupportMessage));
+      return list.sort((a, b) => (a.timestamp || '').localeCompare(b.timestamp || ''));
+    },
+  });
 }
 
 
@@ -454,7 +621,6 @@ export async function signInWithGoogleForSheets(): Promise<{ user: User; accessT
   try {
     const provider = new GoogleAuthProvider();
     provider.addScope("https://www.googleapis.com/auth/spreadsheets");
-    provider.addScope("https://www.googleapis.com/auth/drive");
     provider.addScope("https://www.googleapis.com/auth/drive.file");
     const userCredential = await signInWithPopup(auth, provider);
     const credential = GoogleAuthProvider.credentialFromResult(userCredential);
@@ -594,6 +760,7 @@ export async function deleteProductFromFirestore(productId: string): Promise<voi
     const productRef = doc(db, "products", productId);
     await deleteDoc(productRef);
     notifyLocalProductRemoved(productId);
+    invalidateLocalCache(CACHE_KEYS.SUPPLIER_COSTS);
   } catch (error) {
     console.error("Error deleting product from Firestore:", error);
     throw error;
@@ -606,7 +773,7 @@ export async function deleteProductFromFirestore(productId: string): Promise<voi
  */
 export async function deleteCategoryProductsFromFirestore(catId: number): Promise<number> {
   try {
-    const q = query(collection(db, "products"), where("catId", "==", catId));
+    const q = query(collection(db, "products"), where("catId", "==", catId), limit(250));
     const snapshot = await getDocs(q);
     if (snapshot.empty) return 0;
     const batch = writeBatch(db);
@@ -616,6 +783,7 @@ export async function deleteCategoryProductsFromFirestore(catId: number): Promis
       count++;
     });
     await batch.commit();
+    invalidateLocalCache(CACHE_KEYS.SUPPLIER_COSTS);
     return count;
   } catch (error) {
     console.error(`Error deleting products for category ${catId} from Firestore:`, error);
@@ -625,12 +793,13 @@ export async function deleteCategoryProductsFromFirestore(catId: number): Promis
 
 
 /**
- * Saves a new activity log entry to Firestore.
+ * Saves a new activity log entry to Firestore and invalidates local cache.
  */
 export async function saveActivityLogToFirestore(log: ActivityLog): Promise<void> {
   try {
     const logRef = doc(db, ACTIVITY_LOGS_COL, log.id);
     await setDoc(logRef, cleanUndefined(log));
+    dispatchCacheInvalidated(CACHE_KEYS.ADMIN_ACTIVITY_LOGS);
   } catch (error) {
     console.error("Error saving activity log to Firestore:", error);
     throw error;
@@ -639,36 +808,23 @@ export async function saveActivityLogToFirestore(log: ActivityLog): Promise<void
 
 
 /**
- * Real-time listener for the activity logs collection.
- * Sorts logs descending by timestamp.
+ * Cached one-time reader for activity logs (converted from onSnapshot limit(80) -> cached getDocs limit(30))
  */
 export function listenToActivityLogs(onUpdate: (logs: ActivityLog[]) => void) {
-  if (isFirestoreQuotaExhaustedNow()) {
-    onUpdate([]);
-    return () => {};
-  }
-  try {
-    const q = query(collection(db, ACTIVITY_LOGS_COL), orderBy("timestamp", "desc"), limit(80));
-    return onSnapshot(q, (snapshot) => {
+  return createCachedAdminCollectionSubscription<ActivityLog>({
+    cacheKey: CACHE_KEYS.ADMIN_ACTIVITY_LOGS,
+    sourceLabel: 'activity_logs (limit 30)',
+    pageLabel: 'admin:activity_logs',
+    onUpdate,
+    fetcher: async () => {
+      const q = query(collection(db, ACTIVITY_LOGS_COL), orderBy("timestamp", "desc"), limit(30));
+      const snapshot = await getDocs(q);
+      trackFirestoreRead('activity_logs (limit 30)', Math.max(1, snapshot.size), 'admin:activity_logs');
       const list: ActivityLog[] = [];
-      snapshot.forEach((docSnap) => {
-        list.push(docSnap.data() as ActivityLog);
-      });
-      // Sort logs descending by timestamp (newest first)
-      onUpdate(list.sort((a, b) => b.timestamp.localeCompare(a.timestamp)));
-    }, (error: any) => {
-      if (isFirestoreQuotaError(error)) {
-        warnFirestoreQuotaOnce('activity-logs');
-      } else if (isFirestoreOfflineError(error)) {
-        console.warn("Activity logs listener offline warning:", error.message);
-      } else {
-        console.error("Error in activity logs snapshot listener:", error);
-      }
-    });
-  } catch (error) {
-    console.error("Failed to setup activity logs real-time listener:", error);
-    return () => {};
-  }
+      snapshot.forEach((docSnap) => list.push(docSnap.data() as ActivityLog));
+      return list.sort((a, b) => (b.timestamp || '').localeCompare(a.timestamp || ''));
+    },
+  });
 }
 
 
@@ -679,6 +835,7 @@ export async function saveOrderAuditLogToFirestore(auditLog: OrderAuditLog): Pro
   try {
     const logRef = doc(db, ORDER_AUDIT_LOGS_COL, auditLog.id);
     await setDoc(logRef, cleanUndefined(auditLog));
+    dispatchCacheInvalidated(CACHE_KEYS.ADMIN_ORDER_AUDIT_LOGS);
   } catch (error) {
     console.error("Error saving order audit log to Firestore:", error);
   }
@@ -686,45 +843,34 @@ export async function saveOrderAuditLogToFirestore(auditLog: OrderAuditLog): Pro
 
 
 /**
- * Real-time listener for the order audit logs collection.
+ * Cached one-time reader for order audit logs (converted from onSnapshot limit(80) -> cached getDocs limit(30))
  */
 export function listenToOrderAuditLogs(onUpdate: (logs: OrderAuditLog[]) => void) {
-  if (isFirestoreQuotaExhaustedNow()) {
-    onUpdate([]);
-    return () => {};
-  }
-  try {
-    const q = query(collection(db, ORDER_AUDIT_LOGS_COL), orderBy("timestamp", "desc"), limit(80));
-    return onSnapshot(q, (snapshot) => {
+  return createCachedAdminCollectionSubscription<OrderAuditLog>({
+    cacheKey: CACHE_KEYS.ADMIN_ORDER_AUDIT_LOGS,
+    sourceLabel: 'order_audit_logs (limit 30)',
+    pageLabel: 'admin:orders',
+    onUpdate,
+    fetcher: async () => {
+      const q = query(collection(db, ORDER_AUDIT_LOGS_COL), orderBy("timestamp", "desc"), limit(30));
+      const snapshot = await getDocs(q);
+      trackFirestoreRead('order_audit_logs (limit 30)', Math.max(1, snapshot.size), 'admin:orders');
       const list: OrderAuditLog[] = [];
-      snapshot.forEach((docSnap) => {
-        list.push(docSnap.data() as OrderAuditLog);
-      });
-      onUpdate(list.sort((a, b) => b.timestamp.localeCompare(a.timestamp)));
-    }, (error: any) => {
-      if (isFirestoreQuotaError(error)) {
-        warnFirestoreQuotaOnce('order-audit-logs');
-        onUpdate([]);
-      } else if (isFirestoreOfflineError(error)) {
-        console.warn("Order audit logs listener offline warning:", error.message);
-      } else {
-        console.error("Error in order audit logs snapshot listener:", error);
-      }
-    });
-  } catch (error) {
-    console.error("Failed to setup order audit logs real-time listener:", error);
-    return () => {};
-  }
+      snapshot.forEach((docSnap) => list.push(docSnap.data() as OrderAuditLog));
+      return list.sort((a, b) => (b.timestamp || '').localeCompare(a.timestamp || ''));
+    },
+  });
 }
 
 
 /**
- * Saves or updates a coupon in Firestore.
+ * Saves or updates a coupon in Firestore and invalidates coupons cache immediately.
  */
 export async function saveCouponToFirestore(coupon: Coupon): Promise<void> {
   try {
     const docRef = doc(db, COUPONS_COL, coupon.id);
     await setDoc(docRef, cleanUndefined(coupon), { merge: true });
+    dispatchCacheInvalidated(CACHE_KEYS.ADMIN_COUPONS);
   } catch (error) {
     console.error("Error saving coupon to Firestore:", error);
     throw error;
@@ -733,54 +879,44 @@ export async function saveCouponToFirestore(coupon: Coupon): Promise<void> {
 
 
 /**
- * Real-time listener for coupons collection (falls back to public API endpoint for non-staff/guests).
+ * Cached one-time reader for coupons collection (converted from onSnapshot -> cached getDocs limit(30))
  */
 export function listenToCoupons(onUpdate: (coupons: Coupon[]) => void) {
-  if (isFirestoreQuotaExhaustedNow()) {
-    fetch('/api/coupons/public')
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        onUpdate(Array.isArray(data?.coupons) ? (data.coupons as Coupon[]) : []);
-      })
-      .catch(() => onUpdate([]));
-    return () => {};
-  }
-  try {
-    const q = query(collection(db, COUPONS_COL), limit(60));
-    return onSnapshot(q, (snapshot) => {
+  return createCachedAdminCollectionSubscription<Coupon>({
+    cacheKey: CACHE_KEYS.ADMIN_COUPONS,
+    sourceLabel: 'coupons (limit 30)',
+    pageLabel: 'admin:coupons',
+    onUpdate,
+    fetcher: async () => {
+      const q = query(collection(db, COUPONS_COL), limit(30));
+      const snapshot = await getDocs(q);
+      trackFirestoreRead('coupons (limit 30)', Math.max(1, snapshot.size), 'admin:coupons');
       const list: Coupon[] = [];
-      snapshot.forEach((docSnap) => {
-        list.push(docSnap.data() as Coupon);
-      });
-      onUpdate(list);
-    }, async (error: any) => {
-      if (isFirestoreQuotaError(error)) {
-        warnFirestoreQuotaOnce('coupons');
-      }
+      snapshot.forEach((docSnap) => list.push(docSnap.data() as Coupon));
+      return list;
+    },
+    fallback: async () => {
       try {
         const res = await fetch('/api/coupons/public');
         if (res.ok) {
           const data = await res.json();
-          if (Array.isArray(data.coupons)) {
-            onUpdate(data.coupons as Coupon[]);
-          }
+          if (Array.isArray(data?.coupons)) return data.coupons as Coupon[];
         }
       } catch (_) {}
-    });
-  } catch (error) {
-    console.error("Failed to setup coupons real-time listener:", error);
-    return () => {};
-  }
+      return [];
+    },
+  });
 }
 
 
 /**
- * Deletes a coupon from Firestore.
+ * Deletes a coupon from Firestore and invalidates coupons cache immediately.
  */
 export async function deleteCouponFromFirestore(couponId: string): Promise<void> {
   try {
     const docRef = doc(db, COUPONS_COL, couponId);
     await deleteDoc(docRef);
+    dispatchCacheInvalidated(CACHE_KEYS.ADMIN_COUPONS);
   } catch (error) {
     console.error("Error deleting coupon from Firestore:", error);
     throw error;
@@ -793,7 +929,7 @@ export async function deleteCouponFromFirestore(couponId: string): Promise<void>
  */
 export async function getPortfolioFromFirestore(): Promise<PortfolioItem[]> {
   try {
-    const snapshot = await getDocs(collection(db, PORTFOLIO_COL));
+    const snapshot = await getDocs(query(collection(db, PORTFOLIO_COL), limit(100)));
     const items: PortfolioItem[] = [];
     snapshot.forEach((docSnap) => {
       items.push(docSnap.data() as PortfolioItem);
@@ -813,6 +949,7 @@ export async function savePortfolioItemToFirestore(item: PortfolioItem): Promise
   try {
     const docRef = doc(db, PORTFOLIO_COL, item.id);
     await setDoc(docRef, cleanUndefined(item), { merge: true });
+    invalidateLocalCache(CACHE_KEYS.ADMIN_PORTFOLIO);
     try {
       const raw = typeof localStorage !== 'undefined' ? localStorage.getItem('alaa_portfolio_items_cache_v1') : null;
       const current: PortfolioItem[] = raw ? JSON.parse(raw) : [];
@@ -836,6 +973,7 @@ export async function deletePortfolioItemFromFirestore(itemId: string): Promise<
   try {
     const docRef = doc(db, PORTFOLIO_COL, itemId);
     await deleteDoc(docRef);
+    invalidateLocalCache(CACHE_KEYS.ADMIN_PORTFOLIO);
     try {
       const raw = typeof localStorage !== 'undefined' ? localStorage.getItem('alaa_portfolio_items_cache_v1') : null;
       const current: PortfolioItem[] = raw ? JSON.parse(raw) : [];
@@ -851,109 +989,71 @@ export async function deletePortfolioItemFromFirestore(itemId: string): Promise<
 
 
 /**
- * Real-time listener for customer search logs
+ * Cached one-time reader for customer search logs (converted from onSnapshot limit(80) -> cached getDocs limit(30))
  */
 export function listenToSearchLogs(onUpdate: (logs: SearchLogItem[]) => void) {
-  if (isFirestoreQuotaExhaustedNow()) {
+  const localFallback = (): SearchLogItem[] => {
     try {
-      const localLogsRaw = localStorage.getItem('alaa_search_analytics_logs') || '[]';
-      onUpdate(JSON.parse(localLogsRaw));
+      return JSON.parse(localStorage.getItem('alaa_search_analytics_logs') || '[]');
     } catch {
-      onUpdate([]);
+      return [];
     }
-    return () => {};
-  }
-  try {
-    const q = query(collection(db, SEARCH_LOGS_COL), orderBy("timestamp", "desc"), limit(80));
-    return onSnapshot(q, (snapshot) => {
+  };
+  return createCachedAdminCollectionSubscription<SearchLogItem>({
+    cacheKey: CACHE_KEYS.ADMIN_SEARCH_LOGS,
+    sourceLabel: 'search_logs (limit 30)',
+    pageLabel: 'admin:analytics',
+    onUpdate,
+    fallback: localFallback,
+    fetcher: async () => {
+      const q = query(collection(db, SEARCH_LOGS_COL), orderBy("timestamp", "desc"), limit(30));
+      const snapshot = await getDocs(q);
+      trackFirestoreRead('search_logs (limit 30)', Math.max(1, snapshot.size), 'admin:analytics');
       const list: SearchLogItem[] = [];
-      snapshot.forEach((docSnap) => {
-        list.push(docSnap.data() as SearchLogItem);
-      });
+      snapshot.forEach((docSnap) => list.push(docSnap.data() as SearchLogItem));
       list.sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
-      
-      if (list.length === 0) {
-        try {
-          const localLogsRaw = localStorage.getItem('alaa_search_analytics_logs') || '[]';
-          onUpdate(JSON.parse(localLogsRaw));
-        } catch (e) {
-          onUpdate([]);
-        }
-      } else {
-        onUpdate(list);
-      }
-    }, (error: any) => {
-      if (isFirestoreQuotaError(error)) {
-        warnFirestoreQuotaOnce('search-logs');
-      } else {
-        console.warn("Error in search logs snapshot listener, fallback to local storage:", error);
-      }
-      try {
-        const localLogsRaw = localStorage.getItem('alaa_search_analytics_logs') || '[]';
-        onUpdate(JSON.parse(localLogsRaw));
-      } catch (e) {
-        onUpdate([]);
-      }
-    });
-  } catch (error) {
-    console.error("Failed to setup search logs listener:", error);
-    try {
-      const localLogsRaw = localStorage.getItem('alaa_search_analytics_logs') || '[]';
-      onUpdate(JSON.parse(localLogsRaw));
-    } catch (e) {
-      onUpdate([]);
-    }
-    return () => {};
-  }
+      return list.length > 0 ? list : localFallback();
+    },
+  });
 }
 
 
 /**
- * Real-time listener for all complaints (Admin)
+ * Cached one-time reader for all complaints (converted from onSnapshot limit(80) -> cached getDocs limit(25))
  */
 export function listenToAllComplaints(
   callback: (complaints: Complaint[]) => void,
   onError?: (err: { code: string; message: string }) => void
 ) {
-  if (isFirestoreQuotaExhaustedNow()) {
-    callback([]);
-    return () => {};
-  }
-  try {
-    const q = query(collection(db, COMPLAINTS_COL), limit(80));
-    return onSnapshot(q, (snapshot) => {
+  return createCachedAdminCollectionSubscription<Complaint>({
+    cacheKey: CACHE_KEYS.ADMIN_COMPLAINTS,
+    sourceLabel: 'complaints (limit 25)',
+    pageLabel: 'admin:complaints',
+    onUpdate: callback,
+    onError,
+    fetcher: async () => {
+      const q = query(collection(db, COMPLAINTS_COL), limit(25));
+      const snapshot = await getDocs(q);
+      trackFirestoreRead('complaints (limit 25)', Math.max(1, snapshot.size), 'admin:complaints');
       const list: Complaint[] = [];
       snapshot.forEach((docSnap) => {
         const data = docSnap.data() as Complaint;
-        if (data) {
-          list.push(data);
-        }
+        if (data) list.push(data);
       });
-      list.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-      callback(list);
-    }, (error: any) => {
-      if (isFirestoreQuotaError(error)) {
-        warnFirestoreQuotaOnce('admin-complaints');
-        return;
-      }
-      console.warn("Error listening to all complaints:", error);
-      onError?.({ code: error?.code || 'unknown', message: error?.message || String(error) });
-    });
-  } catch (err: any) {
-    console.error("Error setting up all complaints listener:", err);
-    onError?.({ code: err?.code || 'unknown', message: err?.message || String(err) });
-    return () => {};
-  }
+      return list.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+    },
+  });
 }
 
 
 /**
- * Updates complaint status or admin reply in Firestore
+ * Updates complaint status or admin reply in Firestore and invalidates complaints cache immediately.
  */
 export async function updateComplaintInFirestore(id: string, updates: Partial<Complaint>): Promise<void> {
   try {
     const compRef = doc(db, COMPLAINTS_COL, id);
     await setDoc(compRef, cleanUndefined(updates), { merge: true });
+    dispatchCacheInvalidated(CACHE_KEYS.ADMIN_COMPLAINTS);
   } catch (error) {
     console.error("Error updating complaint in Firestore:", error);
     throw error;
@@ -962,12 +1062,13 @@ export async function updateComplaintInFirestore(id: string, updates: Partial<Co
 
 
 /**
- * Deletes a complaint from Firestore
+ * Deletes a complaint from Firestore and invalidates complaints cache immediately.
  */
 export async function deleteComplaintFromFirestore(id: string): Promise<void> {
   try {
     const compRef = doc(db, COMPLAINTS_COL, id);
     await deleteDoc(compRef);
+    dispatchCacheInvalidated(CACHE_KEYS.ADMIN_COMPLAINTS);
   } catch (error) {
     console.error("Error deleting complaint from Firestore:", error);
     throw error;
@@ -976,12 +1077,13 @@ export async function deleteComplaintFromFirestore(id: string): Promise<void> {
 
 
 /**
- * Deletes a contact message from Firestore
+ * Deletes a contact message from Firestore and invalidates cache immediately.
  */
 export async function deleteContactMessageFromFirestore(id: string): Promise<void> {
   try {
     const docRef = doc(db, CONTACT_MESSAGES_COL, id);
     await deleteDoc(docRef);
+    dispatchCacheInvalidated(CACHE_KEYS.ADMIN_CONTACT_MESSAGES);
     try {
       const local: ContactMessage[] = JSON.parse(localStorage.getItem('alaa_contact_messages') || '[]');
       localStorage.setItem('alaa_contact_messages', JSON.stringify(local.filter(m => m.id !== id)));
@@ -994,12 +1096,13 @@ export async function deleteContactMessageFromFirestore(id: string): Promise<voi
 
 
 /**
- * Updates a contact message (e.g. status) in Firestore
+ * Updates a contact message (e.g. status) in Firestore and invalidates cache immediately.
  */
 export async function updateContactMessageInFirestore(id: string, updates: Partial<ContactMessage>): Promise<void> {
   try {
     const docRef = doc(db, CONTACT_MESSAGES_COL, id);
     await setDoc(docRef, cleanUndefined(updates), { merge: true });
+    dispatchCacheInvalidated(CACHE_KEYS.ADMIN_CONTACT_MESSAGES);
     try {
       const local: ContactMessage[] = JSON.parse(localStorage.getItem('alaa_contact_messages') || '[]');
       const idx = local.findIndex(m => m.id === id);
@@ -1016,12 +1119,13 @@ export async function updateContactMessageInFirestore(id: string, updates: Parti
 
 
 /**
- * Deletes a support message from Firestore
+ * Deletes a support message from Firestore and invalidates cache immediately.
  */
 export async function deleteSupportMessageFromFirestore(id: string): Promise<void> {
   try {
     const docRef = doc(db, "support_messages", id);
     await deleteDoc(docRef);
+    dispatchCacheInvalidated('alaa_cache_admin_support_messages_v1');
   } catch (error) {
     console.error("Error deleting support message from Firestore:", error);
     throw error;
@@ -1054,6 +1158,16 @@ export async function batchDeleteInboxItems(items: Array<{ id: string; type: 'co
         localStorage.setItem('alaa_contact_messages', JSON.stringify(local.filter(m => !contactIds.has(m.id))));
       }
     } catch (_) {}
+
+    if (items.some((i) => i.type === 'contact')) {
+      dispatchCacheInvalidated(CACHE_KEYS.ADMIN_CONTACT_MESSAGES);
+    }
+    if (items.some((i) => i.type === 'complaint')) {
+      dispatchCacheInvalidated(CACHE_KEYS.ADMIN_COMPLAINTS);
+    }
+    if (items.some((i) => i.type === 'support')) {
+      dispatchCacheInvalidated('alaa_cache_admin_support_messages_v1');
+    }
 
     return deletedCount;
   } catch (error) {
@@ -1106,42 +1220,31 @@ export async function saveSiteConfigToFirestore(config: SiteConfig): Promise<voi
 
 
 /**
- * Real-time listener for employees / role management
+ * Cached one-time reader for employees / role management (converted from onSnapshot -> cached getDocs limit(30))
  */
 export function listenToEmployees(callback: (employees: Employee[]) => void) {
-  if (isFirestoreQuotaExhaustedNow()) {
-    callback([]);
-    return () => {};
-  }
-  try {
-    const q = query(collection(db, EMPLOYEES_COL), limit(60));
-    return onSnapshot(q, (snapshot) => {
+  return createCachedAdminCollectionSubscription<Employee>({
+    cacheKey: CACHE_KEYS.ADMIN_EMPLOYEES,
+    sourceLabel: 'employees (limit 30)',
+    pageLabel: 'admin:employees',
+    onUpdate: callback,
+    fetcher: async () => {
+      const q = query(collection(db, EMPLOYEES_COL), limit(30));
+      const snapshot = await getDocs(q);
+      trackFirestoreRead('employees (limit 30)', Math.max(1, snapshot.size), 'admin:employees');
       const list: Employee[] = [];
       snapshot.forEach((docSnap) => {
         const data = docSnap.data() as Employee;
-        if (data) {
-          list.push({ ...data, id: docSnap.id });
-        }
+        if (data) list.push({ ...data, id: docSnap.id });
       });
-      callback(list);
-    }, (error) => {
-      if (isFirestoreQuotaError(error)) {
-        warnFirestoreQuotaOnce('employees');
-      } else {
-        console.warn("Error listening to employees:", error);
-      }
-      callback([]);
-    });
-  } catch (err) {
-    console.error("Error setting up employees listener:", err);
-    callback([]);
-    return () => {};
-  }
+      return list;
+    },
+  });
 }
 
 
 /**
- * Save or update employee in Firestore
+ * Save or update employee in Firestore and invalidate cache immediately
  */
 export async function saveEmployeeToFirestore(employee: Employee): Promise<void> {
   try {
@@ -1150,6 +1253,7 @@ export async function saveEmployeeToFirestore(employee: Employee): Promise<void>
       ...employee,
       updatedAt: new Date().toISOString()
     }), { merge: true });
+    dispatchCacheInvalidated(CACHE_KEYS.ADMIN_EMPLOYEES);
   } catch (error) {
     console.error("Error saving employee to Firestore:", error);
     throw error;
@@ -1158,12 +1262,13 @@ export async function saveEmployeeToFirestore(employee: Employee): Promise<void>
 
 
 /**
- * Delete employee from Firestore
+ * Delete employee from Firestore and invalidate cache immediately
  */
 export async function deleteEmployeeFromFirestore(id: string): Promise<void> {
   try {
     const empRef = doc(db, EMPLOYEES_COL, id);
     await deleteDoc(empRef);
+    dispatchCacheInvalidated(CACHE_KEYS.ADMIN_EMPLOYEES);
   } catch (error) {
     console.error("Error deleting employee from Firestore:", error);
     throw error;
@@ -1172,18 +1277,26 @@ export async function deleteEmployeeFromFirestore(id: string): Promise<void> {
 
 
 /**
- * Fetches all system logs from Firestore (Admin only)
+ * Fetches system logs from Firestore (Admin only, bounded to 30)
  */
 export async function getSystemLogsFromFirestore(): Promise<SystemLog[]> {
+  if (isFirestoreQuotaExhaustedNow()) {
+    return readStaleLocalCache<SystemLog[]>(CACHE_KEYS.ADMIN_SYSTEM_LOGS) || [];
+  }
   try {
-    const snapshot = await getDocs(collection(db, SYSTEM_LOGS_COL));
+    const snapshot = await getDocs(query(collection(db, SYSTEM_LOGS_COL), orderBy("timestamp", "desc"), limit(30)));
+    trackFirestoreRead('system_logs (limit 30)', Math.max(1, snapshot.size), 'admin:system_logs');
     const list: SystemLog[] = [];
     snapshot.forEach((docSnap) => {
       list.push(docSnap.data() as SystemLog);
     });
     return list.sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
   } catch (error) {
-    console.warn("Error getting system logs from Firestore, fallback to local:", error);
+    if (isFirestoreQuotaError(error)) {
+      warnFirestoreQuotaOnce('system-logs');
+    } else {
+      console.warn("Error getting system logs from Firestore, fallback to local:", error);
+    }
     try {
       const localLogsRaw = localStorage.getItem('alaa_system_logs') || '[]';
       return JSON.parse(localLogsRaw);
@@ -1195,70 +1308,43 @@ export async function getSystemLogsFromFirestore(): Promise<SystemLog[]> {
 
 
 /**
- * Real-time listener for system error logs (For Admin Dashboard)
+ * Cached one-time reader for system error logs (converted from onSnapshot limit(80) -> cached getDocs limit(30))
  */
 export function listenToSystemLogs(onUpdate: (logs: SystemLog[]) => void) {
-  if (isFirestoreQuotaExhaustedNow()) {
+  const localFallback = (): SystemLog[] => {
     try {
-      const localLogsRaw = localStorage.getItem('alaa_system_logs') || '[]';
-      onUpdate(JSON.parse(localLogsRaw));
+      return JSON.parse(localStorage.getItem('alaa_system_logs') || '[]');
     } catch (_) {
-      onUpdate([]);
+      return [];
     }
-    return () => {};
-  }
-  try {
-    const q = query(collection(db, SYSTEM_LOGS_COL), orderBy("timestamp", "desc"), limit(80));
-    return onSnapshot(q, (snapshot) => {
+  };
+  return createCachedAdminCollectionSubscription<SystemLog>({
+    cacheKey: CACHE_KEYS.ADMIN_SYSTEM_LOGS,
+    sourceLabel: 'system_logs (limit 30)',
+    pageLabel: 'admin:system_logs',
+    onUpdate,
+    fallback: localFallback,
+    fetcher: async () => {
+      const q = query(collection(db, SYSTEM_LOGS_COL), orderBy("timestamp", "desc"), limit(30));
+      const snapshot = await getDocs(q);
+      trackFirestoreRead('system_logs (limit 30)', Math.max(1, snapshot.size), 'admin:system_logs');
       const list: SystemLog[] = [];
-      snapshot.forEach((docSnap) => {
-        list.push(docSnap.data() as SystemLog);
-      });
+      snapshot.forEach((docSnap) => list.push(docSnap.data() as SystemLog));
       list.sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
-      
-      if (list.length === 0) {
-        try {
-          const localLogsRaw = localStorage.getItem('alaa_system_logs') || '[]';
-          onUpdate(JSON.parse(localLogsRaw));
-        } catch (_) {
-          onUpdate([]);
-        }
-      } else {
-        onUpdate(list);
-      }
-    }, (error) => {
-      if (isFirestoreQuotaError(error)) {
-        warnFirestoreQuotaOnce('system-logs');
-      } else {
-        console.warn("Error listening to system logs, falling back to local storage:", error);
-      }
-      try {
-        const localLogsRaw = localStorage.getItem('alaa_system_logs') || '[]';
-        onUpdate(JSON.parse(localLogsRaw));
-      } catch (_) {
-        onUpdate([]);
-      }
-    });
-  } catch (err) {
-    console.error("Failed to setup system logs listener:", err);
-    try {
-      const localLogsRaw = localStorage.getItem('alaa_system_logs') || '[]';
-      onUpdate(JSON.parse(localLogsRaw));
-    } catch (_) {
-      onUpdate([]);
-    }
-    return () => {};
-  }
+      return list.length > 0 ? list : localFallback();
+    },
+  });
 }
 
 
 /**
- * Marks a system error log as resolved
+ * Marks a system error log as resolved and invalidates cache immediately
  */
 export async function resolveSystemLogInFirestore(logId: string, resolved: boolean = true): Promise<void> {
   try {
     const logRef = doc(db, SYSTEM_LOGS_COL, logId);
     await setDoc(logRef, { resolved }, { merge: true });
+    dispatchCacheInvalidated(CACHE_KEYS.ADMIN_SYSTEM_LOGS);
     
     // Update local storage too
     try {
@@ -1275,12 +1361,13 @@ export async function resolveSystemLogInFirestore(logId: string, resolved: boole
 
 
 /**
- * Deletes a system error log
+ * Deletes a system error log and invalidates cache immediately
  */
 export async function deleteSystemLogFromFirestore(logId: string): Promise<void> {
   try {
     const logRef = doc(db, SYSTEM_LOGS_COL, logId);
     await deleteDoc(logRef);
+    dispatchCacheInvalidated(CACHE_KEYS.ADMIN_SYSTEM_LOGS);
     
     // Delete from local storage
     try {
@@ -1301,18 +1388,17 @@ export async function deleteSystemLogFromFirestore(logId: string): Promise<void>
  */
 export async function clearResolvedSystemLogs(): Promise<number> {
   try {
-    const snapshot = await getDocs(collection(db, SYSTEM_LOGS_COL));
+    const snapshot = await getDocs(query(collection(db, SYSTEM_LOGS_COL), where("resolved", "==", true), limit(100)));
+    trackFirestoreRead('system_logs (clear resolved)', Math.max(1, snapshot.size), 'admin:system_logs');
     const batch = writeBatch(db);
     let count = 0;
     snapshot.forEach((docSnap) => {
-      const data = docSnap.data() as SystemLog;
-      if (data.resolved) {
-        batch.delete(docSnap.ref);
-        count++;
-      }
+      batch.delete(docSnap.ref);
+      count++;
     });
     if (count > 0) {
       await batch.commit();
+      dispatchCacheInvalidated(CACHE_KEYS.ADMIN_SYSTEM_LOGS);
     }
     
     // Clean local storage
@@ -1332,44 +1418,33 @@ export async function clearResolvedSystemLogs(): Promise<number> {
 
 
 /**
- * 📬 Real-time listener for Contact Messages
+ * 📬 Cached one-time reader for Contact Messages (converted from onSnapshot limit(80) -> cached getDocs limit(25))
  */
 export function listenToContactMessages(
   callback: (messages: ContactMessage[]) => void,
   onError?: (err: { code: string; message: string }) => void
 ) {
-  if (isFirestoreQuotaExhaustedNow()) {
-    callback([]);
-    return () => {};
-  }
-  try {
-    const q = query(collection(db, CONTACT_MESSAGES_COL), orderBy("createdAt", "desc"), limit(80));
-    return onSnapshot(q, (snapshot) => {
+  return createCachedAdminCollectionSubscription<ContactMessage>({
+    cacheKey: CACHE_KEYS.ADMIN_CONTACT_MESSAGES,
+    sourceLabel: 'contact_messages (limit 25)',
+    pageLabel: 'admin:messages',
+    onUpdate: callback,
+    onError,
+    fetcher: async () => {
+      const q = query(collection(db, CONTACT_MESSAGES_COL), orderBy("createdAt", "desc"), limit(25));
+      const snapshot = await getDocs(q);
+      trackFirestoreRead('contact_messages (limit 25)', Math.max(1, snapshot.size), 'admin:messages');
       const msgs: ContactMessage[] = [];
-      snapshot.forEach((d) => {
-        msgs.push({ id: d.id, ...d.data() } as ContactMessage);
-      });
-      // Sort newest first
-      msgs.sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime());
-      callback(msgs);
-    }, (error: any) => {
-      if (isFirestoreQuotaError(error)) {
-        warnFirestoreQuotaOnce('admin-contact-messages');
-        return;
-      }
-      console.error("Error listening to contact messages:", error);
-      onError?.({ code: error?.code || 'unknown', message: error?.message || String(error) });
-    });
-  } catch (err: any) {
-    console.error("Could not listen to contact messages:", err);
-    onError?.({ code: err?.code || 'unknown', message: err?.message || String(err) });
-    return () => {};
-  }
+      snapshot.forEach((d) => msgs.push({ id: d.id, ...d.data() } as ContactMessage));
+      return msgs.sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime());
+    },
+  });
 }
 
 
 /**
- * Real-time listener for admin notification read states stored in Firestore
+ * Cached one-time reader for admin notification read states stored in Firestore
+ * (converted from onSnapshot to cached getDoc with 15-min TTL).
  */
 export function listenToAdminNotificationState(
   uid: string,
@@ -1377,42 +1452,65 @@ export function listenToAdminNotificationState(
   onError?: (err: { code: string; message: string }) => void
 ) {
   if (!uid) return () => {};
-  if (isFirestoreQuotaExhaustedNow()) {
+  let active = true;
+  const cacheKey = `${CACHE_KEYS.ADMIN_NOTIFICATION_STATE}_${uid}`;
+
+  const readFallback = (): string[] => {
+    const stale = readStaleLocalCache<string[]>(cacheKey);
+    if (Array.isArray(stale)) return stale;
     try {
       const local = JSON.parse(localStorage.getItem('alaa_admin_read_notifications') || '[]');
-      onUpdate(Array.isArray(local) ? local : []);
+      return Array.isArray(local) ? local : [];
     } catch (_) {
-      onUpdate([]);
+      return [];
     }
-    return () => {};
-  }
-  try {
-    const ref = doc(db, 'admin_notification_state', uid);
-    return onSnapshot(ref, (snap) => {
-      if (snap.exists()) {
-        const data = snap.data();
-        onUpdate(Array.isArray(data?.readIds) ? data.readIds : []);
-      } else {
-        try {
-          const local = JSON.parse(localStorage.getItem('alaa_admin_read_notifications') || '[]');
-          onUpdate(Array.isArray(local) ? local : []);
-        } catch (_) {
-          onUpdate([]);
-        }
-      }
-    }, (err: any) => {
+  };
+
+  const load = async (forceRefresh = false) => {
+    const freshCached = readLocalCache<string[]>(cacheKey, CACHE_TTL_MS.ADMIN_SINGLE_DOC, forceRefresh);
+    if (freshCached) {
+      if (active) onUpdate(freshCached);
+      return;
+    }
+    if (isFirestoreQuotaExhaustedNow()) {
+      if (active) onUpdate(readFallback());
+      return;
+    }
+    try {
+      const ref = doc(db, 'admin_notification_state', uid);
+      const snap = await getDoc(ref);
+      trackFirestoreRead(`admin_notification_state/${uid} (cached getDoc)`, 1, 'admin:inbox');
+      const ids = snap.exists() && Array.isArray(snap.data()?.readIds)
+        ? (snap.data().readIds as string[])
+        : readFallback();
+      writeLocalCache(cacheKey, ids);
+      if (active) onUpdate(ids);
+    } catch (err: any) {
       if (isFirestoreQuotaError(err)) {
         warnFirestoreQuotaOnce('admin-notification-state');
+        if (active) onUpdate(readFallback());
         return;
       }
-      console.error("Error listening to admin notification state:", err);
+      console.error("Error fetching admin notification state:", err);
       onError?.({ code: err?.code || 'unknown', message: err?.message || String(err) });
-    });
-  } catch (err: any) {
-    console.error("Failed to setup admin notification state listener:", err);
-    onError?.({ code: err?.code || 'unknown', message: err?.message || String(err) });
-    return () => {};
+      if (active) onUpdate(readFallback());
+    }
+  };
+
+  void load(false);
+
+  const handleForceRefresh = () => {
+    void load(true);
+  };
+  if (typeof window !== 'undefined') {
+    window.addEventListener('alaa-admin-force-refresh', handleForceRefresh);
   }
+  return () => {
+    active = false;
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('alaa-admin-force-refresh', handleForceRefresh);
+    }
+  };
 }
 
 
@@ -1422,20 +1520,23 @@ export function listenToAdminNotificationState(
  */
 export async function saveAdminNotificationState(uid: string, readIds: string[]): Promise<void> {
   if (!uid) return;
+  const cappedIds = readIds.slice(-500);
+  const cacheKey = `${CACHE_KEYS.ADMIN_NOTIFICATION_STATE}_${uid}`;
   try {
-    const cappedIds = readIds.slice(-500);
     const ref = doc(db, 'admin_notification_state', uid);
     await setDoc(ref, {
       readIds: cappedIds,
       updatedAt: new Date().toISOString()
     }, { merge: true });
+    writeLocalCache(cacheKey, cappedIds);
     try {
       localStorage.setItem('alaa_admin_read_notifications', JSON.stringify(cappedIds));
     } catch (_) {}
   } catch (err) {
     console.error("Failed to save admin notification state to Firestore:", err);
+    writeLocalCache(cacheKey, cappedIds);
     try {
-      localStorage.setItem('alaa_admin_read_notifications', JSON.stringify(readIds.slice(-500)));
+      localStorage.setItem('alaa_admin_read_notifications', JSON.stringify(cappedIds));
     } catch (_) {}
   }
 }
@@ -1493,7 +1594,7 @@ export async function fetchFullFirestoreBackup(): Promise<Record<string, any>> {
 
   for (const item of collectionsList) {
     try {
-      const snapshot = await getDocs(item.col);
+      const snapshot = await getDocs(query(item.col, limit(500)));
       const docsData: any[] = [];
       snapshot.forEach(docSnap => {
         docsData.push({ id: docSnap.id, ...docSnap.data() });
@@ -1705,19 +1806,41 @@ export async function saveApiVaultToFirestore(vault: ApiVaultConfig): Promise<vo
 }
 
 
+/**
+ * Cached one-time reader for public API vault keys (converted from onSnapshot to cached getDoc with 60-min TTL).
+ */
 export function listenToApiVault(callback: (vault: ApiVaultConfig) => void) {
-  if (isFirestoreQuotaExhaustedNow()) {
+  let active = true;
+
+  const readFallback = (): ApiVaultConfig => {
+    const stale = readStaleLocalCache<ApiVaultConfig>(CACHE_KEYS.PUBLIC_API_VAULT);
+    if (stale) return { ...DEFAULT_API_VAULT_CONFIG, ...stale };
     try {
       const raw = localStorage.getItem('alaa_public_vault');
-      callback(raw ? { ...DEFAULT_API_VAULT_CONFIG, ...JSON.parse(raw) } : DEFAULT_API_VAULT_CONFIG);
+      return raw ? { ...DEFAULT_API_VAULT_CONFIG, ...JSON.parse(raw) } : DEFAULT_API_VAULT_CONFIG;
     } catch {
-      callback(DEFAULT_API_VAULT_CONFIG);
+      return DEFAULT_API_VAULT_CONFIG;
     }
-    return () => {};
-  }
-  try {
-    const docRef = doc(db, 'settings', 'public_keys');
-    return onSnapshot(docRef, (docSnap) => {
+  };
+
+  const load = async (forceRefresh = false) => {
+    const freshCached = readLocalCache<ApiVaultConfig>(
+      CACHE_KEYS.PUBLIC_API_VAULT,
+      CACHE_TTL_MS.SUPPLIER_COSTS,
+      forceRefresh
+    );
+    if (freshCached) {
+      if (active) callback(freshCached);
+      return;
+    }
+    if (isFirestoreQuotaExhaustedNow()) {
+      if (active) callback(readFallback());
+      return;
+    }
+    try {
+      const docRef = doc(db, 'settings', 'public_keys');
+      const docSnap = await getDoc(docRef);
+      trackFirestoreRead('settings/public_keys (cached getDoc)', 1, 'admin:settings');
       if (docSnap.exists()) {
         const pData = docSnap.data() as any;
         const merged: ApiVaultConfig = {
@@ -1754,26 +1877,38 @@ export function listenToApiVault(callback: (vault: ApiVaultConfig) => void) {
           lastUpdated: pData.lastUpdated,
           updatedBy: pData.updatedBy
         };
+        writeLocalCache(CACHE_KEYS.PUBLIC_API_VAULT, merged);
         try {
           localStorage.setItem('alaa_public_vault', JSON.stringify(merged));
         } catch (_) {}
-        callback(merged);
+        if (active) callback(merged);
       } else {
-        callback(DEFAULT_API_VAULT_CONFIG);
+        if (active) callback(DEFAULT_API_VAULT_CONFIG);
       }
-    }, (error) => {
+    } catch (error) {
       if (isFirestoreQuotaError(error)) {
         warnFirestoreQuotaOnce('api-vault');
       } else {
-        console.warn("Error listening to API vault:", error);
+        console.warn("Error fetching API vault:", error);
       }
-      callback(DEFAULT_API_VAULT_CONFIG);
-    });
-  } catch (err) {
-    console.error("Error setting up API vault listener:", err);
-    callback(DEFAULT_API_VAULT_CONFIG);
-    return () => {};
+      if (active) callback(readFallback());
+    }
+  };
+
+  void load(false);
+
+  const handleForceRefresh = () => {
+    void load(true);
+  };
+  if (typeof window !== 'undefined') {
+    window.addEventListener('alaa-admin-force-refresh', handleForceRefresh);
   }
+  return () => {
+    active = false;
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('alaa-admin-force-refresh', handleForceRefresh);
+    }
+  };
 }
 
 
@@ -1900,6 +2035,7 @@ export async function saveSubsiteSyncToFirestore(config: SubsiteSyncConfig): Pro
     updatedBy: auth.currentUser?.email || 'admin'
   };
 
+  writeLocalCache(CACHE_KEYS.ADMIN_SUBSITE_SYNC, payload);
   try {
     localStorage.setItem('alaa_subsite_sync_config', JSON.stringify(payload));
   } catch (_) {}
@@ -1914,21 +2050,41 @@ export async function saveSubsiteSyncToFirestore(config: SubsiteSyncConfig): Pro
 
 
 /**
- * Real-time listener for Subsite Sync Configuration
+ * Cached one-time reader for Subsite Sync Configuration
+ * (converted from onSnapshot to cached getDoc with 15-min TTL).
  */
 export function listenToSubsiteSync(callback: (config: SubsiteSyncConfig) => void): () => void {
-  if (isFirestoreQuotaExhaustedNow()) {
+  let active = true;
+
+  const readFallback = (): SubsiteSyncConfig => {
+    const stale = readStaleLocalCache<SubsiteSyncConfig>(CACHE_KEYS.ADMIN_SUBSITE_SYNC);
+    if (stale) return { ...DEFAULT_SUBSITE_SYNC_CONFIG, ...stale };
     try {
       const saved = localStorage.getItem('alaa_subsite_sync_config');
-      callback(saved ? { ...DEFAULT_SUBSITE_SYNC_CONFIG, ...JSON.parse(saved) } : DEFAULT_SUBSITE_SYNC_CONFIG);
+      return saved ? { ...DEFAULT_SUBSITE_SYNC_CONFIG, ...JSON.parse(saved) } : DEFAULT_SUBSITE_SYNC_CONFIG;
     } catch {
-      callback(DEFAULT_SUBSITE_SYNC_CONFIG);
+      return DEFAULT_SUBSITE_SYNC_CONFIG;
     }
-    return () => {};
-  }
-  try {
-    const docRef = doc(db, 'admin_settings', SUBSITE_SYNC_DOC_ID);
-    return onSnapshot(docRef, (docSnap) => {
+  };
+
+  const load = async (forceRefresh = false) => {
+    const freshCached = readLocalCache<SubsiteSyncConfig>(
+      CACHE_KEYS.ADMIN_SUBSITE_SYNC,
+      CACHE_TTL_MS.ADMIN_SINGLE_DOC,
+      forceRefresh
+    );
+    if (freshCached) {
+      if (active) callback(freshCached);
+      return;
+    }
+    if (isFirestoreQuotaExhaustedNow()) {
+      if (active) callback(readFallback());
+      return;
+    }
+    try {
+      const docRef = doc(db, 'admin_settings', SUBSITE_SYNC_DOC_ID);
+      const docSnap = await getDoc(docRef);
+      trackFirestoreRead(`admin_settings/${SUBSITE_SYNC_DOC_ID} (cached getDoc)`, 1, 'admin:subsite_sync');
       if (docSnap.exists()) {
         const data = docSnap.data() as Partial<SubsiteSyncConfig>;
         const merged: SubsiteSyncConfig = {
@@ -1937,26 +2093,38 @@ export function listenToSubsiteSync(callback: (config: SubsiteSyncConfig) => voi
           allowedOrigins: Array.isArray(data.allowedOrigins) ? data.allowedOrigins : DEFAULT_SUBSITE_SYNC_CONFIG.allowedOrigins,
           subsites: Array.isArray(data.subsites) ? data.subsites : DEFAULT_SUBSITE_SYNC_CONFIG.subsites
         };
+        writeLocalCache(CACHE_KEYS.ADMIN_SUBSITE_SYNC, merged);
         try {
           localStorage.setItem('alaa_subsite_sync_config', JSON.stringify(merged));
         } catch (_) {}
-        callback(merged);
+        if (active) callback(merged);
       } else {
-        callback(DEFAULT_SUBSITE_SYNC_CONFIG);
+        if (active) callback(DEFAULT_SUBSITE_SYNC_CONFIG);
       }
-    }, (error) => {
+    } catch (error) {
       if (isFirestoreQuotaError(error)) {
         warnFirestoreQuotaOnce('subsite-sync');
       } else {
-        console.warn("Error listening to subsite sync config:", error);
+        console.warn("Error fetching subsite sync config:", error);
       }
-      callback(DEFAULT_SUBSITE_SYNC_CONFIG);
-    });
-  } catch (err) {
-    console.error("Error setting up subsite sync listener:", err);
-    callback(DEFAULT_SUBSITE_SYNC_CONFIG);
-    return () => {};
+      if (active) callback(readFallback());
+    }
+  };
+
+  void load(false);
+
+  const handleForceRefresh = () => {
+    void load(true);
+  };
+  if (typeof window !== 'undefined') {
+    window.addEventListener('alaa-admin-force-refresh', handleForceRefresh);
   }
+  return () => {
+    active = false;
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('alaa-admin-force-refresh', handleForceRefresh);
+    }
+  };
 }
 
 
@@ -1976,7 +2144,7 @@ export const MASTER_SAMPLE_PRODUCTS: Product[] = [
     descTr: "400gr kuşe kâğıda mat selofanlı yüksek kaliteli kurumsal kartvizit baskısı. 23 sütun standart test şablonu.",
     expandedDescAr: "احصل على انطباع أول مميز لشركتك مع كروت العمل الفاخرة. تمت معالجتها بطلاء سلفان حراري مات يمنح الملمس ناعماً ومقاوماً للماء والتمزق. مناسبة للشركات والأطباء والمهندسين وأصحاب المحلات.",
     expandedDescTr: "Şirketiniz için prestijli ilk izlenim. Suya ve yıpranmaya dayanıklı ipeksi mat selofan kaplama ile üretilmiştir.",
-    image: "https://images.unsplash.com/photo-1606857521015-7f9fcf423740?auto=format&fit=crop&w=800&q=80",
+    image: "https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/v1796471144/alaa_reklam/catalog/print/prod_kart_mat_lak.jpg",
     pricingMode: "unit",
     price: 450,
     costPriceTRY: 180,
@@ -2124,6 +2292,7 @@ export async function deleteProductsBatchFromFirestore(productIds: string[]): Pr
       await batch.commit();
       deletedCount += chunk.length;
     }
+    invalidateLocalCache(CACHE_KEYS.SUPPLIER_COSTS);
     return deletedCount;
   } catch (error) {
     console.error("Error deleting products batch from Firestore:", error);
@@ -2358,7 +2527,7 @@ const STAFF_ROLES_SET = new Set([
 async function getProtectedStaffIdentifiersClient(): Promise<Set<string>> {
   const ids = new Set<string>(['fotoalaa21@gmail.com']);
   try {
-    const empSnap = await getDocs(collection(db, 'employees'));
+    const empSnap = await getDocs(query(collection(db, 'employees'), limit(100)));
     empSnap.forEach((d) => {
       const data = d.data() || {};
       if (data.email) ids.add(String(data.email).toLowerCase().trim());

@@ -1,0 +1,41 @@
+{
+  "checkedAt": "2026-12-16T02:10:33.718Z",
+  "totalProducts": 477,
+  "integrityPassed": true,
+  "immutableViolations": [],
+  "spacingFixesCount": 4,
+  "spacingFixes": [
+    {
+      "sku": "PRO-OPN",
+      "field": "nameAr",
+      "before": "فتاحة زجاجات مغناطيسية دائرية ترويجية  (100 قطعة)",
+      "after": "فتاحة زجاجات مغناطيسية دائرية ترويجية (100 قطعة)"
+    },
+    {
+      "sku": "PRO-OPN",
+      "field": "nameTr",
+      "before": "Promosyon Yuvarlak Magnetli Açacak  (100 Adet)",
+      "after": "Promosyon Yuvarlak Magnetli Açacak (100 Adet)"
+    },
+    {
+      "sku": "AYVG",
+      "field": "nameAr",
+      "before": "كرت فيزيت الحفر البارز الملكي ختم ذهبي مع  (كبس غوفره) وجه واحد (1000 كرت)",
+      "after": "كرت فيزيت الحفر البارز الملكي ختم ذهبي مع كبس غوفره وجه واحد (1000 كرت)"
+    },
+    {
+      "sku": "AY / AYV",
+      "field": "nameAr",
+      "before": "كرت فيزيت اللمسة الذهبية الفاخر ختم ذهبي بالوجه واحد  (1000 كرت)",
+      "after": "كرت فيزيت اللمسة الذهبية الفاخر ختم ذهبي بالوجه واحد (1000 كرت)"
+    }
+  ],
+  "variantsTranslatedCount": 98,
+  "sample5EnrichedSkus": [
+    "AYVG",
+    "PRO-OPN",
+    "DEKOTA-5MM-SERIES",
+    "SHAWARMA-SOS-BOX",
+    "WIPE-LUX"
+  ]
+}

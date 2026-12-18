@@ -10,13 +10,23 @@ import {
 
 export type BotLang = 'ar' | 'tr' | 'en';
 
-export type SessionMode = 'idle' | 'awaiting_search' | 'awaiting_quote' | 'awaiting_track' | 'awaiting_phone';
+export type SessionMode =
+  | 'idle'
+  | 'awaiting_search'
+  | 'awaiting_quote'
+  | 'awaiting_track'
+  | 'awaiting_track_verify_last4'
+  | 'awaiting_track_verify_phone'
+  | 'awaiting_phone';
 
 export interface CustomerSessionState {
   lang: BotLang;
   langManuallySet?: boolean;
   mode: SessionMode;
   selectedUmbrellaId?: number;
+  pendingTrackPhone?: string;
+  pendingTrackOrderId?: string;
+  verifiedTelegramPhone?: string;
   updatedAt: number;
 }
 

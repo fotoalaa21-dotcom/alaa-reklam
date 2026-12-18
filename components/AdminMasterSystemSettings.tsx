@@ -20,6 +20,7 @@ import { playOrderAlertSound } from '../utils/sound';
 import { downloadFile } from '../utils/downloadHelper';
 import { exportMasterBusinessBackupToXlsxFile } from '../utils/excelProductSync';
 import { CATEGORIES, CONTACT_INFO } from '../constants';
+import { DEFAULT_COMMERCIAL_SETTINGS } from '../utils/commercialDefaults';
 import { SubsiteSyncSettings } from './SubsiteSyncSettings';
 import {
   DEFAULT_EMPTY_BANK_ACCOUNT,
@@ -33,6 +34,7 @@ import type { MasterSettingsSubTabId } from '../utils/adminSearchIndex';
 import { escapeHtml } from '../utils/escapeHtml';
 import { AdminMigrationReadiness } from './AdminMigrationReadiness';
 import { formatDateLatin, formatDateTimeLatin, formatNumberLatin } from '../utils/localeFormat';
+import { CACHE_KEYS, invalidateLocalCache } from '../utils/firestoreReadTracker';
 
 interface AdminMasterSystemSettingsProps {
   lang: Lang;
@@ -61,9 +63,9 @@ const DEFAULT_SYSTEM_SETTINGS: MasterSystemSettings = {
   taxNumber: '981722594325',
   legalName: 'ALAA REKLAM VE MATBAA SAN. TİC. LTD. ŞTİ.',
   currency: 'TRY',
-  taxRatePercent: 20,
-  flatShippingFee: 50,
-  freeShippingThreshold: 1000,
+  taxRatePercent: DEFAULT_COMMERCIAL_SETTINGS.kdvTaxPercent,
+  flatShippingFee: DEFAULT_COMMERCIAL_SETTINGS.fixedShippingFee,
+  freeShippingThreshold: DEFAULT_COMMERCIAL_SETTINGS.freeShippingThreshold,
   maintenanceMode: false,
   maintenanceMessageAr: 'الموقع قيد التحديث والصيانة الدورية لتحسين الخدمات. سنعود للعمل قريباً جداً!',
   maintenanceMessageTr: 'Sitemiz periyodik bakım ve iyileştirme nedeniyle geçici olarak kapalıdır. Kısa süre içinde döneceğiz!',
@@ -1232,9 +1234,98 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
   const [deletingBackupId, setDeletingBackupId] = useState<string | null>(null);
   const [downloadingBackupId, setDownloadingBackupId] = useState<string | null>(null);
 
+  // 🔐 One-Time Supplier Costs Migration State (POST /api/admin/migrate-supplier-costs)
+  interface SupplierCostsMigrationResult {
+    migratedCount: number;
+    skippedCount: number;
+    totalProducts: number;
+    totalConsolidatedCount?: number;
+    documentSizeBytes: number;
+    maxDocSizeBytes?: number;
+    maxAllowedBytes?: number;
+    sharded?: boolean;
+    shardCount?: number;
+    shardIds?: string[];
+    migratedAt?: string;
+  }
+  const [isMigratingSupplierCosts, setIsMigratingSupplierCosts] = useState<boolean>(false);
+  const [supplierCostsMigrationResult, setSupplierCostsMigrationResult] = useState<SupplierCostsMigrationResult | null>(null);
+  const [supplierCostsMigrationError, setSupplierCostsMigrationError] = useState<{ message: string; isQuota: boolean } | null>(null);
+
+  const handleMigrateSupplierCosts = async () => {
+    if (isMigratingSupplierCosts) return;
+    setIsMigratingSupplierCosts(true);
+    setSupplierCostsMigrationError(null);
+    setSupplierCostsMigrationResult(null);
+    try {
+      const token = await auth.currentUser?.getIdToken();
+      if (!token) {
+        const msg = isAr ? 'يرجى تسجيل الدخول بحساب المدير العام (super_admin) أولاً.' : 'Lütfen önce süper yönetici hesabıyla giriş yapın.';
+        setSupplierCostsMigrationError({ message: msg, isQuota: false });
+        showToast?.(msg, 'error');
+        return;
+      }
+
+      const resp = await fetch('/api/admin/migrate-supplier-costs', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+      });
+      const data = await resp.json().catch(() => ({}));
+
+      if (!resp.ok || !data?.success) {
+        const isQuota = resp.status === 429 || Boolean(data?.quotaExhausted);
+        const errMsg = isQuota
+          ? (isAr
+              ? 'تعذّر الترحيل لأن حصة قاعدة البيانات اليومية منتهية (RESOURCE_EXHAUSTED). يرجى إعادة المحاولة بعد تجدد الحصة.'
+              : 'Veritabanı günlük kotası dolduğu için aktarım başarısız oldu (RESOURCE_EXHAUSTED).')
+          : (data?.error || (isAr ? 'تعذّر تنفيذ ترحيل تكاليف الموردين.' : 'Tedarikçi maliyeti aktarımı başarısız oldu.'));
+        setSupplierCostsMigrationError({ message: errMsg, isQuota });
+        showToast?.(errMsg, 'error');
+        return;
+      }
+
+      invalidateLocalCache(CACHE_KEYS.SUPPLIER_COSTS);
+      const result: SupplierCostsMigrationResult = {
+        migratedCount: Number(data.migratedCount) || 0,
+        skippedCount: Number(data.skippedCount) || 0,
+        totalProducts: Number(data.totalProducts) || 0,
+        totalConsolidatedCount: Number(data.totalConsolidatedCount) || Number(data.migratedCount) || 0,
+        documentSizeBytes: Number(data.documentSizeBytes) || 0,
+        maxDocSizeBytes: Number(data.maxDocSizeBytes) || Number(data.documentSizeBytes) || 0,
+        maxAllowedBytes: Number(data.maxAllowedBytes) || 800 * 1024,
+        sharded: Boolean(data.sharded),
+        shardCount: Number(data.shardCount) || 1,
+        shardIds: Array.isArray(data.shardIds) ? data.shardIds : ['supplierCosts'],
+        migratedAt: data.migratedAt,
+      };
+      setSupplierCostsMigrationResult(result);
+      showToast?.(
+        isAr
+          ? `تم ترحيل تكاليف ${formatNumberLatin(result.migratedCount)} منتج بنجاح (${formatNumberLatin(result.documentSizeBytes)} B) ✓`
+          : `${formatNumberLatin(result.migratedCount)} ürünün tedarikçi maliyeti aktarıldı (${formatNumberLatin(result.documentSizeBytes)} B) ✓`,
+        'success'
+      );
+    } catch (err: any) {
+      const errText = String(err?.message || err || '');
+      const isQuota = errText.toLowerCase().includes('quota') || errText.toLowerCase().includes('resource-exhausted');
+      const msg = isQuota
+        ? (isAr
+            ? 'تعذّر الترحيل لأن حصة قاعدة البيانات اليومية منتهية (RESOURCE_EXHAUSTED).'
+            : 'Veritabanı günlük kotası dolduğu için aktarım başarısız oldu.')
+        : (isAr ? 'حدث خطأ في الاتصال أثناء ترحيل تكاليف الموردين.' : 'Aktarım sırasında bağlantı hatası oluştu.');
+      setSupplierCostsMigrationError({ message: msg, isQuota });
+      showToast?.(msg, 'error');
+    } finally {
+      setIsMigratingSupplierCosts(false);
+    }
+  };
+
   const formatByteSize = (bytes: number): string => {
     if (!bytes || bytes <= 0) return '0 KB';
-    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024) return `${formatNumberLatin(bytes)} B`;
     const kb = bytes / 1024;
     if (kb < 1024) return `${kb.toFixed(1)} KB`;
     return `${(kb / 1024).toFixed(2)} MB`;
@@ -1638,8 +1729,83 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
               <i className="fas fa-download text-emerald-600 text-xs"></i>
               <span>{isAr ? 'نسخة احتياطية' : 'Yedek'}</span>
             </button>
+
+            {isSuperAdmin && (
+              <button
+                type="button"
+                onClick={() => void handleMigrateSupplierCosts()}
+                disabled={isMigratingSupplierCosts}
+                className="bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 font-bold text-xs py-2 px-3 rounded-xl transition cursor-pointer flex items-center gap-1.5 disabled:opacity-50"
+                title={isAr ? 'تجميع تكاليف الموردين في مستند واحد (settings/supplierCosts) لتقليل قراءات قاعدة البيانات' : 'Tedarikçi maliyetlerini tek belgeye (settings/supplierCosts) taşı'}
+              >
+                <i className={`fas ${isMigratingSupplierCosts ? 'fa-spinner fa-spin' : 'fa-boxes-packing'} text-amber-600 text-xs`}></i>
+                <span>
+                  {isMigratingSupplierCosts
+                    ? (isAr ? 'جاري الترحيل...' : 'Aktarılıyor...')
+                    : (isAr ? 'ترحيل تكاليف الموردين (مرة وحدة)' : 'Tedarikçi Maliyetlerini Aktar (Tek Sefer)')}
+                </span>
+              </button>
+            )}
           </div>
         </div>
+
+        {/* Supplier Costs One-Time Migration Result / Error Banner */}
+        {supplierCostsMigrationResult && (
+          <div className="rounded-xl border border-emerald-200 bg-emerald-50/80 px-3.5 py-2.5 text-xs text-emerald-950 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-bold">
+              <span className="font-black text-emerald-800 flex items-center gap-1.5">
+                <i className="fas fa-check-circle text-emerald-600"></i>
+                {isAr ? 'تم ترحيل تكاليف الموردين بنجاح:' : 'Tedarikçi maliyetleri aktarıldı:'}
+              </span>
+              <span>
+                {isAr ? 'منقولة:' : 'Aktarılan:'}{' '}
+                <strong className="font-mono" dir="ltr">{formatNumberLatin(supplierCostsMigrationResult.migratedCount)}</strong>
+              </span>
+              <span>
+                {isAr ? 'متخطاة:' : 'Atlanan:'}{' '}
+                <strong className="font-mono" dir="ltr">{formatNumberLatin(supplierCostsMigrationResult.skippedCount)}</strong>
+              </span>
+              <span>
+                {isAr ? 'الحجم:' : 'Boyut:'}{' '}
+                <strong className="font-mono" dir="ltr">
+                  {formatNumberLatin(supplierCostsMigrationResult.documentSizeBytes)} B ({(supplierCostsMigrationResult.documentSizeBytes / 1024).toFixed(1)} KB)
+                </strong>
+              </span>
+              {supplierCostsMigrationResult.sharded && (
+                <span className="text-amber-800">
+                  {isAr ? 'مقسّمة إلى:' : 'Bölündü:'}{' '}
+                  <strong className="font-mono" dir="ltr">{formatNumberLatin(supplierCostsMigrationResult.shardCount || 1)}</strong>{' '}
+                  {isAr ? 'مستندات (< 800 KB لكل مستند)' : 'belge (< 800 KB)'}
+                </span>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => setSupplierCostsMigrationResult(null)}
+              className="text-emerald-700 hover:text-emerald-950 font-black px-1.5 cursor-pointer"
+              aria-label="Close"
+            >
+              ×
+            </button>
+          </div>
+        )}
+
+        {supplierCostsMigrationError && (
+          <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-900 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 font-bold">
+              <i className={`fas ${supplierCostsMigrationError.isQuota ? 'fa-exclamation-triangle' : 'fa-times-circle'} text-rose-600`}></i>
+              <span>{supplierCostsMigrationError.message}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setSupplierCostsMigrationError(null)}
+              className="text-rose-700 hover:text-rose-950 font-black px-1.5 cursor-pointer"
+              aria-label="Close"
+            >
+              ×
+            </button>
+          </div>
+        )}
 
         {/* Quick Health & Integration Badges (Executive KPI Strip with Glowing Active LEDs) */}
         {(() => {
@@ -3735,6 +3901,8 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
                     title: 'Google Gemini API Key',
                     service: 'GEMINI_API_KEY',
                     desc: isAr ? 'مفتاح الذكاء الاصطناعي على الخادم' : 'Sunucu tarafı Gemini AI anahtarı',
+                    websiteUrl: 'https://aistudio.google.com/app/apikey',
+                    websiteName: 'Google AI Studio',
                   },
                   {
                     key: 'googleMapsServerKey',
@@ -3742,6 +3910,8 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
                     title: 'Google Maps Server Key',
                     service: 'GOOGLE_MAPS_SERVER_KEY',
                     desc: isAr ? 'مفتاح خرائط جوجل وتقدير المسافات' : 'Google Maps sunucu anahtarı',
+                    websiteUrl: 'https://console.cloud.google.com/google/maps-apis/credentials',
+                    websiteName: 'Google Cloud Console',
                   },
                   {
                     key: 'exchangeRateApiKey',
@@ -3749,6 +3919,8 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
                     title: 'Exchange Rate API Key',
                     service: 'EXCHANGE_RATE_API_KEY',
                     desc: isAr ? 'مفتاح تحديث أسعار العملات التلقائي' : 'Otomatik kur güncelleme anahtarı',
+                    websiteUrl: 'https://www.exchangerate-api.com/',
+                    websiteName: 'ExchangeRate-API',
                   },
                 ].map((item) => {
                   const st = vaultStatus[item.statusKey];
@@ -3760,7 +3932,7 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
                         isActive ? 'bg-emerald-50/40 border-emerald-300/80' : 'bg-zinc-50/80 border-zinc-200'
                       }`}
                     >
-                      <div className="space-y-1">
+                      <div className="space-y-1.5">
                         <div className="flex items-center justify-between gap-2">
                           <span className="bg-zinc-200/80 text-zinc-800 text-[10px] font-mono font-black px-2 py-0.5 rounded-md truncate">
                             {item.service}
@@ -3778,7 +3950,19 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
                             </span>
                           </span>
                         </div>
-                        <h4 className="text-xs font-black text-zinc-900">{item.title}</h4>
+                        <div className="flex items-center justify-between gap-2">
+                          <h4 className="text-xs font-black text-zinc-900 truncate">{item.title}</h4>
+                          <a
+                            href={item.websiteUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            title={item.websiteUrl}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white hover:bg-purple-50 text-purple-700 border border-purple-200 text-[10px] font-black transition shrink-0"
+                          >
+                            <span>{item.websiteName}</span>
+                            <span aria-hidden="true">↗</span>
+                          </a>
+                        </div>
                         <p className="text-[10px] text-zinc-500">{item.desc}</p>
                       </div>
                       <input
@@ -3809,6 +3993,8 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
                     service: 'RESEND_API_KEY',
                     desc: isAr ? 'إرسال إشعارات البريد الإلكتروني الرسمية' : 'Resend e-posta anahtarı',
                     editable: true,
+                    websiteUrl: 'https://resend.com/api-keys',
+                    websiteName: 'Resend',
                   },
                   {
                     key: 'whatsappBusinessToken',
@@ -3817,6 +4003,8 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
                     service: 'WHATSAPP_BUSINESS_TOKEN',
                     desc: isAr ? 'ربط رسائل واتساب السحابية' : 'WhatsApp Cloud Token',
                     editable: true,
+                    websiteUrl: 'https://developers.facebook.com/apps',
+                    websiteName: 'Meta Portal',
                   },
                   {
                     key: 'telegramBotTokenRo',
@@ -3825,6 +4013,8 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
                     service: 'TELEGRAM_BOT_TOKEN',
                     desc: isAr ? 'تعديل التوكن من تبويب سجل الأخطاء وتيليجرام' : 'Telegram sekmesinden yönetilir',
                     editable: false,
+                    websiteUrl: 'https://t.me/BotFather',
+                    websiteName: '@BotFather',
                   },
                   {
                     key: 'telegramChatIdRo',
@@ -3833,6 +4023,8 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
                     service: 'TELEGRAM_CHAT_ID',
                     desc: isAr ? 'معرّف استقبال تنبيهات المدير' : 'Yönetici bildirim hesabı',
                     editable: false,
+                    websiteUrl: 'https://t.me/userinfobot',
+                    websiteName: '@userinfobot',
                   },
                 ].map((item) => {
                   const st = vaultStatus[item.statusKey];
@@ -3844,7 +4036,7 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
                         isActive ? 'bg-emerald-50/40 border-emerald-300/80' : 'bg-zinc-50/80 border-zinc-200'
                       }`}
                     >
-                      <div className="space-y-1">
+                      <div className="space-y-1.5">
                         <div className="flex items-center justify-between gap-2">
                           <span className="bg-zinc-200/80 text-zinc-800 text-[10px] font-mono font-black px-2 py-0.5 rounded-md truncate">
                             {item.service}
@@ -3862,7 +4054,19 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
                             </span>
                           </span>
                         </div>
-                        <h4 className="text-xs font-black text-zinc-900">{item.title}</h4>
+                        <div className="flex items-center justify-between gap-2">
+                          <h4 className="text-xs font-black text-zinc-900 truncate">{item.title}</h4>
+                          <a
+                            href={item.websiteUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            title={item.websiteUrl}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white hover:bg-sky-50 text-sky-700 border border-sky-200 text-[10px] font-black transition shrink-0"
+                          >
+                            <span>{item.websiteName}</span>
+                            <span aria-hidden="true">↗</span>
+                          </a>
+                        </div>
                         <p className="text-[10px] text-zinc-500">{item.desc}</p>
                       </div>
                       {item.editable ? (
@@ -3899,11 +4103,51 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
               </h3>
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-3">
                 {[
-                  { key: 'cloudinaryCloudName', statusKey: 'CLOUDINARY_CLOUD_NAME', title: 'Cloudinary Cloud Name', service: 'CLOUDINARY_CLOUD_NAME', isSecret: false },
-                  { key: 'cloudinaryApiKey', statusKey: 'CLOUDINARY_API_KEY', title: 'Cloudinary API Key', service: 'CLOUDINARY_API_KEY', isSecret: true },
-                  { key: 'cloudinaryApiSecret', statusKey: 'CLOUDINARY_API_SECRET', title: 'Cloudinary Secret', service: 'CLOUDINARY_API_SECRET', isSecret: true },
-                  { key: 'saasSecretKey', statusKey: 'SAAS_SECRET_KEY', title: 'SaaS Webhook Secret', service: 'SAAS_SECRET_KEY', isSecret: true },
-                  { key: 'sheetsWebhookSecret', statusKey: 'SHEETS_WEBHOOK_SECRET', title: 'Sheets Webhook Secret', service: 'SHEETS_WEBHOOK_SECRET', isSecret: true },
+                  {
+                    key: 'cloudinaryCloudName',
+                    statusKey: 'CLOUDINARY_CLOUD_NAME',
+                    title: 'Cloudinary Cloud Name',
+                    service: 'CLOUDINARY_CLOUD_NAME',
+                    isSecret: false,
+                    websiteUrl: 'https://console.cloudinary.com/settings/api-keys',
+                    websiteName: 'Cloudinary',
+                  },
+                  {
+                    key: 'cloudinaryApiKey',
+                    statusKey: 'CLOUDINARY_API_KEY',
+                    title: 'Cloudinary API Key',
+                    service: 'CLOUDINARY_API_KEY',
+                    isSecret: true,
+                    websiteUrl: 'https://console.cloudinary.com/settings/api-keys',
+                    websiteName: 'Cloudinary',
+                  },
+                  {
+                    key: 'cloudinaryApiSecret',
+                    statusKey: 'CLOUDINARY_API_SECRET',
+                    title: 'Cloudinary Secret',
+                    service: 'CLOUDINARY_API_SECRET',
+                    isSecret: true,
+                    websiteUrl: 'https://console.cloudinary.com/settings/api-keys',
+                    websiteName: 'Cloudinary',
+                  },
+                  {
+                    key: 'saasSecretKey',
+                    statusKey: 'SAAS_SECRET_KEY',
+                    title: 'SaaS Webhook Secret',
+                    service: 'SAAS_SECRET_KEY',
+                    isSecret: true,
+                    websiteUrl: '',
+                    websiteName: isAr ? 'داخلي بالمتجر' : 'Dahili',
+                  },
+                  {
+                    key: 'sheetsWebhookSecret',
+                    statusKey: 'SHEETS_WEBHOOK_SECRET',
+                    title: 'Sheets Webhook Secret',
+                    service: 'SHEETS_WEBHOOK_SECRET',
+                    isSecret: true,
+                    websiteUrl: 'https://script.google.com/',
+                    websiteName: 'Apps Script',
+                  },
                 ].map((item) => {
                   const st = vaultStatus[item.statusKey];
                   const isActive = Boolean(st?.configured);
@@ -3928,6 +4172,22 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
                               {isActive ? (isAr ? `نشط ${st.masked}` : `Aktif ${st.masked}`) : (isAr ? 'غير مضبوط' : 'Yok')}
                             </span>
                           </span>
+                          {item.websiteUrl ? (
+                            <a
+                              href={item.websiteUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              title={item.websiteUrl}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white hover:bg-teal-50 text-teal-700 border border-teal-200 text-[10px] font-black transition shrink-0"
+                            >
+                              <span>{item.websiteName}</span>
+                              <span aria-hidden="true">↗</span>
+                            </a>
+                          ) : (
+                            <span className="px-2 py-0.5 rounded-md bg-zinc-100 text-zinc-500 border border-zinc-200 text-[10px] font-bold shrink-0">
+                              {item.websiteName}
+                            </span>
+                          )}
                         </div>
                         <h4 className="text-xs font-black text-zinc-900 truncate">{item.title}</h4>
                         <div className="text-[10px] font-mono text-zinc-400 truncate">{item.service}</div>
@@ -3952,13 +4212,39 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
                   <i className="fas fa-shield-alt text-emerald-600" />
                   <span>{isAr ? 'حالة المفاتيح السرية لبوابات الدفع الإلكتروني' : 'Ödeme Ağ Geçitleri Gizli Anahtar Durumu'}</span>
                 </h3>
-                <button
-                  type="button"
-                  onClick={() => setActiveSubTab('payments')}
-                  className="px-3 py-1 rounded-lg bg-white hover:bg-emerald-50 text-emerald-800 border border-emerald-200 text-[11px] font-black transition cursor-pointer"
-                >
-                  {isAr ? 'تعديل مفاتيح الدفع ↗' : 'Ödeme Ayarlarına Git ↗'}
-                </button>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <a
+                    href="https://merchant.iyzipay.com/"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="px-2 py-1 rounded-lg bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 text-[10px] font-black transition"
+                  >
+                    iyzico ↗
+                  </a>
+                  <a
+                    href="https://www.paytr.com/magaza"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="px-2 py-1 rounded-lg bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 text-[10px] font-black transition"
+                  >
+                    PayTR ↗
+                  </a>
+                  <a
+                    href="https://dashboard.stripe.com/apikeys"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="px-2 py-1 rounded-lg bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 text-[10px] font-black transition"
+                  >
+                    Stripe ↗
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => setActiveSubTab('payments')}
+                    className="px-3 py-1 rounded-lg bg-white hover:bg-emerald-50 text-emerald-800 border border-emerald-200 text-[11px] font-black transition cursor-pointer"
+                  >
+                    {isAr ? 'تعديل مفاتيح الدفع ↗' : 'Ödeme Ayarlarına Git ↗'}
+                  </button>
+                </div>
               </div>
               <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
                 {[

@@ -2,11 +2,19 @@ import React, { useState, useEffect, useRef } from 'react';
 import { Lang, User } from '../types';
 import { CONTACT_INFO } from '../constants';
 import { checkRateLimit, CONTACT_RATE_LIMIT_CONFIG } from '../utils/rateLimiter';
-import { Send, CheckCircle2, AlertCircle, Loader2, Paperclip, X, FileText, Image as ImageIcon, UserCheck } from 'lucide-react';
+import { CheckCircle2, AlertCircle, Paperclip, X, FileText, Image as ImageIcon, UserCheck } from 'lucide-react';
 import { triggerNewContactAlert } from '../utils/adminAlerts';
 import { uploadToCloudinary } from '../utils/cloudinary';
 import { auth } from '../firebase';
 import { tr } from '../translations';
+import {
+  MAX_ATTACHMENT_BYTES,
+  MAX_ATTACHMENT_MB,
+  ALLOWED_ATTACHMENT_ACCEPT,
+  validateClientAttachmentFile,
+} from '../utils/uploadAndCheckoutValidation';
+import { compressImageToWebP } from '../utils/imageCompressor';
+import { AnimatedSendPlaneIcon, AnimatedOrbitalLoader } from './ui/MicroIcons';
 
 interface ContactProps {
   lang: Lang;
@@ -24,7 +32,7 @@ interface PendingAttachment {
 }
 
 const MAX_ATTACHMENTS = 3;
-const MAX_FILE_SIZE_BYTES = 8 * 1024 * 1024; // 8 MB per file
+const MAX_FILE_SIZE_BYTES = MAX_ATTACHMENT_BYTES; // 8 MB unified with server
 
 const readSavedUser = (): User | null => {
   if (typeof window === 'undefined') return null;
@@ -100,6 +108,7 @@ const Contact: React.FC<ContactProps> = ({ lang, currentUser }) => {
   }, [formData]);
 
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [privacyConsent, setPrivacyConsent] = useState(false);
   const [submitStatus, setSubmitStatus] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
   const handleFileSelection = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -124,33 +133,44 @@ const Contact: React.FC<ContactProps> = ({ lang, currentUser }) => {
     const added: PendingAttachment[] = [];
 
     for (const file of pickedFiles) {
-      if (file.size > MAX_FILE_SIZE_BYTES) {
+      const check = validateClientAttachmentFile(file, { maxBytes: MAX_FILE_SIZE_BYTES });
+      if (!check.valid) {
         setAttachmentError(
           tr3(
-            `حجم الملف "${file.name}" يتجاوز الحد المسموح (8 ميغابايت).`,
-            `"${file.name}" dosyası 8 MB sınırını aşıyor.`,
-            `File "${file.name}" exceeds the 8 MB limit.`
+            check.errorAr || `الملف "${file.name}" غير مدعوم أو يتجاوز الحد المسموح (${MAX_ATTACHMENT_MB}MB).`,
+            check.errorTr || `"${file.name}" dosyası desteklenmiyor veya ${MAX_ATTACHMENT_MB} MB sınırını aşıyor.`,
+            check.errorEn || `File "${file.name}" is unsupported or exceeds the ${MAX_ATTACHMENT_MB} MB limit.`
           )
         );
         continue;
+      }
+
+      let preparedFile = file;
+      if (file.type.startsWith('image/') && file.type !== 'image/svg+xml') {
+        preparedFile = await compressImageToWebP(file, {
+          maxWidth: 1600,
+          maxHeight: 1600,
+          quality: 0.80,
+          outputFormat: 'image/webp',
+        });
       }
 
       const dataUrl = await new Promise<string>((resolve, reject) => {
         const reader = new FileReader();
         reader.onload = () => resolve(String(reader.result || ''));
         reader.onerror = () => reject(new Error('read_failed'));
-        reader.readAsDataURL(file);
+        reader.readAsDataURL(preparedFile);
       }).catch(() => '');
 
       if (!dataUrl) continue;
 
-      const isImage = file.type.startsWith('image/');
+      const isRasterImage = preparedFile.type.startsWith('image/') && preparedFile.type !== 'image/svg+xml';
       added.push({
         id: `att_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-        name: file.name,
-        type: file.type || 'application/octet-stream',
-        size: file.size,
-        previewUrl: isImage ? dataUrl : undefined,
+        name: preparedFile.name,
+        type: preparedFile.type || 'application/octet-stream',
+        size: preparedFile.size,
+        previewUrl: isRasterImage ? dataUrl : undefined,
         dataUrl,
       });
     }
@@ -171,6 +191,18 @@ const Contact: React.FC<ContactProps> = ({ lang, currentUser }) => {
       setSubmitStatus({
         type: 'error',
         message: tr3('يرجى ملء الاسم والرسالة على الأقل.', 'Lütfen en azından adınızı ve mesajınızı giriniz.', 'Please fill in at least your name and message.')
+      });
+      return;
+    }
+
+    if (!privacyConsent) {
+      setSubmitStatus({
+        type: 'error',
+        message: tr3(
+          'يرجى الموافقة على سياسة الخصوصية وحماية البيانات قبل إرسال الرسالة.',
+          'Mesajı göndermeden önce lütfen gizlilik ve KVKK politikasını onaylayın.',
+          'Please agree to the privacy policy before sending your message.'
+        )
       });
       return;
     }
@@ -224,7 +256,7 @@ const Contact: React.FC<ContactProps> = ({ lang, currentUser }) => {
 
       const payload = {
         ...formData,
-        privacyConsent: true,
+        privacyConsent,
         attachments: preparedAttachments,
       };
 
@@ -273,6 +305,7 @@ const Contact: React.FC<ContactProps> = ({ lang, currentUser }) => {
         });
         setAttachments([]);
         setAttachmentError(null);
+        setPrivacyConsent(false);
         try {
           localStorage.removeItem('alaa_contact_draft_v1');
         } catch (_) {}
@@ -514,7 +547,7 @@ const Contact: React.FC<ContactProps> = ({ lang, currentUser }) => {
                     ref={fileInputRef}
                     type="file"
                     multiple
-                    accept="image/*,.pdf,.ai,.eps,.psd,.svg,.cdr,.zip,.rar"
+                    accept={ALLOWED_ATTACHMENT_ACCEPT}
                     onChange={handleFileSelection}
                     className="hidden"
                     id="contact-file-upload"
@@ -536,9 +569,9 @@ const Contact: React.FC<ContactProps> = ({ lang, currentUser }) => {
                     </label>
                     <span className="text-[11px] text-slate-400 font-medium">
                       {tr3(
-                        `JPG, PNG, PDF, AI, PSD · حتى ${MAX_ATTACHMENTS} ملفات (8MB)`,
-                        `JPG, PNG, PDF, AI, PSD · En fazla ${MAX_ATTACHMENTS} dosya (8MB)`,
-                        `JPG, PNG, PDF, AI, PSD · Up to ${MAX_ATTACHMENTS} files (8MB)`
+                        `AI, CDR, PDF, SVG, JPG, PNG, WebP · حتى ${MAX_ATTACHMENTS} ملفات (${MAX_ATTACHMENT_MB}MB)`,
+                        `AI, CDR, PDF, SVG, JPG, PNG, WebP · En fazla ${MAX_ATTACHMENTS} dosya (${MAX_ATTACHMENT_MB}MB)`,
+                        `AI, CDR, PDF, SVG, JPG, PNG, WebP · Up to ${MAX_ATTACHMENTS} files (${MAX_ATTACHMENT_MB}MB)`
                       )}
                     </span>
                   </div>
@@ -593,19 +626,35 @@ const Contact: React.FC<ContactProps> = ({ lang, currentUser }) => {
 
 
 
+              <label className="flex items-start gap-2.5 text-xs text-slate-700 cursor-pointer select-none pt-1">
+                <input
+                  type="checkbox"
+                  checked={privacyConsent}
+                  onChange={(e) => setPrivacyConsent(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 rounded border-slate-300 accent-orange-600 cursor-pointer shrink-0"
+                />
+                <span className="leading-relaxed">
+                  {tr3(
+                    'أوافق على معالجة بياناتي والمرفقات المرسلة وفق سياسة الخصوصية وحماية البيانات للرد على طلبي.',
+                    'Talebinizin yanıtlanması için verilerimin ve eklerimin Gizlilik ve KVKK politikasına uygun olarak işlenmesini onaylıyorum.',
+                    'I agree to the processing of my data and attachments under the Privacy Policy to respond to my inquiry.'
+                  )}
+                </span>
+              </label>
+
               <button
                 type="submit"
-                disabled={isSubmitting}
-                className="w-full py-3 px-6 bg-orange-600 hover:bg-orange-700 text-white font-bold rounded-xl shadow-md shadow-orange-600/20 transition flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
+                disabled={isSubmitting || !privacyConsent}
+                className="group w-full py-3 px-6 bg-orange-600 hover:bg-orange-700 text-white font-bold rounded-xl shadow-md shadow-orange-600/20 transition flex items-center justify-center gap-2 disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer active:scale-[0.99]"
               >
                 {isSubmitting ? (
                   <>
-                    <Loader2 className="w-5 h-5 animate-spin" />
+                    <AnimatedOrbitalLoader size={20} />
                     <span>{tr3('جارٍ الإرسال...', 'Gönderiliyor...', 'Sending...')}</span>
                   </>
                 ) : (
                   <>
-                    <Send className="w-5 h-5" />
+                    <AnimatedSendPlaneIcon sent={submitStatus?.type === 'success'} size={19} />
                     <span>{tr3('إرسال الرسالة الآن', 'Mesajı Şimdi Gönder', 'Send Message Now')}</span>
                   </>
                 )}

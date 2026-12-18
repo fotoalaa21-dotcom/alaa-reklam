@@ -18,6 +18,10 @@ import { getProductUrl, getCategoryUrl, resolveCategoryFromUrlParam, resolveProd
 import { useSiteConfig } from './SiteConfigContext';
 import { playStatusUpdateSound } from './utils/sound';
 import GlobalErrorBoundary from './components/GlobalErrorBoundary';
+import { Error500Page } from './components/Error500Page';
+import { GlobalActionPopupHost } from './components/ActionCompletionModal';
+import { SignupSuccessModal } from './components/SignupSuccessModal';
+import { classifyToastForPopup, triggerActionPopup, subscribeSignupSuccessModal, subscribeSignupPendingState } from './utils/actionPopup';
 import { detectDeviceLanguage } from './utils/localeFormat';
 import { useAbandonedCart } from './hooks/useAbandonedCart';
 import {
@@ -121,7 +125,6 @@ const QuoteRequestBuilderModal = safeLazy(() => import('./components/QuoteReques
 const SpinWheelModal = safeLazy(() => import('./components/SpinWheelModal'), 'SpinWheelModal');
 const SubscriptionRenewPage = safeLazy(() => import('./components/SubscriptionRenewPage'));
 const NotFoundPage = safeLazy(() => import('./components/NotFoundPage'), 'NotFoundPage');
-const Error500Page = safeLazy(() => import('./components/Error500Page'), 'Error500Page');
 const HomePortfolioShowcase = safeLazy(() => import('./components/HomePortfolioShowcase'), 'HomePortfolioShowcase');
 const FAQSection = safeLazy(() => import('./components/FAQSection'));
 const ProcessWorkflow = safeLazy(() => import('./components/ProcessWorkflow'));
@@ -234,7 +237,7 @@ export const sanitizeCartItems = (items: any[]): CartItem[] => {
 
     const safeImage = item.image && typeof item.image === 'string' && item.image.startsWith('http')
       ? item.image
-      : (match?.image || "https://images.unsplash.com/photo-1626785774573-4b7993143a26?auto=format&fit=crop&w=600&q=80");
+      : (match?.image || "https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/v1796471151/alaa_reklam/catalog/categories/prod_tabela_signage.jpg");
 
     return {
       ...item,
@@ -565,7 +568,18 @@ const App: React.FC = () => {
   const savedPageScrollYRef = React.useRef<Record<string, number>>({});
   const lastNonProductPageRef = React.useRef<string>('home');
   const shouldRestoreScrollOnReturnRef = React.useRef<boolean>(false);
+  const skipScrollRestoreRef = React.useRef<boolean>(false);
+  const inAppHistoryCountRef = React.useRef<number>(0);
   const prevPageForScrollEffectRef = React.useRef<string>(currentPage);
+  const postLoginReturnRef = React.useRef<{
+    page: string;
+    product: Product | null;
+    targetCategory: number | null;
+    prefilledWidth: string;
+    prefilledHeight: string;
+  } | null>(null);
+  const hasCompletedInitialAuthRef = React.useRef<boolean>(false);
+  const prevLoggedInUserRef = React.useRef<User | null>(null);
   const [isAISearchOpen, setIsAISearchOpen] = useState<boolean>(false);
   const [aiSearchInitialQuery, setAiSearchInitialQuery] = useState<string>('');
   const [aiChatInitialQuery, setAiChatInitialQuery] = useState<string>('');
@@ -587,13 +601,36 @@ const App: React.FC = () => {
   const [isAuthLoading, setIsAuthLoading] = useState<boolean>(true);
   const [isQuoteModalOpen, setIsQuoteModalOpen] = useState<boolean>(false);
 
-  // Toast Notification State
+  // Toast & Action Completion Popup Modal State
   const [toastShow, setToastShow] = useState(false);
   const [toastMsg, setToastMsg] = useState("");
+  const [toastType, setToastType] = useState<'success' | 'error' | 'info'>('success');
   const [toastKey, setToastKey] = useState(0);
+  const [isSignupSuccessOpen, setIsSignupSuccessOpen] = useState(false);
+  const [isSignupPending, setIsSignupPending] = useState(false);
 
-  const showToast = (msg: string, _type?: string) => {
+  useEffect(() => {
+    return subscribeSignupSuccessModal(() => {
+      setIsSignupSuccessOpen(true);
+    });
+  }, []);
+
+  useEffect(() => {
+    return subscribeSignupPendingState((pending) => {
+      setIsSignupPending(pending);
+    });
+  }, []);
+
+  const showToast = (msg: string, type?: string) => {
+    const normalizedType: 'success' | 'error' | 'info' =
+      type === 'error' ? 'error' : type === 'info' ? 'info' : 'success';
+    const popupPayload = classifyToastForPopup(msg, normalizedType, lang);
+    if (popupPayload) {
+      triggerActionPopup({ ...popupPayload, id: Date.now() });
+      return;
+    }
     setToastMsg(msg);
+    setToastType(normalizedType);
     setToastKey(prev => prev + 1);
     setToastShow(true);
   };
@@ -631,6 +668,123 @@ const App: React.FC = () => {
     };
   }, []);
 
+  const latestNavContextRef = React.useRef<{
+    currentPage: string;
+    activeProduct: Product | null;
+    targetCategory: number | null;
+    prefilledWidth: string;
+    prefilledHeight: string;
+  }>({
+    currentPage: 'home',
+    activeProduct: null,
+    targetCategory: null,
+    prefilledWidth: '',
+    prefilledHeight: '',
+  });
+
+  const capturePostLoginReturn = (overridePage?: string) => {
+    const ctx = latestNavContextRef.current;
+    const blockedReturnPages = new Set(['profile', 'orders', 'cart-page', 'favorites-page', 'checkout', '404', 'invoice']);
+    const fallbackPage =
+      ctx.currentPage && !blockedReturnPages.has(ctx.currentPage)
+        ? ctx.currentPage
+        : 'home';
+    const targetPage =
+      overridePage && !blockedReturnPages.has(overridePage)
+        ? overridePage
+        : fallbackPage;
+    postLoginReturnRef.current = {
+      page: targetPage,
+      product: targetPage === 'product-detail' ? ctx.activeProduct : null,
+      targetCategory:
+        targetPage === 'shop'
+          ? ctx.targetCategory
+          : (ctx.activeProduct?.catId ?? ctx.targetCategory ?? null),
+      prefilledWidth: targetPage === 'product-detail' ? ctx.prefilledWidth : '',
+      prefilledHeight: targetPage === 'product-detail' ? ctx.prefilledHeight : '',
+    };
+  };
+
+  const navigateBackAfterLogin = (loggedUser: User) => {
+    const ctx = latestNavContextRef.current;
+    prevLoggedInUserRef.current = loggedUser;
+    hasCompletedInitialAuthRef.current = true;
+
+    if (ctx.currentPage !== 'profile') {
+      postLoginReturnRef.current = null;
+      return;
+    }
+
+    const returnTarget = postLoginReturnRef.current;
+    postLoginReturnRef.current = null;
+
+    const blockedReturnPages = new Set(['profile', 'orders', 'cart-page', 'favorites-page', 'checkout', '404', 'invoice']);
+    let targetPage = returnTarget?.page;
+    if (!targetPage || blockedReturnPages.has(targetPage)) {
+      targetPage =
+        previousPage && !blockedReturnPages.has(previousPage)
+          ? previousPage
+          : 'home';
+    }
+
+    if (targetPage === 'admin' && !checkIsStaffOrAdmin(loggedUser)) {
+      targetPage = 'home';
+    }
+
+    if (typeof window !== 'undefined' && (window.location.hash.startsWith('#/profile') || window.location.hash === '#/orders')) {
+      try {
+        window.history.replaceState(null, '', window.location.pathname + window.location.search);
+      } catch (_) {}
+    }
+
+    if (targetPage === 'product-detail') {
+      if (returnTarget?.product) {
+        skipScrollRestoreRef.current = true;
+        setActiveProduct(returnTarget.product);
+        setTargetCategory(returnTarget.targetCategory ?? returnTarget.product.catId ?? null);
+        setPrefilledWidth(returnTarget.prefilledWidth || '');
+        setPrefilledHeight(returnTarget.prefilledHeight || '');
+        setCurrentPage('product-detail');
+      } else {
+        setCurrentPage('home');
+      }
+      return;
+    }
+
+    if (targetPage === 'shop') {
+      if (returnTarget?.targetCategory !== undefined) {
+        setTargetCategory(returnTarget.targetCategory);
+      }
+      shouldRestoreScrollOnReturnRef.current = true;
+      setCurrentPage('shop');
+      return;
+    }
+
+    shouldRestoreScrollOnReturnRef.current = true;
+    setCurrentPage(targetPage);
+  };
+
+  const navigateBackAfterLoginRef = React.useRef(navigateBackAfterLogin);
+  navigateBackAfterLoginRef.current = navigateBackAfterLogin;
+
+  const redirectGuestToLogin = (overrideReturnPage?: string) => {
+    const ctx = latestNavContextRef.current;
+    if (ctx.currentPage !== 'profile') {
+      capturePostLoginReturn(overrideReturnPage);
+      if (typeof window !== 'undefined' && ctx.currentPage !== 'product-detail') {
+        savedPageScrollYRef.current[ctx.currentPage] =
+          window.scrollY || document.documentElement.scrollTop || 0;
+      }
+      setPreviousPage(ctx.currentPage);
+    }
+    setIsCartOpen(false);
+    setIsFavOpen(false);
+    setCurrentPage('profile');
+  };
+
+  const redirectGuestToLoginRef = React.useRef(redirectGuestToLogin);
+  redirectGuestToLoginRef.current = redirectGuestToLogin;
+
   useEffect(() => {
     const handleOpenQuote = () => {
       if (!currentUser) {
@@ -640,7 +794,7 @@ const App: React.FC = () => {
             : 'Fiyat teklifi talebi için lütfen önce giriş yapın 🔒',
           'info'
         );
-        setCurrentPage('profile');
+        redirectGuestToLoginRef.current();
         return;
       }
       setIsQuoteModalOpen(true);
@@ -1303,6 +1457,24 @@ const initAnalyticsIfAllowed = () => {
     };
   }, []);
 
+  // Return guest users back to the page they were standing on (or Home) right after signing in
+  useEffect(() => {
+    if (isAuthLoading) return;
+
+    if (!hasCompletedInitialAuthRef.current) {
+      hasCompletedInitialAuthRef.current = true;
+      prevLoggedInUserRef.current = currentUser;
+      return;
+    }
+
+    const wasGuest = !prevLoggedInUserRef.current;
+    prevLoggedInUserRef.current = currentUser;
+
+    if (wasGuest && currentUser && currentPage === 'profile') {
+      navigateBackAfterLoginRef.current(currentUser);
+    }
+  }, [currentUser, isAuthLoading, currentPage, previousPage]);
+
   // Initialize FCM Foreground Push Notification Listener & Auto Registration (Deferred until idle)
   useEffect(() => {
     if (!isIdleWidgetsReady) return;
@@ -1580,6 +1752,14 @@ const initAnalyticsIfAllowed = () => {
   const [prefilledWidth, setPrefilledWidth] = useState("");
   const [prefilledHeight, setPrefilledHeight] = useState("");
 
+  latestNavContextRef.current = {
+    currentPage,
+    activeProduct,
+    targetCategory,
+    prefilledWidth,
+    prefilledHeight,
+  };
+
   // 🎨 AI Image Generation Studio Modal state
   const [isAIImageStudioOpen, setIsAIImageStudioOpen] = useState(false);
 
@@ -1658,6 +1838,10 @@ const initAnalyticsIfAllowed = () => {
 
   // 🌐 Clean HTML5 URL Routing Listener & PopState handler (No Hash!) — Coordinated with Drawers/Overlays
   useEffect(() => {
+    if (typeof window !== 'undefined' && 'scrollRestoration' in window.history) {
+      try { window.history.scrollRestoration = 'manual'; } catch (_) {}
+    }
+
     const handleUrlStateChange = (e?: PopStateEvent) => {
       // Ignore synthetic history.back() triggered when closing an overlay via X / Escape
       if (ignoringSyntheticBackRef.current) {
@@ -1679,6 +1863,9 @@ const initAnalyticsIfAllowed = () => {
       // If the popstate was for a profile sub-view or admin sub-tab, do not switch main page to home
       if (window.history.state?.isProfileSubView || window.history.state?.isAdminSubTab || (e?.state && (e.state.isProfileSubView || e.state.isAdminSubTab))) {
         return;
+      }
+      if (inAppHistoryCountRef.current > 0) {
+        inAppHistoryCountRef.current -= 1;
       }
       const state = parseUrlToState();
       
@@ -1742,6 +1929,7 @@ const initAnalyticsIfAllowed = () => {
     if (safeDecodeParam(window.location.pathname) !== safeDecodeParam(cleanPath)) {
       const searchPart = currentPage === 'product-detail' ? '' : window.location.search;
       const hashPart = currentPage === 'profile' ? window.location.hash : '';
+      inAppHistoryCountRef.current += 1;
       window.history.pushState(window.history.state || null, '', cleanPath + searchPart + hashPart);
     }
   }, [currentPage, activeProduct, activeLegalTab, lang, targetCategory, rateOrderId, driverOrderId, invoiceOrderId, pendingUrlProductParam]);
@@ -1779,9 +1967,13 @@ const initAnalyticsIfAllowed = () => {
     let rafId: number | null = null;
     let scrollTimerId: ReturnType<typeof setTimeout> | null = null;
 
+    const shouldSkip = skipScrollRestoreRef.current;
+    skipScrollRestoreRef.current = false;
+
     if (
-      (prev === 'product-detail' && currentPage !== 'product-detail') ||
-      shouldRestoreScrollOnReturnRef.current
+      !shouldSkip &&
+      ((prev === 'product-detail' && currentPage !== 'product-detail') ||
+        shouldRestoreScrollOnReturnRef.current)
     ) {
       shouldRestoreScrollOnReturnRef.current = false;
       const savedY = savedPageScrollYRef.current[currentPage];
@@ -1798,6 +1990,7 @@ const initAnalyticsIfAllowed = () => {
         };
       }
     }
+    shouldRestoreScrollOnReturnRef.current = false;
 
     window.scrollTo(0, 0);
   }, [currentPage]);
@@ -2030,7 +2223,7 @@ const initAnalyticsIfAllowed = () => {
         setToastMsg(lang === 'ar' ? 'يرجى تسجيل الدخول أولاً للتمكن من إضافة المنتجات والطلب! 🔒' : 'Sipariş vermek ve ürünleri eklemek için lütfen önce giriş yapın! 🔒');
         setToastShow(true);
         setToastKey(prev => prev + 1);
-        setCurrentPage('profile');
+        redirectGuestToLogin();
         return;
       }
 
@@ -2354,6 +2547,8 @@ const initAnalyticsIfAllowed = () => {
       const rawCat = e.detail?.catId ?? e.detail;
       const catId = Number(rawCat);
       if (!isNaN(catId) && catId > 0) {
+        skipScrollRestoreRef.current = true;
+        shouldRestoreScrollOnReturnRef.current = false;
         setTargetCategory(catId);
         setCurrentPage('shop');
         window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
@@ -2386,8 +2581,13 @@ const initAnalyticsIfAllowed = () => {
   const handlePageChange = (page: string) => {
     if (page === 'back' || page === 'previous') {
       shouldRestoreScrollOnReturnRef.current = true;
-      if (window.history.length > 1) {
+      if (inAppHistoryCountRef.current > 0 && window.history.length > 1) {
         window.history.back();
+      } else if (currentPage === 'product-detail') {
+        if (activeProduct?.catId) {
+          setTargetCategory(activeProduct.catId);
+        }
+        setCurrentPage(previousPage && previousPage !== 'home' ? previousPage : 'shop');
       } else {
         setCurrentPage(previousPage || 'home');
       }
@@ -2422,7 +2622,11 @@ const initAnalyticsIfAllowed = () => {
     setIsCartOpen(false);
     setIsFavOpen(false);
 
-    if (normalizedPage === 'profile' && currentPage !== 'profile' && page !== 'orders') {
+    if (normalizedPage === 'profile' && !currentUser && currentPage !== 'profile') {
+      capturePostLoginReturn();
+    }
+
+    if (currentUser && normalizedPage === 'profile' && currentPage !== 'profile' && page !== 'orders') {
       const activeTab = localStorage.getItem('alaa_active_dashboard_tab');
       if (!activeTab) {
         const defaultTab = (typeof window !== 'undefined' && window.innerWidth < 768) ? 'menu' : 'orders';
@@ -2436,7 +2640,7 @@ const initAnalyticsIfAllowed = () => {
       setToastMsg(lang === 'ar' ? 'يرجى تسجيل الدخول أولاً للوصول إلى هذا القسم! 🔒' : 'Lütfen bu bölüme erişmek için önce giriş yapın! 🔒');
       setToastShow(true);
       setToastKey(prev => prev + 1);
-      setCurrentPage('profile');
+      redirectGuestToLogin();
       return;
     }
 
@@ -2747,7 +2951,7 @@ const initAnalyticsIfAllowed = () => {
                       : 'Fiyat teklifi talebi için lütfen önce giriş yapın 🔒',
                     'info'
                   );
-                  setCurrentPage('profile');
+                  redirectGuestToLogin();
                   return;
                 }
                 setIsQuoteModalOpen(true);
@@ -2841,6 +3045,7 @@ const initAnalyticsIfAllowed = () => {
               searchQuery={searchQuery}
               setSearchQuery={setSearchQuery}
               currentUser={currentUser}
+              isActive={currentPage === 'shop'}
               onOpenAISearch={(q?: string) => {
                 setAiSearchInitialQuery(q || searchQuery || '');
                 setIsAISearchOpen(true);
@@ -2941,6 +3146,7 @@ const initAnalyticsIfAllowed = () => {
               setPage={handlePageChange} 
               currentUser={currentUser}
               setCurrentUser={setCurrentUser}
+              onLoginSuccess={(loggedUser) => navigateBackAfterLoginRef.current(loggedUser)}
               favorites={favorites}
               toggleFavorite={toggleFavorite}
               addToCart={addToCart}
@@ -3104,17 +3310,15 @@ const initAnalyticsIfAllowed = () => {
 
         {/* 500 Server Error Page */}
         {currentPage === '500' && (
-          <React.Suspense fallback={<PageLoader />}>
-            <Error500Page 
-              lang={lang} 
-              onRetry={() => {
-                sessionStorage.removeItem('alaa_chunk_reload_attempted');
-                window.location.href = '/';
-              }} 
-              onGoHome={() => handlePageChange('home')}
-              isAdmin={checkIsStaffOrAdmin(currentUser)}
-            />
-          </React.Suspense>
+          <Error500Page 
+            lang={lang} 
+            onRetry={() => {
+              sessionStorage.removeItem('alaa_chunk_reload_attempted');
+              window.location.href = '/';
+            }} 
+            onGoHome={() => handlePageChange('home')}
+            isAdmin={checkIsStaffOrAdmin(currentUser)}
+          />
         )}
 
         {/* 404 Page Not Found Fallback */}
@@ -3257,19 +3461,61 @@ const initAnalyticsIfAllowed = () => {
 
 
 
-      {/* Toast Notification */}
+      {/* Global Action Completion Popup Modal (self-contained so triggering never re-renders App/AdminDashboard) */}
+      <GlobalActionPopupHost lang={lang} />
+
+      {/* Celebratory Signup Success Modal with 3s Confetti */}
+      <SignupSuccessModal
+        isOpen={isSignupSuccessOpen}
+        lang={lang}
+        onEnter={() => {
+          setIsSignupSuccessOpen(false);
+          if (currentUser && currentUser.isNewUser) {
+            const enteredUser = { ...currentUser, isNewUser: false };
+            setCurrentUser(enteredUser);
+            try {
+              localStorage.setItem('alaa_logged_in_user', JSON.stringify(enteredUser));
+              sessionStorage.setItem('alaa_logged_in_user', JSON.stringify(enteredUser));
+            } catch (_) {}
+          }
+        }}
+      />
+
+      {/* Toast Notification (for lightweight micro-actions & non-blocking alerts) */}
       {toastShow && (
         <div 
           key={toastKey}
           className="fixed bottom-24 left-1/2 -translate-x-1/2 z-[10000] p-4 pointer-events-none font-sans w-full max-w-sm flex justify-center"
         >
-          <div className="bg-slate-900/95 backdrop-blur-md border border-emerald-500/30 shadow-2xl rounded-2xl p-4 flex items-center gap-3 text-start pointer-events-auto ring-4 ring-emerald-500/10 w-full animate-slide-up text-white">
-            <div className="w-8 h-8 bg-emerald-500/10 border border-emerald-500/30 rounded-full flex items-center justify-center text-base shrink-0">
-              <i className="fas fa-check text-emerald-400 text-sm"></i>
+          <div className={`bg-slate-900/95 backdrop-blur-md border shadow-2xl rounded-2xl p-4 flex items-center gap-3 text-start pointer-events-auto ring-4 w-full animate-slide-up text-white ${
+            toastType === 'error'
+              ? 'border-rose-500/40 ring-rose-500/10'
+              : toastType === 'info'
+                ? 'border-sky-500/40 ring-sky-500/10'
+                : 'border-emerald-500/30 ring-emerald-500/10'
+          }`}>
+            <div className={`w-8 h-8 border rounded-full flex items-center justify-center text-base shrink-0 ${
+              toastType === 'error'
+                ? 'bg-rose-500/10 border-rose-500/30'
+                : toastType === 'info'
+                  ? 'bg-sky-500/10 border-sky-500/30'
+                  : 'bg-emerald-500/10 border-emerald-500/30'
+            }`}>
+              <i className={`fas ${
+                toastType === 'error'
+                  ? 'fa-exclamation-triangle text-rose-400'
+                  : toastType === 'info'
+                    ? 'fa-info-circle text-sky-400'
+                    : 'fa-check text-emerald-400'
+              } text-sm`}></i>
             </div>
             <div className="flex-1 min-w-0">
               <p className="text-xs font-black leading-snug">
-                {lang === 'ar' ? 'العملية تمت بنجاح!' : 'İşlem Başarıyla Tamamlandı!'}
+                {toastType === 'error'
+                  ? (lang === 'ar' ? 'تنبيه' : 'Uyarı')
+                  : toastType === 'info'
+                    ? (lang === 'ar' ? 'معلومة' : 'Bilgi')
+                    : (lang === 'ar' ? 'العملية تمت بنجاح!' : 'İşlem Başarıyla Tamamlandı!')}
               </p>
               <p className="text-[10px] text-slate-300 leading-normal mt-0.5 break-words max-w-full">
                 {toastMsg.replace('✅ ', '')}
@@ -3293,7 +3539,7 @@ const initAnalyticsIfAllowed = () => {
       )}
 
       {/* Complete Profile Modal for new users */}
-      {currentUser && currentUser.isNewUser && (
+      {currentUser && currentUser.isNewUser && !isSignupSuccessOpen && !isSignupPending && (
         <React.Suspense fallback={null}>
           <CompleteProfileModal
             currentUser={currentUser}
@@ -3504,7 +3750,7 @@ const initAnalyticsIfAllowed = () => {
             onClose={() => setIsQuoteModalOpen(false)}
             lang={lang}
             currentUser={currentUser}
-            onOpenAuth={() => setCurrentPage('profile')}
+            onOpenAuth={() => redirectGuestToLogin()}
           />
         </React.Suspense>
       )}

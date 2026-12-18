@@ -1,8 +1,14 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { Lang, Product } from '../types';
 import { PRODUCTS_DB, CATEGORIES } from '../constants';
 import { logSearchQueryToFirestore } from '../firebaseService';
 import { getProductDefaultImage } from '../utils/productImageHelper';
+import {
+  getPredictiveSearchSuggestions,
+  semanticSearchProducts,
+  findCategoryForSearch,
+} from '../searchUtils';
+import { getProductName, getCategoryName } from '../src/utils/translations';
 
 interface SmartAISearchModalProps {
   isOpen: boolean;
@@ -43,15 +49,24 @@ export const SmartAISearchModal: React.FC<SmartAISearchModalProps> = ({
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [analysisResult, setAnalysisResult] = useState<AIAnalysisResult | null>(null);
   const [selectedImage, setSelectedImage] = useState<string | null>(null);
+  const [catalogSyncTick, setCatalogSyncTick] = useState(0);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const isAr = lang === 'ar';
 
   useEffect(() => {
-    if (initialQuery) {
-      setQuery(initialQuery);
-    }
-  }, [initialQuery]);
+    const onSynced = () => setCatalogSyncTick((t) => t + 1);
+    window.addEventListener('alaa-products-synced', onSynced);
+    window.addEventListener('alaa-categories-updated', onSynced);
+    return () => {
+      window.removeEventListener('alaa-products-synced', onSynced);
+      window.removeEventListener('alaa-categories-updated', onSynced);
+    };
+  }, []);
+
+  useEffect(() => {
+    setQuery(initialQuery || '');
+  }, [initialQuery, isOpen]);
 
   useEffect(() => {
     if (!isOpen) {
@@ -59,6 +74,17 @@ export const SmartAISearchModal: React.FC<SmartAISearchModalProps> = ({
       setSelectedImage(null);
     }
   }, [isOpen]);
+
+  const liveSuggestions = useMemo(() => {
+    if (!isOpen) return { completions: [], categories: [], products: [], popular: [] };
+    return getPredictiveSearchSuggestions(query, lang);
+  }, [query, lang, isOpen, catalogSyncTick]);
+
+  const instantMatchedProducts = useMemo(() => {
+    const trimmed = query.trim();
+    if (!isOpen || !trimmed) return [];
+    return semanticSearchProducts(trimmed, lang).slice(0, 8);
+  }, [query, lang, isOpen, catalogSyncTick]);
 
   if (!isOpen) return null;
 
@@ -139,16 +165,18 @@ ${JSON.stringify(categoriesSummary)}
         .map((id: string | number) => PRODUCTS_DB.find(p => String(p.id) === String(id)))
         .filter(Boolean) as Product[];
 
+      const fallbackMatched = semanticSearchProducts(trimmed, lang).slice(0, 6);
+
       setAnalysisResult({
         understoodIntent: parsed.understoodIntent || trimmed,
         recommendedCategory: parsed.recommendedCategoryName || (lang === 'ar' ? 'عام' : lang === 'en' ? 'General' : 'Genel'),
-        recommendedCatId: parsed.recommendedCatId || null,
+        recommendedCatId: parsed.recommendedCatId || findCategoryForSearch(trimmed, lang),
         suggestedSpecs: {
           material: parsed.material || (lang === 'ar' ? 'طباعة رقمية فاخرة' : lang === 'en' ? 'Premium Digital Print' : 'Yüksek Kalite Dijital Baskı'),
           dimensions: parsed.dimensions || (lang === 'ar' ? 'حسب الطلب' : lang === 'en' ? 'Custom Size' : 'Özel Ölçü'),
           estimatedTurnaround: parsed.estimatedTurnaround || (lang === 'ar' ? '1-2 أيام عمل' : lang === 'en' ? '1-2 Business Days' : '1-2 İş Günü'),
         },
-        matchingProducts: matchedProducts.length > 0 ? matchedProducts : PRODUCTS_DB.slice(0, 4),
+        matchingProducts: matchedProducts.length > 0 ? matchedProducts : (fallbackMatched.length > 0 ? fallbackMatched : PRODUCTS_DB.slice(0, 4)),
         printingAdvice:
           parsed.printingAdvice ||
           (lang === 'ar'
@@ -168,25 +196,12 @@ ${JSON.stringify(categoriesSummary)}
   };
 
   const performLocalFallbackSearch = (q: string) => {
-    const lower = q.toLowerCase();
-    const matchedProds = PRODUCTS_DB.filter(p => 
-      p.nameAr.toLowerCase().includes(lower) || 
-      p.nameTr.toLowerCase().includes(lower) ||
-      (p.descAr && p.descAr.toLowerCase().includes(lower))
-    );
-
-    let foundCatId: number | null = null;
-    let foundCatName = 'مطابع عامة';
-
-    const matchedCat = CATEGORIES.find(c => 
-      c.nameAr.toLowerCase().includes(lower) || 
-      c.nameTr.toLowerCase().includes(lower)
-    );
-
-    if (matchedCat) {
-      foundCatId = matchedCat.id;
-      foundCatName = isAr ? matchedCat.nameAr : matchedCat.nameTr;
-    }
+    const matchedProds = semanticSearchProducts(q, lang);
+    const foundCatId = findCategoryForSearch(q, lang);
+    const matchedCat = foundCatId ? CATEGORIES.find(c => c.id === foundCatId) : null;
+    const foundCatName = matchedCat
+      ? getCategoryName(matchedCat, lang)
+      : (isAr ? 'جميع المنتجات' : lang === 'en' ? 'All Products' : 'Tüm Ürünler');
 
     setAnalysisResult({
       understoodIntent: q || (isAr ? 'البحث الذكي عن منتجات المطبعة' : 'Akıllı Ürün Araması'),
@@ -197,7 +212,7 @@ ${JSON.stringify(categoriesSummary)}
         dimensions: isAr ? 'مقاسات قياسية ومخصصة' : 'Özel ve Standart Ölçüler',
         estimatedTurnaround: isAr ? '24 - 48 ساعة' : '24 - 48 Saat',
       },
-      matchingProducts: matchedProds.length > 0 ? matchedProds.slice(0, 6) : PRODUCTS_DB.slice(0, 4),
+      matchingProducts: matchedProds.length > 0 ? matchedProds.slice(0, 8) : PRODUCTS_DB.slice(0, 4),
       printingAdvice: isAr 
         ? 'يمكنك معاينة المنتج واختيار خيارات التغليف واللمنيشن والقص قبل الشراء.' 
         : 'Ürün detaylarından laminasyon, kesim ve ambalaj seçeneklerini belirleyebilirsiniz.',
@@ -280,13 +295,16 @@ ${JSON.stringify(categoriesSummary)}
               <input 
                 type="text"
                 value={query}
-                onChange={(e) => setQuery(e.target.value)}
+                onChange={(e) => {
+                  setQuery(e.target.value);
+                  if (analysisResult) setAnalysisResult(null);
+                }}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') {
                     runAISearch(query, selectedImage);
                   }
                 }}
-                placeholder={isAr ? "مثال: أريد 1000 كرت مع لمنيشن مطفي، أو لوحة مضيئة للمطعم..." : "Örn: 1000 adet mat kuşe broşür veya ışıklı restoran tabelası..."}
+                placeholder={isAr ? "اكتب أي كلمة وسيظهر طلبك فوراً، أو ارفع صورة..." : "Yazmaya başlayın, eşleşen ürünler anında görünsün..."}
                 className="w-full bg-transparent border-none outline-none text-xs md:text-sm font-bold text-slate-800 placeholder-slate-400 px-3"
               />
 
@@ -346,6 +364,132 @@ ${JSON.stringify(categoriesSummary)}
               ))}
             </div>
           </div>
+
+          {/* Live Instant Predictive Search Results as Customer Types */}
+          {query.trim().length > 0 && !analysisResult && !isAnalyzing && (
+            <div className="bg-slate-50/90 border border-slate-200/90 rounded-2xl p-4 space-y-4 animate-fade-in">
+              {liveSuggestions.completions.length > 0 && (
+                <div>
+                  <div className="text-[11px] font-black text-orange-600 mb-2 flex items-center gap-1.5">
+                    <i className="fas fa-bolt"></i>
+                    <span>{isAr ? 'توقعات البحث الفورية أثناء الكتابة' : 'Yazdıkça Anlık Öneriler'}</span>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {liveSuggestions.completions.map((comp, idx) => (
+                      <button
+                        key={`${comp}-${idx}`}
+                        type="button"
+                        onClick={() => {
+                          onClose();
+                          setSearchQuery(comp);
+                          setPage('shop');
+                          setSelectedCategory(findCategoryForSearch(comp, lang));
+                        }}
+                        className="px-3 py-1.5 rounded-xl bg-white hover:bg-orange-50 text-slate-800 hover:text-orange-700 border border-slate-200 hover:border-orange-300 text-xs font-bold transition cursor-pointer flex items-center gap-1.5"
+                      >
+                        <i className="fas fa-search text-[10px] text-orange-500"></i>
+                        <span>{comp}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {liveSuggestions.categories.length > 0 && (
+                <div>
+                  <div className="text-[11px] font-black text-slate-500 mb-2 flex items-center gap-1.5">
+                    <i className="fas fa-th-large text-slate-400"></i>
+                    <span>{isAr ? 'الأقسام المطابقة' : 'Eşleşen Kategoriler'}</span>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {liveSuggestions.categories.map((cat) => (
+                      <button
+                        key={cat.id}
+                        type="button"
+                        onClick={() => {
+                          onClose();
+                          setSearchQuery('');
+                          setPage('shop');
+                          setSelectedCategory(cat.id);
+                        }}
+                        className="px-3 py-1.5 rounded-xl bg-orange-50 hover:bg-orange-100 text-orange-800 border border-orange-200 text-xs font-black transition cursor-pointer flex items-center gap-1.5"
+                      >
+                        <i className={`fas ${cat.icon} text-[11px] text-orange-600`}></i>
+                        <span>{cat.text}</span>
+                        {cat.count > 0 && (
+                          <span className="text-[10px] font-mono text-orange-600">({cat.count})</span>
+                        )}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {instantMatchedProducts.length > 0 ? (
+                <div>
+                  <div className="flex items-center justify-between mb-2">
+                    <span className="text-[11px] font-black text-slate-600 flex items-center gap-1.5">
+                      <i className="fas fa-boxes text-orange-500"></i>
+                      <span>{isAr ? 'المنتجات المطابقة فوراً' : 'Anlık Eşleşen Ürünler'}</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const trimmed = query.trim();
+                        onClose();
+                        setSearchQuery(trimmed);
+                        setPage('shop');
+                        setSelectedCategory(findCategoryForSearch(trimmed, lang));
+                      }}
+                      className="text-[11px] font-black text-orange-600 hover:text-orange-700 cursor-pointer"
+                    >
+                      {isAr ? 'عرض الكل في المتجر' : 'Mağazada Tümünü Gör'}
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    {instantMatchedProducts.map((product) => {
+                      const prodName = getProductName(product, lang);
+                      return (
+                        <button
+                          key={product.id}
+                          type="button"
+                          onClick={() => {
+                            onClose();
+                            setSearchQuery(prodName);
+                            setPage('shop');
+                            setSelectedCategory(product.catId);
+                          }}
+                          className="bg-white p-2.5 rounded-xl border border-slate-200 hover:border-orange-400 transition flex items-center gap-3 text-start cursor-pointer group"
+                        >
+                          <img
+                            src={getProductDefaultImage(product)}
+                            alt={prodName}
+                            className="w-12 h-12 rounded-lg object-cover border border-slate-100 shrink-0"
+                            loading="lazy"
+                            decoding="async"
+                            width={48}
+                            height={48}
+                          />
+                          <div className="flex-1 min-w-0">
+                            <p className="text-xs font-extrabold text-slate-800 group-hover:text-orange-600 truncate">
+                              {prodName}
+                            </p>
+                            <p dir="ltr" className="text-[11px] font-black text-emerald-600 mt-0.5 font-mono inline-block">
+                              {product.price} TL
+                            </p>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : (
+                <p className="text-xs text-slate-500 font-semibold text-center py-2">
+                  {isAr ? 'اضغط "بحث ذكي" لتحليل طلبك التفصيلي أو أكمل الكتابة...' : 'Detaylı analiz için "Akıllı Ara" butonuna basabilirsiniz...'}
+                </p>
+              )}
+            </div>
+          )}
 
           {/* AI Analysis Result Card */}
           {analysisResult && (

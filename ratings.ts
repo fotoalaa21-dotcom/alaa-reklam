@@ -573,7 +573,7 @@ const EXACT_PRODUCT_REVIEWS: Record<ExactProductSubType, CuratedReviewSeed[]> = 
       date: '2026-10-17',
       commentAr: 'تطابق الألوان مع هويتنا البصرية ممتاز، والورق 350 غرام متين والقص نظيف جداً مع توصيل سريع.',
       commentTr: 'Kurumsal renklerimizle birebir uyum sağlandı, 350gr kağıt tok ve kesimi çok düzgün.',
-      commentEn: 'Spot-on brand color accuracy on sturdy 350gsm card stock with crisp trimming and fast shipping.',
+      commentEn: 'Spot-on brand color accuracy on sturdy 350gr card stock with crisp trimming and fast shipping.',
     },
     {
       nameAr: 'فراس الدباس',

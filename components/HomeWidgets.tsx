@@ -2035,8 +2035,15 @@ const LatestProducts: React.FC<LatestProductsProps> = React.memo(({
         });
     }
 
-    // 3. Fill remaining slots from curated flagship products that have verified Cloudinary studio photos
+    // 3. Fill remaining slots from flagged Best Seller products (`bestSeller: true`) and curated flagship items with real photos
     if (matchedProducts.length < maxDisplayCount) {
+        for (const p of catalog) {
+            if (matchedProducts.length >= maxDisplayCount) break;
+            if (p.bestSeller === true && !seenIds.has(p.id) && hasRealProductPhoto(p)) {
+                seenIds.add(p.id);
+                matchedProducts.push(p);
+            }
+        }
         const defaultShowcaseIds = [
             'S-COK-KKBL',
             '115-A4-SERIES',

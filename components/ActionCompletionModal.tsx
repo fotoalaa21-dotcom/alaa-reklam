@@ -1,0 +1,327 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  CheckCircle2,
+  PackageCheck,
+  CreditCard,
+  CloudUpload,
+  Sparkles,
+  AlertCircle,
+  Info,
+  X,
+} from 'lucide-react';
+import { Lang } from '../types';
+import { ActionPopupCategory, ActionPopupPayload, subscribeActionPopup } from '../utils/actionPopup';
+
+interface ActionCompletionModalProps {
+  popup: ActionPopupPayload | null;
+  lang: Lang;
+  onClose: () => void;
+}
+
+const CATEGORY_META: Record<
+  ActionPopupCategory,
+  {
+    Icon: React.ComponentType<{ className?: string }>;
+    iconBg: string;
+    iconColor: string;
+    defaultTitleAr: string;
+    defaultTitleTr: string;
+    defaultTitleEn: string;
+    statusLabelAr: string;
+    statusLabelTr: string;
+    statusLabelEn: string;
+    buttonBg: string;
+  }
+> = {
+  order: {
+    Icon: PackageCheck,
+    iconBg: 'bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800/70',
+    iconColor: 'text-emerald-600 dark:text-emerald-400',
+    defaultTitleAr: 'تم تأكيد الطلب بنجاح',
+    defaultTitleTr: 'Siparişiniz Başarıyla Alındı',
+    defaultTitleEn: 'Order Confirmed',
+    statusLabelAr: 'الطلبات',
+    statusLabelTr: 'Sipariş',
+    statusLabelEn: 'Order',
+    buttonBg: 'bg-emerald-600 hover:bg-emerald-700 text-white',
+  },
+  payment: {
+    Icon: CreditCard,
+    iconBg: 'bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800/70',
+    iconColor: 'text-emerald-600 dark:text-emerald-400',
+    defaultTitleAr: 'تمت العملية المالية بنجاح',
+    defaultTitleTr: 'Ödeme İşlemi Tamamlandı',
+    defaultTitleEn: 'Payment Completed',
+    statusLabelAr: 'المالية والدفع',
+    statusLabelTr: 'Ödeme',
+    statusLabelEn: 'Payment',
+    buttonBg: 'bg-emerald-600 hover:bg-emerald-700 text-white',
+  },
+  upload: {
+    Icon: CloudUpload,
+    iconBg: 'bg-sky-50 dark:bg-sky-950/60 border border-sky-200 dark:border-sky-800/70',
+    iconColor: 'text-sky-600 dark:text-sky-400',
+    defaultTitleAr: 'تم الرفع والمزامنة بنجاح',
+    defaultTitleTr: 'Yükleme ve Senkronizasyon Tamamlandı',
+    defaultTitleEn: 'Upload & Sync Completed',
+    statusLabelAr: 'السحابة والملفات',
+    statusLabelTr: 'Bulut ve Dosyalar',
+    statusLabelEn: 'Cloud & Files',
+    buttonBg: 'bg-slate-900 hover:bg-slate-800 dark:bg-white dark:hover:bg-slate-100 text-white dark:text-slate-900',
+  },
+  cleanup: {
+    Icon: Sparkles,
+    iconBg: 'bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800/70',
+    iconColor: 'text-emerald-600 dark:text-emerald-400',
+    defaultTitleAr: 'تم التنظيف والحذف بنجاح',
+    defaultTitleTr: 'Temizleme İşlemi Tamamlandı',
+    defaultTitleEn: 'Cleanup Completed',
+    statusLabelAr: 'الصيانة والتنظيف',
+    statusLabelTr: 'Temizleme',
+    statusLabelEn: 'Cleanup',
+    buttonBg: 'bg-slate-900 hover:bg-slate-800 dark:bg-white dark:hover:bg-slate-100 text-white dark:text-slate-900',
+  },
+  save: {
+    Icon: CheckCircle2,
+    iconBg: 'bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800/70',
+    iconColor: 'text-emerald-600 dark:text-emerald-400',
+    defaultTitleAr: 'تم الحفظ والإنجاز بنجاح',
+    defaultTitleTr: 'İşlem Başarıyla Tamamlandı',
+    defaultTitleEn: 'Saved Successfully',
+    statusLabelAr: 'تم الإنجاز',
+    statusLabelTr: 'Tamamlandı',
+    statusLabelEn: 'Completed',
+    buttonBg: 'bg-slate-900 hover:bg-slate-800 dark:bg-white dark:hover:bg-slate-100 text-white dark:text-slate-900',
+  },
+  success: {
+    Icon: CheckCircle2,
+    iconBg: 'bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800/70',
+    iconColor: 'text-emerald-600 dark:text-emerald-400',
+    defaultTitleAr: 'تمت العملية بنجاح',
+    defaultTitleTr: 'İşlem Başarıyla Tamamlandı',
+    defaultTitleEn: 'Action Completed',
+    statusLabelAr: 'تم الإنجاز',
+    statusLabelTr: 'Tamamlandı',
+    statusLabelEn: 'Completed',
+    buttonBg: 'bg-emerald-600 hover:bg-emerald-700 text-white',
+  },
+  error: {
+    Icon: AlertCircle,
+    iconBg: 'bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800/70',
+    iconColor: 'text-rose-600 dark:text-rose-400',
+    defaultTitleAr: 'تعذر إتمام العملية',
+    defaultTitleTr: 'İşlem Tamamlanamadı',
+    defaultTitleEn: 'Action Failed',
+    statusLabelAr: 'تنبيه',
+    statusLabelTr: 'Uyarı',
+    statusLabelEn: 'Notice',
+    buttonBg: 'bg-rose-600 hover:bg-rose-700 text-white',
+  },
+  info: {
+    Icon: Info,
+    iconBg: 'bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700',
+    iconColor: 'text-slate-700 dark:text-slate-300',
+    defaultTitleAr: 'إشعار النظام',
+    defaultTitleTr: 'Sistem Bildirimi',
+    defaultTitleEn: 'System Notice',
+    statusLabelAr: 'معلومة',
+    statusLabelTr: 'Bilgi',
+    statusLabelEn: 'Info',
+    buttonBg: 'bg-slate-900 hover:bg-slate-800 dark:bg-white dark:hover:bg-slate-100 text-white dark:text-slate-900',
+  },
+};
+
+export const ActionCompletionModal: React.FC<ActionCompletionModalProps> = ({
+  popup,
+  lang,
+  onClose,
+}) => {
+  const confirmBtnRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    if (!popup) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    const focusTimer = window.setTimeout(() => {
+      confirmBtnRef.current?.focus();
+    }, 60);
+    const autoTimer =
+      popup.autoDismissMs && popup.autoDismissMs > 0
+        ? window.setTimeout(() => {
+            onClose();
+          }, popup.autoDismissMs)
+        : null;
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      window.clearTimeout(focusTimer);
+      if (autoTimer) window.clearTimeout(autoTimer);
+    };
+  }, [popup, onClose]);
+
+  if (!popup) return null;
+
+  const isAr = lang === 'ar';
+  const isTr = lang === 'tr';
+  const category: ActionPopupCategory = popup.category || 'success';
+  const meta = CATEGORY_META[category] || CATEGORY_META.success;
+  const Icon = meta.Icon;
+
+  const resolvedTitle =
+    popup.title ||
+    (isAr ? meta.defaultTitleAr : isTr ? meta.defaultTitleTr : meta.defaultTitleEn);
+
+  const statusLabel = isAr
+    ? meta.statusLabelAr
+    : isTr
+      ? meta.statusLabelTr
+      : meta.statusLabelEn;
+
+  const confirmText =
+    popup.confirmLabel || (isAr ? 'حسناً، تم' : isTr ? 'Tamam' : 'OK, Done');
+
+  // Non-blocking compact top-center quick toast (auto-dismisses cleanly with zero glow halo)
+  if (popup.autoDismissMs && popup.autoDismissMs > 0) {
+    const isErr = category === 'error';
+    const isInfo = category === 'info';
+    const iconWrapClass = isErr
+      ? 'bg-rose-50 text-rose-600 dark:bg-rose-950/60 dark:text-rose-400'
+      : isInfo
+        ? 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
+        : 'bg-emerald-50 text-emerald-600 dark:bg-emerald-950/60 dark:text-emerald-400';
+
+    return (
+      <div
+        className="fixed inset-x-0 top-5 z-[1000080] pointer-events-none flex justify-center px-4"
+        dir={isAr ? 'rtl' : 'ltr'}
+        role="status"
+        aria-live="polite"
+      >
+        <div
+          className="pointer-events-auto flex items-center gap-3 w-auto max-w-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl shadow-[0_10px_28px_-8px_rgba(15,23,42,0.18)] px-4 py-2.5 text-slate-900 dark:text-slate-100 animate-in fade-in slide-in-from-top-2 duration-150"
+        >
+          <div
+            className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 ${iconWrapClass}`}
+          >
+            <Icon className="w-4 h-4" />
+          </div>
+
+          <div className="min-w-0 text-start">
+            <p className="text-xs sm:text-sm font-bold text-slate-900 dark:text-white leading-snug break-words">
+              {popup.message || resolvedTitle}
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label={isAr ? 'إغلاق' : isTr ? 'Kapat' : 'Close'}
+            className="ms-1 w-6 h-6 rounded-lg flex items-center justify-center shrink-0 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-[1000050] flex items-center justify-center p-4 bg-slate-950/55 backdrop-blur-xs transition-opacity duration-150"
+      dir={isAr ? 'rtl' : 'ltr'}
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="action-completion-modal-title"
+      onClick={onClose}
+    >
+      <div
+        className="relative w-full max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl p-6 sm:p-7 text-slate-900 dark:text-slate-100 transition-transform duration-150"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label={isAr ? 'إغلاق' : isTr ? 'Kapat' : 'Close'}
+          className="absolute top-4 end-4 w-10 h-10 rounded-xl flex items-center justify-center text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 dark:focus-visible:outline-white"
+        >
+          <X className="w-5 h-5" />
+        </button>
+
+        <div className="flex flex-col items-center text-center">
+          <div
+            className={`w-14 h-14 rounded-2xl flex items-center justify-center mb-4 ${meta.iconBg}`}
+          >
+            <Icon className={`w-7 h-7 ${meta.iconColor}`} />
+          </div>
+
+          <p className="text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1">
+            {statusLabel}
+          </p>
+
+          <h3
+            id="action-completion-modal-title"
+            className="text-lg sm:text-xl font-bold text-slate-900 dark:text-white leading-snug max-w-[32ch]"
+          >
+            {resolvedTitle}
+          </h3>
+
+          <p className="mt-2.5 text-sm text-slate-600 dark:text-slate-300 leading-relaxed max-w-[42ch] break-words">
+            {popup.message}
+          </p>
+
+          {Array.isArray(popup.details) && popup.details.length > 0 && (
+            <div className="mt-5 w-full border-t border-b border-slate-200 dark:border-slate-800 divide-y divide-slate-100 dark:divide-slate-800/80 text-start">
+              {popup.details.map((row, idx) => (
+                <div
+                  key={`${row.label}-${idx}`}
+                  className="py-2.5 flex items-center justify-between gap-4 text-sm"
+                >
+                  <span className="text-slate-500 dark:text-slate-400 shrink-0">
+                    {row.label}
+                  </span>
+                  <span className="font-semibold text-slate-900 dark:text-white tabular-nums truncate">
+                    {row.value}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <div className="mt-6 w-full">
+            <button
+              ref={confirmBtnRef}
+              type="button"
+              onClick={onClose}
+              className={`w-full min-h-[44px] px-6 py-2.5 rounded-xl text-sm font-bold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600 ${meta.buttonBg}`}
+            >
+              {confirmText}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export const GlobalActionPopupHost: React.FC<{ lang: Lang }> = ({ lang }) => {
+  const [popup, setPopup] = useState<ActionPopupPayload | null>(null);
+
+  useEffect(() => {
+    return subscribeActionPopup((payload) => {
+      setPopup({ ...payload, id: payload.id ?? Date.now() });
+    });
+  }, []);
+
+  return (
+    <ActionCompletionModal
+      popup={popup}
+      lang={lang}
+      onClose={() => setPopup(null)}
+    />
+  );
+};
+
+export default ActionCompletionModal;

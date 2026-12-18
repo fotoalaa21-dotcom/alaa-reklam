@@ -1234,12 +1234,10 @@ export async function applyAvatarAppearanceAndFacePhoto(
     }
   }
 
-  // If outfitStyle is 'dress' on female avatar, default to `/avatars/real_outfit_79.png` if no custom outfitPhotoUrl is set
+  // Use custom outfitPhotoUrl when provided; otherwise procedural material styling applies cleanly
   const effectiveOutfitUrl =
     outfitPhotoUrl && /^(data:image\/|https?:\/\/|blob:|\/)/i.test(outfitPhotoUrl.trim())
       ? outfitPhotoUrl.trim()
-      : hasWolf3DHead && outfitStyle === 'dress'
-      ? '/avatars/real_outfit_79.png'
       : '';
 
   let loadedOutfitImg: HTMLImageElement | null = null;

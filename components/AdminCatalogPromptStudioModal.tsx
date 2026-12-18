@@ -3,6 +3,7 @@ import { Lang, Product, Variant } from '../types';
 import { CATEGORIES, PRODUCTS_DB } from '../constants';
 import { saveProductToFirestore } from '../firebaseService';
 import { authFetch } from '../utils/authFetch';
+import { uploadToCloudinary } from '../utils/cloudinary';
 import { formatNumberLatin } from '../utils/localeFormat';
 import {
   Sparkles,
@@ -51,6 +52,7 @@ interface ProposedProductFields {
   sku?: string;
   nameAr?: string;
   nameTr?: string;
+  nameEn?: string;
   catId?: number;
   subCatName?: string;
   pricingMode?: 'unit' | 'area';
@@ -58,6 +60,7 @@ interface ProposedProductFields {
   costPriceTRY?: number;
   descAr?: string;
   descTr?: string;
+  descEn?: string;
   expandedDescAr?: string;
   expandedDescTr?: string;
   material?: string;
@@ -142,6 +145,7 @@ export const AdminCatalogPromptStudioModal: React.FC<AdminCatalogPromptStudioMod
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [inputText, setInputText] = useState('');
   const [pendingAttachments, setPendingAttachments] = useState<ChatAttachment[]>([]);
+  const [lastUploadedImageDataUrl, setLastUploadedImageDataUrl] = useState<string>('');
   const [isSending, setIsSending] = useState(false);
 
   // Track which action cards have been applied (keyed by `${msgId}_${actionIdx}`)
@@ -205,11 +209,12 @@ export const AdminCatalogPromptStudioModal: React.FC<AdminCatalogPromptStudioMod
         ]
     : isAr
     ? [
+        '📸 أرفقت صورة منتج — اكتشف ما هو، وهل هو موجود مسبقاً بالكتالوج وأين مكانه، وجهّز كامل بياناته بالعربي والتركي والإنجليزي',
         'أريد إضافة منتج جديد: آرمات خارجية كاملة مع أرضية كومبوزيت وحروف بارزة مضيئة، خلينا نتشاور بخياراته',
         'اشرحلي كيف أنظم منتجات الحروف البارزة مقابل الآرمات الكاملة حتى ما يتخربط الزبون',
-        'اقترحلي منتج جديد في قسم المطبوعات أو الهدايا مع أسعاره وخياراته جاهز للإضافة',
       ]
     : [
+        '📸 Ürün görseli yükledim — ne olduğunu, katalogda yerini ve tüm TR/AR/EN bilgilerini hazırla',
         'Yeni ürün eklemek istiyorum: Kompozit zeminli ışıklı kutu harf tabela, seçenekleri birlikte planlayalım',
         'Kutu harf ve komple tabela ürünlerini müşterinin kafası karışmadan nasıl ayırmalıyız?',
       ];
@@ -267,6 +272,10 @@ export const AdminCatalogPromptStudioModal: React.FC<AdminCatalogPromptStudioMod
       mimeType: a.mimeType,
       base64: a.base64,
     }));
+    const firstImageAttachment = pendingAttachments.find((a) => a.mimeType.startsWith('image/') && a.base64);
+    if (firstImageAttachment?.base64) {
+      setLastUploadedImageDataUrl(firstImageAttachment.base64);
+    }
     setPendingAttachments([]);
     setIsSending(true);
 
@@ -313,18 +322,30 @@ export const AdminCatalogPromptStudioModal: React.FC<AdminCatalogPromptStudioMod
           }
         : null;
 
-      // Related products in same category (or top 15 catalog items) for pricing/naming consistency
-      const relatedSummary = products
-        .filter((p) => (!selectedProduct || (p.catId === selectedProduct.catId && p.id !== selectedProduct.id)))
-        .slice(0, 15)
-        .map((p) => ({
-          id: p.id,
-          nameAr: p.nameAr,
-          catId: p.catId,
-          pricingMode: p.pricingMode,
-          price: p.price || p.variants?.[0]?.price || 0,
-          variantsCount: p.variants?.length || 0,
-        }));
+      // Related products in same category (or full lightweight catalog directory when detecting from image / new product)
+      const relatedPool = selectedProduct
+        ? products.filter((p) => p.catId === selectedProduct.catId && p.id !== selectedProduct.id).slice(0, 20)
+        : products.slice(0, 500);
+      const relatedSummary = relatedPool.map((p) =>
+        selectedProduct
+          ? {
+              id: p.id,
+              sku: p.sku || p.id,
+              nameAr: p.nameAr,
+              nameTr: p.nameTr,
+              catId: p.catId,
+              subCatName: p.subCatName || '',
+              pricingMode: p.pricingMode,
+              price: p.price || p.variants?.[0]?.price || 0,
+            }
+          : {
+              sku: p.sku || p.id,
+              nameAr: p.nameAr,
+              nameTr: p.nameTr,
+              catId: p.catId,
+              subCatName: p.subCatName || '',
+            }
+      );
 
       const res = await authFetch('/api/ai/catalog-consultant', {
         method: 'POST',
@@ -398,6 +419,19 @@ export const AdminCatalogPromptStudioModal: React.FC<AdminCatalogPromptStudioMod
             }))
           : [];
 
+        let uploadedImageUrl = '';
+        if (lastUploadedImageDataUrl) {
+          try {
+            uploadedImageUrl = await uploadToCloudinary(lastUploadedImageDataUrl, {
+              folder: 'catalog/products',
+              filename: `${cleanSku.toLowerCase()}.webp`,
+              tags: ['alaa_reklam', 'ai_catalog_studio'],
+            });
+          } catch (_) {
+            uploadedImageUrl = '';
+          }
+        }
+
         const newProduct: Product = {
           id: cleanSku,
           sku: cleanSku,
@@ -405,11 +439,14 @@ export const AdminCatalogPromptStudioModal: React.FC<AdminCatalogPromptStudioMod
           subCatName: f.subCatName || getCategoryLabel(validCatId),
           nameAr: f.nameAr || 'منتج جديد',
           nameTr: f.nameTr || f.nameAr || 'Yeni Ürün',
+          ...(f.nameEn ? { nameEn: f.nameEn } : {}),
           descAr: f.descAr || '',
           descTr: f.descTr || '',
+          ...(f.descEn ? { descEn: f.descEn } : {}),
           expandedDescAr: f.expandedDescAr || '',
           expandedDescTr: f.expandedDescTr || '',
-          image: '',
+          image: uploadedImageUrl,
+          ...(uploadedImageUrl ? { images: [uploadedImageUrl] } : {}),
           pricingMode,
           price: typeof f.price === 'number' ? f.price : createdVariants[0]?.price || 0,
           ...(typeof f.costPriceTRY === 'number' ? { costPriceTRY: f.costPriceTRY } : {}),
@@ -452,6 +489,7 @@ export const AdminCatalogPromptStudioModal: React.FC<AdminCatalogPromptStudioMod
 
         if (f.nameAr !== undefined && f.nameAr !== '') updated.nameAr = f.nameAr;
         if (f.nameTr !== undefined && f.nameTr !== '') updated.nameTr = f.nameTr;
+        if (f.nameEn !== undefined && f.nameEn !== '') updated.nameEn = f.nameEn;
         if (f.catId !== undefined && CATEGORIES.some((c) => c.id === Number(f.catId))) {
           updated.catId = Number(f.catId);
         }
@@ -461,6 +499,7 @@ export const AdminCatalogPromptStudioModal: React.FC<AdminCatalogPromptStudioMod
         if (typeof f.costPriceTRY === 'number' && !isNaN(f.costPriceTRY)) updated.costPriceTRY = f.costPriceTRY;
         if (f.descAr !== undefined) updated.descAr = f.descAr;
         if (f.descTr !== undefined) updated.descTr = f.descTr;
+        if (f.descEn !== undefined) updated.descEn = f.descEn;
         if (f.expandedDescAr !== undefined) updated.expandedDescAr = f.expandedDescAr;
         if (f.expandedDescTr !== undefined) updated.expandedDescTr = f.expandedDescTr;
         if (f.material !== undefined) updated.material = f.material;

@@ -1,11 +1,13 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { CartItem, Product, Lang, User } from '../types';
+import { CartItem, Product, Lang, User, Coupon } from '../types';
 import { PRODUCTS_DB } from '../constants';
 import { semanticSearchProducts } from '../searchUtils';
 import { saveSharedCollectionToFirestore, signInWithGoogleAuth, saveCartToFirestore, getCouponByCode } from '../firebaseService';
 import { useCurrency } from '../CurrencyContext';
-import { calculateCommercialShipping, useCommercialSettings, FREE_SHIPPING_THRESHOLD, STANDARD_SHIPPING_FEE } from '../utils/commercialLogic';
+import { calculateCommercialShipping, useCommercialSettings } from '../utils/commercialLogic';
+import { recalculateOrderSecurity, calculateSecureCouponDiscount } from '../utils/priceSecurity';
 import { getProductDefaultImage, getSafeImageSrc } from '../utils/productImageHelper';
+import { formatUnitsLtr, getProductName } from '../translations';
 
 interface CartPageProps {
   lang: Lang;
@@ -39,7 +41,14 @@ export const CartPage: React.FC<CartPageProps> = React.memo(({
   // 💎 Master Commercial Settings Dynamic Sync (Admin Controlled in Firestore)
   const { settings: commercialSettings } = useCommercialSettings();
 
-  const [couponCode, setCouponCode] = useState('');
+  const [couponCode, setCouponCode] = useState(() => {
+    try {
+      return sessionStorage.getItem('alaa_checkout_coupon') || '';
+    } catch (_) {
+      return '';
+    }
+  });
+  const [appliedCouponObj, setAppliedCouponObj] = useState<Coupon | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [discountPercent, setDiscountPercent] = useState(0);
   const [flatDiscount, setFlatDiscount] = useState(0);
@@ -64,6 +73,15 @@ export const CartPage: React.FC<CartPageProps> = React.memo(({
   const quickAddRef = useRef<HTMLDivElement>(null);
 
   const handleProceedToCheckout = () => {
+    try {
+      const activeCode = (appliedCouponObj?.code || '').trim().toUpperCase();
+      if (activeCode) {
+        sessionStorage.setItem('alaa_checkout_coupon', activeCode);
+      } else {
+        sessionStorage.removeItem('alaa_checkout_coupon');
+      }
+    } catch (_) {}
+
     if (!currentUser) {
       setPage('profile');
       return;
@@ -148,11 +166,12 @@ export const CartPage: React.FC<CartPageProps> = React.memo(({
     const defaultVariant = product.variants && product.variants.length > 0 ? product.variants[0] : null;
     const unitPrice = defaultVariant?.price || product.price || 150;
 
+    const displayTitle = getProductName(product, lang);
     const newItem: CartItem = {
       id: `${product.id}-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`,
       productId: product.id,
-      productName: isAr ? product.nameAr : product.nameTr,
-      variantName: defaultVariant ? (isAr ? defaultVariant.nameAr : defaultVariant.nameTr) : undefined,
+      productName: displayTitle,
+      variantName: defaultVariant ? formatUnitsLtr(isAr ? defaultVariant.nameAr : (lang === 'en' ? ((defaultVariant as any).nameEn || defaultVariant.nameTr) : defaultVariant.nameTr)) : undefined,
       price: unitPrice,
       quantity: 1,
       image: product.image,
@@ -164,38 +183,98 @@ export const CartPage: React.FC<CartPageProps> = React.memo(({
     setQuickAddDropdownOpen(false);
 
     const msg = isAr 
-      ? `تمت إضافة "${product.nameAr}" إلى السلة بنجاح` 
-      : `"${product.nameTr}" sepetinize eklendi`;
+      ? `تمت إضافة "${displayTitle}" إلى السلة بنجاح` 
+      : `"${displayTitle}" sepetinize eklendi`;
     setQuickAddToastMessage(msg);
     setTimeout(() => setQuickAddToastMessage(null), 3000);
   };
 
-  // Cart total math
+  // Cart total math using unified pricing, shipping & coupon engine
   const selectedCartItems = (cart || []).filter(item => item && item.selected !== false);
-  const subtotal = selectedCartItems.reduce((sum, item) => {
-    const qty = Math.max(1, Math.min(99999, Math.floor(Number(item.quantity) || 1)));
-    const match = PRODUCTS_DB.find(p => p.id === item.productId);
-    const fallbackUnitPrice = match?.price || 150;
-    const unitPrice = (typeof item.unitPrice === 'number' && item.unitPrice > 0)
-      ? item.unitPrice
-      : (typeof item.price === 'number' && item.price > 0 ? item.price : fallbackUnitPrice);
-    return sum + (unitPrice * qty);
-  }, 0);
-  
-  // Shipping rules: only free if every selected product is explicitly marked freeShipping by Admin
-  const allSelectedItemsExplicitlyFree =
-    selectedCartItems.length > 0 &&
-    selectedCartItems.every((item) => {
-      const match = PRODUCTS_DB.find((p) => p.id === item.productId);
-      return match?.freeShipping === true;
-    });
-  const shippingTier = calculateCommercialShipping(subtotal, commercialSettings, allSelectedItemsExplicitlyFree);
-  const freeShippingThreshold = commercialSettings.freeShippingThreshold;
-  const isFreeShipping = shippingTier.isFreeShipping;
-  const remainingForFreeShipping = shippingTier.remainingForFreeShipping;
-  const shippingCost = selectedCartItems.length === 0 ? 0 : shippingTier.shippingFee;
+  const cartRecalc = (() => {
+    if (selectedCartItems.length === 0) {
+      const emptyShip = calculateCommercialShipping(0, commercialSettings, false);
+      return {
+        subtotal: 0,
+        discountAmount: 0,
+        deliveryFee: 0,
+        isFreeShipping: true,
+        freeShippingThreshold: emptyShip.threshold,
+        remainingForFreeShipping: emptyShip.remainingForFreeShipping,
+        finalTotal: 0,
+        itemsSummary: [] as { productId: string; totalPrice: number; catId?: number }[],
+      };
+    }
+    try {
+      const res = recalculateOrderSecurity(
+        selectedCartItems,
+        PRODUCTS_DB,
+        appliedCouponObj,
+        0,
+        0,
+        commercialSettings
+      );
+      return {
+        subtotal: res.subtotal,
+        discountAmount: res.discountAmount,
+        deliveryFee: res.deliveryFee,
+        isFreeShipping: res.isFreeShipping,
+        freeShippingThreshold: res.freeShippingThreshold,
+        remainingForFreeShipping: res.remainingForFreeShipping,
+        finalTotal: res.finalTotal,
+        itemsSummary: res.verifiedItems.map((vi) => {
+          const matched = PRODUCTS_DB.find((p) => p.id === vi.productId || p.sku === vi.productId);
+          return {
+            productId: vi.productId,
+            totalPrice: Number(vi.totalPrice ?? vi.price) || 0,
+            catId: matched?.catId,
+          };
+        }),
+      };
+    } catch (_) {
+      // Safe UI fallback if a custom/live-only product isn't in static PRODUCTS_DB yet (Checkout validates via /api/recalculate-order)
+      const fallbackItemsSummary = selectedCartItems.map((item) => {
+        const qty = Math.max(1, Math.min(99999, Math.floor(Number(item.quantity) || 1)));
+        const match = PRODUCTS_DB.find((p) => p.id === item.productId || p.sku === item.productId);
+        const unitPrice =
+          typeof item.unitPrice === 'number' && item.unitPrice > 0
+            ? item.unitPrice
+            : typeof item.price === 'number' && item.price > 0
+              ? item.price
+              : match?.price || 0;
+        return {
+          productId: item.productId,
+          totalPrice: unitPrice * qty,
+          catId: match?.catId,
+        };
+      });
+      const fallbackSubtotal = fallbackItemsSummary.reduce((sum, i) => sum + i.totalPrice, 0);
+      const allExplicitlyFree = selectedCartItems.every((item) => {
+        const match = PRODUCTS_DB.find((p) => p.id === item.productId || p.sku === item.productId);
+        return match?.freeShipping === true;
+      });
+      const ship = calculateCommercialShipping(fallbackSubtotal, commercialSettings, allExplicitlyFree);
+      const fallbackDiscount = calculateSecureCouponDiscount(appliedCouponObj, fallbackSubtotal, fallbackItemsSummary);
+      return {
+        subtotal: fallbackSubtotal,
+        discountAmount: fallbackDiscount,
+        deliveryFee: ship.shippingFee,
+        isFreeShipping: ship.isFreeShipping,
+        freeShippingThreshold: ship.threshold,
+        remainingForFreeShipping: ship.remainingForFreeShipping,
+        finalTotal: Math.max(0, fallbackSubtotal - fallbackDiscount + ship.shippingFee),
+        itemsSummary: fallbackItemsSummary,
+      };
+    }
+  })();
 
-  // Coupon application logic (strictly real Firestore/Server validation)
+  const subtotal = cartRecalc.subtotal;
+  const freeShippingThreshold = cartRecalc.freeShippingThreshold;
+  const isFreeShipping = cartRecalc.isFreeShipping;
+  const remainingForFreeShipping = cartRecalc.remainingForFreeShipping;
+  const shippingCost = selectedCartItems.length === 0 ? 0 : cartRecalc.deliveryFee;
+
+  // Coupon application logic (strictly real Firestore/Server validation + scope === 'product_group')
   const handleApplyCoupon = async (e: React.FormEvent) => {
     e.preventDefault();
     setCouponError('');
@@ -208,8 +287,10 @@ export const CartPage: React.FC<CartPageProps> = React.memo(({
       const matched = await getCouponByCode(code, subtotal);
       if (!matched || !matched.isActive) {
         setCouponError(isAr ? 'هذا الكود غير صالح أو منتهي الصلاحية' : 'Geçersiz veya süresi dolmuş kupon kodu');
+        setAppliedCouponObj(null);
         setDiscountPercent(0);
         setFlatDiscount(0);
+        try { sessionStorage.removeItem('alaa_checkout_coupon'); } catch (_) {}
         return;
       }
 
@@ -217,28 +298,52 @@ export const CartPage: React.FC<CartPageProps> = React.memo(({
         setCouponError(isAr 
           ? `الحد الأدنى للطلب لاستخدام الكوبون هو ${matched.minOrderAmount} TL` 
           : `Kuponu kullanmak için minimum sipariş tutarı ${matched.minOrderAmount} TL'dir`);
+        setAppliedCouponObj(null);
         setDiscountPercent(0);
         setFlatDiscount(0);
+        try { sessionStorage.removeItem('alaa_checkout_coupon'); } catch (_) {}
         return;
       }
 
-      if (matched.discountType === 'fixed' && matched.discountAmount) {
-        setFlatDiscount(matched.discountAmount);
+      const computedScopedDiscount = calculateSecureCouponDiscount(matched, subtotal, cartRecalc.itemsSummary);
+      if (computedScopedDiscount <= 0) {
+        setCouponError(
+          isAr
+            ? 'هذا الكوبون لا ينطبق على المنتجات المختارة في السلة'
+            : 'Bu kupon sepetinizdeki seçili ürünler için geçerli değil'
+        );
+        setAppliedCouponObj(null);
         setDiscountPercent(0);
-        setCouponSuccess(isAr ? `تم تطبيق الكوبون (${matched.discountAmount} TL خصم مباشر)` : `Kupon uygulandı (${matched.discountAmount} TL İndirim)`);
+        setFlatDiscount(0);
+        try { sessionStorage.removeItem('alaa_checkout_coupon'); } catch (_) {}
+        return;
+      }
+
+      setAppliedCouponObj(matched);
+      try {
+        sessionStorage.setItem('alaa_checkout_coupon', matched.code || code);
+      } catch (_) {}
+
+      if (matched.discountType === 'fixed' && matched.discountAmount) {
+        setFlatDiscount(computedScopedDiscount);
+        setDiscountPercent(0);
+        setCouponSuccess(isAr ? `تم تطبيق الكوبون (${computedScopedDiscount} TL خصم مباشر)` : `Kupon uygulandı (${computedScopedDiscount} TL İndirim)`);
       } else if (matched.discountPercent) {
         setDiscountPercent(matched.discountPercent);
         setFlatDiscount(0);
-        setCouponSuccess(isAr ? `تم تطبيق الكوبون (${matched.discountPercent}% خصم)` : `Kupon uygulandı (%${matched.discountPercent} İndirim)`);
+        setCouponSuccess(isAr ? `تم تطبيق الكوبون (${matched.discountPercent}% خصم — ${computedScopedDiscount} TL)` : `Kupon uygulandı (%${matched.discountPercent} İndirim — ${computedScopedDiscount} TL)`);
       }
     } catch {
       setCouponError(isAr ? 'هذا الكود غير صالح أو منتهي الصلاحية' : 'Geçersiz veya süresi dolmuş kupon kodu');
+      setAppliedCouponObj(null);
       setDiscountPercent(0);
       setFlatDiscount(0);
     }
   };
 
-  const discountAmount = Math.round((subtotal * discountPercent) / 100) + flatDiscount;
+  const discountAmount = appliedCouponObj
+    ? cartRecalc.discountAmount
+    : Math.round((subtotal * discountPercent) / 100) + flatDiscount;
   const finalTotalWithTaxAndShipping = Math.max(0, subtotal - discountAmount + shippingCost);
   // Safe alias for finalPrice in CartPage scope
   const finalPrice = finalTotalWithTaxAndShipping;
@@ -452,11 +557,11 @@ export const CartPage: React.FC<CartPageProps> = React.memo(({
                   <div className="flex items-center gap-3 min-w-0">
                     <img
                       src={getProductDefaultImage(p)}
-                      alt={isAr ? p.nameAr : p.nameTr}
+                      alt={getProductName(p, lang)}
                       className="w-10 h-10 object-cover rounded-lg border border-zinc-200/80 bg-[#fafafa] shrink-0" loading="lazy" decoding="async"  width={40} height={40}/>
                     <div className="min-w-0">
                       <p className="text-xs font-bold text-zinc-900 group-hover:text-orange-600 transition truncate">
-                        {isAr ? p.nameAr : p.nameTr}
+                        {getProductName(p, lang)}
                       </p>
                       <p className="text-[10px] text-zinc-500 font-medium truncate">
                         {p.id} • {isAr ? (p.pricingMode === 'area' ? 'حسب المساحة' : 'بالقطعة') : (p.pricingMode === 'area' ? 'm² bazlı' : 'Adet')}
@@ -643,17 +748,18 @@ export const CartPage: React.FC<CartPageProps> = React.memo(({
                         {/* 2. MIDDLE & LEFT SECTION: Quantity Counter (Center) + Trash Icon & Big Orange Price (Left) */}
                         <div className="flex items-center justify-between md:justify-end gap-3 md:gap-6 w-full md:w-auto pt-2.5 md:pt-0 border-t md:border-t-0 border-zinc-100 shrink-0">
                           
-                          {/* CENTER: Quantity Counter (- number +) */}
-                          <div dir="ltr" className="inline-flex items-center bg-[#fafafa] border border-zinc-200 rounded-xl p-1 gap-1.5 shrink-0">
+                          {/* CENTER: Quantity Counter (- number + in natural RTL/LTR order) */}
+                          <div className="inline-flex items-center bg-[#fafafa] border border-zinc-200 rounded-xl p-1 gap-1.5 shrink-0">
                             <button 
                               type="button"
                               onClick={() => updateQuantity(item.id, displayQty - 1)}
                               className="w-8 h-8 bg-white hover:bg-zinc-100 text-zinc-900 rounded-lg flex items-center justify-center transition active:scale-95 cursor-pointer text-sm font-bold border border-zinc-200/80 shrink-0"
                               title={isAr ? 'إنقاص الكمية' : 'Azalt'}
                             >
-                              -
+                              −
                             </button>
                             <input
+                              dir="ltr"
                               type="number"
                               min="1"
                               max="99999"

@@ -27,7 +27,7 @@ export async function compressImageToWebP(
   const {
     maxWidth = 1920,
     maxHeight = 1920,
-    quality = 0.82,
+    quality = 0.80,
     outputFormat = 'image/webp'
   } = options;
 
@@ -115,7 +115,7 @@ export async function compressImageToWebP(
 export async function compressBase64ToWebP(
   base64Data: string,
   maxWidth = 1600,
-  quality = 0.82
+  quality = 0.80
 ): Promise<string> {
   if (!base64Data.startsWith('data:image/') || base64Data.startsWith('data:image/svg+xml')) {
     return base64Data;

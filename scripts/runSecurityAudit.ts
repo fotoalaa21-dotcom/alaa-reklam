@@ -77,19 +77,29 @@ async function runAudit() {
   // TEST 4: Price Manipulation on create-order
   try {
     const productCatalog = new Map<string, Product>();
+    const testCatalogProduct: Product = {
+      id: "TEST-CARD-350",
+      sku: "TEST-CARD-350",
+      nameAr: "كرت فيزيت مخملي",
+      nameTr: "Kadife Kartvizit",
+      price: 350,
+      catId: 3,
+      image: "https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/alaa_reklam/catalog/categories/prod_kartvizit_cards.jpg",
+      freeShipping: true,
+    } as Product;
+    productCatalog.set(testCatalogProduct.id, testCatalogProduct);
     for (const prod of PRODUCTS_DB) {
       productCatalog.set(prod.id, prod);
     }
     const maliciousItem = {
-      id: "CYP_1",
-      productId: "CYP",
+      id: "TEST-CARD-350_1",
+      productId: "TEST-CARD-350",
       productName: "كرت فيزيت مخملي",
-      image: "https://example.com/cyp.jpg",
+      image: testCatalogProduct.image,
       price: 0.01, // Client attempts to pay 1 kurus for 350 TL card
       quantity: 1
     };
     const secureRecalc = recalculateOrderSecurity([maliciousItem], productCatalog, null, 0, 0);
-    // Authentic catalog price for CYP is 350 TL
     if (secureRecalc.finalTotal === 350) {
       results.push({
         test: "Price manipulation (Server Authoritative)",
@@ -130,14 +140,17 @@ async function runAudit() {
     ];
 
     const validation = validateProductExcelRows(testRows as any[], PRODUCTS_DB);
-    const hasDuplicateSkuError = validation.errors.some(e => e.field === 'sku');
+    const hasDuplicateSkuFlag =
+      validation.duplicateSkusCount > 0 ||
+      (validation.duplicateSkuWarnings?.length ?? 0) > 0 ||
+      validation.errors.some(e => e.field === 'sku');
     const hasPriceErrors = validation.errors.some(e => e.field === 'price');
 
-    if (hasDuplicateSkuError && hasPriceErrors) {
+    if (hasDuplicateSkuFlag && hasPriceErrors) {
       results.push({
         test: "Excel Data & Price Validation",
         status: 'PASS',
-        details: "Correctly rejected duplicate SKU, empty price, 0 price, and negative price"
+        details: "Correctly flagged duplicate SKU and rejected 0/negative prices"
       });
     } else {
       results.push({ test: "Excel Data Validation", status: 'FAIL', details: "Failed to catch invalid rows" });

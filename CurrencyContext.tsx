@@ -1,6 +1,15 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import { doc, getDoc, setDoc } from 'firebase/firestore';
 import { db, auth } from './firebase';
+import {
+  CACHE_KEYS,
+  CACHE_TTL_MS,
+  readLocalCache,
+  writeLocalCache,
+  invalidateLocalCache,
+  trackFirestoreRead,
+} from './utils/firestoreReadTracker';
+import { isFirestoreQuotaExhaustedNow, isFirestoreQuotaError, warnFirestoreQuotaOnce } from './firebaseService';
 
 export type CurrencyCode = 'TRY' | 'USD' | 'EUR' | 'SYP';
 
@@ -207,26 +216,57 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     }
   }, [currency, settings.visibleCurrencies]);
 
-  // Load persisted currency settings from Firestore (settings/currency_settings)
+  // Load persisted currency settings from Firestore with a 6-hour localStorage TTL
+  // (respects ?nocache=1 and refreshes immediately when Admin clicks "تحديث البيانات الآن")
   useEffect(() => {
     let active = true;
-    const loadRemoteSettings = async () => {
+    const loadRemoteSettings = async (forceRefresh = false) => {
+      const cached = readLocalCache<CurrencySettings>(
+        CACHE_KEYS.CURRENCY_SETTINGS,
+        CACHE_TTL_MS.CURRENCY_SETTINGS,
+        forceRefresh
+      );
+      if (cached) {
+        if (active) setSettings(sanitizeSettings(cached));
+        return; // Fresh local cache — 0 Firestore reads!
+      }
+
+      if (isFirestoreQuotaExhaustedNow()) {
+        return;
+      }
+
       try {
         const snap = await getDoc(doc(db, 'settings', 'currency_settings'));
+        trackFirestoreRead('settings/currency_settings', 1, 'currency');
         if (active && snap.exists()) {
           const remote = sanitizeSettings(snap.data());
           setSettings(remote);
+          writeLocalCache(CACHE_KEYS.CURRENCY_SETTINGS, remote);
           try {
             localStorage.setItem('alaa_currency_settings', JSON.stringify(remote));
           } catch (_) {}
         }
-      } catch (_) {
+      } catch (err: any) {
+        if (isFirestoreQuotaError(err)) {
+          warnFirestoreQuotaOnce('currency_settings');
+        }
         // Fallback silently to localStorage/defaults
       }
     };
-    loadRemoteSettings();
+
+    void loadRemoteSettings(false);
+
+    const handleForceRefresh = () => {
+      void loadRemoteSettings(true);
+    };
+    if (typeof window !== 'undefined') {
+      window.addEventListener('alaa-admin-force-refresh', handleForceRefresh);
+    }
     return () => {
       active = false;
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('alaa-admin-force-refresh', handleForceRefresh);
+      }
     };
   }, []);
 
@@ -254,6 +294,10 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       try {
         localStorage.setItem('alaa_currency_settings', JSON.stringify(updated));
       } catch (_) {}
+      // Invalidate old cache and store fresh value immediately so edits show without F5
+      invalidateLocalCache(CACHE_KEYS.CURRENCY_SETTINGS);
+      writeLocalCache(CACHE_KEYS.CURRENCY_SETTINGS, updated);
+
       // Persist to Firestore if authenticated admin so all storefronts sync
       if (auth.currentUser) {
         setDoc(

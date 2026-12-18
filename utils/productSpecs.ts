@@ -104,17 +104,34 @@ function translateVariantUnits(text: string, lang: Lang): string {
   return text;
 }
 
+const stripBidiControls = (s: string): string =>
+  (s || '').replace(/[\u200E\u200F\u202A-\u202E\u2066-\u2069]/g, '').trim();
+
+const PURE_TR_QTY_LABEL_RX =
+  /^\d[\d.,]*\s*(?:Adet|Cilt|Takım|Paket|Kutu|Çanta|Kart|Etiket|Yaprak|Metre|Rulo)$/i;
+const PURE_TR_DIM_LABEL_RX =
+  /^\d+(?:\.\d+)?\s*[x×]\s*\d+(?:\.\d+)?\s*(?:cm|mm)?$/i;
+const STRICT_TECH_PRINT_LABEL_RX =
+  /(?:Solvent|\bUV\b|Double\s*\(?UV\)?|Laminasyon(?:lu)?|Selefon(?:lu)?|Bas-?Kes|Baskes|CNC(?:\s+Özel)?\s*Kesim|\bCNC\b|Fason|Kabartma\s+Lak|Mat\s+Lakl[ıi]|K[ıi]smi\s+Lak|Varak|Gofre|S[ıi]vama|D[üu]z\s+Kesim|Sadece\s+Kesim|4\s*Renk\s*\+\s*Beyaz|Petekli|Parlak\s*Selefon|Mat\s*Selefon)/i;
+const CORE_COATING_PROCESS_RX =
+  /(?:Solvent|\bUV\b|Laminasyon(?:lu)?|Selefon(?:lu)?|Bas-?Kes|Baskes)/i;
+const SHORT_FINISH_PAIR_RX =
+  /^(?:Parlak|Mat|Tek\s*Yön|Çift\s*Yön|Double\s*\/\s*Çift\s*Yön)$/i;
+const RAW_PROCESS_CONTEXT_RX =
+  /(?:Solvent|\bUV\b|Laminasyon(?:lu)?|Selefon(?:lu)?|Bas-?Kes|Fason|Lakl[ıi]|Kabartma\s+Lak|\bCNC\b)/i;
+const EXCLUDED_TECH_TURKISH_CAT_IDS = new Set([
+  1, 2, 8, 18, 19, 20, 21, 22, 23, 24, 26, 27, 31, 32, 33, 39, 43, 44,
+]);
+
 /**
- * Strips redundant parent product names and verbose prefixes from variant titles so customers
- * see clean, effortless choices (e.g. "250 قطعة", "500 Adet", "1000 Pcs").
+ * Internal implementation of clean variant label extraction without language override recursion.
  */
-export function getCleanVariantDisplayLabel(
+function getCleanVariantDisplayLabelInternal(
   variant: Variant | null | undefined,
   product: Product | null | undefined,
-  langOrIsAr: Lang | boolean
+  lang: Lang
 ): string {
   if (!variant) return '';
-  const lang = resolveLang(langOrIsAr);
   const isAr = lang === 'ar';
 
   const rawName =
@@ -127,30 +144,79 @@ export function getCleanVariantDisplayLabel(
   const cleaned = rawName.replace(/^⬅️?\s*/g, '').replace(/^\d+\s*[.\-–]\s*/, '').trim();
   if (!cleaned) return '';
 
-  // 1. Direct quantity-tier pattern before a dash/separator
-  const arQtyTierMatch = cleaned.match(
-    /^(?:باقة\s*)?(\d[\d.,]*\s*(?:قطعة|قطع|كرت|كروت|ظرف|أظرف|دفتر|علبة|كيس|أكياس|ملصق|ستيكر|بروشور|فولدر|ورقة|مجموعة|طقم|حبة|متر|رول))(?:\s*[-–—:|]\s*.+)?$/i
-  );
-  if (arQtyTierMatch && isAr) {
+  // Helper: only use a bare quantity-tier match when siblings actually differ in that extracted quantity
+  const allVars = product?.variants || [];
+  const hasUniqueExtractedValue = (extractFn: (s: string) => string | null, curVal: string): boolean => {
+    if (allVars.length <= 1) return true;
+    const vals = allVars.map((v) => {
+      const s = (
+        lang === 'en' ? (v.nameEn || v.nameTr || v.nameAr || '') : isAr ? (v.nameAr || v.nameTr || '') : (v.nameTr || v.nameAr || '')
+      )
+        .replace(/^⬅️?\s*/g, '')
+        .replace(/^\d+\s*[.\-–]\s*/, '')
+        .trim();
+      return (extractFn(s) || s).toLowerCase().replace(/\s+/g, '');
+    });
+    return new Set(vals).size === allVars.length && Boolean(curVal);
+  };
+
+  // 1. Direct quantity-tier pattern before a dash/separator or explicit (باقة N ...) inside title
+  const parenArQtyRx =
+    /\(باقة\s+(\d[\d.,]*\s*(?:قطعة|قطع|كرت|كروت|ظرف|أظرف|دفتر|علبة|كيس|أكياس|ملصق|ستيكر|بروشور|فولدر|ورقة|مجموعة|طقم|حبة|متر|رول|مفرش))(?=\s|$|\)|-)/i;
+  const parenArQtyMatch = cleaned.match(parenArQtyRx);
+  if (parenArQtyMatch && isAr && hasUniqueExtractedValue((s) => s.match(parenArQtyRx)?.[1] || null, parenArQtyMatch[1])) {
+    return formatUnitsLtr(parenArQtyMatch[1].trim());
+  }
+
+  const arQtyTierRx =
+    /^(?:باقة\s*)?(\d[\d.,]*\s*(?:قطعة|قطع|كرت|كروت|ظرف|أظرف|دفتر|علبة|كيس|أكياس|ملصق|ستيكر|بروشور|فولدر|ورقة|مجموعة|طقم|حبة|متر|رول|مفرش))(?:\s*[-–—:|]\s*.+)?$/i;
+  const arQtyTierMatch = cleaned.match(arQtyTierRx);
+  if (arQtyTierMatch && isAr && hasUniqueExtractedValue((s) => s.match(arQtyTierRx)?.[1] || null, arQtyTierMatch[1])) {
     return formatUnitsLtr(arQtyTierMatch[1].trim());
   }
 
-  const trQtyTierMatch = cleaned.match(
-    /^(\d[\d.,]*\s*(?:Adet|Paket|Kutu|Çanta|Kart|Etiket|Yaprak|Takım|Metre|Cilt|Rulo))(?:\s*Paketi)?(?:\s*[-–—:|]\s*.+)?$/i
-  );
-  if (trQtyTierMatch) {
+  const trQtyTierRx =
+    /^(\d[\d.,]*\s*(?:Adet|Paket|Kutu|Çanta|Kart|Etiket|Yaprak|Takım|Metre|Cilt|Rulo))(?:\s*Paketi)?(?:\s*[-–—:|]\s*.+)?$/i;
+  const trQtyTierMatch = cleaned.match(trQtyTierRx);
+  if (trQtyTierMatch && hasUniqueExtractedValue((s) => s.match(trQtyTierRx)?.[1] || null, trQtyTierMatch[1])) {
     return formatUnitsLtr(translateVariantUnits(trQtyTierMatch[1].trim(), lang));
   }
 
-  const enQtyTierMatch = cleaned.match(
-    /^(\d[\d.,]*\s*(?:Pcs|Pieces?|Books?|Sets?|Packs?|Boxes?|Bags?|Cards?|Labels?|Sheets?|Rolls?|m))(?:\s*[-–—:|]\s*.+)?$/i
-  );
-  if (enQtyTierMatch && lang === 'en') {
+  // Handle Turkish/English parenthetical quantity tiers like "Amerikan Servis 28x40 cm (5000 Adet)" ONLY when siblings differ in that quantity
+  if (!isAr && allVars.length > 1) {
+    const parenPackRx = /\((\d[\d.,]*\s*(?:Adet|Paket|Kutu|Çanta|Kart|Etiket|Yaprak|Takım|Metre|Cilt|Rulo|Pcs|Pieces?|Packs?|Books?|Sets?|Rolls?))\)\s*$/i;
+    const mCur = cleaned.match(parenPackRx);
+    if (mCur && hasUniqueExtractedValue((s) => s.match(parenPackRx)?.[1] || null, mCur[1])) {
+      return formatUnitsLtr(translateVariantUnits(mCur[1].trim(), lang));
+    }
+  }
+
+  const enQtyTierRx =
+    /^(\d[\d.,]*\s*(?:Pcs|Pieces?|Books?|Sets?|Packs?|Boxes?|Bags?|Cards?|Labels?|Sheets?|Rolls?|m))(?:\s*[-–—:|]\s*.+)?$/i;
+  const enQtyTierMatch = cleaned.match(enQtyTierRx);
+  if (enQtyTierMatch && lang === 'en' && hasUniqueExtractedValue((s) => s.match(enQtyTierRx)?.[1] || null, enQtyTierMatch[1])) {
     return formatUnitsLtr(enQtyTierMatch[1].trim());
   }
 
-  // 2. If variant has " - " separator and one side repeats the parent product name or is shared across all variants
-  const sepMatch = cleaned.split(/\s+[-–—|]\s+/);
+  // 2. If variant has " - " separator OUTSIDE parentheses and one side is shared across all variants or repeats the parent title
+  const splitTopLevelSep = (str: string): string[] => {
+    const parts: string[] = [];
+    let depth = 0;
+    let lastIdx = 0;
+    for (let i = 0; i < str.length; i += 1) {
+      const ch = str[i];
+      if (ch === '(') depth += 1;
+      else if (ch === ')' && depth > 0) depth -= 1;
+      else if (depth === 0 && i >= 1 && i + 2 < str.length && /\s/.test(str[i - 1]) && /[-–—|]/.test(ch) && /\s/.test(str[i + 1])) {
+        parts.push(str.slice(lastIdx, i).trim());
+        lastIdx = i + 1;
+      }
+    }
+    parts.push(str.slice(lastIdx).trim());
+    return parts.filter(Boolean);
+  };
+
+  const sepMatch = splitTopLevelSep(cleaned);
   if (sepMatch.length >= 2 && product) {
     const parentTitle = (
       lang === 'en'
@@ -159,7 +225,6 @@ export function getCleanVariantDisplayLabel(
         ? (product.nameAr || '')
         : (product.nameTr || '')
     ).toLowerCase();
-    const allVars = product.variants || [];
 
     const firstPart = sepMatch[0].trim();
     const restPart = sepMatch.slice(1).join(' - ').trim();
@@ -167,22 +232,336 @@ export function getCleanVariantDisplayLabel(
     const getVarStr = (v: Variant) =>
       (lang === 'en' ? (v.nameEn || v.nameTr || '') : isAr ? (v.nameAr || '') : (v.nameTr || ''))
         .replace(/^⬅️?\s*/g, '')
+        .replace(/^\d+\s*[.\-–]\s*/, '')
         .trim();
 
     const restSharedByAll = allVars.length > 1 && allVars.every((v) => getVarStr(v).endsWith(restPart));
     const firstSharedByAll = allVars.length > 1 && allVars.every((v) => getVarStr(v).startsWith(firstPart));
 
-    if (restSharedByAll || (restPart.length >= 8 && parentTitle.includes(restPart.toLowerCase().slice(0, 12)))) {
+    if (firstSharedByAll) {
+      const result = restPart.replace(/^باقة\s+(?=\d)/, '').replace(/\s+Paketi$/i, '').trim() || cleaned;
+      return formatUnitsLtr(translateVariantUnits(result, lang));
+    }
+    if (restSharedByAll) {
       const result = firstPart.replace(/^باقة\s+(?=\d)/, '').replace(/\s+Paketi$/i, '').trim() || cleaned;
       return formatUnitsLtr(translateVariantUnits(result, lang));
     }
-    if (firstSharedByAll || (firstPart.length >= 8 && parentTitle.includes(firstPart.toLowerCase().slice(0, 12)))) {
+    if (firstPart.length >= 8 && parentTitle.includes(firstPart.toLowerCase().slice(0, 12))) {
       const result = restPart.replace(/^باقة\s+(?=\d)/, '').replace(/\s+Paketi$/i, '').trim() || cleaned;
       return formatUnitsLtr(translateVariantUnits(result, lang));
+    }
+    if (restPart.length >= 8 && parentTitle.includes(restPart.toLowerCase().slice(0, 12))) {
+      const firstSides = new Set(allVars.map((v) => splitTopLevelSep(getVarStr(v))[0]?.toLowerCase() || getVarStr(v).toLowerCase()));
+      if (firstSides.size === allVars.length) {
+        const result = firstPart.replace(/^باقة\s+(?=\d)/, '').replace(/\s+Paketi$/i, '').trim() || cleaned;
+        return formatUnitsLtr(translateVariantUnits(result, lang));
+      }
     }
   }
 
   return formatUnitsLtr(translateVariantUnits(cleaned, lang));
+}
+
+const COMPACT_SERVICE_KEYWORD_RX =
+  /(هيكل|فارغ|بدون\s*طباعة|مع\s*الطباعة|غيار|بدون\s*قاعدة|بدون\s*سارية|مع\s*سارية|كروم|ذهبي|جولد|فضي|مضيء|غير\s*مضاء|سولفنت|\bUV\b|double\s*uv|لامينيشن|سلوفان|قص|CNC|متر\s*مربع|بالقطعة|اشتراك|تجربة|شهري|ربع\s*سنوي|نصف\s*سنوي|سنوي|راشيل|ساتان|فايبر|كومبوزيت|ألمنيوم|محدب|فردي|ثنائي|ثلاثي|رباعي|حبر|أبيض|معماري|3\s*مم|4\s*مم|بيلبورد|بوابة|بالون|سادة|ملون|ملونة|لون\s*واحد|أسود|CMYK|مشبع|مات|لامع|وجه\s*واحد|وجهين|دبل|موكب|Mockup|فيسبوك|إنستغرام|يوتيوب|جوجل|تيك\s*توك|سناب|Sadece|Takım|Direk|Solvent|Laminasyon|Kumaş|Boş|Baskısız|Işıklı|Işıksız|Tek\s*Yön|Çift\s*Yön|Aylık|Yıllık|Empty|Frame|Only)/i;
+
+const COMPACT_USAGE_STRIP_PATTERNS: RegExp[] = [
+  // Arabic whole-word place/usage descriptors (word-boundary anchored so inner letters are never cut)
+  /(?:^|\s)ل(?:ل|ـ)?(?:أبواب|نوافذ|شقق|شرفات|بلاكين|فلل|أراضي|أبراج|واجهات|ديكور|مشاريع|مشافي|عيادات|مكاتب|محلات|معارض|شركات|سيارات|معادن|مطاعم|فنادق|منازل|مباني|شوارع|مواقف|مولات|جدران|طاولات|براويز|شهادات|بوسترات|مناسبات|أعراس|برغر|كاسات|عطور|عصائر|شاورما|موبايل|قناني|منتجات|افتتاحات|ماراثونات|أرصفة|منشآت|لوحات(?:\s+الطرقية|\s+السقف)?|قواطع)(?:\s+و(?:ال)?[\u0600-\u06FF]+)*(?=\s|$|\))/gi,
+  /(?:^|\s)(?:خارجية|خارجي|داخلية|داخلي|الكبرى|العائلية|التذكارية|الفنية|الطويلة|الزجاجية|الداكنة|الطرقية|المعلقة|الاجتماعات|المتينة|متينة|اقتصادي|عريض|ضخم|احترافية|احترافي|معماري\s+ثقيل|ناصعة|جاهز|ميني|شامل\s+طباعة\s+الصور\s+والملصقات)(?=\s|$|\))/gi,
+  /(?:^|\s)(?:مقاس\s+(?:صغير|قياسي|كبير|متوسط|عملاق|جداري|وسط|مخصص(?:\s+حسب\s+الطلب)?)|(?:صغير|وسط|قياسي|كبير|ضخم|عملاق|جداري|حجم)(?=\s+\d|\s+[A-Z]))(?=\s|$)/gi,
+  /(?:^|\s)(?:مثالي|مناسب|مخصص)\s+(?:ل[\u0600-\u06FF]+(?:\s+و(?:ال)?[\u0600-\u06FF]+)*|حسب\s+الطلب)(?=\s|$|\))/gi,
+  /(?:^|\s)(?:دليل\s+طوابق|للبيع\s*\/\s*للإيجار|من\s+الجوال|جودة\s+عالية|فائق\s+(?:الدقة|التوهج)|مقاوم\s+ل(?:لشمس(?:\s+والخدش|\s+لسنوات)?|لخدش|لبهتان|لرياح)|صحي(?=\s*\()|لتصدر\s+النتائج|بدون\s+خياطة|بملمس\s+زيتي\s+بارز|مانع\s+للتجعد|بظهر\s+أزرق|ظهر\s+أزرق|على\s+خامة\s+الزبون\s+الخاصة|في\s+الظلام|ترويجية\s+معلقة\s+دوارة\s+\(دونكارت\)|محمي\s+بطبقة\s+سلوفان|مغلف\s+بطبقة\s+حماية|مع\s+بطانة|أتعاب\s+إدارة|شاملة?\s+الشعار|للشعار|كاملة(?=\s+للشعار|\s*$))(?=\s|$|\))/gi,
+  /\s*\((?:الأوفر|توفير\s*\d*%?|سعر\s+الجملة|سعر\s+المصنع|كمية\s+تجارية|جاهز)\)/gi,
+  /\s*[-–—]\s*(?:الأوفر|توفير\s*\d*%?|سعر\s+الجملة|سعر\s+المصنع)(?=\s*\)|$)/gi,
+  /\s*-\s*تُقفل\s*تلقائياً(?=\s*\))/gi,
+  // Repeated parent product nouns/boilerplate inside variant cards (Arabic)
+  /(?:^|\s)(?:ستاند\s+(?:رول\s+أب|إكس\s+بنر|دوبا)|وماكينة\s+رول\s+أب|(?:طقم\s+)?علم\s+(?:مقام\s+رسمي(?:\s+ملكي)?|طاولة\s+ومكتب|طاولة|ريشة\s+وشراع|ريشة|ذيل\s+السنونو|سارية)|وحامل\s+علم\s+مقام\s+مكتبي|إدارة\s+حملات(?:\s+إعلانية|\s+إعلانات\s+بحث)?(?:\s+(?:ممولة|مرئية|إبداعية))?(?:\s+على)?|(?:إعلانية|إعلانات\s+بحث)\s*(?:ممولة|مرئية|إبداعية)?\s*(?:على)?|اشتراك\s+(?:نظام\s+حجز\s+المواعيد|منصة\s+إدارة\s+السوشيال\s+ميديا|نظام\s+المينو\s+الذكي)|تجربة\s+مجانية\s+(?:لنظام\s+حجز\s+المواعيد|لمنصة\s+إدارة\s+السوشيال\s+ميديا|لنظام\s+المينو\s+الذكي)|لنظام\s+المينو\s+الذكي|تكبير\s+وطباعة\s+(?:صور|بوستر\s+فوتوغرافي)|طباعة\s+صور\s+فوتوغرافية|باقة\s+(?:طباعة|تصاميم\s+سوشيال\s+ميديا)|فولدر\s+شركات\s+(?:رسمي|شامل)|لوحة\s+بيلبورد(?:\s+شوارع)?|ورق\s+بيلبورد|بوستر\s+راكيت|ورق\s+راكيت(?:\s+وبوستر\s+إعلاني|\s+وبوستر)?|تفصيل\s+صندوق\s+لايت\s+بوكس|قماش\s+لايت\s+بوكس|ألواح\s+(?:فوم\s+ديكوتا|بليكسي(?:\s+أكريليك)?)|لوحات\s+ديكوتا|ألواح\s+ألمنيوم\s+كومبوزيت|قماش\s+كانفاس(?:\s+فني)?|فينيل\s+تغبيش\s+بلور\s+رملي(?:\s+كوملاما)?|فينيل\s+لاصق\s+(?:بلور\s+شفاف|عاكس(?:\s+ضوئي)?|عادي)|ستيكر\s+ولاصق\s+فينيل|لوحات\s+مكاتب(?:\s+وعيادات)?|لوحات\s+(?:إرشادية|توجيهية)|تصميم\s+(?:إعلان\s+أو\s+مطبوعة|مطبوعة|قائمة\s+طعام\s+ومنيو\s+مطعم|واجهة\s+وآرمة\s+محل)|أجور\s+طباعة\s+UV\s+مسطحة|مشمع\s+فلكس\s+شبكي\s+مثقب\s+ميش|شادر\s+واجهات\s+وسقالات|آرمة\s+(?:جانبية|دائرية)|برواز\s+متحف\s+الذكريات|طقم\s+متحف\s+الذكريات|مطبوع\s+ومقصوص|مقصوص(?=\s+محمي|\s+مقاوم|\s*$))(?=\s|$|\()/gi,
+  /(?:^|\s)(?:بإضاءة\s+ليد\s+داخلية|مشدودة\s+على\s+شاسيه\s+حديد|ألمنيوم\s+فارغة|مع\s+الطباعة\s+والحقيبة|بديل\s+فقط|بوسائط)(?=\s|$|\()/gi,
+  // Turkish / English boilerplate & usage phrases
+  /\b(?:Küçük|Standart|Orta|Büyük|Dev)\s*(?:Boy)?\b/gi,
+  /\s*(?:Ev|Ofis|Villa|Bina|Daire|Balkon|Kapı|Pencere|Mağaza|Arsa|Cephe|Dış\s+Mekan|İç\s+Mekan|Hastane|Araç|Metal)\s+(?:İçin|Uygun)\b/gi,
+  /\b(?:Reklam\s+Yönetimi|Dijital\s+QR\s+Menü|Online\s+Randevu\s+Sistemi|Sosyal\s+Medya\s+Platformu|Alüminyum\s+Kompozit\s+Panel|Kompozit\s+Panel|Makam\s+Bayrağı|Masa\s+Bayrağı|Yelken\s+Bayrak|Gönder\s+Bayrak|Kırlangıç\s+Bayrak|Kumlama\s+Folyo|Şeffaf\s+Folyo|Reflektif\s+Folyo|Normal\s+Folyo|Canvas\s+Kumaş|Fotoğraf\s+Baskı|Poster\s+Baskı|Malzemesiz\s+Fason\s+UV|Ofis\s+Tabelası|Yönlendirme\s+Tabelası|Fener\s+Tabela|Sosyal\s+Medya\s+Tasarım\s+Paketi|Reklam\s+Dubası|Cepli\s+Dosya|Mesh\s+Delikli\s+Vinil)\b/gi,
+];
+
+function formatCompactDimension(rawEbat: string, lang: Lang): string {
+  const clean = (rawEbat || '')
+    .trim()
+    .replace(/\s*[x×*]\s*/gi, '×')
+    .replace(/\s+/g, ' ');
+  if (!clean) return '';
+  if (lang === 'ar') {
+    return clean.replace(/\bcm\b/gi, 'سم').replace(/\bmm\b/gi, 'مم');
+  }
+  return clean;
+}
+
+function normalizeCompactOutput(input: string, lang: Lang): string {
+  let out = input
+    .replace(/\(\s*\)/g, '')
+    .replace(/\(\s+/g, '(')
+    .replace(/\s+\)/g, ')')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (/^\([^()]+\)$/.test(out)) {
+    out = out.slice(1, -1).trim();
+  }
+  const openCount = (out.match(/\(/g) || []).length;
+  const closeCount = (out.match(/\)/g) || []).length;
+  if (closeCount > openCount) {
+    out = out.replace(/\)+$/, '').trim();
+  } else if (openCount > closeCount) {
+    out = out.replace(/^\(+/, '').trim();
+  }
+  out = out.replace(/^[-–—:|\/+]\s*/, '').replace(/\s*[-–—:|\/+]$/, '').trim();
+  if (lang === 'ar') {
+    out = out
+      .replace(/\s+و\s+(?=\(|$)/g, ' ')
+      .replace(/^و\s+/, '')
+      .replace(/Malzemesiz\s+Fason\s+UV\s*\(Double\s*\/\s*Çift\s*Yön\)/gi, 'دبل / وجهين (بدون خامة)')
+      .trim();
+  }
+  return out;
+}
+
+function computeCompactVariantCardLabelInternal(
+  variant: Variant | null | undefined,
+  product: Product | null | undefined,
+  lang: Lang
+): string {
+  const base = getCleanVariantDisplayLabelInternal(variant, product, lang);
+  if (!base) return '';
+
+  const variants = product?.variants || [];
+  if (variants.length >= 2) {
+    // 1. Pure dimension-only options (e.g. 40×60 cm / 70×100 cm / 100×150 cm / 100×200 cm)
+    const normalizeDim = (s: string) => s.toLowerCase().replace(/[×*]/g, 'x').replace(/\s+/g, '');
+    const allHaveDims = variants.every((v) => /\d+\s*[x×*]\s*\d+/i.test(String(v.ebat || '')));
+    const distinctDims = new Set(variants.map((v) => normalizeDim(String(v.ebat || '').replace(/\([^)]*\)/g, ''))));
+
+    // Only treat a service keyword as a differentiator if NOT all variants share the exact same keyword
+    const strippedCandidates = variants.map((v) =>
+      getCleanVariantDisplayLabelInternal(v, product, lang)
+        .replace(/\b\d+(?:\.\d+)?\s*[x×*]\s*\d+(?:\.\d+)?\s*(?:سم|cm|مم|mm)?\b/gi, '')
+        .trim()
+    );
+    const hasDifferingService = variants.some((_, idx) => {
+      const m = strippedCandidates[idx].match(COMPACT_SERVICE_KEYWORD_RX);
+      if (!m) return false;
+      const kw = m[0].toLowerCase();
+      return !strippedCandidates.every((other) => other.toLowerCase().includes(kw));
+    });
+
+    if (allHaveDims && distinctDims.size === variants.length && !hasDifferingService && variant?.ebat) {
+      return formatUnitsLtr(translateVariantUnits(formatCompactDimension(variant.ebat, lang), lang));
+    }
+
+    // Special case: photo prints / multi-size series where most sizes are unique (e.g. 15x21..50x70) and 2 variants share 10x15
+    if (allHaveDims && distinctDims.size > 1 && !hasDifferingService && variant?.ebat) {
+      const curBaseDim = normalizeDim(String(variant.ebat).replace(/\([^)]*\)/g, ''));
+      const sameDimSiblings = variants.filter((v) => normalizeDim(String(v.ebat || '').replace(/\([^)]*\)/g, '')) === curBaseDim);
+      if (sameDimSiblings.length === 1) {
+        return formatUnitsLtr(translateVariantUnits(formatCompactDimension(variant.ebat, lang), lang));
+      }
+      if (sameDimSiblings.length > 1) {
+        const cleanDim = formatCompactDimension(String(variant.ebat).replace(/\([^)]*\)/g, '').trim(), lang);
+        const parenExtra = String(variant.ebat).match(/\(([^)]+)\)/);
+        if (parenExtra) {
+          const extra = translateVariantUnits(parenExtra[1].trim(), lang);
+          return formatUnitsLtr(`${cleanDim} (${extra})`);
+        }
+        const minMatch = base.match(/(?:حد\s*أدنى\s*\d+\s*صور|Min\.?\s*\d+\s*Adet)/i);
+        if (minMatch) {
+          return formatUnitsLtr(`${cleanDim} (${minMatch[0].trim()})`);
+        }
+      }
+    }
+
+    // 2. Strip shared leading & trailing tokens across sibling variants (respecting parentheses)
+    const siblingLabels = variants
+      .map((v) => getCleanVariantDisplayLabelInternal(v, product, lang))
+      .filter(Boolean);
+
+    if (siblingLabels.length >= 2) {
+      const tokenLists = siblingLabels.map((lbl) => lbl.split(/\s+/).filter(Boolean));
+      const minTokens = Math.min(...tokenLists.map((t) => t.length));
+
+      let sharedPrefix = 0;
+      for (let i = 0; i < minTokens - 1; i += 1) {
+        const word = tokenLists[0][i];
+        if (tokenLists.every((t) => t[i].toLowerCase() === word.toLowerCase())) {
+          sharedPrefix += 1;
+        } else {
+          break;
+        }
+      }
+
+      // Avoid cutting mid-parenthesis
+      const curTokens = base.split(/\s+/).filter(Boolean);
+      while (sharedPrefix > 0 && curTokens.slice(0, sharedPrefix).join(' ').split('(').length > curTokens.slice(0, sharedPrefix).join(' ').split(')').length) {
+        sharedPrefix -= 1;
+      }
+
+      let working =
+        sharedPrefix >= 2 && curTokens.length > sharedPrefix
+          ? curTokens.slice(sharedPrefix).join(' ').replace(/^[-–—:|\/+]\s*/, '').trim()
+          : base;
+
+      // Also strip shared trailing parenthetical/unit tokens (e.g. "(بالمتر المربع)", "(500 دفتر)", "(15x22.5 cm)")
+      const trimmedLists = variants.map((v) => {
+        const lbl = getCleanVariantDisplayLabelInternal(v, product, lang);
+        const toks = lbl.split(/\s+/).filter(Boolean);
+        return sharedPrefix >= 2 && toks.length > sharedPrefix ? toks.slice(sharedPrefix) : toks;
+      });
+      const minRemain = Math.min(...trimmedLists.map((t) => t.length));
+      let sharedSuffix = 0;
+      for (let i = 1; i <= minRemain - 1; i += 1) {
+        const refWord = trimmedLists[0][trimmedLists[0].length - i];
+        if (trimmedLists.every((t) => t[t.length - i].toLowerCase() === refWord.toLowerCase())) {
+          sharedSuffix += 1;
+        } else {
+          break;
+        }
+      }
+
+      // Only strip shared suffix if it's a whole parenthetical/multi-word unit tail (never slice nouns like "Kesim (UV)" from "Düz")
+      if (sharedSuffix >= 1) {
+        const wTokens = working.split(/\s+/).filter(Boolean);
+        if (wTokens.length > sharedSuffix) {
+          const suffixSlice = wTokens.slice(wTokens.length - sharedSuffix).join(' ');
+          const isWholeParenOrUnitSuffix =
+            /^\([^)]+\)$/.test(suffixSlice) ||
+            (sharedSuffix >= 3 && suffixSlice.split('(').length === suffixSlice.split(')').length);
+          if (isWholeParenOrUnitSuffix) {
+            working = wTokens.slice(0, wTokens.length - sharedSuffix).join(' ').replace(/[-–—:|\/+]\s*$/, '').trim();
+          }
+        }
+      }
+
+      // 3. Strip verbose usage/location adjectives & boilerplate filler
+      let stripped = working;
+      for (const rx of COMPACT_USAGE_STRIP_PATTERNS) {
+        stripped = stripped.replace(rx, ' ');
+      }
+      stripped = normalizeCompactOutput(stripped, lang);
+
+      if (stripped.length >= 2) {
+        return formatUnitsLtr(translateVariantUnits(stripped, lang));
+      }
+    }
+  }
+
+  let fallback = base;
+  for (const rx of COMPACT_USAGE_STRIP_PATTERNS) {
+    fallback = fallback.replace(rx, ' ');
+  }
+  fallback = normalizeCompactOutput(fallback, lang);
+  return formatUnitsLtr(translateVariantUnits(fallback || base, lang));
+}
+
+/**
+ * Determines whether a variant represents a technical Turkish print-industry process/coating/cutting option
+ * (Solvent, UV, Double UV, Laminasyon, Selefon, Bas-Kes, CNC, Fason, Tek/Çift Yön, Mat/Parlak Lak, etc.)
+ * whose Turkish technical label is much clearer than auto-translated Arabic in the Turkish print market.
+ */
+export function shouldUseTurkishTechnicalVariantLabel(
+  variant: Variant | null | undefined,
+  product: Product | null | undefined
+): boolean {
+  if (!variant?.nameTr || HAS_ARABIC_REGEX.test(variant.nameTr)) return false;
+  const rawAr = (variant.nameAr || '').replace(/^⬅️?\s*/g, '').trim();
+  if (rawAr && HAS_ARABIC_REGEX.test(rawAr)) return false;
+
+  const siblings = product?.variants && product.variants.length > 0 ? product.variants : [variant];
+  const trLabels = siblings.map((v) => stripBidiControls(computeCompactVariantCardLabelInternal(v, product, 'tr')));
+  const curTrLabel = stripBidiControls(computeCompactVariantCardLabelInternal(variant, product, 'tr'));
+  if (!curTrLabel || HAS_ARABIC_REGEX.test(curTrLabel)) return false;
+
+  // Guardrail 1: Pure quantity tiers (500 Adet / 1000 Adet) or pure sizes (40x60 cm) MUST stay localized in Arabic
+  if (siblings.length >= 2) {
+    if (trLabels.every((lbl) => PURE_TR_QTY_LABEL_RX.test(lbl))) return false;
+    if (trLabels.every((lbl) => PURE_TR_DIM_LABEL_RX.test(lbl))) return false;
+  }
+
+  // Guardrail 2: Exclude non-print categories unless all siblings are short core coating/process options
+  const catId = Number(product?.catId || 0);
+  if (EXCLUDED_TECH_TURKISH_CAT_IDS.has(catId)) {
+    const allShortCoreProcess =
+      trLabels.every((lbl) => lbl.length <= 30) &&
+      trLabels.some((lbl) => CORE_COATING_PROCESS_RX.test(lbl));
+    if (!allShortCoreProcess) return false;
+  }
+
+  // Guardrail 3: Prevent switching long descriptive product sentences into Turkish
+  const shortCount = trLabels.filter((lbl) => lbl.length <= 38).length;
+  if (shortCount < Math.ceil(trLabels.length / 2) || curTrLabel.length > 56) {
+    return false;
+  }
+
+  // Technical print/coating/cutting match
+  if (trLabels.some((lbl) => STRICT_TECH_PRINT_LABEL_RX.test(lbl))) {
+    return true;
+  }
+
+  // Short finish pairs like Parlak/Mat (Selefon) or Tek Yön / Double / Çift Yön (Fason UV)
+  if (
+    trLabels.some((lbl) => SHORT_FINISH_PAIR_RX.test(lbl)) &&
+    siblings.some((v) => RAW_PROCESS_CONTEXT_RX.test(v.nameTr || ''))
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
+/**
+ * Returns the canonical Arabic-column variant name for the Admin Excel sheet and Excel exports.
+ * Technical print/coating/cut variants use their clean Turkish industry label (e.g. "Bas-Kes (Solvent)",
+ * "Bas-Kes (UV)", "Laminasyon Bas-Kes"), while standard variants keep their Arabic title.
+ */
+export function getPreferredVariantNameArForExcel(
+  variant: Variant | null | undefined,
+  product: Product | null | undefined
+): string {
+  if (!variant) return '';
+  if (shouldUseTurkishTechnicalVariantLabel(variant, product)) {
+    const trLabel = stripBidiControls(computeCompactVariantCardLabelInternal(variant, product, 'tr'));
+    if (trLabel) return trLabel;
+  }
+  return (variant.nameAr || '').replace(/^⬅️?\s*/g, '').trim();
+}
+
+/**
+ * Strips redundant parent product names and verbose prefixes from variant titles so customers
+ * see clean, effortless choices (e.g. "250 قطعة", "500 Adet", "Bas-Kes (UV)").
+ */
+export function getCleanVariantDisplayLabel(
+  variant: Variant | null | undefined,
+  product: Product | null | undefined,
+  langOrIsAr: Lang | boolean
+): string {
+  const lang = resolveLang(langOrIsAr);
+  if (lang === 'ar' && shouldUseTurkishTechnicalVariantLabel(variant, product)) {
+    return computeCompactVariantCardLabelInternal(variant, product, 'tr');
+  }
+  return getCleanVariantDisplayLabelInternal(variant, product, lang);
+}
+
+/**
+ * Produces an ultra-clean, concise variant card label showing ONLY the size
+ * or the service/material type — stripping repeated parent titles, shared
+ * prefixes/suffixes, and verbose usage/location descriptions.
+ */
+export function getCompactVariantCardLabel(
+  variant: Variant | null | undefined,
+  product: Product | null | undefined,
+  langOrIsAr: Lang | boolean
+): string {
+  const lang = resolveLang(langOrIsAr);
+  if (lang === 'ar' && shouldUseTurkishTechnicalVariantLabel(variant, product)) {
+    return computeCompactVariantCardLabelInternal(variant, product, 'tr');
+  }
+  return computeCompactVariantCardLabelInternal(variant, product, lang);
 }
 
 /**
@@ -1254,7 +1633,7 @@ export function getProductFileInstructions(
     if (lang === 'en') {
       return [
         'Please share a brief summary of your project requirements and desired features.',
-        'Attach your company logo and brand guidelines in vector format (AI, SVG, PDF) if available.',
+        'Attach your company logo and brand guidelines in vector format (AI, CDR, PDF, SVG) if available.',
         'Specify the domain name or hosting details where the project will be deployed.',
         'Our technical team will reach out directly via WhatsApp to confirm the timeline and start production.',
       ];
@@ -1262,13 +1641,13 @@ export function getProductFileInstructions(
     return isAr
       ? [
           'يرجى تزويدنا بملف متطلبات المشروع أو ملخص الفكرة والوظائف المطلوبة.',
-          'إرفاق ملف الشعار والهوية البصرية إن وجدت بصيغة فيكتور (AI, SVG, PDF).',
+          'إرفاق ملف الشعار والهوية البصرية إن وجدت بصيغة فيكتور (AI, CDR, PDF, SVG).',
           'تحديد بيانات النطاق (Domain) أو الاستضافة التي ترغب بربط المشروع عليها.',
           'سيقوم الفريق التقني بالتواصل المباشر عبر الواتساب لتنسيق الجدول الزمني وبدء التنفيذ.',
         ]
       : [
           'Lütfen proje gereksinim özetinizi veya istenen sistem fonksiyonlarını iletin.',
-          'Varsa firma logonuzu ve kurumsal kimlik dosyalarınızı vektörel formatta (AI, SVG, PDF) yükleyin.',
+          'Varsa firma logonuzu ve kurumsal kimlik dosyalarınızı vektörel formatta (AI, CDR, PDF, SVG) yükleyin.',
           'Projeyi bağlamak istediğiniz Domain veya Hosting bilgilerini belirtin.',
           'Teknik ekibimiz detaylı iş takvimi ve geliştirme süreci için sizinle doğrudan iletişime geçecektir.',
         ];
@@ -1278,7 +1657,7 @@ export function getProductFileInstructions(
   if (c === 9 || c === 11 || c === 12) {
     if (lang === 'en') {
       return [
-        'Upload print-ready artwork in high-resolution PDF, AI, PSD, or TIFF format at 300 DPI.',
+        'Upload print-ready artwork in high-resolution AI, CDR, PDF, SVG, PSD, or TIFF format at 300 DPI.',
         'Use CMYK color mode exclusively to ensure accurate color matching on press.',
         'Leave at least 3 mm safety margin and bleed on every edge.',
         'Convert all fonts and text elements to outlines (Create Outlines / Curves).',
@@ -1287,13 +1666,13 @@ export function getProductFileInstructions(
     return (
       isAr
         ? [
-            'يرجى رفع الملف بصيغة PDF عالية الجودة أو AI أو PSD أو TIFF بدقة 300 DPI.',
+            'يرجى رفع الملف بصيغة AI أو CDR أو PDF أو SVG عالية الجودة (أو PSD / TIFF) بدقة 300 DPI.',
             'نظام الألوان المعتمد للطباعة هو CMYK حصراً لضمان مطابقة درجات الألوان.',
-            'ترك هامش أمان داخلي للقص لا يقل عن 3 ملم من كل جهة.',
+            'ترك هامش أمان داخلي للقص لا يقل عن 3 mm من كل جهة.',
             'تحويل جميع الخطوط والنصوص في التصميم إلى مسارات (Create Outlines / Curves).',
           ]
         : [
-            'Lütfen dosyanızı 300 DPI çözünürlükte PDF, AI, PSD veya TIFF olarak yükleyin.',
+            'Lütfen dosyanızı 300 DPI çözünürlükte AI, CDR, PDF, SVG, PSD veya TIFF olarak yükleyin.',
             'Baskı için renk modu CMYK olmalıdır (RGB renklerde ton farkı oluşabilir).',
             'Her kenardan en az 3 mm kesim güvenlik payı (taşma payı) bırakın.',
             'Tüm metin ve fontları eğriye (Convert to Curves / Outlines) çevirin.',
@@ -1304,7 +1683,7 @@ export function getProductFileInstructions(
   if (c === 2 || c === 3 || c === 4 || c === 7 || c === 5 || c === 6) {
     if (lang === 'en') {
       return [
-        'Vector formats (AI, EPS, PDF) are preferred for razor-sharp large-format printing.',
+        'Vector formats (AI, CDR, PDF, SVG, EPS) are preferred for razor-sharp large-format printing.',
         'For raster/bitmap images: supply 150 - 300 DPI at actual 1:1 print scale.',
         'Set your color profile to CMYK for rich, consistent outdoor ink saturation.',
         'Place custom contour cut paths on a separate spot-color layer named CutContour.',
@@ -1313,13 +1692,13 @@ export function getProductFileInstructions(
     return (
       isAr
         ? [
-            'يفضل إرسال التصاميم بصيغ فيكتور (AI, EPS, PDF) لضمان أعلى وضوح في المقاسات الكبيرة.',
+            'يفضل إرسال التصاميم بصيغ فيكتور (AI, CDR, PDF, SVG, EPS) لضمان أعلى وضوح في المقاسات الكبيرة.',
             'للصور النقطية (Bitmap): دقة 150 - 300 DPI على المقاس الحقيقي (1:1).',
             'نظام الألوان: CMYK لضمان تشبع لوني تام وثبات في الطباعة الرقمية الخارجية.',
             'تحديد خطوط القص أو التفريغ (CutContour) بلون خاص منفصل في حال طلب القص الخاص.',
           ]
         : [
-            'Büyük ebatlı baskılarda en yüksek netlik için vektörel (AI, EPS, PDF) dosyalar tercih edilir.',
+            'Büyük ebatlı baskılarda en yüksek netlik için vektörel (AI, CDR, PDF, SVG, EPS) dosyalar tercih edilir.',
             'Piksel tabanlı görsellerde birebir (1:1) ölçüde 150 - 300 DPI çözünürlük önerilir.',
             'Dış mekan dijital baskıda tam renk doygunluğu için renk profili CMYK olmalıdır.',
             'Özel kesim (Baskes) için kesim çizgileri ayrı bir katmanda (CutContour) belirtilmelidir.',
@@ -1329,7 +1708,7 @@ export function getProductFileInstructions(
 
   if (lang === 'en') {
     return [
-      'Accepted file formats: PDF, AI, PSD, SVG, or high-resolution JPG/PNG.',
+      'Accepted file formats: AI, CDR, PDF, SVG, or high-resolution JPG/PNG/WebP.',
       'Recommended resolution: 300 DPI with CMYK color profile.',
       'Keep important text and logos away from trim edges for clean cutting.',
     ].map(formatUnitsLtr);
@@ -1338,12 +1717,12 @@ export function getProductFileInstructions(
   return (
     isAr
       ? [
-          'صيغ الملفات المقبولة: PDF, AI, PSD, SVG, أو صور عالية الدقة JPG/PNG.',
+          'صيغ الملفات المقبولة: AI, CDR, PDF, SVG، أو صور عالية الدقة JPG/PNG/WebP.',
           'الدقة الموصى بها: 300 DPI ونظام الألوان CMYK.',
           'التأكد من عدم وجود نصوص ملتصقة بأطراف التصميم.',
         ]
       : [
-          'Kabul edilen dosya formatları: PDF, AI, PSD, SVG veya yüksek çözünürlüklü JPG/PNG.',
+          'Kabul edilen dosya formatları: AI, CDR, PDF, SVG veya yüksek çözünürlüklü JPG/PNG/WebP.',
           'Önerilen çözünürlük: 300 DPI ve CMYK renk modu.',
           'Kenarlarda metinlerin kesilmemesi için güvenlik mesafesi bırakın.',
         ]
@@ -1447,3 +1826,148 @@ export function getProductShippingInfo(
     ],
   };
 }
+
+const FIELD_INSTALL_ELIGIBLE_CATS = new Set([2, 8, 28, 3, 4, 7]);
+const FIELD_INSTALL_EXCLUDED_SKU_RX =
+  /^(?:TAB-ISG|TAB-KAPI|TRD-QR|TRD-HOLO|TRD-SELFIE|EML-|SOKAK-AFIS|BASKES|TKN-UVDTF|DTF-UV|STK-EPOXY|PLEKSI-PLAKALIK|CAR-KAPUT|CAR-DIREK|CAR-DESIGN|FASON|PRJ-FASON|MAGNET|PRJ-MAGNET|PRJ-ASETAT|FOTOBLOK|METAL-ELOKSAL|METAL-LBL|PRJ-ELOKSAL|FOLYO-RULO|PRJ-LAMINASYON|DURATRANS|HASH-37|#37$|HASH-73|#73$|HASH-83|#83$|PRJ-3MM-DONKART)/i;
+const FIELD_INSTALL_SMALL_TABLETOP_RX =
+  /(?:باركود|كود\s*qr|\bqr\b|\bnfc\b|واي\s*فاي|إنستغرام|انستغرام|منيو\s*طاول|ستاند\s*طاول|على\s*الطاولات|الطاولات\s*والكاشير|مرايا\s*محفور|مرايا\s*ديكور|لوحة\s*مكتبية|لوحة\s*مكتب\s*(?:خشب|كريستال|طاول)|اسم\s*مكتبي|متحف\s*الذكريات|برواز|بوستر|كانفاس|كنفاس|دونكارت|ميدالية|درع\s*تكريم|كأس\s*شخصي|السلامة\s*المهنية|سلامة\s*مهنية|إرشاد\s*وسلامة|لوحات\s*التحذير|لوحة\s*تحذير|إشارات\s*الطوارئ|مخرج\s*طوارئ|ممنوع\s*التدخين|باقة\s*لوحات|20\s*لوحة|أسماء\s*أبواب|بدون\s*حفر|سحاب\s*قابل\s*للتبديل|مروحة\s*الهولوغرام|مرآة\s*السيلفي|باس\s*كيس|باسكيس|bas[-\s]?kes|ستيكر\s*مقصوص|لواصق\s*مقصوصة|ملصقات\s*كريستال|uv\s*dtf|dtf\s*uv|إيبوكسي|ايبوكسي|epoksi|فوتوبلوك|fotoblok|مغناطيس|magnet|أسيتات|اسيتات|asetat|أجور\s*طباعة|فاسون|fason|صفائح\s*ألمنيوم(?:\s*مؤكسد)?|إلوكسال|eloksal|إطار\s*لوحة\s*سيارة|plakalık|ستيكر\s*كبوت|ستيكر\s*عمود|دوراترانس|duratrans|لامينيشن|laminasyon|رول\s*خام|شوادر\s*عقارية|لوحات\s*عقارية|للبيع\s*\/\s*للإيجار|جاهزة\s*للتعليق|جاهزة\s*للربط|masa\s*üstü|masaüstü|qr\s*kod|karşılama\s*standı|kanvas|çerçeve|poster|\bisg\b|iş\s*güvenliği|uyarı\s*levha|kapı\s*isimli|hologram\s*pervane|selfie\s*ayna|satılık|kiralık|emlak|\bA[3-6]\b)/i;
+
+export function parseFieldInstallModeValue(raw?: string | boolean | null): 'auto' | 'enabled' | 'disabled' | undefined {
+  if (raw === true) return 'enabled';
+  if (raw === false) return 'disabled';
+  const s = String(raw || '').trim().toLowerCase();
+  if (!s) return undefined;
+  if (s === 'auto' || s.startsWith('تلقائ') || s.startsWith('otomatik')) {
+    return 'auto';
+  }
+  if (
+    s === 'disabled' ||
+    s === 'off' ||
+    s === 'false' ||
+    s === '0' ||
+    s.includes('ملغ') ||
+    s.includes('معطل') ||
+    s.includes('إلغاء') ||
+    s.includes('غير مفعل') ||
+    s === 'لا' ||
+    s === 'no' ||
+    s.includes('pasif') ||
+    s.includes('hayır') ||
+    s.includes('hayir')
+  ) {
+    return 'disabled';
+  }
+  if (
+    s === 'enabled' ||
+    s === 'on' ||
+    s === 'true' ||
+    s === '1' ||
+    s.includes('مفعل') ||
+    s.includes('مفعّل') ||
+    s.includes('نعم') ||
+    s === 'yes' ||
+    s.includes('aktif') ||
+    s.includes('evet')
+  ) {
+    return 'enabled';
+  }
+  if (s.includes('تلقائ') || s.includes('otomatik')) {
+    return 'auto';
+  }
+  return undefined;
+}
+
+export function resolveEffectiveFieldInstallEnabled(product?: Partial<Product> | null): boolean {
+  if (!product) return false;
+  const curCat = Number(product.catId);
+  const skuUpper = String(product.sku || product.id || '').trim().toUpperCase();
+  if (curCat === 26 || skuUpper.startsWith('SERV-')) return false;
+
+  if (product.fieldInstallMode === 'disabled') return false;
+  if (product.fieldInstallMode === 'enabled') return true;
+
+  if (FIELD_INSTALL_EXCLUDED_SKU_RX.test(skuUpper)) {
+    return false;
+  }
+
+  const pTxt = `${product.nameAr || ''} ${product.nameTr || ''} ${product.subCatName || ''} ${product.sku || ''} ${product.ebat || ''} ${product.unitNote || ''}`.toLowerCase();
+  const isCarStickerInCat16 = curCat === 16 && /ستيكر|فينيل|ملصق|تغليف|sticker|folyo|kaplama/.test(pTxt);
+  if (!FIELD_INSTALL_ELIGIBLE_CATS.has(curCat) && !isCarStickerInCat16) {
+    return false;
+  }
+
+  const pFullTxt = `${pTxt} ${product.descAr || ''}`.toLowerCase();
+  if (
+    FIELD_INSTALL_SMALL_TABLETOP_RX.test(pFullTxt) ||
+    /(?:على\s+الطاولات\s+والكاشير|ستاند\s+طاولة|للطاولات|مقاس\s+الطاولة)/.test(pFullTxt)
+  ) {
+    return false;
+  }
+
+  return true;
+}
+
+export interface QuantityStepperDisplay {
+  label: string;
+  unitSuffix: string;
+}
+
+/**
+ * Resolves a human-friendly label and stepper unit suffix (e.g. ساعة / فيديو / جلسة / سيارة)
+ * based on the active product / variant unitNote and ebat so users clearly see what "1" represents.
+ */
+export function resolveQuantityStepperDisplay(
+  product?: Partial<Product> | null,
+  selectedVariant?: Partial<Variant> | null,
+  lang?: Lang | string | boolean,
+  isPhotographyBookingService = false
+): QuantityStepperDisplay {
+  const l = resolveLang(lang);
+  const raw = `${selectedVariant?.unitNote || ''} ${product?.unitNote || ''} ${selectedVariant?.ebat || ''} ${product?.ebat || ''}`.trim();
+
+  if (/\b(?:saat|hour|hours)\b|ساعة|ساعات/i.test(raw)) {
+    return {
+      label: tr3(l, 'عدد الساعات المطلوبة:', 'İstenen Saat:', 'Hours Required:'),
+      unitSuffix: tr3(l, 'ساعة', 'Saat', 'hr'),
+    };
+  }
+  if (/\bvideo\b|فيديو/i.test(raw)) {
+    return {
+      label: tr3(l, 'عدد الفيديوهات:', 'Video Sayısı:', 'Videos:'),
+      unitSuffix: tr3(l, 'فيديو', 'Video', 'Video'),
+    };
+  }
+  if (/\buçuş\b|طلعة/i.test(raw)) {
+    return {
+      label: tr3(l, 'عدد الطلعات المطلوبة:', 'Uçuş Sayısı:', 'Flights:'),
+      unitSuffix: tr3(l, 'طلعة', 'Uçuş', 'Flight'),
+    };
+  }
+  if (/\baraç\b|سيارة/i.test(raw) && Number(product?.catId) === 24) {
+    return {
+      label: tr3(l, 'عدد السيارات:', 'Araç Sayısı:', 'Vehicles:'),
+      unitSuffix: tr3(l, 'سيارة', 'Araç', 'Vehicle'),
+    };
+  }
+  if (isPhotographyBookingService || /\b(?:proje|seans)\b|جلسة|مشروع/i.test(raw)) {
+    const isPack = /\bpaket\b|باقة/i.test(raw);
+    return {
+      label: tr3(l, 'عدد الجلسات / الباقات:', 'Seans / Paket Adedi:', 'Sessions / Packages:'),
+      unitSuffix: isPack ? tr3(l, 'باقة', 'Paket', 'Pack') : tr3(l, 'جلسة', 'Seans', 'Session'),
+    };
+  }
+  if (/\b(?:1\s*m²|m²|m2)\b|متر/i.test(raw) && product?.pricingMode === 'area') {
+    return {
+      label: tr3(l, 'الكمية المطلوبة:', 'Sipariş Adedi:', 'Quantity:'),
+      unitSuffix: tr3(l, 'قطعة', 'Adet', 'pc'),
+    };
+  }
+
+  return {
+    label: tr3(l, 'الكمية المطلوبة:', 'Sipariş Adedi:', 'Quantity:'),
+    unitSuffix: '',
+  };
+}
+
+
