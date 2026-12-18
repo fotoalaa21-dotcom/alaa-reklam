@@ -8,6 +8,20 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+
+function readAllServerSources(): string {
+  const chunks = [fs.readFileSync(path.resolve(process.cwd(), 'server.ts'), 'utf8')];
+  const walk = (dirPath: string) => {
+    if (!fs.existsSync(dirPath)) return;
+    for (const entry of fs.readdirSync(dirPath, { withFileTypes: true })) {
+      const fullPath = path.join(dirPath, entry.name);
+      if (entry.isDirectory()) walk(fullPath);
+      else if (entry.name.endsWith('.ts')) chunks.push(fs.readFileSync(fullPath, 'utf8'));
+    }
+  };
+  walk(path.resolve(process.cwd(), 'server'));
+  return chunks.join('\n');
+}
 import {
   isStaffUploadPrivileged,
   resolveVerifiedStaffRole,
@@ -379,7 +393,7 @@ runTest('Firestore Rules: Blocks public list enumeration of shared_collections a
 });
 
 runTest('Server & Service Worker Configuration: Security headers, rate limiters, and same-origin SW checks present', () => {
-  const serverSrc = fs.readFileSync(path.resolve(process.cwd(), 'server.ts'), 'utf8');
+  const serverSrc = readAllServerSources();
   const swSrc = fs.readFileSync(path.resolve(process.cwd(), 'public/firebase-messaging-sw.js'), 'utf8');
 
   assert.equal(serverSrc.includes("app.disable('x-powered-by')"), true, 'x-powered-by must be disabled');
@@ -422,7 +436,7 @@ runTest('Compliance Controls: Safe self-delete rules, UGC review reports rules, 
 });
 
 runTest('Security Audit Hardening: Trusted attachment URL filter, contact-submit IDOR fix, global error handler, CSP/HSTS, and key rotation tracking', () => {
-  const serverSrc = fs.readFileSync(path.resolve(process.cwd(), 'server.ts'), 'utf8');
+  const serverSrc = readAllServerSources();
   const rules = fs.readFileSync(path.resolve(process.cwd(), 'firestore.rules'), 'utf8');
 
   assert.equal(serverSrc.includes('GLOBAL EXPRESS ERROR HANDLER'), true, 'Global Express error handler must be registered');
@@ -481,7 +495,7 @@ runTest('Phase 1.2 (Role Unification & Payment Status): Restricts payment-status
   assert.equal(canModifyOrderFinancials(sales), false);
   assert.equal(canModifyOrderFinancials(cashier), false);
 
-  const serverSrc = fs.readFileSync(path.resolve(process.cwd(), 'server.ts'), 'utf8');
+  const serverSrc = readAllServerSources();
   assert.equal(
     serverSrc.includes('app.patch("/api/admin/orders/:orderId/payment-status", requireRoles([...FINANCIAL_ORDER_ROLES])'),
     true,
@@ -506,7 +520,7 @@ runTest('Phase 1.3 (Sheets Export RBAC): Blocks sales from purchases and summary
   assert.equal(canRoleAccessSheetsExport('accountant', 'summary'), true);
   assert.equal(canRoleAccessSheetsExport('super_admin', 'summary'), true);
 
-  const serverSrc = fs.readFileSync(path.resolve(process.cwd(), 'server.ts'), 'utf8');
+  const serverSrc = readAllServerSources();
   assert.equal(
     serverSrc.includes('const allowedRolesForExport = getAllowedRolesForSheetsExport(exportType);'),
     true,
@@ -586,7 +600,7 @@ runTest('Phase 1.4 (Loyalty Points Lifecycle): Awards ONLY on paid, deducts once
     0
   );
 
-  const serverSrc = fs.readFileSync(path.resolve(process.cwd(), 'server.ts'), 'utf8');
+  const serverSrc = readAllServerSources();
   assert.equal(
     serverSrc.includes('if (ptsUsedForOrder > 0)') && serverSrc.includes('Refusing fallback for order'),
     true,
@@ -616,7 +630,7 @@ runTest('Phase 1.5 (Refund Restock, Points Clawback & Manual Message): Restocks 
     'تم تسجيل الاسترجاع بالنظام، نفّذ التحويل يدوياً من لوحة البوابة'
   );
 
-  const serverSrc = fs.readFileSync(path.resolve(process.cwd(), 'server.ts'), 'utf8');
+  const serverSrc = readAllServerSources();
   assert.equal(
     serverSrc.includes('app.post("/api/payments/refund", requireRoles([...FINANCIAL_ORDER_ROLES])'),
     true,
@@ -713,7 +727,7 @@ runTest('Phase 1.6 (Idempotency Ownership & trackingToken Protection): Verifies 
   assert.equal(unverifiedGuest.includeTrackingToken, false);
   assert.equal('trackingToken' in (unverifiedGuest.sanitizedOrder || {}), false);
 
-  const serverSrc = fs.readFileSync(path.resolve(process.cwd(), 'server.ts'), 'utf8');
+  const serverSrc = readAllServerSources();
   assert.equal(
     serverSrc.includes('authorizeIdempotentOrderReplay({'),
     true,
@@ -745,13 +759,13 @@ runTest('Phase 1.7 (Purge Dummy Data Staff Protection): Protects ALL staff roles
   assert.equal(isProtectedStaffRole(undefined), false);
   assert.equal(isProtectedStaffRole(null), false);
 
-  const serverSrc = fs.readFileSync(path.resolve(process.cwd(), 'server.ts'), 'utf8');
+  const serverSrc = readAllServerSources();
   const matches = serverSrc.match(/const isStaff = isProtectedStaffRole\(role\);/g) || [];
   assert.equal(matches.length >= 4, true, 'All dummy-data preview & purge paths must use isProtectedStaffRole(role)');
 });
 
 runTest('Phase 1.8 (Backups Download Restriction): Restricts GET /api/admin/backups/:id/download to super_admin ONLY', () => {
-  const serverSrc = fs.readFileSync(path.resolve(process.cwd(), 'server.ts'), 'utf8');
+  const serverSrc = readAllServerSources();
   assert.equal(
     serverSrc.includes('app.get("/api/admin/backups/:id/download", requireRoles([\'super_admin\'])'),
     true,
@@ -826,7 +840,7 @@ runTest('Supplier Privacy Isolation: Strips supplierCode, supplierUrl, customSup
   assert.equal(hasProductAssignedSupplier({ id: 'ONLY-URL', sku: 'ONLY-URL', catId: 1, nameAr: 'اختبار', nameTr: 'Test', descAr: 'اختبار', image: '', pricingMode: 'unit', price: 100, supplierUrl: 'https://shop.example.com/item' }), true);
 
   // Server catalog sanitizer must also strip supplierCode / supplierUrl / customSuppliers
-  const serverSrc = fs.readFileSync(path.resolve(process.cwd(), 'server.ts'), 'utf8');
+  const serverSrc = readAllServerSources();
   assert.equal(serverSrc.includes("'supplierCode'"), true, 'server.ts must include supplierCode in SENSITIVE_CATALOG_KEYS');
   assert.equal(serverSrc.includes("'supplierUrl'"), true, 'server.ts must include supplierUrl in SENSITIVE_CATALOG_KEYS');
   assert.equal(serverSrc.includes("'customSuppliers'"), true, 'server.ts must include customSuppliers in SENSITIVE_CATALOG_KEYS');
@@ -993,7 +1007,7 @@ async function runPhase2SecurityHardeningTests() {
         '429 error message must remain unchanged'
       );
 
-      const serverSrc = fs.readFileSync(path.resolve(process.cwd(), 'server.ts'), 'utf8');
+      const serverSrc = readAllServerSources();
       assert.equal(
         serverSrc.includes('adminDb.runTransaction') &&
           serverSrc.includes('executeSpinWheelWithLock(') &&
@@ -1052,7 +1066,7 @@ async function runPhase2SecurityHardeningTests() {
     });
     assert.deepEqual(salesRes, { allowed: true, status: 200 });
 
-    const serverSrc = fs.readFileSync(path.resolve(process.cwd(), 'server.ts'), 'utf8');
+    const serverSrc = readAllServerSources();
     assert.equal(
       serverSrc.includes('isStaffCaller = Boolean(role && VALID_ROLES.has(role))') ||
         serverSrc.includes('isStaffMember = Boolean(userRole && VALID_ROLES.has(userRole))'),
@@ -1073,7 +1087,7 @@ async function runPhase2SecurityHardeningTests() {
 
   runTest('Phase 2.3 (Anti-Flooding): manager_questions and review_reports block client create and route via rate-limited server endpoints', () => {
     const rules = fs.readFileSync(path.resolve(process.cwd(), 'firestore.rules'), 'utf8');
-    const serverSrc = fs.readFileSync(path.resolve(process.cwd(), 'server.ts'), 'utf8');
+    const serverSrc = readAllServerSources();
     const fbServiceSrc = fs.readFileSync(path.resolve(process.cwd(), 'firebaseService.ts'), 'utf8');
     const modalSrc = fs.readFileSync(path.resolve(process.cwd(), 'components/ProductDetailModal.tsx'), 'utf8');
     const pageSrc = fs.readFileSync(path.resolve(process.cwd(), 'components/ProductPage.tsx'), 'utf8');
@@ -1224,7 +1238,7 @@ async function runPhase2SecurityHardeningTests() {
     assert.equal(vaultAlert.includes('Updated 2 vault section(s)'), true);
     assert.equal(/sk_live_|whsec_|merchantSalt/.test(vaultAlert), false);
 
-    const serverSrc = fs.readFileSync(path.resolve(process.cwd(), 'server.ts'), 'utf8');
+    const serverSrc = readAllServerSources();
     const rules = fs.readFileSync(path.resolve(process.cwd(), 'firestore.rules'), 'utf8');
 
     assert.equal(serverSrc.includes('trackAndAlertSuperAdminFingerprint('), true);
@@ -1240,7 +1254,7 @@ async function runPhase2SecurityHardeningTests() {
   });
 
   runTest('Phase 3.2 (Health Endpoint, Deploy Gate & Ops Checklist): Verifies 503 health contract, CI gate name, and sanitized ops docs', () => {
-    const serverSrc = fs.readFileSync(path.resolve(process.cwd(), 'server.ts'), 'utf8');
+    const serverSrc = readAllServerSources();
     const deployYml = fs.readFileSync(path.resolve(process.cwd(), '.github/workflows/deploy.yml'), 'utf8');
     const opsDoc = fs.readFileSync(path.resolve(process.cwd(), 'docs/ops-checklist.md'), 'utf8');
 
@@ -1316,7 +1330,7 @@ async function runPhase2SecurityHardeningTests() {
     assert.equal(checkTelegramVerifyRateLimit(testChat, t0 + 7000).allowed, true);
 
     // Server route enforcement checks
-    const serverSrc = fs.readFileSync(path.resolve(process.cwd(), 'server.ts'), 'utf8');
+    const serverSrc = readAllServerSources();
     assert.equal(serverSrc.includes('COUPON_UNIFORM_INVALID_RESPONSE'), true);
     assert.equal(COUPON_UNIFORM_INVALID_RESPONSE.valid, false);
     assert.equal(serverSrc.includes('canStartPaymentForOrder(orderData)'), true);
@@ -1399,7 +1413,7 @@ async function runPhase2SecurityHardeningTests() {
     );
 
     // Static regression checks across server + storefront components
-    const serverSrc = fs.readFileSync(path.resolve(process.cwd(), 'server.ts'), 'utf8');
+    const serverSrc = readAllServerSources();
     const contactSrc = fs.readFileSync(path.resolve(process.cwd(), 'components/Contact.tsx'), 'utf8');
     const checkoutSrc = fs.readFileSync(path.resolve(process.cwd(), 'components/Checkout.tsx'), 'utf8');
     const productPageSrc = fs.readFileSync(path.resolve(process.cwd(), 'components/ProductPage.tsx'), 'utf8');
@@ -1465,7 +1479,7 @@ async function runPhase2SecurityHardeningTests() {
 
     const checkoutSrc = fs.readFileSync(path.resolve(process.cwd(), 'components/Checkout.tsx'), 'utf8');
     const contactSrc = fs.readFileSync(path.resolve(process.cwd(), 'components/Contact.tsx'), 'utf8');
-    const serverSrc = fs.readFileSync(path.resolve(process.cwd(), 'server.ts'), 'utf8');
+    const serverSrc = readAllServerSources();
 
     // No pre-checked legal consent booleans in Checkout
     assert.equal(checkoutSrc.includes('useState(true); // Pre-checked'), false);

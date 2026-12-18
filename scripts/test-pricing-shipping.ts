@@ -18,6 +18,20 @@ import type { CartItem, Coupon, Product } from '../types';
 
 const ROOT = process.cwd();
 const read = (rel: string) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
+const readAllServerSources = (): string => {
+  const chunks = [read('server.ts')];
+  const walk = (dirRel: string) => {
+    const abs = path.join(ROOT, dirRel);
+    if (!fs.existsSync(abs)) return;
+    for (const entry of fs.readdirSync(abs, { withFileTypes: true })) {
+      const childRel = path.join(dirRel, entry.name);
+      if (entry.isDirectory()) walk(childRel);
+      else if (entry.name.endsWith('.ts')) chunks.push(read(childRel));
+    }
+  };
+  walk('server');
+  return chunks.join('\n');
+};
 
 let passed = 0;
 function test(name: string, fn: () => void) {
@@ -350,7 +364,7 @@ test('4.1 utils/commercialLogic.ts delegates to computeCommercialShipping and do
 });
 
 test('4.2 server.ts uses getAuthoritativeCommercialSettings, rejects UnknownProductError with 400, and stores display currency', () => {
-  const src = read('server.ts');
+  const src = readAllServerSources();
   assert.ok(src.includes('getAuthoritativeCommercialSettings'), 'server.ts must resolve authoritative commercialSettings');
   assert.ok(src.includes('UnknownProductError'), 'server.ts must handle UnknownProductError');
   assert.ok(src.includes("settlementCurrency: 'TRY'"), 'server.ts must record settlementCurrency TRY');

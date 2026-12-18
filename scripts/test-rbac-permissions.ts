@@ -510,8 +510,20 @@ assert(
   '6.7 قاعدة المنع الافتراضي (Default Deny) محفوظة في storage.rules دون تغيير'
 );
 
-const serverTsPath = path.resolve(process.cwd(), 'server.ts');
-const serverTsSrc = fs.readFileSync(serverTsPath, 'utf8');
+const readAllServerRbacSources = (): string => {
+  const chunks = [fs.readFileSync(path.resolve(process.cwd(), 'server.ts'), 'utf8')];
+  const walk = (dirPath: string) => {
+    if (!fs.existsSync(dirPath)) return;
+    for (const entry of fs.readdirSync(dirPath, { withFileTypes: true })) {
+      const fullPath = path.join(dirPath, entry.name);
+      if (entry.isDirectory()) walk(fullPath);
+      else if (entry.name.endsWith('.ts')) chunks.push(fs.readFileSync(fullPath, 'utf8'));
+    }
+  };
+  walk(path.resolve(process.cwd(), 'server'));
+  return chunks.join('\n');
+};
+const serverTsSrc = readAllServerRbacSources();
 assert(
   serverTsSrc.includes('app.get("/api/admin/observability", requireRoles([\'super_admin\'])') &&
     serverTsSrc.includes('app.get("/api/admin/ai-metrics", requireRoles([\'super_admin\', \'content_manager\', \'sales\', \'finance\'])') &&
