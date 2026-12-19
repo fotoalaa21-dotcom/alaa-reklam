@@ -2317,12 +2317,27 @@ export async function saveCategoryOverridesToFirestore(
   }>,
   customCategories?: Category[]
 ): Promise<void> {
+  let resolvedCustom: Category[] = Array.isArray(customCategories) ? customCategories : [];
+  if (!Array.isArray(customCategories)) {
+    try {
+      const rawCustom = localStorage.getItem('alaa_custom_categories_v7_list');
+      if (rawCustom) resolvedCustom = JSON.parse(rawCustom);
+    } catch (_) {}
+  }
+
   try {
     localStorage.setItem('alaa_custom_categories_v7_map', JSON.stringify(overridesMap));
     if (Array.isArray(customCategories)) {
       localStorage.setItem('alaa_custom_categories_v7_list', JSON.stringify(customCategories));
     }
   } catch (_) {}
+
+  // Update in-memory subscribers & shared server cache right away so UI/sidebar respond instantly
+  broadcastCategoryOverridesUpdatedLocally(overridesMap, resolvedCustom);
+
+  if (isFirestoreQuotaExhaustedNow()) {
+    return;
+  }
 
   try {
     const docRef = doc(db, 'admin_settings', CATEGORY_OVERRIDES_DOC_ID);
@@ -2334,15 +2349,11 @@ export async function saveCategoryOverridesToFirestore(
       payload.customCategories = customCategories;
     }
     await setDoc(docRef, cleanUndefined(payload), { merge: true });
-    let resolvedCustom: Category[] = Array.isArray(customCategories) ? customCategories : [];
-    if (!Array.isArray(customCategories)) {
-      try {
-        const rawCustom = localStorage.getItem('alaa_custom_categories_v7_list');
-        if (rawCustom) resolvedCustom = JSON.parse(rawCustom);
-      } catch (_) {}
-    }
-    broadcastCategoryOverridesUpdatedLocally(overridesMap, resolvedCustom);
   } catch (error) {
+    if (isFirestoreQuotaError(error)) {
+      console.warn("Firestore quota reached while saving category overrides; local & server cache updated.");
+      return;
+    }
     console.warn("Error saving category overrides to Firestore:", error);
     throw error;
   }
@@ -2378,6 +2389,10 @@ export async function getDynamicCategoryTreeFromFirestore(): Promise<{
       if (Array.isArray(parsed)) localCustom = parsed;
     }
   } catch (_) {}
+
+  if (isFirestoreQuotaExhaustedNow()) {
+    return { overridesMap: localMap, customCategories: localCustom };
+  }
 
   try {
     const docRef = doc(db, 'admin_settings', CATEGORY_OVERRIDES_DOC_ID);

@@ -725,13 +725,13 @@ export const AdminTreeFolderGuideModal: React.FC<AdminTreeFolderGuideModalProps>
 
           <div className="flex flex-wrap items-center gap-2">
             <div className="relative flex-1 min-w-[220px]">
-              <i className="fas fa-search absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 text-xs"></i>
+              <i className="fas fa-search absolute start-3 top-1/2 -translate-y-1/2 text-slate-400 text-xs pointer-events-none"></i>
               <input
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder={lang === 'ar' ? 'ابحث باسم الشجرة أو المجلد الفرعي...' : 'Kategori veya klasör ara...'}
-                className="w-full h-9 pe-9 ps-3 bg-white border border-slate-300 rounded-xl text-xs font-bold text-slate-800 focus:outline-hidden focus:border-orange-500"
+                className="w-full h-9 ps-9 pe-3 bg-white border border-slate-300 rounded-xl text-xs font-bold text-slate-800 focus:outline-hidden focus:border-orange-500"
               />
             </div>
 

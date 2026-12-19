@@ -53,9 +53,9 @@ export const APPROVED_VARIANT_TRANSLATIONS: Record<string, ApprovedVariantTransl
   'Pleksi 4 Renk + CNC Kesim': { ar: 'بليكسي 4 ألوان + قص CNC حسب الطلب', en: 'Acrylic 4-Color + Custom CNC Cut' },
   'Şeffaf Pleksi 4 Renk + Beyaz': { ar: 'بليكسي شفاف 4 ألوان + أبيض', en: 'Clear Acrylic 4-Color + White' },
   'Şeffaf Pleksi 4 Renk + Beyaz + CNC Kesim': { ar: 'بليكسي شفاف 4 ألوان + أبيض + قص CNC حسب الطلب', en: 'Clear Acrylic 4-Color + White + Custom CNC Cut' },
-  '3 mm': { ar: 'سماكة 3 مم', en: '3 mm Thickness' },
-  '4 mm': { ar: 'سماكة 4 مم', en: '4 mm Thickness' },
-  '4 mm + CNC Özel Kesim': { ar: 'سماكة 4 مم + قص CNC حسب الطلب', en: '4 mm + Custom CNC Cut' },
+  '3 mm': { ar: 'سماكة 3 mm', en: '3 mm Thickness' },
+  '4 mm': { ar: 'سماكة 4 mm', en: '4 mm Thickness' },
+  '4 mm + CNC Özel Kesim': { ar: 'سماكة 4 mm + قص CNC حسب الطلب', en: '4 mm + Custom CNC Cut' },
   'Beyaz': { ar: 'أبيض', en: 'White' },
   'Raket 118.5x175 cm (Adet)': { ar: 'راكيت 118.5x175 cm (بالقطعة)', en: 'Citylight Poster 118.5x175 cm (Per Piece)' },
   'Raket Kaliteli (m²)': { ar: 'راكيت خامة عالية الجودة (بالمتر المربع)', en: 'Premium Citylight Poster (Per m²)' },
@@ -152,6 +152,14 @@ export function explainCatalogTextFix(
   if (field === 'marketingBadges' && /[📁📂📌📎]/.test(before)) {
     reasonsAr.push('إزالة رموز مجلدات عشوائية (📁/📂/📌)');
     reasonsTr.push('Gereksiz klasör simgeleri temizlendi');
+  }
+  if (field === 'nameTr' && /\bserisi\b/i.test(before) && !/\bserisi\b/i.test(after)) {
+    reasonsAr.push('حذف كلمة الحشو «Serisi» من الاسم التركي');
+    reasonsTr.push('Gereksiz «Serisi» kelimesi kaldırıldı');
+  }
+  if (field === 'nameAr' && /سلسلة/.test(before) && !/سلسلة/.test(after)) {
+    reasonsAr.push('حذف كلمة الحشو «سلسلة» من الاسم العربي');
+    reasonsTr.push('Gereksiz «سلسلة» kelimesi kaldırıldı');
   }
   if (/\s{2,}/.test(before)) {
     const doubleSpacesCount = (before.match(/\s{2,}/g) || []).length;

@@ -8,6 +8,7 @@ import { getProductRatingData } from '../ratings';
 import { ProductPromoBadgesStack } from './ProductPromoBadge';
 import { getProductUrl, isModifiedClick } from '../utils/urlRoutes';
 import { getProductDisplayOldPrice } from '../utils/productPricingHelper';
+import { getProductName } from '../translations';
 
 interface TrendyolProductCarouselProps {
   title: string;
@@ -117,7 +118,7 @@ export const TrendyolProductCarousel: React.FC<TrendyolProductCarouselProps> = (
                     sizes="192px"
                     width={380}
                     height={380}
-                    alt={isAr ? p.nameAr : p.nameTr}
+                    alt={getProductName(p, lang)}
                     onError={(e) => {
                       e.currentTarget.src = getProductDefaultImage(p);
                       e.currentTarget.onerror = null;
@@ -152,7 +153,7 @@ export const TrendyolProductCarousel: React.FC<TrendyolProductCarouselProps> = (
 
                 {/* Product Name */}
                 <h4 className="text-xs font-bold text-slate-800 line-clamp-2 leading-snug mb-1.5 group-hover/card:text-orange-600 transition">
-                  {isAr ? p.nameAr : p.nameTr}
+                  {getProductName(p, lang)}
                 </h4>
 
                 {/* Star Rating — shown only when product has reviews */}
@@ -214,7 +215,7 @@ export const TrendyolProductCarousel: React.FC<TrendyolProductCarouselProps> = (
                       addToCart({
                         id: Date.now().toString(),
                         productId: p.id,
-                        productName: isAr ? p.nameAr : p.nameTr,
+                        productName: getProductName(p, lang),
                         price: itemPrice,
                         quantity: 1,
                         image: p.image,

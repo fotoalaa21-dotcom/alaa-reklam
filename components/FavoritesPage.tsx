@@ -7,6 +7,7 @@ import { signInWithGoogleAuth } from '../firebaseService';
 import { useCurrency } from '../CurrencyContext';
 import { getProductDefaultImage } from '../utils/productImageHelper';
 import { getProductDisplayOldPrice } from '../utils/productPricingHelper';
+import { getProductName } from '../translations';
 
 interface FavoritesPageProps {
   lang: Lang;
@@ -59,7 +60,7 @@ export const FavoritesPage: React.FC<FavoritesPageProps> = React.memo(({
 
   const favoriteProducts = useMemo(() => {
     let list = baseProducts.filter(p => {
-      const title = isAr ? p.nameAr : p.nameTr;
+      const title = getProductName(p, lang);
       const matchesSearch = !searchQuery || title.toLowerCase().includes(searchQuery.toLowerCase());
       if (!matchesSearch) return false;
 
@@ -89,7 +90,7 @@ export const FavoritesPage: React.FC<FavoritesPageProps> = React.memo(({
     }
 
     return list;
-  }, [baseProducts, searchQuery, activeFilter, selectedCatId, priceSort, isAr]);
+  }, [baseProducts, searchQuery, activeFilter, selectedCatId, priceSort, lang]);
 
   // If user is not logged in, show Guest Login Prompt Card
   if (!currentUser) {
@@ -137,7 +138,7 @@ export const FavoritesPage: React.FC<FavoritesPageProps> = React.memo(({
     addToCart({
       id: `${product.id}-${Date.now()}`,
       productId: product.id,
-      productName: isAr ? product.nameAr : product.nameTr,
+      productName: getProductName(product, lang),
       price: product.price,
       quantity: 1,
       image: product.image,
@@ -370,7 +371,7 @@ export const FavoritesPage: React.FC<FavoritesPageProps> = React.memo(({
                       onClick={() => onOpenProductModal ? onOpenProductModal(product) : setPage('shop')}
                       className="font-black text-slate-800 text-xs md:text-sm leading-snug line-clamp-2 hover:text-orange-600 cursor-pointer"
                     >
-                      {isAr ? product.nameAr : product.nameTr}
+                      {getProductName(product, lang)}
                     </h3>
 
                     <div className="flex items-center gap-1.5 text-[11px] text-slate-500">
@@ -422,7 +423,7 @@ export const FavoritesPage: React.FC<FavoritesPageProps> = React.memo(({
                   >
                     <img 
                       src={getProductDefaultImage(product)} 
-                      alt={isAr ? product.nameAr : product.nameTr} 
+                      alt={getProductName(product, lang)} 
                       className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
                       referrerPolicy="no-referrer" loading="lazy" decoding="async"  width={400} height={400}/>
                     <div className="absolute bottom-1 right-1 bg-white/95 text-orange-700 border border-orange-200 text-[10px] font-bold rounded-md px-1.5 py-0.5 shadow-2xs flex items-center gap-0.5">

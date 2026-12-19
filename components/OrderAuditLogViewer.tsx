@@ -81,14 +81,14 @@ export const OrderAuditLogViewer: React.FC<OrderAuditLogViewerProps> = ({
 
       {/* Filter and Search Bar */}
       <div className="flex flex-col sm:flex-row items-center justify-between gap-3">
-        <div className="relative w-full sm:w-80">
-          <i className="fas fa-search absolute right-3.5 rtl:right-3.5 rtl:left-auto left-3.5 top-3 text-slate-400 text-xs"></i>
+        <div className="relative w-full sm:w-80 shrink-0">
+          <i className="fas fa-search absolute start-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-xs pointer-events-none"></i>
           <input
             type="text"
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
             placeholder={lang === 'ar' ? 'ابحث برقم الطلب، اسم المنفذ، أو الإجراء...' : 'Sipariş No veya kullanıcı ile ara...'}
-            className="w-full ps-9 rtl:pl-3 rtl:pr-9 pe-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold focus:outline-hidden focus:ring-2 focus:ring-amber-500/20"
+            className="w-full ps-9 pe-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold focus:outline-hidden focus:ring-2 focus:ring-amber-500/20"
           />
         </div>
 

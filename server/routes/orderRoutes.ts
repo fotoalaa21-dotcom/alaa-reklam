@@ -1335,13 +1335,13 @@ export function registerOrderRoutes(app: express.Express, ctx: ServerContext) {
         }
       }
 
-      // 15. Record system activity log (best-effort after confirmed order save)
-      await addDocReliable("activity_logs", {
+      // 15. Record system activity log in background (non-blocking after confirmed order save)
+      void addDocReliable("activity_logs", {
         action: `🛍️ تم إنشاء طلب جديد #${finalOrderId} بقيمة ${finalOrder.totalAmount} TL${isGuestOrder ? ' (طلب زائر)' : ''}`,
         user: cleanCustName,
         timestamp: nowIso,
         details: `عميل: ${cleanCustName} (${cleanPhone}) | المجموع: ${finalOrder.totalAmount} TL | عناصر: ${processedItems.length}${isGuestOrder ? ' | ضيف' : ''}`
-      });
+      }).catch(() => {});
 
       // 16. Dispatch instant Telegram order alert to owner (non-blocking)
       void sendAdminTelegramAlert(

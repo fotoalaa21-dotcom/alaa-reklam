@@ -721,8 +721,8 @@ const ShopSection: React.FC<ShopSectionProps> = ({
       if (prod) {
         return {
           id: activeSubFolderId,
-          titleAr: prod.nameAr,
-          titleTr: prod.nameTr,
+          titleAr: getProductName(prod, 'ar'),
+          titleTr: getProductName(prod, 'tr'),
           subtitleAr: prod.descAr || '',
           subtitleTr: prod.descTr || '',
           icon: 'fa-box-open',

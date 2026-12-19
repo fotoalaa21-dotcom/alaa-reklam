@@ -3,6 +3,7 @@ import { Product, Variant, Category, Lang, ActivityLog } from '../types';
 import { CATEGORIES, OFFICIAL_UMBRELLAS, PRODUCTS_DB } from '../constants';
 import { semanticSearchProducts } from '../searchUtils';
 import { useCurrency } from '../CurrencyContext';
+import { triggerActionPopup } from '../utils/actionPopup';
 import {
   saveProductToFirestore,
   saveProductsBatchToFirestore,
@@ -358,7 +359,20 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
     return subView === 'excel_sheet' ? 'excel' : 'cards';
   });
 
+  const excelAnchorRef = useRef<HTMLDivElement>(null);
+
   const handleChangeCatalogDisplayMode = (mode: 'cards' | 'excel') => {
+    if (mode === 'excel') {
+      triggerActionPopup({
+        id: Date.now(),
+        category: 'info',
+        title: lang === 'ar' ? 'جاري فتح جدول الإكسل...' : 'Excel tablosu açılıyor...',
+        message: lang === 'ar'
+          ? `يتم الآن تجهيز ${safeUniqueProducts.length} منتجاً في عرض الإكسل.`
+          : `${safeUniqueProducts.length} ürün Excel görünümünde hazırlanıyor.`,
+        autoDismissMs: 2200,
+      });
+    }
     React.startTransition(() => {
       setCatalogDisplayMode(mode);
       if (setSubView && subView !== 'catalog') {
@@ -378,6 +392,14 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
       setActiveViewMode(subView);
     }
   }, [subView]);
+
+  useEffect(() => {
+    if (catalogDisplayMode !== 'excel' || activeViewMode !== 'catalog') return;
+    const timer = window.setTimeout(() => {
+      excelAnchorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 120);
+    return () => window.clearTimeout(timer);
+  }, [catalogDisplayMode, activeViewMode]);
 
   // Selected Category expanded in categories view
   const [expandedCatId, setExpandedCatId] = useState<number | null>(null);
@@ -5917,26 +5939,26 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
           </div>
         )}
 
-        {/* Navigation Tabs + Display Mode & AI Tools side-by-side (no horizontal scrollbar) */}
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-slate-100">
-          <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100/90 rounded-xl border border-slate-200/70">
+        {/* Navigation Tabs + Display Mode & AI Tools — Single Balanced Row */}
+        <div className="flex items-center justify-between gap-2 pt-2.5 border-t border-slate-200/80 overflow-x-auto pb-0.5">
+          <div className="flex items-center gap-0.5 p-1 bg-slate-100 rounded-lg border border-slate-200/80 shrink-0">
             <button
               type="button"
               onClick={() => {
                 setActiveViewMode('catalog');
                 if (setSubView) setSubView('catalog');
               }}
-              className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-black transition cursor-pointer whitespace-nowrap ${
+              className={`flex items-center gap-1.5 px-2.5 h-8 rounded-md text-[11px] font-bold transition cursor-pointer whitespace-nowrap ${
                 activeViewMode === 'catalog'
-                  ? 'bg-white text-slate-900 shadow-2xs border border-slate-200/60'
+                  ? 'bg-white text-slate-900 shadow-2xs'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              <i className="fas fa-book-open text-emerald-600"></i>
+              <i className="fas fa-book-open text-emerald-600 text-[10px]"></i>
               <span>{lang === 'ar' ? 'الكتالوج والأسعار' : 'Ürün Kataloğu'}</span>
-              <span className={`text-[10px] px-1.5 py-0.5 rounded-md font-mono ${activeViewMode === 'catalog' ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-600'}`}>
+              <span className={`text-[10px] font-mono tabular-nums ${activeViewMode === 'catalog' ? 'text-emerald-700 font-extrabold' : 'text-slate-400'}`}>
                 {totalVariantsCount > 0
-                  ? `${safeUniqueProducts.length} / ${safeUniqueProducts.length + totalVariantsCount}`
+                  ? `${safeUniqueProducts.length}/${safeUniqueProducts.length + totalVariantsCount}`
                   : safeUniqueProducts.length}
               </span>
             </button>
@@ -5947,13 +5969,13 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
                 setActiveViewMode('financial');
                 if (setSubView) setSubView('financial');
               }}
-              className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-black transition cursor-pointer whitespace-nowrap ${
+              className={`flex items-center gap-1.5 px-2.5 h-8 rounded-md text-[11px] font-bold transition cursor-pointer whitespace-nowrap ${
                 activeViewMode === 'financial'
                   ? 'bg-emerald-600 text-white shadow-2xs'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              <i className={`fas fa-chart-line ${activeViewMode === 'financial' ? 'text-white' : 'text-emerald-600'}`}></i>
+              <i className={`fas fa-chart-line text-[10px] ${activeViewMode === 'financial' ? 'text-white' : 'text-emerald-600'}`}></i>
               <span>{lang === 'ar' ? 'المالي والمطابع' : 'Maliyet & Matbaalar'}</span>
             </button>
 
@@ -5963,15 +5985,15 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
                 setActiveViewMode('categories');
                 if (setSubView) setSubView('categories');
               }}
-              className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-black transition cursor-pointer whitespace-nowrap ${
+              className={`flex items-center gap-1.5 px-2.5 h-8 rounded-md text-[11px] font-bold transition cursor-pointer whitespace-nowrap ${
                 activeViewMode === 'categories'
-                  ? 'bg-white text-slate-900 shadow-2xs border border-slate-200/60'
+                  ? 'bg-white text-slate-900 shadow-2xs'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              <i className="fas fa-tags text-emerald-600"></i>
+              <i className="fas fa-tags text-emerald-600 text-[10px]"></i>
               <span>{lang === 'ar' ? 'الأقسام' : 'Bölümler'}</span>
-              <span className={`text-[10px] px-1.5 py-0.5 rounded-md font-mono ${activeViewMode === 'categories' ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-600'}`}>
+              <span className={`text-[10px] font-mono tabular-nums ${activeViewMode === 'categories' ? 'text-emerald-700 font-extrabold' : 'text-slate-400'}`}>
                 {CATEGORIES.length}
               </span>
             </button>
@@ -5982,27 +6004,27 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
                 setActiveViewMode('bundles');
                 if (setSubView) setSubView('bundles');
               }}
-              className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-black transition cursor-pointer whitespace-nowrap ${
+              className={`flex items-center gap-1.5 px-2.5 h-8 rounded-md text-[11px] font-bold transition cursor-pointer whitespace-nowrap ${
                 activeViewMode === 'bundles'
                   ? 'bg-orange-600 text-white shadow-2xs'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              <i className={`fas fa-layer-group ${activeViewMode === 'bundles' ? 'text-white' : 'text-orange-600'}`}></i>
+              <i className={`fas fa-layer-group text-[10px] ${activeViewMode === 'bundles' ? 'text-white' : 'text-orange-600'}`}></i>
               <span>{lang === 'ar' ? 'باقات ومجموعات' : 'Özel Paketler'}</span>
             </button>
           </div>
 
-          {/* 2-Mode Catalog Display Switcher + AI Advisors side-by-side */}
+          {/* 2-Mode Catalog Display Switcher + AI Advisors */}
           {activeViewMode === 'catalog' && (
-            <div className="flex flex-wrap items-center gap-1.5">
-              <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-xl border border-slate-200">
+            <div className="flex items-center gap-1.5 shrink-0">
+              <div className="inline-flex items-center gap-0.5 p-1 bg-slate-100 rounded-lg border border-slate-200/80">
                 <button
                   type="button"
                   onClick={() => handleChangeCatalogDisplayMode('cards')}
-                  className={`px-2 py-1.5 rounded-lg text-[11px] font-black transition flex items-center gap-1 cursor-pointer whitespace-nowrap ${
+                  className={`px-2 h-8 rounded-md text-[11px] font-bold transition flex items-center gap-1 cursor-pointer whitespace-nowrap ${
                     catalogDisplayMode === 'cards'
-                      ? 'bg-white text-slate-900 shadow-2xs border border-slate-200/70'
+                      ? 'bg-white text-slate-900 shadow-2xs'
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
@@ -6012,161 +6034,181 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
                 <button
                   type="button"
                   onClick={() => handleChangeCatalogDisplayMode('excel')}
-                  className={`px-2 py-1.5 rounded-lg text-[11px] font-black transition flex items-center gap-1 cursor-pointer whitespace-nowrap ${
+                  className={`px-2 h-8 rounded-md text-[11px] font-bold transition flex items-center gap-1 cursor-pointer whitespace-nowrap ${
                     catalogDisplayMode === 'excel'
                       ? 'bg-emerald-600 text-white shadow-2xs'
                       : 'text-emerald-700 hover:bg-emerald-50'
                   }`}
                 >
-                  <i className={`fas fa-table-cells ${catalogDisplayMode === 'excel' ? 'text-white' : 'text-emerald-600'} text-[10px]`}></i>
+                  <i className={`fas fa-table-cells text-[10px] ${catalogDisplayMode === 'excel' ? 'text-white' : 'text-emerald-600'}`}></i>
                   <span>{lang === 'ar' ? 'الإكسل' : 'Excel'}</span>
                 </button>
               </div>
 
+              <span className="w-px h-5 bg-slate-200 shrink-0" aria-hidden="true"></span>
+
               <button
                 type="button"
                 onClick={() => setIsBadgesAdvisorOpen(true)}
-                className="px-2.5 py-2 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-[11px] font-black flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition"
+                className="h-9 px-2.5 rounded-lg bg-orange-600 hover:bg-orange-700 text-white text-[11px] font-bold flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition shadow-2xs"
                 title={lang === 'ar' ? 'يحلل المستشار الذكي منتجاتك ويقترح الشارات الترويجية الموحّدة مع معاينة حية' : 'AI Promosyon Rozeti Danışmanı'}
               >
-                <i className="fas fa-wand-magic-sparkles text-amber-100 text-[11px]"></i>
+                <i className="fas fa-wand-magic-sparkles text-amber-100 text-[10px]"></i>
                 <span>{lang === 'ar' ? 'مستشار الشارات' : 'AI Rozetler'}</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => setIsCatalogPromptStudioOpen(true)}
-                className="px-2.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-black flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition"
+                className="h-9 px-2.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-bold flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition shadow-2xs"
                 title={lang === 'ar' ? 'محادثة مباشرة مع مستشار الكتالوج للتشاور وتعديل وإضافة المنتجات بالبرومبت' : 'AI Katalog Danışmanı ile Sohbet'}
               >
-                <i className="fas fa-comments text-amber-400 text-[11px]"></i>
+                <i className="fas fa-comments text-amber-400 text-[10px]"></i>
                 <span>{lang === 'ar' ? 'مصلّح بالبرومبت' : 'AI Katalog'}</span>
-              </button>
-            </div>
-          )}
-
-          {selectedCategoryFilter !== 'all' && (
-            <div className="flex items-center gap-2 bg-emerald-50 border border-emerald-200 px-3 py-1.5 rounded-xl text-xs">
-              <span className="text-emerald-800 font-bold">
-                {lang === 'ar' ? 'القسم المفلتر حالياً:' : 'Filtrelenen:'} {CATEGORIES.find(c => String(c.id) === selectedCategoryFilter)?.nameAr || selectedCategoryFilter}
-              </span>
-              <button
-                type="button"
-                onClick={() => setSelectedCategoryFilter('all')}
-                className="text-emerald-700 hover:text-emerald-900 font-black text-xs underline cursor-pointer"
-              >
-                {lang === 'ar' ? 'إلغاء التصفية' : 'Temizle'}
               </button>
             </div>
           )}
         </div>
 
-        {/* Search, Filter & View Controls Bar */}
-        <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3 pt-2">
-          {/* Search Input */}
-          <div className="relative flex-1">
-            <i className="fas fa-search absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-xs"></i>
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder={lang === 'ar' ? 'بحث فوري باسم المنتج، كود SKU، الخامة، أو الكلمات المفتاحية...' : 'Ürün adı, SKU veya materyal ile anında ara...'}
-              className="w-full ps-9 pe-9 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 placeholder:text-slate-400 focus:outline-hidden focus:bg-white focus:border-emerald-500 transition shadow-2xs"
-            />
-            {searchQuery && (
-              <button
-                onClick={() => setSearchQuery('')}
-                className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 text-xs"
-              >
-                <i className="fas fa-times"></i>
-              </button>
-            )}
-          </div>
-
-          {/* Filters */}
-          <div className="flex flex-wrap items-center gap-2">
-            {/* Category Filter Grouped by 7 Official Umbrellas */}
-            <select
-              value={selectedCategoryFilter}
-              onChange={(e) => setSelectedCategoryFilter(e.target.value)}
-              className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 focus:outline-hidden focus:border-emerald-500 max-w-xs"
-            >
-              <option value="all">{lang === 'ar' ? `📁 كل المظلات والأقسام الفرعية (${CATEGORIES.length})` : `Tüm 7 Ana Kategori & Bölümler (${CATEGORIES.length})`}</option>
-              {OFFICIAL_UMBRELLAS.map(umb => (
-                <optgroup key={umb.id} label={lang === 'ar' ? umb.nameAr : umb.nameTr}>
-                  {CATEGORIES.filter(c => umb.catIds.includes(c.id)).map(c => (
-                    <option key={c.id} value={String(c.id)}>
-                      {lang === 'ar' ? c.nameAr : c.nameTr}
-                    </option>
-                  ))}
-                </optgroup>
-              ))}
-            </select>
-
-            {/* Product Type Filter */}
-            <select
-              value={typeFilter}
-              onChange={(e) => setTypeFilter(e.target.value as any)}
-              className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 focus:outline-hidden focus:border-emerald-500"
-            >
-              <option value="all">{lang === 'ar' ? '📦 كل الأنواع' : 'Tüm Tipler'}</option>
-              <option value="has_variants">{lang === 'ar' ? '✨ منتجات بها خيارات/مقاسات' : 'Varyantlı Ürünler'}</option>
-              <option value="parent">{lang === 'ar' ? '👑 منتج أب رئيسي' : 'Ana Ürün'}</option>
-              <option value="single">{lang === 'ar' ? '🔹 منتج مفرد' : 'Tekil Ürün'}</option>
-            </select>
-
-            {/* Stock / Availability Filter */}
-            <select
-              value={stockFilter}
-              onChange={(e) => setStockFilter(e.target.value as any)}
-              className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 focus:outline-hidden focus:border-emerald-500"
-            >
-              <option value="all">{lang === 'ar' ? '📊 كل حالات التوفر والإنتاج' : 'Tüm Durumlar'}</option>
-              <option value="in_stock">{lang === 'ar' ? '🖨️ طباعة حسب الطلب / متوفر' : 'Baskı / Stokta Var'}</option>
-              <option value="low_stock">{lang === 'ar' ? '⚡ كمية محدودة' : 'Sınırlı Stok'}</option>
-              <option value="out_of_stock">{lang === 'ar' ? '⛔ متوقف موقتاً عن الطباعة' : 'Durduruldu'}</option>
-            </select>
-
-            {/* Data Completeness Guard Filter */}
-            <select
-              value={filterCompleteness}
-              onChange={(e) => setFilterCompleteness(e.target.value as any)}
-              className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 focus:outline-hidden focus:border-emerald-500 cursor-pointer"
-            >
-              <option value="all">{lang === 'ar' ? '🛡️ اكتمال البيانات (الكل)' : '🛡️ Veri Tamlığı (Tümü)'}</option>
-              <option value="incomplete">{lang === 'ar' ? '⚠️ بيانات ناقصة فقط' : '⚠️ Sadece Eksik Veriler'}</option>
-              <option value="complete">{lang === 'ar' ? '✅ بيانات مكتملة بالكامل' : '✅ Tamamlanmış Ürünler'}</option>
-            </select>
-
-            {/* Supplier Filter (Find products without a supplier or link to compare online prices) */}
-            <select
-              value={supplierFilter}
-              onChange={(e) => setSupplierFilter(e.target.value as any)}
-              className={`px-3 py-2 border rounded-xl text-xs font-bold focus:outline-hidden cursor-pointer ${
-                supplierFilter === 'no_supplier'
-                  ? 'bg-rose-50 border-rose-300 text-rose-800'
-                  : supplierFilter === 'has_supplier'
-                  ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
-                  : 'bg-slate-50 border-slate-200 text-slate-700'
-              }`}
-              title={lang === 'ar' ? 'تصفية المنتجات حسب وجود مورد أو كود/رابط مورد' : 'Tedarikçisiz ürünleri filtrele'}
-            >
-              <option value="all">{lang === 'ar' ? '🏢 كل الموردين' : '🏢 Tüm Tedarikçiler'}</option>
-              <option value="no_supplier">
-                {lang === 'ar' ? `🚨 بدون مورد (${noSupplierCount})` : `🚨 Tedarikçisiz (${noSupplierCount})`}
-              </option>
-              <option value="has_supplier">{lang === 'ar' ? '✅ لها مورد محدد' : '✅ Tedarikçisi Var'}</option>
-            </select>
-
-            {/* Expand / Collapse All Folders */}
+        {selectedCategoryFilter !== 'all' && (
+          <div className="flex items-center justify-between gap-2 bg-emerald-50 border border-emerald-200 px-3 py-1.5 rounded-lg text-xs">
+            <span className="text-emerald-800 font-bold">
+              {lang === 'ar' ? 'القسم المفلتر حالياً:' : 'Filtrelenen:'} {CATEGORIES.find(c => String(c.id) === selectedCategoryFilter)?.nameAr || selectedCategoryFilter}
+            </span>
             <button
+              type="button"
+              onClick={() => setSelectedCategoryFilter('all')}
+              className="text-emerald-700 hover:text-emerald-900 font-bold text-xs underline cursor-pointer"
+            >
+              {lang === 'ar' ? 'إلغاء التصفية' : 'Temizle'}
+            </button>
+          </div>
+        )}
+
+        {/* Search + Filter Grid (Full-width search, zero crushed inputs or orphan wrapped filters) */}
+        <div className="space-y-2.5 pt-2.5 border-t border-slate-100">
+          {/* Row 1: Full-width Search Input + Expand/Collapse Button */}
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+            <div className="relative flex-1 min-w-0">
+              <i className="fas fa-search absolute start-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-xs pointer-events-none"></i>
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder={lang === 'ar' ? 'بحث فوري باسم المنتج، كود SKU، الخامة، أو الكلمات المفتاحية...' : 'Ürün adı, SKU veya materyal ile anında ara...'}
+                className="w-full h-10 ps-10 pe-9 bg-slate-50 border border-slate-200 rounded-lg text-xs font-bold text-slate-800 placeholder:text-slate-400 focus:outline-hidden focus:bg-white focus:border-emerald-500 transition"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  className="absolute end-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 text-xs cursor-pointer"
+                >
+                  <i className="fas fa-times"></i>
+                </button>
+              )}
+            </div>
+
+            <button
+              type="button"
               onClick={toggleAllCategories}
-              className="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-black transition flex items-center gap-1.5 cursor-pointer"
+              className="h-10 px-4 shrink-0 bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 rounded-lg text-xs font-bold transition flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
               title={isAllCollapsed ? (lang === 'ar' ? 'فتح جميع المجلدات' : 'Tümünü Aç') : (lang === 'ar' ? 'طي جميع المجلدات' : 'Tümünü Daralt')}
             >
-              <i className={`fas ${isAllCollapsed ? 'fa-folder-open text-amber-500' : 'fa-folder text-slate-500'}`}></i>
+              <i className={`fas ${isAllCollapsed ? 'fa-folder-open text-amber-500' : 'fa-folder text-slate-400'} text-xs`}></i>
               <span>{isAllCollapsed ? (lang === 'ar' ? 'فتح الكل' : 'Genişlet') : (lang === 'ar' ? 'طي الكل' : 'Daralt')}</span>
             </button>
+          </div>
+
+          {/* Row 2: Balanced 5-Column Filter Bar */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2">
+            {/* Category Filter Grouped by 7 Official Umbrellas */}
+            <div className="relative min-w-0">
+              <select
+                value={selectedCategoryFilter}
+                onChange={(e) => setSelectedCategoryFilter(e.target.value)}
+                className="w-full h-9 ps-3 pe-8 bg-slate-50 hover:bg-white border border-slate-200 rounded-lg text-xs font-bold text-slate-700 truncate focus:outline-hidden focus:bg-white focus:border-emerald-500 transition cursor-pointer"
+              >
+                <option value="all">{lang === 'ar' ? `كل المظلات والأقسام (${CATEGORIES.length})` : `Tüm Bölümler (${CATEGORIES.length})`}</option>
+                {OFFICIAL_UMBRELLAS.map(umb => (
+                  <optgroup key={umb.id} label={lang === 'ar' ? umb.nameAr : umb.nameTr}>
+                    {CATEGORIES.filter(c => umb.catIds.includes(c.id)).map(c => (
+                      <option key={c.id} value={String(c.id)}>
+                        {lang === 'ar' ? c.nameAr : c.nameTr}
+                      </option>
+                    ))}
+                  </optgroup>
+                ))}
+              </select>
+              <i className="fas fa-chevron-down text-[10px] text-slate-400 absolute end-2.5 top-1/2 -translate-y-1/2 pointer-events-none"></i>
+            </div>
+
+            {/* Product Type Filter */}
+            <div className="relative min-w-0">
+              <select
+                value={typeFilter}
+                onChange={(e) => setTypeFilter(e.target.value as any)}
+                className="w-full h-9 ps-3 pe-8 bg-slate-50 hover:bg-white border border-slate-200 rounded-lg text-xs font-bold text-slate-700 truncate focus:outline-hidden focus:bg-white focus:border-emerald-500 transition cursor-pointer"
+              >
+                <option value="all">{lang === 'ar' ? 'كل الأنواع' : 'Tüm Tipler'}</option>
+                <option value="has_variants">{lang === 'ar' ? 'منتجات بها خيارات ومقاسات' : 'Varyantlı Ürünler'}</option>
+                <option value="parent">{lang === 'ar' ? 'منتج أب رئيسي' : 'Ana Ürün'}</option>
+                <option value="single">{lang === 'ar' ? 'منتج مفرد' : 'Tekil Ürün'}</option>
+              </select>
+              <i className="fas fa-chevron-down text-[10px] text-slate-400 absolute end-2.5 top-1/2 -translate-y-1/2 pointer-events-none"></i>
+            </div>
+
+            {/* Stock / Availability Filter */}
+            <div className="relative min-w-0">
+              <select
+                value={stockFilter}
+                onChange={(e) => setStockFilter(e.target.value as any)}
+                className="w-full h-9 ps-3 pe-8 bg-slate-50 hover:bg-white border border-slate-200 rounded-lg text-xs font-bold text-slate-700 truncate focus:outline-hidden focus:bg-white focus:border-emerald-500 transition cursor-pointer"
+              >
+                <option value="all">{lang === 'ar' ? 'كل حالات التوفر' : 'Tüm Durumlar'}</option>
+                <option value="in_stock">{lang === 'ar' ? 'متوفر / طباعة حسب الطلب' : 'Baskı / Stokta Var'}</option>
+                <option value="low_stock">{lang === 'ar' ? 'كمية محدودة' : 'Sınırlı Stok'}</option>
+                <option value="out_of_stock">{lang === 'ar' ? 'متوقف مؤقتاً' : 'Durduruldu'}</option>
+              </select>
+              <i className="fas fa-chevron-down text-[10px] text-slate-400 absolute end-2.5 top-1/2 -translate-y-1/2 pointer-events-none"></i>
+            </div>
+
+            {/* Data Completeness Guard Filter */}
+            <div className="relative min-w-0">
+              <select
+                value={filterCompleteness}
+                onChange={(e) => setFilterCompleteness(e.target.value as any)}
+                className="w-full h-9 ps-3 pe-8 bg-slate-50 hover:bg-white border border-slate-200 rounded-lg text-xs font-bold text-slate-700 truncate focus:outline-hidden focus:bg-white focus:border-emerald-500 transition cursor-pointer"
+              >
+                <option value="all">{lang === 'ar' ? 'اكتمال البيانات (الكل)' : 'Veri Tamlığı (Tümü)'}</option>
+                <option value="incomplete">{lang === 'ar' ? 'بيانات ناقصة فقط' : 'Sadece Eksik Veriler'}</option>
+                <option value="complete">{lang === 'ar' ? 'بيانات مكتملة بالكامل' : 'Tamamlanmış Ürünler'}</option>
+              </select>
+              <i className="fas fa-chevron-down text-[10px] text-slate-400 absolute end-2.5 top-1/2 -translate-y-1/2 pointer-events-none"></i>
+            </div>
+
+            {/* Supplier Filter */}
+            <div className="relative min-w-0">
+              <select
+                value={supplierFilter}
+                onChange={(e) => setSupplierFilter(e.target.value as any)}
+                className={`w-full h-9 ps-3 pe-8 border rounded-lg text-xs font-bold truncate focus:outline-hidden transition cursor-pointer ${
+                  supplierFilter === 'no_supplier'
+                    ? 'bg-rose-50 border-rose-300 text-rose-800'
+                    : supplierFilter === 'has_supplier'
+                    ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                    : 'bg-slate-50 hover:bg-white border-slate-200 text-slate-700 focus:bg-white focus:border-emerald-500'
+                }`}
+                title={lang === 'ar' ? 'تصفية المنتجات حسب وجود مورد أو كود/رابط مورد' : 'Tedarikçisiz ürünleri filtrele'}
+              >
+                <option value="all">{lang === 'ar' ? 'كل الموردين' : 'Tüm Tedarikçiler'}</option>
+                <option value="no_supplier">
+                  {lang === 'ar' ? `بدون مورد (${noSupplierCount})` : `Tedarikçisiz (${noSupplierCount})`}
+                </option>
+                <option value="has_supplier">{lang === 'ar' ? 'لها مورد محدد' : 'Tedarikçisi Var'}</option>
+              </select>
+              <i className="fas fa-chevron-down text-[10px] text-slate-400 absolute end-2.5 top-1/2 -translate-y-1/2 pointer-events-none"></i>
+            </div>
           </div>
         </div>
 
@@ -7012,48 +7054,51 @@ export const AdminProductManager: React.FC<AdminProductManagerProps> = ({
           </div>
         </div>
       ) : catalogDisplayMode === 'excel' ? (
-        <React.Suspense
-          fallback={
-            <div dir={lang === 'ar' ? 'rtl' : 'ltr'} className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 shadow-xs max-w-2xl mx-auto my-6 text-start space-y-4">
-              <div className="flex items-center justify-between gap-3">
-                <div className="flex items-center gap-3 min-w-0">
-                  <div className="w-11 h-11 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-700 flex items-center justify-center text-lg shrink-0">
-                    <i className="fas fa-file-excel animate-pulse"></i>
+        <div ref={excelAnchorRef} className="scroll-mt-4">
+          <React.Suspense
+            fallback={
+              <div
+                dir={lang === 'ar' ? 'rtl' : 'ltr'}
+                className="fixed inset-0 z-[1000040] flex items-center justify-center p-4 bg-slate-950/35 backdrop-blur-[2px]"
+                role="status"
+                aria-live="polite"
+              >
+                <div className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-7 shadow-2xl w-full max-w-md text-start space-y-4 animate-toast-center">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="w-11 h-11 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-700 flex items-center justify-center text-lg shrink-0">
+                        <i className="fas fa-file-excel animate-pulse"></i>
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-sm font-black text-slate-900">
+                          {lang === 'ar' ? 'جاري فتح جدول الإكسل...' : 'Excel tablosu açılıyor...'}
+                        </div>
+                        <div className="text-xs font-semibold text-slate-500 mt-0.5">
+                          {lang === 'ar'
+                            ? `تحميل البيانات (${safeUniqueProducts.length} منتج)`
+                            : `Veriler yükleniyor (${safeUniqueProducts.length} ürün)`}
+                        </div>
+                      </div>
+                    </div>
+                    <i className="fas fa-spinner fa-spin text-emerald-600 text-base shrink-0"></i>
                   </div>
-                  <div className="min-w-0">
-                    <div className="text-sm font-black text-slate-900">
-                      {lang === 'ar' ? 'جاري فتح جدول الإكسل وتحميل البيانات...' : 'Excel tablosu ve veriler yükleniyor...'}
-                    </div>
-                    <div className="text-xs font-semibold text-slate-500 mt-0.5">
-                      {lang === 'ar'
-                        ? `المرحلة 1 من 3: تحميل محرك جدول الإكسل (${safeUniqueProducts.length} منتج)`
-                        : `Aşama 1 / 3: Excel motoru yükleniyor (${safeUniqueProducts.length} ürün)`}
-                    </div>
+                  <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
+                    <div className="h-full w-2/3 rounded-full bg-gradient-to-l from-emerald-500 via-teal-500 to-emerald-600 animate-pulse" />
                   </div>
                 </div>
-                <span className="font-black text-xs text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-xl shrink-0">
-                  {lang === 'ar' ? 'جاري التحميل...' : 'Yükleniyor...'}
-                </span>
               </div>
-              <div className="w-full h-2.5 bg-slate-100 rounded-full overflow-hidden">
-                <div className="h-full w-2/5 rounded-full bg-gradient-to-l from-emerald-500 via-teal-500 to-emerald-600 animate-pulse" />
-              </div>
-              <div className="flex items-center justify-between text-[11px] font-bold text-slate-500">
-                <span>{lang === 'ar' ? 'انتظر لحظات حتى تصل جميع الصفوف وأسعار الموردين...' : 'Tüm satırlar ve maliyetler hazırlanıyor...'}</span>
-                <span dir="ltr" className="font-mono">{safeUniqueProducts.length} SKU</span>
-              </div>
-            </div>
-          }
-        >
-          <AdminProductsExcelSheet
-            lang={lang}
-            products={safeUniqueProducts}
-            setProducts={setProducts}
-            showToast={showToast}
-            searchQuery={searchQuery}
-            selectedCategoryFilter={selectedCategoryFilter}
-          />
-        </React.Suspense>
+            }
+          >
+            <AdminProductsExcelSheet
+              lang={lang}
+              products={safeUniqueProducts}
+              setProducts={setProducts}
+              showToast={showToast}
+              searchQuery={searchQuery}
+              selectedCategoryFilter={selectedCategoryFilter}
+            />
+          </React.Suspense>
+        </div>
       ) : (
         <div className="space-y-4">
         {categoryGroups.length === 0 ? (

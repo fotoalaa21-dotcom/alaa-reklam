@@ -2,6 +2,7 @@ import React, { useState, useRef, useMemo, useEffect } from 'react';
 import { Lang, Product, User } from '../types';
 import { PRODUCTS_DB, CONTACT_INFO } from '../constants';
 import { semanticSearchProducts } from '../searchUtils';
+import { getProductName } from '../translations';
 const defaultPrintFallbackImg = 'https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/alaa_reklam/site_assets/portfolio-offset-print.png';
 import {
   Dialog,
@@ -135,7 +136,7 @@ export const QuoteRequestBuilderModal: React.FC<QuoteRequestBuilderModalProps> =
   // Select existing product from search
   const handleSelectProduct = (prod: Product) => {
     setSelectedProduct(prod);
-    setSearchQuery(isAr ? prod.nameAr : prod.nameTr);
+    setSearchQuery(getProductName(prod, lang));
     setIsSearchingOpen(false);
   };
 
@@ -527,7 +528,7 @@ export const QuoteRequestBuilderModal: React.FC<QuoteRequestBuilderModalProps> =
                          loading="lazy" decoding="async" width={36} height={36}/>
                         <div className="flex-1 min-w-0">
                           <p className="text-xs font-bold text-slate-800 dark:text-white truncate">
-                            {isAr ? prod.nameAr : prod.nameTr}
+                            {getProductName(prod, lang)}
                           </p>
                           <p className="text-[10px] text-slate-500 truncate">
                             {isAr ? prod.descAr : prod.descTr}

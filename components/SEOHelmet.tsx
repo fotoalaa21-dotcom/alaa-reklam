@@ -2,6 +2,7 @@ import React from 'react';
 import { Helmet } from 'react-helmet-async';
 import { Lang, Product } from '../types';
 import { useCompanyProfile } from '../utils/companyProfile';
+import { getProductName } from '../translations';
 
 export interface SEOFAQItem {
   question: string;
@@ -138,7 +139,7 @@ export const SEOHelmet: React.FC<SEOProps> = ({
   };
 
   const resolvedProductName = productObj
-    ? pick(productObj.nameAr, productObj.nameTr, productObj.nameEn || productObj.nameTr || productObj.nameAr)
+    ? getProductName(productObj, lang)
     : '';
   const resolvedProductDesc = productObj
     ? pick(

@@ -23,6 +23,7 @@ import { GlobalActionPopupHost } from './components/ActionCompletionModal';
 import { SignupSuccessModal } from './components/SignupSuccessModal';
 import { classifyToastForPopup, triggerActionPopup, subscribeSignupSuccessModal, subscribeSignupPendingState } from './utils/actionPopup';
 import { detectDeviceLanguage } from './utils/localeFormat';
+import { dedupeFetchJson } from './utils/requestDedupe';
 import { useAbandonedCart } from './hooks/useAbandonedCart';
 import {
   prefetchAIChat,
@@ -47,6 +48,7 @@ const GA_MEASUREMENT_ID = (import.meta as any).env?.VITE_GA_MEASUREMENT_ID || (i
 import { trackUserBehavior } from './recommendationEngine';
 import { CookieBanner } from './components/CookieBanner';
 import { OfflineBanner } from './components/PWAInstallButton';
+import { MobileKeyboardBar } from './components/MobileKeyboardBar';
 import { applyPageTranslation } from './src/utils/translations';
 import SEOHelmet from './components/SEOHelmet';
 
@@ -1656,8 +1658,7 @@ const initAnalyticsIfAllowed = () => {
           String(currentUser.city || currentUser.address || currentUser.district || '').trim().length > 0
         );
         if (hasRealProfile && orderObj?.id) {
-          fetch('/api/spin-wheel-config')
-            .then((r) => r.json().catch(() => null))
+          dedupeFetchJson('/api/spin-wheel-config', 30000)
             .then((cfgData) => {
               if (!isEffectMounted) return;
               if (cfgData?.success && cfgData?.config?.enabledAfterPurchase) {
@@ -1700,8 +1701,7 @@ const initAnalyticsIfAllowed = () => {
     let spinLoginTimer: ReturnType<typeof setTimeout> | null = null;
     (async () => {
       try {
-        const res = await fetch('/api/spin-wheel-config');
-        const data = await res.json().catch(() => null);
+        const data = await dedupeFetchJson('/api/spin-wheel-config', 30000);
         if (cancelled || !data?.success || !data?.config?.enabledAfterLogin) return;
 
         const periodDays = Math.max(1, Number(data.config.periodInDays) || 1);
@@ -2490,23 +2490,19 @@ const initAnalyticsIfAllowed = () => {
     }
 
     const strId = String(productId);
-    const exists = favorites.some(id => String(id) === strId);
+    const previousFavorites = favorites;
+    const exists = previousFavorites.some(id => String(id) === strId);
     const updatedFavorites = exists
-      ? favorites.filter(id => String(id) !== strId)
-      : [...favorites, strId];
-    
+      ? previousFavorites.filter(id => String(id) !== strId)
+      : [...previousFavorites, strId];
+    const isAdded = !exists;
+
+    // Optimistic UI: update state, localStorage, and feedback toast immediately
     setFavorites(updatedFavorites);
     try {
       localStorage.setItem('alaa_favorites', JSON.stringify(updatedFavorites));
     } catch (_) {}
-    
-    try {
-      await saveFavoritesToFirestore(currentUser.id, updatedFavorites);
-    } catch (err) {
-      console.error("Error saving favorites to Firestore:", err);
-    }
 
-    const isAdded = !exists;
     setToastMsg(
       isAdded
         ? (lang === 'ar' ? '❤️ تم إضافة المنتج إلى المفضلة' : '❤️ Ürün favorilere eklendi')
@@ -2514,6 +2510,24 @@ const initAnalyticsIfAllowed = () => {
     );
     setToastShow(true);
     setToastKey(prev => prev + 1);
+
+    try {
+      await saveFavoritesToFirestore(currentUser.id, updatedFavorites);
+    } catch (err) {
+      console.error("Error saving favorites to Firestore:", err);
+      // Roll back optimistic change if server persistence fails
+      setFavorites(previousFavorites);
+      try {
+        localStorage.setItem('alaa_favorites', JSON.stringify(previousFavorites));
+      } catch (_) {}
+      setToastMsg(
+        lang === 'ar'
+          ? '⚠️ تعذر حفظ المفضلة حالياً، تم التراجع عن التغيير'
+          : '⚠️ Favoriler kaydedilemedi, değişiklik geri alındı'
+      );
+      setToastShow(true);
+      setToastKey(prev => prev + 1);
+    }
   };
 
   // Keep latest handlers/lang in refs so global window listeners mount strictly once
@@ -3714,6 +3728,9 @@ const initAnalyticsIfAllowed = () => {
 
       {/* PWA Offline Persistent Banner */}
       <OfflineBanner lang={lang} />
+
+      {/* Mobile Keyboard Accessory Bar (Prev / Next / Done above mobile keyboard) */}
+      <MobileKeyboardBar lang={lang} />
 
       {/* Push Notification Request Modal (Deferred until browser idle) */}
       {isIdleWidgetsReady && (

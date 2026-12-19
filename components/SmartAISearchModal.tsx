@@ -566,7 +566,7 @@ ${JSON.stringify(categoriesSummary)}
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   {analysisResult.matchingProducts.map((product) => {
-                    const prodName = isAr ? product.nameAr : product.nameTr;
+                    const prodName = getProductName(product, lang);
                     return (
                       <div 
                         key={product.id}

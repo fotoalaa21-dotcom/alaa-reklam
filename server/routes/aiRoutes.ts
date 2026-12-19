@@ -1155,118 +1155,121 @@ ${JSON.stringify(compactExisting)}`;
     }
   );
 
-  // AI Chat proxy endpoint (keeps GEMINI_API_KEY secure on server, rate-limited, length-checked, sanitized)
-  app.post("/api/ai-chat", aiChatRateLimiter, async (req, res) => {
-    try {
-      // 🛡️ Security Check: Daily Quota Per IP / User Identifier (Synced with Firestore)
-      const clientIdentifier = (req.ip || req.headers['x-forwarded-for'] || 'guest_client').toString();
-      const quotaStatus = await checkAndIncrementAIQuotaAsync(clientIdentifier, adminDb);
+  async function prepareAiChatRequest(req: express.Request): Promise<
+    | { ok: false; status: number; error: string }
+    | { ok: true; ai: GoogleGenAI; contents: any; resolvedSystemInstruction: string }
+  > {
+    // 🛡️ Security Check: Daily Quota Per IP / User Identifier (Synced with Firestore)
+    const clientIdentifier = (req.ip || req.headers['x-forwarded-for'] || 'guest_client').toString();
+    const quotaStatus = await checkAndIncrementAIQuotaAsync(clientIdentifier, adminDb);
 
-      if (!quotaStatus.allowed) {
-        return res.status(429).json({ 
-          error: `تم تجاوز الحد اليومي لطلبات الذكاء الاصطناعي (${quotaStatus.resetHours} ساعات متبقية للرسائل الجديدة). يرجى المحاولة غداً.` 
-        });
+    if (!quotaStatus.allowed) {
+      return {
+        ok: false,
+        status: 429,
+        error: `تم تجاوز الحد اليومي لطلبات الذكاء الاصطناعي (${quotaStatus.resetHours} ساعات متبقية للرسائل الجديدة). يرجى المحاولة غداً.`
+      };
+    }
+
+    const rawBody = req.body || {};
+    // 🧹 Sanitize body to strip any accidentally pasted credit card, CVV, password, or token data
+    const cleanBody = sanitizeDataForAI(rawBody);
+
+    const { prompt, imageBase64, mimeType, history, messages, mode, lang, productsCatalog, customerContext } = cleanBody;
+
+    // 🛡️ Security: Validate max message length (4000 chars), max conversation history messages (20), and auxiliary fields
+    if (typeof prompt === 'string' && prompt.length > 4000) {
+      return { ok: false, status: 400, error: "طول الرسالة يتجاوز الحد الأقصى المسموح به (4000 حرف)" };
+    }
+    if (Array.isArray(prompt)) {
+      if (prompt.length > 20) {
+        return { ok: false, status: 400, error: "عدد رسائل المحادثة يتجاوز الحد الأقصى المسموح به (20 رسالة)" };
       }
-
-      const rawBody = req.body || {};
-      // 🧹 Sanitize body to strip any accidentally pasted credit card, CVV, password, or token data
-      const cleanBody = sanitizeDataForAI(rawBody);
-
-      const { prompt, imageBase64, mimeType, history, messages, mode, lang, productsCatalog, customerContext } = cleanBody;
-
-      // 🛡️ Security: Validate max message length (4000 chars), max conversation history messages (20), and auxiliary fields
-      if (typeof prompt === 'string' && prompt.length > 4000) {
-        return res.status(400).json({ error: "طول الرسالة يتجاوز الحد الأقصى المسموح به (4000 حرف)" });
-      }
-      if (Array.isArray(prompt)) {
-        if (prompt.length > 20) {
-          return res.status(400).json({ error: "عدد رسائل المحادثة يتجاوز الحد الأقصى المسموح به (20 رسالة)" });
-        }
-        for (const item of prompt) {
-          const itemStr = typeof item === 'string' ? item : JSON.stringify(item || '');
-          if (itemStr.length > 4000) {
-            return res.status(400).json({ error: "إحدى رسائل المحادثة تتجاوز الحد الأقصى المسموح به (4000 حرف)" });
-          }
-        }
-      }
-      const convHistory = history || messages;
-      if (Array.isArray(convHistory)) {
-        if (convHistory.length > 20) {
-          return res.status(400).json({ error: "عدد رسائل سجل المحادثة يتجاوز الحد الأقصى المسموح به (20 رسالة)" });
-        }
-        for (const msg of convHistory) {
-          const msgText = typeof msg === 'string'
-            ? msg
-            : typeof msg?.text === 'string'
-              ? msg.text
-              : typeof msg?.content === 'string'
-                ? msg.content
-                : JSON.stringify(msg || '');
-          if (msgText.length > 4000) {
-            return res.status(400).json({ error: "إحدى رسائل سجل المحادثة تتجاوز الحد الأقصى المسموح به (4000 حرف)" });
-          }
+      for (const item of prompt) {
+        const itemStr = typeof item === 'string' ? item : JSON.stringify(item || '');
+        if (itemStr.length > 4000) {
+          return { ok: false, status: 400, error: "إحدى رسائل المحادثة تتجاوز الحد الأقصى المسموح به (4000 حرف)" };
         }
       }
-
-      if (productsCatalog !== undefined && productsCatalog !== null) {
-        const catalogStr = typeof productsCatalog === 'string' ? productsCatalog : JSON.stringify(productsCatalog);
-        if (catalogStr.length > 8000) {
-          return res.status(400).json({ error: "حجم بيانات كتالوج المنتجات يتجاوز الحد الأقصى المسموح به (8000 حرف)" });
+    }
+    const convHistory = history || messages;
+    if (Array.isArray(convHistory)) {
+      if (convHistory.length > 20) {
+        return { ok: false, status: 400, error: "عدد رسائل سجل المحادثة يتجاوز الحد الأقصى المسموح به (20 رسالة)" };
+      }
+      for (const msg of convHistory) {
+        const msgText = typeof msg === 'string'
+          ? msg
+          : typeof msg?.text === 'string'
+            ? msg.text
+            : typeof msg?.content === 'string'
+              ? msg.content
+              : JSON.stringify(msg || '');
+        if (msgText.length > 4000) {
+          return { ok: false, status: 400, error: "إحدى رسائل سجل المحادثة تتجاوز الحد الأقصى المسموح به (4000 حرف)" };
         }
       }
+    }
 
-      if (customerContext !== undefined && customerContext !== null) {
-        const contextStr = typeof customerContext === 'string' ? customerContext : JSON.stringify(customerContext);
-        if (contextStr.length > 2000) {
-          return res.status(400).json({ error: "حجم سياق العميل يتجاوز الحد الأقصى المسموح به (2000 حرف)" });
+    if (productsCatalog !== undefined && productsCatalog !== null) {
+      const catalogStr = typeof productsCatalog === 'string' ? productsCatalog : JSON.stringify(productsCatalog);
+      if (catalogStr.length > 8000) {
+        return { ok: false, status: 400, error: "حجم بيانات كتالوج المنتجات يتجاوز الحد الأقصى المسموح به (8000 حرف)" };
+      }
+    }
+
+    if (customerContext !== undefined && customerContext !== null) {
+      const contextStr = typeof customerContext === 'string' ? customerContext : JSON.stringify(customerContext);
+      if (contextStr.length > 2000) {
+        return { ok: false, status: 400, error: "حجم سياق العميل يتجاوز الحد الأقصى المسموح به (2000 حرف)" };
+      }
+    }
+
+    // 🛡️ Security: Validate image size (max 1.5MB base64 length) and mimeType
+    if (imageBase64) {
+      if (imageBase64.length > 2100000) {
+        return { ok: false, status: 400, error: "حجم الصورة يتجاوز الحد الأقصى المسموح به (1.5 ميغابايت)" };
+      }
+      const cleanMime = (mimeType || "image/jpeg").trim().toLowerCase();
+      if (cleanMime !== "image/jpeg" && cleanMime !== "image/png" && cleanMime !== "image/webp") {
+        return { ok: false, status: 400, error: "نوع ملف الصورة غير مدعوم. المسموح فقط: jpeg, png, webp" };
+      }
+    }
+
+    const apiKey = (await getSecret('GEMINI_API_KEY')) || process.env.GEMINI_API_KEY;
+    if (!apiKey) {
+      console.error("⚠️ AI Assistant requested but server AI credentials are not configured.");
+      return { ok: false, status: 503, error: "خدمة المساعد الذكي غير مفعّلة حالياً، يرجى المحاولة لاحقاً." };
+    }
+
+    const ai = new GoogleGenAI({ 
+      apiKey,
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
         }
       }
-
-      // 🛡️ Security: Validate image size (max 1.5MB base64 length) and mimeType
-      if (imageBase64) {
-        if (imageBase64.length > 2100000) {
-          return res.status(400).json({ error: "حجم الصورة يتجاوز الحد الأقصى المسموح به (1.5 ميغابايت)" });
-        }
-        const cleanMime = (mimeType || "image/jpeg").trim().toLowerCase();
-        if (cleanMime !== "image/jpeg" && cleanMime !== "image/png" && cleanMime !== "image/webp") {
-          return res.status(400).json({ error: "نوع ملف الصورة غير مدعوم. المسموح فقط: jpeg, png, webp" });
-        }
-      }
-
-      const apiKey = (await getSecret('GEMINI_API_KEY')) || process.env.GEMINI_API_KEY;
-      if (!apiKey) {
-        console.error("⚠️ AI Assistant requested but server AI credentials are not configured.");
-        return res.status(503).json({ error: "خدمة المساعد الذكي غير مفعّلة حالياً، يرجى المحاولة لاحقاً." });
-      }
-
-      const ai = new GoogleGenAI({ 
-        apiKey,
-        httpOptions: {
-          headers: {
-            'User-Agent': 'aistudio-build',
-          }
-        }
-      });
-      let contents: any = prompt || "";
-      if (imageBase64) {
-        const cleanBase64 = imageBase64.includes(",") ? imageBase64.split(",")[1] : imageBase64;
-        contents = [
-          {
-            inlineData: {
-              mimeType: mimeType || "image/jpeg",
-              data: cleanBase64,
-            },
+    });
+    let contents: any = prompt || "";
+    if (imageBase64) {
+      const cleanBase64 = imageBase64.includes(",") ? imageBase64.split(",")[1] : imageBase64;
+      contents = [
+        {
+          inlineData: {
+            mimeType: mimeType || "image/jpeg",
+            data: cleanBase64,
           },
-          prompt || "Analyze this image",
-        ];
-      }
+        },
+        prompt || "Analyze this image",
+      ];
+    }
 
-      // Select system instruction on server based on the identified 'mode' (ignore body systemInstruction)
-      let resolvedSystemInstruction = "أنت المساعد الذكي لمطبعة ومتجر ريكلام العلاء (Alaa Reklam) في مرسين، تركيا. ساعد العميل بلباقة واحترافية.";
-      const currentLang = lang === 'tr' ? 'tr' : 'ar';
+    // Select system instruction on server based on the identified 'mode' (ignore body systemInstruction)
+    let resolvedSystemInstruction = "أنت المساعد الذكي لمطبعة ومتجر ريكلام العلاء (Alaa Reklam) في مرسين، تركيا. ساعد العميل بلباقة واحترافية.";
+    const currentLang = lang === 'tr' ? 'tr' : 'ar';
 
-      if (mode === 'chat') {
-        resolvedSystemInstruction = `
+    if (mode === 'chat') {
+      resolvedSystemInstruction = `
 أنت "الأستاذ علاء" (صاحب وممثل شركة العلاء المتكاملة للدعاية والإعلان والطباعة في مرسين/تركيا) - مستشار وخبير المبيعات الأول في الشركة.
 
 توجيهات مستشار المبيعات الناجح:
@@ -1291,8 +1294,8 @@ ${productsCatalog || ""}
 - المكان: مرسين، تركيا (مع إمكانية الشحن لكافة الولايات والبلدان).
 - لغة العميل الحالية: ${currentLang === 'ar' ? 'العربية' : 'التركية'}. التزم بنفس لغة العميل.
 `;
-      } else if (mode === 'floating-chat') {
-        resolvedSystemInstruction = `
+    } else if (mode === 'floating-chat') {
+      resolvedSystemInstruction = `
 أنت "الأستاذ علاء" (صاحب وممثل شركة العلاء المتكاملة للدعاية والإعلان والطباعة في مرسين/تركيا) - مستشار وخبير المبيعات الأول في الشركة.
 
 توجيهات مستشار المبيعات المحترف:
@@ -1316,8 +1319,117 @@ ${productsCatalog || ""}
 ${customerContext || ""}
 - اللغة: ${currentLang === 'ar' ? 'العربية' : 'التركية'}.
 `;
+    }
+
+    return { ok: true, ai, contents, resolvedSystemInstruction };
+  }
+
+  // AI Chat streaming SSE endpoint (token-by-token real-time delivery)
+  app.post("/api/ai-chat/stream", aiChatRateLimiter, async (req, res) => {
+    let clientClosed = false;
+    req.on("close", () => {
+      clientClosed = true;
+    });
+
+    try {
+      const prepared = await prepareAiChatRequest(req);
+      if (prepared.ok === false) {
+        return res.status(prepared.status).json({ error: prepared.error });
       }
 
+      res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
+      res.setHeader("Cache-Control", "no-cache, no-transform");
+      res.setHeader("Connection", "keep-alive");
+      res.setHeader("X-Accel-Buffering", "no");
+      if (typeof (res as any).flushHeaders === "function") {
+        (res as any).flushHeaders();
+      }
+
+      const { ai, contents, resolvedSystemInstruction } = prepared;
+      const cleanContents = sanitizeDataForAI(contents);
+      const cleanInstruction = sanitizeDataForAI(resolvedSystemInstruction);
+      const models = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'];
+
+      let streamedFullText = "";
+      let succeeded = false;
+
+      for (const model of models) {
+        if (clientClosed) break;
+        try {
+          const stream = await withAITimeout(
+            ai.models.generateContentStream({
+              model,
+              contents: cleanContents,
+              config: {
+                systemInstruction: cleanInstruction,
+              },
+            }),
+            25000
+          );
+
+          let modelText = "";
+          for await (const chunk of stream) {
+            if (clientClosed) break;
+            const delta = typeof chunk?.text === "string" ? chunk.text : "";
+            if (!delta) continue;
+            modelText += delta;
+            res.write(`data: ${JSON.stringify({ delta })}\n\n`);
+          }
+
+          if (modelText) {
+            streamedFullText = modelText;
+            recordAIUsage(
+              model,
+              typeof cleanContents === "string" ? cleanContents : JSON.stringify(cleanContents),
+              streamedFullText
+            );
+            succeeded = true;
+            break;
+          }
+        } catch (err: any) {
+          if (streamedFullText) {
+            succeeded = true;
+            break;
+          }
+          const status = err?.status || err?.code || '';
+          const errMsg = String(err?.message || '');
+          const isTemporary = status === 503 || status === 429 || status === 'UNAVAILABLE' ||
+            errMsg.includes('high demand') || errMsg.includes('overloaded') || errMsg.includes('Resource has been exhausted');
+          if (isTemporary) {
+            await new Promise((r) => setTimeout(r, 200));
+          }
+          continue;
+        }
+      }
+
+      if (!clientClosed) {
+        if (!succeeded && !streamedFullText) {
+          const fallbackText = "أهلاً بك في ريكلام العلاء! يسعدنا خدمتكم في كافة أعمال الطباعة، الأرمات، اللوحات الإعلانية، والهدايا الدعائية. كيف يمكننا مساعدتك اليوم؟";
+          res.write(`data: ${JSON.stringify({ delta: fallbackText })}\n\n`);
+        }
+        res.write(`data: ${JSON.stringify({ done: true })}\n\n`);
+        res.end();
+      }
+    } catch (err: any) {
+      console.error("Error in /api/ai-chat/stream:", err?.message || err);
+      if (!res.headersSent) {
+        return res.status(500).json({ error: "تعذر بدء البث المباشر للرد" });
+      }
+      if (!clientClosed) {
+        res.write(`data: ${JSON.stringify({ done: true })}\n\n`);
+        res.end();
+      }
+    }
+  });
+
+  // AI Chat proxy endpoint (keeps GEMINI_API_KEY secure on server, rate-limited, length-checked, sanitized)
+  app.post("/api/ai-chat", aiChatRateLimiter, async (req, res) => {
+    try {
+      const prepared = await prepareAiChatRequest(req);
+      if (prepared.ok === false) {
+        return res.status(prepared.status).json({ error: prepared.error });
+      }
+      const { ai, contents, resolvedSystemInstruction } = prepared;
       const text = await generateGeminiText(ai, contents, resolvedSystemInstruction);
       return res.json({ text });
     } catch (err: any) {

@@ -328,9 +328,16 @@ export function getUmbrellaTitle(u: UmbrellaGroup, lang: BotLang): string {
 }
 
 export function getProductTitle(p: Product, lang: BotLang): string {
-  if (lang === 'tr') return p.nameTr || p.nameAr;
-  if (lang === 'en') return (p as any).nameEn || p.nameTr || p.nameAr;
-  return p.nameAr || p.nameTr;
+  const clean = (val: string, kind: BotLang) => {
+    let out = val || '';
+    if (kind === 'tr') out = out.replace(/\(\s*serisi\s*\)/gi, '').replace(/\bserisi\b/gi, '');
+    else if (kind === 'en') out = out.replace(/\(\s*series\s*\)/gi, '').replace(/\bseries\b/gi, '');
+    else out = out.replace(/سلسلة\s+/g, '').replace(/\s+سلسلة/g, '');
+    return out.replace(/\(\s*\)/g, '').replace(/\s{2,}/g, ' ').trim();
+  };
+  if (lang === 'tr') return clean(p.nameTr || p.nameAr, 'tr');
+  if (lang === 'en') return clean((p as any).nameEn || p.nameTr || p.nameAr, 'en');
+  return clean(p.nameAr || p.nameTr, 'ar');
 }
 
 export function buildMainMenuKeyboard(

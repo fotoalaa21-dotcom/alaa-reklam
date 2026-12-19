@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Lang, Product } from '../types';
+import { Category, Lang, Product } from '../types';
 import {
   buildFullCatalogAuditSummary,
   buildUnitConsistencyItems,
@@ -16,6 +16,38 @@ import {
 import { triggerActionPopup } from '../utils/actionPopup';
 import { formatUnitsLtr, stripBidiMarks } from '../translations';
 import { localizeAndProofreadBatch, LocalizableProductPayload } from '../utils/productLocalizationAI';
+import { CATEGORIES } from '../constants';
+import {
+  getAllCuratedSubFolders,
+  getProductSubFolderTitleAr,
+} from '../utils/productFolderGrouping';
+import {
+  applyDynamicCategoriesToRuntime,
+  CategoryOverrideEntry,
+  loadLocalCategoryOverrides,
+  loadLocalCustomCategories,
+} from '../utils/categoryTreeSync';
+import {
+  saveCategoryOverridesToFirestore,
+} from '../adminFirebaseService';
+
+const FOLDER_SIDEBAR_MAX_CHARS = 33;
+
+interface FolderAuditItem {
+  key: string;
+  id: string;
+  isCurated: boolean;
+  catIds: number[];
+  catLabelsAr: string[];
+  icon: string;
+  currentTitleAr: string;
+  currentTitleTr: string;
+  rawTitles: string[];
+  productCount: number;
+  folderProducts: Product[];
+  charLength: number;
+  isLong: boolean;
+}
 
 export interface CatalogFixApplyPayload {
   spacingFixes?: Array<{
@@ -141,7 +173,7 @@ interface PendingBatchConfirmation {
  */
 export const renderHighlightedDiffBefore = (text: string, field?: string): React.ReactNode => {
   if (!text) return <span className="text-slate-400 italic">(فارغ)</span>;
-  const parts = text.split(/(\s{2,}|[📁📂📌📎]|مع \(كبس غوفره\))/g);
+  const parts = text.split(/(\s{2,}|[📁📂📌📎]|مع \(كبس غوفره\)|\(\s*serisi\s*\)|\bserisi\b|سلسلة)/gi);
   return parts.map((part, idx) => {
     if (!part) return null;
     if (/^\s{2,}$/.test(part)) {
@@ -152,6 +184,17 @@ export const renderHighlightedDiffBefore = (text: string, field?: string): React
           className="inline-flex items-center px-1 mx-0.5 rounded bg-rose-200 text-rose-900 font-mono text-[10px] font-black border border-rose-300"
         >
           ␣×{part.length}
+        </span>
+      );
+    }
+    if (/^(\(\s*serisi\s*\)|serisi|سلسلة)$/i.test(part)) {
+      return (
+        <span
+          key={idx}
+          title="كلمة حشو سيتم حذفها نهائياً"
+          className="inline-flex items-center px-1 mx-0.5 rounded bg-rose-200 text-rose-900 line-through font-black border border-rose-300"
+        >
+          {part}
         </span>
       );
     }
@@ -181,6 +224,34 @@ export const renderHighlightedDiffBefore = (text: string, field?: string): React
   });
 };
 
+const LATIN_UNIT_TOKEN_RE =
+  /(\d+(?:[.,]\d+)?(?:\s*(?:mm|cm))?(?:\s*[xX×*\-–]\s*\d+(?:[.,]\d+)?)+(?:\s*\/\s*\d+(?:[.,]\d+)?(?:\s*[xX×*\-–]\s*\d+(?:[.,]\d+)?)+)*(?:\s*(?:cm|mm|DPI|dpi|gr|gsm|kg|px|pt|ml|lt|m2|m²|m)(?![a-zA-Z]))?|\d+(?:[.,]\d+)?\s*(?:cm|mm|DPI|dpi|gr|gsm|kg|px|pt|ml|lt|m2|m²)(?![a-zA-Z]))/g;
+
+const HAS_LATIN_UNIT_RE =
+  /\d+(?:[.,]\d+)?\s*(?:cm|mm|DPI|dpi|gr|gsm|kg|px|pt|ml|lt|m2|m²)(?![a-zA-Z])|\d+(?:[.,]\d+)?\s*[xX×]\s*\d+(?:[.,]\d+)?/;
+
+/**
+ * Renders Arabic text with every number/dimension + Latin unit wrapped in an explicit HTML5 <bdi dir="ltr">
+ * so "سماكة 3 mm" ALWAYS reads visually as "سماكة" then "3 mm" (never flipped to "mm 3").
+ */
+const renderWithLtrUnits = (text: string): React.ReactNode => {
+  const clean = stripBidiMarks(text || '');
+  if (!clean) return clean;
+  const parts = clean.split(LATIN_UNIT_TOKEN_RE);
+  if (parts.length <= 1) return clean;
+  return parts.map((part, idx) => {
+    if (!part) return null;
+    if (idx % 2 === 1) {
+      return (
+        <bdi key={idx} dir="ltr" className="inline-block font-extrabold">
+          {part}
+        </bdi>
+      );
+    }
+    return <React.Fragment key={idx}>{part}</React.Fragment>;
+  });
+};
+
 export const AdminCatalogFixReviewerModal: React.FC<AdminCatalogFixReviewerModalProps> = React.memo(({
   isOpen,
   onClose,
@@ -198,6 +269,11 @@ export const AdminCatalogFixReviewerModal: React.FC<AdminCatalogFixReviewerModal
   const [variantViewMode, setVariantViewMode] = useState<'grouped' | 'by_parent' | 'detailed'>('by_parent');
   const [unitSearch, setUnitSearch] = useState('');
   const [longNameSearch, setLongNameSearch] = useState('');
+  const [showAllFolders, setShowAllFolders] = useState(false);
+  const [folderDraftsAr, setFolderDraftsAr] = useState<Record<string, string>>({});
+  const [expandedFolderKeys, setExpandedFolderKeys] = useState<Set<string>>(() => new Set());
+  const [savingFolderKey, setSavingFolderKey] = useState<string | null>(null);
+  const [folderAuditVersion, setFolderAuditVersion] = useState(0);
   const [selectedSpacingIds, setSelectedSpacingIds] = useState<Set<string>>(new Set());
   const [selectedUnitIds, setSelectedUnitIds] = useState<Set<string>>(new Set());
   const [selectedVariantIds, setSelectedVariantIds] = useState<Set<string>>(new Set());
@@ -532,8 +608,8 @@ export const AdminCatalogFixReviewerModal: React.FC<AdminCatalogFixReviewerModal
         applyAllSameTerm:
           sameTermList.length > 1
             ? (customAfter, customEn) => {
-                const finalAr = (customAfter ?? v.afterNameAr).trim() || v.afterNameAr;
-                const finalEn = (customEn ?? v.afterNameEn).trim() || v.afterNameEn;
+                const finalAr = stripBidiMarks((customAfter ?? v.afterNameAr).trim()) || stripBidiMarks(v.afterNameAr);
+                const finalEn = stripBidiMarks((customEn ?? v.afterNameEn).trim()) || stripBidiMarks(v.afterNameEn);
                 onApplyFixesToSheet(
                   {
                     variantTranslations: sameTermList.map((item) => ({
@@ -561,8 +637,8 @@ export const AdminCatalogFixReviewerModal: React.FC<AdminCatalogFixReviewerModal
               }
             : undefined,
         apply: (customAfter, customEn) => {
-          const finalAr = (customAfter ?? v.afterNameAr).trim() || v.afterNameAr;
-          const finalEn = (customEn ?? v.afterNameEn).trim() || v.afterNameEn;
+          const finalAr = stripBidiMarks((customAfter ?? v.afterNameAr).trim()) || stripBidiMarks(v.afterNameAr);
+          const finalEn = stripBidiMarks((customEn ?? v.afterNameEn).trim()) || stripBidiMarks(v.afterNameEn);
           onApplyFixesToSheet(
             {
               variantTranslations: [
@@ -721,6 +797,274 @@ export const AdminCatalogFixReviewerModal: React.FC<AdminCatalogFixReviewerModal
     );
   }, [visibleLongNameItems, longNameSearch]);
 
+  const allFolderAuditItems = useMemo<FolderAuditItem[]>(() => {
+    // Depend on folderAuditVersion so live renames refresh immediately from runtime overrides
+    void folderAuditVersion;
+    const catNameMap = new Map<number, string>();
+    for (const c of CATEGORIES) {
+      catNameMap.set(Number(c.id), c.nameAr || c.nameTr || `#${c.id}`);
+    }
+
+    const curatedFolders = getAllCuratedSubFolders();
+    const curatedProductsMap = new Map<string, Product[]>();
+    const customFoldersMap = new Map<
+      string,
+      {
+        catId: number;
+        titleAr: string;
+        titleTr: string;
+        rawTitles: Set<string>;
+        folderProducts: Product[];
+      }
+    >();
+
+    const localOverrides = loadLocalCategoryOverrides();
+
+    for (const p of products) {
+      const catId = Number(p.catId) || 0;
+      const effectiveTitle = getProductSubFolderTitleAr(p);
+      if (!effectiveTitle) continue;
+
+      const matchedCurated = curatedFolders.find(
+        (cf) => cf.catIds.includes(catId) && cf.titleAr === effectiveTitle
+      );
+      if (matchedCurated) {
+        const list = curatedProductsMap.get(matchedCurated.id) || [];
+        list.push(p);
+        curatedProductsMap.set(matchedCurated.id, list);
+        continue;
+      }
+
+      const key = `custom::${catId}::${effectiveTitle}`;
+      let entry = customFoldersMap.get(key);
+      if (!entry) {
+        entry = {
+          catId,
+          titleAr: effectiveTitle,
+          titleTr: effectiveTitle,
+          rawTitles: new Set<string>(),
+          folderProducts: [],
+        };
+        customFoldersMap.set(key, entry);
+      }
+      entry.folderProducts.push(p);
+
+      const rawSubCat = String(p.subCatName || '').trim();
+      if (rawSubCat.includes('>')) {
+        const primarySeg = rawSubCat.split(/\s*[,،]\s*/)[0] || '';
+        const parts = primarySeg.split('>').map((s) => s.trim()).filter(Boolean);
+        if (parts.length >= 2) {
+          const leaf = parts[parts.length - 1];
+          if (leaf) {
+            entry.rawTitles.add(leaf);
+            const ovr = localOverrides[catId]?.folderOverrides?.[`custom::${leaf}`];
+            if (ovr?.titleTr && ovr.titleTr.trim()) {
+              entry.titleTr = ovr.titleTr.trim();
+            }
+          }
+        }
+      }
+    }
+
+    const items: FolderAuditItem[] = [];
+
+    for (const cf of curatedFolders) {
+      const titleAr = (cf.titleAr || '').trim();
+      const matchedList = curatedProductsMap.get(cf.id) || [];
+      items.push({
+        key: `curated::${cf.id}`,
+        id: cf.id,
+        isCurated: true,
+        catIds: cf.catIds,
+        catLabelsAr: cf.catIds.map((id) => catNameMap.get(id) || `#${id}`),
+        icon: cf.icon || 'fa-layer-group',
+        currentTitleAr: titleAr,
+        currentTitleTr: (cf.titleTr || titleAr).trim(),
+        rawTitles: [],
+        productCount: matchedList.length,
+        folderProducts: matchedList,
+        charLength: titleAr.length,
+        isLong: titleAr.length > FOLDER_SIDEBAR_MAX_CHARS,
+      });
+    }
+
+    customFoldersMap.forEach((entry, key) => {
+      const titleAr = entry.titleAr.trim();
+      items.push({
+        key,
+        id: `custom::${titleAr}`,
+        isCurated: false,
+        catIds: entry.catId ? [entry.catId] : [],
+        catLabelsAr: [catNameMap.get(entry.catId) || `#${entry.catId}`],
+        icon: 'fa-layer-group',
+        currentTitleAr: titleAr,
+        currentTitleTr: (entry.titleTr || titleAr).trim(),
+        rawTitles: Array.from(entry.rawTitles),
+        productCount: entry.folderProducts.length,
+        folderProducts: entry.folderProducts,
+        charLength: titleAr.length,
+        isLong: titleAr.length > FOLDER_SIDEBAR_MAX_CHARS,
+      });
+    });
+
+    items.sort((a, b) => {
+      if (a.isLong !== b.isLong) return a.isLong ? -1 : 1;
+      if (b.charLength !== a.charLength) return b.charLength - a.charLength;
+      return a.currentTitleAr.localeCompare(b.currentTitleAr, 'ar');
+    });
+
+    return items;
+  }, [products, folderAuditVersion]);
+
+  const longFolderItems = useMemo(
+    () => allFolderAuditItems.filter((f) => f.isLong),
+    [allFolderAuditItems]
+  );
+
+  const visibleFolderItems = useMemo(() => {
+    const base = showAllFolders ? allFolderAuditItems : longFolderItems;
+    const q = longNameSearch.trim().toLowerCase();
+    if (!q) return base;
+    return base.filter(
+      (f) =>
+        f.currentTitleAr.toLowerCase().includes(q) ||
+        f.currentTitleTr.toLowerCase().includes(q) ||
+        f.catLabelsAr.some((c) => c.toLowerCase().includes(q))
+    );
+  }, [showAllFolders, allFolderAuditItems, longFolderItems, longNameSearch]);
+
+  const handleSaveFolderTitle = async (item: FolderAuditItem) => {
+    const cleanAr = (folderDraftsAr[item.key] ?? item.currentTitleAr).trim();
+    if (!cleanAr || cleanAr === item.currentTitleAr) return;
+    if (item.catIds.length === 0) return;
+
+    setSavingFolderKey(item.key);
+    try {
+      // Use already-synced local overrides immediately (no blocking getDoc round-trip before saving)
+      const baseOverrides: Record<number, CategoryOverrideEntry> = { ...loadLocalCategoryOverrides() };
+      const baseCustom: Category[] = loadLocalCustomCategories();
+
+      const nextOverrides: Record<number, CategoryOverrideEntry> = { ...baseOverrides };
+      const cleanTr = item.currentTitleTr || cleanAr;
+
+      for (const catId of item.catIds) {
+        const prevCatEntry = nextOverrides[catId] || {};
+        const prevFolderOverrides = { ...(prevCatEntry.folderOverrides || {}) };
+
+        if (item.isCurated) {
+          prevFolderOverrides[item.id] = {
+            ...(prevFolderOverrides[item.id] || {}),
+            titleAr: cleanAr,
+            titleTr: cleanTr,
+          };
+        } else {
+          const keysToUpdate = new Set<string>([item.currentTitleAr, ...item.rawTitles]);
+          keysToUpdate.forEach((rawTitle) => {
+            const trimmedRaw = rawTitle.trim();
+            if (!trimmedRaw || trimmedRaw === cleanAr) return;
+            const overrideKey = `custom::${trimmedRaw}`;
+            prevFolderOverrides[overrideKey] = {
+              ...(prevFolderOverrides[overrideKey] || {}),
+              titleAr: cleanAr,
+              titleTr: cleanTr,
+            };
+          });
+          if (prevFolderOverrides[`custom::${cleanAr}`]) {
+            delete prevFolderOverrides[`custom::${cleanAr}`];
+          }
+        }
+
+        nextOverrides[catId] = {
+          ...prevCatEntry,
+          folderOverrides: prevFolderOverrides,
+        };
+      }
+
+      // Apply instantly to runtime & clear draft so the user immediately sees the saved folder name
+      applyDynamicCategoriesToRuntime(nextOverrides, baseCustom);
+      setFolderDraftsAr((prev) => {
+        const next = { ...prev };
+        delete next[item.key];
+        return next;
+      });
+      setFolderAuditVersion((v) => v + 1);
+
+      const newRec: ReviewDecisionRecord = {
+        id: `folder-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        itemId: item.key,
+        decision: 'approved',
+        categoryLabelAr: 'أسماء المجلدات الطويلة',
+        sku: item.catLabelsAr.join('، '),
+        productNameAr: item.currentTitleAr,
+        fieldLabelAr: 'اسم المجلد الفرعي',
+        before: item.currentTitleAr,
+        after: cleanAr,
+        decidedAt: new Date().toISOString(),
+      };
+      setDecisionLog((prev) => {
+        const next = [newRec, ...prev];
+        saveDecisionsToStorage(next);
+        return next;
+      });
+
+      const persistPromise = saveCategoryOverridesToFirestore(nextOverrides, baseCustom);
+      const result = await Promise.race<'done' | 'timeout'>([
+        persistPromise.then(() => 'done' as const),
+        new Promise<'timeout'>((resolve) => setTimeout(() => resolve('timeout'), 4500)),
+      ]);
+
+      if (result === 'timeout') {
+        // Keep syncing in the background without trapping the button in a spinner
+        persistPromise.catch((bgErr: any) => {
+          triggerActionPopup({
+            id: Date.now(),
+            category: 'error',
+            title: isAr ? 'تنبيه مزامنة السحابة' : 'Senkronizasyon uyarısı',
+            message:
+              bgErr?.message ||
+              (isAr
+                ? 'تم حفظ الاسم محلياً لكن تأخرت المزامنة مع السيرفر.'
+                : 'Yerel olarak kaydedildi, bulut eşitlemesi gecikti.'),
+            autoDismissMs: 3600,
+          });
+        });
+        triggerActionPopup({
+          id: Date.now(),
+          category: 'success',
+          title: isAr ? 'تم حفظ اسم المجلد فوراً' : 'Klasör adı kaydedildi',
+          message: isAr
+            ? `تم تطبيق الاسم «${cleanAr}» مباشرة وجاري استكمال المزامنة السحابية في الخلفية.`
+            : `«${cleanAr}» uygulandı, arka planda eşitleniyor.`,
+          autoDismissMs: 2200,
+        });
+      } else {
+        triggerActionPopup({
+          id: Date.now(),
+          category: 'success',
+          title: isAr ? 'تم تحديث اسم المجلد' : 'Klasör adı güncellendi',
+          message: isAr
+            ? `تم تغيير اسم المجلد إلى «${cleanAr}» ومزامنته مباشرة مع القائمة الجانبية والمتجر.`
+            : `Klasör adı «${cleanAr}» olarak güncellendi.`,
+          autoDismissMs: 2000,
+        });
+      }
+    } catch (err: any) {
+      triggerActionPopup({
+        id: Date.now(),
+        category: 'error',
+        title: isAr ? 'تعذر حفظ اسم المجلد' : 'Klasör adı kaydedilemedi',
+        message:
+          err?.message ||
+          (isAr
+            ? 'حدث خطأ أثناء حفظ الاسم الجديد في قاعدة البيانات. حاول مرة أخرى.'
+            : 'Klasör adı kaydedilirken bir hata oluştu.'),
+        autoDismissMs: 3600,
+      });
+    } finally {
+      setSavingFolderKey(null);
+    }
+  };
+
   if (!isOpen) return null;
 
   const toggleSet = (setter: React.Dispatch<React.SetStateAction<Set<string>>>, id: string) => {
@@ -772,6 +1116,40 @@ export const AdminCatalogFixReviewerModal: React.FC<AdminCatalogFixReviewerModal
         itemId: i.id,
         decision: 'approved',
         categoryLabelAr: 'أخطاء المسافات والرموز',
+        sku: i.sku,
+        productNameAr: i.productLabel,
+        fieldLabelAr: i.fieldLabelAr,
+        before: i.before,
+        after: i.after,
+      })),
+    });
+  };
+
+  const serisiSpacingItems = visibleSpacingItems.filter(
+    (i) => i.field === 'nameTr' && /\bserisi\b/i.test(i.before)
+  );
+
+  const handleRequestCleanAllSerisi = () => {
+    if (serisiSpacingItems.length === 0) return;
+    const prodIds = new Set(serisiSpacingItems.map((c) => c.productId));
+    setPendingBatchConfirm({
+      titleAr: `تأكيد حذف كلمة «Serisi» من ${serisiSpacingItems.length} منتج`,
+      itemCount: serisiSpacingItems.length,
+      productCount: prodIds.size,
+      breakdownLines: serisiSpacingItems
+        .slice(0, 6)
+        .map((c) => `• [${c.sku}] ${c.before} ← ${c.after}`),
+      payload: {
+        spacingFixes: serisiSpacingItems.map((i) => ({
+          productId: i.productId,
+          field: i.field,
+          after: i.after,
+        })),
+      },
+      recordsToLog: serisiSpacingItems.map((i) => ({
+        itemId: i.id,
+        decision: 'approved',
+        categoryLabelAr: 'حذف كلمة Serisi',
         sku: i.sku,
         productNameAr: i.productLabel,
         fieldLabelAr: i.fieldLabelAr,
@@ -1341,9 +1719,12 @@ export const AdminCatalogFixReviewerModal: React.FC<AdminCatalogFixReviewerModal
       key: 'long_names',
       labelAr: 'الأسماء الطويلة',
       labelTr: 'Uzun İsimler',
-      count: visibleLongNameItems.length,
+      count: visibleLongNameItems.length + longFolderItems.length,
       icon: 'fa-text-width',
-      badgeTone: 'bg-slate-200 text-slate-800',
+      badgeTone:
+        longFolderItems.length > 0 || visibleLongNameItems.length > 0
+          ? 'bg-amber-100 text-amber-900'
+          : 'bg-slate-200 text-slate-800',
     },
     {
       key: 'zero_price',
@@ -1578,21 +1959,45 @@ export const AdminCatalogFixReviewerModal: React.FC<AdminCatalogFixReviewerModal
                           )}
                         </div>
                         {currentGuidedItem.editable ? (
-                          <textarea
-                            rows={3}
-                            dir="rtl"
-                            value={customDraftsAr[currentGuidedItem.id] ?? currentGuidedItem.after}
-                            onChange={(e) =>
-                              setCustomDraftsAr((prev) => ({
-                                ...prev,
-                                [currentGuidedItem.id]: e.target.value,
-                              }))
-                            }
-                            className="w-full px-3 py-2 rounded-lg bg-white border border-emerald-300 focus:border-emerald-600 text-xs sm:text-sm font-bold text-emerald-950 leading-relaxed resize-y focus:outline-hidden shadow-2xs"
-                          />
+                          (() => {
+                            const draftVal = customDraftsAr[currentGuidedItem.id] ?? currentGuidedItem.after;
+                            const hasLatinUnit = HAS_LATIN_UNIT_RE.test(draftVal);
+                            return (
+                              <div className="space-y-1.5">
+                                {hasLatinUnit && (
+                                  <div
+                                    dir="rtl"
+                                    className="px-3 py-2 rounded-lg bg-emerald-100/75 border border-emerald-300 text-xs sm:text-sm font-black text-emerald-950 leading-relaxed break-words flex flex-wrap items-center gap-x-2 gap-y-0.5"
+                                  >
+                                    <span className="text-[10px] font-black text-emerald-800 bg-white/80 border border-emerald-200 px-1.5 py-0.5 rounded">
+                                      {isAr ? 'المعاينة للزبون:' : 'Önizleme:'}
+                                    </span>
+                                    <span>{renderWithLtrUnits(draftVal)}</span>
+                                  </div>
+                                )}
+                                <textarea
+                                  rows={2}
+                                  dir="rtl"
+                                  value={draftVal}
+                                  onChange={(e) =>
+                                    setCustomDraftsAr((prev) => ({
+                                      ...prev,
+                                      [currentGuidedItem.id]: stripBidiMarks(e.target.value),
+                                    }))
+                                  }
+                                  className="w-full px-3 py-2 rounded-lg bg-white border border-emerald-300 focus:border-emerald-600 text-xs sm:text-sm font-bold text-emerald-950 leading-relaxed resize-y focus:outline-hidden shadow-2xs"
+                                />
+                                {hasLatinUnit && isAr && (
+                                  <p className="text-[10px] font-semibold text-emerald-800/90 leading-snug">
+                                    ملاحظة: النص محفوظ وسيظهر للزبون كما في «المعاينة للزبون» بالأعلى تماماً (مثلاً <bdi dir="ltr" className="font-black">3 mm</bdi>).
+                                  </p>
+                                )}
+                              </div>
+                            );
+                          })()
                         ) : (
                           <div className="text-xs sm:text-sm font-bold text-emerald-950 whitespace-pre-line break-words leading-relaxed">
-                            {formatUnitsLtr(currentGuidedItem.after)}
+                            {renderWithLtrUnits(currentGuidedItem.after)}
                           </div>
                         )}
                         {currentGuidedItem.extraEn !== undefined && (
@@ -1661,7 +2066,7 @@ export const AdminCatalogFixReviewerModal: React.FC<AdminCatalogFixReviewerModal
                                 >
                                   <div className="flex items-center justify-between gap-1">
                                     <span className="font-bold text-slate-900 truncate" title={cleanAr}>
-                                      {cleanAr || '—'}
+                                      {cleanAr ? renderWithLtrUnits(cleanAr) : '—'}
                                     </span>
                                     <span
                                       className={`px-1.5 py-0.2 rounded text-[9px] font-black shrink-0 ${
@@ -1843,6 +2248,14 @@ export const AdminCatalogFixReviewerModal: React.FC<AdminCatalogFixReviewerModal
                               <span>{isAr ? 'الصيغة المصحّحة (يمكنك تعديلها مباشرة):' : 'Önerilen (düzenlenebilir):'}</span>
                               <i className="fas fa-pen text-[9px]"></i>
                             </div>
+                            {HAS_LATIN_UNIT_RE.test(draftVal) && (
+                              <div
+                                dir="rtl"
+                                className="px-2.5 py-1.5 rounded-lg bg-emerald-100/70 border border-emerald-300 font-black text-emerald-950 text-xs leading-relaxed break-words"
+                              >
+                                {renderWithLtrUnits(draftVal)}
+                              </div>
+                            )}
                             <textarea
                               rows={2}
                               dir="rtl"
@@ -1850,7 +2263,7 @@ export const AdminCatalogFixReviewerModal: React.FC<AdminCatalogFixReviewerModal
                               onChange={(e) =>
                                 setCustomDraftsAr((prev) => ({
                                   ...prev,
-                                  [item.id]: e.target.value,
+                                  [item.id]: stripBidiMarks(e.target.value),
                                 }))
                               }
                               className="w-full px-2.5 py-1.5 rounded-lg bg-white border border-emerald-300 focus:border-emerald-600 font-bold text-emerald-950 text-xs leading-relaxed resize-y focus:outline-hidden"
@@ -1873,30 +2286,46 @@ export const AdminCatalogFixReviewerModal: React.FC<AdminCatalogFixReviewerModal
                 <div>
                   <h3 className="text-xs sm:text-sm font-black text-slate-900">
                     {isAr
-                      ? `أخطاء المسافات المزدوجة والأقواس الزائدة (${visibleSpacingItems.length})`
-                      : `Fazla Boşluk ve Yazım Hataları (${visibleSpacingItems.length})`}
+                      ? `أخطاء المسافات وكلمات الحشو مثل Serisi (${visibleSpacingItems.length})`
+                      : `Fazla Boşluk ve Serisi Temizliği (${visibleSpacingItems.length})`}
                   </h3>
                   <p className="text-[11px] text-slate-600 mt-0.5">
                     {isAr
-                      ? 'الرمز الوردي «␣×2» يوضح لك مكان المسافة الزائدة بالضبط. يمكنك الموافقة أو الرفض لكل منتج.'
-                      : 'Kırmızı işaretler fazla boşlukları gösterir.'}
+                      ? 'الرمز الوردي يوضح المسافات الزائدة أو كلمة «Serisi» التي سيتم حذفها نهائياً عند الموافقة والحفظ.'
+                      : 'Kırmızı işaretler kaldırılacak boşlukları ve «Serisi» kelimesini gösterir.'}
                   </p>
                 </div>
-                {visibleSpacingItems.length > 0 && (
-                  <button
-                    type="button"
-                    disabled={selectedSpacingIds.size === 0}
-                    onClick={handleRequestBatchSpacing}
-                    className="h-9 px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white text-xs font-black flex items-center gap-2 cursor-pointer shadow-xs"
-                  >
-                    <i className="fas fa-check-double"></i>
-                    <span>
-                      {isAr
-                        ? `موافقة على جميع التعديلات المحددة (${selectedSpacingIds.size})`
-                        : `Seçilenleri Onayla (${selectedSpacingIds.size})`}
-                    </span>
-                  </button>
-                )}
+                <div className="flex flex-wrap items-center gap-2">
+                  {serisiSpacingItems.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleRequestCleanAllSerisi}
+                      className="h-9 px-3.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-black flex items-center gap-2 cursor-pointer shadow-xs"
+                    >
+                      <i className="fas fa-trash-can"></i>
+                      <span>
+                        {isAr
+                          ? `حذف كلمة Serisi من الكل (${serisiSpacingItems.length})`
+                          : `Tüm «Serisi» Sil (${serisiSpacingItems.length})`}
+                      </span>
+                    </button>
+                  )}
+                  {visibleSpacingItems.length > 0 && (
+                    <button
+                      type="button"
+                      disabled={selectedSpacingIds.size === 0}
+                      onClick={handleRequestBatchSpacing}
+                      className="h-9 px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white text-xs font-black flex items-center gap-2 cursor-pointer shadow-xs"
+                    >
+                      <i className="fas fa-check-double"></i>
+                      <span>
+                        {isAr
+                          ? `موافقة على جميع التعديلات المحددة (${selectedSpacingIds.size})`
+                          : `Seçilenleri Onayla (${selectedSpacingIds.size})`}
+                      </span>
+                    </button>
+                  )}
+                </div>
               </div>
 
               {visibleSpacingItems.length === 0 ? (
@@ -2679,7 +3108,7 @@ export const AdminCatalogFixReviewerModal: React.FC<AdminCatalogFixReviewerModal
                               {isAr ? 'بعد (معاينة سليمة وقابل للتعديل):' : 'Sonra (Düzenlenebilir):'}
                             </span>
                             <div className="px-2.5 py-1.5 rounded-lg bg-emerald-100/60 border border-emerald-200 font-bold text-emerald-950 text-xs leading-relaxed break-words">
-                              {formatUnitsLtr(draftVal)}
+                              {renderWithLtrUnits(draftVal)}
                             </div>
                             <textarea
                               rows={2}
@@ -3034,29 +3463,392 @@ export const AdminCatalogFixReviewerModal: React.FC<AdminCatalogFixReviewerModal
             </div>
           )}
 
-          {/* TAB 6: LONG NAMES */}
+          {/* TAB 6: LONG NAMES (Folders + Products) */}
           {activeTab === 'long_names' && (
-            <div className="space-y-3">
+            <div className="space-y-4">
+              {/* Shared Search Header */}
               <div className="bg-white p-3.5 rounded-xl border border-slate-200 flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h3 className="text-xs sm:text-sm font-black text-slate-900">
                     {isAr
-                      ? `الأسماء الطويلة للمراجعة فقط (أكثر من 75 حرفاً — ${visibleLongNameItems.length} منتج)`
-                      : `Uzun Ürün İsimleri (${visibleLongNameItems.length})`}
+                      ? 'فحص وتعديل الأسماء الطويلة (المجلدات والمنتجات)'
+                      : 'Uzun Klasör ve Ürün İsimleri'}
                   </h3>
                   <p className="text-[11px] text-slate-600 mt-0.5">
                     {isAr
-                      ? 'لن يتغير أي اسم طويل تلقائياً؛ يمكنك قبول المختصر أو رفضه لكل منتج.'
-                      : 'Uzun isimler otomatik değiştirilmez.'}
+                      ? `المجلدات التي تتجاوز ${FOLDER_SIDEBAR_MAX_CHARS} حرفاً تُقصّ في القائمة الجانبية بـ (...). عدّل أي اسم بالصيغة التي تناسبك واحفظه مباشرة.`
+                      : `${FOLDER_SIDEBAR_MAX_CHARS} karakteri aşan klasör isimleri yan menüde kesilir.`}
                   </p>
                 </div>
                 <input
                   type="text"
                   value={longNameSearch}
                   onChange={(e) => setLongNameSearch(e.target.value)}
-                  placeholder={isAr ? 'بحث في الأسماء الطويلة...' : 'Ara...'}
+                  placeholder={isAr ? 'بحث في المجلدات أو المنتجات...' : 'Ara...'}
                   className="h-9 px-3 w-56 rounded-xl border border-slate-200 bg-slate-50 text-xs font-bold focus:bg-white focus:border-blue-500 focus:outline-hidden"
                 />
+              </div>
+
+              {/* Section 1: Long Sub-Folder / Sub-Category Names */}
+              <div className="bg-white rounded-xl border border-amber-200 overflow-hidden">
+                <div className="px-3.5 py-2.5 bg-amber-50/80 border-b border-amber-200 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <i className="fas fa-folder-open text-amber-700 text-xs"></i>
+                    <h4 className="text-xs sm:text-sm font-black text-slate-900">
+                      {isAr
+                        ? `أسماء المجلدات والأقسام الفرعية الطويلة (أكثر من ${FOLDER_SIDEBAR_MAX_CHARS} حرفاً)`
+                        : `Uzun Klasör ve Alt Kategori İsimleri (>${FOLDER_SIDEBAR_MAX_CHARS})`}
+                    </h4>
+                    <span
+                      className={`px-2 py-0.5 rounded-md text-[10px] font-black ${
+                        longFolderItems.length > 0
+                          ? 'bg-amber-200 text-amber-950'
+                          : 'bg-emerald-100 text-emerald-800'
+                      }`}
+                    >
+                      {longFolderItems.length > 0
+                        ? isAr
+                          ? `${longFolderItems.length} مجلد طويل`
+                          : `${longFolderItems.length} uzun`
+                        : isAr
+                          ? 'كلها مناسبة ✓'
+                          : 'Tümü uygun ✓'}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowAllFolders((prev) => !prev)}
+                    className="h-7 px-3 rounded-lg bg-white hover:bg-slate-50 border border-slate-300 text-slate-800 text-[11px] font-black cursor-pointer"
+                  >
+                    {showAllFolders
+                      ? isAr
+                        ? `عرض الطويلة فقط (${longFolderItems.length})`
+                        : `Sadece Uzunlar (${longFolderItems.length})`
+                      : isAr
+                        ? `عرض كل المجلدات (${allFolderAuditItems.length})`
+                        : `Tüm Klasörleri Göster (${allFolderAuditItems.length})`}
+                  </button>
+                </div>
+
+                <div className="p-3 space-y-2.5">
+                  {visibleFolderItems.length === 0 ? (
+                    <div className="text-center py-5 text-xs font-bold text-slate-500">
+                      {isAr
+                        ? showAllFolders || longNameSearch.trim()
+                          ? 'لا توجد مجلدات مطابقة للبحث.'
+                          : 'ممتاز! لا توجد أسماء مجلدات أطول من 33 حرفاً.'
+                        : 'Eşleşen klasör bulunamadı.'}
+                    </div>
+                  ) : (
+                    visibleFolderItems.map((folder) => {
+                      const draftVal = folderDraftsAr[folder.key] ?? folder.currentTitleAr;
+                      const trimmedDraft = draftVal.trim();
+                      const draftLen = trimmedDraft.length;
+                      const draftIsLong = draftLen > FOLDER_SIDEBAR_MAX_CHARS;
+                      const isDirty = trimmedDraft.length > 0 && trimmedDraft !== folder.currentTitleAr;
+                      const isSaving = savingFolderKey === folder.key;
+
+                      return (
+                        <div
+                          key={folder.key}
+                          className={`rounded-xl border p-3 flex flex-col gap-2 ${
+                            folder.isLong
+                              ? 'bg-amber-50/30 border-amber-200'
+                              : 'bg-slate-50/60 border-slate-200'
+                          }`}
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span
+                                className={`px-2 py-0.5 rounded text-[10px] font-black ${
+                                  folder.isCurated
+                                    ? 'bg-slate-800 text-white'
+                                    : 'bg-orange-100 text-orange-900 border border-orange-200'
+                                }`}
+                              >
+                                {folder.isCurated
+                                  ? isAr
+                                    ? 'مجلد رئيسي'
+                                    : 'Ana Klasör'
+                                  : isAr
+                                    ? 'قسم فرعي مخصص'
+                                    : 'Özel Alt Kategori'}
+                              </span>
+                              <span
+                                className={`px-2 py-0.5 rounded text-[10px] font-black flex items-center gap-1 border ${
+                                  folder.isCurated
+                                    ? 'bg-emerald-100 text-emerald-900 border-emerald-300'
+                                    : 'bg-slate-100 text-slate-700 border-slate-300'
+                                }`}
+                                title={
+                                  folder.isCurated
+                                    ? isAr
+                                      ? 'هذا المجلد ظاهر للزبون في القائمة الجانبية للمتجر وكذلك في الجدول.'
+                                      : 'Müşteri yan menüsünde görünür.'
+                                    : isAr
+                                      ? 'هذا الاسم مخزّن لك وفي الجدول فقط (عمود الشجرة والمجلد) ولا يظهر كمجلد منفصل في القائمة الجانبية للزبون.'
+                                      : 'Sadece yönetim tablosunda (iç sınıflandırma) yer alır.'
+                                }
+                              >
+                                <i
+                                  className={`fas ${
+                                    folder.isCurated ? 'fa-eye text-emerald-700' : 'fa-table text-slate-500'
+                                  } text-[9px]`}
+                                ></i>
+                                <span>
+                                  {folder.isCurated
+                                    ? isAr
+                                      ? 'ظاهر للزبون في القائمة'
+                                      : 'Müşteride Görünür'
+                                    : isAr
+                                      ? 'داخلي في الجدول فقط'
+                                      : 'Sadece Tabloda (İç)'}
+                                </span>
+                              </span>
+                              <span
+                                className={`px-2 py-0.5 rounded font-mono text-[10px] font-black ${
+                                  draftIsLong
+                                    ? 'bg-rose-100 text-rose-800 border border-rose-200'
+                                    : 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                                }`}
+                              >
+                                {draftLen} / {FOLDER_SIDEBAR_MAX_CHARS} {isAr ? 'حرف' : 'krk'}
+                              </span>
+                              <span className="text-[11px] font-bold text-slate-600">
+                                {folder.catLabelsAr.join(' • ')}
+                              </span>
+                              {folder.productCount > 0 && (
+                                <span className="px-2 py-0.5 rounded bg-white border border-slate-200 text-[10px] font-black text-slate-700">
+                                  {folder.productCount} {isAr ? 'منتج' : 'ürün'}
+                                </span>
+                              )}
+                            </div>
+
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => toggleSet(setExpandedFolderKeys, folder.key)}
+                                className={`h-7 px-2.5 rounded-lg text-[11px] font-black flex items-center gap-1.5 border transition cursor-pointer ${
+                                  expandedFolderKeys.has(folder.key)
+                                    ? 'bg-indigo-600 text-white border-indigo-600'
+                                    : 'bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border-indigo-200'
+                                }`}
+                              >
+                                <i className={`fas ${expandedFolderKeys.has(folder.key) ? 'fa-chevron-up' : 'fa-boxes-stacked'} text-[10px]`}></i>
+                                <span>
+                                  {expandedFolderKeys.has(folder.key)
+                                    ? isAr
+                                      ? 'إخفاء المنتجات'
+                                      : 'Gizle'
+                                    : isAr
+                                      ? `عرض المنتجات (${folder.productCount})`
+                                      : `Ürünleri Gör (${folder.productCount})`}
+                                </span>
+                              </button>
+
+                              <button
+                                type="button"
+                                disabled={!isDirty || isSaving}
+                                onClick={() => handleSaveFolderTitle(folder)}
+                                className={`h-7 px-3 rounded-lg text-[11px] font-black flex items-center gap-1.5 shrink-0 ${
+                                  isDirty && !isSaving
+                                    ? 'bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer'
+                                    : 'bg-slate-200 text-slate-500 cursor-not-allowed'
+                                }`}
+                              >
+                                {isSaving ? (
+                                  <>
+                                    <i className="fas fa-spinner fa-spin text-[10px]"></i>
+                                    <span>{isAr ? 'جاري الحفظ...' : 'Kaydediliyor...'}</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <i className="fas fa-check text-[10px]"></i>
+                                    <span>{isAr ? 'حفظ الاسم' : 'Kaydet'}</span>
+                                  </>
+                                )}
+                              </button>
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-1 md:grid-cols-2 gap-2 items-center">
+                            <div className="space-y-1">
+                              <div className="flex items-center justify-between text-[10px] font-bold text-slate-500">
+                                <span>{isAr ? 'اكتب الاسم المناسب:' : 'Yeni ad:'}</span>
+                                {isDirty && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setFolderDraftsAr((prev) => {
+                                        const next = { ...prev };
+                                        delete next[folder.key];
+                                        return next;
+                                      })
+                                    }
+                                    className="text-slate-500 hover:text-slate-800 underline cursor-pointer"
+                                  >
+                                    {isAr ? 'تراجع' : 'Geri al'}
+                                  </button>
+                                )}
+                              </div>
+                              <input
+                                type="text"
+                                dir="rtl"
+                                value={draftVal}
+                                onChange={(e) =>
+                                  setFolderDraftsAr((prev) => ({
+                                    ...prev,
+                                    [folder.key]: e.target.value,
+                                  }))
+                                }
+                                placeholder={folder.currentTitleAr}
+                                className={`w-full px-2.5 py-1.5 rounded-lg bg-white border text-xs font-black text-slate-900 focus:outline-hidden ${
+                                  draftIsLong
+                                    ? 'border-amber-300 focus:border-amber-600'
+                                    : 'border-emerald-300 focus:border-emerald-600'
+                                }`}
+                              />
+                              {draftIsLong && (
+                                <div className="text-[10px] font-bold text-rose-700">
+                                  {isAr
+                                    ? `سيتم قصّه في القائمة الجانبية (زيادة ${draftLen - FOLDER_SIDEBAR_MAX_CHARS} حرفاً).`
+                                    : `Yan menüde kesilebilir (+${draftLen - FOLDER_SIDEBAR_MAX_CHARS} karakter).`}
+                                </div>
+                              )}
+                            </div>
+
+                            {/* Live Sidebar Preview */}
+                            <div className="space-y-1">
+                              <div className="text-[10px] font-bold text-slate-500">
+                                {isAr ? 'معاينة الشكل في القائمة الجانبية:' : 'Yan menü önizlemesi:'}
+                              </div>
+                              <div className="flex items-center">
+                                <div className="w-full max-w-[240px] flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-white border border-orange-200/80 shadow-2xs">
+                                  <div className="flex items-center gap-2 min-w-0">
+                                    <i className={`fas ${folder.icon} text-orange-500 text-[11px] shrink-0`}></i>
+                                    <span className="text-[11px] font-extrabold text-slate-900 truncate">
+                                      {trimmedDraft || folder.currentTitleAr}
+                                    </span>
+                                  </div>
+                                  <span className="px-1.5 py-0.5 rounded-md bg-orange-50 text-orange-700 text-[10px] font-black shrink-0">
+                                    {folder.productCount}
+                                  </span>
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+
+                          {expandedFolderKeys.has(folder.key) && (
+                            <div className="mt-1 pt-2.5 border-t border-slate-200/80 space-y-2">
+                              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                                <span className="font-black text-indigo-900 flex items-center gap-1.5">
+                                  <i className="fas fa-circle-info text-indigo-600"></i>
+                                  {folder.isCurated
+                                    ? isAr
+                                      ? 'هذا عنوان المجلد في القائمة الجانبية (وليس اسم منتج)، وهذه هي المنتجات المعروضة بداخله للزبون:'
+                                      : 'Bu klasör adının altında müşteriye gösterilen ürünler:'
+                                    : isAr
+                                      ? 'المنتجات المرتبطة بهذا التصنيف الداخلي في الجدول:'
+                                      : 'Bu iç sınıflandırmaya bağlı ürünler:'}
+                                </span>
+                                {folder.currentTitleTr && folder.currentTitleTr !== folder.currentTitleAr && (
+                                  <span dir="ltr" className="text-[10px] font-mono font-bold text-slate-500 bg-white px-2 py-0.5 rounded border border-slate-200">
+                                    TR: {folder.currentTitleTr}
+                                  </span>
+                                )}
+                              </div>
+
+                              {folder.folderProducts.length === 0 ? (
+                                <div className="p-3 rounded-lg bg-white border border-slate-200 text-xs font-bold text-slate-500 text-center">
+                                  {isAr
+                                    ? 'لا توجد منتجات مرتبطة بهذا المجلد حالياً (عدد المنتجات 0 — هذا مجلد مجمّع في القائمة فقط).'
+                                    : 'Bu klasörde şu an ürün yok.'}
+                                </div>
+                              ) : (
+                                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 max-h-64 overflow-y-auto custom-scrollbar p-0.5">
+                                  {folder.folderProducts.map((fp) => {
+                                    const fpVariants = Array.isArray(fp.variants) ? fp.variants.length : 0;
+                                    const fpSku = String(fp.sku || fp.id || '').trim();
+                                    return (
+                                      <div
+                                        key={fp.id}
+                                        className="flex items-center gap-2.5 p-2 rounded-xl bg-white border border-slate-200 shadow-2xs"
+                                      >
+                                        <div className="w-11 h-11 rounded-lg bg-slate-100 border border-slate-200 overflow-hidden shrink-0 flex items-center justify-center">
+                                          {fp.image ? (
+                                            <img
+                                              src={fp.image}
+                                              alt={fp.nameAr || fpSku}
+                                              loading="lazy"
+                                              className="w-full h-full object-cover"
+                                            />
+                                          ) : (
+                                            <i className="fas fa-box-open text-slate-400 text-sm"></i>
+                                          )}
+                                        </div>
+                                        <div className="min-w-0 flex-1 space-y-0.5">
+                                          <div
+                                            className="text-[11px] font-black text-slate-900 truncate"
+                                            title={fp.nameAr || fp.nameTr}
+                                          >
+                                            {fp.nameAr ? renderWithLtrUnits(fp.nameAr) : fp.nameTr || fpSku}
+                                          </div>
+                                          <div className="flex items-center gap-1.5 flex-wrap text-[10px]">
+                                            <span className="px-1.5 py-0.2 rounded bg-slate-900 text-white font-mono font-bold">
+                                              {fpSku}
+                                            </span>
+                                            {Number(fp.price || 0) > 0 && (
+                                              <span className="font-black text-emerald-700" dir="ltr">
+                                                {fp.price} TL
+                                              </span>
+                                            )}
+                                            {fpVariants > 0 && (
+                                              <span className="px-1.5 py-0.2 rounded bg-indigo-50 text-indigo-800 font-bold border border-indigo-200">
+                                                {fpVariants} {isAr ? 'خيارات' : 'seçenek'}
+                                              </span>
+                                            )}
+                                          </div>
+                                        </div>
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            onClose();
+                                            onJumpToProductRow(fp.id, 'nameAr');
+                                          }}
+                                          title={isAr ? 'الانتقال لهذا المنتج في الجدول' : 'Tabloda göster'}
+                                          className="h-7 px-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-black shrink-0 cursor-pointer flex items-center gap-1"
+                                        >
+                                          <i className="fas fa-arrow-up-right-from-square text-[9px]"></i>
+                                          <span>{isAr ? 'بالجدول' : 'Git'}</span>
+                                        </button>
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+
+              {/* Section 2: Long Product Names (> 75 chars) */}
+              <div className="bg-white p-3.5 rounded-xl border border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-xs sm:text-sm font-black text-slate-900">
+                    {isAr
+                      ? `أسماء المنتجات الطويلة للمراجعة (أكثر من 75 حرفاً — ${visibleLongNameItems.length} منتج)`
+                      : `Uzun Ürün İsimleri (${visibleLongNameItems.length})`}
+                  </h3>
+                  <p className="text-[11px] text-slate-600 mt-0.5">
+                    {isAr
+                      ? 'لن يتغير أي اسم طويل تلقائياً؛ يمكنك قبول المختصر أو تعديله أو رفضه لكل منتج.'
+                      : 'Uzun isimler otomatik değiştirilmez.'}
+                  </p>
+                </div>
               </div>
 
               <div className="space-y-2">

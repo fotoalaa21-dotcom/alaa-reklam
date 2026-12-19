@@ -1902,13 +1902,13 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
         lang={lang}
         title={
           isAr
-            ? `${product.nameAr} - طباعة مخصصة`
+            ? `${getProductName(product, 'ar')} - طباعة مخصصة`
             : lang === 'en'
-              ? `${product.nameEn || product.nameTr} - Custom Printing`
-              : `${product.nameTr} - Özel Baskı`
+              ? `${getProductName(product, 'en')} - Custom Printing`
+              : `${getProductName(product, 'tr')} - Özel Baskı`
         }
-        description={resolvedDesc || (isAr ? (product.descAr || product.nameAr) : lang === 'en' ? (product.descEn || product.descTr || product.nameTr) : (product.descTr || product.nameTr))}
-        keywords={product.keywords || (isAr ? product.nameAr : product.nameTr)}
+        description={resolvedDesc || (isAr ? (product.descAr || getProductName(product, 'ar')) : lang === 'en' ? (product.descEn || product.descTr || getProductName(product, 'en')) : (product.descTr || getProductName(product, 'tr')))}
+        keywords={product.keywords || getProductName(product, lang)}
         image={getProductDefaultImage(product)}
         type="product"
         price={finalItemPrice || undefined}
@@ -2330,7 +2330,7 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
                 undefined,
                 NO_IMAGE_PLACEHOLDER_SVG
               )} 
-              alt={isAr ? (selectedVariant?.nameAr ? `${product.nameAr} - ${selectedVariant.nameAr}` : product.nameAr) : product.nameTr} 
+              alt={isAr ? (selectedVariant?.nameAr ? `${getProductName(product, 'ar')} - ${selectedVariant.nameAr}` : getProductName(product, 'ar')) : getProductName(product, lang)} 
               referrerPolicy="no-referrer"
               className="w-full h-full object-cover object-center block group-hover:scale-105 transition duration-300 pointer-events-none" loading="lazy" decoding="async" width={800} height={800}/>
 
@@ -5384,7 +5384,7 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
                     {isAr ? 'تحميل قوالب التصميم الجاهزة للطباعة' : 'Baskı Tasarım Şablonları İndir'}
                   </h3>
                   <p className="text-[11px] text-slate-400 font-bold truncate max-w-[260px]">
-                    {isAr ? `قوالب مقاسات وهوامش قص معتمدة: ${product.nameAr}` : `Ölçü ve kesim payı onaylı şablonlar: ${product.nameTr}`}
+                    {isAr ? `قوالب مقاسات وهوامش قص معتمدة: ${getProductName(product, 'ar')}` : `Ölçü ve kesim payı onaylı şablonlar: ${getProductName(product, lang)}`}
                   </p>
                 </div>
               </div>

@@ -450,7 +450,7 @@ export const TrendyolProductDetailsSection: React.FC<TrendyolProductDetailsSecti
                 {formatUnitsLtr(
                   tr3(
                     `استفسار عن مقاسات وخامات المنتج: ${product.nameAr} - آلية التطبيق والتثبيت؟`,
-                    `${product.nameTr} Ebat ve Montaj Sorusu`,
+                    `${getProductName(product, 'tr')} Ebat ve Montaj Sorusu`,
                     `${getProductName(product, 'en')} — Sizing, Material & Installation Question`
                   )
                 )}

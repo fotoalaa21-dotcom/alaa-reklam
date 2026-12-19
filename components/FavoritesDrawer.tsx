@@ -3,6 +3,7 @@ import { Lang } from '../types';
 import { PRODUCTS_DB } from '../constants';
 import { useCurrency } from '../CurrencyContext';
 import { getProductDefaultImage } from '../utils/productImageHelper';
+import { getProductName } from '../translations';
 
 interface FavoritesDrawerProps {
   isOpen: boolean;
@@ -88,7 +89,7 @@ const FavoritesDrawer: React.FC<FavoritesDrawerProps> = ({ isOpen, onClose, favo
             ) : (
                 <div className="space-y-3">
                     {favoriteProducts.map((product) => {
-                        const prodTitle = isAr ? product.nameAr : product.nameTr;
+                        const prodTitle = getProductName(product, lang);
                         const prodDesc = isAr ? product.descAr : product.descTr;
                         return (
                             <div key={product.id} onClick={() => { onClose(); onOpenModal(product); }} className="flex gap-3.5 bg-zinc-50/70 p-3.5 rounded-xl border border-zinc-200/80 relative group cursor-pointer hover:border-zinc-300 hover:bg-white transition-colors">

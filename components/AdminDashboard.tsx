@@ -5401,16 +5401,16 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
 
               {/* Search & Filters Row */}
               <div className="bg-white border border-slate-200/90 rounded-2xl p-4 flex flex-col md:flex-row gap-4 justify-between items-center shadow-xs">
-                <div className="relative w-full md:w-96">
-                  <span className="absolute inset-y-0 right-3 flex items-center text-slate-400">
-                    <i className="fas fa-search"></i>
+                <div className="relative w-full md:w-80 lg:w-96 shrink-0">
+                  <span className="absolute inset-y-0 start-3.5 flex items-center text-slate-400 pointer-events-none">
+                    <i className="fas fa-search text-xs"></i>
                   </span>
                   <input 
                     type="text"
                     placeholder={lang === 'ar' ? 'ابحث باسم الزبون، رقم الطلب، أو الهاتف...' : 'Müşteri adı, sipariş no veya telefon ara...'}
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    className="w-full text-xs pe-10 ps-4 py-3 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 transition-all"
+                    className="w-full text-xs ps-10 pe-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 transition-all"
                   />
                 </div>
 

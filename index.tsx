@@ -7,6 +7,12 @@ import GlobalErrorBoundary from './components/GlobalErrorBoundary';
 import { CurrencyProvider } from './CurrencyContext';
 import { SiteConfigProvider } from './SiteConfigContext';
 import { initWebVitalsReporter } from './utils/webVitalsReporter';
+import '@fontsource/cairo/400.css';
+import '@fontsource/cairo/500.css';
+import '@fontsource/cairo/600.css';
+import '@fontsource/cairo/700.css';
+import '@fontsource/cairo/800.css';
+import '@fortawesome/fontawesome-free/css/all.min.css';
 import './index.css';
 
 initWebVitalsReporter();

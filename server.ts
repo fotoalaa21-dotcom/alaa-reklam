@@ -823,6 +823,7 @@ async function startServer() {
     filter: (req, res) => {
       if (req.headers['x-no-compression']) return false;
       if (req.path.startsWith('/api/cloudinary/upload')) return false;
+      if (req.path === '/api/ai-chat/stream') return false;
       if (res.getHeader('Content-Encoding') === 'br') return false;
       return compression.filter(req, res);
     }
@@ -1233,6 +1234,7 @@ async function startServer() {
     '/api/create-order',
     '/api/subsites/sync-order',
     '/api/ai-chat',
+    '/api/ai-chat/stream',
     '/api/auto-translate-cms',
     '/api/ai/enhance-cms-text',
     '/api/notify-review-pending',

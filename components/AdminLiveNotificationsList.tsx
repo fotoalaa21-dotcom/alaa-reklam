@@ -349,8 +349,8 @@ export const AdminLiveNotificationsList: React.FC<AdminLiveNotificationsListProp
           </div>
 
           {/* Search Input */}
-          <div className="relative w-full sm:w-64">
-            <i className="fas fa-search absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-xs"></i>
+          <div className="relative w-full sm:w-64 shrink-0">
+            <i className="fas fa-search absolute start-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-xs pointer-events-none"></i>
             <input
               type="text"
               value={searchQuery}

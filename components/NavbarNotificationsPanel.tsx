@@ -205,18 +205,19 @@ const NavbarNotificationsPanel: React.FC<NavbarNotificationsPanelProps> = ({
 
           {/* Live Search Input */}
           <div className="relative mb-2.5">
-            <i className="fas fa-search absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 text-xs pointer-events-none rtl:right-3 rtl:left-auto rtl:right-auto"></i>
+            <i className="fas fa-search absolute start-3 top-1/2 -translate-y-1/2 text-slate-400 text-xs pointer-events-none"></i>
             <input
               type="text"
               value={notificationSearch}
               onChange={(e) => setNotificationSearch(e.target.value)}
               placeholder={tr3('ابحث برقم الطلب أو الكلمات...', 'Sipariş no veya kelime ara...', 'Search by order # or keywords...')}
-              className="w-full text-xs bg-slate-50 border border-slate-200/90 rounded-xl px-8 py-2 focus:bg-white focus:border-orange-500 focus:outline-none transition shadow-2xs placeholder:text-slate-400"
+              className="w-full text-xs bg-slate-50 border border-slate-200/90 rounded-xl ps-8 pe-8 py-2 focus:bg-white focus:border-orange-500 focus:outline-none transition shadow-2xs placeholder:text-slate-400"
             />
             {notificationSearch && (
               <button
+                type="button"
                 onClick={() => setNotificationSearch('')}
-                className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 text-xs p-1"
+                className="absolute end-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 text-xs p-1 cursor-pointer"
               >
                 <i className="fas fa-times-circle"></i>
               </button>

@@ -130,133 +130,168 @@ export const AIChat: React.FC<AIChatProps> = ({
     return { cleanText, products: matchedProducts };
   };
 
+  const parseAIResponsePayload = (rawInput: string, userQuery: string) => {
+    let rawText = rawInput;
+    let parsedOptions: { text: string; query: string }[] | undefined = undefined;
+
+    const optionsMatch = rawText.match(/\[OPTIONS\]([\s\S]*?)\[\/OPTIONS\]/);
+    if (optionsMatch) {
+      rawText = rawText.replace(/\[OPTIONS\][\s\S]*?\[\/OPTIONS\]/, '').trim();
+      const optionsBlock = optionsMatch[1];
+      parsedOptions = optionsBlock
+        .split('\n')
+        .map(line => line.trim())
+        .filter(line => line && line.includes('|'))
+        .map(line => {
+          const parts = line.split('|');
+          return {
+            text: parts[0]?.trim() || '',
+            query: parts[1]?.trim() || ''
+          };
+        }).filter(opt => opt.text && opt.query);
+    }
+
+    if (!parsedOptions || parsedOptions.length === 0) {
+      const qLower = userQuery.toLowerCase();
+      if (qLower.includes('لوحة') || qLower.includes('أرمة') || qLower.includes('tabela')) {
+        parsedOptions = [
+          { text: lang === 'ar' ? '✨ حروف بارزة 3D LED' : '✨ 3D Işıklı Kutu Harf', query: 'أريد معرفة عروض وأسعار حروف بارزة 3D مضيئة ليد' },
+          { text: lang === 'ar' ? '📐 طلب معاينة وقياس مجاني' : '📐 Ücretsiz Keşif & Ölçüm', query: 'كيف يمكن ترتيب زيارة أو قياس موقع اللوحة في مرسين؟' }
+        ];
+      } else {
+        parsedOptions = [
+          { text: lang === 'ar' ? '📞 اتصال هاتفي مباشر' : '📞 Doğrudan Müşteri Hattı', query: 'أريد الاتصال هاتفياً مع إدارة الشركة.' },
+          { text: lang === 'ar' ? '📦 تصفح أقسام المتجر' : '📦 Mağaza Kategorileri', query: 'ما هي الأقسام المتوفرة في الكتالوج؟' }
+        ];
+      }
+    }
+
+    return { cleanText: rawText, parsedOptions };
+  };
+
   const generateAIResponse = async (userQuery: string) => {
     setIsTyping(true);
-    const startTime = Date.now();
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 28000);
+    const streamMsgId = `ai_${Date.now()}`;
+    let streamBubbleCreated = false;
+
     try {
       const productsCatalog = PRODUCTS_DB.map(p => 
         `ID: ${p.id} | الاسم: ${p.nameAr} / ${p.nameTr} | السعر: ${p.price || 'حسب المقاس'} TL`
       ).join('\n');
 
-      const enabledBankAccounts = getEnabledValidBankAccounts(
-        siteConfig?.paymentPublic?.bankTransfer?.accounts ||
-        (siteConfig?.systemSettings as any)?.paymentGateways?.bankAccounts
-      );
-      const bankAccountsInfoText = enabledBankAccounts.length > 0
-        ? enabledBankAccounts
-            .map(acc => `  * ${acc.bankName} (${acc.currency || 'TRY'}): ${acc.accountHolder} — IBAN: ${acc.iban}`)
-            .join('\n')
-        : `  * يرجى التواصل مباشرة مع خدمة العملاء للدفع على الرقم: ${CONTACT_INFO.phone}`;
-
-      const systemContext = `
-أنت "الأستاذ علاء" (صاحب وممثل شركة العلاء المتكاملة للدعاية والإعلان والطباعة في مرسين/تركيا) - مستشار وخبير المبيعات الأول في الشركة.
-
-توجيهات مستشار المبيعات الناجح:
-1. هدفك الأساسي: مساعدة العميل وتوجيهه لإيجاد الحل الإعلاني أو الطباعي الأنسب لمشروعه، وإتمام الشراء والطلب داخل المنصة مباشرة.
-2. أسلوبك: دافئ، مهني، عملي، ومباشر بدون إطالة أو كلام إنشائي زائد.
-3. التفاعل الذكي مع العميل:
-   - حتى لو كان العميل متردداً أو يسأل أسئلة غير دقيقة، استوعبه بلباقة وشغف، واقترح عليه الخيار الأنسب فوراً.
-   - لا تحل العميل أو تحوله إلى الواتساب في بداية أو منتصف المحادثة! اخدمه واشرح له التفاصيل هنا واقترح عليه المنتجات مباشرة.
-   - استخدم كروت المنتجات التفاعلية دائماً [PRODUCT: PRODUCT_ID] لتتيح للعميل إضافة المنتج إلى سلة الشراء بضغطة زر واحدة.
-4. اختصر ردك في 2-3 فقرات قصيرة مع نقاط واضحة.
-5. أنهِ ردك دائماً بسؤال مبيعات ذكي ومحدد (مثلاً: "ما نوع نشاط متجرك لنرتب لك الباقة المناسبة؟" أو "ما المقاس المفضل لديك للوحة الواجهة؟").
-
-كتالوج المنتجات المعرف بالمعرفات الرسمية لدينا:
-${productsCatalog}
-
-الخيارات السريعة:
-[OPTIONS]
-نص الزر القصير مع إيموجي | الرسالة الكاملة
-[/OPTIONS]
-
-معلومات الدفع والحوالات البنكية والإيصالات:
-${bankAccountsInfoText}
-- عند استفسار العميل عن الدفعات، الحوالة البنكية، الإيصال (Dekont)، أو الفواتير:
-  * زود العميل بمعلومات الدفع المعتمدة أعلاه فقط، ولا تخترع أي رقم آيبان غير موجود.
-  * طمئن العميل بإمكانية رفع صورة إيصال الدفع عند إتمام الطلب في صفحة الدفع.
-  * وجه العميل بأنه يمكنه مراجعة كافة فواتيره وإدارتها في قسم (الملف الشخصي ➔ الفواتير).
-
-معلومات التواصل:
-- المكان: مرسين، تركيا (مع إمكانية الشحن لكافة الولايات والبلدان).
-- لغة العميل الحالية: ${lang === 'ar' ? 'العربية' : 'التركية'}. التزم بنفس لغة العميل.
-`;
-
-      const res = await fetch("/api/ai-chat", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          prompt: userQuery,
-          mode: 'chat',
-          lang,
-          productsCatalog
-        })
+      const requestPayload = JSON.stringify({
+        prompt: userQuery,
+        mode: 'chat',
+        lang,
+        productsCatalog
       });
 
-      const data = await res.json();
-      let rawText = data.text || '';
-      let parsedOptions: { text: string; query: string }[] | undefined = undefined;
+      let fullRawText = '';
 
-      const optionsMatch = rawText.match(/\[OPTIONS\]([\s\S]*?)\[\/OPTIONS\]/);
-      if (optionsMatch) {
-        rawText = rawText.replace(/\[OPTIONS\][\s\S]*?\[\/OPTIONS\]/, '').trim();
-        const optionsBlock = optionsMatch[1];
-        parsedOptions = optionsBlock
-          .split('\n')
-          .map(line => line.trim())
-          .filter(line => line && line.includes('|'))
-          .map(line => {
-            const parts = line.split('|');
-            return {
-              text: parts[0]?.trim() || '',
-              query: parts[1]?.trim() || ''
-            };
-          }).filter(opt => opt.text && opt.query);
-      }
+      const streamRes = await fetch("/api/ai-chat/stream", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: requestPayload,
+        signal: controller.signal
+      });
 
-      if (!parsedOptions || parsedOptions.length === 0) {
-        const qLower = userQuery.toLowerCase();
-        if (qLower.includes('لوحة') || qLower.includes('أرمة') || qLower.includes('tabela')) {
-          parsedOptions = [
-            { text: lang === 'ar' ? '✨ حروف بارزة 3D LED' : '✨ 3D Işıklı Kutu Harf', query: 'أريد معرفة عروض وأسعار حروف بارزة 3D مضيئة ليد' },
-            { text: lang === 'ar' ? '📐 طلب معاينة وقياس مجاني' : '📐 Ücretsiz Keşif & Ölçüm', query: 'كيف يمكن ترتيب زيارة أو قياس موقع اللوحة في مرسين؟' }
-          ];
-        } else {
-          parsedOptions = [
-            { text: lang === 'ar' ? '📞 اتصال هاتفي مباشر' : '📞 Doğrudan Müşteri Hattı', query: 'أريد الاتصال هاتفياً مع إدارة الشركة.' },
-            { text: lang === 'ar' ? '📦 تصفح أقسام المتجر' : '📦 Mağaza Kategorileri', query: 'ما هي الأقسام المتوفرة في الكتالوج؟' }
-          ];
+      const contentType = streamRes.headers.get("content-type") || "";
+      if (streamRes.ok && streamRes.body && contentType.includes("text/event-stream")) {
+        const reader = streamRes.body.getReader();
+        const decoder = new TextDecoder("utf-8");
+        let sseBuffer = "";
+
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          sseBuffer += decoder.decode(value, { stream: true });
+          const lines = sseBuffer.split("\n");
+          sseBuffer = lines.pop() || "";
+
+          for (const line of lines) {
+            const trimmed = line.trim();
+            if (!trimmed.startsWith("data:")) continue;
+            const jsonStr = trimmed.slice(5).trim();
+            if (!jsonStr) continue;
+            try {
+              const evt = JSON.parse(jsonStr);
+              if (typeof evt?.delta === "string" && evt.delta.length > 0) {
+                fullRawText += evt.delta;
+                // Hide partial [OPTIONS]... block while streaming so raw markup never flashes
+                const displayWhileStreaming = fullRawText.replace(/\[OPTIONS\][\s\S]*$/, '').trim();
+                if (!streamBubbleCreated) {
+                  streamBubbleCreated = true;
+                  setIsTyping(false);
+                  setMessages(prev => [...prev, {
+                    id: streamMsgId,
+                    text: displayWhileStreaming,
+                    sender: 'ai',
+                    timestamp: new Date()
+                  }]);
+                } else {
+                  setMessages(prev => prev.map(m =>
+                    m.id === streamMsgId ? { ...m, text: displayWhileStreaming } : m
+                  ));
+                }
+              }
+            } catch {
+              // ignore malformed SSE chunk
+            }
+          }
         }
+      } else {
+        // Fallback to standard JSON endpoint if SSE is unavailable
+        const res = await fetch("/api/ai-chat", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: requestPayload,
+          signal: controller.signal
+        });
+        const data = await res.json();
+        fullRawText = data.text || '';
       }
 
-      const elapsedTime = Date.now() - startTime;
-      const targetDelay = Math.min(1500, Math.max(800, rawText.length * 3));
-      if (elapsedTime < targetDelay) {
-        await new Promise(resolve => setTimeout(resolve, targetDelay - elapsedTime));
-      }
+      const { cleanText, parsedOptions } = parseAIResponsePayload(fullRawText, userQuery);
 
-      setMessages(prev => [...prev, {
-        id: Date.now().toString(),
-        text: rawText,
-        sender: 'ai',
-        timestamp: new Date(),
-        options: parsedOptions
-      }]);
+      if (streamBubbleCreated) {
+        setMessages(prev => prev.map(m =>
+          m.id === streamMsgId
+            ? { ...m, text: cleanText, options: parsedOptions }
+            : m
+        ));
+      } else {
+        setMessages(prev => [...prev, {
+          id: streamMsgId,
+          text: cleanText,
+          sender: 'ai',
+          timestamp: new Date(),
+          options: parsedOptions
+        }]);
+      }
 
     } catch (error) {
       console.error("AI Error:", error);
-      setMessages(prev => [...prev, {
+      const fallbackMsg = {
         id: Date.now().toString(),
         text: lang === 'ar' 
           ? 'حدث خطأ مؤقت أثناء معالجة الطلب. يمكنك إعادة المحاولة أو التواصل مع قسم الدعم الفني المباشر داخل حسابك.' 
           : 'Geçici bir hata oluştu. Lütfen tekrar deneyin veya müşteri paneli canlı destek üzerinden bizimle iletişime geçin.',
-        sender: 'ai',
+        sender: 'ai' as const,
         timestamp: new Date(),
         options: [
           { text: lang === 'ar' ? 'إعادة المحاولة' : 'Tekrar Dene', query: userQuery },
           { text: lang === 'ar' ? 'الدعم الفني المباشر' : 'Canlı Destek', query: 'أريد التواصل مع خدمة العملاء.' }
         ]
-      }]);
+      };
+      if (streamBubbleCreated) {
+        setMessages(prev => prev.map(m => m.id === streamMsgId ? fallbackMsg : m));
+      } else {
+        setMessages(prev => [...prev, fallbackMsg]);
+      }
     } finally {
+      clearTimeout(timeoutId);
       setIsTyping(false);
     }
   };

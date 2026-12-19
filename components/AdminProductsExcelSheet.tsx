@@ -1,6 +1,7 @@
 import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import { Product, Variant, Lang } from '../types';
 import { CATEGORIES, OFFICIAL_UMBRELLAS, PRODUCTS_DB } from '../constants';
+import { triggerActionPopup } from '../utils/actionPopup';
 import {
   EXCEL_COLUMNS,
   inferCategoryIdFromSubCat,
@@ -978,6 +979,25 @@ export const AdminProductsExcelSheet: React.FC<AdminProductsExcelSheetProps> = R
   const [categoriesTick, setCategoriesTick] = useState<number>(0);
   const [isSyncingSheetTreeWithAI, setIsSyncingSheetTreeWithAI] = useState<boolean>(false);
   const [sheetOpProgress, setSheetOpProgress] = useState<OperationProgressState | null>(null);
+
+  // Confirm to the user in the center of the screen once Excel sheet finishes mounting (no click required)
+  const didAnnounceReadyRef = useRef<boolean>(false);
+  useEffect(() => {
+    if (didAnnounceReadyRef.current) return;
+    didAnnounceReadyRef.current = true;
+    const t = window.setTimeout(() => {
+      triggerActionPopup({
+        id: Date.now(),
+        category: 'success',
+        title: lang === 'ar' ? 'تم فتح جدول الإكسل' : 'Excel tablosu açıldı',
+        message: lang === 'ar'
+          ? `${products.length} منتج جاهز للتعديل الآن.`
+          : `${products.length} ürün düzenlemeye hazır.`,
+        autoDismissMs: 1700,
+      });
+    }, 80);
+    return () => window.clearTimeout(t);
+  }, []);
 
   // Re-evaluate category folders & audit whenever dynamic categories update
   useEffect(() => {
@@ -4267,6 +4287,15 @@ export const AdminProductsExcelSheet: React.FC<AdminProductsExcelSheetProps> = R
             total: Math.max(1, toSaveBatch.length),
             percent: 100,
           });
+          triggerActionPopup({
+            id: Date.now(),
+            category: 'save',
+            title: lang === 'ar' ? 'تم الحفظ بنجاح' : 'Kaydedildi',
+            message: lang === 'ar'
+              ? `تم حفظ ${toSaveBatch.length} منتج${deletedProductIds.length > 0 ? ` وحذف ${deletedProductIds.length}` : ''} ومزامنتها مع المتجر.`
+              : `${toSaveBatch.length} ürün kaydedildi ve senkronize edildi.`,
+            autoDismissMs: 2400,
+          });
         }
 
         if (!silent) {
@@ -4282,6 +4311,13 @@ export const AdminProductsExcelSheet: React.FC<AdminProductsExcelSheetProps> = R
           status: 'error',
           title: lang === 'ar' ? 'تعذر حفظ التعديلات في قاعدة البيانات' : 'Değişiklikler kaydedilemedi',
           detail: err?.message || '',
+        });
+        triggerActionPopup({
+          id: Date.now(),
+          category: 'error',
+          title: lang === 'ar' ? 'تعذر الحفظ' : 'Kaydedilemedi',
+          message: err?.message || (lang === 'ar' ? 'حدث خطأ أثناء الحفظ.' : 'Kayıt hatası.'),
+          autoDismissMs: 3200,
         });
         showToast(
           lang === 'ar'
@@ -5061,7 +5097,7 @@ export const AdminProductsExcelSheet: React.FC<AdminProductsExcelSheetProps> = R
         </div>
       )}
 
-      {/* Live Batch Save / AI Progress Strip */}
+      {/* Live Batch Save / AI Progress Strip + Centered Non-Blocking Overlay While Running */}
       {sheetOpProgress && (
         <div className="bg-slate-50 border-b border-slate-200 px-3 py-2">
           <OperationProgressBar
@@ -5070,6 +5106,21 @@ export const AdminProductsExcelSheet: React.FC<AdminProductsExcelSheetProps> = R
             compact
             onDismiss={() => setSheetOpProgress(null)}
           />
+        </div>
+      )}
+      {sheetOpProgress?.status === 'running' && (
+        <div
+          dir={lang === 'ar' ? 'rtl' : 'ltr'}
+          className="fixed inset-0 z-[1000045] pointer-events-none flex items-center justify-center p-4"
+          role="status"
+          aria-live="polite"
+        >
+          <div className="bg-white/98 backdrop-blur-sm border border-slate-200 rounded-2xl shadow-[0_20px_50px_-12px_rgba(15,23,42,0.28)] p-5 w-full max-w-md space-y-2 animate-toast-center">
+            <OperationProgressBar
+              state={sheetOpProgress}
+              lang={lang}
+            />
+          </div>
         </div>
       )}
 
@@ -5099,14 +5150,13 @@ export const AdminProductsExcelSheet: React.FC<AdminProductsExcelSheetProps> = R
           className="flex-1 h-7 px-2.5 bg-slate-50/70 focus:bg-white border border-slate-200 focus:border-blue-500 rounded-md text-xs font-medium text-slate-800 focus:outline-hidden disabled:opacity-50"
         />
         <div className="relative shrink-0">
-          <i className="fas fa-search absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 text-[10px]"></i>
+          <i className="fas fa-search absolute start-2.5 top-1/2 -translate-y-1/2 text-slate-400 text-[10px] pointer-events-none"></i>
           <input
-            dir="auto"
             type="text"
             value={localSearch}
             onChange={(e) => setLocalSearch(e.target.value)}
             placeholder={lang === 'ar' ? 'بحث سريع...' : 'Hızlı ara...'}
-            className="h-7 w-36 sm:w-44 pe-7 ps-2 bg-slate-50 border border-slate-200 rounded-md text-[11px] font-semibold text-slate-800 focus:outline-hidden focus:bg-white focus:border-emerald-500"
+            className="h-7 w-36 sm:w-44 ps-7 pe-2 bg-slate-50 border border-slate-200 rounded-md text-[11px] font-semibold text-slate-800 focus:outline-hidden focus:bg-white focus:border-emerald-500"
           />
         </div>
       </div>
