@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React from 'react';
 import { Lang, Order, OrderStatus } from '../types';
 import { formatOrderId, formatOrderDate } from '../utils/orderUtils';
 import { escapeHtml } from '../utils/escapeHtml';
@@ -17,8 +17,6 @@ export const AdminProductionHub: React.FC<AdminProductionHubProps> = ({
   activeView 
 }) => {
   const isAr = lang === 'ar';
-  const [filterMachine, setFilterMachine] = useState<string>('all');
-  const [searchQuery, setSearchQuery] = useState<string>('');
 
   // Orders currently in production, review, or packaging
   const productionOrders = orders.filter(o => ['review', 'production', 'packaging'].includes(o.status));

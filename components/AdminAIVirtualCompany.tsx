@@ -39,6 +39,7 @@ import {
   WalkTeleportTarget,
 } from './VirtualOffice3D';
 import { TalkingHeadAvatarStage } from './TalkingHeadAvatarStage';
+import { AdminOfferSimulatorModal } from './AdminOfferSimulatorModal';
 import {
   HAIR_COLOR_PRESETS,
   AvatarHairStyle,
@@ -1378,13 +1379,6 @@ export const AdminAIVirtualCompany: React.FC<AdminAIVirtualCompanyProps> = ({
   const [speakingAgentId, setSpeakingAgentId] = useState<string | null>(null);
   const [speakingText, setSpeakingText] = useState('');
   const [speakingNonce, setSpeakingNonce] = useState(0);
-  const [ceoFacePhotoUrl, setCeoFacePhotoUrl] = useState<string>(() => {
-    try {
-      return localStorage.getItem('alaa_ceo_face_photo_v1') || '';
-    } catch {
-      return '';
-    }
-  });
   const [runningAgentId, setRunningAgentId] = useState<string | null>(null);
   const [autoPilotOrders, setAutoPilotOrders] = useState(true);
   const autoDispatchedOrdersRef = useRef<Set<string>>(new Set());
@@ -1396,6 +1390,7 @@ export const AdminAIVirtualCompany: React.FC<AdminAIVirtualCompanyProps> = ({
   const [selectedEmployeeId, setSelectedEmployeeId] = useState<string | null>(null);
   const [employeeDrawerTab, setEmployeeDrawerTab] = useState<'chat' | 'work' | 'settings'>('chat');
   const [activeUtilityDrawer, setActiveUtilityDrawer] = useState<'materials' | 'chat' | 'proposals' | 'approvals' | 'roster' | null>(null);
+  const [isOfferSimulatorOpen, setIsOfferSimulatorOpen] = useState(false);
 
   // Walk Mode Mini-Map & Teleport State
   const [walkPos, setWalkPos] = useState<{ x: number; z: number; yaw: number }>({ x: 0, z: -2.2, yaw: 0 });
@@ -2744,6 +2739,16 @@ export const AdminAIVirtualCompany: React.FC<AdminAIVirtualCompanyProps> = ({
                 <i className="fas fa-columns" />
               </button>
             )}
+
+            <button
+              type="button"
+              onClick={() => setIsOfferSimulatorOpen(true)}
+              className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-orange-600 text-slate-200 hover:text-white text-[11px] font-bold transition whitespace-nowrap cursor-pointer border border-slate-700 hover:border-orange-500 flex items-center gap-1.5"
+              title={isAr ? 'مختبر العروض ونقطة التعادل (بدون استهلاك حصة)' : 'Teklif & Başabaş Simülatörü (Sıfır Kota)'}
+            >
+              <i className="fas fa-calculator" />
+              <span className="hidden md:inline">{isAr ? 'مختبر العروض والربح' : 'Teklif Simülatörü'}</span>
+            </button>
 
             <button
               type="button"
@@ -4419,6 +4424,12 @@ export const AdminAIVirtualCompany: React.FC<AdminAIVirtualCompanyProps> = ({
           </div>
         )}
       </div>
+
+      <AdminOfferSimulatorModal
+        lang={lang}
+        isOpen={isOfferSimulatorOpen}
+        onClose={() => setIsOfferSimulatorOpen(false)}
+      />
     </div>
   );
 };

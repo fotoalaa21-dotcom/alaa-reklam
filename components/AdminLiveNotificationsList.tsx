@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { Order, User, Lang, SupportMessage, Complaint, ContactMessage } from '../types';
-import { buildAdminNotifications, AdminNotification } from '../utils/adminNotificationBuilder';
+import { buildAdminNotifications } from '../utils/adminNotificationBuilder';
 import { useAdminInbox } from '../context/AdminInboxContext';
 import {
   listenToReviewReports,
@@ -84,7 +84,7 @@ export const AdminLiveNotificationsList: React.FC<AdminLiveNotificationsListProp
   const effectiveReadIds = inbox.readIds;
 
   // Build unified list from single source of truth
-  const { notifications, unreadCount, countsByType, unreadCountsByType } = useMemo(() => {
+  const { notifications, unreadCount, countsByType } = useMemo(() => {
     return buildAdminNotifications({
       orders,
       users,

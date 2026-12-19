@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
-import { Lang, Employee, EmployeeRole, AdminRole } from '../types';
+import { Lang, Employee, EmployeeRole } from '../types';
 import { CONTACT_INFO } from '../constants';
-import { ALL_PERMISSIONS, AdminPermission } from '../utils/permissions';
+import { ALL_PERMISSIONS } from '../utils/permissions';
 import {
   listenToEmployees,
   saveEmployeeToFirestore,
@@ -66,7 +66,6 @@ const DEFAULT_EMPLOYEES: Employee[] = [
 export const AdminEmployeesRBAC: React.FC<AdminEmployeesRBACProps> = ({ lang, currentRole, onSwitchRole }) => {
   const isAr = lang === 'ar';
   const [employees, setEmployees] = useState<Employee[]>(DEFAULT_EMPLOYEES);
-  const [loading, setLoading] = useState<boolean>(true);
   const [editingEmployee, setEditingEmployee] = useState<Employee | null>(null);
   const [isModalOpen, setIsModalOpen] = useState<boolean>(false);
   const [saving, setSaving] = useState<boolean>(false);
@@ -105,7 +104,6 @@ export const AdminEmployeesRBAC: React.FC<AdminEmployeesRBACProps> = ({ lang, cu
     const unsub = listenToEmployees((list) => {
       const effectiveList = list && list.length > 0 ? list : DEFAULT_EMPLOYEES;
       setEmployees(effectiveList);
-      setLoading(false);
       void syncTelegramStaffToBackend(effectiveList);
     });
     return () => unsub();

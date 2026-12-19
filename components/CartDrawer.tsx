@@ -1,7 +1,7 @@
 
 import React, { useState, useEffect } from 'react';
-import { Lang, CartItem, Order, User, Product } from '../types';
-import { CONTACT_INFO, PRODUCTS_DB } from '../constants';
+import { Lang, CartItem, Product } from '../types';
+import { PRODUCTS_DB } from '../constants';
 import { useCurrency } from '../CurrencyContext';
 import { getSafeImageSrc } from '../utils/productImageHelper';
 
@@ -45,18 +45,6 @@ const CartDrawer: React.FC<CartDrawerProps> = ({ isOpen, onClose, cart, lang, re
       window.removeEventListener('keydown', handleKeyDown);
     };
   }, [isOpen, confirmDeleteId, onClose]);
-
-  const formatDatePlain = (d: Date, isArabic: boolean) => {
-    const year = d.getFullYear();
-    const month = d.getMonth() + 1;
-    const day = d.getDate();
-    const hours = d.getHours();
-    const minutes = d.getMinutes().toString().padStart(2, '0');
-    const period = hours >= 12 ? (isArabic ? 'م' : 'PM') : (isArabic ? 'ص' : 'AM');
-    const formattedHours = hours % 12 || 12;
-    
-    return `${year}/${month}/${day} - ${formattedHours}:${minutes} ${period}`;
-  };
 
   const handleCheckout = () => {
     onClose();

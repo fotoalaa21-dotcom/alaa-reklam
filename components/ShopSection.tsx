@@ -2,9 +2,8 @@ import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { CATEGORIES, OFFICIAL_UMBRELLAS, PRODUCTS_DB } from '../constants';
 import { Lang, Product, CartItem, User } from '../types';
 import ProductCard from './ProductCard';
-import { getUserInterestProfile } from '../recommendationEngine';
 import SEOHelmet from './SEOHelmet';
-import { t, getCategoryName, getProductName } from '../src/utils/translations';
+import { getCategoryName, getProductName } from '../src/utils/translations';
 import { getProductAllCategoryIds } from '../utils/productCategoryUtils';
 import { buildCategoryFoldersAndEntries, CategoryDisplayEntry, ProductSubFolder } from '../utils/productFolderGrouping';
 import { getCategoryUrl, getProductUrl, isModifiedClick } from '../utils/urlRoutes';
@@ -25,23 +24,6 @@ interface ShopSectionProps {
   currentUser?: User | null;
   isActive?: boolean;
 }
-
-const getGroupName = (group: any, lang: Lang) => {
-  if (lang === 'ar') return group.nameAr;
-  if (lang === 'tr') return group.nameTr;
-  const englishMap: Record<string, string> = {
-    all: 'All Categories',
-    umbrella1: 'Signage & Large Format (Tabela & Dış Mekan)',
-    umbrella2: 'Display Stands & Flags (Display & Bayrak)',
-    umbrella3: 'Paper & Corporate Printing (Matbaa & Kurumsal)',
-    umbrella4: 'Packaging, Boxes & HoReCa (Ambalaj & Kutu)',
-    umbrella5: 'Promotional Gifts & Apparel (Promosyon & Tekstil)',
-    umbrella6: 'Laser, Events & Epoxy (Özel Tasarım & El Sanatları)',
-    umbrella7: 'Digital Agency, Web & Marketing',
-    umbrella8: 'Photography, Video & Albums'
-  };
-  return englishMap[group.id] || group.nameTr;
-};
 
 type SuperGroupId = 'flags' | 'stands';
 
@@ -125,8 +107,6 @@ const ShopSection: React.FC<ShopSectionProps> = ({
     };
   }, [localSearchQuery]);
 
-  const isDebouncing = localSearchQuery !== debouncedSearchQuery;
-
   // Selected top department group for horizontal umbrella bar
   const [selectedDept, setSelectedDept] = useState<string>(() => {
     if (selectedCategory && selectedCategory < 0) {
@@ -148,9 +128,6 @@ const ShopSection: React.FC<ShopSectionProps> = ({
     }
     return 'all';
   });
-  // View mode for mobile ('list' = full detailed product cards grid, 'grid' = visual square tiles)
-  const [mobileViewMode, setMobileViewMode] = useState<'grid' | 'list'>('list');
-
   const DEPARTMENT_GROUPS = useMemo(() => [
     { id: 'all', nameAr: 'جميع الأقسام', nameTr: 'Tüm Kategoriler', catIds: [] as number[] },
     ...OFFICIAL_UMBRELLAS.map(u => ({
@@ -736,30 +713,6 @@ const ShopSection: React.FC<ShopSectionProps> = ({
     return null;
   }, [categoryFolders, activeSubFolderId, activeCategoryProducts]);
 
-  // Quick direct add handler for simple items
-  const handleQuickAddToCart = (e: React.MouseEvent, product: Product) => {
-    e.stopPropagation();
-    const requiresSpecs = (product.variants && product.variants.length > 0) || product.pricingMode === 'area';
-    if (requiresSpecs) {
-      if (onOpenOptionModal) {
-        onOpenOptionModal(product);
-      } else {
-        onOpenModal(product);
-      }
-    } else {
-      if (addToCart && product?.id) {
-        addToCart({
-          id: (product.id || "") + "_" + Date.now(),
-          productId: product.id || "",
-          productName: getProductName(product, lang) || "Product",
-          price: typeof product.price === 'number' ? product.price : 150,
-          quantity: 1,
-          image: product.image || ""
-        });
-      }
-    }
-  };
-
   return (
     <div className="w-full bg-slate-50 font-sans min-h-screen py-2 sm:py-3 md:py-6">
       {/* 🚀 Dynamic SEO Category Metadata */}
@@ -1249,7 +1202,6 @@ const ShopSection: React.FC<ShopSectionProps> = ({
                               setActiveCat(0);
                               setActiveSuperGroupId(sg.id);
                               setActiveSubFolderId(null);
-                              setMobileViewMode('list');
                             }}
                             className={`w-full text-center px-1.5 py-3 transition-all relative flex flex-col items-center justify-center gap-1.5 cursor-pointer border-b border-slate-100/80 ${
                               isActive
@@ -1288,7 +1240,6 @@ const ShopSection: React.FC<ShopSectionProps> = ({
                             setActiveCat(cat.id);
                             setActiveSuperGroupId(null);
                             setActiveSubFolderId(null);
-                            setMobileViewMode('list');
                           }}
                           className={`w-full text-center px-1.5 py-3 transition-all relative flex flex-col items-center justify-center gap-1.5 cursor-pointer border-b border-slate-100/80 no-underline ${
                             isActive

@@ -23,8 +23,6 @@ export const CouponsPage: React.FC<CouponsPageProps> = ({
   const [inputMessage, setInputMessage] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
 
-  const [expandedCouponId, setExpandedCouponId] = useState<string | null>(null);
-
   const isAr = lang === 'ar';
 
   const handleAddCode = async (e: React.FormEvent) => {
@@ -72,31 +70,6 @@ export const CouponsPage: React.FC<CouponsPageProps> = ({
     if (activeTab === 'general') return c.scope === 'general';
     return true; // 'all'
   });
-
-  const getThemeGradient = (theme?: string) => {
-    switch (theme) {
-      case 'orange':
-        return 'from-orange-500 to-amber-600 border-orange-200 text-orange-900 bg-orange-50/50';
-      case 'purple':
-        return 'from-purple-600 to-indigo-600 border-purple-200 text-purple-900 bg-purple-50/50';
-      case 'blue':
-        return 'from-blue-600 to-cyan-600 border-blue-200 text-slate-900 bg-blue-50/50';
-      case 'emerald':
-        return 'from-emerald-600 to-teal-600 border-emerald-200 text-emerald-900 bg-emerald-50/50';
-      default:
-        return 'from-orange-500 to-amber-500 border-orange-200 text-orange-900 bg-orange-50/50';
-    }
-  };
-
-  const getThemeBadgeBg = (theme?: string) => {
-    switch (theme) {
-      case 'orange': return 'bg-orange-500 text-white';
-      case 'purple': return 'bg-purple-600 text-white';
-      case 'blue': return 'bg-blue-600 text-white';
-      case 'emerald': return 'bg-emerald-600 text-white';
-      default: return 'bg-orange-500 text-white';
-    }
-  };
 
   return (
     <div className="container mx-auto px-3 md:px-6 py-6 md:py-10 max-w-7xl font-sans text-start animate-fade-in">
@@ -228,7 +201,6 @@ export const CouponsPage: React.FC<CouponsPageProps> = ({
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
           {filteredCoupons.map((coupon) => {
             const isExpired = coupon.expiryDate && new Date(coupon.expiryDate) < new Date();
-            const isExpanded = expandedCouponId === coupon.id;
 
             // Resolve applicable products for group discounts
             const coveredProducts: Product[] = (coupon.applicableProductIds || [])

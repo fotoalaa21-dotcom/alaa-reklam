@@ -18,15 +18,13 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   siteConfig
 }) => {
   const isAr = lang === 'ar';
-  const isTr = lang === 'tr';
 
   // Lead Generation Form State
   const [leadName, setLeadName] = useState(currentUser?.name || '');
   const [leadPhone, setLeadPhone] = useState(currentUser?.phone || '');
-  const [leadEmail, setLeadEmail] = useState(currentUser?.email || '');
+  const [leadEmail] = useState(currentUser?.email || '');
   const [selectedService, setSelectedService] = useState('طباعة كروت وأوراق رسمية');
   const [leadNotes, setLeadNotes] = useState('');
-  const [uploadedFile, setUploadedFile] = useState<File | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitSuccess, setSubmitSuccess] = useState(false);
   const [submitError, setSubmitError] = useState('');

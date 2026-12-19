@@ -3,8 +3,7 @@ import { Lang, Product } from '../types';
 import { auth } from '../firebase';
 import {
   StoredProductReview,
-  listenToAllStoreReviews,
-  saveReviewToFirestore
+  listenToAllStoreReviews
 } from '../firebaseService';
 import {
   deleteProductReviewFromFirestore,

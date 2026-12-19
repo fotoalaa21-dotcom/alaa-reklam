@@ -3,7 +3,7 @@ import { doc, getDoc, setDoc } from 'firebase/firestore';
 import { isFirestoreQuotaError, isFirestoreQuotaExhaustedNow, warnFirestoreQuotaOnce } from '../firebaseService';
 import { db, auth } from '../firebase';
 import { cleanUndefined } from '../firebaseService';
-import { authFetch } from '../utils/authFetch';
+import { authFetch, getFreshAuthToken } from '../utils/authFetch';
 import { formatTimeLatin } from '../utils/localeFormat';
 import { Lang } from '../types';
 import firebaseConfigFallback from '../firebase-applet-config.json';
@@ -115,11 +115,7 @@ export const AdminSettingsPage: React.FC<AdminSettingsPageProps> = ({ lang, show
 
   const fetchSecretsStatus = async () => {
     try {
-      const token = await auth.currentUser?.getIdToken();
-      if (!token) return;
-      const res = await fetch('/api/admin/secrets-status', {
-        headers: { Authorization: `Bearer ${token}` }
-      });
+      const res = await authFetch('/api/admin/secrets-status');
       if (res.ok) {
         const data = await res.json();
         if (data.secrets) {
@@ -420,7 +416,7 @@ export const AdminSettingsPage: React.FC<AdminSettingsPageProps> = ({ lang, show
     e.preventDefault();
     try {
       setIsSaving(true);
-      const token = await auth.currentUser?.getIdToken();
+      const token = await getFreshAuthToken();
 
       // 1. Save any provided non-empty secret keys via POST /api/admin/secrets
       const secretsPayload: Record<string, string> = {};
@@ -522,7 +518,8 @@ export const AdminSettingsPage: React.FC<AdminSettingsPageProps> = ({ lang, show
         GEMINI_API_KEY: '',
         RESEND_API_KEY: '',
         CLOUDINARY_API_SECRET: '',
-        SAAS_SECRET_KEY: ''
+        SAAS_SECRET_KEY: '',
+        WHATSAPP_BUSINESS_TOKEN: ''
       }));
 
       // Refresh secrets status

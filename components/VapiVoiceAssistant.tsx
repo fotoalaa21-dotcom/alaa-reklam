@@ -35,7 +35,6 @@ export const VapiVoiceAssistant: React.FC<VapiVoiceAssistantProps> = ({ lang }) 
   const [isSpeaking, setIsSpeaking] = useState<boolean>(false);
   const [volumeLevel, setVolumeLevel] = useState<number>(0);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [isPermissionError, setIsPermissionError] = useState<boolean>(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
   const [isMuted, setIsMuted] = useState<boolean>(false);
   const [showCallCard, setShowCallCard] = useState<boolean>(true);
@@ -44,9 +43,6 @@ export const VapiVoiceAssistant: React.FC<VapiVoiceAssistantProps> = ({ lang }) 
   const [isDemoMode, setIsDemoMode] = useState<boolean>(false);
   const [demoTranscript, setDemoTranscript] = useState<string>('');
 
-  // Check if running inside iframe
-  const [isInIframe, setIsInIframe] = useState<boolean>(false);
-
   // Temporary inputs in modal if keys are missing
   const [inputKey, setInputKey] = useState<string>('');
   const [inputId, setInputId] = useState<string>('');
@@ -54,14 +50,6 @@ export const VapiVoiceAssistant: React.FC<VapiVoiceAssistantProps> = ({ lang }) 
 
   const vapiRef = useRef<any | null>(null);
   const synthRef = useRef<SpeechSynthesisUtterance | null>(null);
-
-  useEffect(() => {
-    try {
-      setIsInIframe(window.self !== window.top);
-    } catch (_) {
-      setIsInIframe(true);
-    }
-  }, []);
 
   // Sync config changes and listen to settings updates
   useEffect(() => {
@@ -102,7 +90,6 @@ export const VapiVoiceAssistant: React.FC<VapiVoiceAssistantProps> = ({ lang }) 
     setIsDemoMode(true);
     setShowCallCard(true);
     setErrorMessage(null);
-    setIsPermissionError(false);
     setIsSettingsOpen(false);
 
     const welcome = initialMessage || (
@@ -170,7 +157,6 @@ export const VapiVoiceAssistant: React.FC<VapiVoiceAssistantProps> = ({ lang }) 
 
     try {
       setErrorMessage(null);
-      setIsPermissionError(false);
       setCallState('connecting');
 
       // Request microphone permission on user interaction
@@ -179,7 +165,6 @@ export const VapiVoiceAssistant: React.FC<VapiVoiceAssistantProps> = ({ lang }) 
           await navigator.mediaDevices.getUserMedia({ audio: true });
         } catch (permErr: any) {
           console.warn("Microphone access denied:", permErr);
-          setIsPermissionError(true);
           setErrorMessage(
             isAr
               ? 'المتصفح يحتاج إذناً لاستخدام الميكروفون. إذا كنت تتصفح داخل نافذة الاستوديو، يمكنك تشغيل وضع المحاكاة الصوتي فوراً أو فتح الموقع بنافذة كاملة.'

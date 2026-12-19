@@ -8,7 +8,6 @@ import {
   canEditProduct, 
   isReadOnlyUser, 
   validateCustomerOrderAction,
-  SENSITIVE_PRODUCT_FIELDS,
   FINANCIAL_ORDER_FIELDS
 } from '../utils/permissions';
 

@@ -1,12 +1,6 @@
-import { CONTACT_INFO, CATEGORIES, OFFICIAL_UMBRELLAS, PRODUCTS_DB } from '../constants';
+import { CATEGORIES, OFFICIAL_UMBRELLAS, PRODUCTS_DB } from '../constants';
 import { Category, Product, UmbrellaGroup } from '../types';
-import {
-  answerTelegramCallbackQuery,
-  dispatchTelegramMessage,
-  escapeTelegramHtml,
-  formatOrderCardForTelegramCustomer,
-  isValidTelegramChatId,
-} from './telegramAlert';
+import { escapeTelegramHtml } from './telegramAlert';
 
 export type BotLang = 'ar' | 'tr' | 'en';
 
@@ -726,8 +720,6 @@ export function buildUmbrellaProductsPayload(
     lang === 'tr' ? '🔙 Tüm Bölümler' : lang === 'en' ? '🔙 All Sections' : '🔙 رجوع للأقسام';
   const homeText =
     lang === 'tr' ? '🏠 Ana Menü' : lang === 'en' ? '🏠 Main Menu' : '🏠 القائمة الرئيسية';
-
-  const safeUrl = escapeTelegramHtml(siteUrl || 'https://alaa-reklam.com');
 
   const html =
     lang === 'tr'

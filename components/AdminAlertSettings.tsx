@@ -1,4 +1,7 @@
 import React, { useState, useEffect } from 'react';
+import { doc, getDoc, setDoc } from 'firebase/firestore';
+import { db, auth } from '../firebase';
+import { isFirestoreQuotaError, isFirestoreQuotaExhaustedNow, warnFirestoreQuotaOnce } from '../firebaseService';
 import { Lang } from '../types';
 import {
   AdminNotificationSettings,
@@ -10,6 +13,7 @@ import {
 } from '../utils/adminAlerts';
 import { playOrderAlertSound, unlockAudioContext } from '../utils/sound';
 import { useCompanyProfile } from '../utils/companyProfile';
+import { authFetch } from '../utils/authFetch';
 
 interface AdminAlertSettingsProps {
   lang: Lang;
@@ -20,6 +24,11 @@ export const AdminAlertSettings: React.FC<AdminAlertSettingsProps> = ({ lang, sh
   const company = useCompanyProfile();
   const isAr = lang === 'ar';
   const [settings, setSettings] = useState<AdminNotificationSettings>(getAdminNotifSettings);
+  const [telegramBotTokenInput, setTelegramBotTokenInput] = useState<string>('');
+  const [telegramChatIdInput, setTelegramChatIdInput] = useState<string>('');
+  const [vaultTokenConfigured, setVaultTokenConfigured] = useState(false);
+  const [vaultTokenMasked, setVaultTokenMasked] = useState('');
+  const [vaultChatIdMasked, setVaultChatIdMasked] = useState('');
   const [isSaving, setIsSaving] = useState(false);
   const [testingTelegram, setTestingTelegram] = useState(false);
   const [testingEmail, setTestingEmail] = useState(false);
@@ -34,12 +43,70 @@ export const AdminAlertSettings: React.FC<AdminAlertSettingsProps> = ({ lang, sh
     }
   });
 
+  const refreshVaultStatus = async (isCancelledCheck?: () => boolean) => {
+    try {
+      const res = await authFetch('/api/admin/api-vault-status');
+      if (!res.ok || isCancelledCheck?.()) return;
+      const data = await res.json().catch(() => null);
+      const st = data?.status || {};
+      if (!isCancelledCheck?.()) {
+        setVaultTokenConfigured(Boolean(st.TELEGRAM_BOT_TOKEN?.configured));
+        setVaultTokenMasked(String(st.TELEGRAM_BOT_TOKEN?.maskedLast4 || ''));
+        setVaultChatIdMasked(String(st.TELEGRAM_CHAT_ID?.maskedLast4 || ''));
+      }
+    } catch (_) {}
+  };
+
   useEffect(() => {
     if (typeof window !== 'undefined' && 'Notification' in window) {
       setBrowserPermission(Notification.permission);
     } else {
       setBrowserPermission('unsupported');
     }
+
+    // Fetch masked Telegram vault status strictly from server and load alert toggles from Firestore settings/alert_settings
+    let cancelled = false;
+    (async () => {
+      try {
+        const authWithReady = auth as typeof auth & { authStateReady?: () => Promise<void> };
+        if (typeof authWithReady.authStateReady === 'function') {
+          await authWithReady.authStateReady();
+        }
+      } catch (_) {}
+
+      if (cancelled) return;
+
+      await refreshVaultStatus(() => cancelled);
+
+      if (!cancelled && auth.currentUser && !isFirestoreQuotaExhaustedNow()) {
+        try {
+          const snap = await getDoc(doc(db, 'settings', 'alert_settings'));
+          if (!cancelled && snap.exists()) {
+            const data = snap.data() || {};
+            setSettings((prev) => {
+              const merged: AdminNotificationSettings = {
+                ...prev,
+                ...(typeof data.soundAlertsEnabled === 'boolean' ? { soundAlertsEnabled: data.soundAlertsEnabled } : {}),
+                ...(typeof data.telegramAlertsEnabled === 'boolean' ? { telegramAlertsEnabled: data.telegramAlertsEnabled } : {}),
+                ...(typeof data.emailAlertsEnabled === 'boolean' ? { emailAlertsEnabled: data.emailAlertsEnabled } : {}),
+                ...(typeof data.browserPopupsEnabled === 'boolean' ? { browserPopupsEnabled: data.browserPopupsEnabled } : {}),
+                ...(typeof data.autoBackupReminderEnabled === 'boolean' ? { autoBackupReminderEnabled: data.autoBackupReminderEnabled } : {}),
+                ...(typeof data.autoBackupIntervalDays === 'number' ? { autoBackupIntervalDays: data.autoBackupIntervalDays } : {}),
+              };
+              saveAdminNotifSettings(merged);
+              return merged;
+            });
+          }
+        } catch (err) {
+          if (isFirestoreQuotaError(err)) {
+            warnFirestoreQuotaOnce('admin-alert-settings');
+          }
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const handleToggle = (key: keyof AdminNotificationSettings) => {
@@ -49,14 +116,7 @@ export const AdminAlertSettings: React.FC<AdminAlertSettingsProps> = ({ lang, sh
     }));
   };
 
-  const handleInputChange = (field: 'telegramBotToken' | 'telegramChatId', value: string) => {
-    setSettings((prev) => ({
-      ...prev,
-      [field]: value
-    }));
-  };
-
-  const handleSave = () => {
+  const handleSave = async () => {
     setIsSaving(true);
     saveAdminNotifSettings(settings);
     try {
@@ -66,13 +126,95 @@ export const AdminAlertSettings: React.FC<AdminAlertSettingsProps> = ({ lang, sh
         localStorage.removeItem('alaa_custom_loader_logo');
       }
     } catch (_) {}
-    setTimeout(() => {
-      setIsSaving(false);
-      showToast(
-        isAr ? '🎉 تم حفظ إعدادات التنبيهات وشعار الإقلاع بنجاح!' : '🎉 Bildirim ve başlangıç logosu ayarları kaydedildi!',
-        'success'
-      );
-    }, 300);
+
+    const trimmedToken = telegramBotTokenInput.trim();
+    const trimmedChatId = telegramChatIdInput.trim();
+    const hasNewVaultSecrets =
+      (trimmedToken.length > 0 && !trimmedToken.includes('•') && !trimmedToken.includes('*')) ||
+      (trimmedChatId.length > 0 && !trimmedChatId.includes('•') && !trimmedChatId.includes('*'));
+
+    if (hasNewVaultSecrets) {
+      try {
+        const payload: Record<string, string> = {};
+        if (trimmedToken && !trimmedToken.includes('•') && !trimmedToken.includes('*')) {
+          payload.TELEGRAM_BOT_TOKEN = trimmedToken;
+        }
+        if (trimmedChatId && !trimmedChatId.includes('•') && !trimmedChatId.includes('*')) {
+          payload.TELEGRAM_CHAT_ID = trimmedChatId;
+        }
+        const secretRes = await authFetch('/api/admin/secrets', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        const secretJson = await secretRes.json().catch(() => ({}));
+        if (!secretRes.ok || !secretJson.success) {
+          setIsSaving(false);
+          showToast(
+            secretJson.error || (isAr ? '⚠️ تعذر حفظ مفاتيح تيليجرام في خزنة Firestore' : '⚠️ Sunucu kasasına kaydedilemedi'),
+            'error'
+          );
+          return;
+        }
+        if (payload.TELEGRAM_BOT_TOKEN) {
+          setVaultTokenConfigured(true);
+          setVaultTokenMasked(`••••${payload.TELEGRAM_BOT_TOKEN.slice(-4)}`);
+          setTelegramBotTokenInput('');
+        }
+        if (payload.TELEGRAM_CHAT_ID) {
+          setVaultChatIdMasked(`••••${payload.TELEGRAM_CHAT_ID.slice(-4)}`);
+          setTelegramChatIdInput('');
+        }
+        await refreshVaultStatus();
+      } catch (err: any) {
+        setIsSaving(false);
+        showToast(err?.message || (isAr ? 'خطأ اتصال بخزنة السيرفر' : 'Sunucu bağlantı hatası'), 'error');
+        return;
+      }
+    }
+
+    // Persist non-secret alert toggles to Firestore settings/alert_settings (strictly without secrets)
+    let firestoreTogglesSaved = false;
+    if (!isFirestoreQuotaExhaustedNow()) {
+      try {
+        await setDoc(
+          doc(db, 'settings', 'alert_settings'),
+          {
+            soundAlertsEnabled: Boolean(settings.soundAlertsEnabled),
+            telegramAlertsEnabled: Boolean(settings.telegramAlertsEnabled),
+            emailAlertsEnabled: Boolean(settings.emailAlertsEnabled),
+            browserPopupsEnabled: Boolean(settings.browserPopupsEnabled),
+            autoBackupReminderEnabled: settings.autoBackupReminderEnabled !== false,
+            autoBackupIntervalDays: Number(settings.autoBackupIntervalDays || 7),
+            lastUpdated: new Date().toISOString(),
+            updatedBy: auth.currentUser?.email || 'super_admin',
+          },
+          { merge: true }
+        );
+        firestoreTogglesSaved = true;
+      } catch (err: any) {
+        if (isFirestoreQuotaError(err)) {
+          warnFirestoreQuotaOnce('admin-alert-settings-save');
+        } else if (err?.code !== 'permission-denied') {
+          setIsSaving(false);
+          showToast(
+            err?.message || (isAr ? '⚠️ تعذر حفظ إعدادات التنبيهات في Firestore' : '⚠️ Firestore kaydı başarısız'),
+            'error'
+          );
+          return;
+        }
+      }
+    }
+
+    setIsSaving(false);
+    showToast(
+      isAr
+        ? firestoreTogglesSaved || hasNewVaultSecrets
+          ? '🎉 تم حفظ التغييرات في Firestore (خزنة السيرفر وإعدادات التنبيهات) بنجاح!'
+          : '🎉 تم حفظ إعدادات التنبيهات بنجاح!'
+        : '🎉 Bildirim ayarları Firestore üzerine güvenle kaydedildi!',
+      'success'
+    );
   };
 
   const handleRequestBrowserPermission = async () => {
@@ -111,7 +253,11 @@ export const AdminAlertSettings: React.FC<AdminAlertSettingsProps> = ({ lang, sh
   };
 
   const handleTestTelegram = async () => {
-    if (!settings.telegramBotToken.trim() || !settings.telegramChatId.trim()) {
+    const tokenToSend = telegramBotTokenInput.trim();
+    const chatIdToSend = telegramChatIdInput.trim();
+    const hasTypedCreds = Boolean(tokenToSend && chatIdToSend);
+
+    if (!hasTypedCreds && !vaultTokenConfigured) {
       showToast(
         isAr ? '⚠️ يرجى إدخال توكن البوت ومعرف الشات (Chat ID) أولاً لغرض الاختبار' : '⚠️ Lütfen Telegram Bot Token ve Chat ID girin',
         'error'
@@ -120,19 +266,21 @@ export const AdminAlertSettings: React.FC<AdminAlertSettingsProps> = ({ lang, sh
     }
 
     setTestingTelegram(true);
-    const testMessage = 
-      `<b>🧪 رسالة تجريبية من لوحة تحكم علاء ريكلام!</b>\n` +
-      `<b>━━━━━━━━━━━━━━━</b>\n` +
-      `<b>الحالة:</b> الاتصال ببوت تليجرام يعمل بنجاح 100% ✅\n` +
-      `<b>الوقت:</b> ${new Date().toLocaleTimeString('ar-EG-u-nu-latn')}\n` +
-      `<b>النظام:</b> Real-time Admin Alert System Ready 🚀`;
-
-    const res = await sendTelegramAdminAlert(testMessage, settings.telegramBotToken, settings.telegramChatId);
+    const res = await sendTelegramAdminAlert('', tokenToSend || undefined, chatIdToSend || undefined);
     setTestingTelegram(false);
 
     if (res.success) {
+      if (tokenToSend) {
+        setVaultTokenConfigured(true);
+        setVaultTokenMasked(res.telegramMaskedToken || `••••${tokenToSend.slice(-4)}`);
+        setTelegramBotTokenInput('');
+      }
+      if (chatIdToSend) {
+        setVaultChatIdMasked(`••••${chatIdToSend.slice(-4)}`);
+        setTelegramChatIdInput('');
+      }
       showToast(
-        isAr ? '📱 تم إرسال رسالة الاختبار إلى تليجرام بنجاح! تفقد تطبيق تليجرام الآن.' : '📱 Telegram mesajı başarıyla gönderildi!',
+        res.message || (isAr ? '📱 تم إرسال رسالة الاختبار إلى تليجرام بنجاح عبر الخادم! تفقد تطبيق تليجرام الآن.' : '📱 Telegram mesajı sunucu üzerinden başarıyla gönderildi!'),
         'success'
       );
     } else {
@@ -438,20 +586,44 @@ export const AdminAlertSettings: React.FC<AdminAlertSettingsProps> = ({ lang, sh
 
             <p className="text-slate-500 text-xs leading-relaxed">
               {isAr
-                ? 'أدخل توكن البوت ومعرف الشات (Chat ID) لإرسال تفاصيل كل طلب جديد فوراً إلى حسابك على تليجرام.'
-                : 'Telegram Bot Token ve Chat ID bilgilerinizi girerek anında bildirim alın.'}
+                ? 'أدخل توكن البوت ومعرف الشات (Chat ID) لإرسال تفاصيل كل طلب جديد فوراً عبر السيرفر. تُحفظ المفاتيح في خزنة السيرفر (settings/api_vault) ولا تُخزَّن في المتصفح.'
+                : 'Bot Token ve Chat ID yalnızca sunucu kasasında (settings/api_vault) güvenle saklanır, tarayıcıda tutulmaz.'}
             </p>
+
+            {(vaultTokenConfigured || vaultChatIdMasked) && (
+              <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-between gap-2 text-xs text-emerald-900">
+                <div className="flex items-center gap-2 font-bold">
+                  <i className="fas fa-check-circle text-emerald-600"></i>
+                  <span>
+                    {isAr
+                      ? 'تم الحفظ في خزنة Firestore (settings/api_vault) — الحقل يفرغ تلقائياً للأمان بعد الحفظ'
+                      : 'Firestore kasasına (settings/api_vault) kaydedildi'}
+                  </span>
+                </div>
+                <span className="font-mono text-[11px] font-black text-emerald-800 shrink-0" dir="ltr">
+                  {[vaultTokenMasked, vaultChatIdMasked].filter(Boolean).join(' | ')}
+                </span>
+              </div>
+            )}
 
             {/* Input 1: Telegram Bot Token */}
             <div className="space-y-1.5">
-              <label className="block text-xs font-black text-slate-700">
-                {isAr ? '🔑 توكن البوت (Telegram Bot Token):' : '🔑 Bot Token:'}
-              </label>
+              <div className="flex items-center justify-between gap-2">
+                <label className="block text-xs font-black text-slate-700">
+                  {isAr ? '🔑 توكن البوت (Telegram Bot Token):' : '🔑 Bot Token:'}
+                </label>
+                {vaultTokenConfigured && (
+                  <span className="text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 px-2 py-0.5 rounded-full font-mono" dir="ltr">
+                    {vaultTokenMasked || '••••'} ✓
+                  </span>
+                )}
+              </div>
               <input
-                type="text"
-                value={settings.telegramBotToken}
-                onChange={(e) => handleInputChange('telegramBotToken', e.target.value)}
-                placeholder="مثال: 123456789:ABCdefGhIJKlmNoPQRsTUVwxyZ"
+                type="password"
+                autoComplete="new-password"
+                value={telegramBotTokenInput}
+                onChange={(e) => setTelegramBotTokenInput(e.target.value)}
+                placeholder={vaultTokenConfigured ? '•••••••• (محفوظ في خزنة السيرفر — اكتب لتغييره)' : '123456789:ABCdefGhIJKlmNoPQRsTUVwxyZ'}
                 className="w-full bg-slate-50 border border-slate-200 focus:bg-white focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 rounded-xl p-3 text-xs font-mono text-slate-800 dir-ltr outline-none transition"
               />
               <p className="text-[10px] text-slate-400">
@@ -461,14 +633,21 @@ export const AdminAlertSettings: React.FC<AdminAlertSettingsProps> = ({ lang, sh
 
             {/* Input 2: Telegram Chat ID */}
             <div className="space-y-1.5">
-              <label className="block text-xs font-black text-slate-700">
-                {isAr ? '💬 معرف الشات / القناة (Chat ID):' : '💬 Chat ID:'}
-              </label>
+              <div className="flex items-center justify-between gap-2">
+                <label className="block text-xs font-black text-slate-700">
+                  {isAr ? '💬 معرف الشات / القناة (Chat ID):' : '💬 Chat ID:'}
+                </label>
+                {vaultChatIdMasked && (
+                  <span className="text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 px-2 py-0.5 rounded-full font-mono" dir="ltr">
+                    {vaultChatIdMasked} ✓
+                  </span>
+                )}
+              </div>
               <input
                 type="text"
-                value={settings.telegramChatId}
-                onChange={(e) => handleInputChange('telegramChatId', e.target.value)}
-                placeholder="مثال: 987654321 أو -100xxxxxxx"
+                value={telegramChatIdInput}
+                onChange={(e) => setTelegramChatIdInput(e.target.value)}
+                placeholder={vaultChatIdMasked ? `${vaultChatIdMasked} (محفوظ — اكتب لتغييره)` : 'مثال: 987654321 أو -100xxxxxxx'}
                 className="w-full bg-slate-50 border border-slate-200 focus:bg-white focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 rounded-xl p-3 text-xs font-mono text-slate-800 dir-ltr outline-none transition"
               />
               <p className="text-[10px] text-slate-400">

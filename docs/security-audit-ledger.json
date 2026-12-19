@@ -1,0 +1,207 @@
+{
+  "generatedAt": "2026-12-19T10:39:54.446Z",
+  "mode": "zero-quota-local-static",
+  "coverage": {
+    "totalFilesMapped": 244,
+    "serverFilesMapped": 17,
+    "expressRoutesMapped": 137,
+    "firestoreMatchBlocks": 52,
+    "storageMatchBlocks": 9
+  },
+  "summary": {
+    "hunterCandidates": 17,
+    "confirmed": 0,
+    "needsReview": 17,
+    "rejectedFalsePositives": 0
+  },
+  "confirmed": [],
+  "needsReview": [
+    {
+      "id": "IFRAME_BLOCKING_DIALOG:80169d5190a3",
+      "ruleId": "IFRAME_BLOCKING_DIALOG",
+      "severity": "LOW",
+      "file": "components/AdminEmployeesRBAC.tsx",
+      "line": 176,
+      "snippet": "if (!window.confirm(isAr ? 'هل أنت متأكد من حذف هذا الموظف؟' : 'Bu çalışanı silmek istediğinize emin misiniz?')) return;",
+      "reason": "Native alert/confirm/prompt breaks iframe UX; prefer in-app modal components.",
+      "verdict": "NEEDS_REVIEW",
+      "verifierNote": "Verified against surrounding context; no mitigating guard found."
+    },
+    {
+      "id": "IFRAME_BLOCKING_DIALOG:a0d76f7e50e7",
+      "ruleId": "IFRAME_BLOCKING_DIALOG",
+      "severity": "LOW",
+      "file": "components/AdminHomePageCMS.tsx",
+      "line": 567,
+      "snippet": "window.confirm(",
+      "reason": "Native alert/confirm/prompt breaks iframe UX; prefer in-app modal components.",
+      "verdict": "NEEDS_REVIEW",
+      "verifierNote": "Verified against surrounding context; no mitigating guard found."
+    },
+    {
+      "id": "IFRAME_BLOCKING_DIALOG:dc132bc0f4c8",
+      "ruleId": "IFRAME_BLOCKING_DIALOG",
+      "severity": "LOW",
+      "file": "components/AdminMasterSystemSettings.tsx",
+      "line": 1588,
+      "snippet": "if (!window.confirm(isAr ? `هل أنت متأكد من حذف النسخة الاحتياطية (${item.fileName})؟` : 'Bu yedeği silmek istediğinize ",
+      "reason": "Native alert/confirm/prompt breaks iframe UX; prefer in-app modal components.",
+      "verdict": "NEEDS_REVIEW",
+      "verifierNote": "Verified against surrounding context; no mitigating guard found."
+    },
+    {
+      "id": "IFRAME_BLOCKING_DIALOG:52a5f8bba6ae",
+      "ruleId": "IFRAME_BLOCKING_DIALOG",
+      "severity": "LOW",
+      "file": "components/AdminMasterSystemSettings.tsx",
+      "line": 1766,
+      "snippet": "if (!window.confirm(isAr ? 'هل أنت متأكد من حذف هذا الموقع/الفرع المتصل؟' : 'Bu bağlı siteyi silmek istediğinizden emin ",
+      "reason": "Native alert/confirm/prompt breaks iframe UX; prefer in-app modal components.",
+      "verdict": "NEEDS_REVIEW",
+      "verifierNote": "Verified against surrounding context; no mitigating guard found."
+    },
+    {
+      "id": "IFRAME_BLOCKING_DIALOG:1496c48fb7aa",
+      "ruleId": "IFRAME_BLOCKING_DIALOG",
+      "severity": "LOW",
+      "file": "components/AdminPortfolioManager.tsx",
+      "line": 301,
+      "snippet": "if (!window.confirm(confirmMsg)) return;",
+      "reason": "Native alert/confirm/prompt breaks iframe UX; prefer in-app modal components.",
+      "verdict": "NEEDS_REVIEW",
+      "verifierNote": "Verified against surrounding context; no mitigating guard found."
+    },
+    {
+      "id": "IFRAME_BLOCKING_DIALOG:46b4bc6f2d7b",
+      "ruleId": "IFRAME_BLOCKING_DIALOG",
+      "severity": "LOW",
+      "file": "components/AdminPortfolioManager.tsx",
+      "line": 335,
+      "snippet": "if (!window.confirm(isAr ? 'هل تريد استيراد الأعمال الافتراضية النموذجية إلى المعرض الآن؟' : 'Varsayılan portföy projele",
+      "reason": "Native alert/confirm/prompt breaks iframe UX; prefer in-app modal components.",
+      "verdict": "NEEDS_REVIEW",
+      "verifierNote": "Verified against surrounding context; no mitigating guard found."
+    },
+    {
+      "id": "IFRAME_BLOCKING_DIALOG:6146978979e4",
+      "ruleId": "IFRAME_BLOCKING_DIALOG",
+      "severity": "LOW",
+      "file": "components/AdminProductManager.tsx",
+      "line": 1182,
+      "snippet": "if (!window.confirm(confirmMsg)) return;",
+      "reason": "Native alert/confirm/prompt breaks iframe UX; prefer in-app modal components.",
+      "verdict": "NEEDS_REVIEW",
+      "verifierNote": "Verified against surrounding context; no mitigating guard found."
+    },
+    {
+      "id": "IFRAME_BLOCKING_DIALOG:a7a25a47aedf",
+      "ruleId": "IFRAME_BLOCKING_DIALOG",
+      "severity": "LOW",
+      "file": "components/AdminProductManager.tsx",
+      "line": 2861,
+      "snippet": "if (!window.confirm(confirmMsg)) return;",
+      "reason": "Native alert/confirm/prompt breaks iframe UX; prefer in-app modal components.",
+      "verdict": "NEEDS_REVIEW",
+      "verifierNote": "Verified against surrounding context; no mitigating guard found."
+    },
+    {
+      "id": "IFRAME_BLOCKING_DIALOG:49a7b6b76266",
+      "ruleId": "IFRAME_BLOCKING_DIALOG",
+      "severity": "LOW",
+      "file": "components/AdminProductManager.tsx",
+      "line": 2921,
+      "snippet": "if (!window.confirm(confirmMsg)) return;",
+      "reason": "Native alert/confirm/prompt breaks iframe UX; prefer in-app modal components.",
+      "verdict": "NEEDS_REVIEW",
+      "verifierNote": "Verified against surrounding context; no mitigating guard found."
+    },
+    {
+      "id": "IFRAME_BLOCKING_DIALOG:43c1448183ce",
+      "ruleId": "IFRAME_BLOCKING_DIALOG",
+      "severity": "LOW",
+      "file": "components/ExcelProductSyncModal.tsx",
+      "line": 332,
+      "snippet": "if (!window.confirm(confirmMsg)) return;",
+      "reason": "Native alert/confirm/prompt breaks iframe UX; prefer in-app modal components.",
+      "verdict": "NEEDS_REVIEW",
+      "verifierNote": "Verified against surrounding context; no mitigating guard found."
+    },
+    {
+      "id": "IFRAME_BLOCKING_DIALOG:3b3c2c80c9c7",
+      "ruleId": "IFRAME_BLOCKING_DIALOG",
+      "severity": "LOW",
+      "file": "components/ExcelProductSyncModal.tsx",
+      "line": 415,
+      "snippet": "if (!window.confirm(confirmMsg)) return;",
+      "reason": "Native alert/confirm/prompt breaks iframe UX; prefer in-app modal components.",
+      "verdict": "NEEDS_REVIEW",
+      "verifierNote": "Verified against surrounding context; no mitigating guard found."
+    },
+    {
+      "id": "IFRAME_BLOCKING_DIALOG:e79af4cf863d",
+      "ruleId": "IFRAME_BLOCKING_DIALOG",
+      "severity": "LOW",
+      "file": "components/ExcelProductSyncModal.tsx",
+      "line": 443,
+      "snippet": "if (!window.confirm(confirmMsg)) return;",
+      "reason": "Native alert/confirm/prompt breaks iframe UX; prefer in-app modal components.",
+      "verdict": "NEEDS_REVIEW",
+      "verifierNote": "Verified against surrounding context; no mitigating guard found."
+    },
+    {
+      "id": "IFRAME_BLOCKING_DIALOG:0c5477d48b44",
+      "ruleId": "IFRAME_BLOCKING_DIALOG",
+      "severity": "LOW",
+      "file": "components/ExcelProductSyncModal.tsx",
+      "line": 1865,
+      "snippet": "if (!window.confirm(confirmMsg)) return;",
+      "reason": "Native alert/confirm/prompt breaks iframe UX; prefer in-app modal components.",
+      "verdict": "NEEDS_REVIEW",
+      "verifierNote": "Verified against surrounding context; no mitigating guard found."
+    },
+    {
+      "id": "IFRAME_BLOCKING_DIALOG:dcdfefa4f983",
+      "ruleId": "IFRAME_BLOCKING_DIALOG",
+      "severity": "LOW",
+      "file": "components/ProductPage.tsx",
+      "line": 1764,
+      "snippet": "if (hasUnsavedAdminChanges && !window.confirm(isAr ? 'يوجد تعديلات غير محفوظة — الانتقال للمنتج السابق بدون حفظ؟' : 'Kay",
+      "reason": "Native alert/confirm/prompt breaks iframe UX; prefer in-app modal components.",
+      "verdict": "NEEDS_REVIEW",
+      "verifierNote": "Verified against surrounding context; no mitigating guard found."
+    },
+    {
+      "id": "IFRAME_BLOCKING_DIALOG:a5e670829a77",
+      "ruleId": "IFRAME_BLOCKING_DIALOG",
+      "severity": "LOW",
+      "file": "components/ProductPage.tsx",
+      "line": 1783,
+      "snippet": "if (hasUnsavedAdminChanges && !window.confirm(isAr ? 'يوجد تعديلات غير محفوظة — الانتقال للمنتج التالي بدون حفظ؟' : 'Kay",
+      "reason": "Native alert/confirm/prompt breaks iframe UX; prefer in-app modal components.",
+      "verdict": "NEEDS_REVIEW",
+      "verifierNote": "Verified against surrounding context; no mitigating guard found."
+    },
+    {
+      "id": "IFRAME_BLOCKING_DIALOG:18c5c05bafee",
+      "ruleId": "IFRAME_BLOCKING_DIALOG",
+      "severity": "LOW",
+      "file": "components/SubsiteSyncSettings.tsx",
+      "line": 257,
+      "snippet": "if (window.confirm(isAr ? `هل أنت متأكد من حذف ربط الموقع الفرعي \"${name}\"؟` : `\"${name}\" alt sitesini silmek istediğini",
+      "reason": "Native alert/confirm/prompt breaks iframe UX; prefer in-app modal components.",
+      "verdict": "NEEDS_REVIEW",
+      "verifierNote": "Verified against surrounding context; no mitigating guard found."
+    },
+    {
+      "id": "IFRAME_BLOCKING_DIALOG:74bebcd1e5b8",
+      "ruleId": "IFRAME_BLOCKING_DIALOG",
+      "severity": "LOW",
+      "file": "components/SubsiteSyncSettings.tsx",
+      "line": 944,
+      "snippet": "const ok = window.confirm(",
+      "reason": "Native alert/confirm/prompt breaks iframe UX; prefer in-app modal components.",
+      "verdict": "NEEDS_REVIEW",
+      "verifierNote": "Verified against surrounding context; no mitigating guard found."
+    }
+  ]
+}

@@ -1,24 +1,19 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
-import { formatOrderId } from '../utils/orderUtils';
 const defaultPrintFallbackImg = 'https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/alaa_reklam/site_assets/portfolio-offset-print.png';
 import { auth } from '../firebase';
 import { authFetch } from '../utils/authFetch';
-import { Lang, Order, OrderStatus, CartItem, PaymentStatus, User, TokenizedPaymentMethod, SupportMessage, Complaint } from '../types';
-import { ALL_COUNTRIES, getCountryByPhoneOrCode, TURKEY_CITIES, CityData, DistrictData, NeighborhoodData, getCountryDisplayName, getCityDisplayName, getDistrictDisplayName, matchLocationHierarchy, buildGoogleFormattedAddress } from '../locations_data';
-import { getNeighborhoodsForDistrict, matchNeighborhood, getNeighborhoodDisplayName } from '../neighborhoods_data';
+import { Lang, Order, OrderStatus, PaymentStatus, User, SupportMessage, Complaint } from '../types';
 import { InternationalPhoneInput } from './InternationalPhoneInput';
-import UnifiedAddressForm, { UnifiedAddressData } from './UnifiedAddressForm';
-import { CONTACT_INFO, PRODUCTS_DB } from '../constants';
+import UnifiedAddressForm from './UnifiedAddressForm';
+import { PRODUCTS_DB } from '../constants';
 import { useCompanyProfile } from '../utils/companyProfile';
 import { 
   saveUserToFirestore, 
   updateOrderFieldsInFirestore,
-  getOrdersFromFirestore,
   deleteOrderFromFirestore, 
   listenToOrders,
   listenToUserOrders,
   syncUserOrdersFromFirestore,
-  listenToUsers,
   signUpWithAuth,
   signInWithAuth,
   resetPasswordWithAuth,
@@ -33,11 +28,9 @@ import {
   listenToPromoNotifications,
   deletePromoNotification,
   clearAllPromoNotifications,
-  uploadFileToStorage,
   submitComplaint,
   listenToUserComplaints
 } from '../firebaseService';
-import { requestFCMPermission, sendOfferFCMNotification } from '../fcm';
 import { getProductDefaultImage } from '../utils/productImageHelper';
 import { playStatusUpdateSound } from '../utils/sound';
 import { checkRateLimit, resetRateLimit, LOGIN_RATE_LIMIT_CONFIG } from '../utils/rateLimiter';
@@ -47,17 +40,6 @@ const LiveTrackingMap = React.lazy(() => import('./LiveTrackingMap'));
 const TaxInvoiceModal = React.lazy(() => import('./TaxInvoiceModal').then(m => ({ default: m.TaxInvoiceModal })));
 const CouponsPage = React.lazy(() => import('./CouponsPage').then(m => ({ default: m.CouponsPage })));
 
-const getGoogleMapsKey = () => {
-  return (
-    (typeof process !== 'undefined' && (process.env.GOOGLE_MAPS_PLATFORM_KEY || process.env.GOOGLE_MAPS_PLATFORM_API_KEY)) ||
-    (import.meta as any).env?.VITE_GOOGLE_MAPS_PLATFORM_API_KEY ||
-    (import.meta as any).env?.VITE_GOOGLE_MAPS_PLATFORM_KEY ||
-    (globalThis as any).GOOGLE_MAPS_PLATFORM_KEY ||
-    ''
-  );
-};
-
-import { DEFAULT_COUPONS } from '../src/data/defaultCoupons';
 import { Coupon } from '../types';
 import { useCurrency } from '../CurrencyContext';
 import { applyPageTranslation } from '../translations';
@@ -76,11 +58,6 @@ interface ProfilePageProps {
   onAddCouponCode?: (code: string) => boolean | Promise<boolean>;
   onNavigateToShop?: (coupon?: Coupon) => void;
 }
-
-// In production configuration, no dummy/mock users are pre-populated
-const INITIAL_MOCK_USERS: User[] = [];
-
-const INITIAL_MOCK_ORDERS: Order[] = [];
 
 const STATUS_STAGES = [
   { key: 'received', labelAr: 'استلام الطلب 📥', labelTr: 'Sipariş Alındı 📥', icon: 'fa-file-invoice', color: 'text-blue-600 bg-blue-50 border-blue-200' },
@@ -147,185 +124,6 @@ const formatDateArTr = (dateStr: string | undefined | null, currentLang: Lang) =
   }
 };
 
-interface DistrictDataLocal {
-  tr: string;
-  ar: string;
-}
-
-interface CityDataLocal {
-  tr: string;
-  ar: string;
-  districts: DistrictDataLocal[];
-}
-
-const TURKEY_CITIES_OLD: CityDataLocal[] = [
-  {
-    tr: 'İstanbul',
-    ar: 'إسطنبول',
-    districts: [
-      { tr: 'Fatih', ar: 'الفاتح' },
-      { tr: 'Esenyurt', ar: 'إيسنيورت' },
-      { tr: 'Şişli', ar: 'شيشلي' },
-      { tr: 'Kadıköy', ar: 'كاديكوي' },
-      { tr: 'Başakşehir', ar: 'باشاك شهير' },
-      { tr: 'Beylikdüzü', ar: 'بيليك دوزو' },
-      { tr: 'Zeytinburnu', ar: 'زيتون بورنو' },
-      { tr: 'Avcılar', ar: 'أفجيلار' },
-      { tr: 'Bağcılar', ar: 'باغجيلار' },
-      { tr: 'Pendik', ar: 'بينديك' },
-      { tr: 'Ümraniye', ar: 'أومرانية' },
-      { tr: 'Kağıthane', ar: 'كاغيت هانة' },
-      { tr: 'Bakırköy', ar: 'باكيركوي' },
-      { tr: 'Sarıyer', ar: 'ساريير' },
-      { tr: 'Eyüpsultan', ar: 'أيوب سلطان' },
-      { tr: 'Üsküdar', ar: 'أوسكودار' }
-    ]
-  },
-  {
-    tr: 'Mersin',
-    ar: 'ميرسين',
-    districts: [
-      { tr: 'Akdeniz', ar: 'أكدينيز' },
-      { tr: 'Toroslar', ar: 'طوروسلار' },
-      { tr: 'Yenişehir', ar: 'ينيشهير' },
-      { tr: 'Mezitli', ar: 'ميزيتلي' },
-      { tr: 'Tarsus', ar: 'طرسوس' },
-      { tr: 'Silifke', ar: 'سيليفكي' },
-      { tr: 'Anamur', ar: 'أنامور' },
-      { tr: 'Erdemli', ar: 'إردمبي' }
-    ]
-  },
-  {
-    tr: 'Ankara',
-    ar: 'أنقرة',
-    districts: [
-      { tr: 'Çankaya', ar: 'شانكايا' },
-      { tr: 'Keçiören', ar: 'كيشيوران' },
-      { tr: 'Yenimahalle', ar: 'يني محلة' },
-      { tr: 'Mamak', ar: 'ماماك' },
-      { tr: 'Etimesgut', ar: 'إتيمسغوت' },
-      { tr: 'Sincan', ar: 'سينجان' },
-      { tr: 'Altındağ', ar: 'التنداغ' }
-    ]
-  },
-  {
-    tr: 'Hatay',
-    ar: 'هاتاي',
-    districts: [
-      { tr: 'Antakya', ar: 'أنطاكيا' },
-      { tr: 'İskenderun', ar: 'إسكندرون' },
-      { tr: 'Defne', ar: 'دفنة' },
-      { tr: 'Samandağ', ar: 'سامانداغ' },
-      { tr: 'Reyhanlı', ar: 'ريحانلي' },
-      { tr: 'Kırıkhan', ar: 'قرقخان' }
-    ]
-  },
-  {
-    tr: 'Gaziantep',
-    ar: 'غازي عنتاب',
-    districts: [
-      { tr: 'Şahinbey', ar: 'شاهين بيه' },
-      { tr: 'Şehitkamil', ar: 'شهيد كامل' },
-      { tr: 'Nizip', ar: 'نيزيب' },
-      { tr: 'Oğuzeli', ar: 'أوغوزالي' }
-    ]
-  },
-  {
-    tr: 'İzmir',
-    ar: 'إزمير',
-    districts: [
-      { tr: 'Konak', ar: 'كوناك' },
-      { tr: 'Bornova', ar: 'بورنوفا' },
-      { tr: 'Karşıyaka', ar: 'كارشيياكا' },
-      { tr: 'Buca', ar: 'بوجا' },
-      { tr: 'Çiğli', ar: 'شيغلي' },
-      { tr: 'Balçova', ar: 'بالتشوفا' },
-      { tr: 'Gaziemir', ar: 'غازي أمير' }
-    ]
-  },
-  {
-    tr: 'Bursa',
-    ar: 'بورصة',
-    districts: [
-      { tr: 'Osmangazi', ar: 'عثمان غازي' },
-      { tr: 'Nilüfer', ar: 'نيلوفر' },
-      { tr: 'Yıldırım', ar: 'يلدريم' },
-      { tr: 'İnegöl', ar: 'إينغول' },
-      { tr: 'Gemlik', ar: 'غمليك' },
-      { tr: 'Mudanya', ar: 'مودانيا' }
-    ]
-  },
-  {
-    tr: 'Antalya',
-    ar: 'أنطاليا',
-    districts: [
-      { tr: 'Muratpaşa', ar: 'مراد باشا' },
-      { tr: 'Kepez', ar: 'كيبيز' },
-      { tr: 'Konyaaltı', ar: 'كونيا التي' },
-      { tr: 'Alanya', ar: 'ألانيا' },
-      { tr: 'Manavgat', ar: 'مانافغات' },
-      { tr: 'Serik', ar: 'سيريك' }
-    ]
-  },
-  {
-    tr: 'Adana',
-    ar: 'أضنة',
-    districts: [
-      { tr: 'Seyhan', ar: 'سيحان' },
-      { tr: 'Çukurova', ar: 'جوكوروفا' },
-      { tr: 'Yüreğir', ar: 'يوريغير' },
-      { tr: 'Sarıçam', ar: 'ساريشام' },
-      { tr: 'Ceyhan', ar: 'جيهان' }
-    ]
-  },
-  {
-    tr: 'Konya',
-    ar: 'قونية',
-    districts: [
-      { tr: 'Selçuklu', ar: 'سلجوقلو' },
-      { tr: 'Meram', ar: 'مرام' },
-      { tr: 'Karatay', ar: 'كاراتاي' }
-    ]
-  },
-  {
-    tr: 'Kocaeli',
-    ar: 'كوجالي',
-    districts: [
-      { tr: 'İzmit', ar: 'إزميت' },
-      { tr: 'Gebze', ar: 'غيبزي' },
-      { tr: 'Darıca', ar: 'داريجا' },
-      { tr: 'Kartepe', ar: 'كارتابي' }
-    ]
-  },
-  {
-    tr: 'Sakarya',
-    ar: 'سقاريا',
-    districts: [
-      { tr: 'Adapazarı', ar: 'أدابازاري' },
-      { tr: 'Serdivan', ar: 'سيرديفان' },
-      { tr: 'Erenler', ar: 'إرينلر' }
-    ]
-  }
-];
-
-const normalizeForSearch = (str: string) => {
-  if (!str) return '';
-  return str
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/ı/g, 'i')
-    .replace(/ö/g, 'o')
-    .replace(/ü/g, 'u')
-    .replace(/ş/g, 's')
-    .replace(/ç/g, 'c')
-    .replace(/ğ/g, 'g')
-    .replace(/[أإآا]/g, 'ا')
-    .replace(/ة/g, 'ه')
-    .replace(/ى/g, 'ي')
-    .trim();
-};
-
 export const ProfilePage: React.FC<ProfilePageProps> = ({ 
   lang, 
   setLang,
@@ -341,22 +139,6 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
   onNavigateToShop
 }) => {
   const company = useCompanyProfile();
-  // 🧡 Dynamic Simplified Mode State
-  const [isSimplifiedMode, setIsSimplifiedMode] = useState<boolean>(() => {
-    try {
-      const saved = localStorage.getItem('alaa_simplified_mode');
-      return saved !== 'false';
-    } catch (_) {
-      return true;
-    }
-  });
-
-  const toggleSimplifiedMode = () => {
-    const nextVal = !isSimplifiedMode;
-    setIsSimplifiedMode(nextVal);
-    localStorage.setItem('alaa_simplified_mode', String(nextVal));
-    window.dispatchEvent(new CustomEvent('simplified-mode-changed', { detail: { active: nextVal } }));
-  };
 
   const getInitialActiveTab = () => {
     try {
@@ -375,7 +157,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
   };
 
   const initialTabFromStorage = getInitialActiveTab();
-  const { currency, setCurrency, usdToTry, eurToTry, isLive, visibleCurrencies } = useCurrency();
+  const { currency, setCurrency, visibleCurrencies } = useCurrency();
 
   const [mobileActiveView, setMobileActiveView] = useState<'menu' | string>('menu');
 
@@ -385,10 +167,6 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
   const processingSupportMsgIdsRef = useRef<Set<string>>(new Set());
   const [users, setUsers] = useState<User[]>([]);
 
-  // Revision Feedback State for Proof Design
-  const [revisionInputOrderId, setRevisionInputOrderId] = useState<string | null>(null);
-  const [revisionNotesInput, setRevisionNotesInput] = useState<string>('');
-
   // Authentication UI States
   const [authTab, setAuthTab] = useState<'login' | 'signup' | 'forgot'>('login');
   const [loginIdentifier, setLoginIdentifier] = useState(''); // Email or Phone
@@ -397,13 +175,6 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
   const [signupEmail, setSignupEmail] = useState('');
   const [signupPhone, setSignupPhone] = useState('');
   const [signupPassword, setSignupPassword] = useState('');
-  const [signupAddress, setSignupAddress] = useState('');
-  const [signupCity, setSignupCity] = useState('');
-  const [signupDistrict, setSignupDistrict] = useState('');
-  const [signupCitySearch, setSignupCitySearch] = useState('');
-  const [signupDistrictSearch, setSignupDistrictSearch] = useState('');
-  const [signupCityDropdownOpen, setSignupCityDropdownOpen] = useState(false);
-  const [signupDistrictDropdownOpen, setSignupDistrictDropdownOpen] = useState(false);
   const [forgotIdentifier, setForgotIdentifier] = useState('');
   const [authError, setAuthError] = useState('');
   const [authSuccess, setAuthSuccess] = useState('');
@@ -484,10 +255,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
     }
   };
 
-  // Search States (Anonymous tracking)
-  const [trackingId, setTrackingId] = useState('');
   const [searchedOrder, setSearchedOrder] = useState<Order | null>(null);
-  const [searchError, setSearchError] = useState('');
   
   // Selected Order for Live Tracking Tab
   const [selectedTrackingOrderId, setSelectedTrackingOrderId] = useState('');
@@ -586,12 +354,10 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
   // Filter states for personal orders list
   const [orderStatusTab, setOrderStatusTab] = useState<'all' | 'processing' | 'shipped' | 'cancelled'>('all');
   const [orderDateFilter, setOrderDateFilter] = useState<'all' | '30days' | '6months' | '12months'>('all');
-  const [orderSearchQuery, setOrderSearchQuery] = useState('');
 
   // Notification Preferences States
   const [notifPrefEmail, setNotifPrefEmail] = useState(true);
   const [notifPrefSms, setNotifPrefSms] = useState(true);
-  const [notifPrefPhone, setNotifPrefPhone] = useState(false);
   const [notifPrefWhatsapp, setNotifPrefWhatsapp] = useState(true);
 
   // Legal Documents Tab State (null means showing document list grid)
@@ -785,8 +551,6 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
     };
   }, [orders]);
 
-  const [paymentMethods, setPaymentMethods] = useState<TokenizedPaymentMethod[]>([]);
-
   // AI Chat Tab states
   const [aiChatMessages, setAiChatMessages] = useState<any[]>(() => [
     {
@@ -867,7 +631,6 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
   });
 
   const [profileName, setProfileName] = useState('');
-  const [profileLastName, setProfileLastName] = useState('');
   const [profileEmail, setProfileEmail] = useState('');
   const [profilePhone, setProfilePhone] = useState('');
   const [profileAddress, setProfileAddress] = useState('');
@@ -875,25 +638,12 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
   const [profileStreet, setProfileStreet] = useState('');
   const [profileBuildingNo, setProfileBuildingNo] = useState('');
   const [profileDoorNo, setProfileDoorNo] = useState('');
-  const [profileInvoiceType, setProfileInvoiceType] = useState<'individual' | 'commercial'>('individual');
   const [profileCity, setProfileCity] = useState('');
-  const [profileRegion, setProfileRegion] = useState('');
   const [profileDistrict, setProfileDistrict] = useState('');
-  const [profileIndustry, setProfileIndustry] = useState('');
   const [profileNotificationsEnabled, setProfileNotificationsEnabled] = useState(true);
   const [profileSuccess, setProfileSuccess] = useState('');
   const [isSavingProfile, setIsSavingProfile] = useState(false);
-  const [profileGeoLoading, setProfileGeoLoading] = useState(false);
   const [selectedCountryCode, setSelectedCountryCode] = useState<string>('');
-  const activeCountry = getCountryByPhoneOrCode(selectedCountryCode || profilePhone || '+90');
-  const activeCitiesList = activeCountry.cities;
-
-  const [citySearch, setCitySearch] = useState('');
-  const [districtSearch, setDistrictSearch] = useState('');
-  const [neighborhoodSearch, setNeighborhoodSearch] = useState('');
-  const [cityDropdownOpen, setCityDropdownOpen] = useState(false);
-  const [districtDropdownOpen, setDistrictDropdownOpen] = useState(false);
-  const [neighborhoodDropdownOpen, setNeighborhoodDropdownOpen] = useState(false);
 
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -908,147 +658,6 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
   const [ratingOrder, setRatingOrder] = useState<Order | null>(null);
   const [ratingStars, setRatingStars] = useState<number>(5);
   const [ratingComment, setRatingComment] = useState<string>('');
-  const [userNotifications, setUserNotifications] = useState<{ id: string; titleAr: string; titleTr: string; bodyAr: string; bodyTr: string; date: string; read: boolean; orderId: string }[]>(() => {
-    try {
-      const cached = localStorage.getItem('alaa_user_notifications');
-      return cached ? JSON.parse(cached) : [];
-    } catch (_) {
-      return [];
-    }
-  });
-  const [showUserNotifications, setShowUserNotifications] = useState(false);
-
-  useEffect(() => {
-    localStorage.setItem('alaa_user_notifications', JSON.stringify(userNotifications));
-  }, [userNotifications]);
-
-  const handleMarkUserNotificationRead = (notifId: string) => {
-    setUserNotifications(prev => prev.map(n => n.id === notifId ? { ...n, read: true } : n));
-  };
-
-  const handleMarkAllUserNotificationsRead = () => {
-    setUserNotifications(prev => prev.map(n => ({ ...n, read: true })));
-  };
-
-  const profileAddressInputRef = useRef<HTMLInputElement | null>(null);
-
-  useEffect(() => {
-    const GOOGLE_MAPS_KEY = getGoogleMapsKey();
-    if (!GOOGLE_MAPS_KEY || dashboardTab !== 'profile' || !profileAddressInputRef.current) return;
-
-    let autocompleteInstance: any = null;
-
-    const initAutocomplete = () => {
-      try {
-        const autocompleteInput = profileAddressInputRef.current;
-        if (!autocompleteInput) return;
-
-        autocompleteInstance = new (window as any).google.maps.places.Autocomplete(autocompleteInput, {
-          types: ['address'],
-          componentRestrictions: { country: 'TR' },
-        });
-
-        autocompleteInstance.addListener('place_changed', () => {
-          const place = autocompleteInstance.getPlace();
-          if (place && place.address_components) {
-            const comp = place.address_components;
-            let detectedCity = '';
-            let detectedDistrict = '';
-            let detectedNeighborhood = '';
-            let detectedStreet = '';
-            let detectedBuildingNo = '';
-
-            for (const c of comp) {
-              if (c.types.includes('administrative_area_level_1')) {
-                detectedCity = c.long_name;
-              }
-              if (c.types.includes('administrative_area_level_2') || c.types.includes('sublocality_level_1')) {
-                detectedDistrict = c.long_name;
-              }
-              if (c.types.includes('neighborhood') || c.types.includes('sublocality_level_2') || c.types.includes('sublocality_level_3')) {
-                detectedNeighborhood = c.long_name;
-              }
-              if (c.types.includes('route')) {
-                detectedStreet = c.long_name;
-              }
-              if (c.types.includes('street_number')) {
-                detectedBuildingNo = c.long_name;
-              }
-            }
-
-            const roadDetails = [detectedStreet, detectedBuildingNo].filter(Boolean).join(", ");
-            setProfileAddress(roadDetails || place.formatted_address || autocompleteInput.value);
-
-            const normCity = normalizeForSearch(detectedCity);
-            const matchedCityObj = TURKEY_CITIES.find(
-              c => normalizeForSearch(c.tr) === normCity ||
-                   normalizeForSearch(c.ar) === normCity ||
-                   normCity.includes(normalizeForSearch(c.tr)) ||
-                   normalizeForSearch(c.tr).includes(normCity)
-            );
-
-            if (matchedCityObj) {
-              setProfileCity(matchedCityObj.tr);
-              setCitySearch(lang === 'ar' ? `${matchedCityObj.ar} (${matchedCityObj.tr})` : `${matchedCityObj.tr} (${matchedCityObj.ar})`);
-              
-              const normDist = normalizeForSearch(detectedDistrict);
-              const matchedDistObj = matchedCityObj.districts.find(
-                d => normalizeForSearch(d.tr) === normDist ||
-                     normalizeForSearch(d.ar) === normDist ||
-                     normDist.includes(normalizeForSearch(d.tr)) ||
-                     normalizeForSearch(d.tr).includes(normDist)
-              );
-              if (matchedDistObj) {
-                setProfileDistrict(matchedDistObj.tr);
-                setDistrictSearch(lang === 'ar' ? `${matchedDistObj.ar} (${matchedDistObj.tr})` : `${matchedDistObj.tr} (${matchedDistObj.ar})`);
-                
-                if (matchedDistObj.neighborhoods) {
-                  const normNeigh = normalizeForSearch(detectedNeighborhood);
-                  const matchedNeighObj = matchedDistObj.neighborhoods.find(
-                    n => normalizeForSearch(n.tr) === normNeigh ||
-                         normalizeForSearch(n.ar) === normNeigh ||
-                         normNeigh.includes(normalizeForSearch(n.tr)) ||
-                         normalizeForSearch(n.tr).includes(normNeigh)
-                  );
-                  if (matchedNeighObj) {
-                    setProfileNeighborhood(matchedNeighObj.tr);
-                    setNeighborhoodSearch(lang === 'ar' ? `${matchedNeighObj.ar} (${matchedNeighObj.tr})` : `${matchedNeighObj.tr} (${matchedNeighObj.ar})`);
-                  } else {
-                    setProfileNeighborhood(detectedNeighborhood);
-                    setNeighborhoodSearch(detectedNeighborhood);
-                  }
-                }
-              } else {
-                setProfileDistrict(detectedDistrict);
-                setDistrictSearch(detectedDistrict);
-              }
-            }
-          }
-        });
-      } catch (err) {
-        console.error("Error initializing Google Places Autocomplete:", err);
-      }
-    };
-
-    if ((window as any).google && (window as any).google.maps && (window as any).google.maps.places) {
-      initAutocomplete();
-    } else {
-      const scriptId = 'google-maps-autocomplete-script';
-      let script = document.getElementById(scriptId) as HTMLScriptElement;
-      if (!script) {
-        script = document.createElement('script');
-        script.id = scriptId;
-        script.src = `https://maps.googleapis.com/maps/api/js?key=${GOOGLE_MAPS_KEY}&libraries=places`;
-        script.async = true;
-        script.defer = true;
-        document.head.appendChild(script);
-      }
-      script.addEventListener('load', initAutocomplete);
-      return () => {
-        script.removeEventListener('load', initAutocomplete);
-      };
-    }
-  }, [dashboardTab]);
 
   // Custom Confirmation Modal State & Profile Error
   const [confirmModal, setConfirmModal] = useState<{
@@ -1060,205 +669,26 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
     onConfirm: () => void;
   } | null>(null);
   const [profileError, setProfileError] = useState('');
-  const [validationErrors, setValidationErrors] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     if (currentUser) {
       setProfileName(currentUser.name || '');
-      setProfileLastName(currentUser.lastName || '');
       setProfileEmail(currentUser.email || '');
       setProfilePhone(currentUser.phone || '');
-      
-      // Clean up any previously concatenated address parts to prevent repetition loops
+
       const rawAddr = currentUser.address || '';
       const cleanAddr = rawAddr.includes(' | ') ? rawAddr.split(' | ')[0] : rawAddr;
       setProfileAddress(cleanAddr);
-      
+
       setProfileNeighborhood(currentUser.neighborhood || '');
       setProfileStreet(currentUser.street || '');
       setProfileBuildingNo(currentUser.buildingNo || '');
       setProfileDoorNo(currentUser.doorNo || '');
-      setProfileInvoiceType(currentUser.invoiceType || 'individual');
-      
-      const rawCity = currentUser.city || '';
-      setProfileCity(rawCity);
-      setProfileRegion(currentUser.region || '');
-      const rawDist = currentUser.district || '';
-      setProfileDistrict(rawDist);
-
-      setProfileIndustry(currentUser.industry || '');
+      setProfileCity(currentUser.city || '');
+      setProfileDistrict(currentUser.district || '');
       setProfileNotificationsEnabled(currentUser.notificationsEnabled !== false);
-
-      // Populate bilingual search fields
-      const rawNeigh = currentUser.neighborhood || '';
-      const matchedCity = activeCitiesList.find(
-        c => c.tr.toLowerCase() === rawCity.toLowerCase() || 
-             c.ar === rawCity ||
-             (c.en && c.en.toLowerCase() === rawCity.toLowerCase())
-      );
-      if (matchedCity) {
-        setCitySearch(getCityDisplayName(matchedCity, activeCountry.code, lang));
-        
-        const matchedDist = matchedCity.districts.find(
-          d => d.tr.toLowerCase() === rawDist.toLowerCase() || 
-               d.ar === rawDist ||
-               (d.en && d.en.toLowerCase() === rawDist.toLowerCase())
-        );
-        if (matchedDist) {
-          setDistrictSearch(getDistrictDisplayName(matchedDist, activeCountry.code, lang));
-          
-          if (matchedDist.neighborhoods) {
-            const matchedNeigh = matchedDist.neighborhoods.find(
-              n => n.tr.toLowerCase() === rawNeigh.toLowerCase() || 
-                   n.ar === rawNeigh ||
-                   (n.en && n.en.toLowerCase() === rawNeigh.toLowerCase())
-            );
-            if (matchedNeigh) {
-              setNeighborhoodSearch(lang === 'ar' ? (matchedNeigh.ar || matchedNeigh.tr) : matchedNeigh.tr);
-            } else {
-              setNeighborhoodSearch(rawNeigh);
-            }
-          } else {
-            setNeighborhoodSearch(rawNeigh);
-          }
-        } else {
-          setDistrictSearch(rawDist);
-          setNeighborhoodSearch(rawNeigh);
-        }
-      } else {
-        setCitySearch(rawCity);
-        setDistrictSearch(rawDist);
-        setNeighborhoodSearch(rawNeigh);
-      }
     }
   }, [currentUser, lang]);
-
-  const handleSelectCity = (city: CityData) => {
-    const displayName = getCityDisplayName(city, activeCountry.code, lang);
-    setProfileCity(displayName);
-    setCitySearch(displayName);
-    setCityDropdownOpen(false);
-    
-    // Auto fill region if empty
-    if (!profileRegion) {
-      setProfileRegion(displayName);
-    }
-    
-    // Reset district & neighborhood
-    setProfileDistrict('');
-    setDistrictSearch('');
-    setProfileNeighborhood('');
-    setNeighborhoodSearch('');
-  };
-
-  const handleSelectDistrict = (dist: DistrictData) => {
-    const displayName = getDistrictDisplayName(dist, activeCountry.code, lang);
-    setProfileDistrict(displayName);
-    setDistrictSearch(displayName);
-    setDistrictDropdownOpen(false);
-    
-    // Reset neighborhood
-    setProfileNeighborhood('');
-    setNeighborhoodSearch('');
-  };
-
-  const handleSelectNeighborhood = (neigh: NeighborhoodData) => {
-    const displayName = lang === 'ar' ? (neigh.ar || neigh.tr) : (neigh.tr || neigh.en || neigh.ar);
-    setProfileNeighborhood(displayName);
-    setNeighborhoodSearch(displayName);
-    setNeighborhoodDropdownOpen(false);
-  };
-
-  // Filtered Cities list based on input
-  const filteredCities = activeCitiesList.filter(city => {
-    const q = normalizeForSearch(citySearch);
-    if (!q) return true;
-    return (
-      normalizeForSearch(city.tr).includes(q) ||
-      normalizeForSearch(city.ar).includes(q) ||
-      (city.native && normalizeForSearch(city.native).includes(q)) ||
-      (city.en && normalizeForSearch(city.en).includes(q))
-    );
-  });
-
-  // Get current city object to filter its districts
-  const selectedCityObj = activeCitiesList.find(c => {
-    const canonicalMatch = 
-      normalizeForSearch(c.tr) === normalizeForSearch(profileCity) || 
-      normalizeForSearch(c.ar) === normalizeForSearch(profileCity) ||
-      (c.native && normalizeForSearch(c.native) === normalizeForSearch(profileCity)) ||
-      (c.en && normalizeForSearch(c.en) === normalizeForSearch(profileCity));
-    if (canonicalMatch) return true;
-    
-    const q = normalizeForSearch(citySearch);
-    return (
-      q.includes(normalizeForSearch(c.tr)) || 
-      q.includes(normalizeForSearch(c.ar)) || 
-      (c.native && q.includes(normalizeForSearch(c.native))) ||
-      (c.en && q.includes(normalizeForSearch(c.en))) ||
-      normalizeForSearch(c.tr).includes(q) || 
-      normalizeForSearch(c.ar).includes(q) ||
-      (c.native && normalizeForSearch(c.native).includes(q)) ||
-      (c.en && normalizeForSearch(c.en).includes(q))
-    );
-  });
-
-  // Filtered Districts based on input
-  const filteredDistricts = selectedCityObj 
-    ? selectedCityObj.districts.filter(dist => {
-        const q = normalizeForSearch(districtSearch);
-        if (!q) return true;
-        return (
-          normalizeForSearch(dist.tr).includes(q) ||
-          normalizeForSearch(dist.ar).includes(q) ||
-          (dist.native && normalizeForSearch(dist.native).includes(q)) ||
-          (dist.en && normalizeForSearch(dist.en).includes(q))
-        );
-      })
-    : [];
-
-  const selectedDistObj = selectedCityObj
-    ? selectedCityObj.districts.find(d => {
-        const canonicalMatch = 
-          normalizeForSearch(d.tr) === normalizeForSearch(profileDistrict) || 
-          normalizeForSearch(d.ar) === normalizeForSearch(profileDistrict) ||
-          (d.native && normalizeForSearch(d.native) === normalizeForSearch(profileDistrict)) ||
-          (d.en && normalizeForSearch(d.en) === normalizeForSearch(profileDistrict));
-        if (canonicalMatch) return true;
-        
-        const q = normalizeForSearch(districtSearch);
-        return (
-          q.includes(normalizeForSearch(d.tr)) || 
-          q.includes(normalizeForSearch(d.ar)) || 
-          (d.native && q.includes(normalizeForSearch(d.native))) ||
-          (d.en && q.includes(normalizeForSearch(d.en))) ||
-          normalizeForSearch(d.tr).includes(q) || 
-          normalizeForSearch(d.ar).includes(q) ||
-          (d.native && normalizeForSearch(d.native).includes(q)) ||
-          (d.en && normalizeForSearch(d.en).includes(q))
-        );
-      })
-    : null;
-
-  const resolvedNeighborhoods = getNeighborhoodsForDistrict(
-    profileCity,
-    profileDistrict,
-    activeCountry.code,
-    lang
-  );
-
-  const filteredNeighborhoods = (
-    selectedDistObj && selectedDistObj.neighborhoods && selectedDistObj.neighborhoods.length > 0
-      ? selectedDistObj.neighborhoods
-      : resolvedNeighborhoods
-  ).filter(n => {
-    const q = normalizeForSearch(neighborhoodSearch);
-    if (!q) return true;
-    return (
-      normalizeForSearch(n.tr).includes(q) ||
-      normalizeForSearch(n.ar).includes(q)
-    );
-  });
 
   // Toast notifications for real-time order / payment status simulation
   const [notifications, setNotifications] = useState<{ id: string; textAr: string; textTr: string }[]>([]);
@@ -1331,7 +761,6 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
       localStorage.removeItem('alaa_saved_cards_v3');
       localStorage.removeItem('alaa_orders');
     } catch (_) {}
-    setPaymentMethods([]);
 
     return () => {
       unsubUsers();
@@ -1364,21 +793,6 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
         if (prevOrder && liveOrder.driverArrived && !prevOrder.driverArrived) {
           const arrTitleAr = `📍 السائق خارج المنزل بانتظارك! [${liveOrder.id}]`;
           const arrTitleTr = `📍 Kurye Kapıda Sizi Bekliyor! [${liveOrder.id}]`;
-          const arrBodyAr = `وصل كابتن التوصيل إلى موقعك وهو متواجد بالخارج الآن بانتظارك لتسليم طلبك رقم ${liveOrder.id}. يرجى الخروج للاستلام!`;
-          const arrBodyTr = `${liveOrder.id} numaralı siparişiniz için kuryemiz kapıya ulaştı ve sizi bekliyor. Lütfen teslim almak için kapıya çıkın!`;
-
-          const newArrNotif = {
-            id: `notif-${Date.now()}-${liveOrder.id}-arrived`,
-            titleAr: arrTitleAr,
-            titleTr: arrTitleTr,
-            bodyAr: arrBodyAr,
-            bodyTr: arrBodyTr,
-            date: new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }),
-            read: false,
-            orderId: liveOrder.id
-          };
-
-          setUserNotifications(prev => [newArrNotif, ...prev]);
 
           addToast(
             `🔔 ${arrTitleAr}`,
@@ -1387,52 +801,22 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
         }
 
         if (prevOrder && prevOrder.status !== liveOrder.status) {
-          // Found a live status change! Define custom titles & bodies for specific milestones (Confirmation, Completion, Delivery)
           let titleAr = '';
           let titleTr = '';
-          let bodyAr = '';
-          let bodyTr = '';
 
           if (liveOrder.status === 'review' || liveOrder.status === 'production') {
-            // Milestone 1: Confirmation
             titleAr = `✅ تم تأكيد طلبك وبدء المعالجة! [${liveOrder.id}]`;
             titleTr = `✅ Siparişiniz Onaylandı ve İşleme Alındı! [${liveOrder.id}]`;
-            bodyAr = `تم تأكيد طلبك رقم ${liveOrder.id} بنجاح. فريق التصميم والإنتاج بدأ العمل عليه الآن!`;
-            bodyTr = `${liveOrder.id} numaralı siparişiniz başarıyla onaylandı. Tasarım ve üretim ekibimiz çalışmalara başladı!`;
           } else if (liveOrder.status === 'packaging' || liveOrder.status === 'delivered') {
-            // Milestone 2: Completion
             titleAr = `🎉 تم إنجاز طلبك بنجاح! [${liveOrder.id}]`;
             titleTr = `🎉 Siparişiniz Tamamlandı! [${liveOrder.id}]`;
-            bodyAr = `خبر رائع! تم إنجاز وتجهيز طلبك رقم ${liveOrder.id} بالكامل وبجودة عالية. شكراً لتعاملك مع مطبعة علاء!`;
-            bodyTr = `Harika haber! ${liveOrder.id} numaralı siparişiniz başarıyla tamamlandı ve hazırlandı. Alaa Reklam'ı tercih ettiğiniz için teşekkürler!`;
           } else if (liveOrder.status === 'delivery') {
-            // Milestone 3: Delivery
             titleAr = `🚚 طلبك في طريقه للتوصيل الآن! [${liveOrder.id}]`;
             titleTr = `🚚 Siparişiniz Kuryede! [${liveOrder.id}]`;
-            bodyAr = `تم تسليم طلبك رقم ${liveOrder.id} لمندوب التوصيل وهو في الطريق إليك الآن. يرجى إبقاء الهاتف متاحاً!`;
-            bodyTr = `${liveOrder.id} numaralı siparişiniz kuryeye teslim edildi ve dağıtıma çıktı. Lütfen telefonunuzu açık tutun!`;
           } else {
-            // Fallback for other status transitions
-            const stageLabelAr = STATUS_STAGES.find(s => s.key === liveOrder.status)?.labelAr || liveOrder.status;
-            const stageLabelTr = STATUS_STAGES.find(s => s.key === liveOrder.status)?.labelTr || liveOrder.status;
             titleAr = `🚨 تحديث لحالة الطلب [${liveOrder.id}]`;
             titleTr = `🚨 Sipariş Durum Güncellemesi [${liveOrder.id}]`;
-            bodyAr = `انتقل طلبك الآن إلى مرحلة [${stageLabelAr}].`;
-            bodyTr = `Siparişiniz yeni aşamaya geçti: [${stageLabelTr}].`;
           }
-
-          const newNotif = {
-            id: `notif-${Date.now()}-${liveOrder.id}-${liveOrder.status}`,
-            titleAr,
-            titleTr,
-            bodyAr,
-            bodyTr,
-            date: new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }),
-            read: false,
-            orderId: liveOrder.id
-          };
-
-          setUserNotifications(prev => [newNotif, ...prev]);
 
           addToast(
             `🔔 ${titleAr}`,
@@ -1490,7 +874,6 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
   // Profile Notifications Search & Filter States
   const [notifSearchQuery, setNotifSearchQuery] = useState('');
   const [notifFilter, setNotifFilter] = useState<'all' | 'orders' | 'promos'>('all');
-  const [isConfirmingClearAllNotifs, setIsConfirmingClearAllNotifs] = useState(false);
   const [isClearingNotifs, setIsClearingNotifs] = useState(false);
 
   const profileVisiblePromos = useMemo(() => {
@@ -1540,7 +923,6 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
       setDismissedNotifications(updated);
       localStorage.setItem('alaa_dismissed_notifications', JSON.stringify(updated));
       setActivePromos([]);
-      setIsConfirmingClearAllNotifs(false);
 
       if ((currentUser?.isAdmin || currentUser?.role === 'admin' || currentUser?.role === 'super_admin') && currentIds.length > 0) {
         await clearAllPromoNotifications(currentIds);
@@ -1691,601 +1073,6 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
     }
   };
 
-  const handleSignupAutofillLocation = () => {
-    if (!navigator.geolocation) {
-      setAuthError(lang === 'ar' ? "⚠️ متصفحك لا يدعم تحديد الموقع الجغرافي." : "⚠️ Tarayıcınız konum tespitini desteklemiyor.");
-      return;
-    }
-
-    setIsAuthLoading(true);
-    setAuthError("");
-
-    const GOOGLE_MAPS_KEY = getGoogleMapsKey();
-
-    navigator.geolocation.getCurrentPosition(
-      async (position) => {
-        const { latitude, longitude } = position.coords;
-        try {
-          if (GOOGLE_MAPS_KEY) {
-            // Load Google Maps script dynamically and perform Geocoding
-            await new Promise<void>((resolve, reject) => {
-              if ((window as any).google && (window as any).google.maps) {
-                resolve();
-                return;
-              }
-              const script = document.createElement('script');
-              script.src = `https://maps.googleapis.com/maps/api/js?key=${GOOGLE_MAPS_KEY}&libraries=places`;
-              script.async = true;
-              script.defer = true;
-              script.onload = () => resolve();
-              script.onerror = (e) => reject(e);
-              document.head.appendChild(script);
-            });
-
-            const geocoder = new (window as any).google.maps.Geocoder();
-            geocoder.geocode({ location: { lat: latitude, lng: longitude } }, async (results, status) => {
-              if (status === 'OK' && results && results[0]) {
-                const comp = results[0].address_components;
-                let detectedCity = '';
-                let detectedDistrict = '';
-                let detectedStreet = '';
-                let detectedBuildingNo = '';
-
-                for (const c of comp) {
-                  if (c.types.includes('administrative_area_level_1')) {
-                    detectedCity = c.long_name;
-                  }
-                  if (c.types.includes('administrative_area_level_2') || c.types.includes('sublocality_level_1')) {
-                    detectedDistrict = c.long_name;
-                  }
-                  if (c.types.includes('route')) {
-                    detectedStreet = c.long_name;
-                  }
-                  if (c.types.includes('street_number')) {
-                    detectedBuildingNo = c.long_name;
-                  }
-                }
-
-                const normCity = normalizeForSearch(detectedCity);
-                const matchedCityObj = TURKEY_CITIES.find(
-                  c => normalizeForSearch(c.tr) === normCity ||
-                       normalizeForSearch(c.ar) === normCity ||
-                       normCity.includes(normalizeForSearch(c.tr)) ||
-                       normalizeForSearch(c.tr).includes(normCity)
-                );
-
-                if (matchedCityObj) {
-                  setSignupCity(matchedCityObj.tr);
-                  setSignupCitySearch(lang === 'ar' ? `${matchedCityObj.ar} (${matchedCityObj.tr})` : `${matchedCityObj.tr} (${matchedCityObj.ar})`);
-                  
-                  const normDist = normalizeForSearch(detectedDistrict);
-                  const matchedDistObj = matchedCityObj.districts.find(
-                    d => normalizeForSearch(d.tr) === normDist ||
-                         normalizeForSearch(d.ar) === normDist ||
-                         normDist.includes(normalizeForSearch(d.tr)) ||
-                         normalizeForSearch(d.tr).includes(normDist)
-                  );
-                  if (matchedDistObj) {
-                    setSignupDistrict(matchedDistObj.tr);
-                    setSignupDistrictSearch(lang === 'ar' ? `${matchedDistObj.ar} (${matchedDistObj.tr})` : `${matchedDistObj.tr} (${matchedDistObj.ar})`);
-                  } else {
-                    setSignupDistrict(detectedDistrict);
-                    setSignupDistrictSearch(detectedDistrict);
-                  }
-                } else {
-                  setSignupCity(detectedCity);
-                  setSignupCitySearch(detectedCity);
-                  setSignupDistrict(detectedDistrict);
-                  setSignupDistrictSearch(detectedDistrict);
-                }
-
-                let roadDetails = [detectedStreet, detectedBuildingNo].filter(Boolean).join(", ");
-                setSignupAddress(roadDetails || results[0].formatted_address || "");
-                setIsAuthLoading(false);
-              } else {
-                console.warn("Google Geocoding failed, falling back to Nominatim OSM API:", status);
-                (window as any).googleMapsAuthError = true;
-                try {
-                  const response = await fetch(
-                    `https://nominatim.openstreetmap.org/reverse?format=json&lat=${latitude}&lon=${longitude}&accept-language=${lang === 'ar' ? 'ar' : 'tr'}`
-                  );
-                  if (!response.ok) throw new Error("Failed to fetch address from Nominatim");
-                  
-                  const data = await response.json();
-                  if (data && data.address) {
-                    const addr = data.address;
-                    const detectedCity = addr.province || addr.city || addr.state || addr.town || "";
-                    const detectedDistrict = addr.county || addr.district || addr.city_district || addr.suburb || addr.town || addr.village || "";
-                    
-                    const normCity = normalizeForSearch(detectedCity);
-                    const matchedCityObj = TURKEY_CITIES.find(
-                      c => normalizeForSearch(c.tr) === normCity ||
-                           normalizeForSearch(c.ar) === normCity ||
-                           normCity.includes(normalizeForSearch(c.tr)) ||
-                           normalizeForSearch(c.tr).includes(normCity)
-                    );
-
-                    if (matchedCityObj) {
-                      setSignupCity(matchedCityObj.tr);
-                      setSignupCitySearch(lang === 'ar' ? `${matchedCityObj.ar} (${matchedCityObj.tr})` : `${matchedCityObj.tr} (${matchedCityObj.ar})`);
-                      
-                      const normDist = normalizeForSearch(detectedDistrict);
-                      const matchedDistObj = matchedCityObj.districts.find(
-                        d => normalizeForSearch(d.tr) === normDist ||
-                             normalizeForSearch(d.ar) === normDist ||
-                             normDist.includes(normalizeForSearch(d.tr)) ||
-                             normalizeForSearch(d.tr).includes(normDist)
-                      );
-                      if (matchedDistObj) {
-                        setSignupDistrict(matchedDistObj.tr);
-                        setSignupDistrictSearch(lang === 'ar' ? `${matchedDistObj.ar} (${matchedDistObj.tr})` : `${matchedDistObj.tr} (${matchedDistObj.ar})`);
-                      } else {
-                        setSignupDistrict(detectedDistrict);
-                        setSignupDistrictSearch(detectedDistrict);
-                      }
-                    } else {
-                      setSignupCity(detectedCity);
-                      setSignupCitySearch(detectedCity);
-                      setSignupDistrict(detectedDistrict);
-                      setSignupDistrictSearch(detectedDistrict);
-                    }
-                    
-                    const roadDetails = [
-                      addr.road,
-                      addr.suburb || addr.neighbourhood,
-                      addr.postcode
-                    ].filter(Boolean).join(", ");
-                    
-                    setSignupAddress(roadDetails || data.display_name || "");
-                  } else {
-                    setSignupAddress(`GPS: ${latitude.toFixed(5)}, ${longitude.toFixed(5)}`);
-                  }
-                } catch (osmErr) {
-                  console.error("Nominatim fallback failed:", osmErr);
-                  setAuthError(lang === 'ar' ? "⚠️ فشل جلب تفاصيل العنوان." : "⚠️ Konum detayları alınamadı.");
-                } finally {
-                  setIsAuthLoading(false);
-                }
-              }
-            });
-          } else {
-            // Fallback to Nominatim OSM API if no Google Maps API key
-            const response = await fetch(
-              `https://nominatim.openstreetmap.org/reverse?format=json&lat=${latitude}&lon=${longitude}&accept-language=${lang === 'ar' ? 'ar' : 'tr'}`
-            );
-            if (!response.ok) throw new Error("Failed to fetch address from Nominatim");
-            
-            const data = await response.json();
-            if (data && data.address) {
-              const addr = data.address;
-              const detectedCity = addr.province || addr.city || addr.state || addr.town || "";
-              const detectedDistrict = addr.county || addr.district || addr.city_district || addr.suburb || addr.town || addr.village || "";
-              
-              const normCity = normalizeForSearch(detectedCity);
-              const matchedCityObj = TURKEY_CITIES.find(
-                c => normalizeForSearch(c.tr) === normCity ||
-                     normalizeForSearch(c.ar) === normCity ||
-                     normCity.includes(normalizeForSearch(c.tr)) ||
-                     normalizeForSearch(c.tr).includes(normCity)
-              );
-
-              if (matchedCityObj) {
-                setSignupCity(matchedCityObj.tr);
-                setSignupCitySearch(lang === 'ar' ? `${matchedCityObj.ar} (${matchedCityObj.tr})` : `${matchedCityObj.tr} (${matchedCityObj.ar})`);
-                
-                const normDist = normalizeForSearch(detectedDistrict);
-                const matchedDistObj = matchedCityObj.districts.find(
-                  d => normalizeForSearch(d.tr) === normDist ||
-                       normalizeForSearch(d.ar) === normDist ||
-                       normDist.includes(normalizeForSearch(d.tr)) ||
-                       normalizeForSearch(d.tr).includes(normDist)
-                );
-                if (matchedDistObj) {
-                  setSignupDistrict(matchedDistObj.tr);
-                  setSignupDistrictSearch(lang === 'ar' ? `${matchedDistObj.ar} (${matchedDistObj.tr})` : `${matchedDistObj.tr} (${matchedDistObj.ar})`);
-                } else {
-                  setSignupDistrict(detectedDistrict);
-                  setSignupDistrictSearch(detectedDistrict);
-                }
-              } else {
-                setSignupCity(detectedCity);
-                setSignupCitySearch(detectedCity);
-                setSignupDistrict(detectedDistrict);
-                setSignupDistrictSearch(detectedDistrict);
-              }
-              
-              const roadDetails = [
-                addr.road,
-                addr.suburb || addr.neighbourhood,
-                addr.postcode
-              ].filter(Boolean).join(", ");
-              
-              setSignupAddress(roadDetails || data.display_name || "");
-            } else {
-              setSignupAddress(`GPS: ${latitude.toFixed(5)}, ${longitude.toFixed(5)}`);
-            }
-            setIsAuthLoading(false);
-          }
-        } catch (err) {
-          console.error(err);
-          setAuthError(lang === 'ar' ? "⚠️ فشل جلب تفاصيل العنوان من الإحداثيات." : "⚠️ Konum detayları alınamadı.");
-          setIsAuthLoading(false);
-        }
-      },
-      (error) => {
-        console.error("Profile signup geolocation error:", error);
-        setIsAuthLoading(false);
-        let errorMsg = lang === 'ar' 
-          ? "⚠️ تم رفض الإذن بالوصول للموقع أو تعذر التحديد." 
-          : "⚠️ Konum izni reddedildi veya konum alınamadı.";
-        if (error.code === error.PERMISSION_DENIED) {
-          errorMsg = lang === 'ar' ? "⚠️ تم رفض إذن تحديد الموقع. يرجى تفعيل الـ GPS وإعطاء الإذن للمتصفح." : "⚠️ Konum izni reddedildi. Lütfen tarayıcıdan izin verin.";
-        } else if (error.code === error.TIMEOUT) {
-          errorMsg = lang === 'ar' ? "⚠️ انتهت مهلة التقاط الـ GPS (10 ثواني)." : "⚠️ Konum tespit zaman aşımına uğradı.";
-        }
-        setAuthError(errorMsg);
-      },
-      {
-        enableHighAccuracy: true, // هذا الخيار يجبر المتصفح على استخدام الـ GPS أو أبراج التغطية بدقة عالية
-        timeout: 10000,           // وقت الانتظار بالأجزاء من الثانية
-        maximumAge: 0             // عدم استخدام موقع قديم مخزن في الكاش
-      }
-    );
-  };
-
-  const handleProfileAutofillLocation = () => {
-    if (!navigator.geolocation) {
-      setProfileError(lang === 'ar' ? "⚠️ متصفحك لا يدعم تحديد الموقع الجغرافي." : "⚠️ Tarayıcınız konum tespitini desteklemiyor.");
-      return;
-    }
-
-    setProfileGeoLoading(true);
-    setProfileError('');
-    setProfileSuccess('');
-
-    const GOOGLE_MAPS_KEY = getGoogleMapsKey();
-
-    navigator.geolocation.getCurrentPosition(
-      async (position) => {
-        const { latitude, longitude } = position.coords;
-        try {
-          if (GOOGLE_MAPS_KEY) {
-            // Load Google Maps script dynamically and perform Geocoding
-            await new Promise<void>((resolve, reject) => {
-              if ((window as any).google && (window as any).google.maps) {
-                resolve();
-                return;
-              }
-              const script = document.createElement('script');
-              script.src = `https://maps.googleapis.com/maps/api/js?key=${GOOGLE_MAPS_KEY}&libraries=places`;
-              script.async = true;
-              script.defer = true;
-              script.onload = () => resolve();
-              script.onerror = (e) => reject(e);
-              document.head.appendChild(script);
-            });
-
-            const geocoder = new (window as any).google.maps.Geocoder();
-            geocoder.geocode({ location: { lat: latitude, lng: longitude } }, async (results, status) => {
-              if (status === 'OK' && results && results.length > 0) {
-                let detectedCity = '';
-                let detectedDistrict = '';
-                let detectedNeighborhood = '';
-                let detectedStreet = '';
-                let detectedBuildingNo = '';
-                let detectedPostalCode = '';
-                let detectedCountryCode = '';
-
-                // Search through all result components for complete precision
-                for (const res of results) {
-                  for (const c of res.address_components) {
-                    if (c.types.includes('country') && !detectedCountryCode) {
-                      detectedCountryCode = c.short_name.toUpperCase();
-                    }
-                    if (c.types.includes('administrative_area_level_1') && !detectedCity) {
-                      detectedCity = c.long_name;
-                    }
-                    if ((c.types.includes('administrative_area_level_2') || c.types.includes('locality')) && !detectedDistrict) {
-                      detectedDistrict = c.long_name;
-                    }
-                    if (
-                      (c.types.includes('neighborhood') ||
-                        c.types.includes('sublocality') ||
-                        c.types.includes('sublocality_level_1') ||
-                        c.types.includes('sublocality_level_2') ||
-                        c.types.includes('sublocality_level_3') ||
-                        c.types.includes('administrative_area_level_3') ||
-                        c.types.includes('administrative_area_level_4')) &&
-                      !detectedNeighborhood
-                    ) {
-                      if (c.long_name !== detectedDistrict && c.long_name !== detectedCity) {
-                        detectedNeighborhood = c.long_name;
-                      }
-                    }
-                    if (c.types.includes('route') && !detectedStreet) {
-                      detectedStreet = c.long_name;
-                    }
-                    if (c.types.includes('street_number') && !detectedBuildingNo) {
-                      detectedBuildingNo = c.long_name;
-                    }
-                    if (c.types.includes('postal_code') && !detectedPostalCode) {
-                      detectedPostalCode = c.long_name;
-                    }
-                  }
-                }
-
-                const matched = matchLocationHierarchy({
-                  country_code: detectedCountryCode,
-                  province: detectedCity,
-                  district: detectedDistrict,
-                  neighbourhood: detectedNeighborhood,
-                  road: detectedStreet,
-                  house_number: detectedBuildingNo,
-                  postcode: detectedPostalCode,
-                  display_name: results[0].formatted_address
-                });
-
-                if (matched.countryCode) {
-                  setSelectedCountryCode(matched.countryCode);
-                }
-
-                if (matched.cityObj) {
-                  setProfileCity(matched.cityObj.tr);
-                  const cityDisp = getCityDisplayName(matched.cityObj, matched.countryCode, lang);
-                  setCitySearch(cityDisp);
-                  setProfileRegion(cityDisp);
-                } else if (matched.city) {
-                  setProfileCity(matched.city);
-                  setCitySearch(matched.city);
-                  setProfileRegion(matched.city);
-                }
-
-                let finalNeighborhood = '';
-                if (matched.districtObj) {
-                  setProfileDistrict(matched.districtObj.tr);
-                  const distDisp = getDistrictDisplayName(matched.districtObj, matched.countryCode, lang);
-                  setDistrictSearch(distDisp);
-
-                  const neighs = getNeighborhoodsForDistrict(
-                    matched.cityObj ? matched.cityObj.tr : matched.city,
-                    matched.districtObj.tr,
-                    matched.countryCode,
-                    lang
-                  );
-                  const matchedNeigh = matchNeighborhood(matched.rawNeighborhood || detectedNeighborhood, neighs);
-                  if (matchedNeigh) {
-                    finalNeighborhood = matchedNeigh.tr;
-                    setProfileNeighborhood(matchedNeigh.tr);
-                    setNeighborhoodSearch(getNeighborhoodDisplayName(matchedNeigh, matched.countryCode, lang));
-                  } else if (matched.rawNeighborhood || detectedNeighborhood) {
-                    const rawN = (matched.rawNeighborhood || detectedNeighborhood).trim();
-                    finalNeighborhood = rawN.toLowerCase().includes('mah') ? rawN : `${rawN} Mah.`;
-                    setProfileNeighborhood(finalNeighborhood);
-                    setNeighborhoodSearch(finalNeighborhood);
-                  }
-                } else if (matched.district) {
-                  setProfileDistrict(matched.district);
-                  setDistrictSearch(matched.district);
-                  if (matched.rawNeighborhood || detectedNeighborhood) {
-                    const rawN = (matched.rawNeighborhood || detectedNeighborhood).trim();
-                    finalNeighborhood = rawN.toLowerCase().includes('mah') ? rawN : `${rawN} Mah.`;
-                    setProfileNeighborhood(finalNeighborhood);
-                    setNeighborhoodSearch(finalNeighborhood);
-                  }
-                }
-
-                const finalAddress = buildGoogleFormattedAddress({
-                  neighborhood: finalNeighborhood || matched.rawNeighborhood || detectedNeighborhood,
-                  street: detectedStreet,
-                  buildingNo: detectedBuildingNo,
-                  postalCode: detectedPostalCode || matched.rawPostalCode,
-                  district: matched.districtObj ? matched.districtObj.tr : (matched.district || detectedDistrict),
-                  city: matched.cityObj ? matched.cityObj.tr : (matched.city || detectedCity),
-                  rawFormattedAddress: results[0].formatted_address
-                });
-
-                setProfileAddress(finalAddress);
-                setProfileSuccess(lang === 'ar' ? "📍 تم تحديد موقعك الجغرافي وتعبئة تفاصيل العنوان بدقة!" : "📍 Konumunuz başarıyla belirlendi ve adres detayları dolduruldu!");
-                setProfileGeoLoading(false);
-              } else {
-                console.warn("Google Geocoding failed, falling back to Nominatim OSM API:", status);
-                (window as any).googleMapsAuthError = true;
-                try {
-                  const response = await fetch(
-                    `https://nominatim.openstreetmap.org/reverse?format=json&lat=${latitude}&lon=${longitude}&accept-language=tr,en`,
-                    { headers: { 'User-Agent': 'AlaaReklamApp/1.0' } }
-                  );
-                  if (!response.ok) throw new Error("Failed to fetch address from Nominatim");
-                  
-                  const data = await response.json();
-                  if (data && data.address) {
-                    const addr = data.address;
-                    const matched = matchLocationHierarchy({
-                      ...addr,
-                      display_name: data.display_name
-                    });
-
-                    if (matched.countryCode) {
-                      setSelectedCountryCode(matched.countryCode);
-                    }
-
-                    if (matched.cityObj) {
-                      setProfileCity(matched.cityObj.tr);
-                      const cityDisp = getCityDisplayName(matched.cityObj, matched.countryCode, lang);
-                      setCitySearch(cityDisp);
-                      setProfileRegion(cityDisp);
-                    } else if (matched.city) {
-                      setProfileCity(matched.city);
-                      setCitySearch(matched.city);
-                      setProfileRegion(matched.city);
-                    }
-
-                    let finalNeighOsm = '';
-                    if (matched.districtObj) {
-                      setProfileDistrict(matched.districtObj.tr);
-                      const distDisp = getDistrictDisplayName(matched.districtObj, matched.countryCode, lang);
-                      setDistrictSearch(distDisp);
-
-                      const neighs = getNeighborhoodsForDistrict(
-                        matched.cityObj ? matched.cityObj.tr : matched.city,
-                        matched.districtObj.tr,
-                        matched.countryCode,
-                        lang
-                      );
-                      const matchedNeigh = matchNeighborhood(matched.rawNeighborhood, neighs);
-                      if (matchedNeigh) {
-                        finalNeighOsm = matchedNeigh.tr;
-                        setProfileNeighborhood(matchedNeigh.tr);
-                        setNeighborhoodSearch(getNeighborhoodDisplayName(matchedNeigh, matched.countryCode, lang));
-                      } else if (matched.rawNeighborhood) {
-                        const rawN = matched.rawNeighborhood.trim();
-                        finalNeighOsm = rawN.toLowerCase().includes('mah') ? rawN : `${rawN} Mah.`;
-                        setProfileNeighborhood(finalNeighOsm);
-                        setNeighborhoodSearch(finalNeighOsm);
-                      }
-                    } else if (matched.district) {
-                      setProfileDistrict(matched.district);
-                      setDistrictSearch(matched.district);
-                      if (matched.rawNeighborhood) {
-                        const rawN = matched.rawNeighborhood.trim();
-                        finalNeighOsm = rawN.toLowerCase().includes('mah') ? rawN : `${rawN} Mah.`;
-                        setProfileNeighborhood(finalNeighOsm);
-                        setNeighborhoodSearch(finalNeighOsm);
-                      }
-                    }
-
-                    const finalOsmAddress = buildGoogleFormattedAddress({
-                      neighborhood: finalNeighOsm || matched.rawNeighborhood,
-                      street: addr.road || addr.street,
-                      buildingNo: addr.house_number,
-                      postalCode: addr.postcode || matched.rawPostalCode,
-                      district: matched.districtObj ? matched.districtObj.tr : (matched.district || addr.county || addr.suburb),
-                      city: matched.cityObj ? matched.cityObj.tr : (matched.city || addr.state || addr.province),
-                      rawFormattedAddress: data.display_name
-                    });
-
-                    setProfileAddress(finalOsmAddress || `GPS: ${latitude.toFixed(5)}, ${longitude.toFixed(5)}`);
-                    setProfileSuccess(lang === 'ar' ? "📍 تم تحديد موقعك الجغرافي وتعبئة تفاصيل العنوان بدقة!" : "📍 Konumunuz başarıyla belirlendi ve adres detayları dolduruldu!");
-                  } else {
-                    setProfileAddress(`GPS: ${latitude.toFixed(5)}, ${longitude.toFixed(5)}`);
-                  }
-                } catch (osmErr) {
-                  console.error("Nominatim fallback failed:", osmErr);
-                  setProfileError(lang === 'ar' ? "⚠️ فشل جلب تفاصيل العنوان." : "⚠️ Konum detayları alınamadı.");
-                } finally {
-                  setProfileGeoLoading(false);
-                }
-              }
-            });
-          } else {
-            // Fallback to Nominatim OSM API if no Google Maps API key
-            const response = await fetch(
-              `https://nominatim.openstreetmap.org/reverse?format=json&lat=${latitude}&lon=${longitude}&accept-language=tr,en`,
-              { headers: { 'User-Agent': 'AlaaReklamApp/1.0' } }
-            );
-            if (!response.ok) throw new Error("Failed to fetch address from Nominatim");
-            
-            const data = await response.json();
-            if (data && data.address) {
-              const addr = data.address;
-              const matched = matchLocationHierarchy({
-                ...addr,
-                display_name: data.display_name
-              });
-
-              if (matched.countryCode) {
-                setSelectedCountryCode(matched.countryCode);
-              }
-
-              if (matched.cityObj) {
-                setProfileCity(matched.cityObj.tr);
-                const cityDisp = getCityDisplayName(matched.cityObj, matched.countryCode, lang);
-                setCitySearch(cityDisp);
-                setProfileRegion(cityDisp);
-              } else if (matched.city) {
-                setProfileCity(matched.city);
-                setCitySearch(matched.city);
-                setProfileRegion(matched.city);
-              }
-
-              let finalNeighOsm2 = '';
-              if (matched.districtObj) {
-                setProfileDistrict(matched.districtObj.tr);
-                const distDisp = getDistrictDisplayName(matched.districtObj, matched.countryCode, lang);
-                setDistrictSearch(distDisp);
-
-                const neighs = getNeighborhoodsForDistrict(
-                  matched.cityObj ? matched.cityObj.tr : matched.city,
-                  matched.districtObj.tr,
-                  matched.countryCode,
-                  lang
-                );
-                const matchedNeigh = matchNeighborhood(matched.rawNeighborhood, neighs);
-                if (matchedNeigh) {
-                  finalNeighOsm2 = matchedNeigh.tr;
-                  setProfileNeighborhood(matchedNeigh.tr);
-                  setNeighborhoodSearch(getNeighborhoodDisplayName(matchedNeigh, matched.countryCode, lang));
-                } else if (matched.rawNeighborhood) {
-                  const rawN = matched.rawNeighborhood.trim();
-                  finalNeighOsm2 = rawN.toLowerCase().includes('mah') ? rawN : `${rawN} Mah.`;
-                  setProfileNeighborhood(finalNeighOsm2);
-                  setNeighborhoodSearch(finalNeighOsm2);
-                }
-              } else if (matched.district) {
-                setProfileDistrict(matched.district);
-                setDistrictSearch(matched.district);
-                if (matched.rawNeighborhood) {
-                  const rawN = matched.rawNeighborhood.trim();
-                  finalNeighOsm2 = rawN.toLowerCase().includes('mah') ? rawN : `${rawN} Mah.`;
-                  setProfileNeighborhood(finalNeighOsm2);
-                  setNeighborhoodSearch(finalNeighOsm2);
-                }
-              }
-
-              const finalOsmAddress2 = buildGoogleFormattedAddress({
-                neighborhood: finalNeighOsm2 || matched.rawNeighborhood,
-                street: addr.road || addr.street,
-                buildingNo: addr.house_number,
-                postalCode: addr.postcode || matched.rawPostalCode,
-                district: matched.districtObj ? matched.districtObj.tr : (matched.district || addr.county || addr.suburb),
-                city: matched.cityObj ? matched.cityObj.tr : (matched.city || addr.state || addr.province),
-                rawFormattedAddress: data.display_name
-              });
-
-              setProfileAddress(finalOsmAddress2 || `GPS: ${latitude.toFixed(5)}, ${longitude.toFixed(5)}`);
-              setProfileSuccess(lang === 'ar' ? "📍 تم تحديد موقعك الجغرافي وتعبئة تفاصيل العنوان بدقة!" : "📍 Konumunuz başarıyla belirlendi ve adres detayları dolduruldu!");
-            } else {
-              setProfileAddress(`GPS: ${latitude.toFixed(5)}, ${longitude.toFixed(5)}`);
-            }
-            setProfileGeoLoading(false);
-          }
-        } catch (err) {
-          console.error(err);
-          setProfileError(lang === 'ar' ? "⚠️ فشل جلب تفاصيل العنوان من الإحداثيات." : "⚠️ Konum detayları alınamadı.");
-          setProfileGeoLoading(false);
-        }
-      },
-      (error) => {
-        console.error("Profile autofill geolocation error:", error);
-        setProfileGeoLoading(false);
-        let errorMsg = lang === 'ar' 
-          ? "⚠️ تم رفض الإذن بالوصول للموقع أو تعذر التحديد." 
-          : "⚠️ Konum izni reddedildi veya konum alınamadı.";
-        if (error.code === error.PERMISSION_DENIED) {
-          errorMsg = lang === 'ar' ? "⚠️ تم رفض إذن تحديد الموقع. يرجى تفعيل الـ GPS وإعطاء الإذن للمتصفح." : "⚠️ Konum izni reddedildi. Lütfen tarayıcıdan izin verin.";
-        } else if (error.code === error.TIMEOUT) {
-          errorMsg = lang === 'ar' ? "⚠️ انتهت مهلة التقاط الـ GPS (10 ثواني)." : "⚠️ Konum tespit zaman aşımına uğradı.";
-        }
-        setProfileError(errorMsg);
-      },
-      {
-        enableHighAccuracy: true, // هذا الخيار يجبر المتصفح على استخدام الـ GPS أو أبراج التغطية بدقة عالية
-        timeout: 10000,           // وقت الانتظار بالأجزاء من الثانية
-        maximumAge: 0             // عدم استخدام موقع قديم مخزن في الكاش
-      }
-    );
-  };
-
   // Handle Signup Action
   const handleSignup = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -2327,11 +1114,6 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
       setSignupEmail('');
       setSignupPhone('');
       setSignupPassword('');
-      setSignupAddress('');
-      setSignupCity('');
-      setSignupDistrict('');
-      setSignupCitySearch('');
-      setSignupDistrictSearch('');
 
       // Trigger celebratory welcome modal + 3-second confetti burst
       triggerSignupSuccessModal();
@@ -2508,52 +1290,6 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
     }
   };
 
-  // Handle Profile Picture upload and conversion to base64 Data URL (Modified to use Firebase Storage with unique UUID filenames)
-  const handleProfilePicChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file && currentUser) {
-      addToast(
-        '🔄 جاري رفع الصورة الشخصية...',
-        '🔄 Profil resmi yükleniyor...'
-      );
-      try {
-        const fileExtension = file.name.split('.').pop() || '';
-        // Generate unique UUID for filename
-        const uuid = 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function(c) {
-          const r = Math.random() * 16 | 0;
-          const v = c === 'x' ? r : (r & 0x3 | 0x8);
-          return v.toString(16);
-        });
-        const uniqueFileName = `${uuid}.${fileExtension}`;
-        
-        // Upload to Firebase Storage
-        const downloadUrl = await uploadFileToStorage(file, `users/${currentUser.id}`, uniqueFileName);
-        
-        const updatedUser = {
-          ...currentUser,
-          photoUrl: downloadUrl
-        };
-        setCurrentUser(updatedUser);
-        const updatedUsers = users.map(u => u.id === currentUser.id ? updatedUser : u);
-        setUsers(updatedUsers);
-        await saveUserToFirestore(updatedUser);
-        localStorage.setItem('alaa_logged_in_user', JSON.stringify(updatedUser));
-        sessionStorage.setItem('alaa_logged_in_user', JSON.stringify(updatedUser));
-        localStorage.setItem('alaa_users', JSON.stringify(updatedUsers));
-        addToast(
-          '🟢 تم تحديث الصورة الشخصية بنجاح!',
-          '🟢 Profil resmi başarıyla güncellendi!'
-        );
-      } catch (err) {
-        console.error("Error uploading profile pic to storage:", err);
-        addToast(
-          '❌ فشل رفع الصورة الشخصية.',
-          '❌ Profil resmi yüklenemedi.'
-        );
-      }
-    }
-  };
-
   // Handle Update Profile settings
   const handleUpdateProfile = async (e?: React.FormEvent) => {
     if (e && typeof e.preventDefault === 'function') {
@@ -2561,20 +1297,13 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
     }
     setProfileSuccess('');
     setProfileError('');
-    setValidationErrors({});
     if (!currentUser) return;
 
     const name = profileName.trim();
     const email = profileEmail.trim().toLowerCase();
     const phone = profilePhone.trim();
 
-    const errors: Record<string, boolean> = {};
-    if (!name) errors.name = true;
-    if (!email) errors.email = true;
-    if (!phone) errors.phone = true;
-
-    if (Object.keys(errors).length > 0) {
-      setValidationErrors(errors);
+    if (!name || !email || !phone) {
       setProfileError(lang === 'ar' 
         ? '⚠️ يرجى ملء الحقول المطلوبة (الاسم، البريد الإلكتروني، ورقم الهاتف) لحفظ الملف الشخصي!' 
         : '⚠️ Profilinizi kaydetmek için lütfen zorunlu alanları (Ad, E-posta, Telefon) doldurunuz!');
@@ -2788,492 +1517,6 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
     }, 4000);
   };
 
-  // Handle Delete Tokenized Payment Method via Server API
-  const handleDeletePaymentMethod = (tokenId: string) => {
-    setConfirmModal({
-      isOpen: true,
-      titleAr: 'حذف وسيلة الدفع المحفوظة',
-      titleTr: 'Kayıtlı Ödeme Yöntemini Sil',
-      messageAr: 'هل أنت متأكد من رغبتك في حذف وسيلة الدفع هذه من حسابك بشكل نهائي؟',
-      messageTr: 'Bu kayıtlı ödeme yöntemini hesabınızdan kalıcı olarak silmek istediğinizden emin misiniz?',
-      onConfirm: async () => {
-        try {
-          await authFetch(`/api/payments/methods/${encodeURIComponent(tokenId)}`, { method: 'DELETE' });
-          setPaymentMethods(prev => prev.filter(m => m.id !== tokenId));
-          addToast('🗑️ تم حذف وسيلة الدفع بنجاح!', '🗑️ Ödeme yöntemi başarıyla silindi!');
-        } catch {
-          addToast('❌ تعذر حذف وسيلة الدفع', '❌ Ödeme yöntemi silinemedi');
-        }
-      }
-    });
-  };
-
-  // Handle printing of invoice
-  const handlePrintInvoice = () => {
-    // Direct print call on the main window.
-    // It is fully styled with the @media print CSS embedded inside the invoice area.
-    window.print();
-  };
-
-  // Generate and download highly stylized, professional accounting tax invoice PDF using jsPDF
-  const handleDownloadInvoicePDF = async (order: Order) => {
-    if (!order) return;
-    try {
-      const { jsPDF } = await import('jspdf');
-      const doc = new jsPDF({
-        orientation: 'portrait',
-        unit: 'mm',
-        format: 'a4'
-      });
-
-      // Top Header Banner
-      doc.setFillColor(32, 58, 84); // Navy #18181b
-      doc.rect(0, 0, 210, 40, 'F');
-
-      // Title & Branding Text
-      doc.setTextColor(255, 255, 255);
-      doc.setFont("Helvetica", "bold");
-      doc.setFontSize(22);
-      doc.text("ALAA REKLAM VE BASKI", 15, 18);
-      
-      doc.setFont("Helvetica", "normal");
-      doc.setFontSize(10);
-      doc.text("Mersin, Turkey | Premium Advertising & Printing Services", 15, 25);
-      doc.text(`Web: www.alaareklam.com | Phone: ${CONTACT_INFO.phone}`, 15, 31);
-
-      // Tax Invoice Badge in Banner
-      doc.setFillColor(245, 158, 11); // Amber #f59e0b
-      doc.rect(150, 10, 45, 20, 'F');
-      doc.setTextColor(0, 0, 0);
-      doc.setFont("Helvetica", "bold");
-      doc.setFontSize(11);
-      doc.text("TAX INVOICE", 153, 17);
-      doc.setFontSize(8);
-      doc.text(order.invoiceId || `INV-${String(order.id || '').replace(/[^\d]/g, '')}`, 153, 25);
-
-      // Section: Invoice Metadata details
-      doc.setTextColor(32, 58, 84);
-      doc.setFontSize(12);
-      doc.setFont("Helvetica", "bold");
-      doc.text("INVOICE DETAILS", 15, 52);
-      doc.setDrawColor(32, 58, 84);
-      doc.setLineWidth(0.5);
-      doc.line(15, 54, 195, 54);
-
-      doc.setTextColor(71, 85, 105);
-      doc.setFont("Helvetica", "normal");
-      doc.setFontSize(9);
-      doc.text(`Invoice ID: ${order.invoiceId || 'INV-' + String(order.id || '').replace('#', '')}`, 15, 61);
-      doc.text(`Date of Issue: ${order.date}`, 15, 66);
-      doc.text(`Associated Order: ${order.id}`, 15, 71);
-      
-      const paymentStatusText = order.paymentStatus === 'paid' ? 'PAID / OUTSTANDING: 0 TL' : 'PENDING PAYMENT';
-      if (order.paymentStatus === 'paid') {
-        doc.setTextColor(22, 163, 74); // Green
-      } else {
-        doc.setTextColor(217, 119, 6); // Amber
-      }
-      doc.setFont("Helvetica", "bold");
-      doc.text(`Payment Status: ${paymentStatusText.toUpperCase()}`, 15, 76);
-
-      // Section: Bill To Client details
-      doc.setTextColor(32, 58, 84);
-      doc.setFontSize(12);
-      doc.setFont("Helvetica", "bold");
-      doc.text("BILL TO CUSTOMER", 115, 52);
-
-      doc.setTextColor(71, 85, 105);
-      doc.setFont("Helvetica", "normal");
-      doc.setFontSize(9);
-      
-      const cleanPDFStr = (str: string) => {
-        if (!str) return '';
-        return str
-          .normalize("NFD")
-          .replace(/[\u0300-\u036f]/g, "") // remove arabic/turkish accents
-          .replace(/[^a-zA-Z0-9\s\-\.\,\:\#\(\)\/]/g, ""); // strip non-ascii
-      };
-      
-      doc.setFont("Helvetica", "bold");
-      doc.text(`${cleanPDFStr(order.customerName)}`, 115, 61);
-      doc.setFont("Helvetica", "normal");
-      doc.text(`Phone: ${cleanPDFStr(order.customerPhone)}`, 115, 66);
-      doc.text(`Email: ${cleanPDFStr(order.customerEmail || 'customer@alaareklam.com')}`, 115, 71);
-
-      // Section: Items Table
-      doc.setTextColor(32, 58, 84);
-      doc.setFontSize(12);
-      doc.setFont("Helvetica", "bold");
-      doc.text("BILLABLE ITEMS", 15, 90);
-      doc.line(15, 92, 195, 92);
-
-      // Table Header row
-      doc.setFillColor(241, 245, 249); // slate-100
-      doc.rect(15, 95, 180, 8, 'F');
-      doc.setTextColor(71, 85, 105);
-      doc.setFont("Helvetica", "bold");
-      doc.setFontSize(8);
-      doc.text("ITEM / SERVICE DESCRIPTION", 17, 100);
-      doc.text("QTY", 125, 100);
-      doc.text("UNIT PRICE", 145, 100);
-      doc.text("TOTAL (TL)", 175, 100);
-
-      // Table Body rows
-      let currentY = 107;
-      doc.setFont("Helvetica", "normal");
-      doc.setFontSize(8);
-      
-      order.items.forEach((item, index) => {
-        // Draw zebra highlights
-        if (index % 2 === 1) {
-          doc.setFillColor(248, 250, 252);
-          doc.rect(15, currentY - 4, 180, 6, 'F');
-        }
-        
-        doc.setTextColor(15, 23, 42);
-        const nameCleaned = cleanPDFStr(item.productName);
-        const variantCleaned = item.variantName ? ` - ${cleanPDFStr(item.variantName)}` : '';
-        const fullDesc = (nameCleaned + variantCleaned).substring(0, 50);
-        
-        doc.text(fullDesc, 17, currentY);
-        doc.text(item.quantity.toString(), 125, currentY);
-        
-        const unitPrice = item.price || (order.totalAmount ? Math.round(order.totalAmount / item.quantity) : 0);
-        doc.text(`${(unitPrice || 0).toLocaleString('tr-TR')} TL`, 145, currentY);
-        
-        const itemTotal = (item.quantity * (item.price || 0)) || order.totalAmount || 0;
-        doc.text(`${(itemTotal || 0).toLocaleString('tr-TR')} TL`, 175, currentY);
-
-        currentY += 6;
-      });
-
-      // Totals calculations
-      currentY += 5;
-      doc.setDrawColor(226, 232, 240);
-      doc.line(15, currentY, 195, currentY);
-      currentY += 6;
-
-      const subtotal = Math.round(order.totalAmount / 1.20);
-      const taxAmount = order.totalAmount - subtotal;
-
-      doc.setTextColor(71, 85, 105);
-      doc.text("Subtotal (excl. VAT):", 120, currentY);
-      doc.text(`${(subtotal || 0).toLocaleString('tr-TR')} TL`, 175, currentY);
-      currentY += 5;
-
-      doc.text("VAT / KDV (20%):", 120, currentY);
-      doc.text(`${(taxAmount || 0).toLocaleString('tr-TR')} TL`, 175, currentY);
-      currentY += 6;
-
-      doc.setDrawColor(32, 58, 84);
-      doc.line(120, currentY - 2, 195, currentY - 2);
-
-      doc.setTextColor(32, 58, 84);
-      doc.setFont("Helvetica", "bold");
-      doc.setFontSize(10);
-      doc.text("Total Invoice Amount:", 120, currentY + 2);
-      doc.text(`${(order.totalAmount || 0).toLocaleString('tr-TR')} TL`, 175, currentY + 2);
-
-      // Stamp and Signature
-      currentY += 25;
-      doc.setDrawColor(203, 213, 225);
-      doc.rect(15, currentY, 80, 28);
-      doc.setTextColor(100, 116, 139);
-      doc.setFont("Helvetica", "italic");
-      doc.setFontSize(7);
-      doc.text("Official Alaa Reklam Digital Signature Block", 18, currentY + 5);
-      doc.text("ALAA REKLAM VE BASKI TIC. LTD. STI.", 18, currentY + 12);
-      doc.text(`Authorized on ${order.date}`, 18, currentY + 18);
-      doc.text(`By CEO Alaa Al-Ali`, 18, currentY + 24);
-
-      // Stamp circle
-      doc.setDrawColor(37, 99, 235); // Blue seal
-      doc.setLineWidth(0.4);
-      doc.circle(150, currentY + 14, 12);
-      doc.setTextColor(37, 99, 235);
-      doc.setFont("Helvetica", "bold");
-      doc.setFontSize(6);
-      doc.text("ALAA REKLAM", 140, currentY + 13);
-      doc.text("OFFICIAL SEAL", 139, currentY + 16);
-
-      // Save PDF Document
-      doc.save(`Invoice-${order.invoiceId || order.id.replace('#', '')}.pdf`);
-
-      addToast(
-        `📄 تم تحميل الفاتورة بصيغة PDF بنجاح للمستندات المحاسبية!`,
-        `📄 Muhasebe dökümü için PDF faturası başarıyla indirildi!`
-      );
-    } catch (error) {
-      console.error("PDF Generation failed:", error);
-      addToast(
-        `❌ عذراً، فشل تصدير ملف الـ PDF. يرجى المحاولة مجدداً.`,
-        `❌ PDF faturası oluşturulamadı. Lütfen tekrar deneyin.`
-      );
-    }
-  };
-
-  // Generate and download full customer Order History PDF
-  const handleDownloadOrderHistoryPDF = () => {};
-  const handleDownloadOrderHistoryPDF_legacy = async () => {
-    if (!myPersonalOrders || myPersonalOrders.length === 0) {
-      addToast(
-        `⚠️ لا توجد طلبات مسجلة لتحميل السجل.`,
-        `⚠️ İndirilecek kayıtlı sipariş bulunamadı.`
-      );
-      return;
-    }
-
-    try {
-      const { jsPDF } = await import('jspdf');
-      const doc = new jsPDF({
-        orientation: 'portrait',
-        unit: 'mm',
-        format: 'a4'
-      });
-
-      const cleanPDFStr = (str: string) => {
-        if (!str) return '';
-        return str
-          .normalize("NFD")
-          .replace(/[\u0300-\u036f]/g, "")
-          .replace(/[^a-zA-Z0-9\s\-\.\,\:\#\(\)\/]/g, "");
-      };
-
-      const customerName = currentUser ? `${currentUser.name || ''} ${currentUser.lastName || ''}`.trim() : 'Customer';
-      const customerEmail = currentUser?.email || '';
-      const customerPhone = currentUser?.phone || 'Not provided';
-
-      // Header Banner
-      doc.setFillColor(32, 58, 84); // Navy #18181b
-      doc.rect(0, 0, 210, 42, 'F');
-
-      // Title & Branding Text
-      doc.setTextColor(255, 255, 255);
-      doc.setFont("Helvetica", "bold");
-      doc.setFontSize(20);
-      doc.text("ALAA REKLAM VE BASKI", 15, 18);
-
-      doc.setFont("Helvetica", "normal");
-      doc.setFontSize(9);
-      doc.text("Customer Order History Statement | Statement of Account", 15, 25);
-      doc.text(`Phone: ${CONTACT_INFO.phone} | Web: www.alaareklam.com`, 15, 31);
-      doc.text(`Export Date: ${new Date().toLocaleDateString('tr-TR')}`, 15, 37);
-
-      // Statement Badge in Banner
-      doc.setFillColor(37, 99, 235); // Blue
-      doc.rect(145, 10, 50, 22, 'F');
-      doc.setTextColor(255, 255, 255);
-      doc.setFont("Helvetica", "bold");
-      doc.setFontSize(10);
-      doc.text("ORDER HISTORY", 148, 18);
-      doc.setFontSize(8);
-      doc.text(`${myPersonalOrders.length} ORDERS TOTAL`, 148, 25);
-
-      // Customer Info Section
-      doc.setTextColor(32, 58, 84);
-      doc.setFontSize(11);
-      doc.setFont("Helvetica", "bold");
-      doc.text("ACCOUNT & CUSTOMER SUMMARY", 15, 52);
-      doc.setDrawColor(32, 58, 84);
-      doc.setLineWidth(0.5);
-      doc.line(15, 54, 195, 54);
-
-      doc.setFillColor(248, 250, 252);
-      doc.rect(15, 57, 180, 22, 'F');
-      doc.setDrawColor(226, 232, 240);
-      doc.rect(15, 57, 180, 22);
-
-      doc.setTextColor(51, 65, 85);
-      doc.setFont("Helvetica", "bold");
-      doc.setFontSize(9);
-      doc.text(`Customer Name: ${cleanPDFStr(customerName)}`, 18, 64);
-      doc.text(`Email Address: ${cleanPDFStr(customerEmail)}`, 18, 70);
-      doc.text(`Phone Number: ${cleanPDFStr(customerPhone)}`, 18, 76);
-
-      const totalSpentVal = myPersonalOrders.reduce((acc, o) => acc + (o.totalAmount || 0), 0);
-      doc.text(`Total Orders: ${myPersonalOrders.length}`, 115, 64);
-      doc.text(`Total Spent: ${totalSpentVal.toLocaleString('tr-TR')} TL`, 115, 70);
-      doc.text(`Active Orders: ${myPersonalOrders.filter(o => o.status !== 'delivered').length}`, 115, 76);
-
-      // Order Breakdown Section
-      let currentY = 88;
-
-      doc.setTextColor(32, 58, 84);
-      doc.setFontSize(11);
-      doc.setFont("Helvetica", "bold");
-      doc.text("DETAILED ORDERS LOG", 15, currentY);
-      currentY += 2;
-      doc.line(15, currentY, 195, currentY);
-      currentY += 6;
-
-      myPersonalOrders.forEach((order) => {
-        // Page overflow check
-        if (currentY > 245) {
-          doc.addPage();
-          currentY = 20;
-        }
-
-        // Order Box Header
-        doc.setFillColor(241, 245, 249);
-        doc.rect(15, currentY, 180, 8, 'F');
-        doc.setDrawColor(203, 213, 225);
-        doc.rect(15, currentY, 180, 8);
-
-        doc.setTextColor(30, 41, 59);
-        doc.setFont("Helvetica", "bold");
-        doc.setFontSize(8);
-        doc.text(`ORDER #${cleanPDFStr(order.id)}`, 18, currentY + 5);
-        doc.setFont("Helvetica", "normal");
-        doc.text(`Date: ${order.date}`, 80, currentY + 5);
-        doc.text(`Status: ${cleanPDFStr(order.status?.toUpperCase() || 'PROCESSING')}`, 125, currentY + 5);
-        doc.setFont("Helvetica", "bold");
-        doc.text(`Total: ${(order.totalAmount || 0).toLocaleString('tr-TR')} TL`, 165, currentY + 5);
-
-        currentY += 10;
-
-        // Items inside this order
-        if (order.items && order.items.length > 0) {
-          order.items.forEach((item, itemIdx) => {
-            if (currentY > 265) {
-              doc.addPage();
-              currentY = 20;
-            }
-
-            doc.setFont("Helvetica", "normal");
-            doc.setFontSize(8);
-            doc.setTextColor(71, 85, 105);
-
-            const nameClean = cleanPDFStr(item.productName || 'Custom Printing');
-            const variantClean = item.variantName ? ` (${cleanPDFStr(item.variantName)})` : '';
-            const desc = `${itemIdx + 1}. ${nameClean}${variantClean}`.substring(0, 55);
-
-            doc.text(desc, 22, currentY);
-            doc.text(`Qty: ${item.quantity}`, 130, currentY);
-
-            const itemTotal = (item.quantity * (item.price || 0)) || order.totalAmount || 0;
-            doc.text(`${(itemTotal || 0).toLocaleString('tr-TR')} TL`, 165, currentY);
-
-            currentY += 5;
-          });
-        } else {
-          doc.setFont("Helvetica", "italic");
-          doc.setFontSize(8);
-          doc.setTextColor(100, 116, 139);
-          doc.text("Standard Advertising & Printing Services Order", 22, currentY);
-          currentY += 5;
-        }
-
-        currentY += 4;
-      });
-
-      // Footer
-      if (currentY > 250) {
-        doc.addPage();
-        currentY = 20;
-      }
-      currentY += 6;
-      doc.setDrawColor(203, 213, 225);
-      doc.line(15, currentY, 195, currentY);
-      currentY += 6;
-
-      doc.setTextColor(100, 116, 139);
-      doc.setFont("Helvetica", "italic");
-      doc.setFontSize(8);
-      doc.text("Thank you for choosing Alaa Reklam & Printing Services. Support: info@alaareklam.com", 15, currentY);
-
-      doc.save(`Order-History-${cleanPDFStr(currentUser?.name || 'Customer')}-${new Date().toISOString().slice(0, 10)}.pdf`);
-
-      addToast(
-        `📄 تم تحميل سجل كافة الطلبات السابقة بصيغة PDF بنجاح!`,
-        `📄 Tüm geçmiş sipariş dökümünüz PDF olarak indirildi!`
-      );
-    } catch (error) {
-      console.error("Order history PDF generation failed:", error);
-      addToast(
-        `❌ عذراً، تعذر تصدير سجل الطلبات بصيغة PDF.`,
-        `❌ Sipariş geçmişi PDF olarak indirilemedi.`
-      );
-    }
-  };
-
-  // Handle confirming and viewing invoice directly in platform
-  const handleShareInvoiceWhatsApp = (order: Order) => {
-    // 1. Mark order as confirmed in state and localStorage
-    const updatedOrders = orders.map(o => {
-      if (o.id === order.id) {
-        return { ...o, confirmed: true };
-      }
-      return o;
-    });
-    setOrders(updatedOrders);
-    localStorage.setItem('alaa_orders', JSON.stringify(updatedOrders));
-
-    // Save to Firestore
-    updateOrderFieldsInFirestore(order.id, { confirmed: true }).catch(err => console.error("Error saving confirmed order to Firestore:", err));
-
-    // Update active invoice order view so it reflects confirmation immediately
-    if (activeInvoiceOrder && activeInvoiceOrder.id === order.id) {
-      setActiveInvoiceOrder({ ...activeInvoiceOrder, confirmed: true });
-    }
-    if (searchedOrder && searchedOrder.id === order.id) {
-      setSearchedOrder({ ...searchedOrder, confirmed: true });
-    }
-
-    // Notify any listening components
-    window.dispatchEvent(new Event('order-placed'));
-
-    const isAr = lang === 'ar';
-    addToast(
-      isAr ? `✅ تم تأكيد الفاتورة والطلب (${order.id}) بنجاح في المنصة!` : `✅ Sipariş (${order.id}) başarıyla platformda onaylandı!`,
-      isAr ? `✅ تم تأكيد الفاتورة والطلب (${order.id}) بنجاح في المنصة!` : `✅ Sipariş (${order.id}) başarıyla platformda onaylandı!`
-    );
-  };
-
-  // Handle confirming all pending/unconfirmed orders at once directly in platform
-  const handleConfirmAllOrders = () => {
-    const unconfirmed = myPersonalOrders.filter(o => !o.confirmed);
-    if (unconfirmed.length === 0) return;
-
-    // Mark all unconfirmed orders as confirmed in state and localStorage
-    const updatedOrders = orders.map(o => {
-      const isUnconfirmedMyOrder = unconfirmed.some(un => un.id === o.id);
-      if (isUnconfirmedMyOrder) {
-        return { ...o, confirmed: true };
-      }
-      return o;
-    });
-    setOrders(updatedOrders);
-    localStorage.setItem('alaa_orders', JSON.stringify(updatedOrders));
-
-    // Save to Firestore in a bulk-like manner
-    unconfirmed.forEach((o) => {
-      updateOrderFieldsInFirestore(o.id, { confirmed: true }).catch(err => console.error("Error bulk confirming order in Firestore:", err));
-    });
-
-    // If any active invoice is open, update it
-    if (activeInvoiceOrder) {
-      const isActiveUnconfirmed = unconfirmed.some(un => un.id === activeInvoiceOrder.id);
-      if (isActiveUnconfirmed) {
-        setActiveInvoiceOrder({ ...activeInvoiceOrder, confirmed: true });
-      }
-    }
-    if (searchedOrder) {
-      const isSearchedUnconfirmed = unconfirmed.some(un => un.id === searchedOrder.id);
-      if (isSearchedUnconfirmed) {
-        setSearchedOrder({ ...searchedOrder, confirmed: true });
-      }
-    }
-
-    // Notify any listening components
-    window.dispatchEvent(new Event('order-placed'));
-
-    const isAr = lang === 'ar';
-    addToast(
-      isAr ? `✅ تم تأكيد جميع الطلبات المعلقة (${unconfirmed.length}) في المنصة!` : `✅ Tüm askıdaki siparişler platformda onaylandı!`,
-      isAr ? `✅ تم تأكيد جميع الطلبات المعلقة (${unconfirmed.length}) في المنصة!` : `✅ Tüm askıdaki siparişler platformda onaylandı!`
-    );
-  };
-
   // Quick select order to view in stepper tracking
   const handleSelectOrder = (order: Order) => {
     setSelectedTrackingOrderId(order.id);
@@ -3379,13 +1622,6 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
     });
   };
 
-  // Helpers
-  const getStatusIndex = (currentStatus: OrderStatus) => {
-    return STATUS_STAGES.findIndex(stage => stage.key === currentStatus);
-  };
-
-  const activeIndex = searchedOrder ? getStatusIndex(searchedOrder.status) : 0;
-
   // Filter admin orders safely
   const filteredAdminOrders = (Array.isArray(orders) ? orders : []).filter(o => {
     if (!o) return false;
@@ -3423,11 +1659,6 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
     return matchEmail || matchPhone || matchName;
   }) : [];
 
-  // Calculate stats for logged in customer
-  const totalSpent = myPersonalOrders.reduce((sum, o) => sum + (Number(o?.totalAmount) || 0), 0);
-  const activeOrdersCount = myPersonalOrders.filter(o => o && o.status !== 'delivered').length;
-  const pendingInvoicesCount = myPersonalOrders.filter(o => o && o.paymentStatus === 'pending').length;
-
   // Route legacy dashboard tabs to consolidated ones
   useEffect(() => {
     if (dashboardTab === 'transactions') {
@@ -3443,54 +1674,6 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
       setSearchedOrder(myPersonalOrders[0]);
     }
   }, [currentUser, orders, searchedOrder]);
-
-  const getStatusBadge = (status: OrderStatus | string) => {
-    const stage = getCustomerStage(status);
-    return (
-      <span className={`px-2.5 py-1 rounded-full text-[11px] font-bold border ${stage.color} inline-flex items-center gap-1.5 whitespace-nowrap`}>
-        <i className={`fas ${stage.icon} text-[10px]`}></i>
-        <span>{lang === 'ar' ? stage.labelAr : stage.labelTr}</span>
-      </span>
-    );
-  };
-
-  const getPaymentStatusBadge = (payStatus: PaymentStatus) => {
-    if (payStatus === 'paid') {
-      return (
-        <span className="px-2.5 py-1 rounded-full text-[11px] font-bold border bg-emerald-50 text-emerald-700 border-emerald-200 inline-flex items-center gap-1">
-          <i className="fas fa-check-circle text-[10px]"></i>
-          <span>{lang === 'ar' ? 'مدفوعة ✅' : 'Ödendi ✅'}</span>
-        </span>
-      );
-    }
-    return (
-      <span className="px-2.5 py-1 rounded-full text-[11px] font-bold border bg-amber-50 text-amber-700 border-amber-200 inline-flex items-center gap-1">
-        <i className="fas fa-hourglass-half text-[10px] animate-spin"></i>
-        <span>{lang === 'ar' ? 'بانتظار الدفع ⏳' : 'Ödeme Bekliyor ⏳'}</span>
-      </span>
-    );
-  };
-
-  const handleClearAllOrders = async () => {
-    if (window.confirm(lang === 'ar' ? 'هل أنت متأكد من تفريغ وحذف كافة الطلبات للبدء من جديد؟' : 'Tüm siparişleri silmek istediğinizden emin misiniz?')) {
-      setOrders([]);
-      localStorage.removeItem('alaa_orders');
-      try {
-        const allOrd = await getOrdersFromFirestore();
-        for (const ord of allOrd) {
-          if (ord.id) {
-            await deleteOrderFromFirestore(ord.id).catch(err => console.error(err));
-          }
-        }
-      } catch (e) {
-        console.error("Error deleting firestore orders:", e);
-      }
-      addToast(
-        lang === 'ar' ? 'تم تفريغ وحذف كافة الطلبات بنجاح 🗑️' : 'Tüm siparişler silindi 🗑️',
-        'Success'
-      );
-    }
-  };
 
   const getConfirmationStatusBadge = (confirmed?: boolean) => {
     return (
@@ -6258,7 +4441,6 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                         }}
                         onChange={(updated) => {
                           setProfileName(updated.fullName);
-                          setProfileLastName('');
                           setProfilePhone(updated.phone);
                           if (updated.email) setProfileEmail(updated.email);
                           if (updated.countryCode) setSelectedCountryCode(updated.countryCode);
@@ -6714,18 +4896,6 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                           const order = myPersonalOrders.find(o => o.id === selectedTrackingOrderId) || myPersonalOrders[0];
                           if (!order) return null;
 
-                          // Map order status to timeline steps
-                          const statuses: { key: string; labelAr: string; labelTr: string; descAr: string; descTr: string; icon: string }[] = [
-                            { key: 'received', labelAr: 'قيد المراجعة', labelTr: 'Sipariş Alındı / İncelemede', descAr: 'وصلنا طلبك بنجاح وجاري المراجعة والتدقيق الفني', descTr: 'Siparişiniz sisteme ulaştı, teknik inceleme bekleniyor', icon: 'fa-file-invoice' },
-                            { key: 'review', labelAr: 'في التصميم', labelTr: 'Tasarım Aşamasında', descAr: 'مهندسونا يراجعون جودة الملفات والأبعاد بدقة ويجهزون التصميم', descTr: 'Grafikerler kontrol ve tasarım dosyalarınızı hazırlıyor', icon: 'fa-palette' },
-                            { key: 'production', labelAr: 'جاري الطباعة والإنتاج', labelTr: 'Baskı & Üretimde', descAr: 'تم نقل تصميمك إلى ماكينات الطباعة والقص الحديثة للإنتاج الفوري', descTr: 'Tasarımınız son teknoloji baskı makinelerimizde üretiliyor', icon: 'fa-print' },
-                            { key: 'packaging', labelAr: 'جاهز للشحن (التغليف)', labelTr: 'Kargoya Hazır / Paketleme', descAr: 'تم الانتهاء وجاري تغليف طلبك بأرقى معايير الأمان لحمايته أثناء الشحن', descTr: 'Ürünleriniz darbelere karşı dayanıklı ambalajlarla paketleniyor', icon: 'fa-box' },
-                            { key: 'delivery', labelAr: 'جاري التوصيل والشحن', labelTr: 'Kargo / Dağıtımda', descAr: 'تم تسليم الشحنة لشركة التوصيل وهي في طريقها إلى عنوانك المسجل', descTr: 'Siparişiniz kuryeye teslim edildi, adresinize geliyor', icon: 'fa-truck' },
-                            { key: 'delivered', labelAr: 'تم التسليم بنجاح', labelTr: 'Teslim Edildi', descAr: 'تم استلام الطلب وتركيبه، شكراً لثقتكم بنا! ✓', descTr: 'Siparişiniz başarıyla teslim edildi ve tamamlandı! ✓', icon: 'fa-home' },
-                          ];
-
-                          const currentStatusIndex = statuses.findIndex(s => s.key === order.status);
-                          
                           return (
                             <div className="space-y-6">
                               
@@ -6876,7 +5046,6 @@ Provide a friendly, highly intelligent, precise, and professional customer suppo
                                         {trackingStages.map((stage) => {
                                           const isCompleted = stage.id < activeStageIndex;
                                           const isActive = stage.id === activeStageIndex;
-                                          const isPending = stage.id > activeStageIndex;
 
                                           return (
                                             <div key={stage.id} className="flex flex-col items-center flex-1">

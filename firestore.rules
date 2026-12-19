@@ -237,7 +237,7 @@ service cloud.firestore {
       allow write: if docId.matches('^supplierCosts_.*')
         ? hasStaffRole(['super_admin', 'accountant', 'finance'])
         : (!docId.matches('^supplierCosts_.*') &&
-           !(docId in ['api_vault', 'admin_security', 'financial_secrets', 'supplierCosts']) && (
+           !(docId in ['api_vault', 'admin_security', 'financial_secrets', 'commercial_private', 'alert_settings', 'supplierCosts']) && (
              isSuperAdmin() || (
                docId in ['site_config', 'home_cms', 'curated_bundles', 'featured_products'] &&
                hasStaffRole(['content_manager'])

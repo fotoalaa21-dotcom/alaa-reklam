@@ -1,6 +1,6 @@
 import React, { useState, useRef, useMemo, useEffect } from 'react';
 import { Lang, Product, User } from '../types';
-import { PRODUCTS_DB, CONTACT_INFO } from '../constants';
+import { CONTACT_INFO } from '../constants';
 import { semanticSearchProducts } from '../searchUtils';
 import { getProductName } from '../translations';
 const defaultPrintFallbackImg = 'https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/alaa_reklam/site_assets/portfolio-offset-print.png';
@@ -294,6 +294,18 @@ export const QuoteRequestBuilderModal: React.FC<QuoteRequestBuilderModalProps> =
       const existing = JSON.parse(localStorage.getItem('alaa_quote_requests') || '[]');
       existing.unshift(quoteReq);
       localStorage.setItem('alaa_quote_requests', JSON.stringify(existing));
+      const primaryItem = quoteItems[0] as any;
+      window.dispatchEvent(
+        new CustomEvent('alaa-lead-tracked', {
+          detail: {
+            id: quoteReq.id,
+            nameAr: primaryItem?.productName || (isAr ? 'طلب تسعير مخصص' : 'Özel Fiyat Teklifi'),
+            nameTr: primaryItem?.productName || 'Özel Fiyat Teklifi',
+            price: 0,
+            image: primaryItem?.image || '',
+          },
+        })
+      );
     } catch (_) {}
 
     setIsSubmitting(false);

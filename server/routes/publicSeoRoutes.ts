@@ -5,7 +5,7 @@ import type { ServerContext } from "../context";
 import type { Product } from "../../types";
 import { PRODUCTS_DB, CATEGORIES, OFFICIAL_UMBRELLAS } from "../../constants";
 import { validateCoordinates } from "../../utils/serverSecurity";
-import { slugify, resolveProductFromUrlParam } from "../../utils/urlRoutes";
+import { slugify } from "../../utils/urlRoutes";
 
 export function registerPublicSeoPreStaticRoutes(app: express.Express, ctx: ServerContext) {
   const {

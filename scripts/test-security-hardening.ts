@@ -1506,6 +1506,44 @@ async function runPhase2SecurityHardeningTests() {
     );
   });
 
+  runTest('Phase 4.3 (Pre-Deployment Audit Hardening): Enforces zero client Telegram secrets and aligned Firestore settings exclusions', () => {
+    const adminAlertsSrc = fs.readFileSync(path.resolve(process.cwd(), 'utils/adminAlerts.ts'), 'utf8');
+    const alertSettingsSrc = fs.readFileSync(path.resolve(process.cwd(), 'components/AdminAlertSettings.tsx'), 'utf8');
+    const rulesSrc = fs.readFileSync(path.resolve(process.cwd(), 'firestore.rules'), 'utf8');
+    const storefrontSrc = fs.readFileSync(path.resolve(process.cwd(), 'server/routes/storefrontRoutes.ts'), 'utf8');
+
+    assert.equal(
+      adminAlertsSrc.includes('VITE_TELEGRAM_BOT_TOKEN') ||
+        adminAlertsSrc.includes('VITE_TELEGRAM_CHAT_ID') ||
+        adminAlertsSrc.includes('api.telegram.org'),
+      false,
+      'utils/adminAlerts.ts must never reference VITE_TELEGRAM_* env vars or call api.telegram.org from browser JS'
+    );
+    assert.equal(
+      adminAlertsSrc.includes('/api/admin/test-telegram-alert') &&
+        adminAlertsSrc.includes('sanitizeStoredAlertPrefs'),
+      true,
+      'utils/adminAlerts.ts must route Telegram tests through /api/admin/test-telegram-alert and strip legacy cached tokens'
+    );
+    assert.equal(
+      alertSettingsSrc.includes('type="password"') &&
+        alertSettingsSrc.includes('/api/admin/api-vault-status') &&
+        alertSettingsSrc.includes('/api/admin/secrets'),
+      true,
+      'AdminAlertSettings.tsx must use password input and persist Telegram secrets strictly via server vault endpoints'
+    );
+    assert.equal(
+      storefrontSrc.includes("sendAdminTelegramAlert("),
+      true,
+      'POST /api/contact-submit must dispatch Telegram alerts strictly on the server'
+    );
+    assert.match(
+      rulesSrc,
+      /allow write:[\s\S]*?!\(docId in \['api_vault', 'admin_security', 'financial_secrets', 'commercial_private', 'alert_settings', 'supplierCosts'\]\)/,
+      'firestore.rules /settings/{docId} write rule must exclude all dedicated private settings documents matching read rule'
+    );
+  });
+
   console.log(`\n📊 Security Test Summary: ${passed} passed, ${failed} failed.`);
   if (failed > 0) {
     process.exit(1);

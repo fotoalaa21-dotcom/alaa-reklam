@@ -1,10 +1,10 @@
 import React, { useState, useEffect } from 'react';
 import { Lang, CartItem, Order, User, PaymentStatus, Coupon, BankAccountConfig, TokenizedPaymentMethod } from '../types';
-import { saveUserToFirestore, getCouponByCode, getCouponsFromFirestore, generateUniqueOrderId } from '../firebaseService';
+import { saveUserToFirestore, getCouponByCode, generateUniqueOrderId } from '../firebaseService';
 import { useSiteConfig } from '../SiteConfigContext';
 import { getEnabledValidBankAccounts, formatTurkishIban, isWesternUnionReady } from '../utils/paymentSecurity';
 import { triggerNewOrderAlerts } from '../utils/adminAlerts';
-import { CONTACT_INFO, PRODUCTS_DB } from '../constants';
+import { PRODUCTS_DB } from '../constants';
 import { useCurrency } from '../CurrencyContext';
 import {
   recalculateOrderSecurity,
@@ -13,9 +13,7 @@ import {
 import { 
   calculateCommercialShipping, 
   calculateBusinessDeliveryDate, 
-  useCommercialSettings,
-  getDesignServiceFeeInfo,
-  isArabDestination
+  useCommercialSettings
 } from '../utils/commercialLogic';
 import { auth } from '../firebase';
 import { uploadToCloudinary } from '../utils/cloudinary';
@@ -26,12 +24,8 @@ import {
   validateCheckoutPhone,
   validateCheckoutAddress,
 } from '../utils/uploadAndCheckoutValidation';
-import { ALL_COUNTRIES, getCountryByPhoneOrCode, TURKEY_CITIES, CityData, DistrictData, NeighborhoodData, getCountryDisplayName, getCityDisplayName, getDistrictDisplayName, matchLocationHierarchy, buildGoogleFormattedAddress } from '../locations_data';
-import { getNeighborhoodsForDistrict, matchNeighborhood, getNeighborhoodDisplayName } from '../neighborhoods_data';
-import { InternationalPhoneInput } from './InternationalPhoneInput';
-import { parseTurkishAddressString, syncAddressToDOMInputs } from '../utils/smartAddressParser';
-import { reverseGeocodeCoordinates } from '../utils/accurateGeocoding';
-import UnifiedAddressForm, { UnifiedAddressData } from './UnifiedAddressForm';
+import { getCountryByPhoneOrCode } from '../locations_data';
+import UnifiedAddressForm from './UnifiedAddressForm';
 import ShippingDeliveryEstimateBox from './ShippingDeliveryEstimateBox';
 import { AnimatedOrbitalLoader } from './ui/MicroIcons';
 import { getSafeImageSrc } from '../utils/productImageHelper';
@@ -50,53 +44,19 @@ interface CheckoutProps {
 }
 
 
-const normalizeForSearch = (str: string) => {
-  if (!str) return '';
-  return str
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/ı/g, 'i')
-    .replace(/ö/g, 'o')
-    .replace(/ü/g, 'u')
-    .replace(/ş/g, 's')
-    .replace(/ç/g, 'c')
-    .replace(/ğ/g, 'g')
-    .replace(/[أإآا]/g, 'ا')
-    .replace(/ة/g, 'ه')
-    .replace(/ى/g, 'ي')
-    .trim();
-};
-
 export const Checkout: React.FC<CheckoutProps> = React.memo(({
   lang,
   cart = [],
   clearCart,
   setPage,
   currentUser,
-  setCurrentUser,
-  setCart
+  setCurrentUser
 }) => {
   const isAr = lang === 'ar';
   const { currency, formatPrice, usdToTry, eurToTry, tryToSyp } = useCurrency();
 
   // 💎 Master Commercial Settings Dynamic Sync (Admin Controlled in Firestore)
   const { settings: commercialSettings } = useCommercialSettings();
-
-  // Checkout progress step state: 'review' | 'address' | 'payment'
-  const [checkoutStep, setCheckoutStep] = useState<'review' | 'address' | 'payment'>('address');
-
-  const handleUpdateQuantity = (itemId: string, newQty: number) => {
-    if (setCart) {
-      setCart(prev => prev.map(item => item.id === itemId ? { ...item, quantity: newQty } : item));
-    }
-  };
-
-  const handleRemoveItem = (itemId: string) => {
-    if (setCart) {
-      setCart(prev => prev.filter(item => item.id !== itemId));
-    }
-  };
 
   // 1. Delivery Address State
   const [fullName, setFullName] = useState('');
@@ -109,18 +69,6 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
   const [buildingNo, setBuildingNo] = useState('');
   const [doorNo, setDoorNo] = useState('');
   const [sameInvoice, setSameInvoice] = useState(true);
-  const [addressType, setAddressType] = useState<'home' | 'office'>('home');
-
-  // Address search/dropdown state
-  const [citySearch, setCitySearch] = useState('');
-  const [districtSearch, setDistrictSearch] = useState('');
-  const [neighborhoodSearch, setNeighborhoodSearch] = useState('');
-  const [cityDropdownOpen, setCityDropdownOpen] = useState(false);
-  const [districtDropdownOpen, setDistrictDropdownOpen] = useState(false);
-  const [neighborhoodDropdownOpen, setNeighborhoodDropdownOpen] = useState(false);
-
-  const [geoLoading, setGeoLoading] = useState(false);
-  const [geoError, setGeoError] = useState("");
   const [toastMsg, setToastMsg] = useState("");
 
   useEffect(() => {
@@ -170,413 +118,6 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
       return () => clearTimeout(timer);
     }
   }, [toastMsg]);
-
-  const isAddressComplete = () => {
-    return (
-      fullName.trim() !== '' &&
-      phone.trim() !== '' &&
-      city.trim() !== '' &&
-      district.trim() !== ''
-    );
-  };
-
-  const handleWhatsAppClick = (e: React.MouseEvent<HTMLAnchorElement>) => {
-    if (!isAddressComplete()) {
-      e.preventDefault();
-      setToastMsg(isAr 
-        ? '⚠️ عذراً! يجب تعبئة كافة بيانات التوصيل والعنوان أولاً في الأعلى (الاسم، الهاتف، الولاية، المقاطعة...) لتتمكن من إرسال وتأكيد الطلب بنجاح!' 
-        : '⚠️ Lütfen önce yukarıdaki tüm teslimat ve adres bilgilerini (Ad Soyad, Telefon, İl, İlçe...) eksiksiz doldurun!');
-    }
-  };
-
-  const handleAutofillLocation = () => {
-    if (!navigator.geolocation) {
-      setGeoError(isAr ? "⚠️ متصفحك لا يدعم تحديد الموقع الجغرافي." : "⚠️ Tarayıcınız konum tespitini desteklemiyor.");
-      return;
-    }
-
-    setGeoLoading(true);
-    setGeoError("");
-
-    const GOOGLE_MAPS_KEY =
-      (typeof process !== 'undefined' && (process.env.GOOGLE_MAPS_PLATFORM_KEY || process.env.GOOGLE_MAPS_PLATFORM_API_KEY)) ||
-      import.meta.env.VITE_GOOGLE_MAPS_PLATFORM_API_KEY ||
-      import.meta.env.VITE_GOOGLE_MAPS_PLATFORM_KEY ||
-      '';
-
-    navigator.geolocation.getCurrentPosition(
-      async (position) => {
-        const { latitude, longitude } = position.coords;
-        try {
-          // 🚀 1. Call High-Precision Reverse Geocoding with Google Maps Server & Cadastral Street Number support
-          const res = await reverseGeocodeCoordinates(latitude, longitude);
-          if (res && res.success && res.formattedAddress) {
-            if (res.city) {
-              setCity(res.city);
-              setCitySearch(res.city);
-            }
-            if (res.district) {
-              setDistrict(res.district);
-              setDistrictSearch(res.district);
-            }
-            if (res.neighborhood) {
-              const cleanN = res.neighborhood.toLowerCase().includes('mah') 
-                ? res.neighborhood 
-                : `${res.neighborhood} Mah.`;
-              setNeighborhood(cleanN);
-              setNeighborhoodSearch(cleanN);
-            }
-            if (res.street || res.streetWithNo) {
-              setStreet(res.streetWithNo || res.street);
-            }
-            if (res.streetNumber) {
-              setBuildingNo(res.streetNumber);
-            }
-            setAddress(res.formattedAddress);
-
-            // Sync with DOM inputs
-            const parsed = parseTurkishAddressString(res.formattedAddress);
-            syncAddressToDOMInputs({
-              ...parsed,
-              street: res.streetWithNo || res.street || parsed.street,
-              buildingNo: res.streetNumber || parsed.buildingNo
-            });
-
-            setGeoLoading(false);
-            return;
-          }
-        } catch (fastErr) {
-          console.warn("High-precision geocoding server attempt in Checkout failed:", fastErr);
-        }
-
-        try {
-          if (GOOGLE_MAPS_KEY) {
-            // Load Google Maps script dynamically and perform Geocoding
-            await new Promise<void>((resolve, reject) => {
-              if ((window as any).google && (window as any).google.maps) {
-                resolve();
-                return;
-              }
-              const script = document.createElement('script');
-              script.src = `https://maps.googleapis.com/maps/api/js?key=${GOOGLE_MAPS_KEY}&libraries=places`;
-              script.async = true;
-              script.defer = true;
-              script.onload = () => resolve();
-              script.onerror = (e) => reject(e);
-              document.head.appendChild(script);
-            });
-
-            const geocoder = new (window as any).google.maps.Geocoder();
-            geocoder.geocode({ location: { lat: latitude, lng: longitude } }, async (results, status) => {
-              if (status === 'OK' && results && results.length > 0) {
-                let detectedCountryCode = '';
-                let detectedCity = '';
-                let detectedDistrict = '';
-                let detectedNeighborhood = '';
-                let detectedStreet = '';
-                let detectedBuildingNo = '';
-                let detectedPostalCode = '';
-
-                // Search through all result components for complete precision
-                for (const res of results) {
-                  for (const c of res.address_components) {
-                    if (c.types.includes('country') && !detectedCountryCode) {
-                      detectedCountryCode = c.short_name.toUpperCase();
-                    }
-                    if (c.types.includes('administrative_area_level_1') && !detectedCity) {
-                      detectedCity = c.long_name;
-                    }
-                    if ((c.types.includes('administrative_area_level_2') || c.types.includes('locality')) && !detectedDistrict) {
-                      detectedDistrict = c.long_name;
-                    }
-                    if (
-                      (c.types.includes('neighborhood') ||
-                        c.types.includes('sublocality') ||
-                        c.types.includes('sublocality_level_1') ||
-                        c.types.includes('sublocality_level_2') ||
-                        c.types.includes('sublocality_level_3') ||
-                        c.types.includes('administrative_area_level_3') ||
-                        c.types.includes('administrative_area_level_4')) &&
-                      !detectedNeighborhood
-                    ) {
-                      if (c.long_name !== detectedDistrict && c.long_name !== detectedCity) {
-                        detectedNeighborhood = c.long_name;
-                      }
-                    }
-                    if (c.types.includes('route') && !detectedStreet) {
-                      detectedStreet = c.long_name;
-                    }
-                    if (c.types.includes('street_number') && !detectedBuildingNo) {
-                      detectedBuildingNo = c.long_name;
-                    }
-                    if (c.types.includes('postal_code') && !detectedPostalCode) {
-                      detectedPostalCode = c.long_name;
-                    }
-                  }
-                }
-
-                // Match with Country and Location Hierarchy
-                const matched = matchLocationHierarchy({
-                  country_code: detectedCountryCode,
-                  province: detectedCity,
-                  district: detectedDistrict,
-                  neighbourhood: detectedNeighborhood,
-                  road: detectedStreet,
-                  house_number: detectedBuildingNo,
-                  postcode: detectedPostalCode,
-                  display_name: results[0].formatted_address
-                });
-
-                if (matched.countryCode) {
-                  setSelectedCountryCode(matched.countryCode);
-                }
-
-                if (matched.cityObj) {
-                  setCity(matched.cityObj.tr);
-                  const cityDisp = getCityDisplayName(matched.cityObj, matched.countryCode, lang);
-                  setCitySearch(cityDisp);
-                } else if (matched.city) {
-                  setCity(matched.city);
-                  setCitySearch(matched.city);
-                }
-
-                let finalNeighborhood = '';
-                if (matched.districtObj) {
-                  setDistrict(matched.districtObj.tr);
-                  const distDisp = getDistrictDisplayName(matched.districtObj, matched.countryCode, lang);
-                  setDistrictSearch(distDisp);
-
-                  const neighs = getNeighborhoodsForDistrict(
-                    matched.cityObj ? matched.cityObj.tr : matched.city,
-                    matched.districtObj.tr,
-                    matched.countryCode,
-                    lang
-                  );
-                  const matchedNeigh = matchNeighborhood(matched.rawNeighborhood || detectedNeighborhood, neighs);
-                  if (matchedNeigh) {
-                    finalNeighborhood = matchedNeigh.tr;
-                    setNeighborhood(matchedNeigh.tr);
-                    setNeighborhoodSearch(getNeighborhoodDisplayName(matchedNeigh, matched.countryCode, lang));
-                  } else if (matched.rawNeighborhood || detectedNeighborhood) {
-                    const rawN = (matched.rawNeighborhood || detectedNeighborhood).trim();
-                    finalNeighborhood = rawN.toLowerCase().includes('mah') ? rawN : `${rawN} Mah.`;
-                    setNeighborhood(finalNeighborhood);
-                    setNeighborhoodSearch(finalNeighborhood);
-                  }
-                } else if (matched.district) {
-                  setDistrict(matched.district);
-                  setDistrictSearch(matched.district);
-                  if (matched.rawNeighborhood || detectedNeighborhood) {
-                    const rawN = (matched.rawNeighborhood || detectedNeighborhood).trim();
-                    finalNeighborhood = rawN.toLowerCase().includes('mah') ? rawN : `${rawN} Mah.`;
-                    setNeighborhood(finalNeighborhood);
-                    setNeighborhoodSearch(finalNeighborhood);
-                  }
-                }
-
-                if (detectedStreet) setStreet(detectedStreet);
-                if (detectedBuildingNo) setBuildingNo(detectedBuildingNo);
-
-                const finalAddress = buildGoogleFormattedAddress({
-                  neighborhood: finalNeighborhood || matched.rawNeighborhood || detectedNeighborhood,
-                  street: detectedStreet,
-                  buildingNo: detectedBuildingNo,
-                  postalCode: detectedPostalCode || matched.rawPostalCode,
-                  district: matched.districtObj ? matched.districtObj.tr : (matched.district || detectedDistrict),
-                  city: matched.cityObj ? matched.cityObj.tr : (matched.city || detectedCity),
-                  rawFormattedAddress: results[0].formatted_address
-                });
-
-                setAddress(finalAddress);
-                setGeoLoading(false);
-              } else {
-                console.warn("Google Geocoding failed, falling back to Nominatim OSM API:", status);
-                (window as any).googleMapsAuthError = true;
-                try {
-                  const response = await fetch(
-                    `https://nominatim.openstreetmap.org/reverse?format=json&lat=${latitude}&lon=${longitude}&accept-language=tr,en`,
-                    { headers: { 'User-Agent': 'AlaaReklamApp/1.0' } }
-                  );
-                  if (!response.ok) throw new Error("Failed to fetch address from Nominatim");
-                  
-                  const data = await response.json();
-                  if (data && data.address) {
-                    const addr = data.address;
-                    const matched = matchLocationHierarchy({
-                      ...addr,
-                      display_name: data.display_name
-                    });
-
-                    if (matched.countryCode) {
-                      setSelectedCountryCode(matched.countryCode);
-                    }
-
-                    if (matched.cityObj) {
-                      setCity(matched.cityObj.tr);
-                      const cityDisp = getCityDisplayName(matched.cityObj, matched.countryCode, lang);
-                      setCitySearch(cityDisp);
-                    } else if (matched.city) {
-                      setCity(matched.city);
-                      setCitySearch(matched.city);
-                    }
-
-                    let finalNeighOsm = '';
-                    if (matched.districtObj) {
-                      setDistrict(matched.districtObj.tr);
-                      const distDisp = getDistrictDisplayName(matched.districtObj, matched.countryCode, lang);
-                      setDistrictSearch(distDisp);
-
-                      const neighs = getNeighborhoodsForDistrict(
-                        matched.cityObj ? matched.cityObj.tr : matched.city,
-                        matched.districtObj.tr,
-                        matched.countryCode,
-                        lang
-                      );
-                      const matchedNeigh = matchNeighborhood(matched.rawNeighborhood, neighs);
-                      if (matchedNeigh) {
-                        finalNeighOsm = matchedNeigh.tr;
-                        setNeighborhood(matchedNeigh.tr);
-                        setNeighborhoodSearch(getNeighborhoodDisplayName(matchedNeigh, matched.countryCode, lang));
-                      } else if (matched.rawNeighborhood) {
-                        const rawN = matched.rawNeighborhood.trim();
-                        finalNeighOsm = rawN.toLowerCase().includes('mah') ? rawN : `${rawN} Mah.`;
-                        setNeighborhood(finalNeighOsm);
-                        setNeighborhoodSearch(finalNeighOsm);
-                      }
-                    } else if (matched.district) {
-                      setDistrict(matched.district);
-                      setDistrictSearch(matched.district);
-                      if (matched.rawNeighborhood) {
-                        const rawN = matched.rawNeighborhood.trim();
-                        finalNeighOsm = rawN.toLowerCase().includes('mah') ? rawN : `${rawN} Mah.`;
-                        setNeighborhood(finalNeighOsm);
-                        setNeighborhoodSearch(finalNeighOsm);
-                      }
-                    }
-
-                    if (addr.road) setStreet(addr.road);
-                    if (addr.house_number) setBuildingNo(addr.house_number);
-
-                    const finalOsmAddress = buildGoogleFormattedAddress({
-                      neighborhood: finalNeighOsm || matched.rawNeighborhood,
-                      street: addr.road || addr.street,
-                      buildingNo: addr.house_number,
-                      postalCode: addr.postcode || matched.rawPostalCode,
-                      district: matched.districtObj ? matched.districtObj.tr : (matched.district || addr.county || addr.suburb),
-                      city: matched.cityObj ? matched.cityObj.tr : (matched.city || addr.state || addr.province),
-                      rawFormattedAddress: data.display_name
-                    });
-
-                    // 🚀 Smart Turkish Address Distribution as requested by user
-                    if (data.display_name) {
-                      const smart = parseTurkishAddressString(data.display_name);
-                      if (smart.city) {
-                        setCity(smart.city);
-                        setCitySearch(smart.city);
-                      }
-                      if (smart.district) {
-                        setDistrict(smart.district);
-                        setDistrictSearch(smart.district);
-                      }
-                      if (smart.neighborhood) {
-                        setNeighborhood(smart.neighborhood);
-                        setNeighborhoodSearch(smart.neighborhood);
-                      }
-                      if (smart.street) {
-                        setStreet(smart.street);
-                      }
-                      if (smart.buildingNo) {
-                        setBuildingNo(smart.buildingNo);
-                      }
-                      setAddress(smart.fullCleanAddress || data.display_name);
-                      syncAddressToDOMInputs(smart);
-                    } else {
-                      setAddress(finalOsmAddress || `GPS: ${latitude.toFixed(5)}, ${longitude.toFixed(5)}`);
-                    }
-                  } else {
-                    setAddress(`GPS: ${latitude.toFixed(5)}, ${longitude.toFixed(5)}`);
-                  }
-                } catch (osmErr) {
-                  console.error("Nominatim fallback also failed:", osmErr);
-                  setGeoError(lang === 'ar' ? "⚠️ فشل جلب تفاصيل العنوان." : lang === 'en' ? "⚠️ Could not retrieve address details." : "⚠️ Konum detayları alınamadı.");
-                } finally {
-                  setGeoLoading(false);
-                }
-              }
-            });
-          } else {
-            // Fallback to Nominatim OSM API if no Google Maps API key
-            const response = await fetch(
-              `https://nominatim.openstreetmap.org/reverse?format=json&lat=${latitude}&lon=${longitude}&accept-language=tr,en`,
-              { headers: { 'User-Agent': 'AlaaReklamApp/1.0' } }
-            );
-            if (!response.ok) throw new Error("Failed to fetch address from Nominatim");
-            
-            const data = await response.json();
-            if (data && (data.display_name || data.address)) {
-              // 🚀 Smart Turkish Address Distribution on full string
-              if (data.display_name) {
-                const smart = parseTurkishAddressString(data.display_name);
-                if (smart.city) {
-                  setCity(smart.city);
-                  setCitySearch(smart.city);
-                }
-                if (smart.district) {
-                  setDistrict(smart.district);
-                  setDistrictSearch(smart.district);
-                }
-                if (smart.neighborhood) {
-                  setNeighborhood(smart.neighborhood);
-                  setNeighborhoodSearch(smart.neighborhood);
-                }
-                if (smart.street) {
-                  setStreet(smart.street);
-                }
-                if (smart.buildingNo) {
-                  setBuildingNo(smart.buildingNo);
-                }
-                setAddress(smart.fullCleanAddress || data.display_name);
-                syncAddressToDOMInputs(smart);
-              }
-            } else {
-              setAddress(`GPS: ${latitude.toFixed(5)}, ${longitude.toFixed(5)}`);
-            }
-            setGeoLoading(false);
-          }
-        } catch (err) {
-          console.error(err);
-          setGeoError(isAr ? "⚠️ فشل جلب تفاصيل العنوان من الإحداثيات." : "⚠️ Konum detayları alınamadı.");
-          setGeoLoading(false);
-        }
-      },
-      (error) => {
-        console.error("Geolocation error:", error);
-        setGeoLoading(false);
-        let errorMsg = isAr 
-          ? "⚠️ تم رفض الإذن بالوصول للموقع أو تعذر التحديد." 
-          : "⚠️ Konum izni reddedildi veya konum alınamadı.";
-        if (error.code === error.PERMISSION_DENIED) {
-          errorMsg = isAr 
-            ? "⚠️ تم رفض إذن تحديد الموقع. يرجى تفعيل الـ GPS وإعطاء الإذن للمتصفح لتحديد موقعك بدقة." 
-            : "⚠️ Konum izni reddedildi. Lütfen tarayıcıdan izin verin.";
-        } else if (error.code === error.TIMEOUT) {
-          errorMsg = isAr 
-            ? "⚠️ انتهت مهلة محاولة التقاط إشارة الـ GPS (10 ثواني). يرجى التأكد من تشغيل الموقع أو إدخال العنوان يدوياً." 
-            : "⚠️ Konum tespit zaman aşımına uğradı (10 sn).";
-        } else if (error.code === error.POSITION_UNAVAILABLE) {
-          errorMsg = isAr 
-            ? "⚠️ إشارة الـ GPS غير متوفرة في جهازك حالياً. يرجى كتابة العنوان يدوياً." 
-            : "⚠️ Konum bilgisi mevcut değil.";
-        }
-        setGeoError(errorMsg);
-      },
-      {
-        enableHighAccuracy: true, // هذا الخيار يجبر المتصفح على استخدام الـ GPS أو أبراج التغطية بدقة عالية
-        timeout: 10000,           // وقت الانتظار بالأجزاء من الثانية
-        maximumAge: 0             // عدم استخدام موقع قديم مخزن في الكاش
-      }
-    );
-  };
 
   // 2. Payment State (Dynamic from siteConfig.paymentPublic)
   const { siteConfig } = useSiteConfig();
@@ -640,7 +181,6 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
 
   // Bank Transfer States
   const [bankSenderName, setBankSenderName] = useState('');
-  const [bankTrNo, setBankTrNo] = useState('');
   const [bankReceiptName, setBankReceiptName] = useState('');
   const [bankReceiptPreview, setBankReceiptPreview] = useState<string | null>(null);
   const [bankReceiptUrl, setBankReceiptUrl] = useState<string>('');
@@ -651,11 +191,6 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
   // Western Union States
   const [wuMtcn, setWuMtcn] = useState('');
   const [wuSenderName, setWuSenderName] = useState('');
-  const [wuCountry, setWuCountry] = useState('Türkiye');
-  const [wuAmount, setWuAmount] = useState('');
-  const [wuReceiptName, setWuReceiptName] = useState('');
-  const [wuReceiptPreview, setWuReceiptPreview] = useState<string | null>(null);
-  const [isDragOverWu, setIsDragOverWu] = useState(false);
 
   // Provider-Agnostic Embedded Container & Tokenized Methods States
   const [tokenizedMethods, setTokenizedMethods] = useState<TokenizedPaymentMethod[]>([]);
@@ -749,9 +284,6 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
         setBankReceiptName('');
         setBankReceiptPreview(null);
         setBankReceiptUrl('');
-      } else {
-        setWuReceiptName('');
-        setWuReceiptPreview(null);
       }
       setReceiptUploadError((isAr ? validation.errorAr : validation.errorTr) || 'File invalid');
       return;
@@ -780,9 +312,6 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
         setBankReceiptName(file.name);
         setBankReceiptPreview(uploadedUrl);
         setBankReceiptUrl(uploadedUrl);
-      } else {
-        setWuReceiptName(file.name);
-        setWuReceiptPreview(uploadedUrl);
       }
     } catch (err) {
       console.error('Receipt upload failed:', err);
@@ -790,9 +319,6 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
         setBankReceiptName('');
         setBankReceiptPreview(null);
         setBankReceiptUrl('');
-      } else {
-        setWuReceiptName('');
-        setWuReceiptPreview(null);
       }
       setReceiptUploadError(
         isAr
@@ -829,7 +355,6 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
   const [isProcessing, setIsProcessing] = useState(false);
   const [checkoutError, setCheckoutError] = useState('');
   const [validationErrors, setValidationErrors] = useState<Record<string, boolean>>({});
-  const [showMockPaymentOption, setShowMockPaymentOption] = useState(false);
 
   // ⚖️ Turkey Legal Compliance States (Must be explicitly chosen by customer — never pre-checked)
   const [legalSalesAccepted, setLegalSalesAccepted] = useState(false);
@@ -851,7 +376,6 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
           ? '⚠️ Payment verification took longer than expected (over 10 seconds). You may retry or switch payment method.'
           : '⚠️ Doğrulama işlemi çok uzun sürdü (10 saniyeden fazla). Test amacıyla siparişi tamamlamak için lütfen Mock Ödeme (Test) seçeneğini kullanın.'
         );
-        setShowMockPaymentOption(true);
       }, 10000);
     }
     return () => {
@@ -1074,125 +598,15 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
       setBuildingNo(currentUser.buildingNo || '');
       setDoorNo(currentUser.doorNo || '');
       
-      const rawCity = currentUser.city || '';
-      setCity(rawCity);
-      const rawDist = currentUser.district || '';
-      setDistrict(rawDist);
-      const rawNeigh = currentUser.neighborhood || '';
-      setNeighborhood(rawNeigh);
-
-      // Match city
-      const matchedCity = TURKEY_CITIES.find(c => c.tr.toLowerCase() === rawCity.toLowerCase() || c.ar === rawCity);
-      if (matchedCity) {
-        setCitySearch(lang === 'ar' ? `${matchedCity.ar} (${matchedCity.tr})` : `${matchedCity.tr} (${matchedCity.ar})`);
-        
-        const matchedDist = matchedCity.districts.find(d => d.tr.toLowerCase() === rawDist.toLowerCase() || d.ar === rawDist);
-        if (matchedDist) {
-          setDistrictSearch(lang === 'ar' ? `${matchedDist.ar} (${matchedDist.tr})` : `${matchedDist.tr} (${matchedDist.ar})`);
-          
-          if (matchedDist.neighborhoods) {
-            const matchedNeigh = matchedDist.neighborhoods.find(n => n.tr.toLowerCase() === rawNeigh.toLowerCase() || n.ar === rawNeigh);
-            if (matchedNeigh) {
-              setNeighborhoodSearch(lang === 'ar' ? `${matchedNeigh.ar} (${matchedNeigh.tr})` : `${matchedNeigh.tr} (${matchedNeigh.ar})`);
-            } else {
-              setNeighborhoodSearch(rawNeigh);
-            }
-          } else {
-            setNeighborhoodSearch(rawNeigh);
-          }
-        } else {
-          setDistrictSearch(rawDist);
-          setNeighborhoodSearch(rawNeigh);
-        }
-      } else {
-        setCitySearch(rawCity);
-        setDistrictSearch(rawDist);
-        setNeighborhoodSearch(rawNeigh);
-      }
+      setCity(currentUser.city || '');
+      setDistrict(currentUser.district || '');
+      setNeighborhood(currentUser.neighborhood || '');
     }
   }, [currentUser, lang]);
-
-  // Address Dropdown Selectors
-  const handleSelectCity = (selectedCity: CityData) => {
-    setCity(selectedCity.tr);
-    setCitySearch(lang === 'ar' ? `${selectedCity.ar} (${selectedCity.tr})` : `${selectedCity.tr} (${selectedCity.ar})`);
-    setCityDropdownOpen(false);
-    
-    // Reset district & neighborhood
-    setDistrict('');
-    setDistrictSearch('');
-    setNeighborhood('');
-    setNeighborhoodSearch('');
-  };
-
-  const handleSelectDistrict = (selectedDist: DistrictData) => {
-    setDistrict(selectedDist.tr);
-    setDistrictSearch(lang === 'ar' ? `${selectedDist.ar} (${selectedDist.tr})` : `${selectedDist.tr} (${selectedDist.ar})`);
-    setDistrictDropdownOpen(false);
-    
-    // Reset neighborhood
-    setNeighborhood('');
-    setNeighborhoodSearch('');
-  };
-
-  const handleSelectNeighborhood = (selectedNeigh: NeighborhoodData) => {
-    setNeighborhood(selectedNeigh.tr);
-    setNeighborhoodSearch(lang === 'ar' ? `${selectedNeigh.ar} (${selectedNeigh.tr})` : `${selectedNeigh.tr} (${selectedNeigh.ar})`);
-    setNeighborhoodDropdownOpen(false);
-  };
 
   // Country selection state
   const [selectedCountryCode, setSelectedCountryCode] = useState<string>('');
   const activeCountry = getCountryByPhoneOrCode(selectedCountryCode || phone || '+90');
-  const activeCitiesList = activeCountry.cities;
-
-  // Filtered lists for inputs
-  const filteredCities = activeCitiesList.filter(c => {
-    const q = normalizeForSearch(citySearch);
-    if (!q) return true;
-    return (
-      normalizeForSearch(c.tr).includes(q) ||
-      normalizeForSearch(c.ar).includes(q)
-    );
-  });
-
-  const selectedCityObj = activeCitiesList.find(c => {
-    const canonicalMatch = normalizeForSearch(c.tr) === normalizeForSearch(city) || normalizeForSearch(c.ar) === normalizeForSearch(city);
-    if (canonicalMatch) return true;
-    const q = normalizeForSearch(citySearch);
-    return q.includes(normalizeForSearch(c.tr)) || q.includes(normalizeForSearch(c.ar)) || normalizeForSearch(c.tr).includes(q) || normalizeForSearch(c.ar).includes(q);
-  });
-
-  const filteredDistricts = selectedCityObj 
-    ? selectedCityObj.districts.filter(d => {
-        const q = normalizeForSearch(districtSearch);
-        if (!q) return true;
-        return (
-          normalizeForSearch(d.tr).includes(q) ||
-          normalizeForSearch(d.ar).includes(q)
-        );
-      })
-    : [];
-
-  const selectedDistObj = selectedCityObj
-    ? selectedCityObj.districts.find(d => {
-        const canonicalMatch = normalizeForSearch(d.tr) === normalizeForSearch(district) || normalizeForSearch(d.ar) === normalizeForSearch(district);
-        if (canonicalMatch) return true;
-        const q = normalizeForSearch(districtSearch);
-        return q.includes(normalizeForSearch(d.tr)) || q.includes(normalizeForSearch(d.ar)) || normalizeForSearch(d.tr).includes(q) || normalizeForSearch(d.ar).includes(q);
-      })
-    : null;
-
-  const filteredNeighborhoods = selectedDistObj && selectedDistObj.neighborhoods
-    ? selectedDistObj.neighborhoods.filter(n => {
-        const q = normalizeForSearch(neighborhoodSearch);
-        if (!q) return true;
-        return (
-          normalizeForSearch(n.tr).includes(q) ||
-          normalizeForSearch(n.ar).includes(q)
-        );
-      })
-    : [];
 
   // Unified local calculation fallback (uses the exact same engine as server /api/recalculate-order)
   const localCheckoutRecalc = React.useMemo(() => {
@@ -1364,8 +778,6 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
   const rawSubtotal = serverQuote ? serverQuote.subtotal : localCheckoutRecalc.subtotal;
   const deliveryFee = cart && cart.length > 0 ? (serverQuote ? serverQuote.deliveryFee : localCheckoutRecalc.deliveryFee) : 0;
   const isFreeShipping = serverQuote ? serverQuote.isFreeShipping : localCheckoutRecalc.isFreeShipping;
-  const freeShippingThreshold = serverQuote ? serverQuote.freeShippingThreshold : localCheckoutRecalc.freeShippingThreshold;
-  const deliveryDiscount = 0;
 
   // Destination Country & Weekend-Aware Delivery Date Estimation
   const destinationCountryCode = selectedCountryCode || activeCountry?.code || 'TR';
@@ -1376,30 +788,6 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
     }, '2 - 3');
     return calculateBusinessDeliveryDate(longestPrep, city, destinationCountryCode);
   }, [cart, city, destinationCountryCode]);
-
-  // Tax KDV calculation (Admin defined in Firestore)
-  const kdvTaxPercent = commercialSettings.kdvTaxPercent ?? 20;
-  const includedKdvAmount = kdvTaxPercent > 0 
-    ? Math.round(rawSubtotal - (rawSubtotal / (1 + (kdvTaxPercent / 100))))
-    : 0;
-
-  // Helper to calculate exact scoped discount using the SAME server engine (supports scope === 'product_group')
-  const calculateCouponDiscount = (coupon: Coupon, subtotal: number, cartItems: CartItem[]) => {
-    const itemsSummary = (cartItems || []).map((itm) => {
-      const matchedProd = PRODUCTS_DB.find((p) => p.id === itm.productId || p.sku === itm.productId);
-      return {
-        productId: itm.productId,
-        totalPrice: getItemPrice(itm),
-        catId: matchedProd?.catId,
-      };
-    });
-    return calculateSecureCouponDiscount(coupon, subtotal, itemsSummary);
-  };
-
-  const [liveCoupons, setLiveCoupons] = React.useState<Coupon[]>([]);
-  React.useEffect(() => {
-    getCouponsFromFirestore().then(list => setLiveCoupons(list || [])).catch(() => setLiveCoupons([]));
-  }, []);
 
   // Carry over coupon applied in CartPage automatically on mount
   const carriedCouponRef = React.useRef(false);
@@ -1413,22 +801,6 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
       }
     } catch (_) {}
   }, [cart.length]);
-
-  // Find best auto-suggested coupon from real Firestore coupons
-  const bestSuggestedCoupon = React.useMemo(() => {
-    if (appliedCoupon || !rawSubtotal || rawSubtotal <= 0 || liveCoupons.length === 0) return null;
-    let best: { coupon: Coupon; discount: number } | null = null;
-
-    for (const c of liveCoupons) {
-      const disc = calculateCouponDiscount(c, rawSubtotal, cart);
-      if (disc > 0) {
-        if (!best || disc > best.discount) {
-          best = { coupon: c, discount: disc };
-        }
-      }
-    }
-    return best;
-  }, [appliedCoupon, rawSubtotal, cart, liveCoupons]);
 
   // Apply coupon strictly from Firestore/Server (honoring scope === 'product_group')
   const handleApplyCoupon = async (codeToApply?: string) => {
@@ -1464,7 +836,15 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
         return;
       }
 
-      const discount = calculateCouponDiscount(coupon, rawSubtotal, cart);
+      const cartSummaryForCoupon = cart.map((ci) => {
+        const match = PRODUCTS_DB.find((p) => p.id === ci.productId || p.sku === ci.productId);
+        return {
+          productId: ci.productId,
+          totalPrice: Number(ci.totalPrice ?? (ci.price * (ci.quantity || 1))) || 0,
+          catId: match?.catId
+        };
+      });
+      const discount = calculateSecureCouponDiscount(coupon, rawSubtotal, cartSummaryForCoupon);
       if (discount <= 0) {
         setCouponError(
           isAr
@@ -1510,14 +890,6 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
   const finalTotal = serverQuote
     ? serverQuote.finalTotal
     : Math.max(0, rawSubtotal + deliveryFee - effectiveDiscountValue - pointsDiscount);
-
-  // Formatting date for Order Object
-  const formatDatePlain = (d: Date, isArabic: boolean) => {
-    const year = d.getFullYear();
-    const month = d.getMonth() + 1;
-    const day = d.getDate();
-    return `${year}/${month}/${day}`;
-  };
 
   // Simulated Checkout Flow
   const handlePaymentSubmit = (e: React.FormEvent) => {
@@ -1625,8 +997,8 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
       finalizeOrder(
         'pending',
         isAr
-          ? `حوالة بنكية قيد المراجعة (صاحب الحساب المرسل: ${bankSenderName} | البنك المستلم: ${chosenBank.bankName} - ${formatTurkishIban(chosenBank.iban)} | رقم المعاملة: ${bankTrNo || 'غير مدخل'})`
-          : `Onay bekleyen banka havalesi (Gönderen: ${bankSenderName} | Alıcı Banka: ${chosenBank.bankName} - ${formatTurkishIban(chosenBank.iban)} | İşlem No: ${bankTrNo || 'Belirtilmedi'})`,
+          ? `حوالة بنكية قيد المراجعة (صاحب الحساب المرسل: ${bankSenderName} | البنك المستلم: ${chosenBank.bankName} - ${formatTurkishIban(chosenBank.iban)} | رقم المعاملة: غير مدخل)`
+          : `Onay bekleyen banka havalesi (Gönderen: ${bankSenderName} | Alıcı Banka: ${chosenBank.bankName} - ${formatTurkishIban(chosenBank.iban)} | İşlem No: Belirtilmedi)`,
         snapshot
       );
     } else if (paymentMethod === 'western') {
@@ -1656,8 +1028,8 @@ export const Checkout: React.FC<CheckoutProps> = React.memo(({
       finalizeOrder(
         'pending',
         isAr
-          ? `حوالة Western Union قيد المراجعة (MTCN: ${wuMtcn} | المرسل: ${wuSenderName} | البلد: ${wuCountry} | المبلغ المرسل: ${wuAmount || 'غير محدد'})`
-          : `Onay bekleyen Western Union (MTCN: ${wuMtcn} | Gönderen: ${wuSenderName} | Ülke: ${wuCountry} | Tutar: ${wuAmount || 'Belirtilmedi'})`
+          ? `حوالة Western Union قيد المراجعة (MTCN: ${wuMtcn} | المرسل: ${wuSenderName} | البلد: Türkiye | المبلغ المرسل: غير محدد)`
+          : `Onay bekleyen Western Union (MTCN: ${wuMtcn} | Gönderen: ${wuSenderName} | Ülke: Türkiye | Tutar: Belirtilmedi)`
       );
     }
   };

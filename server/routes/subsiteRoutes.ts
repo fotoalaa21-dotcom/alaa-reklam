@@ -14,7 +14,6 @@ export function registerSubsiteRoutes(app: express.Express, ctx: ServerContext) 
     saveDocReliable,
     cleanUndefined,
     requireSuperAdmin,
-    resolveUserRole,
     resolveUserRoleWithDbFallback,
     serverCatalogCache,
     loadDiskCatalogSnapshot,
@@ -382,7 +381,6 @@ export function registerSubsiteRoutes(app: express.Express, ctx: ServerContext) 
         subsiteName,
         customer,
         items,
-        totalAmount,
         currency = "TRY",
         notes,
         subsiteOrderId

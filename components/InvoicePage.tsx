@@ -164,10 +164,7 @@ export const InvoicePage: React.FC<InvoicePageProps> = ({
   }
 
   const invoiceNum = order.invoiceId || `FAT-${new Date().getFullYear()}-${order.id.replace(/[^\d]/g, '').slice(-6)}`;
-  const kdvRate = 0.20;
   const totalAmount = order.totalAmount || 0;
-  const kdvHaric = Math.round(totalAmount / (1 + kdvRate));
-  const kdvTutar = totalAmount - kdvHaric;
 
   return (
     <div className="min-h-screen bg-slate-900 font-sans print:bg-white print:min-h-0 text-start">

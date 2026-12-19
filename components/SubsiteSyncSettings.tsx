@@ -23,11 +23,6 @@ export const SubsiteSyncSettings: React.FC<SubsiteSyncSettingsProps> = ({
   const isAr = lang === 'ar';
   const subsiteTabsRef = useDraggableScroll<HTMLDivElement>();
 
-  // 🛡️ REAL FIREBASE SUBSITES DATABASE REGISTRY STATES
-  const [dbSubsites, setDbSubsites] = useState<any[]>([]);
-  const [loadingDb, setLoadingDb] = useState<boolean>(true);
-  const [generatedKey, setGeneratedKey] = useState<string | null>(null);
-
   // State for subsite addition
   const [newSubName, setNewSubName] = useState('');
   const [newSubOrigin, setNewSubOrigin] = useState('');
@@ -39,25 +34,6 @@ export const SubsiteSyncSettings: React.FC<SubsiteSyncSettingsProps> = ({
   const [renewDays, setRenewDays] = useState('365');
   const [renewPlan, setRenewPlan] = useState('yearly');
   const [isRenewing, setIsRenewing] = useState<boolean>(false);
-
-  const fetchDbSubsites = async () => {
-    try {
-      setLoadingDb(true);
-      const res = await authFetch('/api/admin/subsites');
-      const data = await res.json();
-      if (data.success && data.subsites) {
-        setDbSubsites(data.subsites);
-      }
-    } catch (err) {
-      console.error("Failed to load DB subsites:", err);
-    } finally {
-      setLoadingDb(false);
-    }
-  };
-
-  useEffect(() => {
-    fetchDbSubsites();
-  }, []);
 
   const handleCreateSubsite = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -86,8 +62,6 @@ export const SubsiteSyncSettings: React.FC<SubsiteSyncSettingsProps> = ({
       const data = await res.json();
       if (data.success) {
         showToast(isAr ? '🎉 تم إضافة الموقع الفرعي وتوليد المفتاح الآمن!' : '🎉 Alt site başarıyla eklendi ve güvenli anahtar oluşturuldu!', 'success');
-        setGeneratedKey(data.rawKey);
-        fetchDbSubsites();
         setNewSubName('');
         setNewSubOrigin('');
         setNewSubRestaurantId('');
@@ -99,68 +73,6 @@ export const SubsiteSyncSettings: React.FC<SubsiteSyncSettingsProps> = ({
       showToast(err.message || 'Error occurred', 'error');
     } finally {
       setIsAddingSubsite(false);
-    }
-  };
-
-  const handleRegenerateKey = async (id: string) => {
-    const confirmMsg = isAr 
-      ? '⚠️ هل أنت متأكد من إعادة توليد مفتاح المزامنة؟\nالمفتاح القديم سيُلغى فوراً وسيتوقف تواصل الموقع الفرعي حتى تقوم بنسخ المفتاح الجديد ووضعه هناك.' 
-      : '⚠️ API anahtarını yeniden oluşturmak istediğinizden emin misiniz?\nEski anahtar iptal edilecektir.';
-    if (!window.confirm(confirmMsg)) return;
-
-    try {
-      const res = await authFetch(`/api/admin/subsites/${id}/regenerate-key`, {
-        method: 'POST'
-      });
-      const data = await res.json();
-      if (data.success) {
-        showToast(isAr ? '🔑 تم إعادة توليد المفتاح بنجاح! انسخه الآن.' : '🔑 Anahtar başarıyla yenilendi!', 'success');
-        setGeneratedKey(data.rawKey);
-        fetchDbSubsites();
-      } else {
-        showToast(data.error || 'Failed to regenerate key', 'error');
-      }
-    } catch (err: any) {
-      showToast(err.message || 'Error occurred', 'error');
-    }
-  };
-
-  const handleToggleStatus = async (id: string, currentStatus: string) => {
-    const nextStatus = currentStatus === 'active' ? 'disabled' : 'active';
-    try {
-      const res = await authFetch(`/api/admin/subsites/${id}/toggle`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ status: nextStatus })
-      });
-      const data = await res.json();
-      if (data.success) {
-        showToast(isAr ? '✅ تم تحديث حالة الاتصال بنجاح' : '✅ Bağlantı durumu güncellendi', 'success');
-        fetchDbSubsites();
-      }
-    } catch (err: any) {
-      showToast(err.message, 'error');
-    }
-  };
-
-  const handleDeleteDbSubsite = async (id: string, name: string) => {
-    const confirmMsg = isAr 
-      ? `🚨 هل أنت متأكد نهائياً من حذف ربط الموقع "${name}" وإلغاء مفتاحه سحابياً؟\nسيتم حظر أي طلبات واردة من هذا النطاق فوراً.` 
-      : `🚨 "${name}" alt sitesini silmek istediğinizden emin misiniz?`;
-    if (!window.confirm(confirmMsg)) return;
-
-    try {
-      const res = await authFetch(`/api/admin/subsites/${id}`, {
-        method: 'DELETE'
-      });
-      const data = await res.json();
-      if (data.success) {
-        showToast(isAr ? '🗑️ تم إزالة الموقع الفرعي بنجاح' : '🗑️ Alt site kaldırıldı', 'success');
-        fetchDbSubsites();
-        if (generatedKey) setGeneratedKey(null);
-      }
-    } catch (err: any) {
-      showToast(err.message, 'error');
     }
   };
 
@@ -188,7 +100,6 @@ export const SubsiteSyncSettings: React.FC<SubsiteSyncSettingsProps> = ({
       if (data.success) {
         showToast(isAr ? `📅 تم تجديد اشتراك الموقع بنجاح لغاية ${data.newEndDate}` : `📅 Abonelik ${data.newEndDate} tarihine kadar uzatıldı!`, 'success');
         setRenewingSubsite(null);
-        fetchDbSubsites();
       } else {
         showToast(data.error || 'Failed to renew subscription', 'error');
       }
@@ -210,20 +121,6 @@ export const SubsiteSyncSettings: React.FC<SubsiteSyncSettingsProps> = ({
 
   // Subsite Modal
   const [isModalOpen, setIsModalOpen] = useState<boolean>(false);
-  const [editingSubsite, setEditingSubsite] = useState<SubsiteConnectionItem | null>(null);
-  const [subsiteFormData, setSubsiteFormData] = useState<Partial<SubsiteConnectionItem>>({
-    name: '',
-    domain: '',
-    type: 'qr_menu',
-    status: 'active',
-    allowLoginSync: true,
-    allowOrderSync: true,
-    allowStockSync: true,
-    notes: ''
-  });
-
-  // Regenerate Confirmation Modal
-  const [showRegenConfirm, setShowRegenConfirm] = useState<boolean>(false);
 
   // Testing Lab State
   const [testStatus, setTestStatus] = useState<'idle' | 'testing' | 'success' | 'failed'>('idle');
@@ -301,23 +198,6 @@ export const SubsiteSyncSettings: React.FC<SubsiteSyncSettingsProps> = ({
     return `${prefix}_${hex.slice(0, 24)}`;
   };
 
-  const handleRegenerateLocalConfigKey = () => {
-    const newKey = generateSecureApiKey();
-    setConfig(prev => ({
-      ...prev,
-      syncApiKey: newKey,
-      keyLastRotatedAt: new Date().toISOString()
-    }));
-    setShowRegenConfirm(false);
-    setShowKey(true);
-    showToast(
-      isAr 
-        ? '🔑 تم توليد مفتاح ربط أمني جديد بنجاح! تذكر حفظ الإعدادات لتفعيله سحابياً.' 
-        : '🔑 Yeni güvenli API anahtarı üretildi! Değişikliği kaydetmeyi unutmayın.',
-      'success'
-    );
-  };
-
   const copyToClipboard = (text: string, label: string) => {
     if (!text) {
       showToast(isAr ? 'القيمة فارغة' : 'Değer boş', 'info');
@@ -369,82 +249,8 @@ export const SubsiteSyncSettings: React.FC<SubsiteSyncSettingsProps> = ({
   };
 
   // Open Add/Edit Modal
-  const openSubsiteModal = (subsite?: SubsiteConnectionItem) => {
-    if (subsite) {
-      setEditingSubsite(subsite);
-      setSubsiteFormData({ ...subsite });
-    } else {
-      setEditingSubsite(null);
-      setSubsiteFormData({
-        name: '',
-        domain: '',
-        type: 'qr_menu',
-        apiKey: generateSecureApiKey('sec_sub'),
-        status: 'active',
-        allowLoginSync: true,
-        allowOrderSync: true,
-        allowStockSync: true,
-        notes: ''
-      });
-    }
+  const openSubsiteModal = (_subsite?: SubsiteConnectionItem) => {
     setIsModalOpen(true);
-  };
-
-  const handleSaveSubsite = () => {
-    if (!subsiteFormData.name || !subsiteFormData.domain) {
-      showToast(
-        isAr ? '⚠️ يرجى إدخال اسم الموقع الفرعي والدومين الخاص به' : '⚠️ Lütfen alt site adını ve alan adını girin',
-        'error'
-      );
-      return;
-    }
-
-    // Format domain to clean URL
-    let cleanDomain = subsiteFormData.domain.trim();
-    if (!cleanDomain.startsWith('http://') && !cleanDomain.startsWith('https://')) {
-      cleanDomain = `https://${cleanDomain}`;
-    }
-
-    if (editingSubsite) {
-      // Update
-      const updatedList = config.subsites.map(s => 
-        s.id === editingSubsite.id 
-          ? {
-              ...s,
-              ...subsiteFormData,
-              domain: cleanDomain,
-              id: s.id
-            } as SubsiteConnectionItem
-          : s
-      );
-      setConfig(prev => ({ ...prev, subsites: updatedList }));
-      showToast(isAr ? '✅ تم تحديث بيانات الموقع الفرعي' : '✅ Alt site güncellendi', 'success');
-    } else {
-      // Add
-      const newSubsite: SubsiteConnectionItem = {
-        id: `sub_${Date.now()}`,
-        name: subsiteFormData.name || 'موقع فرعي جديد',
-        domain: cleanDomain,
-        type: subsiteFormData.type || 'custom',
-        apiKey: subsiteFormData.apiKey || generateSecureApiKey('sec_sub'),
-        status: subsiteFormData.status || 'active',
-        allowLoginSync: subsiteFormData.allowLoginSync ?? true,
-        allowOrderSync: subsiteFormData.allowOrderSync ?? true,
-        allowStockSync: subsiteFormData.allowStockSync ?? true,
-        notes: subsiteFormData.notes || '',
-        lastPingAt: new Date().toISOString(),
-        totalSyncedOrders: 0,
-        totalSyncedUsers: 0,
-        createdAt: new Date().toISOString()
-      };
-      setConfig(prev => ({
-        ...prev,
-        subsites: [newSubsite, ...prev.subsites]
-      }));
-      showToast(isAr ? '🎉 تم إضافة الموقع الفرعي الجديد بنجاح' : '🎉 Yeni alt site başarıyla eklendi', 'success');
-    }
-
-    setIsModalOpen(false);
   };
 
   const handleDeleteSubsite = (id: string, name: string) => {
@@ -522,7 +328,7 @@ export const SubsiteSyncSettings: React.FC<SubsiteSyncSettingsProps> = ({
 
     const start = performance.now();
     try {
-      const res = await fetch('/api/sheets-webhook/test', {
+      await fetch('/api/sheets-webhook/test', {
         method: 'POST',
         headers: { 
           'Content-Type': 'application/json',
@@ -1134,7 +940,27 @@ export async function pushOrderToParentFactory(orderPayload: any) {
 
             <button
               type="button"
-              onClick={() => setShowRegenConfirm(true)}
+              onClick={() => {
+                const ok = window.confirm(
+                  isAr
+                    ? 'هل أنت متأكد من توليد مفتاح ربط أمني جديد؟ تذكر حفظ الإعدادات بعد التوليد.'
+                    : 'Yeni güvenli API anahtarı üretilsin mi? Kaydetmeyi unutmayın.'
+                );
+                if (!ok) return;
+                const newKey = generateSecureApiKey();
+                setConfig(prev => ({
+                  ...prev,
+                  syncApiKey: newKey,
+                  keyLastRotatedAt: new Date().toISOString()
+                }));
+                setShowKey(true);
+                showToast(
+                  isAr
+                    ? '🔑 تم توليد مفتاح ربط أمني جديد بنجاح! تذكر حفظ الإعدادات لتفعيله سحابياً.'
+                    : '🔑 Yeni güvenli API anahtarı üretildi! Değişikliği kaydetmeyi unutmayın.',
+                  'success'
+                );
+              }}
               className="px-4 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-xs font-bold flex items-center gap-2 cursor-pointer transition-all self-start"
             >
               <i className="fas fa-arrows-rotate"></i>

@@ -5,14 +5,12 @@ import { Product, Variant, Category, Order, User } from '../types';
 import { CATEGORIES, PRODUCTS_DB } from '../constants';
 import {
   saveProductsBatchToFirestore,
-  saveProductToFirestore,
   isFirestoreQuotaExhaustedNow,
   pushCatalogSnapshotToServer
 } from '../firebaseService';
 import { saveProductsToIdb } from './productsIdbCache';
 import {
-  deleteProductFromFirestore,
-  deleteCategoryProductsFromFirestore
+  deleteProductFromFirestore
 } from '../adminFirebaseService';
 import { lookupDynamicCategoryAlias } from './categoryTreeSync';
 import { getProductSubFolderTitleAr } from './productFolderGrouping';
@@ -69,10 +67,7 @@ export {
 } from './excelProductValidation';
 import type {
   ProductExcelRow,
-  ProductValidationError,
-  ProductImportDiff,
   SkippedExcelRow,
-  ImportValidationSummary,
 } from './excelProductValidation';
 import { cleanNumericPrice } from './excelProductValidation';
 
@@ -591,7 +586,6 @@ export const analyzeUploadedCategoriesTree = (
 
     const normSec = normalizeCategoryCompareText(bucket.sectionName);
     const secTokens = extractCategoryTokens(bucket.sectionName);
-    const secLower = bucket.sectionName.toLowerCase();
 
     let status: 'exact' | 'mapped_alias' | 'missing_from_tree' = 'missing_from_tree';
     let reasonAr = 'قسم غير موجود كقسم مستقل في شجرة المتجر الحالية (وُجّه مؤقتاً لأقرب قسم)';

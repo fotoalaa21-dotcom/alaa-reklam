@@ -10,20 +10,17 @@ import {
   FileText, 
   CheckCircle2, 
   Calculator, 
-  MapPin, 
   AlertCircle, 
   ExternalLink, 
   ArrowRight,
   Sparkles, 
   Clock, 
   Package, 
-  HelpCircle,
   TrendingUp,
   Boxes,
   Send,
   Check
 } from 'lucide-react';
-import { motion } from 'motion/react';
 import ShippingDeliveryEstimateBox from './ShippingDeliveryEstimateBox';
 import { calculateBusinessDeliveryDate } from '../utils/commercialLogic';
 
@@ -540,6 +537,22 @@ export const TrackingHub: React.FC<TrackingHubProps> = ({ lang, setPage }) => {
                         <p className="text-xs text-slate-500 font-bold">
                           {isAr ? 'جاري البحث في قاعدة البيانات والربط مع شركات الشحن...' : 'Kargo veri tabanı sorgulanıyor...'}
                         </p>
+                      </div>
+                    )}
+
+                    {/* Search Error Banner */}
+                    {searchError && !searchLoading && (
+                      <div className="bg-rose-50 border border-rose-200 rounded-2xl p-4 flex items-start gap-3 text-rose-800 text-xs font-bold mb-4 text-start">
+                        <AlertCircle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
+                        <p className="leading-relaxed">{searchError}</p>
+                      </div>
+                    )}
+
+                    {/* Search Error Banner */}
+                    {searchError && !searchLoading && (
+                      <div className="mb-4 flex items-center gap-3 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-bold text-rose-700 animate-fade-in">
+                        <AlertCircle className="w-4 h-4 shrink-0 text-rose-600" />
+                        <span>{searchError}</span>
                       </div>
                     )}
 

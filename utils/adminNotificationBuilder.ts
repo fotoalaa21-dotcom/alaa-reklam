@@ -62,7 +62,6 @@ export function buildAdminNotifications({
   readIds?: string[];
   lang?: Lang;
 }): BuildNotificationsResult {
-  const isAr = lang === 'ar';
   const list: AdminNotification[] = [];
   const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
   const nowMs = Date.now();

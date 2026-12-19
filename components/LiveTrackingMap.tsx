@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useRef } from 'react';
+import { useEffect, useState, useRef } from 'react';
 import { APIProvider, Map, AdvancedMarker, useMap } from '@vis.gl/react-google-maps';
 import { Order, Lang } from '../types';
 
@@ -22,7 +22,6 @@ function TrackingMapContent({ order, lang }: { order: Order; lang: Lang }) {
   const map = useMap();
   const [customerCoords, setCustomerCoords] = useState<{ lat: number; lng: number } | null>(null);
   const [etaInfo, setEtaInfo] = useState<{ distance: string; duration: string } | null>(null);
-  const [geoError, setGeoError] = useState<string | null>(null);
   const polylineRef = useRef<any | null>(null);
 
   const driverCoords = order.liveLocation
@@ -50,7 +49,6 @@ function TrackingMapContent({ order, lang }: { order: Order; lang: Lang }) {
         const location = results[0].geometry.location;
         const coords = { lat: location.lat(), lng: location.lng() };
         setCustomerCoords(coords);
-        setGeoError(null);
       } else {
         console.warn('Geocoding failed for customer address, falling back:', status);
         // Fallback: If address fails to geocode, try city or default to Istanbul

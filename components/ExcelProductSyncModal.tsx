@@ -2,7 +2,6 @@ import React, { useState, useMemo, useEffect } from 'react';
 import { Lang, Product, Order, User } from '../types';
 import { CATEGORIES, PRODUCTS_DB } from '../constants';
 import { 
-  EXCEL_COLUMNS, 
   generateProductsCsv, 
   generateProductsTsv,
   generateProductsXlsxBlob,
@@ -18,8 +17,6 @@ import {
   validateProductExcelRows,
   processProductImport,
   ProductExcelRow,
-  ProductValidationError,
-  ProductImportDiff,
   SkippedExcelRow,
   ImportValidationSummary,
   analyzeUploadedCategoriesTree,
@@ -102,7 +99,6 @@ export const ExcelProductSyncModal: React.FC<ExcelProductSyncModalProps> = ({
   const [validationSummary, setValidationSummary] = useState<ImportValidationSummary | null>(null);
   const [adminApproved, setAdminApproved] = useState(false);
   const [activeDiffFilter, setActiveDiffFilter] = useState<'all' | 'new' | 'prices' | 'images' | 'errors'>('all');
-  const [auditLogInfo, setAuditLogInfo] = useState<string | null>(null);
   const [uploadedFileName, setUploadedFileName] = useState<string | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
   const [previewSearch, setPreviewSearch] = useState('');
@@ -420,7 +416,7 @@ export const ExcelProductSyncModal: React.FC<ExcelProductSyncModalProps> = ({
 
     try {
       setIsPurging(true);
-      const count = await purgeProductsAndSetupMasterTemplate();
+      await purgeProductsAndSetupMasterTemplate();
       safeToast(
         lang === 'ar'
           ? `🚀 تم تنظيف المتجر وتفعيل القالب القياسي الماستر بنجاح!`
@@ -720,7 +716,6 @@ export const ExcelProductSyncModal: React.FC<ExcelProductSyncModalProps> = ({
 
     setUploadedFileName(file.name);
     setIsProcessing(true);
-    setAuditLogInfo(null);
     setTreeAdvisorReport(null);
     setOperationProgress({
       status: 'running',
@@ -798,7 +793,6 @@ export const ExcelProductSyncModal: React.FC<ExcelProductSyncModalProps> = ({
     } catch (e) {}
 
     setIsFetchingSheet(true);
-    setAuditLogInfo(null);
     setTreeAdvisorReport(null);
     setOperationProgress({
       status: 'running',
@@ -857,11 +851,6 @@ export const ExcelProductSyncModal: React.FC<ExcelProductSyncModalProps> = ({
     }
   };
 
-  // 8.1 Google Sheets Action -> strictly routes to validate & preview flow
-  const handleSyncAndApplyGoogleSheet = async () => {
-    await handleSyncGoogleSheet();
-  };
-
   // 9. Process Text from Paste
   const handleProcessPasteText = () => {
     if (!pasteText.trim()) {
@@ -871,7 +860,6 @@ export const ExcelProductSyncModal: React.FC<ExcelProductSyncModalProps> = ({
       return;
     }
 
-    setAuditLogInfo(null);
     setPasteParseError(null);
     const { rows, errors, skippedRows, rawTotalRows } = parseRawCsvText(pasteText);
     if (rows.length === 0) {
@@ -1608,8 +1596,6 @@ export const ExcelProductSyncModal: React.FC<ExcelProductSyncModalProps> = ({
           : `✅ ${prodsToSave.length} ürün (${rowsToCommit.length} satır) başarıyla yayınlandı!`,
         'success'
       );
-
-      setAuditLogInfo(lang === 'ar' ? logDetailsAr : logDetailsTr);
 
       if (onProductsUpdated) {
         onProductsUpdated();

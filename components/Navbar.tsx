@@ -1,14 +1,24 @@
 
-import React, { useState, useEffect, useRef, useMemo } from 'react';
-import { CATEGORIES, OFFICIAL_UMBRELLAS, CONTACT_INFO, PRODUCTS_DB } from '../constants';
+import React, { useState, useEffect, useRef } from 'react';
+import { OFFICIAL_UMBRELLAS, PRODUCTS_DB } from '../constants';
 import { Lang, User, CartItem, Product } from '../types';
-import { signInWithGoogleAuth, getGoogleAuthErrorMessage, listenToPromoNotificationBadge, listenToUnreadSupportCount } from '../firebaseService';
-import { 
-  normalizeText, 
-  findCategoryForSearch, 
+import { listenToPromoNotificationBadge, listenToUnreadSupportCount, signOutUser, clearLocalSessionCache } from '../firebaseService';
+import {
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  LogOut,
+  Package,
+  Crown,
+  Heart,
+  Settings,
+  ShoppingBag,
+  Layers,
+  Factory,
+} from 'lucide-react';
+import {
+  findCategoryForSearch,
   getPredictiveSearchSuggestions,
-  AR_COLLOQUIAL_MAPS, 
-  TR_COLLOQUIAL_MAPS 
 } from '../searchUtils';
 import { getProductDefaultImage } from '../utils/productImageHelper';
 
@@ -18,7 +28,7 @@ import NavbarNotificationsPanel from './NavbarNotificationsPanel';
 import { useCurrency } from '../CurrencyContext';
 import { trackUserBehavior } from '../recommendationEngine';
 import { PWAInstallButton } from './PWAInstallButton';
-import { t, getCategoryName, getProductName, applyPageTranslation } from '../src/utils/translations';
+import { t, getProductName, applyPageTranslation } from '../src/utils/translations';
 import { useHorizontalScrollArrows } from '../hooks/useDraggableScroll';
 import { getCategoryUrl, getProductUrl, getPageUrl, isModifiedClick } from '../utils/urlRoutes';
 import { useSiteConfig } from '../SiteConfigContext';
@@ -92,17 +102,23 @@ const Navbar: React.FC<NavbarProps> = ({
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
   const [showMegaMenu, setShowMegaMenu] = useState(false);
-  const [hoveredCategory, setHoveredCategory] = useState<number | null>(null);
   const [showSuggestions, setShowSuggestions] = useState(false);
 
   const [localQuery, setLocalQuery] = useState(searchQuery);
   const [showNotificationsDropdown, setShowNotificationsDropdown] = useState(false);
   const [showLocaleMenu, setShowLocaleMenu] = useState(false);
+  const [showAccountMenu, setShowAccountMenu] = useState(false);
+  const [avatarFailed, setAvatarFailed] = useState(false);
   const [unreadPromoCount, setUnreadPromoCount] = useState(0);
   const [unreadSupportCount, setUnreadSupportCount] = useState(0);
 
+  useEffect(() => {
+    setAvatarFailed(false);
+  }, [currentUser?.photoUrl]);
+
   const notificationsRef = useRef<HTMLDivElement>(null);
   const localeMenuRef = useRef<HTMLDivElement>(null);
+  const accountMenuRef = useRef<HTMLDivElement>(null);
   const navRef = useRef<HTMLElement>(null);
   const categoryBarRef = useRef<HTMLDivElement>(null);
   const { canScrollPrev: canScrollCatPrev, canScrollNext: canScrollCatNext } = useHorizontalScrollArrows(categoryBarRef, [lang]);
@@ -172,7 +188,7 @@ const Navbar: React.FC<NavbarProps> = ({
     };
   }, [currentPage, scrolled, mobileMenuOpen]);
 
-  // Close dropdowns on click outside
+  // Close dropdowns on click outside or Escape key
   useEffect(() => {
     function handleClickOutside(event: MouseEvent) {
       const target = event.target as Node;
@@ -182,12 +198,30 @@ const Navbar: React.FC<NavbarProps> = ({
       if (localeMenuRef.current && !localeMenuRef.current.contains(target)) {
         setShowLocaleMenu(false);
       }
+      if (accountMenuRef.current && !accountMenuRef.current.contains(target)) {
+        setShowAccountMenu(false);
+      }
+    }
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === 'Escape') {
+        setShowAccountMenu(false);
+        setShowNotificationsDropdown(false);
+        setShowLocaleMenu(false);
+      }
     }
     document.addEventListener("mousedown", handleClickOutside);
+    document.addEventListener("keydown", handleKeyDown);
     return () => {
       document.removeEventListener("mousedown", handleClickOutside);
+      document.removeEventListener("keydown", handleKeyDown);
     };
   }, []);
+
+  useEffect(() => {
+    if (!currentUser) {
+      setShowAccountMenu(false);
+    }
+  }, [currentUser]);
 
   // Sync with global query
   useEffect(() => {
@@ -241,33 +275,23 @@ const Navbar: React.FC<NavbarProps> = ({
     return () => unsubscribe();
   }, [currentUser?.id]);
 
-  const isGoogleAuthBusyRef = useRef(false);
-
-  const handleNavbarLogin = async () => {
-    if (isGoogleAuthBusyRef.current) return;
-    isGoogleAuthBusyRef.current = true;
+  const handleNavbarLogout = async () => {
+    setShowAccountMenu(false);
+    setMobileMenuOpen(false);
     try {
-      const loggedUser = await signInWithGoogleAuth();
-      setCurrentUser(loggedUser);
-      try {
-        localStorage.setItem('alaa_logged_in_user', JSON.stringify(loggedUser));
-      } catch (_) {}
-      try {
-        sessionStorage.setItem('alaa_logged_in_user', JSON.stringify(loggedUser));
-      } catch (_) {}
-      window.dispatchEvent(new Event('alaa-user-changed'));
-      
-      // Return to home only if the user was standing on the profile login view
-      if (currentPage === 'profile') {
-        setPage('home');
-      }
-    } catch (err: any) {
-      console.error(err);
-      if (err?.code !== 'auth/popup-closed-by-user' && err?.code !== 'auth/cancelled-popup-request') {
-        showToast(getGoogleAuthErrorMessage(err, lang), 'error');
-      }
-    } finally {
-      isGoogleAuthBusyRef.current = false;
+      await signOutUser();
+    } catch (err) {
+      console.error('Error signing out:', err);
+    }
+    clearLocalSessionCache();
+    setCurrentUser(null);
+    window.dispatchEvent(new Event('alaa-user-changed'));
+    showToast(
+      tr3('🔒 تم تسجيل الخروج بنجاح. نراك قريباً!', '🔒 Başarıyla çıkış yapıldı. Tekrar görüşmek üzere!', '🔒 Signed out successfully. See you soon!'),
+      'success'
+    );
+    if (currentPage === 'admin' || currentPage === 'profile' || currentPage === 'profile-page') {
+      setPage('home');
     }
   };
 
@@ -581,45 +605,6 @@ const Navbar: React.FC<NavbarProps> = ({
     window.addEventListener('scroll', handleScroll);
     return () => window.removeEventListener('scroll', handleScroll);
   }, []);
-
-  const SECTORS = [
-    {
-      titleAr: "اللوحات والآرمات والتركيب الميداني",
-      titleTr: "Tabela, Baskı & Montaj",
-      icon: "fa-sign-hanging text-amber-600 bg-amber-50",
-      categoryIds: [2, 8, 28, 3, 4, 7, 26]
-    },
-    {
-      titleAr: "المطبوعات الورقية والتجارية",
-      titleTr: "Kurumsal Matbaa & Baskı",
-      icon: "fa-print text-orange-600 bg-orange-50",
-      categoryIds: [9, 12, 13, 11]
-    },
-    {
-      titleAr: "الهدايا الدعائية والتعبئة والتغليف",
-      titleTr: "Promosyon, Hediye & Ambalaj",
-      icon: "fa-box-open text-emerald-600 bg-emerald-50",
-      categoryIds: [14, 18, 19, 20, 22]
-    },
-    {
-      titleAr: "الملابس والمنسوجات والرايات",
-      titleTr: "Tekstil, Üniforma & Bayrak",
-      icon: "fa-tshirt text-slate-800 bg-slate-100",
-      categoryIds: [17, 5, 15, 21]
-    },
-    {
-      titleAr: "الوكالة الرقمية والتصميم والتسويق",
-      titleTr: "Dijital Ajans, Web & Tasarım",
-      icon: "fa-laptop-code text-slate-800 bg-slate-100",
-      categoryIds: [27, 23, 1]
-    },
-    {
-      titleAr: "التصوير الفوتوغرافي والإنتاج المرئي",
-      titleTr: "Fotoğrafçılık, Video & Albüm",
-      icon: "fa-camera text-orange-600 bg-orange-50",
-      categoryIds: [24]
-    }
-  ];
 
   return (
     <>
@@ -1424,56 +1409,337 @@ const Navbar: React.FC<NavbarProps> = ({
             {/* PWA Install Button */}
             <PWAInstallButton lang={lang} className="hidden md:flex" />
 
-            {/* Elegant Admin Pill Link - Strictly Restricted to Admin / Staff Role */}
-            {currentUser && (currentUser.isAdmin || (currentUser.role && ['super_admin', 'sales', 'production', 'finance', 'accountant', 'support', 'content_manager', 'warehouse'].includes(currentUser.role))) && (
-              <a
-                href={`/${lang}/admin`}
-                onMouseEnter={() => onPrefetchPage?.('admin')}
-                onTouchStart={() => onPrefetchPage?.('admin')}
-                onClick={(e) => {
-                  if (isModifiedClick(e)) return;
-                  e.preventDefault();
-                  setPage('admin');
-                }}
-                className="flex items-center gap-1.5 text-xs font-black bg-orange-50 hover:bg-orange-100 border border-orange-200 text-orange-700 rounded-full py-2 px-3.5 md:px-4 shadow-2xs hover:shadow-xs transition-all duration-200 cursor-pointer"
-                id="header-admin-pill"
-                title={t('nav.adminPanel', lang, 'Yönetim Paneline Git')}
-              >
-                <i className="fas fa-chart-line text-[11px] text-orange-600"></i>
-                <span className="text-[11px] font-black">{t('nav.adminPanelShort', lang, 'Yönetim Paneli')}</span>
-              </a>
-            )}
+            {/* Unified Executive Account Trigger & Command Popover */}
+            {currentUser ? (() => {
+              const isExecutiveAdmin = Boolean(
+                currentUser.isAdmin ||
+                  (currentUser.role &&
+                    ['super_admin', 'admin', 'sales', 'production', 'finance', 'accountant', 'support', 'content_manager', 'warehouse', 'designer'].includes(currentUser.role))
+              );
+              const isTopDirector = Boolean(
+                currentUser.isAdmin || currentUser.role === 'super_admin' || currentUser.role === 'admin'
+              );
+              const displayUserName = (currentUser.name || '').trim() || tr3('الحساب', 'Hesabım', 'Account');
+              const nameParts = displayUserName.split(/\s+/).filter(Boolean);
+              const userInitials =
+                nameParts.length >= 2
+                  ? `${nameParts[0].charAt(0)}${nameParts[1].charAt(0)}`.toUpperCase()
+                  : displayUserName.slice(0, 2).toUpperCase();
+              const showPhotoAvatar = Boolean(currentUser.photoUrl && !avatarFailed);
+              const hasUnread = unreadSupportCount > 0 || unreadPromoCount > 0;
+              const roleLabel = isTopDirector
+                ? tr3('المدير التنفيذي', 'Genel Yönetici', 'Executive Director')
+                : tr3('فريق الإدارة', 'Yönetim Ekibi', 'Management Team');
 
+              const navigateAdminTab = (tabId: 'orders' | 'products' | 'kanban') => {
+                setShowAccountMenu(false);
+                try {
+                  localStorage.setItem('alaa_admin_active_tab', tabId);
+                  window.dispatchEvent(new CustomEvent('alaa-switch-admin-tab', { detail: tabId }));
+                } catch (_) {}
+                setPage('admin');
+              };
 
-            {currentUser ? (
-              <a
-                href={`/${lang}/profile`}
-                onMouseEnter={() => onPrefetchPage?.('profile')}
-                onTouchStart={() => onPrefetchPage?.('profile')}
-                onClick={(e) => {
-                  if (isModifiedClick(e)) return;
-                  e.preventDefault();
-                  try {
-                    localStorage.setItem('alaa_active_dashboard_tab', 'orders');
-                    window.dispatchEvent(new CustomEvent('alaa-switch-profile-tab', { detail: 'orders' }));
-                  } catch (_) {}
-                  setPage('profile');
-                }}
-                className="flex items-center gap-2 text-xs font-black transition-all duration-300 bg-white border border-slate-200/90 hover:border-orange-500 hover:text-orange-600 rounded-full py-2 px-4 text-slate-700 shadow-xs shrink-0 hover:shadow-md hover:scale-[1.02] cursor-pointer"
-                id="header-login-pill"
-                title={t('nav.myAccount', lang, 'Hesabım')}
-              >
-                <div className="relative">
-                  <i className="far fa-user text-sm text-slate-500 hover:text-orange-500"></i>
-                  {unreadSupportCount > 0 ? (
-                    <span className="absolute -top-1 -right-1 w-2 h-2 bg-red-500 border border-white rounded-full"></span>
-                  ) : unreadPromoCount > 0 ? (
-                    <span className="absolute -top-1 -right-1 w-2 h-2 bg-orange-500 border border-white rounded-full"></span>
-                  ) : null}
+              const navigateProfileTab = (tabId: 'orders' | 'account-settings') => {
+                setShowAccountMenu(false);
+                try {
+                  localStorage.setItem('alaa_active_dashboard_tab', tabId);
+                  window.dispatchEvent(new CustomEvent('alaa-switch-profile-tab', { detail: tabId }));
+                } catch (_) {}
+                setPage('profile');
+              };
+
+              return (
+                <div ref={accountMenuRef} className="relative shrink-0">
+                  <button
+                    type="button"
+                    id="header-login-pill"
+                    aria-expanded={showAccountMenu}
+                    aria-haspopup="menu"
+                    onClick={() => setShowAccountMenu((prev) => !prev)}
+                    title={displayUserName}
+                    className={`group flex items-center gap-2 text-xs font-black rounded-full py-1.5 ps-1.5 pe-3 transition-all duration-150 cursor-pointer whitespace-nowrap shrink-0 ${
+                      isExecutiveAdmin
+                        ? 'bg-zinc-950 hover:bg-zinc-900 text-amber-50 border border-amber-400/55 hover:border-amber-400/85 shadow-[0_3px_14px_-4px_rgba(245,158,11,0.35)]'
+                        : 'bg-zinc-950 hover:bg-zinc-800 text-white border border-zinc-800 shadow-xs'
+                    }`}
+                  >
+                    <span
+                      className={`relative w-6.5 h-6.5 rounded-full flex items-center justify-center shrink-0 text-[10px] font-black tracking-tight overflow-hidden ${
+                        isExecutiveAdmin
+                          ? 'bg-gradient-to-br from-amber-300 via-amber-400 to-orange-500 text-zinc-950 ring-1 ring-amber-300/60'
+                          : 'bg-zinc-800 text-white ring-1 ring-white/15'
+                      }`}
+                    >
+                      {showPhotoAvatar ? (
+                        <img
+                          src={currentUser.photoUrl}
+                          alt={displayUserName}
+                          onError={() => setAvatarFailed(true)}
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <span>{userInitials}</span>
+                      )}
+                      {hasUnread && (
+                        <span
+                          className={`absolute bottom-0 end-0 w-2 h-2 rounded-full border border-zinc-950 ${
+                            unreadSupportCount > 0 ? 'bg-red-500' : 'bg-orange-500'
+                          }`}
+                        />
+                      )}
+                    </span>
+
+                    {isExecutiveAdmin && (
+                      <Crown className="w-3.5 h-3.5 text-amber-400 shrink-0" strokeWidth={2.2} />
+                    )}
+
+                    <span className="max-w-[132px] truncate">{displayUserName}</span>
+
+                    <ChevronDown
+                      className={`w-3.5 h-3.5 transition-transform duration-150 shrink-0 ${
+                        isExecutiveAdmin ? 'text-amber-300/90' : 'text-zinc-400'
+                      } ${showAccountMenu ? 'rotate-180' : ''}`}
+                      strokeWidth={2.2}
+                    />
+                  </button>
+
+                  {showAccountMenu && (
+                    <div
+                      role="menu"
+                      className="absolute top-full end-0 mt-2.5 w-[296px] bg-white rounded-2xl shadow-[0_24px_60px_-15px_rgba(9,9,11,0.32)] border border-slate-200/90 ring-1 ring-zinc-950/5 overflow-hidden z-[9999] text-start animate-fade-in"
+                    >
+                      {/* Identity Header */}
+                      <div
+                        className={`px-4 py-3.5 relative overflow-hidden ${
+                          isExecutiveAdmin
+                            ? 'bg-zinc-950 text-white'
+                            : 'bg-slate-50/90 text-slate-900 border-b border-slate-100'
+                        }`}
+                      >
+                        {isExecutiveAdmin && (
+                          <div
+                            aria-hidden="true"
+                            className="pointer-events-none absolute inset-0"
+                            style={{
+                              background:
+                                'radial-gradient(circle at 12% 0%, rgba(245, 158, 11, 0.18), transparent 60%)',
+                            }}
+                          />
+                        )}
+                        <div className="relative flex items-center gap-3">
+                          <div
+                            className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 text-xs font-black overflow-hidden ${
+                              isExecutiveAdmin
+                                ? 'bg-gradient-to-br from-amber-300 via-amber-400 to-orange-500 text-zinc-950 ring-1 ring-amber-300/70 shadow-sm'
+                                : 'bg-zinc-900 text-white'
+                            }`}
+                          >
+                            {showPhotoAvatar ? (
+                              <img
+                                src={currentUser.photoUrl}
+                                alt={displayUserName}
+                                onError={() => setAvatarFailed(true)}
+                                className="w-full h-full object-cover"
+                              />
+                            ) : (
+                              <span>{userInitials}</span>
+                            )}
+                          </div>
+
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5">
+                              <span
+                                className={`text-sm font-black truncate ${
+                                  isExecutiveAdmin ? 'text-white' : 'text-slate-900'
+                                }`}
+                              >
+                                {displayUserName}
+                              </span>
+                            </div>
+                            {isExecutiveAdmin && (
+                              <div className="flex items-center gap-1 text-[11px] font-bold text-amber-300/95 mt-0.5">
+                                <Crown className="w-3 h-3 text-amber-400 shrink-0" strokeWidth={2.2} />
+                                <span>{roleLabel}</span>
+                              </div>
+                            )}
+                            {currentUser.email && (
+                              <p
+                                className={`text-[11px] font-medium truncate mt-0.5 ${
+                                  isExecutiveAdmin ? 'text-zinc-400' : 'text-slate-500'
+                                }`}
+                                dir="ltr"
+                              >
+                                {currentUser.email}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Executive Command Focal Card & 1-Click Operational Shortcuts */}
+                      {isExecutiveAdmin && (
+                        <div className="p-2.5 space-y-2 border-b border-slate-100 bg-gradient-to-b from-amber-50/45 to-white">
+                          <a
+                            id="header-admin-pill"
+                            role="menuitem"
+                            href={`/${lang}/admin`}
+                            onMouseEnter={() => onPrefetchPage?.('admin')}
+                            onTouchStart={() => onPrefetchPage?.('admin')}
+                            onClick={(e) => {
+                              if (isModifiedClick(e)) return;
+                              e.preventDefault();
+                              setShowAccountMenu(false);
+                              setPage('admin');
+                            }}
+                            className="group w-full p-2.5 rounded-xl bg-zinc-950 hover:bg-zinc-900 border border-amber-400/50 hover:border-amber-400 flex items-center justify-between gap-2.5 shadow-sm transition-all duration-150 cursor-pointer"
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <span className="w-9 h-9 rounded-xl bg-gradient-to-br from-amber-300 via-amber-400 to-orange-500 text-zinc-950 flex items-center justify-center shrink-0 shadow-xs">
+                                <Crown className="w-4 h-4" strokeWidth={2.25} />
+                              </span>
+                              <div className="min-w-0">
+                                <div className="text-xs font-black text-amber-50 truncate">
+                                  {tr3('لوحة المدير', 'Yönetici Paneli', 'Manager Panel')}
+                                </div>
+                                <div className="text-[11px] font-medium text-amber-200/75 truncate">
+                                  {tr3('غرفة العمليات والطلبات والمطبعة', 'Operasyon, Sipariş & Matbaa', 'Operations, Orders & Press')}
+                                </div>
+                              </div>
+                            </div>
+                            {isAr ? (
+                              <ChevronLeft
+                                className="w-4 h-4 text-amber-400 shrink-0 transition-transform duration-150 group-hover:-translate-x-0.5"
+                                strokeWidth={2.2}
+                              />
+                            ) : (
+                              <ChevronRight
+                                className="w-4 h-4 text-amber-400 shrink-0 transition-transform duration-150 group-hover:translate-x-0.5"
+                                strokeWidth={2.2}
+                              />
+                            )}
+                          </a>
+
+                          <div className="grid grid-cols-3 gap-1.5">
+                            <button
+                              type="button"
+                              role="menuitem"
+                              onMouseEnter={() => onPrefetchPage?.('admin')}
+                              onClick={() => navigateAdminTab('orders')}
+                              className="flex flex-col items-center justify-center gap-1 py-2 px-1.5 rounded-xl bg-white hover:bg-amber-50/70 border border-slate-200/80 hover:border-amber-300 text-slate-700 hover:text-zinc-950 transition-colors cursor-pointer"
+                            >
+                              <ShoppingBag className="w-3.5 h-3.5 text-orange-600" strokeWidth={2} />
+                              <span className="text-[11px] font-bold truncate max-w-full">
+                                {tr3('الطلبات', 'Siparişler', 'Orders')}
+                              </span>
+                            </button>
+                            <button
+                              type="button"
+                              role="menuitem"
+                              onMouseEnter={() => onPrefetchPage?.('admin')}
+                              onClick={() => navigateAdminTab('products')}
+                              className="flex flex-col items-center justify-center gap-1 py-2 px-1.5 rounded-xl bg-white hover:bg-amber-50/70 border border-slate-200/80 hover:border-amber-300 text-slate-700 hover:text-zinc-950 transition-colors cursor-pointer"
+                            >
+                              <Layers className="w-3.5 h-3.5 text-amber-600" strokeWidth={2} />
+                              <span className="text-[11px] font-bold truncate max-w-full">
+                                {tr3('المنتجات', 'Ürünler', 'Products')}
+                              </span>
+                            </button>
+                            <button
+                              type="button"
+                              role="menuitem"
+                              onMouseEnter={() => onPrefetchPage?.('admin')}
+                              onClick={() => navigateAdminTab('kanban')}
+                              className="flex flex-col items-center justify-center gap-1 py-2 px-1.5 rounded-xl bg-white hover:bg-amber-50/70 border border-slate-200/80 hover:border-amber-300 text-slate-700 hover:text-zinc-950 transition-colors cursor-pointer"
+                            >
+                              <Factory className="w-3.5 h-3.5 text-zinc-700" strokeWidth={2} />
+                              <span className="text-[11px] font-bold truncate max-w-full">
+                                {tr3('المطبعة', 'Üretim', 'Press')}
+                              </span>
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Personal Concierge Navigation */}
+                      <div className="p-1.5 space-y-0.5">
+                        <a
+                          role="menuitem"
+                          href={`/${lang}/profile`}
+                          onMouseEnter={() => onPrefetchPage?.('profile')}
+                          onTouchStart={() => onPrefetchPage?.('profile')}
+                          onClick={(e) => {
+                            if (isModifiedClick(e)) return;
+                            e.preventDefault();
+                            navigateProfileTab('orders');
+                          }}
+                          className="w-full flex items-center justify-between gap-3 px-3 py-2 rounded-xl text-xs font-bold text-slate-700 hover:bg-slate-50 hover:text-zinc-950 transition-colors cursor-pointer"
+                        >
+                          <span className="flex items-center gap-2.5">
+                            <Package className="w-4 h-4 text-slate-500 shrink-0" strokeWidth={1.85} />
+                            <span>{tr3('طلباتي ومتابعة التنفيذ', 'Siparişlerim & Takip', 'My Orders')}</span>
+                          </span>
+                          {unreadSupportCount > 0 && (
+                            <span className="w-2 h-2 rounded-full bg-red-500 shrink-0" />
+                          )}
+                        </a>
+
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setShowAccountMenu(false);
+                            openFav();
+                          }}
+                          className="w-full flex items-center justify-between gap-3 px-3 py-2 rounded-xl text-xs font-bold text-slate-700 hover:bg-slate-50 hover:text-zinc-950 transition-colors cursor-pointer text-start"
+                        >
+                          <span className="flex items-center gap-2.5">
+                            <Heart className="w-4 h-4 text-slate-500 shrink-0" strokeWidth={1.85} />
+                            <span>{tr3('المفضلة', 'Favorilerim', 'Favorites')}</span>
+                          </span>
+                          {favCount > 0 && (
+                            <span className="text-[11px] font-bold tabular-nums text-slate-400">
+                              {favCount}
+                            </span>
+                          )}
+                        </button>
+
+                        <a
+                          role="menuitem"
+                          href={`/${lang}/profile`}
+                          onMouseEnter={() => onPrefetchPage?.('profile')}
+                          onTouchStart={() => onPrefetchPage?.('profile')}
+                          onClick={(e) => {
+                            if (isModifiedClick(e)) return;
+                            e.preventDefault();
+                            navigateProfileTab('account-settings');
+                          }}
+                          className="w-full flex items-center justify-between gap-3 px-3 py-2 rounded-xl text-xs font-bold text-slate-700 hover:bg-slate-50 hover:text-zinc-950 transition-colors cursor-pointer"
+                        >
+                          <span className="flex items-center gap-2.5">
+                            <Settings className="w-4 h-4 text-slate-500 shrink-0" strokeWidth={1.85} />
+                            <span>{tr3('إعدادات الحساب', 'Hesap Ayarları', 'Account Settings')}</span>
+                          </span>
+                        </a>
+                      </div>
+
+                      {/* Footer Sign Out */}
+                      <div className="p-1.5 border-t border-slate-100">
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => void handleNavbarLogout()}
+                          className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-bold text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer text-start"
+                        >
+                          <LogOut className="w-4 h-4 text-rose-500 shrink-0" strokeWidth={1.9} />
+                          <span>{tr3('تسجيل الخروج', 'Çıkış Yap', 'Sign Out')}</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
-                <span>{currentUser.name}</span>
-              </a>
-            ) : (
+              );
+            })() : (
               <a
                 href={`/${lang}/profile`}
                 onMouseEnter={() => onPrefetchPage?.('profile')}
@@ -1483,7 +1749,7 @@ const Navbar: React.FC<NavbarProps> = ({
                   e.preventDefault();
                   setPage('profile');
                 }}
-                className="flex items-center gap-2 text-xs font-black transition-all duration-300 bg-white border border-slate-200/90 hover:border-orange-500 hover:text-orange-600 rounded-full py-2 px-4.5 text-slate-700 shadow-xs shrink-0 hover:shadow-md hover:scale-[1.02] cursor-pointer"
+                className="flex items-center gap-2 text-xs font-black transition-all duration-300 bg-white border border-slate-200/90 hover:border-orange-500 hover:text-orange-600 rounded-full py-2 px-4.5 text-slate-700 shadow-xs shrink-0 hover:shadow-md hover:scale-[1.02] cursor-pointer whitespace-nowrap"
                 id="header-login-pill"
               >
                 <div className="relative">
@@ -1695,6 +1961,7 @@ const Navbar: React.FC<NavbarProps> = ({
           favCount={favCount}
           unreadSupportCount={unreadSupportCount}
           openCameraMeasurer={openCameraMeasurer}
+          onLogout={() => void handleNavbarLogout()}
         />
       )}
 

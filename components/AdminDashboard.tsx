@@ -7,32 +7,21 @@ import { classifyToastForPopup, triggerActionPopup } from '../utils/actionPopup'
 import { 
   AreaChart, 
   Area, 
-  LineChart, 
-  Line, 
   XAxis, 
   YAxis, 
   CartesianGrid, 
   Tooltip, 
-  ResponsiveContainer, 
-  BarChart, 
-  Bar, 
-  Legend 
+  ResponsiveContainer
 } from 'recharts';
 import {
-  getOrdersFromFirestore,
   getOrdersPaginated,
   forceRefreshSharedOrders,
   hydrateAdminPrivateFinancials,
   saveUserToFirestore,
   listenToOrders,
-  listenToPromoNotifications,
-  deletePromoNotification,
-  saveSupportMessage,
-  saveProductToFirestore,
   listenToProducts,
   listenToPortfolio,
   updateOrderFieldsInFirestore,
-  getFirestoreQuotaControls,
   isFirestoreQuotaExhaustedNow,
   isFirestoreQuotaError,
   checkLatestOrderFromServer,
@@ -42,29 +31,18 @@ import {
   getUsersFromFirestore,
   getUsersPaginated,
   saveOrderToFirestore,
-  listenToChatLogs,
   savePromoNotification,
-  listenToAllSupportMessages,
   signInWithGoogleForSheets,
   syncOrdersToGoogleSheets,
   getSheetsAccessToken,
-  setSheetsAccessToken,
-  deleteProductFromFirestore,
   saveActivityLogToFirestore,
   listenToActivityLogs,
   saveOrderAuditLogToFirestore,
   listenToOrderAuditLogs,
   listenToCoupons,
-  saveCouponToFirestore,
-  deleteCouponFromFirestore,
-  savePortfolioItemToFirestore,
-  deletePortfolioItemFromFirestore,
   listenToSearchLogs,
-  listenToAllComplaints,
   updateComplaintInFirestore,
-  uploadBase64ToStorage,
-  fetchFullFirestoreBackup,
-  listenToContactMessages
+  fetchFullFirestoreBackup
 } from '../adminFirebaseService';
 import {
   subscribeFirestoreReadStats,
@@ -76,25 +54,20 @@ import {
   type FirestoreReadStats
 } from '../utils/firestoreReadTracker';
 import { AdminInboxProvider, useAdminInbox } from '../context/AdminInboxContext';
-import { Order, User, OrderStatus, PaymentStatus, Lang, SupportMessage, Product, Variant, ActivityLog, OrderAuditLog, Coupon, PortfolioItem, SearchLogItem, Complaint, SpinWheelConfig, SpinWheelPrize, ContactMessage, EmployeeRole } from '../types';
-import { sendOrderStatusFCMNotification, sendOfferFCMNotification } from '../fcm';
-import { playOrderAlertSound, unlockAudioContext } from '../utils/sound';
-import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
+import { Order, User, OrderStatus, PaymentStatus, Lang, Product, ActivityLog, OrderAuditLog, Coupon, PortfolioItem, SearchLogItem, Complaint, SpinWheelConfig, EmployeeRole } from '../types';
+import { sendOrderStatusFCMNotification } from '../fcm';
 import { doc, updateDoc, type QueryDocumentSnapshot, type DocumentData } from 'firebase/firestore';
-import { storage, auth, db } from '../firebase';
+import { auth, db } from '../firebase';
 import { authFetch } from '../utils/authFetch';
-import { uploadToCloudinary, getOptimizedImageUrl } from '../utils/cloudinary';
-import ProductDetailModal from './ProductDetailModal';
+import { uploadToCloudinary } from '../utils/cloudinary';
 import { triggerNewOrderAlerts } from '../utils/adminAlerts';
 import { ShippingLabelModal } from './ShippingLabelModal';
 import { TaxInvoiceModal } from './TaxInvoiceModal';
 import { PersonalInvoicePOS } from './PersonalInvoicePOS';
 import { ExcelProductSyncModal } from './ExcelProductSyncModal';
-import { generateProductsCsv, generateProductsXlsxBlob, generateMasterBusinessBackupXlsx,
-  exportMasterBusinessBackupToXlsxFile, syncAndApplyGoogleSheet } from '../utils/excelProductSync';
-import { downloadFile } from '../utils/downloadHelper';
+import { exportMasterBusinessBackupToXlsxFile } from '../utils/excelProductSync';
 import { PRODUCTS_DB, CATEGORIES } from '../constants';
-import { hasPermission, canAccessFinance, canModifyOrderFinancials, canEditProduct, isReadOnlyUser } from '../utils/permissions';
+import { hasPermission, canAccessFinance, canModifyOrderFinancials } from '../utils/permissions';
 import {
   searchAdminEntries,
   getEntryLabel,
@@ -108,12 +81,7 @@ import {
   TrendingUp as LucideTrendingUp, 
   Users as LucideUsers, 
   MessageSquare as LucideMessageSquare, 
-  Coins as LucideCoins,
-  FileSpreadsheet as LucideFileSpreadsheet,
-  FileDown as LucideFileDown,
-  Plus as LucidePlus,
-  Store as LucideStore,
-  Sliders as LucideSliders
+  Coins as LucideCoins
 } from 'lucide-react';
 
 // Code Splitting for heavy Admin modules with auto-recovery wrapper
@@ -157,7 +125,6 @@ const AdminTelegramSettings = safeAdminLazy(() => import('./AdminTelegramSetting
 const AdminFirestoreQuota = safeAdminLazy(() => import('./AdminFirestoreQuota'), 'AdminFirestoreQuota');
 const AdminBrandStudio = safeAdminLazy(() => import('./AdminBrandStudio'), 'AdminBrandStudio');
 const AdminLiveNotificationsList = safeAdminLazy(() => import('./AdminLiveNotificationsList'), 'AdminLiveNotificationsList');
-const AdminSystemLogs = safeAdminLazy(() => import('./AdminSystemLogs'), 'AdminSystemLogs');
 const OrderAuditLogViewer = safeAdminLazy(() => import('./OrderAuditLogViewer'), 'OrderAuditLogViewer');
 const AdminHomePageCMS = safeAdminLazy(() => import('./AdminHomePageCMS'), 'AdminHomePageCMS');
 const AdminReviewsManager = safeAdminLazy(() => import('./AdminReviewsManager'), 'AdminReviewsManager');
@@ -229,18 +196,6 @@ const getStatusLabel = (status: OrderStatus, lang: Lang) => {
     case 'delivery': return lang === 'ar' ? 'تم الشحن' : 'Kargoya Verildi';
     case 'delivered': return lang === 'ar' ? 'تم التسليم' : 'Teslim Edildi';
     default: return status;
-  }
-};
-
-const getStatusBadgeClass = (status: OrderStatus) => {
-  switch (status) {
-    case 'received': return 'bg-amber-100 text-amber-800 border border-amber-200';
-    case 'review': return 'bg-blue-100 text-blue-700 border border-blue-200';
-    case 'production': return 'bg-brand-soft text-brand-strong border border-brand-border';
-    case 'packaging': return 'bg-amber-100 text-amber-800 border border-amber-200';
-    case 'delivery': return 'bg-blue-100 text-blue-700 border border-blue-200';
-    case 'delivered': return 'bg-emerald-100 text-emerald-800 border border-emerald-200';
-    default: return 'bg-slate-100 text-slate-800 border border-slate-200';
   }
 };
 
@@ -474,9 +429,7 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
     supportMessages,
     complaints,
     contactMessages,
-    setSupportMessages,
-    setComplaints,
-    setContactMessages
+    setComplaints
   } = useAdminInbox();
 
   const unreadSupportTicketsCount = useMemo(() => (
@@ -491,7 +444,6 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
 
   const [orders, setOrders] = useState<Order[]>([]);
   const [siteStats, setSiteStats] = useState<Record<string, { visits?: number; uniqueSessions?: number }>>({});
-  const [soundEnabled, setSoundEnabled] = useState<boolean>(true);
   const previousOrdersCountRef = React.useRef<number | null>(null);
 
   // Real traffic stats listener from site_stats via server endpoint
@@ -521,7 +473,6 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
   // Design Proof Upload Modal State
   const [proofModalOrder, setProofModalOrder] = useState<Order | null>(null);
   const [proofFile, setProofFile] = useState<File | null>(null);
-  const [proofFileName, setProofFileName] = useState<string>('');
   const [proofNote, setProofNote] = useState<string>('');
   const [isUploadingProof, setIsUploadingProof] = useState<boolean>(false);
 
@@ -530,13 +481,10 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
   const [selectedTaxInvoiceOrder, setSelectedTaxInvoiceOrder] = useState<Order | null>(null);
   const [users, setUsers] = useState<User[]>([]);
   const [products, setProducts] = useState<Product[]>(PRODUCTS_DB);
-  const [chatLogs, setChatLogs] = useState<any[]>([]);
-  const [selectedChat, setSelectedChat] = useState<any | null>(null);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [userSearchQuery, setUserSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('all');
-  const [adminRoleView, setAdminRoleView] = useState<'all' | 'production' | 'sales_support' | 'finance'>('all');
   const [activeTab, setActiveTab] = useState<
     'dashboard'
     // Group 1: Operations (الإدارة والعمليات)
@@ -667,7 +615,6 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
       } catch (_) {}
     }
   }, [activeTab, productSubView]);
-  const [shippingLabelOrder, setShippingLabelOrder] = useState<Order | null>(null);
   const orderStatusTabsRef = useDraggableScroll<HTMLDivElement>();
   const kanbanScrollRef = useDraggableScroll<HTMLDivElement>();
   const productionStageTabsRef = useDraggableScroll<HTMLDivElement>();
@@ -1081,7 +1028,6 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
   const knownOrderIdsRef = React.useRef<Set<string> | null>(null);
-  const [latestOrderToast, setLatestOrderToast] = useState<Order | null>(null);
   // Spin Wheel Admin States (disabled by default until explicitly turned on)
   const [spinConfig, setSpinConfig] = useState<SpinWheelConfig>({
     enabledAfterLogin: false,
@@ -1136,185 +1082,7 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
   };
 
 
-  // Customer Management & Purchases History States
-  const [selectedUserForDetails, setSelectedUserForDetails] = useState<User | null>(null);
-  const [showAddUserModal, setShowAddUserModal] = useState<boolean>(false);
-  const [newUserName, setNewUserName] = useState('');
-  const [newUserPhone, setNewUserPhone] = useState('');
-  const [newUserEmail, setNewUserEmail] = useState('');
-  const [newUserAddress, setNewUserAddress] = useState('');
-  const [newUserCity, setNewUserCity] = useState('');
-  const [newUserTaxId, setNewUserTaxId] = useState('');
   const [searchLogs, setSearchLogs] = useState<SearchLogItem[]>([]);
-  const [searchAnalyticsQuery, setSearchAnalyticsQuery] = useState('');
-  const [searchAnalyticsFilter, setSearchAnalyticsFilter] = useState<'all' | 'zero_results' | 'matched'>('all');
-
-  // Complaints System States (complaints list provided by AdminInboxContext)
-  const [complaintFilterStatus, setComplaintFilterStatus] = useState<'all' | 'open' | 'in_progress' | 'resolved'>('all');
-  const [replyTexts, setReplyTexts] = useState<Record<string, string>>({});
-  const [savingComplaintId, setSavingComplaintId] = useState<string | null>(null);
-  const [loadingAiSuggestId, setLoadingAiSuggestId] = useState<string | null>(null);
-
-  // AI Daily Executive Summary States
-  const [aiDailySummary, setAiDailySummary] = useState<string | null>(null);
-  const [isGeneratingSummary, setIsGeneratingSummary] = useState<boolean>(false);
-
-  const handleFetchDailySummary = async (forceRefresh = false) => {
-    const todayStr = new Date().toISOString().split('T')[0];
-    const cachedDate = localStorage.getItem('alaareklam_daily_summary_date');
-    const cachedSummary = localStorage.getItem('alaareklam_daily_summary_text');
-
-    if (!forceRefresh && cachedDate === todayStr && cachedSummary) {
-      setAiDailySummary(cachedSummary);
-      return;
-    }
-
-    setIsGeneratingSummary(true);
-    try {
-      const today = new Date();
-      today.setHours(0, 0, 0, 0);
-
-      const pendingCount = orders.filter(o => o.status === 'pending').length;
-      const productionCount = orders.filter(o => ['designing', 'customer_approval', 'production', 'packaging'].includes(o.status)).length;
-      const deliveryCount = orders.filter(o => o.status === 'delivery').length;
-      const openComplaints = complaints.filter(c => c.status === 'open');
-      const openComplaintsCount = openComplaints.length;
-      const topComplaints = openComplaints.slice(0, 3).map(c => c.subject || c.message);
-      const missingPriceCount = products.filter(p => !p.price || p.price === 0).length;
-      
-      const todayOrdersList = orders.filter(o => {
-        const d = new Date(o.createdAt);
-        return d >= today;
-      });
-      const todaySalesAmount = todayOrdersList.reduce((sum, o) => sum + (o.totalAmount || 0), 0);
-
-      const newUsersCount = users.filter(u => {
-        if (!u.createdAt) return false;
-        const d = new Date(u.createdAt);
-        return d >= today;
-      }).length;
-
-      const res = await authFetch('/api/daily-admin-summary', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          pendingCount,
-          productionCount,
-          deliveryCount,
-          openComplaintsCount,
-          topComplaints,
-          missingPriceCount,
-          todaySales: todaySalesAmount,
-          newUsersCount
-        })
-      });
-
-      const data = await res.json();
-      if (!res.ok || !data.summary) {
-        throw new Error(data.error || 'تعذر الحصول على الملخص اليومي');
-      }
-
-      setAiDailySummary(data.summary);
-      localStorage.setItem('alaareklam_daily_summary_date', todayStr);
-      localStorage.setItem('alaareklam_daily_summary_text', data.summary);
-    } catch (err: any) {
-      console.error('Error fetching daily summary:', err);
-    } finally {
-      setIsGeneratingSummary(false);
-    }
-  };
-
-  const handleCreateNewCustomer = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newUserName.trim()) return;
-
-    const createdUser: User = {
-      id: 'cust_' + Date.now(),
-      name: newUserName.trim(),
-      email: newUserEmail.trim() || `cust_${Date.now()}@alaareklam.com`,
-      phone: newUserPhone.trim(),
-      address: newUserAddress.trim(),
-      city: newUserCity.trim() || 'Istanbul',
-      taxId: newUserTaxId.trim(),
-      role: 'customer',
-      createdAt: new Date().toISOString(),
-    };
-
-    setUsers(prev => [createdUser, ...prev]);
-
-    try {
-      const storedUsers = JSON.parse(localStorage.getItem('alaareklam_custom_users') || '[]');
-      storedUsers.unshift(createdUser);
-      localStorage.setItem('alaareklam_custom_users', JSON.stringify(storedUsers));
-    } catch (_) {}
-
-    setNewUserName('');
-    setNewUserPhone('');
-    setNewUserEmail('');
-    setNewUserAddress('');
-    setNewUserCity('');
-    setNewUserTaxId('');
-    setShowAddUserModal(false);
-  };
-
-  const handleSaveCoupon = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newCouponCode.trim()) {
-      showToast(lang === 'ar' ? '⚠️ يرجى إدخال كود الكوبون' : '⚠️ Lütfen kupon kodunu girin', 'error');
-      return;
-    }
-
-    const couponToSave: Coupon = {
-      id: `coupon-${Date.now()}`,
-      code: newCouponCode.trim().toUpperCase(),
-      discountType: newCouponType,
-      discountAmount: Number(newCouponValue),
-      discountPercent: newCouponType === 'percent' ? Number(newCouponValue) : (Number(newCouponValue) / 10),
-      isActive: true,
-      expiryDate: newCouponExpiry || '2026-12-31',
-      minOrderAmount: Number(newCouponMinAmount) || 0,
-      createdDate: new Date().toISOString().split('T')[0],
-      scope: newCouponScope,
-      applicableProductIds: newCouponScope === 'product_group' ? newCouponSelectedProducts : [],
-      titleAr: newCouponTitleAr || (lang === 'ar' ? 'كوبون خصم مميز' : 'Özel İndirim Kuponu'),
-      titleTr: newCouponTitleTr || (lang === 'ar' ? 'كوبون خصم مميز' : 'Özel İndirim Kuponu'),
-      descriptionAr: newCouponDescAr || (lang === 'ar' ? `خصم بقيمة ${newCouponValue} ${newCouponType === 'percent' ? '%' : 'TL'}` : `İndirim Değeri ${newCouponValue} ${newCouponType === 'percent' ? '%' : 'TL'}`),
-      descriptionTr: newCouponDescTr || (lang === 'ar' ? `خصم بقيمة ${newCouponValue} ${newCouponType === 'percent' ? '%' : 'TL'}` : `İndirim Değeri ${newCouponValue} ${newCouponType === 'percent' ? '%' : 'TL'}`),
-      badgeAr: newCouponBadgeAr || 'عرض محدود ⏳',
-      bannerTheme: newCouponTheme as any
-    };
-
-    try {
-      await saveCouponToFirestore(couponToSave);
-      showToast(lang === 'ar' ? '🎉 تم إنشاء وحفظ الكوبون بنجاح!' : '🎉 Kupon başarıyla oluşturuldu ve kaydedildi!', 'success');
-      
-      // Reset Form fields
-      setNewCouponCode('');
-      setNewCouponValue(150);
-      setNewCouponExpiry('');
-      setNewCouponTitleAr('');
-      setNewCouponTitleTr('');
-      setNewCouponDescAr('');
-      setNewCouponDescTr('');
-    } catch (err) {
-      console.error('Error saving coupon:', err);
-      showToast(lang === 'ar' ? 'حدث خطأ أثناء حفظ الكوبون' : 'Kupon kaydedilirken hata oluştu', 'error');
-    }
-  };
-
-  useEffect(() => {
-    if (activeTab === 'dashboard' && !loading) {
-      const todayStr = new Date().toISOString().split('T')[0];
-      const cachedDate = localStorage.getItem('alaareklam_daily_summary_date');
-      const cachedSummary = localStorage.getItem('alaareklam_daily_summary_text');
-
-      if (cachedDate === todayStr && cachedSummary) {
-        setAiDailySummary(cachedSummary);
-      } else {
-        handleFetchDailySummary(false);
-      }
-    }
-  }, [activeTab, loading]);
 
   const [openSections, setOpenSections] = useState<Record<string, boolean>>({
     operations: true,
@@ -1377,154 +1145,17 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
     }
   };
 
-  const handleSendSupportMessage = async (recipientId: string) => {
-    if (!adminSupportReply.trim()) return;
-    try {
-      setIsSendingReply(true);
-      const newMsg: SupportMessage = {
-        id: `supp_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
-        userId: recipientId,
-        senderId: currentUser?.id || 'admin',
-        senderName: currentUser?.name || (lang === 'ar' ? 'فريق دعم علاء للدعاية' : 'Alaa Destek Ekibi'),
-        recipientId,
-        text: adminSupportReply.trim(),
-        timestamp: new Date().toISOString(),
-        read: false
-      };
-      await saveSupportMessage(newMsg);
-      setSupportMessages(prev => [...prev, newMsg]);
-      setAdminSupportReply('');
-      showToast(lang === 'ar' ? 'تم إرسال رسالة الدعم للعميل بنجاح!' : 'Destek mesajı müşteriye gönderildi!', 'success');
-    } catch (err) {
-      console.error("Error sending support message:", err);
-      showToast(lang === 'ar' ? 'تعذر إرسال رسالة الدعم' : 'Mesaj gönderilemedi', 'error');
-    } finally {
-      setIsSendingReply(false);
-    }
-  };
-
   // Portfolio Management States
   const [portfolioItems, setPortfolioItems] = useState<PortfolioItem[]>([]);
-  const [showPortfolioModal, setShowPortfolioModal] = useState(false);
-  const [editingPortfolioItem, setEditingPortfolioItem] = useState<PortfolioItem | null>(null);
-  const [portTitleAr, setPortTitleAr] = useState('');
-  const [portTitleTr, setPortTitleTr] = useState('');
-  const [portDescAr, setPortDescAr] = useState('');
-  const [portDescTr, setPortDescTr] = useState('');
-  const [portImageUrl, setPortImageUrl] = useState('');
-  const [portCategory, setPortCategory] = useState<'signage' | 'printing' | 'vehicles' | 'gifts' | 'packaging' | 'other'>('signage');
-  const [portTagsStr, setPortTagsStr] = useState('');
-  const [portClientName, setPortClientName] = useState('');
-  const [portFeatured, setPortFeatured] = useState(false);
-  const [portSearchQuery, setPortSearchQuery] = useState('');
 
   const toggleSection = (section: string) => {
     setOpenSections(prev => ({ ...prev, [section]: !prev[section] }));
   };
   const [coupons, setCoupons] = useState<Coupon[]>([]);
-  const [newCouponCode, setNewCouponCode] = useState('');
-  const [newCouponType, setNewCouponType] = useState<'fixed' | 'percent'>('fixed');
-  const [newCouponValue, setNewCouponValue] = useState<number>(350);
-  const [newCouponMinAmount, setNewCouponMinAmount] = useState<number>(1000);
-  const [newCouponExpiry, setNewCouponExpiry] = useState('');
-  const [newCouponScope, setNewCouponScope] = useState<'general' | 'product_group'>('product_group');
-  const [newCouponSelectedProducts, setNewCouponSelectedProducts] = useState<string[]>(['LOGO', 'DSG-ID']);
-  const [newCouponTitleAr, setNewCouponTitleAr] = useState('');
-  const [newCouponTitleTr, setNewCouponTitleTr] = useState('');
-  const [newCouponDescAr, setNewCouponDescAr] = useState('');
-  const [newCouponDescTr, setNewCouponDescTr] = useState('');
-  const [newCouponBadgeAr, setNewCouponBadgeAr] = useState('آخر 2 من الأيام ⏳');
-  const [newCouponTheme, setNewCouponTheme] = useState<'orange' | 'purple' | 'blue' | 'emerald'>('orange');
-  const [salesChartMode, setSalesChartMode] = useState<'line' | 'area'>('line');
   const [salesTimeframe, setSalesTimeframe] = useState<'daily' | 'monthly'>('daily');
   const [activityLogs, setActivityLogs] = useState<ActivityLog[]>([]);
   const [orderAuditLogs, setOrderAuditLogs] = useState<OrderAuditLog[]>([]);
-  const [activitySearch, setActivitySearch] = useState('');
-  const [activityLogFilter, setActivityLogFilter] = useState('all');
-
-  const filteredActivityLogs = activityLogs.filter(log => {
-    const matchesSearch = log.targetId.toLowerCase().includes(activitySearch.toLowerCase()) ||
-      log.detailsAr.toLowerCase().includes(activitySearch.toLowerCase()) ||
-      log.detailsTr.toLowerCase().includes(activitySearch.toLowerCase());
-    
-    const matchesFilter = activityLogFilter === 'all' || log.actionType === activityLogFilter;
-
-    return matchesSearch && matchesFilter;
-  });
-
-  const [selectedAdminProduct, setSelectedAdminProduct] = useState<any | null>(null);
-
-  // States for Product Management Editor & Excel Sync
-  const [openAddProductTrigger, setOpenAddProductTrigger] = useState(0);
   const [resetProductEditorTrigger, setResetProductEditorTrigger] = useState(0);
-  const [showProductModal, setShowProductModal] = useState(false);
-  const [showExcelSyncModal, setShowExcelSyncModal] = useState(false);
-  const [isSyncingExcel, setIsSyncingExcel] = useState(false);
-  const [editingProduct, setEditingProduct] = useState<Product | null>(null);
-  const [prodSku, setProdSku] = useState('');
-  const [prodParentSku, setProdParentSku] = useState('');
-  const [prodProductType, setProdProductType] = useState<'single' | 'parent' | 'variant' | 'منتج' | 'أب' | 'متغير'>('منتج');
-  const [prodSubCatName, setProdSubCatName] = useState('');
-  const [prodNameAr, setProdNameAr] = useState('');
-  const [prodNameTr, setProdNameTr] = useState('');
-  const [prodDescAr, setProdDescAr] = useState('');
-  const [prodDescTr, setProdDescTr] = useState('');
-  const [prodCatId, setProdCatId] = useState<number>(1);
-  const [prodImage, setProdImage] = useState('');
-  const [isUploadingProdImage, setIsUploadingProdImage] = useState(false);
-  const [prodPricingMode, setProdPricingMode] = useState<'unit' | 'area'>('unit');
-  const [prodPrice, setProdPrice] = useState<number>(0);
-  const [prodCostPriceTRY, setProdCostPriceTRY] = useState<number | string>('');
-  const [prodCostPriceUSD, setProdCostPriceUSD] = useState<number | string>('');
-  const [prodSupplier1Name, setProdSupplier1Name] = useState('');
-  const [prodSupplier1CostTRY, setProdSupplier1CostTRY] = useState<number | string>('');
-  const [prodSupplier2Name, setProdSupplier2Name] = useState('');
-  const [prodSupplier2CostTRY, setProdSupplier2CostTRY] = useState<number | string>('');
-  const [prodSupplier3Name, setProdSupplier3Name] = useState('');
-  const [prodSupplier3CostTRY, setProdSupplier3CostTRY] = useState<number | string>('');
-  const [prodEbat, setProdEbat] = useState('');
-  const [prodUnitNote, setProdUnitNote] = useState('');
-  const [prodMaterial, setProdMaterial] = useState('');
-  const [prodPrepTime, setProdPrepTime] = useState('');
-  const [prodWeightKg, setProdWeightKg] = useState('');
-  const [prodSeoTitle, setProdSeoTitle] = useState('');
-  const [prodSupplier, setProdSupplier] = useState('');
-  const [prodInternalNotes, setProdInternalNotes] = useState('');
-  const [prodStock, setProdStock] = useState<number>(100);
-  const [prodKeywords, setProdKeywords] = useState('');
-  const [prodNote, setProdNote] = useState('');
-  const [prodVariants, setProdVariants] = useState<Variant[]>([]);
-  const [prodAiDraftImage, setProdAiDraftImage] = useState<string>('');
-  const [prodAiDraftPrompt, setProdAiDraftPrompt] = useState<string>('');
-  const [prodAiImageStatus, setProdAiImageStatus] = useState<'pending' | 'approved' | 'rejected' | undefined>(undefined);
-  const [isGeneratingAiImage, setIsGeneratingAiImage] = useState<boolean>(false);
-  const [loadingAiDescAr, setLoadingAiDescAr] = useState<boolean>(false);
-  const [loadingAiDescTr, setLoadingAiDescTr] = useState<boolean>(false);
-
-  // States for adding/editing a variant inside product form
-  const [showVariantForm, setShowVariantForm] = useState(false);
-  const [newVarNameAr, setNewVarNameAr] = useState('');
-  const [newVarNameTr, setNewVarNameTr] = useState('');
-  const [newVarPrice, setNewVarPrice] = useState<number>(0);
-  const [newVarStock, setNewVarStock] = useState<number>(100);
-  const [newVarPricingMode, setNewVarPricingMode] = useState<'unit' | 'area'>('unit');
-
-  // States for Promotional Notifications
-  const [promoNotifications, setPromoNotifications] = useState<any[]>([]);
-  const [promoTitleAr, setPromoTitleAr] = useState('');
-  const [promoTitleTr, setPromoTitleTr] = useState('');
-  const [promoBodyAr, setPromoBodyAr] = useState('');
-  const [promoBodyTr, setPromoBodyTr] = useState('');
-  const [promoScheduledTime, setPromoScheduledTime] = useState('');
-  const [promoTargetAudience, setPromoTargetAudience] = useState<'all' | 'vip' | 'new'>('all');
-  const [promoImageUrl, setPromoImageUrl] = useState('');
-  const [promoDiscountCode, setPromoDiscountCode] = useState('');
-  
-  // States for Support Messages (supportMessages & contactMessages provided by AdminInboxContext)
-  const [selectedSupportUser, setSelectedSupportUser] = useState<User | null>(null);
-  const [adminSupportReply, setAdminSupportReply] = useState('');
-  const [isSendingReply, setIsSendingReply] = useState(false);
-  const [chatsSubTab, setChatsSubTab] = useState<'ai' | 'support'>('support');
   const [isExportingBackup, setIsExportingBackup] = useState(false);
 
   // States for Proof Design Uploads
@@ -1673,12 +1304,12 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
           users: firestoreBackup.collections?.users?.length ? firestoreBackup.collections.users : users,
           coupons: firestoreBackup.collections?.coupons?.length ? firestoreBackup.collections.coupons : coupons,
           activity_logs: firestoreBackup.collections?.activity_logs?.length ? firestoreBackup.collections.activity_logs : activityLogs,
-          chat_logs: chatLogs,
+          chat_logs: firestoreBackup.collections?.chat_logs || [],
           complaints: firestoreBackup.collections?.complaints?.length ? firestoreBackup.collections.complaints : complaints,
           portfolio: firestoreBackup.collections?.portfolio?.length ? firestoreBackup.collections.portfolio : portfolioItems,
           search_logs: firestoreBackup.collections?.search_logs?.length ? firestoreBackup.collections.search_logs : searchLogs,
           contact_messages: firestoreBackup.collections?.contact_messages?.length ? firestoreBackup.collections.contact_messages : contactMessages,
-          promo_notifications: promoNotifications,
+          promo_notifications: firestoreBackup.collections?.promo_notifications || [],
           system_logs: firestoreBackup.collections?.system_logs || []
         }
       };
@@ -1732,55 +1363,6 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
       console.error("Master backup export error:", err);
       showToast(lang === 'ar' ? 'حدث خطأ أثناء تصدير النسخة الاحتياطية للأعمال' : 'Yedekleme hatası', 'error');
     }
-  };
-
-  // Export products to binary Excel XLSX
-  const handleExportProductsXLSX = () => {
-    try {
-      const blob = generateProductsXlsxBlob(products, CATEGORIES);
-      const filename = `alaa_reklam_products_catalog_${new Date().toISOString().split('T')[0]}.xlsx`;
-      const ok = downloadFile(blob, filename, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-
-      if (ok) {
-        showToast(
-          lang === 'ar'
-            ? '📊 تم تصدير واستخراج كتالوج المنتجات والموردين والتكاليف كملف إكسل (.xlsx) بنجاح!'
-            : '📊 Ürün ve tedarikçi kataloğu Excel (.xlsx) olarak indirildi!',
-          'success'
-        );
-      } else {
-        throw new Error('Download failed');
-      }
-    } catch (err) {
-      console.error("Products XLSX export error:", err);
-      showToast(lang === 'ar' ? 'حدث خطأ أثناء تصدير المنتجات' : 'Hata oluştu', 'error');
-    }
-  };
-
-  // Export products to 26-Column Excel / Text CSV
-  const handleExportProductsCSV = () => {
-    try {
-      const csvContent = generateProductsCsv(products, CATEGORIES);
-      const filename = `alaa_reklam_products_catalog_${new Date().toISOString().split('T')[0]}.csv`;
-      const ok = downloadFile(csvContent, filename, 'text/csv');
-
-      if (ok) {
-        showToast(
-          lang === 'ar' ? '📊 تم تصدير واستخراج ملف إكسل وكمبيوتر (CSV) المكتمل بـ 26 عمود بنجاح!' : '📊 26 sütunlu tam ürün listesi Excel CSV olarak indirildi!',
-          'success'
-        );
-      } else {
-        throw new Error('Download failed');
-      }
-    } catch (err) {
-      console.error("Products CSV export error:", err);
-      showToast(lang === 'ar' ? 'حدث خطأ أثناء تصدير المنتجات' : 'Hata oluştu', 'error');
-    }
-  };
-
-  // Import products trigger
-  const handleOpenExcelSyncModal = () => {
-    setShowExcelSyncModal(true);
   };
 
   // Export Orders to Excel CSV
@@ -1865,58 +1447,6 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
     }
   };
 
-  // Export Sales & Accounting to Excel CSV
-  const handleExportSalesCSV = () => {
-    try {
-      const headers = ['Order_ID', 'Date', 'Customer_Name', 'Payment_Status', 'Total_Sales_TL', 'Real_Cost_TL', 'Net_Profit_TL'];
-      let cumulativeCost = 0;
-      const rows = orders.map(o => {
-        const sales = o.totalAmount || 0;
-        let orderCost = 0;
-        (o.items || []).forEach(it => {
-          const c = Number((it as any).cost || (it as any).costTRY || 0);
-          if (c > 0) orderCost += c * (it.quantity || 1);
-        });
-        cumulativeCost += orderCost;
-        const profit = orderCost > 0 ? (sales - orderCost) : 0;
-        return [
-          `"${formatOrderId(o.id)}"`,
-          `"${new Date(o.createdAt).toLocaleDateString('ar-EG-u-nu-latn')}"`,
-          `"${(o.customerName || 'عميل زائر').replace(/"/g, '""')}"`,
-          `"${o.paymentStatus === 'paid' ? 'تم الدفع' : 'معلق/عند الاستلام'}"`,
-          sales,
-          orderCost,
-          profit
-        ];
-      });
-
-      const totalSales = orders.reduce((acc, curr) => acc + (curr.totalAmount || 0), 0);
-      const totalCost = cumulativeCost;
-      const totalProfit = totalCost > 0 ? (totalSales - totalCost) : 0;
-
-      rows.push([]);
-      rows.push(['الإجمالي الكلي', '', '', '', totalSales, totalCost, totalProfit]);
-
-      const csvContent = "\uFEFF" + [headers.join(','), ...rows.map(e => e.join(','))].join('\n');
-      const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.setAttribute('href', url);
-      link.setAttribute('download', `alaa_sales_accounting_${new Date().toISOString().split('T')[0]}.csv`);
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-
-      showToast(
-        lang === 'ar' ? '📊 تم تصدير تقرير المحاسبة والأرباح كملف إكسل (CSV) بنجاح!' : '📊 Satış ve Muhasebe Raporu Excel olarak indirildi!',
-        'success'
-      );
-    } catch (err) {
-      console.error("Sales CSV export error:", err);
-      showToast(lang === 'ar' ? 'حدث خطأ أثناء تصدير تقرير المبيعات' : 'Hata oluştu', 'error');
-    }
-  };
-
   const [firebaseAuthUid, setFirebaseAuthUid] = useState<string | null>(() => auth.currentUser?.uid || null);
 
   useEffect(() => {
@@ -1953,7 +1483,6 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
         newOrders.forEach((newOrd) => {
           knownOrderIdsRef.current!.add(newOrd.id);
           triggerNewOrderAlerts(newOrd).catch(err => console.error("Error triggering new order alerts:", err));
-          setLatestOrderToast(newOrd);
         });
       }
       previousOrdersCountRef.current = updatedOrders.length;
@@ -2006,7 +1535,6 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
           if (!knownOrderIdsRef.current.has(latestId)) {
             knownOrderIdsRef.current.add(latestId);
             triggerNewOrderAlerts(result.order).catch(err => console.error("Error triggering new order alerts:", err));
-            setLatestOrderToast(result.order);
             showToast(
               lang === 'ar'
                 ? `🔔 وصل طلب جديد (#${latestId.slice(-6)}) من ${result.order.customerName || 'عميل'}!`
@@ -2143,78 +1671,6 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
       window.removeEventListener('alaa-driver-confirm-delivery', handleDriverConfirm);
     };
   }, [orders, currentUser, lang]);
-
-  // Update order status with warm user feedback
-  const handleOpenPortfolioModal = (item?: PortfolioItem) => {
-    if (item) {
-      setEditingPortfolioItem(item);
-      setPortTitleAr(item.titleAr || '');
-      setPortTitleTr(item.titleTr || '');
-      setPortDescAr(item.descAr || '');
-      setPortDescTr(item.descTr || '');
-      setPortImageUrl(item.imageUrl || '');
-      setPortCategory(item.category || 'signage');
-      setPortTagsStr(item.tags ? item.tags.join(', ') : '');
-      setPortClientName(item.clientName || '');
-      setPortFeatured(!!item.featured);
-    } else {
-      setEditingPortfolioItem(null);
-      setPortTitleAr('');
-      setPortTitleTr('');
-      setPortDescAr('');
-      setPortDescTr('');
-      setPortImageUrl('');
-      setPortCategory('signage');
-      setPortTagsStr('');
-      setPortClientName('');
-      setPortFeatured(false);
-    }
-    setShowPortfolioModal(true);
-  };
-
-  const handleSavePortfolioItem = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!portTitleAr.trim() || !portImageUrl.trim()) {
-      showToast(lang === 'ar' ? 'يرجى إدخال عنوان المشروع ورابط الصورة' : 'Lütfen proje başlığı ve görsel URL girin', 'error');
-      return;
-    }
-
-    const tags = portTagsStr.split(',').map(t => t.trim()).filter(Boolean);
-
-    const itemToSave: PortfolioItem = {
-      id: editingPortfolioItem ? editingPortfolioItem.id : `port-${Date.now()}`,
-      titleAr: portTitleAr,
-      titleTr: portTitleTr || portTitleAr,
-      descAr: portDescAr,
-      descTr: portDescTr || portDescAr,
-      imageUrl: portImageUrl,
-      category: portCategory,
-      tags,
-      clientName: portClientName,
-      featured: portFeatured,
-      createdAt: editingPortfolioItem?.createdAt || new Date().toISOString().split('T')[0]
-    };
-
-    try {
-      await savePortfolioItemToFirestore(itemToSave);
-      showToast(lang === 'ar' ? '🎉 تم حفظ المشروع في معرض الأعمال بنجاح!' : '🎉 Proje galeride başarıyla güncellendi!', 'success');
-      setShowPortfolioModal(false);
-    } catch (err) {
-      console.error('Portfolio save error:', err);
-      showToast(lang === 'ar' ? 'حدث خطأ أثناء حفظ المشروع' : 'Proje kaydedilirken hata oluştu', 'error');
-    }
-  };
-
-  const handleDeletePortfolioItem = async (itemId: string) => {
-    if (!window.confirm(lang === 'ar' ? 'هل أنت تأكد من حذف هذا العمل من المعرض؟' : 'Bu projeyi galeriden silmek istediğinize emin misiniz?')) return;
-    try {
-      await deletePortfolioItemFromFirestore(itemId);
-      showToast(lang === 'ar' ? '🗑️ تم حذف العمل من المعرض بنجاح.' : '🗑️ Proje silindi.', 'success');
-    } catch (err) {
-      console.error('Delete portfolio item error:', err);
-      showToast(lang === 'ar' ? 'حدث خطأ أثناء الحذف' : 'Silme işleminde hata oluştu', 'error');
-    }
-  };
 
   // Helper: Format Payment Status Badge
   const getPaymentStatusInfo = (status: PaymentStatus = 'pending', currentLang: Lang = 'ar') => {
@@ -2549,64 +2005,6 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
     }
   };
 
-  // Toggle payment status with interactive validation
-  const handleTogglePayment = async (orderId: string) => {
-    // 🛡️ Rule 2 & Rule 4: Support & Viewer forbidden from altering payment status
-    if (currentUser?.role === 'support' || currentUser?.role === 'viewer') {
-      showToast(
-        lang === 'ar' 
-          ? '❌ غير مصرح: فريق الدعم الفني والمشاهد ممنوعون من تغيير حالة الدفع.' 
-          : 'Yetkisiz: Destek ve görüntüleyici ödeme durumunu değiştiremez.',
-        'error'
-      );
-      return;
-    }
-
-    try {
-      const orderToUpdate = orders.find(o => o.id === orderId);
-      if (!orderToUpdate) return;
-
-      const nextPayment: PaymentStatus = orderToUpdate.paymentStatus === 'paid' ? 'pending' : 'paid';
-      const updatedOrder: Order = {
-        ...orderToUpdate,
-        paymentStatus: nextPayment
-      };
-
-      await saveOrderToFirestore(updatedOrder);
-
-      // Save Activity Log
-      try {
-        const adminEmail = currentUser?.email || 'fotoalaa21@gmail.com';
-        const logId = `log-payment-${orderId}-${Date.now()}`;
-        const activityLog: ActivityLog = {
-          id: logId,
-          adminEmail,
-          actionType: 'order_payment_toggle',
-          detailsAr: `تغيير حالة دفع الطلب #${orderId} للعميل ${orderToUpdate.customerName} إلى: ${nextPayment === 'paid' ? 'تم الدفع 💰' : 'معلّق ⏳'}`,
-          detailsTr: `#${orderId} siparişinin ödeme durumu değiştirildi: ${nextPayment === 'paid' ? 'Ödendi 💰' : 'Beklemede ⏳'}`,
-          timestamp: new Date().toISOString(),
-          targetId: orderId
-        };
-        await saveActivityLogToFirestore(activityLog);
-      } catch (logErr) {
-        console.error("Error saving payment change activity log:", logErr);
-      }
-      
-      const paymentMsg = lang === 'ar'
-        ? (nextPayment === 'paid' 
-            ? "💰 رائع! تم تسجيل دفعة مالية كاملة لهذه الطلبية بنجاح." 
-            : "ℹ️ تم تغيير حالة الدفع إلى معلّقة / بانتظار التحصيل.")
-        : (nextPayment === 'paid'
-            ? "💰 Harika! Bu sipariş için ödeme başarıyla onaylandı."
-            : "ℹ️ Ödeme durumu askıya alındı / tahsilat bekleniyor.");
-
-      showToast(paymentMsg, 'info');
-    } catch (err) {
-      console.error("Error toggling payment status:", err);
-      showToast(lang === 'ar' ? "⚠️ عذراً، تعذر تحديث حالة الدفع." : "⚠️ Ödeme durumu güncellenemedi.", 'error');
-    }
-  };
-
   // Human-Centric User Classifications (HR style)
   const getUserClassification = (userEmail: string, userOrders: Order[]) => {
     const totalOrders = userOrders.filter(o => o.customerEmail?.toLowerCase() === userEmail.toLowerCase()).length;
@@ -2639,26 +2037,10 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
 
   // Calculations for Sales & Analytics Tab
   const totalRevenue = orders.reduce((sum, o) => sum + (Number(o.totalAmount) || 0), 0);
-  const paidRevenue = orders.filter(o => o.paymentStatus === 'paid').reduce((sum, o) => sum + (Number(o.totalAmount) || 0), 0);
-  const pendingRevenue = orders.filter(o => o.paymentStatus === 'pending').reduce((sum, o) => sum + (Number(o.totalAmount) || 0), 0);
-  const averageOrderValue = orders.length > 0 ? (totalRevenue / orders.length) : 0;
 
   // Real-time daily calculations based on local date
   const todayStr = new Date().toISOString().split('T')[0];
   const todayOrders = orders.filter(o => o.date === todayStr);
-  const todaySales = todayOrders.reduce((sum, o) => sum + (Number(o.totalAmount) || 0), 0);
-  let todayCost = 0;
-  let todayHasCost = false;
-  todayOrders.forEach(o => {
-    (o.items || []).forEach(it => {
-      const c = Number((it as any).cost || (it as any).costTRY || 0);
-      if (c > 0) {
-        todayHasCost = true;
-        todayCost += c * (it.quantity || 1);
-      }
-    });
-  });
-  const todayProfit = todayHasCost ? Math.max(0, Math.round(todaySales - todayCost)) : 0;
 
   // Generate daily chart data for the last 7 days for Recharts (Sales & Traffic)
   const dailySalesChartData = useMemo(() => {
@@ -2747,50 +2129,6 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
     return data;
   }, [orders, lang]);
 
-  // Generate top products for the current month
-  const topProductsChartData = useMemo(() => {
-    const currentMonthStr = new Date().toISOString().substring(0, 7); // YYYY-MM
-    const currentMonthOrders = orders.filter(o => o.date && o.date.startsWith(currentMonthStr));
-    
-    const productQuantities: Record<string, { nameAr: string; nameTr: string; quantity: number }> = {};
-    
-    currentMonthOrders.forEach(order => {
-      if (Array.isArray(order.items)) {
-        order.items.forEach(item => {
-          if (item && item.productId) {
-            const prodName = item.productName || item.productId;
-            let nameAr = prodName;
-            let nameTr = prodName;
-            
-            const knownProd = PRODUCTS_DB.find(p => p.id === item.productId);
-            if (knownProd) {
-              nameAr = knownProd.nameAr;
-              nameTr = knownProd.nameTr;
-            }
-            
-            const key = item.productId;
-            if (!productQuantities[key]) {
-              productQuantities[key] = {
-                nameAr,
-                nameTr,
-                quantity: 0
-              };
-            }
-            productQuantities[key].quantity += (item.quantity || 1);
-          }
-        });
-      }
-    });
-    
-    return Object.values(productQuantities)
-      .sort((a, b) => b.quantity - a.quantity)
-      .slice(0, 5)
-      .map(p => ({
-        name: lang === 'ar' ? p.nameAr : p.nameTr,
-        quantity: p.quantity
-      }));
-  }, [orders, lang]);
-
   // Filter orders by Full Name, Phone Number, Order ID or Status
   const filteredOrders = orders.filter(order => {
     const q = searchQuery.toLowerCase().trim();
@@ -2806,605 +2144,6 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
     
     return matchesSearch && matchesStatus;
   });
-
-  // Product Filter States
-  const [productSearchQuery, setProductSearchQuery] = useState('');
-  const [productCatFilter, setProductCatFilter] = useState<string>('all');
-
-  // Filter products
-  const filteredProducts = useMemo(() => {
-    return products.filter(p => {
-      const matchesKeywords = typeof p.keywords === 'string' 
-        ? p.keywords.toLowerCase().includes(productSearchQuery.toLowerCase()) 
-        : Array.isArray(p.keywords) 
-          ? p.keywords.some(k => k.toLowerCase().includes(productSearchQuery.toLowerCase())) 
-          : false;
-
-      const matchesSearch = 
-        p.nameAr.toLowerCase().includes(productSearchQuery.toLowerCase()) ||
-        p.nameTr.toLowerCase().includes(productSearchQuery.toLowerCase()) ||
-        matchesKeywords;
-        
-      const matchesCat = productCatFilter === 'all' || p.catId === Number(productCatFilter);
-      return matchesSearch && matchesCat;
-    });
-  }, [products, productSearchQuery, productCatFilter]);
-
-  const handleResetProductForm = () => {
-    setEditingProduct(null);
-    setProdSku('');
-    setProdParentSku('');
-    setProdProductType('منتج');
-    setProdSubCatName('');
-    setProdNameAr('');
-    setProdNameTr('');
-    setProdDescAr('');
-    setProdDescTr('');
-    setProdCatId(1);
-    setProdImage('');
-    setProdPricingMode('unit');
-    setProdPrice(0);
-    setProdCostPriceTRY('');
-    setProdCostPriceUSD('');
-    setProdSupplier1Name('');
-    setProdSupplier1CostTRY('');
-    setProdSupplier2Name('');
-    setProdSupplier2CostTRY('');
-    setProdSupplier3Name('');
-    setProdSupplier3CostTRY('');
-    setProdEbat('');
-    setProdUnitNote('');
-    setProdMaterial('');
-    setProdPrepTime('');
-    setProdWeightKg('');
-    setProdSeoTitle('');
-    setProdSupplier('');
-    setProdInternalNotes('');
-    setProdStock(100);
-    setProdKeywords('');
-    setProdNote('');
-    setProdVariants([]);
-    setProdAiDraftImage('');
-    setProdAiDraftPrompt('');
-    setProdAiImageStatus(undefined);
-    setIsGeneratingAiImage(false);
-  };
-
-  const handleOpenEditProduct = (p: Product) => {
-    setEditingProduct(p);
-    setProdSku(p.sku || p.id || '');
-    setProdParentSku(p.parentSku || '');
-    setProdProductType((p.productType as any) || (p.parentSku ? 'متغير' : (p.variants && p.variants.length > 0 ? 'أب' : 'منتج')));
-    setProdSubCatName(p.subCatName || '');
-    setProdNameAr(p.nameAr);
-    setProdNameTr(p.nameTr);
-    setProdDescAr(p.descAr || '');
-    setProdDescTr(p.descTr || '');
-    setProdCatId(p.catId);
-    setProdImage(p.image);
-    setProdPricingMode(p.pricingMode);
-    setProdPrice(p.price || 0);
-    setProdCostPriceTRY(p.costPriceTRY !== undefined ? p.costPriceTRY : '');
-    setProdCostPriceUSD(p.costPriceUSD !== undefined ? p.costPriceUSD : '');
-    setProdSupplier1Name(p.supplier1Name || '');
-    setProdSupplier1CostTRY(p.supplier1CostTRY !== undefined ? p.supplier1CostTRY : (p.costPriceTRY !== undefined ? p.costPriceTRY : ''));
-    setProdSupplier2Name(p.supplier2Name || '');
-    setProdSupplier2CostTRY(p.supplier2CostTRY !== undefined ? p.supplier2CostTRY : '');
-    setProdSupplier3Name(p.supplier3Name || '');
-    setProdSupplier3CostTRY(p.supplier3CostTRY !== undefined ? p.supplier3CostTRY : '');
-    setProdEbat(p.ebat || '');
-    setProdUnitNote(p.unitNote || '');
-    setProdMaterial(p.material || '');
-    setProdPrepTime(p.prepTime || '');
-    setProdWeightKg(p.weightKg !== undefined ? String(p.weightKg) : '');
-    setProdSeoTitle(p.seoTitle || '');
-    setProdSupplier(p.supplier || '');
-    setProdInternalNotes(p.internalNotes || '');
-    setProdStock(p.stock !== undefined ? p.stock : 100);
-    setProdKeywords(Array.isArray(p.keywords) ? p.keywords.join(', ') : (p.keywords || ''));
-    setProdNote(p.note || '');
-    setProdVariants(p.variants || []);
-    setProdAiDraftImage(p.aiDraftImage || '');
-    setProdAiDraftPrompt((p as any).aiDraftPrompt || '');
-    setProdAiImageStatus(p.aiImageStatus);
-    setIsGeneratingAiImage(false);
-    setShowProductModal(true);
-  };
-
-  const handleGenerateAiProductImage = async (overrideName?: string, overrideDesc?: string, overrideCatId?: number) => {
-    // Ensure we directly read the current product name from live form input state
-    const currentFormName = prodNameAr ? (prodNameTr && prodNameTr !== prodNameAr ? `${prodNameAr} - ${prodNameTr}` : prodNameAr) : prodNameTr;
-    const name = overrideName || currentFormName;
-    const desc = overrideDesc !== undefined ? overrideDesc : (prodDescAr || prodDescTr || '');
-    const catId = overrideCatId !== undefined ? overrideCatId : prodCatId;
-
-    if (!name || name.trim() === '') {
-      showToast(lang === 'ar' ? '⚠️ يرجى إدخال اسم المنتج أولاً لتوليد صورة له.' : '⚠️ Lütfen önce ürün adını girin.', 'error');
-      return;
-    }
-
-    setIsGeneratingAiImage(true);
-    console.log('🚀 [AI Gen] Starting AI product image generation request for:', name);
-
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => {
-      controller.abort();
-    }, 45000);
-
-    try {
-      const selectedCat = CATEGORIES.find(c => c.id === Number(catId));
-      const catLabel = selectedCat ? (lang === 'ar' ? selectedCat.nameAr : selectedCat.nameTr) : '';
-
-      const res = await authFetch('/api/generate-product-image', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        signal: controller.signal,
-        body: JSON.stringify({
-          productName: name,
-          productDescription: desc,
-          category: catLabel,
-          attributes: {
-            keywords: prodKeywords || '',
-            note: prodNote || '',
-            variantsCount: String(prodVariants?.length || 0)
-          }
-        })
-      });
-
-      clearTimeout(timeoutId);
-      console.log('📥 [AI Gen] Received server response:', res.status);
-
-      const data = await res.json();
-      if (!res.ok || !data.imageBase64) {
-        throw new Error(data.error || 'فشل توليد صورة بالذكاء الاصطناعي');
-      }
-
-      if (data.usedPrompt) {
-        setProdAiDraftPrompt(data.usedPrompt);
-      }
-
-      console.log('📤 [AI Gen] Processing generated image draft...');
-      let draftUrl = data.imageBase64;
-      try {
-        const uploadPromise = uploadBase64ToStorage(
-          data.imageBase64,
-          'ai_product_drafts',
-          `ai_prod_${Date.now()}.png`
-        );
-        const fastTimeout = new Promise<string>((_, reject) => setTimeout(() => reject(new Error('storage_timeout')), 5000));
-        draftUrl = await Promise.race([uploadPromise, fastTimeout]);
-        console.log('✅ [AI Gen] Firebase Storage upload completed successfully:', draftUrl);
-      } catch (stErr) {
-        console.warn('⚠️ [AI Gen] Firebase Storage upload skipped or timed out, using inline base64 URL:', stErr);
-      }
-
-      setProdAiDraftImage(draftUrl);
-      setProdAiImageStatus('pending');
-      showToast(lang === 'ar' ? '✨ تم توليد المسودة بالذكاء الاصطناعي بنجاح! يرجى مراجعتها واعتمادها.' : '✨ AI Taslak görseli oluşturuldu! Lütfen inceleyin.', 'success');
-    } catch (err: any) {
-      clearTimeout(timeoutId);
-      console.error('❌ [AI Gen] AI generation error:', err);
-      if (err.name === 'AbortError') {
-        showToast(
-          lang === 'ar' 
-            ? '⏳ انتهت مهلة الاتصال بخدمة توليد الصور. تحقق من اتصال الإنترنت أو أعد المحاولة.' 
-            : '⏳ Görsel oluşturma isteği zaman aşımına uğradı. İnternet bağlantınızı kontrol edip tekrar deneyin.', 
-          'error'
-        );
-      } else {
-        showToast(lang === 'ar' ? `❌ خطأ في توليد الصورة: ${err.message}` : `❌ Hata: ${err.message}`, 'error');
-      }
-    } finally {
-      setIsGeneratingAiImage(false);
-    }
-  };
-
-  const handleProductImageFileUpload = async (file: File) => {
-    if (!file) return;
-    setIsUploadingProdImage(true);
-    try {
-      showToast(lang === 'ar' ? '⏳ جاري رفع وضغط الصورة عبر Cloudinary...' : '⏳ Cloudinary ile görsel yükleniyor...', 'info');
-      const url = await uploadToCloudinary(file, {
-        folder: 'products',
-        filename: `prod_${Date.now()}_${file.name}`
-      });
-      setProdImage(url);
-      showToast(lang === 'ar' ? '✅ تم رفع الصورة وضغطها بنجاح عبر Cloudinary!' : '✅ Görsel Cloudinary ile başarıyla yüklendi!', 'success');
-    } catch (err: any) {
-      console.error('Error uploading product image:', err);
-      showToast(lang === 'ar' ? '❌ فشل رفع الصورة، يرجى التحقق من الاتصال.' : '❌ Görsel yüklenemedi.', 'error');
-    } finally {
-      setIsUploadingProdImage(false);
-    }
-  };
-
-  const handleApproveAiImage = async () => {
-    if (!prodAiDraftImage) return;
-    setIsUploadingProdImage(true);
-    try {
-      showToast(lang === 'ar' ? '🚀 جاري رفع الصورة المحسنة إلى Cloudinary...' : '🚀 Cloudinary ile optimize ediliyor...', 'info');
-      const optimizedUrl = await uploadToCloudinary(prodAiDraftImage, {
-        folder: 'products',
-        filename: `prod_ai_${Date.now()}`
-      });
-      setProdImage(optimizedUrl);
-      setProdAiImageStatus('approved');
-      showToast(lang === 'ar' ? '✅ تم اعتماد ورفع الصورة المحسنة إلى Cloudinary بنجاح!' : '✅ Görsel onaylandı ve Cloudinary\'ye yüklendi!', 'success');
-    } catch (err) {
-      setProdImage(prodAiDraftImage);
-      setProdAiImageStatus('approved');
-      showToast(lang === 'ar' ? '✅ تم اعتماد الصورة وتعيينها للمنتج.' : '✅ Görsel onaylandı.', 'success');
-    } finally {
-      setIsUploadingProdImage(false);
-    }
-  };
-
-  const handleRejectAiImage = () => {
-    setProdAiDraftImage('');
-    setProdAiImageStatus('rejected');
-    showToast(lang === 'ar' ? '🔄 تم رفض مسودة الصورة. يمكنك إعادة المحاولة والتوليد مجدداً.' : '🔄 Taslak reddedildi.', 'info');
-  };
-
-  const handleGenerateProductDescription = async (targetLang: 'ar' | 'tr') => {
-    const prodName = targetLang === 'ar' ? (prodNameAr || prodNameTr) : (prodNameTr || prodNameAr);
-    if (!prodName || prodName.trim() === '') {
-      showToast(lang === 'ar' ? '⚠️ يرجى إدخال اسم المنتج أولاً.' : '⚠️ Lütfen önce ürün adını girin.', 'error');
-      return;
-    }
-
-    const currentDesc = targetLang === 'ar' ? prodDescAr : prodDescTr;
-    if (currentDesc && currentDesc.trim() !== '') {
-      const confirmReplace = window.confirm(
-        lang === 'ar' 
-          ? 'سيتم استبدال النص الحالي بالوصف الجديد المولّد بالذكاء الاصطناعي. هل تريد المتابعة؟'
-          : 'Mevcut açıklama yeni AI açıklaması ile değiştirilecek. Devam etmek istiyor musunuz?'
-      );
-      if (!confirmReplace) return;
-    }
-
-    if (targetLang === 'ar') setLoadingAiDescAr(true);
-    else setLoadingAiDescTr(true);
-
-    try {
-      const selectedCat = CATEGORIES.find(c => c.id === Number(prodCatId));
-      const catLabel = selectedCat ? (lang === 'ar' ? selectedCat.nameAr : selectedCat.nameTr) : '';
-
-      const res = await authFetch('/api/generate-product-description', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          productName: prodName,
-          category: catLabel,
-          keywords: prodKeywords,
-          lang: targetLang
-        })
-      });
-
-      const data = await res.json();
-      if (!res.ok || !data.description) {
-        throw new Error(data.error || 'فشل توليد الوصف');
-      }
-
-      if (targetLang === 'ar') {
-        setProdDescAr(data.description);
-      } else {
-        setProdDescTr(data.description);
-      }
-
-      showToast(
-        lang === 'ar' 
-          ? '✨ تم توليد وصف المنتج بالذكاء الاصطناعي بنجاح!' 
-          : '✨ AI ürün açıklaması başarıyla oluşturuldu!', 
-        'success'
-      );
-    } catch (err: any) {
-      console.error('Error generating product description:', err);
-      showToast(lang === 'ar' ? `❌ خطأ في توليد الوصف: ${err.message}` : `❌ Hata: ${err.message}`, 'error');
-    } finally {
-      if (targetLang === 'ar') setLoadingAiDescAr(false);
-      else setLoadingAiDescTr(false);
-    }
-  };
-
-  const handleSaveProduct = async (e: React.FormEvent) => {
-    e.preventDefault();
-
-    // 🛡️ Rule 4: Viewer cannot modify or add products (Read-Only)
-    if (currentUser?.role === 'viewer' || isReadOnlyUser(currentUser)) {
-      showToast(
-        lang === 'ar' ? '⛔ غير مصرح: حساب المشاهد في وضع القراءة فقط ولا يمكنه إضافة أو حفظ أي منتج.' : 'Yetkisiz: Görüntüleyici salt-okunur moddadır.',
-        'error'
-      );
-      return;
-    }
-
-    // 🛡️ Rule 3: Content Manager cannot edit sensitive products
-    if (currentUser?.role === 'content_manager') {
-      if (editingProduct?.isSensitive === true || (editingProduct as any)?.isConfidential === true) {
-        showToast(
-          lang === 'ar'
-            ? '🔒 غير مصرح لمدير المحتوى بتعديل المنتجات الحساسة الاستراتيجية — التعديل محصور بالمدير العام فقط.'
-            : 'Yetkisiz: Hassas ürünler yalnızca Yönetici tarafından düzenlenebilir.',
-          'error'
-        );
-        return;
-      }
-    }
-
-    if (!prodNameAr || !prodNameTr) {
-      showToast(lang === 'ar' ? '⚠️ يرجى إدخال اسم المنتج باللغتين العربية والتركية.' : '⚠️ Lütfen ürün adını hem Arapça hem de Türkçe girin.', 'error');
-      return;
-    }
-
-    try {
-      const isNew = !editingProduct;
-      const productId = prodSku.trim() || (isNew ? `prod-${Date.now()}` : editingProduct.id);
-
-      const updatedProduct: Product = {
-        id: productId,
-        sku: prodSku.trim() || productId,
-        parentSku: prodParentSku.trim() || undefined,
-        productType: prodProductType,
-        subCatName: prodSubCatName.trim() || undefined,
-        catId: Number(prodCatId),
-        nameAr: prodNameAr,
-        nameTr: prodNameTr,
-        descAr: prodDescAr,
-        descTr: prodDescTr,
-        image: prodImage || 'https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/v1796471151/alaa_reklam/catalog/categories/prod_tabela_signage.jpg',
-        aiDraftImage: prodAiDraftImage || undefined,
-        aiImageStatus: prodAiImageStatus || undefined,
-        pricingMode: prodPricingMode,
-        price: Number(prodPrice) || 0,
-        supplier1Name: prodSupplier1Name.trim() || undefined,
-        supplier1CostTRY: prodSupplier1CostTRY !== '' && !isNaN(Number(prodSupplier1CostTRY)) ? Number(prodSupplier1CostTRY) : undefined,
-        supplier2Name: prodSupplier2Name.trim() || undefined,
-        supplier2CostTRY: prodSupplier2CostTRY !== '' && !isNaN(Number(prodSupplier2CostTRY)) ? Number(prodSupplier2CostTRY) : undefined,
-        supplier3Name: prodSupplier3Name.trim() || undefined,
-        supplier3CostTRY: prodSupplier3CostTRY !== '' && !isNaN(Number(prodSupplier3CostTRY)) ? Number(prodSupplier3CostTRY) : undefined,
-        costPriceTRY: (() => {
-          const s1 = prodSupplier1CostTRY !== '' && !isNaN(Number(prodSupplier1CostTRY)) ? Number(prodSupplier1CostTRY) : undefined;
-          const s2 = prodSupplier2CostTRY !== '' && !isNaN(Number(prodSupplier2CostTRY)) ? Number(prodSupplier2CostTRY) : undefined;
-          const s3 = prodSupplier3CostTRY !== '' && !isNaN(Number(prodSupplier3CostTRY)) ? Number(prodSupplier3CostTRY) : undefined;
-          const costs = [s1, s2, s3].filter((c): c is number => c !== undefined && c > 0);
-          if (costs.length > 0) return Math.min(...costs);
-          return prodCostPriceTRY !== '' && !isNaN(Number(prodCostPriceTRY)) ? Number(prodCostPriceTRY) : undefined;
-        })(),
-        costPriceUSD: prodCostPriceUSD !== '' && !isNaN(Number(prodCostPriceUSD)) ? Number(prodCostPriceUSD) : undefined,
-        ebat: prodEbat.trim() || undefined,
-        unitNote: prodUnitNote.trim() || undefined,
-        material: prodMaterial.trim() || undefined,
-        prepTime: prodPrepTime.trim() || undefined,
-        weightKg: prodWeightKg.trim() || undefined,
-        seoTitle: prodSeoTitle.trim() || undefined,
-        supplier: prodSupplier.trim() || undefined,
-        internalNotes: prodInternalNotes.trim() || undefined,
-        stock: Number(prodStock),
-        note: prodNote,
-        keywords: prodKeywords ? prodKeywords.split(',').map(k => k.trim()).filter(Boolean) : [],
-        variants: prodVariants
-      };
-
-      await saveProductToFirestore(updatedProduct);
-
-      // Save Activity Log
-      try {
-        const adminEmail = currentUser?.email || 'fotoalaa21@gmail.com';
-        const logId = `log-prod-${productId}-${Date.now()}`;
-        let detailsAr = '';
-        let detailsTr = '';
-        let actionType: any = 'product_price_update';
-
-        if (isNew) {
-          actionType = 'product_create';
-          detailsAr = `إضافة منتج جديد: "${prodNameAr}" بسعر ${prodPrice} TL`;
-          detailsTr = `Yeni ürün eklendi: "${prodNameTr}" fiyatı ${prodPrice} TL`;
-        } else {
-          const oldPrice = editingProduct?.price || 0;
-          const newPrice = Number(prodPrice);
-          if (oldPrice !== newPrice) {
-            actionType = 'product_price_update';
-            detailsAr = `تحديث سعر منتج "${prodNameAr}": من ${oldPrice} TL إلى ${newPrice} TL`;
-            detailsTr = `"${prodNameTr}" ürününün fiyatı güncellendi: ${oldPrice} TL -> ${newPrice} TL`;
-          } else {
-            actionType = 'product_price_update';
-            detailsAr = `تعديل بيانات المنتج: "${prodNameAr}" (الكمية أو التفاصيل)`;
-            detailsTr = `"${prodNameTr}" ürünü güncellendi (stok veya diğer detaylar)`;
-          }
-        }
-
-        const activityLog: ActivityLog = {
-          id: logId,
-          adminEmail,
-          actionType,
-          detailsAr,
-          detailsTr,
-          timestamp: new Date().toISOString(),
-          targetId: productId
-        };
-        await saveActivityLogToFirestore(activityLog);
-      } catch (logErr) {
-        console.error("Error saving product change activity log:", logErr);
-      }
-
-      showToast(
-        lang === 'ar'
-          ? `🎉 تم ${isNew ? 'إضافة' : 'تعديل'} المنتج "${prodNameAr}" بنجاح!`
-          : `🎉 "${prodNameTr}" ürünü başarıyla ${isNew ? 'eklendi' : 'güncellendi'}!`,
-        'success'
-      );
-
-      setShowProductModal(false);
-      handleResetProductForm();
-    } catch (err) {
-      console.error("Error saving product:", err);
-      showToast(lang === 'ar' ? '⚠️ فشل في حفظ المنتج.' : '⚠️ Ürün kaydedilemedi.', 'error');
-    }
-  };
-
-  const handleDeleteProduct = async (id: string) => {
-    // 🛡️ Rule 4: Viewer cannot delete anything
-    if (currentUser?.role === 'viewer' || isReadOnlyUser(currentUser)) {
-      showToast(lang === 'ar' ? '⛔ وضع المشاهدة فقط: لا يمكنك حذف أي منتج.' : 'Yetkisiz: Görüntüleyici ürün silemez.', 'error');
-      return;
-    }
-
-    const p = products.find(prod => prod.id === id);
-    if (!p) return;
-
-    // 🛡️ Rule 3: Content Manager cannot delete sensitive products
-    if (currentUser?.role === 'content_manager' && (p.isSensitive || (p as any).isConfidential)) {
-      showToast(lang === 'ar' ? '🔒 غير مصرح: المنتجات الحساسة لا يمكن حذفها إلا من قبل المدير العام.' : 'Yetkisiz: Hassas ürün silinemez.', 'error');
-      return;
-    }
-
-    const confirmMsg = lang === 'ar'
-      ? `هل أنت متأكد من رغبتك في حذف المنتج "${p.nameAr}" نهائياً من الكتالوج؟`
-      : `"${p.nameTr}" ürününü katalogdan kalıcı olarak silmek istediğinize emin misiniz?`;
-
-    if (!window.confirm(confirmMsg)) return;
-
-    try {
-      await deleteProductFromFirestore(id);
-
-      // Save Activity Log
-      try {
-        const adminEmail = currentUser?.email || 'fotoalaa21@gmail.com';
-        const logId = `log-prod-del-${id}-${Date.now()}`;
-        const activityLog: ActivityLog = {
-          id: logId,
-          adminEmail,
-          actionType: 'product_delete',
-          detailsAr: `حذف منتج من الكتالوج: "${p.nameAr}"`,
-          detailsTr: `Katalogdan ürün silindi: "${p.nameTr}"`,
-          timestamp: new Date().toISOString(),
-          targetId: id
-        };
-        await saveActivityLogToFirestore(activityLog);
-      } catch (logErr) {
-        console.error("Error saving product deletion activity log:", logErr);
-      }
-
-      showToast(
-        lang === 'ar' ? `🗑️ تم حذف المنتج "${p.nameAr}" من الكتالوج.` : `🗑️ "${p.nameTr}" ürünü katalogdan silindi.`,
-        'success'
-      );
-    } catch (err) {
-      console.error("Error deleting product:", err);
-      showToast(lang === 'ar' ? '⚠️ فشل في حذف المنتج.' : '⚠️ Ürün silinemedi.', 'error');
-    }
-  };
-
-  const handleQuickUpdateStock = async (id: string, newStock: number) => {
-    try {
-      const p = products.find(prod => prod.id === id);
-      if (!p) return;
-      const updated = { ...p, stock: Math.max(0, newStock) };
-      await saveProductToFirestore(updated);
-
-      // Save Activity Log
-      try {
-        const adminEmail = currentUser?.email || 'fotoalaa21@gmail.com';
-        const logId = `log-prod-stock-${id}-${Date.now()}`;
-        const activityLog: ActivityLog = {
-          id: logId,
-          adminEmail,
-          actionType: 'product_price_update',
-          detailsAr: `تحديث كمية المخزون لمنتج "${p.nameAr}" إلى: ${newStock}`,
-          detailsTr: `"${p.nameTr}" ürününün stok miktarı güncellendi: ${newStock}`,
-          timestamp: new Date().toISOString(),
-          targetId: id
-        };
-        await saveActivityLogToFirestore(activityLog);
-      } catch (logErr) {
-        console.error("Error saving quick stock update activity log:", logErr);
-      }
-
-      showToast(
-        lang === 'ar' ? `📦 تم تحديث كمية المخزون لـ "${p.nameAr}" إلى ${newStock}.` : `📦 "${p.nameTr}" stok miktarı ${newStock} olarak güncellendi.`,
-        'success'
-      );
-    } catch (err) {
-      console.error("Error updating stock:", err);
-    }
-  };
-
-  const handleForceSyncFromExcel = async () => {
-    const savedUrl = (localStorage.getItem('alaa_last_google_sheet_url') || '').trim();
-    if (!savedUrl) {
-      showToast(
-        lang === 'ar'
-          ? '⚠️ يرجى إدخال وتحديد رابط Google Sheets من نافذة إعدادات الإكسل أولاً'
-          : '⚠️ Lütfen önce Excel ayarlarından Google Sheets linkini girin',
-        'error'
-      );
-      return;
-    }
-    const confirmMsg = lang === 'ar'
-      ? 'هل أنت متأكد من مزامنة وتحديث الكتالوج من جدول Google Sheets المحدد؟'
-      : 'Belirtilen Google Sheets tablosundan ürünleri eşitlemek istediğinizden emin misiniz?';
-    if (!window.confirm(confirmMsg)) return;
-
-    setIsSyncingExcel(true);
-    try {
-      showToast(
-        lang === 'ar' ? '⏳ جاري جلب أحدث بيانات الكتالوج من جدول إكسل وحفظها...' : '⏳ Excel tablosundan güncel katalog getiriliyor...',
-        'info'
-      );
-
-      const result = await syncAndApplyGoogleSheet(savedUrl, PRODUCTS_DB, true);
-      if (result.success) {
-        setProducts([...PRODUCTS_DB]);
-        const changedDetail = result.changedCount !== undefined
-          ? (lang === 'ar' ? ` (${result.changedCount} منتج تم تحديثه/إضافته في قاعدة البيانات)` : ` (${result.changedCount} ürün veritabanında güncellendi)`)
-          : '';
-        showToast(
-          lang === 'ar'
-            ? `🎉 تم تحديث الكتالوج بنجاح! إجمالي المنتجات: ${result.count} منتج${changedDetail}.`
-            : `🎉 Katalog başarıyla güncellendi! Toplam ürün: ${result.count}${changedDetail}.`,
-          'success'
-        );
-      } else {
-        showToast(
-          lang === 'ar' ? `⚠️ تعذر تحديث الكتالوج: ${result.errors.join(' - ')}` : `⚠️ Güncelleme hatası: ${result.errors.join(' - ')}`,
-          'error'
-        );
-      }
-    } catch (err: any) {
-      console.error('Error force syncing from excel:', err);
-      showToast(
-        lang === 'ar' ? `⚠️ حدث خطأ أثناء المزامنة: ${err.message || ''}` : `⚠️ Hata: ${err.message || ''}`,
-        'error'
-      );
-    } finally {
-      setIsSyncingExcel(false);
-    }
-  };
-
-  const handleAddVariantToForm = () => {
-    if (!newVarNameAr || !newVarNameTr) {
-      showToast(lang === 'ar' ? '⚠️ يرجى إدخال اسم المتغير بالعربية والتركية' : '⚠️ Lütfen varyant adını Arapça ve Türkçe girin', 'error');
-      return;
-    }
-    const newVariant: Variant = {
-      id: `var-${Date.now()}`,
-      nameAr: newVarNameAr,
-      nameTr: newVarNameTr,
-      price: Number(newVarPrice),
-      stock: Number(newVarStock),
-      pricingMode: newVarPricingMode
-    };
-    setProdVariants(prev => [...prev, newVariant]);
-    setNewVarNameAr('');
-    setNewVarNameTr('');
-    setNewVarPrice(0);
-    setNewVarStock(100);
-    setShowVariantForm(false);
-  };
-
-  const handleRemoveVariantFromForm = (index: number) => {
-    setProdVariants(prev => prev.filter((_, i) => i !== index));
-  };
 
   const getBreadcrumbGroupConfig = (tab: string, l: Lang) => {
     const isAr = l === 'ar';
@@ -3495,10 +2234,6 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
         { tab: 'ai_virtual_company', label: isAr ? 'الشركة الذكية (AI)' : 'AI Sanal Şirket', icon: 'fa-robot' },
       ],
     };
-  };
-
-  const getTabCategoryName = (tab: string, l: Lang) => {
-    return getBreadcrumbGroupConfig(tab, l).label;
   };
 
   const getTabLabel = (tab: string, subView: string, l: Lang) => {
@@ -4573,7 +3308,8 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
                   onSelectUser={(userId) => {
                     const targetUsr = users.find(u => u.id === userId);
                     if (targetUsr) {
-                      setSelectedUserForDetails(targetUsr);
+                      setActiveTab('users');
+                      setSelectedCustomerDetail(targetUsr);
                     }
                   }}
                   onSwitchTab={(tab) => setActiveTab(tab)} 
@@ -7297,7 +6033,6 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
                    onOpenExcelSyncModal={() => setProductSubView('excel_sync')}
                    subView={productSubView}
                    setSubView={setProductSubView}
-                   openAddProductTrigger={openAddProductTrigger}
                     resetEditorTrigger={resetProductEditorTrigger}
                  />
                )}
@@ -7933,7 +6668,6 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
                onChange={(e) => {
                  if (e.target.files?.[0]) {
                    setProofFile(e.target.files[0]);
-                   setProofFileName(e.target.files[0].name);
                  }
                }}
                className="block w-full text-xs text-slate-500 file:mr-4 file:py-2.5 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-black file:bg-amber-50 file:text-amber-800 hover:file:bg-amber-100 border border-slate-200 rounded-xl p-1"
@@ -7991,7 +6725,6 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
 
                  setProofModalOrder(null);
                  setProofFile(null);
-                 setProofFileName('');
                  setProofNote('');
                  showToast(
                    lang === 'ar' ? 'تم رفع بروفا التصميم وحفظها بنجاح!' : 'Tasarım önizlemesi başarıyla yüklendi!',
@@ -8022,149 +6755,6 @@ function AdminDashboardInner({ lang, setPage, currentUser }: AdminDashboardProps
              )}
            </button>
          </div>
-       </div>
-     </div>
-   )}
-
-   {/* Product Add / Edit Modal (Disabled in favor of in-page editor) */}
-   {false && (
-     <div className="fixed inset-0 z-[99999] bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-3 sm:p-6">
-       <div className="bg-white rounded-3xl max-w-2xl w-full p-6 shadow-2xl border border-slate-100 space-y-5 my-auto animate-scale-up text-start max-h-[90vh] overflow-y-auto custom-scrollbar">
-         <div className="flex items-center justify-between border-b border-slate-100 pb-4">
-           <h3 className="text-base font-black text-slate-900 flex items-center gap-2">
-             <i className="fas fa-box text-emerald-600"></i>
-             <span>{editingProduct ? (lang === 'ar' ? 'تعديل المنتج' : 'Ürünü Düzenle') : (lang === 'ar' ? 'إضافة منتج جديد' : 'Yeni Ürün Ekle')}</span>
-           </h3>
-           <button
-             onClick={() => {
-               setShowProductModal(false);
-               handleResetProductForm();
-             }}
-             className="w-8 h-8 rounded-full bg-slate-100 text-slate-400 hover:text-slate-600 flex items-center justify-center"
-           >
-             <i className="fas fa-times text-xs"></i>
-           </button>
-         </div>
-
-         <form onSubmit={handleSaveProduct} className="space-y-4">
-           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-             <div>
-               <label className="block font-bold text-slate-700 mb-1">{lang === 'ar' ? 'اسم المنتج (عربي)' : 'Ürün Adı (Arapça)'}</label>
-               <input
-                 type="text"
-                 required
-                 value={prodNameAr}
-                 onChange={(e) => setProdNameAr(e.target.value)}
-                 className="w-full border border-slate-200 rounded-xl p-2.5 text-xs font-bold"
-               />
-             </div>
-             <div>
-               <label className="block font-bold text-slate-700 mb-1">{lang === 'ar' ? 'اسم المنتج (تركي)' : 'Ürün Adı (Türkçe)'}</label>
-               <input
-                 type="text"
-                 required
-                 value={prodNameTr}
-                 onChange={(e) => setProdNameTr(e.target.value)}
-                 className="w-full border border-slate-200 rounded-xl p-2.5 text-xs font-bold"
-               />
-             </div>
-             <div>
-               <label className="block font-bold text-slate-700 mb-1">{lang === 'ar' ? 'السعر (TL)' : 'Fiyat (TL)'}</label>
-               <input
-                 type="number"
-                 required
-                 value={prodPrice}
-                 onChange={(e) => setProdPrice(Number(e.target.value))}
-                 className="w-full border border-slate-200 rounded-xl p-2.5 text-xs font-mono font-bold"
-               />
-             </div>
-             <div>
-               <label className="block font-bold text-slate-700 mb-1">{lang === 'ar' ? 'القسم' : 'Kategori'}</label>
-               <select
-                 value={prodCatId}
-                 onChange={(e) => setProdCatId(Number(e.target.value))}
-                 className="w-full border border-slate-200 rounded-xl p-2.5 text-xs font-bold bg-slate-50"
-               >
-                 {CATEGORIES.map(c => (
-                   <option key={c.id} value={c.id}>{lang === 'ar' ? c.nameAr : c.nameTr}</option>
-                 ))}
-               </select>
-             </div>
-           </div>
-
-           <div>
-             <div className="flex items-center justify-between mb-1">
-               <label className="block font-bold text-slate-700 text-xs">{lang === 'ar' ? 'صورة المنتج (Cloudinary / CDN)' : 'Ürün Görseli (Cloudinary)'}</label>
-               {isUploadingProdImage && (
-                 <span className="text-[11px] text-amber-600 font-bold flex items-center gap-1">
-                   <i className="fas fa-spinner fa-spin"></i>
-                   {lang === 'ar' ? 'جاري الرفع والضغط...' : 'Yükleniyor...'}
-                 </span>
-               )}
-             </div>
-             <div className="flex items-center gap-2">
-               <input
-                 type="text"
-                 value={prodImage}
-                 onChange={(e) => setProdImage(e.target.value)}
-                 placeholder="https://..."
-                 className="flex-1 border border-slate-200 rounded-xl p-2.5 text-xs font-mono"
-               />
-               <label className="px-3 py-2.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer shrink-0 transition shadow-xs">
-                 <i className={`fas ${isUploadingProdImage ? 'fa-spinner fa-spin text-amber-400' : 'fa-cloud-upload-alt text-amber-400'}`}></i>
-                 <span>{lang === 'ar' ? 'رفع عبر Cloudinary' : 'Görsel Yükle'}</span>
-                 <input
-                   type="file"
-                   accept="image/*"
-                   className="hidden"
-                   disabled={isUploadingProdImage}
-                   onChange={(e) => {
-                     const file = e.target.files?.[0];
-                     if (file) handleProductImageFileUpload(file);
-                   }}
-                 />
-               </label>
-             </div>
-             {prodImage && (
-               <div className="mt-2.5 flex items-center gap-3 p-2 bg-slate-50 rounded-xl border border-slate-200">
-                 <img
-                   src={getOptimizedImageUrl(prodImage, { width: 120, height: 120, quality: 'auto' })}
-                   alt="Preview"
-                   className="w-14 h-14 object-cover rounded-lg border border-slate-300"
-                   referrerPolicy="no-referrer"
-                  loading="lazy" decoding="async" width={56} height={56}/>
-                 <div className="text-[11px] text-slate-500 overflow-hidden">
-                   <p className="font-bold text-slate-700">{lang === 'ar' ? 'معاينة الصورة المحسنة:' : 'Optimize Görsel Önizleme:'}</p>
-                   <p className="truncate font-mono">{prodImage}</p>
-                   {prodImage.includes('res.cloudinary.com') && (
-                     <span className="inline-block mt-0.5 px-2 py-0.5 bg-emerald-100 text-emerald-800 rounded text-[10px] font-bold">
-                       ⚡ Cloudinary f_webp,q_auto Active
-                     </span>
-                   )}
-                 </div>
-               </div>
-             )}
-           </div>
-
-           <div className="flex justify-end gap-3 border-t border-slate-100 pt-4">
-             <button
-               type="button"
-               onClick={() => {
-                 setShowProductModal(false);
-                 handleResetProductForm();
-               }}
-               className="px-4 py-2 bg-slate-100 text-slate-600 rounded-xl text-xs font-bold"
-             >
-               {lang === 'ar' ? 'إلغاء' : 'İptal'}
-             </button>
-             <button
-               type="submit"
-               className="px-6 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-sm cursor-pointer"
-             >
-               {editingProduct ? (lang === 'ar' ? 'حفظ التعديلات' : 'Kaydet') : (lang === 'ar' ? 'إضافة المنتج' : 'Ekle')}
-             </button>
-           </div>
-         </form>
        </div>
      </div>
    )}

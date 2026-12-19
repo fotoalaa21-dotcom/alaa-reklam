@@ -21,7 +21,6 @@ import {
   isValidFirestoreDocId,
   isValidEmailAddress,
 } from "../../utils/serverSecurity";
-import { formatCustomerOrderStatusTelegramMessage, dispatchTelegramMessage } from "../../utils/telegramAlert";
 
 export function registerPaymentRoutes(app: express.Express, ctx: ServerContext) {
   const {
@@ -36,12 +35,10 @@ export function registerPaymentRoutes(app: express.Express, ctx: ServerContext) 
     getSecret,
     requireSuperAdmin,
     requireRoles,
-    resolveUserRole,
     resolveUserRoleWithDbFallback,
     subscriptionRequestsRateLimiter,
     orderTrackRateLimiter,
     paymentStartRateLimiter,
-    sendAdminTelegramAlert,
   } = ctx;
 
   // =========================================================================

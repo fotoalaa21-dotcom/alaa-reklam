@@ -6,7 +6,6 @@ import { checkAndIncrementAIQuotaAsync } from "../../utils/aiSecurity";
 import { logStructured } from "../../utils/observability";
 import {
   sanitizeTrustedAttachmentUrl,
-  sanitizeOrderDesignUrl,
   executeSpinWheelWithLock,
   COUPON_UNIFORM_INVALID_RESPONSE,
   validateBase64DataUriUpload,
@@ -183,7 +182,23 @@ export function registerStorefrontRoutes(app: express.Express, ctx: ServerContex
         });
       });
 
-      // 2. Email Admin Notification via Resend if configured
+      // 2. Dispatch instant server-side Telegram Alert via settings/api_vault (non-blocking)
+      void sendAdminTelegramAlert(
+        [
+          `<b>📬 رسالة تواصل جديدة عبر نموذج الموقع!</b>`,
+          `<b>━━━━━━━━━━━━━━━</b>`,
+          `<b>الاسم:</b> ${escapeHtmlSafe(cleanName)}`,
+          `<b>البريد:</b> ${escapeHtmlSafe(cleanEmail || 'غير محدد')}`,
+          `<b>الهاتف:</b> <code>${escapeHtmlSafe(cleanPhone || 'غير محدد')}</code>`,
+          `<b>الموضوع:</b> ${escapeHtmlSafe(cleanSubject)}`,
+          `<b>الرسالة:</b>\n${escapeHtmlSafe(cleanMessage).slice(0, 800)}`,
+          ...(savedAttachments.length > 0 ? [`<b>المرفقات:</b> ${savedAttachments.length}`] : []),
+          `<b>━━━━━━━━━━━━━━━</b>`,
+        ].join('\n'),
+        'contact-submit'
+      ).catch(() => {});
+
+      // 3. Email Admin Notification via Resend if configured
       const RESEND_API_KEY = (await getSecret('RESEND_API_KEY')) || process.env.RESEND_API_KEY;
       const adminEmail = process.env.ADMIN_ALERT_EMAIL || "fotoalaa21@gmail.com";
 

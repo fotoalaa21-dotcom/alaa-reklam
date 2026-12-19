@@ -8,8 +8,7 @@ export interface AdminNotificationSettings {
   telegramAlertsEnabled: boolean;
   emailAlertsEnabled: boolean;
   browserPopupsEnabled: boolean;
-  telegramBotToken: string;
-  telegramChatId: string;
+  telegramChatId?: string;
   autoBackupReminderEnabled?: boolean;
   autoBackupIntervalDays?: number;
   lastBackupDate?: string;
@@ -22,19 +21,32 @@ export const DEFAULT_ADMIN_NOTIF_SETTINGS: AdminNotificationSettings = {
   telegramAlertsEnabled: true,
   emailAlertsEnabled: true,
   browserPopupsEnabled: true,
-  telegramBotToken: process.env.VITE_TELEGRAM_BOT_TOKEN || '',
-  telegramChatId: process.env.VITE_TELEGRAM_CHAT_ID || '',
+  telegramChatId: '',
   autoBackupReminderEnabled: true,
   autoBackupIntervalDays: 7,
   lastBackupDate: '',
 };
+
+function sanitizeStoredAlertPrefs(raw: Record<string, any>): AdminNotificationSettings {
+  const { telegramBotToken: _discardToken, botToken: _discardBotToken, ...rest } = raw || {};
+  return {
+    ...DEFAULT_ADMIN_NOTIF_SETTINGS,
+    ...rest,
+  };
+}
 
 export function getAdminNotifSettings(): AdminNotificationSettings {
   if (typeof window === 'undefined') return DEFAULT_ADMIN_NOTIF_SETTINGS;
   try {
     const saved = localStorage.getItem(STORAGE_KEY);
     if (!saved) return DEFAULT_ADMIN_NOTIF_SETTINGS;
-    return { ...DEFAULT_ADMIN_NOTIF_SETTINGS, ...JSON.parse(saved) };
+    const parsed = JSON.parse(saved);
+    const hadLegacySecret = Boolean(parsed && ('telegramBotToken' in parsed || 'botToken' in parsed));
+    const clean = sanitizeStoredAlertPrefs(parsed);
+    if (hadLegacySecret) {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(clean));
+    }
+    return clean;
   } catch {
     return DEFAULT_ADMIN_NOTIF_SETTINGS;
   }
@@ -43,7 +55,8 @@ export function getAdminNotifSettings(): AdminNotificationSettings {
 export function saveAdminNotifSettings(settings: AdminNotificationSettings): void {
   if (typeof window === 'undefined') return;
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
+    const clean = sanitizeStoredAlertPrefs(settings as Record<string, any>);
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(clean));
   } catch (err) {
     console.error("Failed to save admin notification settings:", err);
   }
@@ -63,40 +76,46 @@ export async function requestBrowserNotificationPermission(): Promise<Notificati
 }
 
 /**
- * Method 2: Telegram Bot API Integration
+ * Server-Side Telegram Bot Verification / Test Dispatch (Super Admin only via settings/api_vault).
+ * Never stores tokens in the browser or sends requests directly from browser JS to Telegram.
  */
-export async function sendTelegramAdminAlert(message: string, customToken?: string, customChatId?: string): Promise<{ success: boolean; error?: string }> {
-  const settings = getAdminNotifSettings();
-  const token = (customToken || settings.telegramBotToken || '').trim();
-  const chatId = (customChatId || settings.telegramChatId || '').trim();
-
-  if (!token || !chatId) {
-    console.warn("Telegram alert skipped: Token or Chat ID is missing.");
-    return { success: false, error: "توكن البوت أو معرف القناة غير متوفر" };
-  }
-
+export async function sendTelegramAdminAlert(
+  _message: string,
+  customToken?: string,
+  customChatId?: string
+): Promise<{ success: boolean; error?: string; message?: string; telegramMaskedToken?: string }> {
   try {
-    const url = `https://api.telegram.org/bot${token}/sendMessage`;
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        chat_id: chatId,
-        text: message,
-        parse_mode: 'HTML'
-      })
-    });
-
-    const data = await response.json();
-    if (!response.ok || !data.ok) {
-      console.error("Telegram API Error:", data);
-      return { success: false, error: data.description || "فشل إرسال رسالة تليجرام" };
+    const trimmedToken = (customToken || '').trim();
+    const trimmedChatId = (customChatId || '').trim();
+    const payload: Record<string, string> = {};
+    if (trimmedToken && !trimmedToken.includes('•') && !trimmedToken.includes('*')) {
+      payload.botToken = trimmedToken;
+    }
+    if (trimmedChatId) {
+      payload.chatId = trimmedChatId;
     }
 
-    return { success: true };
+    const response = await authFetch('/api/admin/test-telegram-alert', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || !data.success) {
+      return {
+        success: false,
+        error: data.error || data.message || 'فشل إرسال رسالة تليجرام عبر الخادم',
+      };
+    }
+
+    return {
+      success: true,
+      message: data.message,
+      telegramMaskedToken: data.telegramMaskedToken,
+    };
   } catch (err: any) {
-    console.error("Telegram alert network exception:", err);
-    return { success: false, error: err.message || "خطأ اتصال أثناء إرسال تليجرام" };
+    return { success: false, error: err?.message || 'خطأ اتصال أثناء اختبار تليجرام' };
   }
 }
 
@@ -129,6 +148,7 @@ export async function sendResendEmailAlert(order: Order): Promise<{ success: boo
 
 /**
  * Combined Alert Trigger Pipeline for New Orders
+ * Note: Server-side Telegram dispatch runs automatically inside POST /api/create-order via settings/api_vault.
  */
 export async function triggerNewOrderAlerts(order: Order, options?: { skipSound?: boolean }): Promise<void> {
   const settings = getAdminNotifSettings();
@@ -159,31 +179,7 @@ export async function triggerNewOrderAlerts(order: Order, options?: { skipSound?
     }
   }
 
-  // 3. Telegram Bot Alert
-  if (settings.telegramAlertsEnabled) {
-    const formattedId = formatOrderId(order.id);
-    const dateStr = new Date().toLocaleTimeString('ar-EG-u-nu-latn', { hour: '2-digit', minute: '2-digit' });
-    const telegramMessage = 
-      `<b>📦 طلب جديد!</b>\n` +
-      `<b>━━━━━━━━━━━━━━━</b>\n` +
-      `<b>الرقم:</b> ${formattedId}\n` +
-      `<b>الزبون:</b> ${order.customerName || 'غير محدد'}\n` +
-      `<b>الهاتف:</b> <code>${order.customerPhone || 'غير محدد'}</code>\n` +
-      `<b>القيمة:</b> <b>${order.totalAmount} TL</b>\n` +
-      `<b>المنتجات:</b> ${order.items?.length || 1} عنصر\n` +
-      `<b>الوقت:</b> ${dateStr}\n` +
-      `<b>━━━━━━━━━━━━━━━</b>\n` +
-      `<i>منصة علاء ريكلام للدعاية والإعلان</i>`;
-
-    sendTelegramAdminAlert(telegramMessage);
-  }
-
-  // 4. Resend Email Alert
-  if (settings.emailAlertsEnabled) {
-    sendResendEmailAlert(order);
-  }
-
-  // 5. Dispatch Custom Event for Active Admin Dashboard Toast
+  // 3. Dispatch Custom Event for Active Admin Dashboard Toast
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent('alaa-new-order-toast', {
       detail: {
@@ -196,6 +192,7 @@ export async function triggerNewOrderAlerts(order: Order, options?: { skipSound?
 
 /**
  * Combined Alert Trigger Pipeline for New Contact Form Submissions
+ * Note: Server-side Telegram & Resend email alerts run inside POST /api/contact-submit via settings/api_vault.
  */
 export async function triggerNewContactAlert(contactData: {
   name: string;
@@ -230,23 +227,7 @@ export async function triggerNewContactAlert(contactData: {
     }
   }
 
-  // 3. Telegram Alert
-  if (settings.telegramAlertsEnabled) {
-    const telegramMsg = 
-      `<b>📬 رسالة تواصل جديدة عبر نموذج الموقع!</b>\n` +
-      `<b>━━━━━━━━━━━━━━━</b>\n` +
-      `<b>الاسم:</b> ${contactData.name}\n` +
-      `<b>البريد:</b> ${contactData.email || 'غير محدد'}\n` +
-      `<b>الهاتف:</b> <code>${contactData.phone || 'غير محدد'}</code>\n` +
-      `<b>الموضوع:</b> ${contactData.subject || 'استفسار عام'}\n` +
-      `<b>الرسالة:</b>\n${contactData.message}\n` +
-      `<b>الوقت:</b> ${new Date().toLocaleTimeString('ar-EG-u-nu-latn')}\n` +
-      `<b>━━━━━━━━━━━━━━━</b>`;
-
-    sendTelegramAdminAlert(telegramMsg);
-  }
-
-  // 4. Custom Browser Event for Live Notification Center / Toast
+  // 3. Custom Browser Event for Live Notification Center / Toast
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent('alaa-new-contact-toast', {
       detail: {
@@ -286,19 +267,4 @@ export async function triggerNewSupportAlert(supportMsg: SupportMessage): Promis
       }
     }
   }
-
-  // 3. Telegram
-  if (settings.telegramAlertsEnabled) {
-    const telegramMsg = 
-      `<b>💬 رسالة استفسار جديدة بالمنصة!</b>\n` +
-      `<b>━━━━━━━━━━━━━━━</b>\n` +
-      `<b>العميل:</b> ${supportMsg.userName || 'زائر'}\n` +
-      `<b>نص الرسالة:</b> ${supportMsg.message || ''}\n` +
-      `<b>الوقت:</b> ${new Date(supportMsg.createdAt || Date.now()).toLocaleTimeString('ar-EG-u-nu-latn')}\n` +
-      `<b>━━━━━━━━━━━━━━━</b>`;
-
-    sendTelegramAdminAlert(telegramMsg);
-  }
 }
-
-

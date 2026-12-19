@@ -25,7 +25,6 @@ export function registerAdminVaultRoutes(app: express.Express, ctx: ServerContex
     clearSecretsCache,
     requireSuperAdmin,
     sendAdminTelegramAlert,
-    setFirestoreQuotaCooldownUntil,
   } = ctx;
 
   // 🛡️ Helper: Decode Firestore REST API document fields into plain JS object
@@ -672,12 +671,10 @@ export function registerAdminVaultRoutes(app: express.Express, ctx: ServerContex
       ];
 
       let vaultMeta: Record<string, any> = {};
-      try {
-        const vaultSnap = await adminDb.collection("settings").doc("api_vault").get();
-        if (vaultSnap.exists) {
-          vaultMeta = vaultSnap.data() || {};
-        }
-      } catch (_) {}
+      const vaultSnap = await safeAdminDb(() => adminDb.collection("settings").doc("api_vault").get());
+      if (vaultSnap && vaultSnap.exists) {
+        vaultMeta = vaultSnap.data() || {};
+      }
 
       const keyRotatedAtMap: Record<string, string> =
         (vaultMeta.keyRotatedAt && typeof vaultMeta.keyRotatedAt === 'object') ? vaultMeta.keyRotatedAt : {};
@@ -1275,8 +1272,6 @@ export function registerAdminVaultRoutes(app: express.Express, ctx: ServerContex
 
         case "cloudinary": {
           const cloudName = extra?.cloudName || (await getSecret('CLOUDINARY_CLOUD_NAME')) || process.env.CLOUDINARY_CLOUD_NAME;
-          const apiKey = key || (await getSecret('CLOUDINARY_API_KEY')) || process.env.CLOUDINARY_API_KEY;
-          const apiSecret = extra?.apiSecret || (await getSecret('CLOUDINARY_API_SECRET')) || process.env.CLOUDINARY_API_SECRET;
 
           if (!cloudName || !isValidCloudName(cloudName)) {
             return res.json({ success: false, message: "اسم سحابة Cloudinary غير صالح (يُسمح بالأحرف والأرقام والشرطات فقط)" });
@@ -1306,7 +1301,7 @@ export function registerAdminVaultRoutes(app: express.Express, ctx: ServerContex
             return res.json({ success: false, message: "مفتاح Vapi قصير جداً أو غير محدد" });
           }
           try {
-            const resp = await fetch("https://api.vapi.ai", { method: "HEAD", signal: AbortSignal.timeout(8000) });
+            await fetch("https://api.vapi.ai", { method: "HEAD", signal: AbortSignal.timeout(8000) });
             const latency = Date.now() - startTime;
             return res.json({
               success: true,

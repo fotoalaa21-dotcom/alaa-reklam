@@ -1,7 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Lang, SharedCollection, CartItem } from '../types';
 import { getSharedCollectionFromFirestore } from '../firebaseService';
-import { CONTACT_INFO } from '../constants';
 import { getSafeImageSrc } from '../utils/productImageHelper';
 
 interface SharedCartPageProps {
@@ -95,14 +94,6 @@ export const SharedCartPage: React.FC<SharedCartPageProps> = ({
     setTimeout(() => {
       setPage('cart-page');
     }, 1200);
-  };
-
-  const handleWhatsAppInquiry = () => {
-    if (!collectionData) return;
-    const shareText = isAr 
-      ? `مرحباً، أستفسر عن المجموعة: *${collectionData.name}* المرسلة من *${collectionData.creatorName}*.\nرابط العرض: ${window.location.href}`
-      : `Merhaba, *${collectionData.creatorName}* tarafından gönderilen *${collectionData.name}* koleksiyonu hakkında bilgi almak istiyorum.\nLink: ${window.location.href}`;
-    window.open(`https://wa.me/${CONTACT_INFO.whatsapp}?text=${encodeURIComponent(shareText)}`, '_blank');
   };
 
   if (loading) {

@@ -2,7 +2,7 @@ import express from "express";
 import compression from "compression";
 import path from "path";
 import { createServer as createViteServer } from "vite";
-import { GoogleGenAI, ThinkingLevel, Type } from "@google/genai";
+import { GoogleGenAI } from "@google/genai";
 import { v2 as cloudinary } from "cloudinary";
 
 let cachedXlsxModule: typeof import("xlsx") | null = null;
@@ -23,34 +23,11 @@ import {
   collection as webCollection,
   getDocs as webGetDocs
 } from "firebase/firestore";
-import { recalculateOrderSecurity, UnknownProductError } from "./utils/priceSecurity";
 import { DEFAULT_COMMERCIAL_SETTINGS, normalizeCommercialSettings } from "./utils/commercialDefaults";
-import { sanitizeDataForAI, checkAndIncrementAIQuota, checkAndIncrementAIQuotaAsync, bindAIQuotaFirestore, withAITimeout, recordAIUsage, getAIMetrics } from "./utils/aiSecurity";
-import { getEnabledValidBankAccounts, isWesternUnionReady, sanitizePublicSettings, SECRET_KEY_NAMES } from "./utils/paymentSecurity";
-import { extractPrivateFinancialFields, SENSITIVE_PRODUCT_FINANCIAL_KEYS } from "./utils/productFinancialIsolation";
+import { sanitizeDataForAI, bindAIQuotaFirestore, withAITimeout } from "./utils/aiSecurity";
 import {
-  isStaffUploadPrivileged,
-  validateBase64DataUriUpload,
-  validateCoordinates,
-  isValidCloudName,
-  validateRefundAmount,
-  resolveSafeEmailOrigin,
-  sanitizeHttpsAttachmentUrl,
-  sanitizeTrustedAttachmentUrl,
   escapeHtmlSafe as escapeHtmlUtil,
-  FINANCIAL_ORDER_ROLES,
-  MANUAL_REFUND_SUCCESS_MESSAGE,
-  isProtectedStaffRole,
   getAllowedRolesForSheetsExport,
-  calculateEarnedLoyaltyPoints,
-  computeLoyaltyPointsToAwardOnPaid,
-  computeLoyaltyPointsToRevokeOnRefund,
-  computeInventoryRestockMap,
-  authorizeIdempotentOrderReplay,
-  ORDER_READ_ROLES_SET,
-  isOrderReadRole,
-  authorizeOrderTrackRead,
-  executeSpinWheelWithLock,
   verifyTelegramOrderLookupAccess,
   normalizeLast9PhoneDigits,
   normalizeOrderLast4,
@@ -62,31 +39,10 @@ import {
   formatAdminPrivilegedActionTelegramMessage,
   normalizeClientIp,
   isValidFirestoreDocId,
-  isValidEmailAddress,
-  sanitizeOrderDesignUrl,
-  canStartPaymentForOrder,
-  canWebhookTransitionOrderPayment,
-  COUPON_UNIFORM_INVALID_RESPONSE,
   checkTelegramVerifyRateLimit,
   recordTelegramVerifyFailure,
   resetTelegramVerifyFailures
 } from "./utils/serverSecurity";
-import {
-  MAX_ATTACHMENT_BYTES,
-  validateCheckoutPhone,
-  validateCheckoutAddress,
-} from "./utils/uploadAndCheckoutValidation";
-import {
-  PRODUCT_EXACT_PHOTOS_BY_ID,
-  PRODUCT_ALAA_HOUSE_PHOTOS_BY_ID,
-  isPlaceholderImage
-} from "./utils/productImageHelper";
-import {
-  getSubscriptionDurationDays,
-  isFreeTrialVariant,
-  computeSubscriptionExpiryDate,
-  getCanonicalDigitalServiceFamily
-} from "./utils/digitalSubscription";
 import {
   ObservabilityStore,
   logStructured,
@@ -98,9 +54,7 @@ import {
   dispatchTelegramPhoto,
   escapeTelegramHtml,
   fetchTelegramBotUsername,
-  formatCustomerOrderStatusTelegramMessage,
   formatErrorSpikeTelegramMessage,
-  formatNewOrderTelegramMessage,
   formatOrderCardForTelegramCustomer,
   isValidTelegramBotToken,
   isValidTelegramChatId
@@ -136,11 +90,9 @@ import {
   updateTelegramUserRoleFromStore,
   upsertTelegramRegisteredUser,
 } from "./utils/telegramCustomerBot";
-import { getPaymentProvider } from "./server/payments/registry";
-import { PaymentProviderName } from "./server/payments/types";
-import { Category, Coupon, Product, Order, CartItem } from "./types";
+import { Category, Product } from "./types";
 import { PRODUCTS_DB, CATEGORIES, OFFICIAL_UMBRELLAS, CONTACT_INFO } from "./constants";
-import { slugify, resolveProductFromUrlParam, resolveCategoryFromUrlParam } from "./utils/urlRoutes";
+import { resolveProductFromUrlParam, resolveCategoryFromUrlParam } from "./utils/urlRoutes";
 import fs from "fs";
 import crypto from "crypto";
 import type { ServerContext } from "./server/context";
@@ -1654,39 +1606,6 @@ async function startServer() {
       return res.status(401).json({ error: "Unauthorized. Invalid token." });
     }
   };
-
-  // Helper for inline authorization checks
-  async function requireAdminAuth(req: express.Request, res: express.Response): Promise<boolean> {
-    const authHeader = req.headers.authorization || '';
-    const idToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : null;
-    if (!idToken) {
-      res.status(401).json({ error: "Unauthorized. Missing Bearer token." });
-      return false;
-    }
-    try {
-      const decoded = await adminAuth.verifyIdToken(idToken);
-      const userRole = await resolveUserRoleWithDbFallback(decoded);
-
-      if (!userRole) {
-        res.status(403).json({ error: "Forbidden. Admin or Staff privileges required." });
-        return false;
-      }
-      if (userRole === 'viewer' && WRITE_HTTP_METHODS.has(req.method.toUpperCase())) {
-        res.status(403).json({ error: "Forbidden. Viewer role is read-only." });
-        return false;
-      }
-      trackAndAlertSuperAdminFingerprint(req, decoded, userRole);
-      (req as any).user = {
-        ...decoded,
-        role: userRole,
-        admin: userRole === 'super_admin' || decoded.admin === true
-      };
-      return true;
-    } catch {
-      res.status(401).json({ error: "Unauthorized. Invalid token." });
-      return false;
-    }
-  }
 
   const CLOUDINARY_CATALOG_MAP_PATH = path.join(process.cwd(), "utils", "cloudinaryCatalogUrls.json");
 
@@ -3303,15 +3222,35 @@ async function startServer() {
     }
 
     if (isNewRealToken || rawChatId) {
+      const nowIso = new Date().toISOString();
+      const rotatedTimestamps: Record<string, string> = {};
       const vaultUpdate: Record<string, any> = {
-        lastUpdated: new Date().toISOString(),
+        lastUpdated: nowIso,
         updatedBy: (req as any).user?.email || 'super_admin',
       };
-      if (isNewRealToken) vaultUpdate.TELEGRAM_BOT_TOKEN = rawToken;
-      if (rawChatId) vaultUpdate.TELEGRAM_CHAT_ID = rawChatId;
+      if (isNewRealToken) {
+        vaultUpdate.TELEGRAM_BOT_TOKEN = rawToken;
+        rotatedTimestamps.TELEGRAM_BOT_TOKEN = nowIso;
+      }
+      if (rawChatId) {
+        vaultUpdate.TELEGRAM_CHAT_ID = rawChatId;
+        rotatedTimestamps.TELEGRAM_CHAT_ID = nowIso;
+      }
+      vaultUpdate.keyRotatedAt = rotatedTimestamps;
+
       saveRuntimeVaultSecrets(vaultUpdate);
-      void safeAdminDb(() => adminDb.collection("settings").doc("api_vault").set(vaultUpdate, { merge: true })).catch(() => {});
+      const vaultSaved = await safeAdminDb(() =>
+        adminDb.collection("settings").doc("api_vault").set(vaultUpdate, { merge: true })
+      );
       clearSecretsCache();
+
+      if (vaultSaved === null) {
+        return res.status(503).json({
+          success: false,
+          reason: 'firestore_unavailable',
+          error: 'تعذر حفظ مفاتيح تيليجرام في قاعدة البيانات (settings/api_vault). يرجى التحقق من اتصال Firestore والمحاولة مجدداً.',
+        });
+      }
     }
 
     const activeToken = (await getSecret('TELEGRAM_BOT_TOKEN')) || process.env.TELEGRAM_BOT_TOKEN || '';
@@ -6442,8 +6381,6 @@ async function startServer() {
       const nameArIdx = findColIdx(['اسم المنتج (العربي)', 'الاسم بالعربي', 'اسم المنتج', 'namear'], 1);
       const nameTrIdx = findColIdx(['اسم المنتج (التركي)', 'الاسم بالتركي', 'nametr'], 2);
       const skuIdx = findColIdx(['كود المنتج (SKU)', 'كود المنتج', 'sku'], 3);
-      const parentSkuIdx = findColIdx(['كود المنتج الأب', 'parent sku'], 4);
-      const typeIdx = findColIdx(['نوع المنتج', 'type'], 5);
       const ebatIdx = findColIdx(['المقاس', 'ebat', 'قياس'], 6);
       const unitIdx = findColIdx(['الوحدة', 'unit'], 7);
       const materialIdx = findColIdx(['المادة', 'material'], 8);

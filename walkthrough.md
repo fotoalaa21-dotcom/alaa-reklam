@@ -121,3 +121,45 @@ Validated `designFile`, `uploadedFile`, `proofDesignUrl`, and `item.fileUrl` aga
 
 #### Conclusion
 **Fix Verified** - Only standard `http://` and `https://` links are rendered for order attachments and design proofs.
+
+---
+
+### 5. Removal of Client-Side Telegram Bot Secret & Direct Browser Dispatch
+#### Summary
+| Field | Value |
+|---|---|
+| Issue Type | Client-Side Secret Exposure & Unreachable `process.env` Reference |
+| Impact | High |
+| Affected File | `utils/adminAlerts.ts:21-101`, `components/AdminAlertSettings.tsx:52-477` |
+| Test Scenario | A visitor or attacker inspects browser `localStorage` (`alaa_admin_notif_settings`), Vite bundle definitions, or browser network requests to `api.telegram.org` during checkout or contact form submission. |
+
+#### How It Was Fixed
+Removed `process.env.VITE_TELEGRAM_BOT_TOKEN` / `process.env.VITE_TELEGRAM_CHAT_ID` defaults and direct browser calls to `api.telegram.org` from `utils/adminAlerts.ts`, added automatic scrubbing of any legacy `telegramBotToken` stored in `localStorage`, moved contact-form Telegram alerts strictly server-side inside `POST /api/contact-submit` (`server/routes/storefrontRoutes.ts`) using `settings/api_vault`, and updated `AdminAlertSettings.tsx` to use masked password inputs backed exclusively by `/api/admin/api-vault-status`, `/api/admin/secrets`, and `/api/admin/test-telegram-alert`.
+
+#### Step-by-Step Trace
+| Step | What Happens in the Code | Outcome |
+|---|---|---|
+| 1 | `getAdminNotifSettings()` or `saveAdminNotifSettings()` executes in browser | `sanitizeStoredAlertPrefs()` strips `telegramBotToken` / `botToken` before reading or writing `localStorage` |
+| 2 | Customer submits checkout (`POST /api/create-order`) or contact form (`POST /api/contact-submit`) | Server dispatches Telegram notifications internally via `settings/api_vault` with HTML escaping |
+| 3 | Super Admin enters or tests Telegram credentials in `AdminAlertSettings.tsx` | Requests route through authenticated `/api/admin/secrets` or `/api/admin/test-telegram-alert` and clear token state after submission |
+
+#### Conclusion
+**Fix Verified** - Bot tokens are never stored in browser `localStorage`, referenced via `VITE_*` variables, or transmitted directly from browser JavaScript to Telegram.
+
+---
+
+### 6. Firestore `/settings/{docId}` Write Rule Exclusion Alignment
+#### Summary
+| Field | Value |
+|---|---|
+| Issue Type | Inconsistent Exclusion List Between Read and Write Rules |
+| Impact | Medium |
+| Affected File | `firestore.rules:240` |
+| Test Scenario | Evaluating overlapping `match /settings/commercial_private` and `match /settings/alert_settings` rules against the wildcard `match /settings/{docId}` `allow write` clause. |
+
+#### How It Was Fixed
+Added `'commercial_private'` and `'alert_settings'` to the exclusion list inside `match /settings/{docId}` `allow write` (`firestore.rules:240`) so it matches the `allow read` exclusion list (`firestore.rules:232`) and enforces strict single-rule ownership on dedicated sensitive settings documents.
+
+#### Conclusion
+**Fix Verified** - All protected settings documents (`api_vault`, `admin_security`, `financial_secrets`, `commercial_private`, `alert_settings`, `supplierCosts`, `supplierCosts_*`) enforce aligned read and write boundaries.
+

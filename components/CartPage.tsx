@@ -269,9 +269,7 @@ export const CartPage: React.FC<CartPageProps> = React.memo(({
   })();
 
   const subtotal = cartRecalc.subtotal;
-  const freeShippingThreshold = cartRecalc.freeShippingThreshold;
   const isFreeShipping = cartRecalc.isFreeShipping;
-  const remainingForFreeShipping = cartRecalc.remainingForFreeShipping;
   const shippingCost = selectedCartItems.length === 0 ? 0 : cartRecalc.deliveryFee;
 
   // Coupon application logic (strictly real Firestore/Server validation + scope === 'product_group')
@@ -345,8 +343,6 @@ export const CartPage: React.FC<CartPageProps> = React.memo(({
     ? cartRecalc.discountAmount
     : Math.round((subtotal * discountPercent) / 100) + flatDiscount;
   const finalTotalWithTaxAndShipping = Math.max(0, subtotal - discountAmount + shippingCost);
-  // Safe alias for finalPrice in CartPage scope
-  const finalPrice = finalTotalWithTaxAndShipping;
 
   // Update item quantity safely
   const updateQuantity = (itemId: string, newQty: number) => {

@@ -1,5 +1,4 @@
 import { formatTRY, formatPrice, fmtTL, fmtUSD, fmtEUR } from '../utils/money';
-import { cleanNumericPrice } from '../utils/excelProductSync';
 import { searchAdminEntries, normalizeAdminSearch } from '../utils/adminSearchIndex';
 
 let passed = 0;

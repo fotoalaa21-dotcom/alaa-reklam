@@ -11,7 +11,7 @@ import Footer from './components/Footer';
 import { PRODUCTS_DB, CATEGORIES } from './constants';
 import { FeaturedCategories, Testimonials, LatestProducts, HomeStatisticsWidget, HomeDynamicBanners } from './components/HomeWidgets';
 import { Lang, CartItem, Product, User } from './types';
-import { saveUserToFirestore, saveCartToFirestore, listenToUserCart, signOutUser, saveFavoritesToFirestore, listenToUserFavorites, listenToProducts, listenToUserOrders, listenToCategoryOverrides, saveProductsBatchToFirestore } from './firebaseService';
+import { saveUserToFirestore, saveCartToFirestore, listenToUserCart, saveFavoritesToFirestore, listenToUserFavorites, listenToProducts, listenToUserOrders, listenToCategoryOverrides, saveProductsBatchToFirestore } from './firebaseService';
 import { startGlobalReviewsSync } from './ratings';
 import { applyDynamicCategoriesToRuntime } from './utils/categoryTreeSync';
 import { getProductUrl, getCategoryUrl, resolveCategoryFromUrlParam, resolveProductFromUrlParam, safeDecodeParam } from './utils/urlRoutes';
@@ -25,6 +25,7 @@ import { classifyToastForPopup, triggerActionPopup, subscribeSignupSuccessModal,
 import { detectDeviceLanguage } from './utils/localeFormat';
 import { dedupeFetchJson } from './utils/requestDedupe';
 import { useAbandonedCart } from './hooks/useAbandonedCart';
+import { useLeadFollowUpNudge } from './hooks/useLeadFollowUpNudge';
 import {
   prefetchAIChat,
   prefetchAboutPage,
@@ -140,6 +141,8 @@ const CartDrawer = safeLazy(() => import('./components/CartDrawer'));
 const FavoritesDrawer = safeLazy(() => import('./components/FavoritesDrawer'));
 const CompleteProfileModal = safeLazy(() => import('./components/CompleteProfileModal'), 'CompleteProfileModal');
 const PushNotificationModal = safeLazy(() => import('./components/PushNotificationModal'), 'PushNotificationModal');
+const LeadFollowUpNudge = safeLazy(() => import('./components/LeadFollowUpNudge'));
+const WorkshopParallaxShowcase = safeLazy(() => import('./components/WorkshopParallaxShowcase'), 'WorkshopParallaxShowcase');
 
 const PageLoader: React.FC = () => {
   const [visible, setVisible] = useState(false);
@@ -1752,6 +1755,20 @@ const initAnalyticsIfAllowed = () => {
   const [prefilledWidth, setPrefilledWidth] = useState("");
   const [prefilledHeight, setPrefilledHeight] = useState("");
 
+  // Zero-Quota Lead Follow-Up Nudge (Exit without buying + 2-day + 7-day in-site reminders)
+  const { activeNudge, dismissNudge, markNudgeAnswered } = useLeadFollowUpNudge({
+    activeProduct,
+    quickAddProduct,
+    cart,
+    currentPage,
+    suppressed:
+      showAbandonedNotification ||
+      showInstallPrompt ||
+      isCartOpen ||
+      isFavOpen ||
+      Boolean(currentUser?.isNewUser),
+  });
+
   latestNavContextRef.current = {
     currentPage,
     activeProduct,
@@ -3018,6 +3035,30 @@ const initAnalyticsIfAllowed = () => {
               />
             </React.Suspense>
 
+            {/* Interactive 2.5D Craft & Workshop Parallax Showcase */}
+            <React.Suspense fallback={null}>
+              <WorkshopParallaxShowcase
+                lang={lang}
+                onRequestQuote={() => {
+                  if (!currentUser) {
+                    showToast(
+                      lang === 'ar'
+                        ? 'يرجى تسجيل الدخول أولاً للتمكن من طلب عروض الأسعار ومتابعتها 🔒'
+                        : 'Fiyat teklifi talebi için lütfen önce giriş yapın 🔒',
+                      'info'
+                    );
+                    redirectGuestToLogin();
+                    return;
+                  }
+                  setIsQuoteModalOpen(true);
+                }}
+                onExploreCategory={(catId) => {
+                  setTargetCategory(catId);
+                  handlePageChange('shop');
+                }}
+              />
+            </React.Suspense>
+
             {/* New Interactive Design, Execution, & Shipping Workflow Section */}
             <React.Suspense fallback={null}>
               <ProcessWorkflow lang={lang} siteConfig={siteConfig} setPage={handlePageChange} />
@@ -3615,6 +3656,29 @@ const initAnalyticsIfAllowed = () => {
             </button>
           </div>
         </div>
+      )}
+
+      {/* Zero-Quota In-Site Lead Follow-Up Notification ("Why didn't you buy / what did you need?") */}
+      {activeNudge && !showAbandonedNotification && !showInstallPrompt && (
+        <React.Suspense fallback={null}>
+          <LeadFollowUpNudge
+            lang={lang}
+            currentUser={currentUser}
+            nudge={activeNudge}
+            onClose={dismissNudge}
+            onSubmitted={markNudgeAnswered}
+            onReopenProduct={(productId) => {
+              const found = PRODUCTS_DB.find((p) => p.id === productId);
+              dismissNudge(false);
+              if (found) {
+                handleOpenProductDetail(found);
+              } else {
+                handlePageChange('shop');
+              }
+            }}
+            showToast={showToast}
+          />
+        </React.Suspense>
       )}
 
       {/* PWA Install Promotion Banner */}

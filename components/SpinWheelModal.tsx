@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Lang, SpinWheelConfig, SpinWheelPrize, Coupon } from '../types';
 import { checkRateLimit, SPIN_WHEEL_RATE_LIMIT_CONFIG } from '../utils/rateLimiter';
 import { authFetch } from '../utils/authFetch';

@@ -16,7 +16,6 @@ import {
   saveCouponToFirestore,
   deleteCouponFromFirestore
 } from '../adminFirebaseService';
-import { DEFAULT_COUPONS } from '../src/data/defaultCoupons';
 import { PRODUCTS_DB } from '../constants';
 import { getProductDefaultImage } from '../utils/productImageHelper';
 

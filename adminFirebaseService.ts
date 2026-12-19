@@ -6,7 +6,6 @@ import {
   getDocs,
   deleteDoc,
   query,
-  where,
   writeBatch,
   orderBy,
   limit,
@@ -29,8 +28,7 @@ import {
   GoogleAuthProvider,
   signInWithPopup,
   EmailAuthProvider,
-  reauthenticateWithCredential,
-  reauthenticateWithPopup
+  reauthenticateWithCredential
 } from "firebase/auth";
 import { db, auth } from "./firebase";
 import {
@@ -60,13 +58,10 @@ import {
   SearchLogItem,
   Complaint,
   SiteConfig,
-  SystemLog,
   ContactMessage,
   Employee,
-  ApiVaultConfig,
   SubsiteSyncConfig
 } from "./types";
-import firebaseConfigFallback from "./firebase-applet-config.json";
 import { PRODUCTS_DB, INITIAL_STATIC_PRODUCTS } from "./constants";
 import { recalculateOrderSecurity } from "./utils/priceSecurity";
 import { uploadToCloudinary } from "./utils/cloudinary";
@@ -395,64 +390,7 @@ export async function saveOrderToFirestore(order: Order): Promise<void> {
 
 
 
-/**
- * Resets Firestore demo data by purging existing users and orders,
- * then re-seeding with the original default mock sets.
- */
-export async function resetFirestoreDemoData(initialUsers: User[], initialOrders: Order[]): Promise<void> {
-  try {
-    // 🔒 Strictly prohibit resetting data in production
-    const isProduction = true; // Hard lock in production
-    if (isProduction) {
-      throw new Error("🚫 [Security Alert] Database reset and demo data seeding is strictly prohibited in production!");
-    }
-    // Delete all current users
-    const usersSnap = await getDocs(collection(db, USERS_COL));
-    for (const d of usersSnap.docs) {
-      await deleteDoc(d.ref);
-    }
 
-    // Delete all current orders
-    const ordersSnap = await getDocs(collection(db, ORDERS_COL));
-    for (const d of ordersSnap.docs) {
-      await deleteDoc(d.ref);
-    }
-
-    // Re-seed default users
-    for (const u of initialUsers) {
-      await setDoc(doc(db, USERS_COL, u.id), cleanUndefined(u));
-    }
-
-    // Re-seed default orders
-    for (const o of initialOrders) {
-      await setDoc(doc(db, ORDERS_COL, o.id), cleanUndefined(o));
-    }
-  } catch (err) {
-    console.error("Error resetting Firestore demo data:", err);
-    throw err;
-  }
-}
-
-
-/**
- * Cached one-time reader for AI chat logs (converted from heavy onSnapshot limit(80) -> cached getDocs limit(25))
- */
-export function listenToChatLogs(onUpdate: (logs: any[]) => void) {
-  return createCachedAdminCollectionSubscription<any>({
-    cacheKey: CACHE_KEYS.ADMIN_CHAT_LOGS,
-    sourceLabel: 'chatLogs (limit 25)',
-    pageLabel: 'admin:chat_logs',
-    onUpdate,
-    fetcher: async () => {
-      const q = query(collection(db, "chatLogs"), orderBy("updatedAt", "desc"), limit(25));
-      const snapshot = await getDocs(q);
-      trackFirestoreRead('chatLogs (limit 25)', Math.max(1, snapshot.size), 'admin:chat_logs');
-      const list: any[] = [];
-      snapshot.forEach((docSnap) => list.push(docSnap.data()));
-      return list.sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
-    },
-  });
-}
 
 
 /**
@@ -612,11 +550,6 @@ export function getSheetsAccessToken(): string | null {
 }
 
 
-export function setSheetsAccessToken(token: string | null) {
-  sheetsAccessToken = token;
-}
-
-
 export async function signInWithGoogleForSheets(): Promise<{ user: User; accessToken: string }> {
   try {
     const provider = new GoogleAuthProvider();
@@ -768,28 +701,7 @@ export async function deleteProductFromFirestore(productId: string): Promise<voi
 }
 
 
-/**
- * Deletes all products matching a category ID from Firestore.
- */
-export async function deleteCategoryProductsFromFirestore(catId: number): Promise<number> {
-  try {
-    const q = query(collection(db, "products"), where("catId", "==", catId), limit(250));
-    const snapshot = await getDocs(q);
-    if (snapshot.empty) return 0;
-    const batch = writeBatch(db);
-    let count = 0;
-    snapshot.forEach((docSnap) => {
-      batch.delete(docSnap.ref);
-      count++;
-    });
-    await batch.commit();
-    invalidateLocalCache(CACHE_KEYS.SUPPLIER_COSTS);
-    return count;
-  } catch (error) {
-    console.error(`Error deleting products for category ${catId} from Firestore:`, error);
-    return 0;
-  }
-}
+
 
 
 /**
@@ -924,22 +836,7 @@ export async function deleteCouponFromFirestore(couponId: string): Promise<void>
 }
 
 
-/**
- * Fetches all portfolio items from Firestore with fallback to defaults
- */
-export async function getPortfolioFromFirestore(): Promise<PortfolioItem[]> {
-  try {
-    const snapshot = await getDocs(query(collection(db, PORTFOLIO_COL), limit(100)));
-    const items: PortfolioItem[] = [];
-    snapshot.forEach((docSnap) => {
-      items.push(docSnap.data() as PortfolioItem);
-    });
-    return items;
-  } catch (error) {
-    console.error("Error fetching portfolio from Firestore:", error);
-    return [];
-  }
-}
+
 
 
 /**
@@ -1276,145 +1173,7 @@ export async function deleteEmployeeFromFirestore(id: string): Promise<void> {
 }
 
 
-/**
- * Fetches system logs from Firestore (Admin only, bounded to 30)
- */
-export async function getSystemLogsFromFirestore(): Promise<SystemLog[]> {
-  if (isFirestoreQuotaExhaustedNow()) {
-    return readStaleLocalCache<SystemLog[]>(CACHE_KEYS.ADMIN_SYSTEM_LOGS) || [];
-  }
-  try {
-    const snapshot = await getDocs(query(collection(db, SYSTEM_LOGS_COL), orderBy("timestamp", "desc"), limit(30)));
-    trackFirestoreRead('system_logs (limit 30)', Math.max(1, snapshot.size), 'admin:system_logs');
-    const list: SystemLog[] = [];
-    snapshot.forEach((docSnap) => {
-      list.push(docSnap.data() as SystemLog);
-    });
-    return list.sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
-  } catch (error) {
-    if (isFirestoreQuotaError(error)) {
-      warnFirestoreQuotaOnce('system-logs');
-    } else {
-      console.warn("Error getting system logs from Firestore, fallback to local:", error);
-    }
-    try {
-      const localLogsRaw = localStorage.getItem('alaa_system_logs') || '[]';
-      return JSON.parse(localLogsRaw);
-    } catch (_) {
-      return [];
-    }
-  }
-}
 
-
-/**
- * Cached one-time reader for system error logs (converted from onSnapshot limit(80) -> cached getDocs limit(30))
- */
-export function listenToSystemLogs(onUpdate: (logs: SystemLog[]) => void) {
-  const localFallback = (): SystemLog[] => {
-    try {
-      return JSON.parse(localStorage.getItem('alaa_system_logs') || '[]');
-    } catch (_) {
-      return [];
-    }
-  };
-  return createCachedAdminCollectionSubscription<SystemLog>({
-    cacheKey: CACHE_KEYS.ADMIN_SYSTEM_LOGS,
-    sourceLabel: 'system_logs (limit 30)',
-    pageLabel: 'admin:system_logs',
-    onUpdate,
-    fallback: localFallback,
-    fetcher: async () => {
-      const q = query(collection(db, SYSTEM_LOGS_COL), orderBy("timestamp", "desc"), limit(30));
-      const snapshot = await getDocs(q);
-      trackFirestoreRead('system_logs (limit 30)', Math.max(1, snapshot.size), 'admin:system_logs');
-      const list: SystemLog[] = [];
-      snapshot.forEach((docSnap) => list.push(docSnap.data() as SystemLog));
-      list.sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
-      return list.length > 0 ? list : localFallback();
-    },
-  });
-}
-
-
-/**
- * Marks a system error log as resolved and invalidates cache immediately
- */
-export async function resolveSystemLogInFirestore(logId: string, resolved: boolean = true): Promise<void> {
-  try {
-    const logRef = doc(db, SYSTEM_LOGS_COL, logId);
-    await setDoc(logRef, { resolved }, { merge: true });
-    dispatchCacheInvalidated(CACHE_KEYS.ADMIN_SYSTEM_LOGS);
-    
-    // Update local storage too
-    try {
-      const localLogsRaw = localStorage.getItem('alaa_system_logs') || '[]';
-      const localLogs: SystemLog[] = JSON.parse(localLogsRaw);
-      const updated = localLogs.map(l => l.id === logId ? { ...l, resolved } : l);
-      localStorage.setItem('alaa_system_logs', JSON.stringify(updated));
-    } catch (_) {}
-  } catch (error) {
-    console.error("Error resolving system log:", error);
-    throw error;
-  }
-}
-
-
-/**
- * Deletes a system error log and invalidates cache immediately
- */
-export async function deleteSystemLogFromFirestore(logId: string): Promise<void> {
-  try {
-    const logRef = doc(db, SYSTEM_LOGS_COL, logId);
-    await deleteDoc(logRef);
-    dispatchCacheInvalidated(CACHE_KEYS.ADMIN_SYSTEM_LOGS);
-    
-    // Delete from local storage
-    try {
-      const localLogsRaw = localStorage.getItem('alaa_system_logs') || '[]';
-      const localLogs: SystemLog[] = JSON.parse(localLogsRaw);
-      const updated = localLogs.filter(l => l.id !== logId);
-      localStorage.setItem('alaa_system_logs', JSON.stringify(updated));
-    } catch (_) {}
-  } catch (error) {
-    console.error("Error deleting system log:", error);
-    throw error;
-  }
-}
-
-
-/**
- * Purges all resolved system logs (Admin cleanup)
- */
-export async function clearResolvedSystemLogs(): Promise<number> {
-  try {
-    const snapshot = await getDocs(query(collection(db, SYSTEM_LOGS_COL), where("resolved", "==", true), limit(100)));
-    trackFirestoreRead('system_logs (clear resolved)', Math.max(1, snapshot.size), 'admin:system_logs');
-    const batch = writeBatch(db);
-    let count = 0;
-    snapshot.forEach((docSnap) => {
-      batch.delete(docSnap.ref);
-      count++;
-    });
-    if (count > 0) {
-      await batch.commit();
-      dispatchCacheInvalidated(CACHE_KEYS.ADMIN_SYSTEM_LOGS);
-    }
-    
-    // Clean local storage
-    try {
-      const localLogsRaw = localStorage.getItem('alaa_system_logs') || '[]';
-      const localLogs: SystemLog[] = JSON.parse(localLogsRaw);
-      const updated = localLogs.filter(l => !l.resolved);
-      localStorage.setItem('alaa_system_logs', JSON.stringify(updated));
-    } catch (_) {}
-    
-    return count;
-  } catch (error) {
-    console.error("Error clearing resolved system logs:", error);
-    return 0;
-  }
-}
 
 
 /**
@@ -1542,26 +1301,7 @@ export async function saveAdminNotificationState(uid: string, readIds: string[])
 }
 
 
-/**
- * Save or update contact message
- */
-export async function saveContactMessageToFirestore(msg: ContactMessage): Promise<void> {
-  try {
-    const docRef = doc(db, CONTACT_MESSAGES_COL, msg.id);
-    await setDoc(docRef, cleanUndefined(msg), { merge: true });
-    
-    try {
-      const local: ContactMessage[] = JSON.parse(localStorage.getItem('alaa_contact_messages') || '[]');
-      const index = local.findIndex(m => m.id === msg.id);
-      if (index >= 0) local[index] = msg;
-      else local.unshift(msg);
-      localStorage.setItem('alaa_contact_messages', JSON.stringify(local.slice(0, 100)));
-    } catch (_) {}
-  } catch (err) {
-    console.error("Error saving contact message:", err);
-    throw err;
-  }
-}
+
 
 
 /**
@@ -1610,306 +1350,7 @@ export async function fetchFullFirestoreBackup(): Promise<Record<string, any>> {
 }
 
 
-export const API_VAULT_DOC = 'api_vault';
 
-
-export const DEFAULT_API_VAULT_CONFIG: ApiVaultConfig = {
-  lastUpdated: new Date().toISOString(),
-  updatedBy: 'system',
-  googleMaps: {
-    apiKey: (import.meta as any).env?.VITE_GOOGLE_MAPS_PLATFORM_API_KEY || (typeof localStorage !== 'undefined' ? localStorage.getItem('alaa_maps_api_key') : '') || '',
-    enabled: true
-  },
-  vapiVoice: {
-    enabled: true,
-    publicKey: (import.meta as any).env?.VITE_VAPI_PUBLIC_KEY || (typeof localStorage !== 'undefined' ? localStorage.getItem('alaa_vapi_public_key') : '') || '',
-    assistantId: (import.meta as any).env?.VITE_VAPI_ASSISTANT_ID || (typeof localStorage !== 'undefined' ? localStorage.getItem('alaa_vapi_assistant_id') : '') || '',
-    language: 'ar'
-  },
-  firebase: {
-    projectId: firebaseConfigFallback.projectId || (import.meta as any).env?.VITE_FIREBASE_PROJECT_ID || 'alaa-reklam',
-    apiKey: firebaseConfigFallback.apiKey || (import.meta as any).env?.VITE_FIREBASE_API_KEY || '',
-    appId: firebaseConfigFallback.appId || (import.meta as any).env?.VITE_FIREBASE_APP_ID || '',
-    authDomain: firebaseConfigFallback.authDomain || (import.meta as any).env?.VITE_FIREBASE_AUTH_DOMAIN || 'alaa-reklam.firebaseapp.com',
-    storageBucket: firebaseConfigFallback.storageBucket || (import.meta as any).env?.VITE_FIREBASE_STORAGE_BUCKET || 'alaa-reklam.firebasestorage.app',
-    messagingSenderId: firebaseConfigFallback.messagingSenderId || (import.meta as any).env?.VITE_FIREBASE_MESSAGING_SENDER_ID || '483590776479',
-    measurementId: firebaseConfigFallback.measurementId || (import.meta as any).env?.VITE_GA_MEASUREMENT_ID || 'G-LBQTBMWCYB',
-    oAuthClientId: firebaseConfigFallback.oAuthClientId || ''
-  },
-  cloudinary: {
-    cloudName: (import.meta as any).env?.VITE_CLOUDINARY_CLOUD_NAME || (import.meta as any).env?.CLOUDINARY_CLOUD_NAME || '',
-    apiKey: (import.meta as any).env?.VITE_CLOUDINARY_API_KEY || (import.meta as any).env?.CLOUDINARY_API_KEY || '',
-    enabled: true
-  },
-  analytics: {
-    fbPixelId: (import.meta as any).env?.VITE_FB_PIXEL_ID || (typeof localStorage !== 'undefined' ? localStorage.getItem('alaa_fb_pixel_id') : '') || '747737368239632',
-    gaMeasurementId: (import.meta as any).env?.VITE_GA_MEASUREMENT_ID || firebaseConfigFallback.measurementId || 'G-LBQTBMWCYB',
-    enabled: true
-  }
-};
-
-
-export async function getApiVaultFromFirestore(): Promise<ApiVaultConfig> {
-  try {
-    // 1. Primary source: settings/public_keys
-    const pubRef = doc(db, 'settings', 'public_keys');
-    const pubSnap = await getDoc(pubRef);
-    if (pubSnap.exists()) {
-      const pData = pubSnap.data() as any;
-      return {
-        ...DEFAULT_API_VAULT_CONFIG,
-        googleMaps: {
-          apiKey: pData.VITE_GOOGLE_MAPS_PLATFORM_API_KEY || pData.googleMaps?.apiKey || DEFAULT_API_VAULT_CONFIG.googleMaps.apiKey,
-          enabled: true
-        },
-        vapiVoice: {
-          ...DEFAULT_API_VAULT_CONFIG.vapiVoice,
-          publicKey: pData.VITE_VAPI_PUBLIC_KEY || pData.vapiVoice?.publicKey || DEFAULT_API_VAULT_CONFIG.vapiVoice.publicKey,
-          assistantId: pData.VITE_VAPI_ASSISTANT_ID || pData.vapiVoice?.assistantId || DEFAULT_API_VAULT_CONFIG.vapiVoice.assistantId,
-        },
-        firebase: {
-          ...DEFAULT_API_VAULT_CONFIG.firebase,
-          apiKey: pData.VITE_FIREBASE_API_KEY || DEFAULT_API_VAULT_CONFIG.firebase.apiKey,
-          projectId: pData.VITE_FIREBASE_PROJECT_ID || DEFAULT_API_VAULT_CONFIG.firebase.projectId,
-          authDomain: pData.VITE_FIREBASE_AUTH_DOMAIN || DEFAULT_API_VAULT_CONFIG.firebase.authDomain,
-          storageBucket: pData.VITE_FIREBASE_STORAGE_BUCKET || DEFAULT_API_VAULT_CONFIG.firebase.storageBucket,
-          messagingSenderId: pData.VITE_FIREBASE_MESSAGING_SENDER_ID || DEFAULT_API_VAULT_CONFIG.firebase.messagingSenderId,
-          appId: pData.VITE_FIREBASE_APP_ID || DEFAULT_API_VAULT_CONFIG.firebase.appId,
-          measurementId: pData.VITE_FIREBASE_MEASUREMENT_ID || DEFAULT_API_VAULT_CONFIG.firebase.measurementId,
-        },
-        cloudinary: {
-          cloudName: pData.CLOUDINARY_CLOUD_NAME || pData.VITE_CLOUDINARY_CLOUD_NAME || DEFAULT_API_VAULT_CONFIG.cloudinary.cloudName,
-          apiKey: pData.CLOUDINARY_API_KEY || pData.VITE_CLOUDINARY_API_KEY || DEFAULT_API_VAULT_CONFIG.cloudinary.apiKey,
-          enabled: true
-        },
-        analytics: {
-          fbPixelId: pData.VITE_FB_PIXEL_ID || DEFAULT_API_VAULT_CONFIG.analytics.fbPixelId,
-          gaMeasurementId: pData.VITE_GA_MEASUREMENT_ID || DEFAULT_API_VAULT_CONFIG.analytics.gaMeasurementId,
-          enabled: true
-        },
-        lastUpdated: pData.lastUpdated,
-        updatedBy: pData.updatedBy
-      };
-    }
-  } catch (err) {
-    console.warn("Could not fetch API vault from Firestore, using defaults/cached:", err);
-  }
-  
-  try {
-    const cached = localStorage.getItem('alaa_public_vault');
-    if (cached) return JSON.parse(cached);
-  } catch (_) {}
-  
-  return DEFAULT_API_VAULT_CONFIG;
-}
-
-
-export async function saveApiVaultToFirestore(vault: ApiVaultConfig): Promise<void> {
-  try {
-    const cleanPublicVault: ApiVaultConfig = {
-      lastUpdated: new Date().toISOString(),
-      updatedBy: auth.currentUser?.email || 'admin',
-      googleMaps: {
-        apiKey: vault.googleMaps?.apiKey || '',
-        enabled: vault.googleMaps?.enabled ?? true
-      },
-      vapiVoice: {
-        enabled: vault.vapiVoice?.enabled ?? true,
-        publicKey: vault.vapiVoice?.publicKey || '',
-        assistantId: vault.vapiVoice?.assistantId || '',
-        language: vault.vapiVoice?.language || 'ar'
-      },
-      firebase: {
-        projectId: vault.firebase?.projectId || '',
-        apiKey: vault.firebase?.apiKey || '',
-        appId: vault.firebase?.appId || '',
-        authDomain: vault.firebase?.authDomain || '',
-        storageBucket: vault.firebase?.storageBucket || '',
-        messagingSenderId: vault.firebase?.messagingSenderId || '',
-        measurementId: vault.firebase?.measurementId || '',
-        oAuthClientId: vault.firebase?.oAuthClientId || ''
-      },
-      cloudinary: {
-        cloudName: vault.cloudinary?.cloudName || '',
-        apiKey: vault.cloudinary?.apiKey || '',
-        enabled: vault.cloudinary?.enabled ?? true
-      },
-      analytics: {
-        fbPixelId: vault.analytics?.fbPixelId || '',
-        gaMeasurementId: vault.analytics?.gaMeasurementId || '',
-        enabled: vault.analytics?.enabled ?? true
-      }
-    };
-
-    // Save to settings/public_keys
-    const pubRef = doc(db, 'settings', 'public_keys');
-    await setDoc(pubRef, cleanUndefined({
-      VITE_GOOGLE_MAPS_PLATFORM_API_KEY: cleanPublicVault.googleMaps.apiKey,
-      VITE_VAPI_PUBLIC_KEY: cleanPublicVault.vapiVoice.publicKey,
-      VITE_VAPI_ASSISTANT_ID: cleanPublicVault.vapiVoice.assistantId,
-      VITE_FB_PIXEL_ID: cleanPublicVault.analytics.fbPixelId,
-      VITE_GA_MEASUREMENT_ID: cleanPublicVault.analytics.gaMeasurementId,
-      CLOUDINARY_CLOUD_NAME: cleanPublicVault.cloudinary.cloudName,
-      CLOUDINARY_API_KEY: cleanPublicVault.cloudinary.apiKey,
-      VITE_CLOUDINARY_CLOUD_NAME: cleanPublicVault.cloudinary.cloudName,
-      VITE_CLOUDINARY_API_KEY: cleanPublicVault.cloudinary.apiKey,
-      VITE_FIREBASE_API_KEY: cleanPublicVault.firebase.apiKey,
-      VITE_FIREBASE_PROJECT_ID: cleanPublicVault.firebase.projectId,
-      VITE_FIREBASE_AUTH_DOMAIN: cleanPublicVault.firebase.authDomain,
-      VITE_FIREBASE_STORAGE_BUCKET: cleanPublicVault.firebase.storageBucket,
-      VITE_FIREBASE_MESSAGING_SENDER_ID: cleanPublicVault.firebase.messagingSenderId,
-      VITE_FIREBASE_APP_ID: cleanPublicVault.firebase.appId,
-      VITE_FIREBASE_MEASUREMENT_ID: cleanPublicVault.firebase.measurementId,
-      lastUpdated: cleanPublicVault.lastUpdated,
-      updatedBy: cleanPublicVault.updatedBy
-    }), { merge: true });
-
-    // Save only public values locally
-    try {
-      localStorage.setItem('alaa_public_vault', JSON.stringify(cleanPublicVault));
-      localStorage.removeItem('alaa_api_vault'); // remove old un-sanitized cache
-      localStorage.removeItem('alaa_saas_secret_key');
-      localStorage.removeItem('SAAS_SECRET_KEY');
-      localStorage.removeItem('alaa_resend_api_key');
-      localStorage.removeItem('alaa_gemini_api_key');
-      localStorage.removeItem('alaa_cloudinary_api_secret');
-
-      if (cleanPublicVault.vapiVoice?.publicKey) {
-        localStorage.setItem('VITE_VAPI_PUBLIC_KEY', cleanPublicVault.vapiVoice.publicKey);
-        localStorage.setItem('alaa_vapi_public_key', cleanPublicVault.vapiVoice.publicKey);
-      }
-      if (cleanPublicVault.vapiVoice?.assistantId) {
-        localStorage.setItem('VITE_VAPI_ASSISTANT_ID', cleanPublicVault.vapiVoice.assistantId);
-        localStorage.setItem('alaa_vapi_assistant_id', cleanPublicVault.vapiVoice.assistantId);
-      }
-      if (cleanPublicVault.googleMaps?.apiKey) {
-        localStorage.setItem('alaa_maps_api_key', cleanPublicVault.googleMaps.apiKey);
-        localStorage.setItem('VITE_GOOGLE_MAPS_PLATFORM_API_KEY', cleanPublicVault.googleMaps.apiKey);
-      }
-      if (cleanPublicVault.analytics?.fbPixelId) {
-        localStorage.setItem('alaa_fb_pixel_id', cleanPublicVault.analytics.fbPixelId);
-        localStorage.setItem('VITE_FB_PIXEL_ID', cleanPublicVault.analytics.fbPixelId);
-      }
-      
-      window.dispatchEvent(new CustomEvent('alaa-api-vault-updated', { detail: cleanPublicVault }));
-      window.dispatchEvent(new CustomEvent('alaa-system-settings-updated', { 
-        detail: {
-          vapiVoice: cleanPublicVault.vapiVoice,
-          analytics: cleanPublicVault.analytics
-        } 
-      }));
-    } catch (_) {}
-  } catch (error) {
-    console.error("Error saving API vault to Firestore:", error);
-    throw error;
-  }
-}
-
-
-/**
- * Cached one-time reader for public API vault keys (converted from onSnapshot to cached getDoc with 60-min TTL).
- */
-export function listenToApiVault(callback: (vault: ApiVaultConfig) => void) {
-  let active = true;
-
-  const readFallback = (): ApiVaultConfig => {
-    const stale = readStaleLocalCache<ApiVaultConfig>(CACHE_KEYS.PUBLIC_API_VAULT);
-    if (stale) return { ...DEFAULT_API_VAULT_CONFIG, ...stale };
-    try {
-      const raw = localStorage.getItem('alaa_public_vault');
-      return raw ? { ...DEFAULT_API_VAULT_CONFIG, ...JSON.parse(raw) } : DEFAULT_API_VAULT_CONFIG;
-    } catch {
-      return DEFAULT_API_VAULT_CONFIG;
-    }
-  };
-
-  const load = async (forceRefresh = false) => {
-    const freshCached = readLocalCache<ApiVaultConfig>(
-      CACHE_KEYS.PUBLIC_API_VAULT,
-      CACHE_TTL_MS.SUPPLIER_COSTS,
-      forceRefresh
-    );
-    if (freshCached) {
-      if (active) callback(freshCached);
-      return;
-    }
-    if (isFirestoreQuotaExhaustedNow()) {
-      if (active) callback(readFallback());
-      return;
-    }
-    try {
-      const docRef = doc(db, 'settings', 'public_keys');
-      const docSnap = await getDoc(docRef);
-      trackFirestoreRead('settings/public_keys (cached getDoc)', 1, 'admin:settings');
-      if (docSnap.exists()) {
-        const pData = docSnap.data() as any;
-        const merged: ApiVaultConfig = {
-          ...DEFAULT_API_VAULT_CONFIG,
-          googleMaps: {
-            apiKey: pData.VITE_GOOGLE_MAPS_PLATFORM_API_KEY || DEFAULT_API_VAULT_CONFIG.googleMaps.apiKey,
-            enabled: true
-          },
-          vapiVoice: {
-            ...DEFAULT_API_VAULT_CONFIG.vapiVoice,
-            publicKey: pData.VITE_VAPI_PUBLIC_KEY || DEFAULT_API_VAULT_CONFIG.vapiVoice.publicKey,
-            assistantId: pData.VITE_VAPI_ASSISTANT_ID || DEFAULT_API_VAULT_CONFIG.vapiVoice.assistantId,
-          },
-          firebase: {
-            ...DEFAULT_API_VAULT_CONFIG.firebase,
-            apiKey: pData.VITE_FIREBASE_API_KEY || DEFAULT_API_VAULT_CONFIG.firebase.apiKey,
-            projectId: pData.VITE_FIREBASE_PROJECT_ID || DEFAULT_API_VAULT_CONFIG.firebase.projectId,
-            authDomain: pData.VITE_FIREBASE_AUTH_DOMAIN || DEFAULT_API_VAULT_CONFIG.firebase.authDomain,
-            storageBucket: pData.VITE_FIREBASE_STORAGE_BUCKET || DEFAULT_API_VAULT_CONFIG.firebase.storageBucket,
-            messagingSenderId: pData.VITE_FIREBASE_MESSAGING_SENDER_ID || DEFAULT_API_VAULT_CONFIG.firebase.messagingSenderId,
-            appId: pData.VITE_FIREBASE_APP_ID || DEFAULT_API_VAULT_CONFIG.firebase.appId,
-            measurementId: pData.VITE_FIREBASE_MEASUREMENT_ID || DEFAULT_API_VAULT_CONFIG.firebase.measurementId,
-          },
-          cloudinary: {
-            cloudName: pData.CLOUDINARY_CLOUD_NAME || pData.VITE_CLOUDINARY_CLOUD_NAME || DEFAULT_API_VAULT_CONFIG.cloudinary.cloudName,
-            apiKey: pData.CLOUDINARY_API_KEY || pData.VITE_CLOUDINARY_API_KEY || DEFAULT_API_VAULT_CONFIG.cloudinary.apiKey,
-            enabled: true
-          },
-          analytics: {
-            fbPixelId: pData.VITE_FB_PIXEL_ID || DEFAULT_API_VAULT_CONFIG.analytics.fbPixelId,
-            gaMeasurementId: pData.VITE_GA_MEASUREMENT_ID || DEFAULT_API_VAULT_CONFIG.analytics.gaMeasurementId,
-            enabled: true
-          },
-          lastUpdated: pData.lastUpdated,
-          updatedBy: pData.updatedBy
-        };
-        writeLocalCache(CACHE_KEYS.PUBLIC_API_VAULT, merged);
-        try {
-          localStorage.setItem('alaa_public_vault', JSON.stringify(merged));
-        } catch (_) {}
-        if (active) callback(merged);
-      } else {
-        if (active) callback(DEFAULT_API_VAULT_CONFIG);
-      }
-    } catch (error) {
-      if (isFirestoreQuotaError(error)) {
-        warnFirestoreQuotaOnce('api-vault');
-      } else {
-        console.warn("Error fetching API vault:", error);
-      }
-      if (active) callback(readFallback());
-    }
-  };
-
-  void load(false);
-
-  const handleForceRefresh = () => {
-    void load(true);
-  };
-  if (typeof window !== 'undefined') {
-    window.addEventListener('alaa-admin-force-refresh', handleForceRefresh);
-  }
-  return () => {
-    active = false;
-    if (typeof window !== 'undefined') {
-      window.removeEventListener('alaa-admin-force-refresh', handleForceRefresh);
-    }
-  };
-}
 
 
 // -------------------------------------------------------------

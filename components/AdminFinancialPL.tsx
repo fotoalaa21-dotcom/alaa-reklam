@@ -9,9 +9,7 @@ import {
   YAxis, 
   CartesianGrid, 
   Tooltip, 
-  Legend, 
-  AreaChart, 
-  Area 
+  Legend 
 } from 'recharts';
 
 interface AdminFinancialPLProps {

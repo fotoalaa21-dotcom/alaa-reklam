@@ -9,7 +9,6 @@ import {
   SiteFAQItem,
   Product,
   PortfolioItem,
-  RecommendationsControlConfig,
 } from '../types';
 import {
   getSiteConfigFromFirestore,
@@ -201,7 +200,6 @@ const ImageReplacer: React.FC<ImageReplacerProps> = ({
 export const AdminHomePageCMS: React.FC<AdminHomePageCMSProps> = ({ lang, products: passedProducts }) => {
   // Single-language editing mode strictly synced with the active site language
   const isTr = lang === 'tr';
-  const isAr = !isTr;
 
   const [storeProducts, setStoreProducts] = useState<Product[]>(() =>
     passedProducts && passedProducts.length > 0 ? passedProducts : PRODUCTS_DB

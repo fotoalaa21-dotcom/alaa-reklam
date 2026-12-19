@@ -877,7 +877,6 @@ export const PRODUCT_EXACT_PHOTOS_BY_ID: Record<string, string> = {
 };
 
 // Zero shared category fallback images! Every unphotographed product displays the clean "بانتظار رفع صورة المنتج" placeholder so the owner can see at a glance which exact products have their real 1-to-1 photo and which still need to be generated.
-const CATEGORY_STUDIO_FALLBACK_IMAGES: Record<number, string> = {};
 
 /**
  * Resolves a dedicated per-variant photograph for parent SERIES products whose variants are

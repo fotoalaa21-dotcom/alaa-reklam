@@ -1,19 +1,6 @@
 import * as THREE from 'three';
 
-export interface SkinTonePreset {
-  id: string;
-  labelAr: string;
-  labelTr: string;
-  hex: string;
-}
 
-export const SKIN_TONE_PRESETS: SkinTonePreset[] = [
-  { id: 'fair_porcelain', labelAr: 'فاتح ناعم (مثل الصورة)', labelTr: 'Porselen Açık Ten', hex: '#f5d6c3' },
-  { id: 'fair', labelAr: 'فاتح طبيعي', labelTr: 'Açık Ten', hex: '#f2ceb6' },
-  { id: 'olive', labelAr: 'حنطي دافئ', labelTr: 'Buğday Ten', hex: '#e5b894' },
-  { id: 'tan', labelAr: 'أسمر متوسط', labelTr: 'Esmer Ten', hex: '#cf9b74' },
-  { id: 'bronze', labelAr: 'برونزي', labelTr: 'Bronz Ten', hex: '#a87450' },
-];
 
 export const HAIR_COLOR_PRESETS: { id: string; labelAr: string; labelTr: string; hex: string }[] = [
   { id: 'jet_black', labelAr: 'أسود داكن لامع', labelTr: 'Gece Siyahı', hex: '#141110' },
@@ -23,12 +10,7 @@ export const HAIR_COLOR_PRESETS: { id: string; labelAr: string; labelTr: string;
   { id: 'auburn', labelAr: 'خمري', labelTr: 'Kızıl Kahve', hex: '#6e2222' },
 ];
 
-export const LIP_COLOR_PRESETS: { id: string; labelAr: string; labelTr: string; hex: string }[] = [
-  { id: 'classic_red', labelAr: 'أحمر كلاسيكي (مثل الصورة)', labelTr: 'Klasik Kırmızı', hex: '#d91b26' },
-  { id: 'rose_pink', labelAr: 'وردي ناعم', labelTr: 'Gül Kurusu', hex: '#d45776' },
-  { id: 'natural_nude', labelAr: 'طبيعي هادئ', labelTr: 'Doğal Nude', hex: '#c47a6c' },
-  { id: 'berry', labelAr: 'عنابي داكن', labelTr: 'Bordo', hex: '#8f1d35' },
-];
+
 
 export type AvatarHairStyle = 'bun' | 'down';
 export type AvatarOutfitStyle = 'dress' | 'casual' | 'formal';
@@ -281,46 +263,6 @@ export function processUploadedAvatarPhoto(file: File): Promise<ProcessedAvatarP
           outfitPhotoUrl,
           fullPhotoUrl,
           sampledSkinHex,
-          sampledOutfitHex,
-        });
-      };
-      img.src = String(reader.result || '');
-    };
-    reader.readAsDataURL(file);
-  });
-}
-
-// Backward-compatible helper that returns just the facePhotoUrl
-export async function processUploadedFacePhoto(file: File): Promise<string> {
-  const res = await processUploadedAvatarPhoto(file);
-  return res.facePhotoUrl;
-}
-
-// Dedicated outfit photo uploader: extracts a clean 256x256 fabric/clothes texture from any uploaded outfit photo
-export function processUploadedOutfitPhoto(
-  file: File
-): Promise<{ outfitPhotoUrl: string; sampledOutfitHex: string }> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = () => reject(new Error('Failed to read outfit image'));
-    reader.onload = () => {
-      const img = new Image();
-      img.onerror = () => reject(new Error('Invalid outfit image'));
-      img.onload = () => {
-        const outSize = 256;
-        const canvas = document.createElement('canvas');
-        canvas.width = outSize;
-        canvas.height = outSize;
-        const ctx = canvas.getContext('2d')!;
-        // Crop center 55% of the image so background edges are excluded
-        const sx = img.width * 0.225;
-        const sy = img.height * 0.2;
-        const sw = img.width * 0.55;
-        const sh = img.height * 0.6;
-        ctx.drawImage(img, sx, sy, sw, sh, 0, 0, outSize, outSize);
-        const sampledOutfitHex = sampleAverageCanvasColorHex(canvas, '#949599');
-        resolve({
-          outfitPhotoUrl: canvas.toDataURL('image/png'),
           sampledOutfitHex,
         });
       };

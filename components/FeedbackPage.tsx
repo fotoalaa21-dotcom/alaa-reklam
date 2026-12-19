@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { doc, getDoc, setDoc, getDocs, collection, query, limit } from 'firebase/firestore';
+import { doc, getDoc, getDocs, collection, query, limit } from 'firebase/firestore';
 import { db } from '../firebase';
 import { Order, Lang } from '../types';
 import { addProductReview } from '../ratings';

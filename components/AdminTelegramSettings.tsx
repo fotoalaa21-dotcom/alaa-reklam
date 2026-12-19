@@ -1,6 +1,6 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import { Lang } from '../types';
-import { auth } from '../firebase';
+import { getFreshAuthToken } from '../utils/authFetch';
 
 interface AdminTelegramSettingsProps {
   lang: Lang;
@@ -100,7 +100,7 @@ export const AdminTelegramSettings: React.FC<AdminTelegramSettingsProps> = ({ la
   const [addingStaff, setAddingStaff] = useState(false);
 
   const getTokenHeader = async () => {
-    const token = await auth.currentUser?.getIdToken();
+    const token = await getFreshAuthToken();
     if (!token) {
       throw new Error(isAr ? 'يرجى تسجيل الدخول كمدير عام أولاً.' : 'Lütfen önce Süper Yönetici olarak giriş yapın.');
     }

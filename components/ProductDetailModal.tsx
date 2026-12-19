@@ -1,13 +1,10 @@
 
 import React, { useState, useEffect, useRef } from 'react';
-import { Lang, Product, Variant, CartItem, SmartCalcResult, User } from '../types';
+import { Lang, Product, Variant, CartItem, User } from '../types';
 import SmartCalculator from './SmartCalculator';
-import { LogoVisualizer } from './LogoVisualizer';
 import { getProductRatingData, addProductReview } from '../ratings';
-import { saveUserToFirestore, submitManagerQuestion } from '../firebaseService';
-import { PRODUCTS_DB } from '../constants';
+import { submitManagerQuestion } from '../firebaseService';
 import { trackUserBehavior } from '../recommendationEngine';
-import ComplementaryProductsWidget from './ComplementaryProductsWidget';
 import DpiCheckerBadge from './DpiCheckerBadge';
 import { motion } from 'motion/react';
 import SEOHelmet from './SEOHelmet';
@@ -17,7 +14,7 @@ import {
   ALLOWED_ATTACHMENT_IMAGE_ACCEPT,
   validateClientAttachmentFile,
 } from '../utils/uploadAndCheckoutValidation';
-import { t, getProductName, getProductDesc, getCategoryName } from '../src/utils/translations';
+import { getProductName } from '../src/utils/translations';
 import { parseProductDevNotesDirectives } from '../utils/productDevNotesEngine';
 import { 
   getProductMaterial, 
@@ -379,21 +376,6 @@ const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
   };
   const fallbackProductPrice = DEFAULT_PRICES[product.id] || 350;
   const activePrice = selectedVariant?.price || product.price || fallbackProductPrice;
-
-  // Design service fee calculation (Category default or custom product design fee)
-  const getDesignFee = (catId?: number, customFee?: number) => {
-    if (customFee !== undefined && customFee > 0) return customFee;
-    switch (catId) {
-      case 9: return 150; // Kartvizit
-      case 10: return 150; // Etiket & Magnet
-      case 8: return 250; // Broşür & El İlanı
-      case 11: return 200; // Kurumsal Baskı / Antetli / Zarf / Makbuz
-      case 14: return 350; // Ambalaj / Kutu / Çanta / Dosya
-      case 2:
-      case 3: return 400; // Tabela & Dijital Baskı
-      default: return 150;
-    }
-  };
 
   const calculatedDesignFee = product.designFee || selectedVariant?.designFee || PROFESSIONAL_DESIGN_FEE;
   const activeDesignFee = designOption === 'request_service' ? calculatedDesignFee : 0;

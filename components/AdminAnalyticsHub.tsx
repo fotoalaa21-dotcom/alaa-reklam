@@ -1,18 +1,5 @@
 import React, { useMemo } from 'react';
 import { Lang, Order, User, Product, SearchLogItem } from '../types';
-import { 
-  ResponsiveContainer, 
-  BarChart, 
-  Bar, 
-  XAxis, 
-  YAxis, 
-  CartesianGrid, 
-  Tooltip, 
-  PieChart, 
-  Pie, 
-  Cell, 
-  Legend 
-} from 'recharts';
 
 interface AdminAnalyticsHubProps {
   lang: Lang;
@@ -21,8 +8,6 @@ interface AdminAnalyticsHubProps {
   products: Product[];
   searchLogs: SearchLogItem[];
 }
-
-const COLORS = ['#3b82f6', '#10b981', '#f59e0b', '#8b5cf6', '#ec4899', '#06b6d4'];
 
 export const AdminAnalyticsHub: React.FC<AdminAnalyticsHubProps> = ({ 
   lang, 
@@ -107,21 +92,6 @@ export const AdminAnalyticsHub: React.FC<AdminAnalyticsHubProps> = ({
       deliveryRate
     };
   }, [orders]);
-
-  // Category Distribution for Pie Chart
-  const categoryData = useMemo(() => {
-    const catMap: { [cat: string]: number } = {};
-    orders.forEach(o => {
-      o.items?.forEach(i => {
-        const cat = (i as any).category || (isAr ? 'مطبوعات عامة' : 'Genel Baskı');
-        const itemRev = Number((i as any).totalPrice || (i.price ? i.price * (i.quantity || 1) : 0));
-        catMap[cat] = (catMap[cat] || 0) + itemRev;
-      });
-    });
-
-    const result = Object.entries(catMap).map(([name, value]) => ({ name, value }));
-    return result.length > 0 ? result.slice(0, 5) : [];
-  }, [orders, isAr]);
 
   return (
     <div className="space-y-6 font-sans text-start pb-12">

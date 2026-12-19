@@ -1,12 +1,10 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Lang, ChatMessage, Product } from '../types';
 import { PRODUCTS_DB, CONTACT_INFO } from '../constants';
-import { useSiteConfig } from '../SiteConfigContext';
-import { getEnabledValidBankAccounts } from '../utils/paymentSecurity';
 import { Button } from './ui/button';
 import { Badge } from './ui/badge';
-import { Card } from './ui/card';
 import { getProductDefaultImage } from '../utils/productImageHelper';
+import { extractBudgetFromText, recommendProductsByBudget } from '../utils/budgetRecommender';
 
 interface AIChatProps {
   lang: Lang;
@@ -27,7 +25,6 @@ export const AIChat: React.FC<AIChatProps> = ({
   onAddToFavorites,
   onSelectProduct
 }) => {
-  const { siteConfig } = useSiteConfig();
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   const showToast = (msg: string) => {
@@ -169,7 +166,99 @@ export const AIChat: React.FC<AIChatProps> = ({
     return { cleanText: rawText, parsedOptions };
   };
 
+  const buildLocalSimulatorReply = (userQuery: string): { text: string; options: { text: string; query: string }[] } | null => {
+    const q = userQuery.trim();
+    const qLower = q.toLowerCase();
+    const detectedBudget = extractBudgetFromText(q);
+    const isFollowUpOrBudgetIntent =
+      Boolean(detectedBudget) ||
+      qLower.includes('متابعة بخصوص منتج') ||
+      qLower.includes('ميزاني') ||
+      qLower.includes('أرخص') ||
+      qLower.includes('ارخص') ||
+      qLower.includes('بديل') ||
+      qLower.includes('ما عجبني') ||
+      qLower.includes('ماعجبني') ||
+      qLower.includes('أعلى من') ||
+      qLower.includes('bütçe') ||
+      qLower.includes('alternatif') ||
+      qLower.includes('beğenmedim');
+
+    if (!isFollowUpOrBudgetIntent) return null;
+
+    if (qLower.includes('حفظ طلبي وميزانيتي للإدارة') || qLower.includes('تأكيد إرسال الملاحظة للإدارة')) {
+      fetch('/api/contact-submit', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: lang === 'ar' ? 'عميل عبر المحاكي التفاعلي' : 'Asistan Ziyaretçisi',
+          subject: lang === 'ar' ? 'ملاحظة وميزانية عميل عبر المحاكي' : 'Asistan Bütçe & Geri Bildirim',
+          message: `سياق المحادثة:\n${messages.slice(-4).map((m) => `${m.sender === 'user' ? 'العميل' : 'المحاكي'}: ${m.text}`).join('\n')}`,
+        }),
+      }).catch(() => {});
+
+      return {
+        text: lang === 'ar'
+          ? 'تم تسجيل طلبك وميزانيتك بنجاح وإرسالها لفريق المبيعات! سيتواصل معك المختص لتجهيز العرض الأنسب لك.'
+          : 'Talebiniz ve bütçeniz satış ekibimize iletildi! Uzmanımız en uygun teklifle size dönüş yapacaktır.',
+        options: [
+          { text: lang === 'ar' ? '🛍️ تصفح المزيد بحدود 500 TL' : '🛍️ 500 TL Altı Ürünler', query: 'اقترح لي منتجات بميزانية 500 TL' },
+        ],
+      };
+    }
+
+    const matchedSource = PRODUCTS_DB.find((p) => q.includes(p.nameAr) || (p.nameTr && q.includes(p.nameTr)));
+    const rec = recommendProductsByBudget({
+      maxBudget: detectedBudget,
+      sourceProductId: matchedSource?.id,
+      queryText: q,
+      limit: 3,
+    });
+
+    const picks = rec.exactMatches.length > 0 ? rec.exactMatches : rec.closestAbove;
+    const productTags = picks.map((p) => `[PRODUCT: ${p.id}]`).join(' ');
+
+    const textAr = detectedBudget
+      ? picks.length > 0
+        ? `أهلاً بك! بحثت لك فوراً في الكتالوج حسب ميزانيتك (${detectedBudget} TL) وهذه أفضل الخيارات المناسبة لك:\n\n${productTags}\n\nخبرني: هل هذه البدائل مناسبة لك أم تفضل تعديل المقاس أو المواصفة أو خفض السعر أكثر؟`
+        : `أهلاً بك! لم أجد منتجاً جاهزاً تحت ${detectedBudget} TL بنفس المواصفة، لكن نقدر نجهز لك عرضاً مخصصاً بمقاس أو كمية تناسب ميزانيتك. تحب نرسل طلبك وميزانيتك لفريق الإدارة؟`
+      : `أهلاً بك! يهمنا نعرف شو اللي ما عجبك أو شو المواصفة والميزانية اللي ببالك حتى نقترح لك الأنسب فوراً.\n${picks.length > 0 ? `\nهذه خيارات بديلة قريبة قد تناسبك:\n${productTags}` : ''}\n\nاكتب لي ميزانيتك بالليرة التركية (مثلاً: ميزانيتي 400 TL) أو المواصفة المطلوبة.`;
+
+    const textTr = detectedBudget
+      ? picks.length > 0
+        ? `Merhaba! Bütçenize (${detectedBudget} TL) uygun en iyi seçenekleri hemen listeledim:\n\n${productTags}\n\nBunlardan biri size uygun mu yoksa farklı ölçü/fiyat mı istersiniz?`
+        : `Merhaba! ${detectedBudget} TL altında hazır ürün bulamadım ancak ekibimiz bütçenize göre özel üretim teklifi hazırlayabilir.`
+      : `Merhaba! Neyi beğenmediğinizi veya bütçenizi yazın, hemen size uygun ürünleri önereyim.\n${picks.length > 0 ? `\nAlternatif öneriler:\n${productTags}` : ''}`;
+
+    return {
+      text: lang === 'ar' ? textAr : textTr,
+      options: lang === 'ar'
+        ? [
+            { text: '💰 خيارات أقل من 300 TL', query: 'اقترح لي منتجات بميزانية 300 TL' },
+            { text: '💰 خيارات بحدود 600 TL', query: 'اقترح لي منتجات بميزانية 600 TL' },
+            { text: '📩 حفظ طلبي وميزانيتي للإدارة', query: 'حفظ طلبي وميزانيتي للإدارة' },
+          ]
+        : [
+            { text: '💰 300 TL Altı Öneriler', query: 'Bütçem 300 TL ürün öner' },
+            { text: '💰 600 TL Civarı Öneriler', query: 'Bütçem 600 TL ürün öner' },
+            { text: '📩 Talebimi Ekibe İlet', query: 'حفظ طلبي وميزانيتي للإدارة' },
+          ],
+    };
+  };
+
   const generateAIResponse = async (userQuery: string) => {
+    const localReply = buildLocalSimulatorReply(userQuery);
+    if (localReply) {
+      setMessages(prev => [...prev, {
+        id: `local_${Date.now()}`,
+        text: localReply.text,
+        sender: 'ai',
+        timestamp: new Date(),
+        options: localReply.options,
+      }]);
+      return;
+    }
+
     setIsTyping(true);
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 28000);
@@ -545,6 +634,12 @@ export const AIChat: React.FC<AIChatProps> = ({
             className="bg-orange-50 dark:bg-slate-800 hover:bg-orange-100 text-orange-700 dark:text-orange-300 px-2.5 py-1 rounded-lg shrink-0 border border-orange-200/60 dark:border-slate-700 cursor-pointer"
           >
             {lang === 'ar' ? 'علب وأكياس مخصصة' : 'Özel Ambalaj'}
+          </button>
+          <button
+            onClick={() => handleSuggestionClick(lang === 'ar' ? 'اقترح لي منتجات بميزانية 500 TL' : 'Bütçem 500 TL ürün öner')}
+            className="bg-orange-50 dark:bg-slate-800 hover:bg-orange-100 text-orange-700 dark:text-orange-300 px-2.5 py-1 rounded-lg shrink-0 border border-orange-200/60 dark:border-slate-700 cursor-pointer"
+          >
+            {lang === 'ar' ? '💰 اقتراح حسب ميزانيتي' : '💰 Bütçeme Göre Öner'}
           </button>
           <button
             onClick={() => handleSuggestionClick(lang === 'ar' ? 'ما هي أسعار كروت الفيزيت والبروشورات؟' : 'Kartvizit ve broşür fiyatları')}

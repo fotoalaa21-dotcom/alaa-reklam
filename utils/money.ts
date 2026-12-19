@@ -16,6 +16,3 @@ export const fmtUSD = (n: number | string): string =>
 
 export const fmtEUR = (n: number | string): string =>
   `${Number(n || 0).toLocaleString('en-US')} €`;
-
-export const fmtSYP = (n: number | string): string =>
-  `${Math.round(Number(n || 0)).toLocaleString('en-US')} ل.س`;

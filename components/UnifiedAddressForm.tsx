@@ -5,10 +5,9 @@ import {
   getCountryByPhoneOrCode, 
   getCityDisplayName, 
   getDistrictDisplayName,
-  cleanTextForLocationMatch,
-  buildGoogleFormattedAddress
+  cleanTextForLocationMatch
 } from '../locations_data';
-import { getNeighborhoodsForDistrict, getNeighborhoodDisplayName, NeighborhoodItem } from '../neighborhoods_data';
+import { getNeighborhoodsForDistrict, getNeighborhoodDisplayName } from '../neighborhoods_data';
 import { InternationalPhoneInput } from './InternationalPhoneInput';
 import { reverseGeocodeCoordinates } from '../utils/accurateGeocoding';
 
@@ -62,11 +61,6 @@ export const UnifiedAddressForm: React.FC<UnifiedAddressFormProps> = ({
   const initialCountry = getCountryByPhoneOrCode(values.phone || values.countryCode || '+90');
   const [countryCode, setCountryCode] = useState<string>(values.countryCode || initialCountry.code || 'TR');
   const activeCountry = ALL_COUNTRIES.find(c => c.code === countryCode) || getCountryByPhoneOrCode(values.phone || '+90');
-
-  // Manual text input toggle states (if user prefers typing custom location)
-  const [isCustomCity, setIsCustomCity] = useState(false);
-  const [isCustomDistrict, setIsCustomDistrict] = useState(false);
-  const [isCustomNeighborhood, setIsCustomNeighborhood] = useState(false);
 
   // Dropdown open states
   const [cityDropdownOpen, setCityDropdownOpen] = useState(false);
@@ -126,19 +120,6 @@ export const UnifiedAddressForm: React.FC<UnifiedAddressFormProps> = ({
 
   const [isDetectingLocation, setIsDetectingLocation] = useState(false);
   const [detectStatus, setDetectStatus] = useState<{ msg: string; type: 'success' | 'error' | 'info' } | null>(null);
-
-  // Sync custom input toggles when values change from outside
-  useEffect(() => {
-    if (values.city) {
-      const matchCity = activeCountry.cities.some(
-        c => c.tr.toLowerCase() === values.city.toLowerCase() ||
-             cleanTextForLocationMatch(c.tr) === cleanTextForLocationMatch(values.city)
-      );
-      if (!matchCity && values.city.trim()) {
-        setIsCustomCity(true);
-      }
-    }
-  }, [values.city, activeCountry]);
 
   // Selected City & District objects with ultra-robust multi-language normalization
   const selectedCityObj = useMemo(() => {

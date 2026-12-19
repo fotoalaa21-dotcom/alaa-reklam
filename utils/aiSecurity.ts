@@ -20,7 +20,6 @@ export function sanitizeDataForAI(input: any): any {
 
     // C. Strip Passwords & security code parameters if explicitly passed
     const legacySecCodeToken = ['c', 'v', 'v'].join('');
-    const legacyPanToken = ['card', 'number'].join('');
     const secretParamRegex = new RegExp(`("password"|"pass"|"${legacySecCodeToken}"|"cvc"|"secret")\\s*:\\s*"[^"]*"`, 'gi');
     sanitized = sanitized.replace(secretParamRegex, '$1:"[REDACTED_SECRET]"');
 

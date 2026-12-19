@@ -1,5 +1,4 @@
 import { Product, UserBehaviorLog, UserProfileInterest } from './types';
-import { CATEGORIES } from './constants';
 
 const LOGS_STORAGE_KEY = 'alaa_user_behavior_logs';
 const PROFILE_STORAGE_KEY = 'alaa_user_interest_profile';

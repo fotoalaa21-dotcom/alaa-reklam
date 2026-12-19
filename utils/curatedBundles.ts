@@ -1,4 +1,4 @@
-import { CuratedBundle, Product, CartItem } from '../types';
+import { CuratedBundle, Product } from '../types';
 import { db } from '../firebase';
 import { collection, doc, setDoc, deleteDoc, getDocs, query, limit } from 'firebase/firestore';
 import {

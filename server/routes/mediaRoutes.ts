@@ -1,11 +1,9 @@
 import express from "express";
 import fs from "fs";
 import path from "path";
-import crypto from "crypto";
 import { FieldValue as AdminFieldValue } from "firebase-admin/firestore";
 import { GoogleGenAI } from "@google/genai";
 import type { ServerContext } from "../context";
-import { PRODUCTS_DB } from "../../constants";
 import {
   isStaffUploadPrivileged,
   validateBase64DataUriUpload,

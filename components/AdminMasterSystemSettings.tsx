@@ -16,6 +16,7 @@ import {
   DummyDataPurgeResult
 } from '../adminFirebaseService';
 import { auth } from '../firebase';
+import { getFreshAuthToken } from '../utils/authFetch';
 import { playOrderAlertSound } from '../utils/sound';
 import { downloadFile } from '../utils/downloadHelper';
 import { exportMasterBusinessBackupToXlsxFile } from '../utils/excelProductSync';
@@ -309,6 +310,7 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
   const [telegramMaskedSaved, setTelegramMaskedSaved] = useState<string>('');
   const [telegramBotUsername, setTelegramBotUsername] = useState<string>('');
   const [telegramChatIdInput, setTelegramChatIdInput] = useState<string>('5452246348');
+  const [telegramChatIdDirty, setTelegramChatIdDirty] = useState<boolean>(false);
   const [showTelegramBotProfileEditor, setShowTelegramBotProfileEditor] = useState<boolean>(false);
   const [showTelegramUsersManager, setShowTelegramUsersManager] = useState<boolean>(true);
   const [isSavingTelegramBotProfile, setIsSavingTelegramBotProfile] = useState<boolean>(false);
@@ -350,7 +352,7 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
   const fetchAdminErrorLog = async () => {
     setIsLoadingErrorLog(true);
     try {
-      const token = await auth.currentUser?.getIdToken();
+      const token = await getFreshAuthToken();
       if (!token) return;
       const res = await fetch('/api/admin/observability', {
         headers: { Authorization: `Bearer ${token}` },
@@ -369,6 +371,7 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
         }
         if (typeof data?.telegramChatId === 'string' && data.telegramChatId) {
           setTelegramChatIdInput(data.telegramChatId);
+          setTelegramChatIdDirty(false);
         }
         if (data?.telegramBotProfile && typeof data.telegramBotProfile === 'object') {
           setTelegramBotProfile((prev) => ({
@@ -396,6 +399,12 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
     }
   };
 
+  useEffect(() => {
+    if (activeSubTab === 'errors') {
+      void fetchAdminErrorLog();
+    }
+  }, [activeSubTab]);
+
   const handleSendTelegramBroadcast = async () => {
     if (!tgBroadcastMessage.trim()) {
       showToast?.(isAr ? 'يرجى كتابة نص العرض أو الخصم أولاً' : 'Lütfen kampanya mesajını yazın', 'error');
@@ -403,7 +412,7 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
     }
     setIsSendingTgBroadcast(true);
     try {
-      const token = await auth.currentUser?.getIdToken();
+      const token = await getFreshAuthToken();
       if (!token) return;
       const res = await fetch('/api/admin/telegram-broadcast', {
         method: 'POST',
@@ -443,7 +452,7 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
   }) => {
     setIsUpdatingTelegramUserRole(true);
     try {
-      const token = await auth.currentUser?.getIdToken();
+      const token = await getFreshAuthToken();
       if (!token) return;
       const res = await fetch('/api/admin/telegram-user-role', {
         method: 'POST',
@@ -472,7 +481,7 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
   const handleSaveTelegramBotProfile = async () => {
     setIsSavingTelegramBotProfile(true);
     try {
-      const token = await auth.currentUser?.getIdToken();
+      const token = await getFreshAuthToken();
       if (!token) return;
       const res = await fetch('/api/admin/telegram-bot-settings', {
         method: 'POST',
@@ -501,8 +510,11 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
   const handleTestTelegramAlert = async () => {
     setIsTestingTelegramAlert(true);
     try {
-      const token = await auth.currentUser?.getIdToken();
-      if (!token) return;
+      const token = await getFreshAuthToken();
+      if (!token) {
+        showToast?.(isAr ? 'يرجى تسجيل الدخول كمدير عام أولاً.' : 'Lütfen önce Süper Yönetici olarak giriş yapın.', 'error');
+        return;
+      }
       const cleanTokenToSend =
         telegramBotTokenInput.trim() &&
         !telegramBotTokenInput.includes('•') &&
@@ -523,6 +535,7 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
       const data = await res.json().catch(() => ({}));
       if (res.ok && data?.success) {
         setTelegramAlertConfigured(true);
+        setTelegramChatIdDirty(false);
         const masked =
           typeof data?.telegramMaskedToken === 'string' && data.telegramMaskedToken
             ? data.telegramMaskedToken
@@ -531,6 +544,7 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
             : telegramMaskedSaved || '••••••••••••••••••••';
         setTelegramMaskedSaved(masked);
         setTelegramBotTokenInput(masked);
+        void fetchVaultStatus();
         showToast?.(data?.message || (isAr ? 'تم إرسال رسالة التحقق إلى تيليجرام بنجاح ✅' : 'Telegram test bildirimi gönderildi ✅'), 'success');
       } else {
         showToast?.(
@@ -547,7 +561,7 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
 
   const handleClearAdminErrorLog = async () => {
     try {
-      const token = await auth.currentUser?.getIdToken();
+      const token = await getFreshAuthToken();
       if (!token) return;
       const res = await fetch('/api/admin/observability/clear-errors', {
         method: 'POST',
@@ -723,13 +737,6 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
     }
   };
 
-  // Password / Secret visibility toggle map
-  const [showSecrets, setShowSecrets] = useState<{ [key: string]: boolean }>({});
-
-  const toggleSecretVisibility = (fieldId: string) => {
-    setShowSecrets(prev => ({ ...prev, [fieldId]: !prev[fieldId] }));
-  };
-
   // Sub-site Modal Form State
   const [isAddSubSiteOpen, setIsAddSubSiteOpen] = useState<boolean>(false);
   const [showSubsiteSyncModal, setShowSubsiteSyncModal] = useState<boolean>(false);
@@ -774,6 +781,8 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
     whatsappBusinessToken: string;
     exchangeRateApiKey: string;
     sheetsWebhookSecret: string;
+    telegramBotToken: string;
+    telegramChatId: string;
   }>({
     iyzicoApiKey: '',
     iyzicoSecretKey: '',
@@ -794,6 +803,8 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
     whatsappBusinessToken: '',
     exchangeRateApiKey: '',
     sheetsWebhookSecret: '',
+    telegramBotToken: '',
+    telegramChatId: '',
   });
 
   const [vaultStatus, setVaultStatus] = useState<Record<string, { configured: boolean; masked: string; rotatedAt?: string | null; ageDays?: number | null; needsRotation?: boolean }>>({});
@@ -805,7 +816,7 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
 
   const fetchVaultStatus = async () => {
     try {
-      const token = await auth.currentUser?.getIdToken();
+      const token = await getFreshAuthToken();
       if (!token) return;
       const resp = await fetch('/api/admin/api-vault-status', {
         headers: { Authorization: `Bearer ${token}` },
@@ -858,9 +869,15 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
     } catch (e) {
       setLoading(false);
     }
-    fetchVaultStatus();
+    void fetchVaultStatus();
+    const unsubAuth = auth.onAuthStateChanged((user) => {
+      if (user) {
+        void fetchVaultStatus();
+      }
+    });
     return () => {
       if (unsubscribe) unsubscribe();
+      unsubAuth();
     };
   }, []);
 
@@ -939,13 +956,22 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
       await saveSiteConfigToFirestore(updatedConfig);
       setBankAccounts(sanitizedSystem.paymentPublic.bankTransfer.accounts);
 
+      let vaultSyncResult: { saved: boolean; savedKeysCount: number } = { saved: false, savedKeysCount: 0 };
+      if (isSuperAdmin) {
+        vaultSyncResult = await savePendingVaultSecrets({ silentIfEmpty: true });
+      }
+
       window.dispatchEvent(new CustomEvent('alaa-system-settings-updated', { detail: sanitizedSystem }));
 
       if (showToast) {
         showToast(
-          isAr
-            ? 'تم حفظ ومزامنة الإعدادات العامة والحسابات البنكية بأمان تام! 💾'
-            : 'Genel ayarlar ve banka hesapları güvenle kaydedildi! 💾',
+          vaultSyncResult.saved && vaultSyncResult.savedKeysCount > 0
+            ? (isAr
+                ? `تم حفظ الإعدادات العامة و(${vaultSyncResult.savedKeysCount}) من مفاتيح الـ API في خزنة Firestore (settings/api_vault) بنجاح! 💾🔒`
+                : `Genel ayarlar ve ${vaultSyncResult.savedKeysCount} API anahtarı Firestore kasasına kaydedildi! 💾🔒`)
+            : (isAr
+                ? 'تم حفظ ومزامنة الإعدادات العامة والحسابات البنكية بأمان تام! 💾'
+                : 'Genel ayarlar ve banka hesapları güvenle kaydedildi! 💾'),
           'success'
         );
       }
@@ -954,7 +980,7 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
       console.error("Error saving master settings:", err);
       if (showToast) {
         showToast(
-          isAr ? 'حدث خطأ أثناء حفظ الإعدادات' : 'Ayarlar kaydedilirken hata oluştu',
+          err?.message || (isAr ? 'حدث خطأ أثناء حفظ الإعدادات' : 'Ayarlar kaydedilirken hata oluştu'),
           'error'
         );
       }
@@ -963,91 +989,182 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
     }
   };
 
+  // Shared helper: persist pasted API Vault / Payment / Telegram secrets to Firestore (settings/api_vault)
+  const savePendingVaultSecrets = async (options?: { silentIfEmpty?: boolean }): Promise<{ saved: boolean; savedKeysCount: number }> => {
+    const silentIfEmpty = Boolean(options?.silentIfEmpty);
+
+    const cleanTab5TgToken =
+      vaultInputs.telegramBotToken.trim() &&
+      !vaultInputs.telegramBotToken.includes('•') &&
+      !vaultInputs.telegramBotToken.includes('*')
+        ? vaultInputs.telegramBotToken.trim()
+        : '';
+    const cleanErrorsTgToken =
+      telegramBotTokenInput.trim() &&
+      !telegramBotTokenInput.includes('•') &&
+      !telegramBotTokenInput.includes('*')
+        ? telegramBotTokenInput.trim()
+        : '';
+    const resolvedTelegramToken = cleanTab5TgToken || cleanErrorsTgToken;
+
+    const cleanTab5TgChatId =
+      vaultInputs.telegramChatId.trim() &&
+      !vaultInputs.telegramChatId.includes('•') &&
+      !vaultInputs.telegramChatId.includes('*')
+        ? vaultInputs.telegramChatId.trim()
+        : '';
+    const cleanErrorsTgChatId =
+      telegramChatIdDirty &&
+      telegramChatIdInput.trim() &&
+      !telegramChatIdInput.includes('•') &&
+      !telegramChatIdInput.includes('*')
+        ? telegramChatIdInput.trim()
+        : '';
+    const resolvedTelegramChatId = cleanTab5TgChatId || cleanErrorsTgChatId;
+
+    const pendingSecretFields = [
+      vaultInputs.iyzicoApiKey.trim(),
+      vaultInputs.iyzicoSecretKey.trim(),
+      vaultInputs.paytrMerchantId.trim(),
+      vaultInputs.paytrMerchantKey.trim(),
+      vaultInputs.paytrMerchantSalt.trim(),
+      vaultInputs.stripeSecretKey.trim(),
+      vaultInputs.stripeWebhookSecret.trim(),
+      vaultInputs.stripePublishableKey.trim(),
+      vaultInputs.geminiApiKey.trim(),
+      vaultInputs.googleMapsServerKey.trim(),
+      vaultInputs.resendApiKey.trim(),
+      vaultInputs.saasSecretKey.trim(),
+      vaultInputs.cloudinaryCloudName.trim(),
+      vaultInputs.cloudinaryApiKey.trim(),
+      vaultInputs.cloudinaryApiSecret.trim(),
+      vaultInputs.whatsappBusinessToken.trim(),
+      vaultInputs.exchangeRateApiKey.trim(),
+      vaultInputs.sheetsWebhookSecret.trim(),
+      resolvedTelegramToken,
+      resolvedTelegramChatId,
+    ].filter(Boolean);
+
+    if (silentIfEmpty && pendingSecretFields.length === 0) {
+      return { saved: false, savedKeysCount: 0 };
+    }
+
+    const token = await getFreshAuthToken();
+    if (!token) {
+      throw new Error(isAr ? 'يرجى تسجيل الدخول كمدير عام (Super Admin).' : 'Lütfen Süper Yönetici olarak giriş yapın.');
+    }
+
+    const payload: Record<string, any> = {
+      activeProvider,
+      mode: providerMode,
+      iyzico: {
+        ...(vaultInputs.iyzicoApiKey.trim() ? { apiKey: vaultInputs.iyzicoApiKey.trim() } : {}),
+        ...(vaultInputs.iyzicoSecretKey.trim() ? { secretKey: vaultInputs.iyzicoSecretKey.trim() } : {}),
+        baseUrl: vaultInputs.iyzicoBaseUrl.trim() || (providerMode === 'live' ? 'https://api.iyzipay.com' : 'https://sandbox-api.iyzipay.com'),
+      },
+      paytr: {
+        ...(vaultInputs.paytrMerchantId.trim() ? { merchantId: vaultInputs.paytrMerchantId.trim() } : {}),
+        ...(vaultInputs.paytrMerchantKey.trim() ? { merchantKey: vaultInputs.paytrMerchantKey.trim() } : {}),
+        ...(vaultInputs.paytrMerchantSalt.trim() ? { merchantSalt: vaultInputs.paytrMerchantSalt.trim() } : {}),
+      },
+      stripe: {
+        ...(vaultInputs.stripeSecretKey.trim() ? { secretKey: vaultInputs.stripeSecretKey.trim() } : {}),
+        ...(vaultInputs.stripeWebhookSecret.trim() ? { webhookSecret: vaultInputs.stripeWebhookSecret.trim() } : {}),
+        ...(vaultInputs.stripePublishableKey.trim() ? { publishableKey: vaultInputs.stripePublishableKey.trim() } : {}),
+      },
+      ...(vaultInputs.geminiApiKey.trim() ? { gemini: { apiKey: vaultInputs.geminiApiKey.trim(), enabled: true } } : {}),
+      ...(vaultInputs.googleMapsServerKey.trim() ? { googleMaps: { apiKey: vaultInputs.googleMapsServerKey.trim(), enabled: true } } : {}),
+      ...(vaultInputs.resendApiKey.trim() ? { resend: { apiKey: vaultInputs.resendApiKey.trim(), enabled: true } } : {}),
+      ...(vaultInputs.saasSecretKey.trim() ? { saasMaster: { secretKey: vaultInputs.saasSecretKey.trim(), enabled: true } } : {}),
+      ...(resolvedTelegramToken || resolvedTelegramChatId
+        ? {
+            telegram: {
+              ...(resolvedTelegramToken ? { botToken: resolvedTelegramToken } : {}),
+              ...(resolvedTelegramChatId ? { chatId: resolvedTelegramChatId } : {}),
+            },
+          }
+        : {}),
+      ...(vaultInputs.cloudinaryCloudName.trim() || vaultInputs.cloudinaryApiKey.trim() || vaultInputs.cloudinaryApiSecret.trim()
+        ? {
+            cloudinary: {
+              ...(vaultInputs.cloudinaryCloudName.trim() ? { cloudName: vaultInputs.cloudinaryCloudName.trim() } : {}),
+              ...(vaultInputs.cloudinaryApiKey.trim() ? { apiKey: vaultInputs.cloudinaryApiKey.trim() } : {}),
+              ...(vaultInputs.cloudinaryApiSecret.trim() ? { apiSecret: vaultInputs.cloudinaryApiSecret.trim() } : {}),
+            },
+          }
+        : {}),
+      ...(vaultInputs.whatsappBusinessToken.trim() ? { whatsapp: { token: vaultInputs.whatsappBusinessToken.trim() } } : {}),
+      ...(vaultInputs.exchangeRateApiKey.trim() ? { exchangeRate: { apiKey: vaultInputs.exchangeRateApiKey.trim() } } : {}),
+      ...(vaultInputs.sheetsWebhookSecret.trim() ? { sheetsWebhook: { secret: vaultInputs.sheetsWebhookSecret.trim() } } : {}),
+    };
+
+    const resp = await fetch('/api/admin/save-api-vault', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify(payload),
+    });
+
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok || !data?.success) {
+      throw new Error(data.error || 'Failed to save API vault');
+    }
+
+    // Clear sensitive inputs from browser memory immediately after confirmed Firestore vault storage
+    setVaultInputs(prev => ({
+      ...prev,
+      iyzicoApiKey: '',
+      iyzicoSecretKey: '',
+      paytrMerchantKey: '',
+      paytrMerchantSalt: '',
+      stripeSecretKey: '',
+      stripeWebhookSecret: '',
+      geminiApiKey: '',
+      googleMapsServerKey: '',
+      resendApiKey: '',
+      saasSecretKey: '',
+      cloudinaryCloudName: '',
+      cloudinaryApiKey: '',
+      cloudinaryApiSecret: '',
+      whatsappBusinessToken: '',
+      exchangeRateApiKey: '',
+      sheetsWebhookSecret: '',
+      telegramBotToken: '',
+      telegramChatId: '',
+    }));
+
+    if (resolvedTelegramToken) {
+      const masked = `••••••••••••••••••••${resolvedTelegramToken.slice(-4)}`;
+      setTelegramAlertConfigured(true);
+      setTelegramMaskedSaved(masked);
+      setTelegramBotTokenInput(masked);
+    }
+    if (resolvedTelegramChatId) {
+      setTelegramChatIdInput(resolvedTelegramChatId);
+      setTelegramChatIdDirty(false);
+    }
+
+    await fetchVaultStatus();
+    const savedCount = typeof data.savedCount === 'number' ? data.savedCount : pendingSecretFields.length;
+    return { saved: true, savedKeysCount: savedCount };
+  };
+
   // Save Secrets Strictly to Server API Vault (POST /api/admin/save-api-vault)
   const handleSaveVaultSecretsToServer = async () => {
     setIsSavingVault(true);
     try {
-      const token = await auth.currentUser?.getIdToken();
-      if (!token) {
-        throw new Error(isAr ? 'يرجى تسجيل الدخول كمدير عام (Super Admin).' : 'Lütfen Süper Yönetici olarak giriş yapın.');
-      }
-
-      const payload: Record<string, any> = {
-        activeProvider,
-        mode: providerMode,
-        iyzico: {
-          ...(vaultInputs.iyzicoApiKey.trim() ? { apiKey: vaultInputs.iyzicoApiKey.trim() } : {}),
-          ...(vaultInputs.iyzicoSecretKey.trim() ? { secretKey: vaultInputs.iyzicoSecretKey.trim() } : {}),
-          baseUrl: vaultInputs.iyzicoBaseUrl.trim() || (providerMode === 'live' ? 'https://api.iyzipay.com' : 'https://sandbox-api.iyzipay.com'),
-        },
-        paytr: {
-          ...(vaultInputs.paytrMerchantId.trim() ? { merchantId: vaultInputs.paytrMerchantId.trim() } : {}),
-          ...(vaultInputs.paytrMerchantKey.trim() ? { merchantKey: vaultInputs.paytrMerchantKey.trim() } : {}),
-          ...(vaultInputs.paytrMerchantSalt.trim() ? { merchantSalt: vaultInputs.paytrMerchantSalt.trim() } : {}),
-        },
-        stripe: {
-          ...(vaultInputs.stripeSecretKey.trim() ? { secretKey: vaultInputs.stripeSecretKey.trim() } : {}),
-          ...(vaultInputs.stripeWebhookSecret.trim() ? { webhookSecret: vaultInputs.stripeWebhookSecret.trim() } : {}),
-          ...(vaultInputs.stripePublishableKey.trim() ? { publishableKey: vaultInputs.stripePublishableKey.trim() } : {}),
-        },
-        ...(vaultInputs.geminiApiKey.trim() ? { gemini: { apiKey: vaultInputs.geminiApiKey.trim(), enabled: true } } : {}),
-        ...(vaultInputs.googleMapsServerKey.trim() ? { googleMaps: { apiKey: vaultInputs.googleMapsServerKey.trim(), enabled: true } } : {}),
-        ...(vaultInputs.resendApiKey.trim() ? { resend: { apiKey: vaultInputs.resendApiKey.trim(), enabled: true } } : {}),
-        ...(vaultInputs.saasSecretKey.trim() ? { saasMaster: { secretKey: vaultInputs.saasSecretKey.trim(), enabled: true } } : {}),
-        ...(vaultInputs.cloudinaryCloudName.trim() || vaultInputs.cloudinaryApiKey.trim() || vaultInputs.cloudinaryApiSecret.trim()
-          ? {
-              cloudinary: {
-                ...(vaultInputs.cloudinaryCloudName.trim() ? { cloudName: vaultInputs.cloudinaryCloudName.trim() } : {}),
-                ...(vaultInputs.cloudinaryApiKey.trim() ? { apiKey: vaultInputs.cloudinaryApiKey.trim() } : {}),
-                ...(vaultInputs.cloudinaryApiSecret.trim() ? { apiSecret: vaultInputs.cloudinaryApiSecret.trim() } : {}),
-              },
-            }
-          : {}),
-        ...(vaultInputs.whatsappBusinessToken.trim() ? { whatsapp: { token: vaultInputs.whatsappBusinessToken.trim() } } : {}),
-        ...(vaultInputs.exchangeRateApiKey.trim() ? { exchangeRate: { apiKey: vaultInputs.exchangeRateApiKey.trim() } } : {}),
-        ...(vaultInputs.sheetsWebhookSecret.trim() ? { sheetsWebhook: { secret: vaultInputs.sheetsWebhookSecret.trim() } } : {}),
-      };
-
-      const resp = await fetch('/api/admin/save-api-vault', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify(payload),
-      });
-
-      const data = await resp.json();
-      if (!resp.ok) {
-        throw new Error(data.error || 'Failed to save API vault');
-      }
-
-      // Clear sensitive inputs from browser memory immediately after server vault storage
-      setVaultInputs(prev => ({
-        ...prev,
-        iyzicoApiKey: '',
-        iyzicoSecretKey: '',
-        paytrMerchantKey: '',
-        paytrMerchantSalt: '',
-        stripeSecretKey: '',
-        stripeWebhookSecret: '',
-        geminiApiKey: '',
-        googleMapsServerKey: '',
-        resendApiKey: '',
-        saasSecretKey: '',
-        cloudinaryApiKey: '',
-        cloudinaryApiSecret: '',
-        whatsappBusinessToken: '',
-        exchangeRateApiKey: '',
-        sheetsWebhookSecret: '',
-      }));
-
-      await fetchVaultStatus();
+      const res = await savePendingVaultSecrets({ silentIfEmpty: false });
       if (showToast) {
         showToast(
-          isAr
-            ? '🔒 تم حفظ المفاتيح السرية في خزنة الخادم (settings/api_vault) بنجاح!'
-            : '🔒 Gizli anahtarlar sunucu kasasına (settings/api_vault) başarıyla kaydedildi!',
+          res.savedKeysCount > 0
+            ? (isAr
+                ? `🔒 تم حفظ (${res.savedKeysCount}) مفتاح في خزنة Firestore (settings/api_vault) بنجاح!`
+                : `🔒 ${res.savedKeysCount} gizli anahtar Firestore kasasına (settings/api_vault) başarıyla kaydedildi!`)
+            : (isAr
+                ? '🔒 تم تحديث إعدادات المزوّد في الخادم بنجاح!'
+                : '🔒 Sağlayıcı ayarları sunucuya başarıyla kaydedildi!'),
           'success'
         );
       }
@@ -1064,7 +1181,7 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
   const handleTestPaymentProvider = async () => {
     setIsTestingProvider(true);
     try {
-      const token = await auth.currentUser?.getIdToken();
+      const token = await getFreshAuthToken();
       const resp = await fetch('/api/admin/test-payment-provider', {
         method: 'POST',
         headers: {
@@ -1103,7 +1220,7 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
     setIsScrubbingPublicConfig(true);
     setScrubReport(null);
     try {
-      const token = await auth.currentUser?.getIdToken();
+      const token = await getFreshAuthToken();
       const resp = await fetch('/api/admin/scrub-public-config', {
         method: 'POST',
         headers: {
@@ -4007,26 +4124,30 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
                     websiteName: 'Meta Portal',
                   },
                   {
-                    key: 'telegramBotTokenRo',
+                    key: 'telegramBotToken',
                     statusKey: 'TELEGRAM_BOT_TOKEN',
                     title: 'Telegram Bot Token',
                     service: 'TELEGRAM_BOT_TOKEN',
-                    desc: isAr ? 'تعديل التوكن من تبويب سجل الأخطاء وتيليجرام' : 'Telegram sekmesinden yönetilir',
-                    editable: false,
+                    desc: isAr ? 'الصق توكن البوت هنا أو أدِره من تبويب تيليجرام' : 'Bot Token buraya yapıştırın',
+                    editable: true,
+                    isSecret: true,
+                    openTelegramTab: true,
                     websiteUrl: 'https://t.me/BotFather',
                     websiteName: '@BotFather',
                   },
                   {
-                    key: 'telegramChatIdRo',
+                    key: 'telegramChatId',
                     statusKey: 'TELEGRAM_CHAT_ID',
                     title: 'Telegram Admin Chat ID',
                     service: 'TELEGRAM_CHAT_ID',
                     desc: isAr ? 'معرّف استقبال تنبيهات المدير' : 'Yönetici bildirim hesabı',
-                    editable: false,
+                    editable: true,
+                    isSecret: false,
+                    openTelegramTab: true,
                     websiteUrl: 'https://t.me/userinfobot',
                     websiteName: '@userinfobot',
                   },
-                ].map((item) => {
+                ].map((item: any) => {
                   const st = vaultStatus[item.statusKey];
                   const isActive = Boolean(st?.configured);
                   return (
@@ -4069,26 +4190,27 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
                         </div>
                         <p className="text-[10px] text-zinc-500">{item.desc}</p>
                       </div>
-                      {item.editable ? (
+                      <div className="space-y-1.5">
                         <input
-                          type="password"
+                          type={item.isSecret === false ? 'text' : 'password'}
                           value={(vaultInputs as any)[item.key] || ''}
-                          placeholder={st?.masked || (isAr ? 'أدخل المفتاح الجديد...' : 'Yeni anahtar...')}
+                          placeholder={st?.masked || (isAr ? 'أدخل القيمة الجديدة...' : 'Yeni değer girin...')}
                           onChange={(e) => setVaultInputs({ ...vaultInputs, [item.key]: e.target.value })}
                           className="w-full bg-white border border-zinc-300 rounded-lg px-2.5 py-1.5 text-xs font-mono text-zinc-900"
                         />
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setActiveSubTab('errors');
-                            void fetchAdminErrorLog();
-                          }}
-                          className="w-full py-1.5 px-2.5 rounded-lg bg-white hover:bg-sky-50 border border-slate-200 text-[11px] font-bold text-sky-700 transition cursor-pointer"
-                        >
-                          {isAr ? 'إدارة في تبويب تيليجرام ↗' : 'Telegram Sekmesinde Aç ↗'}
-                        </button>
-                      )}
+                        {item.openTelegramTab && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setActiveSubTab('errors');
+                              void fetchAdminErrorLog();
+                            }}
+                            className="w-full py-1 px-2 rounded-lg bg-white hover:bg-sky-50 border border-slate-200 text-[10px] font-bold text-sky-700 transition cursor-pointer"
+                          >
+                            {isAr ? 'خيارات البوت المتقدمة في تبويب تيليجرام ↗' : 'Telegram Sekmesinde Gelişmiş Ayarlar ↗'}
+                          </button>
+                        )}
+                      </div>
                     </div>
                   );
                 })}
@@ -5038,7 +5160,10 @@ export const AdminMasterSystemSettings: React.FC<AdminMasterSystemSettingsProps>
                   type="text"
                   dir="ltr"
                   value={telegramChatIdInput}
-                  onChange={(e) => setTelegramChatIdInput(e.target.value)}
+                  onChange={(e) => {
+                    setTelegramChatIdInput(e.target.value);
+                    setTelegramChatIdDirty(true);
+                  }}
                   placeholder="5452246348"
                   className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-mono text-slate-900 focus:outline-none focus:border-sky-500"
                 />

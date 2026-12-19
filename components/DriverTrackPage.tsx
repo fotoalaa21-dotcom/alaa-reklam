@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useRef } from 'react';
-import { doc, onSnapshot, setDoc } from 'firebase/firestore';
+import { doc, onSnapshot } from 'firebase/firestore';
 import { isFirestoreQuotaError, warnFirestoreQuotaOnce } from '../firebaseService';
 import { db } from '../firebase';
 import { Order, Lang } from '../types';

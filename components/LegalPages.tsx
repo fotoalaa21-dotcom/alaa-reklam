@@ -1,7 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Lang, User, SiteConfig } from '../types';
-import { CONTACT_INFO } from '../constants';
-import { signInWithGoogleAuth, getSiteConfigFromFirestore } from '../firebaseService';
+import { getSiteConfigFromFirestore } from '../firebaseService';
 import { DEFAULT_LEGAL_DOCS } from '../LegalConfig';
 import { getCompanyProfile } from '../utils/companyProfile';
 

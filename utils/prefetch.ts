@@ -30,15 +30,6 @@ export const prefetchShopSection = () =>
 export const prefetchProductPage = () =>
   prefetchOnce('ProductPage', () => import('../components/ProductPage'));
 
-export const prefetchProductModal = () =>
-  prefetchOnce('ProductDetailModal', () => import('../components/ProductDetailModal'));
-
-export const prefetchCartDrawer = () =>
-  prefetchOnce('CartDrawer', () => import('../components/CartDrawer'));
-
-export const prefetchFavoritesDrawer = () =>
-  prefetchOnce('FavoritesDrawer', () => import('../components/FavoritesDrawer'));
-
 export const prefetchCheckout = () =>
   prefetchOnce('Checkout', () => import('../components/Checkout'));
 
@@ -71,9 +62,6 @@ export const prefetchAIChat = () =>
 
 export const prefetchPortfolioPage = () =>
   prefetchOnce('PortfolioGallery', () => import('../components/PortfolioGallery'));
-
-export const prefetchHomePortfolioShowcase = () =>
-  prefetchOnce('HomePortfolioShowcase', () => import('../components/HomePortfolioShowcase'));
 
 export const prefetchAdminDashboard = () =>
   prefetchOnce('AdminDashboard', () => import('../components/AdminDashboard'));

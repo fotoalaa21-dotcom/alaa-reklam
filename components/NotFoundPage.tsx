@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Search, Home, Store, Headphones, MessageCircle } from 'lucide-react';
+import { Search, Home, Store, Headphones } from 'lucide-react';
 import { Lang } from '../types';
 import { logSystemErrorToFirestore } from '../firebaseService';
 

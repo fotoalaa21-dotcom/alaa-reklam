@@ -3,20 +3,14 @@ import fs from "fs";
 import path from "path";
 import { GoogleGenAI, ThinkingLevel, Type } from "@google/genai";
 import type { ServerContext } from "../context";
-import { PRODUCTS_DB, CATEGORIES } from "../../constants";
+import { CATEGORIES } from "../../constants";
 import {
   sanitizeDataForAI,
-  checkAndIncrementAIQuota,
   checkAndIncrementAIQuotaAsync,
   withAITimeout,
   recordAIUsage,
   getAIMetrics,
 } from "../../utils/aiSecurity";
-import {
-  PRODUCT_EXACT_PHOTOS_BY_ID,
-  PRODUCT_ALAA_HOUSE_PHOTOS_BY_ID,
-  isPlaceholderImage,
-} from "../../utils/productImageHelper";
 
 export function registerAiRoutes(app: express.Express, ctx: ServerContext) {
   const {
@@ -1663,7 +1657,7 @@ ${keywords ? `الكلمات المفتاحية: ${keywords}` : ''}
   // AI Product Description Translation Endpoint (Admin Only)
   app.post("/api/translate-product-description", requireRoles(['content_manager', 'sales']), async (req, res) => {
     try {
-      const { text, sourceLang, targetLang } = req.body;
+      const { text, sourceLang } = req.body;
       if (!text || !text.trim()) {
         return res.status(400).json({ error: "text is required" });
       }
@@ -2037,7 +2031,7 @@ ${JSON.stringify(sanitizedItems)}`;
   // 🌟 AI Auto-Pilot: Full Store-Ready Product Generation via Gemini (Admin Only)
   app.post("/api/ai/full-product-generate", requireRoles(['content_manager', 'sales']), async (req, res) => {
     try {
-      const { productName, sku, category, material, currentEbat, currentPrice } = req.body;
+      const { productName, sku, category, material, currentEbat } = req.body;
       if (!productName && !sku) {
         return res.status(400).json({ error: "اسم المنتج أو كود الـ SKU مطلوب للبدء بالتوليد الشامل." });
       }

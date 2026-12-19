@@ -1,11 +1,7 @@
 import React, { useState } from 'react';
-import { Product, Order, CartItem, Lang, User } from '../types';
+import { Order, CartItem, Lang, User } from '../types';
 import { PRODUCTS_DB } from '../constants';
 import { auth } from '../firebase';
-import {
-  saveOrderToFirestore
-} from '../adminFirebaseService';
-import { formatOrderId } from '../utils/orderUtils';
 import { getProductDefaultImage } from '../utils/productImageHelper';
 
 const COMMON_SUGGESTIONS = [
@@ -62,7 +58,6 @@ export const PersonalInvoicePOS: React.FC<PersonalInvoicePOSProps> = ({
   const [catalogCustomPrice, setCatalogCustomPrice] = useState<string>('');
   const [catalogNote, setCatalogNote] = useState<string>('');
   const [catalogSearch, setCatalogSearch] = useState<string>('');
-  const [catalogCategoryFilter, setCatalogCategoryFilter] = useState<number | 'all'>('all');
 
   // Custom Item Addition Form
   const [customName, setCustomName] = useState<string>('');
@@ -361,39 +356,6 @@ export const PersonalInvoicePOS: React.FC<PersonalInvoicePOSProps> = ({
       setPosError(isAr ? 'حدث خطأ أثناء حفظ الفاتورة، يرجى المحاولة مجدداً' : 'Fatura kaydedilirken hata oluştu');
       setIsSaving(false);
     }
-  };
-
-  // WhatsApp Link Generator for Direct Receipt
-  const getWhatsAppReceiptLink = (order: Order) => {
-    const cleanPhone = order.customerPhone.replace(/\D/g, '');
-    const recipientPhone = cleanPhone.length >= 10 ? cleanPhone : '905360618314';
-
-    let msg = `*مطبعة وشركة علاء ريكلام (Alaa Reklam)* 🏢\n`;
-    msg += `📄 *فاتورة طلب شخصي - رقم: #${order.id}*\n`;
-    msg += `👤 *العميل:* ${order.customerName}\n`;
-    msg += `📅 *التاريخ:* ${order.date}\n`;
-    msg += `------------------------------------\n`;
-    msg += `📦 *المنتجات والخدمات المطلوب تنفيذها:*\n`;
-
-    order.items.forEach((item, index) => {
-      msg += `${index + 1}. *${item.productName}* x${item.quantity}\n`;
-      if (item.width && item.height) {
-        msg += `   📐 القياس: ${item.width}cm × ${item.height}cm\n`;
-      }
-      if (item.note) {
-        msg += `   📝 ملاحظة: ${item.note}\n`;
-      }
-      msg += `   💰 السعر: ${item.price} TL\n`;
-    });
-
-    msg += `------------------------------------\n`;
-    msg += `💵 *الإجمالي الصافي:* *${order.totalAmount} TL*\n`;
-    if (order.note) {
-      msg += `📌 *الحالة والدفع:* ${order.note}\n`;
-    }
-    msg += `\nشكرًا لثقتكم بشركة علاء ريكلام للحلول الإعلانية والطباعة! ✨\n🌐 https://alaareklam.com`;
-
-    return `https://wa.me/${recipientPhone}?text=${encodeURIComponent(msg)}`;
   };
 
   const handleResetPOS = () => {

@@ -48,8 +48,7 @@ import {
   setPersistence,
   inMemoryPersistence
 } from "firebase/auth";
-import { ref, uploadBytes, getDownloadURL } from "firebase/storage";
-import { db, auth, storage } from "./firebase";
+import { db, auth } from "./firebase";
 import { User, Order, CartItem, SupportMessage, Product, Category, SharedCollection, Coupon, PortfolioItem, SearchLogItem, Complaint, SiteConfig, SystemLog } from "./types";
 import { PRODUCTS_DB, INITIAL_STATIC_PRODUCTS, CONTACT_INFO } from "./constants";
 import { uploadToCloudinary } from "./utils/cloudinary";
@@ -59,7 +58,6 @@ import { isPlaceholderImage, resolveBrandedCatalogPhoto, resolveAlaaHouseSampleP
 import { loadProductsFromIdb, saveProductsToIdb } from "./utils/productsIdbCache";
 import {
   cleanUndefined,
-  SENSITIVE_PRODUCT_FINANCIAL_KEYS,
   splitProductPublicAndPrivate,
   extractPrivateFinancialFields,
 } from "./utils/productFinancialIsolation";
@@ -80,10 +78,6 @@ const ORDERS_COL = "orders";
 
 const CARTS_COL = "carts";
 
-const ACTIVITY_LOGS_COL = "activity_logs";
-
-const ORDER_AUDIT_LOGS_COL = "order_audit_logs";
-
 const SHARED_COLLECTIONS_COL = "shared_collections";
 
 const PORTFOLIO_COL = "portfolio";
@@ -97,10 +91,6 @@ const SITE_CONFIG_COL = "site_config";
 const HOMEPAGE_CONFIG_DOC = "homepage";
 
 const SYSTEM_LOGS_COL = "system_logs";
-
-const CONTACT_MESSAGES_COL = "contact_messages";
-
-const EMPLOYEES_COL = "employees";
 
 
 export enum OperationType {

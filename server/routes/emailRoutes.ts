@@ -3,7 +3,6 @@ import crypto from "crypto";
 import type { ServerContext, ResendSendOptions } from "../context";
 import {
   resolveSafeEmailOrigin,
-  sanitizeHttpsAttachmentUrl,
   escapeHtmlSafe as escapeHtmlUtil,
   isOrderReadRole,
 } from "../../utils/serverSecurity";

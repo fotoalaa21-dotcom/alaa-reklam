@@ -1,9 +1,9 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { Lang, Product, CartItem, User } from '../types';
-import { PRODUCTS_DB, CATEGORIES, INITIAL_STATIC_PRODUCTS } from '../constants';
+import { PRODUCTS_DB, CATEGORIES } from '../constants';
 const defaultPrintFallbackImg = 'https://res.cloudinary.com/sn4easxh/image/upload/f_webp,q_auto/alaa_reklam/site_assets/portfolio-offset-print.png';
 import { getProductRatingData, addProductReview } from '../ratings';
-import { saveUserToFirestore, saveDesignRequestToFirestore, saveProductToFirestore, saveProductsBatchToFirestore, submitManagerQuestion } from '../firebaseService';
+import { saveProductToFirestore, saveProductsBatchToFirestore, submitManagerQuestion } from '../firebaseService';
 import { useCurrency } from '../CurrencyContext';
 import { useSiteConfig } from '../SiteConfigContext';
 import DpiCheckerBadge from './DpiCheckerBadge';
@@ -23,7 +23,6 @@ import {
   isMeterBasedProduct, 
   getProductEbat, 
   getProductFileInstructions, 
-  getProductShippingInfo,
   isDigitalProduct,
   getProductSpecificationsList,
   formatDurationWithShipping,
@@ -35,17 +34,14 @@ import {
   resolveQuantityStepperDisplay
 } from '../utils/productSpecs';
 import { getProductExtraDetails, getProductConceptBreakdown } from '../utils/productDetailsHelper';
-import { CuratedBundlesSection } from './CuratedBundlesSection';
-import { TrendyolProductCarousel } from './TrendyolProductCarousel';
 import { TrendyolProductDetailsSection } from './TrendyolProductDetailsSection';
-import { formatUnitsLtr, getProductName } from '../translations';
+import { getProductName } from '../translations';
 import { getSmartRecommendedProducts, getComplementaryProducts } from '../recommendationEngine';
 import ShippingDeliveryEstimateBox from './ShippingDeliveryEstimateBox';
 import { getProductDefaultImage, getSafeImageSrc, isPlaceholderImage, NO_IMAGE_PLACEHOLDER_SVG, resolveAlaaHouseSamplePhoto, resolveCloudinaryCatalogUrl, resolveVariantBrandedPhoto } from '../utils/productImageHelper';
 import { getProductDisplayOldPrice } from '../utils/productPricingHelper';
 import {
   isQuantityOnlyVariant,
-  getProductQuantityVariantsInfo,
   syncImageAcrossQuantityVariants,
   findQuantitySiblingProducts,
   findSameModelDifferentSizeProducts,
@@ -54,12 +50,8 @@ import { ProductPromoBadgesStack } from './ProductPromoBadge';
 import { getCategoryUrl, getPageUrl, isModifiedClick } from '../utils/urlRoutes';
 import { 
   calculateBusinessDeliveryDate, 
-  calculateCommercialShipping, 
   useCommercialSettings,
   getDesignServiceFeeInfo,
-  FREE_SHIPPING_THRESHOLD, 
-  STANDARD_SHIPPING_FEE, 
-  PROFESSIONAL_DESIGN_FEE, 
   KDV_EXPLANATION 
 } from '../utils/commercialLogic';
 import {
@@ -70,207 +62,6 @@ import {
   getCanonicalDigitalServiceFamily,
   sanitizeDemoUrl,
 } from '../utils/digitalSubscription';
-
-const getProductSpecs = (productId: string, catId: number, isAr: boolean): string[] => {
-  const specsMap: Record<string, { ar: string[]; tr: string[] }> = {
-    'NFC-CARD': {
-      ar: [
-        "شريحة NFC مدمجة (NTAG213/NTAG215) عالية السرعة.",
-        "مسافة القراءة اللاسلكية: من 1 إلى 5 سم.",
-        "مقاومة كاملة للمياه والأتربة بمعيار IP68.",
-        "عمر افتراضي غير محدود للشريحة (أكثر من 100 ألف عملية مسح).",
-        "مادة الصنع: بلاستيك PVC المقوى وبملمس مطفي أنيق يحمي من الخدوش."
-      ],
-      tr: [
-        "Yüksek hızlı entegre NFC çipi (NTAG213/NTAG215).",
-        "Temassız okuma mesafesi: 1 - 5 cm.",
-        "IP68 suya ve toza tam dayanıklılık standartı.",
-        "Sınırsız çip ömrü (100.000+ temassız okuma/yazma).",
-        "Malzeme: Çizilmeye karşı dayanıklı mat lüks PVC gövde."
-      ]
-    },
-    'SEFFAF': {
-      ar: [
-        "بلاستيك PVC شفاف سميك وقوي (500 ميكرون).",
-        "طباعة ألوان CMYK زاهية مع ميزة دعم طبقة الحبر الأبيض خلف الألوان.",
-        "قص آلي بالليزر لضمان زوايا دائرية ناعمة ومنتظمة.",
-        "مقاوم للماء والرطوبة والتمزق بنسبة 100%."
-      ],
-      tr: [
-        "500 mikron kalınlığında ekstra dayanıklı şeffaf PVC.",
-        "CMYK canlı renk baskısı ve altında beyaz mürekkep desteği.",
-        "Lazer kesim sayesinde pürüzsüz ve estetik yuvarlak köşeler.",
-        "Suya, neme ve yırtılmaya karşı %100 koruma."
-      ]
-    },
-    'PVC': {
-      ar: [
-        "بلاستيك صلب بسماكة 760 ميكرون (مطابق لسمك بطاقات الصراف الآلي).",
-        "طباعة حرارية عالية الدقة والتباين على كلا الوجهين.",
-        "طبقة حماية خارجية مطفية (Matte) أو لامعة لزيادة مقاومة الخدوش والبهوت.",
-        "ألوان طباعة ثابتة لا تتأثر بالمسح اليومي أو العوامل البيئية."
-      ],
-      tr: [
-        "760 mikron kalınlığında sert banka kartı sınıfı PVC.",
-        "Çift taraflı yüksek çözünürlüklü termal dijital baskı.",
-        "Çizilmelere karşı ekstra koruyucu mat veya parlak laminasyon.",
-        "Yıpranmaya, silinmeye ve solmaya karşı yüksek mukavemet."
-      ]
-    },
-    'NEON-CUST': {
-      ar: [
-        "سيليكون نيون مرن (LED) عالي السطوع وموفر للغاية للطاقة (A++).",
-        "قاعدة بليكسي (أكريليك) شفاف فاخر بسماكة 4 ملم مقصوصة بالليزر بدقة.",
-        "يعمل بجهد آمن 12 فولت مع محول معتمد ومقبس مدمج.",
-        "سهل التركيب والتعليق بفضل ثقوب التثبيت الجاهزة والملحقات المرفقة."
-      ],
-      tr: [
-        "Yüksek parlaklıkta LED esnek silikon neon (A++ enerji dostu).",
-        "Lazer kesim 4mm lüks pürüzsüz şeffaf akrilik (Pleksi) taban.",
-        "Güvenli 12V çalışma gerilimi (Kaliteli adaptör pakete dahildir).",
-        "Montaj delikleri ve askı aparatları ile kolay kurulum tasarımı."
-      ]
-    },
-    'VINIL-SERIES': {
-      ar: [
-        "قماش فينيل أوروبي (براندة) متين بوزن 440 جرام كحد أدنى.",
-        "طباعة ألوان ديجيتال خارجية مقاومة لأشعة الشمس المباشرة والبهوت.",
-        "خياطة مزدوجة معززة حول كافة الحواف لمنع التمزق والاهتراء.",
-        "حلقات معدنية (كبسون) مضادة للصدأ مثبتة كل 50 سم لإحكام الشد والتعليق."
-      ],
-      tr: [
-        "Yüksek mukavemetli minimum 440g döküm Avrupa vinil branda.",
-        "Güneş ışınlarına ve zorlu dış hava şartlarına dayanıklı UV dijital baskı.",
-        "Yırtılma ve patlamaları önleyen çift kat dikişli kenarlar.",
-        "Kolay germe ve montaj için her 50 cm'de bir paslanmaz kuşgözü kapsül halka."
-      ]
-    },
-    'ROLLUP': {
-      ar: [
-        "هيكل خارجي من الألومنيوم المؤكسد الخفيف والمتين المقاوم للصدأ.",
-        "طباعة على ورق بنر خاص مضاد للالتواء من الأطراف (Anti-curling poster).",
-        "دقة طباعة داخلية فائقة 1440 DPI لعرض تفاصيل شعارك بدقة.",
-        "حقيبة قماشية مبطنة سميكة مرفقة لسهولة النقل والتخزين الآمن."
-      ],
-      tr: [
-        "Hafif, paslanmaz ve dayanıklı eloksallı alüminyum mekanizma.",
-        "Kenarları kesinlikle kıvrılmayan özel roll-up kağıdı baskısı (Anti-curling).",
-        "1440 DPI iç mekan fotoğraf kalitesinde hassas dijital baskı.",
-        "Güvenli taşıma ve saklama için dolgulu kalın kumaş çanta dahil."
-      ]
-    },
-    'DTF-UV': {
-      ar: [
-        "طباعة كريستال بارزة ثلاثية الأبعاد ذات ملمس فخم وبارز ولمعان شديد.",
-        "سهولة الاستخدام باللصق ونقل التصميم بضغط اليد بدون حرارة أو ماء.",
-        "قوة التصاق خارقة على الأكواب، الزجاج، البلاستيك، الخشب، والمقاهي.",
-        "مقاومة كاملة للغسيل المتكرر، الرطوبة، ومواد التنظيف اليومية."
-      ],
-      tr: [
-        "Kabartmalı, 3D dokulu ve lüks cilalı kristal baskı kalitesi.",
-        "Isı veya su gerektirmeden, el baskısıyla doğrudan kolay transfer.",
-        "Cam, seramik, ahşap, metal ve sert plastik yüzeylerde sökülmez yapışma.",
-        "Bulaşık makinesine, yıkanmaya ve günlük çizilmelere karşı üstün direnç."
-      ]
-    },
-    'WIPES': {
-      ar: [
-        "مغلف خارجي ثلاثي الطبقات مع بطانة ألومنيوم داخلية لحفظ البرودة والرطوبة.",
-        "سائل معطر كحولي معتدل ومضاد للحساسية برائحة منعشة وفاخرة.",
-        "قماش غير منسوج (Non-woven) ناعم ولطيف على البشرة ولا يتمزق عند الاستخدام.",
-        "طباعة شعار مطعمك أو فندقك بجودة عالية وثبات ألوان تام."
-      ],
-      tr: [
-        "Nem korumalı alüminyum iç katmanlı 3 katmanlı ambalaj yapısı.",
-        "Hassas ciltler için uygun, alkolsüz ve tazeleyici lüks esans.",
-        "Cildi tahriş etmeyen, yumuşak ve dayanıklı dokuma dışı (non-woven) kumaş.",
-        "Gıda ambalajına uygun, dağılmayan yüksek kaliteli logo baskısı."
-      ]
-    },
-    'WAX-PAPER': {
-      ar: [
-        "ورق مخصص للغذاء سماكة 40 جرام معتمد وصحي 100%.",
-        "طبقة حماية عازلة تمنع تسرب وتغلغل الزيوت والدهون والصلصات تماماً.",
-        "مقاوم للحرارة المعتدلة، مثالي لتغليف السندويشات والبرجر والمعجنات الساخنة.",
-        "طباعة بأحبار نباتية آمنة كلياً وملامسة مباشرة للأطعمة دون أي قلق."
-      ],
-      tr: [
-        "40g gıda temasına uygun, %100 hijyenik sertifikalı sargı kağıdı.",
-        "Sıvı, yağ ve sos sızdırmazlığı sağlayan özel bariyer kaplama.",
-        "Hamburger, sandviç ve sıcak unlu mamuller için ısıya dayanıklı yapı.",
-        "Gıda ile teması güvenli, kokusuz organik bitkisel mürekkep baskısı."
-      ]
-    }
-  };
-
-  if (specsMap[productId]) {
-    return isAr ? specsMap[productId].ar : specsMap[productId].tr;
-  }
-
-  // Fallbacks by Category ID
-  const categorySpecs: Record<number, { ar: string[]; tr: string[] }> = {
-    1: { // Design & Branding
-      ar: [
-        "تصميم ابتكاري مخصص بالكامل يعكس هوية شركتك الفاخرة.",
-        "تصدير الملفات بصيغ جاهزة للطباعة والويب (AI, CDR, PDF, SVG, PNG).",
-        "خيارات ألوان وتعديلات غير محدودة حتى نيل الرضا الكامل.",
-        "تسليم سريع للملف المصدر مع دليل الألوان والخطوط المستخدمة."
-      ],
-      tr: [
-        "Marka kimliğinizi yansıtan tamamen özgün kurumsal tasarım.",
-        "Baskıya hazır yüksek çözünürlüklü format teslimi (AI, CDR, PDF, SVG, PNG).",
-        "Sınırsız revizyon seçeneği ile %100 memnuniyet garantisi.",
-        "Renk kodları ve kullanılan font detaylarını içeren teslimat."
-      ]
-    },
-    2: { // Signboards
-      ar: [
-        "مقاومة تامة لعوامل الطقس والرطوبة والحرارة والشمس المباشرة.",
-        "إضاءة LED مدمجة موفرة للطاقة مع عمر افتراضي يفوق 50 ألف ساعة.",
-        "هياكل معدنية وأكريليك قوية ومتينة تتحمل الرياح والضغط الخارجي.",
-        "قص وتفريغ ليزر دقيق للحواف ومطابقة تامة للمقاسات المطلوبة."
-      ],
-      tr: [
-        "Dış hava koşullarına, neme ve direkt güneş ışığına tam dayanıklılık.",
-        "50.000+ saat ömürlü yüksek parlaklıkta enerji tasarruflu LED aydınlatma.",
-        "Rüzgara dayanıklı kalın metal konstrüksiyon ve akrilik gövde yapısı.",
-        "Milimetrik ölçü uyumu için yüksek hassasiyetli lazer kesim teknolojisi."
-      ]
-    },
-    3: { // Stickers
-      ar: [
-        "فينيل لاصق قوي يلتصق فوراً وبثبات على كافة الأسطح الناعمة.",
-        "طبقة حماية خارجية تمنع الخدش وتحافظ على الألوان من الماء والبهوت.",
-        "طباعة ألوان رقمية دقيقة متطابقة بالكامل مع شاشات العرض.",
-        "تفريغ وقص دقيق للحواف والشكل (دائري، مربع، مخصص)."
-      ],
-      tr: [
-        "Tüm pürüzsüz yüzeylere güçlü ve kalıcı yapışma özelliği.",
-        "Suya, neme ve çizilmelere karşı koruyucu parlak veya mat selefon kaplama.",
-        "Dijital baskıda ekran renkleriyle mükemmel uyumluluk oranı.",
-        "Daire, kare veya özel şekilli milimetrik yarım kesim (Kiss-cut)."
-      ]
-    }
-  };
-
-  const catSpecs = categorySpecs[catId];
-  if (catSpecs) {
-    return isAr ? catSpecs.ar : catSpecs.tr;
-  }
-
-  // Generic Fallback Specs
-  return isAr ? [
-    "مقاومة تامة لعوامل الطقس والرطوبة والحرارة.",
-    "ألوان طباعة زاهية وعالية الدقة والوضوح (UV & CMYK).",
-    "تقنيات قص آلية لضمان تطابق المقاسات بالمليمتر.",
-    "مثالي للاستخدام التجاري الطويل الأمد لشركتك."
-  ] : [
-    "Hava koşullarına, neme ve ısıya tam dayanıklılık.",
-    "Canlı renkler, yüksek çözünürlüklü baskı kalitesi (UV & CMYK).",
-    "Milimetrik ölçü uyumu için lazer kesim teknolojisi.",
-    "Uzun süreli ticari kullanım için ideal."
-  ];
-};
 
 interface ProductPageProps {
   product: Product;
@@ -323,7 +114,7 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
   onNextAdminProduct,
   adminProductPositionLabel,
 }) => {
-  const { formatPrice, currency } = useCurrency();
+  const { formatPrice } = useCurrency();
   const isAr = lang === 'ar';
 
   // 👑 Strict Separation: Public website ProductPage is 100% customer-only (zero admin toolbars/buttons).
@@ -362,11 +153,6 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
   };
 
   const [isDistributingPhoto, setIsDistributingPhoto] = useState<boolean>(false);
-
-  const quantityVariantsInfo = useMemo(
-    () => getProductQuantityVariantsInfo(product, isAr),
-    [product, isAr]
-  );
 
   const quantitySiblingProducts = useMemo(
     () => (isAdminUser && product ? findQuantitySiblingProducts(product, PRODUCTS_DB) : []),
@@ -678,14 +464,7 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
   const [isUploadImageModalOpen, setIsUploadImageModalOpen] = useState(false);
   const [extraImageUrl, setExtraImageUrl] = useState('');
   const [customGalleryImages, setCustomGalleryImages] = useState<string[]>([]);
-  const [selectedPackagingType, setSelectedPackagingType] = useState<string>('كرتين ملصوقين');
-  const [selectedMaterialType, setSelectedMaterialType] = useState<string>('');
-  const [selectedDimensionType, setSelectedDimensionType] = useState<string>('');
-  const [selectedPackQty, setSelectedPackQty] = useState<string>('');
-  const [selectedFinishType, setSelectedFinishType] = useState<string>('سلفان مطفي فاخر');
   const [selectedClothingSize, setSelectedClothingSize] = useState<string>('L');
-  const [isOptionsDropdownOpen, setIsOptionsDropdownOpen] = useState(false);
-  const [addedCrossSellId, setAddedCrossSellId] = useState<string | null>(null);
   const [downloadStatus, setDownloadStatus] = useState<string>('');
 
   // Mobile touch swipe handlers for product image gallery
@@ -836,14 +615,11 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
   const [trialSuccess, setTrialSuccess] = useState<{ orderId: string; expiryDate: string } | null>(null);
 
   // Trendyol UI Interactive Modals
-  const [isReviewFormOpen, setIsReviewFormOpen] = useState(false);
   const [isSafetyModalOpen, setIsSafetyModalOpen] = useState(false);
   const [isFeedbackModalOpen, setIsFeedbackModalOpen] = useState(false);
   const [feedbackText, setFeedbackText] = useState("");
   const [feedbackSent, setFeedbackSent] = useState(false);
 
-  // Layout tabs: specifications vs details vs description vs instructions vs reviews
-  const [activeTab, setActiveTab] = useState<'specs' | 'details' | 'description' | 'instructions' | 'reviews'>('specs');
   const [activeStickyAnchor, setActiveStickyAnchor] = useState<'details' | 'reviews' | 'similar' | 'viewed'>('details');
   const [openReviewFormSignal, setOpenReviewFormSignal] = useState(0);
 
@@ -867,7 +643,6 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
 
   // Sticky bottom bar always visible on product page
   const [showStickyHeader, setShowStickyHeader] = useState(true);
-  const [isSideCartCollapsed, setIsSideCartCollapsed] = useState(false);
 
   useEffect(() => {
     setShowStickyHeader(true);
@@ -892,22 +667,10 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
     return () => window.removeEventListener('scroll', handleScrollSpy);
   }, [product?.id]);
 
-  // Retrieve current cart items safely
-  const cartItems = cart || (() => {
-    try {
-      const saved = localStorage.getItem('alaa_cart');
-      return saved ? JSON.parse(saved) : [];
-    } catch (e) {
-      return [];
-    }
-  })();
-  const totalCartAmount = cartItems.reduce((sum: number, item: any) => sum + (Number(item.price) || 0), 0);
-
   // Variant selection
   const [selectedVariant, setSelectedVariant] = useState<any>(
     safeProduct.variants && safeProduct.variants.length > 0 ? safeProduct.variants[0] : null
   );
-  const [isAllVariantsExpanded, setIsAllVariantsExpanded] = useState(false);
 
   const activeVariantPhoto = React.useMemo(
     () => resolveVariantBrandedPhoto(safeProduct, selectedVariant),
@@ -971,10 +734,7 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
 
   const technicalSpecifications = useMemo(() => getProductSpecificationsList(safeProduct, selectedVariant, lang), [safeProduct, selectedVariant, lang]);
   const fileInstructions = useMemo(() => getProductFileInstructions(safeProduct, selectedVariant, lang), [safeProduct, selectedVariant, lang]);
-  const shippingInfo = useMemo(
-    () => (isDigital || isFieldInstallationService || isPhotographyNoShippingService ? null : getProductShippingInfo(safeProduct, selectedVariant, lang)),
-    [isDigital, isFieldInstallationService, isPhotographyNoShippingService, safeProduct, selectedVariant, lang]
-  );
+  const resolvedDesc = useMemo(() => getLocalizedProductDescriptions(safeProduct, selectedVariant, lang).shortDesc, [safeProduct, selectedVariant, lang]);
 
   // 🔄 Live catalog sync tick so editing any SERV-* installation price/minArea in Admin Excel
   // immediately updates the Checkbox Add-on across all Umbrella 1 product pages!
@@ -1014,7 +774,6 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
   // Area Calculator states (if pricing mode is area)
   const [width, setWidth] = useState(prefilledWidth || "100");
   const [height, setHeight] = useState(prefilledHeight || "100");
-  const [hasBleed, setHasBleed] = useState(false);
   const [calcNote, setCalcNote] = useState("");
 
   // 🎨 Custom Design & Photography Session Booking states
@@ -1034,7 +793,6 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
   };
   const [designOption, setDesignOption] = useState<'upload' | 'request_service'>('upload');
   const [designRequestNotes, setDesignRequestNotes] = useState("");
-  const [isCustomDesignOpen, setIsCustomDesignOpen] = useState(false);
   const [customFileName, setCustomFileName] = useState("");
   const [bookingDate, setBookingDate] = useState<string>(getDefaultBookingDate);
   const [bookingTimeSlot, setBookingTimeSlot] = useState<string>('14:00');
@@ -1105,18 +863,6 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
 
   // Clean price display: hide "/ م²" unit suffix and "(سعر المتر المربع: ...)" subtext per merchant preference
   const unitLabel = '';
-
-  const pricePerPiece = useMemo(() => {
-    const baseP = selectedVariant?.price || safeProduct.price || 150;
-    if (effectivePricingMode === 'area') {
-      return baseP;
-    }
-    if (qtyRule.isFixedPack && qtyRule.minQuantity > 0) {
-      return baseP / qtyRule.minQuantity;
-    }
-    return baseP;
-  }, [effectivePricingMode, qtyRule, selectedVariant, safeProduct.price]);
-
   const pricePerUnitSubtext: string | null = null;
 
   // Dynamic calculation: Total delivery time = Production Days + Transit Days (Weekend-Aware: Arab skips Fridays, TR/Western skips Saturdays & Sundays)
@@ -1155,7 +901,6 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
   }, [destinationCity, destinationCountry, displayProductionDuration, safeProduct.productionDuration, safeProduct.prepTime, isAr]);
   const [customFileData, setCustomFileData] = useState("");
   const [uploadedFileObj, setUploadedFileObj] = useState<File | null>(null);
-  const [customNote, setCustomNote] = useState("");
   const [isDragging, setIsDragging] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
   const fileInputRef = React.useRef<HTMLInputElement | null>(null);
@@ -1401,9 +1146,6 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
     const areaForBilling = computedArea > 0 ? Math.max(computedArea, minFloor) : minFloor;
     finalItemPrice = Math.round(basePrice * areaForBilling);
   }
-
-  // Safe alias for finalPrice to prevent any ReferenceError in child components or extensions
-  const finalPrice = finalItemPrice;
 
   // Universal Smart Pricing Rules:
   // 1. Meter-Based: (Width x Height) x Meter Price x Quantity
@@ -1652,7 +1394,6 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
       width: effectivePricingMode === 'area' ? parseFloat(width) : undefined,
       height: effectivePricingMode === 'area' ? parseFloat(height) : undefined,
       area: effectivePricingMode === 'area' ? computedArea : undefined,
-      hasBleed: effectivePricingMode === 'area' ? hasBleed : undefined,
       note: finalNote || undefined,
       image: customFileData || product.image,
       fileName: customFileName || (designOption === 'request_service' ? (isAr ? (designFeeInfo.isFree ? '✨ طلب تصميم احترافي (مجاناً 🎁)' : `✨ طلب تصميم احترافي (+${designFeeInfo.fee} TL)`) : (designFeeInfo.isFree ? '✨ Profesyonel Tasarım (ÜCRETSİZ 🎁)' : `✨ Profesyonel Tasarım (+${designFeeInfo.fee} TL)`)) : undefined),
@@ -1707,56 +1448,12 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
   };
 
   const [reviewImage, setReviewImage] = useState<string>("");
-  const [reviewImageName, setReviewImageName] = useState<string>("");
-  const [isUploadingReviewImage, setIsUploadingReviewImage] = useState(false);
 
   useEffect(() => {
     if (currentUser) {
       setUserName(currentUser.name || "");
     }
   }, [currentUser]);
-
-  const handleReviewImageChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) {
-      if (!currentUser) {
-        setActionError(isAr ? "⚠️ يرجى تسجيل الدخول أولاً للتمكن من رفع صورة التقييم." : "⚠️ Değerlendirme fotoğrafı yüklemek için lütfen önce giriş yapın.");
-        return;
-      }
-      const validation = validateClientAttachmentFile(file, { imagesOnly: true });
-      if (!validation.valid) {
-        setReviewImage("");
-        setReviewImageName("");
-        setActionError(`⚠️ ${isAr ? validation.errorAr : validation.errorTr}`);
-        return;
-      }
-      setActionError("");
-      setIsUploadingReviewImage(true);
-      try {
-        const fileExtension = file.name.split('.').pop() || 'jpg';
-        const downloadUrl = await uploadToCloudinary(file, {
-          folder: 'reviews',
-          filename: `review_${Date.now()}.${fileExtension}`,
-        });
-        if (!downloadUrl) {
-          throw new Error('empty_review_upload_url');
-        }
-        setReviewImageName(file.name);
-        setReviewImage(downloadUrl);
-      } catch (err) {
-        console.error("Review image upload error:", err);
-        setReviewImage("");
-        setReviewImageName("");
-        setActionError(
-          isAr
-            ? "⚠️ فشل رفع صورة التقييم. يرجى التحقق من أن الصورة بصيغة JPG/PNG/WebP وبحجم لا يتجاوز 8MB."
-            : "⚠️ Değerlendirme fotoğrafı yüklenemedi. Lütfen JPG/PNG/WebP formatında ve en fazla 8MB olduğundan emin olun."
-        );
-      } finally {
-        setIsUploadingReviewImage(false);
-      }
-    }
-  };
 
   // Submit Review
   const handleSubmitReview = (e: React.FormEvent) => {
@@ -1775,7 +1472,6 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
     setRatingSuccess(true);
     setUserComment("");
     setReviewImage("");
-    setReviewImageName("");
     if (!currentUser) {
       setUserName("");
     }
@@ -1879,20 +1575,8 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
     return resolveShortcutProducts('shoppersAlsoViewed', [...flagshipMatches, ...crossCat, ...PRODUCTS_DB]);
   }, [product.id, product.catId, siteConfig, PRODUCTS_DB.length, catalogSyncTick]);
 
-  // Legacy reference compatibility
-  const relatedProducts = similarProducts;
-
-  // Robust bilingual description resolution: Prioritize selected variant's description if available!
-  const localizedDescriptions = useMemo(
-    () => getLocalizedProductDescriptions(safeProduct, selectedVariant, lang),
-    [safeProduct, selectedVariant, lang]
-  );
-  const resolvedDesc = localizedDescriptions.shortDesc;
-
   // Marketing Badges flags (controlled manually by merchant in Admin panel)
   const isFreeShipping = Boolean(product.freeShipping);
-  const hasCoupon = Boolean(product.hasCoupon);
-  const isAdvantageous = Boolean(product.isAdvantageous);
 
   return (
     <div className="w-full max-w-[1680px] mx-auto px-2.5 sm:px-5 lg:px-8 pt-1.5 md:pt-6 pb-36 sm:pb-24 md:pb-12 font-sans relative">
@@ -1944,7 +1628,6 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
               <button 
                 type="button"
                 onClick={() => {
-                  setActiveTab('specs');
                   scrollToProductSection('product-description-section', 'product-details-section', 'details');
                 }} 
                 className={`px-2.5 py-1.5 rounded-lg transition cursor-pointer whitespace-nowrap ${
@@ -1959,7 +1642,6 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
               <button 
                 type="button"
                 onClick={() => {
-                  setActiveTab('reviews');
                   scrollToProductSection('product-reviews-section', 'product-description-section', 'reviews');
                 }} 
                 className={`px-2.5 py-1.5 rounded-lg transition cursor-pointer whitespace-nowrap ${
@@ -2932,7 +2614,6 @@ export const ProductPage: React.FC<ProductPageProps> = React.memo(({
               <button 
                 type="button"
                 onClick={() => {
-                  setActiveTab('reviews');
                   setOpenReviewFormSignal((n) => n + 1);
                   setTimeout(() => {
                     scrollToProductSection('product-reviews-section', 'product-description-section', 'reviews');
