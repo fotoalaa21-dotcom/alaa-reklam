@@ -3776,14 +3776,37 @@ let hasPortfolioSynced = false;
 let portfolioSyncInFlight = false;
 const PORTFOLIO_LOCAL_CACHE_KEY = 'alaa_portfolio_items_cache_v1';
 
+/**
+ * Deterministic sort for portfolio items:
+ * Items with a numeric `sortOrder` appear first in ascending order,
+ * followed by items sorted newest-first by `createdAt`.
+ */
+export function sortPortfolioItems(items: PortfolioItem[]): PortfolioItem[] {
+  if (!Array.isArray(items)) return [];
+  return [...items].sort((a, b) => {
+    const aHasOrder = typeof a?.sortOrder === 'number' && Number.isFinite(a.sortOrder);
+    const bHasOrder = typeof b?.sortOrder === 'number' && Number.isFinite(b.sortOrder);
+    if (aHasOrder && bHasOrder) {
+      if (a.sortOrder !== b.sortOrder) return (a.sortOrder as number) - (b.sortOrder as number);
+    } else if (aHasOrder !== bHasOrder) {
+      return aHasOrder ? -1 : 1;
+    }
+    const aDate = String(a?.createdAt || '');
+    const bDate = String(b?.createdAt || '');
+    if (aDate !== bDate) return bDate.localeCompare(aDate);
+    return String(a?.id || '').localeCompare(String(b?.id || ''));
+  });
+}
+
 export function broadcastPortfolioUpdatedLocally(items: PortfolioItem[]) {
-  cachedPortfolioItems = items;
+  const sorted = sortPortfolioItems(items);
+  cachedPortfolioItems = sorted;
   hasPortfolioSynced = true;
   try {
-    localStorage.setItem(PORTFOLIO_LOCAL_CACHE_KEY, JSON.stringify(items));
+    localStorage.setItem(PORTFOLIO_LOCAL_CACHE_KEY, JSON.stringify(sorted));
   } catch {}
-  portfolioSubscribers.forEach((cb) => cb(items));
-  void pushStorefrontMetaSnapshotToServer({ portfolio: items });
+  portfolioSubscribers.forEach((cb) => cb(sorted));
+  void pushStorefrontMetaSnapshotToServer({ portfolio: sorted });
 }
 
 /**
@@ -3800,8 +3823,9 @@ export function listenToPortfolio(onUpdate: (items: PortfolioItem[]) => void) {
         if (raw) {
           const parsed = JSON.parse(raw);
           if (Array.isArray(parsed)) {
-            cachedPortfolioItems = parsed;
-            onUpdate(parsed);
+            const sorted = sortPortfolioItems(parsed);
+            cachedPortfolioItems = sorted;
+            onUpdate(sorted);
           }
         }
       } catch {}
@@ -3816,12 +3840,13 @@ export function listenToPortfolio(onUpdate: (items: PortfolioItem[]) => void) {
           // Layer 1: Shared server cache (0 Firestore reads across all visitors)
           const serverMeta = await fetchStorefrontPublicCache(false);
           if (Array.isArray(serverMeta.portfolio)) {
-            cachedPortfolioItems = serverMeta.portfolio;
+            const sorted = sortPortfolioItems(serverMeta.portfolio);
+            cachedPortfolioItems = sorted;
             hasPortfolioSynced = true;
             try {
-              localStorage.setItem(PORTFOLIO_LOCAL_CACHE_KEY, JSON.stringify(serverMeta.portfolio));
+              localStorage.setItem(PORTFOLIO_LOCAL_CACHE_KEY, JSON.stringify(sorted));
             } catch {}
-            portfolioSubscribers.forEach((cb) => cb(serverMeta.portfolio!));
+            portfolioSubscribers.forEach((cb) => cb(sorted));
             return;
           }
 
@@ -3837,13 +3862,14 @@ export function listenToPortfolio(onUpdate: (items: PortfolioItem[]) => void) {
           snapshot.forEach((docSnap) => {
             list.push({ id: docSnap.id, ...(docSnap.data() as PortfolioItem) });
           });
-          cachedPortfolioItems = list;
+          const sortedList = sortPortfolioItems(list);
+          cachedPortfolioItems = sortedList;
           hasPortfolioSynced = true;
           try {
-            localStorage.setItem(PORTFOLIO_LOCAL_CACHE_KEY, JSON.stringify(list));
+            localStorage.setItem(PORTFOLIO_LOCAL_CACHE_KEY, JSON.stringify(sortedList));
           } catch {}
-          portfolioSubscribers.forEach((cb) => cb(list));
-          void pushStorefrontMetaSnapshotToServer({ portfolio: list });
+          portfolioSubscribers.forEach((cb) => cb(sortedList));
+          void pushStorefrontMetaSnapshotToServer({ portfolio: sortedList });
         } catch (error: any) {
           if (isFirestoreQuotaError(error)) {
             warnFirestoreQuotaOnce('portfolio');

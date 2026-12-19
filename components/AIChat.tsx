@@ -191,18 +191,18 @@ export const AIChat: React.FC<AIChatProps> = ({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          name: lang === 'ar' ? 'عميل عبر المحاكي التفاعلي' : 'Asistan Ziyaretçisi',
-          subject: lang === 'ar' ? 'ملاحظة وميزانية عميل عبر المحاكي' : 'Asistan Bütçe & Geri Bildirim',
-          message: `سياق المحادثة:\n${messages.slice(-4).map((m) => `${m.sender === 'user' ? 'العميل' : 'المحاكي'}: ${m.text}`).join('\n')}`,
+          name: lang === 'ar' ? 'عميل عبر مستشار المبيعات' : 'Satış Danışmanı Ziyaretçisi',
+          subject: lang === 'ar' ? 'ملاحظة وميزانية عميل عبر مستشار المبيعات' : 'Satış Danışmanı Bütçe & Geri Bildirim',
+          message: `سياق المحادثة:\n${messages.slice(-4).map((m) => `${m.sender === 'user' ? 'العميل' : 'مستشار المبيعات'}: ${m.text}`).join('\n')}`,
         }),
       }).catch(() => {});
 
       return {
         text: lang === 'ar'
-          ? 'تم تسجيل طلبك وميزانيتك بنجاح وإرسالها لفريق المبيعات! سيتواصل معك المختص لتجهيز العرض الأنسب لك.'
+          ? 'تكرم عينك، وصل طلبك وميزانيتك لفريقنا! 😉 رح يظبّطولك أحلى عرض قريب ويردّوا عليك بسرعة.'
           : 'Talebiniz ve bütçeniz satış ekibimize iletildi! Uzmanımız en uygun teklifle size dönüş yapacaktır.',
         options: [
-          { text: lang === 'ar' ? '🛍️ تصفح المزيد بحدود 500 TL' : '🛍️ 500 TL Altı Ürünler', query: 'اقترح لي منتجات بميزانية 500 TL' },
+          { text: lang === 'ar' ? '🛍️ شوف خيارات تانية بحدود 500 TL' : '🛍️ 500 TL Altı Ürünler', query: 'اقترح لي منتجات بميزانية 500 TL' },
         ],
       };
     }
@@ -220,28 +220,28 @@ export const AIChat: React.FC<AIChatProps> = ({
 
     const textAr = detectedBudget
       ? picks.length > 0
-        ? `أهلاً بك! بحثت لك فوراً في الكتالوج حسب ميزانيتك (${detectedBudget} TL) وهذه أفضل الخيارات المناسبة لك:\n\n${productTags}\n\nخبرني: هل هذه البدائل مناسبة لك أم تفضل تعديل المقاس أو المواصفة أو خفض السعر أكثر؟`
-        : `أهلاً بك! لم أجد منتجاً جاهزاً تحت ${detectedBudget} TL بنفس المواصفة، لكن نقدر نجهز لك عرضاً مخصصاً بمقاس أو كمية تناسب ميزانيتك. تحب نرسل طلبك وميزانيتك لفريق الإدارة؟`
-      : `أهلاً بك! يهمنا نعرف شو اللي ما عجبك أو شو المواصفة والميزانية اللي ببالك حتى نقترح لك الأنسب فوراً.\n${picks.length > 0 ? `\nهذه خيارات بديلة قريبة قد تناسبك:\n${productTags}` : ''}\n\nاكتب لي ميزانيتك بالليرة التركية (مثلاً: ميزانيتي 400 TL) أو المواصفة المطلوبة.`;
+        ? `يا هلا وغلا! على راسي، الميزانية (${detectedBudget} TL) ومنطلعلك منها شغل يبيّض الوش 😉\nشوف هالخيارات الحلوة القريبة من ميزانيتك:\n\n${productTags}\n\nإذا لسه بدك توفّر أكتر، فينا نعدّل الخامة أو المقاس ونطلّعه بسعر أريح — وإذا عجبك واحد، ضيفه للسلة وخلّي الباقي علينا!`
+        : `يا هلا فيك! ما تقلق أبداً، السعر مو مشكلة 😉 إذا الميزانية (${detectedBudget} TL) أقل من الجاهز، منقدر نزغّر المقاس شوي أو نبدّل الخامة لبديل اقتصادي وبيطلع شغل مرتّب كتير. شو رأيك نبعث طلبك لفريقنا يظبّطولك عرض خاص؟`
+      : `أهلين فيك يا غالي 👋 قلّي بس شو اللي ببالك أو قدّيش ميزانيتك، وبظبّطلك أحلى بديل (سواء بتعديل الخامة أو المقاس) بدون ما تضغط حالك:\n${picks.length > 0 ? `\nهي شوية خيارات قريبة ممكن تعجبك:\n${productTags}` : ''}\n\nاكتبلي الميزانية اللي بتريحك وبنبدأ فوراً 😊`;
 
     const textTr = detectedBudget
       ? picks.length > 0
-        ? `Merhaba! Bütçenize (${detectedBudget} TL) uygun en iyi seçenekleri hemen listeledim:\n\n${productTags}\n\nBunlardan biri size uygun mu yoksa farklı ölçü/fiyat mı istersiniz?`
-        : `Merhaba! ${detectedBudget} TL altında hazır ürün bulamadım ancak ekibimiz bütçenize göre özel üretim teklifi hazırlayabilir.`
-      : `Merhaba! Neyi beğenmediğinizi veya bütçenizi yazın, hemen size uygun ürünleri önereyim.\n${picks.length > 0 ? `\nAlternatif öneriler:\n${productTags}` : ''}`;
+        ? `Selam! ${detectedBudget} TL bütçene göre en güzel alternatifleri hemen çıkardım:\n\n${productTags}\n\nDaha ekonomik olsun dersen ölçü veya malzemeyi değiştirip daha uygun yapabiliriz. Beğendiğini sepete ekleyebilirsin!`
+        : `Hiç dert etme! ${detectedBudget} TL altında hazır ürün olmasa da ölçü veya malzemeyi değiştirerek bütçene uygun özel üretim yapabiliriz. İstersen ekibimize iletip özel teklif hazırlatalım?`
+      : `Selam! Aklındakini veya bütçeni yaz, sana en uygun ve ekonomik seçeneği hemen önereyim.\n${picks.length > 0 ? `\nAlternatif öneriler:\n${productTags}` : ''}`;
 
     return {
       text: lang === 'ar' ? textAr : textTr,
       options: lang === 'ar'
         ? [
-            { text: '💰 خيارات أقل من 300 TL', query: 'اقترح لي منتجات بميزانية 300 TL' },
-            { text: '💰 خيارات بحدود 600 TL', query: 'اقترح لي منتجات بميزانية 600 TL' },
-            { text: '📩 حفظ طلبي وميزانيتي للإدارة', query: 'حفظ طلبي وميزانيتي للإدارة' },
+            { text: '💡 اقترح خامة أو مقاس أوفر', query: 'اقترح لي بديل أوفر بتغيير الخامة أو المقاس' },
+            { text: '💰 خيارات بحدود 500 TL', query: 'اقترح لي منتجات بميزانية 500 TL' },
+            { text: '📩 ابعت طلبي للإدارة يظبّطولي عرض', query: 'حفظ طلبي وميزانيتي للإدارة' },
           ]
         : [
-            { text: '💰 300 TL Altı Öneriler', query: 'Bütçem 300 TL ürün öner' },
-            { text: '💰 600 TL Civarı Öneriler', query: 'Bütçem 600 TL ürün öner' },
-            { text: '📩 Talebimi Ekibe İlet', query: 'حفظ طلبي وميزانيتي للإدارة' },
+            { text: '💡 Daha ekonomik ölçü/malzeme', query: 'Daha ekonomik malzeme veya ölçü alternatifi öner' },
+            { text: '💰 500 TL civarı öneriler', query: 'Bütçem 500 TL ürün öner' },
+            { text: '📩 Talebimi ekibe ilet', query: 'حفظ طلبي وميزانيتي للإدارة' },
           ],
     };
   };

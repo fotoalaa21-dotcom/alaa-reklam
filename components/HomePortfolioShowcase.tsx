@@ -3,6 +3,7 @@ import { Lang, PortfolioItem, SiteConfig } from '../types';
 import { listenToPortfolio, DEFAULT_PORTFOLIO_ITEMS } from '../firebaseService';
 import { getOptimizedImageUrl, getResponsiveImageSrcSet } from '../utils/cloudinary';
 import { NO_IMAGE_PLACEHOLDER_SVG } from '../utils/productImageHelper';
+import { getPortfolioImageTransformStyle } from '../utils/portfolioImageTransform';
 
 interface HomePortfolioShowcaseProps {
   lang: Lang;
@@ -255,6 +256,7 @@ export const HomePortfolioShowcase: React.FC<HomePortfolioShowcaseProps> = ({ la
                       e.currentTarget.onerror = null;
                       e.currentTarget.src = NO_IMAGE_PLACEHOLDER_SVG;
                     }}
+                    style={getPortfolioImageTransformStyle(item)}
                     className="absolute inset-0 w-full h-full object-cover transition-transform duration-500 ease-out group-hover:scale-105"
                     loading="lazy"
                     decoding="async"
@@ -351,6 +353,7 @@ export const HomePortfolioShowcase: React.FC<HomePortfolioShowcaseProps> = ({ la
                   e.currentTarget.onerror = null;
                   e.currentTarget.src = NO_IMAGE_PLACEHOLDER_SVG;
                 }}
+                style={getPortfolioImageTransformStyle(selectedItem)}
                 className="w-full h-full object-contain"
                 loading="lazy"
                 decoding="async"

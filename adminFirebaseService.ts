@@ -884,6 +884,36 @@ export async function deletePortfolioItemFromFirestore(itemId: string): Promise<
   }
 }
 
+/**
+ * Atomically persists the display order (`sortOrder`) of portfolio items in a single batch commit.
+ */
+export async function savePortfolioOrderToFirestore(orderedItems: PortfolioItem[]): Promise<void> {
+  try {
+    const updatedList = orderedItems.map((item, idx) => ({
+      ...item,
+      sortOrder: idx,
+    }));
+
+    // Firestore writeBatch supports up to 500 ops per batch
+    const chunkSize = 400;
+    for (let i = 0; i < updatedList.length; i += chunkSize) {
+      const chunk = updatedList.slice(i, i + chunkSize);
+      const batch = writeBatch(db);
+      for (const item of chunk) {
+        const docRef = doc(db, PORTFOLIO_COL, item.id);
+        batch.set(docRef, { sortOrder: item.sortOrder }, { merge: true });
+      }
+      await batch.commit();
+    }
+
+    invalidateLocalCache(CACHE_KEYS.ADMIN_PORTFOLIO);
+    broadcastPortfolioUpdatedLocally(updatedList);
+  } catch (error) {
+    console.error("Error saving portfolio order to Firestore:", error);
+    throw error;
+  }
+}
+
 
 /**
  * Cached one-time reader for customer search logs (converted from onSnapshot limit(80) -> cached getDocs limit(30))

@@ -16,7 +16,15 @@ interface LeadFollowUpNudgeProps {
   showToast: (message: string, type?: 'success' | 'info' | 'error') => void;
 }
 
-type ReasonKey = 'price_high' | 'missing_spec' | 'need_design' | 'just_browsing';
+type ReasonKey = 'price_high' | 'missing_spec' | 'just_browsing';
+
+function computeBudgetPresets(price: number): number[] {
+  if (!Number.isFinite(price) || price <= 0) return [250, 500, 1000];
+  const step = price >= 500 ? 50 : price >= 100 ? 10 : 5;
+  const round = (val: number) => Math.max(step, Math.round(val / step) * step);
+  const raw = [round(price * 0.7), round(price * 0.8), round(price * 0.9)];
+  return Array.from(new Set(raw));
+}
 
 export const LeadFollowUpNudge: React.FC<LeadFollowUpNudgeProps> = ({
   lang,
@@ -42,6 +50,8 @@ export const LeadFollowUpNudge: React.FC<LeadFollowUpNudgeProps> = ({
   const { lead, stage } = nudge;
   const productName = isAr ? lead.nameAr : (lead.nameTr || lead.nameAr);
 
+  const budgetPresets = useMemo(() => computeBudgetPresets(lead.price), [lead.price]);
+
   const parsedBudget = useMemo(() => {
     const clean = Number(toLatinDigits(budgetInput).replace(/[^\d.]/g, ''));
     if (Number.isFinite(clean) && clean >= 20) return clean;
@@ -53,7 +63,7 @@ export const LeadFollowUpNudge: React.FC<LeadFollowUpNudgeProps> = ({
     const effectiveBudget =
       parsedBudget ||
       (selectedReason === 'price_high' && lead.price > 0
-        ? Math.max(100, Math.round(lead.price * 0.75))
+        ? budgetPresets[0]
         : null);
 
     const rec = recommendProductsByBudget({
@@ -63,34 +73,34 @@ export const LeadFollowUpNudge: React.FC<LeadFollowUpNudgeProps> = ({
       limit: 2,
     });
     return [...rec.exactMatches, ...rec.closestAbove].slice(0, 2);
-  }, [parsedBudget, selectedReason, note, lead.productId, lead.price, productName]);
+  }, [parsedBudget, selectedReason, note, lead.productId, lead.price, budgetPresets, productName]);
 
   const stageCopy: Record<LeadNudgeStage, { badge: string; title: string; subtitle: string }> = {
     exit: {
-      badge: tr3('مساعدة سريعة', 'Hızlı Destek', 'Quick Check-in'),
-      title: tr3('خرجت بدون إتمام الطلب؟', 'Ürünü İnceleyip Çıktınız mı?', 'Left Before Ordering?'),
+      badge: tr3('عرض على كيفك', 'Sana Özel', 'Quick Help'),
+      title: tr3('لحظة قبل ما تروح 👋', 'Gitmeden bir saniye 👋', 'Wait before you go 👋'),
       subtitle: tr3(
-        `لاحظنا اهتمامك بـ «${productName}». خبرنا شو اللي ما عجبك أو كم ميزانيتك لنقترح لك الأنسب فوراً:`,
-        `«${productName}» ürününü incelediğinizi gördük. Neyi beğenmediğinizi veya bütçenizi yazın, hemen uygun öneri sunalım:`,
-        `We noticed you checked «${productName}». Share what didn't fit or your budget so we can suggest alternatives:`
+        'قلّي شو خلّاك تتردّد، وبظبّطلك عرض على كيفك.',
+        'Aklına takılanı yaz, bütçene göre hemen güzel bir teklif ayarlayalım.',
+        'Tell me what held you back and I’ll tailor the best offer for you.'
       ),
     },
     day2: {
-      badge: tr3('متابعة بعد يومين', '2 Günlük Takip', '2-Day Follow-up'),
-      title: tr3('لقيت حاجة تناسبك؟', 'Size Uygun Bir Şey Buldunuz mu?', 'Found What Fits You?'),
+      badge: tr3('لسه عم تفكّر؟', 'Hâlâ düşünüyor musun?', 'Still deciding?'),
+      title: tr3('رجعنا نسأل عنك 👋', 'Aklımızda kaldın 👋', 'Checking back in 👋'),
       subtitle: tr3(
-        `قبل يومين شفت «${productName}». خبرنا شو المطلوب أو ميزانيتك لنجهز لك بدائل مناسبة:`,
-        `2 gün önce «${productName}» ürününü incelemiştiniz. İhtiyacınızı veya bütçenizi yazın, alternatif önerelim:`,
-        `2 days ago you viewed «${productName}». Share your needs or budget so we can suggest options:`
+        'قلّي شو اللي مناسبك، وبظبّطلك بديل مرتّب على قدّ ميزانيتك.',
+        'Nasıl bir şey aradığını yaz, bütçene en uygun seçeneği bulalım.',
+        'Tell me what you need and I’ll find the right fit for your budget.'
       ),
     },
     day7: {
-      badge: tr3('متابعة الأسبوع', 'Haftalık Hatırlatma', '7-Day Follow-up'),
-      title: tr3('ما نسينا مشروعك!', 'Projenizi Unutmadık!', 'Still Thinking About It?'),
+      badge: tr3('ما نسيناك', 'Seni unutmadık', 'Still here to help'),
+      title: tr3('لسه مشروعك ببالنا 👋', 'Projen hâlâ aklımızda 👋', 'Still thinking about it?'),
       subtitle: tr3(
-        `مر أسبوع على اهتمامك بـ «${productName}». اكتب ميزانيتك أو شو ناقصك ونقترح لك الحل فوراً:`,
-        `«${productName}» ilginizin üzerinden 1 hafta geçti. Bütçenizi yazın, hemen size özel çözüm önerelim:`,
-        `It has been a week since you checked «${productName}». Share your budget so we can suggest the best option:`
+        'اكتبلي ميزانيتك أو طلبك، ومنشوفلك أحلى خيار بدون أي تعقيد.',
+        'Bütçeni veya isteğini yaz, en uygun alternatifi hemen çıkaralım.',
+        'Share your budget or idea and we’ll find the best option easily.'
       ),
     },
   };
@@ -98,30 +108,26 @@ export const LeadFollowUpNudge: React.FC<LeadFollowUpNudgeProps> = ({
   const reasons: Array<{ key: ReasonKey; label: string }> = [
     {
       key: 'price_high',
-      label: tr3('السعر أعلى من ميزانيتي', 'Fiyat bütçemin üzerinde', 'Price above budget'),
+      label: tr3('السعر', 'Fiyat', 'Price'),
     },
     {
       key: 'missing_spec',
-      label: tr3('أحتاج مقاس أو مواصفة خاصة', 'Özel ölçü / özellik lazım', 'Need custom size/specs'),
-    },
-    {
-      key: 'need_design',
-      label: tr3('ما عجبني التصميم / أحتاج تعديل', 'Tasarım uymadı / destek lazım', 'Design didn\'t fit'),
+      label: tr3('مواصفة خاصة', 'Özel ölçü', 'Custom spec'),
     },
     {
       key: 'just_browsing',
-      label: tr3('أستكشف الأسعار فقط حالياً', 'Şimdilik sadece fiyat bakıyorum', 'Just checking prices'),
+      label: tr3('بس عم شوف', 'Sadece bakıyorum', 'Just looking'),
     },
   ];
 
-  const handleOpenSimulator = () => {
+  const handleOpenAdvisor = () => {
     const reasonLabel = reasons.find((r) => r.key === selectedReason)?.label || '';
     const budgetPart = parsedBudget ? ` بميزانية بحدود ${parsedBudget} TL` : '';
     const notePart = note.trim() ? ` — ملاحظتي: ${note.trim()}` : '';
     const reasonPart = reasonLabel ? ` (${reasonLabel})` : '';
     const query = isAr
-      ? `متابعة بخصوص منتج "${productName}"${reasonPart}${budgetPart}${notePart}. اقترح لي أفضل الخيارات المناسبة لي.`
-      : `"${productName}" ürünü için takip${reasonPart}${parsedBudget ? ` (Bütçe: ${parsedBudget} TL)` : ''}${notePart}. Bana en uygun alternatifleri öner.`;
+      ? `متابعة بخصوص منتج "${productName}"${lead.price > 0 ? ` (سعره ${lead.price} TL)` : ''}${reasonPart}${budgetPart}${notePart}. ساعدني ألاقي أنسب خيار أو بديل أوفر.`
+      : `"${productName}" ürünü için destek${lead.price > 0 ? ` (Fiyat: ${lead.price} TL)` : ''}${reasonPart}${parsedBudget ? ` (Bütçe: ${parsedBudget} TL)` : ''}${notePart}. Bana en uygun veya daha ekonomik alternatifi öner.`;
 
     onClose(false);
     window.dispatchEvent(new CustomEvent('alaa-open-ai-chat', { detail: { initialQuery: query } }));
@@ -195,9 +201,9 @@ export const LeadFollowUpNudge: React.FC<LeadFollowUpNudgeProps> = ({
 
       showToast(
         tr3(
-          'شكراً لك! وصلت ملاحظتك وميزانيتك لفريقنا وسنتواصل معك بأفضل عرض.',
+          'وصلت رسالتك يا غالي! فريقنا بيدرس طلبك وبيردّ عليك بأحلى عرض.',
           'Teşekkürler! Notunuz ve bütçeniz ekibimize ulaştı.',
-          'Thank you! Our team received your preferences and budget.'
+          'Got it! Our team will reach out with the best offer.'
         ),
         'success'
       );
@@ -219,9 +225,9 @@ export const LeadFollowUpNudge: React.FC<LeadFollowUpNudgeProps> = ({
     <div
       role="dialog"
       aria-label={copy.title}
-      className="fixed bottom-20 end-4 sm:end-6 z-[9998] w-[calc(100vw-2rem)] max-w-sm bg-white rounded-2xl border border-zinc-200 shadow-2xl p-4 sm:p-5 text-start animate-in fade-in slide-in-from-bottom-4 duration-300 max-h-[82vh] overflow-y-auto"
+      className="fixed bottom-4 sm:bottom-6 end-4 sm:end-6 z-[9998] w-[calc(100vw-2rem)] max-w-sm bg-white rounded-2xl border border-zinc-200 shadow-2xl p-4 sm:p-5 text-start animate-in fade-in slide-in-from-bottom-4 duration-300 max-h-[82vh] overflow-y-auto"
     >
-      <div className="flex items-start justify-between gap-2.5 mb-2.5">
+      <div className="flex items-start justify-between gap-2.5 mb-2">
         <div className="flex items-center gap-2.5 min-w-0">
           {lead.image ? (
             <img
@@ -251,7 +257,7 @@ export const LeadFollowUpNudge: React.FC<LeadFollowUpNudgeProps> = ({
         </button>
       </div>
 
-      <p className="text-[11px] font-semibold text-zinc-600 leading-relaxed mb-2.5">
+      <p className="text-[11px] font-semibold text-zinc-600 leading-relaxed mb-2.5 line-clamp-2">
         {copy.subtitle}
       </p>
 
@@ -265,7 +271,7 @@ export const LeadFollowUpNudge: React.FC<LeadFollowUpNudgeProps> = ({
       )}
 
       <form onSubmit={handleSubmit} className="space-y-2.5">
-        <div className="grid grid-cols-2 gap-1.5">
+        <div className="grid grid-cols-3 gap-1.5">
           {reasons.map((reason) => {
             const active = selectedReason === reason.key;
             return (
@@ -273,7 +279,7 @@ export const LeadFollowUpNudge: React.FC<LeadFollowUpNudgeProps> = ({
                 key={reason.key}
                 type="button"
                 onClick={() => setSelectedReason(active ? null : reason.key)}
-                className={`text-[10px] font-bold px-2.5 py-2 rounded-xl border text-start transition cursor-pointer leading-snug ${
+                className={`text-[10px] font-bold px-2 py-2 rounded-xl border text-center transition cursor-pointer leading-snug ${
                   active
                     ? 'bg-[#fff7ed] border-[#ea580c] text-[#c2410c] shadow-2xs'
                     : 'bg-zinc-50 border-zinc-200 text-zinc-700 hover:border-zinc-300'
@@ -285,19 +291,19 @@ export const LeadFollowUpNudge: React.FC<LeadFollowUpNudgeProps> = ({
           })}
         </div>
 
-        {/* Budget Picker (Zero-Quota Instant Matching) */}
+        {/* Dynamic Budget Picker (70% / 80% / 90% of product price) */}
         <div className="bg-zinc-50 border border-zinc-200/80 rounded-xl p-2.5 space-y-1.5">
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-1.5">
             <span className="text-[10px] font-extrabold text-zinc-700">
-              {tr3('كم ميزانيتك المناسبة؟ (اختياري)', 'Uygun bütçeniz nedir?', 'Your target budget (optional)')}
+              {tr3('قدّيش ميزانيتك؟ (اختياري)', 'Bütçen ne kadar? (opsiyonel)', 'Your budget? (optional)')}
             </span>
-            <div className="flex items-center gap-1">
-              {[250, 500, 1000].map((val) => (
+            <div className="flex items-center gap-1 flex-wrap">
+              {budgetPresets.map((val) => (
                 <button
                   key={val}
                   type="button"
                   onClick={() => setBudgetInput(String(val))}
-                  className={`px-2 py-0.5 rounded-lg text-[10px] font-bold border transition cursor-pointer ${
+                  className={`px-2 py-0.5 rounded-lg text-[10px] font-bold border transition cursor-pointer tabular-nums ${
                     budgetInput === String(val)
                       ? 'bg-[#ea580c] text-white border-[#ea580c]'
                       : 'bg-white text-zinc-700 border-zinc-200 hover:border-[#ea580c]'
@@ -313,7 +319,11 @@ export const LeadFollowUpNudge: React.FC<LeadFollowUpNudgeProps> = ({
             inputMode="decimal"
             value={budgetInput}
             onChange={(e) => setBudgetInput(e.target.value)}
-            placeholder={tr3('أو اكتب مبلغ الميزانية مثلاً: 400', 'Veya bütçe tutarı yazın: 400', 'Or enter budget amount e.g. 400')}
+            placeholder={tr3(
+              `أو اكتب المبلغ اللي بيناسبك، مثلاً: ${budgetPresets[1]}`,
+              `Veya tutar yazın, örn: ${budgetPresets[1]}`,
+              `Or enter amount, e.g. ${budgetPresets[1]}`
+            )}
             className="w-full h-8 bg-white border border-zinc-200 rounded-lg px-2.5 text-[11px] text-zinc-900 placeholder:text-zinc-400 focus:border-[#ea580c] focus:outline-none tabular-nums"
           />
         </div>
@@ -322,7 +332,7 @@ export const LeadFollowUpNudge: React.FC<LeadFollowUpNudgeProps> = ({
         {budgetSuggestions.length > 0 && (
           <div className="bg-[#fff7ed]/60 border border-[#fed7aa] rounded-xl p-2.5 space-y-1.5">
             <p className="text-[10px] font-black text-[#c2410c]">
-              {tr3('بدائل مقترحة قريبة من طلبك وميزانيتك:', 'Bütçenize uygun önerilen alternatifler:', 'Suggested alternatives within budget:')}
+              {tr3('خيارات أوفر وقريبة على ميزانيتك:', 'Bütçene yakın alternatifler:', 'Alternatives closer to your budget:')}
             </p>
             <div className="space-y-1.5">
               {budgetSuggestions.map((alt) => {
@@ -364,9 +374,9 @@ export const LeadFollowUpNudge: React.FC<LeadFollowUpNudgeProps> = ({
           value={note}
           onChange={(e) => setNote(e.target.value)}
           placeholder={tr3(
-            'شو اللي ما عجبك أو شو المواصفة اللي بدك ياها؟',
-            'Neyi beğenmediniz veya hangi özelliği istersiniz?',
-            'What did you dislike or what exact specs do you need?'
+            'احكيلي شو ببالك أو شو المواصفة اللي بدك ياها...',
+            'Aklındakini veya istediğin ölçüyü yaz...',
+            'Tell me what you have in mind...'
           )}
           className="w-full bg-zinc-50 border border-zinc-200 rounded-xl px-3 py-2 text-[11px] text-zinc-900 placeholder:text-zinc-400 focus:bg-white focus:border-[#ea580c] focus:outline-none transition resize-none"
         />
@@ -387,7 +397,7 @@ export const LeadFollowUpNudge: React.FC<LeadFollowUpNudgeProps> = ({
           />
         )}
 
-        <div className="flex items-center gap-1.5 pt-1">
+        <div className="flex items-center gap-2 pt-1">
           <button
             type="submit"
             disabled={isSending}
@@ -403,20 +413,11 @@ export const LeadFollowUpNudge: React.FC<LeadFollowUpNudgeProps> = ({
 
           <button
             type="button"
-            onClick={handleOpenSimulator}
-            className="h-9 px-2.5 bg-zinc-900 hover:bg-zinc-800 text-white text-[10px] font-bold rounded-xl transition cursor-pointer shrink-0 flex items-center gap-1"
+            onClick={handleOpenAdvisor}
+            className="h-9 px-3 bg-zinc-900 hover:bg-zinc-800 text-white text-[10px] font-bold rounded-xl transition cursor-pointer shrink-0 flex items-center gap-1.5"
           >
             <i className="fas fa-robot text-[#ea580c]"></i>
-            <span>{tr3('المحاكي الذكي', 'Akıllı Asistan', 'Simulator')}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => onClose(true)}
-            title={tr3('عدم الإظهار لهذا المنتج مجدداً', 'Bu ürün için bir daha gösterme', 'Stop reminders for this item')}
-            className="h-9 px-2 text-zinc-400 hover:text-zinc-600 text-[10px] font-bold rounded-xl transition cursor-pointer shrink-0"
-          >
-            {tr3('لا', 'Hayır', 'No')}
+            <span>{tr3('مستشار المبيعات', 'Satış Danışmanı', 'Sales Advisor')}</span>
           </button>
         </div>
       </form>

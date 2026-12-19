@@ -2,15 +2,26 @@ import React, { useState, useEffect } from 'react';
 import { Lang, PortfolioItem } from '../types';
 import {
   listenToPortfolio,
-  DEFAULT_PORTFOLIO_ITEMS
+  DEFAULT_PORTFOLIO_ITEMS,
+  sortPortfolioItems
 } from '../firebaseService';
 import {
   savePortfolioItemToFirestore,
-  deletePortfolioItemFromFirestore
+  deletePortfolioItemFromFirestore,
+  savePortfolioOrderToFirestore
 } from '../adminFirebaseService';
 import { uploadToCloudinary } from '../utils/cloudinary';
 import { authFetch } from '../utils/authFetch';
 import { getSafeImageSrc } from '../utils/productImageHelper';
+import {
+  DEFAULT_IMAGE_TRANSFORM,
+  getPortfolioImageTransformStyle
+} from '../utils/portfolioImageTransform';
+import {
+  PortfolioImageEditorModal,
+  PortfolioImageEditorResult
+} from './PortfolioImageEditorModal';
+import { PortfolioBatchUploadModal } from './PortfolioBatchUploadModal';
 
 interface AdminPortfolioManagerProps {
   lang: Lang;
@@ -57,10 +68,36 @@ export const AdminPortfolioManager: React.FC<AdminPortfolioManagerProps> = ({
   const [isGeneratingAI, setIsGeneratingAI] = useState<boolean>(false);
   const [aiGeneratedOnce, setAiGeneratedOnce] = useState<boolean>(false);
 
+  // Reorder & Drag-and-Drop State
+  const [isOrderDirty, setIsOrderDirty] = useState<boolean>(false);
+  const [isSavingOrder, setIsSavingOrder] = useState<boolean>(false);
+  const [savedOrderSnapshot, setSavedOrderSnapshot] = useState<PortfolioItem[]>([]);
+  const [draggedCardId, setDraggedCardId] = useState<string | null>(null);
+  const [dragOverCardId, setDragOverCardId] = useState<string | null>(null);
+
+  // Quick Image Editor & Batch Upload Modals
+  const [quickEditCardItem, setQuickEditCardItem] = useState<PortfolioItem | null>(null);
+  const [isSavingQuickEdit, setIsSavingQuickEdit] = useState<boolean>(false);
+  const [showModalImageEditor, setShowModalImageEditor] = useState<boolean>(false);
+  const [modalImageRotation, setModalImageRotation] = useState<0 | 90 | 180 | 270>(0);
+  const [modalImageFlipX, setModalImageFlipX] = useState<boolean>(false);
+  const [modalImageFlipY, setModalImageFlipY] = useState<boolean>(false);
+  const [showBatchModal, setShowBatchModal] = useState<boolean>(false);
+
+  // Track dirty flag in a ref so real-time listener doesn't wipe an in-progress reorder draft
+  const isOrderDirtyRef = React.useRef(false);
+  useEffect(() => {
+    isOrderDirtyRef.current = isOrderDirty;
+  }, [isOrderDirty]);
+
   // Real-time listener
   useEffect(() => {
     const unsubscribe = listenToPortfolio((liveItems) => {
-      setItems(liveItems || []);
+      const sorted = sortPortfolioItems(liveItems || []);
+      setSavedOrderSnapshot(sorted);
+      if (!isOrderDirtyRef.current) {
+        setItems(sorted);
+      }
       setLoading(false);
     });
     return () => unsubscribe();
@@ -106,6 +143,9 @@ export const AdminPortfolioManager: React.FC<AdminPortfolioManagerProps> = ({
     setAiImageBase64('');
     setAiImageMimeType('');
     setAiGeneratedOnce(false);
+    setModalImageRotation(0);
+    setModalImageFlipX(false);
+    setModalImageFlipY(false);
     setShowModal(true);
   };
 
@@ -124,6 +164,9 @@ export const AdminPortfolioManager: React.FC<AdminPortfolioManagerProps> = ({
     setAiImageBase64('');
     setAiImageMimeType('');
     setAiGeneratedOnce(false);
+    setModalImageRotation(item.imageRotation || 0);
+    setModalImageFlipX(Boolean(item.imageFlipX));
+    setModalImageFlipY(Boolean(item.imageFlipY));
     setShowModal(true);
   };
 
@@ -275,7 +318,11 @@ export const AdminPortfolioManager: React.FC<AdminPortfolioManagerProps> = ({
       tags,
       clientName: clientName.trim(),
       featured,
-      createdAt: editingItem?.createdAt || new Date().toISOString().split('T')[0]
+      createdAt: editingItem?.createdAt || new Date().toISOString().split('T')[0],
+      sortOrder: typeof editingItem?.sortOrder === 'number' ? editingItem.sortOrder : items.length,
+      imageRotation: modalImageRotation,
+      imageFlipX: modalImageFlipX,
+      imageFlipY: modalImageFlipY
     };
 
     try {
@@ -347,6 +394,135 @@ export const AdminPortfolioManager: React.FC<AdminPortfolioManagerProps> = ({
     }
   };
 
+  // Reorder helpers (optimistic local draft, single atomic batch commit on Save)
+  const canReorder = selectedCategory === 'all' && !searchQuery.trim() && !filterFeaturedOnly;
+
+  const moveItemByIndex = (fromIdx: number, toIdx: number) => {
+    if (toIdx < 0 || toIdx >= items.length || fromIdx === toIdx) return;
+    setItems((prev) => {
+      const next = [...prev];
+      const [moved] = next.splice(fromIdx, 1);
+      next.splice(toIdx, 0, moved);
+      return next;
+    });
+    setIsOrderDirty(true);
+  };
+
+  const moveItemById = (dragId: string, targetId: string) => {
+    if (!dragId || !targetId || dragId === targetId) return;
+    const fromIdx = items.findIndex((it) => it.id === dragId);
+    const toIdx = items.findIndex((it) => it.id === targetId);
+    if (fromIdx === -1 || toIdx === -1) return;
+    moveItemByIndex(fromIdx, toIdx);
+  };
+
+  const handleSaveOrder = async () => {
+    if (!isOrderDirty || isSavingOrder) return;
+    setIsSavingOrder(true);
+    try {
+      await savePortfolioOrderToFirestore(items);
+      const normalized = items.map((it, idx) => ({ ...it, sortOrder: idx }));
+      setItems(normalized);
+      setSavedOrderSnapshot(normalized);
+      setIsOrderDirty(false);
+      showToast(
+        isAr ? 'تم حفظ الترتيب الجديد وتحديث معرض الأعمال على الموقع!' : 'Yeni sıralama kaydedildi!',
+        'success'
+      );
+    } catch (err) {
+      console.error('Failed to save portfolio order:', err);
+      showToast(isAr ? 'تعذر حفظ الترتيب، يرجى المحاولة مرة أخرى' : 'Sıralama kaydedilemedi', 'error');
+    } finally {
+      setIsSavingOrder(false);
+    }
+  };
+
+  const handleCancelOrder = () => {
+    setItems(savedOrderSnapshot);
+    setIsOrderDirty(false);
+  };
+
+  // Save edited image from card-level Quick Image Editor
+  const handleQuickEditCardApply = async (result: PortfolioImageEditorResult) => {
+    if (!quickEditCardItem) return;
+    setIsSavingQuickEdit(true);
+    try {
+      if (result.file) {
+        const uploadedUrl = await uploadToCloudinary(result.file, {
+          folder: 'alaa_portfolio',
+          filename: `portfolio_edit_${quickEditCardItem.id}_${Date.now()}`
+        });
+        const updatedItem: PortfolioItem = {
+          ...quickEditCardItem,
+          imageUrl: uploadedUrl,
+          imageRotation: 0,
+          imageFlipX: false,
+          imageFlipY: false
+        };
+        await savePortfolioItemToFirestore(updatedItem);
+        setItems((prev) => prev.map((it) => (it.id === updatedItem.id ? updatedItem : it)));
+        showToast(isAr ? 'تم حفظ الصورة المعدّلة بنجاح!' : 'Görsel başarıyla güncellendi!', 'success');
+      } else {
+        const updatedItem: PortfolioItem = {
+          ...quickEditCardItem,
+          imageRotation: result.transform.rotation,
+          imageFlipX: result.transform.flipX,
+          imageFlipY: result.transform.flipY
+        };
+        await savePortfolioItemToFirestore(updatedItem);
+        setItems((prev) => prev.map((it) => (it.id === updatedItem.id ? updatedItem : it)));
+        showToast(
+          isAr ? 'تم تطبيق التدوير والقلب وحفظه على العرض' : 'Döndürme/çevirme uygulandı',
+          'success'
+        );
+      }
+      setQuickEditCardItem(null);
+    } catch (err) {
+      console.error('Quick image edit failed:', err);
+      showToast(isAr ? 'تعذر حفظ الصورة المعدّلة' : 'Görsel kaydedilemedi', 'error');
+    } finally {
+      setIsSavingQuickEdit(false);
+    }
+  };
+
+  // Save edited image inside Add/Edit modal
+  const handleModalImageEditorApply = async (result: PortfolioImageEditorResult) => {
+    if (result.file) {
+      setIsUploadingImage(true);
+      try {
+        const uploadedUrl = await uploadToCloudinary(result.file, {
+          folder: 'alaa_portfolio',
+          filename: `portfolio_edit_${Date.now()}`
+        });
+        setImageUrl(uploadedUrl);
+        setModalImageRotation(0);
+        setModalImageFlipX(false);
+        setModalImageFlipY(false);
+        showToast(isAr ? 'تم تحديث الصورة بالتعديل الجديد!' : 'Görsel güncellendi!', 'success');
+        setShowModalImageEditor(false);
+      } catch (err) {
+        console.error('Modal edited image upload failed:', err);
+        showToast(isAr ? 'فشل رفع الصورة المعدّلة' : 'Görsel yüklenemedi', 'error');
+      } finally {
+        setIsUploadingImage(false);
+      }
+    } else {
+      setModalImageRotation(result.transform.rotation);
+      setModalImageFlipX(result.transform.flipX);
+      setModalImageFlipY(result.transform.flipY);
+      showToast(isAr ? 'تم حفظ زاوية التدوير والقلب للصورة' : 'Yönlendirme ayarları uygulandı', 'info');
+      setShowModalImageEditor(false);
+    }
+  };
+
+  // Batch upload publisher
+  const handlePublishBatchItems = async (newItems: PortfolioItem[]) => {
+    for (const item of newItems) {
+      await savePortfolioItemToFirestore(item);
+    }
+    setItems((prev) => sortPortfolioItems([...prev, ...newItems]));
+  };
+
   const totalFeatured = items.filter(i => i.featured).length;
 
   return (
@@ -383,6 +559,15 @@ export const AdminPortfolioManager: React.FC<AdminPortfolioManagerProps> = ({
                 <span>{isAr ? 'استيراد أعمال نموذجية' : 'Örnek Projeleri Yükle'}</span>
               </button>
             )}
+
+            <button
+              type="button"
+              onClick={() => setShowBatchModal(true)}
+              className="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-amber-300 border border-slate-600 text-xs font-bold transition flex items-center gap-2 shadow-sm cursor-pointer"
+            >
+              <i className="fas fa-layer-group"></i>
+              <span>{isAr ? 'رفع عدة صور وترتيبها دفعة واحدة' : 'Toplu Yükle & Sırala'}</span>
+            </button>
 
             <button
               type="button"
@@ -462,23 +647,36 @@ export const AdminPortfolioManager: React.FC<AdminPortfolioManagerProps> = ({
           </button>
         </div>
 
-        {/* Category Chips */}
-        <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar text-xs font-bold">
-          {categories.map((cat) => (
-            <button
-              key={cat.id}
-              type="button"
-              onClick={() => setSelectedCategory(cat.id)}
-              className={`px-3.5 py-1.5 rounded-xl whitespace-nowrap transition flex items-center gap-1.5 cursor-pointer ${
-                selectedCategory === cat.id
-                  ? 'bg-slate-900 text-amber-400 font-black shadow-xs'
-                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-              }`}
-            >
-              <i className={`fas ${cat.icon} text-[11px]`}></i>
-              <span>{isAr ? cat.nameAr : cat.nameTr}</span>
-            </button>
-          ))}
+        {/* Category Chips & Reorder Hint */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar text-xs font-bold">
+            {categories.map((cat) => (
+              <button
+                key={cat.id}
+                type="button"
+                onClick={() => setSelectedCategory(cat.id)}
+                className={`px-3.5 py-1.5 rounded-xl whitespace-nowrap transition flex items-center gap-1.5 cursor-pointer ${
+                  selectedCategory === cat.id
+                    ? 'bg-slate-900 text-amber-400 font-black shadow-xs'
+                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                }`}
+              >
+                <i className={`fas ${cat.icon} text-[11px]`}></i>
+                <span>{isAr ? cat.nameAr : cat.nameTr}</span>
+              </button>
+            ))}
+          </div>
+
+          <span className="text-[11px] font-bold text-slate-500 shrink-0 flex items-center gap-1.5">
+            <i className="fas fa-grip-vertical text-amber-500"></i>
+            {canReorder
+              ? isAr
+                ? 'اسحب الكروت أو استخدم الأسهم لترتيب المعرض'
+                : 'Sıralamak için kartları sürükleyin veya okları kullanın'
+              : isAr
+              ? 'اختر «جميع الأعمال» بدون بحث لتفعيل إعادة الترتيب'
+              : 'Sıralamak için filtreleri temizleyin'}
+          </span>
         </div>
       </div>
 
@@ -524,12 +722,43 @@ export const AdminPortfolioManager: React.FC<AdminPortfolioManagerProps> = ({
         </div>
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5">
-          {filteredItems.map((item) => {
+          {filteredItems.map((item, idx) => {
             const catObj = categories.find(c => c.id === item.category);
+            const isDropTarget = dragOverCardId === item.id && draggedCardId !== item.id;
             return (
               <div
                 key={item.id}
-                className="bg-white border border-slate-200/90 rounded-2xl overflow-hidden shadow-xs hover:shadow-md transition-all duration-200 group flex flex-col justify-between"
+                draggable={canReorder}
+                onDragStart={() => {
+                  if (!canReorder) return;
+                  setDraggedCardId(item.id);
+                }}
+                onDragOver={(e) => {
+                  if (!canReorder || !draggedCardId || draggedCardId === item.id) return;
+                  e.preventDefault();
+                  setDragOverCardId(item.id);
+                }}
+                onDragLeave={() => {
+                  setDragOverCardId((prev) => (prev === item.id ? null : prev));
+                }}
+                onDrop={(e) => {
+                  if (!canReorder || !draggedCardId) return;
+                  e.preventDefault();
+                  moveItemById(draggedCardId, item.id);
+                  setDraggedCardId(null);
+                  setDragOverCardId(null);
+                }}
+                onDragEnd={() => {
+                  setDraggedCardId(null);
+                  setDragOverCardId(null);
+                }}
+                className={`bg-white border rounded-2xl overflow-hidden shadow-xs hover:shadow-md transition-all duration-200 group flex flex-col justify-between ${
+                  isDropTarget
+                    ? 'border-amber-500 ring-2 ring-amber-400/60 scale-[1.01]'
+                    : draggedCardId === item.id
+                    ? 'opacity-60 border-amber-400'
+                    : 'border-slate-200/90'
+                }`}
               >
                 <div>
                   {/* Image Container with Featured Badge & Quick View */}
@@ -537,15 +766,28 @@ export const AdminPortfolioManager: React.FC<AdminPortfolioManagerProps> = ({
                     <img
                       src={getSafeImageSrc(item.imageUrl)}
                       alt={item.titleAr}
+                      style={getPortfolioImageTransformStyle(item)}
                       className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                       loading="lazy"
-                     decoding="async" width={400} height={400}/>
+                      decoding="async"
+                      width={400}
+                      height={400}
+                    />
 
                     {/* Gradient shade */}
                     <div className="absolute inset-0 bg-gradient-to-t from-slate-950/70 via-transparent to-transparent opacity-60 group-hover:opacity-80 transition-opacity"></div>
 
-                    {/* Category pill */}
-                    <div className="absolute top-3 right-3 rtl:right-3 rtl:left-auto ltr:left-3 ltr:right-auto">
+                    {/* Order & Category pills */}
+                    <div className="absolute top-3 start-3 flex items-center gap-1.5">
+                      {canReorder && (
+                        <span
+                          className="px-2 py-1 rounded-full bg-slate-950/90 text-amber-400 text-[10px] font-black font-mono flex items-center gap-1 cursor-grab active:cursor-grabbing border border-amber-400/30"
+                          title={isAr ? 'اسحب لتغيير الترتيب' : 'Sıralamak için sürükleyin'}
+                        >
+                          <i className="fas fa-grip-vertical text-[9px]"></i>
+                          <span>#{idx + 1}</span>
+                        </span>
+                      )}
                       <span className="px-2.5 py-1 rounded-full bg-slate-900/80 backdrop-blur-md text-white text-[10px] font-bold border border-white/10 flex items-center gap-1.5 shadow-sm">
                         <i className={`fas ${catObj?.icon || 'fa-tag'} text-amber-400 text-[11px]`}></i>
                         <span>{isAr ? catObj?.nameAr : catObj?.nameTr}</span>
@@ -553,7 +795,7 @@ export const AdminPortfolioManager: React.FC<AdminPortfolioManagerProps> = ({
                     </div>
 
                     {/* Featured Star toggle */}
-                    <div className="absolute top-3 left-3 rtl:left-3 rtl:right-auto ltr:right-3 ltr:left-auto">
+                    <div className="absolute top-3 end-3">
                       <button
                         type="button"
                         onClick={(e) => {
@@ -573,9 +815,9 @@ export const AdminPortfolioManager: React.FC<AdminPortfolioManagerProps> = ({
 
                     {/* Client Name pill */}
                     {item.clientName && (
-                      <div className="absolute bottom-3 right-3 rtl:right-3 rtl:left-auto ltr:left-3 ltr:right-auto max-w-[80%]">
+                      <div className="absolute bottom-3 start-3 max-w-[80%]">
                         <span className="px-2.5 py-1 rounded-lg bg-slate-950/80 backdrop-blur-md text-amber-300 text-[10px] font-black truncate block">
-                          <i className="fas fa-user-tie text-[11px] me-1 rtl:ml-1 rtl:mr-0"></i>
+                          <i className="fas fa-user-tie text-[11px] me-1"></i>
                           {item.clientName}
                         </span>
                       </div>
@@ -595,8 +837,8 @@ export const AdminPortfolioManager: React.FC<AdminPortfolioManagerProps> = ({
                     {/* Tags */}
                     {item.tags && item.tags.length > 0 && (
                       <div className="flex flex-wrap gap-1 pt-1">
-                        {item.tags.slice(0, 3).map((tag, idx) => (
-                          <span key={idx} className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 text-[11px] font-medium">
+                        {item.tags.slice(0, 3).map((tag, tagIdx) => (
+                          <span key={tagIdx} className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 text-[11px] font-medium">
                             #{tag}
                           </span>
                         ))}
@@ -609,35 +851,74 @@ export const AdminPortfolioManager: React.FC<AdminPortfolioManagerProps> = ({
                 </div>
 
                 {/* Card Actions Footer */}
-                <div className="p-3 border-t border-slate-100 bg-slate-50/50 flex items-center justify-between gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setPreviewModalItem(item)}
-                    className="px-2.5 py-1.5 rounded-lg text-slate-600 hover:text-slate-900 hover:bg-slate-200 text-xs font-bold transition flex items-center gap-1.5"
-                    title={isAr ? 'معاينة بالحجم الكامل' : 'Önizleme'}
-                  >
-                    <i className="fas fa-eye text-slate-400"></i>
-                    <span className="text-[11px]">{isAr ? 'معاينة' : 'Önizle'}</span>
-                  </button>
-
-                  <div className="flex items-center gap-1.5">
+                <div className="p-2.5 border-t border-slate-100 bg-slate-50/50 space-y-2">
+                  {/* Reorder & Quick Image Edit Row */}
+                  <div className="flex items-center justify-between gap-1.5">
                     <button
                       type="button"
-                      onClick={() => handleOpenEditModal(item)}
-                      className="px-3 py-1.5 rounded-lg bg-white border border-slate-200 hover:border-amber-400 hover:text-amber-600 text-slate-700 text-xs font-bold transition flex items-center gap-1 shadow-2xs"
+                      onClick={() => setQuickEditCardItem(item)}
+                      className="flex-1 px-2.5 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-200/80 text-amber-800 text-[11px] font-bold transition flex items-center justify-center gap-1.5 cursor-pointer"
+                      title={isAr ? 'تدوير وقلب وقص الصورة مباشرة' : 'Görseli döndür / çevir / kırp'}
                     >
-                      <i className="fas fa-edit text-xs"></i>
-                      <span>{isAr ? 'تعديل' : 'Düzenle'}</span>
+                      <i className="fas fa-crop-simple text-[11px]"></i>
+                      <span>{isAr ? 'قلب / تدوير' : 'Görsel'}</span>
                     </button>
 
+                    {canReorder && (
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          disabled={idx === 0}
+                          onClick={() => moveItemByIndex(idx, idx - 1)}
+                          className="w-7 h-7 rounded-lg bg-white border border-slate-200 hover:border-amber-400 text-slate-700 text-[10px] flex items-center justify-center cursor-pointer disabled:opacity-30"
+                          title={isAr ? 'تقديم للخلف/للأول' : 'Öne Taşı'}
+                        >
+                          <i className={`fas ${isAr ? 'fa-chevron-right' : 'fa-chevron-left'}`}></i>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={idx === filteredItems.length - 1}
+                          onClick={() => moveItemByIndex(idx, idx + 1)}
+                          className="w-7 h-7 rounded-lg bg-white border border-slate-200 hover:border-amber-400 text-slate-700 text-[10px] flex items-center justify-center cursor-pointer disabled:opacity-30"
+                          title={isAr ? 'تأخير للأمام/للأخير' : 'Geriye Taşı'}
+                        >
+                          <i className={`fas ${isAr ? 'fa-chevron-left' : 'fa-chevron-right'}`}></i>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Preview / Edit / Delete Row */}
+                  <div className="flex items-center justify-between gap-2">
                     <button
                       type="button"
-                      onClick={() => handleDeleteItem(item)}
-                      className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-50 hover:text-rose-700 text-xs transition"
-                      title={isAr ? 'حذف العمل' : 'Sil'}
+                      onClick={() => setPreviewModalItem(item)}
+                      className="px-2.5 py-1.5 rounded-lg text-slate-600 hover:text-slate-900 hover:bg-slate-200 text-xs font-bold transition flex items-center gap-1.5 cursor-pointer"
+                      title={isAr ? 'معاينة بالحجم الكامل' : 'Önizleme'}
                     >
-                      <i className="fas fa-trash-alt"></i>
+                      <i className="fas fa-eye text-slate-400"></i>
+                      <span className="text-[11px]">{isAr ? 'معاينة' : 'Önizle'}</span>
                     </button>
+
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => handleOpenEditModal(item)}
+                        className="px-3 py-1.5 rounded-lg bg-white border border-slate-200 hover:border-amber-400 hover:text-amber-600 text-slate-700 text-xs font-bold transition flex items-center gap-1 shadow-2xs cursor-pointer"
+                      >
+                        <i className="fas fa-edit text-xs"></i>
+                        <span>{isAr ? 'تعديل' : 'Düzenle'}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteItem(item)}
+                        className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-50 hover:text-rose-700 text-xs transition cursor-pointer"
+                        title={isAr ? 'حذف العمل' : 'Sil'}
+                      >
+                        <i className="fas fa-trash-alt"></i>
+                      </button>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -784,18 +1065,21 @@ export const AdminPortfolioManager: React.FC<AdminPortfolioManagerProps> = ({
                   <label className="text-xs font-bold text-slate-700 block">
                     {isAr ? 'تصنيف العمل *' : 'Kategori *'}
                   </label>
-                  <select
-                    value={category}
-                    onChange={(e: any) => setCategory(e.target.value)}
-                    className="w-full text-xs bg-slate-50 border border-slate-200 rounded-xl p-3 font-medium text-slate-800 focus:outline-hidden focus:border-amber-500"
-                  >
-                    <option value="signage">{isAr ? 'لوحات وأرمات (Signage)' : 'Tabela & Kutu Harf'}</option>
-                    <option value="printing">{isAr ? 'مطبوعات تجارية (Commercial Printing)' : 'Kurumsal Baskı'}</option>
-                    <option value="vehicles">{isAr ? 'تغليف سيارات (Vehicle Wrapping)' : 'Araç Giydirme'}</option>
-                    <option value="packaging">{isAr ? 'علب وأكياس وتغليف (Packaging)' : 'Ambalaj & Kutu'}</option>
-                    <option value="gifts">{isAr ? 'هدايا ودروع تذكارية (Gifts & Awards)' : 'Plaket & Promosyon'}</option>
-                    <option value="other">{isAr ? 'معارض وإكسسوارات أخرى (Exhibitions & Other)' : 'Fuar & Diğer'}</option>
-                  </select>
+                  <div className="relative">
+                    <select
+                      value={category}
+                      onChange={(e: any) => setCategory(e.target.value)}
+                      className="w-full text-xs bg-slate-50 border border-slate-200 rounded-xl py-3 ps-3 pe-9 font-medium text-slate-800 focus:outline-hidden focus:border-amber-500 cursor-pointer"
+                    >
+                      <option value="signage">{isAr ? 'لوحات وأرمات (Signage)' : 'Tabela & Kutu Harf'}</option>
+                      <option value="printing">{isAr ? 'مطبوعات تجارية (Commercial Printing)' : 'Kurumsal Baskı'}</option>
+                      <option value="vehicles">{isAr ? 'تغليف سيارات (Vehicle Wrapping)' : 'Araç Giydirme'}</option>
+                      <option value="packaging">{isAr ? 'علب وأكياس وتغليف (Packaging)' : 'Ambalaj & Kutu'}</option>
+                      <option value="gifts">{isAr ? 'هدايا ودروع تذكارية (Gifts & Awards)' : 'Plaket & Promosyon'}</option>
+                      <option value="other">{isAr ? 'معارض وإكسسوارات أخرى (Exhibitions & Other)' : 'Fuar & Diğer'}</option>
+                    </select>
+                    <i className="fas fa-chevron-down text-[10px] text-slate-400 absolute end-3.5 top-1/2 -translate-y-1/2 pointer-events-none"></i>
+                  </div>
                 </div>
 
                 <div className="space-y-1">
@@ -880,16 +1164,40 @@ export const AdminPortfolioManager: React.FC<AdminPortfolioManagerProps> = ({
                   </label>
                 </div>
 
-                {/* Instant Image Preview */}
+                {/* Instant Image Preview with Quick Edit Button */}
                 {imageUrl?.trim() && (
-                  <div className="mt-2 relative rounded-xl overflow-hidden border border-slate-200 aspect-[16/9] max-h-48 bg-slate-900/5">
-                    <img src={imageUrl.trim()} alt="Preview" className="w-full h-full object-cover"  loading="lazy" decoding="async" width={400} height={400}/>
+                  <div className="mt-2 space-y-2">
+                    <div className="relative rounded-xl overflow-hidden border border-slate-200 aspect-[16/9] max-h-48 bg-slate-900/5">
+                      <img
+                        src={imageUrl.trim()}
+                        alt="Preview"
+                        style={getPortfolioImageTransformStyle({
+                          imageRotation: modalImageRotation,
+                          imageFlipX: modalImageFlipX,
+                          imageFlipY: modalImageFlipY
+                        })}
+                        className="w-full h-full object-cover transition-transform duration-200"
+                        loading="lazy"
+                        decoding="async"
+                        width={400}
+                        height={400}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setImageUrl('')}
+                        className="absolute top-2 end-2 bg-slate-900/80 text-white w-6 h-6 rounded-full text-xs flex items-center justify-center hover:bg-rose-600 cursor-pointer"
+                      >
+                        ✕
+                      </button>
+                    </div>
                     <button
                       type="button"
-                      onClick={() => setImageUrl('')}
-                      className="absolute top-2 right-2 bg-slate-900/80 text-white w-6 h-6 rounded-full text-xs flex items-center justify-center hover:bg-rose-600"
+                      disabled={isUploadingImage}
+                      onClick={() => setShowModalImageEditor(true)}
+                      className="w-full py-2 px-3 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-800 text-xs font-bold transition flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
                     >
-                      ✕
+                      <i className="fas fa-crop-simple"></i>
+                      <span>{isAr ? 'تعديل الصورة (تدوير / قلب / قص / إضاءة)' : 'Görseli Düzenle (Döndür / Çevir / Kırp)'}</span>
                     </button>
                   </div>
                 )}
@@ -973,8 +1281,13 @@ export const AdminPortfolioManager: React.FC<AdminPortfolioManagerProps> = ({
               <img
                 src={getSafeImageSrc(previewModalItem.imageUrl)}
                 alt={previewModalItem.titleAr}
+                style={getPortfolioImageTransformStyle(previewModalItem)}
                 className="w-full h-full object-contain"
-               loading="lazy" decoding="async" width={400} height={400}/>
+                loading="lazy"
+                decoding="async"
+                width={400}
+                height={400}
+              />
               <button
                 type="button"
                 onClick={() => setPreviewModalItem(null)}
@@ -1031,6 +1344,99 @@ export const AdminPortfolioManager: React.FC<AdminPortfolioManagerProps> = ({
           </div>
         </div>
       )}
+      {/* ========================================================
+          STICKY SAVE BAR FOR UNSAVED REORDER CHANGES
+         ======================================================== */}
+      {isOrderDirty && (
+        <div className="fixed bottom-5 inset-x-4 z-40 flex justify-center pointer-events-none">
+          <div className="pointer-events-auto bg-slate-900/95 backdrop-blur-md text-white border border-amber-500/50 rounded-2xl px-4 sm:px-5 py-3 shadow-2xl flex flex-wrap items-center justify-between gap-3 max-w-xl w-full">
+            <div className="flex items-center gap-2.5 text-xs font-bold">
+              <i className="fas fa-arrow-up-down text-amber-400"></i>
+              <span>
+                {isAr
+                  ? 'تم تغيير ترتيب الأعمال — احفظ لتطبيق الترتيب على الموقع'
+                  : 'Sıralama değişti — siteye uygulamak için kaydedin'}
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={isSavingOrder}
+                onClick={handleCancelOrder}
+                className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold transition cursor-pointer disabled:opacity-50"
+              >
+                {isAr ? 'إلغاء' : 'İptal'}
+              </button>
+              <button
+                type="button"
+                disabled={isSavingOrder}
+                onClick={handleSaveOrder}
+                className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-black transition flex items-center gap-2 shadow-md cursor-pointer disabled:opacity-50"
+              >
+                {isSavingOrder ? (
+                  <>
+                    <i className="fas fa-spinner fa-spin"></i>
+                    <span>{isAr ? 'جاري الحفظ...' : 'Kaydediliyor...'}</span>
+                  </>
+                ) : (
+                  <>
+                    <i className="fas fa-save"></i>
+                    <span>{isAr ? 'حفظ الترتيب' : 'Sırayı Kaydet'}</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Quick Image Editor for an existing portfolio card */}
+      {quickEditCardItem && (
+        <PortfolioImageEditorModal
+          isOpen={true}
+          lang={lang}
+          imageSource={getSafeImageSrc(quickEditCardItem.imageUrl)}
+          title={isAr ? quickEditCardItem.titleAr : quickEditCardItem.titleTr || quickEditCardItem.titleAr}
+          initialTransform={{
+            ...DEFAULT_IMAGE_TRANSFORM,
+            rotation: quickEditCardItem.imageRotation || 0,
+            flipX: Boolean(quickEditCardItem.imageFlipX),
+            flipY: Boolean(quickEditCardItem.imageFlipY)
+          }}
+          isSaving={isSavingQuickEdit}
+          onClose={() => !isSavingQuickEdit && setQuickEditCardItem(null)}
+          onApply={handleQuickEditCardApply}
+        />
+      )}
+
+      {/* Quick Image Editor inside Add/Edit Modal */}
+      {showModalImageEditor && imageUrl?.trim() && (
+        <PortfolioImageEditorModal
+          isOpen={true}
+          lang={lang}
+          imageSource={imageUrl.trim()}
+          title={titleAr || (isAr ? 'صورة العمل' : 'Proje Görseli')}
+          initialTransform={{
+            ...DEFAULT_IMAGE_TRANSFORM,
+            rotation: modalImageRotation,
+            flipX: modalImageFlipX,
+            flipY: modalImageFlipY
+          }}
+          isSaving={isUploadingImage}
+          onClose={() => !isUploadingImage && setShowModalImageEditor(false)}
+          onApply={handleModalImageEditorApply}
+        />
+      )}
+
+      {/* Batch Upload, Rotate/Flip & Reorder Modal */}
+      <PortfolioBatchUploadModal
+        isOpen={showBatchModal}
+        lang={lang}
+        existingCount={items.length}
+        showToast={showToast}
+        onClose={() => setShowBatchModal(false)}
+        onPublishBatch={handlePublishBatchItems}
+      />
     </div>
   );
 };

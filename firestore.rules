@@ -552,6 +552,17 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    // 31d. One-Time SSO Exchange Codes (Server Admin SDK Only — 60s TTL, SHA-256 hashed)
+    match /sso_codes/{codeId} {
+      allow read, write: if false;
+    }
+
+    // 31e. Subsite Activity & Sync Notifications Log (Super Admin read, Server Admin SDK write only)
+    match /subsite_activity_logs/{logId} {
+      allow read: if isSuperAdmin();
+      allow write: if false;
+    }
+
     // 32. Default Deny-All Safety Net (covers any unreferenced/legacy/server-only collections)
     match /{document=**} {
       allow read, write: if false;

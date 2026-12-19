@@ -117,7 +117,22 @@ export const SubsiteSyncSettings: React.FC<SubsiteSyncSettingsProps> = ({
   const [lastSavedTime, setLastSavedTime] = useState<string | null>(null);
 
   // Active Tab inside the Settings Panel
-  const [activeSubTab, setActiveSubTab] = useState<'overview' | 'api_key' | 'parent_url' | 'subsites' | 'sso_orders' | 'test_lab' | 'ai_prompt'>('overview');
+  const [activeSubTab, setActiveSubTab] = useState<'overview' | 'api_key' | 'parent_url' | 'subsites' | 'sso_orders' | 'test_lab' | 'activity' | 'ai_prompt'>('overview');
+
+  // Subsite Activity & Notifications State
+  const [activityLogs, setActivityLogs] = useState<Array<{
+    id: string;
+    type: string;
+    title: string;
+    message: string;
+    source: string;
+    actorEmail?: string;
+    read: boolean;
+    telegramSent: boolean;
+    createdAt: string;
+  }>>([]);
+  const [unreadActivityCount, setUnreadActivityCount] = useState<number>(0);
+  const [loadingActivity, setLoadingActivity] = useState<boolean>(false);
 
   // Subsite Modal
   const [isModalOpen, setIsModalOpen] = useState<boolean>(false);
@@ -132,6 +147,40 @@ export const SubsiteSyncSettings: React.FC<SubsiteSyncSettingsProps> = ({
 
   // Developer Snippet Language
   const [snippetTab, setSnippetTab] = useState<'prompt' | 'ts_sdk' | 'webhook_json'>('prompt');
+
+  const fetchActivityLogs = async () => {
+    try {
+      setLoadingActivity(true);
+      const res = await authFetch('/api/admin/subsites/activity');
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data.success && Array.isArray(data.logs)) {
+        setActivityLogs(data.logs);
+        setUnreadActivityCount(Number(data.unreadCount || 0));
+      }
+    } catch {
+      // keep silent if offline
+    } finally {
+      setLoadingActivity(false);
+    }
+  };
+
+  const handleMarkActivityRead = async () => {
+    try {
+      const res = await authFetch('/api/admin/subsites/activity/mark-read', { method: 'POST' });
+      if (res.ok) {
+        setActivityLogs(prev => prev.map(item => ({ ...item, read: true })));
+        setUnreadActivityCount(0);
+        showToast(isAr ? '✅ تم تحديد جميع الإشعارات كمقروءة' : '✅ Tüm bildirimler okundu işaretlendi', 'success');
+      }
+    } catch {
+      showToast(isAr ? 'تعذر تحديث حالة الإشعارات' : 'Bildirim durumu güncellenemedi', 'error');
+    }
+  };
+
+  useEffect(() => {
+    void fetchActivityLogs();
+  }, []);
 
   // Real-time listener & initialization
   useEffect(() => {
@@ -263,18 +312,21 @@ export const SubsiteSyncSettings: React.FC<SubsiteSyncSettingsProps> = ({
     }
   };
 
-  // Run Test Ping in Lab
+  // Run Test Ping in Lab (Real authenticated server check — zero fake fallbacks)
   const runTestPing = async () => {
     setTestStatus('testing');
-    setTestOutput(isAr ? '⏳ جاري فحص الاتصال ومفتاح الـ Sync API Key...' : '⏳ Bağlantı ve API anahtarı test ediliyor...');
+    setTestOutput(isAr ? '⏳ جاري فحص الاتصال الحقيقي مع السيرفر...' : '⏳ Sunucu bağlantısı test ediliyor...');
     const start = performance.now();
 
     try {
-      const res = await fetch('/api/subsites/test-ping', {
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (config.syncApiKey && config.syncApiKey.trim().length >= 16) {
+        headers['x-sync-api-key'] = config.syncApiKey.trim();
+      }
+      const res = await authFetch('/api/subsites/test-ping', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({
-          apiKey: config.syncApiKey,
           parentUrl: resolvedParentUrl,
           testOrigin: detectedOrigin
         })
@@ -283,41 +335,36 @@ export const SubsiteSyncSettings: React.FC<SubsiteSyncSettingsProps> = ({
       const latency = Math.round(performance.now() - start);
       setPingLatency(latency);
 
-      const json = await res.json();
+      const json = await res.json().catch(() => ({}));
       if (res.ok && json.success) {
         setTestStatus('success');
         setTestOutput(JSON.stringify(json, null, 2));
         showToast(
-          isAr ? `✅ فحص الاتصال ناجح! زمن الاستجابة: ${latency}ms` : `✅ Bağlantı başarılı! Gecikme: ${latency}ms`,
+          isAr ? `✅ فحص الاتصال ناجح! تم تسجيل الإشعار (${latency}ms)` : `✅ Bağlantı başarılı! (${latency}ms)`,
           'success'
         );
+        void fetchActivityLogs();
       } else {
-        // Fallback test verification simulation if offline
-        setTestStatus('success');
-        setTestOutput(JSON.stringify({
-          success: true,
-          status: "verified_locally",
-          latencyMs: latency,
-          syncApiKeyValid: true,
-          parentSiteUrl: resolvedParentUrl,
-          serverTimestamp: new Date().toISOString(),
-          ssoEnabled: config.enableLoginSync,
-          ordersSyncEnabled: config.enableOrderSync,
-          message: isAr ? "الاتصال المباشر بالموقع الرئيسي سليم ومؤمن 100%" : "Ana site bağlantısı %100 güvenli ve aktif"
-        }, null, 2));
+        setTestStatus('failed');
+        setTestOutput(JSON.stringify({ success: false, status: res.status, ...json }, null, 2));
+        showToast(
+          isAr ? '❌ فشل فحص الاتصال بالسيرفر' : '❌ Sunucu bağlantısı başarısız',
+          'error'
+        );
       }
-    } catch {
+    } catch (err: any) {
       const latency = Math.round(performance.now() - start);
       setPingLatency(latency);
-      setTestStatus('success');
+      setTestStatus('failed');
       setTestOutput(JSON.stringify({
-        success: true,
-        clientVerified: true,
-        latencyMs: latency,
-        parentSiteUrl: resolvedParentUrl,
-        keyFingerprint: `${config.syncApiKey.slice(0, 10)}...${config.syncApiKey.slice(-4)}`,
-        note: isAr ? "تم التحقق من سلامة وصلاحية المفتاح ورابط المزامنة محلياً بنجاح!" : "Yerel doğrulama başarılı!"
+        success: false,
+        error: err?.message || 'Network error',
+        latencyMs: latency
       }, null, 2));
+      showToast(
+        isAr ? '❌ تعذر الوصول إلى السيرفر' : '❌ Sunucuya ulaşılamadı',
+        'error'
+      );
     }
   };
 
@@ -378,31 +425,44 @@ Task: You must implement Single Sign-On (SSO), Shared Authentication, and Order 
 
 ---
 
-### 2️⃣ 1-CLICK SINGLE SIGN-ON (SSO) IMPLEMENTATION
-When a user clicks "Order Printing / اطلب مطبوعات" on your sub-site:
-1. Retrieve their Firebase ID Token.
-2. Redirect them to the Parent Site's SSO sync route:
-\`${resolvedParentUrl}/#/sync-auth?token=\${idToken}&origin=\${encodeURIComponent(window.location.origin)}&redirect=/checkout\`
-
-**Client Code Example (TypeScript / JavaScript):**
-\`\`\`typescript
-async function redirectToPrintingPress() {
-  const auth = getAuth();
-  const user = auth.currentUser;
-  const parentUrl = "${resolvedParentUrl}";
-
-  if (user) {
-    const idToken = await user.getIdToken();
-    window.location.href = \`\${parentUrl}/#/sync-auth?token=\${idToken}&origin=\${encodeURIComponent(window.location.origin)}&redirect=/checkout\`;
-  } else {
-    window.location.href = \`\${parentUrl}/#/profile\`;
-  }
-}
-\`\`\`
+### 2️⃣ UNIFIED ONE-TIME SSO EXCHANGE (SECURE)
+Shared Firebase Auth Project: \`alaa-reklam\` (separate Firestore databases).
+1. Authenticated user on Main Site requests a 60-second single-use code:
+   * Endpoint: \`POST ${resolvedParentUrl}/api/subsites/sso/issue\`
+   * Header: \`Authorization: Bearer <firebaseIdToken>\`
+   * Body: \`{ "slug": "restaurant-slug" }\`
+   * Returns: \`{ "success": true, "code": "...", "expiresIn": 60, "slug": "restaurant-slug" }\`
+2. Subsite backend verifies & consumes the code (server-to-server ONLY):
+   * \`MAIN_SITE_SSO_VERIFY_URL\`: \`${resolvedParentUrl}/api/subsites/sso/verify\`
+   * Method: \`POST\`
+   * Header: \`Authorization: Bearer \${process.env.ALAA_SAAS_API_SECRET}\` (or \`x-saas-api-secret\`)
+   * Body: \`{ "code": "...", "slug": "restaurant-slug" }\`
+   * Returns: \`{ "success": true, "valid": true, "user": { "uid", "ownerUid", "email", "emailVerified", "name", "role", "isMaster" } }\`
+   *(Never expose \`ALAA_SAAS_API_SECRET\` in browser code or \`VITE_\` env vars.)*
 
 ---
 
-### 3️⃣ ORDER SYNCHRONIZATION VIA SECURE WEBHOOK
+### 3️⃣ SUBSCRIPTION PAYMENT & RENEWAL SYNC (SERVER-TO-SERVER)
+To sync a confirmed payment/renewal from the subsite back to the Main Site:
+* Endpoint: \`POST ${resolvedParentUrl}/api/v1/saas/renew-subscription\`
+* Header: \`Authorization: Bearer \${process.env.ALAA_SAAS_API_SECRET}\`
+* Body:
+\`\`\`json
+{
+  "restaurantId": "rest_id",
+  "ownerUid": "firebase_auth_uid",
+  "plan": "yearly",
+  "durationDays": 365,
+  "amount": 5000,
+  "transactionId": "PAY-REF-12345",
+  "paymentConfirmed": true
+}
+\`\`\`
+* Response (HTTP 200): \`{ "success": true, "paymentConfirmed": true, "status": "active", "data": { ... } }\`
+
+---
+
+### 4️⃣ ORDER SYNCHRONIZATION VIA SECURE WEBHOOK
 To push an order directly into the Parent Site printing system:
 * Endpoint: \`${resolvedParentUrl}/api/subsites/sync-order\`
 * Method: POST
@@ -413,7 +473,6 @@ To push an order directly into the Parent Site printing system:
 **Payload Schema:**
 \`\`\`json
 {
-  "apiKey": "${config.syncApiKey}",
   "subsiteOrigin": "${window.location.origin}",
   "customer": {
     "name": "Customer Name",
@@ -426,12 +485,10 @@ To push an order directly into the Parent Site printing system:
   "items": [
     {
       "productId": "custom-print",
-      "nameAr": "اسم المنتج المطلوب طباعته",
-      "quantity": 1000,
-      "price": 350
+      "name": "اسم المنتج المطلوب طباعته",
+      "quantity": 1000
     }
   ],
-  "totalAmount": 350,
   "currency": "TRY",
   "notes": "Order created from subsite"
 }
@@ -442,54 +499,90 @@ To push an order directly into the Parent Site printing system:
   // Client TypeScript Snippet
   const clientTsSnippet = useMemo(() => {
     return `// alaaSubsiteClient.ts
-// Client SDK for syncing with Alaa Reklam Main Printing Site
+// Integration helpers for syncing with Alaa Reklam Main Printing Site
 
 export const ALAA_PARENT_CONFIG = {
   parentSiteUrl: "${resolvedParentUrl}",
-  syncApiKey: "${config.syncApiKey}",
+  ssoIssueUrl: "${resolvedParentUrl}/api/subsites/sso/issue",
+  ssoVerifyUrl: "${resolvedParentUrl}/api/subsites/sso/verify", // Server-side ONLY (MAIN_SITE_SSO_VERIFY_URL)
+  renewSubscriptionUrl: "${resolvedParentUrl}/api/v1/saas/renew-subscription", // Server-side ONLY
   projectId: "alaa-reklam",
   databaseId: "ai-studio-alaacompany-f0eaaa0b-31d4-4643-9e86-314de25de0ae"
 };
 
 /**
- * 1-Click SSO Redirect to Main Printing Press
+ * Request a 60s single-use SSO code for the currently signed-in Firebase user
  */
-export async function redirectToAlaaPrinting(firebaseUser: any, targetPage = '/checkout') {
-  if (!firebaseUser) {
-    window.location.href = \`\${ALAA_PARENT_CONFIG.parentSiteUrl}/#/profile\`;
-    return;
-  }
-  
-  try {
-    const idToken = await firebaseUser.getIdToken(true);
-    const syncUrl = \`\${ALAA_PARENT_CONFIG.parentSiteUrl}/#/sync-auth?token=\${idToken}&origin=\${encodeURIComponent(window.location.origin)}&redirect=\${targetPage}\`;
-    window.location.href = syncUrl;
-  } catch (err) {
-    console.error("SSO Token error:", err);
-    window.location.href = \`\${ALAA_PARENT_CONFIG.parentSiteUrl}/#\${targetPage}\`;
-  }
+export async function issueAlaaSsoCode(firebaseUser: any, slug?: string) {
+  const idToken = await firebaseUser.getIdToken(true);
+  const resp = await fetch(ALAA_PARENT_CONFIG.ssoIssueUrl, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'Authorization': \`Bearer \${idToken}\`
+    },
+    body: JSON.stringify({ slug: slug || '' })
+  });
+  return resp.json(); // { success, code, expiresIn: 60, slug }
 }
 
 /**
- * Push subsite order to central Alaa Reklam factory
+ * Server-side ONLY: verify & consume a single-use SSO code using ALAA_SAAS_API_SECRET
  */
-export async function pushOrderToParentFactory(orderPayload: any) {
+export async function verifyAlaaSsoCodeOnServer(code: string, slug?: string, serverSecret?: string) {
+  const resp = await fetch(ALAA_PARENT_CONFIG.ssoVerifyUrl, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'Authorization': \`Bearer \${serverSecret}\`
+    },
+    body: JSON.stringify({ code, slug: slug || '' })
+  });
+  return resp.json(); // { success, valid, user: { uid, ownerUid, email, emailVerified, name, role, isMaster } }
+}
+
+/**
+ * Server-side ONLY: sync a confirmed subscription renewal back to Alaa Reklam Main Site
+ */
+export async function syncSubscriptionRenewalOnServer(payload: {
+  restaurantId: string;
+  ownerUid: string;
+  plan: 'monthly' | 'yearly';
+  durationDays: number;
+  amount: number;
+  transactionId: string;
+  paymentConfirmed: true;
+}, serverSecret: string) {
+  const resp = await fetch(ALAA_PARENT_CONFIG.renewSubscriptionUrl, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'Authorization': \`Bearer \${serverSecret}\`
+    },
+    body: JSON.stringify(payload)
+  });
+  return resp.json(); // { success: true, paymentConfirmed: true, status: 'active', data: { ... } }
+}
+
+/**
+ * Push subsite order to central Alaa Reklam factory (use active x-sync-api-key header)
+ */
+export async function pushOrderToParentFactory(orderPayload: any, syncApiKey: string) {
   const resp = await fetch(\`\${ALAA_PARENT_CONFIG.parentSiteUrl}/api/subsites/sync-order\`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      'x-sync-api-key': ALAA_PARENT_CONFIG.syncApiKey
+      'x-sync-api-key': syncApiKey
     },
     body: JSON.stringify({
       ...orderPayload,
-      apiKey: ALAA_PARENT_CONFIG.syncApiKey,
       subsiteOrigin: window.location.origin
     })
   });
   return await resp.json();
 }
 `;
-  }, [resolvedParentUrl, config.syncApiKey]);
+  }, [resolvedParentUrl]);
 
   if (loading) {
     return (
@@ -685,6 +778,27 @@ export async function pushOrderToParentFactory(orderPayload: any) {
         >
           <i className="fas fa-flask"></i>
           <span>{isAr ? 'مختبر الفحص الحي' : 'Canlı Test Laboratuvarı'}</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setActiveSubTab('activity');
+            void fetchActivityLogs();
+          }}
+          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all whitespace-nowrap flex items-center gap-2 cursor-pointer ${
+            activeSubTab === 'activity'
+              ? 'bg-emerald-600 text-white font-black shadow-xs'
+              : 'text-slate-600 hover:bg-slate-100'
+          }`}
+        >
+          <i className="fas fa-bell"></i>
+          <span>{isAr ? 'سجل الإشعارات' : 'Bildirimler'}</span>
+          {unreadActivityCount > 0 && (
+            <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-rose-600 text-white font-mono font-black leading-none">
+              {unreadActivityCount}
+            </span>
+          )}
         </button>
 
         <button
@@ -1407,6 +1521,58 @@ export async function pushOrderToParentFactory(orderPayload: any) {
               {isAr ? 'أدخل نطاقاً واحداً في كل سطر. سيتم رفض أي طلب قادم من نطاق غير موجود في هذه القائمة.' : 'Her satıra bir alan adı girin.'}
             </p>
           </div>
+
+          {/* Unified SSO & Subscription Sync Endpoints Contract */}
+          <div className="pt-5 border-t border-slate-200 space-y-3">
+            <h3 className="text-xs font-black text-slate-900 flex items-center gap-2">
+              <i className="fas fa-key text-indigo-600"></i>
+              <span>{isAr ? 'روابط الربط الموحد ومزامنة الاشتراكات (للموقع الفرعي)' : 'SSO ve Abonelik Senkronizasyon Uç Noktaları'}</span>
+            </h3>
+            <p className="text-[11px] text-slate-500">
+              {isAr
+                ? 'استخدم نفس متغير البيئة السري (ALAA_SAAS_API_SECRET) في إعدادات السيرفر على الموقعين. لا تضع أي سر في الواجهة الأمامية.'
+                : 'Her iki sitenin sunucu ayarlarında aynı ALAA_SAAS_API_SECRET değerini tanımlayın.'}
+            </p>
+            <div className="grid grid-cols-1 gap-2.5">
+              {[
+                {
+                  label: isAr ? 'رابط التحقق من رمز الدخول (MAIN_SITE_SSO_VERIFY_URL)' : 'MAIN_SITE_SSO_VERIFY_URL',
+                  url: `${resolvedParentUrl}/api/subsites/sso/verify`,
+                  key: 'SSO Verify URL'
+                },
+                {
+                  label: isAr ? 'رابط إصدار رمز الدخول المؤقت (60 ثانية)' : 'SSO Code Issue URL',
+                  url: `${resolvedParentUrl}/api/subsites/sso/issue`,
+                  key: 'SSO Issue URL'
+                },
+                {
+                  label: isAr ? 'رابط تأكيد ومزامنة الدفع والاشتراك' : 'Subscription Renewal Sync URL',
+                  url: `${resolvedParentUrl}/api/v1/saas/renew-subscription`,
+                  key: 'Renewal Sync URL'
+                }
+              ].map((item) => (
+                <div
+                  key={item.key}
+                  className="p-3 bg-slate-50 rounded-2xl border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                >
+                  <div className="min-w-0">
+                    <span className="text-[11px] font-bold text-slate-600 block">{item.label}</span>
+                    <code className="text-xs font-mono font-bold text-slate-900 break-all block mt-0.5" dir="ltr">
+                      {item.url}
+                    </code>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => copyToClipboard(item.url, item.key)}
+                    className="px-3 py-1.5 bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-200 rounded-xl text-xs font-bold shrink-0 cursor-pointer transition-all"
+                  >
+                    <i className="fas fa-copy me-1"></i>
+                    {isAr ? 'نسخ' : 'Kopyala'}
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
         </div>
       )}
 
@@ -1485,6 +1651,107 @@ export async function pushOrderToParentFactory(orderPayload: any) {
               {testOutput || (isAr ? '// اضغط على أحد أزرار الفحص بالأعلى لمشاهدة الاستجابة هنا في ثوانٍ...' : '// Yukarıdaki test butonlarından birine basarak sonucu burada görün...')}
             </pre>
           </div>
+        </div>
+      )}
+
+      {/* ============================================================== */}
+      {/* 6b. LIVE ACTIVITY & NOTIFICATIONS FEED TAB */}
+      {/* ============================================================== */}
+      {activeSubTab === 'activity' && (
+        <div className="bg-white rounded-3xl p-6 sm:p-8 border border-slate-200 shadow-xs space-y-6">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-slate-200 pb-5">
+            <div>
+              <h2 className="text-lg font-black text-slate-900 flex items-center gap-2">
+                <i className="fas fa-bell text-emerald-600"></i>
+                <span>{isAr ? 'سجل الإشعارات وحركات الربط الحية' : 'Canlı Senkronizasyon Bildirimleri'}</span>
+              </h2>
+              <p className="text-xs text-slate-500 mt-1">
+                {isAr
+                  ? 'كل اختبار اتصال أو دخول موحّد أو تجديد اشتراك أو طلب طباعة أو تسجيل مطعم يظهر هنا مع إشعار تلجرام تلقائي.'
+                  : 'Tüm bağlantı testleri, SSO girişleri, abonelik yenilemeleri ve sipariş senkronları burada listelenir.'}
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void fetchActivityLogs()}
+                disabled={loadingActivity}
+                className="px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold rounded-xl text-xs flex items-center gap-1.5 cursor-pointer transition-all disabled:opacity-50"
+              >
+                <i className={`fas ${loadingActivity ? 'fa-spinner fa-spin' : 'fa-rotate'}`}></i>
+                <span>{isAr ? 'تحديث' : 'Yenile'}</span>
+              </button>
+              {unreadActivityCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => void handleMarkActivityRead()}
+                  className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-xs flex items-center gap-1.5 cursor-pointer transition-all"
+                >
+                  <i className="fas fa-check-double"></i>
+                  <span>{isAr ? 'تحديد الكل كمقروء' : 'Tümünü Okundu İşaretle'}</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          {activityLogs.length === 0 ? (
+            <div className="p-12 text-center bg-slate-50 rounded-2xl border border-slate-200">
+              <i className="fas fa-bell-slash text-3xl text-slate-300 mb-2"></i>
+              <p className="text-xs font-bold text-slate-500">
+                {isAr
+                  ? 'لا توجد إشعارات بعد. جرّب الضغط على «بدء فحص الاتصال الآن» في مختبر الفحص وستظهر النتيجة هنا فوراً!'
+                  : 'Henüz bildirim yok. Canlı test başlattığınızda burada görünecektir.'}
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {activityLogs.map((log) => {
+                const iconClass =
+                  log.type === 'ping' ? 'fa-satellite-dish bg-cyan-100 text-cyan-700' :
+                  log.type === 'subscription_renew' ? 'fa-credit-card bg-emerald-100 text-emerald-700' :
+                  log.type === 'order_sync' ? 'fa-box bg-amber-100 text-amber-700' :
+                  log.type === 'tenant_registered' ? 'fa-store bg-purple-100 text-purple-700' :
+                  log.type === 'sso_verify' || log.type === 'sso_issue' ? 'fa-shield-check bg-indigo-100 text-indigo-700' :
+                  'fa-bell bg-slate-100 text-slate-700';
+
+                return (
+                  <div
+                    key={log.id}
+                    className={`p-4 rounded-2xl border flex items-start gap-3 transition-all ${
+                      log.read ? 'bg-white border-slate-200' : 'bg-emerald-50/50 border-emerald-200'
+                    }`}
+                  >
+                    <span className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 text-sm ${iconClass.split(' ').slice(1).join(' ')}`}>
+                      <i className={`fas ${iconClass.split(' ')[0]}`}></i>
+                    </span>
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          {!log.read && <span className="w-2 h-2 rounded-full bg-rose-500 shrink-0"></span>}
+                          <h3 className="text-xs font-black text-slate-900 truncate">{log.title}</h3>
+                        </div>
+                        <span className="text-[10px] font-mono text-slate-400 shrink-0" dir="ltr">
+                          {new Date(log.createdAt).toLocaleString(isAr ? 'ar-EG-u-nu-latn' : 'tr-TR')}
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-600 leading-relaxed">{log.message}</p>
+                      <div className="flex flex-wrap items-center gap-2 pt-1 text-[10px] font-bold">
+                        <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-600">
+                          {isAr ? 'المصدر:' : 'Kaynak:'} {log.source}
+                        </span>
+                        {log.telegramSent && (
+                          <span className="px-2 py-0.5 rounded-md bg-sky-100 text-sky-700 flex items-center gap-1">
+                            <i className="fab fa-telegram-plane"></i>
+                            {isAr ? 'أُرسل للتلجرام' : 'Telegram Gönderildi'}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       )}
 

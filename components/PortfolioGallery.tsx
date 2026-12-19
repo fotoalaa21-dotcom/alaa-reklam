@@ -3,6 +3,7 @@ import { Lang, PortfolioItem } from '../types';
 import { listenToPortfolio, DEFAULT_PORTFOLIO_ITEMS } from '../firebaseService';
 import { getOptimizedImageUrl, getResponsiveImageSrcSet } from '../utils/cloudinary';
 import { NO_IMAGE_PLACEHOLDER_SVG } from '../utils/productImageHelper';
+import { getPortfolioImageTransformStyle } from '../utils/portfolioImageTransform';
 import SEOHelmet from './SEOHelmet';
 
 interface PortfolioGalleryProps {
@@ -283,6 +284,7 @@ export const PortfolioGallery: React.FC<PortfolioGalleryProps> = ({ lang, setPag
                       e.currentTarget.onerror = null;
                       e.currentTarget.src = NO_IMAGE_PLACEHOLDER_SVG;
                     }}
+                    style={getPortfolioImageTransformStyle(item)}
                     className="absolute inset-0 w-full h-full object-cover transition-transform duration-500 ease-out group-hover:scale-105"
                     loading="lazy"
                     decoding="async"
@@ -383,6 +385,7 @@ export const PortfolioGallery: React.FC<PortfolioGalleryProps> = ({ lang, setPag
                   e.currentTarget.onerror = null;
                   e.currentTarget.src = NO_IMAGE_PLACEHOLDER_SVG;
                 }}
+                style={getPortfolioImageTransformStyle(activeModalItem)}
                 className="w-full max-h-[58vh] object-contain"
                 loading="lazy"
                 decoding="async"

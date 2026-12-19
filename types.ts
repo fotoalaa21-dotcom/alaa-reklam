@@ -590,6 +590,10 @@ export interface PortfolioItem {
   clientName?: string;
   createdAt?: string;
   relatedProductId?: string;
+  sortOrder?: number;
+  imageRotation?: 0 | 90 | 180 | 270;
+  imageFlipX?: boolean;
+  imageFlipY?: boolean;
 }
 
 export interface SearchLogItem {

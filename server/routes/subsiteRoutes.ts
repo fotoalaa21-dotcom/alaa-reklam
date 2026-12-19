@@ -15,6 +15,9 @@ export function registerSubsiteRoutes(app: express.Express, ctx: ServerContext) 
     cleanUndefined,
     requireSuperAdmin,
     resolveUserRoleWithDbFallback,
+    getSecret,
+    sendAdminTelegramAlert,
+    escapeHtml,
     serverCatalogCache,
     loadDiskCatalogSnapshot,
   } = ctx;
@@ -209,6 +212,234 @@ export function registerSubsiteRoutes(app: express.Express, ctx: ServerContext) 
     }
   }
 
+  // 🛡️ Helper: Verify shared server-to-server SaaS secret (ALAA_SAAS_API_SECRET / SAAS_SECRET_KEY)
+  // Always constant-time via SHA-256 + timingSafeEqual. Fails closed if secret is unset or < 16 chars.
+  async function verifySaasApiSecret(req: express.Request): Promise<boolean> {
+    const authHeader = typeof req.headers.authorization === "string" ? req.headers.authorization.trim() : "";
+    const bearerCandidate = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+    const candidates = [
+      typeof req.headers["x-saas-api-secret"] === "string" ? req.headers["x-saas-api-secret"].trim() : "",
+      typeof req.headers["x-printshop-webhook-secret"] === "string" ? req.headers["x-printshop-webhook-secret"].trim() : "",
+      typeof req.headers["x-sync-api-key"] === "string" ? req.headers["x-sync-api-key"].trim() : "",
+      bearerCandidate,
+    ].filter((c) => c.length >= 16);
+
+    if (candidates.length === 0) return false;
+
+    const secretCandidates: string[] = [];
+    const envAlaa = (process.env.ALAA_SAAS_API_SECRET || "").trim();
+    const envSaas = (process.env.SAAS_SECRET_KEY || "").trim();
+    if (envAlaa.length >= 16) secretCandidates.push(envAlaa);
+    if (envSaas.length >= 16) secretCandidates.push(envSaas);
+
+    if (typeof getSecret === "function") {
+      try {
+        const vaultAlaa = (await getSecret("ALAA_SAAS_API_SECRET") || "").trim();
+        if (vaultAlaa.length >= 16 && !secretCandidates.includes(vaultAlaa)) secretCandidates.push(vaultAlaa);
+      } catch (_) {}
+      try {
+        const vaultSaas = (await getSecret("SAAS_SECRET_KEY") || "").trim();
+        if (vaultSaas.length >= 16 && !secretCandidates.includes(vaultSaas)) secretCandidates.push(vaultSaas);
+      } catch (_) {}
+    }
+
+    if (secretCandidates.length === 0) return false;
+
+    for (const expected of secretCandidates) {
+      const expectedBuf = crypto.createHash("sha256").update(expected).digest();
+      for (const provided of candidates) {
+        const providedBuf = crypto.createHash("sha256").update(provided).digest();
+        if (expectedBuf.length === providedBuf.length && crypto.timingSafeEqual(expectedBuf, providedBuf)) {
+          return true;
+        }
+      }
+    }
+
+    return false;
+  }
+
+  function sanitizeSafeId(value: unknown, maxLen = 128): string {
+    if (typeof value !== "string") return "";
+    const trimmed = value.trim();
+    if (!trimmed || trimmed.length > maxLen) return "";
+    if (!/^[a-zA-Z0-9_.:@-]+$/.test(trimmed)) return "";
+    return trimmed;
+  }
+
+  function sanitizeSlug(value: unknown): string {
+    if (typeof value !== "string") return "";
+    const trimmed = value.trim().toLowerCase();
+    if (!trimmed || trimmed.length > 120) return "";
+    if (!/^[a-z0-9_-]+$/.test(trimmed)) return "";
+    return trimmed;
+  }
+
+  // =========================================================================
+  // 🔐 ONE-TIME SSO CODE STORE (60s TTL, Hashed SHA-256 Only, Single-Use)
+  // =========================================================================
+  interface SsoCodeRecord {
+    uid: string;
+    ownerUid: string;
+    email: string;
+    emailVerified: boolean;
+    name: string;
+    role: "master" | "owner";
+    isMaster: boolean;
+    slug: string;
+    targetOrigin: string;
+    used: boolean;
+    createdAt: number;
+    expiresAt: number;
+    usedAt?: string;
+  }
+
+  const SSO_CODE_TTL_MS = 60_000;
+  const ssoCodesMemoryMap = new Map<string, SsoCodeRecord>();
+  const ssoIssueThrottleMap = new Map<string, number[]>();
+
+  function pruneExpiredSsoCodes(nowMs: number): void {
+    if (ssoCodesMemoryMap.size > 500) {
+      for (const [k, v] of ssoCodesMemoryMap.entries()) {
+        if (v.used || nowMs > v.expiresAt) ssoCodesMemoryMap.delete(k);
+      }
+    }
+    if (ssoIssueThrottleMap.size > 500) {
+      for (const [uid, timestamps] of ssoIssueThrottleMap.entries()) {
+        const recent = timestamps.filter((t) => nowMs - t < SSO_CODE_TTL_MS);
+        if (recent.length === 0) ssoIssueThrottleMap.delete(uid);
+        else ssoIssueThrottleMap.set(uid, recent);
+      }
+    }
+  }
+
+  // =========================================================================
+  // 🔔 SUBSITE ACTIVITY & NOTIFICATIONS STORE (In-App Feed + Telegram Alerts)
+  // =========================================================================
+  type SubsiteEventType =
+    | "ping"
+    | "sso_issue"
+    | "sso_verify"
+    | "subscription_renew"
+    | "order_sync"
+    | "tenant_registered"
+    | "subsite_created"
+    | "subsite_toggled"
+    | "subsite_deleted";
+
+  interface SubsiteActivityLog {
+    id: string;
+    type: SubsiteEventType;
+    title: string;
+    message: string;
+    source: string;
+    actorEmail?: string;
+    read: boolean;
+    telegramSent: boolean;
+    createdAt: string;
+  }
+
+  const MAX_ACTIVITY_LOGS = 100;
+  const subsiteActivityLogs: SubsiteActivityLog[] = [];
+  const telegramEventThrottleMap = new Map<string, number>();
+  const subsiteEventRateMap = new Map<string, number[]>();
+
+  function safeEsc(val: unknown): string {
+    const str = String(val ?? "");
+    return typeof escapeHtml === "function"
+      ? escapeHtml(str)
+      : str.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  }
+
+  async function recordSubsiteEvent(params: {
+    type: SubsiteEventType;
+    title: string;
+    message: string;
+    source?: string;
+    actorEmail?: string;
+    sendTelegram?: boolean;
+    telegramThrottleKey?: string;
+    telegramThrottleMs?: number;
+  }): Promise<SubsiteActivityLog> {
+    const nowIso = new Date().toISOString();
+    const id = "sub_evt_" + crypto.randomBytes(6).toString("hex");
+    let shouldSendTelegram = Boolean(params.sendTelegram) && typeof sendAdminTelegramAlert === "function";
+
+    if (shouldSendTelegram && params.telegramThrottleKey && params.telegramThrottleMs) {
+      const nowMs = Date.now();
+      const lastSent = telegramEventThrottleMap.get(params.telegramThrottleKey) || 0;
+      if (nowMs - lastSent < params.telegramThrottleMs) {
+        shouldSendTelegram = false;
+      } else {
+        telegramEventThrottleMap.set(params.telegramThrottleKey, nowMs);
+      }
+    }
+
+    const logEntry: SubsiteActivityLog = {
+      id,
+      type: params.type,
+      title: String(params.title || "").slice(0, 160),
+      message: String(params.message || "").slice(0, 500),
+      source: String(params.source || "subsite").slice(0, 120),
+      ...(params.actorEmail ? { actorEmail: String(params.actorEmail).slice(0, 150) } : {}),
+      read: false,
+      telegramSent: false,
+      createdAt: nowIso,
+    };
+
+    subsiteActivityLogs.unshift(logEntry);
+    if (subsiteActivityLogs.length > MAX_ACTIVITY_LOGS) {
+      subsiteActivityLogs.length = MAX_ACTIVITY_LOGS;
+    }
+
+    if (shouldSendTelegram) {
+      const iconMap: Record<SubsiteEventType, string> = {
+        ping: "📡",
+        sso_issue: "🔑",
+        sso_verify: "✅",
+        subscription_renew: "💳",
+        order_sync: "📦",
+        tenant_registered: "🏪",
+        subsite_created: "🌐",
+        subsite_toggled: "🔄",
+        subsite_deleted: "🗑️",
+      };
+      const tgHtml =
+        `${iconMap[params.type] || "🔔"} <b>${safeEsc(logEntry.title)}</b>\n` +
+        `${safeEsc(logEntry.message)}\n` +
+        `📍 المصدر: <code>${safeEsc(logEntry.source)}</code>\n` +
+        `🕒 ${safeEsc(new Date(nowIso).toLocaleString("ar-EG-u-nu-latn"))}`;
+
+      void sendAdminTelegramAlert(tgHtml, `subsite-${params.type}`)
+        .then((tgRes) => {
+          if (tgRes?.sent) {
+            logEntry.telegramSent = true;
+            void safeAdminDb(async () => {
+              if (!adminDb) return;
+              await adminDb.collection("subsite_activity_logs").doc(id).set({ telegramSent: true }, { merge: true });
+            });
+          }
+        })
+        .catch(() => {});
+    }
+
+    void safeAdminDb(async () => {
+      if (!adminDb) return;
+      await adminDb.collection("subsite_activity_logs").doc(id).set(logEntry);
+      await adminDb.collection("admin_notifications").doc(id).set({
+        id,
+        category: "subsite_sync",
+        type: params.type,
+        title: logEntry.title,
+        message: logEntry.message,
+        source: logEntry.source,
+        read: false,
+        createdAt: nowIso,
+      });
+    });
+
+    return logEntry;
+  }
+
   // 🍽️ DIGITAL QR MENU SAAS SUBSCRIPTION RENEWAL INTEGRATION ENDPOINT
   // Compatible with both standard REST and legacy PHP path aliases
   // =========================================================================
@@ -218,68 +449,98 @@ export function registerSubsiteRoutes(app: express.Express, ctx: ServerContext) 
     daysToAdd: number,
     amount?: number,
     transactionId?: string,
-    dbTransaction?: FirebaseFirestore.Transaction
-  ): Promise<{ success: boolean; data: any }> {
+    dbTransaction?: FirebaseFirestore.Transaction,
+    options?: {
+      ownerUid?: string;
+      source?: string;
+    }
+  ): Promise<{ success: boolean; paymentConfirmed: boolean; status: 'active'; data: any }> {
     const now = new Date();
     const newEndDate = new Date(now.getTime() + daysToAdd * 24 * 60 * 60 * 1000);
     const newEndDateStr = newEndDate.toISOString().split('T')[0];
 
     const invoiceNum = 'INV-SAAS-' + Math.floor(100000 + Math.random() * 900000);
-    const paidAmount = Number(amount) || (plan === 'yearly' ? 5000 : 500);
+    const safePlan = String(plan || 'yearly').trim().toLowerCase().slice(0, 40) || 'yearly';
+    const paidAmount = Number(amount) > 0 ? Number(amount) : (safePlan === 'yearly' ? 5000 : 500);
+    const cleanOwnerUid = sanitizeSafeId(options?.ownerUid);
+    const cleanTxnId = sanitizeSafeId(transactionId, 120) || ('TXN-' + Date.now());
 
-    const updateData = {
+    const updateData: Record<string, any> = {
       isSubscriptionActive: true,
-      subscriptionPlan: plan,
+      isApprovedByAlaa: true,
+      paymentConfirmed: true,
+      status: 'active',
+      subscriptionPlan: safePlan,
       subscriptionEndDate: newEndDateStr,
       lastRenewedAt: now.toISOString(),
       latestInvoiceNumber: invoiceNum,
       latestPaidAmount: paidAmount,
       currency: 'TRY'
     };
+    if (cleanOwnerUid) {
+      updateData.ownerUid = cleanOwnerUid;
+    }
 
-    const logData = {
+    const logData: Record<string, any> = {
       restaurantId,
-      plan,
+      plan: safePlan,
       daysAdded: daysToAdd,
       newEndDate: newEndDateStr,
       invoiceNumber: invoiceNum,
       amount: paidAmount,
-      transactionId: transactionId || ('TXN-' + Date.now()),
+      transactionId: cleanTxnId,
+      paymentConfirmed: true,
+      status: 'active',
+      source: options?.source || 'admin_dashboard',
       createdAt: now.toISOString()
     };
+    if (cleanOwnerUid) {
+      logData.ownerUid = cleanOwnerUid;
+    }
 
     await safeAdminDb(async () => {
       const restDocRef = adminDb.collection('restaurants').doc(String(restaurantId));
       const tenantDocRef = adminDb.collection('tenants').doc(String(restaurantId));
+      const merchantDocRef = adminDb.collection('merchant_configs').doc(String(restaurantId));
       const logRef = adminDb.collection('saas_subscription_logs').doc();
 
       if (dbTransaction) {
         dbTransaction.set(restDocRef, updateData, { merge: true });
         dbTransaction.set(tenantDocRef, updateData, { merge: true });
+        dbTransaction.set(merchantDocRef, updateData, { merge: true });
         dbTransaction.set(logRef, logData);
       } else {
         await restDocRef.set(updateData, { merge: true });
         await tenantDocRef.set(updateData, { merge: true });
+        await merchantDocRef.set(updateData, { merge: true });
         await logRef.set(logData);
       }
     });
 
     return {
       success: true,
+      paymentConfirmed: true,
+      status: 'active',
       data: {
         restaurantId,
+        ...(cleanOwnerUid ? { ownerUid: cleanOwnerUid } : {}),
         isSubscriptionActive: true,
-        subscriptionPlan: plan,
+        isApprovedByAlaa: true,
+        paymentConfirmed: true,
+        status: 'active',
+        subscriptionPlan: safePlan,
         subscriptionEndDate: newEndDateStr,
         invoiceNumber: invoiceNum,
         amount: paidAmount,
+        transactionId: cleanTxnId,
         currency: 'TRY'
       }
     };
   }
 
   // 🍽️ DIGITAL QR MENU SAAS SUBSCRIPTION RENEWAL INTEGRATION ENDPOINT
-  // Compatible with both standard REST and legacy PHP path aliases
+  // Accepts either verified Admin Bearer token OR authenticated server-to-server call from subsite
+  // (ALAA_SAAS_API_SECRET / registered active x-sync-api-key) WITH confirmed payment evidence.
   // =========================================================================
   const handleSaaSSubscriptionRenew = async (req: express.Request, res: express.Response) => {
     try {
@@ -288,42 +549,106 @@ export function registerSubsiteRoutes(app: express.Express, ctx: ServerContext) 
         plan = 'yearly',
         durationDays,
         transactionId,
-        amount
+        paymentReference,
+        paymentConfirmed,
+        status: paymentStatus,
+        amount,
+        ownerUid,
+        owner_uid,
+        uid
       } = req.body || {};
 
-      // 1. Strictly validate restaurantId presence
-      if (!restaurantId || typeof restaurantId !== 'string' || restaurantId.trim() === '') {
+      // 1. Strictly validate restaurantId presence & format
+      const targetRestaurantId = sanitizeSafeId(restaurantId, 128);
+      if (!targetRestaurantId) {
         return res.status(400).json({
           success: false,
-          error: 'Missing required field: restaurantId'
+          paymentConfirmed: false,
+          error: 'Missing or invalid field: restaurantId'
         });
       }
-      const targetRestaurantId = restaurantId.trim();
 
-      // 2. Authorization Verification: Admin Bearer token ONLY
+      // 2. Authorization Verification: Admin Bearer token OR verified SaaS server secret OR active subsite key
       const isAdmin = await checkIsAdminQuiet(req);
+      let isSaasServer = false;
+      let isRegisteredSubsite = false;
+
       if (!isAdmin) {
+        isSaasServer = await verifySaasApiSecret(req);
+        if (!isSaasServer) {
+          const { subsite, error } = await verifySubsiteKey(req);
+          if (!error && subsite && subsite.id !== 'admin_session') {
+            isRegisteredSubsite = true;
+          }
+        }
+      }
+
+      if (!isAdmin && !isSaasServer && !isRegisteredSubsite) {
         return res.status(401).json({
           success: false,
-          error: 'Unauthorized: Admin privileges required.'
+          paymentConfirmed: false,
+          error: 'Unauthorized: Admin token or valid server-to-server SaaS secret required.'
         });
       }
 
-      // 3. Strict duration days validation (Must be between 1 and 400 days)
-      const daysToAdd = Number(durationDays);
-      if (isNaN(daysToAdd) || daysToAdd < 1 || daysToAdd > 400) {
+      // 3. For server-to-server calls from the subsite payment flow, require explicit payment confirmation
+      const resolvedTxnId = String(transactionId || paymentReference || '').trim();
+      const normalizedPaymentStatus = String(paymentStatus || '').trim().toLowerCase();
+      const hasConfirmedPayment =
+        paymentConfirmed === true ||
+        normalizedPaymentStatus === 'paid' ||
+        normalizedPaymentStatus === 'active' ||
+        resolvedTxnId.length >= 4;
+
+      if (!isAdmin && !hasConfirmedPayment) {
         return res.status(400).json({
           success: false,
+          paymentConfirmed: false,
+          status: 'pending',
+          error: 'Payment confirmation or valid transactionId is required before activating subscription.'
+        });
+      }
+
+      // 4. Strict duration days validation (Must be integer between 1 and 400 days)
+      const daysToAdd = Number(durationDays);
+      if (!Number.isInteger(daysToAdd) || daysToAdd < 1 || daysToAdd > 400) {
+        return res.status(400).json({
+          success: false,
+          paymentConfirmed: false,
           error: 'Invalid durationDays. Must be an integer between 1 and 400.'
         });
       }
 
-      const result = await renewSubscription(targetRestaurantId, plan, daysToAdd, amount, transactionId);
+      const resolvedOwnerUid = sanitizeSafeId(ownerUid ?? owner_uid ?? uid, 128);
+      const source = isAdmin ? 'admin_dashboard' : (isSaasServer ? 'subsite_saas_secret' : 'subsite_sync_key');
+
+      const result = await renewSubscription(
+        targetRestaurantId,
+        String(plan || 'yearly'),
+        daysToAdd,
+        amount,
+        resolvedTxnId || undefined,
+        undefined,
+        {
+          ownerUid: resolvedOwnerUid || undefined,
+          source
+        }
+      );
+
+      void recordSubsiteEvent({
+        type: "subscription_renew",
+        title: "تأكيد دفع وتجديد اشتراك من موقع فرعي",
+        message: `المطعم: ${targetRestaurantId} | الخطة: ${String(plan || 'yearly')} (${daysToAdd} يوم) | المبلغ: ${result.data.amount} TRY | الفاتورة: ${result.data.invoiceNumber}`,
+        source,
+        sendTelegram: true,
+      });
+
       return res.status(200).json(result);
     } catch (err: any) {
       console.error('❌ [SaaS Renew Error]:', err);
       return res.status(500).json({
         success: false,
+        paymentConfirmed: false,
         error: 'Internal Server Error during subscription renewal'
       });
     }
@@ -339,17 +664,36 @@ export function registerSubsiteRoutes(app: express.Express, ctx: ServerContext) 
   // 1. Ping & Connectivity Health Check (Secured by verifySubsiteKey)
   app.post("/api/subsites/test-ping", async (req, res) => {
     try {
-      const { subsite, error } = await verifySubsiteKey(req);
-      if (error || !subsite) {
-        return res.status(401).json({
-          success: false,
-          error: error === 'disabled' ? "Unauthorized: Subsite is disabled" : "Unauthorized: Invalid Sync API Key"
-        });
+      const isSaasServer = await verifySaasApiSecret(req);
+      let subsiteName = "";
+
+      if (isSaasServer) {
+        subsiteName = "SaaS Connected Subsite";
+      } else {
+        const { subsite, error } = await verifySubsiteKey(req);
+        if (error || !subsite) {
+          return res.status(401).json({
+            success: false,
+            error: error === 'disabled' ? "Unauthorized: Subsite is disabled" : "Unauthorized: Invalid Sync API Key or ALAA_SAAS_API_SECRET"
+          });
+        }
+        subsiteName = subsite.name || "";
       }
 
       const protocol = req.headers["x-forwarded-proto"] || req.protocol || "https";
       const host = req.get("host") || "ais-pre-h6o3m4biixhxe7q5syqaja-981722594325.europe-west2.run.app";
       const detectedParentUrl = `${protocol}://${host}`;
+      const callerLabel = isSaasServer ? "خادم موقع فرعي (ALAA_SAAS_API_SECRET)" : (subsiteName || "لوحة الإدارة");
+
+      void recordSubsiteEvent({
+        type: "ping",
+        title: "اختبار اتصال ناجح (Live Ping)",
+        message: `تم التحقق من الاتصال بين الموقع الرئيسي و: ${callerLabel}`,
+        source: String(req.body?.testOrigin || callerLabel).slice(0, 120),
+        sendTelegram: true,
+        telegramThrottleKey: "ping",
+        telegramThrottleMs: 60_000,
+      });
 
       return res.json({
         success: true,
@@ -357,11 +701,74 @@ export function registerSubsiteRoutes(app: express.Express, ctx: ServerContext) 
         message: "الاتصال المباشر بموقع مطبعة علاء الرئيسي نشط ومؤمن 100%",
         serverTime: new Date().toISOString(),
         parentSiteUrl: detectedParentUrl,
-        subsiteName: subsite.name || ""
+        subsiteName,
+        authMode: isSaasServer ? "saas_secret" : "subsite_key"
       });
     } catch (err: any) {
       console.error("Error in /api/subsites/test-ping:", err);
       return res.status(500).json({ success: false, error: "Internal server error" });
+    }
+  });
+
+  // 1b. Receive General Activity Event From Subsite (e.g., new restaurant registration before payment)
+  app.post("/api/subsites/event", async (req, res) => {
+    try {
+      const isSaasServer = await verifySaasApiSecret(req);
+      let sourceName = "subsite";
+      let authorized = isSaasServer;
+      if (!authorized) {
+        const { subsite, error } = await verifySubsiteKey(req);
+        if (!error && subsite && subsite.id !== "admin_session") {
+          authorized = true;
+          sourceName = subsite.name || subsite.origin || "subsite";
+        }
+      }
+
+      if (!authorized) {
+        return res.status(401).json({ success: false, error: "Unauthorized" });
+      }
+
+      const nowMs = Date.now();
+      const key = String(req.ip || "subsite");
+      const recent = (subsiteEventRateMap.get(key) || []).filter((t) => nowMs - t < 60_000);
+      if (recent.length >= 20) {
+        return res.status(429).json({ success: false, error: "Rate limit exceeded" });
+      }
+      recent.push(nowMs);
+      subsiteEventRateMap.set(key, recent);
+
+      const allowedTypes = new Set<SubsiteEventType>([
+        "tenant_registered",
+        "ping",
+        "sso_verify",
+        "subscription_renew",
+        "order_sync",
+      ]);
+      const rawType = String(req.body?.type || "tenant_registered").trim() as SubsiteEventType;
+      const eventType: SubsiteEventType = allowedTypes.has(rawType) ? rawType : "tenant_registered";
+      const title = String(req.body?.title || "حدث جديد من الموقع الفرعي").trim().slice(0, 160);
+      const message = String(req.body?.message || "").trim().slice(0, 500);
+      const source = String(req.body?.source || sourceName).trim().slice(0, 120);
+
+      if (!message) {
+        return res.status(400).json({ success: false, error: "Missing message" });
+      }
+
+      const log = await recordSubsiteEvent({
+        type: eventType,
+        title,
+        message,
+        source,
+        actorEmail: typeof req.body?.actorEmail === "string" ? req.body.actorEmail.trim().slice(0, 150) : undefined,
+        sendTelegram: true,
+        telegramThrottleKey: eventType === "ping" ? "event-ping" : undefined,
+        telegramThrottleMs: eventType === "ping" ? 60_000 : undefined,
+      });
+
+      return res.status(200).json({ success: true, id: log.id });
+    } catch (err: any) {
+      console.error("Error in /api/subsites/event:", err);
+      return res.status(500).json({ success: false, error: "Failed to record event" });
     }
   });
 
@@ -448,6 +855,14 @@ export function registerSubsiteRoutes(app: express.Express, ctx: ServerContext) 
       await safeAdminDb(async () => {
         if (!adminDb) return;
         await adminDb.collection("orders").doc(orderId).set(orderDoc, { merge: true });
+      });
+
+      void recordSubsiteEvent({
+        type: "order_sync",
+        title: `طلب طباعة وارد من موقع فرعي (${orderId})`,
+        message: `العميل: ${orderDoc.customerName} | عدد الأصناف: ${sanitizedSyncItems.length} | الحالة: قيد المراجعة الإدارية`,
+        source: orderDoc.subsiteName || orderDoc.subsiteOrigin || "subsite_sync",
+        sendTelegram: true,
       });
 
       return res.json({
@@ -704,7 +1119,263 @@ export function registerSubsiteRoutes(app: express.Express, ctx: ServerContext) 
     }
   });
 
-  // 3. Subsite SSO Token Verification Endpoint (Secured by verifySubsiteKey & genuine Token Verification)
+  // 3a. Issue One-Time SSO Exchange Code (Authenticated Firebase ID Token, 60s TTL, Hashed Only)
+  app.post("/api/subsites/sso/issue", async (req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    try {
+      const authHeader = typeof req.headers.authorization === "string" ? req.headers.authorization.trim() : "";
+      const idToken = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+      if (!idToken) {
+        return res.status(401).json({ success: false, error: "Unauthorized: Bearer Firebase ID token required" });
+      }
+
+      let decoded: any;
+      try {
+        decoded = await adminAuth.verifyIdToken(idToken);
+      } catch {
+        return res.status(401).json({ success: false, error: "Unauthorized: Invalid or expired Firebase ID token" });
+      }
+
+      const nowMs = Date.now();
+      pruneExpiredSsoCodes(nowMs);
+
+      // Simple per-UID rate limit: max 10 SSO codes per 60 seconds
+      const recent = (ssoIssueThrottleMap.get(decoded.uid) || []).filter((t) => nowMs - t < SSO_CODE_TTL_MS);
+      if (recent.length >= 10) {
+        return res.status(429).json({ success: false, error: "Too many SSO code requests. Please wait a minute." });
+      }
+      recent.push(nowMs);
+      ssoIssueThrottleMap.set(decoded.uid, recent);
+
+      const rawSlug = req.body?.slug;
+      let cleanSlug = "";
+      if (rawSlug !== undefined && rawSlug !== null && String(rawSlug).trim() !== "") {
+        cleanSlug = sanitizeSlug(rawSlug);
+        if (!cleanSlug) {
+          return res.status(400).json({ success: false, error: "Invalid slug format" });
+        }
+      }
+
+      const targetOrigin = typeof req.body?.targetOrigin === "string"
+        ? req.body.targetOrigin.trim().slice(0, 200)
+        : "";
+
+      const userRole = await resolveUserRoleWithDbFallback(decoded);
+      const email = String(decoded.email || "").trim().toLowerCase();
+      const emailVerified = decoded.email_verified === true;
+      const isMaster =
+        userRole === "super_admin" ||
+        decoded.admin === true ||
+        (email === "fotoalaa21@gmail.com" && emailVerified);
+
+      const code = crypto.randomBytes(24).toString("base64url");
+      const codeHash = crypto.createHash("sha256").update(code).digest("hex");
+
+      const record: SsoCodeRecord = {
+        uid: decoded.uid,
+        ownerUid: decoded.uid,
+        email,
+        emailVerified,
+        name: String(decoded.name || "").trim().slice(0, 120),
+        role: isMaster ? "master" : "owner",
+        isMaster,
+        slug: cleanSlug,
+        targetOrigin,
+        used: false,
+        createdAt: nowMs,
+        expiresAt: nowMs + SSO_CODE_TTL_MS,
+      };
+
+      ssoCodesMemoryMap.set(codeHash, record);
+      await safeAdminDb(async () => {
+        if (!adminDb) return;
+        await adminDb.collection("sso_codes").doc(codeHash).set(record);
+      });
+
+      void recordSubsiteEvent({
+        type: "sso_issue",
+        title: "إصدار رمز دخول موحّد مؤقت (SSO)",
+        message: `تم إصدار رمز لمرة واحدة للحساب: ${email || decoded.uid}${cleanSlug ? ` | المتجر: ${cleanSlug}` : ""}`,
+        source: targetOrigin || cleanSlug || "main_site",
+        actorEmail: email,
+        sendTelegram: false,
+      });
+
+      return res.status(200).json({
+        success: true,
+        code,
+        expiresIn: Math.floor(SSO_CODE_TTL_MS / 1000),
+        slug: cleanSlug,
+      });
+    } catch (err: any) {
+      console.error("Error in /api/subsites/sso/issue:", err);
+      return res.status(500).json({ success: false, error: "Failed to issue SSO code" });
+    }
+  });
+
+  // 3b. Verify & Consume One-Time SSO Code (Server-to-Server ONLY: ALAA_SAAS_API_SECRET or active subsite key)
+  app.post("/api/subsites/sso/verify", async (req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    try {
+      const isSaasServer = await verifySaasApiSecret(req);
+      let isAuthorized = isSaasServer;
+      if (!isAuthorized) {
+        const { subsite, error } = await verifySubsiteKey(req);
+        if (!error && subsite && subsite.id !== "admin_session") {
+          isAuthorized = true;
+        }
+      }
+
+      if (!isAuthorized) {
+        return res.status(401).json({
+          success: false,
+          valid: false,
+          error: "Unauthorized: Valid ALAA_SAAS_API_SECRET or active Sync API Key required"
+        });
+      }
+
+      const rawCode = typeof req.body?.code === "string" ? req.body.code.trim() : "";
+      if (rawCode.length < 16 || rawCode.length > 200) {
+        return res.status(400).json({
+          success: false,
+          valid: false,
+          error: "Missing or invalid SSO code"
+        });
+      }
+
+      const rawSlug = req.body?.slug;
+      let incomingSlug = "";
+      if (rawSlug !== undefined && rawSlug !== null && String(rawSlug).trim() !== "") {
+        incomingSlug = sanitizeSlug(rawSlug);
+        if (!incomingSlug) {
+          return res.status(400).json({
+            success: false,
+            valid: false,
+            error: "Invalid slug format"
+          });
+        }
+      }
+
+      const nowMs = Date.now();
+      pruneExpiredSsoCodes(nowMs);
+      const codeHash = crypto.createHash("sha256").update(rawCode).digest("hex");
+
+      // Check local anti-replay state immediately
+      const memRecord = ssoCodesMemoryMap.get(codeHash);
+      if (memRecord?.used) {
+        return res.status(401).json({
+          success: false,
+          valid: false,
+          error: "SSO code has already been used"
+        });
+      }
+
+      let verifiedRecord: SsoCodeRecord | null = null;
+      let rejectReason = "Invalid or expired SSO code";
+      let firestoreChecked = false;
+
+      if (adminDb && typeof adminDb.runTransaction === "function") {
+        const txResult = await safeAdminDb(async () => {
+          const ref = adminDb.collection("sso_codes").doc(codeHash);
+          return await adminDb.runTransaction(async (tx) => {
+            const snap = await tx.get(ref);
+            if (!snap.exists) {
+              return { status: "missing" as const };
+            }
+            const data = snap.data() as SsoCodeRecord;
+            if (data.used) {
+              return { status: "used" as const };
+            }
+            if (nowMs > Number(data.expiresAt || 0)) {
+              tx.delete(ref);
+              return { status: "expired" as const };
+            }
+            if (data.slug && data.slug !== incomingSlug) {
+              return { status: "slug_mismatch" as const };
+            }
+            tx.update(ref, { used: true, usedAt: new Date(nowMs).toISOString() });
+            return { status: "ok" as const, data };
+          });
+        });
+
+        if (txResult) {
+          firestoreChecked = true;
+          if (txResult.status === "ok") {
+            verifiedRecord = txResult.data;
+          } else if (txResult.status === "used") {
+            rejectReason = "SSO code has already been used";
+          } else if (txResult.status === "expired") {
+            rejectReason = "SSO code has expired";
+          } else if (txResult.status === "slug_mismatch") {
+            rejectReason = "SSO code slug mismatch";
+          }
+        }
+      }
+
+      // Single-instance fallback only when Firestore was unreachable or document was written to memory during cooldown
+      if (!verifiedRecord && !firestoreChecked && memRecord) {
+        if (nowMs > memRecord.expiresAt) {
+          ssoCodesMemoryMap.delete(codeHash);
+          rejectReason = "SSO code has expired";
+        } else if (memRecord.slug && memRecord.slug !== incomingSlug) {
+          rejectReason = "SSO code slug mismatch";
+        } else {
+          verifiedRecord = { ...memRecord };
+        }
+      }
+
+      if (!verifiedRecord) {
+        return res.status(401).json({
+          success: false,
+          valid: false,
+          error: rejectReason
+        });
+      }
+
+      // Mark consumed in local memory map to block any replay immediately
+      ssoCodesMemoryMap.set(codeHash, {
+        ...verifiedRecord,
+        used: true,
+        usedAt: new Date(nowMs).toISOString(),
+      });
+
+      void recordSubsiteEvent({
+        type: "sso_verify",
+        title: "دخول موحّد ناجح عبر موقع فرعي (SSO)",
+        message: `تم التحقق من الحساب: ${verifiedRecord.email || verifiedRecord.uid} | الدور: ${verifiedRecord.role}${verifiedRecord.slug ? ` | المتجر: ${verifiedRecord.slug}` : ""}`,
+        source: verifiedRecord.slug || incomingSlug || "subsite_sso",
+        actorEmail: verifiedRecord.email,
+        sendTelegram: true,
+        telegramThrottleKey: `sso-${verifiedRecord.uid}`,
+        telegramThrottleMs: 30_000,
+      });
+
+      return res.status(200).json({
+        success: true,
+        valid: true,
+        user: {
+          uid: verifiedRecord.uid,
+          ownerUid: verifiedRecord.ownerUid,
+          email: verifiedRecord.email,
+          emailVerified: verifiedRecord.emailVerified,
+          name: verifiedRecord.name,
+          role: verifiedRecord.role,
+          isMaster: verifiedRecord.isMaster,
+        },
+        slug: verifiedRecord.slug || incomingSlug,
+        verifiedAt: new Date(nowMs).toISOString(),
+      });
+    } catch (err: any) {
+      console.error("Error in /api/subsites/sso/verify:", err);
+      return res.status(500).json({
+        success: false,
+        valid: false,
+        error: "SSO code verification failed"
+      });
+    }
+  });
+
+  // 3c. Subsite SSO Token Verification Endpoint (Legacy backward-compatible check)
   app.post("/api/subsites/verify-token", async (req, res) => {
     try {
       const { subsite, error } = await verifySubsiteKey(req);
@@ -909,16 +1580,17 @@ export function registerSubsiteRoutes(app: express.Express, ctx: ServerContext) 
   app.post("/api/admin/subsites/:id/renew", requireSuperAdmin, async (req, res) => {
     try {
       const { id } = req.params;
-      const { durationDays, plan = 'yearly' } = req.body || {};
+      const { durationDays, plan = 'yearly', ownerUid, owner_uid, uid } = req.body || {};
 
       const daysToAdd = Number(durationDays);
-      if (isNaN(daysToAdd) || daysToAdd < 1 || daysToAdd > 400) {
+      if (!Number.isInteger(daysToAdd) || daysToAdd < 1 || daysToAdd > 400) {
         return res.status(400).json({ error: "Invalid durationDays. Must be an integer between 1 and 400." });
       }
 
       const subsiteId = String(id);
       const subsite = subsitesMemoryMap.get(subsiteId);
       const restaurantId = String(subsite?.restaurantId || subsiteId).trim();
+      const cleanOwnerUid = sanitizeSafeId(ownerUid ?? owner_uid ?? uid, 128);
 
       const now = new Date();
       const newEndDate = new Date(now.getTime() + daysToAdd * 24 * 60 * 60 * 1000);
@@ -939,8 +1611,11 @@ export function registerSubsiteRoutes(app: express.Express, ctx: ServerContext) 
         saveSubsitesToDisk();
       }
 
-      const updateData = {
+      const updateData: Record<string, any> = {
         isSubscriptionActive: true,
+        isApprovedByAlaa: true,
+        paymentConfirmed: true,
+        status: 'active',
         subscriptionPlan: plan,
         subscriptionEndDate: newEndDateStr,
         lastRenewedAt: now.toISOString(),
@@ -948,27 +1623,93 @@ export function registerSubsiteRoutes(app: express.Express, ctx: ServerContext) 
         latestPaidAmount: paidAmount,
         currency: 'TRY'
       };
+      if (cleanOwnerUid) {
+        updateData.ownerUid = cleanOwnerUid;
+      }
 
       await safeAdminDb(async () => {
         await adminDb.collection("subsites_registry").doc(subsiteId).set(updateData, { merge: true });
         await adminDb.collection('restaurants').doc(restaurantId).set(updateData, { merge: true });
         await adminDb.collection('tenants').doc(restaurantId).set(updateData, { merge: true });
+        await adminDb.collection('merchant_configs').doc(restaurantId).set(updateData, { merge: true });
         await adminDb.collection('saas_subscription_logs').add({
           restaurantId,
+          ...(cleanOwnerUid ? { ownerUid: cleanOwnerUid } : {}),
           plan,
           daysAdded: daysToAdd,
           newEndDate: newEndDateStr,
           invoiceNumber: invoiceNum,
           amount: paidAmount,
+          paymentConfirmed: true,
+          status: 'active',
           transactionId: 'TXN-ADMIN-' + Date.now(),
           createdAt: now.toISOString()
         });
       });
 
-      return res.json({ success: true, newEndDate: newEndDateStr });
+      return res.json({
+        success: true,
+        paymentConfirmed: true,
+        status: 'active',
+        newEndDate: newEndDateStr
+      });
     } catch (err: any) {
       console.error("Error renewing subsite subscription:", err);
       return res.status(500).json({ error: "Failed to renew subsite subscription" });
+    }
+  });
+
+  // 7. GET /api/admin/subsites/activity - Latest Subsite Activity & Notifications (Super Admin Only)
+  app.get("/api/admin/subsites/activity", requireSuperAdmin, async (_req, res) => {
+    try {
+      let logs: SubsiteActivityLog[] = [];
+      const snap = await safeAdminDb(async () => {
+        return await adminDb
+          .collection("subsite_activity_logs")
+          .orderBy("createdAt", "desc")
+          .limit(50)
+          .get();
+      });
+
+      if (snap && !snap.empty) {
+        logs = snap.docs.map((doc) => ({ id: doc.id, ...doc.data() } as SubsiteActivityLog));
+      } else {
+        logs = subsiteActivityLogs.slice(0, 50);
+      }
+
+      const unreadCount = logs.filter((l) => !l.read).length;
+      return res.json({ success: true, logs, unreadCount });
+    } catch (err: any) {
+      const logs = subsiteActivityLogs.slice(0, 50);
+      return res.json({ success: true, logs, unreadCount: logs.filter((l) => !l.read).length });
+    }
+  });
+
+  // 8. POST /api/admin/subsites/activity/mark-read - Mark Subsite Notifications Read (Super Admin Only)
+  app.post("/api/admin/subsites/activity/mark-read", requireSuperAdmin, async (_req, res) => {
+    try {
+      for (const item of subsiteActivityLogs) {
+        item.read = true;
+      }
+
+      await safeAdminDb(async () => {
+        const snap = await adminDb
+          .collection("subsite_activity_logs")
+          .where("read", "==", false)
+          .limit(100)
+          .get();
+        if (!snap.empty) {
+          const batch = adminDb.batch();
+          snap.docs.forEach((doc) => {
+            batch.update(doc.ref, { read: true });
+          });
+          await batch.commit();
+        }
+      });
+
+      return res.json({ success: true });
+    } catch (err: any) {
+      return res.status(500).json({ success: false, error: "Failed to mark notifications read" });
     }
   });
 

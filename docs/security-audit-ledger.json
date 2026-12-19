@@ -1,11 +1,11 @@
 {
-  "generatedAt": "2026-12-19T10:39:54.446Z",
+  "generatedAt": "2026-12-19T13:09:58.853Z",
   "mode": "zero-quota-local-static",
   "coverage": {
     "totalFilesMapped": 244,
     "serverFilesMapped": 17,
-    "expressRoutesMapped": 137,
-    "firestoreMatchBlocks": 52,
+    "expressRoutesMapped": 142,
+    "firestoreMatchBlocks": 54,
     "storageMatchBlocks": 9
   },
   "summary": {
@@ -182,22 +182,22 @@
       "verifierNote": "Verified against surrounding context; no mitigating guard found."
     },
     {
-      "id": "IFRAME_BLOCKING_DIALOG:18c5c05bafee",
+      "id": "IFRAME_BLOCKING_DIALOG:a00ec6145f14",
       "ruleId": "IFRAME_BLOCKING_DIALOG",
       "severity": "LOW",
       "file": "components/SubsiteSyncSettings.tsx",
-      "line": 257,
+      "line": 306,
       "snippet": "if (window.confirm(isAr ? `هل أنت متأكد من حذف ربط الموقع الفرعي \"${name}\"؟` : `\"${name}\" alt sitesini silmek istediğini",
       "reason": "Native alert/confirm/prompt breaks iframe UX; prefer in-app modal components.",
       "verdict": "NEEDS_REVIEW",
       "verifierNote": "Verified against surrounding context; no mitigating guard found."
     },
     {
-      "id": "IFRAME_BLOCKING_DIALOG:74bebcd1e5b8",
+      "id": "IFRAME_BLOCKING_DIALOG:a4f3d37c99b2",
       "ruleId": "IFRAME_BLOCKING_DIALOG",
       "severity": "LOW",
       "file": "components/SubsiteSyncSettings.tsx",
-      "line": 944,
+      "line": 1058,
       "snippet": "const ok = window.confirm(",
       "reason": "Native alert/confirm/prompt breaks iframe UX; prefer in-app modal components.",
       "verdict": "NEEDS_REVIEW",
